@@ -68,7 +68,10 @@ pub use maps::MapName;
 // The user's own brush pictures, kept and named by a brush:
 // `app/brush_pictures.rs`.
 mod brush_pictures;
+// One library of what brushes take, pictures and maps kept under the hash
+// of their bytes: `app/library.rs`.
 mod fit_test;
+mod library;
 // Twist, bend and taper. See `app/deform.rs`.
 mod deform;
 // Reference pictures and the floor. See `app/references.rs`.
@@ -2081,10 +2084,15 @@ impl Hani {
         // And the lights: `app/lighting.rs`.
         app.lighting = lighting::LightingState::kept();
         app.publish_lighting();
+        // The library, and what is new in the folders pictures and maps
+        // were kept in before: `app/library.rs`. Here and not in
+        // `with_devices`, for the reason the presets are: the tests build
+        // through that, and a library held for the session is theirs.
+        library::open_at_start();
         // The maps that have been taken in: `app/maps.rs`.
-        app.inserts.maps = maps::kept(maps::directory().as_deref());
+        app.inserts.maps = maps::kept();
         // And the brush pictures: `app/brush_pictures.rs`.
-        app.studio.own = brush_pictures::kept(brush_pictures::directory().as_deref());
+        app.studio.own = brush_pictures::kept();
         // A recording or a replay asked for by the environment, after the
         // welcome flag it overrides: `app/replay.rs`.
         app.replay_from_environment();

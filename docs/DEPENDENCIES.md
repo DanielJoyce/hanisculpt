@@ -313,6 +313,29 @@ half is about 1,200 lines over `wayland-client`, and kept in a crate of our
 own as `hani-evdev` is, without the two macro crates, it would give back
 five of the six.
 
+**hmac-sha256, added**, 2026-11-28, for the library (issue 215,
+`hani-app/src/app/library/hash.rs`). An item of the library is named by
+the SHA-256 of its bytes, which must be the same on every machine and in
+every build: the standard library's hasher promises neither, and no hasher
+in the graph that is stable across builds was there (`ahash`, `foldhash`
+and `rustc-hash` are not in the lockfile; `crc32fast` is 32 bits). On the
+desktop SHA-256 comes from `ring` 0.17, already a direct dependency for
+the update's payload, so it costs nothing there. `ring` is not in the
+browser's graph (`cargo tree -p hani-app -i ring --target
+wasm32-unknown-unknown` prints nothing), so the browser build takes
+`hmac-sha256` 1.1.15, for `wasm32` alone: one file of Rust, no
+dependencies of its own, ISC, by the author of `minisign-verify`. Pinned
+exactly, as that one is. `sha2` 0.11 without its defaults, the obvious
+choice, was measured first and dropped: it brings `digest`,
+`block-buffer`, `crypto-common`, `hybrid-array` and `typenum`, six crates
+in all. Measured with `cargo tree -p hani-app -e no-dev --target <target>
+--prefix none`, distinct name and version, on 2026-11-28: the browser
+161 to 162 (`sha2` would have made it 167), Linux unchanged at 250. It is
+a dev-dependency on the desktop too, so that the tests hold the browser's
+SHA-256 to `ring`'s, on the published test vectors and on any bytes: the
+same picture is the same item in both builds. Hand-rolling SHA-256 was not
+considered, for the reason the manifest gives.
+
 ## Not done
 
 Compile time and binary size per crate were not measured. The Windows and macOS numbers are counts from the

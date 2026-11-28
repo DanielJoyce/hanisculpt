@@ -7,34 +7,34 @@
 //! `solid/relief.rs`), and nothing about files. This module is the rest:
 //!
 //! * **Reading one.** The files other programs write are OpenEXR, three
-//!   32-bit numbers a pixel ([`read_file`]). Red is the displacement
+//!   32-bit numbers a pixel ([`read_bytes`]). Red is the displacement
 //!   across the square, green up it, and blue out of it, each in
 //!   half-widths of the square: what Blender's vector displacement
 //!   brushes are baked as.
-//! * **Keeping them.** A map taken in is copied into the `maps`
-//!   directory of the data directory, beside `brushes`, under a name of
-//!   no more than [`LONGEST_NAME`] bytes ([`take_in`]). A brush names its
-//!   map by that name, so a brush file and its map can both be handed to
-//!   somebody else.
+//! * **Keeping them.** A map taken in is kept in the library
+//!   (`app/library.rs`) under a name of no more than [`LONGEST_NAME`]
+//!   bytes ([`take_in`]). A brush names its map by that name, so a brush
+//!   file and its map can both be handed to somebody else. The same map
+//!   taken in again is the one it was. Before the library a map was a file
+//!   of `maps` in the data directory, called by its name; that folder is
+//!   taken in at the start and left as it is (`app/library/moving.rs`).
 //! * **Making them shapes.** A map is made a shape once, when it is first
 //!   wanted, and the shape is kept for as long as the application runs
 //!   ([`relief`]): it takes a fifth of a second in the build the tests
 //!   run in (measured: `what_a_stamp_costs` in the core).
+//!
+//! In a browser there is no directory: a map taken in is held for the
+//! session.
 
-// A picked file has no path in a browser. See `web.rs`.
-#[cfg(target_arch = "wasm32")]
-use crate::web::NoPath;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use hani_core::solid::{BuiltInMap, MAX_MAP_SIZE, Relief, VectorMap};
 
-/// The directory of the data directory that maps are kept in.
-const DIRECTORY: &str = "maps";
-
-/// What a map's file is called after its name.
-const EXTENSION: &str = "exr";
+#[cfg(test)]
+use super::library::Library;
+use super::library::{self, BuiltInItem, Hash, Kind, Located};
 
 /// The longest a map's name is, in bytes.
 pub(super) const LONGEST_NAME: usize = 32;
@@ -103,51 +103,16 @@ impl MapOf {
     /// The map a brush file's `map:` names: one that comes with the
     /// application if it is called that, and one taken in if not.
     pub(super) fn named(text: &str) -> Option<Self> {
-        BuiltInMap::ALL
-            .into_iter()
-            .find(|kind| kind.label().eq_ignore_ascii_case(text.trim()))
-            .map(MapOf::BuiltIn)
-            .or_else(|| MapName::new(text).map(MapOf::Named))
+        match library::built_in(Kind::Vector, text) {
+            Some(BuiltInItem::Map(kind)) => Some(MapOf::BuiltIn(kind)),
+            _ => MapName::new(text).map(MapOf::Named),
+        }
     }
 }
 
-/// Where maps are kept, if anywhere is known.
-pub(super) fn directory() -> Option<PathBuf> {
-    crate::paths::data_file(DIRECTORY)
-}
-
-/// The maps that have been taken in, by name, in order.
-pub(super) fn kept(directory: Option<&Path>) -> Vec<MapName> {
-    let Some(entries) = directory.and_then(|directory| std::fs::read_dir(directory).ok()) else {
-        return Vec::new();
-    };
-    let mut names: Vec<MapName> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case(EXTENSION))
-        })
-        .filter_map(|path| MapName::new(&path.file_stem()?.to_string_lossy()))
-        .collect();
-    names.sort_by_key(|name| name.as_str().to_lowercase());
-    names.dedup();
-    names
-}
-
-/// Read a map from an OpenEXR file: its first layer with red, green and
-/// blue in it, at no more than [`MAX_MAP_SIZE`] pixels a side (a bigger
-/// one is read every so many pixels and not all of them).
-pub(super) fn read_file(path: &Path) -> Result<VectorMap, String> {
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "a file".to_string());
-    let size = std::fs::metadata(path).map_err(|why| format!("{name}: {why}"))?.len();
-    if size > MOST_MAP_FILE {
-        return Err(format!("{name} is too big to be a brush's map: {size} bytes"));
-    }
-    let bytes = std::fs::read(path).map_err(|why| format!("{name}: {why}"))?;
-    read_bytes(&bytes).map_err(|why| format!("{name}: {why}"))
+/// The maps that have been taken in, by name, in order: one name each.
+pub(super) fn kept() -> Vec<MapName> {
+    library::library().labels(Kind::Vector)
 }
 
 pub(super) fn read_bytes(bytes: &[u8]) -> Result<VectorMap, String> {
@@ -166,73 +131,113 @@ pub(super) fn read_bytes(bytes: &[u8]) -> Result<VectorMap, String> {
     VectorMap::from_vectors(width, height, &vectors).map_err(|why| why.to_string())
 }
 
-/// Take a map in: read it, to know that it is one, and copy its file
-/// into `directory` under a name that will do. One of that name already
-/// there is replaced.
-pub(super) fn take_in(path: &Path, directory: &Path) -> Result<MapName, String> {
-    let name = path
+/// A map file read, to know that it is one: the name it would be kept
+/// under, and its shape.
+fn read(file_name: &str, bytes: &[u8]) -> Result<(MapName, Relief), String> {
+    let name = Path::new(file_name)
         .file_stem()
         .and_then(|stem| MapName::new(&stem.to_string_lossy()))
         .ok_or_else(|| "that file has no name a map can be kept under".to_string())?;
-    if BuiltInMap::ALL.iter().any(|kind| kind.label().eq_ignore_ascii_case(name.as_str())) {
-        return Err(format!(
-            "{} is the name of a map that comes with the application",
-            name.as_str()
-        ));
+    if let Some(why) = library::refused(Kind::Vector, name.as_str()) {
+        return Err(why);
     }
-    let map = read_file(path)?;
+    if bytes.len() as u64 > MOST_MAP_FILE {
+        return Err(format!("{file_name} is too big to be a brush's map: {} bytes", bytes.len()));
+    }
+    let map = read_bytes(bytes).map_err(|why| format!("{file_name}: {why}"))?;
     let shape = Relief::of(&map).map_err(|why| format!("{}: {why}", name.as_str()))?;
-    std::fs::create_dir_all(directory).map_err(|why| format!("{}: {why}", directory.display()))?;
-    let kept = file_of(directory, name);
-    if kept != path {
-        std::fs::copy(path, &kept).map_err(|why| format!("{}: {why}", kept.display()))?;
-    }
-    shapes().insert(MapOf::Named(name), Arc::new(shape));
-    Ok(name)
+    Ok((name, shape))
 }
 
-fn file_of(directory: &Path, name: MapName) -> PathBuf {
-    directory.join(format!("{}.{EXTENSION}", name.as_str()))
+/// Take a map in from its file's name and bytes: read it, to know that it
+/// is one, and keep it in the library under a name that will do. A map
+/// the library has already is the one it was, and comes back under the
+/// name it had.
+pub(super) fn take_in(file_name: &str, bytes: &[u8]) -> Result<MapName, String> {
+    // Read with the library let go, and kept with it held.
+    let (name, shape) = read(file_name, bytes)?;
+    let taken = library::library().take_in(Kind::Vector, name, bytes, EXTENSION)?;
+    shapes().entry(Made::Kept(taken.hash)).or_insert_with(|| Arc::new(shape));
+    Ok(taken.label)
+}
+
+/// [`take_in`], to a library of the caller's choosing.
+#[cfg(test)]
+pub(super) fn take_in_to(
+    library: &mut Library,
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<MapName, String> {
+    let (name, shape) = read(file_name, bytes)?;
+    let taken = library.take_in(Kind::Vector, name, bytes, EXTENSION)?;
+    shapes().entry(Made::Kept(taken.hash)).or_insert_with(|| Arc::new(shape));
+    Ok(taken.label)
+}
+
+/// What a map's file ends in.
+const EXTENSION: &str = "exr";
+
+/// Which shape: a map's that comes with the application, or a kept map's,
+/// by what it is, so that two names of one map are one shape made once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Made {
+    BuiltIn(BuiltInMap),
+    Kept(Hash),
 }
 
 /// The shapes made so far.
-fn shapes() -> std::sync::MutexGuard<'static, HashMap<MapOf, Arc<Relief>>> {
-    static SHAPES: LazyLock<Mutex<HashMap<MapOf, Arc<Relief>>>> =
+fn shapes() -> std::sync::MutexGuard<'static, HashMap<Made, Arc<Relief>>> {
+    static SHAPES: LazyLock<Mutex<HashMap<Made, Arc<Relief>>>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));
     SHAPES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The shape of a map, made the first time it is asked for. A map that
-/// was taken in is read from the maps directory.
+/// was taken in is read from the library.
 pub(super) fn relief(map: MapOf) -> Result<Arc<Relief>, String> {
-    relief_in(map, directory().as_deref())
+    // Found with the library held, and read with it let go.
+    let located = match map {
+        MapOf::BuiltIn(_) => None,
+        MapOf::Named(name) => library::library().locate(Kind::Vector, name),
+    };
+    shape_of(map, located)
 }
 
-pub(super) fn relief_in(map: MapOf, directory: Option<&Path>) -> Result<Arc<Relief>, String> {
-    if let Some(shape) = shapes().get(&map) {
-        return Ok(shape.clone());
-    }
-    let read = match map {
-        MapOf::BuiltIn(kind) => kind.map(),
-        MapOf::Named(name) => {
-            let directory =
-                directory.ok_or_else(|| "there is nowhere maps are kept".to_string())?;
-            let path = file_of(directory, name);
-            if !path.is_file() {
-                return Err(format!("the map {} is not in {}", name.as_str(), directory.display()));
-            }
-            read_file(&path)?
+/// [`relief`], from a library of the caller's choosing.
+#[cfg(test)]
+pub(super) fn relief_in(library: &Library, map: MapOf) -> Result<Arc<Relief>, String> {
+    let located = match map {
+        MapOf::BuiltIn(_) => None,
+        MapOf::Named(name) => library.locate(Kind::Vector, name),
+    };
+    shape_of(map, located)
+}
+
+fn shape_of(map: MapOf, located: Option<Located>) -> Result<Arc<Relief>, String> {
+    let made = match (map, &located) {
+        (MapOf::BuiltIn(kind), _) => Made::BuiltIn(kind),
+        (MapOf::Named(_), Some(located)) => Made::Kept(located.hash),
+        (MapOf::Named(name), None) => {
+            return Err(format!("there is no map called {}", name.as_str()));
         }
     };
+    if let Some(shape) = shapes().get(&made) {
+        return Ok(shape.clone());
+    }
+    let read = match (map, located) {
+        (MapOf::BuiltIn(kind), _) => kind.map(),
+        (_, Some(located)) => read_bytes(&located.at.bytes()?)?,
+        (_, None) => unreachable!("said above"),
+    };
     let shape = Arc::new(Relief::of(&read).map_err(|why| format!("{}: {why}", map.label()))?);
-    shapes().insert(map, shape.clone());
+    shapes().insert(made, shape.clone());
     Ok(shape)
 }
 
-/// Forget the shapes of the maps that were taken in: their files may
-/// have been changed by hand.
+/// Forget the shapes of the maps that were taken in: the library is read
+/// again with the brushes, and what a name finds may have changed.
 pub(super) fn forget_kept() {
-    shapes().retain(|map, _| matches!(map, MapOf::BuiltIn(_)));
+    shapes().retain(|made, _| matches!(made, Made::BuiltIn(_)));
 }
 
 /// Ask for a map file and take it in. `None` when the dialog is
@@ -243,16 +248,26 @@ pub(super) async fn pick() -> Option<Result<MapName, String>> {
         .add_filter("OpenEXR", &["exr"])
         .pick_file()
         .await?;
-    let Some(directory) = directory() else {
-        return Some(Err("there is nowhere to keep a map".to_string()));
-    };
-    Some(take_in(handle.path(), &directory))
+    let file_name = handle.file_name();
+    // On the desktop a file too big to be a map is not read at all.
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(data) = std::fs::metadata(handle.path())
+        && data.len() > MOST_MAP_FILE
+    {
+        return Some(Err(format!(
+            "{file_name} is too big to be a brush's map: {} bytes",
+            data.len()
+        )));
+    }
+    let bytes = handle.read().await;
+    Some(take_in(&file_name, &bytes))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use glam::Vec3;
+    use std::path::PathBuf;
 
     /// An OpenEXR file of `width` by `height`, each pixel from `pixel`.
     pub(crate) fn exr_of(
@@ -323,41 +338,48 @@ mod tests {
     }
 
     /// A map taken in is kept under its file's name, is there to be read
-    /// again, and is refused if it is no map or would hide one that
-    /// comes with the application.
+    /// again, is the one it was when taken in again, and is refused if it
+    /// is no map or would hide one that comes with the application.
     #[test]
     fn a_map_taken_in_is_kept() {
         let scratch = Scratch::new("kept");
-        let (from, maps) = (scratch.0.join("downloads"), scratch.0.join("maps"));
-        std::fs::create_dir_all(&from).expect("a directory");
+        let mut library = Library::open(scratch.0.join("library"));
         let bytes = exr_of(33, 33, |x, y| {
             let (u, v) = (x as f32 / 16.0 - 1.0, y as f32 / 16.0 - 1.0);
             (0.0, 0.0, 0.25 * (1.0 - (u * u + v * v) / 0.5).max(0.0))
         });
-        let file = from.join("My ear (left)!.exr");
-        std::fs::write(&file, &bytes).expect("writing");
-        assert!(kept(Some(&maps)).is_empty());
-        let name = take_in(&file, &maps).expect("a map taken in");
+        assert!(library.labels(Kind::Vector).is_empty());
+        let name = take_in_to(&mut library, "My ear (left)!.exr", &bytes).expect("a map taken in");
         assert_eq!(name.as_str(), "My ear left");
-        assert_eq!(kept(Some(&maps)), vec![name]);
-        assert!(maps.join("My ear left.exr").is_file());
+        assert_eq!(library.labels(Kind::Vector), vec![name]);
+        let file = format!("{}.exr", Hash::of(&bytes).hex());
+        assert!(scratch.0.join("library").join("items").join(file).is_file());
         forget_kept();
-        let shape = relief_in(MapOf::Named(name), Some(&maps)).expect("its shape");
+        let again = Library::open(scratch.0.join("library"));
+        let shape = relief_in(&again, MapOf::Named(name)).expect("its shape");
         assert!((shape.span().1 - 0.25).abs() < 0.02);
 
-        let stud = from.join("stud.exr");
-        std::fs::write(&stud, &bytes).expect("writing");
-        assert!(take_in(&stud, &maps).is_err(), "a map hid one that comes with the application");
-        let flat = from.join("flat.exr");
-        std::fs::write(&flat, exr_of(9, 9, |_, _| (0.0, 0.0, 0.0))).expect("writing");
-        assert!(take_in(&flat, &maps).is_err(), "a map that displaces nothing was taken in");
-        let text = from.join("notes.exr");
-        std::fs::write(&text, "not a picture").expect("writing");
-        assert!(take_in(&text, &maps).is_err());
-        assert_eq!(kept(Some(&maps)).len(), 1);
+        // Again under another name: one map, both names.
+        let twice = take_in_to(&mut library, "ear copy.exr", &bytes).expect("taken in again");
+        assert_eq!(twice, name);
+        assert_eq!(library.labels(Kind::Vector), vec![name]);
+        let copy = MapOf::Named(MapName::new("ear copy").unwrap());
+        assert_eq!(relief_in(&library, copy).expect("its second name").span(), shape.span());
+
+        assert!(
+            take_in_to(&mut library, "stud.exr", &bytes).is_err(),
+            "a map hid one that comes with the application"
+        );
+        let flat = exr_of(9, 9, |_, _| (0.0, 0.0, 0.0));
+        assert!(
+            take_in_to(&mut library, "flat.exr", &flat).is_err(),
+            "a map that displaces nothing was taken in"
+        );
+        assert!(take_in_to(&mut library, "notes.exr", b"not a picture").is_err());
+        assert_eq!(library.labels(Kind::Vector).len(), 1);
 
         let gone = MapOf::Named(MapName::new("never there").expect("a name"));
-        assert!(relief_in(gone, Some(&maps)).is_err());
+        assert!(relief_in(&library, gone).is_err());
     }
 
     /// A name is what a file can be called, no longer than fits, and a

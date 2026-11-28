@@ -160,6 +160,10 @@ link opened in the browser. `ureq`, `rustls`, `rustls-webpki` and
   are permissive. Contains code derived from BoringSSL, which carries its own
   permissive notices in the crate's own `LICENSE`. It brings **untrusted**
   (ISC).
+- **hmac-sha256**, ISC, <https://github.com/jedisct1/rust-hmac-sha256>.
+  In the browser build only, and so not among the Linux crates counted
+  above: the SHA-256 that names an item of the library
+  (`app/library/hash.rs`), where `ring` is not built.
 
 ### Logging
 
