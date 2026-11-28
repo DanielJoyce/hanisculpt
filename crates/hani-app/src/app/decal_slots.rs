@@ -1,0 +1,749 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! A decal's slots of colour, each given a paint before it is dabbed:
+//! issue 216, stage 1. The slots are read from the picture by
+//! [`hani_core::paint::decal_slots`]; this is what the Decal touch does
+//! with them.
+//!
+//! - **The swatches.** Each slot is a swatch in the Decal touch's
+//!   settings, in its colour as it is set: the file's own until it is
+//!   given another. A swatch pressed takes the paint in hand: its colour,
+//!   and its kind where the kind is metal (a metallic paint of the rack,
+//!   or one with its Chrome box ticked). So a rack paint is given to a slot
+//!   by taking it up and pressing the swatch; in the Decal touch a paint
+//!   taken up keeps the touch and the layer as they are. A wash, a
+//!   contrast or a stain gives its colour and lays as plain colour, since
+//!   a decal is opaque print. *Reset* puts the file's own colours back.
+//! - **Metal.** Metal is a layer's (`LayerMeta::metal`, `chrome`), and the
+//!   finish is put together through the layers a voxel at a time. So a dab
+//!   with a metallic slot lays that slot's pixels on a layer of their own
+//!   over the decal's layer, "Decal: Star, metallic" (or chrome), and the
+//!   rest on the decal's own; the next dab of the same picture on the same
+//!   decal layer lays on the same one while it is still there, shown and
+//!   unlocked. The layers made and the dab are one undo entry.
+//! - **Kept.** What a picture's slots are set to is kept with it: beside
+//!   it in `decals/` (`Aquila.slots` for `Aquila.png`) for a picture taken
+//!   in, and in `decal-slots.conf` among the settings for the six that come
+//!   with the application. Only a slot that is not the file's own colour
+//!   is written, so a folder with no slot files is every picture in its
+//!   own colours. In a browser there is no directory, and they are kept
+//!   for the session.
+//!
+//! A picture that eight flat colours cannot stand for (a photograph) has
+//! no slots, shows no swatches, and is dabbed in its own colours.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use contracts::debug_ensures;
+use hani_core::paint::decal::{BuiltInPicture, Picture};
+use hani_core::paint::decal_slots::{SlotInk, Slots};
+use hani_core::paint::layers::{Blend, LayerId, LayerMeta};
+use iced::widget::{button, column, container, row, text};
+use iced::{Element, Length};
+
+use super::Hani;
+use super::layers::{Before, Metal};
+use crate::message::{DecalMessage, Message};
+use crate::theme;
+
+/// The settings file the built-in pictures' slots are kept in.
+const BUILT_IN_FILE: &str = "decal-slots.conf";
+/// What a slot file beside a picture taken in ends with.
+pub(super) const SLOT_EXTENSION: &str = "slots";
+/// Swatches to a line.
+const ACROSS: usize = 4;
+
+/// What a slot is set to: a colour, and whether it is metal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SlotPaint {
+    /// sRGB.
+    pub colour: [u8; 3],
+    pub metal: Metal,
+}
+
+/// Where a picture's slots are kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum KeptAt {
+    /// In [`BUILT_IN_FILE`], under the picture's label.
+    BuiltIn(BuiltInPicture),
+    /// Beside the picture taken in, by its name.
+    Own(String),
+}
+
+/// A picture as the Decal touch holds it: its name, the picture, its
+/// slots if eight flat colours stand for it, and what each slot is set to.
+#[derive(Debug, Clone)]
+pub(super) struct Held {
+    pub name: String,
+    pub picture: Arc<Picture>,
+    pub slots: Option<Arc<Slots>>,
+    pub paints: Vec<SlotPaint>,
+    pub kept: KeptAt,
+}
+
+impl Held {
+    /// A picture read into slots, each set to what `kept` holds for it
+    /// (from its file), or to the file's own colour.
+    #[debug_ensures(ret.paints.len() == ret.slots.as_ref().map_or(0, |slots| slots.colours.len()))]
+    pub(super) fn new(name: String, picture: Arc<Picture>, kept: KeptAt, held: &str) -> Self {
+        let slots = Slots::read(&picture).ok().map(Arc::new);
+        let mut paints = own_paints(slots.as_deref());
+        for (at, paint) in parse(held) {
+            if let Some(slot) = paints.get_mut(at) {
+                *slot = paint;
+            }
+        }
+        Self { name, picture, slots, paints, kept }
+    }
+
+    /// Whether every slot is the file's own colour.
+    fn as_filed(&self) -> bool {
+        self.paints == own_paints(self.slots.as_deref())
+    }
+
+    /// The slots as they are set, in what a dab or its preview reads, all
+    /// on `layer`.
+    pub(super) fn inks_on(&self, layer: LayerId) -> Vec<SlotInk> {
+        self.paints.iter().map(|paint| SlotInk { colour: paint.colour, layer }).collect()
+    }
+}
+
+/// Each slot in the file's own colour, plain.
+fn own_paints(slots: Option<&Slots>) -> Vec<SlotPaint> {
+    slots.map_or_else(Vec::new, |slots| {
+        slots.colours.iter().map(|colour| SlotPaint { colour: *colour, metal: Metal::No }).collect()
+    })
+}
+
+/// A slot file's lines, `2 = #D4AF37 metallic`: each slot (counted from
+/// one) and what it is set to. A line that is not one is passed over.
+fn parse(text: &str) -> Vec<(usize, SlotPaint)> {
+    crate::paths::entries(text)
+        .filter_map(|(key, value)| {
+            let at = key.parse::<usize>().ok()?.checked_sub(1)?;
+            let mut words = value.split_whitespace();
+            let hex = words.next()?.strip_prefix('#')?;
+            if hex.len() != 6 {
+                return None;
+            }
+            let channel = |from: usize| u8::from_str_radix(hex.get(from..from + 2)?, 16).ok();
+            let colour = [channel(0)?, channel(2)?, channel(4)?];
+            let metal = match words.next() {
+                None => Metal::No,
+                Some("metallic") => Metal::Flakes,
+                Some("chrome") => Metal::Chrome,
+                Some(_) => return None,
+            };
+            Some((at, SlotPaint { colour, metal }))
+        })
+        .collect()
+}
+
+/// What a slot file holds for `held`: every slot not as the file gave it,
+/// and nothing when they all are.
+fn written(held: &Held) -> String {
+    let own = own_paints(held.slots.as_deref());
+    let mut out = String::new();
+    for (at, (paint, was)) in held.paints.iter().zip(&own).enumerate() {
+        if paint == was {
+            continue;
+        }
+        let [r, g, b] = paint.colour;
+        let kind = match paint.metal {
+            Metal::No => "",
+            Metal::Flakes => " metallic",
+            Metal::Chrome => " chrome",
+        };
+        out.push_str(&format!("{} = #{r:02X}{g:02X}{b:02X}{kind}\n", at + 1));
+    }
+    out
+}
+
+/// The built-in pictures' file, as it is, by each picture's label. Empty
+/// in a test, which must not read the user's files.
+pub(super) fn built_in_kept() -> Vec<(String, String)> {
+    if cfg!(test) {
+        return Vec::new();
+    }
+    crate::paths::config_file(BUILT_IN_FILE)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|text| by_picture(&text))
+        .unwrap_or_default()
+}
+
+/// The built-in pictures' file, `Star.2 = #D4AF37 metallic`, as each
+/// picture's label and its lines as a slot file has them.
+fn by_picture(text: &str) -> Vec<(String, String)> {
+    let mut by_picture: Vec<(String, String)> = Vec::new();
+    for (key, value) in crate::paths::entries(text) {
+        let Some((label, at)) = key.rsplit_once('.') else { continue };
+        let line = format!("{at} = {value}\n");
+        match by_picture.iter_mut().find(|(held, _)| held == label) {
+            Some((_, lines)) => lines.push_str(&line),
+            None => by_picture.push((label.to_string(), line)),
+        }
+    }
+    by_picture
+}
+
+/// The slot file beside a picture taken in, named `name`.
+pub(super) fn own_file(directory: &std::path::Path, name: &str) -> PathBuf {
+    directory.join(format!("{name}.{SLOT_EXTENSION}"))
+}
+
+/// Keep what `held`'s slots are set to, in its file. Nothing in a test,
+/// which must not write the user's files, or in a browser, which has no
+/// directory.
+fn keep(held: &Held, built_ins: &[Held]) -> Result<(), String> {
+    if cfg!(test) {
+        return Ok(());
+    }
+    keep_in(
+        held,
+        built_ins,
+        super::decal::directory().as_deref(),
+        crate::paths::config_file(BUILT_IN_FILE).as_deref(),
+    )
+}
+
+/// [`keep`], in `directory` for a picture taken in and in `file` for the
+/// built-in ones.
+fn keep_in(
+    held: &Held,
+    built_ins: &[Held],
+    directory: Option<&std::path::Path>,
+    file: Option<&std::path::Path>,
+) -> Result<(), String> {
+    match &held.kept {
+        KeptAt::Own(name) => {
+            let Some(directory) = directory else { return Ok(()) };
+            let path = own_file(directory, name);
+            if held.as_filed() {
+                return match std::fs::remove_file(&path) {
+                    Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(why.to_string()),
+                    _ => Ok(()),
+                };
+            }
+            std::fs::create_dir_all(directory).map_err(|why| why.to_string())?;
+            std::fs::write(path, written(held)).map_err(|why| why.to_string())
+        }
+        KeptAt::BuiltIn(_) => {
+            let Some(path) = file else { return Ok(()) };
+            let mut out = String::from(
+                "# The slots of the decals that come with the application, as they were left.\n",
+            );
+            for each in built_ins {
+                let KeptAt::BuiltIn(which) = each.kept else { continue };
+                for line in written(each).lines() {
+                    out.push_str(&format!("{}.{line}\n", which.label()));
+                }
+            }
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
+            }
+            std::fs::write(path, out).map_err(|why| why.to_string())
+        }
+    }
+}
+
+/// A swatch's look: the colour flat, or with a sheen across it for metal,
+/// brighter for chrome.
+fn swatch_style(paint: SlotPaint) -> impl Fn(&iced::Theme) -> container::Style {
+    move |theme: &iced::Theme| {
+        let [r, g, b] = paint.colour;
+        let flat = iced::Color::from_rgb8(r, g, b);
+        let lift = match paint.metal {
+            Metal::No => return theme::swatch(flat)(theme),
+            Metal::Flakes => 0.35,
+            Metal::Chrome => 0.7,
+        };
+        let toward = |c: f32, to: f32, by: f32| c + (to - c) * by;
+        let light = iced::Color::from_rgb(
+            toward(flat.r, 1.0, lift),
+            toward(flat.g, 1.0, lift),
+            toward(flat.b, 1.0, lift),
+        );
+        let dark = iced::Color::from_rgb(flat.r * 0.6, flat.g * 0.6, flat.b * 0.6);
+        let sheen = iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_4))
+            .add_stop(0.0, dark)
+            .add_stop(0.45, light)
+            .add_stop(1.0, flat);
+        container::Style { background: Some(sheen.into()), ..theme::swatch(flat)(theme) }
+    }
+}
+
+impl Hani {
+    /// A change to the chosen picture's slots: a swatch given the paint in
+    /// hand, or every slot put back.
+    pub(super) fn decal_slots_changed(&mut self, message: &DecalMessage) {
+        let paint = SlotPaint { colour: self.painting.colour, metal: self.painting.metal };
+        let decal = &mut self.painting.decal;
+        let Some(held) = decal.held_mut() else { return };
+        match message {
+            DecalMessage::SlotGiven(at) => {
+                let Some(slot) = held.paints.get_mut(*at) else { return };
+                *slot = paint;
+                self.status = format!("slot {} given the paint in hand", at + 1);
+            }
+            DecalMessage::SlotsReset => {
+                held.paints = own_paints(held.slots.as_deref());
+                self.status = format!("{} in its own colours", held.name);
+            }
+            _ => return,
+        }
+        let held = held.clone();
+        if let Err(why) = keep(&held, decal.built_ins()) {
+            self.status = format!("the slots were not kept: {why}");
+        }
+    }
+
+    /// The chosen picture's slots as swatches, and *Reset*; nothing for a
+    /// picture with no slots, or as a stamp.
+    pub(super) fn decal_swatches(&self) -> Option<Element<'_, Message>> {
+        let decal = &self.painting.decal;
+        let held = decal.held();
+        if decal.as_stamp || held.slots.is_none() || held.paints.is_empty() {
+            return None;
+        }
+        let swatch = |at: usize, paint: SlotPaint| {
+            let kind = match paint.metal {
+                Metal::No => "",
+                Metal::Flakes => ", metallic",
+                Metal::Chrome => ", chrome",
+            };
+            crate::ui::tip(
+                button(
+                    container(text("")).width(Length::Fill).height(18).style(swatch_style(paint)),
+                )
+                .width(Length::Fill)
+                .padding(2)
+                .style(theme::tool_button)
+                .on_press(Message::Decal(DecalMessage::SlotGiven(at))),
+                format!("Slot {}{kind}: give it the paint in hand", at + 1),
+            )
+        };
+        let mut grid = column![].spacing(theme::S1);
+        let paints: Vec<(usize, SlotPaint)> = held.paints.iter().copied().enumerate().collect();
+        for line in paints.chunks(ACROSS) {
+            let mut swatches = row![].spacing(theme::S1);
+            for (at, paint) in line {
+                swatches = swatches.push(swatch(*at, *paint));
+            }
+            for _ in line.len()..ACROSS {
+                swatches = swatches.push(iced::widget::space().width(Length::Fill));
+            }
+            grid = grid.push(swatches);
+        }
+        let reset = crate::ui::tip(
+            crate::ui::button_secondary(
+                "Reset",
+                (!held.as_filed()).then_some(Message::Decal(DecalMessage::SlotsReset)),
+            ),
+            "Every slot in the picture's own colour",
+        );
+        Some(column![grid, reset].spacing(theme::S1).into())
+    }
+
+    /// Before a slotted dab, the layers its slots go on, each slot's ink:
+    /// the decal's own layer (made by `Hani::decal_layer`, and active) for
+    /// a plain slot, and a metal layer over it for a metallic or a chrome
+    /// one, the one already there for this picture or a new one. Returns
+    /// the inks and whether a layer was made. The active layer is the
+    /// decal's own after.
+    pub(super) fn slot_layers(&mut self, held: &Held) -> (Vec<SlotInk>, bool) {
+        let volume = self.doc.active_volume();
+        let own = volume.layers().active_id();
+        let mut made = false;
+        let mut on: Vec<(Metal, LayerId)> = vec![(Metal::No, own)];
+        for metal in [Metal::Flakes, Metal::Chrome] {
+            if !held.paints.iter().any(|paint| paint.metal == metal) {
+                continue;
+            }
+            let name = format!(
+                "Decal: {}, {}",
+                held.name,
+                if metal == Metal::Chrome { "chrome" } else { "metallic" }
+            );
+            let chrome = metal == Metal::Chrome;
+            let layers = self.doc.active_volume().layers();
+            let metas = layers.metas();
+            let start = layers.active();
+            // One of the layers over the decal's own, while they are the
+            // decal's.
+            let there = metas
+                .iter()
+                .skip(start + 1)
+                .take_while(|meta| meta.name.starts_with("Decal"))
+                .find(|meta| {
+                    meta.name == name
+                        && meta.metal
+                        && meta.chrome == chrome
+                        && meta.visible
+                        && !meta.locked
+                })
+                .map(|meta| meta.id);
+            let id = match there {
+                Some(id) => id,
+                None => {
+                    let volume = self.doc.active_volume_mut();
+                    match volume.add_layer(name, Blend::Normal) {
+                        Some(id) => {
+                            if let Some(at) = volume.layers().index_of(id) {
+                                let meta = volume.layers().metas()[at].clone();
+                                volume
+                                    .set_layer_meta(at, LayerMeta { metal: true, chrome, ..meta });
+                            }
+                            made = true;
+                            id
+                        }
+                        None => {
+                            self.status = format!(
+                                "a body holds {} layers at most: the metal went on as colour",
+                                hani_core::paint::layers::MAX_LAYERS
+                            );
+                            own
+                        }
+                    }
+                }
+            };
+            // Back to the decal's own, for the next to go over it.
+            let volume = self.doc.active_volume_mut();
+            if let Some(at) = volume.layers().index_of(own) {
+                volume.set_active_layer(at);
+            }
+            on.push((metal, id));
+        }
+        let inks = held
+            .paints
+            .iter()
+            .map(|paint| {
+                let layer = on
+                    .iter()
+                    .find(|(metal, _)| *metal == paint.metal)
+                    .map_or(own, |(_, layer)| *layer);
+                SlotInk { colour: paint.colour, layer }
+            })
+            .collect();
+        (inks, made)
+    }
+
+    /// What the stack was before a dab made any layer: for its entry.
+    pub(super) fn before_the_dab(&self) -> Before {
+        let layers = self.doc.active_volume().layers();
+        Before::Added(layers.metas(), layers.active_id())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A slot file reads back as it was written, and a line that is not one
+    /// is passed over.
+    #[test]
+    fn a_slot_file_reads_back_as_written() {
+        let picture = Arc::new(Picture::from_fn(8, 8, |u, _| {
+            if u < 0.5 { [200, 30, 35, 255] } else { [245, 245, 240, 255] }
+        }));
+        let mut held =
+            Held::new("Test".to_string(), picture.clone(), KeptAt::Own("Test".into()), "");
+        assert_eq!(written(&held), "", "a picture in its own colours wrote something");
+        held.paints[1] = SlotPaint { colour: [212, 175, 55], metal: Metal::Flakes };
+        held.paints[0] = SlotPaint { colour: [1, 2, 3], metal: Metal::Chrome };
+        let text =
+            format!("{}# a comment\n9 = #FFFFFF\n2 = nonsense\nx = #000000\n", written(&held));
+        let again = Held::new("Test".to_string(), picture, KeptAt::Own("Test".into()), &text);
+        assert_eq!(again.paints, held.paints);
+    }
+
+    /// A directory of the build's own for a test's files, emptied.
+    fn scratch(name: &str) -> PathBuf {
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-files")
+            .join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a directory for the test");
+        directory
+    }
+
+    /// A picture taken in, its slots given other paints, comes back from its
+    /// directory as it was left; put back in its own colours, its slot file
+    /// goes; and a directory with no slot files, as one from before slots,
+    /// is every picture in its own colours.
+    #[test]
+    fn the_slots_of_a_picture_taken_in_survive_their_file() {
+        let directory = scratch("decal-slots");
+        let image = image::RgbaImage::from_fn(16, 16, |x, _| {
+            image::Rgba(if x < 8 { [200, 30, 35, 255] } else { [245, 245, 240, 255] })
+        });
+        image.save(directory.join("Banner.png")).expect("the picture written");
+        let loaded = super::super::decal::load_all(directory.clone());
+        assert_eq!(loaded.len(), 1);
+        let mut held = loaded[0].clone();
+        assert_eq!(held.paints.len(), 2, "two flat colours are two slots");
+        assert!(held.as_filed(), "with no slot file it is not in its own colours");
+
+        held.paints[0] = SlotPaint { colour: [212, 175, 55], metal: Metal::Flakes };
+        keep_in(&held, &[], Some(&directory), None).expect("kept");
+        let again = super::super::decal::load_all(directory.clone());
+        assert_eq!(again[0].paints, held.paints, "the slots did not come back as left");
+
+        held.paints = own_paints(held.slots.as_deref());
+        keep_in(&held, &[], Some(&directory), None).expect("kept");
+        assert!(
+            !own_file(&directory, "Banner").exists(),
+            "a picture in its own colours kept a file"
+        );
+        assert!(super::super::decal::load_all(directory.clone())[0].as_filed());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// The slots of a picture that comes with the application go through
+    /// the settings file and come back, each picture's its own.
+    #[test]
+    fn the_slots_of_a_built_in_picture_survive_their_file() {
+        let directory = scratch("decal-slots-built-in");
+        let file = directory.join(BUILT_IN_FILE);
+        let built_ins: Vec<Held> = BuiltInPicture::ALL
+            .into_iter()
+            .map(|which| {
+                Held::new(
+                    which.label().into(),
+                    Arc::new(which.picture()),
+                    KeptAt::BuiltIn(which),
+                    "",
+                )
+            })
+            .collect();
+        let mut changed = built_ins.clone();
+        changed[2].paints[1] = SlotPaint { colour: [10, 200, 30], metal: Metal::Chrome };
+        keep_in(&changed[2], &changed, None, Some(&file)).expect("kept");
+        let text = std::fs::read_to_string(&file).expect("the file");
+        let kept = by_picture(&text);
+        for (each, wanted) in built_ins.iter().zip(&changed) {
+            let lines =
+                kept.iter().find(|(label, _)| *label == each.name).map_or("", |(_, l)| l.as_str());
+            let again =
+                Held::new(each.name.clone(), each.picture.clone(), each.kept.clone(), lines);
+            assert_eq!(again.paints, wanted.paints, "{}", each.name);
+        }
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+}
+
+/// The slots through the application: its messages and the pointer.
+#[cfg(test)]
+mod through_the_application {
+    use super::*;
+    use crate::message::{PaintTouch, PaintingMessage, PointerButton, PointerEvent, RackMessage};
+    use glam::{IVec3, Vec2};
+    use hani_core::paint::field::Rgba;
+    use iced::Vector;
+
+    const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
+    const CENTRE: Vector = Vector { x: 400.0, y: 300.0 };
+    const GREEN: [u8; 3] = [20, 200, 40];
+
+    fn update(app: &mut Hani, message: Message) {
+        drop(app.update(message));
+    }
+
+    fn app() -> Hani {
+        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
+        update(&mut app, Message::PaintTouchChosen(PaintTouch::Decal));
+        app
+    }
+
+    fn press(app: &mut Hani, to: Vector) {
+        update(
+            app,
+            Message::Pointer(PointerEvent::Pressed {
+                button: PointerButton::Left,
+                position: CENTRE,
+                size: SIZE,
+            }),
+        );
+        update(app, Message::Pointer(PointerEvent::Moved { position: to, size: SIZE }));
+    }
+
+    /// A star dragged 60 pixels wide from the middle of the view.
+    fn dab(app: &mut Hani) {
+        press(app, Vector { x: CENTRE.x + 60.0, y: CENTRE.y });
+        update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
+    }
+
+    /// Every voxel with paint seen on it, and what is seen there.
+    fn seen(app: &Hani) -> Vec<(IVec3, Rgba)> {
+        let volume = app.doc.active_volume();
+        let mut out = Vec::new();
+        for coord in volume.brick_coords() {
+            let origin = coord.origin();
+            for index in 0..32 * 32 * 32 {
+                let cell = origin + IVec3::new(index % 32, (index / 32) % 32, index / 1024);
+                let rgba = volume.display_paint().at(cell);
+                if rgba[3] > 0 {
+                    out.push((cell, rgba));
+                }
+            }
+        }
+        out
+    }
+
+    /// What is seen nearest the middle of the view: the middle of the dab.
+    fn at_the_middle(app: &Hani) -> (IVec3, Rgba) {
+        let point = app.surface_under(Vec2::new(CENTRE.x, CENTRE.y)).expect("the model");
+        let voxel = (point / app.doc.voxel_size()).round().as_ivec3();
+        seen(app)
+            .into_iter()
+            .min_by_key(|(cell, _)| (*cell - voxel).length_squared())
+            .expect("something painted")
+    }
+
+    /// A slot given the paint in hand is dabbed in it; *Reset* puts the
+    /// file's own back; and the preview while the dab is dragged is in the
+    /// slots' colours too.
+    #[test]
+    fn a_slot_given_the_paint_in_hand_lays_it() {
+        let mut app = app();
+        let star = app.painting.decal.held().slots.clone().expect("the star is slotted");
+        assert_eq!(star.colours[0], [245, 245, 240], "the star's first slot is its white");
+        update(&mut app, Message::Painting(PaintingMessage::Colour(GREEN)));
+        update(&mut app, Message::Decal(DecalMessage::SlotGiven(0)));
+        assert!(app.decal_swatches().is_some(), "a slotted picture shows no swatches");
+
+        press(&mut app, Vector { x: CENTRE.x + 60.0, y: CENTRE.y });
+        let gesture = app.painting.decal.gesture_preview();
+        assert!(
+            gesture.iter().any(|colour| colour[..3] == GREEN.map(|c| f32::from(c) / 255.0)),
+            "the preview is not in the slot's green"
+        );
+        update(&mut app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
+        assert_eq!(at_the_middle(&app).1[..3], GREEN, "the middle of the star is not green");
+        assert!(
+            seen(&app).iter().all(|(_, rgba)| rgba[..3] != [245, 245, 240]),
+            "the star's white was laid somewhere"
+        );
+
+        update(&mut app, Message::Undo);
+        update(&mut app, Message::Decal(DecalMessage::SlotsReset));
+        assert!(app.painting.decal.held().as_filed());
+        dab(&mut app);
+        assert_eq!(at_the_middle(&app).1[..3], [245, 245, 240], "Reset did not put the white back");
+    }
+
+    /// A slot given a metallic paint of the rack lays metal where it is and
+    /// not elsewhere, on a layer of its own over the decal's; the touch
+    /// stays the Decal's; one undo takes the dab and both layers back; and
+    /// the next dab lays on the same two.
+    #[test]
+    fn a_metallic_slot_lays_metal_there_and_not_elsewhere() {
+        let mut app = app();
+        let gold = crate::paint_index::index()
+            .iter()
+            .position(|paint| paint.kind == crate::paint_index::Kind::Metallic)
+            .expect("a metallic paint in the index");
+        update(&mut app, Message::Rack(RackMessage::Tried(gold)));
+        assert_eq!(app.touch.kind, PaintTouch::Decal, "taking up a paint left the Decal touch");
+        assert_eq!(app.painting.metal, Metal::Flakes);
+        assert!(app.doc.active_volume().layers().is_plain(), "taking up a paint made a layer");
+        let colour = app.painting.colour;
+        update(&mut app, Message::Decal(DecalMessage::SlotGiven(0)));
+        dab(&mut app);
+
+        let names: Vec<String> =
+            app.doc.active_volume().layers().metas().into_iter().map(|meta| meta.name).collect();
+        assert_eq!(names, ["Paint", "Decal: Star", "Decal: Star, metallic"]);
+        let volume = app.doc.active_volume();
+        let (middle, rgba) = at_the_middle(&app);
+        assert_eq!(rgba[..3], colour, "the middle of the star is not the metallic's colour");
+        assert!(volume.finish_at(middle).metal > 0.9, "the middle is not metal");
+        let (mut metal, mut outline) = (0, 0);
+        for (cell, rgba) in seen(&app) {
+            let finish = volume.finish_at(cell);
+            if rgba[..3] == [15, 15, 18] {
+                outline += 1;
+                assert!(finish.metal < 0.05, "the outline at {cell} is metal: {finish:?}");
+            }
+            // Nearly all metal, nearly all the metallic's colour: at the edge
+            // of the outline what is left of it is the outline's black.
+            if finish.metal > 0.95 {
+                metal += 1;
+                assert!(
+                    rgba[..3].iter().zip(colour).all(|(a, b)| a.abs_diff(b) <= 14),
+                    "metal at {cell} is {rgba:?}, not the metallic's {colour:?}"
+                );
+            }
+        }
+        assert!(metal > 50 && outline > 10, "{metal} metal and {outline} outline");
+
+        update(&mut app, Message::Undo);
+        assert!(
+            app.doc.active_volume().layers().is_plain(),
+            "the layers were not in the dab's undo"
+        );
+        assert!(seen(&app).is_empty(), "the undo left paint");
+        update(&mut app, Message::Redo);
+        dab(&mut app);
+        assert_eq!(app.doc.active_volume().layers().len(), 3, "a second dab made more layers");
+    }
+
+    /// A slot given chrome lays chrome, on a chrome layer, and a slot given
+    /// a metallic beside it lays flakes on a layer of its own.
+    #[test]
+    fn a_chrome_slot_lays_chrome_beside_a_metallic_one() {
+        let mut app = app();
+        update(&mut app, Message::Painting(PaintingMessage::Colour([200, 200, 205])));
+        app.painting.metal = Metal::Chrome;
+        update(&mut app, Message::Decal(DecalMessage::SlotGiven(0)));
+        update(&mut app, Message::Painting(PaintingMessage::Colour([212, 175, 55])));
+        app.painting.metal = Metal::Flakes;
+        update(&mut app, Message::Decal(DecalMessage::SlotGiven(1)));
+        assert!(app.decal_swatches().is_some());
+        dab(&mut app);
+        let metas = app.doc.active_volume().layers().metas();
+        let names: Vec<&str> = metas.iter().map(|meta| meta.name.as_str()).collect();
+        assert_eq!(names, ["Paint", "Decal: Star", "Decal: Star, chrome", "Decal: Star, metallic"]);
+        assert!(metas[2].metal && metas[2].chrome && metas[3].metal && !metas[3].chrome);
+        let (middle, _) = at_the_middle(&app);
+        let finish = app.doc.active_volume().finish_at(middle);
+        assert!(finish.metal > 0.9 && finish.flake < 0.05, "the middle is not chrome: {finish:?}");
+        let flakes = seen(&app)
+            .iter()
+            .filter(|(cell, _)| app.doc.active_volume().finish_at(*cell).flake > 0.9)
+            .count();
+        assert!(flakes > 10, "the outline is not a metallic's flakes: {flakes}");
+    }
+
+    /// A picture eight flat colours cannot stand for is not slotted, shows
+    /// no swatches, and is dabbed in its own colours as before.
+    #[test]
+    fn a_photograph_is_not_slotted_and_dabs_as_before() {
+        let mut app = app();
+        // Red across, green down, and blue round a ring: a colour no two
+        // of eight flat ones mix to at most of its pixels.
+        let picture = Arc::new(Picture::from_fn(64, 64, |u, v| {
+            let ring = (((u - 0.5).hypot(v - 0.5) * 20.0).sin() * 0.5 + 0.5) * 255.0;
+            [(u * 255.0) as u8, (v * 255.0) as u8, ring as u8, 255]
+        }));
+        update(
+            &mut app,
+            Message::Decal(DecalMessage::TakenIn(Some(Ok(("Photo".to_string(), picture.clone()))))),
+        );
+        assert!(app.painting.decal.held().slots.is_none(), "a photograph was slotted");
+        assert!(app.decal_swatches().is_none(), "a photograph shows swatches");
+        assert!(app.status.contains("own colours"), "{}", app.status);
+        dab(&mut app);
+        let painted = seen(&app);
+        let distinct: std::collections::BTreeSet<[u8; 3]> =
+            painted.iter().map(|(_, rgba)| [rgba[0], rgba[1], rgba[2]]).collect();
+        assert!(distinct.len() > 100, "a photograph laid {} colours", distinct.len());
+        let (_, middle) = at_the_middle(&app);
+        let wanted = picture.rgba[32 * 64 + 32];
+        assert!(
+            middle[..3].iter().zip(&wanted[..3]).all(|(a, b)| a.abs_diff(*b) <= 12),
+            "the middle is {middle:?} where the picture is {wanted:?}"
+        );
+    }
+}

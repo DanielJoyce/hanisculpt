@@ -41,6 +41,8 @@ mod airbrush;
 mod coats;
 // The Decal touch. See `app/decal.rs`.
 mod decal;
+// A decal's slots of colour. See `app/decal_slots.rs`.
+mod decal_slots;
 // The ring cut. See `app/ring_cut.rs`.
 mod ring_cut;
 // The hierarchy's Explode and Solo active. See `app/explode.rs`.

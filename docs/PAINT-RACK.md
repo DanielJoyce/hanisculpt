@@ -898,6 +898,144 @@ of a box is tinted and the face from the light is not.
 Not done: the preview of a smooth sponge is the same as of any other, its
 share being the coat it lays.
 
+### After use: a decal in slots of colour (2026-11-28, issue 216)
+
+Asked by the maintainer on 2026-11-28: "Decals should maybe support some
+kind of indexed color system so they can be recolored as necessary?", and
+then, to three questions: "Decals can stamp metallics, recolor before dab,
+8 is a good place to start." This is stage 1 of issue 216: recoloured
+before the dab.
+
+**A picture is read as slots** (`paint/decal_slots.rs` in the core): up
+to eight flat colours, and for each pixel which slot it is, how much of it
+there is (the picture's alpha), and on a soft edge between two colours
+which other slot it runs into and how far. So a soft edge stays soft
+whatever its two sides are given. The slots are the most common colour of
+the heaviest boxes of 8 levels a channel, taken one at a time, each the
+one that leaves the picture nearest to being stood for; a colour is stood
+for when a mix of two slots (or one alone) is within 0.05 of it in Oklab,
+and a colour with patches of the picture in it (a pixel whose four
+neighbours are its colour, 0.2% of the picture or more) must be within
+0.02 of one slot alone. So a purple band between a red and a blue is a
+slot of its own, and the soft edge between a red and a blue is a mix. A
+picture of eight flat colours or fewer comes back as exactly those, and
+the six that come with the application as drawn: the star white and
+black, the eye's white, iris, lid line and pupil, the roundel's three, and
+each stamp black and white.
+
+**A picture eight colours cannot stand for** is not slotted, shows no
+swatches, and is dabbed in its own colours as before. The measure is the
+share of the picture, by alpha, that its slots do not stand for; the
+threshold is 2.5%. Set from test pictures (`how_pictures_fit`, core,
+ignored):
+
+| Picture | Not stood for | Slots | Slotted |
+|---|---|---|---|
+| Each built-in, and eight flat bands with soft edges | 0% | 1 to 8 | yes |
+| A roundel drawn smooth by ImageMagick, and as JPEG at 85 and 60 | 0%, 0.6%, 1.7% | 3 | yes |
+| Text and a square, and as JPEG at 75 | 0%, 0.05% | 3 | yes |
+| ImageMagick's logo; two of Fedora's wallpapers, shrunk | 0.2%; 0.07%, 1.9% | 6; 4, 5 | yes |
+| ImageMagick's wizard (a cartoon shaded in gradients) | 2.6% | 4 | no |
+| A third wallpaper; a fourth | 3.2%; 9.2% | 4; 3 | no |
+| ImageMagick's rose (a photograph) | 5.4% | 8 | no |
+| Four photographs made in the test (each channel its own wander, and a grain) | 4.3% to 36% | 4 to 8 | no |
+| Plasma, and Netscape's palette | 56%, 91% | 8 | no |
+
+**The swatches.** The Decal touch's settings show the slots as swatches
+under Decal and Stamp, in their colours as set (a metal one with a sheen
+across it), and *Reset*. A swatch pressed takes the paint in hand: its
+colour, and its kind where that is metal. A rack paint is given by taking
+it up and pressing the swatch; in the Decal touch a paint taken up keeps
+the touch and the layer as they are (before, a wash or a contrast took the
+touch away, and a metallic made a metal layer). A wash, a contrast or a
+stain gives its colour and lays as plain colour, a decal being opaque
+print. A stamp is as it was: a stencil in the paint in hand.
+
+**The dab** lays each pixel in its slot's colour as set, and the preview
+while it is dragged shows the same colours (`Dab::shows_slots`).
+
+**Metal.** A slot given a metallic paint lays metal, and chrome lays
+chrome. Metal is a layer's, so the dab lays a metal slot's pixels on a
+layer over the decal's own, "Decal: Star, metallic" or "Decal: Star,
+chrome", made when it is needed and laid on again by the next dab of the
+same picture on the same decal layer while it is there, shown and
+unlocked (`Volume::dab_slots`). The layers are laid bottom to top so the
+stack put together is the picture: each takes its share over what the
+layers above it leave, so at a soft edge between a plain slot and a metal
+one the plain layer is whole under it and the metal over it is as much as
+the edge is metal. The layers made and the dab are one undo entry. No
+change to what a layer is was needed.
+
+**Kept.** A picture taken in keeps its slots beside it in `decals/`
+(`Banner.slots` for `Banner.png`, lines such as `2 = #D4AF37 metallic`),
+and the six that come with the application keep theirs in
+`decal-slots.conf` among the settings (`Star.2 = ...`). Only a slot that
+is not the file's own colour is written, so an old `decals/` folder with
+no slot files is every picture in its own colours, and *Reset* takes the
+file away. In a browser there is no directory, and they are kept for the
+session. The control for both files is the swatches and *Reset*.
+
+**Tested.** Properties: a picture of N flat colours, N from 1 to 8, in
+bands at any angle with soft edges up to 3 pixels and a soft rim or none,
+comes back as exactly those N slots, laid as filed is the picture to 2
+levels, and each pixel's coverage is the picture's alpha; the slots are
+the same with the picture flipped or turned a quarter, which visits its
+pixels in another order. Worked: the six built-in pictures; a grainy
+picture of flat colours (as a JPEG is) still three slots; a photograph is
+not slotted; a colour between two others is a slot of its own; a slot
+recoloured changes its pixels and no others; a slotted dab laid as filed
+is the dab of the picture to 2 levels a channel; a metal slot lays metal
+there and not elsewhere, and one undo takes both layers' paint. The
+application by its messages and the pointer: a slot given the paint in
+hand is dabbed in it, and its preview is; *Reset*; a metallic rack paint
+given to a slot keeps the Decal touch, lays metal where the slot is and
+not on the outline, one undo takes the dab and both layers, a second dab
+lays on the same two; chrome beside a metallic, each on its own layer; a
+photograph is not slotted and dabs in its own colours; the slots of a
+picture taken in and of a built-in one survive their files.
+
+**Looked at** offscreen (`pictures_of_decal_slots`, `hani-gpu`, ignored):
+the six built-in pictures in their own colours and with their slots given
+others; a star with a metallic slot (flakes) and a roundel with a chrome
+ring and a metallic middle; a picture whose red runs into white over a
+quarter of it, close in, before and after the red is given a blue, the
+ramp the same.
+
+**What it costs.** `what_a_decal_costs` (application, release, ignored)
+on the build machine, with the star in its slots as filed and with its
+white given a metallic. Other sessions' builds and tests held the load
+average near 40 on its twelve cores the whole time, so the old build and
+the new were run in turn three times, and the middle of the three is
+given; before the change, on the same machine nearly idle that morning,
+a move was 2.3 to 5.1 ms and a release 4.1 to 33 ms.
+
+| A decal across | A move, before | After | Release, before | After | After, a metallic slot |
+|---|---|---|---|---|---|
+| 4.5 mm | 25.5 ms | 26.3 ms | 23.8 ms | 21.2 ms | 21.3 ms |
+| 11 mm | 25.5 ms | 28.5 ms | 38.7 ms | 28.6 ms | 47.0 ms |
+| 21 mm | 30.9 ms | 26.9 ms | 51.8 ms | 45.8 ms | 55.1 ms |
+| 41 mm | 49.7 ms | 35.9 ms | 110.4 ms | 97.8 ms | 169.9 ms |
+
+Under that load no difference between before and after can be told from
+the spread of the runs (a run differed from the next by up to three
+times). A dab with a metallic slot walks the picture once a layer it lays
+on, and is the dearer by about half at 41 mm. Reading a picture into
+slots (`how_pictures_fit`, core, release, the same load): 0.3 to 0.8 ms
+for each built-in picture, under 9 ms for the bands, 10 to 32 ms for a
+64 pixel photograph, 69 ms for a roundel 1024 pixels square and 317 ms
+for a photograph 1024 square. It is done once for each picture, as the
+application starts and as a picture is taken in.
+
+**Not done.** Stage 2 of issue 216: a decal kept live, so that it can be
+recoloured, moved or resized after it is dabbed; today it is paint on a
+layer once dabbed. An indexed PNG's own palette is not read as its slots
+(its colours are gathered as any picture's are). A stamp in a metallic
+paint lays plain colour, as before. A picture shaded in smooth gradients
+is often slotted (its ramps are mixes of two slots), and recoloured its
+ramps follow the slots; one with more is not, and is dabbed in its own
+colours. The shared library of pictures (issue 215) is not started: a
+picture and its slot file stay in `decals/`.
+
 ## 7. One-click coats
 
 Each is a small card (its few settings and a live preview on the model)

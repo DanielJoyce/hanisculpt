@@ -5158,3 +5158,176 @@ fn pictures_of_sparkle_sizes() {
         }
     }
 }
+
+// Decals in slots of colour, 2026-11-28 (issue 216). Asked for by the
+// maintainer: "Decals should maybe support some kind of indexed color
+// system so they can be recolored as necessary?", and "Decals can stamp
+// metallics, recolor before dab, 8 is a good place to start."
+
+/// What each slot of a decal is given in [`decal_ball`]: its colour, and
+/// whether it is plain, metallic or chrome.
+type SlotGiven = ([u8; 3], Option<bool>);
+
+/// The ball with `pictures` dabbed on it along `toward`, each at its offset
+/// across the view (in millimetres) and its size, in its slots as `given`
+/// says (`None` for the file's own colours), each picture on its own decal
+/// layer with a metal layer over it for each metal a slot is given, as the
+/// application lays them (`app/decal_slots.rs`).
+fn decal_ball(
+    toward: Vec3,
+    pictures: &[(hani_core::paint::decal::Picture, glam::Vec2, f32, Vec<Option<SlotGiven>>)],
+    soft: f32,
+) -> Volume {
+    use hani_core::paint::decal::Dab;
+    use hani_core::paint::decal_slots::{SlotInk, Slots};
+    use hani_core::paint::layers::{Blend, LayerMeta};
+    let mut volume = smooth_ball();
+    let along = -toward.normalize();
+    let right = Vec3::Y.cross(-along).normalize();
+    let up = (-along).cross(right).normalize();
+    for (index, (picture, offset, size, given)) in pictures.iter().enumerate() {
+        let slots = Slots::read(picture).expect("a picture of flat colours");
+        let own = volume.add_layer(format!("Decal {index}"), Blend::Normal).expect("room");
+        let mut inks: Vec<SlotInk> =
+            slots.colours.iter().map(|colour| SlotInk { colour: *colour, layer: own }).collect();
+        for (chrome, name) in [(false, "metallic"), (true, "chrome")] {
+            if !given.iter().any(|slot| slot.is_some_and(|(_, metal)| metal == Some(chrome))) {
+                continue;
+            }
+            let id =
+                volume.add_layer(format!("Decal {index}, {name}"), Blend::Normal).expect("room");
+            let at = volume.layers().index_of(id).expect("there");
+            let meta = volume.layers().metas()[at].clone();
+            volume.set_layer_meta(at, LayerMeta { metal: true, chrome, ..meta });
+            volume.set_active_layer(volume.layers().index_of(own).expect("there"));
+            for (ink, slot) in inks.iter_mut().zip(given) {
+                if let Some((_, Some(metal))) = slot
+                    && *metal == chrome
+                {
+                    ink.layer = id;
+                }
+            }
+        }
+        for (ink, slot) in inks.iter_mut().zip(given) {
+            if let Some((colour, _)) = slot {
+                ink.colour = *colour;
+            }
+        }
+        // Where the view through the offset meets the ball.
+        let across = right * offset.x + up * offset.y;
+        let at = (across - along * (MODEL_RADIUS * MODEL_RADIUS - across.length_squared()).sqrt())
+            .normalize()
+            * MODEL_RADIUS;
+        let dab = Dab { at, along, right, up, size: *size, turn: 0.0, soft, stamp: None };
+        volume.begin_stroke();
+        volume.dab_slots(&slots, &inks, &dab);
+        drop(volume.end_stroke());
+        // The next picture's layer over this one's.
+        let top = volume.layers().len() - 1;
+        volume.set_active_layer(top);
+    }
+    volume
+}
+
+/// The six pictures that come with the application, dabbed on the ball in
+/// their own colours and with their slots given others; a star with a
+/// metallic slot and a roundel with a chrome one; and a soft-edged picture
+/// close in on its edge, in its own colours and recoloured. Written where
+/// `HANI_DUMP_FRAMES` says as `decal-slots-*`. An instrument to look at,
+/// not a claim.
+#[test]
+#[ignore = "pictures to look at, run by hand with HANI_DUMP_FRAMES set"]
+fn pictures_of_decal_slots() {
+    use glam::Vec2;
+    use hani_core::paint::decal::{BuiltInPicture, Picture};
+    let Some(mut harness) = Harness::new() else {
+        return;
+    };
+    let toward = turned(0.0).normalize();
+    let whole = looking(toward, Vec3::ZERO, MODEL_RADIUS * 3.0);
+    let places = [
+        Vec2::new(-15.0, 8.0),
+        Vec2::new(0.0, 8.0),
+        Vec2::new(15.0, 8.0),
+        Vec2::new(-15.0, -8.0),
+        Vec2::new(0.0, -8.0),
+        Vec2::new(15.0, -8.0),
+    ];
+    // Each picture's slots given others: the star yellow on blue, the eye a
+    // cat's, the roundel in another air force's, and the stamps as decals
+    // in yellow and black, in greens, and in red on white.
+    let changed: [Vec<Option<SlotGiven>>; 6] = [
+        vec![Some(([240, 200, 40], None)), Some(([20, 40, 120], None))],
+        vec![None, Some(([230, 170, 20], None)), None, None],
+        vec![Some(([20, 110, 50], None)), None, Some(([240, 200, 40], None))],
+        vec![Some(([30, 30, 30], None)), Some(([240, 190, 20], None))],
+        vec![Some(([60, 80, 40], None)), Some(([140, 150, 90], None))],
+        vec![Some(([200, 30, 35], None)), None],
+    ];
+    for (name, given) in [("own", None), ("changed", Some(&changed))] {
+        let pictures: Vec<_> = BuiltInPicture::ALL
+            .iter()
+            .zip(places)
+            .enumerate()
+            .map(|(at, (which, place))| {
+                let slots = given.map_or_else(Vec::new, |given| given[at].clone());
+                (which.picture(), place, 13.0, slots)
+            })
+            .collect();
+        let frame =
+            lit_frame(&mut harness, decal_ball(toward, &pictures, 0.0), whole, finish_rig(), false);
+        dump(&format!("decal-slots-built-in-{name}"), &frame);
+    }
+
+    // Metal: the star's white given a gold metallic, and the roundel's
+    // white given chrome and its red a gold metallic.
+    let metal = vec![
+        (
+            BuiltInPicture::Star.picture(),
+            Vec2::new(-11.0, 0.0),
+            20.0,
+            vec![Some(([212, 175, 55], Some(false))), None],
+        ),
+        (
+            BuiltInPicture::Roundel.picture(),
+            Vec2::new(11.0, 0.0),
+            20.0,
+            vec![None, Some(([200, 200, 205], Some(true))), Some(([212, 175, 55], Some(false)))],
+        ),
+    ];
+    for (view, camera) in [
+        ("ball", whole),
+        (
+            "close",
+            looking(toward, toward.normalize() * MODEL_RADIUS + Vec3::new(-9.0, 0.0, 0.0), 30.0),
+        ),
+    ] {
+        let frame =
+            lit_frame(&mut harness, decal_ball(toward, &metal, 0.0), camera, finish_rig(), false);
+        dump(&format!("decal-slots-metal-{view}"), &frame);
+    }
+
+    // A soft edge, close up: two colours running into each other over a
+    // quarter of the picture, and its rim fading out, in its own colours
+    // and with the red given a blue.
+    let soft = Picture::from_fn(64, 64, |u, v| {
+        let t = ((u - 0.5) * 4.0 + 0.5).clamp(0.0, 1.0);
+        let (a, b) = ([200.0, 30.0, 35.0], [245.0, 245.0, 240.0]);
+        let mixed: [u8; 3] = std::array::from_fn(|c| (a[c] + (b[c] - a[c]) * t).round() as u8);
+        let r = (u - 0.5).hypot(v - 0.5);
+        let alpha = ((0.48 - r) / 0.08).clamp(0.0, 1.0);
+        [mixed[0], mixed[1], mixed[2], (alpha * 255.0).round() as u8]
+    });
+    let edge = toward.normalize() * MODEL_RADIUS;
+    let close = looking(toward, edge, 14.0);
+    let slots = hani_core::paint::decal_slots::Slots::read(&soft).expect("slotted");
+    let red = slots.colours.iter().position(|c| *c == [200, 30, 35]).expect("a red slot");
+    let mut recoloured = vec![None; slots.colours.len()];
+    recoloured[red] = Some(([30, 60, 170], None));
+    for (name, given) in [("own", vec![]), ("recoloured", recoloured)] {
+        let pictures = vec![(soft.clone(), Vec2::ZERO, 16.0, given)];
+        let frame =
+            lit_frame(&mut harness, decal_ball(toward, &pictures, 0.0), close, finish_rig(), false);
+        dump(&format!("decal-slots-soft-edge-{name}"), &frame);
+    }
+}
