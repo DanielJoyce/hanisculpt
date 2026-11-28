@@ -299,10 +299,9 @@ impl FarField {
             }
             let at = self.blocks.index[block] as usize;
             let origin = *block * BLOCK;
-            for index in 0..BLOCK_NODES {
+            for (index, &held) in nearest[from].iter().enumerate() {
                 let here = (origin + unlocal(index)).as_vec3() * self.spacing;
                 if written.holds(here) {
-                    let held = nearest[from][index];
                     self.nearest[at][index] = if held == NONE { NONE } else { held + offset };
                 }
             }
