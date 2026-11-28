@@ -794,6 +794,11 @@ pub struct Hani {
     /// The Preferences card is up: the pen, the SpaceMouse and how the
     /// application behaves, out of the panel. See `docs/WORKSPACES.md`.
     preferences: bool,
+    /// When each of the SpaceMouse's buttons was last pressed while
+    /// Preferences was up: its row there is lit for a moment, so that which
+    /// button is which is seen, and what it is set to do is not done.
+    /// Asked for by the maintainer on 2026-11-28.
+    puck_pressed: [Option<Instant>; crate::spacemouse::BUTTON_COUNT],
     /// The palette's brush that was in hand when the rail went to Move or
     /// Paint, for its Brush button to come back to. See `app/rail.rs`.
     rail_last_brush: Option<usize>,
@@ -1211,6 +1216,10 @@ struct RowDrag {
     from: Option<f32>,
     travelled: bool,
 }
+
+/// How long a button's row in Preferences stays lit after the button is
+/// pressed there.
+const BUTTON_LIT: std::time::Duration = std::time::Duration::from_millis(900);
 
 /// How far the pointer travels from where it was first heard after a press
 /// on a row before the press is a drag, in logical pixels down the list.
@@ -2330,6 +2339,7 @@ impl Hani {
             soft_drag: Default::default(),
             welcome: false,
             preferences: false,
+            puck_pressed: [None; crate::spacemouse::BUTTON_COUNT],
             rail_last_brush: None,
             desk: workspace::Desk::default(),
             keeping: false,

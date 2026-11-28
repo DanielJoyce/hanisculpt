@@ -486,6 +486,8 @@ impl Hani {
             0..=4 => vec![&offered[..]],
             _ => offered.chunks(3).collect(),
         };
+        // What is lit follows the layer as well as the touch chosen.
+        let in_hand = self.touch_in_hand();
         let mut picker = column![].spacing(theme::S1);
         for line in rows {
             let kinds = line.iter().fold(row![].spacing(theme::S1), |assembled, kind| {
@@ -495,7 +497,7 @@ impl Hani {
                         // the padding: in four equal buttons, seen on a
                         // screen, "Drybrush" ran into its own edge.
                         .width(Length::FillPortion(kind.label().len() as u16 + 2))
-                        .style(if *kind == self.touch.kind {
+                        .style(if *kind == in_hand {
                             theme::tool_button_active
                         } else {
                             theme::tool_button
@@ -510,7 +512,7 @@ impl Hani {
             return picker.into();
         }
         let changed = |setting: TouchSetting| Message::PaintTouchChanged(setting);
-        match self.touch.kind {
+        match in_hand {
             PaintTouch::Loaded => {}
             // How they pool, the same setting as LAYERS's and Preferences'.
             PaintTouch::Wash | PaintTouch::Contrast => picker = picker.push(self.pooling_numbers()),
