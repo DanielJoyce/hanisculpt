@@ -417,12 +417,14 @@ proptest! {
     }
 }
 
-/// A metal layer's paint has the metallic finish where it is on top: a
-/// plain coat over it takes the finish away, and a varnish over that gives
-/// its own. The flag goes through the file.
+/// A metal layer's paint is metal where it is on top, and as much of it as
+/// what is over it leaves: a plain coat over it covers the metal by its
+/// coverage, a whole one entirely, and a varnish over that gives its own
+/// clear coat. The flag goes through the file.
 #[test]
 fn a_metal_layer_is_metallic_where_it_is_on_top() {
     use crate::paint::Finish;
+    use crate::paint::finish::FinishAmounts;
     let mut volume = ball();
     coat(&mut volume, RED);
     volume.add_layer("Gold", Blend::Normal).expect("room");
@@ -430,24 +432,154 @@ fn a_metal_layer_is_metallic_where_it_is_on_top() {
     volume.set_layer_meta(1, LayerMeta { metal: true, ..meta });
     coat(&mut volume, [200, 160, 40, 255]);
     drained(&mut volume);
-    assert_eq!(volume.finish_at(ON), Finish::Metallic.code());
+    assert_eq!(volume.finish_at(ON), FinishAmounts::pure(Finish::Metallic));
 
     volume.add_layer("Over", Blend::Normal).expect("room");
     coat(&mut volume, [20, 40, 210, 100]);
     drained(&mut volume);
-    assert_eq!(volume.finish_at(ON), Finish::Metallic.code(), "less than half a coat over it");
+    let under = volume.finish_at(ON);
+    let left = 1.0 - 100.0 / 255.0;
+    assert!((under.metal - left).abs() <= 1.0 / 255.0, "under part of a coat: {under:?}");
+    assert_eq!(under.flake, under.metal, "a coat over it took more flake than metal");
     coat(&mut volume, [20, 40, 210, 255]);
     drained(&mut volume);
-    assert_eq!(volume.finish_at(ON), 0, "a full coat over the metal left it metallic");
+    assert!(volume.finish_at(ON).is_none(), "a full coat over the metal left it metallic");
 
     volume.add_layer("Varnish", Blend::Varnish).expect("room");
     coat(&mut volume, [Finish::Gloss.code(), 0, 0, 255]);
     drained(&mut volume);
-    assert_eq!(volume.finish_at(ON), Finish::Gloss.code());
+    assert_eq!(volume.finish_at(ON).to_bytes(), FinishAmounts::pure(Finish::Gloss).to_bytes());
 
     let bytes = super::layer_file::encode(&[Some(volume.layer_state())]).expect("a section");
     let back = super::layer_file::decode(&bytes, 1).expect("it reads");
     assert!(back[0].as_ref().expect("a stack").metas[1].metal, "the metal flag was lost");
+}
+
+/// A metal feathered into paint reaches the mesh as a ramp: some vertices
+/// are part metal, and no triangle's corners differ by much more than the
+/// ramp climbs across one. Until 2026-11-28 a vertex took its voxel's code,
+/// and every triangle on the line where the coverage passed half a coat
+/// had one corner metal and another not.
+#[test]
+fn a_feathered_metal_reaches_the_mesh_as_a_ramp() {
+    use crate::mesh::{BrickMesh, MeshScratch};
+    // Over eight voxels, by a smooth step whose steepest is half as steep
+    // again as the straight line.
+    let width = 8.0;
+    let mut volume = ball();
+    coat(&mut volume, RED);
+    volume.add_layer("Gold", Blend::Normal).expect("room");
+    let meta = volume.layers().metas()[1].clone();
+    volume.set_layer_meta(1, LayerMeta { metal: true, ..meta });
+    volume.edit_paint(IVec3::splat(-20), IVec3::splat(20), |_, at, _, _| {
+        let t = (at.dot(Vec3::new(1.0, 0.4, 0.2).normalize()) / width + 0.5).clamp(0.0, 1.0);
+        [200, 160, 40, (t * t * (3.0 - 2.0 * t) * 255.0).round() as u8]
+    });
+    drained(&mut volume);
+    let (mut scratch, mut mesh) = (MeshScratch::default(), BrickMesh::default());
+    let (mut part, mut worst, mut triangles) = (0, 0.0f32, 0);
+    for coord in volume.brick_coords() {
+        volume.mesh_brick(coord, &mut scratch, &mut mesh);
+        if mesh.vertices.is_empty() {
+            continue;
+        }
+        assert_eq!(mesh.finish.len(), mesh.vertices.len(), "a finish for each vertex");
+        let metal = |at: u32| f32::from(mesh.finish[at as usize][0]) / 255.0;
+        part +=
+            (0..mesh.vertices.len() as u32).filter(|at| (0.1..0.9).contains(&metal(*at))).count();
+        for triangle in mesh.indices.as_chunks::<3>().0 {
+            let corners = triangle.map(metal);
+            let most = corners.iter().copied().fold(0.0, f32::max);
+            let least = corners.iter().copied().fold(1.0, f32::min);
+            worst = worst.max(most - least);
+            triangles += 1;
+        }
+    }
+    // A triangle is at most a cell's diagonal across, the square root of
+    // three voxels, over which the smooth step climbs at most 1.5 / width
+    // a voxel.
+    let most = 3f32.sqrt() * 1.5 / width;
+    assert!(triangles > 1000, "only {triangles} triangles");
+    assert!(part > 50, "only {part} vertices are part metal");
+    assert!(worst <= most + 2.0 / 255.0, "a triangle's corners differ by {worst} of metal");
+}
+
+/// What putting the whole stack together costs on a ball, by what is in
+/// the stack: every brick with paint in it put together again, as a
+/// change to the stack does and as each stamp does for the bricks it
+/// touches. A measurement, run by hand in release: `cargo test --release
+/// -p hani-core -- --ignored what_putting_the_layers_together_costs
+/// --nocapture`.
+#[test]
+#[ignore = "a measurement, not a claim: run by hand, in release"]
+fn what_putting_the_layers_together_costs() {
+    use crate::paint::Finish;
+    // Each layer over the red: its blend, whether it is metal, its paint.
+    type Stack<'a> = &'a [(Blend, bool, Rgba)];
+    let stacks: [(&str, Stack); 4] = [
+        ("paint, half a coat over it", &[(Blend::Normal, false, [20, 40, 210, 128])]),
+        (
+            "and a gloss varnish over all",
+            &[(Blend::Normal, false, [20, 40, 210, 128]), (Blend::Varnish, false, [3, 0, 0, 255])],
+        ),
+        (
+            "a metal, half a coat of glaze over it",
+            &[
+                (Blend::Normal, true, [200, 160, 40, 255]),
+                (Blend::Glaze, false, [20, 40, 210, 128]),
+            ],
+        ),
+        (
+            "and a gloss varnish over all",
+            &[
+                (Blend::Normal, true, [200, 160, 40, 255]),
+                (Blend::Glaze, false, [20, 40, 210, 128]),
+                (Blend::Varnish, false, [3, 0, 0, 255]),
+            ],
+        ),
+    ];
+    assert_eq!(Finish::Gloss.code(), 3);
+    for (name, layers) in stacks {
+        let mut volume = Volume::new(0.25);
+        volume.seed_sphere(Vec3::ZERO, 12.0);
+        let paint = |volume: &mut Volume, rgba: Rgba| {
+            volume.edit_paint(IVec3::splat(-60), IVec3::splat(60), |_, _, _, _| rgba);
+        };
+        paint(&mut volume, RED);
+        for (index, (blend, metal, rgba)) in layers.iter().enumerate() {
+            volume.add_layer("Layer", *blend).expect("room");
+            let meta = volume.layers().metas()[index + 1].clone();
+            volume.set_layer_meta(index + 1, LayerMeta { metal: *metal, ..meta });
+            paint(&mut volume, *rgba);
+        }
+        drained(&mut volume);
+        let mut times = Vec::new();
+        for _ in 0..15 {
+            volume.restack();
+            let started = web_time::Instant::now();
+            drained(&mut volume);
+            times.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        times.sort_by(f64::total_cmp);
+        // And meshing every brick, which reads the paint and the finish at
+        // each vertex.
+        let (mut scratch, mut mesh) =
+            (crate::mesh::MeshScratch::default(), crate::mesh::BrickMesh::default());
+        let coords: Vec<_> = volume.brick_coords().collect();
+        let mut meshing = Vec::new();
+        for _ in 0..7 {
+            let started = web_time::Instant::now();
+            for coord in &coords {
+                volume.mesh_brick(*coord, &mut scratch, &mut mesh);
+            }
+            meshing.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        meshing.sort_by(f64::total_cmp);
+        eprintln!(
+            "{name}: median {:.1} ms, least {:.1} ms; meshing median {:.1} ms, least {:.1} ms",
+            times[7], times[0], meshing[3], meshing[0]
+        );
+    }
 }
 
 /// A chrome layer is a metal layer whose finish is chrome: where its paint
@@ -456,18 +588,19 @@ fn a_metal_layer_is_metallic_where_it_is_on_top() {
 #[test]
 fn a_chrome_layer_is_chrome_where_it_is_on_top() {
     use crate::paint::Finish;
+    use crate::paint::finish::FinishAmounts;
     let mut volume = ball();
     volume.add_layer("Mirror", Blend::Normal).expect("room");
     let meta = volume.layers().metas()[1].clone();
     volume.set_layer_meta(1, LayerMeta { metal: true, chrome: true, ..meta.clone() });
     coat(&mut volume, [210, 210, 220, 255]);
     drained(&mut volume);
-    assert_eq!(volume.finish_at(ON), Finish::Chrome.code());
+    assert_eq!(volume.finish_at(ON), FinishAmounts::pure(Finish::Chrome));
     volume.set_layer_meta(1, LayerMeta { metal: true, chrome: false, ..meta.clone() });
     drained(&mut volume);
-    assert_eq!(volume.finish_at(ON), Finish::Metallic.code());
+    assert_eq!(volume.finish_at(ON), FinishAmounts::pure(Finish::Metallic));
     // Chrome means nothing without metal.
     volume.set_layer_meta(1, LayerMeta { metal: false, chrome: true, ..meta });
     drained(&mut volume);
-    assert_eq!(volume.finish_at(ON), 0);
+    assert!(volume.finish_at(ON).is_none());
 }

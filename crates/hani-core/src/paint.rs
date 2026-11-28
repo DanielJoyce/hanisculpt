@@ -70,6 +70,7 @@ pub mod decal;
 pub mod field;
 pub mod file;
 pub mod fill;
+pub mod finish;
 pub mod layer_file;
 #[cfg(test)]
 mod layer_tests;
@@ -92,7 +93,8 @@ pub const MAX_PAINTS: usize = 63;
 
 /// How glossy a paint is. A varnish layer's finish is drawn and exported
 /// (`paint/layers.rs`, stage 6 of `docs/PAINT-RACK.md`); a slot paint's is
-/// saved and not drawn yet.
+/// saved and not drawn yet. Where the stack's layers meet, the surface's
+/// finish is a blend of these, as amounts: [`finish::FinishAmounts`].
 ///
 /// Each is a surface in the viewport's one shading model
 /// (`hani_gpu::lights`): a roughness and a metalness, by

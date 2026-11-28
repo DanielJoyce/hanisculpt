@@ -446,6 +446,91 @@ impl PaintField {
         }
     }
 
+    /// The paint at each of `cells`, blended from the eight voxels at the
+    /// corners of the cell by where the vertex is in it, `within` (each
+    /// 0..=1 from the cell's lowest corner), and by their coverage: what a
+    /// vertex is drawn with.
+    ///
+    /// [`PaintField::rgba_blended_at_cells`] weighs the eight alike, which
+    /// is the paint at the cell's middle. A vertex is anywhere in its cell,
+    /// so across a soft edge each one read the paint up to half a voxel
+    /// from where it is, the next one off by another amount, and the edge
+    /// drawn wandered either side of where it was laid by up to half a
+    /// voxel, a scallop a voxel long: seen close in on 2026-11-28, beside
+    /// the finish's staircase (`paint/finish.rs`). Weighed by where the
+    /// vertex is, a ramp laid across the lattice is drawn as a ramp.
+    ///
+    /// Two bricks that share a seam vertex work out the same place for it,
+    /// near enough: the cell is the same by construction, and a difference
+    /// in the last bit of a position is a difference in the last bit of a
+    /// weight, never a different paint.
+    #[debug_ensures(out.len() == old(out.len()) + cells.len(), "one paint for each cell")]
+    pub(crate) fn rgba_weighted_at_cells(
+        &self,
+        coord: BrickCoord,
+        cells: &[IVec3],
+        within: &[Vec3],
+        out: &mut Vec<Rgba>,
+    ) {
+        debug_assert_eq!(cells.len(), within.len(), "a place in its cell for each cell");
+        if self.bricks.is_empty() {
+            out.resize(out.len() + cells.len(), BARE);
+            return;
+        }
+        out.reserve(cells.len());
+        let mut at = within.iter();
+        self.corners_at_cells(coord, cells, |corners| {
+            let weights = corner_weights(at.next().copied().unwrap_or(Vec3::splat(0.5)));
+            let mut sum = [0.0_f32; 3];
+            let mut cover = 0.0_f32;
+            for ([r, g, b, a], weight) in corners.into_iter().zip(weights) {
+                let a = f32::from(a) * weight;
+                sum[0] += f32::from(r) * a;
+                sum[1] += f32::from(g) * a;
+                sum[2] += f32::from(b) * a;
+                cover += a;
+            }
+            let coverage = cover.round().clamp(0.0, 255.0) as u8;
+            if coverage == 0 {
+                out.push(BARE);
+                return;
+            }
+            let colour = |channel: f32| (channel / cover).round().clamp(0.0, 255.0) as u8;
+            out.push([colour(sum[0]), colour(sum[1]), colour(sum[2]), coverage]);
+        });
+    }
+
+    /// What the field holds at the eight corners of each of `cells`, in
+    /// order, handed to `each` a cell at a time: for a reader that blends
+    /// them its own way (the finish, `paint/finish.rs`). Four noughts each
+    /// for a field with nothing in it.
+    pub(crate) fn corners_at_cells(
+        &self,
+        coord: BrickCoord,
+        cells: &[IVec3],
+        mut each: impl FnMut([Rgba; 8]),
+    ) {
+        if self.bricks.is_empty() {
+            cells.iter().for_each(|_| each([BARE; 8]));
+            return;
+        }
+        let slab = self.slab(coord);
+        let origin = coord.origin();
+        let dim = BRICK_DIM as i32;
+        for cell in cells {
+            each(std::array::from_fn(|corner| {
+                let corner = corner as i32;
+                let at = *cell + IVec3::new(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
+                let local = at - origin;
+                if local.min_element() >= 0 && local.max_element() < dim {
+                    slab.rgba_at(brick_index(local.x as usize, local.y as usize, local.z as usize))
+                } else {
+                    self.at(at)
+                }
+            }));
+        }
+    }
+
     #[debug_ensures(
         self.bricks.values().all(|brick| *brick != PaintBrick::Uniform(BARE)),
         "a brick of nothing is no brick"
@@ -706,6 +791,18 @@ impl PaintField {
         self.touch();
         self.bricks.insert(coord, brick);
     }
+}
+
+/// The trilinear weights of a cell's eight corners, in the order
+/// [`PaintField::corners_at_cells`] hands them (x fastest), for a point
+/// `within` the cell, each 0..=1 from its lowest corner. They add to one.
+pub(crate) fn corner_weights(within: Vec3) -> [f32; 8] {
+    let f = within.clamp(Vec3::ZERO, Vec3::ONE);
+    std::array::from_fn(|corner| {
+        let pick =
+            |bit: usize, share: f32| if corner >> bit & 1 == 1 { share } else { 1.0 - share };
+        pick(0, f.x) * pick(1, f.y) * pick(2, f.z)
+    })
 }
 
 pub(crate) fn bricks_between(low: IVec3, high: IVec3) -> impl Iterator<Item = BrickCoord> {
@@ -1978,7 +2075,8 @@ mod tests {
     }
 
     /// A mesh carries, for each vertex, the paint of its cell's eight
-    /// corners blended by their coverage: away from a boundary that is the
+    /// corners blended by where the vertex is in the cell and by their
+    /// coverage: away from a boundary that is the
     /// paint there, at one a mix of the two and not one or the other. And a
     /// run of bare for a body nobody painted.
     #[test]
@@ -1993,7 +2091,9 @@ mod tests {
             assert_eq!(mesh.paint.len(), mesh.vertices.len());
             for (vertex, (cell, paint)) in mesh.cells.iter().zip(&mesh.paint).enumerate() {
                 let mut alone = Vec::new();
-                volume.paint().rgba_blended_at_cells(coord, &[*cell], &mut alone);
+                let at = Vec3::from_array(mesh.vertices[vertex].position) / volume.voxel_size();
+                let within = (at - cell.as_vec3()).clamp(Vec3::ZERO, Vec3::ONE);
+                volume.paint().rgba_weighted_at_cells(coord, &[*cell], &[within], &mut alone);
                 assert_eq!(*paint, alone[0], "vertex {vertex} of {coord:?}");
                 let x = mesh.vertices[vertex].position[0];
                 if x.abs() > 2.0 {

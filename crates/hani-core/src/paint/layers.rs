@@ -169,6 +169,21 @@ impl Blend {
         }
     }
 
+    /// How much of what is under it a full coat of this blend hides where
+    /// the surface is `crease` (-1 an edge to 1 shut in), 0..=1: a film's
+    /// `hidden` (see `Film`), all of it for a Normal coat, none for a
+    /// Multiply, a Screen or a varnish, which lay no pigment that hides.
+    /// What the finish under a layer is let through by
+    /// ([`crate::paint::finish`]).
+    #[debug_ensures((0.0..=1.0).contains(&ret))]
+    pub(crate) fn hides(self, crease: f32) -> f32 {
+        match (self, self.film()) {
+            (_, Some(film)) => 1.0 - (1.0 - film.body).powf(film.thickness(crease)),
+            (Blend::Normal, None) => 1.0,
+            _ => 0.0,
+        }
+    }
+
     /// The colour this blend moves toward, from the layer's colour and what
     /// is visible under it, both 0..=1, for a blend that is not a film.
     fn target(self, colour: [f32; 3], under: [f32; 3]) -> [f32; 3] {
@@ -357,8 +372,10 @@ pub struct Layers {
     next_id: LayerId,
     /// The stack put together. Empty while the stack is plain.
     composite: PaintField,
-    /// The finish of each voxel: the top shown varnish over it, as its red.
-    /// Empty while no varnish is shown.
+    /// The finish of each voxel, as amounts put together up the stack
+    /// ([`crate::paint::finish::FinishAmounts::to_bytes`]). Empty while no
+    /// varnish or metal is shown. Derived, as the composite is, and never
+    /// saved.
     finish: PaintField,
 }
 
@@ -451,13 +468,13 @@ impl Layers {
         &self.composite
     }
 
-    /// The finish of each voxel, as put together: its red is the code of
-    /// the top shown varnish over it. Empty with no varnish shown.
+    /// The finish of each voxel, as put together: its four bytes are
+    /// [`crate::paint::finish::FinishAmounts`]. Empty with no varnish or
+    /// metal shown.
     pub(crate) fn finish(&self) -> &PaintField {
         &self.finish
     }
 
-    /// Whether a varnish is shown anywhere in the stack.
     /// Whether a varnish or a metal is shown anywhere in the stack: whether
     /// the surface has a finish anywhere.
     pub(crate) fn has_varnish(&self) -> bool {
@@ -833,71 +850,83 @@ impl Layers {
         let field =
             |index: usize| if index == self.active { active_paint } else { &self.fields[index] };
 
-        // The finish: from the top down, the first shown layer with half a
-        // coat or more decides. A varnish gives its own; a metal layer's
-        // paint is metallic; any other paint covers what was under it and
-        // has none.
+        // Every shown layer with paint in the brick, bottom to top: the
+        // finish is put together from all of them, the colour from all but
+        // the varnishes, which lay none.
         let shown: Vec<(&LayerMeta, &PaintBrick)> = metas
             .iter()
             .enumerate()
-            .rev()
             .filter(|(_, meta)| meta.visible && meta.opacity > 0.0)
             .filter_map(|(index, meta)| field(index).brick(coord).map(|brick| (meta, brick)))
             .collect();
         let finishing = shown.iter().any(|(meta, _)| meta.blend == Blend::Varnish || meta.metal);
-        let finish = finishing
-            .then(|| {
-                let mut out = PaintBrick::dense_filled(BARE);
-                let data = out.make_dense();
-                let mut any = false;
-                for (voxel, slot) in data.iter_mut().enumerate() {
-                    let top = shown
-                        .iter()
-                        .map(|(meta, brick)| (meta, brick.rgba_at(voxel)))
-                        .find(|(_, rgba)| rgba[3] >= 128);
-                    let code = match top {
-                        Some((meta, rgba)) if meta.blend == Blend::Varnish => rgba[0],
-                        Some((meta, _)) if meta.metal => meta.metal_finish().code(),
-                        _ => 0,
-                    };
-                    if code != 0 {
-                        *slot = [code, 0, 0, 255];
-                        any = true;
-                    }
-                }
-                any.then_some(out)
-            })
-            .flatten();
-
-        let layers: Vec<(&LayerMeta, &PaintBrick)> = metas
-            .iter()
-            .enumerate()
-            .filter(|(_, meta)| meta.visible && meta.opacity > 0.0 && meta.blend != Blend::Varnish)
-            .filter_map(|(index, meta)| field(index).brick(coord).map(|brick| (meta, brick)))
-            .collect();
-        if layers.is_empty() {
-            return (None, finish);
+        let layers: Vec<(&LayerMeta, &PaintBrick)> =
+            shown.iter().copied().filter(|(meta, _)| meta.blend != Blend::Varnish).collect();
+        if layers.is_empty() && !finishing {
+            return (None, None);
         }
         let shaped = layers.iter().any(|(meta, _)| meta.blend.reads_the_shape());
-        let mut out = PaintBrick::dense_filled(BARE);
-        let data = out.make_dense();
-        let mut any = false;
-        for (voxel, slot) in data.iter_mut().enumerate() {
-            // The crease only where a layer that pools has paint: it is a
-            // march of rays, and most voxels of a brick have none.
+        let mut colour = (!layers.is_empty()).then(|| PaintBrick::dense_filled(BARE));
+        let (mut any_colour, mut any_finish) = (false, false);
+        let Some(mut finish) = finishing.then(|| PaintBrick::dense_filled(BARE)) else {
+            // No varnish and no metal: the colour alone, the loop as it was
+            // before the finish was put together beside it. Kept apart and
+            // written out, not shared through a closure with the loop
+            // below: shared, it was not inlined, and a stack of two plain
+            // layers took 21 ms to put together on one thread where it had
+            // taken 16 (`what_putting_the_layers_together_costs`).
+            let data = colour.as_mut().map(PaintBrick::make_dense).expect("layers to put together");
+            for (voxel, slot) in data.iter_mut().enumerate() {
+                // The crease only where a layer that pools has paint: it is
+                // a march of rays, and most voxels of a brick have none.
+                let pools = shaped
+                    && layers.iter().any(|(meta, brick)| {
+                        meta.blend.reads_the_shape() && brick.rgba_at(voxel)[3] != 0
+                    });
+                let crease = if pools { crease(voxel) } else { 0.0 };
+                let rgba = composite_voxel(
+                    layers.iter().map(|(meta, brick)| (*meta, brick.rgba_at(voxel))),
+                    crease,
+                );
+                any_colour |= rgba[3] != 0;
+                *slot = rgba;
+            }
+            return (colour.filter(|_| any_colour), None);
+        };
+        // The finish only where a varnish or a metal has paint: with
+        // neither, every other layer leaves none as none.
+        let finishers: Vec<&PaintBrick> = shown
+            .iter()
+            .filter(|(meta, _)| meta.blend == Blend::Varnish || meta.metal)
+            .map(|(_, brick)| *brick)
+            .collect();
+        let mut colours = colour.as_mut().map(PaintBrick::make_dense);
+        for (voxel, finished) in finish.make_dense().iter_mut().enumerate() {
+            // One crease for both: the finish under a film is let through
+            // by as much as the film hides, which is as thick as the crease
+            // makes it.
             let pools = shaped
                 && layers.iter().any(|(meta, brick)| {
                     meta.blend.reads_the_shape() && brick.rgba_at(voxel)[3] != 0
                 });
             let crease = if pools { crease(voxel) } else { 0.0 };
-            let rgba = composite_voxel(
-                layers.iter().map(|(meta, brick)| (*meta, brick.rgba_at(voxel))),
-                crease,
-            );
-            any |= rgba[3] != 0;
-            *slot = rgba;
+            if let Some(data) = colours.as_deref_mut() {
+                let rgba = composite_voxel(
+                    layers.iter().map(|(meta, brick)| (*meta, brick.rgba_at(voxel))),
+                    crease,
+                );
+                any_colour |= rgba[3] != 0;
+                data[voxel] = rgba;
+            }
+            if finishers.iter().any(|brick| brick.rgba_at(voxel)[3] != 0) {
+                *finished = crate::paint::finish::finish_voxel(
+                    shown.iter().map(|(meta, brick)| (*meta, brick.rgba_at(voxel))),
+                    crease,
+                );
+                any_finish |= *finished != BARE;
+            }
         }
-        (any.then_some(out), finish)
+        (colour.filter(|_| any_colour), any_finish.then_some(finish))
     }
 
     /// Store one brick of the stack put together.

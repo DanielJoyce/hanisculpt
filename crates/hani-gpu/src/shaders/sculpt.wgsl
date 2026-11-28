@@ -68,6 +68,9 @@ struct Uniforms {
     ghost_plane: vec4<f32>,
     ghost_keep: vec4<f32>,
     ghost: vec4<f32>,
+    // A metallic paint's sparkle: in x, how big each flake is, in millimetres
+    // of the model. The rest spare. `hani_gpu::Uniforms::sparkle`.
+    sparkle: vec4<f32>,
     // Linear RGB per filament slot, indexed by the stored slot byte. Slot 0 is
     // never read. Sixteen entries of 16 bytes, which keeps the struct's size a
     // multiple of 16 without a padding word; the Rust type asserts the total,
@@ -129,10 +132,16 @@ const ROOM: f32 = 0.7;
 const ROOM_POWER: f32 = 3.0;
 const RIM_POWER: f32 = 3.5;
 const PI: f32 = 3.14159265;
-// A metallic paint's flakes: how big each is, in millimetres of the model,
-// and how far one leans from the surface it lies in.
-const FLAKE_SIZE: f32 = 0.2;
+// How far a metallic paint's flake leans from the surface it lies in. How big
+// each is comes in `uniforms.sparkle.x`, a setting (until 2026-11-28 a
+// constant here, 0.2 mm, which is still its default).
 const FLAKE_TILT: f32 = 0.35;
+// How rough a metallic paint's metal is, and chrome's. A metal between the
+// two (where chrome is feathered into a metallic) is between them by how
+// much of it is flakes. `hani_core::paint::Finish::roughness_and_metal` is
+// the other copy, and `lights::tests` reads these lines.
+const METALLIC_ROUGHNESS: f32 = 0.5;
+const CHROME_ROUGHNESS: f32 = 0.05;
 // The least light a wash's pigment is taken to pass, so that pure black on an
 // edge is `floor^0` and not `0^0`. `hani_core::paint::WASH_FLOOR` is the
 // other copy and `paints::tests` reads this line.
@@ -199,10 +208,16 @@ struct VertexOutput {
     // version of the paint on its way out: the dark fringe every painting
     // program has had once.
     @location(6) paint: vec4<f32>,
-    // The finish a varnish laid here, byte 3 of the attribute buffer, by
-    // `hani_core::paint::Finish::code`: nought for none. Flat: a finish is
-    // one or another.
-    @location(7) @interpolate(flat) finish: u32,
+    // The finish here, as amounts (`hani_core::paint::finish`): how much of
+    // the surface is metal, how much of it a metallic paint's flakes, how
+    // much under a varnish's clear coat, and that coat's roughness ALREADY
+    // MULTIPLIED by how much coat there is, for the reason the paint is
+    // multiplied by its coverage: so that a triangle from a gloss coat to
+    // none does not carry the gloss's roughness out over bare paint.
+    // Interpolated: until 2026-11-28 it was one code a vertex, flat, and a
+    // finish fading out beside a colour fading out changed along a
+    // staircase of triangles. Bytes 8 to 11 of the attribute buffer.
+    @location(7) finish: vec4<f32>,
     // The vertex in the model's own space, for the ring cut's see-through
     // view.
     @location(8) world: vec3<f32>,
@@ -218,17 +233,27 @@ struct VertexOutput {
     @location(11) surface: vec3<f32>,
 }
 
-// How rough and how metal a finish is, by its code.
-// `hani_core::paint::Finish::roughness_and_metal` is the other copy.
-fn finish_of(code: u32) -> vec2<f32> {
-    switch code {
-        case 1u: { return vec2<f32>(0.9, 0.0); }
-        case 2u: { return vec2<f32>(0.5, 0.0); }
-        case 3u: { return vec2<f32>(0.15, 0.0); }
-        case 4u: { return vec2<f32>(0.5, 1.0); }
-        case 5u: { return vec2<f32>(0.05, 1.0); }
-        default: { return vec2<f32>(1.0, 0.0); }
-    }
+// `s` with a finish laid on it: `metal` of it metal in `metal_colour`,
+// `flake` of it a metallic paint's flakes, `coat` of it under a clear coat
+// `coat_rough` rough. The coat first, over what is not metal and over the
+// metal's reflection; then the metal over that by its share, keeping the
+// diffuse colours of what is under it, since `shade` already takes the
+// diffuse away by the metal's share: a surface half metal is half metal.
+// `hani_gpu::lights::Surface::finished` is the other copy.
+fn finished(s: Surface, metal_colour: vec3<f32>, metal: f32, flake: f32, coat: f32, coat_rough: f32) -> Surface {
+    var out = s;
+    out.f0 = mix(s.f0, vec3<f32>(0.04), coat);
+    out.roughness = mix(s.roughness, coat_rough, coat);
+    out.reflect = mix(s.reflect, 1.0, coat);
+    let flakes = clamp(flake / max(metal, 1.0e-4), 0.0, 1.0);
+    let shine = mix(mix(CHROME_ROUGHNESS, METALLIC_ROUGHNESS, flakes), coat_rough, coat);
+    out.f0 = mix(out.f0, metal_colour, metal);
+    out.roughness = mix(out.roughness, shine, metal);
+    out.metal = mix(s.metal, 1.0, metal);
+    out.reflect = mix(out.reflect, 1.0, metal);
+    out.rim = s.rim * (1.0 - metal);
+    out.through = s.through * (1.0 - metal);
+    return out;
 }
 
 // sRGB to linear light. `hani_core::paint::linear`, and the same numbers.
@@ -389,6 +414,8 @@ fn vertex_main(
     @location(1) normal: vec3<f32>,
     @location(2) attributes: vec4<f32>,
     @location(3) paint: vec4<f32>,
+    // The finish: metal, flake, coat and the coat's roughness.
+    @location(8) finish: vec4<f32>,
     // How far this body is drawn from where it is: the hierarchy's Explode,
     // `hani_gpu::spread`. Zero for every body not exploded. Explode moves
     // only where it is DRAWN: `world` and `height` take its offset back off,
@@ -440,7 +467,7 @@ fn vertex_main(
     let t = (cavity_byte - 128.0) / 127.0;
     out.cavity = select(CAVITY_RANGE * t * abs(t), 0.0, cavity_byte < 0.5);
     out.paint = vec4<f32>(srgb_to_linear(paint.rgb) * paint.a, paint.a);
-    out.finish = u32(round(attributes.a * 255.0));
+    out.finish = vec4<f32>(finish.xyz, finish.z * finish.w);
     out.surface = position;
     return out;
 }
@@ -566,31 +593,36 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
             surface = over(surface, paint_surface(in.paint.rgb / in.paint.a), in.paint.a);
         }
         var glint = normal;
-        if (uniforms.paint_shown == 1u && in.finish != 0u) {
-            let finish = finish_of(in.finish);
-            if (finish.y > 0.5) {
-                // A metal: its colour is what it reflects, nothing of it
-                // diffuse. A metallic paint's flakes, each a cell of the
-                // model a fraction of a millimetre across and leant its own
-                // way, catch the lights each at its own angle.
-                let paint = in.paint.rgb / max(in.paint.a, 1.0e-3);
-                let metal_colour = select(surface.key / uniforms.lights.paint.x, paint, coated);
-                let share = select(1.0, in.paint.a, coated);
-                let metal = Surface(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, metal_colour, finish.x, 1.0, 1.0, vec3<f32>(0.0), vec3<f32>(0.0));
-                surface = over(surface, metal, share);
-                if (in.finish == 4u) {
-                    let lean = flake_hash(vec3<i32>(floor(in.surface / FLAKE_SIZE))) - vec3<f32>(0.5);
-                    let flake = normalize(world_normal + lean * FLAKE_TILT);
-                    let seen = normalize((uniforms.view * vec4<f32>(flake, 0.0)).xyz);
-                    let shown = clamp(FLAKE_SIZE * 1.5 / max(footprint, 1.0e-6) - 0.5, 0.0, 1.0);
-                    glint = normalize(mix(normal, seen, share * shown));
-                }
-            } else {
-                // A varnish: its own clear coat over what is under it, as
-                // rough as its finish, reflecting the surrounding.
-                surface.f0 = vec3<f32>(0.04);
-                surface.roughness = finish.x;
-                surface.reflect = 1.0;
+        let metal = clamp(in.finish.x, 0.0, 1.0);
+        let coat = clamp(in.finish.z, 0.0, 1.0);
+        if (uniforms.paint_shown == 1u && metal + coat > 0.0) {
+            // A metal: its colour is what it reflects, nothing of it
+            // diffuse, by how much of the surface it is. A varnish: its own
+            // clear coat, as rough as its finish, reflecting the
+            // surrounding, by how much of the surface it covers. A film
+            // over a metal lets it through, tinted by the film's colour,
+            // which is already in the paint.
+            let flake = clamp(in.finish.y, 0.0, metal);
+            let coat_rough = clamp(in.finish.w / max(coat, 1.0e-4), 0.0, 1.0);
+            let paint = in.paint.rgb / max(in.paint.a, 1.0e-3);
+            let metal_colour = select(surface.key / uniforms.lights.paint.x, paint, coated);
+            surface = finished(surface, metal_colour, metal, flake, coat, coat_rough);
+            if (flake > 0.0) {
+                // A metallic paint's flakes, each a cell of the model a
+                // fraction of a millimetre across and leant its own way,
+                // catch the lights each at its own angle, as many of them
+                // as there are flakes here.
+                // Never under a hundredth of a millimetre, so that a zeroed
+                // block draws flakes too small to be shown and not a division
+                // by nought.
+                let flake_size = max(uniforms.sparkle.x, 0.01);
+                let lean = flake_hash(vec3<i32>(floor(in.surface / flake_size))) - vec3<f32>(0.5);
+                let tilted = normalize(world_normal + lean * FLAKE_TILT);
+                let seen = normalize((uniforms.view * vec4<f32>(tilted, 0.0)).xyz);
+                // Faded out as a flake shrinks below a pixel, where it would
+                // only shimmer: a smaller flake fades out nearer the eye.
+                let shown = clamp(flake_size * 1.5 / max(footprint, 1.0e-6) - 0.5, 0.0, 1.0);
+                glint = normalize(mix(normal, seen, flake * shown));
             }
         }
         // How thin the surface is here, from the edge signal: where light

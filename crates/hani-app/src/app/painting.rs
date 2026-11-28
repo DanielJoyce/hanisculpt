@@ -76,6 +76,9 @@ pub(super) struct PaintingState {
     pub pooling: f32,
     /// How far round a recess they pool: `app/pooling.rs`.
     pub pooling_reach: f32,
+    /// How big a metallic paint's flakes are drawn, in millimetres:
+    /// `app/pooling.rs`, kept beside the pooling.
+    pub sparkle: f32,
 }
 
 impl Default for PaintingState {
@@ -96,6 +99,7 @@ impl Default for PaintingState {
             designer: None,
             pooling: super::pooling::kept(),
             pooling_reach: super::pooling::kept_reach(),
+            sparkle: super::pooling::kept_sparkle(),
         }
     }
 }
@@ -169,6 +173,7 @@ impl Hani {
             PaintingMessage::Pooling(pooling) => self.pool(pooling),
             PaintingMessage::PoolingKept => self.pooling_kept(),
             PaintingMessage::PoolingReach(reach) => self.pool_reach(reach),
+            PaintingMessage::Sparkle(size) => self.sparkle(size),
         }
     }
 

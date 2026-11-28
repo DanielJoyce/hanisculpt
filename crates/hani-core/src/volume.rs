@@ -771,13 +771,23 @@ impl Volume {
         if self.layers.is_plain() { &self.paint } else { self.layers.composite() }
     }
 
-    /// The finish at a voxel, by [`crate::paint::Finish::code`], nought
-    /// where no varnish is shown over it.
-    pub fn finish_at(&self, voxel: IVec3) -> u8 {
+    /// The finish at a voxel, as the stack puts it together: none where no
+    /// varnish or metal is shown over it. See [`crate::paint::finish`].
+    pub fn finish_at(&self, voxel: IVec3) -> crate::paint::finish::FinishAmounts {
         if !self.layers.has_varnish() {
-            return 0;
+            return crate::paint::finish::FinishAmounts::NONE;
         }
-        self.layers.finish().at(voxel)[0]
+        crate::paint::finish::FinishAmounts::from_bytes(self.layers.finish().at(voxel))
+    }
+
+    /// The finish at a point between voxels, `at` in voxels, blended from
+    /// the eight round it: what an export's roughness and metal picture is
+    /// baked from.
+    pub fn finish_sampled(&self, at: Vec3) -> crate::paint::finish::FinishAmounts {
+        if !self.layers.has_varnish() {
+            return crate::paint::finish::FinishAmounts::NONE;
+        }
+        crate::paint::finish::finish_sampled(self.layers.finish(), at)
     }
 
     /// Whether any varnish is shown on this body.
@@ -1390,16 +1400,39 @@ impl Volume {
         // vertex. Free for a body with no paint, as the slots are.
         // The stack put together, which for one plain layer is that layer.
         // See `paint/layers.rs`.
-        // Blended over each cell's eight corners, so a boundary between two
-        // paints is a blend and not a staircase of triangles. See
-        // `PaintField::rgba_blended_at_cells`.
-        self.display_paint().rgba_blended_at_cells(coord, &out.cells, &mut out.paint);
-        // The finish a varnish laid, where one is shown. See
-        // `paint/layers.rs`.
-        if self.layers.has_varnish() && !self.layers.finish().is_empty() {
-            let mut finish = Vec::with_capacity(out.cells.len());
-            self.layers.finish().rgba_at_cells(coord, &out.cells, &mut finish);
-            out.finish.extend(finish.iter().map(|rgba| rgba[0]));
+        // Blended over each cell's eight corners by where the vertex is in
+        // the cell, so a boundary between two paints is a blend and not a
+        // staircase of triangles, and a soft edge is drawn where it was
+        // laid. See `PaintField::rgba_weighted_at_cells`.
+        let finishing = self.layers.has_varnish() && !self.layers.finish().is_empty();
+        if self.display_paint().is_empty() && !finishing {
+            out.paint.resize(out.vertices.len(), crate::paint::field::BARE);
+        } else {
+            let voxel_size = self.voxel_size;
+            scratch.within.clear();
+            scratch.within.extend(out.vertices.iter().zip(&out.cells).map(|(vertex, cell)| {
+                (Vec3::from_array(vertex.position) / voxel_size - cell.as_vec3())
+                    .clamp(Vec3::ZERO, Vec3::ONE)
+            }));
+            self.display_paint().rgba_weighted_at_cells(
+                coord,
+                &out.cells,
+                &scratch.within,
+                &mut out.paint,
+            );
+            // The finish a varnish or a metal laid, where one is shown,
+            // blended as the colour is: until 2026-11-28 it was the nearest
+            // voxel's code, and changed along a staircase of triangles where
+            // the colour beside it faded. See `paint/finish.rs`.
+            if finishing {
+                crate::paint::finish::finish_weighted_at_cells(
+                    self.layers.finish(),
+                    coord,
+                    &out.cells,
+                    &scratch.within,
+                    &mut out.finish,
+                );
+            }
         }
         debug_assert_eq!(
             out.mask.len(),

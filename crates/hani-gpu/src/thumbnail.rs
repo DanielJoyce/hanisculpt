@@ -491,6 +491,9 @@ impl ThumbnailAtlas {
             ghost_plane: [0.0; 4],
             ghost_keep: [0.0; 4],
             ghost: [0.0; 4],
+            // Flakes are smaller than a thumbnail's pixel and fade out:
+            // today's size, whatever the viewport's.
+            sparkle: Uniforms::default().sparkle,
             palette: *palette,
             paints: *paints,
             // The viewport's lights and material, so that a body looks the
