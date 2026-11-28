@@ -1182,7 +1182,8 @@ smooth.
 Both shape signals are replaced by one, `paint/ball.rs`: a ball rolled
 over the surface. A film lies as thick as a point lies deep under the
 ball rolled over it (the closing of the solid by the ball) and as thin as
-it stands out of the ball rolled inside (the opening). *Pooling reach* is
+the surface is convex at the ball's size (round two; round one read how
+far it stood out of the ball rolled inside). *Pooling reach* is
 the ball's radius in millimetres (a `paint.conf` kept before reads as
 the same number, now millimetres); *Pooling* how fast depth turns into
 tone. The drybrush reads a ball half the brush's size, so a large brush

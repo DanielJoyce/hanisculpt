@@ -66,17 +66,19 @@ colour.
 
 What a paint knows of the shape is a ball rolled over it. A film lies thick
 where a ball the size of *Pooling reach* (a radius, in millimetres) cannot
-reach, the deeper the darker, and thin on whatever stands out of the ball
-rolled round inside: so a fold narrower than the ball fills, a fine line
-deeper than it is wide goes as dark as a broad fold, and a ridge sharper
-than the ball is pale. *Pooling* is how fast the depth turns into tone. A
-drybrush is a ball half the brush's size: a small brush catches the fine
-edges, a large one the broad raised forms as well, and *Catches* is how
-little has to stand out of the ball to take paint. A sponge is the same
-ball pressed on: what it cannot reach is spared by as much as *Into
-recesses* says the foam does not give, so a large sponge keeps out of
-crevices a small one gets into. The ball is worked out once for the shape
-and kept, and worked out again when a stroke that changed the shape ends.
+reach, the deeper the darker, and thin where the surface is convex at the
+ball's size: so a fold narrower than the ball fills, a fine line deeper
+than it is wide goes as dark as a broad fold, a crest as round as the ball
+or sharper is pale, and a flat between fine lines stays a flat. *Pooling*
+is how fast the depth turns into tone. A drybrush is a ball half the
+brush's size: it catches what is convex at that size where the ball can
+reach, so a small brush catches the fine edges and a large one the crests
+of broad forms as well, thin ones too, and *Catches* is how convex the
+surface must be to take paint. A sponge is the same ball pressed on: what
+it cannot reach is spared by as much as *Into recesses* says the foam does
+not give, so a large sponge keeps out of crevices a small one gets into.
+The ball is worked out where it is first read and kept, and worked out
+again near a stroke that changed the shape when it ends.
 
 Because paint belongs to the material, it moves when the surface is moved and
 is cut when the model is cut.

@@ -582,10 +582,11 @@ true of it too, and what it adds is this.
   *Pooling*, under them, sets how strongly a glaze, a wash or a contrast
   pools into the recesses, from none to a third more than the usual, and
   *Pooling reach* the radius of the ball they pool under: a fold narrower
-  than it fills, a fine line as dark as its depth, and a ridge sharper
-  than it stays pale. A drybrush catches what stands out of a ball half
-  the brush's size, and a sponge keeps out of what that ball cannot reach,
-  so a large sponge stays out of crevices a small one gets into.
+  than it fills, a fine line as dark as its depth, and a crest as round as
+  it stays pale. A drybrush catches what is convex at half the brush's
+  size, on forms of any thickness, and a sponge keeps out of what that
+  ball cannot reach, so a large sponge stays out of crevices a small one
+  gets into.
   *Sparkle*, beside it and in Preferences, sets how big a metallic
   paint's flakes are drawn, from 0.05 mm (a fine grain) to 1 mm (a coarse
   glitter); 0.2 mm unless set.

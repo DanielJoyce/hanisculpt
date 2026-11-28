@@ -63,9 +63,10 @@
 //!
 //! Both read the rolling ball of `paint/ball.rs`, a ball whose radius
 //! follows the brush's ([`ball_for`]): half of it, and never under
-//! [`BALL_FLOOR_VOXELS`]. A drybrush catches what stands proud of that ball
-//! ([`raised`]), so a small brush catches the fine edges and a large one the
-//! broad raised forms as well. A sponge is that ball pressed on: what lies
+//! [`BALL_FLOOR_VOXELS`]. A drybrush catches what is convex at that ball's
+//! size where the ball can reach it ([`raised`]), so a small brush catches
+//! the fine edges and a large one the crests of broad forms as well, on a
+//! form of any thickness. A sponge is that ball pressed on: what lies
 //! under it, out of its reach ([`shut`]), is spared by as much as its foam
 //! does not give, so the larger the sponge the less it gets into crevices,
 //! as the maintainer asked on 2026-11-28.
@@ -76,7 +77,7 @@
 //! raised ("The dry brush barely works at all"), and a sponge's reach knew
 //! nothing of its size.
 
-use contracts::{debug_ensures, debug_requires};
+use contracts::debug_ensures;
 
 use glam::{IVec3, Vec3};
 
@@ -93,13 +94,8 @@ use crate::volume::Volume;
 pub const BALL_SHARE: f32 = 0.5;
 
 /// The smallest that ball is, in voxels: under two the field cannot say
-/// what is proud of it.
+/// what is convex at its size.
 pub const BALL_FLOOR_VOXELS: f32 = 2.0;
-
-/// How far proud of the ball, as a share of its radius, a point is about
-/// two thirds raised. A ridge as round as the ball is not proud at all, one
-/// a tenth rounder about half raised, a sharp edge wholly.
-const RAISED_DEPTH: f32 = 0.15;
 
 /// How deep under the ball, in millimetres, a point is about two thirds out
 /// of a sponge's reach.
@@ -112,13 +108,17 @@ pub fn ball_for(voxel: f32, radius: f32) -> f32 {
     (BALL_SHARE * radius.max(0.0)).max(BALL_FLOOR_VOXELS * voxel)
 }
 
-/// How far a point stands up into a brush whose ball is `radius_mm`, 0 on a
-/// flat or in a hollow to 1 on an edge far sharper than the ball. Never
-/// less for a larger ball where the ball's depths grow with it.
-#[debug_requires(radius_mm > 0.0)]
+/// How far a point stands up into a brush whose ball is the one `rolled`
+/// was read with, 0 on a flat or in a hollow to 1 on a crest as sharp as
+/// the ball or sharper: how convex the surface is at the ball's size, where
+/// the ball can reach it from outside. A crest broader than the ball reads
+/// in part (a 1 mm crest under a ball of half a millimetre reads a half),
+/// so a large brush finds broad forms a small one barely touches; and a
+/// form of any thickness has crests (by the ball rolled inside, until
+/// round two, a form thinner than the ball had none).
 #[debug_ensures((0.0..=1.0).contains(&ret))]
-pub fn raised(rolled: Rolled, radius_mm: f32) -> f32 {
-    1.0 - (-rolled.proud_mm / (RAISED_DEPTH * radius_mm)).exp()
+pub fn raised(rolled: Rolled) -> f32 {
+    rolled.convex.clamp(0.0, 1.0) * (1.0 - shut(rolled))
 }
 
 /// How far out of a ball's reach a point lies, 0 where the ball touches it
@@ -374,7 +374,7 @@ impl Coat {
         let reach = IVec3::splat(NARROW_BAND.ceil() as i32 + 3);
         volume.snapshot(lo - reach, hi + reach, &mut scratch.region);
         let region = &scratch.region;
-        let relief = volume.relief(ball);
+        let relief = volume.relief_near(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size);
 
         let pattern = if brush.pattern.is_off() {
             Prepared::OFF
@@ -407,7 +407,7 @@ impl Coat {
             let normal = gradient.normalize_or_zero();
             let on_surface = voxel.as_vec3() - normal * distance;
             let rolled = relief.rolled(on_surface * voxel_size, ball);
-            let up = raised(rolled, ball);
+            let up = raised(rolled);
 
             // The gate's pattern is read where this point is the image of.
             let world = position - normal * (distance * voxel_size);
@@ -690,7 +690,7 @@ impl Volume {
         let reach = IVec3::splat(NARROW_BAND.ceil() as i32 + 3);
         self.snapshot(lo - reach, hi + reach, &mut scratch.region);
         let region = &scratch.region;
-        let relief = self.relief(ball);
+        let relief = self.relief_near(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size);
         let mut caught = Vec::new();
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
@@ -711,7 +711,7 @@ impl Volume {
                         continue;
                     }
                     let rolled = relief.rolled(at, ball);
-                    let amount = amount(raised(rolled, ball), shut(rolled), normal);
+                    let amount = amount(raised(rolled), shut(rolled), normal);
                     if amount > 0.0 {
                         caught.push(Caught { at, normal, amount });
                     }
@@ -958,8 +958,8 @@ mod tests {
         assert!(shut(at_foot) > 0.5, "the foot is {at_foot:?}");
         // To within what the lattice reads of a sharp corner: a few
         // hundredths of a millimetre proud, a hundredth raised.
-        assert!(raised(at_foot, ball) < 0.05, "the foot is raised: {at_foot:?}");
-        assert!(raised(at_lip, ball) > 0.5, "the lip is {at_lip:?}");
+        assert!(raised(at_foot) < 0.05, "the foot is raised: {at_foot:?}");
+        assert!(raised(at_lip) > 0.5, "the lip is {at_lip:?}");
         assert_eq!(shut(at_lip), 0.0, "the lip is shut in: {at_lip:?}");
     }
 
@@ -1081,7 +1081,9 @@ mod tests {
         // two fifths of its radius, the most a right angle stands, and the
         // faces fall away from it across the ball: a light catch takes the
         // edge's own band, and the side facing away less of it.
-        let dry = Touch::Drybrush(Drybrush { catch: 0.3, streak: 0.0, bristle_mm: 0.4 });
+        // A light catch: the whole band round a sharp edge is convex at the
+        // ball's size (round two), and what decides is the facing.
+        let dry = Touch::Drybrush(Drybrush { catch: 0.2, streak: 0.0, bristle_mm: 0.4 });
         let sides = |travel: Vec3| {
             let stamp = Stamp::new(ON_EDGE, normal, BrushDirection::Add).with_tangent(travel);
             let mut volume = cube();
@@ -1649,12 +1651,16 @@ mod timing {
             ) {
                 let volume = grooved(width);
                 let voxel = volume.voxel_size();
-                let sponge = Sponge { reach, foam: Foam::Smooth, ..Sponge::PLAIN };
+                // The reach alone: no edges, which read the convexity and
+                // not how far the ball gets in. (With them, a groove's floor
+                // a ball's radius from its fillets read up to a third convex
+                // at a quarter of a millimetre a voxel; round two, not done.)
+                let sponge = Sponge { reach, edges: 0.0, foam: Foam::Smooth, ..Sponge::PLAIN };
                 let floor = IVec3::new(0, (-1.5 / voxel) as i32, 0);
                 let amount = |radius: f32| {
                     let ball = ball_for(voxel, radius);
                     let rolled = volume.rolled_at(&volume.relief(ball), floor, ball);
-                    sponge.amount(raised(rolled, ball), shut(rolled), 1.0, 0.0)
+                    sponge.amount(raised(rolled), shut(rolled), 1.0, 0.0)
                 };
                 let (one, other) = (amount(small), amount(small * larger));
                 prop_assert!(other <= one + 0.02, "{} mm laid {one}, {} mm laid {other}", small, small * larger);

@@ -70,11 +70,30 @@ fn panel(p: Vec3) -> f32 {
     d.max(-hollow)
 }
 
-fn fixture() -> Volume {
+/// Thin forms on a slab: rods 1, 2 and 3 mm thick standing on it, a blade
+/// 1.5 mm thick on its edge, and a fold of a cloak, a sheet 1.2 mm thick
+/// bent over on itself. What a drybrush must find crests on however thin.
+fn thin_forms(p: Vec3) -> f32 {
+    let mut d = p.y.max(-p.y - 3.0).max(p.x.abs() - HALF).max(p.z.abs() - HALF);
+    for (z, radius) in [(-6.0_f32, 0.5_f32), (-3.5, 1.0), (-0.5, 1.5)] {
+        let rod = Vec2::new(p.z - z, p.y - radius).length() - radius;
+        d = d.min(rod.max(p.x.abs() - HALF + 0.3));
+    }
+    // A blade on its edge, 1.5 mm thick and 2.5 high.
+    let blade = ((p.z - 2.5).abs() - 0.75).max(p.y - 2.5).max(p.x.abs() - HALF + 0.3);
+    d = d.min(blade);
+    // A fold: a sheet 1.2 mm thick round a half cylinder of 1.5 mm, lying
+    // along x at z = 6.
+    let r = Vec2::new(p.z - 6.0, p.y).length();
+    let fold = (r - 1.5).abs() - 0.6;
+    d.min(fold.max(-p.y).max(p.x.abs() - HALF + 0.3))
+}
+
+fn fixture(shape: fn(Vec3) -> f32) -> Volume {
     let mut volume = Volume::new(VOXEL);
     let reach = Vec3::new(HALF + 0.5, 2.5, HALF + 0.5);
     volume.edit_box(Vec3::new(-reach.x, -3.5, -reach.z), reach, |position, _| {
-        (panel(position) / VOXEL).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
+        (shape(position) / VOXEL).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
     });
     let mut dirty = Vec::new();
     volume.take_dirty(&mut dirty);
@@ -186,6 +205,17 @@ fn picture(volume: &Volume, size: usize) -> Vec<[u8; 3]> {
 #[test]
 #[ignore = "pictures, written to a directory"]
 fn charts_of_the_paints_on_folds() {
+    chart(panel, "folds.png");
+}
+
+#[test]
+#[ignore = "pictures, written to a directory"]
+fn charts_of_the_paints_on_thin_forms() {
+    chart(thin_forms, "thin.png");
+}
+
+/// The films and the touches on `shape`, a sheet written as `file`.
+fn chart(shape: fn(Vec3) -> f32, file: &str) {
     let Ok(to) = std::env::var("HANI_PAINT_CHART") else {
         return;
     };
@@ -203,7 +233,7 @@ fn charts_of_the_paints_on_folds() {
         ("wash sepia", Blend::Wash, [90, 60, 35]),
         ("glaze green", Blend::Glaze, [40, 120, 50]),
     ] {
-        let mut volume = fixture();
+        let mut volume = fixture(shape);
         coat(&mut volume, pale);
         volume.add_layer(name, blend).expect("room");
         coat(&mut volume, colour);
@@ -226,7 +256,7 @@ fn charts_of_the_paints_on_folds() {
         ),
     ] {
         for radius in [1.0_f32, 4.0] {
-            let mut volume = fixture();
+            let mut volume = fixture(shape);
             coat(&mut volume, dark);
             stroked(&mut volume, radius, Lay { catch, ..Lay::loaded(light) });
             cells.push((format!("{name} {radius} mm"), picture(&volume, size)));
@@ -251,5 +281,5 @@ fn charts_of_the_paints_on_folds() {
         }
         eprintln!("cell {at}: {name}");
     }
-    sheet.save(to.join("folds.png")).expect("the folds are written");
+    sheet.save(to.join(file)).expect("the sheet is written");
 }

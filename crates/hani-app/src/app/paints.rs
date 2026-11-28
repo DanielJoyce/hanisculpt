@@ -531,7 +531,7 @@ impl Hani {
                         )
                         .step(0.01)
                         .shown(format!("{:.2}", dry.catch))
-                        .tip("How little has to stand proud of the brush's half-size ball to take paint"),
+                        .tip("How convex, at half the brush's size, the surface must be to take paint"),
                     )
                     // Bristle marks off is no streaks at all: asked for by the
                     // maintainer on 2026-11-27, "You should be able to turn off

@@ -80,6 +80,10 @@ fn timed(threads: usize, runs: usize, mut work: impl FnMut() + Send) -> f64 {
 }
 
 fn main() {
+    if std::env::var_os("HANI_SHAPE_ROUND_TWO").is_some() {
+        round_two();
+        return;
+    }
     let most = std::thread::available_parallelism().map_or(1, |n| n.get());
     let counts = hani_core::calibrate::counts(most);
     for voxel in [0.25_f32, 0.1] {
@@ -214,4 +218,101 @@ fn main() {
             }
         }
     }
+}
+
+/// Round two's questions, on the figure at 0.1 mm: what the first stamp of
+/// a brush size never used costs over a later one, what the first put
+/// together of a wash costs laid on part of the body and on all of it, and
+/// what the end of a local sculpt stroke costs with a wash in the stack.
+/// Run with `HANI_SHAPE_ROUND_TWO=1`.
+fn round_two() {
+    let voxel = 0.1;
+    let pigment = Pigment { colour: [240, 235, 220], opacity: 1.0, mode: Mode::Paint };
+    for (name, catch) in [
+        ("drybrush", Catch::Raised(Drybrush::default())),
+        ("sponge", Catch::Specks(Sponge::default())),
+    ] {
+        for radius in [1.0_f32, 1.5, 5.0] {
+            let mut volume = figure(voxel);
+            let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
+            let lay = Lay { catch, seed: 7, ..Lay::loaded(pigment) };
+            let mut stroke = PaintStroke::new();
+            volume.begin_stroke();
+            stroke.begin();
+            let mut times = Vec::new();
+            for step in 0..24 {
+                // Along the body, a fifth of the radius a stamp, as a
+                // stroke is laid.
+                let at = Vec3::new(0.0, 12.5 + step as f32 * radius * 0.2, 4.5);
+                let stamp = Stamp::new(at, Vec3::Z, BrushDirection::Add).with_tangent(Vec3::Y);
+                let began = Instant::now();
+                stroke.stamp(&mut volume, &brush, &stamp, &lay);
+                times.push(began.elapsed().as_secs_f64() * 1000.0);
+            }
+            drop(volume.end_stroke());
+            let later = &times[1..];
+            let mean = later.iter().sum::<f64>() / later.len() as f64;
+            let most = later.iter().copied().fold(0.0, f64::max);
+            eprintln!(
+                "    {name} {radius} mm, never used: first stamp {:.1} ms; later ones {mean:.1} ms on average, {most:.1} at most",
+                times[0]
+            );
+        }
+    }
+
+    // A wash laid on the head alone, then on all of it.
+    let mut volume = figure(voxel);
+    let mut dirty = Vec::new();
+    let (lo, hi) = volume.voxel_bounds(Vec3::new(-12.0, -2.0, -7.0), Vec3::new(12.0, 32.0, 7.0));
+    volume.edit_paint(lo, hi, |_, _, _, _| [230, 225, 215, 255]);
+    volume.take_dirty(&mut dirty);
+    volume.add_layer("Wash", Blend::Wash).expect("room");
+    let (head_lo, head_hi) =
+        volume.voxel_bounds(Vec3::new(-4.5, 21.0, -4.5), Vec3::new(4.5, 29.5, 4.5));
+    volume.edit_paint(head_lo, head_hi, |_, _, _, _| [40, 30, 20, 255]);
+    let began = Instant::now();
+    volume.take_dirty(&mut dirty);
+    eprintln!(
+        "    first put together of a wash on the head, {} bricks: {:.0} ms",
+        dirty.len(),
+        began.elapsed().as_secs_f64() * 1000.0
+    );
+    volume.edit_paint(lo, hi, |_, _, _, _| [40, 30, 20, 255]);
+    let began = Instant::now();
+    volume.take_dirty(&mut dirty);
+    eprintln!(
+        "    then on all of it, {} bricks: {:.0} ms",
+        dirty.len(),
+        began.elapsed().as_secs_f64() * 1000.0
+    );
+
+    // A local sculpt stroke over the wash: one 5 mm stamp's worth.
+    let draw = Brush {
+        kind: BrushKind::Draw,
+        radius: 2.5,
+        strength: 0.3,
+        falloff: FalloffCurve::Smooth,
+        ..Brush::default()
+    };
+    let mut ends = Vec::new();
+    for round in 0..3 {
+        volume.begin_stroke();
+        for step in 0..4 {
+            let at = Vec3::new(0.0, 14.0 + round as f32 * 1.6 + step as f32 * 0.2, 4.5);
+            draw.apply(
+                &mut volume,
+                &Stamp::new(at, Vec3::Z, BrushDirection::Add),
+                &mut BrushScratch::new(),
+            );
+            volume.take_dirty(&mut dirty);
+        }
+        let began = Instant::now();
+        drop(volume.end_stroke());
+        volume.take_dirty(&mut dirty);
+        ends.push(began.elapsed().as_secs_f64() * 1000.0);
+    }
+    eprintln!(
+        "    end of a local sculpt stroke over the wash: {:?} ms",
+        ends.iter().map(|ms| ms.round()).collect::<Vec<_>>()
+    );
 }

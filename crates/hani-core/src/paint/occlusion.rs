@@ -76,23 +76,28 @@ pub const POOLING_REACH_RANGE: std::ops::RangeInclusive<f32> = 0.25..=4.0;
 /// edge, at the [`EDGE_SHARE`] of it.
 pub const POOL_DEPTH_MM: f32 = 0.5;
 
-/// How much less an edge thins a film than a recess the same depth thickens
-/// it: a contrast's highlight is the undercoat showing, which a ridge as
-/// proud as a fold is deep shows less of than the fold is dark.
+/// How much a crest as convex as the ball thins a film, against a recess
+/// that thickens it wholly: a contrast's highlight is the undercoat showing,
+/// which a crest shows less of than a fold is dark.
 pub const EDGE_SHARE: f32 = 0.8;
 
 /// The crease a point is, -1 a full edge to 1 shut in deep, from what the
 /// ball found there and how strongly the paint pools.
 ///
-/// Smooth in both depths and in the pooling, nought on a flat whatever the
-/// pooling, nought everywhere at no pooling, and more of either depth or
-/// more pooling never less of a crease or an edge.
+/// Smooth in the depth, the convexity and the pooling, nought on a flat
+/// whatever the pooling, nought everywhere at no pooling, and more depth,
+/// more convexity or more pooling never less of a crease or an edge. A
+/// film thins on what is convex at the ball's size, linearly in it: a
+/// crest as round as the ball thins by its full share, one twice as broad
+/// by half. (It thinned by how far a point stood out of the ball rolled
+/// inside until round two of the rolling ball: a flat strip between two
+/// fine lines stood out of it and read as a ridge.)
 #[debug_ensures((-1.0..=1.0).contains(&ret), "from a full edge to a full crease")]
-#[debug_requires(rolled.shut_mm >= 0.0 && rolled.proud_mm >= 0.0, "a depth is not negative")]
+#[debug_requires(rolled.shut_mm >= 0.0 && (0.0..=1.0).contains(&rolled.convex), "a depth and a share")]
 pub fn crease_of(rolled: Rolled, pooling: f32) -> f32 {
     let pooling = pooling.max(0.0);
     let into = 1.0 - (-pooling * rolled.shut_mm / POOL_DEPTH_MM).exp();
-    let off = EDGE_SHARE * (1.0 - (-pooling * rolled.proud_mm / POOL_DEPTH_MM).exp());
+    let off = EDGE_SHARE * rolled.convex * (1.0 - (-pooling).exp());
     (into - off).clamp(-1.0, 1.0)
 }
 
@@ -300,7 +305,10 @@ mod tests {
         assert!(shut > 0.3, "the neck is only {shut} shut in");
         assert!(open < 0.1, "the top of a ball is {open} shut in");
         assert!(volume.crease_at(neck) > 0.5, "the neck is {} of a crease", volume.crease_at(neck));
-        assert!(volume.crease_at(top).abs() < 0.05, "the top is {}", volume.crease_at(top));
+        // The top is no crease: it thins by how convex it is, a dome four
+        // times the ball's radius reading about a half.
+        let top = volume.crease_at(top);
+        assert!((-0.4..0.0).contains(&top), "the top is {top}");
     }
 
     /// A dark wash over a light coat is seen darker where the two balls
@@ -359,14 +367,16 @@ mod tests {
         assert_eq!(volume.pooling(), *POOLING_RANGE.end());
     }
 
-    /// A single ball is open everywhere, and is no crease.
+    /// A single ball is open everywhere and is no crease: a film thins on it
+    /// evenly, by how convex it is.
     #[test]
     fn a_ball_is_open_all_round() {
         let mut volume = Volume::new(0.25);
         volume.seed_sphere(Vec3::ZERO, 4.0);
         for voxel in [IVec3::new(16, 0, 0), IVec3::new(0, -16, 0), IVec3::new(0, 0, 16)] {
             assert!(volume.occlusion_at(voxel) < 0.1, "{voxel}");
-            assert!(volume.crease_at(voxel).abs() < 0.05, "{voxel}: {}", volume.crease_at(voxel));
+            let crease = volume.crease_at(voxel);
+            assert!((-0.4..0.0).contains(&crease), "{voxel}: {crease}");
         }
     }
 
@@ -377,24 +387,24 @@ mod tests {
         #[test]
         fn the_crease_rises_with_depth_and_pooling_and_is_smooth(
             shut in 0.0f32..3.0,
-            proud in 0.0f32..3.0,
+            convex in 0.0f32..1.0,
             more in 0.0f32..1.0,
             pooling in 0.0f32..3.0,
         ) {
             prop_assert_eq!(crease_of(Rolled::default(), pooling), 0.0);
-            prop_assert_eq!(crease_of(Rolled { shut_mm: shut, proud_mm: proud }, 0.0), 0.0);
-            let at = |shut_mm: f32, proud_mm: f32, pooling: f32| {
-                crease_of(Rolled { shut_mm, proud_mm }, pooling)
+            prop_assert_eq!(crease_of(Rolled { shut_mm: shut, convex }, 0.0), 0.0);
+            let at = |shut_mm: f32, convex: f32, pooling: f32| {
+                crease_of(Rolled { shut_mm, convex: convex.min(1.0) }, pooling)
             };
-            prop_assert!(at(shut + more, proud, pooling) >= at(shut, proud, pooling));
-            prop_assert!(at(shut, proud + more, pooling) <= at(shut, proud, pooling));
+            prop_assert!(at(shut + more, convex, pooling) >= at(shut, convex, pooling));
+            prop_assert!(at(shut, convex + more, pooling) <= at(shut, convex, pooling));
             let into = at(shut, 0.0, pooling);
             prop_assert!(at(shut, 0.0, pooling + more) >= into);
             // A hundredth of a millimetre moves it by no more than the
             // steepest the transfer is, at its foot: pooling over the pool
             // depth, six hundredths at the top of the range.
             let steepest = 0.01 * pooling / POOL_DEPTH_MM + 1e-4;
-            prop_assert!((at(shut + 0.01, proud, pooling) - at(shut, proud, pooling)).abs() <= steepest);
+            prop_assert!((at(shut + 0.01, convex, pooling) - at(shut, convex, pooling)).abs() <= steepest);
         }
     }
 }

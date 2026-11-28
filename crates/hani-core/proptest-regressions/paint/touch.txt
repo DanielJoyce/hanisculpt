@@ -9,3 +9,4 @@ cc 5cb670e9763b5e09f24768e32c4385db95e314a60eb9efd47a2675b828e77475 # shrinks to
 cc 7d972b8f5cc9e2b02fef05060a2efcec2156d03a3ae7522a7579b40c6a382094 # shrinks to width = 2.4291117, small = 3.3453703, larger = 2.5248702, reach = 0.23132862
 cc be96510862d7cc4e2919290513a5fc669b4c0cda8bda41ce8b4eb74717bfc90d # shrinks to width = 1.7273715, small = 0.9454122, larger = 1.3561053, reach = 0.0
 cc 473fca33963f1f666da07b4d26f8827103e271ec76abdd74be6ac7b3b029e3c2 # shrinks to width = 0.75, small = 1.237203, larger = 1.788884, reach = 0.0
+cc 88d85f34ca77857703dd9e86ed321f973f36009fb66d10c9c2a09bdf46fae5e5 # shrinks to width = 2.3850794, small = 1.1063893, larger = 1.6557701, reach = 0.0

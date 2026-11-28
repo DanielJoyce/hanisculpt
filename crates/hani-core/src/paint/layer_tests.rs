@@ -602,7 +602,9 @@ fn a_chrome_layer_is_chrome_where_it_is_on_top() {
 fn a_contrast_is_dark_in_the_fold_pale_on_the_ridge_and_between_on_the_run() {
     let voxel = 0.1;
     let mut volume = Volume::new(voxel);
-    let (lo, hi) = (Vec3::new(-5.0, -5.0, -4.0), Vec3::new(5.0, 3.0, 4.0));
+    // Wide enough that the flat is well clear of the box's end, where the
+    // field stops short of a closed surface.
+    let (lo, hi) = (Vec3::new(-8.0, -5.0, -4.0), Vec3::new(5.0, 3.0, 4.0));
     volume.edit_box(lo, hi, move |p, _| {
         let rod = Vec3::new(p.x + 1.5, p.y, 0.0).length() - 0.8;
         // A groove half a millimetre wide and 0.6 deep at x = 2.5.
@@ -624,7 +626,7 @@ fn a_contrast_is_dark_in_the_fold_pale_on_the_ridge_and_between_on_the_run() {
         let rgba = volume.display_paint().at((point / voxel).round().as_ivec3());
         f32::from(rgba[0]) + f32::from(rgba[1]) + f32::from(rgba[2])
     };
-    let flat = tone(Vec3::new(-4.0, 0.1, 0.0));
+    let flat = tone(Vec3::new(-4.5, 0.1, 0.0));
     let ridge = tone(Vec3::new(-1.5, 0.9, 0.0));
     let fold = tone(Vec3::new(-0.6, 0.05, 0.0));
     let groove = tone(Vec3::new(2.5, -0.5, 0.0));

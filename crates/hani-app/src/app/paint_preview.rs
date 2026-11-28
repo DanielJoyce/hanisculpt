@@ -373,7 +373,7 @@ mod tests {
         assert!(unders.iter().any(|value| *value < 250), "no dark recess");
         assert!(unders.iter().any(|value| *value > 600), "no near white highlight");
         assert!(seen.iter().flatten().any(|seen| seen.rolled.shut_mm > 0.1), "nothing is shut in");
-        assert!(seen.iter().flatten().any(|seen| seen.rolled.proud_mm > 0.1), "nothing stands out");
+        assert!(seen.iter().flatten().any(|seen| seen.rolled.convex > 0.1), "nothing is convex");
     }
 
     /// A paint covers; a wash leaves the highlights lighter than the

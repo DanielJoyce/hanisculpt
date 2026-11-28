@@ -823,7 +823,7 @@ impl Volume {
             return;
         }
         let shaped = self.layers.reads_the_shape();
-        let relief = shaped.then(|| self.relief(self.pooling_reach()));
+        let relief = shaped.then(|| self.relief_for_bricks(&self.dirty));
         let coords: Vec<BrickCoord> = self.dirty.iter().copied().collect();
         // Each brick on its own and across every core, then stored: over
         // five layers a 10 mm brush move took twice the time of one layer,
@@ -862,6 +862,37 @@ impl Volume {
     /// Put the whole stack together again. See [`Self::set_pooling`].
     pub(crate) fn restack(&mut self) {
         self.layers_changed();
+    }
+
+    /// The relief for the pooling's ball, worked out over every brick of
+    /// `bricks` a layer has paint in, and no more: so a first wash costs in
+    /// proportion to what it is laid on. In clusters of four bricks a side,
+    /// one box each, so that a scattered few do not ask for the box round
+    /// all of them.
+    fn relief_for_bricks(
+        &self,
+        bricks: &FxHashSet<BrickCoord>,
+    ) -> std::sync::Arc<crate::paint::ball::Relief> {
+        let painted: FxHashSet<BrickCoord> =
+            self.layers.painted_bricks(&self.paint).into_iter().collect();
+        let mut clusters: FxHashMap<IVec3, (IVec3, IVec3)> = FxHashMap::default();
+        for coord in bricks.iter().filter(|coord| painted.contains(coord)) {
+            let cluster = coord.0.div_euclid(IVec3::splat(4));
+            let entry = clusters.entry(cluster).or_insert((coord.0, coord.0));
+            *entry = (entry.0.min(coord.0), entry.1.max(coord.0));
+        }
+        let brick_mm = crate::brick::BRICK_DIM as f32 * self.voxel_size;
+        let mut clusters: Vec<_> = clusters.into_values().collect();
+        clusters.sort_unstable_by_key(|(lo, _)| (lo.z, lo.y, lo.x));
+        let mut relief = None;
+        for (lo, hi) in clusters {
+            let (lo, hi) = (lo.as_vec3() * brick_mm, (hi + IVec3::ONE).as_vec3() * brick_mm);
+            // Let go of the last before asking again, so that the kept one
+            // is held once and worked on in place, not copied.
+            drop(relief.take());
+            relief = Some(self.relief_near(self.pooling_reach(), lo, hi));
+        }
+        relief.unwrap_or_else(|| std::sync::Arc::new(crate::paint::ball::Relief::new(self)))
     }
 
     /// The relief this volume keeps for paint. See `paint/ball.rs`.
