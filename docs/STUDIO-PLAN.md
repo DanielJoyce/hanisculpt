@@ -1280,11 +1280,17 @@ undercoat).
   of any paint is stepped at the size of a voxel, which at a close zoom is
   several pixels. Detail at the limit of resolution is fragile under paint
   as under everything else; the cure is the same, a finer voxel.
-- **The wash sees fine creases only.** It reads the fine cavity signal of
+- ~~**The wash sees fine creases only.** It reads the fine cavity signal of
   section 5.3, a few voxels wide. The broad occlusion that darkens the inside
   of a cloak comes from the pyramid, through the one free attribute byte.
   That waits for S4, because the pyramid is rebuilt whole today and a wash
-  that lagged a second behind every stroke would be worse than none.
+  that lagged a second behind every stroke would be worse than none.~~
+  Superseded on 2026-11-28 by the rolling ball (section 15, "The rolling
+  ball"): a glaze, a wash and a contrast pool by how deep each point lies
+  under a ball of the *Pooling reach* rolled over the surface, read from a
+  lattice of distances to the surface kept beside the body and built again
+  when a stroke that changed the shape ends. Not from the pyramid, which
+  was measured and does not answer the question; section 15 says why.
 - **No pigment flow simulation.** The wash is a transfer function of
   geometry, not a fluid. Gravity pooling is a possible extra term, not a
   solver.
@@ -1907,9 +1913,11 @@ occlusion in 10.6.)
 
 `Unwrap::finish_baked` makes one picture the way glTF packs three maps:
 red how open the surface is, green the roughness, blue the metalness. The
-occlusion is the one a wash pools by (`Volume::occlusion_at`: six rays
-over the hemisphere a point faces, a few millimetres out), so a viewer's
-ambient light darkens the recesses the paint already knows about. Every
+occlusion is `Volume::occlusion_at`: six rays over the hemisphere a point
+faces, a few millimetres out, so a viewer's ambient light darkens the
+recesses. (A wash pooled by the same rays until 2026-11-28; it pools by
+the rolling ball now, section 15, and the occlusion stays what it is,
+ambient light.) Every
 body in a GLB now has this picture, not only a varnished one, and its
 material names it twice: as the roughness and metal picture and as the
 occlusion picture.

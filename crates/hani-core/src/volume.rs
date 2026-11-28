@@ -645,6 +645,16 @@ pub struct Volume {
     pub(crate) pooling: f32,
     /// How far it reaches round a recess. See `paint/occlusion.rs`.
     pub(crate) pooling_reach: f32,
+    /// The form at coarser scales, kept for paint that reads the shape. See
+    /// `paint/ball.rs`. Derived: never saved, never in an undo entry.
+    relief: crate::paint::ball::ReliefCache,
+    /// Counts every write to the field, so that what is derived from the
+    /// field can tell it is stale.
+    field_generation: u64,
+    /// The field's bricks written since the kept relief was built, noted
+    /// only while one is kept: what a refresh puts the stack together
+    /// again near.
+    field_touched: FxHashSet<BrickCoord>,
     scratch: EditScratch,
 }
 
@@ -671,6 +681,9 @@ impl Volume {
             layers: crate::paint::layers::Layers::default(),
             pooling: crate::paint::occlusion::POOLING,
             pooling_reach: crate::paint::occlusion::POOLING_REACH,
+            relief: crate::paint::ball::ReliefCache::default(),
+            field_generation: 0,
+            field_touched: FxHashSet::default(),
             scratch: EditScratch::default(),
         }
     }
@@ -790,10 +803,17 @@ impl Volume {
     /// Only where the stack is not one plain layer. A brick's crease is
     /// asked of the field only when a shown layer's blend reads the shape.
     fn put_the_layers_together(&mut self) {
-        if self.layers.is_plain() || self.dirty.is_empty() {
+        if self.layers.is_plain() {
+            return;
+        }
+        // A stroke that changed the field has ended, or an undo has: the
+        // relief is built again and what it changed is put together again.
+        self.refresh_relief();
+        if self.dirty.is_empty() {
             return;
         }
         let shaped = self.layers.reads_the_shape();
+        let relief = shaped.then(|| self.relief(self.pooling_reach()));
         let coords: Vec<BrickCoord> = self.dirty.iter().copied().collect();
         // Each brick on its own and across every core, then stored: over
         // five layers a 10 mm brush move took twice the time of one layer,
@@ -804,16 +824,16 @@ impl Volume {
             coords
                 .par_iter()
                 .map(|coord| {
-                    // How much of a crease each voxel is, by its occlusion,
-                    // asked only of a voxel a pooling layer has paint at.
-                    // See `paint/occlusion.rs`.
+                    // How much of a crease each voxel is, by the rolling
+                    // ball, asked only of a voxel a pooling layer has paint
+                    // at. See `paint/ball.rs`.
                     let origin = coord.origin();
                     let (colour, finish) = this.layers.composed(*coord, &this.paint, |voxel| {
-                        if !shaped {
+                        let Some(relief) = &relief else {
                             return 0.0;
-                        }
+                        };
                         let (x, y, z) = crate::paint::layers::voxel_of(voxel);
-                        this.crease_at(origin + IVec3::new(x, y, z))
+                        this.crease_with(relief, origin + IVec3::new(x, y, z))
                     });
                     (*coord, colour, finish)
                 })
@@ -832,6 +852,70 @@ impl Volume {
     /// Put the whole stack together again. See [`Self::set_pooling`].
     pub(crate) fn restack(&mut self) {
         self.layers_changed();
+    }
+
+    /// The relief this volume keeps for paint. See `paint/ball.rs`.
+    pub(crate) fn relief_cache(&self) -> &crate::paint::ball::ReliefCache {
+        &self.relief
+    }
+
+    /// How many writes the field has had: what derived data is stale by.
+    pub fn field_generation(&self) -> u64 {
+        self.field_generation
+    }
+
+    /// A brick of the field was written.
+    #[inline]
+    fn field_written(&mut self, coord: BrickCoord) {
+        self.field_generation = self.field_generation.wrapping_add(1);
+        if self.relief.is_held() {
+            self.field_touched.insert(coord);
+        }
+    }
+
+    /// Forget which bricks of the field have been written.
+    pub(crate) fn forget_field_touched(&mut self) {
+        self.field_touched.clear();
+    }
+
+    /// The box, millimetres, round every brick of the field written since
+    /// the relief was last built; `None` if none was.
+    pub(crate) fn field_touched_region(&self) -> Option<crate::paint::far_field::Region> {
+        let mut bricks = self.field_touched.iter();
+        let first = bricks.next()?.0;
+        let (lo, hi) =
+            bricks.fold((first, first), |(lo, hi), coord| (lo.min(coord.0), hi.max(coord.0)));
+        let brick = crate::brick::BRICK_DIM as i32;
+        Some(crate::paint::far_field::Region {
+            lo: (lo * brick).as_vec3() * self.voxel_size,
+            hi: ((hi + IVec3::ONE) * brick).as_vec3() * self.voxel_size,
+        })
+    }
+
+    /// Mark for putting together again every brick a layer has paint in
+    /// within `reach_mm` of a brick of the field written since the relief
+    /// was last built, and forget them.
+    pub(crate) fn restack_near_touched(&mut self, reach_mm: f32) {
+        if self.field_touched.is_empty() {
+            return;
+        }
+        let brick_mm = crate::brick::BRICK_DIM as f32 * self.voxel_size;
+        let reach = (reach_mm / brick_mm).ceil().max(1.0) as i32;
+        let mut near: FxHashSet<BrickCoord> = FxHashSet::default();
+        for coord in self.field_touched.drain() {
+            for dz in -reach..=reach {
+                for dy in -reach..=reach {
+                    for dx in -reach..=reach {
+                        near.insert(BrickCoord(coord.0 + IVec3::new(dx, dy, dz)));
+                    }
+                }
+            }
+        }
+        for coord in self.layers.painted_bricks(&self.paint) {
+            if near.contains(&coord) {
+                self.mark_brick_and_neighbours_dirty(coord);
+            }
+        }
     }
 
     /// Mark every brick any layer has paint in, so the composite and the
@@ -2267,6 +2351,7 @@ impl Volume {
             );
             if changed {
                 self.mark_dirty_voxel_range(visit.lo, visit.hi);
+                self.field_written(coord);
             } else {
                 self.undo_promotion(coord, existed, was_uniform, recorded_now);
             }
@@ -2362,6 +2447,7 @@ impl Volume {
             self.bricks.insert(entry.coord, entry.brick);
             if entry.changed {
                 self.mark_dirty_voxel_range(entry.lo, entry.hi);
+                self.field_written(entry.coord);
             } else {
                 self.undo_promotion(
                     entry.coord,
@@ -2455,6 +2541,9 @@ impl Volume {
             self.recorder.is_none(),
             "a stroke is already being recorded, and opening another would discard it"
         );
+        // A stroke reads the relief as it stands however stale, so it has
+        // to stand fresh when the stroke opens. See `paint/ball.rs`.
+        self.refresh_relief();
         self.recorder = Some(FxHashMap::default());
         self.mask_recorder = Some(FxHashMap::default());
         self.colour_recorder = Some(FxHashMap::default());
@@ -2497,6 +2586,9 @@ impl Volume {
         let recorder = self.recorder.take()?;
         let masks = self.mask_recorder.take().unwrap_or_default();
         let colours = self.colour_recorder.take().unwrap_or_default();
+        // The stroke is over: what reads the relief reads it fresh again.
+        // See `paint/ball.rs`.
+        self.refresh_relief();
         let edit = StrokeEdit::from_recording(recorder, masks, colours, self.mask_polarity.take());
         // A stroke that changed paint and nothing else is still a stroke.
         match edit {
@@ -2593,6 +2685,7 @@ impl Volume {
             };
             inverse.push((coord, previous.as_ref().map(StoredBrick::encode)));
             self.mark_brick_and_neighbours_dirty(coord);
+            self.field_written(coord);
         }
 
         let mut mask_inverse = Vec::with_capacity(masks.len());
@@ -2655,7 +2748,7 @@ impl Volume {
     /// before the stroke holds one value again, and one that was not there
     /// is gone, where a voxel at a time left 128 KB of that value behind.
     pub fn restore_before(&mut self, lo: IVec3, hi: IVec3) {
-        let Volume { recorder, bricks, dirty, .. } = self;
+        let Volume { recorder, bricks, dirty, field_generation, field_touched, relief, .. } = self;
         let Some(recorder) = recorder.as_ref() else {
             return;
         };
@@ -2692,6 +2785,10 @@ impl Volume {
                         (None, Some(_)) => {
                             bricks.remove(&coord);
                         }
+                    }
+                    *field_generation = field_generation.wrapping_add(1);
+                    if relief.is_held() {
+                        field_touched.insert(coord);
                     }
                     for index in 0..27 {
                         let around = IVec3::new(index % 3, index / 3 % 3, index / 9) - IVec3::ONE;
@@ -3118,6 +3215,7 @@ impl Volume {
                     let nearest = centre.clamp(box_min, box_max).distance(centre);
                     let farthest = (centre - box_min).abs().max((centre - box_max).abs()).length();
 
+                    self.field_written(coord);
                     if nearest - radius >= band {
                         self.bricks.remove(&coord);
                         self.dirty.insert(coord);
@@ -3245,6 +3343,7 @@ impl Volume {
 
     /// Put a brick in directly. Used when building a volume from another one.
     pub(crate) fn insert_brick(&mut self, coord: BrickCoord, brick: Brick) {
+        self.field_written(coord);
         self.bricks.insert(coord, brick);
     }
 
@@ -3255,6 +3354,7 @@ impl Volume {
     /// `record_for_undo` already makes, and the original is about to be
     /// discarded anyway.
     pub(crate) fn take_brick(&mut self, coord: BrickCoord) -> Option<Brick> {
+        self.field_written(coord);
         self.bricks.remove(&coord)
     }
 
@@ -3286,6 +3386,7 @@ impl Volume {
     /// cost again, so it is gone rather than kept for symmetry. A caller with
     /// no recorder open loses nothing by using this one.
     pub(crate) fn remove_brick_recording(&mut self, coord: BrickCoord) {
+        self.field_written(coord);
         let prior = self.bricks.remove(&coord);
         let Some(recorder) = self.recorder.as_mut() else {
             return;

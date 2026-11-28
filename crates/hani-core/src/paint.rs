@@ -64,9 +64,11 @@
 //! by grey does not.
 
 pub mod bake;
+pub mod ball;
 pub mod carry;
 pub mod coats;
 pub mod decal;
+pub(crate) mod far_field;
 pub mod field;
 pub mod file;
 pub mod fill;

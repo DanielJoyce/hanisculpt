@@ -1,0 +1,19 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ef9c35cc2c9db5ba5984a1511f3335d5bf562d3294ce50c9dcb65328cdf901e7 # shrinks to width = 0.6, depth = 0.65966314, across = 0.0, radius = 0.61252826
+cc f3be7c9d94bc7ae199334c429a99fbb099a00ef2742b8723c002d5fbba4b63c3 # shrinks to width = 1.1173408, depth = 1.3013519, across = 0.35527837, radius = 1.175545
+cc 9d091c93859844523b2911eb05cef64d2f3018ed81821e233ba6d7ed009b9cd8 # shrinks to width = 1.3589784, depth = 1.8999765, across = -0.054059405, radius = 2.0267327
+cc f4d165aba6ccb66b02386cad44d2409a75b0d1ff8325e5fac715a62f745e0001 # shrinks to across = 0.50800496, radius = 0.9879227
+cc 96ce743136aad65dae83499411d65fb5d5a92d5df3afe37f1a7ac8a506527255 # shrinks to width = 0.6, depth = 0.5, across = 0.0, radius = 1.8827081
+cc 8c67a5b84034ef7affad13ac9e7884fb6375afaf8e935eda08c11769a3df2136 # shrinks to across = 0.5864967, radius = 1.0258358
+cc 551c3d99305a4f68f90a7ae6deb430bda4cf753190568b5d7c3cbf056627e101 # shrinks to width = 1.3671918, depth = 0.5, across = 0.0, radius = 0.9650112
+cc f9fb9c3c699e2c624ca66a95524929b7f3075540558fd05323a645bad02f0b55 # shrinks to width = 0.6, depth = 1.851466, across = 0.0, radius = 2.1774952
+cc b652b44b5126ba86fc7359e687526a4a0f34b2f22e858479d94b035c8d68f5d6 # shrinks to across = 0.8274533, radius = 1.3438795
+cc ba17f0612457078739ce656356b88c6ea17205da22c39e21f162577577b4007a # shrinks to width = 2.1011086, depth = 0.5, across = 0.0, radius = 2.0314794
+cc b62e077786ea7e0ac86d898412c61b7b41197edb7c04859da929c3e788696e3c # shrinks to width = 2.5631535, depth = 0.8311175, across = -0.3757436, radius = 1.1041248
+cc c53305b18ef072068cc3945787e8bedba52c95e3d23447c2efc97409c905d29e # shrinks to across = 0.61920154, radius = 0.9107763
+cc 6100e5fda5217f0c8d92b702474d357c21a9dd2ace3666d37b9b458a2970c57a # shrinks to width = 2.210432, depth = 0.7878335, across = 0.0, radius = 1.1496838

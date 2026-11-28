@@ -56,6 +56,8 @@ mod dry_preview;
 // The coarse preview of a shape being dragged out. See `app/insert_preview.rs`.
 mod insert_preview;
 // A paint shown on a slapchopped ball. See `app/paint_preview.rs`.
+#[cfg(test)]
+mod paint_charts;
 mod paint_preview;
 // How strongly washes and contrasts pool. See `app/pooling.rs`.
 mod pooling;

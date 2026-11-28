@@ -86,21 +86,9 @@ fn what_is_seen_is_the_stack_put_together() {
     drained(&mut volume);
     let metas = volume.layers().metas();
     let shown = volume.display_paint().at(ON);
-    let flat = composite_voxel([(&metas[0], RED), (&metas[1], BLUE)].into_iter(), {
-        // The crease the composite read there, from the field.
-        let sample = |offset: IVec3| volume.sample_voxel(ON + offset);
-        super::layers::crease_from(
-            sample(IVec3::ZERO),
-            [
-                sample(IVec3::X),
-                sample(-IVec3::X),
-                sample(IVec3::Y),
-                sample(-IVec3::Y),
-                sample(IVec3::Z),
-                sample(-IVec3::Z),
-            ],
-        )
-    });
+    // The crease the composite read there: the rolling ball's.
+    let flat =
+        composite_voxel([(&metas[0], RED), (&metas[1], BLUE)].into_iter(), volume.crease_at(ON));
     assert_eq!(shown, flat);
     assert_ne!(shown, RED, "the wash did nothing");
 

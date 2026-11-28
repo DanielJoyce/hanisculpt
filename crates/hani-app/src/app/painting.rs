@@ -273,7 +273,6 @@ impl Hani {
             seed: coat.seed,
             origin: coat.origin,
             load: coat.load,
-            crease_gain: coat.crease_gain,
         };
         let symmetry = self.framed_symmetry();
         self.painting.stroke.stamp_symmetric(

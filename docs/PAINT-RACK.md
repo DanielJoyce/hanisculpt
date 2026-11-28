@@ -1170,6 +1170,30 @@ Not done: the reach of the occlusion (four steps out to 4 mm) is not on
 the slider; pooling is not kept in the project file, so a document
 exported on two machines with different settings differs.
 
+### After use: the rolling ball (2026-11-28)
+
+The maintainer, of the paint pictures: "The pooling / wash effect still
+doesn't work well. Maybe AO is not a good proxy and we need something
+else? The dry brush barely works at all. And the larger the sponge the
+less it should get into crevices." And a photograph of speedpaint on
+bottle toppers: every ridge pale, every fold deep, the run between them
+smooth.
+
+Both shape signals are replaced by one, `paint/ball.rs`: a ball rolled
+over the surface. A film lies as thick as a point lies deep under the
+ball rolled over it (the closing of the solid by the ball) and as thin as
+it stands out of the ball rolled inside (the opening). *Pooling reach* is
+the ball's radius in millimetres (a `paint.conf` kept before reads as
+the same number, now millimetres); *Pooling* how fast depth turns into
+tone. The drybrush reads a ball half the brush's size, so a large brush
+catches broad forms a small one does not; the sponge is that ball, and
+*Into recesses* is how far its foam gives. The distances the ball needs,
+further off the surface than the field holds them, come from a lattice
+of nearest surface points (`paint/far_field.rs`), not from the form
+pyramid, which was measured and does not answer the question. Section 15
+of `STUDIO-PLAN.md` has the design, the measurements and the pictures;
+`PERFORMANCE.md` the costs.
+
 ### After use: the paint designer, and a picture of each paint (2026-11-25)
 
 Asked for by the maintainer: a paint should be shown as a brush is, on a
