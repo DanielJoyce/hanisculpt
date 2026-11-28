@@ -434,14 +434,15 @@ pub fn session_note() -> Option<&'static str> {
     )
 }
 
-/// Say something of the pen as the compositor would, in a test.
-#[cfg(test)]
+/// Say something of the pen as the compositor would, in a test. (Only
+/// `pen/layer.rs` asks, and its tests need debug assertions.)
+#[cfg(all(test, debug_assertions))]
 pub(crate) fn say(raw: Raw) {
     PORT.with_borrow_mut(|port| port.raw.push(raw));
 }
 
 /// A pen that has never been, for a test that shares its thread.
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 pub(crate) fn forget() {
     PORT.with_borrow_mut(|port| *port = Port::default());
 }

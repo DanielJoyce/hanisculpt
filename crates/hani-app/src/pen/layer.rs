@@ -402,6 +402,14 @@ where
     }
 }
 
+// With debug assertions only: these tests draw with iced's null renderer,
+// `()`, which `iced_core` builds only with them (`renderer.rs`, `mod null`).
+// Without this the application's tests did not build in release at all,
+// and the instruments that are run there (`what_painting_costs` and the
+// rest of `docs/PERFORMANCE.md`) could not be run. Found on 2026-11-28.
+// On a line of its own above `cfg(test)`: `ui::tests` finds where a file's
+// tests begin by that line and the `mod` under it.
+#[cfg(debug_assertions)]
 #[cfg(test)]
 mod tests {
     use glam::Vec2;
