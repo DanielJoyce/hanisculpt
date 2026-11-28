@@ -78,7 +78,10 @@ from its flakes that stays on the model as it turns. A metallic marked
 *Chrome* in the paint designer is nearly a mirror, and shows a sky, a horizon
 and a ground. A glaze, a wash or a contrast over a metal is seen through: the
 metal still shines and sparkles under it, tinted by it, and a varnish over a
-metal keeps it metal, as rough as the varnish. Where any of these is feathered
+metal keeps it metal, as rough as the varnish. *Sparkle*, in LAYERS and in
+Preferences, sets how big the flakes are, one size for every metallic; flakes
+too small for the screen's pixels at the distance you are looking from fade
+out into a smooth metal, so a fine sparkle is seen close in. Where any of these is feathered
 into other paint, its shine fades out as its colour does. The bare clay is a warm grey that is a little cool where the
 main light does not reach, as it has always been drawn.
 

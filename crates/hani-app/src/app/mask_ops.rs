@@ -62,6 +62,7 @@ impl Hani {
             flat: self.flat_paint,
             palette: self.palette.shader_palette(),
             paints: hani_gpu::PaintBlock::from(self.doc.paints()),
+            sparkle: self.painting.sparkle,
         });
         // The gain is what makes the setting a size in millimetres: a feature
         // `w` voxels across reads a curvature of `4 / w`, so `w / 4` brings a

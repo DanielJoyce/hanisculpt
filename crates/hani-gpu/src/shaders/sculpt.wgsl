@@ -68,6 +68,9 @@ struct Uniforms {
     ghost_plane: vec4<f32>,
     ghost_keep: vec4<f32>,
     ghost: vec4<f32>,
+    // A metallic paint's sparkle: in x, how big each flake is, in millimetres
+    // of the model. The rest spare. `hani_gpu::Uniforms::sparkle`.
+    sparkle: vec4<f32>,
     // Linear RGB per filament slot, indexed by the stored slot byte. Slot 0 is
     // never read. Sixteen entries of 16 bytes, which keeps the struct's size a
     // multiple of 16 without a padding word; the Rust type asserts the total,
@@ -129,9 +132,9 @@ const ROOM: f32 = 0.7;
 const ROOM_POWER: f32 = 3.0;
 const RIM_POWER: f32 = 3.5;
 const PI: f32 = 3.14159265;
-// A metallic paint's flakes: how big each is, in millimetres of the model,
-// and how far one leans from the surface it lies in.
-const FLAKE_SIZE: f32 = 0.2;
+// How far a metallic paint's flake leans from the surface it lies in. How big
+// each is comes in `uniforms.sparkle.x`, a setting (until 2026-11-28 a
+// constant here, 0.2 mm, which is still its default).
 const FLAKE_TILT: f32 = 0.35;
 // How rough a metallic paint's metal is, and chrome's. A metal between the
 // two (where chrome is feathered into a metallic) is between them by how
@@ -609,10 +612,16 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
                 // fraction of a millimetre across and leant its own way,
                 // catch the lights each at its own angle, as many of them
                 // as there are flakes here.
-                let lean = flake_hash(vec3<i32>(floor(in.surface / FLAKE_SIZE))) - vec3<f32>(0.5);
+                // Never under a hundredth of a millimetre, so that a zeroed
+                // block draws flakes too small to be shown and not a division
+                // by nought.
+                let flake_size = max(uniforms.sparkle.x, 0.01);
+                let lean = flake_hash(vec3<i32>(floor(in.surface / flake_size))) - vec3<f32>(0.5);
                 let tilted = normalize(world_normal + lean * FLAKE_TILT);
                 let seen = normalize((uniforms.view * vec4<f32>(tilted, 0.0)).xyz);
-                let shown = clamp(FLAKE_SIZE * 1.5 / max(footprint, 1.0e-6) - 0.5, 0.0, 1.0);
+                // Faded out as a flake shrinks below a pixel, where it would
+                // only shimmer: a smaller flake fades out nearer the eye.
+                let shown = clamp(flake_size * 1.5 / max(footprint, 1.0e-6) - 0.5, 0.0, 1.0);
                 glint = normalize(mix(normal, seen, flake * shown));
             }
         }

@@ -457,6 +457,7 @@ fn uniforms(distance: f32) -> Uniforms {
         ghost_plane: [0.0; 4],
         ghost_keep: [0.0; 4],
         ghost: [0.0; 4],
+        sparkle: Uniforms::default().sparkle,
         palette: red_palette(),
         paints: hani_gpu::PaintBlock::default(),
         lights: hani_gpu::LightBlock::default(),
@@ -3875,6 +3876,19 @@ fn lit_frame(
     lights: hani_gpu::LightBlock,
     creases: bool,
 ) -> Vec<u8> {
+    let flakes = hani_gpu::lights::FLAKE_SIZE;
+    sparkling_frame(harness, volume, camera, lights, creases, flakes)
+}
+
+/// [`lit_frame`], a metallic's flakes `flakes` millimetres across.
+fn sparkling_frame(
+    harness: &mut Harness,
+    volume: Volume,
+    camera: (glam::Mat4, glam::Mat4),
+    lights: hani_gpu::LightBlock,
+    creases: bool,
+    flakes: f32,
+) -> Vec<u8> {
     let mut volume = volume;
     let mut renderer = SculptRenderer::new(&harness.device, &harness.queue, TARGET_FORMAT);
     renderer.resize(&harness.device, WIDTH, HEIGHT);
@@ -3890,6 +3904,7 @@ fn lit_frame(
             view_projection: camera.1.to_cols_array_2d(),
             view: camera.0.to_cols_array_2d(),
             cavity: if creases { [0.6, 1.0, 0.0, 0.0] } else { [0.0; 4] },
+            sparkle: [flakes, 0.0, 0.0, 0.0],
             lights,
             ..uniforms(MODEL_RADIUS * 3.0)
         },
@@ -5007,6 +5022,139 @@ fn pictures_of_finishes_feathering() {
                 false,
             );
             dump(&format!("finish-{name}-{view}"), &frame);
+        }
+    }
+}
+
+// Sparkle size, 2026-11-28. Asked for by the maintainer: "Oh and maybe a
+// slider to adjust sparkle size in metallic paints. Just a global is fine
+// for now."
+
+/// A camera, and where its eye is.
+type Seen = (&'static str, (glam::Mat4, glam::Mat4), Vec3);
+
+/// The rig and the three cameras the sparkle pictures are taken with: a
+/// strong light fixed above, and the metallic ball seen close in (6 mm
+/// off its surface), nearer (20 mm), and whole.
+fn sparkle_scene() -> (hani_gpu::LightBlock, [Seen; 3]) {
+    use hani_gpu::lights::{Light, Material, Rig};
+    let rig = Rig {
+        lights: vec![Light::new(Vec3::new(-0.3, 0.5, 1.0), [1.0; 3], 1.2, false)],
+        ..Rig::sky_only(0.2, [1.0; 3], [0.4; 3])
+    };
+    let toward = Vec3::new(0.2, 0.3, 1.0);
+    let at = |distance: f32| {
+        let eye = toward.normalize() * distance;
+        (looking(toward, Vec3::ZERO, distance), eye)
+    };
+    let (close, close_eye) = at(MODEL_RADIUS + 6.0);
+    let (near, near_eye) = at(MODEL_RADIUS + 20.0);
+    let (whole, whole_eye) = at(MODEL_RADIUS * 3.0);
+    (
+        hani_gpu::LightBlock::new(&rig, Material::Clay),
+        [("close", close, close_eye), ("near", near, near_eye), ("whole", whole, whole_eye)],
+    )
+}
+
+/// How many flake edges a frame has: the share of neighbouring pixel pairs
+/// on the ball, across and down, that differ by more than 6 levels of
+/// lightness. Within a flake the colour hardly changes; from one flake to
+/// the next it jumps.
+fn flake_edges(frame: &[u8], view_projection: glam::Mat4, eye: Vec3) -> f32 {
+    let points = on_the_smooth_ball(view_projection, eye);
+    let shown: std::collections::HashSet<(u32, u32)> =
+        points.iter().map(|(x, y, _)| (*x, *y)).collect();
+    let (mut edges, mut pairs) = (0usize, 0usize);
+    for (x, y, _) in &points {
+        for (u, v) in [(x + 1, *y), (*x, y + 1)] {
+            if shown.contains(&(u, v)) {
+                pairs += 1;
+                let step = (pixel_luma(frame, *x, *y) - pixel_luma(frame, u, v)).abs();
+                edges += usize::from(step > 6.0);
+            }
+        }
+    }
+    edges as f32 / pairs.max(1) as f32
+}
+
+/// A larger flake is a coarser sparkle: close in on a metallic ball with
+/// the flakes 0.05, 0.2 and 1.0 mm across, and the share of neighbouring
+/// pixels that step from one flake to another falls as the flakes grow,
+/// as a flake's edge over its area does. And 0.2 mm is the size drawn by
+/// default.
+#[test]
+fn a_larger_flake_is_a_coarser_sparkle() {
+    use hani_core::paint::Finish;
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("no usable wgpu adapter, skipping the sparkle size test");
+        return;
+    };
+    let (block, [(_, close, eye), ..]) = sparkle_scene();
+    let gold = [210, 170, 70];
+    let ball = || coated(smooth_ball(), Coat::Metal(gold, Finish::Metallic));
+    let mut edges = Vec::new();
+    for size in [0.05, 0.2, 1.0] {
+        let frame = sparkling_frame(&mut harness, ball(), close, block, false, size);
+        edges.push(flake_edges(&frame, close.1, eye));
+    }
+    let today = lit_frame(&mut harness, ball(), close, block, false);
+    let usual = sparkling_frame(&mut harness, ball(), close, block, false, 0.2);
+    eprintln!(
+        "share of neighbouring pixels across a flake edge: {:.4} at 0.05 mm, {:.4} at 0.2 mm, \
+         {:.4} at 1.0 mm",
+        edges[0], edges[1], edges[2]
+    );
+    assert!(today == usual, "0.2 mm is not the size drawn by default");
+    assert!(edges[0] > edges[1] * 2.0, "0.05 mm is not finer than 0.2: {edges:?}");
+    assert!(edges[1] > edges[2] * 2.0, "1.0 mm is not coarser than 0.2: {edges:?}");
+}
+
+/// A metallic ball with its flakes at 0.05, 0.2 and 1.0 mm, close in, near
+/// and whole, written where `HANI_DUMP_FRAMES` says as
+/// `sparkle-<size>-<view>`; and each again with the camera moved sideways
+/// a little, as `sparkle-<size>-<view>-moved`, to see whether a size
+/// shimmers. An instrument to look at, not a claim.
+#[test]
+#[ignore = "pictures to look at, run by hand with HANI_DUMP_FRAMES set"]
+fn pictures_of_sparkle_sizes() {
+    use hani_core::paint::Finish;
+    let Some(mut harness) = Harness::new() else {
+        return;
+    };
+    let (block, cameras) = sparkle_scene();
+    let gold = [210, 170, 70];
+    let ball = || coated(smooth_ball(), Coat::Metal(gold, Finish::Metallic));
+    for size in [0.05, 0.2, 1.0] {
+        for (view, camera, eye) in &cameras {
+            let frame = sparkling_frame(&mut harness, ball(), *camera, block, false, size);
+            eprintln!(
+                "{size} mm, {view}: {:.4} of neighbouring pixels across a flake edge",
+                flake_edges(&frame, camera.1, *eye)
+            );
+            dump(&format!("sparkle-{size}-{view}"), &frame);
+            let distance = eye.length();
+            let shift = Vec3::new(0.3, 0.2, 0.0) * distance / 36.0;
+            let moved = looking(*eye, shift, distance);
+            let there = sparkling_frame(&mut harness, ball(), moved, block, false, size);
+            dump(&format!("sparkle-{size}-{view}-moved"), &there);
+            // How much of the ball keeps its colour when the camera moves:
+            // each point of it seen from both places, within 8 levels.
+            let (mut same, mut compared) = (0, 0);
+            for (x, y, point) in on_the_smooth_ball(camera.1, *eye) {
+                let seen = moved.1.project_point3(point);
+                let (u, v) =
+                    ((seen.x + 1.0) * 0.5 * WIDTH as f32, (1.0 - seen.y) * 0.5 * HEIGHT as f32);
+                if u < 1.0 || v < 1.0 || u >= WIDTH as f32 - 1.0 || v >= HEIGHT as f32 - 1.0 {
+                    continue;
+                }
+                let (a, b) = (pixel(&frame, x, y), pixel(&there, u as u32, v as u32));
+                compared += 1;
+                same += usize::from((0..3).all(|c| a[c].abs_diff(b[c]) <= 8));
+            }
+            eprintln!(
+                "{size} mm, {view}: {:.1}% of {compared} points the same colour after the move",
+                same as f32 * 100.0 / compared.max(1) as f32
+            );
         }
     }
 }
