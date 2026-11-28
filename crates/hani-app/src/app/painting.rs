@@ -141,11 +141,19 @@ impl Hani {
                 self.painting.opacity = opacity.clamp(*OPACITY_RANGE.start(), *OPACITY_RANGE.end());
             }
             PaintingMessage::Mode(mode) => {
-                // Paint or Glaze chosen with a wash's or a contrast's touch
-                // in hand is a brush again, as a plain paint from the rack
-                // is (`app/rack.rs`): the touch would otherwise want its
-                // own layer, and the button chosen would not light.
-                if mode != PaintMode::Erase
+                // What is lit is what is in hand: a layer chosen by hand, an
+                // undo or another body may have changed the layer under the
+                // brush since the touch was chosen (`Hani::touch_in_hand`).
+                self.touch.kind = self.touch_in_hand();
+                // Glaze chosen with a wash's or a contrast's touch in hand
+                // is a brush again: the touch would otherwise want its own
+                // layer, and Glaze would not light. Paint and Erase leave
+                // the touch be. Until 2026-11-28 Paint dropped it too, so a
+                // contrast paint erased with and then painted with again
+                // went on as a plain paint, with Contrast unlit: the
+                // maintainer found the buttons not saying what the paint
+                // in hand was.
+                if mode == PaintMode::Glaze
                     && matches!(self.touch.kind, PaintTouch::Wash | PaintTouch::Contrast)
                 {
                     self.touch.kind = PaintTouch::Loaded;
@@ -194,6 +202,30 @@ impl Hani {
         match layers.metas().get(layers.active()).map(|meta| meta.blend) {
             Some(hani_core::paint::layers::Blend::Glaze) => PaintMode::Glaze,
             _ => PaintMode::Paint,
+        }
+    }
+
+    /// The touch shown as chosen, and whose settings are shown: the one
+    /// chosen, except that Loaded, Wash and Contrast are three names for
+    /// one way of touching, told apart only by the blend of the layer the
+    /// paint goes on. So of those three the active layer says which: a
+    /// wash's or a contrast's layer chosen by hand lights its button, and
+    /// a contrast's touch left over a Normal layer by an undo, or by
+    /// another body being taken up, does not light Contrast. While
+    /// erasing no layer is asked for, and the touch chosen is kept as it
+    /// is for when the erasing is done.
+    pub(super) fn touch_in_hand(&self) -> PaintTouch {
+        use hani_core::paint::layers::Blend;
+        let film =
+            matches!(self.touch.kind, PaintTouch::Loaded | PaintTouch::Wash | PaintTouch::Contrast);
+        if !film || self.painting.mode == PaintMode::Erase {
+            return self.touch.kind;
+        }
+        let layers = self.doc.active_volume().layers();
+        match layers.metas().get(layers.active()).map(|meta| meta.blend) {
+            Some(Blend::Wash) => PaintTouch::Wash,
+            Some(Blend::Contrast) => PaintTouch::Contrast,
+            _ => PaintTouch::Loaded,
         }
     }
 

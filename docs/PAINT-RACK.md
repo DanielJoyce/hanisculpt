@@ -312,9 +312,19 @@ with paint on it gets a new layer over it that has it, one undo step; a
 layer that has it already is left as it is, metal or not
 (`suit_the_layer_to_the_brush`, `app/layers.rs`). A stain from the rack
 puts the button to *Glaze*; any other paint puts a *Glaze* back to
-*Paint*. *Paint* or *Glaze* chosen while a wash's or a contrast's touch
-is in hand puts the touch back to *Loaded*, as a plain paint from the
-rack does, so that the button pressed is the brush. A Varnish layer is
+*Paint*. *Glaze* chosen while a wash's or a contrast's touch is in hand
+puts the touch back to *Loaded*, as a plain paint from the rack does, so
+that the button pressed is the brush. (*Paint* did the same until
+2026-11-28, and that was a fault: a contrast paint erased with and then
+painted with again went on as a plain paint, its *Contrast* button
+unlit, while its designer still said it goes on as a contrast. The
+maintainer: "I don't think paint variety is setting the correct buttons
+in the paint view". *Paint* now leaves the touch be.) And the touch lit
+is what the paint in hand will do: *Loaded*, *Wash* and *Contrast* are
+one way of touching told apart by the layer's blend, so of those three
+the active layer says which is lit (`Hani::touch_in_hand`), whether the
+layer was chosen by hand, put back by an undo, or is another body's. A
+Varnish layer is
 left as it is by *Paint* and by an ordinary touch, since a stroke on it
 lays its finish; a paint taken up from the rack moves off it. The button lit follows a layer chosen by hand in LAYERS: *Glaze*
 on a Glaze layer. This also mends a second trap: after a wash or a
