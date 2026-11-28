@@ -592,3 +592,53 @@ fn a_chrome_layer_is_chrome_where_it_is_on_top() {
     drained(&mut volume);
     assert!(volume.finish_at(ON).is_none());
 }
+
+/// A contrast over a pale coat, the speedpaint the maintainer showed on
+/// bottle toppers: darker in a fold than on a flat, paler on a ridge than
+/// on a flat, and the run between them in tones between. The fixture is
+/// a slab with a rod half sunk in it (a ridge along its crest, a fold at
+/// each foot) and a groove cut beside it.
+#[test]
+fn a_contrast_is_dark_in_the_fold_pale_on_the_ridge_and_between_on_the_run() {
+    let voxel = 0.1;
+    let mut volume = Volume::new(voxel);
+    let (lo, hi) = (Vec3::new(-5.0, -5.0, -4.0), Vec3::new(5.0, 3.0, 4.0));
+    volume.edit_box(lo, hi, move |p, _| {
+        let rod = Vec3::new(p.x + 1.5, p.y, 0.0).length() - 0.8;
+        // A groove half a millimetre wide and 0.6 deep at x = 2.5.
+        let cut = ((p.x - 2.5).abs() - 0.25).max(-0.6 - p.y);
+        let d = p.y.min(rod).max(-cut);
+        (d / voxel).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
+    });
+    let (vlo, vhi) = volume.voxel_bounds(lo, hi);
+    volume.edit_paint(vlo, vhi, |_, _, _, _| [235, 230, 220, 255]);
+    volume.add_layer("Contrast", Blend::Contrast).expect("room");
+    volume.edit_paint(vlo, vhi, |_, _, _, _| [150, 30, 25, 255]);
+    drained(&mut volume);
+    // The tone of the surface nearest `at`: its paint's lightness.
+    let tone = |at: Vec3| {
+        let mut point = at;
+        for _ in 0..8 {
+            point -= volume.gradient_world(point) * volume.sample_world(point) * voxel;
+        }
+        let rgba = volume.display_paint().at((point / voxel).round().as_ivec3());
+        f32::from(rgba[0]) + f32::from(rgba[1]) + f32::from(rgba[2])
+    };
+    let flat = tone(Vec3::new(-4.0, 0.1, 0.0));
+    let ridge = tone(Vec3::new(-1.5, 0.9, 0.0));
+    let fold = tone(Vec3::new(-0.6, 0.05, 0.0));
+    let groove = tone(Vec3::new(2.5, -0.5, 0.0));
+    assert!(fold < flat - 30.0, "the fold {fold} is not darker than the flat {flat}");
+    assert!(groove < flat - 30.0, "the groove {groove} is not darker than the flat {flat}");
+    assert!(ridge > flat + 30.0, "the ridge {ridge} is not paler than the flat {flat}");
+    // Down the rod's flank from its crest to its foot, the tone falls by
+    // steps and not at once: more than four tones between.
+    let run: Vec<f32> = (0..=12)
+        .map(|step| {
+            let turn = step as f32 / 12.0 * 1.45;
+            tone(Vec3::new(-1.5 + 0.85 * turn.sin(), 0.85 * turn.cos(), 0.0))
+        })
+        .collect();
+    let between = run.iter().filter(|t| **t < ridge - 10.0 && **t > fold + 10.0).count();
+    assert!(between > 4, "the run from ridge to fold read {run:?}");
+}

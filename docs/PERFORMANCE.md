@@ -1017,6 +1017,92 @@ medians each), the metallic ball filling a 1920 by 1080 target took 1.71,
 about 0.1 ms more a full-screen frame for a metal, and nothing that can be
 told from the card's own wander for bare clay.
 
+### The rolling ball: what paint reads the shape by (2026-11-28)
+
+The Glaze, Wash and Contrast layers pooled by six rays of occlusion
+worked out at each voxel as the stack was put together; the drybrush and
+the sponge read the field's one-cell curvature at each voxel of a stamp.
+Both are replaced by a ball rolled over the surface (`paint/ball.rs`),
+read from a lattice of distances built once and kept beside the body
+(`paint/far_field.rs`). So the work moves: a voxel's reading is a few
+lookups instead of rays, and the lattice is built when first read and
+worked out again round what a stroke changed when it ends.
+
+The instrument is `cargo run --release -p hani-core --example
+shape_costs`: a figure 30 mm tall (legs, body, arms, head, five folds
+round the body and fine grooves over the head) at 0.25 and at 0.1 mm a
+voxel. **Before** is the same file, less the relief's lines, run as a
+test on the tree before the change (`2cc187e`). The build machine (12
+threads, no graphics card) had other work on it: a load of about 30
+for the before and 6 for the after, so the before is the slower for it
+by an amount this cannot say. Release builds; times are the best of two
+or three runs.
+
+The figure at 0.1 mm (145 dense bricks, 18.1 MB of field):
+
+| What | Before | After |
+|---|---|---|
+| The relief for a ball of 1 mm (the usual *Pooling reach*), 1 / 2 / 4 / 8 / 12 threads | none kept | 1327 / 685 / 619 / 306 / 302 ms, 17.6 MB |
+| The relief for a ball of 0.5 mm (a 1 mm drybrush) | none kept | 5531 / 3337 / 1734 / 1220 / 1231 ms, 59.2 MB |
+| The relief for a ball of 2 mm (a 4 mm drybrush) | none kept | 375 / 199 / 128 / 86 / 109 ms, 8.4 MB |
+| The first put together of a wash over all of it, 624 bricks | 229 ms | 409 ms, the 1 mm relief built in it |
+| The whole stack put together again, 1 / 2 / 4 / 8 / 12 threads | 851 / 406 / 370 / 264 / 270 ms | 309 / 165 / 155 / 94 / 89 ms |
+| So a brick of a wash put together, one thread | 1.36 ms | 0.50 ms |
+| A sculpt stamp with a wash in the stack, with its put together | 33.4 ms | 16.8 ms |
+| The end of that stroke (twelve stamps round the body) | 2 ms | 374 ms (325, 317, 481) |
+| A drybrush stamp, 1.5 mm brush, 1 / 12 threads | 4.88 / 2.98 ms | 5.05 / 3.04 ms |
+| A drybrush stamp, 5 mm brush, 1 / 12 threads | 44.7 / 13.8 ms | 40.3 / 13.3 ms |
+| A sponge stamp, 1.5 mm brush, 1 / 12 threads | 4.89 / 3.03 ms | 5.88 / 3.73 ms |
+| A sponge stamp, 5 mm brush, 1 / 12 threads | 42.5 / 23.9 ms | 42.1 / 11.8 ms |
+
+At 0.25 mm (28 dense bricks) the same rows read: relief of 1 mm 573 /
+297 / 263 / 197 / 173 ms and 8.7 MB; first put together 49 ms before
+and 202 after; whole stack 113 / 57 / 63 / 47 / 28 before and 52 / 26 /
+17 / 15 / 11 after; sculpt stamp 15.6 before and 7.8 after; stroke's
+end 1 before and 223 after; gated stamps within a few hundredths of a
+millisecond of before, either way.
+
+So: putting a wash together is about three times faster, a sculpt stamp
+under a wash twice as fast, and a gated stamp the same, once the relief
+is there. What is paid for it:
+
+- **The first read of a ball** builds its lattice whole: 0.3 s for the
+  pooling's ball on this figure at 0.1 mm on 8 threads, more for a small
+  ball (1.2 s for the 0.5 mm ball a 1 mm drybrush reads). That is the
+  first stamp of a new brush size, or turning on a wash. Radii are taken
+  to a sixteenth of an octave and the last two kept, so dragging a brush's
+  size does not build one a step. **Not done:** building only the blocks
+  near the stamp.
+- **The end of a stroke that changed the shape** works the relief out
+  again round the bricks it wrote, and puts together again the pooling
+  layers near them. The ring here goes round the whole body, so the box
+  round what it wrote is most of the figure: 374 ms. A stroke over one
+  place costs less, by how much less of the figure the box holds; this
+  did not measure one. Built whole, it took 1134 ms at 0.1 mm (measured
+  before the patch, on the lattice as it then was); the brief said to
+  patch if a whole build cost more than about 100 ms, and it does.
+- **Memory**: 17.6 MB for the pooling's ball on a field of 18.1 MB at
+  0.1 mm, 59 MB more while a 1 mm drybrush is in hand.
+
+What took the build down, each measured on the 0.5 mm ball at 0.1 mm on
+4 threads: flooding each side of the closing only over the blocks on its
+own side of the surface, which halved it (4.8 s to 2.4 s of floods);
+taking the lattice's blocks node by node, not every block within reach
+of a block with a point in it (6060 blocks to 2131); and a reach of a
+node and a half past the radius, not three. Tried and dropped: a
+lattice a third of the radius in eighth-octave steps, five times faster
+again for the small ball (7.5 s to 0.5 s with the above), which read a
+trench and its mirror image 0.09 mm apart; see `paint/ball.rs`.
+
+**Threads.** The relief's build scales to 8 threads on this machine
+(1327 ms on one, 306 on eight, 302 on twelve, for the 1 mm ball), as the
+put together (309 to 94 to 89) and the gated stamps do. *Measure* in
+Preferences (`hani_core::calibrate`, `cargo run --release -p hani-core
+--example cores`) recommended 8 of 12 twice on the same machine the
+same hour (1 thread 824 and 793 ms, 8 threads 194 and 197, 12 threads
+266 and 297). The new work would choose the same count, so the trial is
+left as it was and no setting is added.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine
