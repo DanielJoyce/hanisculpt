@@ -545,6 +545,14 @@ true of it too, and what it adds is this.
   it is a stencil in the paint in hand. It goes on a decal layer of its
   own, so you can paint over it or wash it. Six pictures come with the
   application, and *Picture…* takes in any PNG or JPEG and keeps it.
+  A picture of a few flat colours is read as up to eight slots, shown as
+  swatches: press one to give that slot the paint in hand (take up a rack
+  paint, then press the swatch), and the decal is dabbed in those colours;
+  *Reset* puts the picture's own back. A slot given a metallic or chrome
+  paint lays metal there, on a metal layer of its own over the decal's.
+  What each picture's slots are set to is kept with it (beside it in
+  `decals/`, or in `decal-slots.conf` for the six that come with the
+  application). A photograph is dabbed in its own colours.
 - **One-click coats.** COATS, under the layers: a *Base coat* of the
   colour in hand at the bottom of the stack; a *Zenithal*, dark to light
   by how much each part faces a light you set (from above, from the
@@ -614,9 +622,10 @@ true of it too, and what it adds is this.
   Linux), so a brush can be handed to somebody else, and *Import*, behind
   the same button, takes one in. Press **b** for the palette under the
   pointer. A picture of your own (PNG or JPEG), added from the picture
-  picker for the stamp or the tip, is kept beside your brushes
-  (`~/.local/share/hanisculpt/brush-pictures`), listed after the six that
+  picker for the stamp or the tip, is kept in your library beside your
+  brushes (`~/.local/share/hanisculpt/library`), listed after the six that
   come with the application, and a brush kept with it takes it up again.
+  The same picture added twice is kept and listed once.
 - **Brushes that add.** Set a ball, box, cylinder, cone or ring down on
   the model with one drag, or a copy of any body (import a mesh, then
   stamp it wherever you like). Lay a *Cable* along the surface or hang
@@ -633,7 +642,8 @@ true of it too, and what it adds is this.
   which a height cannot say: a horn that curls, a stud with a neck, a
   scale with an undercut. Three come with it (*Stud*, *Horn*,
   *Shingle*), and *Take in a map…* reads the OpenEXR files other
-  programs bake (red across, green up, blue out, as Blender's are).
+  programs bake (red across, green up, blue out, as Blender's are) and
+  keeps them in the library with your pictures.
   Press where it goes and drag to size and turn it. It is draped on the
   surface under it, raises and digs, and leaves the model exactly as it
   was wherever the map does nothing. Ctrl turns it inside out.

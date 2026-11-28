@@ -12,6 +12,9 @@
 //! - A **decal** keeps its own colours, by the picture's own alpha.
 //! - A **stamp** is a stencil in the paint in hand: dark is paint, light is
 //!   none, and grey is part of it.
+//! - A decal of a few flat colours is read as **slots**
+//!   ([`super::decal_slots`]), each laid in the colour it is given and on
+//!   the layer it is given, by [`Volume::dab_slots`].
 //!
 //! A dab is laid over the paint as it was before the stroke, and a voxel it
 //! has stopped reaching is given that paint back: so the application can
@@ -23,7 +26,10 @@ use glam::{IVec3, Vec2, Vec3};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
-use super::field::{PaintField, PaintVisit, bricks_between};
+use contracts::debug_requires;
+
+use super::decal_slots::{SlotInk, Slots};
+use super::field::{PaintField, PaintVisit, Rgba, bricks_between};
 use super::stroke::{Mode, Pigment, laid};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, brick_index};
 use crate::mask::PROTECTED;
@@ -108,10 +114,15 @@ impl Dab {
     /// Where on the picture a point of the world is, (u, v), or `None` off
     /// it.
     fn uv(&self, picture: &Picture, offset: Vec3) -> Option<Vec2> {
+        self.uv_of(picture.aspect(), offset)
+    }
+
+    /// [`Self::uv`] for a picture `aspect` tall for each unit wide.
+    fn uv_of(&self, aspect: f32, offset: Vec3) -> Option<Vec2> {
         let flat = Vec2::new(offset.dot(self.right), offset.dot(self.up));
         let (sin, cos) = (-self.turn).sin_cos();
         let turned = Vec2::new(flat.x * cos - flat.y * sin, flat.x * sin + flat.y * cos);
-        let height = self.size * picture.aspect();
+        let height = self.size * aspect;
         let u = turned.x / self.size + 0.5;
         let v = 0.5 - turned.y / height;
         ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some(Vec2::new(u, v))
@@ -159,6 +170,26 @@ impl Dab {
         self.take(picture, uv, 1.0)
     }
 
+    /// [`Self::shows`] for a picture read as slots, each slot in its ink's
+    /// colour: what the dab of [`Volume::dab_slots`] lays there over bare
+    /// paint, face on.
+    #[debug_requires(inks.len() >= slots.colours.len())]
+    pub fn shows_slots(&self, slots: &Slots, inks: &[SlotInk], uv: Vec2) -> ([u8; 3], f32) {
+        let weights = slots.sample(uv.x, uv.y);
+        let edge = self.edge(uv);
+        let (mut sum, mut colour) = (0.0, [0.0_f32; 3]);
+        for (weight, ink) in weights.iter().zip(inks) {
+            sum += weight;
+            for (channel, value) in colour.iter_mut().zip(ink.colour) {
+                *channel += weight * f32::from(value);
+            }
+        }
+        if sum <= 0.0 {
+            return ([0, 0, 0], 0.0);
+        }
+        (colour.map(|c| (c / sum).round().clamp(0.0, 255.0) as u8), sum * edge)
+    }
+
     /// Where on the picture a point `offset` from the point aimed at is,
     /// or `None` off it: what a preview of the dab is laid out by.
     pub fn picture_at(&self, picture: &Picture, offset: Vec3) -> Option<Vec2> {
@@ -177,15 +208,27 @@ impl Dab {
 
     /// The box of voxels it can reach.
     pub fn reach(&self, picture: &Picture, voxel_size: f32) -> (IVec3, IVec3) {
-        let half = self.size * 0.5 * (1.0 + picture.aspect()).max(1.0);
+        self.reach_of(picture.aspect(), voxel_size)
+    }
+
+    /// [`Self::reach`] for a picture `aspect` tall for each unit wide.
+    fn reach_of(&self, aspect: f32, voxel_size: f32) -> (IVec3, IVec3) {
+        let half = self.size * 0.5 * (1.0 + aspect).max(1.0);
         let lo = ((self.at - Vec3::splat(half)) / voxel_size).floor().as_ivec3();
         let hi = ((self.at + Vec3::splat(half)) / voxel_size).ceil().as_ivec3();
         (lo, hi)
     }
 }
 
-/// What each voxel of a brick takes of a dab: a colour, and how much.
-type BrickTakes = Vec<([u8; 3], f32)>;
+/// What each voxel of a brick takes of a dab, one entry a voxel of the
+/// brick: for a picture, a colour and how much; for one layer of a slotted
+/// picture, a [`SlotTake`].
+type BrickTakes<T> = Vec<T>;
+
+/// What one layer of a slotted dab takes at a voxel: the colour, how much
+/// of the picture it is there, and how much of the picture the layers over
+/// it are there.
+type SlotTake = ([u8; 3], f32, f32);
 
 impl Volume {
     /// Dab `picture` as `dab` says, over the paint as it was before the
@@ -198,106 +241,18 @@ impl Volume {
         dab: &Dab,
         also: Option<(IVec3, IVec3)>,
     ) -> (IVec3, IVec3) {
-        let voxel_size = self.voxel_size();
-        let along = dab.along.normalize_or_zero();
-        let (lo, hi) = dab.reach(picture, voxel_size);
-
-        // What each voxel the picture reaches takes, worked out first, a
-        // brick at a time and the bricks across every core: the facing
-        // reads the field, which the edit below holds. A brick that is empty
-        // space, or solid or empty throughout, holds no paint and is passed
-        // over whole. The first version asked every voxel of the box round
-        // the picture, solid and empty alike, with the trilinear gradient:
-        // 50 ms for one move of a decal 21 mm across, measured by
-        // `what_a_decal_costs` in the application.
-        let coords: Vec<BrickCoord> =
-            bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0).collect();
-        let takes: Vec<(BrickCoord, BrickTakes)> = if along == Vec3::ZERO || dab.size <= 0.0 {
-            Vec::new()
-        } else {
-            let this = &*self;
-            coords
-                .into_par_iter()
-                .filter_map(|coord| {
-                    let values = match this.brick(coord)? {
-                        Brick::Uniform(value) if !PaintField::paintable(*value) => return None,
-                        brick => brick,
-                    };
-                    let origin = coord.origin();
-                    let (from, to) = (lo.max(origin), hi.min(coord.max_voxel()));
-                    if from.cmpgt(to).any() {
-                        return None;
-                    }
-                    let mut take = vec![([0_u8; 3], 0.0_f32); BRICK_VOXELS];
-                    let mut any = false;
-                    for z in from.z..=to.z {
-                        for y in from.y..=to.y {
-                            for x in from.x..=to.x {
-                                let voxel = IVec3::new(x, y, z);
-                                let local = voxel - origin;
-                                let index = brick_index(
-                                    local.x as usize,
-                                    local.y as usize,
-                                    local.z as usize,
-                                );
-                                let distance = match values {
-                                    Brick::Uniform(value) => *value,
-                                    Brick::Dense(data) => data[index],
-                                };
-                                if !PaintField::paintable(distance) {
-                                    continue;
-                                }
-                                let offset = voxel.as_vec3() * voxel_size - dab.at;
-                                if offset.dot(along).abs() > dab.size * 0.5 {
-                                    continue;
-                                }
-                                let Some(uv) = dab.uv(picture, offset) else {
-                                    continue;
-                                };
-                                // The normal by central differences of the
-                                // stored field: six lookups, where the
-                                // trilinear gradient is forty-eight.
-                                let sample = |step: IVec3| this.sample_voxel(voxel + step);
-                                let normal = Vec3::new(
-                                    sample(IVec3::X) - sample(-IVec3::X),
-                                    sample(IVec3::Y) - sample(-IVec3::Y),
-                                    sample(IVec3::Z) - sample(-IVec3::Z),
-                                )
-                                .normalize_or_zero();
-                                let facing = ((-normal.dot(along) - 0.05) / 0.25).clamp(0.0, 1.0);
-                                if facing <= 0.0 {
-                                    continue;
-                                }
-                                let laid_here = dab.take(picture, uv, facing);
-                                if laid_here.1 > 1e-3 {
-                                    take[index] = laid_here;
-                                    any = true;
-                                }
-                            }
-                        }
-                    }
-                    any.then_some((coord, take))
-                })
-                .collect()
-        };
+        let (lo, hi) = dab.reach(picture, self.voxel_size());
+        let takes =
+            self.dab_takes(dab, picture.aspect(), (lo, hi), ([0_u8; 3], 0.0), |uv, facing| {
+                let laid_here = dab.take(picture, uv, facing);
+                (laid_here.1 > 1e-3).then_some(laid_here)
+            });
         let opacity = dab.stamp.map_or(1.0, |pigment| pigment.opacity);
         let mode = dab.stamp.map_or(Mode::Paint, |pigment| pigment.mode);
-        // Laid a brick at a time across every core, as a stroke is
-        // (`Volume::edit_paint_across_cores`).
-        let done: FxHashSet<BrickCoord> = takes.iter().map(|(coord, _)| *coord).collect();
-        let mut visits: Vec<PaintVisit<BrickTakes>> = takes
-            .into_iter()
-            .map(|(coord, take)| {
-                let origin = coord.origin();
-                PaintVisit { coord, lo: lo.max(origin), hi: hi.min(coord.max_voxel()), state: take }
-            })
-            .collect();
-        self.edit_paint_across_cores(&mut visits, |take, _, index, _, _, before, protection| {
-            let (colour, take) = take[index];
+        let done = self.lay_takes((lo, hi), takes, |(colour, take), before, free| {
             if take <= 0.0 {
                 return before;
             }
-            let free = 1.0 - f32::from(protection) / f32::from(PROTECTED);
             laid(before, Pigment { colour, opacity, mode }, (take * free).clamp(0.0, 1.0))
         });
         // What the last dab of the gesture reached and this one does not is
@@ -320,6 +275,215 @@ impl Volume {
         }
         (lo, hi)
     }
+
+    /// Dab a picture read as `slots`, each slot in its ink: its colour, on
+    /// its layer. Issue 216: a slot given a metallic paint lays its pixels
+    /// on a metal layer, and the rest on the decal's own.
+    ///
+    /// The layers are laid bottom to top so that the stack put together is
+    /// the picture: a layer is given its share of the picture over the
+    /// share the layers above it leave, `w / (1 - above)`, so that at a
+    /// soft edge between a plain slot and a metallic one the plain layer is
+    /// whole under the edge and the metal over it is as much as the edge is
+    /// metal. The mask's protection scales every share first. One stroke,
+    /// so one undo entry with each layer's own record, which
+    /// [`Volume::begin_stroke`] opens on every layer there is: the layers
+    /// must be made before it.
+    #[debug_requires(inks.len() >= slots.colours.len())]
+    #[debug_requires(inks.iter().all(|ink| self.layers().index_of(ink.layer).is_some()))]
+    pub fn dab_slots(&mut self, slots: &Slots, inks: &[SlotInk], dab: &Dab) -> (IVec3, IVec3) {
+        let (lo, hi) = dab.reach_of(slots.aspect(), self.voxel_size());
+        // Each slot's layer by its place in the stack, bottom first.
+        let inks = &inks[..slots.colours.len()];
+        let mut places: Vec<usize> =
+            inks.iter().filter_map(|ink| self.layers().index_of(ink.layer)).collect();
+        places.sort_unstable();
+        places.dedup();
+        let group_of: Vec<Option<usize>> = inks
+            .iter()
+            .map(|ink| {
+                let at = self.layers().index_of(ink.layer)?;
+                places.iter().position(|place| *place == at)
+            })
+            .collect();
+        for (group, place) in places.iter().enumerate() {
+            let takes = self.dab_takes(
+                dab,
+                slots.aspect(),
+                (lo, hi),
+                ([0_u8; 3], 0.0, 0.0),
+                |uv, facing| slot_take(slots, inks, &group_of, group, uv, dab.edge(uv) * facing),
+            );
+            if takes.is_empty() {
+                continue;
+            }
+            let lay = |(colour, here, above): SlotTake, before, free: f32| {
+                if here <= 0.0 {
+                    return before;
+                }
+                let left = 1.0 - above * free;
+                let take = if left > 1e-4 { here * free / left } else { 1.0 };
+                let pigment = Pigment { colour, opacity: 1.0, mode: Mode::Paint };
+                laid(before, pigment, take.clamp(0.0, 1.0))
+            };
+            if *place == self.layers().active() {
+                self.lay_takes((lo, hi), takes, lay);
+            } else {
+                let mut takes = Some(takes);
+                self.edit_each_layer(|volume, at| {
+                    if at == *place
+                        && let Some(takes) = takes.take()
+                    {
+                        volume.lay_takes((lo, hi), takes, lay);
+                    }
+                });
+            }
+        }
+        (lo, hi)
+    }
+
+    /// What each voxel a dab reaches takes, worked out a brick at a time
+    /// and the bricks across every core: `take` is asked where on the
+    /// picture a voxel is and how squarely the surface there faces the
+    /// view, and says what it takes, or `None` for nothing. A brick that
+    /// is empty space, or solid or empty throughout, holds no paint and is
+    /// passed over whole. The first version asked every voxel of the box
+    /// round the picture, solid and empty alike, with the trilinear
+    /// gradient: 50 ms for one move of a decal 21 mm across, measured by
+    /// `what_a_decal_costs` in the application.
+    fn dab_takes<T: Copy + Send + Sync>(
+        &self,
+        dab: &Dab,
+        aspect: f32,
+        (lo, hi): (IVec3, IVec3),
+        nothing: T,
+        take: impl Fn(Vec2, f32) -> Option<T> + Sync,
+    ) -> Vec<(BrickCoord, BrickTakes<T>)> {
+        let voxel_size = self.voxel_size();
+        let along = dab.along.normalize_or_zero();
+        if along == Vec3::ZERO || dab.size <= 0.0 {
+            return Vec::new();
+        }
+        let coords: Vec<BrickCoord> =
+            bricks_between(BrickCoord::containing(lo).0, BrickCoord::containing(hi).0).collect();
+        coords
+            .into_par_iter()
+            .filter_map(|coord| {
+                let values = match self.brick(coord)? {
+                    Brick::Uniform(value) if !PaintField::paintable(*value) => return None,
+                    brick => brick,
+                };
+                let origin = coord.origin();
+                let (from, to) = (lo.max(origin), hi.min(coord.max_voxel()));
+                if from.cmpgt(to).any() {
+                    return None;
+                }
+                let mut takes = vec![nothing; BRICK_VOXELS];
+                let mut any = false;
+                for z in from.z..=to.z {
+                    for y in from.y..=to.y {
+                        for x in from.x..=to.x {
+                            let voxel = IVec3::new(x, y, z);
+                            let local = voxel - origin;
+                            let index =
+                                brick_index(local.x as usize, local.y as usize, local.z as usize);
+                            let distance = match values {
+                                Brick::Uniform(value) => *value,
+                                Brick::Dense(data) => data[index],
+                            };
+                            if !PaintField::paintable(distance) {
+                                continue;
+                            }
+                            let offset = voxel.as_vec3() * voxel_size - dab.at;
+                            if offset.dot(along).abs() > dab.size * 0.5 {
+                                continue;
+                            }
+                            let Some(uv) = dab.uv_of(aspect, offset) else {
+                                continue;
+                            };
+                            // The normal by central differences of the
+                            // stored field: six lookups, where the
+                            // trilinear gradient is forty-eight.
+                            let sample = |step: IVec3| self.sample_voxel(voxel + step);
+                            let normal = Vec3::new(
+                                sample(IVec3::X) - sample(-IVec3::X),
+                                sample(IVec3::Y) - sample(-IVec3::Y),
+                                sample(IVec3::Z) - sample(-IVec3::Z),
+                            )
+                            .normalize_or_zero();
+                            let facing = ((-normal.dot(along) - 0.05) / 0.25).clamp(0.0, 1.0);
+                            if facing <= 0.0 {
+                                continue;
+                            }
+                            if let Some(taken) = take(uv, facing) {
+                                takes[index] = taken;
+                                any = true;
+                            }
+                        }
+                    }
+                }
+                any.then_some((coord, takes))
+            })
+            .collect()
+    }
+
+    /// Lay what [`Self::dab_takes`] worked out on the paint field held, a
+    /// brick at a time across every core, as a stroke is
+    /// (`Volume::edit_paint_across_cores`): `lay` is given what a voxel
+    /// takes, the paint it had before the stroke, and how free of the mask
+    /// it is, 0..=1. Returns the bricks it laid in.
+    fn lay_takes<T: Copy + Send>(
+        &mut self,
+        (lo, hi): (IVec3, IVec3),
+        takes: Vec<(BrickCoord, BrickTakes<T>)>,
+        lay: impl Fn(T, Rgba, f32) -> Rgba + Sync,
+    ) -> FxHashSet<BrickCoord> {
+        let done: FxHashSet<BrickCoord> = takes.iter().map(|(coord, _)| *coord).collect();
+        let mut visits: Vec<PaintVisit<BrickTakes<T>>> = takes
+            .into_iter()
+            .map(|(coord, take)| {
+                let origin = coord.origin();
+                PaintVisit { coord, lo: lo.max(origin), hi: hi.min(coord.max_voxel()), state: take }
+            })
+            .collect();
+        self.edit_paint_across_cores(&mut visits, |take, _, index, _, _, before, protection| {
+            let free = 1.0 - f32::from(protection) / f32::from(PROTECTED);
+            lay(take[index], before, free)
+        });
+        done
+    }
+}
+
+/// What the layer `group` of a slotted dab takes at `uv` of the picture,
+/// faded by `fade` (its soft edge and how squarely the surface faces the
+/// view): the colour of its slots there, how much of the picture they are,
+/// and how much the slots of the layers over it are. `None` where it takes
+/// next to nothing.
+#[debug_requires(group_of.len() == inks.len())]
+fn slot_take(
+    slots: &Slots,
+    inks: &[SlotInk],
+    group_of: &[Option<usize>],
+    group: usize,
+    uv: Vec2,
+    fade: f32,
+) -> Option<SlotTake> {
+    let weights = slots.sample(uv.x, uv.y);
+    let (mut here, mut above, mut colour) = (0.0, 0.0, [0.0_f32; 3]);
+    for ((weight, ink), on) in weights.iter().zip(inks).zip(group_of) {
+        let weight = weight * fade;
+        match on {
+            Some(on) if *on == group => {
+                here += weight;
+                for (channel, value) in colour.iter_mut().zip(ink.colour) {
+                    *channel += weight * f32::from(value);
+                }
+            }
+            Some(on) if *on > group => above += weight,
+            _ => {}
+        }
+    }
+    (here > 1e-3).then(|| (colour.map(|c| (c / here).round().clamp(0.0, 255.0) as u8), here, above))
 }
 
 /// The pictures that come with the application.

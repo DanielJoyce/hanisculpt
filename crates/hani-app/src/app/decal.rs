@@ -18,7 +18,9 @@
 //! Pictures are the six that come with the application, and any picture
 //! taken in, which is kept in `decals/` in the data directory as the
 //! brushes are. Any picture can go on as a decal, in its own colours, or
-//! as a stamp, a stencil in the paint in hand.
+//! as a stamp, a stencil in the paint in hand. A decal of a few flat
+//! colours goes on in its slots, each in the paint it was given: see
+//! `app/decal_slots.rs`.
 
 // A picked file has no path in a browser. See `web.rs`.
 #[cfg(target_arch = "wasm32")]
@@ -33,6 +35,7 @@ use iced::widget::{button, column, row, text};
 use iced::{Element, Length, Task};
 
 use super::Hani;
+use super::decal_slots::{Held, KeptAt};
 use super::layers::Before;
 use crate::message::{DecalMessage, DecalPick, Message, PaintTouch};
 use crate::theme;
@@ -64,8 +67,11 @@ pub(super) struct DecalState {
     /// As a stamp in the paint in hand, rather than in its own colours.
     pub as_stamp: bool,
     pub soft: f32,
+    /// The six that come with the application, in `BuiltInPicture::ALL`'s
+    /// order, each read into its slots once.
+    built_in: Vec<Held>,
     /// The user's own pictures, by name.
-    pub own: Vec<(String, Arc<Picture>)>,
+    pub own: Vec<Held>,
     gesture: Option<Gesture>,
     /// The stack before a dab made its decal layer, for the one entry.
     made_layer: Option<Before>,
@@ -78,10 +84,27 @@ impl Default for DecalState {
     fn default() -> Self {
         let own =
             if cfg!(test) { Vec::new() } else { directory().map(load_all).unwrap_or_default() };
+        let kept = super::decal_slots::built_in_kept();
+        let built_in = BuiltInPicture::ALL
+            .into_iter()
+            .map(|which| {
+                let held = kept
+                    .iter()
+                    .find(|(label, _)| label == which.label())
+                    .map_or("", |(_, lines)| lines.as_str());
+                Held::new(
+                    which.label().to_string(),
+                    Arc::new(which.picture()),
+                    KeptAt::BuiltIn(which),
+                    held,
+                )
+            })
+            .collect();
         Self {
             chosen: DecalPick::BuiltIn(BuiltInPicture::Star),
             as_stamp: false,
             soft: 0.0,
+            built_in,
             own,
             gesture: None,
             made_layer: None,
@@ -92,19 +115,46 @@ impl Default for DecalState {
 }
 
 impl DecalState {
-    /// The picture chosen, and its name.
-    fn picture(&self) -> (String, Arc<Picture>) {
+    /// The picture chosen: the star when what was chosen is not there.
+    pub(super) fn held(&self) -> &Held {
         match self.chosen {
-            DecalPick::BuiltIn(which) => (which.label().to_string(), Arc::new(which.picture())),
-            DecalPick::Own(at) => match self.own.get(at) {
-                Some((name, picture)) => (name.clone(), picture.clone()),
-                None => ("Star".to_string(), Arc::new(BuiltInPicture::Star.picture())),
-            },
+            DecalPick::Own(at) if at < self.own.len() => &self.own[at],
+            DecalPick::BuiltIn(which) => {
+                let at = BuiltInPicture::ALL.iter().position(|each| *each == which).unwrap_or(0);
+                &self.built_in[at]
+            }
+            DecalPick::Own(_) => &self.built_in[0],
         }
+    }
+
+    /// The picture chosen, to set its slots; `None` when what was chosen is
+    /// not there.
+    pub(super) fn held_mut(&mut self) -> Option<&mut Held> {
+        match self.chosen {
+            DecalPick::Own(at) => self.own.get_mut(at),
+            DecalPick::BuiltIn(which) => {
+                let at = BuiltInPicture::ALL.iter().position(|each| *each == which)?;
+                self.built_in.get_mut(at)
+            }
+        }
+    }
+
+    /// The six that come with the application.
+    pub(super) fn built_ins(&self) -> &[Held] {
+        &self.built_in
+    }
+
+    /// The colour of each cell of the dab being dragged, as drawn.
+    #[cfg(test)]
+    pub(super) fn gesture_preview(&self) -> Vec<[f32; 4]> {
+        self.gesture
+            .as_ref()
+            .map(|gesture| gesture.preview.iter().map(|(_, colour)| *colour).collect())
+            .unwrap_or_default()
     }
 }
 
-fn directory() -> Option<PathBuf> {
+pub(super) fn directory() -> Option<PathBuf> {
     crate::paths::data_file(DIRECTORY)
 }
 
@@ -123,9 +173,10 @@ fn read_picture(path: &Path) -> Result<(String, Arc<Picture>), String> {
     Ok((name, Arc::new(Picture { width, height, rgba })))
 }
 
-/// Every picture in `directory`, by name.
-fn load_all(directory: PathBuf) -> Vec<(String, Arc<Picture>)> {
-    let Ok(entries) = std::fs::read_dir(directory) else {
+/// Every picture in `directory`, by name, each with its slots as its slot
+/// file beside it holds them, or in its own colours where there is none.
+pub(super) fn load_all(directory: PathBuf) -> Vec<Held> {
+    let Ok(entries) = std::fs::read_dir(&directory) else {
         return Vec::new();
     };
     let mut pictures: Vec<_> = entries
@@ -140,9 +191,18 @@ fn load_all(directory: PathBuf) -> Vec<(String, Arc<Picture>)> {
             })
         })
         .filter_map(|path| read_picture(&path).ok())
+        .map(|(name, picture)| held_own(&directory, name, picture))
         .collect();
-    pictures.sort_by(|a, b| a.0.cmp(&b.0));
+    pictures.sort_by(|a, b| a.name.cmp(&b.name));
     pictures
+}
+
+/// A picture of the user's own, with its slots as its slot file in
+/// `directory` holds them.
+fn held_own(directory: &Path, name: String, picture: Arc<Picture>) -> Held {
+    let kept =
+        std::fs::read_to_string(super::decal_slots::own_file(directory, &name)).unwrap_or_default();
+    Held::new(name.clone(), picture, KeptAt::Own(name), &kept)
 }
 
 /// Ask for a picture, read it, and keep a copy among the user's own.
@@ -186,10 +246,24 @@ impl Hani {
                 self.status = format!("the picture could not be read: {why}");
             }
             DecalMessage::TakenIn(Some(Ok((name, picture)))) => {
-                decal.own.retain(|(held, _)| *held != name);
-                decal.own.push((name.clone(), picture));
+                decal.own.retain(|held| held.name != name);
+                // Its slots as a slot file of the same name holds them: a
+                // picture taken in again over one kept before keeps them.
+                let held = match directory() {
+                    Some(directory) if !cfg!(test) => held_own(&directory, name.clone(), picture),
+                    _ => Held::new(name.clone(), picture, KeptAt::Own(name.clone()), ""),
+                };
+                let slots = held.paints.len();
+                decal.own.push(held);
                 decal.chosen = DecalPick::Own(decal.own.len() - 1);
-                self.status = format!("took in {name}");
+                self.status = match slots {
+                    0 => format!("took in {name}, in its own colours"),
+                    1 => format!("took in {name}, one slot"),
+                    n => format!("took in {name}, {n} slots"),
+                };
+            }
+            DecalMessage::SlotGiven(_) | DecalMessage::SlotsReset => {
+                self.decal_slots_changed(&message);
             }
         }
         Task::none()
@@ -264,10 +338,33 @@ impl Hani {
         {
             self.painting.decal.last_size = dab.size;
         }
-        let (_, picture) = self.painting.decal.picture();
-        self.decal_layer();
+        let held = self.painting.decal.held().clone();
+        let before = self.before_the_dab();
+        let mut made = self.decal_layer();
+        // In its slots, each on its layer, unless it is a stamp or has
+        // none: see `app/decal_slots.rs`. The layers before the stroke, so
+        // that it records them.
+        let slotted = match (&held.slots, self.painting.decal.as_stamp) {
+            (Some(slots), false) => {
+                let (inks, more) = self.slot_layers(&held);
+                made |= more;
+                Some((slots.clone(), inks))
+            }
+            _ => None,
+        };
+        if made {
+            self.painting.decal.made_layer = Some(before);
+        }
+        debug_assert!(
+            !self.doc.active_volume().is_recording(),
+            "a layer made for a dab after its stroke began would not be in its undo"
+        );
         self.arm_recorder();
-        let _ = self.doc.active_volume_mut().dab(&picture, &dab, None);
+        let volume = self.doc.active_volume_mut();
+        let _ = match slotted {
+            Some((slots, inks)) => volume.dab_slots(&slots, &inks, &dab),
+            None => volume.dab(&held.picture, &dab, None),
+        };
         if let Some(gesture) = self.painting.decal.gesture.as_mut() {
             gesture.preview.clear();
         }
@@ -279,7 +376,13 @@ impl Hani {
     /// cell in the colour the dab would lay there: what is drawn while the
     /// dab is dragged.
     fn decal_preview(&self, dab: &Dab) -> Vec<([glam::Vec3; 3], [f32; 4])> {
-        let (_, picture) = self.painting.decal.picture();
+        let held = self.painting.decal.held();
+        let picture = &held.picture;
+        // In the slots' colours as they are set, as the dab lays it.
+        let slotted = match (&held.slots, dab.stamp) {
+            (Some(slots), None) => Some((slots, held.inks_on(0))),
+            _ => None,
+        };
         let volume = self.doc.active_volume();
         let voxel = volume.voxel_size();
         let along = dab.along.normalize_or_zero();
@@ -289,7 +392,7 @@ impl Hani {
         // eye so the surface does not hide it.
         let corner = |i: usize, j: usize| {
             let uv = Vec2::new(i as f32 / cells as f32, j as f32 / cells as f32);
-            let mut at = dab.on_plane(&picture, uv) - along * dab.size;
+            let mut at = dab.on_plane(picture, uv) - along * dab.size;
             let mut travelled = 0.0;
             for _ in 0..96 {
                 let distance = volume.sample_world(at) * voxel;
@@ -326,7 +429,10 @@ impl Hani {
                 };
                 let middle =
                     Vec2::new((i as f32 + 0.5) / cells as f32, (j as f32 + 0.5) / cells as f32);
-                let (colour, amount) = dab.shows(&picture, middle);
+                let (colour, amount) = match &slotted {
+                    Some((slots, inks)) => dab.shows_slots(slots, inks, middle),
+                    None => dab.shows(picture, middle),
+                };
                 if amount < 0.02 {
                     continue;
                 }
@@ -354,23 +460,20 @@ impl Hani {
     }
 
     /// Make the active layer a decal layer, or a new one named for the
-    /// picture over it, before a dab. Its entry waits for the dab's.
-    fn decal_layer(&mut self) {
+    /// picture over it, before a dab, and say whether one was made. A metal
+    /// layer is not a decal's own, being where its metallic slots go (see
+    /// `app/decal_slots.rs`). Its entry waits for the dab's.
+    fn decal_layer(&mut self) -> bool {
         let layers = self.doc.active_volume().layers();
         let active = layers.metas()[layers.active()].clone();
-        if active.name.starts_with("Decal") {
-            return;
+        if active.name.starts_with("Decal") && !active.metal {
+            return false;
         }
-        let before = Before::Added(layers.metas(), layers.active_id());
-        let (name, _) = self.painting.decal.picture();
-        if self
-            .doc
+        let name = self.painting.decal.held().name.clone();
+        self.doc
             .active_volume_mut()
             .add_layer(format!("Decal: {name}"), hani_core::paint::layers::Blend::Normal)
             .is_some()
-        {
-            self.painting.decal.made_layer = Some(before);
-        }
     }
 
     /// The entry a stroke ends as: the stroke, and a decal layer it made
@@ -422,7 +525,7 @@ impl Hani {
             .map(|which| (which.label().to_string(), DecalPick::BuiltIn(which)))
             .collect();
         picks.extend(
-            decal.own.iter().enumerate().map(|(at, (name, _))| (name.clone(), DecalPick::Own(at))),
+            decal.own.iter().enumerate().map(|(at, held)| (held.name.clone(), DecalPick::Own(at))),
         );
         let mut grid = column![].spacing(theme::S1);
         for line in picks.chunks(3) {
@@ -432,7 +535,7 @@ impl Hani {
                 }),
             );
         }
-        column![
+        let mut settings = column![
             grid,
             crate::ui::tip(
                 crate::ui::button_secondary("Picture\u{2026}", Some(send(DecalMessage::TakeIn))),
@@ -440,24 +543,31 @@ impl Hani {
             ),
             crate::ui::segmented_tips(
                 [
-                    (false, "Decal", "The picture in its own colours"),
+                    (false, "Decal", "The picture in its slots' colours, or its own"),
                     (true, "Stamp", "The picture's shape in the paint in hand"),
                 ],
                 decal.as_stamp,
                 |on| Message::Decal(DecalMessage::AsStamp(on)),
             ),
-            crate::ui::number(
-                &self.drafts,
-                "decal.soft",
-                "Soft edge",
-                decal.soft,
-                SOFT_RANGE,
-                |v| { Message::Decal(DecalMessage::Soft(v)) }
-            )
-            .shown(format!("{:.0}%", decal.soft * 100.0)),
         ]
-        .spacing(theme::S2)
-        .into()
+        .spacing(theme::S2);
+        // The slots, each a swatch: see `app/decal_slots.rs`.
+        if let Some(swatches) = self.decal_swatches() {
+            settings = settings.push(swatches);
+        }
+        settings
+            .push(
+                crate::ui::number(
+                    &self.drafts,
+                    "decal.soft",
+                    "Soft edge",
+                    decal.soft,
+                    SOFT_RANGE,
+                    |v| Message::Decal(DecalMessage::Soft(v)),
+                )
+                .shown(format!("{:.0}%", decal.soft * 100.0)),
+            )
+            .into()
     }
 }
 
@@ -546,7 +656,7 @@ mod tests {
             Message::Decal(DecalMessage::TakenIn(Some(Ok(("Aquila".to_string(), picture))))),
         );
         assert_eq!(app.painting.decal.chosen, DecalPick::Own(0));
-        assert_eq!(app.painting.decal.picture().0, "Aquila");
+        assert_eq!(app.painting.decal.held().name, "Aquila");
         update(&mut app, Message::Decal(DecalMessage::Soft(9.0)));
         assert_eq!(app.painting.decal.soft, 0.5);
         drop(app.decal_settings());
@@ -559,40 +669,49 @@ mod tests {
     #[test]
     #[ignore = "a measurement, run by hand"]
     fn what_a_decal_costs() {
-        for pulled in [20.0, 60.0, 120.0, 240.0] {
-            let mut app = app();
-            update(
-                &mut app,
-                Message::Pointer(PointerEvent::Pressed {
-                    button: PointerButton::Left,
-                    position: CENTRE,
-                    size: SIZE,
-                }),
-            );
-            update(&mut app, Message::Frame);
-            let moves = 8;
-            let started = web_time::Instant::now();
-            for step in 0..moves {
-                let at = Vector { x: CENTRE.x + pulled + step as f32, y: CENTRE.y };
+        // In its slots as the file gave them, and with its white given a
+        // metallic, which lays on a layer of its own.
+        for (way, metal) in [("own colours", false), ("a metallic slot", true)] {
+            eprintln!("{way}:");
+            for pulled in [20.0, 60.0, 120.0, 240.0] {
+                let mut app = app();
+                if metal {
+                    app.painting.metal = super::super::layers::Metal::Flakes;
+                    update(&mut app, Message::Decal(DecalMessage::SlotGiven(0)));
+                }
                 update(
                     &mut app,
-                    Message::Pointer(PointerEvent::Moved { position: at, size: SIZE }),
+                    Message::Pointer(PointerEvent::Pressed {
+                        button: PointerButton::Left,
+                        position: CENTRE,
+                        size: SIZE,
+                    }),
                 );
                 update(&mut app, Message::Frame);
+                let moves = 8;
+                let started = web_time::Instant::now();
+                for step in 0..moves {
+                    let at = Vector { x: CENTRE.x + pulled + step as f32, y: CENTRE.y };
+                    update(
+                        &mut app,
+                        Message::Pointer(PointerEvent::Moved { position: at, size: SIZE }),
+                    );
+                    update(&mut app, Message::Frame);
+                }
+                let per_move = started.elapsed().as_secs_f32() * 1000.0 / moves as f32;
+                let started = web_time::Instant::now();
+                update(
+                    &mut app,
+                    Message::Pointer(PointerEvent::Released { button: PointerButton::Left }),
+                );
+                update(&mut app, Message::Frame);
+                let release = started.elapsed().as_secs_f32() * 1000.0;
+                let size = app.painting.decal.last_size;
+                eprintln!(
+                    "pulled {pulled} px, {size:.1} mm across: {per_move:.1} ms a move, {release:.1} ms the release, {} voxels",
+                    painted(&app)
+                );
             }
-            let per_move = started.elapsed().as_secs_f32() * 1000.0 / moves as f32;
-            let started = web_time::Instant::now();
-            update(
-                &mut app,
-                Message::Pointer(PointerEvent::Released { button: PointerButton::Left }),
-            );
-            update(&mut app, Message::Frame);
-            let release = started.elapsed().as_secs_f32() * 1000.0;
-            let size = app.painting.decal.last_size;
-            eprintln!(
-                "pulled {pulled} px, {size:.1} mm across: {per_move:.1} ms a move, {release:.1} ms the release, {} voxels",
-                painted(&app)
-            );
         }
     }
 }

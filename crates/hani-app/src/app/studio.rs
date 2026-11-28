@@ -335,12 +335,14 @@ impl StudioState {
                 self.built_in = Some(kind);
                 self.own_in_hand = None;
             }
-            StudioMessage::OwnPictureChosen(name) => match super::brush_pictures::alpha(name) {
-                Ok(alpha) => {
+            // By any name it has, and in hand under the one it is listed
+            // under: `app/library.rs`.
+            StudioMessage::OwnPictureChosen(name) => match super::brush_pictures::found(name) {
+                Ok((label, alpha)) => {
                     self.alpha = alpha;
-                    self.alpha_name = name.as_str().to_string();
+                    self.alpha_name = label.as_str().to_string();
                     self.built_in = None;
-                    self.own_in_hand = Some(name);
+                    self.own_in_hand = Some(label);
                 }
                 Err(why) => return Some(format!("that picture cannot be a stamp: {why}")),
             },
@@ -499,14 +501,15 @@ impl Hani {
             }
             StudioMessage::BrushesReloaded => {
                 self.studio.presets = Presets::load();
-                // And the pictures beside them: `app/brush_pictures.rs`.
+                // And the library, whose index may have been mended by
+                // hand, and the folders pictures and maps were kept in
+                // before, which may have had a file put in them:
+                // `app/library.rs`.
+                super::library::read_again();
                 super::brush_pictures::forget_kept();
-                self.studio.own =
-                    super::brush_pictures::kept(super::brush_pictures::directory().as_deref());
-                // And the maps beside them, whose files may have been
-                // changed by hand too: `app/maps.rs`.
+                self.studio.own = super::brush_pictures::kept();
                 super::maps::forget_kept();
-                self.inserts.maps = super::maps::kept(super::maps::directory().as_deref());
+                self.inserts.maps = super::maps::kept();
                 self.status =
                     format!("brushes read again: {} of your own", self.studio.presets.list.len());
                 return Task::none();
@@ -3240,7 +3243,7 @@ mod tests {
         let mut bytes = Vec::new();
         picture.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
         // Held for the session, as in a browser: no directory to keep it in.
-        let (name, alpha) = super::super::brush_pictures::take_in("Half lit.png", &bytes, None)
+        let (name, alpha) = super::super::brush_pictures::take_in("Half lit.png", &bytes)
             .expect("a PNG is a brush picture");
         let loaded = LoadedStamp { name: name.as_str().to_string(), alpha, own: Some(name) };
         set(&mut app, StudioMessage::StampImageLoaded(Some(Ok(loaded))));
@@ -3282,6 +3285,79 @@ mod tests {
         choose(&mut app, "Borrowed");
         assert_eq!(app.studio.built_in, Some(BuiltIn::Bar), "the picture in hand was lost");
         assert!(app.status.contains("no picture called From another machine"), "{}", app.status);
+    }
+
+    /// A picture file of its own: `seed` makes it unlike any other test's,
+    /// since the library held for the session is the whole suite's.
+    fn picture_of(seed: u8) -> Vec<u8> {
+        let picture = image::DynamicImage::ImageLuma8(image::GrayImage::from_fn(20, 20, |x, y| {
+            image::Luma([(x as u8 ^ seed).wrapping_mul(y as u8 | 1)])
+        }));
+        let mut bytes = Vec::new();
+        picture.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+        bytes
+    }
+
+    /// A brush kept with a picture before the library, which named the
+    /// picture's file in `brush-pictures`, takes that picture up after the
+    /// move, by either name of two files that were the same picture. See
+    /// `app/library.rs`.
+    #[test]
+    fn a_brush_kept_before_the_library_takes_its_picture_up_after_it() {
+        let scratch = super::super::test_support::scratch("brush-before-the-library");
+        let (pictures, maps) = (scratch.join("brush-pictures"), scratch.join("maps"));
+        std::fs::create_dir_all(&pictures).unwrap();
+        let bytes = picture_of(0x5a);
+        std::fs::write(pictures.join("Kept before.png"), &bytes).unwrap();
+        std::fs::write(pictures.join("Kept before twice.png"), &bytes).unwrap();
+        let moved = super::super::library::take_in_from_folders(&pictures, &maps);
+        assert_eq!(moved.taken, 2);
+
+        let mut app = app();
+        let presets = Presets::parse(
+            "Before = stamp:Kept before, height:0.6\nTwice = tip:Kept before twice\n",
+        );
+        for brush in presets.list {
+            assert!(app.studio.presets.put(brush));
+        }
+        let name = super::super::maps::MapName::new("Kept before").unwrap();
+        set(&mut app, StudioMessage::StampChosen(BuiltIn::Bar));
+        choose(&mut app, "Before");
+        assert_eq!(app.studio.own_in_hand, Some(name), "the brush did not take its picture up");
+        assert_eq!(app.studio.built_in, None);
+        assert_eq!(*app.studio.alpha, super::super::brush_pictures::decode(&bytes).unwrap());
+
+        // The second file's name finds the one picture, in hand under the
+        // name it is listed under.
+        set(&mut app, StudioMessage::StampChosen(BuiltIn::Bar));
+        choose(&mut app, "Twice");
+        assert_eq!(app.studio.own_in_hand, Some(name));
+        assert_eq!(app.studio.alpha_name, "Kept before");
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// The same picture taken in twice, under two names, is one picture
+    /// on the picker, and the second time says which it was.
+    #[test]
+    fn a_picture_taken_in_twice_shows_once() {
+        let mut app = app();
+        let bytes = picture_of(0xa5);
+        let mut take_in = |file: &str| {
+            let (name, alpha) =
+                super::super::brush_pictures::take_in(file, &bytes).expect("a PNG is a picture");
+            let loaded = LoadedStamp { name: name.as_str().to_string(), alpha, own: Some(name) };
+            set(&mut app, StudioMessage::StampImageLoaded(Some(Ok(loaded))));
+            name
+        };
+        let first = take_in("Shown once.png");
+        let second = take_in("Shown once again.png");
+        assert_eq!(second, first, "the second is not the picture it was");
+        assert_eq!(app.studio.own, vec![first], "the picture is listed twice");
+        assert_eq!(app.studio.own_in_hand, Some(first));
+        assert_eq!(app.status, "stamp image: Shown once");
+        drop(app.studio_panel());
+        let kept = super::super::brush_pictures::kept();
+        assert_eq!(kept.iter().filter(|name| name.as_str().starts_with("Shown once")).count(), 1);
     }
 
     /// A drag from the middle of the view out to `pixels` and back, `times`
