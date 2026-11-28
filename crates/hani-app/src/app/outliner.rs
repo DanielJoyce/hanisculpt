@@ -1068,12 +1068,40 @@ impl Hani {
     /// Pick a row up. The row's own press, and nothing more than arming.
     ///
     /// It arms on EVERY press, including one that never moves: a press that
-    /// stays still leaves `target` at `None`, and `finish_row_drag` then
-    /// commits nothing. That is what keeps a click a click without a slop
-    /// threshold to tune -- the threshold is the row band the pointer would
-    /// have to leave for [`hani_core::drop_target`] to name a different gap.
+    /// stays still, or travels less than [`super::ROW_DRAG_SLOP`], leaves
+    /// `target` at `None`, and `finish_row_drag` then commits nothing. That
+    /// is what keeps a click a click. See [`RowDrag`]'s `from` for why the
+    /// row's own band was not threshold enough.
     pub(super) fn arm_row_drag(&mut self, id: NodeId) {
-        self.row_drag = Some(RowDrag { id, target: None, into: None, said: None });
+        self.row_drag = Some(RowDrag {
+            id,
+            target: None,
+            into: None,
+            said: None,
+            from: None,
+            travelled: false,
+        });
+    }
+
+    /// How far down the list as it is drawn a point `fraction` of the way
+    /// down row `over` is, in rows: the rows drawn before it, folded ones
+    /// left out, and the fraction.
+    fn rows_down_the_list(&self, over: usize, fraction: f32) -> f32 {
+        let mut drawn = 0_usize;
+        let mut skip_below: Option<u8> = None;
+        for node in self.doc.nodes().iter().take(over) {
+            if let Some(depth) = skip_below {
+                if node.depth() > depth {
+                    continue;
+                }
+                skip_below = None;
+            }
+            if node.collapsed {
+                skip_below = Some(node.depth());
+            }
+            drawn += 1;
+        }
+        drawn as f32 + fraction.clamp(0.0, 1.0)
     }
 
     /// The pointer moved over row `over`, `fraction` of the way down it.
@@ -1082,8 +1110,32 @@ impl Hani {
     /// stores its answer, works out how the indicator draws, and puts a
     /// refusal's reason on the status line the first time it changes.
     pub(super) fn track_row_drag(&mut self, over: usize, fraction: f32) {
-        let Some(RowDrag { id, said, .. }) = self.row_drag else {
+        let Some(RowDrag { id, said, from, travelled, .. }) = self.row_drag else {
             return;
+        };
+        // A press is a drag once the pointer has travelled, and not before.
+        // Measured from where it is first heard, which is where the press
+        // was to within a move: the press itself says which row and not
+        // where on it.
+        let from = if travelled {
+            from
+        } else {
+            let at = self.rows_down_the_list(over, fraction);
+            let Some(from) = from else {
+                self.row_drag = Some(RowDrag {
+                    id,
+                    target: None,
+                    into: None,
+                    said: None,
+                    from: Some(at),
+                    travelled: false,
+                });
+                return;
+            };
+            if (at - from).abs() * self.row_height() < super::ROW_DRAG_SLOP {
+                return;
+            }
+            Some(from)
         };
         // The row went while the button was down -- only reachable through a
         // message queued before something else took it. Let go of it rather
@@ -1107,6 +1159,8 @@ impl Hani {
                     target: Some(target),
                     into: inside.then_some(over),
                     said: None,
+                    from,
+                    travelled: true,
                 });
             }
             Err(refusal) => {
@@ -1117,7 +1171,14 @@ impl Hani {
                     };
                     self.status = line;
                 }
-                self.row_drag = Some(RowDrag { id, target: None, into: None, said: Some(refusal) });
+                self.row_drag = Some(RowDrag {
+                    id,
+                    target: None,
+                    into: None,
+                    said: Some(refusal),
+                    from,
+                    travelled: true,
+                });
             }
         }
     }
@@ -2300,6 +2361,17 @@ mod body_panel_tests {
         app.doc.nodes().iter().map(|node| node.name.clone()).collect()
     }
 
+    /// A press on a row as a screen gives it: the press, and the pointer
+    /// heard from in the middle of that row. A press is a drag only once
+    /// the pointer has travelled from where it was first heard
+    /// (`ROW_DRAG_SLOP`), so a test that pressed and sent one move far away
+    /// would have that move taken for where the press was.
+    fn press_row(app: &mut Hani, row: NodeId) {
+        update(app, Message::BodySelected(row));
+        let pressed = app.doc.index_of(row).expect("the row is in the document");
+        update(app, Message::BodyRowDragged { over: pressed, fraction: 0.5 });
+    }
+
     /// The whole gesture: press a row, move the pointer to `fraction` of the
     /// way down the row at `over`, and let go.
     ///
@@ -2307,7 +2379,7 @@ mod body_panel_tests {
     /// one the application commits on -- a test that called `finish_row_drag`
     /// directly would not notice the day the wiring came undone.
     fn drag_row(app: &mut Hani, row: NodeId, over: usize, fraction: f32) {
-        update(app, Message::BodySelected(row));
+        press_row(app, row);
         update(app, Message::BodyRowDragged { over, fraction });
         update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
     }
@@ -4211,7 +4283,9 @@ mod body_panel_tests {
         // The folder's own row, middle band. It is folded away for the duration
         // of its own drag, so that band means "inside me".
         let folder_at = app.doc.index_of(folder).expect("the folder");
-        update(&mut app, Message::BodySelected(folder));
+        press_row(&mut app, folder);
+        // Away and back: a press that has not travelled is not yet a drag.
+        update(&mut app, Message::BodyRowDragged { over: folder_at, fraction: 0.0 });
         update(&mut app, Message::BodyRowDragged { over: folder_at, fraction: 0.5 });
         assert!(
             app.row_drag.expect("the drag is armed").target.is_none(),
@@ -4226,7 +4300,7 @@ mod body_panel_tests {
         // And the row under it -- which is only reachable through a message
         // queued before the fold hid it -- is refused the same way.
         let cube_at = app.doc.index_of(cube).expect("the cube");
-        update(&mut app, Message::BodySelected(folder));
+        press_row(&mut app, folder);
         update(&mut app, Message::BodyRowDragged { over: cube_at, fraction: 0.5 });
         assert!(
             app.row_drag.expect("armed").target.is_none(),
@@ -4258,7 +4332,7 @@ mod body_panel_tests {
         app.unsaved = false;
 
         let cube_at = app.doc.index_of(cube).expect("the cube");
-        update(&mut app, Message::BodySelected(block));
+        press_row(&mut app, block);
         update(&mut app, Message::BodyRowDragged { over: cube_at, fraction: 0.9 });
 
         assert!(app.row_drag.expect("armed").target.is_none(), "the cap did not refuse");
@@ -4279,7 +4353,7 @@ mod body_panel_tests {
         let was = shape(&app);
 
         // Exactly what a double click delivers, in that order.
-        update(&mut app, Message::BodySelected(cube));
+        press_row(&mut app, cube);
         drop(app.update(Message::BodyRenameBegan(cube)));
         assert!(app.renaming.is_some(), "the field did not open");
         assert!(app.row_drag.is_none(), "the list is still armed behind the rename field");
@@ -4302,7 +4376,7 @@ mod body_panel_tests {
         let was = shape(&app);
         app.unsaved = false;
 
-        update(&mut app, Message::BodySelected(sphere));
+        press_row(&mut app, sphere);
         update(&mut app, Message::BodyRowDragged { over: folder_at, fraction: 0.1 });
         assert!(app.row_drag.expect("armed").target.is_some(), "the fixture drag is not legal");
 
@@ -4332,7 +4406,7 @@ mod body_panel_tests {
         let was = shape(&app);
 
         // Above it: a line at the top level, and no row is filled.
-        update(&mut app, Message::BodySelected(loose));
+        press_row(&mut app, loose);
         update(&mut app, Message::BodyRowDragged { over: folder_at, fraction: 0.1 });
         let drag = app.row_drag.expect("armed");
         assert_eq!(drag.into, None, "the top band filled the folder");
@@ -4358,6 +4432,84 @@ mod body_panel_tests {
         assert_eq!(shape(&app), was, "one ctrl+Z did not put it back");
     }
 
+    /// A click is not a drag, wherever the pointer is heard from. Found by
+    /// the maintainer on 2026-11-28: "clicking on the first item in a folder
+    /// causes it to 'jump' out of the folder and become an item above it".
+    /// The top half of the folder's own row, the row above the first item,
+    /// names the gap before the folder; a click whose pointer was heard
+    /// there took the item out. A press is a drag once the pointer has
+    /// travelled `ROW_DRAG_SLOP` from where it was first heard, and not
+    /// before.
+    #[test]
+    fn a_click_on_a_row_moves_nothing_wherever_the_pointer_is_heard() {
+        let folder_of_two = || {
+            let mut app = app();
+            let first = cheap_body(&mut app, "first");
+            let second = cheap_body(&mut app, "second");
+            cheap_body(&mut app, "after");
+            update(&mut app, Message::BodySelected(first));
+            update(
+                &mut app,
+                Message::Pointer(PointerEvent::Released { button: PointerButton::Left }),
+            );
+            update(&mut app, Message::BodyGrouped);
+            let folder = app.doc.parent_of(first).expect("grouped into a folder");
+            drag_below(&mut app, second, first);
+            assert_eq!(app.doc.parent_of(second), Some(folder), "both are in the folder");
+            app.unsaved = false;
+            (app, first, folder)
+        };
+        let release = |app: &mut Hani| {
+            update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
+        };
+        // Less than the slop, in rows, at either row height.
+        let tremor = 0.6 * super::super::ROW_DRAG_SLOP / app().row_height();
+
+        // Every row and every place on it the pointer might first be heard,
+        // and a tremor either way from there: nothing moves, nothing is
+        // drawn as a drag, and there is nothing to undo.
+        let rows = folder_of_two().0.doc.node_count();
+        for over in 0..rows {
+            for heard in [0.0_f32, 0.2, 0.45, 0.55, 0.8, 1.0] {
+                for shake in [-tremor, tremor] {
+                    let (mut app, first, _) = folder_of_two();
+                    let was = shape(&app);
+                    let steps = app.history.stats().undo_entries;
+                    update(&mut app, Message::BodySelected(first));
+                    update(&mut app, Message::BodyRowDragged { over, fraction: heard });
+                    let shaken = (heard + shake).clamp(0.0, 1.0);
+                    update(&mut app, Message::BodyRowDragged { over, fraction: shaken });
+                    assert!(
+                        app.row_drag.is_some_and(|drag| !drag.under_way()),
+                        "a click heard on row {over} at {heard} was drawn as a drag"
+                    );
+                    release(&mut app);
+                    assert_eq!(shape(&app), was, "a click heard on row {over} at {heard} moved it");
+                    assert_eq!(app.history.stats().undo_entries, steps);
+                    assert!(!app.unsaved, "a click marked the document changed");
+                }
+            }
+        }
+
+        // The very case: the first item pressed, the pointer heard on the top
+        // half of the folder's own row. Before, that took it out.
+        let (mut app, first, folder) = folder_of_two();
+        let folder_at = app.doc.index_of(folder).expect("the folder");
+        update(&mut app, Message::BodySelected(first));
+        update(&mut app, Message::BodyRowDragged { over: folder_at, fraction: 0.2 });
+        release(&mut app);
+        assert_eq!(app.doc.parent_of(first), Some(folder), "a click took it out of its folder");
+
+        // And a drag is still a drag: the same press, travelled to the same
+        // place, takes it out and sets it above the folder.
+        let (mut app, first, folder) = folder_of_two();
+        let folder_at = app.doc.index_of(folder).expect("the folder");
+        drag_row(&mut app, first, folder_at, 0.2);
+        assert_eq!(app.doc.parent_of(first), None, "a drag to above the folder did not leave it");
+        assert!(app.doc.index_of(first) < app.doc.index_of(folder));
+        assert!(app.unsaved);
+    }
+
     /// The gap under a folder's last child and the gap above the row after it
     /// are the SAME index at two depths, and choosing between them by which
     /// side of the boundary the pointer is on is the whole of how a row gets
@@ -4377,7 +4529,7 @@ mod body_panel_tests {
 
         // The bottom band of the last child keeps it in the folder...
         let sphere_at = app.doc.index_of(sphere).expect("the sphere");
-        update(&mut app, Message::BodySelected(cube));
+        press_row(&mut app, cube);
         update(&mut app, Message::BodyRowDragged { over: sphere_at, fraction: 0.9 });
         assert_eq!(
             app.row_drag.expect("armed").target.expect("a target").depth,
