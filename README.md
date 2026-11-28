@@ -520,7 +520,11 @@ true of it too, and what it adds is this.
   paint's metal is: a fairly rough metal whose colour is what it
   reflects, with a fine sparkle from its flakes that stays on the model
   as it turns. A metallic with *Chrome* ticked in the paint designer is
-  nearly a mirror, showing a sky, a horizon and a ground.
+  nearly a mirror, showing a sky, a horizon and a ground. A glaze, wash
+  or contrast over a metal keeps it metal and sparkling, tinted by the
+  film; a varnish over it keeps it metal, as rough as the varnish. Where
+  a metal, chrome or a varnish is feathered into other paint, its shine
+  fades out with the colour.
 - **Lighting and materials.** *View > Lighting* opens the LIGHTING
   section at the top of the dock's second tab, in every workspace.
   Presets, one press each: *Studio* (the light the viewport always had,
@@ -582,6 +586,9 @@ true of it too, and what it adds is this.
   than it stays pale. A drybrush catches what stands out of a ball half
   the brush's size, and a sponge keeps out of what that ball cannot reach,
   so a large sponge stays out of crevices a small one gets into.
+  *Sparkle*, beside it and in Preferences, sets how big a metallic
+  paint's flakes are drawn, from 0.05 mm (a fine grain) to 1 mm (a coarse
+  glitter); 0.2 mm unless set.
 - **Filaments.** Painting by filament slot is gone: paint is colour, and
   a 3MF prints each part in the loaded filament nearest its colour. A
   document painted by slot opens with its slots laid into colour paint, in

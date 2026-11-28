@@ -457,6 +457,7 @@ fn uniforms(distance: f32) -> Uniforms {
         ghost_plane: [0.0; 4],
         ghost_keep: [0.0; 4],
         ghost: [0.0; 4],
+        sparkle: Uniforms::default().sparkle,
         palette: red_palette(),
         paints: hani_gpu::PaintBlock::default(),
         lights: hani_gpu::LightBlock::default(),
@@ -3875,6 +3876,19 @@ fn lit_frame(
     lights: hani_gpu::LightBlock,
     creases: bool,
 ) -> Vec<u8> {
+    let flakes = hani_gpu::lights::FLAKE_SIZE;
+    sparkling_frame(harness, volume, camera, lights, creases, flakes)
+}
+
+/// [`lit_frame`], a metallic's flakes `flakes` millimetres across.
+fn sparkling_frame(
+    harness: &mut Harness,
+    volume: Volume,
+    camera: (glam::Mat4, glam::Mat4),
+    lights: hani_gpu::LightBlock,
+    creases: bool,
+    flakes: f32,
+) -> Vec<u8> {
     let mut volume = volume;
     let mut renderer = SculptRenderer::new(&harness.device, &harness.queue, TARGET_FORMAT);
     renderer.resize(&harness.device, WIDTH, HEIGHT);
@@ -3890,6 +3904,7 @@ fn lit_frame(
             view_projection: camera.1.to_cols_array_2d(),
             view: camera.0.to_cols_array_2d(),
             cavity: if creases { [0.6, 1.0, 0.0, 0.0] } else { [0.0; 4] },
+            sparkle: [flakes, 0.0, 0.0, 0.0],
             lights,
             ..uniforms(MODEL_RADIUS * 3.0)
         },
@@ -4602,5 +4617,544 @@ fn what_the_lights_cost() {
             times[times.len() / 10],
             times[times.len() * 9 / 10]
         );
+    }
+}
+
+// Finishes that blend, 2026-11-28. Found by the maintainer: "when laying
+// transparent glazes or contrast over a metal it loses its sparkle. Also
+// where different kinds of paint overlap and feather into each other there
+// is a jagged edge."
+
+/// What a feathered finish is laid as, for the pictures and the tests: a
+/// ball in a bottom coat, and over it a second layer whose coverage ramps
+/// from none to a full coat across a band `FEATHER` millimetres wide
+/// through the middle of the side the cameras see.
+#[derive(Debug, Clone, Copy)]
+enum Feather {
+    /// A metal (chrome or not) under a film of `film`, the film feathered.
+    FilmOverMetal { chrome: bool, film: hani_core::paint::layers::Blend, colour: [u8; 3] },
+    /// Matte paint under a metal, the metal feathered.
+    MetalIntoPaint { chrome: bool },
+    /// A metallic under chrome, the chrome feathered.
+    ChromeIntoMetallic,
+    /// Matte paint under a gloss varnish, the varnish feathered.
+    GlossIntoMatte,
+    /// Plain paint under a contrast, the contrast feathered.
+    ContrastIntoPaint,
+}
+
+/// How wide the feather is, in millimetres.
+const FEATHER: f32 = 4.0;
+
+/// The way across the feather: a slant, so that the lattice's rows cross
+/// it and a staircase, where there is one, shows.
+fn feather_way() -> Vec3 {
+    Vec3::new(1.0, 0.45, -0.25).normalize()
+}
+
+/// How far across the feather a point is, as a coverage: none of the top
+/// layer to a full coat, by a smooth step.
+fn feathered(position: Vec3) -> u8 {
+    let t = (position.dot(feather_way()) / FEATHER + 0.5).clamp(0.0, 1.0);
+    (t * t * (3.0 - 2.0 * t) * 255.0).round() as u8
+}
+
+fn feathered_ball(volume: Volume, feather: Feather) -> Volume {
+    use hani_core::paint::Finish;
+    use hani_core::paint::layers::{Blend, LayerMeta};
+    let mut volume = volume;
+    let reach = (MODEL_RADIUS / VOXEL_SIZE) as i32 + 24;
+    let (lo, hi) = (IVec3::splat(-reach), IVec3::splat(reach));
+    let metal = |volume: &mut Volume, index: usize, chrome: bool| {
+        let meta = volume.layers().metas()[index].clone();
+        volume.set_layer_meta(index, LayerMeta { metal: true, chrome, ..meta });
+    };
+    let gold = [205, 165, 70];
+    let silver = [200, 200, 205];
+    let red = [170, 40, 35];
+    match feather {
+        Feather::FilmOverMetal { chrome, film, colour: [r, g, b] } => {
+            volume.add_layer("Metal", Blend::Normal).expect("room");
+            metal(&mut volume, 1, chrome);
+            let [mr, mg, mb] = if chrome { silver } else { gold };
+            volume.edit_paint(lo, hi, |_, _, _, _| [mr, mg, mb, 255]);
+            volume.add_layer("Film", film).expect("room");
+            volume.edit_paint(lo, hi, |_, at, _, _| [r, g, b, feathered(at)]);
+        }
+        Feather::MetalIntoPaint { chrome } => {
+            let [r, g, b] = red;
+            volume.edit_paint(lo, hi, |_, _, _, _| [r, g, b, 255]);
+            volume.add_layer("Metal", Blend::Normal).expect("room");
+            metal(&mut volume, 1, chrome);
+            let [mr, mg, mb] = silver;
+            volume.edit_paint(lo, hi, |_, at, _, _| [mr, mg, mb, feathered(at)]);
+        }
+        Feather::ChromeIntoMetallic => {
+            volume.add_layer("Metallic", Blend::Normal).expect("room");
+            metal(&mut volume, 1, false);
+            let [mr, mg, mb] = gold;
+            volume.edit_paint(lo, hi, |_, _, _, _| [mr, mg, mb, 255]);
+            volume.add_layer("Chrome", Blend::Normal).expect("room");
+            metal(&mut volume, 2, true);
+            let [cr, cg, cb] = silver;
+            volume.edit_paint(lo, hi, |_, at, _, _| [cr, cg, cb, feathered(at)]);
+        }
+        Feather::GlossIntoMatte => {
+            let [r, g, b] = red;
+            volume.edit_paint(lo, hi, |_, _, _, _| [r, g, b, 255]);
+            volume.add_layer("Varnish", Blend::Varnish).expect("room");
+            let code = Finish::Gloss.code();
+            volume.edit_paint(lo, hi, |_, at, _, _| [code, 0, 0, feathered(at)]);
+        }
+        Feather::ContrastIntoPaint => {
+            volume.edit_paint(lo, hi, |_, _, _, _| [225, 215, 190, 255]);
+            volume.add_layer("Contrast", Blend::Contrast).expect("room");
+            volume.edit_paint(lo, hi, |_, at, _, _| [40, 90, 150, feathered(at)]);
+        }
+    }
+    volume
+}
+
+/// The rig the finish pictures are lit by: one strong light fixed above
+/// and to the left, and a dim sky, so that a metal's highlight and its
+/// flakes show and a gloss reads against a matte.
+fn finish_rig() -> hani_gpu::LightBlock {
+    use hani_gpu::lights::{Light, Material, Rig};
+    let rig = Rig {
+        lights: vec![Light::new(Vec3::new(-0.5, 0.8, 1.0), [1.0, 0.97, 0.92], 1.2, false)],
+        ..Rig::sky_only(0.25, [0.9, 0.95, 1.0], [0.45, 0.38, 0.3])
+    };
+    hani_gpu::LightBlock::new(&rig, Material::Clay)
+}
+
+/// The two cameras the finish pictures are taken from: the whole ball, and
+/// close in on where the feather crosses the side it shows.
+fn finish_cameras() -> [(&'static str, (glam::Mat4, glam::Mat4)); 2] {
+    let toward = turned(0.0).normalize();
+    // The point of the ball nearest the eye, moved onto the feather's
+    // middle: the feather's plane goes through the ball's centre.
+    let facing = toward * MODEL_RADIUS;
+    let on = (facing - feather_way() * facing.dot(feather_way())).normalize() * MODEL_RADIUS;
+    [
+        ("ball", looking(toward, Vec3::ZERO, MODEL_RADIUS * 3.0)),
+        ("close", looking(on.normalize() + toward * 0.3, on, 16.0)),
+    ]
+}
+
+/// A finish feathered into another is drawn as a ramp and not a
+/// staircase: close in on a gloss varnish's soft edge over matte paint,
+/// and on chrome's soft edge into it, under a sky as light as the ground
+/// (so that nothing reflected has an edge of its own), and no two
+/// neighbouring pixels differ by much. Until 2026-11-28 the finish was one
+/// code a vertex, flat across each triangle, and switched at half a coat
+/// along whole triangles; the steps were the largest differences in the
+/// picture.
+#[test]
+fn a_feathered_finish_is_a_ramp_and_not_a_staircase() {
+    use hani_gpu::lights::{Light, Material, Rig};
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("no usable wgpu adapter, skipping the feathered finish test");
+        return;
+    };
+    // A ground as light, seen in chrome at the horizon, as the sky just
+    // above it: the shader lifts the sky by `HORIZON * (1 - roughness)` and
+    // a fifth more, and darkens the ground by as much, so at chrome's
+    // roughness the ground wants 4.47 times the sky (arithmetic).
+    let chrome = hani_core::paint::Finish::Chrome.roughness_and_metal().0;
+    let contrast = 0.75 * (1.0 - chrome);
+    let ground = 0.2 * (1.0 + contrast * 0.4) / (1.0 - contrast);
+    let rig = Rig {
+        lights: vec![Light::new(Vec3::new(-0.5, 0.8, 1.0), [1.0, 0.97, 0.92], 1.2, false)],
+        ..Rig::sky_only(0.3, [0.2; 3], [ground; 3])
+    };
+    let block = hani_gpu::LightBlock::new(&rig, Material::Clay);
+    let [_, (_, close)] = finish_cameras();
+    let mut seen = Vec::new();
+    for (name, feather) in [
+        ("gloss into matte", Feather::GlossIntoMatte),
+        ("chrome into matte", Feather::MetalIntoPaint { chrome: true }),
+    ] {
+        let frame =
+            lit_frame(&mut harness, feathered_ball(smooth_ball(), feather), close, block, false);
+        dump(&format!("ramp-{}", name.replace(' ', "-")), &frame);
+        let drawn = mask(&frame);
+        let (mut steepest, mut steps) = (0.0f32, Vec::new());
+        for y in 0..HEIGHT - 1 {
+            for x in 0..WIDTH - 1 {
+                let at = (y * WIDTH + x) as usize;
+                if !(drawn[at] && drawn[at + 1] && drawn[at + WIDTH as usize]) {
+                    continue;
+                }
+                let here = pixel_luma(&frame, x, y);
+                let step = (here - pixel_luma(&frame, x + 1, y))
+                    .abs()
+                    .max((here - pixel_luma(&frame, x, y + 1)).abs());
+                steepest = steepest.max(step);
+                steps.push(step);
+            }
+        }
+        steps.sort_by(f32::total_cmp);
+        let rare = steps[steps.len() * 999 / 1000];
+        eprintln!(
+            "{name}: {} pixels, the steepest step to a neighbour {steepest:.1} levels, one in a \
+             thousand steeper than {rare:.1}",
+            steps.len()
+        );
+        assert!(steps.len() > 100_000, "{name}: only {} pixels drawn", steps.len());
+        seen.push((name, steepest, rare));
+    }
+    for (name, steepest, rare) in seen {
+        assert!(steepest < 12.0, "{name}: a step of {steepest} levels between neighbours");
+        assert!(rare < 4.0, "{name}: one pixel in a thousand steps {rare} levels");
+    }
+}
+
+/// A soft edge of colour is drawn where it was laid, a straight ramp and
+/// not a scallop a voxel long: close in on a contrast feathered across a
+/// light paint along a straight slant, find in each row of pixels where
+/// the picture passes half way from the paint's lightness to the
+/// contrast's, and those places lie on a line to within a pixel or so.
+/// Until 2026-11-28 a vertex took its cell's eight voxels alike, the paint
+/// at the cell's middle and not where the vertex is, and the half way line
+/// wandered either side of the ramp by up to half a voxel.
+#[test]
+fn a_soft_edge_is_drawn_where_it_was_laid() {
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("no usable wgpu adapter, skipping the soft edge test");
+        return;
+    };
+    let [_, (_, close)] = finish_cameras();
+    let frame = lit_frame(
+        &mut harness,
+        feathered_ball(smooth_ball(), Feather::ContrastIntoPaint),
+        close,
+        finish_rig(),
+        false,
+    );
+    dump("soft-edge-contrast", &frame);
+    let mut crossings = Vec::new();
+    for y in 0..HEIGHT {
+        let row: Vec<f32> = (0..WIDTH).map(|x| pixel_luma(&frame, x, y)).collect();
+        // The paint is on the left and the contrast on the right; half way
+        // between this row's lightest and darkest.
+        let (light, dark) = (
+            row[..40].iter().sum::<f32>() / 40.0,
+            row[WIDTH as usize - 40..].iter().sum::<f32>() / 40.0,
+        );
+        let half = (light + dark) * 0.5;
+        if light - dark < 40.0 {
+            continue;
+        }
+        if let Some(x) = row.windows(2).position(|pair| pair[0] >= half && pair[1] < half) {
+            let (a, b) = (row[x], row[x + 1]);
+            crossings.push((y as f32, x as f32 + (a - half) / (a - b)));
+        }
+    }
+    assert!(crossings.len() > (HEIGHT as usize) * 3 / 4, "only {} rows cross", crossings.len());
+    // The least squares parabola through them (the feather's plane cuts a
+    // ball seen in perspective, which is a curve on the screen), and how
+    // far they lie off it.
+    let n = crossings.len() as f64;
+    let my = crossings.iter().map(|(y, _)| f64::from(*y)).sum::<f64>() / n;
+    let mut normal = [[0.0f64; 4]; 3];
+    for (y, x) in &crossings {
+        let t = (f64::from(*y) - my) / f64::from(HEIGHT);
+        let powers = [1.0, t, t * t];
+        for row in 0..3 {
+            for column in 0..3 {
+                normal[row][column] += powers[row] * powers[column];
+            }
+            normal[row][3] += powers[row] * f64::from(*x);
+        }
+    }
+    // Gauss and Jordan on the three normal equations.
+    for pivot in 0..3 {
+        let lead = normal[pivot][pivot];
+        normal[pivot].iter_mut().for_each(|value| *value /= lead);
+        for row in 0..3 {
+            if row != pivot {
+                let factor = normal[row][pivot];
+                let scaled = normal[pivot].map(|value| value * factor);
+                normal[row].iter_mut().zip(scaled).for_each(|(value, by)| *value -= by);
+            }
+        }
+    }
+    let [a, b, c] = [normal[0][3], normal[1][3], normal[2][3]];
+    let off: Vec<f64> = crossings
+        .iter()
+        .map(|(y, x)| {
+            let t = (f64::from(*y) - my) / f64::from(HEIGHT);
+            (f64::from(*x) - (a + b * t + c * t * t)).abs()
+        })
+        .collect();
+    let rms = (off.iter().map(|d| d * d).sum::<f64>() / n).sqrt();
+    let worst = off.iter().copied().fold(0.0, f64::max);
+    eprintln!(
+        "{} rows: the half way line lies off a smooth curve by {rms:.2} pixels (root mean \
+         square), at most {worst:.2}",
+        crossings.len()
+    );
+    assert!(rms < 1.0, "the soft edge wanders {rms} pixels about its line");
+    assert!(worst < 3.0, "the soft edge wanders {worst} pixels from its line");
+}
+
+/// The shader mixes a finish as `hani_gpu::lights::Surface::finished`
+/// does: a ball of red paint with half a coat of chrome over it, and one
+/// under a whole gloss varnish over half a coat of chrome, against the
+/// Rust model at the normal of the point each pixel shows, under the
+/// default rig and under a light fixed in the world.
+#[test]
+fn the_rust_finish_is_the_shaders() {
+    use hani_core::paint::Finish;
+    use hani_core::paint::layers::{Blend, LayerMeta};
+    use hani_gpu::lights::{Light, Material, Rig, Surface, shade};
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("no usable wgpu adapter, skipping the finish twin test");
+        return;
+    };
+    let toward = turned(20.0);
+    let camera = looking(toward, Vec3::ZERO, MODEL_RADIUS * 3.0);
+    let eye = toward.normalize() * MODEL_RADIUS * 3.0;
+    let points = on_the_smooth_ball(camera.1, eye);
+    let fixed = Rig {
+        lights: vec![Light::new(Vec3::new(-1.0, 1.0, 0.4), [1.0, 0.95, 0.9], 1.1, false)],
+        global: 0.2,
+        sky: [0.9, 0.95, 1.0],
+        ground: [0.5, 0.4, 0.3],
+    };
+    let ball = |varnished: bool| {
+        let mut volume = smooth_ball();
+        let reach = (MODEL_RADIUS / VOXEL_SIZE) as i32 + 24;
+        let (lo, hi) = (IVec3::splat(-reach), IVec3::splat(reach));
+        volume.edit_paint(lo, hi, |_, _, _, _| [170, 40, 35, 255]);
+        volume.add_layer("Chrome", Blend::Normal).expect("room");
+        let meta = volume.layers().metas()[1].clone();
+        volume.set_layer_meta(1, LayerMeta { metal: true, chrome: true, ..meta });
+        volume.edit_paint(lo, hi, |_, _, _, _| [200, 200, 205, 128]);
+        if varnished {
+            volume.add_layer("Varnish", Blend::Varnish).expect("room");
+            let code = Finish::Gloss.code();
+            volume.edit_paint(lo, hi, |_, _, _, _| [code, 0, 0, 255]);
+        }
+        volume
+    };
+    let mut compared = 0;
+    for varnished in [false, true] {
+        for rig in [Rig::default(), fixed.clone()] {
+            let block = hani_gpu::LightBlock::new(&rig, Material::Clay);
+            let mut volume = ball(varnished);
+            let mut dirty = Vec::new();
+            volume.take_dirty(&mut dirty);
+            // Every voxel of the surface is alike: read one.
+            let on = IVec3::new(0, (MODEL_RADIUS / VOXEL_SIZE) as i32, 0);
+            let [r, g, b, a] = volume.display_paint().at(on);
+            assert_eq!(a, 255, "the paint under the chrome is a whole coat");
+            let finish = volume.finish_at(on);
+            assert!(finish.metal > 0.4 && finish.metal < 0.6, "{finish:?}");
+            let colour = Vec3::from(hani_core::paint::linear([r, g, b]));
+            let surface = Surface::paint(colour).finished(colour, finish);
+            let frame = lit_frame(&mut harness, volume, camera, block, false);
+            let mut close = 0;
+            let mut worst = (0, [0u8; 3], [0u8; 3]);
+            for (x, y, point) in &points {
+                let world = point.normalize();
+                let normal = camera.0.transform_vector3(world).normalize();
+                let wanted = shade(&block, camera.0, &surface, normal, world, normal, 0.0);
+                let wanted = hani_core::paint::srgb(wanted.to_array());
+                let got = pixel(&frame, *x, *y);
+                let most = (0..3).map(|c| wanted[c].abs_diff(got[c])).max().unwrap_or(0);
+                close += usize::from(most <= 3);
+                if most > worst.0 {
+                    worst = (most, wanted, got);
+                }
+            }
+            eprintln!(
+                "half chrome{}: {close} of {} within 3 levels, the worst {} ({:?} wanted, {:?} \
+                 drawn)",
+                if varnished { " under gloss" } else { "" },
+                points.len(),
+                worst.0,
+                worst.1,
+                worst.2
+            );
+            assert!(
+                close * 100 >= points.len() * 97,
+                "only {close} of {} pixels are the Rust model's",
+                points.len()
+            );
+            compared += 1;
+        }
+    }
+    assert_eq!(compared, 4);
+}
+
+/// Every feathered finish, as a whole ball and as a close-up of the
+/// feather, written where `HANI_DUMP_FRAMES` says as `finish-<name>-ball`
+/// and `finish-<name>-close`. An instrument to look at, not a claim.
+#[test]
+#[ignore = "pictures to look at, run by hand with HANI_DUMP_FRAMES set"]
+fn pictures_of_finishes_feathering() {
+    use hani_core::paint::layers::Blend;
+    let Some(mut harness) = Harness::new() else {
+        return;
+    };
+    let blue = [40, 90, 150];
+    let red = [180, 40, 30];
+    let film = |chrome, film, colour| Feather::FilmOverMetal { chrome, film, colour };
+    let scenes: [(&str, Feather); 9] = [
+        ("contrast-over-metallic", film(false, Blend::Contrast, blue)),
+        ("glaze-over-metallic", film(false, Blend::Glaze, red)),
+        ("contrast-over-chrome", film(true, Blend::Contrast, blue)),
+        ("glaze-over-chrome", film(true, Blend::Glaze, red)),
+        ("metallic-into-matte", Feather::MetalIntoPaint { chrome: false }),
+        ("chrome-into-matte", Feather::MetalIntoPaint { chrome: true }),
+        ("chrome-into-metallic", Feather::ChromeIntoMetallic),
+        ("gloss-into-matte", Feather::GlossIntoMatte),
+        ("contrast-into-paint", Feather::ContrastIntoPaint),
+    ];
+    for (name, feather) in scenes {
+        for (view, camera) in finish_cameras() {
+            let frame = lit_frame(
+                &mut harness,
+                feathered_ball(smooth_ball(), feather),
+                camera,
+                finish_rig(),
+                false,
+            );
+            dump(&format!("finish-{name}-{view}"), &frame);
+        }
+    }
+}
+
+// Sparkle size, 2026-11-28. Asked for by the maintainer: "Oh and maybe a
+// slider to adjust sparkle size in metallic paints. Just a global is fine
+// for now."
+
+/// A camera, and where its eye is.
+type Seen = (&'static str, (glam::Mat4, glam::Mat4), Vec3);
+
+/// The rig and the three cameras the sparkle pictures are taken with: a
+/// strong light fixed above, and the metallic ball seen close in (6 mm
+/// off its surface), nearer (20 mm), and whole.
+fn sparkle_scene() -> (hani_gpu::LightBlock, [Seen; 3]) {
+    use hani_gpu::lights::{Light, Material, Rig};
+    let rig = Rig {
+        lights: vec![Light::new(Vec3::new(-0.3, 0.5, 1.0), [1.0; 3], 1.2, false)],
+        ..Rig::sky_only(0.2, [1.0; 3], [0.4; 3])
+    };
+    let toward = Vec3::new(0.2, 0.3, 1.0);
+    let at = |distance: f32| {
+        let eye = toward.normalize() * distance;
+        (looking(toward, Vec3::ZERO, distance), eye)
+    };
+    let (close, close_eye) = at(MODEL_RADIUS + 6.0);
+    let (near, near_eye) = at(MODEL_RADIUS + 20.0);
+    let (whole, whole_eye) = at(MODEL_RADIUS * 3.0);
+    (
+        hani_gpu::LightBlock::new(&rig, Material::Clay),
+        [("close", close, close_eye), ("near", near, near_eye), ("whole", whole, whole_eye)],
+    )
+}
+
+/// How many flake edges a frame has: the share of neighbouring pixel pairs
+/// on the ball, across and down, that differ by more than 6 levels of
+/// lightness. Within a flake the colour hardly changes; from one flake to
+/// the next it jumps.
+fn flake_edges(frame: &[u8], view_projection: glam::Mat4, eye: Vec3) -> f32 {
+    let points = on_the_smooth_ball(view_projection, eye);
+    let shown: std::collections::HashSet<(u32, u32)> =
+        points.iter().map(|(x, y, _)| (*x, *y)).collect();
+    let (mut edges, mut pairs) = (0usize, 0usize);
+    for (x, y, _) in &points {
+        for (u, v) in [(x + 1, *y), (*x, y + 1)] {
+            if shown.contains(&(u, v)) {
+                pairs += 1;
+                let step = (pixel_luma(frame, *x, *y) - pixel_luma(frame, u, v)).abs();
+                edges += usize::from(step > 6.0);
+            }
+        }
+    }
+    edges as f32 / pairs.max(1) as f32
+}
+
+/// A larger flake is a coarser sparkle: close in on a metallic ball with
+/// the flakes 0.05, 0.2 and 1.0 mm across, and the share of neighbouring
+/// pixels that step from one flake to another falls as the flakes grow,
+/// as a flake's edge over its area does. And 0.2 mm is the size drawn by
+/// default.
+#[test]
+fn a_larger_flake_is_a_coarser_sparkle() {
+    use hani_core::paint::Finish;
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("no usable wgpu adapter, skipping the sparkle size test");
+        return;
+    };
+    let (block, [(_, close, eye), ..]) = sparkle_scene();
+    let gold = [210, 170, 70];
+    let ball = || coated(smooth_ball(), Coat::Metal(gold, Finish::Metallic));
+    let mut edges = Vec::new();
+    for size in [0.05, 0.2, 1.0] {
+        let frame = sparkling_frame(&mut harness, ball(), close, block, false, size);
+        edges.push(flake_edges(&frame, close.1, eye));
+    }
+    let today = lit_frame(&mut harness, ball(), close, block, false);
+    let usual = sparkling_frame(&mut harness, ball(), close, block, false, 0.2);
+    eprintln!(
+        "share of neighbouring pixels across a flake edge: {:.4} at 0.05 mm, {:.4} at 0.2 mm, \
+         {:.4} at 1.0 mm",
+        edges[0], edges[1], edges[2]
+    );
+    assert!(today == usual, "0.2 mm is not the size drawn by default");
+    assert!(edges[0] > edges[1] * 2.0, "0.05 mm is not finer than 0.2: {edges:?}");
+    assert!(edges[1] > edges[2] * 2.0, "1.0 mm is not coarser than 0.2: {edges:?}");
+}
+
+/// A metallic ball with its flakes at 0.05, 0.2 and 1.0 mm, close in, near
+/// and whole, written where `HANI_DUMP_FRAMES` says as
+/// `sparkle-<size>-<view>`; and each again with the camera moved sideways
+/// a little, as `sparkle-<size>-<view>-moved`, to see whether a size
+/// shimmers. An instrument to look at, not a claim.
+#[test]
+#[ignore = "pictures to look at, run by hand with HANI_DUMP_FRAMES set"]
+fn pictures_of_sparkle_sizes() {
+    use hani_core::paint::Finish;
+    let Some(mut harness) = Harness::new() else {
+        return;
+    };
+    let (block, cameras) = sparkle_scene();
+    let gold = [210, 170, 70];
+    let ball = || coated(smooth_ball(), Coat::Metal(gold, Finish::Metallic));
+    for size in [0.05, 0.2, 1.0] {
+        for (view, camera, eye) in &cameras {
+            let frame = sparkling_frame(&mut harness, ball(), *camera, block, false, size);
+            eprintln!(
+                "{size} mm, {view}: {:.4} of neighbouring pixels across a flake edge",
+                flake_edges(&frame, camera.1, *eye)
+            );
+            dump(&format!("sparkle-{size}-{view}"), &frame);
+            let distance = eye.length();
+            let shift = Vec3::new(0.3, 0.2, 0.0) * distance / 36.0;
+            let moved = looking(*eye, shift, distance);
+            let there = sparkling_frame(&mut harness, ball(), moved, block, false, size);
+            dump(&format!("sparkle-{size}-{view}-moved"), &there);
+            // How much of the ball keeps its colour when the camera moves:
+            // each point of it seen from both places, within 8 levels.
+            let (mut same, mut compared) = (0, 0);
+            for (x, y, point) in on_the_smooth_ball(camera.1, *eye) {
+                let seen = moved.1.project_point3(point);
+                let (u, v) =
+                    ((seen.x + 1.0) * 0.5 * WIDTH as f32, (1.0 - seen.y) * 0.5 * HEIGHT as f32);
+                if u < 1.0 || v < 1.0 || u >= WIDTH as f32 - 1.0 || v >= HEIGHT as f32 - 1.0 {
+                    continue;
+                }
+                let (a, b) = (pixel(&frame, x, y), pixel(&there, u as u32, v as u32));
+                compared += 1;
+                same += usize::from((0..3).all(|c| a[c].abs_diff(b[c]) <= 8));
+            }
+            eprintln!(
+                "{size} mm, {view}: {:.1}% of {compared} points the same colour after the move",
+                same as f32 * 100.0 / compared.max(1) as f32
+            );
+        }
     }
 }

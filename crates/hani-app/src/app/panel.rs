@@ -2965,7 +2965,7 @@ impl Hani {
     /// One answer for the panel and for the drag, because the drag divides a
     /// pointer offset by it: two copies of this number is an indicator that
     /// drifts from the pointer down a long list.
-    fn row_height(&self) -> f32 {
+    pub(super) fn row_height(&self) -> f32 {
         if self.thumbnails { ROW_H } else { ROW_H_BARE }
     }
 

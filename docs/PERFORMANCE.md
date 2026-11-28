@@ -968,6 +968,55 @@ test runs at 0.88 to 1.14 ms, slower than the same arithmetic was in the
 old shader, which is the price of the larger shader around it and is paid
 only in that test.
 
+### Finishes that blend: the stack, the mesher, the vertex (2026-11-28)
+
+The finish became four amounts a voxel put together up the stack beside
+the colour, blended to each vertex by where it is in its cell, and four
+more bytes a vertex (`paint/finish.rs`, and `PAINT-RACK.md` section 8,
+"After use: finishes that blend"). The stack is put together at every
+stamp for the bricks it touches, so it was measured with a new instrument,
+`what_putting_the_layers_together_costs` (`paint/layer_tests.rs`, run with
+`cargo test --release -p hani-core -- --ignored ... --nocapture`): a ball
+12 mm across at 0.25 mm, a red coat under each stack below, every painted
+brick put together again, then every brick meshed; fifteen runs of each,
+on one thread (`RAYON_NUM_THREADS=1`), the least. The build machine was
+shared with other builds (a load of 8 to 48 on 12 cores), so the before
+and after test binaries were run in turn, four rounds each, twice, and the
+least of all of them is quoted; between rounds a time moved by a fifth.
+
+| Stack | Put together, before | After | Meshing, before | After |
+|---|---|---|---|---|
+| Half a coat of paint over it | 16.8 ms | 16.7 ms | 7.7 ms | 8.8 ms |
+| And a gloss varnish over all | 25.9 ms | 24.6 ms | 8.2 ms | 12.7 ms |
+| A metal, half a coat of glaze over it | 217.7 ms | 224.2 ms | 7.6 ms | 12.3 ms |
+| And a gloss varnish over all | 224.2 ms | 231.0 ms | 8.2 ms | 13.0 ms |
+
+Putting the stack together costs what it did, within the noise; the
+glaze's rows are its occlusion, as before. Two things were found on the
+way. A first version shared the per-voxel work between a colour-only loop
+and a loop with the finish through closures, and the colour-only loop
+then took 21 ms where it had taken 16: the closure, called from two loops,
+was no longer inlined. The plain loop is now written out as it was. And
+rounding a byte with `round()` is a call into the maths library on this
+target; the finish adds a half and truncates.
+
+Meshing a painted body costs more: the colour
+blended by the vertex's place in its cell, 1.1 ms more over the ball, and
+the finish read and blended at every vertex of a body with a varnish or a
+metal, 4.5 ms more. Over a stroke only the bricks it touches are meshed,
+about a hundredth of the ball's.
+
+**The vertex**: 12 bytes of attributes where there were 8 (the finish's
+four amounts, a third `Unorm8x4`; byte 3, the old code, is spare). A
+buffer pair is 132 MB of attributes at 11 million vertices, from 88, and
+660 MB a pair in all, from 616 (arithmetic). **On the graphics card**
+(the GTX 1650 Ti of the section above, `what_the_lights_cost`, three runs'
+medians each), the metallic ball filling a 1920 by 1080 target took 1.71,
+1.71 and 1.73 ms a frame before and 1.79, 1.82 and 1.99 after; bare clay
+1.26 to 1.36 before and 1.31 to 1.82 after, the 1.82 one run of three. So
+about 0.1 ms more a full-screen frame for a metal, and nothing that can be
+told from the card's own wander for bare clay.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine

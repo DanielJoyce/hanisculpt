@@ -1323,6 +1323,139 @@ still not drawn. The paint's picture draws no flakes. The paint index
 does not tell chrome paints from other metallics; a chrome paint is made
 in the designer.
 
+### After use: finishes that blend (2026-11-28)
+
+Found by the maintainer: "The metallics looks fantastic. The only problem
+I see is when laying transparent glazes or contrast over a metal it loses
+its sparkle. Also where different kinds of paint overlap and feather into
+each other there is a jagged edge."
+
+**What it was.** A voxel's finish was one code (matte, satin, gloss,
+metallic, chrome or none), decided from the top of the stack down by the
+first shown layer with half a coat or more there. A varnish gave its code
+and a metal layer its metal; any other layer gave none. So a glaze, a wash
+or a contrast over a metallic took the metal away wherever it had half a
+coat, though the colour under it was composited as a film that is seen
+through. And the code reached the mesh from the nearest voxel and the
+shader as a flat integer, while the colour beside it was blended over each
+cell's eight corners: where a metallic feathered into matte paint, or a
+gloss varnish into bare paint, the colour faded and the finish switched
+along a staircase of whole triangles. Both are plain in the pictures of
+`pictures_of_finishes_feathering` (below).
+
+**Amounts, not a code** (`paint/finish.rs`, `FinishAmounts`). Four numbers
+a voxel, a byte each in the derived finish field: how much of the surface
+is metal, how much of it a metallic paint's flakes (the rest of the metal
+is chrome), how much is under a varnish's clear coat, and how rough that
+coat is. Put together up the stack bottom to top by each layer's coverage
+times its opacity, `k`, as the colour is:
+
+| Layer | Metal and flake | Clear coat |
+|---|---|---|
+| Normal, not metal | covered by `k` | covered by `k` |
+| Metal (any blend but Varnish) | toward a whole metal by `k`; its flakes toward one (a metallic) or none (chrome) | covered by `k` |
+| Glaze, Wash, Contrast | let through, less `k` times the share the film hides, `1 - (1 - body)^thickness`, as thick as the crease makes it | the same |
+| Multiply, Screen | let through whole (the default chosen: neither lays pigment that hides) | let through whole |
+| Varnish | let through whole | toward a whole coat of its roughness by `k` |
+
+A varnish is clear: under it a metal stays metal, its reflection as rough
+as the coat, so a matte varnish dulls a metallic as it does on a model.
+Until now a varnish over a metal made it plain paint. A metal between a
+metallic and chrome is between their roughnesses by how much of it is
+flakes, which is what chrome feathered into a metallic is.
+
+**Blended to the mesh, interpolated by the shader.** Each vertex takes
+the finish of its cell's eight voxels weighed by where the vertex is in
+the cell, and the colour now the same way (`rgba_weighted_at_cells`; the
+eight alike was the paint at the cell's middle, and a soft edge drawn
+from it wandered about where it was laid by up to half a voxel, a scallop
+a voxel long, seen in the close-ups beside the staircase). The four bytes
+are a third `Unorm8x4` of the vertex's attributes, twelve bytes where
+there were eight (byte 3, the old code, is spare again), interpolated
+across each triangle, the coat's roughness multiplied by the coat first.
+The shader mixes the surface by them (`finished` in `sculpt.wgsl`,
+`Surface::finished` in `hani_gpu::lights` its twin): the clear coat over
+what is not metal and over the metal's reflection, then the metal by its
+share, keeping the diffuse colour under it, so a surface half metal is
+half metal. The flakes catch the light by the flake amount. The finish
+field is derived and is not in the project file; no file changed.
+
+**Exported.** The GLB's roughness and metal picture is baked from the
+amounts, blended between voxels (`Volume::finish_sampled`), over the matte
+non-metal it was.
+
+**Tested.** Properties (`paint/finish.rs`): a film at any coverage over
+any finish leaves at least what it does not hide of each amount; a whole
+Normal coat hides any finish; less coverage of any layer never moves the
+finish further than more does; a hidden layer, or one with no paint
+there, changes nothing; bytes round trip. Worked fixtures: a whole coat
+of each finish is that finish and reads back as
+`Finish::roughness_and_metal`; a contrast over a metallic keeps seven
+eighths of its metal and flakes on a flat and less in a crease; chrome
+half over a metallic is half flakes and half way between the roughnesses;
+a varnish leaves a metal metal. On the mesh, a metal feathered over eight
+voxels gives part-metal vertices and no triangle whose corners differ by
+more than the ramp climbs across one. Offscreen: the shader's mix is the
+Rust twin's on a ball of half chrome, and of half chrome under gloss, 97%
+of pixels within 3 levels; the close-ups of a gloss and of chrome
+feathered into matte step at most 1.0 and 3.4 levels from a pixel to a
+neighbour, where they stepped 28.4 and 37.9 before; a contrast feathered
+across a light paint is drawn along a smooth curve to 0.41 pixels (root
+mean square, at most 1.34), where it wandered 1.29 (at most 6.28) by the
+cell's middle. `the_default_rig_draws_todays_picture` holds.
+
+**Not done.** The rack's paint pictures still draw no flakes. A slot
+paint's saved finish is still not drawn. A film over a varnish lets the
+varnish through by what the film does not hide, though a film's own
+surface is paint; nothing lays a film over a varnish today. The chrome
+horizon's reflection is stepped where the mesh's normals turn from one
+triangle to the next, seen in the close-ups: a matter of the mesh's
+normals, not of paint, and not touched here.
+
+### After use: the sparkle's size (2026-11-28)
+
+Asked for by the maintainer: "Oh and maybe a slider to adjust sparkle size
+in metallic paints. Just a global is fine for now."
+
+**Sparkle**, in millimetres, beside *Pooling* in LAYERS and in Preferences
+under PAINT: how big each of a metallic paint's flakes is drawn, from
+0.05 mm to 1 mm, 0.2 mm (the size the shader had as a constant) unless set.
+One size for every metallic in every body. It is kept in `paint.conf` as
+`sparkle`, beside `pooling` and `reach`, when the number is let go; a
+`paint.conf` from before reads 0.2 (`app/pooling.rs`). The shader is
+handed it each frame in a new word of its uniforms,
+`hani_gpu::Uniforms::sparkle` (16 bytes; the block was 208 bytes before
+the arrays and is 224), so a change is a write of the uniforms and no
+remesh. It changes no paint and nothing exported: the paint's pictures on
+the rack draw no flakes, and an export carries no flakes.
+
+**Fading.** A flake fades out as it shrinks below a pixel (the shader's
+`shown`, by the flake's size over what a pixel spans), so a smaller flake
+fades out nearer the eye. Measured on a metallic ball with
+`pictures_of_sparkle_sizes`: at 0.05 mm the flakes are a fine grain 6 mm
+and 20 mm off the surface and gone, a smooth metal, from the whole ball's
+distance; at 1 mm a coarse glitter at every distance. Whether a size
+shimmers was measured by moving the camera sideways a little and counting
+the points of the ball that keep their colour within 8 levels: 0.2 mm
+keeps 91.3% to 96.9%, 0.05 mm 83.0% to 88.1% where it is shown, 1 mm
+97.1% to 99.3%. The share lost is, at every size and distance, about 0.43
+of the share of neighbouring pixels that lie across a flake edge: a finer
+sparkle has more edges, and no size loses more at an edge than another.
+So the fade was not retuned.
+
+**Tested.** The setting is clamped (a NaN is the usual size) and handed to
+the viewport; the file's text reads back as written, one without
+`sparkle` reads 0.2, and one out of range is brought into it
+(`app/pooling.rs`). Offscreen: close in, the share of neighbouring pixels
+across a flake edge is 0.26 at 0.05 mm, 0.069 at 0.2 mm and 0.014 at 1 mm,
+falling about as a flake's edge over its area does; 0.2 mm is the picture
+drawn by default, to the byte; `the_default_rig_draws_todays_picture`
+holds.
+
+**Not done.** A paint's own sparkle size (it is one for every metallic, as
+asked for now); flakes in the rack's paint pictures; a flake's tilt (how
+much each flake leans, 0.35) as a setting.
+
 ## 9. Where it goes in the window
 
 - **Paint's library tab** is the rack: the rack's name and a list to swap

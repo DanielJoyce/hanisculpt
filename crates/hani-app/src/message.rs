@@ -529,6 +529,9 @@ pub enum PaintingMessage {
     PoolingKept,
     /// How far round a recess washes and contrasts pool.
     PoolingReach(f32),
+    /// How big a metallic paint's flakes are, in millimetres: *Sparkle*.
+    /// Kept with the pooling, on the same let go. See `app/pooling.rs`.
+    Sparkle(f32),
 }
 
 /// A change to the active body's layers of paint. See `app/layers.rs`.

@@ -140,6 +140,10 @@ pub struct PaintView {
     /// the application to the uniform, and it is all zeros for a document
     /// that has no paints, which leaves every slot a filament.
     pub paints: hani_gpu::PaintBlock,
+    /// How big a metallic paint's flakes are drawn, in millimetres: the
+    /// *Sparkle* setting (`app/pooling.rs`). See
+    /// [`hani_gpu::Uniforms::sparkle`].
+    pub sparkle: f32,
 }
 
 impl Default for PaintView {
@@ -151,6 +155,7 @@ impl Default for PaintView {
             flat: false,
             palette: Uniforms::default().palette,
             paints: hani_gpu::PaintBlock::default(),
+            sparkle: hani_gpu::lights::FLAKE_SIZE,
         }
     }
 }
@@ -1316,6 +1321,7 @@ impl shader::Primitive for SculptPrimitive {
             ghost_plane: ghost.plane,
             ghost_keep: ghost.keep,
             ghost: [ghost.amount, ghost.kept_amount, 0.0, 0.0],
+            sparkle: [paint.sparkle, 0.0, 0.0, 0.0],
             palette: paint.palette,
             paints: paint.paints,
             // The Lighting block's rig and material: `app/lighting.rs`.

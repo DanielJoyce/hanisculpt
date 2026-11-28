@@ -1192,7 +1192,30 @@ struct RowDrag {
     /// fill the breadcrumb trail with one line repeated. The line is written
     /// when the reason CHANGES.
     said: Option<DropRefusal>,
+    /// Where the pointer was first heard from after the press, in rows down
+    /// the list as it is drawn, and whether it has since travelled far
+    /// enough from there to be a drag ([`ROW_DRAG_SLOP`]). Until it has,
+    /// nothing is tracked: no target, no line, nothing folded.
+    ///
+    /// Until 2026-11-28 there was no such distance, on the reasoning that a
+    /// row's own two bands both name the gap the row is already in, so a
+    /// press that stayed on its row committed nothing. That holds only
+    /// while the pointer is heard from on the row that was pressed. The
+    /// maintainer found a click on the first row of a folder take it out
+    /// of the folder and set it above: the pointer heard from on the top
+    /// half of the folder's own row, the row above, which names the gap
+    /// before the folder. Whatever puts a click's pointer on a
+    /// neighbouring row (the list moving under it as the press changes
+    /// the panel, a pen's tremor across a row's edge), a click that has
+    /// not travelled is not a drag.
+    from: Option<f32>,
+    travelled: bool,
 }
+
+/// How far the pointer travels from where it was first heard after a press
+/// on a row before the press is a drag, in logical pixels down the list.
+/// The few pixels every toolkit allows a click.
+const ROW_DRAG_SLOP: f32 = 5.0;
 
 impl RowDrag {
     /// Whether the pointer has actually moved since the press.
