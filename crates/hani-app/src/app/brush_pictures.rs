@@ -8,30 +8,36 @@
 //! it was in hand: a brush kept with it said "whichever picture is in hand"
 //! (`presets.rs`), and the next picture read took its place.
 //!
-//! Now a picture taken in is kept, as the file it was, in a directory of
-//! its own under the data directory, as a map taken in is (`maps.rs`). The
-//! picture picker lists every one of them after the six that come with the
+//! Now a picture taken in is kept, as the file it was, in the library
+//! (`app/library.rs`), as a map taken in is (`maps.rs`). The picture
+//! picker lists every one of them after the six that come with the
 //! application, and a brush kept with one names it, `stamp:<name>` or
 //! `tip:<name>`, so taking the brush up takes its picture up.
 //!
 //! Its name is its file's, without the extension, as a map's is, and the
 //! same fixed-size name type ([`MapName`]). A name that is the name of a
 //! picture that comes with the application, or `picture`, which a brush
-//! file uses for "the one in hand", is refused.
+//! file uses for "the one in hand", is refused. The same picture taken in
+//! again is the one item it was, listed under the name it had, and the
+//! name it was taken in under finds it too.
+//!
+//! Before the library each picture was a file of `brush-pictures` in the
+//! data directory, called by its name. That folder is taken into the
+//! library at the start and left as it is (`app/library/moving.rs`).
 //!
 //! In a browser there is no directory: a picture taken in is held for the
 //! session, and a brush that names it finds it until the page is left.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
-use hani_core::brush::alpha::{Alpha, BuiltIn};
+use hani_core::brush::alpha::Alpha;
 
+#[cfg(test)]
+use super::library::Library;
+use super::library::{self, Hash, Kind, Located, Taken};
 use super::maps::MapName;
-
-/// The directory the pictures are kept in, under the data directory.
-const DIRECTORY: &str = "brush-pictures";
 
 /// What a picture's file may be called after its name.
 const EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
@@ -43,33 +49,9 @@ const MOST_PICTURE_FILE: usize = 64 * 1024 * 1024;
 /// `presets::IN_HAND` by a test.
 pub(super) const IN_HAND: &str = "picture";
 
-/// Where the pictures are kept, if anywhere is known.
-pub(super) fn directory() -> Option<PathBuf> {
-    crate::paths::data_file(DIRECTORY)
-}
-
-/// The pictures that have been kept, by name, in order: those in
-/// `directory`, and in a browser those taken in this session.
-pub(super) fn kept(directory: Option<&Path>) -> Vec<MapName> {
-    let mut names: Vec<MapName> = directory
-        .and_then(|directory| std::fs::read_dir(directory).ok())
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| is_picture(path))
-        .filter_map(|path| MapName::new(&path.file_stem()?.to_string_lossy()))
-        .collect();
-    names.extend(pictures().keys().copied());
-    names.sort_by_key(|name| name.as_str().to_lowercase());
-    names.dedup();
-    names
-}
-
-fn is_picture(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| {
-        EXTENSIONS.iter().any(|known| extension.eq_ignore_ascii_case(known))
-    })
+/// The pictures that have been kept, by name, in order: one name each.
+pub(super) fn kept() -> Vec<MapName> {
+    library::library().labels(Kind::Height)
 }
 
 /// A picture file's bytes as a stamp image: its brightness is its height.
@@ -95,87 +77,104 @@ pub(super) fn name_for(file_name: &str) -> Result<MapName, String> {
         .unwrap_or_default();
     let name = MapName::new(&stem)
         .ok_or_else(|| "that file has no name a picture can be kept under".to_string())?;
-    let taken = name.as_str().eq_ignore_ascii_case(IN_HAND)
-        || BuiltIn::ALL.iter().any(|kind| kind.label().eq_ignore_ascii_case(name.as_str()));
-    if taken {
-        return Err(format!(
-            "{} is the name of a picture that comes with the application",
-            name.as_str()
-        ));
+    match library::refused(Kind::Height, name.as_str()) {
+        Some(why) => Err(why),
+        None => Ok(name),
     }
-    Ok(name)
 }
 
-/// Take a picture in from its file's name and bytes: read it, to know it is
-/// one, and keep its file in `directory` (one of that name already there
-/// is replaced). With no directory it is held for the session.
-pub(super) fn take_in(
-    file_name: &str,
-    bytes: &[u8],
-    directory: Option<&Path>,
-) -> Result<(MapName, Arc<Alpha>), String> {
+/// A picture file read, to know it is one: its name, the picture, and
+/// what its file ends in.
+fn read(file_name: &str, bytes: &[u8]) -> Result<(MapName, Arc<Alpha>, String), String> {
     if bytes.len() > MOST_PICTURE_FILE {
         return Err(format!("{file_name} is too big to be a brush picture"));
     }
     let name = name_for(file_name)?;
     let alpha = Arc::new(decode(bytes).map_err(|why| format!("{file_name}: {why}"))?);
-    if let Some(directory) = directory {
-        std::fs::create_dir_all(directory)
-            .map_err(|why| format!("{}: {why}", directory.display()))?;
-        // One file a name: a picture kept before under this name as a
-        // JPEG and now as a PNG is replaced, not kept twice.
-        for extension in EXTENSIONS {
-            let _ = std::fs::remove_file(directory.join(format!("{}.{extension}", name.as_str())));
-        }
-        let extension = Path::new(file_name)
-            .extension()
-            .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
-            .filter(|extension| EXTENSIONS.contains(&extension.as_str()))
-            .unwrap_or_else(|| "png".to_string());
-        let file = directory.join(format!("{}.{extension}", name.as_str()));
-        std::fs::write(&file, bytes).map_err(|why| format!("{}: {why}", file.display()))?;
-    }
-    pictures().insert(name, alpha.clone());
-    Ok((name, alpha))
+    let extension = Path::new(file_name)
+        .extension()
+        .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
+        .filter(|extension| EXTENSIONS.contains(&extension.as_str()))
+        .unwrap_or_else(|| "png".to_string());
+    Ok((name, alpha, extension))
 }
 
-/// The pictures read so far, by name.
-fn pictures() -> std::sync::MutexGuard<'static, HashMap<MapName, Arc<Alpha>>> {
-    static PICTURES: LazyLock<Mutex<HashMap<MapName, Arc<Alpha>>>> =
+/// Take a picture in from its file's name and bytes: read it, to know it
+/// is one, and keep it in the library. A picture the library has already
+/// is the one it was, and comes back under the name it had.
+pub(super) fn take_in(file_name: &str, bytes: &[u8]) -> Result<(MapName, Arc<Alpha>), String> {
+    // Read with the library let go, and kept with it held.
+    let (name, alpha, extension) = read(file_name, bytes)?;
+    let taken = library::library().take_in(Kind::Height, name, bytes, &extension);
+    held(file_name, taken, alpha)
+}
+
+/// [`take_in`], to a library of the caller's choosing.
+#[cfg(test)]
+pub(super) fn take_in_to(
+    library: &mut Library,
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<(MapName, Arc<Alpha>), String> {
+    let (name, alpha, extension) = read(file_name, bytes)?;
+    let taken = library.take_in(Kind::Height, name, bytes, &extension);
+    held(file_name, taken, alpha)
+}
+
+fn held(
+    file_name: &str,
+    taken: Result<Taken, String>,
+    alpha: Arc<Alpha>,
+) -> Result<(MapName, Arc<Alpha>), String> {
+    let taken = taken.map_err(|why| format!("{file_name}: {why}"))?;
+    if !taken.new {
+        log::info!("{file_name} is the picture {} already kept", taken.label.as_str());
+    }
+    pictures().insert(taken.hash, alpha.clone());
+    Ok((taken.label, alpha))
+}
+
+/// The pictures read so far, by what they are: two names of one picture
+/// are one picture, read once.
+fn pictures() -> std::sync::MutexGuard<'static, HashMap<Hash, Arc<Alpha>>> {
+    static PICTURES: LazyLock<Mutex<HashMap<Hash, Arc<Alpha>>>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));
     PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A kept picture by name, read once.
 pub(super) fn alpha(name: MapName) -> Result<Arc<Alpha>, String> {
-    alpha_in(name, directory().as_deref())
+    found(name).map(|(_, alpha)| alpha)
 }
 
-/// [`alpha`], from a directory of the caller's choosing.
-pub(super) fn alpha_in(name: MapName, directory: Option<&Path>) -> Result<Arc<Alpha>, String> {
-    if let Some(held) = pictures().get(&name) {
-        return Ok(held.clone());
+/// A kept picture by any name it has, and the name it is listed under.
+pub(super) fn found(name: MapName) -> Result<(MapName, Arc<Alpha>), String> {
+    // Found with the library held, and read with it let go.
+    let located = library::library().locate(Kind::Height, name);
+    picture_of(name, located)
+}
+
+/// [`found`], in a library of the caller's choosing.
+#[cfg(test)]
+pub(super) fn found_in(library: &Library, name: MapName) -> Result<(MapName, Arc<Alpha>), String> {
+    picture_of(name, library.locate(Kind::Height, name))
+}
+
+fn picture_of(name: MapName, located: Option<Located>) -> Result<(MapName, Arc<Alpha>), String> {
+    let located = located.ok_or_else(|| format!("there is no picture called {}", name.as_str()))?;
+    if let Some(held) = pictures().get(&located.hash) {
+        return Ok((located.label, held.clone()));
     }
-    let file = directory
-        .into_iter()
-        .flat_map(|directory| {
-            EXTENSIONS.map(|extension| directory.join(format!("{}.{extension}", name.as_str())))
-        })
-        .find(|file| file.is_file())
-        .ok_or_else(|| format!("there is no picture called {}", name.as_str()))?;
-    let bytes = std::fs::read(&file).map_err(|why| format!("{}: {why}", file.display()))?;
+    let bytes = located.at.bytes()?;
     let alpha = Arc::new(decode(&bytes).map_err(|why| format!("{}: {why}", name.as_str()))?);
-    pictures().insert(name, alpha.clone());
-    Ok(alpha)
+    pictures().insert(located.hash, alpha.clone());
+    Ok((located.label, alpha))
 }
 
-/// Forget the pictures read from files: they may have been changed by
-/// hand. In a browser, where there are no files, they are all there is,
-/// and are kept.
+/// Forget the pictures read: the library is read again with the brushes,
+/// and what a name finds may have changed.
 pub(super) fn forget_kept() {
-    if directory().is_some() {
-        pictures().clear();
-    }
+    pictures().clear();
 }
 
 /// Ask for a picture and take it in. `None` when the dialog is dismissed.
@@ -186,12 +185,13 @@ pub(super) async fn pick() -> Option<Result<(MapName, Arc<Alpha>), String>> {
         .pick_file()
         .await?;
     let bytes = handle.read().await;
-    Some(take_in(&handle.file_name(), &bytes, directory().as_deref()))
+    Some(take_in(&handle.file_name(), &bytes))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     struct Scratch(PathBuf);
 
@@ -222,22 +222,43 @@ mod tests {
         bytes
     }
 
+    fn files_in(directory: &Path) -> usize {
+        std::fs::read_dir(directory.join("items")).map_or(0, |entries| entries.count())
+    }
+
     #[test]
     fn a_picture_taken_in_is_kept_listed_and_found_again() {
         let scratch = Scratch::new("kept");
+        let mut library = Library::open(scratch.0.clone());
         let (name, alpha) =
-            take_in("Brick wall.png", &png(), Some(&scratch.0)).expect("a PNG is a brush picture");
+            take_in_to(&mut library, "Brick wall.png", &png()).expect("a PNG is a brush picture");
         assert_eq!(name.as_str(), "Brick wall");
         assert!(alpha.sample(0.5, 0.5) > 0.9, "the white quarter is not top right");
-        assert!(scratch.0.join("Brick wall.png").is_file(), "the file was not kept");
-        assert_eq!(kept(Some(&scratch.0)).iter().filter(|kept| **kept == name).count(), 1);
+        let hash = Hash::of(&png());
+        assert!(
+            scratch.0.join("items").join(format!("{}.png", hash.hex())).is_file(),
+            "the file was not kept under its hash"
+        );
+        assert_eq!(library.labels(Kind::Height), vec![name]);
 
         // Read again from its file, as on the next start.
-        pictures().remove(&name);
-        let again = alpha_in(name, Some(&scratch.0)).expect("the kept picture reads");
-        assert_eq!(*again, *alpha);
+        pictures().remove(&hash);
+        let again = Library::open(scratch.0.clone());
+        let (label, read) = found_in(&again, name).expect("the kept picture reads");
+        assert_eq!((label, &*read), (name, &*alpha));
 
-        // Taken in again as a JPEG of the same name, it is one file.
+        // The same picture under another name is the one it was, and that
+        // name finds it too.
+        let copy = take_in_to(&mut library, "Brick copy.png", &png()).expect("taken in again");
+        assert_eq!(copy.0, name, "the picture taken in twice is not the one it was");
+        assert_eq!(library.labels(Kind::Height), vec![name], "it is listed twice");
+        assert_eq!(files_in(&scratch.0), 1);
+        let other = MapName::new("Brick copy").unwrap();
+        assert_eq!(found_in(&library, other).expect("its second name").0, name);
+
+        // Taken in again as a JPEG of the first name, that name is the
+        // JPEG's now, as a file of that name was replaced, and the second
+        // name still finds the PNG.
         let jpeg = {
             let picture = image::DynamicImage::ImageLuma8(image::GrayImage::from_pixel(
                 8,
@@ -250,10 +271,11 @@ mod tests {
                 .unwrap();
             bytes
         };
-        take_in("Brick wall.jpg", &jpeg, Some(&scratch.0)).expect("a JPEG is a brush picture");
-        assert!(!scratch.0.join("Brick wall.png").exists(), "the old file was kept beside it");
-        assert!(scratch.0.join("Brick wall.jpg").is_file());
-        pictures().remove(&name);
+        take_in_to(&mut library, "Brick wall.jpg", &jpeg).expect("a JPEG is a brush picture");
+        assert_eq!(found_in(&library, name).unwrap().1.size(), 8, "the name is not the JPEG's");
+        assert_eq!(found_in(&library, other).unwrap().0, other);
+        assert_eq!(library.labels(Kind::Height).len(), 2);
+        assert!(scratch.0.join("items").join(format!("{}.jpg", Hash::of(&jpeg).hex())).is_file());
     }
 
     #[test]
@@ -268,9 +290,11 @@ mod tests {
     #[test]
     fn what_is_not_a_picture_is_refused_and_not_kept() {
         let scratch = Scratch::new("refused");
-        let refused = take_in("notes.png", b"this is not a picture", Some(&scratch.0));
+        let mut library = Library::open(scratch.0.clone());
+        let refused = take_in_to(&mut library, "notes.png", b"this is not a picture");
         assert!(refused.is_err());
-        assert!(!scratch.0.join("notes.png").exists());
-        assert!(alpha_in(MapName::new("nothing here").unwrap(), Some(&scratch.0)).is_err());
+        assert_eq!(files_in(&scratch.0), 0);
+        assert!(library.labels(Kind::Height).is_empty());
+        assert!(found_in(&library, MapName::new("nothing here").unwrap()).is_err());
     }
 }
