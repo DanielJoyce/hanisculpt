@@ -46,6 +46,11 @@ const FIRST_COLOUR: [u8; 3] = [178, 34, 34];
 pub(super) struct PaintingState {
     /// sRGB.
     pub colour: [u8; 3],
+    /// Whether the paint in hand is metal: a metallic paint of the rack,
+    /// or one with its Chrome box ticked, taken up and its colour not
+    /// changed since. What a decal's slot takes with the colour
+    /// (`app/decal_slots.rs`); a brush lays metal by its layer's.
+    pub metal: super::layers::Metal,
     pub opacity: f32,
     /// The way of painting last chosen. What the panel shows lit, and what
     /// the brush is, is [`Hani::mode_in_hand`], which follows the layer.
@@ -85,6 +90,7 @@ impl Default for PaintingState {
     fn default() -> Self {
         Self {
             colour: FIRST_COLOUR,
+            metal: super::layers::Metal::No,
             opacity: 1.0,
             mode: PaintMode::default(),
             picking: false,
@@ -135,11 +141,15 @@ impl Hani {
 
     pub(super) fn painting_changed(&mut self, message: PaintingMessage) {
         match message {
-            PaintingMessage::Colour(colour) => self.painting.colour = colour,
+            PaintingMessage::Colour(colour) => {
+                self.painting.colour = colour;
+                self.painting.metal = super::layers::Metal::No;
+            }
             PaintingMessage::Channel(channel, level) => {
                 if let Some(slot) = self.painting.colour.get_mut(channel) {
                     *slot = level;
                 }
+                self.painting.metal = super::layers::Metal::No;
             }
             PaintingMessage::Opacity(opacity) => {
                 self.painting.opacity = opacity.clamp(*OPACITY_RANGE.start(), *OPACITY_RANGE.end());
@@ -240,6 +250,7 @@ impl Hani {
             return;
         }
         self.painting.colour = [paint[0], paint[1], paint[2]];
+        self.painting.metal = super::layers::Metal::No;
         self.status =
             format!("took the colour {} {} {} from the model", paint[0], paint[1], paint[2]);
     }

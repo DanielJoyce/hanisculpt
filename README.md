@@ -545,6 +545,14 @@ true of it too, and what it adds is this.
   it is a stencil in the paint in hand. It goes on a decal layer of its
   own, so you can paint over it or wash it. Six pictures come with the
   application, and *Picture…* takes in any PNG or JPEG and keeps it.
+  A picture of a few flat colours is read as up to eight slots, shown as
+  swatches: press one to give that slot the paint in hand (take up a rack
+  paint, then press the swatch), and the decal is dabbed in those colours;
+  *Reset* puts the picture's own back. A slot given a metallic or chrome
+  paint lays metal there, on a metal layer of its own over the decal's.
+  What each picture's slots are set to is kept with it (beside it in
+  `decals/`, or in `decal-slots.conf` for the six that come with the
+  application). A photograph is dabbed in its own colours.
 - **One-click coats.** COATS, under the layers: a *Base coat* of the
   colour in hand at the bottom of the stack; a *Zenithal*, dark to light
   by how much each part faces a light you set (from above, from the

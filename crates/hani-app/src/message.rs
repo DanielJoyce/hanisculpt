@@ -623,6 +623,11 @@ pub enum DecalMessage {
     /// Ask for a picture.
     TakeIn,
     TakenIn(Option<Result<(String, std::sync::Arc<hani_core::paint::decal::Picture>), String>>),
+    /// The chosen picture's slot, counted from nought, given the paint in
+    /// hand. See `app/decal_slots.rs`.
+    SlotGiven(usize),
+    /// Every slot of the chosen picture back to the file's own colour.
+    SlotsReset,
 }
 
 /// A change to the airbrush. See `app/airbrush.rs`.

@@ -67,6 +67,9 @@ pub mod bake;
 pub mod carry;
 pub mod coats;
 pub mod decal;
+#[cfg(test)]
+mod decal_slot_tests;
+pub mod decal_slots;
 pub mod field;
 pub mod file;
 pub mod fill;

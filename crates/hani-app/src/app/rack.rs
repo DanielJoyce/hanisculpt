@@ -513,11 +513,18 @@ impl Hani {
         // other touch is the user's to choose after, and its layer follows
         // it (`app/layers.rs`): a contrast drybrushed is a contrast layer
         // set by hand in the layers block. A plain paint keeps the touch in
-        // hand, unless that touch was a wash's or a contrast's.
-        if let Some(touch) = paint.kind.touch() {
-            self.touch.kind = touch;
-        } else if matches!(self.touch.kind, PaintTouch::Wash | PaintTouch::Contrast) {
-            self.touch.kind = PaintTouch::Loaded;
+        // hand, unless that touch was a wash's or a contrast's. In the
+        // Decal touch a paint is taken up to give a slot of the picture
+        // (`app/decal_slots.rs`): the touch stays, and the layer, which the
+        // dab chooses for itself.
+        let decal = self.touch.kind == PaintTouch::Decal;
+        match paint.kind.touch() {
+            _ if decal => {}
+            Some(touch) => self.touch.kind = touch,
+            None if matches!(self.touch.kind, PaintTouch::Wash | PaintTouch::Contrast) => {
+                self.touch.kind = PaintTouch::Loaded;
+            }
+            None => {}
         }
         // A stain glazes; any other paint, taken up while glazing, covers.
         self.painting.mode = match (paint.kind.blend(), self.painting.mode) {
@@ -530,7 +537,10 @@ impl Hani {
             (true, false) => super::layers::Metal::Flakes,
             (true, true) => super::layers::Metal::Chrome,
         };
-        self.suit_the_layer_to_the_brush(Some(&paint.name), Some(metal));
+        self.painting.metal = metal;
+        if !decal {
+            self.suit_the_layer_to_the_brush(Some(&paint.name), Some(metal));
+        }
     }
 
     /// The key from 1 to 8 in Paint, painting in colour: the rack's paint
