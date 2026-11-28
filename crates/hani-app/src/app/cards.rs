@@ -101,6 +101,7 @@ impl Hani {
             // See `app/pooling.rs`.
             heading("PAINT"),
             self.pooling_numbers(),
+            self.sparkle_number(),
             // See `app/kept_settings.rs`.
             self.kept_settings_block(),
         ]

@@ -1388,6 +1388,50 @@ horizon's reflection is stepped where the mesh's normals turn from one
 triangle to the next, seen in the close-ups: a matter of the mesh's
 normals, not of paint, and not touched here.
 
+### After use: the sparkle's size (2026-11-28)
+
+Asked for by the maintainer: "Oh and maybe a slider to adjust sparkle size
+in metallic paints. Just a global is fine for now."
+
+**Sparkle**, in millimetres, beside *Pooling* in LAYERS and in Preferences
+under PAINT: how big each of a metallic paint's flakes is drawn, from
+0.05 mm to 1 mm, 0.2 mm (the size the shader had as a constant) unless set.
+One size for every metallic in every body. It is kept in `paint.conf` as
+`sparkle`, beside `pooling` and `reach`, when the number is let go; a
+`paint.conf` from before reads 0.2 (`app/pooling.rs`). The shader is
+handed it each frame in a new word of its uniforms,
+`hani_gpu::Uniforms::sparkle` (16 bytes; the block was 208 bytes before
+the arrays and is 224), so a change is a write of the uniforms and no
+remesh. It changes no paint and nothing exported: the paint's pictures on
+the rack draw no flakes, and an export carries no flakes.
+
+**Fading.** A flake fades out as it shrinks below a pixel (the shader's
+`shown`, by the flake's size over what a pixel spans), so a smaller flake
+fades out nearer the eye. Measured on a metallic ball with
+`pictures_of_sparkle_sizes`: at 0.05 mm the flakes are a fine grain 6 mm
+and 20 mm off the surface and gone, a smooth metal, from the whole ball's
+distance; at 1 mm a coarse glitter at every distance. Whether a size
+shimmers was measured by moving the camera sideways a little and counting
+the points of the ball that keep their colour within 8 levels: 0.2 mm
+keeps 91.3% to 96.9%, 0.05 mm 83.0% to 88.1% where it is shown, 1 mm
+97.1% to 99.3%. The share lost is, at every size and distance, about 0.43
+of the share of neighbouring pixels that lie across a flake edge: a finer
+sparkle has more edges, and no size loses more at an edge than another.
+So the fade was not retuned.
+
+**Tested.** The setting is clamped (a NaN is the usual size) and handed to
+the viewport; the file's text reads back as written, one without
+`sparkle` reads 0.2, and one out of range is brought into it
+(`app/pooling.rs`). Offscreen: close in, the share of neighbouring pixels
+across a flake edge is 0.26 at 0.05 mm, 0.069 at 0.2 mm and 0.014 at 1 mm,
+falling about as a flake's edge over its area does; 0.2 mm is the picture
+drawn by default, to the byte; `the_default_rig_draws_todays_picture`
+holds.
+
+**Not done.** A paint's own sparkle size (it is one for every metallic, as
+asked for now); flakes in the rack's paint pictures; a flake's tilt (how
+much each flake leans, 0.35) as a setting.
+
 ## 9. Where it goes in the window
 
 - **Paint's library tab** is the rack: the rack's name and a list to swap

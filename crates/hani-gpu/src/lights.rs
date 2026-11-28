@@ -219,6 +219,17 @@ fn luma(colour: Vec3) -> f32 {
 /// not measured on a screen).
 pub const SHEEN_ROUGHNESS: f32 = 0.49;
 
+/// How big a metallic paint's flakes are, in millimetres of the model,
+/// unless the user sets another: what the shader drew before the size was a
+/// setting ([`crate::Uniforms::sparkle`]), judged on the contact sheet of the
+/// offscreen tests when the flakes were made.
+pub const FLAKE_SIZE: f32 = 0.2;
+
+/// The sizes a flake may be set to, in millimetres: from a fine sparkle, at
+/// the edge of what a pixel shows at an ordinary distance, to a coarse
+/// glitter.
+pub const FLAKE_SIZE_RANGE: std::ops::RangeInclusive<f32> = 0.05..=1.0;
+
 /// What the colour of a paint, linear, is multiplied by before it is lit:
 /// filament colours and paints are drawn a little under their full value,
 /// as they always were (the shader's `PAINT_EXPOSURE` before this).

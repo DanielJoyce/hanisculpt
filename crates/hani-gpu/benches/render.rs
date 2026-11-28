@@ -286,6 +286,7 @@ fn main() {
             ghost_plane: [0.0; 4],
             ghost_keep: [0.0; 4],
             ghost: [0.0; 4],
+            sparkle: Uniforms::default().sparkle,
             palette: Uniforms::default().palette,
             paints: hani_gpu::PaintBlock::default(),
             lights: hani_gpu::LightBlock::default(),

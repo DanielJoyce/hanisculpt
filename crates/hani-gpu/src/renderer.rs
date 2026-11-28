@@ -120,6 +120,11 @@ pub struct Uniforms {
     pub ghost_plane: [f32; 4],
     pub ghost_keep: [f32; 4],
     pub ghost: [f32; 4],
+    /// A metallic paint's sparkle: in `sparkle[0]` how big each flake is,
+    /// in millimetres of the model, [`crate::lights::FLAKE_SIZE`] unless
+    /// the user has set another (`app/pooling.rs` keeps it, as *Sparkle*).
+    /// The rest is spare. One for the whole viewport, not a paint's own.
+    pub sparkle: [f32; 4],
     /// Linear RGB per filament slot, indexed by the stored slot byte.
     ///
     /// Slot 0 is never read -- unpainted is the clay. Every entry the
@@ -156,7 +161,7 @@ pub const UNKNOWN_FILAMENT: [f32; 4] = [1.0, 0.0, 1.0, 1.0];
 
 const _: () = assert!(
     size_of::<Uniforms>()
-        == 208
+        == 224
             + 16 * PALETTE_SLOTS
             + size_of::<crate::PaintBlock>()
             + size_of::<crate::LightBlock>(),
@@ -185,6 +190,8 @@ impl Default for Uniforms {
             ghost_plane: [0.0; 4],
             ghost_keep: [0.0; 4],
             ghost: [0.0; 4],
+            // Today's flakes.
+            sparkle: [crate::lights::FLAKE_SIZE, 0.0, 0.0, 0.0],
             palette: [UNKNOWN_FILAMENT; PALETTE_SLOTS],
             paints: crate::PaintBlock::default(),
             lights: crate::LightBlock::default(),
