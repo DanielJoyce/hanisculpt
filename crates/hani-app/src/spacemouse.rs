@@ -607,18 +607,28 @@ impl SpaceMouse {
         self.shared.full_scale.load(Ordering::Relaxed) as f32
     }
 
+    /// How often each button has been pressed since the presses were last
+    /// taken, by the button and not by what it is set to do: what
+    /// Preferences lights a button's row by while it is being set up, when a
+    /// press is to say which button it is and do nothing. Taking them this
+    /// way takes them from [`SpaceMouse::take_presses`] too.
+    pub fn take_presses_by_button(&mut self) -> [u32; BUTTON_COUNT] {
+        let counts = self.shared.press_counts();
+        std::array::from_fn(|index| {
+            let pending = counts[index].wrapping_sub(self.acknowledged[index]);
+            self.acknowledged[index] = counts[index];
+            pending
+        })
+    }
+
     /// Every button press since this was last called, in press order.
     ///
     /// Draining a counter rather than reading a mask is what makes a press and
     /// release inside a single frame still count.
     pub fn take_presses(&mut self) -> Vec<ButtonAction> {
-        let counts = self.shared.press_counts();
         let mut fired = Vec::new();
-        for ((count, acknowledged), action) in
-            counts.into_iter().zip(&mut self.acknowledged).zip(self.config.buttons)
+        for (pending, action) in self.take_presses_by_button().into_iter().zip(self.config.buttons)
         {
-            let pending = count.wrapping_sub(*acknowledged);
-            *acknowledged = count;
             if action == ButtonAction::None {
                 continue;
             }

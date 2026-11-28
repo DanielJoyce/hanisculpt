@@ -513,11 +513,18 @@ impl Hani {
         // other touch is the user's to choose after, and its layer follows
         // it (`app/layers.rs`): a contrast drybrushed is a contrast layer
         // set by hand in the layers block. A plain paint keeps the touch in
-        // hand, unless that touch was a wash's or a contrast's.
-        if let Some(touch) = paint.kind.touch() {
-            self.touch.kind = touch;
-        } else if matches!(self.touch.kind, PaintTouch::Wash | PaintTouch::Contrast) {
-            self.touch.kind = PaintTouch::Loaded;
+        // hand, unless that touch was a wash's or a contrast's. In the
+        // Decal touch a paint is taken up to give a slot of the picture
+        // (`app/decal_slots.rs`): the touch stays, and the layer, which the
+        // dab chooses for itself.
+        let decal = self.touch.kind == PaintTouch::Decal;
+        match paint.kind.touch() {
+            _ if decal => {}
+            Some(touch) => self.touch.kind = touch,
+            None if matches!(self.touch.kind, PaintTouch::Wash | PaintTouch::Contrast) => {
+                self.touch.kind = PaintTouch::Loaded;
+            }
+            None => {}
         }
         // A stain glazes; any other paint, taken up while glazing, covers.
         self.painting.mode = match (paint.kind.blend(), self.painting.mode) {
@@ -530,7 +537,10 @@ impl Hani {
             (true, false) => super::layers::Metal::Flakes,
             (true, true) => super::layers::Metal::Chrome,
         };
-        self.suit_the_layer_to_the_brush(Some(&paint.name), Some(metal));
+        self.painting.metal = metal;
+        if !decal {
+            self.suit_the_layer_to_the_brush(Some(&paint.name), Some(metal));
+        }
     }
 
     /// The key from 1 to 8 in Paint, painting in colour: the rack's paint
@@ -971,6 +981,78 @@ mod tests {
         rack(&mut app, RackMessage::Picked(at(Kind::Metallic)));
         assert!(active(&app).metal, "a metallic is not on a metal layer");
         assert_eq!(active(&app).blend, Blend::Normal);
+    }
+
+    /// The touch lit says what the paint in hand will do, whatever was
+    /// pressed since it was taken up. Paint pressed with a contrast in
+    /// hand, as after erasing with it, dropped the touch to Loaded and put
+    /// the paint on a Normal layer; and what was lit never followed the
+    /// layer. Found on 2026-11-28 while looking for why the maintainer saw
+    /// Contrast unlit with a contrast paint in hand.
+    #[test]
+    fn the_touch_lit_is_what_the_paint_in_hand_does() {
+        use crate::message::{LayersMessage, PaintMode, PaintingMessage};
+        use hani_core::paint::layers::Blend;
+        let starter = Rack::starter();
+        let at = |kind| {
+            starter.paints.iter().position(|paint| paint.kind == kind).expect("in the starter")
+        };
+        let blend = |app: &Hani| {
+            let layers = app.doc.active_volume().layers();
+            layers.metas()[layers.active()].blend
+        };
+        let mode =
+            |app: &mut Hani, mode| update(app, Message::Painting(PaintingMessage::Mode(mode)));
+
+        for (kind, touch, film) in [
+            (Kind::Contrast, PaintTouch::Contrast, Blend::Contrast),
+            (Kind::Wash, PaintTouch::Wash, Blend::Wash),
+        ] {
+            // Erased with, then painted with again: still what it was.
+            let mut app = app();
+            update(&mut app, Message::Painting(PaintingMessage::Coated));
+            rack(&mut app, RackMessage::Picked(at(kind)));
+            assert_eq!(app.touch_in_hand(), touch);
+            mode(&mut app, PaintMode::Erase);
+            assert_eq!(app.touch_in_hand(), touch, "{kind:?}: erasing changed the touch lit");
+            mode(&mut app, PaintMode::Paint);
+            assert_eq!(app.touch_in_hand(), touch, "{kind:?}: Paint after Erase dropped it");
+            assert_eq!(blend(&app), film, "{kind:?}: Paint after Erase left its layer");
+            // Paint pressed when it is lit already changes nothing.
+            let layers = app.doc.active_volume().layers().len();
+            mode(&mut app, PaintMode::Paint);
+            assert_eq!((app.touch_in_hand(), blend(&app)), (touch, film));
+            assert_eq!(app.doc.active_volume().layers().len(), layers);
+
+            // A layer chosen by hand: the touch lit follows it, both ways.
+            update(&mut app, Message::Layers(LayersMessage::Chosen(0)));
+            assert_eq!(app.touch_in_hand(), PaintTouch::Loaded, "{kind:?} lit over Normal");
+            update(&mut app, Message::Layers(LayersMessage::Chosen(1)));
+            assert_eq!(app.touch_in_hand(), touch, "{kind:?} not lit on its own layer");
+
+            // The layer's making undone: the paint would cover, and the
+            // touch lit says so. Paint pressed then makes no film layer.
+            update(&mut app, Message::Undo);
+            assert_eq!(blend(&app), Blend::Normal);
+            assert_eq!(app.touch_in_hand(), PaintTouch::Loaded, "{kind:?} lit, its layer undone");
+            mode(&mut app, PaintMode::Paint);
+            assert_eq!(blend(&app), Blend::Normal, "{kind:?}: Paint made a film layer unasked");
+            // And the paint taken up again is itself again.
+            rack(&mut app, RackMessage::Picked(at(kind)));
+            assert_eq!((app.touch_in_hand(), blend(&app)), (touch, film));
+
+            // Glaze is another way of painting: the touch is a brush again.
+            mode(&mut app, PaintMode::Glaze);
+            assert_eq!(app.touch_in_hand(), PaintTouch::Loaded);
+            assert_eq!(app.mode_in_hand(), PaintMode::Glaze);
+        }
+
+        // A touch that is not one of the three is lit whatever the layer.
+        let mut app = app();
+        rack(&mut app, RackMessage::Picked(at(Kind::Contrast)));
+        update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
+        update(&mut app, Message::Layers(LayersMessage::Chosen(0)));
+        assert_eq!(app.touch_in_hand(), PaintTouch::Sponge);
     }
 
     /// A stain taken up from the rack glazes: the mode goes to Glaze and
