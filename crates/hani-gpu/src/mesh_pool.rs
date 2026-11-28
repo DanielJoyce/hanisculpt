@@ -53,20 +53,29 @@ pub const INDEX_CAPACITY: u64 = 66_000_000;
 /// buffer and not a fourth buffer, because the two are written by the one
 /// upload from the one staging vector and can never be out of step.
 ///
+/// **And four more for the finish** (2026-11-28): how metal, how much of
+/// that flakes, how much under a varnish's clear coat and how rough the
+/// coat, a byte each, as `hani_core::paint::finish::FinishAmounts`
+/// stores them, interpolated across a triangle as the paint is. A third
+/// `Unorm8x4`. Until then the finish was one code in byte 3, which is
+/// spare again: four amounts do not go in one byte, and the stride must
+/// be a multiple of four, so four bytes is the least the amounts could
+/// cost.
+///
 /// A buffer of its own rather than more bytes on [`Vertex`], so `Vertex`
-/// stays 24 bytes and [`VERTEX_CAPACITY`] does not move. 11,000,000 x 8 =
-/// 88,000,000 B per pair, 32.8% of [`MAX_BUFFER_BYTES`].
-pub(crate) const ATTRIBUTE_BYTES: u64 = 8;
+/// stays 24 bytes and [`VERTEX_CAPACITY`] does not move. 11,000,000 x 12 =
+/// 132,000,000 B per pair, 49.2% of [`MAX_BUFFER_BYTES`].
+pub(crate) const ATTRIBUTE_BYTES: u64 = 12;
 
 /// How many buffer pairs the pool may grow to.
 ///
 /// Buffers are created **on demand**, so a small model pays for one pair
-/// (616 MB) and only a model that needs more allocates more. Eight pairs is
-/// 4.93 GB of VRAM at full stretch, which is the point at which refusing is
+/// (660 MB) and only a model that needs more allocates more. Eight pairs is
+/// 5.28 GB of VRAM at full stretch, which is the point at which refusing is
 /// kinder than trying on any card this application is likely to meet.
 ///
 /// A "pair" is three buffers since the mask landed -- 264 MB of vertices,
-/// 264 MB of indices and 88 MB of attributes -- and the name is kept because
+/// 264 MB of indices and 132 MB of attributes -- and the name is kept because
 /// what it means is "the set of buffers one brick's mesh must land in
 /// together".
 ///
@@ -108,7 +117,7 @@ const _: () = assert!(
 // on `Vertex` would be 28, which is 308 MB at this capacity -- over the ceiling
 // -- so `VERTEX_CAPACITY` would have to come DOWN to about 9.5 million, and
 // every model between there and 11 million would start needing a second pair.
-// A third buffer costs 88 MB and moves nothing.
+// A third buffer costs 132 MB and moves nothing.
 const _: () = assert!(
     size_of::<Vertex>() == 24,
     "Vertex must stay 24 bytes: per-vertex data belongs in the attribute buffer"
@@ -267,8 +276,8 @@ impl BlockAllocator {
 struct BufferPair {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
-    /// Two `Unorm8x4` per vertex: the mask, the slot and the cavity, and
-    /// then the paint. See [`ATTRIBUTE_BYTES`].
+    /// Three `Unorm8x4` per vertex: the mask, the slot and the cavity,
+    /// then the paint, then the finish. See [`ATTRIBUTE_BYTES`].
     attributes: wgpu::Buffer,
     vertex_allocator: BlockAllocator,
     index_allocator: BlockAllocator,
@@ -277,7 +286,7 @@ struct BufferPair {
 impl BufferPair {
     /// The capacities are passed in rather than read from [`VERTEX_CAPACITY`]
     /// and [`INDEX_CAPACITY`] so that a test can build a pool small enough to
-    /// FILL. The real one is 4.93 GB at full stretch, which is not a thing a
+    /// FILL. The real one is 5.28 GB at full stretch, which is not a thing a
     /// test can exhaust, and what happens at the ceiling is exactly the
     /// behaviour worth pinning.
     fn new(device: &wgpu::Device, index: u16, vertices: u64, indices: u64) -> Self {
@@ -505,7 +514,7 @@ impl MeshPool {
     /// real capacities, and the tests with capacities small enough that the
     /// pool can actually be run out of. Overflow behaviour is the part of this
     /// file that has put holes in a real model, and a ceiling of
-    /// [`TOTAL_VERTEX_CAPACITY`] vertices across 4.93 GB of buffers is not one
+    /// [`TOTAL_VERTEX_CAPACITY`] vertices across 5.28 GB of buffers is not one
     /// a test can reach.
     fn with_capacities(device: &wgpu::Device, vertices: u64, indices: u64) -> Self {
         Self {
@@ -746,17 +755,20 @@ impl MeshPool {
         //
         // Bytes 4 to 7 the paint, as it is stored: sRGB and a coverage. A
         // mesh with none uploads zeros, which is bare and draws as clay.
+        //
+        // Bytes 8 to 11 the finish, as amounts (`paint/finish.rs`). A mesh
+        // with none uploads zeros, which is no finish. Byte 3 is spare.
         self.staging.extend(
             mesh.mask
                 .iter()
                 .zip(mesh.colour.iter().chain(std::iter::repeat(&0)))
                 .zip(mesh.cavity.iter().chain(std::iter::repeat(&0)))
                 .zip(mesh.paint.iter().chain(std::iter::repeat(&[0; 4])))
-                .zip(mesh.finish.iter().chain(std::iter::repeat(&0)))
-                // Byte 3, which was spare, the finish a varnish laid. See
-                // `hani_core::paint::layers`.
+                .zip(mesh.finish.iter().chain(std::iter::repeat(&[0; 4])))
                 .map(|((((mask, slot), cavity), paint), finish)| {
-                    [*mask, *slot, *cavity, *finish, paint[0], paint[1], paint[2], paint[3]]
+                    let [r, g, b, a] = *paint;
+                    let [metal, flake, coat, rough] = *finish;
+                    [*mask, *slot, *cavity, 0, r, g, b, a, metal, flake, coat, rough]
                 }),
         );
 
@@ -1324,7 +1336,7 @@ mod tests {
     // a real buffer and there is no way to reserve one without creating them.
     // They build the pool through `with_capacities` with room for two bricks
     // per pair, which is the only way to reach the ceiling: the real pool is
-    // 4.93 GB at full stretch.
+    // 5.28 GB at full stretch.
 
     /// A device, or `None` when this machine has no adapter.
     fn open_device() -> Option<(wgpu::Device, wgpu::Queue)> {

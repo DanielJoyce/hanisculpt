@@ -94,11 +94,13 @@ pub struct BrickMesh {
     /// for each vertex, read by cell for the reason the slot is. See
     /// [`crate::paint::field`]. A run of zeros for a body with no paint.
     pub paint: Vec<[u8; 4]>,
-    /// The finish at each vertex's own lattice cell, by
-    /// [`crate::paint::Finish::code`], nought for none: what a varnish
-    /// layer laid. Empty for a body with no varnish, which the pool writes
-    /// as noughts. See `paint/layers.rs`.
-    pub finish: Vec<u8>,
+    /// The finish at each vertex, blended over its cell's eight corners:
+    /// how metal, how much of that flakes, how much under a clear coat and
+    /// how rough the coat, a byte each
+    /// ([`crate::paint::finish::FinishAmounts::to_bytes`]), noughts for
+    /// none. Empty for a body with no varnish or metal, which the pool
+    /// writes as noughts. See `paint/finish.rs`.
+    pub finish: Vec<[u8; 4]>,
     /// How concave the surface is at each vertex, as [`crate::signals`]
     /// encodes it, one byte per vertex.
     ///
@@ -151,11 +153,14 @@ impl BrickMesh {
 pub struct MeshScratch {
     pub(crate) apron: ApronBuffer,
     pub(crate) surface_nets: NetsBuffer,
+    /// Where each vertex is in its cell, each 0..=1, for the paint and the
+    /// finish blended by it ([`crate::paint::field::PaintField::rgba_weighted_at_cells`]).
+    pub(crate) within: Vec<glam::Vec3>,
 }
 
 impl MeshScratch {
     pub fn new() -> Self {
-        Self { apron: ApronBuffer::new(), surface_nets: NetsBuffer::default() }
+        Self { apron: ApronBuffer::new(), surface_nets: NetsBuffer::default(), within: Vec::new() }
     }
 
     /// The apron gathered by the last meshing call, for inspection in tests.

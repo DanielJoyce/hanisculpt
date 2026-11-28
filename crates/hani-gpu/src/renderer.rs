@@ -461,12 +461,17 @@ impl SculptRenderer {
                     // The pool's third buffer, at the same block offsets as the
                     // first. `Unorm8x4` because a vertex buffer's stride must be
                     // a multiple of four, so one byte would cost four anyway.
-                    // The mask, the slot and the cavity, and then the paint:
-                    // see `mesh_pool::ATTRIBUTE_BYTES`.
+                    // The mask, the slot and the cavity, then the paint, then
+                    // the finish: see `mesh_pool::ATTRIBUTE_BYTES`. The
+                    // finish is location 8, after the instance buffer's.
                     wgpu::VertexBufferLayout {
                         array_stride: crate::mesh_pool::ATTRIBUTE_BYTES,
                         step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &wgpu::vertex_attr_array![2 => Unorm8x4, 3 => Unorm8x4],
+                        attributes: &wgpu::vertex_attr_array![
+                            2 => Unorm8x4,
+                            3 => Unorm8x4,
+                            8 => Unorm8x4
+                        ],
                     },
                     // Explode's per-body offset, one entry per instance. See
                     // `crate::spread`.

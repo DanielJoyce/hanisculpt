@@ -520,7 +520,11 @@ true of it too, and what it adds is this.
   paint's metal is: a fairly rough metal whose colour is what it
   reflects, with a fine sparkle from its flakes that stays on the model
   as it turns. A metallic with *Chrome* ticked in the paint designer is
-  nearly a mirror, showing a sky, a horizon and a ground.
+  nearly a mirror, showing a sky, a horizon and a ground. A glaze, wash
+  or contrast over a metal keeps it metal and sparkling, tinted by the
+  film; a varnish over it keeps it metal, as rough as the varnish. Where
+  a metal, chrome or a varnish is feathered into other paint, its shine
+  fades out with the colour.
 - **Lighting and materials.** *View > Lighting* opens the LIGHTING
   section at the top of the dock's second tab, in every workspace.
   Presets, one press each: *Studio* (the light the viewport always had,

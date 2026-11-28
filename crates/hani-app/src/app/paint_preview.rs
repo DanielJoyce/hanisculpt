@@ -173,7 +173,7 @@ pub(super) fn pixels(
         } else {
             hani_core::paint::Finish::Metallic
         };
-        finish.roughness_and_metal().0
+        hani_core::paint::finish::FinishAmounts::pure(finish)
     });
     let block = hani_gpu::LightBlock::default();
     let mut out = Vec::with_capacity(size * size * 4);
@@ -191,12 +191,12 @@ pub(super) fn pixels(
         let albedo = laid.map(|c| f32::from(c) / 255.0);
         let facing = seen.normal.dot(light).max(0.0);
         let shine = seen.normal.dot(half_way).max(0.0);
-        if let Some(roughness) = metal {
+        if let Some(finish) = metal {
             // As the viewport draws a metal: its colour is what it
             // reflects. The picture looks down the view's own axis with the
             // world upright, so the view is the identity.
-            let surface =
-                hani_gpu::Surface::metal(Vec3::from(hani_core::paint::linear(laid)), roughness);
+            let colour = Vec3::from(hani_core::paint::linear(laid));
+            let surface = hani_gpu::Surface::paint(colour).finished(colour, finish);
             let lit = hani_gpu::lights::shade(
                 &block,
                 glam::Mat4::IDENTITY,
