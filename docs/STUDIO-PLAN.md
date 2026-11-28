@@ -2869,7 +2869,7 @@ the ball rests 1.23 mm above the floor; and a walk of the ball's centre
 up the distance's gradient, which stalled on the middle plane of a slot
 and read 1.11 and 1.57 mm for radii two parts in a hundred apart. What is
 built (`paint/far_field.rs`): the nearest surface point at each node of
-a lattice a third to a sixth of the radius apart, by jump flooding (Rong
+a lattice a quarter to an eighth of the radius apart, by jump flooding (Rong
 and Tan 2006); then the points where that distance crosses plus and
 minus the radius, flooded again, so each node holds the nearest place
 the ball's centre can be. A point's depth is its distance to the nearest
@@ -2890,11 +2890,11 @@ recesses* say what they do now. No new setting.
 
 **Measured.** In `PERFORMANCE.md`, "The rolling ball": on a figure 30 mm
 tall at 0.1 mm a voxel a wash put together is about three times faster
-(851 to 309 ms on one thread for 624 bricks), a sculpt stamp under a wash
-twice as fast (33.4 to 16.8 ms), a gated stamp the same. Paid for: the
+(851 to 314 ms on one thread for 624 bricks), a sculpt stamp under a wash
+twice as fast (33.4 to 16.7 ms), a gated stamp the same. Paid for: the
 first read of a ball builds its lattice (0.3 s for the pooling's ball on
-8 threads, 1.2 s for the 0.5 mm ball of a 1 mm drybrush), 17.6 MB for the
-pooling's ball, and the end of a stroke that changed the shape (374 ms
+8 threads, 1.1 s for the 0.5 mm ball of a 1 mm drybrush), 17.6 MB for the
+pooling's ball, and the end of a stroke that changed the shape (392 ms
 for a ring round the whole body). The thread calibration is unchanged:
 the new work's best count on this machine is the one it already chooses.
 

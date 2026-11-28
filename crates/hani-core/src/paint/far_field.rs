@@ -607,11 +607,18 @@ impl Closing {
                 }
             }
         }
-        // No centre within reach is a ball that fits wherever it is set.
-        let depth = |(gap, held): (f32, u32)| {
-            if held == NONE { 0.0 } else { (gap - self.radius).max(0.0) }
+        // No centre within the flood's reach. Outside, that is a crevice
+        // deeper than the lattice reaches (a groove three voxels wide and
+        // 1.5 mm deep under a ball of a millimetre read open, and a large
+        // sponge painted its floor): as deep as the ball is wide, which
+        // every reading of depth takes for all the way down. Inside it is
+        // a form thinner than the ball, which it cannot be rolled inside
+        // at all, and reads as nothing proud (see `docs/STUDIO-PLAN.md`,
+        // the rolling ball, not done).
+        let depth = |(gap, held): (f32, u32), none: f32| {
+            if held == NONE { none } else { (gap - self.radius).max(0.0) }
         };
-        Some((depth(shut), depth(proud)))
+        Some((depth(shut, self.radius), depth(proud, 0.0)))
     }
 
     /// Whether patches have left so many centres unread that a whole
