@@ -39,11 +39,11 @@
 //!   flat or on anything convex, in a crack too narrow for the ball the
 //!   crack's depth, and in a corner the depth under the fillet the ball
 //!   rounds it with.
-//! * **Convex.** The sum of the closed surface's curvatures by a stencil
-//!   of half the radius, times the radius, where the ball touches: nought on
-//!   a flat whatever fine lines are cut in it (the ball bridges them), about
-//!   `R/r` on a crest of radius `r`, held to one. A form thinner than the
-//!   ball has crests too.
+//! * **Convex.** The sum of the curvatures, by a stencil of half the
+//!   radius, of the surface closed by a ball a quarter the size, times the
+//!   radius, where the ball touches: nought on a flat whatever fine lines
+//!   are cut in it (the small ball bridges them), about `R/r` on a crest of
+//!   radius `r`, held to one. A form thinner than the ball has crests too.
 //!
 //!   Round one of the rolling ball read what stands up by the ball rolled
 //!   inside (the opening). Seen on the paint charts, round two: a flat strip
@@ -256,8 +256,7 @@ impl Relief {
         if closing.covers(region) {
             return;
         }
-        field.cover(volume, region.grown(field.feeds(closing)));
-        field.cover_closing(closing, region);
+        field.cover_closing(volume, closing, region);
     }
 
     /// This relief, worked out again round `changed` from the field as it
@@ -612,6 +611,47 @@ mod tests {
         }
     }
 
+    /// The crest of every tube in a close row is convex under a ball wider
+    /// than the gaps between them, and the gaps are not: what a 4 mm
+    /// drybrush catches and keeps out of. Tubes 1.2 mm thick, 0.2 mm apart,
+    /// under a ball of 2 mm. (Read by the ball's own closing, which bridges
+    /// the gaps, the crests read near flat, round two's charts.)
+    ///
+    /// Not done: the inner crests read 0.06, measured. The tubes are 1.5
+    /// nodes of the 0.4 mm lattice a 2 mm ball is read on, and the stencil
+    /// of half the radius lands on the next crest. Tried and dropped: a
+    /// crest where the fill under the ball deepens on both sides, read on
+    /// the nodes, which the same aliasing left unchanged. The chart's
+    /// tubes, a little further apart, are caught along most of their length.
+    #[test]
+    #[ignore = "not done: a row of tubes finer than the lattice of a 4 mm drybrush's ball"]
+    fn every_crest_of_a_close_row_is_convex_and_no_gap() {
+        let voxel = 0.1;
+        let mut volume = Volume::new(voxel);
+        let (lo, hi) = (Vec3::new(-4.0, -2.0, -5.0), Vec3::new(4.0, 2.5, 5.0));
+        let tubes = [-2.8_f32, -1.4, 0.0, 1.4, 2.8];
+        volume.edit_box(lo, hi, move |p, _| {
+            let mut d = p.y;
+            for z in tubes {
+                d = d.min(Vec3::new(0.0, p.y - 0.27, p.z - z).length() - 0.6);
+            }
+            (d / voxel).clamp(INSIDE, OUTSIDE)
+        });
+        volume.take_dirty(&mut Vec::new());
+        let relief = volume.relief(2.0);
+        for z in tubes {
+            let (at, _) = on_surface(&volume, Vec3::new(0.3, 0.9, z));
+            let crest = relief.rolled(at, 2.0);
+            assert!(crest.convex > 0.6, "the crest at {z} reads {crest:?}");
+            assert!(crest.shut_mm < 0.02, "the crest at {z} reads {crest:?}");
+        }
+        for z in [-2.1_f32, -0.7, 0.7, 2.1] {
+            let (at, _) = on_surface(&volume, Vec3::new(0.3, 0.05, z));
+            let gap = relief.rolled(at, 2.0);
+            assert!(gap.convex < 0.05, "the gap at {z} reads {gap:?}");
+        }
+    }
+
     /// A form thinner than the ball has crests: a rod 2 mm thick standing
     /// on a slab, under a ball of 2 mm. (By the ball rolled inside, which
     /// such a rod cannot hold, it had none.)
@@ -710,8 +750,15 @@ mod tests {
             // curves off them, and the answer is up to a twentieth of the
             // radius out either way, measured; two balls a step of the
             // radius apart can fall either side.)
-            let c = read(radius * 1.02);
-            prop_assert!((c - a).abs() < 0.03 + radius * 0.125, "{a} then {c}");
+            // Not where the ball just fits the trench: there the answer
+            // itself leaps from the floor to the depth under the lips, and
+            // the lattice reads where it fits to about a percent (a ball of
+            // 0.7225 mm in a trench of 1.43 read the floor, measured).
+            let fits = width * 0.5 / radius;
+            if !(0.96..1.06).contains(&fits) {
+                let c = read(radius * 1.02);
+                prop_assert!((c - a).abs() < 0.03 + radius * 0.125, "{a} then {c}");
+            }
         }
 
         /// A mirror image reads the same, to within six hundredths of a

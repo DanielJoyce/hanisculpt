@@ -1105,6 +1105,48 @@ same hour (1 thread 824 and 793 ms, 8 threads 194 and 197, 12 threads
 266 and 297). The new work would choose the same count, so the trial is
 left as it was and no setting is added.
 
+#### The rolling ball, round two: built only where it is read
+
+The coordinator's condition, of round one: the first read of a ball over
+the whole body (0.3 s for the pooling's, 1.1 s for a 1 mm drybrush's) and
+the end of a sculpt stroke (0.4 s) are hitches a painter feels. Round two
+works the relief out only where it is read, a chunk of sixteen nodes (a
+brick at the least) at a time, each from the volume round it alone, and
+keeps it. The instrument's second part:
+
+```bash
+HANI_SHAPE_ROUND_TWO=1 cargo run --release -p hani-core --example shape_costs
+```
+
+On the figure at 0.1 mm; **the build machine was at a load of 28 to 32 on
+its 12 threads throughout** (other work shared it), so every number here is
+slower than the machine alone would give, by an amount this cannot say.
+
+| What | Round one | Round two |
+|---|---|---|
+| A 1 mm drybrush's first stamp, never used | 1.1 s and more (the whole body's relief, on 8 threads, load 6) | 392 ms; later stamps 9 ms on average, 192 at most |
+| A 1.5 mm drybrush's first stamp | as above | 640 ms; later 25 ms on average, 280 at most |
+| A 5 mm drybrush's first stamp | 0.15 s and more | 1034 ms; later 21 ms on average, 180 at most |
+| A sponge's, 1 / 1.5 / 5 mm | as the drybrush | 342 / 578 / 874 ms; later 8 / 22 / 19 ms |
+| The first wash, on the head (465 bricks dirty) | the whole body, 447 ms | 3271 ms |
+| Then on all of it (576 bricks) | | 85 ms |
+| The end of a local sculpt stroke (four 5 mm stamps) over a wash | not measured (a ring: 392 ms) | 1069, 904, 1080 ms |
+
+So it is not done: a first stamp is not within 50 ms of a later one, and a
+first wash on part of the body costs more than round one's whole build did.
+What costs is a chunk's margin: each is worked out with the ball's reach
+round it flooded and thrown away, about four times its own area, and a
+stamp asks for the lattice a ball's reach past its own box as well. Tried:
+chunks of two bricks (1.6 s for the 1 mm drybrush's first stamp, 2.2 s for
+the 5 mm one) and of one brick (0.85 and 4.8 s); sixteen nodes follow the
+ball. Rebuilding the lattice's block index once a read and not once a
+chunk changed nothing measurable. Not tried: sharing what neighbouring
+chunks flood, and working a stamp's chunks out off the window's thread.
+
+The flood of the ball rolled inside is gone (its job, what stands up, is
+the convexity now), and with it one flood a ball; the convexity's number
+took its place a node, so a closing holds as much as it did (arithmetic).
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine

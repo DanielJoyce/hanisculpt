@@ -564,18 +564,34 @@ impl FarField {
     /// How far past a region of the closing this lattice must be worked
     /// out for the closing to be: the ball's reach for the centres, and the
     /// convexity's stencil.
-    pub(crate) fn feeds(&self, closing: &Closing) -> f32 {
+    fn feeds(&self, closing: &Closing) -> f32 {
         self.reach
             + 2.0 * self.spacing
             + stencil(closing.radius, self.spacing) as f32 * self.spacing
     }
 
-    /// Work out every chunk of `closing` that meets `region` and is not yet.
-    /// This lattice must already be worked out [`Self::feeds`] past it.
-    pub(crate) fn cover_closing(&self, closing: &mut Closing, region: Region) {
+    /// Work out every chunk of `closing` that meets `region` and is not yet,
+    /// and this lattice first wherever those chunks read it: [`Self::feeds`]
+    /// past the whole of each chunk and not only past `region`. (Past
+    /// `region` alone, round two, a chunk reaching beyond what a stamp asked
+    /// for was closed over a lattice not yet worked out at its far side,
+    /// and kept: a seam in tone at every chunk face on the paint charts.)
+    pub(crate) fn cover_closing(&mut self, volume: &Volume, closing: &mut Closing, region: Region) {
         let missing: Vec<IVec3> = chunks_meeting(region, closing.chunk_mm)
             .filter(|chunk| !closing.covered.contains(chunk))
             .collect();
+        let feeds = self.feeds(closing);
+        let reads: Vec<IVec3> = missing
+            .iter()
+            .flat_map(|chunk| {
+                chunks_meeting(chunk_box(*chunk, closing.chunk_mm).grown(feeds), self.chunk_mm)
+            })
+            .filter(|chunk| !self.covered.contains(chunk))
+            .collect::<FxHashSet<_>>()
+            .into_iter()
+            .collect();
+        self.work_chunks(volume, &reads);
+        self.covered.extend(reads);
         self.close_chunks(closing, &missing);
         closing.covered.extend(missing);
     }
@@ -652,15 +668,20 @@ impl FarField {
         written: Region,
     ) -> (Vec<Seed>, Vec<(usize, Vec<(usize, u32, f32)>)>) {
         let spacing = self.spacing;
-        let region = written.grown(self.reach + spacing);
-        let places = self.blocks.meeting(region, spacing);
-        let outside: Vec<Seed> = self
-            .level(&places, radius_mm)
-            .into_iter()
-            .filter(|seed| region.holds(seed.at))
-            .collect();
-        // The flood reaches as deep inside as the convexity's stencil reads.
         let k = stencil(radius_mm, spacing);
+        let small = SMOOTHING * radius_mm;
+        // The ball's centres for every node of the chunk, and the small
+        // ball's for every node the convexity's stencil reads, up to the
+        // stencil past the chunk.
+        let region = written
+            .grown((self.reach + spacing).max((k + 3) as f32 * spacing + small + self.across));
+        let places = self.blocks.meeting(region, spacing);
+        let level = |target: f32| -> Vec<Seed> {
+            self.level(&places, target).into_iter().filter(|seed| region.holds(seed.at)).collect()
+        };
+        let outside = level(radius_mm);
+        let smoothed = level(small);
+        // The flood reaches as deep inside as the convexity's stencil reads.
         let near = -((k + 2) as f32) * spacing;
         let inside = |at: usize, index: usize| {
             region.holds((self.blocks.order[at] * BLOCK + unlocal(index)).as_vec3() * spacing)
@@ -676,14 +697,26 @@ impl FarField {
         let local = Blocks::of(side);
         let band = (self.reach / spacing).ceil() as i32 + 1;
         let nearest = flood(&local, &outside, spacing, band);
-        // How far a node is from the closed solid's surface, outside
-        // negative: its distance to its centre, less the radius.
+        let small_band = (((k + 2) as f32 * spacing + small) / spacing).ceil() as i32 + 2;
+        let small_nearest = flood(&local, &smoothed, spacing, small_band);
+        // How far a node is from the surface closed by the small ball,
+        // outside negative: its distance to the small ball's centre, less
+        // its radius.
         let gap = |block: IVec3, within: IVec3| -> Option<f32> {
+            // Where the small ball's centre can be, the closed surface is as
+            // far as the surface is (its distance to the nearest centre is
+            // nought there, not the distance to the set's edge, which read a
+            // crest concave).
+            let (whole, place) = self.blocks.find(block * BLOCK + within)?;
+            let d = self.signed[whole][place];
+            if d >= small {
+                return Some(-d);
+            }
             let (at, index) = local.find(block * BLOCK + within)?;
-            let held = nearest[at][index];
+            let held = small_nearest[at][index];
             (held != NONE).then(|| {
                 let here = (block * BLOCK + within).as_vec3() * spacing;
-                distance_to(outside[held as usize], here, across) - radius_mm
+                distance_to(smoothed[held as usize], here, across) - small
             })
         };
         let h = k as f32 * spacing;
@@ -699,14 +732,17 @@ impl FarField {
                 if !written.holds_open((*block * BLOCK + within).as_vec3() * spacing) {
                     continue;
                 }
-                // How convex the closed surface is here, at the ball's size:
-                // the sum of its curvatures (the Laplacian of the distance)
-                // by a stencil of half the radius, times the radius: the
-                // radius over the crest's on a crest, twice that on a dome. Of the closed surface and not the surface, so
-                // that a flat with fine lines cut in it, which the ball
-                // bridges, is a flat (by the surface's own distance it read
-                // a fifth convex between lines 1.3 mm apart, seen on the
-                // paint charts and in a test).
+                // How convex the surface is here, at the ball's size: the
+                // sum of its curvatures (the Laplacian of the distance) by a
+                // stencil of half the radius, times the radius: the radius
+                // over the crest's on a crest, twice that on a dome. Of the
+                // surface closed by a ball a quarter the size, so that a
+                // flat with fine lines cut in it is a flat (by the surface's
+                // own distance it read a fifth convex between lines 1.3 mm
+                // apart). Not closed by the ball itself, which bridged the
+                // gaps between close tubes and read their crests no more
+                // convex than a flat: a 4 mm drybrush caught them in
+                // blotches (round two's charts).
                 let d = self.signed[at][index];
                 let mut convex = f32::NAN;
                 if d.abs() <= 2.0 * spacing
@@ -743,6 +779,11 @@ impl FarField {
             + self.seeds.len() * std::mem::size_of::<Seed>()
     }
 }
+
+/// The share of a ball's radius the convexity's own ball is: what it closes
+/// over (fine lines, the gaps between close forms) is not read as convex or
+/// as a hollow.
+const SMOOTHING: f32 = 0.25;
 
 /// The convexity's stencil, in nodes: half the radius, and at least one.
 fn stencil(radius_mm: f32, spacing: f32) -> i32 {
@@ -1099,6 +1140,7 @@ fn unlocal(index: usize) -> IVec3 {
 mod tests {
     use super::*;
     use crate::brick::{INSIDE, OUTSIDE};
+    use glam::Vec2;
 
     #[test]
     fn a_plane_reads_its_own_distance_at_every_tilt_and_phase() {
@@ -1150,5 +1192,64 @@ mod tests {
         // Interpolated across half a millimetre over a curved surface.
         assert!(worst < 0.06, "a ball's distance was read {worst} mm out");
         assert!(far.distance(Vec3::splat(9.0)).is_none(), "far off reads a distance");
+    }
+
+    /// A closing worked out a chunk at a time reads what one worked out in
+    /// a single chunk reads: no seam where two chunks meet. (Round two's
+    /// charts showed one at every chunk face: the convexity's stencil read
+    /// centres a chunk's flood had not been given.)
+    #[test]
+    fn chunks_meet_without_a_seam() {
+        let voxel = 0.125;
+        let mut volume = Volume::new(voxel);
+        volume.edit_box(Vec3::new(-6.0, -3.0, -6.0), Vec3::new(6.0, 3.0, 6.0), |p, _| {
+            let rod = Vec2::new(p.x + 1.3 + 0.4 * p.z.sin(), p.y).length() - 0.9;
+            let bump = (p - Vec3::new(2.1, -0.4, 1.7)).length() - 1.6;
+            let groove = -(Vec2::new(p.z - 2.6 + 0.3 * p.x.cos(), p.y).length() - 0.35);
+            (p.y.max(groove).min(rod).min(bump) / voxel).clamp(INSIDE, OUTSIDE)
+        });
+        volume.take_dirty(&mut Vec::new());
+        let radius = 1.0;
+        let (spacing, reach) = (0.25, radius + 1.5 * 0.25);
+        let all = Region { lo: Vec3::new(-4.5, -2.0, -4.5), hi: Vec3::new(4.5, 2.0, 4.5) };
+        let read = |chunk_mm: f32| {
+            let mut far = FarField::empty(&volume, spacing, reach);
+            far.chunk_mm = chunk_mm;
+            let mut closing = far.closing(radius);
+            // A stamp's worth at a time, as a stroke asks, along x.
+            for step in 0..9 {
+                let x = all.lo.x + step as f32;
+                let part = Region {
+                    lo: Vec3::new(x, all.lo.y, all.lo.z),
+                    hi: Vec3::new(x + 1.0, all.hi.y, all.hi.z),
+                };
+                far.cover_closing(&volume, &mut closing, part);
+            }
+            closing
+        };
+        let (chunked, whole) = (read(4.0), read(64.0));
+        let (mut shut, mut convex, mut seen) = (0.0_f32, 0.0_f32, 0);
+        for x in -34..=34 {
+            for z in -34..=34 {
+                // Down onto the surface from above.
+                let mut at = Vec3::new(x as f32 * 0.13, 2.5, z as f32 * 0.13);
+                for _ in 0..200 {
+                    let d = volume.sample_world(at) * voxel;
+                    if d < voxel * 0.02 {
+                        break;
+                    }
+                    at.y -= d.max(voxel * 0.1);
+                }
+                let (Some(a), Some(b)) = (chunked.depths(at), whole.depths(at)) else {
+                    continue;
+                };
+                shut = shut.max((a.0 - b.0).abs());
+                convex = convex.max((a.1 - b.1).abs());
+                seen += 1;
+            }
+        }
+        assert!(seen > 4000, "{seen} points read");
+        assert!(shut < 0.005, "the depth differs by {shut} mm across chunks");
+        assert!(convex < 0.02, "the convexity differs by {convex} across chunks");
     }
 }

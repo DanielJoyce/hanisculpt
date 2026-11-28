@@ -75,7 +75,7 @@ was built and what was measured.
 | Lighting, stage two: the block | **Done**, 2026-11-28, stage two of issue 203. Asked for by the maintainer: "Maybe a way to set lights which move with the camera vs a global illumination vs lights fixed globally", and of the materials: "let them choose the color of plastic and resin, but pewter and greenstuff stay fixed." The code is `crates/hani-app/src/app/lighting.rs`; the presets and the two angles are `crates/hani-gpu/src/rigs.rs`; the help page is [`help/lighting.md`](help/lighting.md) | A LIGHTING section, first in the dock's second tab of every workspace, opened and shut by *View > Lighting*. Presets *Studio* (the default rig), *Lightbox* (a key, a fill and a rim fixed in the world), *Overhead* (one strong fixed light from above and a sky) and *Sky* (the global light alone); changing the rig after makes it the user's own. Up to four lights, one shown at a time: on, with the camera, round and up in degrees, strength, colour, and under *Shape* wrap, falloff and highlight (what Studio's lights have that a plain one does not). The global light's strength, sky and ground. The unpainted material: clay, polystyrene and resin each with a colour of its own (resin's three ready choices beside it), green stuff, pewter. *Reset*. The colour control is the paint designer's, moved to `app/colour_field.rs` and used by both. Everything is kept in `lighting.conf`, written half a second after the last change, and every value kept has its control. Held by ten integration tests driving the application by its messages; the presets were tuned on the offscreen contact sheet. Not seen in the window. Not done: dragging a light on the model or on a small ball; shadows cast by one part on another; an environment picture from a file; a material a body; the paint's picture on the rack and in the designer lit by the rig (it keeps its own light) |
 | Finishes that blend | **Done**, 2026-11-28. Found by the maintainer: "when laying transparent glazes or contrast over a metal it loses its sparkle. Also where different kinds of paint overlap and feather into each other there is a jagged edge." The design and what was measured are in [`PAINT-RACK.md`](PAINT-RACK.md), section 8, "After use: finishes that blend" | A glaze, a wash or a contrast over a metallic or chrome keeps the metal and its sparkle, tinted by the film, dimmed only by the share the film hides (a full contrast on a flat keeps seven eighths). A metal, chrome or a varnish feathered into other paint fades as the colour does, with no staircase of triangles, and a soft edge of any paint is drawn where it was laid. The finish is four amounts a voxel (`paint/finish.rs`: how metal, how much of it flakes, how much clear coat, how rough the coat) put together up the stack by coverage, blended to each vertex by where it is in its cell (the colour too, which wandered by up to half a voxel), carried as a third `Unorm8x4` (12 bytes of attributes a vertex, from 8) and interpolated by the shader. A varnish over a metal now leaves it metal, as rough as the coat. Tested by properties and fixtures in the core, a mesh test, a Rust twin of the shader's mix, and offscreen: a gloss and chrome feathered into matte step at most 1.0 and 3.4 levels between neighbouring pixels, from 28.4 and 37.9. Seen in offscreen pictures, not in the window. Not done: flakes in the rack's paint pictures; a slot paint's finish drawn; the chrome horizon stepped by the mesh's normals |
 | Sparkle size | **Done**, 2026-11-28. Asked for by the maintainer: "Oh and maybe a slider to adjust sparkle size in metallic paints. Just a global is fine for now." What was measured is in [`PAINT-RACK.md`](PAINT-RACK.md), section 8, "After use: the sparkle's size" | *Sparkle*, in millimetres, beside *Pooling* in LAYERS and in Preferences under PAINT: how big a metallic paint's flakes are drawn, 0.05 to 1 mm, 0.2 unless set, one size for every metallic. Kept in `paint.conf` as `sparkle`; an older file reads 0.2. Handed to the shader each frame in a new uniform word (`hani_gpu::Uniforms::sparkle`), so no remesh. Close in, the share of neighbouring pixels across a flake edge is 0.26, 0.069 and 0.014 at 0.05, 0.2 and 1 mm; a small size fades to smooth metal from the whole ball's distance, by the fade that was there; no size loses more of its colour at a flake edge when the camera moves than another, so the fade was not retuned. Seen offscreen, not in the window. Not done: a paint's own sparkle size; flakes in the rack's pictures |
-| The rolling ball: pooling, drybrush and sponge | **Done**, 2026-11-28 (section 15.9, "Built, 2026-11-28: the rolling ball"). Found by the maintainer: "The pooling / wash effect still doesn't work well. Maybe AO is not a good proxy and we need something else? The dry brush barely works at all. And the larger the sponge the less it should get into crevices" | A glaze, a wash and a contrast pool by how deep a point lies under a ball of the *Pooling reach* (now a radius in millimetres) rolled over the surface, and thin by how far it stands out of one rolled inside: folds fill, a fine line goes dark by its depth, a ridge stays pale. A drybrush catches what is convex at the size of a ball half its own, so a large brush finds broad crests a small one does not, on forms of any thickness. A sponge is that ball: a large one stays out of a crevice a small one paints. The previews and the paint pictures read the same. A wash put together is about three times faster and a sculpt stamp under one twice as fast; the first read of a ball and the end of a stroke that changed the shape pay for it (`PERFORMANCE.md`). Round two (convexity for what stands up, a depth that runs on across cells, built only where read): see the section. Not done: a first stamp still costs hundreds of milliseconds; the tangent planes' error on tight curves |
+| The rolling ball: pooling, drybrush and sponge | **Done**, 2026-11-28 (section 15.9, "Built, 2026-11-28: the rolling ball"). Found by the maintainer: "The pooling / wash effect still doesn't work well. Maybe AO is not a good proxy and we need something else? The dry brush barely works at all. And the larger the sponge the less it should get into crevices" | A glaze, a wash and a contrast pool by how deep a point lies under a ball of the *Pooling reach* (now a radius in millimetres) rolled over the surface, and thin where it is convex at the ball's size: folds fill, a fine line goes dark by its depth, a crest stays pale, a flat between fine lines stays a flat. A drybrush catches what is convex at the size of a ball half its own, so a large brush finds broad crests a small one does not, on forms of any thickness. A sponge is that ball: a large one stays out of a crevice a small one paints. The previews and the paint pictures read the same. A wash put together is about three times faster and a sculpt stamp under one twice as fast; the first read of a ball and the end of a stroke that changed the shape pay for it (`PERFORMANCE.md`). Round two (convexity for what stands up, a depth that runs on across cells, built only where read): see the section. Not done: a first stamp still costs hundreds of milliseconds; the tangent planes' error on tight curves |
 | Performance | **Under way**, since 2026-11-24. Not a milestone of this plan: its tickets, its measurements and what each change did are in [`PERFORMANCE.md`](PERFORMANCE.md) | Two lines of phase timings behind the Info toggle, and a stroke that can be recorded and replayed for a table of what it cost |
 
 On numbers: every figure is either **sourced** (a `file:line` in this
@@ -2848,7 +2848,7 @@ previews read the field's curvature over one cell, times a gain. Both are
 one signal now, Miller's tangent-sphere accessibility (SIGGRAPH 1994):
 the closing of the solid by a ball. `shut` is how deep a point lies under
 the ball rolled over the surface from outside; `convex` how convex the
-closed surface is there at the ball's size (round two, below; round one
+surface, closed by a ball a quarter the size, is there at the ball's size (round two, below; round one
 read how far a point stood out of the ball rolled round inside)
 (`paint/ball.rs`). A film's crease is `1 - e^(-pooling shut / 0.5 mm)`
 less eight tenths of `convex` (`occlusion::crease_of`): smooth,
@@ -2926,8 +2926,55 @@ smooth sponge of 1 and of 4 mm. Before, the films had hard-edged bands of
 dark in the gaps between the tubes and none on their crests; after, each
 tube is pale along its crest and darkens smoothly into the gaps, the
 fine lines are dark, and the hollow is a soft gradient. Two faults seen:
+the flat strips between the fine lines read a little proud of the ball
+rolled inside, and paled; and a form thinner than the ball's diameter
+read nothing proud, so a large drybrush found nothing on it. Both are
+mended in round two, below.
 
-Both are mended in round two, below.
+**Round two (2026-11-28).** The coordinator held round one's pictures
+against the photograph: the films over the folds right, the large sponge
+right, three faults.
+
+- *What stands up was the wrong signal.* The ball rolled inside (the
+  opening) read the flat between two fine lines as standing out of it,
+  pale with a hard edge where the lines end; it found no crest on a form
+  thinner than its diameter (a 4 mm drybrush caught nothing on a 3 mm
+  panel) and none on a crest broader than itself. Now it is convexity at
+  the ball's size: the sum of the curvatures (the Laplacian of the
+  distance) by a stencil of half the radius, times the radius, of the
+  surface closed by a ball a quarter the size, held to 0..1, where the
+  ball touches. About `R/r` on a crest of radius `r`; nought on a flat at
+  any tilt (less 0.08, the most a tilted plane read, measured); nought on
+  a flat with fine lines cut in it, which the small ball bridges; defined
+  on a form of any thickness. Tried and dropped: the surface's own
+  distance, by which the flat between lines 1.3 mm apart read a fifth
+  convex; and the surface closed by the ball itself, which bridged the
+  gaps between close tubes and read their crests about as flat as a
+  flat, so that a 4 mm drybrush caught them in blotches (seen on the
+  charts). A film thins by it linearly; a drybrush catches by it where its
+  ball reaches; a sponge's *Edges* reads it. The inside flood is gone.
+- *The depth jumped at every cell face.* It was the distance to the
+  nearest centre of the eight nodes round a point, whose candidates change
+  at the face: teeth a cell long along crests. Now each node's own
+  distance to its centre is carried to the point along the centre's
+  normal (exact on a plane, which the point's own distance was not: a
+  tilted flat read 0.045 mm shut) and the eight are blended by where the
+  point is in its cell. A test walks a trench's floor, a rounded edge and
+  a rod's crest a fiftieth of a millimetre at a time.
+- *It hitched.* The relief is worked out only where it is read: under a
+  stamp, over the bricks a pooling layer has paint in, and near a stroke
+  that changed the shape when it ends. A chunk at a time, sixteen nodes
+  along an edge and a brick at the least, each from the volume round it
+  alone, so a chunk is the same whichever was asked for first (worked
+  out a box at a time, the box being what was not yet, a path painted
+  there and back laid different paint; a property test holds it).
+  Drawing the charts found a seam in tone at every chunk face: a chunk of
+  the closing reaching past what a stamp asked for had been closed over a
+  lattice not yet worked out at its far side, and kept. The lattice is now
+  worked out past the whole of each chunk first, and a test closes a
+  relief a stamp's width at a time and holds it to one closed in a single
+  chunk (it read 0.35 mm apart before). The cost is not what was asked:
+  `PERFORMANCE.md`, round two.
 
 **Not done.**
 
@@ -2943,6 +2990,24 @@ Both are mended in round two, below.
   of the radius, carried by two property tests as their tolerance.
 - A flat's convexity is read less 0.08, what a tilted plane's nodes carry,
   measured; a dome twelve times the ball's radius keeps half of its 0.17.
+- A fine line narrower than half the ball is bridged by the convexity's
+  own ball, so its lips are not convex at that size: a 1 mm drybrush
+  catches the lips of the 0.3 mm line on the chart and not of the 0.15 mm
+  ones. Where the convexity hovers at the catch, a drybrush stipples (one
+  tube of the chart under the 1 mm brush).
+- A low tube between taller ones, which a 4 mm brush's ball cannot reach,
+  is not caught: by design, and seen on the chart.
+- A row of tubes 1.2 mm thick and 0.2 mm apart under a 4 mm drybrush:
+  the inner crests read 0.06 convex, measured, and are not caught. The
+  tubes are a node and a half of the 0.4 mm lattice that ball is read on,
+  and the stencil of half the radius lands on the next crest. A crest read
+  where the fill under the ball deepens on both sides, on the nodes, was
+  tried and changed nothing. The test that wants it is kept, ignored
+  (`every_crest_of_a_close_row_is_convex_and_no_gap`). The chart's tubes,
+  further apart, are caught along most of their length.
+- Two floods a closing settle ties by order, and a mirrored drybrush stroke
+  matches its twin in 551 voxels of 662 (674 of 722 with one); the test
+  holds it to four in five.
 - Gravity, which was out of scope.
 
 ---

@@ -70,7 +70,7 @@ fn panel(p: Vec3) -> f32 {
     d.max(-hollow)
 }
 
-/// Thin forms on a slab: rods 1, 2 and 3 mm thick standing on it, a blade
+/// Thin forms on a slab: rods 1, 2 and 3 mm thick lying on it, a blade
 /// 1.5 mm thick on its edge, and a fold of a cloak, a sheet 1.2 mm thick
 /// bent over on itself. What a drybrush must find crests on however thin.
 fn thin_forms(p: Vec3) -> f32 {
@@ -79,8 +79,8 @@ fn thin_forms(p: Vec3) -> f32 {
         let rod = Vec2::new(p.z - z, p.y - radius).length() - radius;
         d = d.min(rod.max(p.x.abs() - HALF + 0.3));
     }
-    // A blade on its edge, 1.5 mm thick and 2.5 high.
-    let blade = ((p.z - 2.5).abs() - 0.75).max(p.y - 2.5).max(p.x.abs() - HALF + 0.3);
+    // A blade on its edge, 1.5 mm thick and 2 high.
+    let blade = ((p.z - 2.5).abs() - 0.75).max(p.y - 2.0).max(p.x.abs() - HALF + 0.3);
     d = d.min(blade);
     // A fold: a sheet 1.2 mm thick round a half cylinder of 1.5 mm, lying
     // along x at z = 6.
@@ -91,7 +91,8 @@ fn thin_forms(p: Vec3) -> f32 {
 
 fn fixture(shape: fn(Vec3) -> f32) -> Volume {
     let mut volume = Volume::new(VOXEL);
-    let reach = Vec3::new(HALF + 0.5, 2.5, HALF + 0.5);
+    // Above the tallest form, the 3 mm rod, by half a millimetre.
+    let reach = Vec3::new(HALF + 0.5, 3.5, HALF + 0.5);
     volume.edit_box(Vec3::new(-reach.x, -3.5, -reach.z), reach, |position, _| {
         (shape(position) / VOXEL).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
     });
@@ -102,7 +103,7 @@ fn fixture(shape: fn(Vec3) -> f32) -> Volume {
 
 /// The whole panel's paint at once: everything within `bounds`.
 fn coat(volume: &mut Volume, rgb: [u8; 3]) {
-    let (lo, hi) = volume.voxel_bounds(Vec3::new(-9.0, -4.0, -9.0), Vec3::new(9.0, 3.0, 9.0));
+    let (lo, hi) = volume.voxel_bounds(Vec3::new(-9.0, -4.0, -9.0), Vec3::new(9.0, 4.0, 9.0));
     volume.edit_paint(lo, hi, |_, _, _, _| [rgb[0], rgb[1], rgb[2], 255]);
 }
 
@@ -120,7 +121,7 @@ fn stroked(volume: &mut Volume, radius: f32, lay: Lay) {
         for step in 0..=steps {
             let x = -HALF + step as f32 * radius * 0.25;
             // On the surface under the stroke, from above.
-            let mut at = Vec3::new(x, 2.5, z);
+            let mut at = Vec3::new(x, 3.5, z);
             for _ in 0..80 {
                 let d = volume.sample_world(at) * VOXEL;
                 if d < VOXEL * 0.05 {
