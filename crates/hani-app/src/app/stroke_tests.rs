@@ -1074,6 +1074,49 @@ fn the_spacemouse_symmetry_button_is_refused_the_mirror_the_strip_is_refused() {
     );
 }
 
+/// With Preferences up, a press of one of the SpaceMouse's buttons says
+/// which button it is, by lighting its row, and does not do what the button
+/// is set to. Asked for by the maintainer on 2026-11-28: "the matching
+/// button should light up when you press its counterpart ... so you can
+/// easily see which is which. The action its mapped to though should not
+/// happen of course".
+#[test]
+fn a_button_pressed_in_preferences_lights_its_row_and_does_nothing() {
+    let mut app = app();
+    app.spacemouse.config.buttons = [ButtonAction::ToggleSymmetry, ButtonAction::ToggleSymmetry];
+    assert!(!app.symmetry_settings().axis(MirrorAxis::X));
+
+    update(&mut app, Message::PreferencesOpened);
+    for button in [1, 0] {
+        app.spacemouse.simulate_press(button);
+        app.drive_from_spacemouse(16.0);
+        assert!(app.puck_button_lit(button), "button {button} pressed and its row not lit");
+        assert!(
+            !app.symmetry_settings().axis(MirrorAxis::X),
+            "a button tried in Preferences did what it is set to"
+        );
+    }
+    // Only the one pressed: the other's row is lit by its own press alone.
+    let mut app = self::app();
+    update(&mut app, Message::PreferencesOpened);
+    app.spacemouse.simulate_press(1);
+    app.drive_from_spacemouse(16.0);
+    assert!(app.puck_button_lit(1) && !app.puck_button_lit(0));
+    // The card drawn with a row lit.
+    drop(app.view());
+
+    // Closed, nothing is lit, the press made while it was up is not kept
+    // to be done now, and a press does what it is set to again.
+    update(&mut app, Message::PreferencesClosed);
+    app.spacemouse.config.buttons[1] = ButtonAction::ToggleSymmetry;
+    app.drive_from_spacemouse(16.0);
+    assert!(!app.puck_button_lit(1));
+    assert!(!app.symmetry_settings().axis(MirrorAxis::X), "a press in Preferences was kept");
+    app.spacemouse.simulate_press(1);
+    app.drive_from_spacemouse(16.0);
+    assert!(app.symmetry_settings().axis(MirrorAxis::X), "a button stopped working after");
+}
+
 /// A view out of a file is a third way for a mirror to come on, and a
 /// restored one carves twins into empty space exactly as an enabled one
 /// does -- the file may have been written by a build without the refusal,

@@ -131,10 +131,36 @@ impl Hani {
         }
     }
 
+    /// Whether a button's row in Preferences is lit: the button was pressed
+    /// there a moment ago.
+    pub(super) fn puck_button_lit(&self, button: usize) -> bool {
+        self.preferences
+            && self
+                .puck_pressed
+                .get(button)
+                .copied()
+                .flatten()
+                .is_some_and(|at| at.elapsed() < super::BUTTON_LIT)
+    }
+
     /// Apply one frame of puck motion, and whatever its buttons asked for.
     pub(super) fn drive_from_spacemouse(&mut self, elapsed_ms: f32) {
-        for action in self.spacemouse.take_presses() {
-            self.run_puck_button(action);
+        if self.preferences {
+            // Being set up: a press says which button it is, by lighting its
+            // row, and does not do what the button is set to. Undoing a
+            // stroke behind the card because a button was tried is the last
+            // thing wanted of it.
+            let now = Instant::now();
+            for (index, presses) in self.spacemouse.take_presses_by_button().into_iter().enumerate()
+            {
+                if presses > 0 {
+                    self.puck_pressed[index] = Some(now);
+                }
+            }
+        } else {
+            for action in self.spacemouse.take_presses() {
+                self.run_puck_button(action);
+            }
         }
 
         let motion = self.spacemouse.motion();
