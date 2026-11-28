@@ -377,19 +377,25 @@ mod tests {
         assert!(volume.varnish_coat(crate::paint::Finish::Gloss));
         volume.take_dirty(&mut dirty);
         assert_eq!(volume.layers().metas()[1].blend, Blend::Varnish);
-        assert_eq!(volume.finish_at(TOP), crate::paint::Finish::Gloss.code());
+        assert_eq!(
+            volume.finish_at(TOP).to_bytes(),
+            crate::paint::finish::FinishAmounts::pure(crate::paint::Finish::Gloss).to_bytes()
+        );
         assert_eq!(volume.display_paint().at(TOP), seen, "a varnish changed the colour");
         // Hidden, it is no finish; flattened, it stays a varnish.
         let mut meta = volume.layers().metas()[1].clone();
         meta.visible = false;
         volume.set_layer_meta(1, meta.clone());
-        assert_eq!(volume.finish_at(TOP), 0);
+        assert!(volume.finish_at(TOP).is_none());
         volume.set_layer_meta(1, LayerMeta { visible: true, ..meta });
         volume.flatten_layers();
         volume.take_dirty(&mut dirty);
         let blends: Vec<_> = volume.layers().metas().into_iter().map(|meta| meta.blend).collect();
         assert_eq!(blends, [Blend::Normal, Blend::Varnish], "a flatten lost the varnish");
-        assert_eq!(volume.finish_at(TOP), crate::paint::Finish::Gloss.code());
+        assert_eq!(
+            volume.finish_at(TOP).to_bytes(),
+            crate::paint::finish::FinishAmounts::pure(crate::paint::Finish::Gloss).to_bytes()
+        );
         assert_eq!(volume.display_paint().at(TOP), seen);
     }
 

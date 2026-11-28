@@ -286,6 +286,41 @@ impl Surface {
             through: Vec3::ZERO,
         }
     }
+
+    /// This surface with a finish laid on it, as amounts
+    /// (`hani_core::paint::finish`): `finish.metal` of it a metal in
+    /// `metal_colour`, linear, `finish.flake` of that a metallic paint's
+    /// flakes and the rest chrome, and `finish.coat` of it under a clear
+    /// coat `finish.coat_roughness` rough. The coat first, over what is not
+    /// metal and over the metal's reflection; then the metal over that by
+    /// its share, keeping the diffuse colours under it, since [`shade`]
+    /// already takes the diffuse away by the metal's share. `finished` in
+    /// `sculpt.wgsl` line for line. A whole metal is [`Surface::metal`].
+    pub fn finished(
+        self,
+        metal_colour: Vec3,
+        finish: hani_core::paint::finish::FinishAmounts,
+    ) -> Self {
+        let metal = finish.metal.clamp(0.0, 1.0);
+        let coat = finish.coat.clamp(0.0, 1.0);
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let coated = Self {
+            f0: self.f0.lerp(Vec3::splat(0.04), coat),
+            roughness: mix(self.roughness, finish.coat_roughness, coat),
+            reflect: mix(self.reflect, 1.0, coat),
+            ..self
+        };
+        let shine = mix(finish.metal_roughness(), finish.coat_roughness, coat);
+        Self {
+            f0: coated.f0.lerp(metal_colour, metal),
+            roughness: mix(coated.roughness, shine, metal),
+            metal: mix(self.metal, 1.0, metal),
+            reflect: mix(coated.reflect, 1.0, metal),
+            rim: self.rim * (1.0 - metal),
+            through: self.through * (1.0 - metal),
+            ..coated
+        }
+    }
 }
 
 /// The clay's highlight colour, white: the strength whose GGX peak, under
@@ -887,17 +922,56 @@ mod tests {
         }
     }
 
-    /// The shader's `finish_of` is `hani_core::paint::Finish`'s roughness
-    /// and metal, code by code, read out of its source.
+    /// The shader's metals are `hani_core::paint::Finish`'s: a metallic
+    /// paint's roughness and chrome's, read out of its source. A varnish's
+    /// roughness reaches the shader on the vertex, from the engine.
     #[test]
     fn the_shaders_finishes_are_the_engines() {
         use hani_core::paint::Finish;
         let shader = include_str!("shaders/sculpt.wgsl");
-        for finish in Finish::ALL {
+        for (name, finish) in
+            [("METALLIC_ROUGHNESS", Finish::Metallic), ("CHROME_ROUGHNESS", Finish::Chrome)]
+        {
             let (rough, metal) = finish.roughness_and_metal();
-            let line =
-                format!("case {}u: {{ return vec2<f32>({rough:?}, {metal:?}); }}", finish.code());
-            assert!(shader.contains(&line), "sculpt.wgsl's finish_of lacks `{line}`");
+            assert_eq!(metal, 1.0, "{finish} is a metal");
+            let line = format!("const {name}: f32 = {rough:?};");
+            assert!(shader.contains(&line), "sculpt.wgsl lacks `{line}`");
         }
+    }
+
+    /// A finish laid whole is the surface it always was: a whole metal is
+    /// [`Surface::metal`] as far as [`shade`] can tell, a whole varnish is
+    /// a clear coat of its roughness over the paint, and no finish is the
+    /// paint. Half a metal is half way between, diffuse and reflection.
+    #[test]
+    fn a_finish_laid_whole_is_the_surface_it_was() {
+        use hani_core::paint::Finish;
+        use hani_core::paint::finish::FinishAmounts;
+        let colour = Vec3::new(0.6, 0.45, 0.1);
+        let paint = Surface::paint(colour);
+        assert_eq!(paint.finished(colour, FinishAmounts::NONE), paint);
+        for finish in [Finish::Metallic, Finish::Chrome] {
+            let laid = paint.finished(colour, FinishAmounts::pure(finish));
+            let whole = Surface::metal(colour, finish.roughness_and_metal().0);
+            assert!((laid.roughness - whole.roughness).abs() < 1e-6, "{finish}");
+            assert_eq!(
+                Surface { key: Vec3::ZERO, shade: Vec3::ZERO, roughness: whole.roughness, ..laid },
+                whole,
+                "{finish}"
+            );
+        }
+        let gloss = paint.finished(colour, FinishAmounts::pure(Finish::Gloss));
+        assert_eq!(gloss.f0, Vec3::splat(0.04));
+        assert_eq!(gloss.roughness, Finish::Gloss.roughness_and_metal().0);
+        assert_eq!(gloss.reflect, 1.0);
+
+        // Half chrome keeps the paint's diffuse colour, which `shade` halves
+        // by the metal's share, and is half way to chrome in the rest.
+        let half = paint.finished(colour, FinishAmounts { metal: 0.5, ..FinishAmounts::NONE });
+        let chrome = Finish::Chrome.roughness_and_metal().0;
+        assert_eq!((half.key, half.shade, half.metal), (paint.key, paint.shade, 0.5));
+        assert!((half.roughness - (paint.roughness + chrome) / 2.0).abs() < 1e-6);
+        assert!((half.f0 - (paint.f0 + colour) / 2.0).length() < 1e-6);
+        assert!((half.rim - paint.rim / 2.0).length() < 1e-6);
     }
 }

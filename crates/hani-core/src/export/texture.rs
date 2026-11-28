@@ -83,19 +83,20 @@ impl Unwrap {
     /// The surface's occlusion, roughness and metal, baked onto this unwrap
     /// as one picture the way glTF packs them: red how open the surface is
     /// (1 open to the sky, toward 0 shut in a recess), green the roughness
-    /// and blue the metalness. The finish is the one a varnish laid, and
-    /// where none is the matte non-metal every material here was before
-    /// (stage 6 of `docs/PAINT-RACK.md`). The occlusion is the one a wash
-    /// pools by ([`Volume::occlusion_at`]), so a viewer's ambient light
-    /// darkens the recesses the paint already knows about.
+    /// and blue the metalness. The finish is the one the varnishes and the
+    /// metals laid, blended between voxels as the colour is
+    /// ([`Volume::finish_sampled`], `paint/finish.rs`), over the matte
+    /// non-metal every material here was before (stage 6 of
+    /// `docs/PAINT-RACK.md`). The occlusion is the one a wash pools by
+    /// ([`Volume::occlusion_at`]), so a viewer's ambient light darkens the
+    /// recesses the paint already knows about.
     pub fn finish_baked(&self, mesh: &ExportMesh, volume: &Volume, margin: u32) -> Texture {
         let voxel_size = volume.voxel_size();
+        let matte = crate::paint::Finish::Matte.roughness_and_metal().0;
         self.baked_by(mesh, volume, margin, |point, _, _| {
             let voxel = (point / voxel_size).round().as_ivec3();
-            let code = volume.finish_at(voxel);
-            let finish =
-                crate::paint::Finish::from_code(code).unwrap_or(crate::paint::Finish::Matte);
-            let (rough, metal) = finish.roughness_and_metal();
+            let (rough, metal) =
+                volume.finish_sampled(point / voxel_size).roughness_and_metal(matte);
             let open = 1.0 - volume.occlusion_at(voxel);
             [
                 (open * 255.0).round() as u8,

@@ -320,6 +320,17 @@ mod tests {
                 update(&mut app, Message::Coats(crate::message::CoatsMessage::Spongechop));
                 update(&mut app, Message::Frame);
             }
+            // A gloss varnish over all of it as well, so that the stack puts
+            // a finish together beside the colour at every stamp.
+            if std::env::var_os("HANI_VARNISHED").is_some() {
+                use crate::message::CoatsMessage;
+                update(
+                    &mut app,
+                    Message::Coats(CoatsMessage::Varnish(hani_core::paint::Finish::Gloss)),
+                );
+                update(&mut app, Message::Coats(CoatsMessage::VarnishCoat));
+                update(&mut app, Message::Frame);
+            }
             update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
             press(&mut app);
             let started = web_time::Instant::now();
