@@ -2206,7 +2206,13 @@ impl Hani {
                     column![
                         text(format!("Button {}", index + 1))
                             .size(theme::LABEL_SIZE)
-                            .color(theme::TEXT_DIM),
+                            // Lit for a moment after the button itself is
+                            // pressed, so which is which is seen.
+                            .color(if self.puck_button_lit(index) {
+                                theme::ACCENT
+                            } else {
+                                theme::TEXT_DIM
+                            }),
                         pick_list(
                             ButtonAction::ALL,
                             Some(self.spacemouse.config.buttons[index]),
