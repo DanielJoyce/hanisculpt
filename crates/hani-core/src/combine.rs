@@ -144,6 +144,19 @@ impl BoolOp {
     /// was where the two are further apart than `soft` and fills the crease,
     /// or rounds the cut's edge, where they are nearer. `soft` of nought is
     /// the hard join exactly.
+    ///
+    /// **Where either is past the end of its band the join is hard.** A
+    /// field says how far only within the band; past it, it says
+    /// [`OUTSIDE`] and means "at least this far". Taken for a distance, that
+    /// made every voxel of a body within `soft` of the end of its own band
+    /// "near" an operand that was nowhere near it: a soft add of a small
+    /// shape lowered the outer band of the WHOLE body it was added to, by
+    /// up to a quarter of `soft`, and that is where a surface's shading is
+    /// read from. Found by the maintainer on 2026-11-28, on a shape set
+    /// down in Sculpt with a soft join: the body it was set on looked
+    /// "resampled", with "alias sampling artifacts". So the softening
+    /// fades out over the last [`FADE`] of the band, to nothing where
+    /// either is at its end.
     #[inline]
     pub fn apply_soft(self, so_far: f32, operand: f32, soft: f32) -> f32 {
         if soft <= 0.0 {
@@ -151,7 +164,9 @@ impl BoolOp {
         }
         let smooth_min = |a: f32, b: f32| {
             let h = (soft - (a - b).abs()).max(0.0) / soft;
-            a.min(b) - h * h * soft * 0.25
+            // How much of a distance the further of the two still is.
+            let known = ((OUTSIDE - a.max(b)) / FADE).clamp(0.0, 1.0);
+            a.min(b) - known * h * h * soft * 0.25
         };
         let value = match self {
             BoolOp::Add => smooth_min(so_far, operand),
@@ -194,6 +209,10 @@ pub struct BoolState {
     /// [`MOST_BLEND_HALVES`]: nought a hard join.
     pub blend: u8,
 }
+
+/// Over how much of the end of the band a soft join fades to a hard one, in
+/// voxels. See [`BoolOp::apply_soft`].
+const FADE: f32 = 1.0;
 
 /// The softest a row's join can be, in half voxels: the narrow band, past
 /// which a fillet worked out voxel by voxel is clipped by the band.
@@ -707,15 +726,12 @@ impl Volume {
             // Where the keeper has no brick it is all outside, and keeps
             // nothing of this brick.
             BoolOp::Keep => self.brick_coords().collect(),
-            // Softened: every brick either holds, since a fillet reaches
-            // past the cutter's or the adder's own bricks by at most the band.
-            BoolOp::Add => {
-                let mut coords: Vec<BrickCoord> =
-                    self.brick_coords().chain(other.brick_coords()).collect();
-                coords.sort_unstable_by_key(|coord| (coord.0.x, coord.0.y, coord.0.z));
-                coords.dedup();
-                coords
-            }
+            // Where the adder has no brick it is all outside, past the end
+            // of its band, and a soft join is hard there
+            // ([`BoolOp::apply_soft`]): it adds nothing. This went through
+            // every brick of both, and wrote the whole body again for a
+            // shape added to one corner of it.
+            BoolOp::Add => other.brick_coords().collect(),
         };
         for coord in coords {
             let mut tile = match self.brick(coord) {
@@ -925,6 +941,103 @@ mod tests {
         let (read, _) = crate::project::read(&mut bytes.as_slice()).expect("read");
         let b = read.nodes().iter().find(|node| node.name == "B").expect("B").id;
         assert_eq!(read.bool_state(b).blend, 6);
+    }
+
+    /// A soft join leaves a body exactly as it was wherever what is joined
+    /// to it is past the end of its own band, which is everywhere but
+    /// beside it. Found by the maintainer on 2026-11-28: a shape set down in
+    /// Sculpt with a soft join left the whole body it was set on looking
+    /// resampled. The end of a band says "at least this far" and was taken
+    /// for a distance, so every voxel of the body within the join's width
+    /// of the end of its own band was lowered: its whole outer band.
+    #[test]
+    fn a_soft_join_leaves_the_body_alone_away_from_what_is_joined() {
+        // A ball, and a small one on its far side, well clear of most of it.
+        let big = ball(Vec3::ZERO, 8.0);
+        let near = |voxel: IVec3| {
+            let position = voxel.as_vec3() * VOXEL;
+            position.distance(Vec3::new(8.0, 0.0, 0.0)) < 1.5 + (OUTSIDE + 1.0) * VOXEL
+        };
+        for (op, blend) in [(BoolOp::Add, 6), (BoolOp::Add, 2), (BoolOp::Cut, 6), (BoolOp::Cut, 3)]
+        {
+            // As the folder shows it, and as the bake leaves it.
+            let mut doc = Document::from_volume(ball(Vec3::ZERO, 8.0));
+            let a = doc.active();
+            let b = doc.insert_body(1, 0, "B", ball(Vec3::new(8.0, 0.0, 0.0), 1.5));
+            let (folder, _) = doc.group(a, "Group").expect("room for a folder");
+            doc.move_to_folder(b, Some(folder)).expect("moved");
+            doc.set_bool_state(folder, BoolState { combines: true, op: BoolOp::Add, blend: 0 });
+            doc.set_bool_state(b, BoolState { combines: false, op, blend });
+            refresh(&mut doc);
+            // As shown, read before the bake takes the folder away.
+            let shown: Vec<f32> = {
+                let result = doc.boolean_result(folder).expect("a result");
+                (-24..=24)
+                    .flat_map(|z| (-24..=24).flat_map(move |y| (-24..=24).map(move |x| (x, y, z))))
+                    .map(|(x, y, z)| result.sample_voxel(IVec3::new(x, y, z)))
+                    .collect()
+            };
+            doc.bake_boolean(folder).expect("baked");
+            let baked = doc.volume(a).expect("the body");
+
+            let (mut changed, mut looked, mut at) = (0, 0, 0);
+            for z in -24..=24 {
+                for y in -24..=24 {
+                    for x in -24..=24 {
+                        let voxel = IVec3::new(x, y, z);
+                        let shown_here = shown[at];
+                        at += 1;
+                        if near(voxel) {
+                            changed +=
+                                usize::from(baked.sample_voxel(voxel) != big.sample_voxel(voxel));
+                            // Beside it the bake is what the folder showed.
+                            assert_eq!(
+                                baked.sample_voxel(voxel),
+                                shown_here,
+                                "{op:?} baked beside it at {voxel}"
+                            );
+                            continue;
+                        }
+                        looked += 1;
+                        let was = big.sample_voxel(voxel);
+                        assert_eq!(shown_here, was, "{op:?} shown at {voxel}");
+                        assert_eq!(baked.sample_voxel(voxel), was, "{op:?} baked at {voxel}");
+                    }
+                }
+            }
+            assert!(
+                looked > 100_000 && changed > 0,
+                "{op:?}: {looked} looked at, {changed} joined"
+            );
+        }
+    }
+
+    proptest::proptest! {
+        /// Past the end of either's band a soft join is the hard one, and
+        /// on the way there it has no step in it: a voxel's worth of
+        /// change in either moves the result by no more than a voxel's
+        /// worth and what the softening can add.
+        #[test]
+        fn a_soft_join_is_hard_past_the_band_and_has_no_step(
+            a in INSIDE..=OUTSIDE,
+            b in INSIDE..=OUTSIDE,
+            halves in 1u8..=MOST_BLEND_HALVES,
+            op in 0usize..3,
+        ) {
+            let op = BoolOp::ALL[op];
+            let soft = f32::from(halves) * 0.5;
+            // What "far" is for each: outside what is added or cut, inside
+            // what is kept; and for the body, the side the join cannot reach.
+            let far_operand = if op == BoolOp::Keep { INSIDE } else { OUTSIDE };
+            proptest::prop_assert_eq!(op.apply_soft(a, far_operand, soft), op.apply(a, far_operand));
+            let far_body = if op == BoolOp::Add { OUTSIDE } else { INSIDE };
+            proptest::prop_assert_eq!(op.apply_soft(far_body, b, soft), op.apply(far_body, b));
+            // No step: against the same join a hundredth of a voxel on.
+            let step = 0.01;
+            let nudged = (b + step).min(OUTSIDE);
+            let moved = (op.apply_soft(a, nudged, soft) - op.apply_soft(a, b, soft)).abs();
+            proptest::prop_assert!(moved <= step * 2.0, "{:?} soft {}: {} for a step of {}", op, soft, moved, step);
+        }
     }
 
     /// A hidden operand is left out, and shown again it is back.

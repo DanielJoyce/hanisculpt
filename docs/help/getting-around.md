@@ -138,10 +138,11 @@ back. *Held off* moves it up out of the surface or down into it; what is
 under the plane will be inside the model.
 
 In Sculpt, a shape you drag out is **placed**: it sits beside the body in a
-folder that combines them (see Boolean groups above), added, or cut where
-Ctrl was held, and you can still move, turn or scale it with the Transform
-tool. It is joined into the body when you set down the next one or choose
-another brush, or with Bake. Undo after that puts it back to placed.
+folder that combines them (see Boolean groups above), and you can still
+move, turn or scale it with the Transform tool. It is joined into the body
+when you set down the next one or choose another brush, or with Bake. Undo
+after that puts it back to placed. With Ctrl or Alt held the shape is cut
+out of the body instead, and that is done at once.
 
 ## Interface size
 
