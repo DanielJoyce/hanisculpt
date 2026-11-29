@@ -135,12 +135,7 @@ impl Hani {
     /// there a moment ago.
     pub(super) fn puck_button_lit(&self, button: usize) -> bool {
         self.preferences
-            && self
-                .puck_pressed
-                .get(button)
-                .copied()
-                .flatten()
-                .is_some_and(|at| at.elapsed() < super::BUTTON_LIT)
+            && self.puck_pressed.get(button).copied().flatten().is_some_and(super::lit_since)
     }
 
     /// Apply one frame of puck motion, and whatever its buttons asked for.

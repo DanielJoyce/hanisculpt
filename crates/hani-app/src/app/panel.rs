@@ -163,7 +163,13 @@ impl Hani {
         let timed = self.phases.enter(super::phases::Phase::View);
         let built = self.build_view();
         // Everything takes a pen as it takes a mouse. See `pen.rs`.
-        let built = crate::pen::layer(built, self.interface_scale(), Message::PenSample);
+        let built = crate::pen::layer(
+            built,
+            self.interface_scale(),
+            Message::PenSample,
+            self.pen_routing(),
+            Message::PenButton,
+        );
         self.phases.leave(timed);
         built
     }
@@ -2204,15 +2210,12 @@ impl Hani {
             |assembled, index| {
                 assembled.push(
                     column![
-                        text(format!("Button {}", index + 1))
-                            .size(theme::LABEL_SIZE)
-                            // Lit for a moment after the button itself is
-                            // pressed, so which is which is seen.
-                            .color(if self.puck_button_lit(index) {
-                                theme::ACCENT
-                            } else {
-                                theme::TEXT_DIM
-                            }),
+                        // Lit for a moment after the button itself is
+                        // pressed, so which is which is seen.
+                        button_row_label(
+                            format!("Button {}", index + 1),
+                            self.puck_button_lit(index)
+                        ),
                         pick_list(
                             ButtonAction::ALL,
                             Some(self.spacemouse.config.buttons[index]),
@@ -3650,10 +3653,20 @@ impl Hani {
             ]
             .spacing(theme::S2)
             .align_y(Alignment::Center),
+            // What each of the pen's buttons and the tablet's does. See
+            // `app/pen_buttons.rs`.
+            self.pen_buttons_block(),
         ]
         .spacing(theme::S2)
         .into()
     }
+}
+
+/// The label over a button's row in Preferences, in the accent colour while
+/// the button itself is pressed, so that which is which is seen: the
+/// SpaceMouse's, the pen's and the tablet's.
+pub(super) fn button_row_label<'a>(words: String, lit: bool) -> iced::widget::Text<'a> {
+    text(words).size(theme::LABEL_SIZE).color(if lit { theme::ACCENT } else { theme::TEXT_DIM })
 }
 
 /// Cut a path down so it cannot push a column wider than it was given.

@@ -11,7 +11,7 @@
 use std::mem::ManuallyDrop;
 
 use glam::Vec2;
-use octotablet::events::{Event, ToolEvent};
+use octotablet::events::{Event, PadEvent, ToolEvent};
 
 use super::Raw;
 use crate::tablet::{Tablet, TabletDevice};
@@ -57,6 +57,7 @@ impl Seat {
                 return;
             }
         };
+        let manager = events.manager();
         let mut listing_changed = false;
         for event in events {
             match event {
@@ -88,19 +89,46 @@ impl Seat {
                     }
                 },
                 Event::Tablet { .. } => listing_changed = true,
-                // The buttons, rings and strips of the tablet itself are the
-                // compositor's to give meaning to, in its settings.
-                Event::Pad { .. } => {}
+                // The tablet's own buttons, counted over every pad it has,
+                // for Preferences to set (issue 222). Its rings and strips
+                // are let go by.
+                Event::Pad { pad, event } => match event {
+                    PadEvent::Added => listing_changed = true,
+                    PadEvent::Button { button_idx, pressed, .. } => {
+                        let index = pad_offset(manager.pads(), pad).saturating_add(button_idx);
+                        log::debug!("pen: tablet button {index} pressed {pressed}");
+                        raw.push(Raw::Pad { index, pressed });
+                    }
+                    // Unplugged, or the window left: the compositor says no
+                    // more of what is held on it, so everything on it is let
+                    // go. One that was not held is nothing let go.
+                    PadEvent::Removed | PadEvent::Exit => {
+                        listing_changed |= matches!(event, PadEvent::Removed);
+                        let first = pad_offset(manager.pads(), pad);
+                        let most = pad.total_buttons.min(super::buttons::PAD_MOST as u32);
+                        for index in first..first.saturating_add(most) {
+                            raw.push(Raw::Pad { index, pressed: false });
+                        }
+                    }
+                    PadEvent::Group { .. } | PadEvent::Enter { .. } => {}
+                },
             }
         }
+        // Every time and not only when the listing changes: a pad unplugged
+        // is still listed until the next time it is asked.
+        let buttons: u32 = self.manager.pads().iter().map(|pad| pad.total_buttons).sum();
+        self.tablet.seat_pads(buttons);
         if listing_changed {
             let listing = self.listing();
             let names: Vec<&str> = listing.iter().map(|device| device.name.as_str()).collect();
             log::info!(
-                "pen: the compositor lists {} tablet(s) [{}] and {} tool(s)",
+                "pen: the compositor lists {} tablet(s) [{}], {} tool(s) and {} pad(s) with {} \
+                 button(s)",
                 listing.len(),
                 names.join(", "),
                 self.manager.tools().len(),
+                self.manager.pads().len(),
+                buttons,
             );
             self.tablet.seat_lists(listing);
         }
@@ -129,6 +157,16 @@ impl Seat {
             })
             .collect()
     }
+}
+
+/// Where a pad's first button is counted from: after every button of the
+/// pads listed ahead of it. A tablet has one pad, as a rule, and then this is
+/// nothing; one that has two counts the second's buttons on from the first's.
+fn pad_offset(pads: &[octotablet::pad::Pad], pad: &octotablet::pad::Pad) -> u32 {
+    pads.iter()
+        .take_while(|listed| !std::ptr::eq(*listed, pad))
+        .map(|listed| listed.total_buttons)
+        .sum()
 }
 
 /// Ask the compositor what it offers, and refuse what would end the process.

@@ -833,9 +833,18 @@ and no group is needed. A window that asks is no longer sent a mouse for the
 pen, on any compositor, so the pen is made a pointer for the whole interface
 by a widget around it: buttons, sliders and menus take a pen as they take a
 mouse, the lower button on the barrel is the right button and the upper the
-middle. Every sample keeps its own pressure through to the stamp it lays,
-several to a frame. This also makes the pen work at all under GNOME, which
-turns a pen into a mouse for no window.
+middle, to start with. Every sample keeps its own pressure through to the
+stamp it lays, several to a frame. This also makes the pen work at all under
+GNOME, which turns a pen into a mouse for no window.
+
+What each of the pen's buttons does, and each of the tablet's own buttons
+that the compositor reports, is chosen in Preferences (`src/pen/buttons.rs`,
+`src/app/pen_buttons.rs`, issue 222): the right or the middle button,
+nothing, one of the presses a SpaceMouse button can be, or smoothing or
+carving while it is held. With Preferences open a press lights the button's
+row and does nothing else. The choice is kept in `pen.conf` in the settings
+directory. Under X11, Windows and macOS the pen's buttons are still the
+system's.
 
 **Under X11, from the kernel** (`src/tablet.rs`). The X server makes the pen a
 mouse itself, and the pressure is read straight from evdev: a stylus is any

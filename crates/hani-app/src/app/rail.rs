@@ -135,7 +135,8 @@ impl Hani {
     /// The rail itself.
     pub(super) fn rail(&self) -> Element<'_, Message> {
         let lit = self.rail_lit();
-        let smoothing = self.shift;
+        // Shift, or a pen's button set to smooth. See `app/pen_buttons.rs`.
+        let smoothing = self.smoothing();
         let button_of = |which: Rail| {
             let on = lit == which;
             let (name, word, tip): (IconName, &'static str, &'static str) = match which {
