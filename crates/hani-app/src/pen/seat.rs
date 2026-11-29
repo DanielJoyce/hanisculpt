@@ -123,7 +123,7 @@ impl Seat {
             let names: Vec<&str> = listing.iter().map(|device| device.name.as_str()).collect();
             log::info!(
                 "pen: the compositor lists {} tablet(s) [{}], {} tool(s) and {} pad(s) with {} \
-                 button(s)",
+                 buttons between them",
                 listing.len(),
                 names.join(", "),
                 self.manager.tools().len(),
