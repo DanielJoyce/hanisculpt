@@ -3062,6 +3062,23 @@ the charts, and the cost mended.
 - Two floods a closing settle ties by order, and a mirrored drybrush stroke
   matches its twin in 551 voxels of 662 (674 of 722 with one); the test
   holds it to four in five.
+- How far the depth is out, read against the true answer on the floor of
+  a square trench (5 widths, 4 depths, 27 radii, 7 points, a 0.125 mm
+  field, and 2000 random cases): within 0.85 of the node spacing, under,
+  for a ball that nearly fits (0.937); within 0.59 elsewhere, the most
+  under on the floor
+  near a wall (a 1 mm ball resting on the lips of a trench 1.2 mm wide
+  and 0.5 deep read 0.23 mm shut 0.12 mm from the wall, where 0.38 is
+  true), so a wash pools less there than it should. Within five percent of a ball
+  that just fits between square lips the ball's centres under the lips are
+  a spike narrower than a node, whose tip the lattice misses, and the
+  floor reads deeper than it is by up to 1.15 of the spacing (0.49 mm
+  read at the fit itself, where 0 or 0.2 is true).
+  Found when CI ran a property in 9 cases that local runs had not: the
+  level's normal had been read at the lower end of the edge it crosses,
+  so a mirror image read 0.076 mm shut against 0.004 at the foot of a
+  wall; it is read at both ends now, blended, and mirror images read the
+  same to the bit but at a tie under the lips (0.22 of the spacing).
 - Gravity, which was out of scope.
 
 ---

@@ -427,9 +427,24 @@ impl Far {
                         // the level round the edge is a cylinder, and a
                         // drybrush of 2 mm found nothing on the edge of a
                         // cube.
-                        let normal = self
-                            .gradient(at, within)
-                            .unwrap_or_else(|| self.seeds[self.nearest[at][index] as usize].normal);
+                        //
+                        // Read at both ends of the edge and blended by where
+                        // the crossing is along it, not at the lower end
+                        // alone: a mirror image's edge runs the other way,
+                        // and its crossing took the other end's gradient.
+                        // At the foot of a wall, where the level turns its
+                        // corner, the two ends face 40 degrees apart, and a
+                        // point 0.16 mm from the wall under a ball of 0.38
+                        // read 0.076 mm shut on one side and 0.004 on its
+                        // mirror (0.053 is true), measured
+                        // (`mirror_images_agree`).
+                        let low = self.gradient(at, within);
+                        let high = self.gradient(block, unlocal(other));
+                        let normal = match (low, high) {
+                            (Some(low), Some(high)) => low.lerp(high, t).try_normalize(),
+                            (low, high) => low.or(high),
+                        }
+                        .unwrap_or_else(|| self.seeds[self.nearest[at][index] as usize].normal);
                         out.push(Seed { at: at_mm, normal });
                     }
                 }

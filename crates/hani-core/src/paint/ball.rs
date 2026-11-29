@@ -1453,9 +1453,39 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
 
-        /// What reaches the floor of a trench never rises as the ball
-        /// grows: a larger ball is held off at least as far. And it is
-        /// continuous in the radius, across a change of lattice.
+        /// What reaches the floor of a trench is what is true, to within
+        /// the node spacing at the radius read, and so never rises as the
+        /// ball grows and is continuous in the radius, across a change of
+        /// lattice, to within two spacings (arithmetic). The true answer is
+        /// [`floor_shut`]'s.
+        ///
+        /// A spacing: the lattice finds a ball's centres to within a node,
+        /// and no more is claimed. Measured against the true answer over 5
+        /// widths, 4 depths, 27 radii and 7 points of the floor: 0.59 at
+        /// the most, under, on the floor near a wall under a ball resting
+        /// on the lips (a 1 mm ball in a trench 1.2 mm wide and 0.5 deep
+        /// read 0.23 mm shut 0.12 mm from the wall, where 0.38 is true);
+        /// and at 2000 cases 0.85, under, for a ball of 1.48 mm on the lips
+        /// of a trench 2.77 wide, 0.40 mm from the wall (0.40 read, 0.61
+        /// true), where the ball nearly fits (0.937 of the half width over
+        /// the radius) and three quarters had been asked. Until
+        /// 2026-11-28 this test held a larger ball to read no less than a
+        /// tenth of the radius less, and two percent more radius to move
+        /// the answer an eighth of the radius at most; at 2000 cases both
+        /// failed where the lattice is within a third of the spacing of
+        /// the truth but out on opposite sides (0.083 mm then 0.018 for
+        /// balls of 0.31 and 0.34 mm, where 0.044 and 0.054 are true; and
+        /// 0.575 then 0.744 for balls of 1.0 and 1.044, where 0.539 and
+        /// 0.637 are).
+        ///
+        /// Not where the ball just fits the trench, told by the radius read
+        /// (the asked one taken to a sixteenth of an octave, `quantised`):
+        /// from 0.95 to 1.06 of the half width over the radius. There the
+        /// answer itself leaps from the floor to the depth under the lips,
+        /// and a ball a hair too large to drop in has its centres in a
+        /// spike under the lips narrower than a node, which the lattice
+        /// reads short: out by 0.76 of the spacing at 0.958 (a 1.044 mm ball
+        /// in a 2 mm trench) and 1.15 at the fit itself, measured.
         #[test]
         fn a_larger_ball_is_never_nearer_the_floor(
             width in 0.6f32..3.0,
@@ -1463,48 +1493,88 @@ mod tests {
             across in -0.4f32..0.4,
             radius in 0.25f32..2.5,
         ) {
-            let volume = trench(0.125, width, depth);
+            let voxel = 0.125;
+            let volume = trench(voxel, width, depth);
             let (at, _) = on_surface(&volume, Vec3::new(across * width, -depth, 0.0));
-            let read = |radius: f32| volume.relief(radius).rolled(at, radius).shut_mm;
-            let (a, b) = (read(radius), read(radius * 1.1));
-            // To within what the lattice reads (see below): over a trench
-            // with square lips the distance has a crest that the lattice
-            // reads by a line under it, up to a tenth of the radius out.
-            prop_assert!(b >= a - (0.03 + 0.1 * radius), "{a} at {radius} then {b}");
-            // Continuous, to within what the lattice reads a ball's centres
-            // to: two percent more radius moves the answer by an eighth of
-            // the radius at most. (In a corner a ball rounds, the centres
-            // nearest a point are read by their tangent planes, a fillet
-            // curves off them, and the answer is up to a twentieth of the
-            // radius out either way, measured; two balls a step of the
-            // radius apart can fall either side.)
-            // Not where the ball just fits the trench: there the answer
-            // itself leaps from the floor to the depth under the lips, and
-            // the lattice reads where it fits to about a percent (a ball of
-            // 0.7225 mm in a trench of 1.43 read the floor, measured).
-            let fits = width * 0.5 / radius;
-            if !(0.96..1.06).contains(&fits) {
-                let c = read(radius * 1.02);
-                prop_assert!((c - a).abs() < 0.03 + radius * 0.125, "{a} then {c}");
+            for radius in [radius, radius * 1.02, radius * 1.1] {
+                let held = quantised(radius);
+                let fits = width * 0.5 / held;
+                if (0.95..1.06).contains(&fits) {
+                    continue;
+                }
+                let spacing = spacing_of(voxel, lattice_for(voxel, held));
+                let read = volume.relief(radius).rolled(at, radius).shut_mm;
+                let truth = floor_shut(voxel, width, depth, at.x, held);
+                prop_assert!(
+                    (read - truth).abs() < spacing,
+                    "{read} where {truth} is true, a ball of {held} on a lattice of {spacing}"
+                );
             }
         }
 
-        /// A mirror image reads the same, to within six hundredths of a
-        /// millimetre: the lattice is symmetric about the trench, and the flood
-        /// settles a tie between two points as near by which came first (0.056
-        /// mm apart was found, by the floor of a crease). The
-        /// trench and its mirror across its own middle, at mirrored points.
+        /// A mirror image reads the same, to within a quarter of the node
+        /// spacing less a hair (0.24 of it: 0.03 mm for a ball under a
+        /// millimetre on this 0.125 mm field, 0.06 to two). The lattice is
+        /// symmetric about the trench, and the reading is too but for one
+        /// thing: the flood settles a tie between two centres as near a node
+        /// by which came first. Measured over 48 radii from 0.25 to 2 mm and
+        /// 46 points from the middle to 0.1 mm from the wall: every mirror
+        /// image read the same to the bit, but for a ball of 1.044 mm, a hair
+        /// too large to drop in, whose centres from the two lips meet under
+        /// the middle and tie there: 0.224 of the spacing (0.056 mm) at the
+        /// most. Until 2026-11-28 the level's normal was read at the lower
+        /// end of the edge it crosses, which a mirror image's edge runs the
+        /// other way from: a point 0.16 mm from the wall under a ball of
+        /// 0.38 mm read 0.076 mm shut and its mirror 0.004 (0.053 is true),
+        /// and both read 0.029 since. The trench and its mirror across its
+        /// own middle, at mirrored points.
         #[test]
         fn mirror_images_agree(across in 0.0f32..0.9, radius in 0.25f32..2.0) {
-            let volume = trench(0.125, 2.0, 1.2);
+            let voxel = 0.125;
+            let volume = trench(voxel, 2.0, 1.2);
             let relief = volume.relief(radius);
+            let spacing = spacing_of(voxel, lattice_for(voxel, quantised(radius)));
             let here = on_surface(&volume, Vec3::new(across, -1.2, 0.0));
             let there = on_surface(&volume, Vec3::new(-across, -1.2, 0.0));
             let a = relief.rolled(here.0, radius);
             let b = relief.rolled(there.0, radius);
-            prop_assert!((a.shut_mm - b.shut_mm).abs() < 0.06, "{a:?} and {b:?}");
-            prop_assert!((a.convex - b.convex).abs() < 0.06, "{a:?} and {b:?}");
+            let apart = 0.24 * spacing;
+            prop_assert!((a.shut_mm - b.shut_mm).abs() < apart, "{a:?} and {b:?}");
+            prop_assert!((a.convex - b.convex).abs() < apart, "{a:?} and {b:?}");
         }
+    }
+
+    /// What a ball of `radius` reads shut at the point of the floor of
+    /// [`trench`] `across` mm from its middle, truly: how far the nearest
+    /// place its centre can be is from the point, less the radius, held to
+    /// 0..radius and less the slack, as [`Relief::rolled`] reads it. The
+    /// centres' lowest place over each x is the floor's offset where the
+    /// ball fits between the walls, the lips' circles where it does not,
+    /// and the top's offset beside the trench; the nearest of them is
+    /// found by walking x a forty-thousandth of the span at a time.
+    fn floor_shut(voxel: f32, width: f32, depth: f32, across: f32, radius: f32) -> f32 {
+        let half = width * 0.5;
+        let lowest = |x: f32| -> f32 {
+            let out = x.abs();
+            if out >= half {
+                return radius;
+            }
+            let floor = -depth + radius;
+            if out <= half - radius {
+                return floor;
+            }
+            let lip = (radius * radius - (half - out) * (half - out)).max(0.0).sqrt();
+            floor.max(lip)
+        };
+        let steps = 40_000;
+        let (from, to) = (-half - radius, half + radius);
+        let nearest = (0..=steps)
+            .map(|step| {
+                let x = from + (to - from) * step as f32 / steps as f32;
+                (Vec3::new(x, lowest(x), 0.0) - Vec3::new(across, -depth, 0.0)).length()
+            })
+            .fold(f32::INFINITY, f32::min);
+        ((nearest - radius).clamp(0.0, radius) - FLAT_SLACK * voxel).max(0.0)
     }
 
     #[test]
