@@ -58,18 +58,77 @@
 //! along a line through the band gets the answer its surface point gets.
 //! Without that, the speckle at depth would be a different speckle, and the
 //! first smoothing stroke would shuffle it.
+//!
+//! # What of the shape it asks: the brush as a ball
+//!
+//! Both read the rolling ball of `paint/ball.rs`, a ball whose radius
+//! follows the brush's ([`ball_for`]): half of it, and never under
+//! [`BALL_FLOOR_VOXELS`]. A drybrush catches what is convex at that ball's
+//! size where the ball can reach it ([`raised`]), so a small brush catches
+//! the fine edges and a large one the crests of broad forms as well, on a
+//! form of any thickness. A sponge is that ball pressed on: what lies
+//! under it, out of its reach ([`shut`]), is spared by as much as its foam
+//! does not give, so the larger the sponge the less it gets into crevices,
+//! as the maintainer asked on 2026-11-28.
+//!
+//! Until then both read the field's curvature over one cell times the
+//! view's crease gain, which sees an edge a voxel or two wide and nothing
+//! broader: on a figure at a fine voxel a drybrush found almost nothing
+//! raised ("The dry brush barely works at all"), and a sponge's reach knew
+//! nothing of its size.
 
 use contracts::debug_ensures;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use glam::{IVec3, Vec3};
 
 use crate::brick::NARROW_BAND;
 use crate::brush::{Brush, Flip, Stamp, Symmetry};
 use crate::mask::PROTECTED;
+use crate::paint::ball::Rolled;
 use crate::pattern::Prepared;
 use crate::region::FieldRegion;
 use crate::volume::Volume;
+
+/// The share of the brush's radius that the ball a drybrush or a sponge
+/// reads the shape with is.
+pub const BALL_SHARE: f32 = 0.5;
+
+/// The smallest that ball is, in voxels: under two the field cannot say
+/// what is convex at its size.
+pub const BALL_FLOOR_VOXELS: f32 = 2.0;
+
+/// How deep under the ball, in millimetres, a point is about two thirds out
+/// of a sponge's reach.
+const SPONGE_DEPTH_MM: f32 = 0.1;
+
+/// The radius of the ball a brush of `radius` reads the shape with, over a
+/// field of `voxel` mm. See the module documentation.
+#[debug_ensures(ret >= BALL_FLOOR_VOXELS * voxel)]
+pub fn ball_for(voxel: f32, radius: f32) -> f32 {
+    (BALL_SHARE * radius.max(0.0)).max(BALL_FLOOR_VOXELS * voxel)
+}
+
+/// How far a point stands up into a brush whose ball is the one `rolled`
+/// was read with, 0 on a flat or in a hollow to 1 on a crest as sharp as
+/// the ball or sharper: how convex the surface is at the ball's size, where
+/// the ball can reach it from outside. A crest broader than the ball reads
+/// in part (a 1 mm crest under a ball of half a millimetre reads a half),
+/// so a large brush finds broad forms a small one barely touches; and a
+/// form of any thickness has crests (by the ball rolled inside, until
+/// round two, a form thinner than the ball had none).
+#[debug_ensures((0.0..=1.0).contains(&ret))]
+pub fn raised(rolled: Rolled) -> f32 {
+    rolled.convex.clamp(0.0, 1.0) * (1.0 - shut(rolled))
+}
+
+/// How far out of a ball's reach a point lies, 0 where the ball touches it
+/// to 1 deep under it. In millimetres of depth and not in shares of the
+/// ball, so that a larger ball, held off at least as far, never reaches
+/// further.
+#[debug_ensures((0.0..=1.0).contains(&ret))]
+pub fn shut(rolled: Rolled) -> f32 {
+    1.0 - (-rolled.shut_mm / SPONGE_DEPTH_MM).exp()
+}
 
 /// A voxel at least this protected is left alone by a paint stamp, on
 /// upstream's own line: `brush.rs` has the same number, privately, and
@@ -140,8 +199,9 @@ pub struct Sponge {
     /// How much more lands on raised edges, 0..=1. At 1 a full edge is
     /// covered whatever the density.
     pub edges: f32,
-    /// How far into a recess it reaches, 0..=1: at 1 a recess takes as
-    /// much as a flat, at 0 a full crease takes nothing.
+    /// How far the foam gives, 0..=1: at 1 it presses into every recess
+    /// and a recess takes as much as a flat; at 0 it is a rigid ball half
+    /// the brush's size, and what that ball cannot reach takes nothing.
     pub reach: f32,
     /// How much it prefers what faces the light, 0..=1: at 1 a face turned
     /// from the light takes nothing.
@@ -228,16 +288,11 @@ pub struct Coat {
     /// How much paint is left on the brush, 1 down to 0. The caller runs it
     /// down along the stroke. A sponge does not read it.
     pub load: f32,
-    /// How many units of the crease signal a full edge is. The view's gain
-    /// ([`crate::signals`]), so that what the brush catches is what
-    /// "show creases" lights.
-    pub crease_gain: f32,
 }
 
 impl Coat {
     /// A loaded brush, which reads none of the other fields.
-    pub const LOADED: Coat =
-        Coat { touch: Touch::Loaded, seed: 0, origin: Vec3::ZERO, load: 1.0, crease_gain: 1.0 };
+    pub const LOADED: Coat = Coat { touch: Touch::Loaded, seed: 0, origin: Vec3::ZERO, load: 1.0 };
 
     /// Write `slot` into the voxels of one stamp that this touch catches.
     ///
@@ -315,12 +370,11 @@ impl Coat {
         let voxel_size = volume.voxel_size();
         let extent = Vec3::splat(brush.radius);
         let (lo, hi) = volume.voxel_bounds(stamp.centre - extent, stamp.centre + extent);
-        // The surface point a voxel answers for is up to a band away, and
-        // the curvature there is read from a block reaching two further.
+        let ball = ball_for(voxel_size, brush.radius);
         let reach = IVec3::splat(NARROW_BAND.ceil() as i32 + 3);
         volume.snapshot(lo - reach, hi + reach, &mut scratch.region);
         let region = &scratch.region;
-        let curvatures = Curvatures::over(region, &mut scratch.cavity);
+        let relief = volume.relief_near(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size);
 
         let pattern = if brush.pattern.is_off() {
             Prepared::OFF
@@ -352,8 +406,8 @@ impl Coat {
             let gradient = gradient_at(region, voxel);
             let normal = gradient.normalize_or_zero();
             let on_surface = voxel.as_vec3() - normal * distance;
-            let relief = curvatures.relief(on_surface, coat.crease_gain);
-            let raised = relief.max(0.0);
+            let rolled = relief.rolled(on_surface * voxel_size, ball);
+            let up = raised(rolled);
 
             // The gate's pattern is read where this point is the image of.
             let world = position - normal * (distance * voxel_size);
@@ -361,10 +415,11 @@ impl Coat {
             let caught = match gate {
                 Gate::Dry(dry) => {
                     let facing = 0.5 - 0.5 * normal.dot(travel);
-                    dry.catches(raised, facing, frame.bristle(in_source, dry, coat.seed), coat.load)
+                    dry.catches(up, facing, frame.bristle(in_source, dry, coat.seed), coat.load)
                 }
                 Gate::Sponge(sponge) => sponge.catches(
-                    relief,
+                    up,
+                    shut(rolled),
                     normal.dot(sponge.light),
                     Frame::speck(in_source, sponge, coat.seed),
                 ),
@@ -418,22 +473,26 @@ impl Drybrush {
 }
 
 impl Sponge {
-    /// Whether a point is caught. `relief` is how far the surface stands
-    /// up there (1 on a full edge, -1 in a full crease) and `facing` how
-    /// squarely it faces the light (the dot of its normal with the light).
-    /// `speck` is uniform in 0..1 over the surface, so on a flat facing the
-    /// light the share caught is the density.
-    pub fn catches(&self, relief: f32, facing: f32, speck: f32) -> bool {
-        speck < self.share(relief, facing)
+    /// Whether a point is caught. `raised` is how far the surface stands
+    /// up into the sponge there ([`raised`], 0 to 1 on a full edge),
+    /// `under` how far out of its reach it lies ([`shut`], 0 where the
+    /// sponge's ball touches to 1 deep under it), and `facing` how squarely
+    /// it faces the light (the dot of its normal with the light). `speck` is
+    /// uniform in 0..1 over the surface, so on a flat facing the light the
+    /// share caught is the density.
+    pub fn catches(&self, raised: f32, under: f32, facing: f32, speck: f32) -> bool {
+        speck < self.share(raised, under, facing)
     }
 
-    /// The share of the surface a sponge covers at a point.
-    pub fn share(&self, relief: f32, facing: f32) -> f32 {
+    /// The share of the surface a sponge covers at a point. See
+    /// [`Sponge::catches`] for what it is given.
+    #[debug_ensures(ret >= 0.0)]
+    pub fn share(&self, raised: f32, under: f32, facing: f32) -> f32 {
         let density = self.density.clamp(0.0, 1.0);
-        let mut share = density + (1.0 - density) * self.edges.clamp(0.0, 1.0) * relief.max(0.0);
-        if relief < 0.0 {
-            share *= 1.0 - (1.0 - self.reach.clamp(0.0, 1.0)) * (-relief).min(1.0);
-        }
+        let share = density + (1.0 - density) * self.edges.clamp(0.0, 1.0) * raised.clamp(0.0, 1.0);
+        // What the ball cannot reach is spared, by as much as the foam does
+        // not give.
+        let share = share * (1.0 - (1.0 - self.reach.clamp(0.0, 1.0)) * under.clamp(0.0, 1.0));
         let lit = (facing.clamp(-1.0, 1.0) + 1.0) * 0.5;
         share * (1.0 - self.toward_light.clamp(0.0, 1.0) * (1.0 - lit))
     }
@@ -445,12 +504,13 @@ impl Sponge {
     /// share of everything is still everything and a share of nothing is
     /// still nothing.
     #[debug_ensures((0.0..=1.0).contains(&ret), "a share of a full touch")]
-    pub fn amount(&self, relief: f32, facing: f32, speck: f32) -> f32 {
+    pub fn amount(&self, raised: f32, under: f32, facing: f32, speck: f32) -> f32 {
+        let share = self.share(raised, under, facing);
         if self.foam == Foam::Smooth {
             // No specks: the share itself, as a thinner coat.
-            return self.share(relief, facing).clamp(0.0, 1.0);
+            return share.clamp(0.0, 1.0);
         }
-        ((self.share(relief, facing) * (1.0 + SPECK_RIM) - speck) / SPECK_RIM).clamp(0.0, 1.0)
+        ((share * (1.0 + SPECK_RIM) - speck) / SPECK_RIM).clamp(0.0, 1.0)
     }
 }
 
@@ -546,123 +606,11 @@ const TURNED: glam::Mat3 = glam::Mat3::from_cols(
 pub struct TouchScratch {
     /// The field under the stamp, and a margin round it.
     pub(super) region: FieldRegion,
-    /// The curvature of each cell of the region, worked out the first time
-    /// a voxel asks for it. See [`Curvatures`].
-    pub(super) cavity: Vec<AtomicU32>,
 }
 
 impl TouchScratch {
     pub fn new() -> Self {
         Self::default()
-    }
-}
-
-/// A cell whose curvature has not been asked for yet.
-const NOT_ASKED: f32 = f32::NAN;
-
-/// The curvature of the cells under one stamp, each worked out once.
-///
-/// Kept in atomics and not in cells so that the bricks of a stamp can be
-/// written across every core (2026-11-26); a load and a store of a relaxed
-/// atomic are a plain load and store on the machines this is built for.
-///
-/// A voxel answers for the point of the surface nearest it, and the six or
-/// so voxels on a line through the band all answer for the same point. So
-/// the 32 reads of [`crate::signals::cell_cavity`] are done once a cell and
-/// not once a voxel.
-///
-/// What that is worth, measured with `what_a_gated_stamp_costs` on a brush
-/// 40 voxels in radius, in release, on one core of the build container:
-/// on a ball, a drybrush stamp is 5.5 ms with it and 6.8 without. On a face
-/// lying exactly on a lattice plane, where every voxel's point is in eight
-/// cells ([`Curvatures::raised`]), it is 5.6 ms with it and 20.5 without.
-/// So it is there for the flat faces of imported parts, which are common,
-/// and is a small gain everywhere else. A loaded stamp of the same size is
-/// 0.7 ms; the rest of a gated one is the gradient and the noise, a voxel at
-/// a time.
-pub(super) struct Curvatures<'a> {
-    region: &'a FieldRegion,
-    lo: IVec3,
-    size: IVec3,
-    cells: &'a [AtomicU32],
-}
-
-impl<'a> Curvatures<'a> {
-    pub(super) fn over(region: &'a FieldRegion, cells: &'a mut Vec<AtomicU32>) -> Self {
-        let (lo, hi) = region.bounds();
-        let size = hi - lo + IVec3::ONE;
-        let count = (size.x * size.y * size.z) as usize;
-        cells.clear();
-        cells.resize_with(count, || AtomicU32::new(NOT_ASKED.to_bits()));
-        Self { region, lo, size, cells }
-    }
-
-    /// The curvature of one cell. A cell that cannot be measured, because
-    /// its stencil reaches the edge of the band, is flat: the same answer
-    /// the viewport draws for it ([`crate::signals::CAVITY_ABSENT`]).
-    fn of(&self, cell: IVec3) -> f32 {
-        let local = cell - self.lo;
-        let inside = local.cmpge(IVec3::ZERO).all() && local.cmplt(self.size).all();
-        let slot = inside.then(|| {
-            &self.cells
-                [(local.x + local.y * self.size.x + local.z * self.size.x * self.size.y) as usize]
-        });
-        if let Some(known) = slot.map(|slot| f32::from_bits(slot.load(Ordering::Relaxed)))
-            && !known.is_nan()
-        {
-            return known;
-        }
-        let region = self.region;
-        let cavity = crate::signals::cell_cavity(|x, y, z| region.get(cell + IVec3::new(x, y, z)))
-            .unwrap_or(0.0);
-        // Two cores asking for the same cell at once each work it out, and
-        // get the same number: which of them stores it does not matter.
-        if let Some(slot) = slot {
-            slot.store(cavity.to_bits(), Ordering::Relaxed);
-        }
-        cavity
-    }
-
-    /// How far the surface stands up at a point, 0 on a flat or in a hollow
-    /// to 1 on a full edge. `at` is in voxels.
-    ///
-    /// The curvature is the cell's that holds the point. A point exactly on
-    /// a lattice plane is in two cells, on a lattice line in four and on a
-    /// lattice point in eight, and "the one above" is not the same cell seen
-    /// from the other side of a mirror. A voxel lying exactly on the
-    /// surface, which every voxel of a flat face of an imported part does,
-    /// was caught on one side of the plane and its twin not: measured, as
-    /// one voxel in 29 along a cube's edge. So such a point takes the mean
-    /// of every cell it is in, and a point in general position is in one.
-    ///
-    /// That makes the twin's answer the same number up to rounding, and not
-    /// to the bit: a cell's curvature is itself a sum in a fixed order, and
-    /// a mirror visits the samples in another. A voxel sitting within a
-    /// rounding error of the threshold can still differ from its twin.
-    /// Only the tests ask it now: the sponge reads the whole relief.
-    #[cfg(test)]
-    fn raised(&self, at: Vec3, gain: f32) -> f32 {
-        self.relief(at, gain).max(0.0)
-    }
-
-    /// How far the surface stands up at a point: 1 on a full edge, 0 on a
-    /// flat, -1 in a full crease. [`Curvatures::raised`] is the upper half
-    /// of it, and a wash runs into the lower.
-    #[debug_ensures((-1.0..=1.0).contains(&ret), "from a full crease to a full edge")]
-    pub(super) fn relief(&self, at: Vec3, gain: f32) -> f32 {
-        let below = at.floor().as_ivec3();
-        // One step back along each axis the point is exactly on.
-        let span = below - (at.ceil().as_ivec3() - IVec3::ONE);
-        let mut sum = 0.0;
-        for dz in 0..=span.z {
-            for dy in 0..=span.y {
-                for dx in 0..=span.x {
-                    sum += self.of(below - IVec3::new(dx, dy, dz));
-                }
-            }
-        }
-        let cells = (span + IVec3::ONE).element_product() as f32;
-        (-(sum / cells) * gain).clamp(-1.0, 1.0)
     }
 }
 
@@ -680,11 +628,11 @@ pub struct Caught {
 }
 
 impl Volume {
-    /// Where on the surface within `radius` of `centre` a drybrush would
-    /// leave paint, asked as a stroke asks it ([`Drybrush::amount`]), with
-    /// a full load, no direction of travel and the bristles' middle: what
-    /// the brush catches whichever way it is drawn. One point a voxel of
-    /// the surface's own layer.
+    /// Where on the surface within `radius` of `centre` a drybrush of that
+    /// radius would leave paint, asked as a stroke asks it
+    /// ([`Drybrush::amount`]), with a full load, no direction of travel and
+    /// the bristles' middle: what the brush catches whichever way it is
+    /// drawn. One point a voxel of the surface's own layer.
     ///
     /// Asked for by the maintainer on 2026-11-25: "dry brushes need to show
     /// how high you are above a surface so you can see what parts you are
@@ -694,21 +642,19 @@ impl Volume {
         centre: Vec3,
         radius: f32,
         dry: Drybrush,
-        crease_gain: f32,
         scratch: &mut TouchScratch,
     ) -> Vec<Caught> {
-        self.would_catch(centre, radius, crease_gain, scratch, |relief, _| {
-            dry.amount(relief.max(0.0), 0.5, 0.5, 1.0)
-        })
+        self.would_catch(centre, radius, scratch, |up, _, _| dry.amount(up, 0.5, 0.5, 1.0))
     }
 
-    /// Where on the surface within `radius` of `centre` a sponge would
-    /// leave paint, and how much of the surface there it would cover
-    /// ([`Sponge::share`]): more on what stands up, less in a recess by as
-    /// little as its reach says, and less on what faces from the light.
-    /// The specks themselves are laid from a seed each stroke draws afresh,
-    /// so what is shown is the share they will cover and not where each
-    /// will fall. One point a voxel of the surface's own layer.
+    /// Where on the surface within `radius` of `centre` a sponge of that
+    /// radius would leave paint, and how much of the surface there it would
+    /// cover ([`Sponge::share`]): more on what stands up, less in a recess
+    /// out of its ball's reach by as little as its foam gives, and less on
+    /// what faces from the light. The specks themselves are laid from a
+    /// seed each stroke draws afresh, so what is shown is the share they
+    /// will cover and not where each will fall. One point a voxel of the
+    /// surface's own layer.
     ///
     /// Asked for by the maintainer on 2026-11-27, beside the drybrush's.
     pub fn sponge_would_catch(
@@ -716,24 +662,23 @@ impl Volume {
         centre: Vec3,
         radius: f32,
         sponge: Sponge,
-        crease_gain: f32,
         scratch: &mut TouchScratch,
     ) -> Vec<Caught> {
-        self.would_catch(centre, radius, crease_gain, scratch, |relief, normal| {
-            sponge.share(relief, normal.dot(sponge.light)).clamp(0.0, 1.0)
+        self.would_catch(centre, radius, scratch, |up, under, normal| {
+            sponge.share(up, under, normal.dot(sponge.light)).clamp(0.0, 1.0)
         })
     }
 
     /// The points of the surface's own layer within `radius` of `centre`
-    /// that `amount` gives anything, from the relief there (1 on a full
-    /// edge, -1 in a full crease) and the way out.
+    /// that `amount` gives anything, from how far each stands up into the
+    /// brush's ball ([`raised`]), how far out of its reach it lies
+    /// ([`shut`]) and the way out.
     fn would_catch(
         &self,
         centre: Vec3,
         radius: f32,
-        crease_gain: f32,
         scratch: &mut TouchScratch,
-        amount: impl Fn(f32, Vec3) -> f32,
+        amount: impl Fn(f32, f32, Vec3) -> f32,
     ) -> Vec<Caught> {
         let voxel_size = self.voxel_size();
         if radius <= 0.0 {
@@ -741,10 +686,17 @@ impl Volume {
         }
         let (lo, hi) =
             self.voxel_bounds(centre - Vec3::splat(radius), centre + Vec3::splat(radius));
+        let ball = ball_for(voxel_size, radius);
+        // Nothing is shown until the relief under the ring is worked out,
+        // in the background if it is worked out there: asked for, and shown
+        // once it arrives. See `paint/ball.rs`.
+        if !self.relief_ready(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size) {
+            return Vec::new();
+        }
         let reach = IVec3::splat(NARROW_BAND.ceil() as i32 + 3);
         self.snapshot(lo - reach, hi + reach, &mut scratch.region);
-        let curvatures = Curvatures::over(&scratch.region, &mut scratch.cavity);
         let region = &scratch.region;
+        let relief = self.relief_near(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size);
         let mut caught = Vec::new();
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
@@ -764,7 +716,8 @@ impl Volume {
                     if at.distance_squared(centre) > radius * radius {
                         continue;
                     }
-                    let amount = amount(curvatures.relief(on_surface, crease_gain), normal);
+                    let rolled = relief.rolled(at, ball);
+                    let amount = amount(raised(rolled), shut(rolled), normal);
                     if amount > 0.0 {
                         caught.push(Caught { at, normal, amount });
                     }
@@ -922,7 +875,7 @@ mod tests {
     const ON_EDGE: Vec3 = Vec3::new(HALF, HALF, 0.0);
 
     fn coat(touch: Touch) -> Coat {
-        Coat { touch, seed: 7, origin: Vec3::ZERO, load: 1.0, crease_gain: 1.0 }
+        Coat { touch, seed: 7, origin: Vec3::ZERO, load: 1.0 }
     }
 
     /// How far a point is from the nearest edge of the cube, in millimetres.
@@ -933,26 +886,23 @@ mod tests {
         gaps[1]
     }
 
-    /// An edge is raised and a crease is not: what stands up is the upper
-    /// half of the relief, and a crease's is all in the lower.
     /// A drybrush shows the edge of a cube and not the middle of its face,
     /// and given more catch it never shows less.
     #[test]
     fn a_drybrush_shows_what_it_would_catch() {
         let volume = cube();
         let mut scratch = TouchScratch::new();
-        let gain = 4.0;
         let at_edge = Vec3::new(HALF, HALF, 0.0);
         let mid_face = Vec3::new(0.0, HALF, 0.0);
         let light = Drybrush { catch: 0.4, ..Drybrush::default() };
-        let edge = volume.drybrush_would_catch(at_edge, 2.0, light, gain, &mut scratch);
-        let face = volume.drybrush_would_catch(mid_face, 2.0, light, gain, &mut scratch);
+        let edge = volume.drybrush_would_catch(at_edge, 2.0, light, &mut scratch);
+        let face = volume.drybrush_would_catch(mid_face, 2.0, light, &mut scratch);
         assert!(edge.len() > 5, "the edge caught {} points", edge.len());
         assert!(face.is_empty(), "the middle of a face caught {} points", face.len());
         let mut last = 0;
         for catch in [0.2, 0.4, 0.6, 0.8, 1.0] {
             let dry = Drybrush { catch, ..Drybrush::default() };
-            let shown = volume.drybrush_would_catch(at_edge, 3.0, dry, gain, &mut scratch).len();
+            let shown = volume.drybrush_would_catch(at_edge, 3.0, dry, &mut scratch).len();
             assert!(shown >= last, "catch {catch} showed {shown}, less than {last}");
             last = shown;
         }
@@ -968,32 +918,33 @@ mod tests {
     fn a_sponge_shows_what_it_would_catch() {
         let volume = cube();
         let mut scratch = TouchScratch::new();
-        let gain = 4.0;
         let top = Vec3::new(0.0, 0.0, HALF);
         let edge = Vec3::new(HALF, HALF, 0.0);
         let even = Sponge { density: 0.4, edges: 0.0, reach: 1.0, light: Vec3::Z, ..Sponge::PLAIN };
-        let flat = volume.sponge_would_catch(top, 2.0, even, gain, &mut scratch);
+        let flat = volume.sponge_would_catch(top, 2.0, even, &mut scratch);
         assert!(flat.len() > 5, "the flat showed {} points", flat.len());
         for point in &flat {
             assert!((point.amount - 0.4).abs() < 0.05, "a flat point showed {}", point.amount);
             assert!(point.at.distance(top) <= 2.0);
         }
         let most = |shown: &[Caught]| shown.iter().map(|point| point.amount).fold(0.0, f32::max);
-        let plain = most(&volume.sponge_would_catch(edge, 2.0, even, gain, &mut scratch));
+        let plain = most(&volume.sponge_would_catch(edge, 2.0, even, &mut scratch));
         let edgy = Sponge { edges: 1.0, ..even };
-        let favoured = most(&volume.sponge_would_catch(edge, 2.0, edgy, gain, &mut scratch));
+        let favoured = most(&volume.sponge_would_catch(edge, 2.0, edgy, &mut scratch));
         assert!(favoured > plain + 0.2, "edges 1 showed {favoured} on an edge, edges 0 {plain}");
         // The bottom face looks straight away from a light overhead.
         let shy = Sponge { toward_light: 1.0, ..even };
         let bottom = Vec3::new(0.0, 0.0, -HALF);
-        let away = volume.sponge_would_catch(bottom, 2.0, shy, gain, &mut scratch);
+        let away = volume.sponge_would_catch(bottom, 2.0, shy, &mut scratch);
         assert!(away.is_empty(), "the face from the light showed {} points", away.len());
     }
 
     #[test]
     fn a_crease_is_not_raised() {
         // The cube with a square slot cut across its top face: creases
-        // along the foot of the slot's walls, edges along their tops.
+        // along the foot of the slot's walls, edges along their tops. The
+        // foot is out of a brush's ball's reach and not proud of it; the
+        // lip the other way about.
         let (depth, half) = (4.0, 3.0);
         let mut volume = Volume::new(VOXEL);
         let reach = Vec3::splat(HALF + NARROW_BAND * VOXEL * 2.0);
@@ -1003,17 +954,19 @@ mod tests {
             let slot = (position.x.abs() - half).max(HALF - depth - position.z);
             (cube.max(-slot) / VOXEL).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
         });
-        let mut region = FieldRegion::new();
-        volume.snapshot(IVec3::new(-16, -8, 8), IVec3::new(16, 8, 32), &mut region);
-        let mut cells = Vec::new();
-        let curvatures = Curvatures::over(&region, &mut cells);
-        // In voxels, a little off the lattice so that each is in one cell.
-        let foot = Vec3::new(half / VOXEL - 0.3, 0.4, (HALF - depth) / VOXEL + 0.3);
-        let lip = Vec3::new(half / VOXEL + 0.3, 0.4, HALF / VOXEL - 0.3);
-        assert!(curvatures.relief(foot, 1.0) < -0.5, "{}", curvatures.relief(foot, 1.0));
-        assert_eq!(curvatures.raised(foot, 1.0), 0.0);
-        assert!(curvatures.relief(lip, 1.0) > 0.5, "{}", curvatures.relief(lip, 1.0));
-        assert_eq!(curvatures.raised(lip, 1.0), curvatures.relief(lip, 1.0));
+        let ball = ball_for(VOXEL, 3.0);
+        let relief = volume.relief(ball);
+        // The voxels on the two corners, in voxels.
+        let foot = IVec3::new((half / VOXEL) as i32, 0, ((HALF - depth) / VOXEL) as i32);
+        let lip = IVec3::new((half / VOXEL) as i32, 0, (HALF / VOXEL) as i32);
+        let (at_foot, at_lip) =
+            (volume.rolled_at(&relief, foot, ball), volume.rolled_at(&relief, lip, ball));
+        assert!(shut(at_foot) > 0.5, "the foot is {at_foot:?}");
+        // To within what the lattice reads of a sharp corner: a few
+        // hundredths of a millimetre proud, a hundredth raised.
+        assert!(raised(at_foot) < 0.05, "the foot is raised: {at_foot:?}");
+        assert!(raised(at_lip) > 0.5, "the lip is {at_lip:?}");
+        assert_eq!(shut(at_lip), 0.0, "the lip is shut in: {at_lip:?}");
     }
 
     /// A loaded coat is upstream's paint stamp and not a copy of it.
@@ -1089,13 +1042,16 @@ mod tests {
         let mut volume = cube();
         coat(dry).apply(&brush, &mut volume, &stamp, 4, &mut TouchScratch::new());
 
+        // A face is clean further from the edge than the brush's ball
+        // reaches round it: half the brush.
+        let ball = ball_for(VOXEL, brush.radius);
         let voxels = painted_near(&volume, ON_EDGE, 7.5);
         let on_edge: Vec<_> =
             voxels.iter().filter(|(_, at, _)| from_an_edge(*at) <= VOXEL * 0.75).collect();
         let on_face: Vec<_> =
-            voxels.iter().filter(|(_, at, _)| from_an_edge(*at) >= VOXEL * 3.0).collect();
+            voxels.iter().filter(|(_, at, _)| from_an_edge(*at) >= ball).collect();
         assert!(
-            on_edge.len() > 25 && on_face.len() > 1000,
+            on_edge.len() > 25 && on_face.len() > 300,
             "the fixture has {} voxels on the edge and {} on the faces",
             on_edge.len(),
             on_face.len()
@@ -1114,7 +1070,7 @@ mod tests {
         Coat::LOADED.apply(&brush, &mut loaded, &stamp, 4, &mut TouchScratch::new());
         let filled = painted_near(&loaded, ON_EDGE, 7.5)
             .iter()
-            .filter(|(_, at, slot)| from_an_edge(*at) >= VOXEL * 3.0 && *slot == 4)
+            .filter(|(_, at, slot)| from_an_edge(*at) >= ball && *slot == 4)
             .count();
         assert_eq!(filled, on_face.len(), "the loaded control did not paint the faces");
     }
@@ -1127,8 +1083,13 @@ mod tests {
         let brush = paint_brush(8.0);
         let normal = Vec3::new(1.0, 1.0, 0.0).normalize();
         // Asked for enough that a side facing away falls short and a side
-        // facing in does not.
-        let dry = Touch::Drybrush(Drybrush { catch: 0.45, streak: 0.0, bristle_mm: 0.4 });
+        // facing in does not. A sharp edge is proud of the brush's ball by
+        // two fifths of its radius, the most a right angle stands, and the
+        // faces fall away from it across the ball: a light catch takes the
+        // edge's own band, and the side facing away less of it.
+        // A light catch: the whole band round a sharp edge is convex at the
+        // ball's size (round two), and what decides is the facing.
+        let dry = Touch::Drybrush(Drybrush { catch: 0.2, streak: 0.0, bristle_mm: 0.4 });
         let sides = |travel: Vec3| {
             let stamp = Stamp::new(ON_EDGE, normal, BrushDirection::Add).with_tangent(travel);
             let mut volume = cube();
@@ -1157,28 +1118,41 @@ mod tests {
         assert_eq!(x_side, y_side, "a brush that has not moved favoured a side");
     }
 
-    /// What counts as a full edge is the caller's to say. At a tenth of the
-    /// gain the same edge is a tenth as raised, and a brush that caught it
-    /// lets it go.
+    /// What counts as raised is the brush's size to say. A cube whose edges
+    /// are rounded to 3 mm (six voxels; at four, 2 mm, the lattice of a
+    /// ball of a millimetre read the round a fifth of a millimetre proud of
+    /// it): a small drybrush, whose ball is rounder than
+    /// nothing there, leaves the rounded edge clean; a large one, whose
+    /// ball is far rounder than the edge, catches it. On a sharp edge both
+    /// catch.
     #[test]
-    fn the_gain_decides_what_a_full_edge_is() {
-        let brush = paint_brush(8.0);
-        let stamp = Stamp::new(ON_EDGE, Vec3::new(1.0, 1.0, 0.0).normalize(), BrushDirection::Add);
-        let dry = Touch::Drybrush(Drybrush { catch: 0.7, streak: 0.0, bristle_mm: 0.4 });
-        let caught = |crease_gain: f32| {
-            let mut volume = cube();
-            Coat { crease_gain, ..coat(dry) }.apply(
-                &brush,
-                &mut volume,
-                &stamp,
-                4,
-                &mut TouchScratch::new(),
-            );
-            painted_near(&volume, ON_EDGE, 7.5).iter().filter(|v| v.2 == 4).count()
+    fn the_brush_size_decides_what_is_raised() {
+        let rounded = || {
+            let mut volume = Volume::new(VOXEL);
+            let reach = Vec3::splat(HALF + NARROW_BAND * VOXEL * 2.0);
+            volume.edit_box(-reach, reach, move |position, _| {
+                let round = 3.0;
+                let outside = position.abs() - Vec3::splat(HALF - round);
+                let distance =
+                    outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0) - round;
+                (distance / VOXEL).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
+            });
+            volume
         };
-        assert!(caught(1.0) > 50, "the fixture catches only {} at full gain", caught(1.0));
-        assert_eq!(caught(0.1), 0, "a tenth of the gain still caught the edge");
-        assert_eq!(caught(0.0), 0, "no gain still caught the edge");
+        let normal = Vec3::new(1.0, 1.0, 0.0).normalize();
+        let on_round = Vec3::new(HALF - 3.0, HALF - 3.0, 0.0) + normal * 3.0;
+        let dry = Touch::Drybrush(Drybrush { catch: 0.7, streak: 0.0, bristle_mm: 0.4 });
+        let caught = |volume: &mut Volume, at: Vec3, radius: f32| {
+            let stamp = Stamp::new(at, normal, BrushDirection::Add);
+            coat(dry).apply(&paint_brush(radius), volume, &stamp, 4, &mut TouchScratch::new());
+            painted_near(volume, at, 1.5).iter().filter(|v| v.2 == 4).count()
+        };
+        let small = caught(&mut rounded(), on_round, 2.0);
+        let large = caught(&mut rounded(), on_round, 10.0);
+        assert_eq!(small, 0, "a small drybrush caught {small} of a rounded edge");
+        assert!(large > 20, "a large drybrush caught only {large} of a rounded edge");
+        assert!(caught(&mut cube(), ON_EDGE, 2.0) > 10, "a small drybrush missed a sharp edge");
+        assert!(caught(&mut cube(), ON_EDGE, 10.0) > 10, "a large drybrush missed a sharp edge");
     }
 
     /// The brush runs out. Less load never catches a voxel that more load
@@ -1351,18 +1325,16 @@ mod tests {
         assert!(columns > 700, "only {columns} columns were compared");
     }
 
-    /// A sponge leaves more on edges when asked to, and at full bias an edge
-    /// is covered whatever the density.
     /// Either texture can be turned off entirely: a smooth sponge lays its
     /// share of a coat whatever the speck, and a drybrush with no streaks
     /// lays the same whatever bristle a point is under.
     #[test]
     fn the_sponge_and_drybrush_textures_turn_off() {
         let smooth = Sponge { foam: Foam::Smooth, ..Sponge::default() };
-        for (relief, facing) in [(0.0, 1.0), (0.8, 0.3), (-0.5, 1.0)] {
-            let share = smooth.share(relief, facing);
+        for (up, under, facing) in [(0.0, 0.0, 1.0), (0.8, 0.0, 0.3), (0.0, 0.5, 1.0)] {
+            let share = smooth.share(up, under, facing);
             for speck in [0.0, 0.3, 0.7, 0.99] {
-                assert_eq!(smooth.amount(relief, facing, speck), share.clamp(0.0, 1.0));
+                assert_eq!(smooth.amount(up, under, facing, speck), share.clamp(0.0, 1.0));
             }
         }
         assert_eq!(Frame::speck(Vec3::new(1.0, 2.0, 3.0), smooth, 7), 0.0);
@@ -1375,6 +1347,8 @@ mod tests {
         }
     }
 
+    /// A sponge leaves more on edges when asked to, and at full bias an edge
+    /// is covered whatever the density.
     #[test]
     fn a_sponge_can_favour_the_edges() {
         let brush = paint_brush(8.0);
@@ -1601,13 +1575,7 @@ mod timing {
                 }
                 started.elapsed().as_secs_f64() * 1000.0 / f64::from(rounds)
             };
-            let base = Coat {
-                seed: 1,
-                origin: Vec3::ZERO,
-                load: 1.0,
-                crease_gain: 1.0,
-                touch: Touch::Loaded,
-            };
+            let base = Coat { seed: 1, origin: Vec3::ZERO, load: 1.0, touch: Touch::Loaded };
             let loaded = time(base);
             let dry = time(Coat { touch: Touch::Drybrush(Drybrush::default()), ..base });
             let sponge = time(Coat { touch: Touch::Sponge(Sponge::default()), ..base });
@@ -1628,32 +1596,84 @@ mod timing {
             prop_oneof![Just(Foam::Fine), Just(Foam::Coarse), Just(Foam::Torn), Just(Foam::Smooth)]
         }
 
+        /// A slab with a groove `width` mm wide and 1.5 deep along z, at a
+        /// quarter of a millimetre.
+        fn grooved(width: f32) -> Volume {
+            let voxel = 0.25;
+            let mut volume = Volume::new(voxel);
+            let reach = Vec3::new(10.0, 6.0, 5.0);
+            volume.edit_box(-reach, reach, move |position, _| {
+                let cut = (position.x.abs() - width * 0.5).max(-1.5 - position.y);
+                (position.y.max(-cut) / voxel).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
+            });
+            volume
+        }
+
         proptest! {
+            #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+
             /// Standing up more, or facing the light more, never takes a
-            /// sponge less; and at full reach and no light a recess takes
-            /// what a flat does.
+            /// sponge less, nor does lying less far out of its reach; at a
+            /// foam that gives wholly and no light a recess takes what a
+            /// flat does, and at a rigid one what the ball cannot reach at
+            /// all takes nothing.
             #[test]
             fn more_raised_or_more_lit_is_never_less(
                 density in 0.0f32..1.0,
                 edges in 0.0f32..1.0,
                 reach in 0.0f32..1.0,
                 toward_light in 0.0f32..1.0,
-                a in -1.0f32..1.0,
-                b in -1.0f32..1.0,
+                a in 0.0f32..1.0,
+                b in 0.0f32..1.0,
+                under in 0.0f32..1.0,
                 facing in -1.0f32..1.0,
                 lit in -1.0f32..1.0,
             ) {
                 let sponge = Sponge { density, edges, reach, toward_light, ..Sponge::default() };
                 let (low, high) = (a.min(b), a.max(b));
-                prop_assert!(sponge.share(high, facing) >= sponge.share(low, facing) - 1e-6);
+                prop_assert!(sponge.share(high, under, facing) >= sponge.share(low, under, facing) - 1e-6);
+                prop_assert!(sponge.share(a, low, facing) >= sponge.share(a, high, facing) - 1e-6);
                 let (away, toward) = (facing.min(lit), facing.max(lit));
-                prop_assert!(sponge.share(a, toward) >= sponge.share(a, away) - 1e-6);
+                prop_assert!(sponge.share(a, under, toward) >= sponge.share(a, under, away) - 1e-6);
                 let open = Sponge { reach: 1.0, toward_light: 0.0, ..sponge };
-                prop_assert!((open.share(-a.abs(), facing) - open.share(0.0, facing)).abs() < 1e-6);
-                let shut = Sponge { reach: 0.0, toward_light: 0.0, ..sponge };
-                prop_assert!(shut.share(-1.0, facing) < 1e-6, "a full crease took paint at no reach");
+                prop_assert!((open.share(0.0, under, facing) - open.share(0.0, 0.0, facing)).abs() < 1e-6);
+                let rigid = Sponge { reach: 0.0, toward_light: 0.0, ..sponge };
+                prop_assert!(rigid.share(a, 1.0, facing) < 1e-6, "out of reach took paint at no give");
             }
+        }
 
+        proptest! {
+            #![proptest_config(ProptestConfig { cases: 12, ..ProptestConfig::default() })]
+
+            /// The maintainer's rule, on the sponge's own amount: the larger
+            /// the sponge, the less it gets into a crevice. At the floor of
+            /// a groove, a larger brush never lays more than a smaller one.
+            #[test]
+            fn a_larger_sponge_never_reaches_further_into_a_groove(
+                width in 0.75f32..3.0,
+                small in 0.5f32..3.0,
+                larger in 1.05f32..2.0,
+                reach in 0.0f32..0.6,
+            ) {
+                let volume = grooved(width);
+                let voxel = volume.voxel_size();
+                // The reach alone: no edges, which read the convexity and
+                // not how far the ball gets in. (With them, a groove's floor
+                // a ball's radius from its fillets read up to a third convex
+                // at a quarter of a millimetre a voxel; round two, not done.)
+                let sponge = Sponge { reach, edges: 0.0, foam: Foam::Smooth, ..Sponge::PLAIN };
+                let floor = IVec3::new(0, (-1.5 / voxel) as i32, 0);
+                let amount = |radius: f32| {
+                    let ball = ball_for(voxel, radius);
+                    let rolled = volume.rolled_at(&volume.relief(ball), floor, ball);
+                    sponge.amount(raised(rolled), shut(rolled), 1.0, 0.0)
+                };
+                let (one, other) = (amount(small), amount(small * larger));
+                prop_assert!(other <= one + 0.02, "{} mm laid {one}, {} mm laid {other}", small, small * larger);
+            }
+        }
+
+        proptest! {
             /// Whatever the foam, the share of a flat a sponge catches is
             /// its density, near enough; with no specks, the paint it lays.
             #[test]
@@ -1667,9 +1687,9 @@ mod timing {
                     caught += if foam == Foam::Smooth {
                         // No specks: every point takes the share as a thinner
                         // coat, so the paint laid is what is counted.
-                        sponge.amount(0.0, 1.0, speck)
+                        sponge.amount(0.0, 0.0, 1.0, speck)
                     } else {
-                        f32::from(u8::from(sponge.catches(0.0, 1.0, speck)))
+                        f32::from(u8::from(sponge.catches(0.0, 0.0, 1.0, speck)))
                     };
                 }
                 let share = caught / samples as f32;

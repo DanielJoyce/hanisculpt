@@ -39,7 +39,7 @@ pub(super) struct DryPreview {
 impl Hani {
     /// Whether the catch is to be shown: the paint brush with the Drybrush
     /// or the Sponge touch, over the model, with no stroke under way.
-    fn shows_the_catch(&self) -> bool {
+    pub(super) fn shows_the_catch(&self) -> bool {
         self.effective_brush().kind == hani_core::BrushKind::Paint
             && matches!(self.touch.kind, PaintTouch::Drybrush | PaintTouch::Sponge)
             && self.drag.is_none()
@@ -56,17 +56,15 @@ impl Hani {
         };
         let radius = self.effective_brush().radius;
         let voxel = self.doc.voxel_size();
-        // The view's gain, as a stroke's coat takes it. See `app/paints.rs`.
-        let gain = super::CAVITY_FEATURE_MM / voxel / 4.0;
         let (kind, dry, sponge) = (self.touch.kind, self.touch.dry, self.touch.sponge);
         let caught = {
             let Hani { doc, dry_preview, .. } = self;
             let volume = doc.active_volume();
             let scratch = &mut dry_preview.scratch;
             if kind == PaintTouch::Sponge {
-                volume.sponge_would_catch(centre, radius, sponge, gain, scratch)
+                volume.sponge_would_catch(centre, radius, sponge, scratch)
             } else {
-                volume.drybrush_would_catch(centre, radius, dry, gain, scratch)
+                volume.drybrush_would_catch(centre, radius, dry, scratch)
             }
         };
         // A sponge tints the whole ring, a point a voxel, and seen on a

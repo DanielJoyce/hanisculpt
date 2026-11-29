@@ -13,8 +13,8 @@
 //!
 //! The ball is a real body: a ball with shallow bumps joined over its
 //! face, so that it has recesses where they meet. It is looked at once, and
-//! each pixel's surface kept: the way it faces, and how shut in it is
-//! ([`hani_core::Volume::crease_at`], what a wash pools by). Its
+//! each pixel's surface kept: the way it faces, and what the rolling ball a
+//! wash pools by finds there (`hani_core::paint::ball`). Its
 //! undercoat is a slapchop of that: dark grey to near white by how much it
 //! faces up and how far out of a recess it is. A paint's picture is then
 //! each pixel's undercoat with the paint laid over it by its kind's blend,
@@ -52,10 +52,9 @@ const LIGHT_FROM: Vec3 = Vec3::new(-0.4, 0.7, 0.6);
 #[derive(Debug, Clone, Copy)]
 struct Seen {
     normal: Vec3,
-    /// How shut in it is, and how much of an edge: the crease is made of
-    /// these by the pooling in hand.
-    occlusion: f32,
-    edge: f32,
+    /// What the rolling ball at the usual pooling reach finds there: the
+    /// crease is made of it by the pooling in hand.
+    rolled: hani_core::paint::ball::Rolled,
     under: [u8; 3],
 }
 
@@ -98,6 +97,8 @@ fn ball(size: usize) -> Vec<Option<Seen>> {
     // ones were cut off flat, seen on a strip of the pictures.
     let reach = radius * 1.5;
     let light = LIGHT_FROM.normalize();
+    let ball = hani_core::paint::occlusion::POOLING_REACH;
+    let relief = body.relief(ball);
     let mut seen = Vec::with_capacity(size * size);
     for y in 0..size {
         for x in 0..size {
@@ -118,11 +119,9 @@ fn ball(size: usize) -> Vec<Option<Seen>> {
             }
             seen.push(hit.map(|point| {
                 let normal = body.gradient_world(point).normalize_or(Vec3::Z);
-                let cell = (point / voxel).round().as_ivec3();
-                let (occlusion, edge) = (body.occlusion_at(cell), body.edge_at(cell));
+                let rolled = relief.rolled(point, ball);
                 let crease = hani_core::paint::occlusion::crease_of(
-                    occlusion,
-                    edge,
+                    rolled,
                     hani_core::paint::occlusion::POOLING,
                 );
                 // The slapchop: a dark coat everywhere, and the light dabbed
@@ -136,7 +135,7 @@ fn ball(size: usize) -> Vec<Option<Seen>> {
                 let under = std::array::from_fn(|c| {
                     (f32::from(DARK[c]) + (f32::from(LIGHT[c]) - f32::from(DARK[c])) * t) as u8
                 });
-                Seen { normal, occlusion, edge, under }
+                Seen { normal, rolled, under }
             }));
         }
     }
@@ -186,7 +185,7 @@ pub(super) fn pixels(
             seen.under,
             colour,
             kind.blend(),
-            hani_core::paint::occlusion::crease_of(seen.occlusion, seen.edge, pooling),
+            hani_core::paint::occlusion::crease_of(seen.rolled, pooling),
         );
         let albedo = laid.map(|c| f32::from(c) / 255.0);
         let facing = seen.normal.dot(light).max(0.0);
@@ -373,7 +372,8 @@ mod tests {
             .collect();
         assert!(unders.iter().any(|value| *value < 250), "no dark recess");
         assert!(unders.iter().any(|value| *value > 600), "no near white highlight");
-        assert!(seen.iter().flatten().any(|seen| seen.occlusion > 0.1), "nothing is shut in");
+        assert!(seen.iter().flatten().any(|seen| seen.rolled.shut_mm > 0.1), "nothing is shut in");
+        assert!(seen.iter().flatten().any(|seen| seen.rolled.convex > 0.1), "nothing is convex");
     }
 
     /// A paint covers; a wash leaves the highlights lighter than the

@@ -1,58 +1,104 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! How shut in the surface is at a voxel: the ambient occlusion a wash or
-//! a contrast pools by.
+//! How much of a crease the surface is at a voxel: what a glaze, a wash or
+//! a contrast pools by. And how shut in it is to the sky, the ambient
+//! occlusion a textured export bakes.
 //!
-//! The first pooling read the field's Laplacian at the voxel, which sees a
-//! crease a voxel or two wide and nothing broader: the maintainer found
-//! that washes and contrasts did not pool in the recesses of a figure.
-//! This asks the surface the way a real wash finds it: from a point just
-//! off the surface, six rays across the hemisphere it faces (one straight
-//! out, five leaning round it), each stepped out to a few millimetres;
-//! a ray that meets solid is shut in, the sooner the more. The answer is
-//! 0 for a point open to the sky and 1 for one shut in all round.
+//! # The crease
 //!
-//! The field's sign is right everywhere, out of the narrow band too, so a
-//! step far from the surface still says solid or not. Edges are not this
-//! function's: an edge is as open as a flat, and is told apart by the
-//! Laplacian, which [`Volume::crease_at`] puts beside it.
+//! The rolling ball of `paint/ball.rs`, at the body's *Pooling reach*,
+//! which is the ball's radius in millimetres: how deep the point lies under
+//! the ball rolled over the surface, which is where a liquid lies thick,
+//! and how far it stands out of the ball rolled round inside, which is where
+//! it runs thin. Each depth is taken through `1 - e^(-pooling * depth / k)`,
+//! so the crease rises at once from a flat and saturates late: a run of tone
+//! from a ridge to a fold, and not the near on or off the rays gave. A fine
+//! line deeper than the ball is wide goes as dark as a broad fold, by its
+//! depth.
 //!
-//! How strongly a body pools is its own setting ([`Volume::set_pooling`]),
-//! which the application sets on every body from one number in Paint's
-//! LAYERS block, asked for by the maintainer on 2026-11-25 ("we just need
-//! a AO intensity slider for the paint engine").
+//! Until 2026-11-28 the crease was this module's occlusion, six rays from
+//! just off the surface reading only the field's sign, times `1.6 *
+//! pooling` and clamped, and the field's one-voxel Laplacian for an edge.
+//! One ray in six shut in was already most of a crease: it banded, it drew
+//! dark blots where bumps met and nothing between, and it had no notion of
+//! an edge broader than a voxel. The maintainer, of the paint pictures:
+//! "The pooling / wash effect still doesn't work well. Maybe AO is not a
+//! good proxy and we need something else?"
+//!
+//! # The occlusion
+//!
+//! Kept for what it is: from a point just off the surface, six rays across
+//! the hemisphere it faces, each stepped out a few millimetres; a ray that
+//! meets solid is shut in, the sooner the more. 0 open to the sky, 1 shut
+//! in all round. A GLB's occlusion picture is baked from it
+//! (`export/texture.rs`), which is ambient light and not paint.
+//!
+//! How strongly a body pools, and how large its ball is, are its own
+//! settings ([`Volume::set_pooling`], [`Volume::set_pooling_reach`]), which
+//! the application sets on every body from one number each in Paint's
+//! LAYERS block, asked for by the maintainer on 2026-11-25 ("we just need a
+//! AO intensity slider for the paint engine") and 2026-11-28 ("shrink/expand
+//! the bleed of AO").
 
+use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
 
+use crate::paint::ball::{Relief, Rolled};
 use crate::volume::Volume;
 
-/// How strongly a glaze, a wash or a contrast pools, unless it is told otherwise:
-/// what the occlusion is multiplied by before it is a crease. At 1, the
-/// first value, the maintainer found the pooling too faint for a contrast
-/// paint to work ("The effect of AO needs to be higher"), and at 1.5, the
-/// second, still too little on 2026-11-27 ("The default AO level I think
-/// needs to be higher").
+/// How strongly a glaze, a wash or a contrast pools, unless it is told
+/// otherwise: how fast the crease rises with the depth under the ball. At
+/// 1, the first value of the setting, the maintainer found the pooling too
+/// faint for a contrast paint to work ("The effect of AO needs to be
+/// higher"), and at 1.5, the second, still too little on 2026-11-27.
 pub const POOLING: f32 = 2.25;
 
 /// How strongly it may be set to pool, from none to a third more than the
-/// usual (twice the usual of before 2026-11-27).
+/// usual.
 pub const POOLING_RANGE: std::ops::RangeInclusive<f32> = 0.0..=3.0;
 
-/// How far a wash or a contrast reaches round a recess to pool: what the
-/// rays' steps are multiplied by. At one they step out 0.5, 1, 2 and 4 mm;
-/// at a quarter to 1 mm, which keeps pooling in the finest creases; at four
-/// to 16 mm, which shades a whole form. Asked for by the maintainer on
-/// 2026-11-28: "shrink/expand the bleed of AO".
+/// The radius of the ball a glaze, a wash or a contrast pools under, in
+/// millimetres, unless it is told otherwise. A millimetre: a fold up to two
+/// millimetres wide on a figure is shut in, and a broader hollow is not
+/// save at its foot.
+///
+/// The setting was a scale on the rays' steps until 2026-11-28, one by
+/// default, from a quarter to four. The same numbers read as millimetres
+/// of radius, so a `paint.conf` kept before reads as a ball of about the
+/// reach it had.
 pub const POOLING_REACH: f32 = 1.0;
 
-/// How far it may be set to reach.
+/// How large it may be set, in millimetres of radius.
 pub const POOLING_REACH_RANGE: std::ops::RangeInclusive<f32> = 0.25..=4.0;
 
-/// The crease a point is, -1 a full edge to 1 shut in all round, from how
-/// shut in it is (`occlusion`, 0..=1), the field's own edge there (`edge`,
-/// -1..=0) and how strongly the paint pools (`pooling`).
-pub fn crease_of(occlusion: f32, edge: f32, pooling: f32) -> f32 {
-    (occlusion * 1.6 * pooling.max(0.0) + edge.min(0.0)).clamp(-1.0, 1.0)
+/// The depth under the ball, in millimetres, at which the usual pooling is
+/// about nine tenths of a crease. The same for the height out of it on an
+/// edge, at the [`EDGE_SHARE`] of it.
+pub const POOL_DEPTH_MM: f32 = 0.5;
+
+/// How much a crest as convex as the ball thins a film, against a recess
+/// that thickens it wholly: a contrast's highlight is the undercoat showing,
+/// which a crest shows less of than a fold is dark.
+pub const EDGE_SHARE: f32 = 0.8;
+
+/// The crease a point is, -1 a full edge to 1 shut in deep, from what the
+/// ball found there and how strongly the paint pools.
+///
+/// Smooth in the depth, the convexity and the pooling, nought on a flat
+/// whatever the pooling, nought everywhere at no pooling, and more depth,
+/// more convexity or more pooling never less of a crease or an edge. A
+/// film thins on what is convex at the ball's size, linearly in it: a
+/// crest as round as the ball thins by its full share, one twice as broad
+/// by half. (It thinned by how far a point stood out of the ball rolled
+/// inside until round two of the rolling ball: a flat strip between two
+/// fine lines stood out of it and read as a ridge.)
+#[debug_ensures((-1.0..=1.0).contains(&ret), "from a full edge to a full crease")]
+#[debug_requires(rolled.shut_mm >= 0.0 && (0.0..=1.0).contains(&rolled.convex), "a depth and a share")]
+pub fn crease_of(rolled: Rolled, pooling: f32) -> f32 {
+    let pooling = pooling.max(0.0);
+    let into = 1.0 - (-pooling * rolled.shut_mm / POOL_DEPTH_MM).exp();
+    let off = EDGE_SHARE * rolled.convex * (1.0 - (-pooling).exp());
+    (into - off).clamp(-1.0, 1.0)
 }
 
 /// How far a ray is stepped, in millimetres, each step twice the last.
@@ -61,7 +107,7 @@ const STEPS: usize = 4;
 
 impl Volume {
     /// How shut in the surface is at `voxel`, 0 open to 1 shut in all
-    /// round. See the module documentation.
+    /// round. See the module documentation. Not what paint pools by.
     pub fn occlusion_at(&self, voxel: IVec3) -> f32 {
         let sample = |at: IVec3| self.sample_voxel(at);
         let normal = Vec3::new(
@@ -100,31 +146,37 @@ impl Volume {
         (shut / rays as f32).clamp(0.0, 1.0)
     }
 
-    /// How much of a crease the surface is at `voxel`, -1 for a full edge
-    /// to 1 for a point shut in all round: the occlusion for a recess, and
-    /// the Laplacian for an edge, which the occlusion cannot tell from a
-    /// flat. What a wash and a contrast pool by.
-    pub fn crease_at(&self, voxel: IVec3) -> f32 {
-        crease_of(self.occlusion_at(voxel), self.edge_at(voxel), self.pooling())
+    /// What a ball of `radius_mm` finds at the point of the surface `voxel`
+    /// answers for: one step down the field's gradient from it, as every
+    /// voxel of the band through one point answers alike.
+    pub fn rolled_at(&self, relief: &Relief, voxel: IVec3, radius_mm: f32) -> Rolled {
+        let sample = |at: IVec3| self.sample_voxel(at);
+        let distance = sample(voxel);
+        let normal = Vec3::new(
+            sample(voxel + IVec3::X) - sample(voxel - IVec3::X),
+            sample(voxel + IVec3::Y) - sample(voxel - IVec3::Y),
+            sample(voxel + IVec3::Z) - sample(voxel - IVec3::Z),
+        )
+        .normalize_or_zero();
+        if normal == Vec3::ZERO {
+            return Rolled::default();
+        }
+        let on_surface = (voxel.as_vec3() - normal * distance) * self.voxel_size();
+        relief.rolled(on_surface, radius_mm)
     }
 
-    /// How much of an edge the surface is at `voxel`, -1 a full edge to 0
-    /// none: the field's Laplacian there, which sees what stands out a
-    /// voxel or two and not a recess.
-    pub fn edge_at(&self, voxel: IVec3) -> f32 {
-        let sample = |offset: IVec3| self.sample_voxel(voxel + offset);
-        crate::paint::layers::crease_from(
-            sample(IVec3::ZERO),
-            [
-                sample(IVec3::X),
-                sample(-IVec3::X),
-                sample(IVec3::Y),
-                sample(-IVec3::Y),
-                sample(IVec3::Z),
-                sample(-IVec3::Z),
-            ],
-        )
-        .min(0.0)
+    /// How much of a crease the surface is at `voxel`, -1 for a full edge
+    /// to 1 deep under the ball: what a glaze, a wash and a contrast pool
+    /// by. See the module documentation.
+    pub fn crease_at(&self, voxel: IVec3) -> f32 {
+        let relief = self.relief(self.pooling_reach());
+        self.crease_with(&relief, voxel)
+    }
+
+    /// [`Volume::crease_at`] with the relief in hand, as a brick of the
+    /// stack is put together.
+    pub(crate) fn crease_with(&self, relief: &Relief, voxel: IVec3) -> f32 {
+        crease_of(self.rolled_at(relief, voxel, self.pooling_reach()), self.pooling())
     }
 
     /// How strongly a wash or a contrast pools on this body.
@@ -132,12 +184,13 @@ impl Volume {
         self.pooling
     }
 
-    /// How far a wash or a contrast reaches round a recess on this body.
+    /// The radius of the ball a wash or a contrast pools under on this
+    /// body, millimetres.
     pub fn pooling_reach(&self) -> f32 {
         self.pooling_reach
     }
 
-    /// Reach this far, within [`POOLING_REACH_RANGE`]: every brick a
+    /// A ball this large, within [`POOLING_REACH_RANGE`]: every brick a
     /// pooling layer has paint in is put together again.
     pub fn set_pooling_reach(&mut self, reach: f32) {
         let reach = if reach.is_nan() { POOLING_REACH } else { reach };
@@ -168,6 +221,7 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     /// Two balls side by side: where they meet is shut in, and the far side
     /// of either is open.
@@ -183,9 +237,18 @@ mod tests {
         volume
     }
 
-    /// The reach: at the bottom of a trench 8 mm wide and 5 mm deep, a short
-    /// reach finds open sky and a long one finds the walls; and the setting
-    /// is held to its range.
+    /// The voxel of the surface reached from `from` walking along `way`.
+    fn on_surface(volume: &Volume, from: Vec3, way: Vec3) -> IVec3 {
+        let mut at = from;
+        while volume.sample_world(at) < 0.0 {
+            at += way * 0.05;
+        }
+        (at / volume.voxel_size()).round().as_ivec3()
+    }
+
+    /// The AO's reach: at the bottom of a trench 8 mm wide and 5 mm deep, a
+    /// short reach finds open sky and a long one finds the walls; and the
+    /// setting is held to its range.
     #[test]
     fn a_longer_reach_finds_a_wider_recess() {
         let mut volume = Volume::new(0.25);
@@ -209,28 +272,47 @@ mod tests {
         assert_eq!(volume.pooling_reach(), POOLING_REACH);
     }
 
+    /// The ball's reach: in a trench 2 mm wide and 2 deep, a ball of a
+    /// quarter of a millimetre lies on the floor and the crease there is
+    /// slight; one of two millimetres is held off it and the floor is deep
+    /// in a crease.
+    #[test]
+    fn a_larger_ball_pools_a_wider_trench() {
+        let mut volume = Volume::new(0.25);
+        let reach = Vec3::new(8.0, 6.0, 3.0);
+        volume.edit_box(-reach, reach, |position, _| {
+            let slab = position.y;
+            let trench = (position.x.abs() - 1.0).max(-2.0 - position.y);
+            (slab.max(-trench) / 0.25).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
+        });
+        let floor = on_surface(&volume, Vec3::new(0.0, -2.5, 0.0), Vec3::Y);
+        volume.set_pooling_reach(0.25);
+        let small = volume.crease_at(floor);
+        volume.set_pooling_reach(2.0);
+        let large = volume.crease_at(floor);
+        assert!(small < 0.3, "a quarter millimetre ball pooled {small} on the floor");
+        assert!(large > 0.8, "a two millimetre ball pooled only {large} on the floor");
+    }
+
     /// The surface near where two balls meet is far more shut in than the
-    /// top of either, which is open to the sky.
+    /// top of either, which is open to the sky, and more of a crease.
     #[test]
     fn where_two_balls_meet_is_shut_in() {
         let volume = two_balls();
-        let on_surface = |from: Vec3, way: Vec3| {
-            let mut at = from;
-            while volume.sample_world(at) < 0.0 {
-                at += way * 0.05;
-            }
-            (at / volume.voxel_size()).round().as_ivec3()
-        };
-        let neck = on_surface(Vec3::new(0.0, 0.0, 0.0), Vec3::Y);
-        let top = on_surface(Vec3::new(3.6, 0.0, 0.0), Vec3::Y);
+        let neck = on_surface(&volume, Vec3::new(0.0, 0.0, 0.0), Vec3::Y);
+        let top = on_surface(&volume, Vec3::new(3.6, 0.0, 0.0), Vec3::Y);
         let (shut, open) = (volume.occlusion_at(neck), volume.occlusion_at(top));
         assert!(shut > 0.3, "the neck is only {shut} shut in");
         assert!(open < 0.1, "the top of a ball is {open} shut in");
-        assert!(volume.crease_at(neck) > volume.crease_at(top));
+        assert!(volume.crease_at(neck) > 0.5, "the neck is {} of a crease", volume.crease_at(neck));
+        // The top is no crease: it thins by how convex it is, a dome four
+        // times the ball's radius reading about a half.
+        let top = volume.crease_at(top);
+        assert!((-0.4..0.0).contains(&top), "the top is {top}");
     }
 
     /// A dark wash over a light coat is seen darker where the two balls
-    /// meet than on top of either: it pools by the occlusion.
+    /// meet than on top of either: it pools by the crease.
     #[test]
     fn a_wash_pools_where_the_balls_meet() {
         use crate::paint::layers::Blend;
@@ -241,25 +323,18 @@ mod tests {
         volume.edit_paint(lo, hi, |_, _, _, _| [20, 15, 10, 255]);
         let mut dirty = Vec::new();
         volume.take_dirty(&mut dirty);
-        let on_surface = |from: Vec3, way: Vec3| {
-            let mut at = from;
-            while volume.sample_world(at) < 0.0 {
-                at += way * 0.05;
-            }
-            (at / volume.voxel_size()).round().as_ivec3()
-        };
         let lightness = |voxel: IVec3| {
             let [r, g, b, _] = volume.display_paint().at(voxel);
             u32::from(r) + u32::from(g) + u32::from(b)
         };
-        let neck = lightness(on_surface(Vec3::ZERO, Vec3::Y));
-        let top = lightness(on_surface(Vec3::new(3.6, 0.0, 0.0), Vec3::Y));
+        let neck = lightness(on_surface(&volume, Vec3::ZERO, Vec3::Y));
+        let top = lightness(on_surface(&volume, Vec3::new(3.6, 0.0, 0.0), Vec3::Y));
         assert!(neck + 120 < top, "the wash is {neck} at the neck and {top} on top");
     }
 
-    /// The more a body pools, the darker a wash is at the neck against the
-    /// top of a ball; at none, only the edge the top is tells them apart.
-    /// Setting it puts the stack together again.
+    /// The more a body pools, the darker a wash is along a line from the
+    /// neck out to the top of a ball. Setting it puts the stack together
+    /// again.
     #[test]
     fn pooling_more_darkens_the_recess_more() {
         use crate::paint::layers::Blend;
@@ -268,16 +343,6 @@ mod tests {
         volume.edit_paint(lo, hi, |_, _, _, _| [230, 230, 230, 255]);
         volume.add_layer("Wash", Blend::Wash).expect("room");
         volume.edit_paint(lo, hi, |_, _, _, _| [60, 40, 20, 255]);
-        let on_surface = |volume: &Volume, from: Vec3, way: Vec3| {
-            let mut at = from;
-            while volume.sample_world(at) < 0.0 {
-                at += way * 0.05;
-            }
-            (at / volume.voxel_size()).round().as_ivec3()
-        };
-        // Across the surface from the neck out to the top of one ball: the
-        // neck is shut in at any strength, and how far out of it the wash
-        // still pools is what the strength changes.
         let line: Vec<IVec3> = (0..=18)
             .map(|step| on_surface(&volume, Vec3::new(step as f32 * 0.2, 0.0, 0.0), Vec3::Y))
             .collect();
@@ -302,13 +367,44 @@ mod tests {
         assert_eq!(volume.pooling(), *POOLING_RANGE.end());
     }
 
-    /// A single ball is open everywhere.
+    /// A single ball is open everywhere and is no crease: a film thins on it
+    /// evenly, by how convex it is.
     #[test]
     fn a_ball_is_open_all_round() {
         let mut volume = Volume::new(0.25);
         volume.seed_sphere(Vec3::ZERO, 4.0);
         for voxel in [IVec3::new(16, 0, 0), IVec3::new(0, -16, 0), IVec3::new(0, 0, 16)] {
             assert!(volume.occlusion_at(voxel) < 0.1, "{voxel}");
+            let crease = volume.crease_at(voxel);
+            assert!((-0.4..0.0).contains(&crease), "{voxel}: {crease}");
+        }
+    }
+
+    proptest! {
+        /// The crease is a smooth run of tone: nought on a flat and at no
+        /// pooling, more depth or more pooling is more of a crease (or an
+        /// edge), and a small change of depth is a small change of crease.
+        #[test]
+        fn the_crease_rises_with_depth_and_pooling_and_is_smooth(
+            shut in 0.0f32..3.0,
+            convex in 0.0f32..1.0,
+            more in 0.0f32..1.0,
+            pooling in 0.0f32..3.0,
+        ) {
+            prop_assert_eq!(crease_of(Rolled::default(), pooling), 0.0);
+            prop_assert_eq!(crease_of(Rolled { shut_mm: shut, convex }, 0.0), 0.0);
+            let at = |shut_mm: f32, convex: f32, pooling: f32| {
+                crease_of(Rolled { shut_mm, convex: convex.min(1.0) }, pooling)
+            };
+            prop_assert!(at(shut + more, convex, pooling) >= at(shut, convex, pooling));
+            prop_assert!(at(shut, convex + more, pooling) <= at(shut, convex, pooling));
+            let into = at(shut, 0.0, pooling);
+            prop_assert!(at(shut, 0.0, pooling + more) >= into);
+            // A hundredth of a millimetre moves it by no more than the
+            // steepest the transfer is, at its foot: pooling over the pool
+            // depth, six hundredths at the top of the range.
+            let steepest = 0.01 * pooling / POOL_DEPTH_MM + 1e-4;
+            prop_assert!((at(shut + 0.01, convex, pooling) - at(shut, convex, pooling)).abs() <= steepest);
         }
     }
 }

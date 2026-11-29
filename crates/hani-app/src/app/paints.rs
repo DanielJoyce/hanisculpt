@@ -138,7 +138,7 @@ impl TouchState {
     /// The coat for the stamp at `centre`. `first` is whether it is the
     /// first stamp of a stroke, which is when the seed and the origin are
     /// fixed and the load is full.
-    fn coat(&mut self, centre: Vec3, first: bool, crease_gain: f32) -> Coat {
+    fn coat(&mut self, centre: Vec3, first: bool) -> Coat {
         if first {
             self.strokes = self.strokes.wrapping_add(1);
             // Spread, so that stroke 1 and stroke 2 do not differ in one bit
@@ -169,7 +169,7 @@ impl TouchState {
         } else {
             1.0
         };
-        Coat { touch, seed: self.seed, origin: self.origin, load, crease_gain }
+        Coat { touch, seed: self.seed, origin: self.origin, load }
     }
 }
 
@@ -441,13 +441,11 @@ impl Hani {
         .into()
     }
 
-    /// The coat the paint stroke lays with the stamp at `centre`.
-    ///
-    /// The crease gain is the viewport's, so that what a drybrush catches is
-    /// what "show creases" lights.
+    /// The coat the paint stroke lays with the stamp at `centre`. What of
+    /// the shape a drybrush or a sponge catches is the brush's own ball's
+    /// to say (`hani_core::paint::touch`), and not the view's crease gain.
     pub(super) fn coat_for(&mut self, centre: Vec3, first: bool) -> Coat {
-        let gain = super::CAVITY_FEATURE_MM / self.doc.voxel_size() / 4.0;
-        self.touch.coat(centre, first, gain)
+        self.touch.coat(centre, first)
     }
 
     /// The lines a fill stops at and how far it may run, as the panel has
@@ -534,7 +532,8 @@ impl Hani {
                             move |v| changed(TouchSetting::DryCatch(v)),
                         )
                         .step(0.01)
-                        .shown(format!("{:.2}", dry.catch)),
+                        .shown(format!("{:.2}", dry.catch))
+                        .tip("How convex, at half the brush's size, the surface must be to take paint"),
                     )
                     // Bristle marks off is no streaks at all: asked for by the
                     // maintainer on 2026-11-27, "You should be able to turn off
@@ -647,7 +646,8 @@ impl Hani {
                             move |v| changed(TouchSetting::SpongeReach(v)),
                         )
                         .step(0.01)
-                        .shown(format!("{:.0}%", sponge.reach * 100.0)),
+                        .shown(format!("{:.0}%", sponge.reach * 100.0))
+                        .tip("How far the foam gives: at none, recesses its half-size ball cannot reach stay clean"),
                     )
                     .push(
                         crate::ui::number(
@@ -784,20 +784,6 @@ mod tests {
         assert!(!app.unsaved, "a view toggle dirtied the document");
         update(&mut app, Message::FlatPaintToggled);
         assert!(!app.shared.paint_view().flat);
-    }
-
-    /// What a drybrush calls a full edge is what the viewport calls one, so
-    /// the brush catches what "show creases" lights.
-    #[test]
-    fn the_brush_reads_edges_at_the_viewports_gain() {
-        let mut app = app();
-        let coat = app.coat_for(Vec3::ZERO, true);
-        assert_eq!(
-            coat.crease_gain,
-            app.shared.cavity_view().gain,
-            "the drybrush and the crease view disagree about what a full edge is"
-        );
-        assert!(coat.crease_gain > 0.0);
     }
 
     /// Each setting goes to its own field, clamped to its slider.

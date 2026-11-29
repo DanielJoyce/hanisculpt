@@ -356,7 +356,7 @@ proptest! {
         under in rgba(),
     ) {
         let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
-        let lay = Lay { catch, seed: 3, crease_gain: 4.0, ..Lay::loaded(pigment) };
+        let lay = Lay { catch, seed: 3, ..Lay::loaded(pigment) };
         let stamps: Vec<Stamp> = stamps.iter().map(|(x, y, p)| on_top(*x, *y, *p)).collect();
         let painted = |order: &mut dyn Iterator<Item = &Stamp>| {
             let mut volume = ball();

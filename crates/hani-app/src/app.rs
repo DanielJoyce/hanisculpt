@@ -58,6 +58,8 @@ mod dry_preview;
 // The coarse preview of a shape being dragged out. See `app/insert_preview.rs`.
 mod insert_preview;
 // A paint shown on a slapchopped ball. See `app/paint_preview.rs`.
+#[cfg(test)]
+mod paint_charts;
 mod paint_preview;
 // How strongly washes and contrasts pool. See `app/pooling.rs`.
 mod pooling;
@@ -103,6 +105,7 @@ mod paint_carry;
 mod painting;
 mod paints;
 mod panel;
+mod shape_reading;
 mod shelf;
 mod snip;
 mod tips;
@@ -2724,6 +2727,17 @@ impl Hani {
         if self.renaming.is_some() && !keeps_the_rename_open(&message) {
             self.commit_rename();
         }
+        // Stamps waiting for the shape are laid, and their stroke ended,
+        // before anything but the frame and the pointer moving: an undo, a
+        // save, a change of body or layer each see a finished stroke. And
+        // an export, which bakes the films' colours, sees them pooled. See
+        // `app/shape_reading.rs`.
+        if !self.painting.waiting.is_empty() && !shape_reading::lets_stamps_wait(&message) {
+            self.finish_waiting_stamps();
+        }
+        if shape_reading::reads_the_films(&message) {
+            self.finish_the_films();
+        }
         // A browser warns before the page is left with work unsaved; on
         // the desktop this does nothing. See `app/shelf.rs`.
         self.warn_if_unsaved();
@@ -2824,6 +2838,10 @@ impl Hani {
                 self.touch_held();
                 // A body made since is given the pooling. See `app/pooling.rs`.
                 self.keep_pooling();
+                // The shape read in the background: what arrived filed, and
+                // stamps and films that waited on it laid. See
+                // `app/shape_reading.rs`.
+                self.relief_frame();
                 // The lights, kept once still. See `app/lighting.rs`.
                 self.keep_lighting_when_still();
                 // **The update took.** Cleared on the first drawn frame, which

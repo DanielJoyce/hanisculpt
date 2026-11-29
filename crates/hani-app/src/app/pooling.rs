@@ -12,6 +12,12 @@
 //! split, a new body, a file opened) is given it on the next frame. It is
 //! a setting, `paint.conf`, kept when the slider is let go.
 //!
+//! *Pooling reach* is, since the rolling ball (`hani_core::paint::ball`),
+//! the radius of the ball films pool under, in millimetres. It was a scale
+//! on the rays' steps, a quarter to four with one the usual; the same
+//! numbers are read as millimetres, so a `paint.conf` kept before reads as
+//! a ball about the size of the reach it had, and the usual is unchanged.
+//!
 //! Beside them in the same file, since 2026-11-28, *Sparkle*: how big a
 //! metallic paint's flakes are drawn, in millimetres, one size for every
 //! metallic. Asked for by the maintainer: "Oh and maybe a slider to adjust
@@ -151,7 +157,7 @@ impl Hani {
             )
             .on_release(Message::Painting(PaintingMessage::PoolingKept))
             .shown(format!("{:.2}", self.painting.pooling))
-            .tip("How dark washes and contrasts pool in recesses"),
+            .tip("How fast glazes, washes and contrasts darken with depth, and pale on edges"),
             crate::ui::number(
                 &self.drafts,
                 "paint.pooling_reach",
@@ -162,8 +168,8 @@ impl Hani {
             )
             .step(0.05)
             .on_release(Message::Painting(PaintingMessage::PoolingKept))
-            .shown(format!("{:.1} mm", self.painting.pooling_reach * 4.0))
-            .tip("How far round a recess washes and contrasts pool"),
+            .shown(format!("{:.2} mm", self.painting.pooling_reach))
+            .tip("The radius of the ball films pool under: folds narrower than twice it fill"),
         ]
         .spacing(crate::theme::S2)
         .into()

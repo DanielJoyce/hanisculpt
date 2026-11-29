@@ -164,6 +164,11 @@ impl Hani {
             .unwrap_or(to.first_tool());
         tasks.push(self.rail_chosen_in(tool));
         self.status = format!("{} workspace", to.label());
+        // The shape read ahead of the first stamp. See
+        // `app/shape_reading.rs`.
+        if to == Workspace::Paint {
+            self.read_the_shape_ahead();
+        }
         iced::Task::batch(tasks)
     }
 

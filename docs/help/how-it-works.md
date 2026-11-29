@@ -62,9 +62,32 @@ Paint is stored on the voxels at the surface, layer by layer, each layer with
 its own blend and opacity. A glaze, a wash and a contrast paint are films:
 what is under them is seen through them, as light through paint, so a glaze
 tints every layer under it and a contrast over a light undercoat is its own
-colour. Each reads how shut in each place is and pools in the recesses; a
-drybrush reads how much each place stands out and catches only the edges. Because paint belongs to the material, it moves when the surface is
-moved and is cut when the model is cut.
+colour.
+
+What a paint knows of the shape is a ball rolled over it. A film lies thick
+where a ball the size of *Pooling reach* (a radius, in millimetres) cannot
+reach, the deeper the darker, and thin where the surface is convex at the
+ball's size: so a fold narrower than the ball fills, a fine line deeper
+than it is wide goes as dark as a broad fold, a crest as round as the ball
+or sharper is pale, and a flat between fine lines stays a flat. *Pooling*
+is how fast the depth turns into tone. A drybrush is a ball half the
+brush's size: it catches what is convex at that size where the ball can
+reach, so a small brush catches the fine edges and a large one the crests
+of broad forms as well, thin ones too, and *Catches* is how convex the
+surface must be to take paint. A sponge is the same ball pressed on: what
+it cannot reach is spared by as much as *Into recesses* says the foam does
+not give, so a large sponge keeps out of crevices a small one gets into.
+The ball is worked out where it is first read and kept, and worked out
+again near a stroke that changed the shape when it ends. It is worked out
+beside the window, never holding it up: on entering Paint for the whole
+body, and as it is asked. Until it is, a film lies flat and fills its
+folds as the ball arrives, and a drybrush or a sponge stroke is laid a
+moment late, as it would have been at once; the status line says
+*reading the shape* meanwhile. An undo, a save or anything else done
+while a stroke waits lays it first.
+
+Because paint belongs to the material, it moves when the surface is moved and
+is cut when the model is cut.
 
 ## How the viewport is lit
 

@@ -87,9 +87,10 @@ impl Unwrap {
     /// metals laid, blended between voxels as the colour is
     /// ([`Volume::finish_sampled`], `paint/finish.rs`), over the matte
     /// non-metal every material here was before (stage 6 of
-    /// `docs/PAINT-RACK.md`). The occlusion is the one a wash pools by
-    /// ([`Volume::occlusion_at`]), so a viewer's ambient light darkens the
-    /// recesses the paint already knows about.
+    /// `docs/PAINT-RACK.md`). The occlusion is [`Volume::occlusion_at`], six
+    /// rays over the hemisphere a point faces, so a viewer's ambient light
+    /// darkens the recesses. (A wash pooled by the same rays until
+    /// 2026-11-28; it pools by the rolling ball now, `paint/ball.rs`.)
     pub fn finish_baked(&self, mesh: &ExportMesh, volume: &Volume, margin: u32) -> Texture {
         let voxel_size = volume.voxel_size();
         let matte = crate::paint::Finish::Matte.roughness_and_metal().0;

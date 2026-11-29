@@ -712,6 +712,11 @@ impl Hani {
     }
 
     pub(super) fn finish_stroke(&mut self) {
+        // A paint stroke whose stamps wait for the shape ends when they are
+        // laid. See `app/shape_reading.rs`.
+        if !self.end_stroke_unless_waiting() {
+            return;
+        }
         let timed = self.phases.enter(phases::Phase::Finish);
         self.end_the_stroke();
         self.phases.leave(timed);
