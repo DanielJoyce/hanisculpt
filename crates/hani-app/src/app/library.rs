@@ -60,7 +60,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use contracts::debug_ensures;
 use hani_core::brush::alpha::BuiltIn;
-use hani_core::solid::BuiltInMap;
+use hani_core::solid::{BuiltInMap, Form};
 
 pub use hash::Hash;
 pub use index::{Item, Kind};
@@ -86,6 +86,9 @@ const STALE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 pub enum BuiltInItem {
     Picture(BuiltIn),
     Map(BuiltInMap),
+    /// One of the five shapes an insert brush sets down. See
+    /// `app/models.rs`.
+    Shape(Form),
 }
 
 /// The item of `kind` that comes with the application called `name`, the
@@ -101,7 +104,11 @@ pub fn built_in(kind: Kind, name: &str) -> Option<BuiltInItem> {
             .into_iter()
             .find(|kind| kind.label().eq_ignore_ascii_case(name))
             .map(BuiltInItem::Map),
-        Kind::Colour | Kind::Shape => None,
+        Kind::Shape => Form::ALL
+            .into_iter()
+            .find(|form| form.label().eq_ignore_ascii_case(name))
+            .map(BuiltInItem::Shape),
+        Kind::Colour => None,
     }
 }
 
@@ -391,9 +398,8 @@ impl Library {
     /// Call the item `from` finds `to`. `from` goes on finding it, so a
     /// brush that named it still does; `to` may not be another item's.
     #[debug_ensures(ret.is_err() || (self.find(kind, to).is_some() && self.find(kind, to).map(|item| item.hash) == self.find(kind, from).map(|item| item.hash)))]
-    // Not reached from the interface until the one picker (issue 215,
-    // stage 3) renames.
-    #[cfg_attr(not(test), allow(dead_code))]
+    // Reached from the interface for a model (`app/models.rs`), and for the
+    // rest when the one picker (issue 215, stage 3) renames.
     pub fn rename(&mut self, kind: Kind, from: MapName, to: MapName) -> Result<(), String> {
         if let Some(why) = refused(kind, from.as_str()).or_else(|| refused(kind, to.as_str())) {
             return Err(why);

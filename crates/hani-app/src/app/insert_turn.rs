@@ -101,8 +101,55 @@ pub(super) enum Pictured<'a> {
 /// The insert turned by `turn`, its middle `lift` halves off the surface,
 /// as the camera at `yaw` and `pitch` sees it: `WIDTH` by `HEIGHT` RGBA.
 pub fn picture(what: &Pictured<'_>, turn: Quat, lift: f32, yaw: f32, pitch: f32) -> Vec<u8> {
-    with_solid(what, turn, lift, |solid| draw(solid, yaw, pitch))
+    with_solid(what, turn, lift, |solid| draw(solid, yaw, pitch, &TURNING))
         .unwrap_or_else(|| vec![0; (WIDTH * HEIGHT * 4) as usize])
+}
+
+/// What a picture is drawn on: how big, how far it sees across in the
+/// insert's own halves, and whether the surface is drawn.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Sheet {
+    pub width: u32,
+    pub height: u32,
+    pub span: f32,
+    pub surface: bool,
+}
+
+/// The picture of which way up it goes on.
+const TURNING: Sheet = Sheet { width: WIDTH, height: HEIGHT, span: SPAN, surface: true };
+
+/// A small picture of an insert standing as it goes on, with no surface:
+/// an insert brush's model on its button (`app/insert_brushes.rs`). The
+/// same tracer, against the same field the join reads, so it is the model
+/// and not a drawing of it.
+///
+/// `sheet.span` is in halves of what the insert reaches from its middle
+/// along an axis, by its box: a box's corners reach further than a ball's
+/// side, and seen on a picture written out, a box and a cylinder ran off
+/// the edges of one sized for a ball.
+pub(super) fn small_picture(what: &Pictured<'_>, sheet: &Sheet) -> Vec<u8> {
+    let (yaw, pitch) = (TurnView::default().yaw, TurnView::default().pitch);
+    // A body is lent sized so that the ball round its box is the unit
+    // ball, so it reaches out along an axis only as far as its box's
+    // longest half is a share of that box's half diagonal.
+    let lent_reach = match what {
+        Pictured::Body(source, (low, high)) => {
+            let band = Vec3::splat((hani_core::OUTSIDE - 0.5) * source.voxel_size());
+            let half = ((*high - band) - (*low + band)) * 0.5;
+            (half.length() > 0.0).then(|| half.max_element() / half.length())
+        }
+        // A shape's own box reaches one along each axis, and a corner of
+        // it, seen at a slant, further: a ball's does not.
+        Pictured::Shape(hani_core::solid::Form::Ball) => Some(1.0),
+        Pictured::Shape(_) => Some(1.45),
+    };
+    with_solid(what, Quat::IDENTITY, 0.0, |solid| {
+        let (low, high) = solid.bounds();
+        let reach = lent_reach.unwrap_or_else(|| low.abs().max(high.abs()).max_element());
+        let fitted = Sheet { span: sheet.span * reach.clamp(0.3, 4.0), ..*sheet };
+        draw(solid, yaw, pitch, &fitted)
+    })
+    .unwrap_or_else(|| vec![0; (sheet.width * sheet.height * 4) as usize])
 }
 
 /// The insert as a solid, turned and lifted, handed to `then`. Nothing
@@ -133,14 +180,15 @@ fn camera(yaw: f32, pitch: f32) -> (Vec3, Vec3, Vec3) {
 
 /// Each pixel's ray, top row first: where it starts, and where along it
 /// the insert is, if it is.
-fn rays(solid: &dyn Solid, yaw: f32, pitch: f32) -> Vec<(Vec3, Option<f32>)> {
+fn rays(solid: &dyn Solid, yaw: f32, pitch: f32, sheet: &Sheet) -> Vec<(Vec3, Option<f32>)> {
     let (forward, right, up) = camera(yaw, pitch);
-    let per_pixel = SPAN / WIDTH as f32;
-    let mut rays = Vec::with_capacity((WIDTH * HEIGHT) as usize);
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
-            let across = (x as f32 + 0.5 - WIDTH as f32 * 0.5) * per_pixel;
-            let upward = (HEIGHT as f32 * 0.5 - y as f32 - 0.5) * per_pixel;
+    let (width, height) = (sheet.width, sheet.height);
+    let per_pixel = sheet.span / width as f32;
+    let mut rays = Vec::with_capacity((width * height) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let across = (x as f32 + 0.5 - width as f32 * 0.5) * per_pixel;
+            let upward = (height as f32 * 0.5 - y as f32 - 0.5) * per_pixel;
             let origin = right * across + up * upward - forward * 4.0;
             rays.push((origin, trace(solid, origin, forward)));
         }
@@ -148,26 +196,27 @@ fn rays(solid: &dyn Solid, yaw: f32, pitch: f32) -> Vec<(Vec3, Option<f32>)> {
     rays
 }
 
-fn draw(solid: &dyn Solid, yaw: f32, pitch: f32) -> Vec<u8> {
+fn draw(solid: &dyn Solid, yaw: f32, pitch: f32, sheet: &Sheet) -> Vec<u8> {
     let (forward, right, up) = camera(yaw, pitch);
     let light = (up * 0.8 - right * 0.5 - forward * 0.6).normalize();
     let background = [0x0b, 0x0d, 0x10];
     let plane = [0xff_u8, 0x7a, 0x3c];
-    let mut rgba = Vec::with_capacity((WIDTH * HEIGHT * 4) as usize);
-    for (origin, hit) in rays(solid, yaw, pitch) {
+    let mut rgba = Vec::with_capacity((sheet.width * sheet.height * 4) as usize);
+    for (origin, hit) in rays(solid, yaw, pitch, sheet) {
         let mut colour = match hit {
             Some(t) => {
                 let at = origin + forward * t;
                 let normal = gradient(solid, at);
                 let lit = 0.3 + 0.7 * normal.dot(light).max(0.0);
                 // In the model once it is set down: darker.
-                let clay = if at.z < 0.0 { [120.0, 112.0, 104.0] } else { [212.0, 204.0, 194.0] };
+                let under = sheet.surface && at.z < 0.0;
+                let clay = if under { [120.0, 112.0, 104.0] } else { [212.0, 204.0, 194.0] };
                 clay.map(|channel| (channel * lit).min(255.0) as u8)
             }
             None => background,
         };
         // The surface, see-through, where it is in front of the insert.
-        if forward.z.abs() > 1.0e-4 {
+        if sheet.surface && forward.z.abs() > 1.0e-4 {
             let t = -origin.z / forward.z;
             let on = origin + forward * t;
             let in_front = hit.is_none_or(|hit| t < hit);
@@ -220,11 +269,13 @@ impl Hani {
     fn pictured(&self) -> Option<Pictured<'_>> {
         match self.inserts.what? {
             Insert::Shape(form) => Some(Pictured::Shape(form)),
-            Insert::Body(_) => {
+            // A model kept for an insert brush is lent as a body is. See
+            // `app/models.rs`.
+            Insert::Body(_) | Insert::Model(_) => {
                 let (source, extent) = self.inserts.lent()?;
                 Some(Pictured::Body(source, extent))
             }
-            Insert::Laid | Insert::Hung | Insert::Map(_) => None,
+            Insert::Laid | Insert::Hung | Insert::Map(_) | Insert::Nothing => None,
         }
     }
 
@@ -233,6 +284,12 @@ impl Hani {
         let key = match self.inserts.what {
             Some(Insert::Shape(form)) => form as u64,
             Some(Insert::Body(id)) => 100 + id.0 as u64,
+            // By the field that was made of it, which the name may come to
+            // find another of. See `app/models.rs`.
+            Some(Insert::Model(_)) => match &self.inserts.lent {
+                Some(ready) => (1 << 63) | ready.serial,
+                None => return,
+            },
             _ => {
                 self.inserts.view.picture = None;
                 self.inserts.view.drawn_for = None;
@@ -391,7 +448,7 @@ mod tests {
         let under = |lift: f32| {
             with_solid(&Pictured::Shape(Form::Cylinder), Quat::IDENTITY, lift, |solid| {
                 let (forward, _, _) = camera(-0.6, 0.35);
-                rays(solid, -0.6, 0.35)
+                rays(solid, -0.6, 0.35, &TURNING)
                     .into_iter()
                     .filter_map(|(origin, hit)| hit.map(|t| (origin + forward * t).z < 0.0))
                     .filter(|below| *below)

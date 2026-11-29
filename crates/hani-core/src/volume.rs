@@ -1206,6 +1206,24 @@ impl Volume {
         copy
     }
 
+    /// A deep copy of this field's SHAPE alone: its bricks, at its voxel
+    /// size, and nothing of the mask, the paint or its layers.
+    ///
+    /// What a body kept as a model is (the application's insert brushes):
+    /// asked for by the maintainer on 2026-11-28, "Leave the paint for now.
+    /// No paint." A copy by [`Volume::duplicated`] carries both, which is
+    /// right for a duplicate in the document and wrong for a shape to be set
+    /// down in another one. Every brick comes back dirty, for the reason
+    /// `duplicated` gives.
+    #[contracts::debug_ensures(ret.brick_count() == self.brick_count())]
+    pub fn shape_only(&self) -> Volume {
+        COPIES_MADE.with(|made| made.set(made.get() + 1));
+        let mut copy = Volume::new(self.voxel_size);
+        copy.bricks = self.bricks.clone();
+        copy.mark_everything_dirty();
+        copy
+    }
+
     // ---------------------------------------------------------------- sampling
 
     /// Distance value at a world voxel coordinate.
@@ -3393,6 +3411,29 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::mask::PROTECTED;
+
+    /// A shape alone is the field to the bit, and nothing of the mask or
+    /// the paint: what a body kept as an insert brush's model is.
+    #[test]
+    fn a_shape_alone_is_the_field_and_not_its_mask_or_paint() {
+        let mut volume = Volume::new(0.5);
+        volume.seed_sphere(Vec3::ZERO, 12.0);
+        let cell = IVec3::new(0, 0, 24);
+        volume.mask_mut().write(cell, PROTECTED);
+        volume.colour_mut().write(cell, 3);
+        let shape = volume.shape_only();
+        assert_eq!(shape.voxel_size(), volume.voxel_size());
+        assert_eq!(shape.brick_count(), volume.brick_count());
+        for z in -30..=30 {
+            for x in -30..=30 {
+                let at = IVec3::new(x, z / 2, z);
+                assert_eq!(shape.sample_voxel(at).to_bits(), volume.sample_voxel(at).to_bits());
+            }
+        }
+        assert_eq!((volume.mask().at(cell), volume.colour().at(cell)), (PROTECTED, 3));
+        assert_eq!((shape.mask().at(cell), shape.colour().at(cell)), (0, 0));
+        assert!(shape.colour().is_empty());
+    }
 
     #[test]
     fn absent_bricks_read_as_outside() {

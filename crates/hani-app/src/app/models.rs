@@ -1,0 +1,456 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The models an insert brush holds: what each is, the exemplar it is kept
+//! as, and the field it is made into to be set down. Issue 218.
+//!
+//! Asked for by the maintainer on 2026-11-28: "We need some sort of
+//! exemplar format for the brush that is not lossy on storage / retrieval
+//! so that it doesn't degrade. I think they probably should be stored in
+//! their original format so long as it makes sense ( not super large ). So
+//! obj or stl or hani. Convert on initial use."
+//!
+//! * **A model** is one of the five shapes that come with the application
+//!   ([`Model::BuiltIn`]), or one kept in the library as a *shape* item
+//!   under a name ([`Model::Kept`]).
+//! * **The exemplar** is what a kept model is kept as, and is never
+//!   rewritten: the file it came as, byte for byte (an OBJ stays that OBJ),
+//!   or, for a body of the sculpt, a `.hani` of that body's shape alone
+//!   ([`exemplar_of_body`]), which holds its field exactly. Not its paint
+//!   and not its mask: "Leave the paint for now. No paint."
+//! * **Made ready** ([`ready`]): the field that is set down, made from the
+//!   exemplar the first time it is wanted and ALWAYS from the exemplar. A
+//!   `.hani` is read; a mesh is made a field at the fineness that is asked
+//!   for ([`Fineness`]): coarse for the picture and the drag, and, when it
+//!   is set down, one of its own voxels to one of the document's at the
+//!   size it was dragged to. Set down at another size or in a document of
+//!   another voxel, it is made again from the mesh, never from what was
+//!   made before, so nothing wears with use.
+//! * **What was made is a cache** ([`forget_made`]): held in memory for the
+//!   session, at most [`MOST_MADE_BYTES`] of it, the oldest let go first,
+//!   and gone when the application closes. Nothing of it is on the disk,
+//!   and throwing it away costs only the making again.
+//! * **Not super large**: an exemplar over [`MOST_BYTES`] is refused when it
+//!   is added, with its size and the limit on the status line.
+
+use std::path::Path;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+
+use contracts::{debug_ensures, debug_requires};
+use glam::Vec3;
+use hani_core::Volume;
+use hani_core::solid::Form;
+
+use super::adding::Kind;
+use super::library::{self, BuiltInItem, Hash, Library};
+use super::maps::MapName;
+
+/// The insert brush that comes with the application, holding the five
+/// shapes there are.
+pub(super) const SIMPLE_SHAPES: &str = "Simple shapes";
+
+/// The most bytes a model's exemplar may be: 256 MiB for a body's
+/// `.hani`, 64 MiB for a mesh. Chosen from what a model costs to keep and
+/// to make ready, measured with `what_a_model_costs` (`models/tests.rs`)
+/// and written up in `docs/LIBRARY.md`, "Stage 5". A body the size of a 75
+/// mm figure is a `.hani` of 18 MB at 0.25 mm and 130 MB at 0.1 mm, read
+/// in half a second, so the limit for a body holds a figure at a fine voxel
+/// with room. A mesh costs by its triangles and not its bytes, and far more
+/// to make ready: 300,000 triangles (an STL of 14.5 MB, an OBJ of 35 MB)
+/// took two to five seconds to read and make for the drag on the loaded
+/// build machine, so 64 MiB, an OBJ of about 550,000 triangles or an STL
+/// of 1.3 million, is several seconds at its first use in a session.
+pub(super) const MOST_BYTES: u64 = 256 * 1024 * 1024;
+pub(super) const MOST_MESH_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The most models an insert brush holds: four rows of pictures in the
+/// panel at the widths there are, and room to spare.
+pub(super) const MOST_MODELS: usize = 48;
+
+/// What a kept model's file may end in: a body of the sculpt, or a mesh of
+/// a kind the application opens.
+pub(super) const HANI: &str = "hani";
+pub(super) const MESHES: [&str; 3] = ["obj", "stl", "3mf"];
+
+/// How many of its own voxels a mesh's preview is across its longest
+/// side: enough to see what it is in a picture and while it is dragged.
+const PREVIEW_ACROSS: f32 = 96.0;
+
+/// The most of what was made that is held, in bytes of field: past it the
+/// oldest is let go. A few figures' worth.
+pub(super) const MOST_MADE_BYTES: usize = 768 * 1024 * 1024;
+
+/// A model an insert brush holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Model {
+    /// One of the five shapes that come with the application.
+    BuiltIn(Form),
+    /// One kept in the library, by its name there.
+    Kept(MapName),
+}
+
+impl Model {
+    /// What it is called: on its picture's tip, and in a brush file.
+    pub(super) fn label(&self) -> &str {
+        match self {
+            Model::BuiltIn(form) => form.label(),
+            Model::Kept(name) => name.as_str(),
+        }
+    }
+
+    /// The model a brush file's `model:` names: a shape that comes with the
+    /// application if it is called that, in any capitals, and one kept in
+    /// the library if not, exactly as written.
+    ///
+    /// **A later stage names a model by its hash as well** (issue 215, stage
+    /// 4), after its name: `model:Spur gear @9f86d081...`. A name cannot hold
+    /// an `@` ([`MapName::new`]), so the two never run together, and this
+    /// stage reads such a line and finds the model by its name.
+    pub(super) fn named(text: &str) -> Option<Self> {
+        let name = text.split_once('@').map_or(text, |(name, _)| name).trim();
+        if let Some(BuiltInItem::Shape(form)) = library::built_in(library::Kind::Shape, name) {
+            return Some(Model::BuiltIn(form));
+        }
+        MapName::new(name).filter(|kept| kept.as_str() == name).map(Model::Kept)
+    }
+
+    /// What a brush that adds holds in hand for this model.
+    pub(super) fn kind(self) -> Kind {
+        match self {
+            Model::BuiltIn(form) => Kind::Shape(form),
+            Model::Kept(name) => Kind::Model(name),
+        }
+    }
+
+    /// The model a brush that adds holds in hand, if it holds one.
+    pub(super) fn of_kind(kind: Kind) -> Option<Self> {
+        match kind {
+            Kind::Shape(form) => Some(Model::BuiltIn(form)),
+            Kind::Model(name) => Some(Model::Kept(name)),
+            _ => None,
+        }
+    }
+}
+
+/// The five shapes that come with the application: what *Simple shapes*
+/// holds, in the order the buttons had them.
+pub(super) fn simple_shapes() -> Vec<Model> {
+    Form::ALL.into_iter().map(Model::BuiltIn).collect()
+}
+
+/// Why an exemplar of `bytes` called `name`, whose file ends in
+/// `extension`, may not be kept, if it is too big to be: its size and the
+/// limit, as the status line says them.
+pub(super) fn too_big(name: &str, bytes: u64, extension: &str) -> Option<String> {
+    let most = most_bytes(extension);
+    (bytes > most).then(|| {
+        format!("{name} is {}, over the {} a model may be", megabytes(bytes), megabytes(most))
+    })
+}
+
+/// The most bytes an exemplar whose file ends in `extension` may be.
+pub(super) fn most_bytes(extension: &str) -> u64 {
+    if extension.eq_ignore_ascii_case(HANI) { MOST_BYTES } else { MOST_MESH_BYTES }
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+}
+
+/// The exemplar of a body of the sculpt: a `.hani` of its shape alone, at
+/// its own voxel, standing where it stands.
+#[debug_ensures(ret.as_ref().is_err() || ret.as_ref().is_ok_and(|bytes| !bytes.is_empty()))]
+pub(super) fn exemplar_of_body(volume: &Volume) -> Result<Vec<u8>, String> {
+    let doc = hani_core::Document::from_volume(volume.shape_only());
+    let mut bytes = Vec::new();
+    hani_core::project::write(&mut bytes, &doc, &hani_core::project::ProjectState::default())
+        .map_err(|why| format!("the body could not be written as a model: {why}"))?;
+    Ok(bytes)
+}
+
+/// Keep the exemplar `bytes`, whose file ends in `extension`, as a model
+/// called as nearly `name` as can be, and say what it is called.
+///
+/// Bytes the library has already are the model they were, under the name
+/// they have. A name that another model has, or that is the name of a shape
+/// that comes with the application, is not taken from it: a number is put
+/// after it, so that no brush that names the other model finds this one.
+#[debug_requires(!extension.is_empty())]
+#[debug_ensures(
+    ret.as_ref().is_err()
+        || ret.as_ref().is_ok_and(|kept| library.find(library::Kind::Shape, *kept).map(|item| item.hash) == Some(Hash::of(bytes))),
+    "the name handed back finds the bytes that were kept"
+)]
+pub(super) fn keep_in(
+    library: &mut Library,
+    name: &str,
+    bytes: &[u8],
+    extension: &str,
+) -> Result<MapName, String> {
+    let extension = extension.to_ascii_lowercase();
+    if extension != HANI && !MESHES.contains(&extension.as_str()) {
+        return Err(format!("a .{extension} file cannot be a model"));
+    }
+    let base = MapName::new(name).or_else(|| MapName::new("Model")).expect("a name");
+    if let Some(why) = too_big(base.as_str(), bytes.len() as u64, &extension) {
+        return Err(why);
+    }
+    let hash = Hash::of(bytes);
+    let free = (1..1000)
+        .filter_map(|count| {
+            if count == 1 {
+                Some(base)
+            } else {
+                MapName::new(&format!("{} {count}", base.as_str()))
+            }
+        })
+        .find(|candidate| {
+            library::refused(library::Kind::Shape, candidate.as_str()).is_none()
+                && library
+                    .find(library::Kind::Shape, *candidate)
+                    .is_none_or(|item| item.hash == hash)
+        })
+        .ok_or_else(|| format!("no free name for {} among the models", base.as_str()))?;
+    library.take_in(library::Kind::Shape, free, bytes, &extension).map(|taken| taken.label)
+}
+
+/// [`keep_in`] the application's library.
+pub(super) fn keep(name: &str, bytes: &[u8], extension: &str) -> Result<MapName, String> {
+    keep_in(&mut library::library(), name, bytes, extension)
+}
+
+/// Read a file to be a model: refused if it is not a kind that can be one,
+/// too big, or not what it says it is, and kept if it is. What it is
+/// called is its file's name without the extension.
+pub(super) fn keep_file(file_name: &str, bytes: &[u8]) -> Result<MapName, String> {
+    let path = Path::new(file_name);
+    let extension =
+        path.extension().map(|extension| extension.to_string_lossy().to_ascii_lowercase());
+    let Some(extension) = extension
+        .filter(|extension| extension.as_str() == HANI || MESHES.contains(&extension.as_str()))
+    else {
+        return Err(format!("{file_name} is not an OBJ, STL, 3MF or HaniSculpt file"));
+    };
+    let stem = path.file_stem().map_or("Model".into(), |stem| stem.to_string_lossy());
+    if let Some(why) = too_big(&stem, bytes.len() as u64, &extension) {
+        return Err(why);
+    }
+    // Read through once now, so that a file that is not what it says is
+    // refused here and not the first time it is set down. Nothing of what
+    // is read is kept.
+    let preview =
+        make(bytes, &extension, Fineness::Preview).map_err(|why| format!("{file_name}: {why}"))?;
+    let kept = keep(&stem, bytes, &extension)?;
+    // What was read is what its first use makes, and is held as that.
+    let fineness = (extension != HANI).then(|| fineness_bits(Fineness::Preview));
+    made().put(Key { hash: Hash::of(bytes), fineness }, Arc::new(preview));
+    Ok(kept)
+}
+
+/// Call the model `from` is `to`. `from` goes on finding it, so a brush
+/// file that named it does; `to` may not be another model's.
+pub(super) fn rename(from: MapName, to: &str) -> Result<MapName, String> {
+    let to = MapName::new(to).ok_or_else(|| "give the model a name".to_string())?;
+    library::library().rename(library::Kind::Shape, from, to)?;
+    Ok(to)
+}
+
+/// How finely a model made from a mesh is made a field.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Fineness {
+    /// For its picture and while it is dragged: [`PREVIEW_ACROSS`] of its
+    /// own voxels across its longest side.
+    Preview,
+    /// One voxel this many of its own millimetres across.
+    Voxel(f32),
+}
+
+/// A model made ready to set down: its field, and the box of its surface
+/// that [`hani_core::solid::Lent`] asks for.
+pub(super) struct Ready {
+    pub volume: Volume,
+    pub extent: (Vec3, Vec3),
+    /// Made from a mesh, and so made again at the fineness a set-down
+    /// needs; a field is the field it was kept as.
+    pub meshed: bool,
+    /// Which making this is, one number each, for what is drawn of it to
+    /// be drawn again when another is in hand.
+    pub serial: u64,
+}
+
+impl Ready {
+    /// `volume`, made ready, or nothing when it has no surface to set down.
+    pub(super) fn of(volume: Volume, meshed: bool) -> Option<Self> {
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let extent = volume.surface_bounds()?;
+        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Some(Self { volume, extent, meshed, serial })
+    }
+
+    /// The fineness that sets this model down `half` from its middle, as
+    /// `Lent::on` sizes it, with one of its own voxels to each `voxel` of
+    /// the document.
+    #[debug_requires(half > 0.0 && voxel > 0.0)]
+    pub(super) fn fineness_for(&self, half: f32, voxel: f32) -> Fineness {
+        let band = Vec3::splat((hani_core::OUTSIDE - 0.5) * self.volume.voxel_size());
+        let radius = ((self.extent.1 - band) - (self.extent.0 + band)).length() * 0.5;
+        Fineness::Voxel(voxel * radius / half)
+    }
+}
+
+/// What a made model is kept under: the exemplar's hash, and the fineness
+/// for one made from a mesh (nothing for a field, which is made one way).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Key {
+    hash: Hash,
+    fineness: Option<u32>,
+}
+
+/// What has been made, the most lately wanted last, and its bytes, and
+/// the most bytes of it held.
+struct Made {
+    entries: Vec<(Key, Arc<Ready>, usize)>,
+    most: usize,
+}
+
+impl Default for Made {
+    fn default() -> Self {
+        Self { entries: Vec::new(), most: MOST_MADE_BYTES }
+    }
+}
+
+fn made() -> MutexGuard<'static, Made> {
+    static MADE: LazyLock<Mutex<Made>> = LazyLock::new(|| Mutex::new(Made::default()));
+    MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Made {
+    fn get(&mut self, key: Key) -> Option<Arc<Ready>> {
+        let at = self.entries.iter().position(|(held, _, _)| *held == key)?;
+        let entry = self.entries.remove(at);
+        let ready = entry.1.clone();
+        self.entries.push(entry);
+        Some(ready)
+    }
+
+    fn put(&mut self, key: Key, ready: Arc<Ready>) {
+        self.entries.retain(|(held, _, _)| *held != key);
+        let bytes = ready.volume.stats().resident_bytes;
+        self.entries.push((key, ready, bytes));
+        while self.entries.len() > 1
+            && self.entries.iter().map(|(_, _, bytes)| bytes).sum::<usize>() > self.most
+        {
+            self.entries.remove(0);
+        }
+    }
+}
+
+/// Throw away everything that was made. Nothing breaks: what is wanted
+/// again is made again from its exemplar.
+pub(super) fn forget_made() {
+    made().entries.clear();
+}
+
+/// How many times each exemplar has been made something, for the tests:
+/// never forgotten, as what was made is.
+#[cfg(test)]
+fn makes() -> MutexGuard<'static, std::collections::HashMap<Hash, usize>> {
+    static MAKES: LazyLock<Mutex<std::collections::HashMap<Hash, usize>>> =
+        LazyLock::new(Mutex::default);
+    MAKES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// How many times the exemplar `hash` has been made something.
+#[cfg(test)]
+pub(super) fn times_made(hash: Hash) -> usize {
+    makes().get(&hash).copied().unwrap_or(0)
+}
+
+/// Whether the model whose exemplar is `hash` has been made at
+/// `fineness`, for the tests.
+#[cfg(test)]
+pub(super) fn is_made(hash: Hash, fineness: Option<Fineness>) -> bool {
+    let key = Key { hash, fineness: fineness.map(fineness_bits) };
+    made().entries.iter().any(|(held, _, _)| *held == key)
+}
+
+fn fineness_bits(fineness: Fineness) -> u32 {
+    match fineness {
+        Fineness::Preview => 0,
+        Fineness::Voxel(voxel) => voxel.to_bits(),
+    }
+}
+
+/// The model kept as `name`, made ready at `fineness`: from what was made
+/// before at exactly that fineness, or from its exemplar.
+pub(super) fn ready(name: MapName, fineness: Fineness) -> Result<Arc<Ready>, String> {
+    let (located, extension) = {
+        let library = library::library();
+        let item = library
+            .find(library::Kind::Shape, name)
+            .ok_or_else(|| format!("there is no model called {} in the library", name.as_str()))?;
+        let extension = item.extension.clone();
+        let located = library
+            .locate(library::Kind::Shape, name)
+            .ok_or_else(|| format!("the model {} has nothing kept", name.as_str()))?;
+        (located, extension)
+    };
+    let key =
+        Key { hash: located.hash, fineness: (extension != HANI).then(|| fineness_bits(fineness)) };
+    if let Some(ready) = made().get(key) {
+        return Ok(ready);
+    }
+    let bytes = located.at.bytes()?;
+    let ready = Arc::new(make(&bytes, &extension, fineness)?);
+    #[cfg(test)]
+    {
+        *makes().entry(located.hash).or_default() += 1;
+    }
+    made().put(key, ready.clone());
+    Ok(ready)
+}
+
+/// Make an exemplar the field that is set down.
+fn make(bytes: &[u8], extension: &str, fineness: Fineness) -> Result<Ready, String> {
+    if extension == HANI {
+        let (mut doc, _) =
+            hani_core::project::read(&mut &bytes[..]).map_err(|why| why.to_string())?;
+        let bodies = doc.body_count();
+        if bodies != 1 {
+            return Err(format!("it holds {bodies} bodies, and a model is one"));
+        }
+        let voxel = doc.voxel_size();
+        let volume = std::mem::replace(doc.active_volume_mut(), Volume::new(voxel));
+        return Ready::of(volume.shape_only(), false)
+            .ok_or_else(|| "it has nothing in it to set down".to_string());
+    }
+    let mesh = hani_core::import::read_named(Path::new(&format!("model.{extension}")), bytes)
+        .map_err(|why| why.to_string())?;
+    let (low, high) =
+        mesh.positions.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), at| {
+            (low.min(*at), high.max(*at))
+        });
+    let longest = (high - low).max_element();
+    if !longest.is_finite() || longest <= 0.0 {
+        return Err("it has nothing in it to set down".to_string());
+    }
+    let voxel = match fineness {
+        Fineness::Preview => longest / PREVIEW_ACROSS,
+        Fineness::Voxel(voxel) => voxel,
+    };
+    if !voxel.is_finite() || voxel <= 0.0 {
+        return Err("it cannot be made at that size".to_string());
+    }
+    let options = hani_core::voxelise::VoxeliseOptions {
+        // Its size is the drag's, so a mesh in metres or inches is as good
+        // as one in millimetres, and made at the voxel asked for.
+        refit_if_implausible: false,
+        refine_to_resolve: false,
+        ..hani_core::voxelise::VoxeliseOptions::at(voxel)
+    };
+    let (volume, _) =
+        hani_core::voxelise::voxelise(&mesh, &options).map_err(|why| why.to_string())?;
+    Ready::of(volume, true).ok_or_else(|| "it has nothing in it to set down".to_string())
+}
+
+#[cfg(test)]
+pub(super) mod tests;

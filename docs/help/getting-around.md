@@ -128,6 +128,35 @@ mirrors it; *Shown* hides it without losing it. The model is always drawn
 over the pictures, wherever they stand. *Floor* draws a grid under the
 lowest point of the model, a line every round number of millimetres.
 
+## Insert brushes
+
+An insert brush is a set of models with one of them in hand. *Simple
+shapes* comes with HaniSculpt and holds the ball, box, cylinder, cone and
+ring. With an insert brush in hand, ADD shows its models as a row of
+pictures, and so does the palette under the pointer (**b**): press one to
+have it in hand, and drag on the model to set it down.
+
+To make your own, open *+ Add a brush* on the palette, type a name such as
+"Gears", and press *New insert brush*. Then, with it in hand:
+
+- *Add body* keeps the shape of the active body as a model, without its
+  paint or its mask. It stays as it stood when you added it.
+- *Add file…* keeps an OBJ, STL, 3MF or HaniSculpt file as a model.
+- *Remove* takes the model in hand out of the brush. It stays in your
+  library, where another brush may use it.
+- The name under the row is the model in hand's: type a new one and press
+  Enter.
+
+A model is kept exactly as it came: the file itself, or for a body, its
+shape as a HaniSculpt file. Each time it is set down it is made from that,
+at the size you drag it to, so it never wears. A mesh file bigger than 64 MB,
+or a body bigger than 256 MB, is refused, and the status line says how big
+it was. A large mesh takes a few seconds to make ready the first time it is
+used. Your insert brushes are
+brush files like the others, and their models are in the library beside
+your pictures, so a brush works in every sculpt. In a browser they last
+until the page is closed.
+
 ## Inserts: which way up, and how deep
 
 With a shape or a body in hand to add, ADD shows it on the surface it will
