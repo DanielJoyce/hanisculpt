@@ -633,9 +633,10 @@ true of it too, and what it adds is this.
   In Sculpt a shape is placed beside the body it was set down on, in a
   folder that combines them, so it can still be moved with the Transform
   tool, and is joined into the body when you set down the next or choose
-  another brush; in Transform it is a body of its own. Ctrl takes the
-  shape out: a socket, a groove. *Soft join* is the fillet where it meets
-  the body, from none to three voxels wide.
+  another brush; in Transform it is a body of its own. Ctrl or Alt takes
+  the shape out, at once: a socket, a groove. *Soft join* is the fillet
+  where it meets the body, from none to three voxels wide, and leaves the
+  rest of the body exactly as it was.
   They are brushes on the palette like the rest, and one you set up
   yourself can be kept under a name.
 - **Vector displacement brushes.** A stamp that can lean over itself,
