@@ -63,6 +63,8 @@
 //! darker AND more saturated, which is what a wash does and what multiplying
 //! by grey does not.
 
+#[cfg(test)]
+mod background_tests;
 pub mod bake;
 pub mod ball;
 pub mod carry;

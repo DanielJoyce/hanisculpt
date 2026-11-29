@@ -444,6 +444,60 @@ impl PaintStroke {
         self.stamp_symmetric(volume, brush, stamp, lay, Symmetry::OFF, Vec3::ZERO);
     }
 
+    /// Whether the stamp [`Self::stamp_symmetric`] would lay next, with
+    /// these, can be laid now: whether the relief its touch reads under it
+    /// and under each of its mirrors is worked out. What is not is asked
+    /// for: in the background, when the relief is worked out there
+    /// ([`crate::paint::ball::set_relief_in_background`]), so that the
+    /// stamp is kept and laid when it arrives; otherwise here and now, and
+    /// it is ready. A touch that reads no shape is always ready.
+    ///
+    /// The same boxes the stamp reads, swept from where the stroke's last
+    /// stamp was: a stroke whose stamps wait is laid in order, so asked
+    /// again when its turn comes, this is the box it is laid over.
+    pub fn ready_to_lay(
+        &self,
+        volume: &Volume,
+        brush: &Brush,
+        stamp: &Stamp,
+        lay: &Lay,
+        symmetry: Symmetry,
+        centre: Vec3,
+    ) -> bool {
+        let radius = brush.radius;
+        if radius <= 0.0 || lay.pigment.opacity <= 0.0 {
+            return true;
+        }
+        let ball = match lay.catch {
+            Catch::All => return true,
+            Catch::Recesses => volume.pooling_reach(),
+            Catch::Raised(_) | Catch::Specks(_) => ball_for(volume.voxel_size(), radius),
+        };
+        let here = End::of(stamp);
+        let from = self.last.unwrap_or(here);
+        let voxel = volume.voxel_size();
+        let ready_over = |from: End, stamp: &Stamp| {
+            let sweep = Sweep::between(from, End::of(stamp), radius);
+            let (low, high) = sweep.bounds();
+            let (lo, hi) = volume.voxel_bounds(low, high);
+            volume.relief_ready(ball, lo.as_vec3() * voxel, hi.as_vec3() * voxel)
+        };
+        // Every box asked for, so that all of them are worked out together.
+        let mut ready = ready_over(from, stamp);
+        if !symmetry.is_off() {
+            let mut twins = [*stamp; Symmetry::MAX_MIRRORS];
+            let mut flips = [Flip::IDENTITY; Symmetry::MAX_MIRRORS];
+            let count = symmetry.mirrors(stamp, centre, &mut twins);
+            symmetry.flips(centre, &mut flips);
+            for (twin, flip) in twins[..count].iter().zip(&flips[..count]) {
+                let from =
+                    End { at: flip.point(from.at), facing: flip.direction(from.facing), ..from };
+                ready &= ready_over(from, twin);
+            }
+        }
+        ready
+    }
+
     /// One stamp and its mirrors.
     ///
     /// A mirrored twin asks what it catches at the point its voxel is the

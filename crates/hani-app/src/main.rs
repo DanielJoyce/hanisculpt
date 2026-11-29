@@ -177,6 +177,12 @@ fn main() -> iced::Result {
     // The worker threads, sized before anything asks the pool for work. See
     // `app/cores.rs`.
     app::cores::start_pool();
+    // The rolling ball's relief is worked out on the pool, never on the
+    // window's thread, which is this one. See `app/shape_reading.rs`.
+    hani_core::paint::ball::set_relief_in_background(true);
+    if let Some(threads) = app::cores::kept() {
+        hani_core::paint::ball::set_relief_threads(threads);
+    }
 
     // `hanisculpt`, not `hani_app`: env_logger filters on the MODULE PATH,
     // and the module path is the crate root name, which for a binary target is

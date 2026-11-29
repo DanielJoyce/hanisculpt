@@ -64,7 +64,9 @@ pub(super) struct PaintingState {
     /// How unlike the paint it began on a fill will still run over, in
     /// levels of 255.
     pub fill_like: u8,
-    stroke: PaintStroke,
+    pub(super) stroke: PaintStroke,
+    /// Stamps waiting for the shape to be read. See `app/shape_reading.rs`.
+    pub(super) waiting: super::shape_reading::Waiting,
     /// The layers block's gesture under way. See `app/layers.rs`.
     pub layers: super::layers::LayersHeld,
     /// The racks of paints. See `app/rack.rs`.
@@ -97,6 +99,7 @@ impl Default for PaintingState {
             held_off: false,
             fill_like: USUAL_LIKENESS,
             stroke: PaintStroke::new(),
+            waiting: Default::default(),
             layers: Default::default(),
             rack: Default::default(),
             airbrush: Default::default(),
@@ -323,14 +326,15 @@ impl Hani {
             load: coat.load,
         };
         let symmetry = self.framed_symmetry();
-        self.painting.stroke.stamp_symmetric(
-            self.doc.active_volume_mut(),
-            brush,
-            stamp,
-            &lay,
+        // Laid now, or kept until the shape under it is read. See
+        // `app/shape_reading.rs`.
+        self.lay_or_keep(super::shape_reading::WaitingStamp {
+            brush: *brush,
+            stamp: *stamp,
+            lay,
             symmetry,
-            super::MIRROR_CENTRE,
-        );
+            centre: super::MIRROR_CENTRE,
+        });
     }
 
     /// Pour the colour in hand onto the model at `point`, a world position

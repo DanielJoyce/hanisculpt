@@ -80,6 +80,10 @@ fn timed(threads: usize, runs: usize, mut work: impl FnMut() + Send) -> f64 {
 }
 
 fn main() {
+    if std::env::var_os("HANI_SHAPE_ROUND_THREE").is_some() {
+        round_three();
+        return;
+    }
     if std::env::var_os("HANI_SHAPE_ROUND_TWO").is_some() {
         round_two();
         return;
@@ -315,4 +319,195 @@ fn round_two() {
         "    end of a local sculpt stroke over the wash: {:?} ms",
         ends.iter().map(|ms| ms.round()).collect::<Vec<_>>()
     );
+}
+
+/// Round three's questions, on the figure at 0.1 mm, the relief worked out
+/// in the background as the application does: how long the window's thread
+/// spends on it a frame, how soon the whole body is ready for a 1 mm ball,
+/// and how soon the chunks under a local sculpt stroke are ready after its
+/// end. Each the best of five. Run with `HANI_SHAPE_ROUND_THREE=1`.
+fn round_three() {
+    use hani_core::paint::ball::{Relief, set_relief_in_background};
+    let voxel = 0.1;
+    let runs = 5;
+    // A frame at 60 a second, less what the window's thread spent on the
+    // relief in it: what is copied a frame comes as often as frames do.
+    let frame = std::time::Duration::from_micros(
+        std::env::var("HANI_SHAPE_FRAME_US").ok().and_then(|us| us.parse().ok()).unwrap_or(16_667),
+    );
+
+    // `HANI_SHAPE_ONLY=local` and the like run one part.
+    let only = std::env::var("HANI_SHAPE_ONLY").unwrap_or_default();
+    let part = |name: &str| only.is_empty() || only == name;
+
+    // The whole body, worked out at once on every core.
+    let volume = figure(voxel);
+    for radius in [1.0_f32, 0.5, 2.0].into_iter().filter(|_| part("once")) {
+        let mut best = f64::INFINITY;
+        let mut cpu = f64::INFINITY;
+        let mut bytes = 0;
+        for _ in 0..runs {
+            let began = Instant::now();
+            let cpu_began = cpu_ms();
+            let relief = Relief::build(&volume, radius);
+            best = best.min(began.elapsed().as_secs_f64() * 1000.0);
+            cpu = cpu.min(cpu_ms() - cpu_began);
+            bytes = relief.resident_bytes();
+        }
+        eprintln!(
+            "    whole body, {radius} mm ball, at once: {best:.0} ms, {cpu:.0} ms of every core's time, {:.1} MB",
+            bytes as f64 / 1048576.0
+        );
+    }
+
+    // The same asked for ahead of need, in the background: from asking to
+    // ready, and the most a frame spent on it.
+    set_relief_in_background(true);
+    let mut ready_best = f64::INFINITY;
+    let mut frame_worst: f64 = 0.0;
+    for _ in (0..runs).filter(|_| part("ahead")) {
+        let mut volume = figure(voxel);
+        // A brush of 2 mm has asked for a 1 mm ball on this body.
+        let _ = volume.relief_ready(1.0, Vec3::new(0.0, 25.0, 4.0), Vec3::new(0.5, 25.5, 4.5));
+        let began = Instant::now();
+        volume.ask_relief_ahead();
+        let mut worst: f64 = 0.0;
+        loop {
+            let pumped = Instant::now();
+            let news = volume.pump_relief();
+            worst = worst.max(pumped.elapsed().as_secs_f64() * 1000.0);
+            if !news.waiting {
+                break;
+            }
+            std::thread::sleep(frame);
+        }
+        ready_best = ready_best.min(began.elapsed().as_secs_f64() * 1000.0);
+        frame_worst = frame_worst.max(worst);
+    }
+    eprintln!(
+        "    whole body, 1 mm ball, in the background: ready {ready_best:.0} ms after asking; the window's thread at most {frame_worst:.2} ms a frame"
+    );
+
+    // A local sculpt stroke over a wash: from its end until the chunks
+    // under it are ready again, and what the end itself costs.
+    let mut end_best = f64::INFINITY;
+    let mut ready_best = f64::INFINITY;
+    let mut frame_worst: f64 = 0.0;
+    let mut restack_worst: f64 = 0.0;
+    let mut whole_best = f64::INFINITY;
+    for run in (0..runs).filter(|_| part("local")) {
+        let mut volume = figure(voxel);
+        let (lo, hi) =
+            volume.voxel_bounds(Vec3::new(-12.0, -2.0, -7.0), Vec3::new(12.0, 32.0, 7.0));
+        volume.edit_paint(lo, hi, |_, _, _, _| [230, 225, 215, 255]);
+        volume.add_layer("Wash", Blend::Wash).expect("room");
+        volume.edit_paint(lo, hi, |_, _, _, _| [40, 30, 20, 255]);
+        let mut dirty = Vec::new();
+        volume.take_dirty(&mut dirty);
+        loop {
+            let news = volume.pump_relief();
+            volume.take_dirty(&mut dirty);
+            if !news.waiting {
+                break;
+            }
+            std::thread::sleep(frame);
+        }
+        let draw = Brush {
+            kind: BrushKind::Draw,
+            radius: 2.5,
+            strength: 0.3,
+            falloff: FalloffCurve::Smooth,
+            ..Brush::default()
+        };
+        volume.begin_stroke();
+        for step in 0..4 {
+            let at = Vec3::new(0.0, 14.0 + run as f32 * 0.4 + step as f32 * 0.2, 4.5);
+            let stamp = Stamp::new(at, Vec3::Z, BrushDirection::Add);
+            draw.apply(&mut volume, &stamp, &mut BrushScratch::new());
+            volume.take_dirty(&mut dirty);
+        }
+        let began = Instant::now();
+        drop(volume.end_stroke());
+        volume.take_dirty(&mut dirty);
+        end_best = end_best.min(began.elapsed().as_secs_f64() * 1000.0);
+        let mut worst: f64 = 0.0;
+        let mut again: f64 = 0.0;
+        let mut ready = f64::INFINITY;
+        loop {
+            let pumped = Instant::now();
+            let news = volume.pump_relief();
+            worst = worst.max(pumped.elapsed().as_secs_f64() * 1000.0);
+            if ready.is_infinite() && !volume.relief_busy() {
+                ready = began.elapsed().as_secs_f64() * 1000.0;
+            }
+            let restacked = Instant::now();
+            volume.take_dirty(&mut dirty);
+            again = again.max(restacked.elapsed().as_secs_f64() * 1000.0);
+            if !news.waiting {
+                break;
+            }
+            std::thread::sleep(frame);
+        }
+        ready_best = ready_best.min(ready);
+        whole_best = whole_best.min(began.elapsed().as_secs_f64() * 1000.0);
+        frame_worst = frame_worst.max(worst);
+        restack_worst = restack_worst.max(again);
+    }
+    eprintln!(
+        "    local sculpt stroke over a wash: its end {end_best:.1} ms; chunks under it ready {ready_best:.0} ms after; the window's thread at most {frame_worst:.2} ms a frame on the relief; the wash put together again where it arrived by {whole_best:.0} ms, at most {restack_worst:.1} ms a frame"
+    );
+
+    // A drybrush's first stamp of a size never used: what asking costs the
+    // window's thread, and how soon it can be laid.
+    let pigment = Pigment { colour: [240, 235, 220], opacity: 1.0, mode: Mode::Paint };
+    for radius in [1.0_f32, 5.0].into_iter().filter(|_| part("stamp")) {
+        let mut ask_worst: f64 = 0.0;
+        let mut ready_best = f64::INFINITY;
+        for _ in 0..runs {
+            let mut volume = figure(voxel);
+            let ball = hani_core::paint::touch::ball_for(voxel, radius);
+            let at = Vec3::new(0.0, 15.0, 4.5);
+            let (lo, hi) = (at - Vec3::splat(radius), at + Vec3::splat(radius));
+            let began = Instant::now();
+            let asked = Instant::now();
+            let mut ready = volume.relief_ready(ball, lo, hi);
+            ask_worst = ask_worst.max(asked.elapsed().as_secs_f64() * 1000.0);
+            while !ready {
+                let pumped = Instant::now();
+                volume.pump_relief();
+                ask_worst = ask_worst.max(pumped.elapsed().as_secs_f64() * 1000.0);
+                std::thread::sleep(frame);
+                let asked = Instant::now();
+                ready = volume.relief_ready(ball, lo, hi);
+                ask_worst = ask_worst.max(asked.elapsed().as_secs_f64() * 1000.0);
+            }
+            ready_best = ready_best.min(began.elapsed().as_secs_f64() * 1000.0);
+            let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
+            let lay =
+                Lay { catch: Catch::Raised(Drybrush::default()), seed: 7, ..Lay::loaded(pigment) };
+            let mut stroke = PaintStroke::new();
+            volume.begin_stroke();
+            stroke.begin();
+            stroke.stamp(&mut volume, &brush, &Stamp::new(at, Vec3::Z, BrushDirection::Add), &lay);
+            drop(volume.end_stroke());
+        }
+        eprintln!(
+            "    drybrush {radius} mm, never used: ready to lay {ready_best:.0} ms after asking; the window's thread at most {ask_worst:.2} ms a frame"
+        );
+    }
+    set_relief_in_background(false);
+}
+
+/// The time every thread of this process has run, milliseconds, from
+/// `/proc/self/stat` (a hundredth of a second at a time): what a change
+/// to the work costs, whatever else shares the machine.
+fn cpu_ms() -> f64 {
+    let Ok(stat) = std::fs::read_to_string("/proc/self/stat") else {
+        return 0.0;
+    };
+    let after = stat.rsplit_once(')').map_or("", |(_, rest)| rest);
+    let fields: Vec<&str> = after.split_whitespace().collect();
+    let ticks = |at: usize| fields.get(at).and_then(|f| f.parse::<f64>().ok()).unwrap_or(0.0);
+    // utime and stime, the 14th and 15th fields, 11 and 12 after the name.
+    (ticks(11) + ticks(12)) * 10.0
 }

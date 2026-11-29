@@ -55,16 +55,19 @@
 //! be. Taken to each crossing's own tangent plane in the same way, so that
 //! over a plane, where the crossings are a plane, it is exact.
 
+use std::sync::Arc;
+
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::brick::{BRICK_DIM, Brick};
+use crate::brick::{BRICK_DIM, Brick, BrickCoord};
 use crate::volume::Volume;
 
 /// Nodes along a block's edge. A block is the unit the lattice is stored
 /// and flooded in, and no flood steps further than a block.
 const BLOCK: i32 = 8;
+const _: () = assert!(BLOCK == 8, "`Blocks::step`, `local` and `unlocal` shift by three");
 const BLOCK_NODES: usize = (BLOCK * BLOCK * BLOCK) as usize;
 
 /// No point reached this node, or no block is there.
@@ -128,15 +131,12 @@ impl Blocks {
     #[inline]
     fn step(&self, at: usize, within: IVec3, offset: IVec3) -> Option<(usize, usize)> {
         let there = within + offset;
-        let over = there.div_euclid(IVec3::splat(BLOCK));
-        let block = self.around[at][((over.x + 1) + (over.y + 1) * 3 + (over.z + 1) * 9) as usize];
-        (block != NONE).then(|| (block as usize, local(there - over * BLOCK)))
-    }
-
-    /// The places of the blocks that meet `region`, on a lattice of
-    /// `spacing`.
-    fn meeting(&self, region: Region, spacing: f32) -> Vec<usize> {
-        (0..self.order.len()).filter(|at| region.meets_block(self.order[*at], spacing)).collect()
+        // By shifts and masks, a block being eight nodes: by division the
+        // flood spent most of its time here.
+        let (ox, oy, oz) = (there.x >> 3, there.y >> 3, there.z >> 3);
+        let block = self.around[at][((ox + 1) + (oy + 1) * 3 + (oz + 1) * 9) as usize];
+        let index = ((there.x & 7) | (there.y & 7) << 3 | (there.z & 7) << 6) as usize;
+        (block != NONE).then_some((block as usize, index))
     }
 }
 
@@ -158,121 +158,182 @@ impl Region {
         self.lo.cmple(other.hi).all() && self.hi.cmpge(other.lo).all()
     }
 
-    /// Whether `at` is in it, its upper faces left to the box beyond, so
-    /// that boxes side by side share no node.
-    fn holds_open(self, at: Vec3) -> bool {
-        at.cmpge(self.lo).all() && at.cmplt(self.hi).all()
-    }
-
     fn holds(self, at: Vec3) -> bool {
         at.cmpge(self.lo).all() && at.cmple(self.hi).all()
     }
-
-    /// Whether any node of `block`, on a lattice of `spacing`, is in it.
-    fn meets_block(self, block: IVec3, spacing: f32) -> bool {
-        let lo = (block * BLOCK).as_vec3() * spacing;
-        let hi = (block * BLOCK + IVec3::splat(BLOCK - 1)).as_vec3() * spacing;
-        lo.cmple(self.hi).all() && hi.cmpge(self.lo).all()
-    }
-}
-/// The distance to the surface on a lattice of `spacing` mm, out to `reach`
-/// mm either side of it, worked out only where it has been asked for.
-#[derive(Clone)]
-pub(crate) struct FarField {
-    spacing: f32,
-    reach: f32,
-    /// How far across a point may lie from where the distance is asked and
-    /// still be taken by its tangent plane. See [`distance_to`].
-    across: f32,
-    /// The surface's points. Working a part out again adds the points it
-    /// found and leaves the ones they replace, unread, until there are too
-    /// many of those ([`Self::compact`]).
-    seeds: Vec<Seed>,
-    /// How many points were read at the last count.
-    live_seeds: usize,
-    blocks: Blocks,
-    /// By block, the point of the surface nearest each node.
-    nearest: Vec<[u32; BLOCK_NODES]>,
-    /// By block, each node's distance to it, signed by the field, outside
-    /// positive; NaN where no point is within the lattice's reach, or the
-    /// node has not been worked out.
-    signed: Vec<[f32; BLOCK_NODES]>,
-    /// The chunks whose nodes are worked out.
-    covered: FxHashSet<IVec3>,
-    /// A chunk's edge, millimetres.
-    chunk_mm: f32,
 }
 
-/// Nodes along a chunk's edge, and the fewest volume bricks. A lattice and
-/// a closing are worked out a chunk at a time, each from the volume round
-/// it alone, so a chunk carries a margin of the ball's reach worked out
-/// with it and thrown away: a chunk of so many nodes keeps that margin in
-/// proportion. Measured on the figure at a tenth of a millimetre, on a
-/// machine shared with other work (`docs/PERFORMANCE.md`, the rolling
-/// ball, round two): with chunks of one brick a first wash on the head
-/// took 7.0 s and a local sculpt stroke's end 2.5 to 3.0 s; of six bricks,
-/// 1.4 s and 1.0 to 1.2 s, the first stamp of a small brush dearer (4.7 s
-/// against 1.8 for a 1 mm drybrush) and of a large one cheaper.
-const CHUNK_NODES: f32 = 16.0;
-const CHUNK_BRICKS: f32 = 6.0;
+/// Blocks along a chunk's edge. A closing is kept, asked for and worked out
+/// again a chunk at a time: sixteen nodes along an edge.
+const CHUNK_BLOCKS: i32 = 2;
+const CHUNK_NODES: i32 = CHUNK_BLOCKS * BLOCK;
+const CHUNK_SLOTS: usize = (CHUNK_BLOCKS * CHUNK_BLOCKS * CHUNK_BLOCKS) as usize;
 
-/// The chunks, of `chunk_mm` along an edge, that meet `region`.
-fn chunks_meeting(region: Region, chunk_mm: f32) -> impl Iterator<Item = IVec3> {
-    let lo = (region.lo / chunk_mm).floor().as_ivec3();
-    let hi = (region.hi / chunk_mm).floor().as_ivec3();
+/// The chunks a point anywhere in `region` reads from, on a lattice of
+/// `spacing`: the nodes of the cell round the point, so one past the box's
+/// last node as well.
+pub(crate) fn chunks_meeting(region: Region, spacing: f32) -> impl Iterator<Item = IVec3> {
+    let lo = (region.lo / spacing).floor().as_ivec3().div_euclid(IVec3::splat(CHUNK_NODES));
+    let hi = ((region.hi / spacing).floor().as_ivec3() + IVec3::ONE)
+        .div_euclid(IVec3::splat(CHUNK_NODES));
     (lo.z..=hi.z).flat_map(move |z| {
         (lo.y..=hi.y).flat_map(move |y| (lo.x..=hi.x).map(move |x| IVec3::new(x, y, z)))
     })
 }
 
-/// The box of chunk `chunk`, millimetres.
-fn chunk_box(chunk: IVec3, chunk_mm: f32) -> Region {
-    let lo = chunk.as_vec3() * chunk_mm;
-    Region { lo, hi: lo + Vec3::splat(chunk_mm) }
+/// The box of chunk `chunk`'s nodes, millimetres, from its first node to
+/// its last.
+pub(crate) fn chunk_box(chunk: IVec3, spacing: f32) -> Region {
+    let lo = chunk * CHUNK_NODES;
+    Region {
+        lo: lo.as_vec3() * spacing,
+        hi: (lo + IVec3::splat(CHUNK_NODES - 1)).as_vec3() * spacing,
+    }
 }
 
-impl FarField {
-    /// A lattice of `spacing` mm over `volume`, good to `reach` mm off its
-    /// surface, with nothing worked out yet.
-    pub(crate) fn empty(volume: &Volume, spacing: f32, reach: f32) -> Self {
-        Self {
-            spacing,
-            reach,
-            // A point is within seven tenths of a voxel across of the node
-            // that holds it, and a node within half the diagonal of a cell
-            // of where the distance is asked.
-            across: 0.71 * volume.voxel_size() + 0.87 * spacing,
-            seeds: Vec::new(),
-            live_seeds: 0,
-            blocks: Blocks::ordered(Vec::new()),
-            nearest: Vec::new(),
-            signed: Vec::new(),
-            covered: FxHashSet::default(),
-            chunk_mm: (CHUNK_NODES * spacing)
-                .max(CHUNK_BRICKS * BRICK_DIM as f32 * volume.voxel_size()),
+/// The lattice a ball of one size is read on: its spacing, how far off the
+/// surface it holds the distance, and how far across a point may lie from
+/// where the distance is asked and still be taken by its tangent plane
+/// ([`distance_to`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Lattice {
+    pub(crate) spacing: f32,
+    pub(crate) reach: f32,
+    across: f32,
+}
+
+impl Lattice {
+    pub(crate) fn new(voxel: f32, spacing: f32, reach: f32) -> Self {
+        // A point is within seven tenths of a voxel across of the node that
+        // holds it, and a node within half the diagonal of a cell of where
+        // the distance is asked.
+        Self { spacing, reach, across: 0.71 * voxel + 0.87 * spacing }
+    }
+}
+
+/// Some chunks, each grown `by` millimetres: what one flood works out, and
+/// the test of whether a node or a point is in it.
+struct Zone {
+    chunks: FxHashSet<IVec3>,
+    spacing: f32,
+    by: f32,
+}
+
+impl Zone {
+    fn new(chunks: &[IVec3], spacing: f32, by: f32) -> Self {
+        Self { chunks: chunks.iter().copied().collect(), spacing, by }
+    }
+
+    /// The chunks whose grown box may hold something between `lo` and
+    /// `hi`, millimetres.
+    fn near(&self, lo: Vec3, hi: Vec3) -> impl Iterator<Item = IVec3> + '_ {
+        let edge = CHUNK_NODES as f32 * self.spacing;
+        let a = ((lo - Vec3::splat(self.by)) / edge).floor().as_ivec3() - IVec3::ONE;
+        let b = ((hi + Vec3::splat(self.by)) / edge).floor().as_ivec3() + IVec3::ONE;
+        (a.z..=b.z)
+            .flat_map(move |z| {
+                (a.y..=b.y).flat_map(move |y| (a.x..=b.x).map(move |x| IVec3::new(x, y, z)))
+            })
+            .filter(|chunk| self.chunks.contains(chunk))
+    }
+
+    fn holds(&self, at: Vec3) -> bool {
+        self.near(at, at).any(|chunk| chunk_box(chunk, self.spacing).grown(self.by).holds(at))
+    }
+
+    /// Whether anything between `lo` and `hi` is in it.
+    fn meets(&self, lo: Vec3, hi: Vec3) -> bool {
+        let other = Region { lo, hi };
+        self.near(lo, hi).any(|chunk| chunk_box(chunk, self.spacing).grown(self.by).meets(other))
+    }
+
+    /// Whether every node of `block` is in it.
+    fn holds_block(&self, block: IVec3) -> bool {
+        let lo = (block * BLOCK).as_vec3() * self.spacing;
+        let hi = (block * BLOCK + IVec3::splat(BLOCK - 1)).as_vec3() * self.spacing;
+        self.near(lo, hi).any(|chunk| {
+            let grown = chunk_box(chunk, self.spacing).grown(self.by);
+            grown.holds(lo) && grown.holds(hi)
+        })
+    }
+
+    fn meets_block(&self, block: IVec3) -> bool {
+        let lo = (block * BLOCK).as_vec3() * self.spacing;
+        let hi = (block * BLOCK + IVec3::splat(BLOCK - 1)).as_vec3() * self.spacing;
+        self.meets(lo, hi)
+    }
+
+    /// Every block meeting it.
+    fn blocks(&self) -> FxHashSet<IVec3> {
+        let grow = (self.by / self.spacing).ceil() as i32;
+        let mut out = FxHashSet::default();
+        for chunk in &self.chunks {
+            let lo = (*chunk * CHUNK_NODES - IVec3::splat(grow)).div_euclid(IVec3::splat(BLOCK));
+            let hi = (*chunk * CHUNK_NODES + IVec3::splat(CHUNK_NODES - 1 + grow))
+                .div_euclid(IVec3::splat(BLOCK));
+            for z in lo.z..=hi.z {
+                for y in lo.y..=hi.y {
+                    for x in lo.x..=hi.x {
+                        out.insert(IVec3::new(x, y, z));
+                    }
+                }
+            }
         }
+        out
+    }
+}
+
+/// The distance to the surface on a lattice, out to its reach either side,
+/// worked out by one flood over some chunks and the margin round them:
+/// what a closing is worked out from, and let go after.
+pub(crate) struct Far {
+    lattice: Lattice,
+    /// The surface's points.
+    seeds: Vec<Seed>,
+    blocks: Blocks,
+    /// By block, the point of the surface nearest each node.
+    nearest: Vec<[u32; BLOCK_NODES]>,
+    /// By block, each node's distance to it, signed by the field, outside
+    /// positive; NaN where no point is within the lattice's reach.
+    signed: Vec<[f32; BLOCK_NODES]>,
+}
+
+impl Far {
+    /// The lattice over the nodes `zone` holds, exact there: the points of
+    /// the surface are gathered as far round it as a node in it reaches.
+    fn over(volume: &Volume, lattice: Lattice, zone: &Zone) -> Self {
+        let Lattice { spacing, reach, across } = lattice;
+        let gather = reach + across + spacing;
+        let brick_mm = BRICK_DIM as f32 * volume.voxel_size();
+        let seeds = seeds_of(volume, |origin_mm| {
+            zone.meets(origin_mm - Vec3::splat(gather), origin_mm + Vec3::splat(brick_mm + gather))
+        });
+        let band = (reach / spacing).ceil() as i32 + 1;
+        let wanted = zone.blocks();
+        let blocks = Blocks::of(
+            blocks_round(&seeds, spacing, band)
+                .into_iter()
+                .filter(|block| wanted.contains(block) && zone.meets_block(*block))
+                .collect(),
+        );
+        let nearest = flood(&blocks, &seeds, spacing, band);
+        let mut far = Self { lattice, seeds, blocks, nearest, signed: Vec::new() };
+        far.signed = (0..far.blocks.order.len())
+            .into_par_iter()
+            .map(|at| far.signed_block(volume, at))
+            .collect();
+        far
     }
 
     /// The lattice over the whole of `volume`.
     #[cfg(test)]
     pub(crate) fn build(volume: &Volume, spacing: f32, reach: f32) -> Self {
-        let mut field = Self::empty(volume, spacing, reach);
-        if let Some(all) = volume_box(volume) {
-            field.cover(volume, all);
-        }
-        field
-    }
-
-    /// Work out every chunk that meets `region` and is not yet. The tests'
-    /// way in; the application's is [`Self::cover_closing`], which works out
-    /// the lattice past each chunk of a closing it is asked for.
-    #[cfg(test)]
-    pub(crate) fn cover(&mut self, volume: &Volume, region: Region) {
-        let missing: Vec<IVec3> = chunks_meeting(region, self.chunk_mm)
-            .filter(|chunk| !self.covered.contains(chunk))
-            .collect();
-        self.work_chunks(volume, &missing);
-        self.covered.extend(missing);
+        let lattice = Lattice::new(volume.voxel_size(), spacing, reach);
+        let chunks: Vec<IVec3> = match volume_box(volume) {
+            Some(all) => chunks_meeting(all, spacing).collect(),
+            None => Vec::new(),
+        };
+        Self::over(volume, lattice, &Zone::new(&chunks, spacing, 0.0))
     }
 
     /// Each node of block `at`'s distance to its point, signed by the field.
@@ -284,9 +345,9 @@ impl FarField {
             if held == NONE {
                 continue;
             }
-            let here = (origin + unlocal(index)).as_vec3() * self.spacing;
-            let distance = distance_to(self.seeds[held as usize], here, self.across);
-            if distance > self.reach {
+            let here = (origin + unlocal(index)).as_vec3() * self.lattice.spacing;
+            let distance = distance_to(self.seeds[held as usize], here, self.lattice.across);
+            if distance > self.lattice.reach {
                 continue;
             }
             let inside = volume.sample_world(here) < 0.0;
@@ -295,158 +356,12 @@ impl FarField {
         out
     }
 
-    /// How far from a change in the surface a node's distance can change:
-    /// a node takes a point no further than its reach, rounded over the
-    /// slack, and the flood carries it no further than its band.
-    fn margin(&self) -> f32 {
-        self.reach + self.across + 2.0 * self.spacing
-    }
-
-    /// Work the lattice out again round `changed`, from the field as it is
-    /// now: every chunk worked out before in which a node's distance can
-    /// have changed. What a stroke's end does in place of a whole build.
-    pub(crate) fn patch(&mut self, volume: &Volume, changed: Region) {
-        let chunks: Vec<IVec3> = chunks_meeting(changed.grown(self.margin()), self.chunk_mm)
-            .filter(|chunk| self.covered.contains(chunk))
-            .collect();
-        self.work_chunks(volume, &chunks);
-    }
-
-    /// Each of `chunks` worked out, across every core, and stored, with
-    /// the blocks the surface has come into reach of.
-    fn work_chunks(&mut self, volume: &Volume, chunks: &[IVec3]) {
-        if chunks.is_empty() {
-            return;
-        }
-        let worked: Vec<_> = chunks
-            .par_iter()
-            .map(|chunk| self.work_chunk(volume, chunk_box(*chunk, self.chunk_mm)))
-            .collect();
-        // The blocks the surface has come into reach of, added at once: the
-        // index of every block is built again with them, and built again a
-        // chunk at a time it was most of what a first stamp cost.
-        let mut more: Vec<IVec3> = worked
-            .iter()
-            .flat_map(|(_, nodes)| nodes.iter().map(|(block, _)| *block))
-            .filter(|block| !self.blocks.index.contains_key(block))
-            .collect::<FxHashSet<_>>()
-            .into_iter()
-            .collect();
-        if !more.is_empty() {
-            more.sort_unstable_by_key(|block| (block.z, block.y, block.x));
-            let mut order = std::mem::take(&mut self.blocks.order);
-            order.extend(more);
-            self.blocks = Blocks::ordered(order);
-            self.nearest.resize(self.blocks.order.len(), [NONE; BLOCK_NODES]);
-            self.signed.resize(self.blocks.order.len(), [f32::NAN; BLOCK_NODES]);
-        }
-        let mut rewritten = FxHashSet::default();
-        for (chunk, (seeds, nodes)) in chunks.iter().zip(worked) {
-            // What the chunk held is let go first: a block the surface has
-            // left is not among the flood's.
-            let written = chunk_box(*chunk, self.chunk_mm);
-            for at in self.blocks.meeting(written, self.spacing) {
-                let origin = self.blocks.order[at] * BLOCK;
-                for (index, held) in self.nearest[at].iter_mut().enumerate() {
-                    if written.holds_open((origin + unlocal(index)).as_vec3() * self.spacing) {
-                        *held = NONE;
-                    }
-                }
-                rewritten.insert(at);
-            }
-            let offset = self.seeds.len() as u32;
-            for (block, writes) in nodes {
-                let at = self.blocks.index[&block] as usize;
-                for (index, held) in writes {
-                    self.nearest[at][index] = if held == NONE { NONE } else { held + offset };
-                }
-                rewritten.insert(at);
-            }
-            self.seeds.extend(seeds);
-        }
-        let rewritten: Vec<usize> = rewritten.into_iter().collect();
-        let signed: Vec<_> =
-            rewritten.par_iter().map(|at| self.signed_block(volume, *at)).collect();
-        for (at, block) in rewritten.into_iter().zip(signed) {
-            self.signed[at] = block;
-        }
-        if self.seeds.len() > 2 * self.live_seeds.max(1024) {
-            self.compact();
-        }
-    }
-
-    /// The nodes of the chunk `written`, worked out from the points of the
-    /// surface in the bricks round it, flooded over the blocks round those
-    /// points: from the volume alone, so a chunk is the same whichever was
-    /// asked for first (a path painted there and back again lays the same
-    /// paint, which a lattice worked out a box at a time, the box being what
-    /// was not yet, did not).
-    #[allow(clippy::type_complexity)]
-    fn work_chunk(
-        &self,
-        volume: &Volume,
-        written: Region,
-    ) -> (Vec<Seed>, Vec<(IVec3, Vec<(usize, u32)>)>) {
-        let flooded = written.grown(self.reach + self.across + self.spacing);
-        let band = (self.reach / self.spacing).ceil() as i32 + 1;
-        let brick_mm = BRICK_DIM as f32 * volume.voxel_size();
-        let seeds = seeds_of(volume, |origin_mm| {
-            Region { lo: origin_mm, hi: origin_mm + Vec3::splat(brick_mm) }.meets(flooded)
-        });
-        let local = Blocks::of(
-            blocks_round(&seeds, self.spacing, band)
-                .into_iter()
-                .filter(|block| flooded.meets_block(*block, self.spacing))
-                .collect(),
-        );
-        let nearest = flood(&local, &seeds, self.spacing, band);
-        let mut nodes = Vec::new();
-        for (from, block) in local.order.iter().enumerate() {
-            if !written.meets_block(*block, self.spacing) {
-                continue;
-            }
-            let origin = *block * BLOCK;
-            let writes: Vec<(usize, u32)> = nearest[from]
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| {
-                    written.holds_open((origin + unlocal(*index)).as_vec3() * self.spacing)
-                })
-                .map(|(index, held)| (index, *held))
-                .collect();
-            if !writes.is_empty() {
-                nodes.push((*block, writes));
-            }
-        }
-        (seeds, nodes)
-    }
-
-    /// Drop the points no node holds. Until 2026-11-28 a lattice patched
-    /// often enough was built whole again, which a lattice built only where
-    /// it is read cannot be.
-    fn compact(&mut self) {
-        let mut moved = vec![NONE; self.seeds.len()];
-        let mut kept = Vec::new();
-        for block in &mut self.nearest {
-            for held in block.iter_mut().filter(|held| **held != NONE) {
-                let old = *held as usize;
-                if moved[old] == NONE {
-                    moved[old] = kept.len() as u32;
-                    kept.push(self.seeds[old]);
-                }
-                *held = moved[old];
-            }
-        }
-        self.live_seeds = kept.len();
-        self.seeds = kept;
-    }
-
     /// The signed distance at `at_mm`, millimetres, by trilinear
     /// interpolation of the nodes round it: what the tests hold the
     /// lattice to. `None` where a node holds none.
     #[cfg(test)]
     fn distance(&self, at_mm: Vec3) -> Option<f32> {
-        let grid = at_mm / self.spacing;
+        let grid = at_mm / self.lattice.spacing;
         let base = grid.floor();
         let f = grid - base;
         let b = base.as_ivec3();
@@ -468,14 +383,10 @@ impl FarField {
         Some(lerp(y0, y1, f.z))
     }
 
-    /// How far off the surface it holds the distance, millimetres.
-    pub(crate) fn reach(&self) -> f32 {
-        self.reach
-    }
-
     /// The points where the distance crosses `target` along the edges from
-    /// the nodes of the blocks at `places`.
+    /// the nodes of the blocks at `places`, in the order of the blocks.
     fn level(&self, places: &[usize], target: f32) -> Vec<Seed> {
+        let spacing = self.lattice.spacing;
         places
             .par_iter()
             .flat_map_iter(|&at| {
@@ -505,8 +416,7 @@ impl FarField {
                         if !(0.0..1.0).contains(&t) {
                             continue;
                         }
-                        let at_mm =
-                            ((origin + within).as_vec3() + axis.as_vec3() * t) * self.spacing;
+                        let at_mm = ((origin + within).as_vec3() + axis.as_vec3() * t) * spacing;
                         // The level faces as the distance climbs: its
                         // gradient by the nodes either side, exact on a
                         // plane. Two ways tried first: the way from the
@@ -542,244 +452,445 @@ impl FarField {
         }
         Vec3::from_array(out).try_normalize()
     }
+}
 
-    /// The closing of the solid by a ball of `radius_mm`, and how convex
-    /// the surface is at the ball's size, with nothing worked out yet. See
-    /// [`Closing`].
-    pub(crate) fn closing(&self, radius_mm: f32) -> Closing {
-        Closing {
-            spacing: self.spacing,
+/// How far round a chunk of a closing by a ball of `radius_mm` the closing
+/// is worked out, millimetres: the ball's centres for every node of the
+/// chunk, and the small ball's for every node the convexity's stencil
+/// reads, up to the stencil past the chunk.
+fn closing_margin(lattice: Lattice, radius_mm: f32) -> f32 {
+    let Lattice { spacing, reach, across } = lattice;
+    let k = stencil(radius_mm, spacing);
+    let small = SMOOTHING * radius_mm;
+    (reach + spacing).max((k + 3) as f32 * spacing + small + across + 0.71 * spacing)
+}
+
+/// How far from a change to the surface a node of a closing by a ball of
+/// `radius_mm` can change, millimetres: the closing's margin (its centres,
+/// and the small ball's for the convexity's stencil), and the lattice's
+/// reach from the surface to them.
+fn influence(lattice: Lattice, radius_mm: f32) -> f32 {
+    closing_margin(lattice, radius_mm) + 2.0 * lattice.spacing + lattice.reach + lattice.across
+}
+
+/// The bricks of `volume`'s field `chunks` of a closing by a ball of
+/// `radius_mm` on `lattice` read, and the one round each for its apron.
+pub(crate) fn bricks_read(
+    volume: &Volume,
+    lattice: Lattice,
+    radius_mm: f32,
+    chunks: &[IVec3],
+) -> Vec<BrickCoord> {
+    let brick_mm = BRICK_DIM as f32 * volume.voxel_size();
+    let zone = Zone::new(chunks, lattice.spacing, field_margin(lattice, radius_mm) + brick_mm);
+    volume
+        .brick_coords()
+        .filter(|coord| {
+            let lo = coord.origin().as_vec3() * volume.voxel_size();
+            zone.meets(lo, lo + Vec3::splat(brick_mm))
+        })
+        .collect()
+}
+
+/// How far round a chunk asked for the field must be read to work out the
+/// closing there: the closing's margin, the lattice past it for the
+/// crossings and their gradients, and the surface as far again as a node
+/// of the lattice reaches. Millimetres.
+pub(crate) fn field_margin(lattice: Lattice, radius_mm: f32) -> f32 {
+    closing_margin(lattice, radius_mm)
+        + 2.0 * lattice.spacing
+        + lattice.reach
+        + lattice.across
+        + lattice.spacing
+}
+
+/// `chunks` of the closing by a ball of `radius_mm` on `lattice`, worked out
+/// from `volume` by ONE flood of the surface over all of them and the
+/// margin round them, and one of each ball's centres: margins two chunks
+/// share are flooded once. What a chunk holds is a function of the volume
+/// alone, the same whichever other chunks it was worked out with, as each
+/// node takes the nearest point there is (see [`flood`] for how near to
+/// exact that is, measured). Each chunk is returned on its own, keeping
+/// only the centres its nodes hold.
+pub(crate) fn build_chunks(
+    volume: &Volume,
+    lattice: Lattice,
+    radius_mm: f32,
+    chunks: &[IVec3],
+) -> Vec<(IVec3, ClosingChunk)> {
+    if chunks.is_empty() {
+        return Vec::new();
+    }
+    let spacing = lattice.spacing;
+    let margin = closing_margin(lattice, radius_mm);
+    let far = Far::over(volume, lattice, &Zone::new(chunks, spacing, margin + 2.0 * spacing));
+    let region = Zone::new(chunks, spacing, margin);
+    let across = lattice.across + 0.71 * spacing;
+    let k = stencil(radius_mm, spacing);
+    let small = SMOOTHING * radius_mm;
+    let places: Vec<usize> = (0..far.blocks.order.len())
+        .filter(|at| region.meets_block(far.blocks.order[*at]))
+        .collect();
+    let level = |target: f32| -> Vec<Seed> {
+        far.level(&places, target).into_iter().filter(|seed| region.holds(seed.at)).collect()
+    };
+    let outside = level(radius_mm);
+    let smoothed = level(small);
+    // The flood reaches as deep inside as the convexity's stencil reads.
+    let near = -((k + 2) as f32) * spacing;
+    let side: Vec<IVec3> = places
+        .iter()
+        .copied()
+        .filter(|&at| {
+            let block = far.blocks.order[at];
+            let whole = region.holds_block(block);
+            far.signed[at].iter().enumerate().any(|(index, d)| {
+                *d >= near
+                    && (whole || region.holds((block * BLOCK + unlocal(index)).as_vec3() * spacing))
+            })
+        })
+        .map(|at| far.blocks.order[at])
+        .collect();
+    // The small ball's centres are asked only where the convexity's
+    // stencil reads them: within the stencil and a node of the surface,
+    // under the small ball's own level. (Flooded over every block the
+    // ball's are, it was half of what a chunk cost, measured.)
+    let thin = Blocks::of(
+        side.iter()
+            .copied()
+            .filter(|block| {
+                let at = far.blocks.index[block] as usize;
+                far.signed[at].iter().any(|d| *d >= near - spacing && *d <= small + spacing)
+            })
+            .collect(),
+    );
+    // The ball's centres are read only at the nodes of a cell round a point
+    // of the surface: none deeper inside than a cell's diagonal. (Flooded
+    // down to the convexity's stencil, as the small ball's are, the blocks
+    // inside were a fifth of the flood.)
+    let local = Blocks::of(
+        side.into_iter()
+            .filter(|block| {
+                let at = far.blocks.index[block] as usize;
+                far.signed[at].iter().any(|d| *d >= -2.0 * spacing)
+            })
+            .collect(),
+    );
+    let band = (lattice.reach / spacing).ceil() as i32 + 1;
+    let nearest = flood(&local, &outside, spacing, band);
+    let small_band = (((k + 2) as f32 * spacing + small) / spacing).ceil() as i32 + 2;
+    let small_nearest = flood(&thin, &smoothed, spacing, small_band);
+    // How far a node is from the surface closed by the small ball, outside
+    // negative: its distance to the small ball's centre, less its radius.
+    let gap = |node: IVec3| -> Option<f32> {
+        // Where the small ball's centre can be, the closed surface is as
+        // far as the surface is (its distance to the nearest centre is
+        // nought there, not the distance to the set's edge, which read a
+        // crest concave).
+        let (whole, place) = far.blocks.find(node)?;
+        let d = far.signed[whole][place];
+        if d >= small {
+            return Some(-d);
+        }
+        let (at, index) = thin.find(node)?;
+        let held = small_nearest[at][index];
+        (held != NONE).then(|| {
+            let here = node.as_vec3() * spacing;
+            distance_to(smoothed[held as usize], here, across) - small
+        })
+    };
+    let h = k as f32 * spacing;
+    chunks
+        .par_iter()
+        .map(|&chunk| {
+            let mut out = ClosingChunk {
+                slots: [NONE; CHUNK_SLOTS],
+                shut: Vec::new(),
+                convex: Vec::new(),
+                outside: Vec::new(),
+            };
+            let mut renumbered: FxHashMap<u32, u32> = FxHashMap::default();
+            for slot in 0..CHUNK_SLOTS {
+                let offset = unchunk(slot);
+                let block = chunk * CHUNK_BLOCKS + offset;
+                let Some(&from) = local.index.get(&block) else {
+                    continue;
+                };
+                let Some(&at) = far.blocks.index.get(&block) else {
+                    continue;
+                };
+                let (from, at) = (from as usize, at as usize);
+                let mut shut = [NONE; BLOCK_NODES];
+                let mut bent = [f32::NAN; BLOCK_NODES];
+                for (index, &held) in nearest[from].iter().enumerate() {
+                    let node = block * BLOCK + unlocal(index);
+                    if held != NONE {
+                        let next = out.outside.len() as u32;
+                        shut[index] = *renumbered.entry(held).or_insert_with(|| {
+                            out.outside.push(outside[held as usize]);
+                            next
+                        });
+                    }
+                    // How convex the surface is here, at the ball's size: the
+                    // sum of its curvatures (the Laplacian of the distance) by
+                    // a stencil of half the radius, times the radius: the
+                    // radius over the crest's on a crest, twice that on a
+                    // dome. Of the surface closed by a ball a quarter the
+                    // size, so that a flat with fine lines cut in it is a
+                    // flat (by the surface's own distance it read a fifth
+                    // convex between lines 1.3 mm apart). Not closed by the
+                    // ball itself, which bridged the gaps between close tubes
+                    // and read their crests no more convex than a flat: a
+                    // 4 mm drybrush caught them in blotches (round two's
+                    // charts).
+                    let d = far.signed[at][index];
+                    if d.abs() <= 2.0 * spacing
+                        && let Some(here) = gap(node)
+                    {
+                        let mut sum = 0.0;
+                        let mut whole = true;
+                        for axis in [IVec3::X, IVec3::Y, IVec3::Z] {
+                            for sign in [1, -1] {
+                                match gap(node + axis * (k * sign)) {
+                                    Some(there) => sum += there - here,
+                                    None => whole = false,
+                                }
+                            }
+                        }
+                        if whole {
+                            // The closed solid's gap grows inward, so a
+                            // convex surface's is a crest: the sum is
+                            // negative there.
+                            bent[index] = -radius_mm * sum / (h * h);
+                        }
+                    }
+                }
+                out.slots[slot] = out.shut.len() as u32;
+                out.shut.push(shut);
+                out.convex.push(bent);
+            }
+            (chunk, out)
+        })
+        .collect()
+}
+
+/// The place in a chunk of the block `offset` blocks from its first.
+#[inline]
+fn chunk_slot(offset: IVec3) -> usize {
+    (offset.x + offset.y * CHUNK_BLOCKS + offset.z * CHUNK_BLOCKS * CHUNK_BLOCKS) as usize
+}
+
+#[inline]
+fn unchunk(slot: usize) -> IVec3 {
+    let slot = slot as i32;
+    IVec3::new(
+        slot % CHUNK_BLOCKS,
+        (slot / CHUNK_BLOCKS) % CHUNK_BLOCKS,
+        slot / (CHUNK_BLOCKS * CHUNK_BLOCKS),
+    )
+}
+
+/// One chunk of a closing: for each of its blocks near the surface, the
+/// place each node's ball centre is ([`ClosingChunk::outside`]) and how
+/// convex the surface is at the nodes on it.
+pub(crate) struct ClosingChunk {
+    /// By block of the chunk ([`chunk_slot`]), its place in the arrays, or
+    /// [`NONE`] for a block far from the surface.
+    slots: [u32; CHUNK_SLOTS],
+    shut: Vec<[u32; BLOCK_NODES]>,
+    convex: Vec<[f32; BLOCK_NODES]>,
+    outside: Vec<Seed>,
+}
+
+impl ClosingChunk {
+    fn resident_bytes(&self) -> usize {
+        self.shut.len() * BLOCK_NODES * 8 + self.outside.len() * std::mem::size_of::<Seed>()
+    }
+}
+
+/// How deep a point of the surface lies under a ball of one radius rolled
+/// over it, and how convex the surface is there at the ball's size: kept by
+/// chunk, each worked out by [`build_chunks`] where it is read.
+///
+/// Each node holds the nearest place the ball's centre can be. A point's
+/// depth is its distance to each of the eight nodes' centres round it, by
+/// the centre's tangent plane for the first stretch across it, blended by
+/// where the point is in its cell, less the radius. Blended and not the
+/// nearest of the eight, which changed its candidates at every cell face
+/// and drew a cell-long tooth along a crest (seen on the paint charts,
+/// round one of the rolling ball).
+#[derive(Clone)]
+pub(crate) struct Closing {
+    lattice: Lattice,
+    radius: f32,
+    across: f32,
+    chunks: FxHashMap<IVec3, Arc<ClosingChunk>>,
+    /// Chunks held but worked out from a field that has changed near them
+    /// since: read until they are worked out again, and not counted as
+    /// covering anything.
+    stale: FxHashSet<IVec3>,
+    /// By chunk, the count of [`Closing::invalidate`] calls when it was last
+    /// made stale: a chunk worked out from a field taken before then is
+    /// filed and kept stale.
+    stale_at: FxHashMap<IVec3, u64>,
+    invalidations: u64,
+}
+
+impl Closing {
+    pub(crate) fn new(lattice: Lattice, radius_mm: f32) -> Self {
+        Self {
+            lattice,
             radius: radius_mm,
             // The point a node holds is up to seven tenths of a cell across
             // from it, and the node up to the cell's half diagonal from
             // where the depth is read.
-            across: self.across + 0.71 * self.spacing,
-            index: self.blocks.index.clone(),
-            outside: Vec::new(),
-            live_seeds: 0,
-            shut: Vec::new(),
-            convex: Vec::new(),
-            covered: FxHashSet::default(),
-            chunk_mm: self.chunk_mm,
+            across: lattice.across + 0.71 * lattice.spacing,
+            chunks: FxHashMap::default(),
+            stale: FxHashSet::default(),
+            stale_at: FxHashMap::default(),
+            invalidations: 0,
         }
     }
 
-    /// How far past a region of the closing this lattice must be worked
-    /// out for the closing to be: the ball's reach for the centres, and the
-    /// convexity's stencil.
-    fn feeds(&self, closing: &Closing) -> f32 {
-        self.reach
-            + 2.0 * self.spacing
-            + stencil(closing.radius, self.spacing) as f32 * self.spacing
+    pub(crate) fn lattice(&self) -> Lattice {
+        self.lattice
     }
 
-    /// Work out every chunk of `closing` that meets `region` and is not yet,
-    /// and this lattice first wherever those chunks read it: [`Self::feeds`]
-    /// past the whole of each chunk and not only past `region`. (Past
-    /// `region` alone, round two, a chunk reaching beyond what a stamp asked
-    /// for was closed over a lattice not yet worked out at its far side,
-    /// and kept: a seam in tone at every chunk face on the paint charts.)
-    pub(crate) fn cover_closing(&mut self, volume: &Volume, closing: &mut Closing, region: Region) {
-        let missing: Vec<IVec3> = chunks_meeting(region, closing.chunk_mm)
-            .filter(|chunk| !closing.covered.contains(chunk))
-            .collect();
-        let feeds = self.feeds(closing);
-        let reads: Vec<IVec3> = missing
+    pub(crate) fn radius(&self) -> f32 {
+        self.radius
+    }
+
+    /// The chunks a read anywhere in `region` needs and this has not, or
+    /// has stale.
+    pub(crate) fn missing(&self, region: Region) -> impl Iterator<Item = IVec3> + '_ {
+        chunks_meeting(region, self.lattice.spacing)
+            .filter(|chunk| !self.chunks.contains_key(chunk) || self.stale.contains(chunk))
+    }
+
+    /// Whether every node in `region` is worked out, and fresh.
+    pub(crate) fn covers(&self, region: Region) -> bool {
+        self.missing(region).next().is_none()
+    }
+
+    /// How many invalidations there have been: what a chunk worked out now
+    /// is filed against.
+    pub(crate) fn invalidations(&self) -> u64 {
+        self.invalidations
+    }
+
+    /// File chunks worked out from the field as it was when there had been
+    /// `since` invalidations. One made stale after that is kept stale.
+    pub(crate) fn file(&mut self, chunks: Vec<(IVec3, ClosingChunk)>, since: u64) {
+        for (chunk, data) in chunks {
+            self.chunks.insert(chunk, Arc::new(data));
+            if self.stale_at.get(&chunk).is_none_or(|at| *at <= since) {
+                self.stale.remove(&chunk);
+                self.stale_at.remove(&chunk);
+            }
+        }
+    }
+
+    /// Every chunk held whose nodes can have changed with a change to the
+    /// field in `changed`: kept to be read until worked out again.
+    pub(crate) fn invalidate(&mut self, changed: &[Region]) {
+        self.invalidations += 1;
+        let by = influence(self.lattice, self.radius);
+        let at = self.invalidations;
+        let held: FxHashSet<IVec3> = changed
             .iter()
-            .flat_map(|chunk| {
-                chunks_meeting(chunk_box(*chunk, closing.chunk_mm).grown(feeds), self.chunk_mm)
-            })
-            .filter(|chunk| !self.covered.contains(chunk))
-            .collect::<FxHashSet<_>>()
-            .into_iter()
+            .flat_map(|region| chunks_meeting(region.grown(by), self.lattice.spacing))
+            .filter(|chunk| self.chunks.contains_key(chunk))
             .collect();
-        self.work_chunks(volume, &reads);
-        self.covered.extend(reads);
-        self.close_chunks(closing, &missing);
-        closing.covered.extend(missing);
-    }
-
-    /// Work `closing`, made from this lattice, out again round `changed`:
-    /// every chunk of it worked out before whose centres or convexity can
-    /// have changed. After [`Self::patch`] with the same change.
-    pub(crate) fn patch_closing(&self, closing: &mut Closing, changed: Region) {
-        let chunks: Vec<IVec3> =
-            chunks_meeting(changed.grown(2.0 * self.margin()), closing.chunk_mm)
-                .filter(|chunk| closing.covered.contains(chunk))
-                .collect();
-        self.close_chunks(closing, &chunks);
-    }
-
-    /// Each of `chunks` of `closing` worked out, across every core, and
-    /// stored.
-    fn close_chunks(&self, closing: &mut Closing, chunks: &[IVec3]) {
-        if chunks.is_empty() {
-            return;
-        }
-        if closing.shut.len() < self.blocks.order.len() {
-            closing.index = self.blocks.index.clone();
-            closing.shut.resize(self.blocks.order.len(), [NONE; BLOCK_NODES]);
-            closing.convex.resize(self.blocks.order.len(), [f32::NAN; BLOCK_NODES]);
-        }
-        let (radius, across, chunk_mm) = (closing.radius, closing.across, closing.chunk_mm);
-        let worked: Vec<_> = chunks
-            .par_iter()
-            .map(|chunk| self.close_chunk(radius, across, chunk_box(*chunk, chunk_mm)))
-            .collect();
-        for (chunk, (outside, nodes)) in chunks.iter().zip(worked) {
-            let written = chunk_box(*chunk, chunk_mm);
-            for at in self.blocks.meeting(written, self.spacing) {
-                let origin = self.blocks.order[at] * BLOCK;
-                for index in 0..BLOCK_NODES {
-                    if written.holds_open((origin + unlocal(index)).as_vec3() * self.spacing) {
-                        closing.shut[at][index] = NONE;
-                        closing.convex[at][index] = f32::NAN;
-                    }
-                }
-            }
-            let offset = closing.outside.len() as u32;
-            for (at, writes) in nodes {
-                for (index, held, convex) in writes {
-                    closing.shut[at][index] = if held == NONE { NONE } else { held + offset };
-                    closing.convex[at][index] = convex;
-                }
-            }
-            closing.outside.extend(outside);
-        }
-        if closing.outside.len() > 2 * closing.live_seeds.max(1024) {
-            closing.compact();
+        for chunk in held {
+            self.stale.insert(chunk);
+            self.stale_at.insert(chunk, at);
         }
     }
 
-    /// One chunk of a closing by a ball of `radius_mm`, worked out from this
-    /// lattice alone: the centres the chunk's nodes are nearest, and the
-    /// convexity at those near the surface. Read only from the lattice in
-    /// the chunk's reach, which is worked out the same whichever was asked
-    /// first, so a chunk is the same whenever it is worked out.
-    ///
-    /// The ball's centre fits outside where the distance is at least the
-    /// radius. That set is bounded by a level of the distance; the points
-    /// where the level crosses an edge of the lattice are flooded as the
-    /// surface's points were, and each node keeps the nearest. (The ball
-    /// rolled inside was flooded the same way until round two and read what
-    /// stands up; the convexity reads it now. See `paint/ball.rs`.)
-    #[allow(clippy::type_complexity)]
-    fn close_chunk(
-        &self,
-        radius_mm: f32,
-        across: f32,
-        written: Region,
-    ) -> (Vec<Seed>, Vec<(usize, Vec<(usize, u32, f32)>)>) {
-        let spacing = self.spacing;
-        let k = stencil(radius_mm, spacing);
-        let small = SMOOTHING * radius_mm;
-        // The ball's centres for every node of the chunk, and the small
-        // ball's for every node the convexity's stencil reads, up to the
-        // stencil past the chunk.
-        let region = written
-            .grown((self.reach + spacing).max((k + 3) as f32 * spacing + small + self.across));
-        let places = self.blocks.meeting(region, spacing);
-        let level = |target: f32| -> Vec<Seed> {
-            self.level(&places, target).into_iter().filter(|seed| region.holds(seed.at)).collect()
-        };
-        let outside = level(radius_mm);
-        let smoothed = level(small);
-        // The flood reaches as deep inside as the convexity's stencil reads.
-        let near = -((k + 2) as f32) * spacing;
-        let inside = |at: usize, index: usize| {
-            region.holds((self.blocks.order[at] * BLOCK + unlocal(index)).as_vec3() * spacing)
-        };
-        let side: Vec<IVec3> = places
-            .iter()
-            .copied()
-            .filter(|&at| {
-                self.signed[at].iter().enumerate().any(|(index, d)| *d >= near && inside(at, index))
-            })
-            .map(|at| self.blocks.order[at])
-            .collect();
-        let local = Blocks::of(side);
-        let band = (self.reach / spacing).ceil() as i32 + 1;
-        let nearest = flood(&local, &outside, spacing, band);
-        let small_band = (((k + 2) as f32 * spacing + small) / spacing).ceil() as i32 + 2;
-        let small_nearest = flood(&local, &smoothed, spacing, small_band);
-        // How far a node is from the surface closed by the small ball,
-        // outside negative: its distance to the small ball's centre, less
-        // its radius.
-        let gap = |block: IVec3, within: IVec3| -> Option<f32> {
-            // Where the small ball's centre can be, the closed surface is as
-            // far as the surface is (its distance to the nearest centre is
-            // nought there, not the distance to the set's edge, which read a
-            // crest concave).
-            let (whole, place) = self.blocks.find(block * BLOCK + within)?;
-            let d = self.signed[whole][place];
-            if d >= small {
-                return Some(-d);
-            }
-            let (at, index) = local.find(block * BLOCK + within)?;
-            let held = small_nearest[at][index];
-            (held != NONE).then(|| {
-                let here = (block * BLOCK + within).as_vec3() * spacing;
-                distance_to(smoothed[held as usize], here, across) - small
-            })
-        };
-        let h = k as f32 * spacing;
-        let mut nodes = Vec::new();
-        for (from, block) in local.order.iter().enumerate() {
-            if !written.meets_block(*block, spacing) {
+    /// The chunks held stale.
+    pub(crate) fn stale_chunks(&self) -> Vec<IVec3> {
+        let mut out: Vec<IVec3> = self.stale.iter().copied().collect();
+        out.sort_unstable_by_key(|c| (c.z, c.y, c.x));
+        out
+    }
+
+    /// The depth under the ball at `at_mm`, millimetres, nought or more,
+    /// and the convexity there, unclamped; `None` where no chunk round it
+    /// is held.
+    pub(crate) fn depths(&self, at_mm: Vec3) -> Option<(f32, f32)> {
+        let spacing = self.lattice.spacing;
+        let grid = at_mm / spacing;
+        let base = grid.floor();
+        let f = grid - base;
+        let b = base.as_ivec3();
+        let home = b.div_euclid(IVec3::splat(CHUNK_NODES));
+        let mut home_chunk: Option<Option<&ClosingChunk>> = None;
+        let mut any = false;
+        let (mut gap, mut gap_weight) = (0.0_f32, 0.0_f32);
+        let (mut convex, mut convex_weight) = (0.0_f32, 0.0_f32);
+        for corner in 0..8 {
+            let offset = IVec3::new(corner & 1, corner >> 1 & 1, corner >> 2);
+            let node = b + offset;
+            let chunk = node.div_euclid(IVec3::splat(CHUNK_NODES));
+            let data = if chunk == home {
+                *home_chunk.get_or_insert_with(|| self.chunks.get(&home).map(|c| &**c))
+            } else {
+                self.chunks.get(&chunk).map(|c| &**c)
+            };
+            let Some(data) = data else {
+                continue;
+            };
+            any = true;
+            let in_chunk = node - chunk * CHUNK_NODES;
+            let block = in_chunk.div_euclid(IVec3::splat(BLOCK));
+            let at = data.slots[chunk_slot(block)];
+            if at == NONE {
                 continue;
             }
-            let at = self.blocks.index[block] as usize;
-            let mut writes = Vec::new();
-            for (index, &held) in nearest[from].iter().enumerate() {
-                let within = unlocal(index);
-                if !written.holds_open((*block * BLOCK + within).as_vec3() * spacing) {
-                    continue;
-                }
-                // How convex the surface is here, at the ball's size: the
-                // sum of its curvatures (the Laplacian of the distance) by a
-                // stencil of half the radius, times the radius: the radius
-                // over the crest's on a crest, twice that on a dome. Of the
-                // surface closed by a ball a quarter the size, so that a
-                // flat with fine lines cut in it is a flat (by the surface's
-                // own distance it read a fifth convex between lines 1.3 mm
-                // apart). Not closed by the ball itself, which bridged the
-                // gaps between close tubes and read their crests no more
-                // convex than a flat: a 4 mm drybrush caught them in
-                // blotches (round two's charts).
-                let d = self.signed[at][index];
-                let mut convex = f32::NAN;
-                if d.abs() <= 2.0 * spacing
-                    && let Some(here) = gap(*block, within)
-                {
-                    let mut sum = 0.0;
-                    let mut whole = true;
-                    for axis in [IVec3::X, IVec3::Y, IVec3::Z] {
-                        for sign in [1, -1] {
-                            let node = *block * BLOCK + within + axis * (k * sign);
-                            let other = node.div_euclid(IVec3::splat(BLOCK));
-                            match gap(other, node - other * BLOCK) {
-                                Some(there) => sum += there - here,
-                                None => whole = false,
-                            }
-                        }
-                    }
-                    if whole {
-                        // The closed solid's gap grows inward, so a convex
-                        // surface's is a crest: the sum is negative there.
-                        convex = -radius_mm * sum / (h * h);
-                    }
-                }
-                writes.push((index, held, convex));
+            let index = local(in_chunk - block * BLOCK);
+            let weight = (if offset.x == 1 { f.x } else { 1.0 - f.x })
+                * (if offset.y == 1 { f.y } else { 1.0 - f.y })
+                * (if offset.z == 1 { f.z } else { 1.0 - f.z });
+            let held = data.shut[at as usize][index];
+            if held != NONE {
+                // The node's own distance to its centre, carried to the
+                // point along the centre's normal: exact on a plane however
+                // far across the centre lies, which the distance from the
+                // point itself is not (it read a tilted flat 0.045 mm shut).
+                let seed = data.outside[held as usize];
+                let node = node.as_vec3() * spacing;
+                let reading = distance_to(seed, node, self.across) - seed.normal.dot(at_mm - node);
+                gap += weight * reading;
+                gap_weight += weight;
             }
-            nodes.push((at, writes));
+            let bent = data.convex[at as usize][index];
+            if !bent.is_nan() {
+                convex += weight * bent;
+                convex_weight += weight;
+            }
         }
-        (outside, nodes)
+        if !any {
+            return None;
+        }
+        // No centre within the flood's reach is a crevice deeper than the
+        // lattice reaches (a groove three voxels wide and 1.5 mm deep under
+        // a ball of a millimetre read open, and a large sponge painted its
+        // floor): as deep as the ball is wide, which every reader of depth
+        // takes for all the way down.
+        // Held to the radius: a ball does not tell deeper from deeper still,
+        // and what the flood carries runs out not far past it.
+        let shut = if gap_weight > 1e-6 {
+            (gap / gap_weight - self.radius).clamp(0.0, self.radius)
+        } else {
+            self.radius
+        };
+        let convex = if convex_weight > 1e-6 { convex / convex_weight } else { 0.0 };
+        Some((shut, convex))
     }
 
     /// Bytes its nodes and points hold.
     pub(crate) fn resident_bytes(&self) -> usize {
-        self.blocks.order.len() * (BLOCK_NODES * 8 + 27 * 4 + 32)
-            + self.seeds.len() * std::mem::size_of::<Seed>()
+        self.chunks.values().map(|chunk| chunk.resident_bytes()).sum()
     }
 }
 
@@ -824,132 +935,6 @@ fn blocks_round(seeds: &[Seed], spacing: f32, band: i32) -> FxHashSet<IVec3> {
     all
 }
 
-/// How deep a point of the surface lies under a ball of one radius rolled
-/// over it, and how convex the surface is there at the ball's size: what
-/// [`FarField::closing`] makes, worked out where it is read.
-///
-/// Each node holds the nearest place the ball's centre can be. A point's
-/// depth is its distance to each of the eight nodes' centres round it, by
-/// the centre's tangent plane for the first stretch across it, blended by
-/// where the point is in its cell, less the radius. Blended and not the
-/// nearest of the eight, which changed its candidates at every cell face
-/// and drew a cell-long tooth along a crest (seen on the paint charts,
-/// round one of the rolling ball).
-#[derive(Clone)]
-pub(crate) struct Closing {
-    spacing: f32,
-    radius: f32,
-    across: f32,
-    index: FxHashMap<IVec3, u32>,
-    outside: Vec<Seed>,
-    /// How many centres were read at the last count.
-    live_seeds: usize,
-    shut: Vec<[u32; BLOCK_NODES]>,
-    /// By block, how convex the surface is at each node near it, at the
-    /// ball's size; NaN off it. See [`FarField::convexity`].
-    convex: Vec<[f32; BLOCK_NODES]>,
-    covered: FxHashSet<IVec3>,
-    chunk_mm: f32,
-}
-
-impl Closing {
-    /// The depth under the ball at `at_mm`, millimetres, nought or more,
-    /// and the convexity there, unclamped; `None` where the lattice holds
-    /// no block round it.
-    pub(crate) fn depths(&self, at_mm: Vec3) -> Option<(f32, f32)> {
-        let grid = at_mm / self.spacing;
-        let base = grid.floor();
-        let f = grid - base;
-        let b = base.as_ivec3();
-        let home = b.div_euclid(IVec3::splat(BLOCK));
-        let within = b - home * BLOCK;
-        let mut home_at = None;
-        let (mut gap, mut gap_weight) = (0.0_f32, 0.0_f32);
-        let (mut convex, mut convex_weight) = (0.0_f32, 0.0_f32);
-        for corner in 0..8 {
-            let offset = IVec3::new(corner & 1, corner >> 1 & 1, corner >> 2);
-            let node = within + offset;
-            let (at, index) = if node.cmplt(IVec3::splat(BLOCK)).all() {
-                let at = match home_at {
-                    Some(at) => at,
-                    None => {
-                        let at = *self.index.get(&home)? as usize;
-                        home_at = Some(at);
-                        at
-                    }
-                };
-                (at, local(node))
-            } else {
-                let node = home * BLOCK + node;
-                let block = node.div_euclid(IVec3::splat(BLOCK));
-                (*self.index.get(&block)? as usize, local(node - block * BLOCK))
-            };
-            let weight = (if offset.x == 1 { f.x } else { 1.0 - f.x })
-                * (if offset.y == 1 { f.y } else { 1.0 - f.y })
-                * (if offset.z == 1 { f.z } else { 1.0 - f.z });
-            let held = self.shut.get(at).map_or(NONE, |block| block[index]);
-            if held != NONE {
-                // The node's own distance to its centre, carried to the
-                // point along the centre's normal: exact on a plane however
-                // far across the centre lies, which the distance from the
-                // point itself is not (it read a tilted flat 0.045 mm shut).
-                let seed = self.outside[held as usize];
-                let node = ((home * BLOCK + within + offset).as_vec3()) * self.spacing;
-                let reading = distance_to(seed, node, self.across) - seed.normal.dot(at_mm - node);
-                gap += weight * reading;
-                gap_weight += weight;
-            }
-            let bent = self.convex.get(at).map_or(f32::NAN, |block| block[index]);
-            if !bent.is_nan() {
-                convex += weight * bent;
-                convex_weight += weight;
-            }
-        }
-        // No centre within the flood's reach is a crevice deeper than the
-        // lattice reaches (a groove three voxels wide and 1.5 mm deep under
-        // a ball of a millimetre read open, and a large sponge painted its
-        // floor): as deep as the ball is wide, which every reader of depth
-        // takes for all the way down.
-        // Held to the radius: a ball does not tell deeper from deeper still,
-        // and what the flood carries runs out not far past it.
-        let shut = if gap_weight > 1e-6 {
-            (gap / gap_weight - self.radius).clamp(0.0, self.radius)
-        } else {
-            self.radius
-        };
-        let convex = if convex_weight > 1e-6 { convex / convex_weight } else { 0.0 };
-        Some((shut, convex))
-    }
-
-    /// Drop the centres no node holds. See [`FarField::compact`].
-    fn compact(&mut self) {
-        let mut moved = vec![NONE; self.outside.len()];
-        let mut kept = Vec::new();
-        for block in &mut self.shut {
-            for held in block.iter_mut().filter(|held| **held != NONE) {
-                let old = *held as usize;
-                if moved[old] == NONE {
-                    moved[old] = kept.len() as u32;
-                    kept.push(self.outside[old]);
-                }
-                *held = moved[old];
-            }
-        }
-        self.live_seeds = kept.len();
-        self.outside = kept;
-    }
-
-    /// Whether every node in `region` is worked out.
-    pub(crate) fn covers(&self, region: Region) -> bool {
-        chunks_meeting(region, self.chunk_mm).all(|chunk| self.covered.contains(&chunk))
-    }
-
-    /// Bytes its nodes and points hold.
-    pub(crate) fn resident_bytes(&self) -> usize {
-        self.shut.len() * BLOCK_NODES * 8 + self.outside.len() * std::mem::size_of::<Seed>()
-    }
-}
-
 /// Each node of `blocks`, at `spacing` mm, given the nearest of `seeds` by
 /// jump flooding: each seed to the node nearest it, then each node keeps
 /// the nearest point it or any node a step away holds, the step halving
@@ -985,8 +970,22 @@ fn flood(blocks: &Blocks, seeds: &[Seed], spacing: f32, band: i32) -> Vec<[u32; 
         steps.push(step);
         step /= 2;
     }
+    // A last pass at one, to mend what the long steps got wrong. A node is
+    // to take the nearest point there is, whichever other points were
+    // flooded with it, so that a chunk is the same whichever chunks it was
+    // worked out with (`build_chunks`): a closing worked out a stamp at a
+    // time read the same as one worked out at once to the bit, measured
+    // (`chunks_meet_without_a_seam`), with this pass, with two more (at two
+    // and one) and with none. The two more cost a third of the flood.
     steps.push(1);
+    // The points' places alone, close together, as the passes read nothing
+    // else of them.
+    let places: Vec<Vec3> = seeds.iter().map(|seed| seed.at).collect();
     for step in steps {
+        let offsets: Vec<IVec3> = (0..27)
+            .filter(|at| *at != 13)
+            .map(|at| (IVec3::new(at % 3, at / 3 % 3, at / 9) - IVec3::ONE) * step)
+            .collect();
         nearest = (0..blocks.order.len())
             .into_par_iter()
             .map(|at| {
@@ -999,28 +998,20 @@ fn flood(blocks: &Blocks, seeds: &[Seed], spacing: f32, band: i32) -> Vec<[u32; 
                     let mut best_gap = if best == NONE {
                         f32::INFINITY
                     } else {
-                        here.distance_squared(seeds[best as usize].at)
+                        here.distance_squared(places[best as usize])
                     };
-                    for dz in -1..=1 {
-                        for dy in -1..=1 {
-                            for dx in -1..=1 {
-                                if dx == 0 && dy == 0 && dz == 0 {
-                                    continue;
-                                }
-                                let offset = IVec3::new(dx, dy, dz) * step;
-                                let Some((block, other)) = blocks.step(at, within, offset) else {
-                                    continue;
-                                };
-                                let held = nearest[block][other];
-                                if held == NONE || held == best {
-                                    continue;
-                                }
-                                let gap = here.distance_squared(seeds[held as usize].at);
-                                if gap < best_gap || (gap == best_gap && held < best) {
-                                    best = held;
-                                    best_gap = gap;
-                                }
-                            }
+                    for offset in &offsets {
+                        let Some((block, other)) = blocks.step(at, within, *offset) else {
+                            continue;
+                        };
+                        let held = nearest[block][other];
+                        if held == NONE || held == best {
+                            continue;
+                        }
+                        let gap = here.distance_squared(places[held as usize]);
+                        if gap < best_gap || (gap == best_gap && held < best) {
+                            best = held;
+                            best_gap = gap;
                         }
                     }
                     *slot = best;
@@ -1130,13 +1121,13 @@ fn trilinear(at: &impl Fn(IVec3) -> f32, p: Vec3) -> f32 {
 
 #[inline]
 fn local(within: IVec3) -> usize {
-    (within.x + within.y * BLOCK + within.z * BLOCK * BLOCK) as usize
+    (within.x | within.y << 3 | within.z << 6) as usize
 }
 
 #[inline]
 fn unlocal(index: usize) -> IVec3 {
     let index = index as i32;
-    IVec3::new(index % BLOCK, (index / BLOCK) % BLOCK, index / (BLOCK * BLOCK))
+    IVec3::new(index & 7, (index >> 3) & 7, index >> 6)
 }
 
 #[cfg(test)]
@@ -1160,7 +1151,7 @@ mod tests {
                 volume.edit_box(Vec3::splat(-6.0), Vec3::splat(6.0), |position, _| {
                     ((position - point).dot(normal) / voxel).clamp(INSIDE, OUTSIDE)
                 });
-                let far = FarField::build(&volume, 0.5, 3.0);
+                let far = Far::build(&volume, 0.5, 3.0);
                 let across = normal.any_orthonormal_vector();
                 for off in [-1.7, -1.0, -0.3, 0.4, 1.1, 1.8] {
                     for a in -3..=3 {
@@ -1179,7 +1170,7 @@ mod tests {
         let voxel = 0.25;
         let mut volume = Volume::new(voxel);
         volume.seed_sphere(Vec3::ZERO, 3.0);
-        let far = FarField::build(&volume, 0.5, 3.5);
+        let far = Far::build(&volume, 0.5, 3.5);
         let mut worst: f32 = 0.0;
         for (index, way) in
             [Vec3::X, Vec3::new(0.3, 0.8, -0.5).normalize(), -Vec3::Z].into_iter().enumerate()
@@ -1197,8 +1188,8 @@ mod tests {
         assert!(far.distance(Vec3::splat(9.0)).is_none(), "far off reads a distance");
     }
 
-    /// A closing worked out a chunk at a time reads what one worked out in
-    /// a single chunk reads: no seam where two chunks meet. (Round two's
+    /// A closing worked out a stamp's width at a time reads what one worked
+    /// out all at once reads: no seam where two chunks meet. (Round two's
     /// charts showed one at every chunk face: the convexity's stencil read
     /// centres a chunk's flood had not been given.)
     #[test]
@@ -1213,24 +1204,24 @@ mod tests {
         });
         volume.take_dirty(&mut Vec::new());
         let radius = 1.0;
-        let (spacing, reach) = (0.25, radius + 1.5 * 0.25);
+        let lattice = Lattice::new(voxel, 0.25, radius + 1.5 * 0.25);
         let all = Region { lo: Vec3::new(-4.5, -2.0, -4.5), hi: Vec3::new(4.5, 2.0, 4.5) };
-        let read = |chunk_mm: f32| {
-            let mut far = FarField::empty(&volume, spacing, reach);
-            far.chunk_mm = chunk_mm;
-            let mut closing = far.closing(radius);
+        let read = |parts: usize| {
+            let mut closing = Closing::new(lattice, radius);
             // A stamp's worth at a time, as a stroke asks, along x.
-            for step in 0..9 {
-                let x = all.lo.x + step as f32;
+            let wide = (all.hi.x - all.lo.x) / parts as f32;
+            for step in 0..parts {
+                let x = all.lo.x + step as f32 * wide;
                 let part = Region {
                     lo: Vec3::new(x, all.lo.y, all.lo.z),
-                    hi: Vec3::new(x + 1.0, all.hi.y, all.hi.z),
+                    hi: Vec3::new(x + wide, all.hi.y, all.hi.z),
                 };
-                far.cover_closing(&volume, &mut closing, part);
+                let missing: Vec<IVec3> = closing.missing(part).collect();
+                closing.file(build_chunks(&volume, lattice, radius, &missing), 0);
             }
             closing
         };
-        let (chunked, whole) = (read(4.0), read(64.0));
+        let (chunked, whole) = (read(9), read(1));
         let (mut shut, mut convex, mut seen) = (0.0_f32, 0.0_f32, 0);
         for x in -34..=34 {
             for z in -34..=34 {

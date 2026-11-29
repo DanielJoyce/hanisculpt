@@ -929,6 +929,35 @@ impl Layers {
         (colour.filter(|_| any_colour), any_finish.then_some(finish))
     }
 
+    /// Every voxel of `coord` that [`Self::composed`] asks the crease of:
+    /// where a shown layer that pools, and is no varnish, has paint.
+    pub(crate) fn pooling_voxels(
+        &self,
+        coord: BrickCoord,
+        active_paint: &PaintField,
+    ) -> Vec<usize> {
+        let field =
+            |index: usize| if index == self.active { active_paint } else { &self.fields[index] };
+        let pooling: Vec<&PaintBrick> = self
+            .metas()
+            .iter()
+            .enumerate()
+            .filter(|(_, meta)| {
+                meta.visible
+                    && meta.opacity > 0.0
+                    && meta.blend != Blend::Varnish
+                    && meta.blend.reads_the_shape()
+            })
+            .filter_map(|(index, _)| field(index).brick(coord))
+            .collect();
+        if pooling.is_empty() {
+            return Vec::new();
+        }
+        (0..BRICK_VOXELS)
+            .filter(|voxel| pooling.iter().any(|brick| brick.rgba_at(*voxel)[3] != 0))
+            .collect()
+    }
+
     /// Store one brick of the stack put together.
     pub(crate) fn store_composed(
         &mut self,

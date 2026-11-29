@@ -102,13 +102,17 @@
 //! are worked out again and the pooling layers put together again there.
 //! See [`Volume::refresh_relief`].
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use contracts::debug_ensures;
-use glam::Vec3;
+use glam::{IVec3, Vec3};
+use rustc_hash::FxHashSet;
 
-use crate::paint::far_field::{Closing, FarField, Region};
+use crate::brick::{BRICK_DIM, BrickCoord};
+use crate::paint::far_field::{
+    Closing, ClosingChunk, Lattice, Region, bricks_read, build_chunks, chunks_meeting, volume_box,
+};
 use crate::volume::Volume;
 
 /// How much of the field's voxel is taken off what a ball finds, so that
@@ -148,21 +152,20 @@ pub struct Rolled {
     pub convex: f32,
 }
 
-/// The distance to one volume's surface, as far out as the balls in use
-/// ask, on the lattices they read it from, and the closings of the solid
-/// by each of those balls: worked out only where they have been read.
+/// The closings of one volume's solid by each ball in use, worked out only
+/// where they have been read, a chunk at a time.
 #[derive(Clone)]
 pub struct Relief {
     /// The fine voxel, millimetres.
     voxel: f32,
-    /// By `j`: the lattice of spacing [`spacing_of`] `j`, if a ball has
-    /// asked for it.
-    fields: Vec<Option<FarField>>,
     /// By radius, as [`quantised`]: the closing by that ball, most lately
     /// asked for last.
     closings: Vec<(f32, Closing)>,
     /// The field's generation it was built from. See [`Volume::relief`].
     generation: u64,
+    /// Which relief this is: work sent off for one let go is not filed in
+    /// another.
+    id: u64,
 }
 
 /// Which lattice a ball of `radius_mm` reads, over a field of `voxel` mm:
@@ -187,83 +190,102 @@ fn reach_for(radius_mm: f32, spacing: f32) -> f32 {
     radius_mm + 1.5 * spacing
 }
 
+/// The lattice a ball of `radius_mm` is read on.
+fn lattice_of(voxel: f32, radius_mm: f32) -> Lattice {
+    let spacing = spacing_of(voxel, lattice_for(voxel, radius_mm));
+    Lattice::new(voxel, spacing, reach_for(radius_mm, spacing))
+}
+
 /// `radius_mm` to the nearest of [`STEPS_AN_OCTAVE`].
 fn quantised(radius_mm: f32) -> f32 {
     ((radius_mm.max(1e-3).log2() * STEPS_AN_OCTAVE).round() / STEPS_AN_OCTAVE).exp2()
 }
+
+/// Every relief made has its own number.
+static RELIEFS_MADE: AtomicU64 = AtomicU64::new(0);
 
 impl Relief {
     /// A relief of `volume` with nothing worked out yet.
     pub fn new(volume: &Volume) -> Self {
         Self {
             voxel: volume.voxel_size(),
-            fields: Vec::new(),
             closings: Vec::new(),
             generation: volume.field_generation(),
+            id: RELIEFS_MADE.fetch_add(1, Ordering::Relaxed),
         }
     }
 
     /// A relief of the whole of `volume` for a ball of `radius_mm`.
     pub fn build(volume: &Volume, radius_mm: f32) -> Self {
         let mut relief = Self::new(volume);
-        if let Some(all) = crate::paint::far_field::volume_box(volume) {
+        if let Some(all) = volume_box(volume) {
             relief.cover(volume, radius_mm, all.lo, all.hi);
         }
         relief
     }
 
     /// Whether a ball of `radius_mm` can be read anywhere in the box from
-    /// `lo_mm` to `hi_mm`.
+    /// `lo_mm` to `hi_mm`, from a field no older than this relief's.
     pub fn covers(&self, radius_mm: f32, lo_mm: Vec3, hi_mm: Vec3) -> bool {
-        let radius = quantised(radius_mm);
-        self.closings.iter().any(|(held, closing)| {
-            *held == radius && closing.covers(Region { lo: lo_mm, hi: hi_mm })
-        })
+        self.closing_for(radius_mm)
+            .is_some_and(|closing| closing.covers(Region { lo: lo_mm, hi: hi_mm }))
     }
 
-    /// Work out what a ball of `radius_mm` reads in the box from `lo_mm` to
-    /// `hi_mm`, and the lattice under it as far round as it needs; what is
-    /// worked out already is kept.
-    pub fn cover(&mut self, volume: &Volume, radius_mm: f32, lo_mm: Vec3, hi_mm: Vec3) {
-        let region = Region { lo: lo_mm, hi: hi_mm };
-        let radius = quantised(radius_mm);
-        let j = lattice_for(self.voxel, radius);
-        if self.fields.len() <= j {
-            self.fields.resize(j + 1, None);
-        }
-        let spacing = spacing_of(self.voxel, j);
-        let reach = reach_for(radius, spacing);
-        if self.fields[j].as_ref().is_none_or(|field| field.reach() < reach) {
-            // A lattice of too short a reach is let go, with its balls.
-            let wanted = self.fields[j].as_ref().map_or(reach, |field| field.reach().max(reach));
-            self.fields[j] = Some(FarField::empty(volume, spacing, wanted));
-            self.closings.retain(|(held, _)| lattice_for(self.voxel, *held) != j);
-        }
-        let Some(field) = self.fields[j].as_mut() else {
-            return;
+    /// The chunks a ball of `radius_mm` needs worked out, or worked out
+    /// again, to be read anywhere in `regions`.
+    fn missing(&self, radius_mm: f32, regions: &[Region]) -> Vec<IVec3> {
+        let mut out: Vec<IVec3> = match self.closing_for(radius_mm) {
+            Some(closing) => regions.iter().flat_map(|region| closing.missing(*region)).collect(),
+            None => {
+                let spacing = lattice_of(self.voxel, quantised(radius_mm)).spacing;
+                regions.iter().flat_map(|region| chunks_meeting(*region, spacing)).collect()
+            }
         };
+        out.sort_unstable_by_key(|chunk| (chunk.z, chunk.y, chunk.x));
+        out.dedup();
+        out
+    }
+
+    /// The closing by a ball of `radius_mm`, made if this relief has none,
+    /// and put last, as most lately asked for.
+    fn closing_mut(&mut self, radius_mm: f32) -> &mut Closing {
+        let radius = quantised(radius_mm);
         let place = match self.closings.iter().position(|(held, _)| *held == radius) {
             Some(place) => place,
             None => {
-                self.closings.push((radius, field.closing(radius)));
+                self.closings.push((radius, Closing::new(lattice_of(self.voxel, radius), radius)));
                 self.closings.len() - 1
             }
         };
-        // Most lately asked for, last.
         let asked = self.closings.remove(place);
         self.closings.push(asked);
-        let closing = &mut self.closings.last_mut().expect("just pushed").1;
-        if closing.covers(region) {
-            return;
-        }
-        field.cover_closing(volume, closing, region);
+        &mut self.closings.last_mut().expect("just pushed").1
     }
 
-    /// This relief, worked out again round `changed` from the field as it
-    /// is now, for the balls it holds: the pooling's ball and the two read
-    /// last besides it, so that a session of many brush sizes does not keep
-    /// a closing for every one. Only where it was worked out before.
-    fn refreshed(mut self, volume: &Volume, changed: Region, pooling_mm: f32) -> Self {
+    /// Work out what a ball of `radius_mm` reads in the box from `lo_mm` to
+    /// `hi_mm`, here and now; what is worked out already is kept.
+    pub fn cover(&mut self, volume: &Volume, radius_mm: f32, lo_mm: Vec3, hi_mm: Vec3) {
+        self.cover_regions(volume, radius_mm, &[Region { lo: lo_mm, hi: hi_mm }]);
+    }
+
+    /// The same for every box of `regions`, in one flood.
+    pub(crate) fn cover_regions(&mut self, volume: &Volume, radius_mm: f32, regions: &[Region]) {
+        let missing = self.missing(radius_mm, regions);
+        if missing.is_empty() {
+            return;
+        }
+        let closing = self.closing_mut(radius_mm);
+        let since = closing.invalidations();
+        let built = build_chunks(volume, closing.lattice(), closing.radius(), &missing);
+        closing.file(built, since);
+    }
+
+    /// Every chunk whose nodes can have changed with a change to the field
+    /// in `changed` is stale: read until worked out again. Of the closings
+    /// held, the pooling's ball's and the two read last besides it are
+    /// kept, so that a session of many brush sizes does not keep a closing
+    /// for every one.
+    fn invalidate(&mut self, changed: &[Region], pooling_mm: f32) {
         let pooling = quantised(pooling_mm);
         let others = self.closings.iter().filter(|(radius, _)| *radius != pooling).count();
         let mut dropped = 0;
@@ -272,26 +294,22 @@ impl Relief {
             dropped += usize::from(*radius != pooling && !keep);
             keep
         });
-        let voxel = self.voxel;
-        let read: Vec<usize> =
-            self.closings.iter().map(|(radius, _)| lattice_for(voxel, *radius)).collect();
-        for (j, field) in self.fields.iter_mut().enumerate() {
-            if !read.contains(&j) {
-                *field = None;
-                continue;
-            }
-            let Some(field) = field.as_mut() else {
-                continue;
-            };
-            field.patch(volume, changed);
-            for (radius, closing) in &mut self.closings {
-                if lattice_for(voxel, *radius) == j {
-                    field.patch_closing(closing, changed);
-                }
-            }
+        for (_, closing) in &mut self.closings {
+            closing.invalidate(changed);
         }
-        self.generation = volume.field_generation();
-        self
+    }
+
+    /// Work out again, here and now, every stale chunk.
+    fn rebuild_stale(&mut self, volume: &Volume) {
+        for (_, closing) in &mut self.closings {
+            let stale = closing.stale_chunks();
+            if stale.is_empty() {
+                continue;
+            }
+            let since = closing.invalidations();
+            let built = build_chunks(volume, closing.lattice(), closing.radius(), &stale);
+            closing.file(built, since);
+        }
     }
 
     /// The closing a ball of `radius_mm` reads, if this relief has it.
@@ -300,10 +318,9 @@ impl Relief {
         self.closings.iter().find(|(held, _)| *held == radius).map(|(_, closing)| closing)
     }
 
-    /// Bytes its lattices and closings hold between them.
+    /// Bytes its closings hold between them.
     pub fn resident_bytes(&self) -> usize {
-        self.fields.iter().flatten().map(|field| field.resident_bytes()).sum::<usize>()
-            + self.closings.iter().map(|(_, closing)| closing.resident_bytes()).sum::<usize>()
+        self.closings.iter().map(|(_, closing)| closing.resident_bytes()).sum::<usize>()
     }
 
     /// How many balls it answers for.
@@ -313,7 +330,7 @@ impl Relief {
 
     /// What a ball of `radius_mm` finds at `at_mm`, a point of the surface.
     /// See the module documentation. A relief not worked out there for a
-    /// ball this size finds nothing.
+    /// ball this size finds nothing: a flat, which a film lies on flat.
     #[debug_ensures(ret.shut_mm >= 0.0 && (0.0..=1.0).contains(&ret.convex), "a depth and a share")]
     #[debug_ensures(ret.shut_mm.is_finite(), "a depth is a number")]
     pub fn rolled(&self, at_mm: Vec3, radius_mm: f32) -> Rolled {
@@ -343,6 +360,190 @@ const FLAT_CONVEX: f32 = 0.08;
 /// thirds let go.
 const CONVEX_DEPTH_MM: f32 = 0.1;
 
+thread_local! {
+    /// Whether the relief is worked out off this thread: set by the
+    /// application on the window's thread. See [`set_relief_in_background`].
+    static IN_BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Work the relief out off the calling thread from now on, for every volume
+/// this thread asks: what the application asks of the window's thread
+/// (round three of the rolling ball), so that no stamp, no frame and no
+/// end of a stroke waits for it. Off unless set, so that a test, a picture
+/// and a tool read the relief as soon as they ask.
+///
+/// While it is on: a film is put together with what is worked out, flat
+/// where nothing is yet, and again as the rest arrives
+/// ([`Volume::pump_relief`]); a stamp that reads the shape asks first
+/// ([`Volume::relief_ready`]) and is laid when it is; the end of a stroke
+/// that changed the field sends the chunks near it to be worked out again
+/// and goes on reading the old ones meanwhile.
+pub fn set_relief_in_background(on: bool) {
+    IN_BACKGROUND.with(|cell| cell.set(on));
+}
+
+/// Whether the relief is worked out off this thread.
+pub fn relief_in_background() -> bool {
+    IN_BACKGROUND.with(std::cell::Cell::get)
+}
+
+/// `work` with the relief worked out on this thread as it is asked, as
+/// pictures made off the screen want: a preview is put together at once.
+pub fn relief_in_foreground<T>(work: impl FnOnce() -> T) -> T {
+    let was = relief_in_background();
+    set_relief_in_background(false);
+    let out = work();
+    set_relief_in_background(was);
+    out
+}
+
+/// How many threads the relief is worked out on in the background: set by
+/// the application from its thread tuning before the first is sent off.
+static RELIEF_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The pool the relief is worked out on in the background: a pool of its
+/// own, so that a stamp or a film put together on the window's thread is
+/// not queued behind it on the pool every other work runs on, which made a
+/// frame that put 36 bricks of a wash together take up to 40 ms while a
+/// chunk was worked out, measured.
+#[cfg(not(target_arch = "wasm32"))]
+fn relief_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let threads = match RELIEF_THREADS.load(Ordering::Relaxed) {
+            0 => std::thread::available_parallelism().map_or(1, usize::from),
+            threads => threads,
+        };
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|at| format!("relief {at}"))
+            .build()
+            .unwrap_or_else(|_| {
+                rayon::ThreadPoolBuilder::new().num_threads(1).build().expect("one thread")
+            })
+    })
+}
+
+/// Work the relief out on `threads` threads in the background, from the
+/// application's thread tuning: before the first is sent off, after which
+/// it is fixed.
+pub fn set_relief_threads(threads: usize) {
+    RELIEF_THREADS.store(threads, Ordering::Relaxed);
+}
+
+/// What arrived and what still waits, after [`Volume::pump_relief`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReliefNews {
+    /// Chunks were filed: what waited on them can be laid or put together.
+    pub arrived: bool,
+    /// Something is asked for or being worked out, or a film waits to be
+    /// put together again.
+    pub waiting: bool,
+}
+
+/// Chunks of one ball asked for and not yet sent off.
+struct Asked {
+    radius: f32,
+    chunks: FxHashSet<IVec3>,
+    /// A stamp or a film waits on them; otherwise they are worked out
+    /// ahead of need, when nothing else is.
+    urgent: bool,
+}
+
+/// Chunks worked out off the window's thread, to be filed.
+struct Done {
+    relief: u64,
+    radius: f32,
+    since: u64,
+    chunks: Vec<(IVec3, ClosingChunk)>,
+}
+
+/// What is being sent off, and the copy of the field it reads, made a few
+/// milliseconds a frame.
+struct Copying {
+    jobs: Vec<Job>,
+    /// The field's bricks still to copy. (In the browser, where the work
+    /// is done on the window's thread, it reads the volume itself.)
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    todo: Vec<BrickCoord>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    field: Box<Volume>,
+    /// The field's generation the copy began from.
+    generation: u64,
+    relief: u64,
+}
+
+/// Chunks of one ball to be worked out together.
+struct Job {
+    radius: f32,
+    lattice: Lattice,
+    chunks: Vec<IVec3>,
+    since: u64,
+}
+
+/// The work of keeping a relief in the background.
+#[derive(Default)]
+struct Work {
+    copying: Option<Copying>,
+    asked: Vec<Asked>,
+    /// Chunks sent off and not yet back, by ball.
+    running: Vec<(f32, FxHashSet<IVec3>)>,
+    done: Arc<Mutex<Vec<Done>>>,
+    /// The balls paint has asked for on this body, most lately last: what
+    /// is worked out ahead of need.
+    balls: Vec<f32>,
+    /// Bricks put together before the relief under them was worked out:
+    /// put together again when it is.
+    waiting_bricks: FxHashSet<BrickCoord>,
+}
+
+impl Work {
+    fn ask(&mut self, radius: f32, chunks: impl IntoIterator<Item = IVec3>, urgent: bool) {
+        let running: Option<&FxHashSet<IVec3>> =
+            self.running.iter().find(|(held, _)| *held == radius).map(|(_, chunks)| chunks);
+        let chunks: Vec<IVec3> =
+            chunks.into_iter().filter(|chunk| running.is_none_or(|r| !r.contains(chunk))).collect();
+        if chunks.is_empty() {
+            return;
+        }
+        match self.asked.iter_mut().find(|asked| asked.radius == radius && asked.urgent == urgent) {
+            Some(asked) => asked.chunks.extend(chunks),
+            None => self.asked.push(Asked { radius, chunks: chunks.into_iter().collect(), urgent }),
+        }
+        if urgent {
+            // Asked for now: no longer only ahead of need.
+            let now: Vec<IVec3> = self
+                .asked
+                .iter()
+                .filter(|asked| asked.radius == radius && asked.urgent)
+                .flat_map(|asked| asked.chunks.iter().copied())
+                .collect();
+            for asked in
+                self.asked.iter_mut().filter(|asked| asked.radius == radius && !asked.urgent)
+            {
+                for chunk in &now {
+                    asked.chunks.remove(chunk);
+                }
+            }
+            self.asked.retain(|asked| !asked.chunks.is_empty());
+        }
+        self.note_ball(radius);
+    }
+
+    fn note_ball(&mut self, radius: f32) {
+        self.balls.retain(|held| *held != radius);
+        self.balls.push(radius);
+        // The pooling's ball and the brushes' last few.
+        if self.balls.len() > 4 {
+            self.balls.remove(0);
+        }
+    }
+
+    fn is_busy(&self) -> bool {
+        !self.asked.is_empty() || !self.running.is_empty() || self.copying.is_some()
+    }
+}
+
 /// The relief a volume keeps for paint. See [`Volume::relief`].
 #[derive(Default)]
 pub(crate) struct ReliefCache {
@@ -350,6 +551,7 @@ pub(crate) struct ReliefCache {
     /// Whether one is kept: read on every write to the field, which only
     /// notes what it touched while there is a relief to refresh.
     held: AtomicBool,
+    work: Mutex<Work>,
 }
 
 impl ReliefCache {
@@ -365,22 +567,52 @@ impl ReliefCache {
         self.held.store(relief.is_some(), Ordering::Relaxed);
         *self.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = relief;
     }
+
+    fn work(&self) -> std::sync::MutexGuard<'_, Work> {
+        self.work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
+
+/// How many bricks a film waited in a frame marks to be put together
+/// again once their relief arrives.
+const RESTACK_A_FRAME: usize = 1;
+
+/// How long a frame may spend copying the field for work sent off.
+#[cfg(not(target_arch = "wasm32"))]
+const COPY_A_FRAME: std::time::Duration = std::time::Duration::from_millis(2);
+
+/// How many chunks a frame works out on a machine with no threads to send
+/// them to (the browser), so that no frame takes long.
+#[cfg(target_arch = "wasm32")]
+const CHUNKS_A_FRAME: usize = 2;
 
 impl Volume {
     /// The relief for a ball of `radius_mm`, worked out over the whole
     /// body. What tests and a whole picture ask; a stamp asks
     /// [`Volume::relief_near`].
     pub fn relief(&self, radius_mm: f32) -> Arc<Relief> {
-        match crate::paint::far_field::volume_box(self) {
+        match volume_box(self) {
             Some(all) => self.relief_near(radius_mm, all.lo, all.hi),
             None => Arc::new(Relief::new(self)),
         }
     }
 
+    /// The relief kept, made new if the field has changed under it outside
+    /// a stroke and nothing says where.
+    fn kept_relief<'a>(&self, kept: &'a mut Option<Arc<Relief>>) -> &'a mut Arc<Relief> {
+        let usable = kept.as_ref().is_some_and(|relief| {
+            relief.generation == self.field_generation() || self.is_recording()
+        });
+        if !usable {
+            *kept = Some(Arc::new(Relief::new(self)));
+        }
+        self.relief_cache().held.store(true, Ordering::Relaxed);
+        kept.as_mut().expect("just made")
+    }
+
     /// The relief for a ball of `radius_mm`, worked out at least over the
     /// box from `lo_mm` to `hi_mm`, millimetres: what is not yet is worked
-    /// out now, and kept.
+    /// out now, on this thread, and kept.
     ///
     /// Kept from the field as it was unless the field has changed since.
     /// **While a stroke is open the kept one is read however stale**: a
@@ -390,32 +622,496 @@ impl Volume {
     /// works it out again round what it changed
     /// ([`Volume::refresh_relief`]).
     pub fn relief_near(&self, radius_mm: f32, lo_mm: Vec3, hi_mm: Vec3) -> Arc<Relief> {
+        self.relief_over(radius_mm, &[Region { lo: lo_mm, hi: hi_mm }])
+    }
+
+    /// The same over every box of `regions`, in one flood.
+    pub(crate) fn relief_over(&self, radius_mm: f32, regions: &[Region]) -> Arc<Relief> {
         let cache = self.relief_cache();
         let mut kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let usable = kept.as_ref().is_some_and(|relief| {
-            relief.generation == self.field_generation() || self.is_recording()
-        });
-        if !usable {
-            *kept = Some(Arc::new(Relief::new(self)));
+        let relief = self.kept_relief(&mut kept);
+        if !relief.missing(radius_mm, regions).is_empty() {
+            Arc::make_mut(relief).cover_regions(self, radius_mm, regions);
         }
-        let relief = kept.as_mut().expect("just made");
-        if !relief.covers(radius_mm, lo_mm, hi_mm) {
-            Arc::make_mut(relief).cover(self, radius_mm, lo_mm, hi_mm);
-        }
-        cache.held.store(true, Ordering::Relaxed);
+        cache.work().note_ball(quantised(radius_mm));
         relief.clone()
+    }
+
+    /// The relief as it is kept, worked out wherever it is and nowhere
+    /// more: what a film is put together from while the rest is worked out
+    /// in the background.
+    pub(crate) fn relief_as_kept(&self) -> Arc<Relief> {
+        let cache = self.relief_cache();
+        let mut kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.kept_relief(&mut kept).clone()
+    }
+
+    /// Whether a ball of `radius_mm` can be read now anywhere in the box
+    /// from `lo_mm` to `hi_mm`. Worked out here and now unless the relief
+    /// is worked out in the background ([`set_relief_in_background`]);
+    /// there, what is missing is asked for ahead of everything else, and
+    /// `false` until it arrives ([`Volume::pump_relief`]).
+    pub fn relief_ready(&self, radius_mm: f32, lo_mm: Vec3, hi_mm: Vec3) -> bool {
+        if !relief_in_background() {
+            drop(self.relief_near(radius_mm, lo_mm, hi_mm));
+            return true;
+        }
+        let regions = [Region { lo: lo_mm, hi: hi_mm }];
+        let missing = {
+            let cache = self.relief_cache();
+            let mut kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.kept_relief(&mut kept).missing(radius_mm, &regions)
+        };
+        let mut work = self.relief_cache().work();
+        work.note_ball(quantised(radius_mm));
+        if missing.is_empty() {
+            return true;
+        }
+        work.ask(quantised(radius_mm), missing, true);
+        false
+    }
+
+    /// Ask for the relief over the whole body for every ball paint has
+    /// asked for on it, and the pooling's ball if a layer pools, to be
+    /// worked out in the background when nothing else is: what entering the
+    /// Paint workspace does, so that the first stamp finds it ready.
+    pub fn ask_relief_ahead(&self) {
+        let Some(all) = volume_box(self) else {
+            return;
+        };
+        let mut balls = self.relief_cache().work().balls.clone();
+        if self.layers_read_the_shape() {
+            let pooling = quantised(self.pooling_reach());
+            if !balls.contains(&pooling) {
+                balls.push(pooling);
+            }
+        }
+        for radius in balls {
+            let missing = {
+                let cache = self.relief_cache();
+                let mut kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.kept_relief(&mut kept).missing(radius, &[all])
+            };
+            self.relief_cache().work().ask(radius, missing, false);
+        }
+    }
+
+    /// Whether a film was put together before the relief under it was
+    /// worked out, and waits to be put together again.
+    pub fn films_wait_for_relief(&self) -> bool {
+        !self.relief_cache().work().waiting_bricks.is_empty()
+    }
+
+    /// Whether anything about the relief is asked for or being worked out.
+    pub fn relief_busy(&self) -> bool {
+        self.relief_cache().work().is_busy()
+    }
+
+    /// The window's thread's turn at the relief, once a frame: what was
+    /// worked out is filed, the bricks a film was put together on before it
+    /// was are marked to be put together again, and what is asked for is
+    /// sent off. Takes no time to speak of: the work is done elsewhere
+    /// (on a machine with no threads, a couple of chunks a frame). Does
+    /// nothing unless the relief is worked out in the background.
+    pub fn pump_relief(&mut self) -> ReliefNews {
+        if !relief_in_background() {
+            return ReliefNews::default();
+        }
+        if !self.is_recording() {
+            self.freshen_relief();
+        }
+        let arrived = self.file_done();
+        self.restack_waiting(Some(RESTACK_A_FRAME));
+        self.ask_stale();
+        self.send_off();
+        ReliefNews { arrived, waiting: self.relief_busy() || self.films_wait_for_relief() }
+    }
+
+    /// Work out here and now everything asked for or being worked out, and
+    /// file it: what an undo, a save or a change of body waits for while
+    /// stamps wait, so that it sees a finished stroke.
+    pub fn finish_relief(&mut self) {
+        if !self.is_recording() {
+            self.freshen_relief();
+        }
+        self.file_done();
+        let wanted: Vec<(f32, Vec<IVec3>)> = {
+            let mut work = self.relief_cache().work();
+            let mut by_ball: Vec<(f32, Vec<IVec3>)> = Vec::new();
+            for asked in work.asked.drain(..) {
+                match by_ball.iter_mut().find(|(radius, _)| *radius == asked.radius) {
+                    Some((_, chunks)) => chunks.extend(asked.chunks),
+                    None => by_ball.push((asked.radius, asked.chunks.into_iter().collect())),
+                }
+            }
+            work.copying = None;
+            for (radius, chunks) in &work.running {
+                match by_ball.iter_mut().find(|(held, _)| held == radius) {
+                    Some((_, held)) => held.extend(chunks.iter().copied()),
+                    None => by_ball.push((*radius, chunks.iter().copied().collect())),
+                }
+            }
+            by_ball
+        };
+        {
+            let cache = self.relief_cache();
+            let mut kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let relief = Arc::make_mut(self.kept_relief(&mut kept));
+            for (radius, mut chunks) in wanted {
+                chunks.sort_unstable_by_key(|chunk| (chunk.z, chunk.y, chunk.x));
+                chunks.dedup();
+                let closing = relief.closing_mut(radius);
+                let since = closing.invalidations();
+                let built = build_chunks(self, closing.lattice(), closing.radius(), &chunks);
+                closing.file(built, since);
+            }
+            relief.rebuild_stale(self);
+        }
+        self.restack_waiting(None);
+    }
+
+    /// File what was worked out in the background into the kept relief:
+    /// whether anything was.
+    fn file_done(&mut self) -> bool {
+        let done: Vec<Done> = {
+            let work = self.relief_cache().work();
+            let mut done = work.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::mem::take(&mut *done)
+        };
+        if done.is_empty() {
+            return false;
+        }
+        let cache = self.relief_cache();
+        let mut kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let relief = Arc::make_mut(self.kept_relief(&mut kept));
+        let mut work = cache.work();
+        for Done { relief: id, radius, since, chunks } in done {
+            if let Some((_, running)) = work.running.iter_mut().find(|(held, _)| *held == radius) {
+                for (chunk, _) in &chunks {
+                    running.remove(chunk);
+                }
+            }
+            if id == relief.id {
+                relief.closing_mut(radius).file(chunks, since);
+            }
+        }
+        work.running.retain(|(_, chunks)| !chunks.is_empty());
+        true
+    }
+
+    /// Ask again for every stale chunk not asked for or being worked out.
+    fn ask_stale(&self) {
+        let stale: Vec<(f32, Vec<IVec3>)> = {
+            let cache = self.relief_cache();
+            let kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(relief) = kept.as_ref() else {
+                return;
+            };
+            relief
+                .closings
+                .iter()
+                .map(|(radius, closing)| (*radius, closing.stale_chunks()))
+                .filter(|(_, chunks)| !chunks.is_empty())
+                .collect()
+        };
+        let mut work = self.relief_cache().work();
+        for (radius, chunks) in stale {
+            let asked: FxHashSet<IVec3> = work
+                .asked
+                .iter()
+                .filter(|asked| asked.radius == radius)
+                .flat_map(|asked| asked.chunks.iter().copied())
+                .collect();
+            let fresh: Vec<IVec3> = chunks.into_iter().filter(|c| !asked.contains(c)).collect();
+            work.ask(radius, fresh, true);
+        }
+    }
+
+    /// Send off what is asked for: what a stamp or a film waits on first,
+    /// each ball's at once; what is only ahead of need when nothing else is
+    /// being worked out. They go with a copy of the field's bricks they
+    /// read, as the volume may change while they are worked out, and the
+    /// copy is made a few milliseconds a frame ([`COPY_A_FRAME`]): the
+    /// whole body's, 18 MB on the figure at 0.1 mm, took up to 17 ms at
+    /// once, measured.
+    fn send_off(&mut self) {
+        if self.relief_cache().work().copying.is_none() {
+            self.start_copying();
+        }
+        self.go_on_copying();
+    }
+
+    /// Choose what to send off next, mark it as being worked out, and begin
+    /// the copy of the field it reads.
+    fn start_copying(&mut self) {
+        let jobs = {
+            let mut work = self.relief_cache().work();
+            let urgent = work.asked.iter().any(|asked| asked.urgent);
+            if !urgent && !work.running.is_empty() {
+                return;
+            }
+            let (go, keep): (Vec<Asked>, Vec<Asked>) = std::mem::take(&mut work.asked)
+                .into_iter()
+                .partition(|asked| asked.urgent || !urgent);
+            work.asked = keep;
+            #[cfg(target_arch = "wasm32")]
+            let go = {
+                // No threads: a couple of chunks a frame, the rest kept.
+                let mut go = go;
+                let mut room = CHUNKS_A_FRAME;
+                for asked in &mut go {
+                    let mut chunks: Vec<IVec3> = asked.chunks.iter().copied().collect();
+                    chunks.sort_unstable_by_key(|c| (c.z, c.y, c.x));
+                    let later: Vec<IVec3> = chunks.split_off(room.min(chunks.len()));
+                    room -= chunks.len();
+                    if !later.is_empty() {
+                        work.asked.push(Asked {
+                            radius: asked.radius,
+                            chunks: later.into_iter().collect(),
+                            urgent: asked.urgent,
+                        });
+                    }
+                    asked.chunks = chunks.into_iter().collect();
+                }
+                go.retain(|asked| !asked.chunks.is_empty());
+                go
+            };
+            for asked in &go {
+                match work.running.iter_mut().find(|(held, _)| *held == asked.radius) {
+                    Some((_, running)) => running.extend(asked.chunks.iter().copied()),
+                    None => work.running.push((asked.radius, asked.chunks.clone())),
+                }
+            }
+            go
+        };
+        if jobs.is_empty() {
+            return;
+        }
+        let (relief, voxel, sinces) = {
+            let cache = self.relief_cache();
+            let mut kept = cache.kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let relief = Arc::make_mut(self.kept_relief(&mut kept));
+            let sinces: Vec<u64> =
+                jobs.iter().map(|asked| relief.closing_mut(asked.radius).invalidations()).collect();
+            (relief.id, relief.voxel, sinces)
+        };
+        let mut bricks: FxHashSet<BrickCoord> = FxHashSet::default();
+        let jobs: Vec<Job> = jobs
+            .into_iter()
+            .zip(sinces)
+            .map(|(asked, since)| {
+                let mut chunks: Vec<IVec3> = asked.chunks.into_iter().collect();
+                chunks.sort_unstable_by_key(|chunk| (chunk.z, chunk.y, chunk.x));
+                let lattice = lattice_of(voxel, asked.radius);
+                bricks.extend(bricks_read(self, lattice, asked.radius, &chunks));
+                Job { radius: asked.radius, lattice, chunks, since }
+            })
+            .collect();
+        let mut todo: Vec<BrickCoord> = bricks.into_iter().collect();
+        todo.sort_unstable();
+        let copying = Copying {
+            jobs,
+            todo,
+            field: Box::new(Volume::new(voxel)),
+            generation: self.field_generation(),
+            relief,
+        };
+        self.relief_cache().work().copying = Some(copying);
+    }
+
+    /// Copy the field for what is being sent off, a few milliseconds' worth,
+    /// and send it off once it is all copied. A copy the field has changed
+    /// under is let go and its chunks asked for again.
+    fn go_on_copying(&mut self) {
+        let Some(copying) = self.relief_cache().work().copying.take() else {
+            return;
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut copying = copying;
+        if copying.generation != self.field_generation() {
+            let mut work = self.relief_cache().work();
+            for job in copying.jobs {
+                if let Some((_, running)) =
+                    work.running.iter_mut().find(|(held, _)| *held == job.radius)
+                {
+                    for chunk in &job.chunks {
+                        running.remove(chunk);
+                    }
+                }
+                work.ask(job.radius, job.chunks, true);
+            }
+            work.running.retain(|(_, chunks)| !chunks.is_empty());
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let began = web_time::Instant::now();
+            while let Some(coord) = copying.todo.pop() {
+                self.copy_field_brick(&mut copying.field, coord);
+                if began.elapsed() >= COPY_A_FRAME {
+                    break;
+                }
+            }
+            if !copying.todo.is_empty() {
+                self.relief_cache().work().copying = Some(copying);
+                return;
+            }
+        }
+        let done = self.relief_cache().work().done.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let field: Arc<Volume> = Arc::from(copying.field);
+        for Job { radius, lattice, chunks, since } in copying.jobs {
+            let relief = copying.relief;
+            let done = done.clone();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let field = field.clone();
+                relief_pool().spawn(move || {
+                    let built = build_chunks(&field, lattice, radius, &chunks);
+                    done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Done {
+                        relief,
+                        radius,
+                        since,
+                        chunks: built,
+                    });
+                });
+            }
+            // No threads: worked out here, a couple of chunks a frame, from
+            // the volume itself.
+            #[cfg(target_arch = "wasm32")]
+            {
+                let built = build_chunks(self, lattice, radius, &chunks);
+                done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Done {
+                    relief,
+                    radius,
+                    since,
+                    chunks: built,
+                });
+            }
+        }
+    }
+
+    /// If the field has changed under the kept relief since it was worked
+    /// out, mark the chunks near what changed stale, to be worked out
+    /// again, and the bricks a pooling layer has paint in near it to be put
+    /// together again when they are.
+    fn freshen_relief(&mut self) {
+        let Some(kept) = self.relief_cache().take() else {
+            return;
+        };
+        if kept.generation == self.field_generation() {
+            return;
+        }
+        if !self.layers_read_the_shape() && self.relief_cache().work().balls.is_empty() {
+            self.relief_cache().keep(None);
+            self.forget_field_touched();
+            return;
+        }
+        let freshened = match self.field_touched_region() {
+            Some(changed) => {
+                self.relief_cache().keep(None);
+                let mut relief = Arc::unwrap_or_clone(kept);
+                relief.invalidate(&changed, self.pooling_reach());
+                relief.generation = self.field_generation();
+                relief
+            }
+            None => Relief::new(self),
+        };
+        self.relief_cache().keep(Some(Arc::new(freshened)));
+        let reach_mm = reach_for(self.pooling_reach(), self.voxel_size()) * 2.0;
+        let near = self.painted_near_touched(reach_mm);
+        self.relief_cache().work().waiting_bricks.extend(near);
+    }
+
+    /// Mark for putting together again every brick a film was put together
+    /// on before the relief under it was worked out, now that it is.
+    /// `most` of them at a time, if given: a frame puts one together again
+    /// and meshes the bricks round it, as a wash over a local stroke's
+    /// bricks put together at once took 94 ms of one frame, measured, and
+    /// one brick of a wash takes about 6 ms to put together on its own.
+    fn restack_waiting(&mut self, most: Option<usize>) {
+        let mut waiting: Vec<BrickCoord> = {
+            let work = self.relief_cache().work();
+            work.waiting_bricks.iter().copied().collect()
+        };
+        waiting.sort_unstable();
+        if waiting.is_empty() {
+            return;
+        }
+        let relief = self.relief_as_kept();
+        let radius = self.pooling_reach();
+        let ready: Vec<BrickCoord> = waiting
+            .into_iter()
+            .filter(|coord| {
+                let (lo, hi) = brick_region(*coord, self.voxel_size());
+                relief.covers(radius, lo, hi)
+            })
+            .take(most.unwrap_or(usize::MAX))
+            .collect();
+        {
+            let mut work = self.relief_cache().work();
+            for coord in &ready {
+                work.waiting_bricks.remove(coord);
+            }
+        }
+        for coord in ready {
+            self.restack_brick(coord);
+        }
+    }
+
+    /// The relief to put a film together from over `bricks`: worked out
+    /// over every one a pooling layer has paint in, in one flood, here and
+    /// now; or, in the background, as it is, with what is missing asked for
+    /// and the bricks noted to be put together again when it arrives.
+    pub(crate) fn relief_for_film(&self, mut wanted: Vec<BrickCoord>) -> Arc<Relief> {
+        wanted.sort_unstable_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
+        let radius = self.pooling_reach();
+        let regions: Vec<Region> = wanted
+            .iter()
+            .map(|coord| {
+                let (lo, hi) = brick_region(*coord, self.voxel_size());
+                Region { lo, hi }
+            })
+            .collect();
+        if !relief_in_background() {
+            if regions.is_empty() {
+                return self.relief_as_kept();
+            }
+            return self.relief_over(radius, &regions);
+        }
+        let relief = self.relief_as_kept();
+        let missing = relief.missing(radius, &regions);
+        let mut work = self.relief_cache().work();
+        work.note_ball(quantised(radius));
+        if !missing.is_empty() {
+            for (coord, region) in wanted.iter().zip(&regions) {
+                if !relief.covers(radius, region.lo, region.hi) {
+                    work.waiting_bricks.insert(*coord);
+                }
+            }
+            work.ask(quantised(radius), missing, true);
+        }
+        relief
     }
 
     /// Work the kept relief out again if the field has changed under it,
     /// round what changed and only where it was worked out, and mark for
     /// putting together again every brick a pooling layer has paint in near
     /// it: what a stroke's end does, and what the stack does before it is
-    /// put together outside a stroke.
+    /// put together outside a stroke. In the background, the chunks near
+    /// the change are sent off instead and read as they were until they
+    /// come back ([`Volume::pump_relief`]).
     ///
-    /// A relief is kept only while a layer reads the shape; with none, the
-    /// stale one is let go and the next reader works out what it needs.
+    /// A relief is kept only while a layer reads the shape or a brush has
+    /// asked; with neither, the stale one is let go and the next reader
+    /// works out what it needs.
     pub(crate) fn refresh_relief(&mut self) {
         if self.is_recording() {
+            return;
+        }
+        if relief_in_background() {
+            self.freshen_relief();
+            self.ask_stale();
             return;
         }
         let Some(kept) = self.relief_cache().take() else {
@@ -433,7 +1129,11 @@ impl Volume {
             Some(changed) => {
                 self.relief_cache().keep(None);
                 // Held by no one else now, so that it is worked on in place.
-                Arc::unwrap_or_clone(kept).refreshed(self, changed, self.pooling_reach())
+                let mut relief = Arc::unwrap_or_clone(kept);
+                relief.invalidate(&changed, self.pooling_reach());
+                relief.rebuild_stale(self);
+                relief.generation = self.field_generation();
+                relief
             }
             None => Relief::new(self),
         };
@@ -441,6 +1141,15 @@ impl Volume {
         let reach_mm = reach_for(self.pooling_reach(), self.voxel_size()) * 2.0;
         self.restack_near_touched(reach_mm);
     }
+}
+
+/// The box a brick's voxels read the relief over, millimetres: the brick,
+/// and the band its voxels step onto the surface across.
+fn brick_region(coord: BrickCoord, voxel: f32) -> (Vec3, Vec3) {
+    let band = (crate::brick::NARROW_BAND + 1.0) * voxel;
+    let lo = coord.origin().as_vec3() * voxel;
+    let hi = (coord.origin() + IVec3::splat(BRICK_DIM as i32)).as_vec3() * voxel;
+    (lo - Vec3::splat(band), hi + Vec3::splat(band))
 }
 
 #[cfg(test)]
@@ -832,7 +1541,9 @@ mod tests {
             old.min(rod / voxel).clamp(INSIDE, OUTSIDE)
         });
         let changed = Region { lo, hi };
-        let patched = before.refreshed(&volume, changed, radius);
+        let mut patched = before;
+        patched.invalidate(&[changed], radius);
+        patched.rebuild_stale(&volume);
         let whole = Relief::build(&volume, radius);
         let mut worst: f32 = 0.0;
         let mut deepest: f32 = 0.0;
