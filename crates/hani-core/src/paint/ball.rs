@@ -95,12 +95,25 @@
 //! Painting does not change the shape, so a volume keeps one [`Relief`] for
 //! paint ([`Volume::relief_near`]): not saved, not in undo, and worked out
 //! only where it is read (under a stamp, over the bricks a pooling layer has
-//! paint in), a chunk at a time, each chunk from the volume round it alone
-//! so that it reads the same whichever was asked for first. Good until the
-//! field changes. While a stroke is open the relief as it stood is read,
-//! stale near the edit, and when the stroke ends the chunks near the edit
-//! are worked out again and the pooling layers put together again there.
-//! See [`Volume::refresh_relief`].
+//! paint in), in chunks: what a read is missing is flooded once, over the
+//! union of its chunks and a margin they share, and filed chunk by chunk,
+//! each reading the same whichever others it was worked out with and
+//! whichever was asked for first. Good until the field changes. While a
+//! stroke is open the relief as it stood is read, stale near the edit, and
+//! when the stroke ends the chunks near the edit are worked out again and
+//! the pooling layers put together again there. See
+//! [`Volume::refresh_relief`].
+//!
+//! # Off the window's thread
+//!
+//! On the thread that has asked for it ([`set_relief_in_background`]),
+//! which the application's window's thread does, nothing waits for the
+//! relief: what is missing is sent to a pool of its own with a copy of the
+//! field, and filed when a frame finds it done ([`Volume::pump_relief`]).
+//! A stamp asks first ([`Volume::relief_ready`]) and is kept until it is
+//! ready; a film is put together with what there is, flat where nothing
+//! is yet, and again as the rest arrives. Round three of the rolling ball,
+//! `docs/PERFORMANCE.md`.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -577,14 +590,20 @@ impl ReliefCache {
 /// again once their relief arrives.
 const RESTACK_A_FRAME: usize = 1;
 
-/// How long a frame may spend copying the field for work sent off.
+/// How long a frame may spend copying the field for work sent off: at 2
+/// ms, the frame that asked for a drybrush's first stamp took up to 6.7 ms
+/// on the relief, measured (`shape_costs`), and at 1 ms up to 3.3, with
+/// the whole body ready as soon.
 #[cfg(not(target_arch = "wasm32"))]
-const COPY_A_FRAME: std::time::Duration = std::time::Duration::from_millis(2);
+const COPY_A_FRAME: std::time::Duration = std::time::Duration::from_millis(1);
 
 /// How many chunks a frame works out on a machine with no threads to send
-/// them to (the browser), so that no frame takes long.
+/// them to (the browser). One: eighty chunks worked out together took 2.6
+/// s on one thread natively, measured, so a chunk is some 33 ms of a frame
+/// or more (arithmetic), not the few the window's thread is allowed. Not
+/// measured in a browser; a web worker would mend it.
 #[cfg(target_arch = "wasm32")]
-const CHUNKS_A_FRAME: usize = 2;
+const CHUNKS_A_FRAME: usize = 1;
 
 impl Volume {
     /// The relief for a ball of `radius_mm`, worked out over the whole

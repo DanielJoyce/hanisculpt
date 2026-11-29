@@ -76,7 +76,7 @@ was built and what was measured.
 | Lighting, stage two: the block | **Done**, 2026-11-28, stage two of issue 203. Asked for by the maintainer: "Maybe a way to set lights which move with the camera vs a global illumination vs lights fixed globally", and of the materials: "let them choose the color of plastic and resin, but pewter and greenstuff stay fixed." The code is `crates/hani-app/src/app/lighting.rs`; the presets and the two angles are `crates/hani-gpu/src/rigs.rs`; the help page is [`help/lighting.md`](help/lighting.md) | A LIGHTING section, first in the dock's second tab of every workspace, opened and shut by *View > Lighting*. Presets *Studio* (the default rig), *Lightbox* (a key, a fill and a rim fixed in the world), *Overhead* (one strong fixed light from above and a sky) and *Sky* (the global light alone); changing the rig after makes it the user's own. Up to four lights, one shown at a time: on, with the camera, round and up in degrees, strength, colour, and under *Shape* wrap, falloff and highlight (what Studio's lights have that a plain one does not). The global light's strength, sky and ground. The unpainted material: clay, polystyrene and resin each with a colour of its own (resin's three ready choices beside it), green stuff, pewter. *Reset*. The colour control is the paint designer's, moved to `app/colour_field.rs` and used by both. Everything is kept in `lighting.conf`, written half a second after the last change, and every value kept has its control. Held by ten integration tests driving the application by its messages; the presets were tuned on the offscreen contact sheet. Not seen in the window. Not done: dragging a light on the model or on a small ball; shadows cast by one part on another; an environment picture from a file; a material a body; the paint's picture on the rack and in the designer lit by the rig (it keeps its own light) |
 | Finishes that blend | **Done**, 2026-11-28. Found by the maintainer: "when laying transparent glazes or contrast over a metal it loses its sparkle. Also where different kinds of paint overlap and feather into each other there is a jagged edge." The design and what was measured are in [`PAINT-RACK.md`](PAINT-RACK.md), section 8, "After use: finishes that blend" | A glaze, a wash or a contrast over a metallic or chrome keeps the metal and its sparkle, tinted by the film, dimmed only by the share the film hides (a full contrast on a flat keeps seven eighths). A metal, chrome or a varnish feathered into other paint fades as the colour does, with no staircase of triangles, and a soft edge of any paint is drawn where it was laid. The finish is four amounts a voxel (`paint/finish.rs`: how metal, how much of it flakes, how much clear coat, how rough the coat) put together up the stack by coverage, blended to each vertex by where it is in its cell (the colour too, which wandered by up to half a voxel), carried as a third `Unorm8x4` (12 bytes of attributes a vertex, from 8) and interpolated by the shader. A varnish over a metal now leaves it metal, as rough as the coat. Tested by properties and fixtures in the core, a mesh test, a Rust twin of the shader's mix, and offscreen: a gloss and chrome feathered into matte step at most 1.0 and 3.4 levels between neighbouring pixels, from 28.4 and 37.9. Seen in offscreen pictures, not in the window. Not done: flakes in the rack's paint pictures; a slot paint's finish drawn; the chrome horizon stepped by the mesh's normals |
 | Sparkle size | **Done**, 2026-11-28. Asked for by the maintainer: "Oh and maybe a slider to adjust sparkle size in metallic paints. Just a global is fine for now." What was measured is in [`PAINT-RACK.md`](PAINT-RACK.md), section 8, "After use: the sparkle's size" | *Sparkle*, in millimetres, beside *Pooling* in LAYERS and in Preferences under PAINT: how big a metallic paint's flakes are drawn, 0.05 to 1 mm, 0.2 unless set, one size for every metallic. Kept in `paint.conf` as `sparkle`; an older file reads 0.2. Handed to the shader each frame in a new uniform word (`hani_gpu::Uniforms::sparkle`), so no remesh. Close in, the share of neighbouring pixels across a flake edge is 0.26, 0.069 and 0.014 at 0.05, 0.2 and 1 mm; a small size fades to smooth metal from the whole ball's distance, by the fade that was there; no size loses more of its colour at a flake edge when the camera moves than another, so the fade was not retuned. Seen offscreen, not in the window. Not done: a paint's own sparkle size; flakes in the rack's pictures |
-| The rolling ball: pooling, drybrush and sponge | **Done**, 2026-11-28 (section 15.9, "Built, 2026-11-28: the rolling ball"). Found by the maintainer: "The pooling / wash effect still doesn't work well. Maybe AO is not a good proxy and we need something else? The dry brush barely works at all. And the larger the sponge the less it should get into crevices" | A glaze, a wash and a contrast pool by how deep a point lies under a ball of the *Pooling reach* (now a radius in millimetres) rolled over the surface, and thin where it is convex at the ball's size: folds fill, a fine line goes dark by its depth, a crest stays pale, a flat between fine lines stays a flat. A drybrush catches what is convex at the size of a ball half its own, so a large brush finds broad crests a small one does not, on forms of any thickness. A sponge is that ball: a large one stays out of a crevice a small one paints. The previews and the paint pictures read the same. A wash put together is about three times faster and a sculpt stamp under one twice as fast; the first read of a ball and the end of a stroke that changed the shape pay for it (`PERFORMANCE.md`). Round two (convexity for what stands up, a depth that runs on across cells, built only where read): see the section. Not done: a first stamp costs 0.65 to 4.7 s and a whole relief ten to thirty times round one's; the tangent planes' error on tight curves |
+| The rolling ball: pooling, drybrush and sponge | **Done**, 2026-11-28 (section 15.9, "Built, 2026-11-28: the rolling ball"). Found by the maintainer: "The pooling / wash effect still doesn't work well. Maybe AO is not a good proxy and we need something else? The dry brush barely works at all. And the larger the sponge the less it should get into crevices" | A glaze, a wash and a contrast pool by how deep a point lies under a ball of the *Pooling reach* (now a radius in millimetres) rolled over the surface, and thin where it is convex at the ball's size: folds fill, a fine line goes dark by its depth, a crest stays pale, a flat between fine lines stays a flat. A drybrush catches what is convex at the size of a ball half its own, so a large brush finds broad crests a small one does not, on forms of any thickness. A sponge is that ball: a large one stays out of a crevice a small one paints. The previews and the paint pictures read the same. A wash put together is about three times faster and a sculpt stamp under one twice as fast; the first read of a ball and the end of a stroke that changed the shape pay for it (`PERFORMANCE.md`). Round two (convexity for what stands up, a depth that runs on across cells, built only where read) and round three (one flood a read, worked out off the window's thread: a first stamp laid about 0.1 s after asking, the whole body ready in about 0.45 s, the end of a sculpt stroke 1 ms): see the section. Not done: a frame that puts a waiting wash together again takes up to 20 ms, against 5; in a browser the relief is worked out on the window's thread; the tangent planes' error on tight curves |
 | The library, stage one | **Done**, 2026-11-28, stage one of issue 215: [`LIBRARY.md`](LIBRARY.md). Asked for by the maintainer: "We need a bitmap/vector displacement/insert brush librar(ies) that is shared by all sorts of brushes ( where it makes sense ). The current bitmaps become part of the library. We could store hashes for easy de-duping." | Pictures and maps of your own are kept in one library (`app/library.rs`), each a file named by the SHA-256 of its bytes, with a plain text index of names, kinds and tags. The same picture or map taken in twice is one item, listed once, and every name it was taken in under finds it. What was in `brush-pictures` and `maps` is taken in at the start, those folders left as they are, and every name a brush file used goes on finding its picture or map. Not done: decals (stage 2), the one picker (stage 3), brush files naming an item by hash (stage 4), shapes (stage 5), the sponge and drybrush taking a height (stage 6); renaming and removing are not reached from the interface; the old folders are not removed |
 | Insert brushes hold several models | **Done**, 2026-11-28, issue 218, with stage five of the library ([`LIBRARY.md`](LIBRARY.md), "Stage 5"). Asked for by the maintainer: "Insert brushes should support multiple models per brush with the user able to select which model is the current item being inserted. All the current insertable models then go into a 'simple shapes' insert brush. Users can create a new insert brush group and then add models to it and supply a nane such as 'Gears' or 'bolts' or whatever." | `app/insert_brushes.rs`, `app/models.rs`. An insert brush is a brush on the palette holding a named group of models, one in hand, chosen from a row of their pictures in ADD and in the palette under the pointer; choosing another is not a change of the brush. *Simple shapes* holds the five shapes, which stopped being five buttons (Knob, a ball held off, went with them; a key a user put on one of the six picks Simple shapes with that shape in hand, and a brush file naming one takes up the five with it in hand). *New insert brush* under *+ Add a brush*, then *Add body* (the active body's shape, no paint, no mask), *Add file…* (OBJ, STL, 3MF, HaniSculpt), *Remove*, and the name of the one in hand. Its file: `add:Models, model:<name>, …, hand:<name>`. A model is kept as its exemplar, byte for byte, in the library, made ready from it on first use and, for a mesh, made again from it at the size it is set down at, so it does not wear; what was made is a cache in memory. Refused over 64 MiB a mesh, 256 MiB a body, from measurements. Found on the way and fixed in the core: a body lent smaller than it was kept lowered the body's outer band over its whole box (`Join::join_slab` now leaves the body where the solid's distance is only "at least"). Not done: a model is made ready on the thread that draws; a group handed to somebody does not take its models; nothing removes a model from the library; stepping through models from the keyboard |
 | Performance | **Under way**, since 2026-11-24. Not a milestone of this plan: its tickets, its measurements and what each change did are in [`PERFORMANCE.md`](PERFORMANCE.md) | Two lines of phase timings behind the Info toggle, and a stroke that can be recorded and replayed for a table of what it cost |
@@ -2979,21 +2979,67 @@ right, three faults.
   chunk (it read 0.35 mm apart before). The cost is not what was asked:
   `PERFORMANCE.md`, round two.
 
+**Round three (2026-11-28).** The look of round two kept, to the pixel of
+the charts, and the cost mended.
+
+- *One flood a read.* What a read is missing is flooded once over the
+  union of its chunks and a shared margin, and filed into the chunks.
+  What a chunk holds does not depend on which others it was worked out
+  with: one more pass of the jump flood at a step of one makes it exact
+  enough that a closing worked out a stamp at a time reads the same as
+  one worked out at once to the bit, and so does one worked out in the
+  background.
+- *Never on the window's thread.* The relief is worked out on a pool of
+  its own, sized by the thread tuning (no new setting), from a copy of the
+  field made a millisecond a frame. A drybrush or a sponge stamp whose
+  relief is not ready is kept, with everything it needs, and laid when it
+  is, in order, in the same undo step; a stroke released while stamps
+  wait ends when they are laid. A film put together before its relief
+  lies flat, and is put together again a brick a frame as it arrives.
+  What a drybrush or a sponge would catch under the ring is shown once the
+  shape under it is read. Entering Paint asks for the whole body, for the
+  balls paint has asked for on it; the end of a sculpt stroke sends the
+  chunks it touched off and reads the old ones meanwhile. The status line
+  says *reading the shape* while a stamp or a film waits.
+- *What sees a finished stroke.* Anything but the frame, the pen's
+  samples and the pointer moving or coming up (an undo, a redo, a save, an
+  export, a change of body or layer, a new press, closing) first finishes
+  what waits: the relief still missing is worked out there and then on
+  the window's thread, the stamps laid and their stroke ended. Chosen as
+  the plain default; it is the one place the window's thread waits for
+  the relief. An export also finishes the films, whose colours it bakes.
+- *Tested.* The same drybrush and sponge strokes laid with the relief
+  ready, asked as each stamp goes and waited for in the background, voxel
+  for voxel; a wash that lies flat and then pools as it pools at once; a
+  sculpt stroke's relief sent off and come back as one worked out whole;
+  and through the application, a sponge stroke whose stamps wait lays
+  what it lays at once and is one undo, an undo while they wait finishes
+  the stroke first, the catch under the ring waits for the shape, and
+  entering Paint reads it ahead.
+- *Measured* (`PERFORMANCE.md`, round three): the whole body for a 1 mm
+  ball ready about 0.45 s after asking, the relief at most 3.3 ms of any
+  frame, the end of a local sculpt stroke 1 ms, its chunks ready 256 to
+  274 ms after in four runs of five.
+
 **Not done.**
 
-- **The hitch is not mended; it is worse.** On the 30 mm figure at 0.1
-  mm, on a loaded machine (`PERFORMANCE.md`, round two), with chunks of
-  six bricks: the first stamp of a brush size never used costs 0.65 to
-  4.7 s, more than round one's whole build of the same ball; the first
-  wash on the head 1.4 s; the end of a local sculpt stroke over a wash 1.0
-  to 1.2 s; a whole relief ten to thirty times round one's; a read of the
-  depth about three times. Each chunk floods a margin of the ball's reach
-  round it and throws it away, and the convexity's small ball is a second
-  flood. One flood over all the chunks a read is missing would share the
-  margins, but is the same whichever was asked first only if the flood is
-  exact, which jump flooding is not quite. Not done; it wants deciding
-  whether round one's whole build (a hitch once a ball) is better than
-  this until it is.
+- **A frame that puts a waiting wash together again takes up to 17.5 to
+  20.6 ms**, against the 5 ms asked (round three). It is a brick a frame;
+  a dense brick of a wash takes a median 7 ms, of which reading the
+  relief is 1 to 2.5 ms and putting the stack together the rest, the
+  same work any paint stroke over a wash does on the window's thread.
+  Putting a brick together across the cores, or off the window's thread,
+  would mend it.
+- **The chunks under a local sculpt stroke** were ready 415 ms after its
+  end in one run of five, against 300 (256 to 274 in the others): the
+  flood over its chunks and their margin covers about two thirds of the
+  torso for a 1 mm ball.
+- **In a browser** the relief is worked out on the window's thread a
+  chunk a frame, some 33 ms a chunk or more (arithmetic from a native
+  measurement on one thread); not measured in a browser. A web worker
+  would mend it.
+- An undo, a save or any other action while stamps wait works the rest of
+  their relief out on the window's thread first.
 - The tangent planes' error at sharp lips and tight rounds, up to a tenth
   of the radius, carried by two property tests as their tolerance.
 - A flat's convexity is read less 0.08, what a tilted plane's nodes carry,

@@ -1177,6 +1177,101 @@ The flood of the ball rolled inside is gone (its job, what stands up, is
 the convexity now), and with it one flood a ball; the convexity's number
 took its place a node, so a closing holds as much as it did (arithmetic).
 
+#### The rolling ball, round three: one flood a read, and never on the window's thread
+
+The coordinator's brief for round three: the look of round two kept to
+the pixel, and the cost mended. Targets: no frame or stamp on the
+window's thread spends more than 5 ms on the relief; the whole figure at
+0.1 mm ready within 3 s of asking for a 1 mm ball; the chunks under a
+local sculpt stroke ready within 300 ms of its end.
+
+What changed:
+
+- **One flood for everything missing.** What a read is missing is
+  gathered and flooded once over the union of its chunks and their
+  margin, and filed into the chunks; the margins are shared. What a chunk
+  holds does not depend on which others it was worked out with: a closing
+  worked out a stamp's width at a time reads the same as one worked out
+  at once to the bit (`chunks_meet_without_a_seam`, measured 0 mm and 0
+  apart), and so does one worked out in the background
+  (`background_tests`). Jump flooding needed one pass more at a step of
+  one to be so; round two's two more (at two and one) were tried and read
+  the same, and cost a third of the flood. The ball's centres are flooded
+  only into blocks within a cell of the surface's inside (the blocks
+  deeper in were a fifth of the flood).
+- **On a pool of its own.** A job is the field copied (a millisecond's
+  worth of bricks a frame, then sent), worked out on a rayon pool of the
+  relief's own, and filed when a frame finds it done. On the pool every
+  other work runs on, a frame that put a wash together queued behind it.
+  The pool's size is the thread tuning's (`cores.conf`); no new setting.
+- **Stamps wait, films lie flat.** A drybrush or sponge stamp whose
+  relief is not ready is kept and laid when it is; a film put together
+  before its relief lies flat and is put together again, a brick a frame,
+  as it arrives (the bricks round it only meshed again). Entering Paint
+  asks for the whole body; the end of a sculpt stroke sends the chunks it
+  touched off and goes on reading the old ones meanwhile.
+
+The instrument's third part, with the frame at 60 a second:
+
+```bash
+HANI_SHAPE_ROUND_THREE=1 cargo run --release -p hani-core --example shape_costs
+```
+
+On the figure at 0.1 mm, on the build machine's 12 threads, **shared with
+other work at a load of 4 to 8** the whole time; five runs of the
+instrument (each the best of five inside it, and the worst frame of
+them), the range of the five given:
+
+| What | Round one | Round two (load 24) | Round three (load 4 to 8) |
+|---|---|---|---|
+| The whole body for a 1 mm ball, at once | 0.3 s | ten to thirty times round one | 284 to 308 ms |
+| The whole body for a 0.5 mm ball, at once | 1.1 s | as above | 1138 to 1222 ms |
+| The whole body for a 2 mm ball, at once | not measured | not measured | 109 to 120 ms |
+| The whole body for a 1 mm ball, asked in the background | the window waits | the window waits | ready in 425 to 460 ms; the window's thread at most 1.65 to 1.84 ms a frame on it |
+| A 1 mm drybrush's first stamp | 1.1 s on the window's thread | 4742 ms on it | laid 86 to 121 ms after; the window's thread at most 2.32 to 3.25 ms a frame |
+| A 5 mm drybrush's first stamp | 0.15 s and more | 696 ms | laid 121 to 154 ms after; at most 1.17 to 1.38 ms a frame |
+| The end of a local sculpt stroke over a wash, on the window's thread | a ring round the body: 392 ms | 1007 to 1213 ms | 1.0 to 1.1 ms |
+| The chunks under it ready | with the end | with the end | 256, 256, 257, 274 and 415 ms after |
+| The wash put together again where they arrived | with the end | with the end | done by 983 to 1165 ms, a brick a frame; at most 17.5 to 20.6 ms a frame |
+
+Before this round's last changes, at a frame of 4 ms and a load of 6 to
+8, the same instrument read the stroke's chunks ready 542 to 573 ms after
+(that measure then waited for the wash too) and a frame putting the wash
+together again at 20.5 to 26 ms, four bricks and their neighbours a
+frame; at 94 ms when every waiting brick was put together at once. With
+two milliseconds of copying a frame, the frame that asked for a
+drybrush's first stamp took up to 6.65 ms; with one, up to 3.25.
+
+**Met:** the whole body in about 0.45 s against 3 s; the relief at most
+3.3 ms of any frame and nothing of a stamp; the stroke's end 1 ms.
+
+**Not met, and by how much:**
+
+- **A frame that puts a waiting wash together again takes 17.5 to 20.6 ms
+  at worst.** It is one brick a frame, the least there is. A dense brick
+  of the wash on this figure (7,000 to 13,600 voxels that pool) took a
+  median 7 ms and 15 to 17 ms at the slowest of some three hundred,
+  measured, with its creases read across every core first (25 ms read in
+  turn). Of that the reading of the relief is 1 to 2.5 ms, measured, and
+  putting the stack together the rest, 2 to 6 ms a brick: the same work
+  every paint stroke over a wash does on the window's thread, not this
+  round's. What would mend it: putting a brick together across the cores,
+  or off the window's thread as the relief now is.
+- **The chunks under a local stroke were ready in 256 to 274 ms in four
+  runs and 415 in the fifth**, against 300. The flood over the stroke's
+  chunks and their shared margin, which covers some two thirds of the
+  torso's blocks for a 1 mm ball, is the cost: on one thread the far
+  flood took 1.3 s and the closing's 1.5 s of a 2.6 s job, measured.
+- **In a browser** the relief is worked out on the window's thread a
+  chunk a frame. Eighty chunks worked out together took 2.6 s on one
+  thread natively, measured, so a chunk is some 33 ms of a frame or more
+  (arithmetic), not a few. Not measured in a browser; a web worker would
+  mend it.
+
+The charts drawn on the final tree match round two's to the pixel
+(`balls`, `flats`, `folds` and `thin`: 0 pixels differ, by ImageMagick's
+`compare -metric AE`).
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine

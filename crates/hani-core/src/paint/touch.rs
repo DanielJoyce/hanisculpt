@@ -687,6 +687,12 @@ impl Volume {
         let (lo, hi) =
             self.voxel_bounds(centre - Vec3::splat(radius), centre + Vec3::splat(radius));
         let ball = ball_for(voxel_size, radius);
+        // Nothing is shown until the relief under the ring is worked out,
+        // in the background if it is worked out there: asked for, and shown
+        // once it arrives. See `paint/ball.rs`.
+        if !self.relief_ready(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size) {
+            return Vec::new();
+        }
         let reach = IVec3::splat(NARROW_BAND.ceil() as i32 + 3);
         self.snapshot(lo - reach, hi + reach, &mut scratch.region);
         let region = &scratch.region;

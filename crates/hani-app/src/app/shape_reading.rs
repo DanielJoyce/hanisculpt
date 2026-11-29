@@ -24,6 +24,8 @@
 //!   stamp or a film waits, and nothing else is put on the screen.
 //! - **Entering Paint** asks for the relief of every body ahead of need,
 //!   for the balls paint has asked for on it.
+//! - **What a drybrush or a sponge would catch** under the ring is shown
+//!   once the shape under it is read, and nothing before.
 
 use std::collections::VecDeque;
 
@@ -92,10 +94,7 @@ impl Hani {
     /// it is. Asking is what sends the relief off to be worked out.
     pub(super) fn lay_or_keep(&mut self, waiting: WaitingStamp) {
         let WaitingStamp { brush, stamp, lay, symmetry, centre } = waiting;
-        let shaped = matches!(
-            lay.catch,
-            hani_core::paint::stroke::Catch::Raised(_) | hani_core::paint::stroke::Catch::Specks(_)
-        );
+        let shaped = !matches!(lay.catch, hani_core::paint::stroke::Catch::All);
         if shaped && relief_in_background() {
             let ready = self.painting.stroke.ready_to_lay(
                 self.doc.active_volume(),
@@ -136,6 +135,11 @@ impl Hani {
         }
         if arrived {
             self.lay_waiting_stamps();
+            // What a drybrush or a sponge would catch under the ring, drawn
+            // once the shape under it is read. See `app/dry_preview.rs`.
+            if self.shows_the_catch() {
+                self.refresh_overlay();
+            }
         }
         // A film is put together again a few bricks a frame as its relief
         // arrives.
@@ -376,6 +380,30 @@ mod tests {
         update(&mut app, Message::Redo);
         set_relief_in_background(false);
         assert!(paint(&app) == at_once, "the redo brought back other paint");
+    }
+
+    /// What a sponge would catch under the ring is shown once the shape
+    /// under it is read: nothing before, worked out off the window's thread.
+    #[test]
+    fn the_catch_under_the_ring_is_shown_once_the_shape_is_read() {
+        let mut app = app();
+        let shown = |app: &mut Hani| {
+            let mut batch = hani_gpu::OverlayBatch::default();
+            app.add_catch_preview(&mut batch);
+            batch.surfaces.len()
+        };
+        let light = app.touch.sponge.light;
+        let on_top = (0..400)
+            .map(|step| light * (step as f32 * 0.1))
+            .find(|at| app.doc.active_volume().sample_world(*at) > 0.0)
+            .expect("the top of the model");
+        app.hover = Some(on_top);
+        set_relief_in_background(true);
+        assert_eq!(shown(&mut app), 0, "the catch was shown before the shape was read");
+        settle(&mut app);
+        let after = shown(&mut app);
+        set_relief_in_background(false);
+        assert!(after > 0, "nothing was shown once the shape was read");
     }
 
     /// Entering Paint asks for the shape of every body ahead of the first

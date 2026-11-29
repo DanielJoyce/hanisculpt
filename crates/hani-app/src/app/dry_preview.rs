@@ -39,7 +39,7 @@ pub(super) struct DryPreview {
 impl Hani {
     /// Whether the catch is to be shown: the paint brush with the Drybrush
     /// or the Sponge touch, over the model, with no stroke under way.
-    fn shows_the_catch(&self) -> bool {
+    pub(super) fn shows_the_catch(&self) -> bool {
         self.effective_brush().kind == hani_core::BrushKind::Paint
             && matches!(self.touch.kind, PaintTouch::Drybrush | PaintTouch::Sponge)
             && self.drag.is_none()
