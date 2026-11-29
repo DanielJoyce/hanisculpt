@@ -179,6 +179,9 @@ struct Shared {
     seat_live: AtomicBool,
     /// The tablets the compositor lists.
     seat_devices: Mutex<Vec<TabletDevice>>,
+    /// How many buttons of their own the compositor says those tablets have,
+    /// over every pad. See `pen/buttons.rs`.
+    pad_buttons: AtomicU32,
 }
 
 impl Shared {
@@ -200,6 +203,7 @@ impl Shared {
             seat_attached: AtomicBool::new(false),
             seat_live: AtomicBool::new(false),
             seat_devices: Mutex::new(Vec::new()),
+            pad_buttons: AtomicU32::new(0),
         }
     }
 
@@ -349,6 +353,19 @@ impl Tablet {
             self.shared.seat_live.store(true, Ordering::Relaxed);
         }
         *self.shared.seat_devices.lock().expect("tablet state poisoned") = devices;
+    }
+
+    /// How many buttons of their own the compositor's tablets have, whenever
+    /// that changes.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn seat_pads(&self, buttons: u32) {
+        self.shared.pad_buttons.store(buttons, Ordering::Relaxed);
+    }
+
+    /// How many buttons of their own the tablets have, as far as anything
+    /// has said: the compositor under Wayland, and nothing elsewhere.
+    pub fn pad_buttons(&self) -> u32 {
+        self.shared.pad_buttons.load(Ordering::Relaxed)
     }
 
     /// Feed a pen state in directly, so code that consumes the pen can be

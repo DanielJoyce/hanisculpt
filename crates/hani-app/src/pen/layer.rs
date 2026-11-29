@@ -19,6 +19,14 @@
 //! [`PenOverlay`] takes the pen's steps first and keeps them, with whether
 //! it took each and whether the pen was over it, for the widget under it to
 //! act on after.
+//!
+//! # Buttons that are not a mouse's
+//!
+//! A button of the pen or the tablet set to something other than a mouse
+//! button, or any of them while Preferences is up, is no pointer event:
+//! `on_button` is published for it, once, by whichever of the overlay and
+//! what is under it takes the pen's news first, and nothing else is handed
+//! anything. See [`super::buttons`].
 
 use std::cell::RefCell;
 
@@ -30,7 +38,7 @@ use iced::advanced::{Clipboard, Shell, Widget};
 use iced::time::Instant;
 use iced::{Element, Event, Length, Rectangle, Size, Vector, mouse, window};
 
-use super::{Action, PenInput, Step};
+use super::{Action, PenButton, PenInput, Routing, Step};
 use crate::tablet::PenState;
 
 /// `content`, taking a pen as it takes a mouse.
@@ -38,24 +46,49 @@ use crate::tablet::PenState;
 /// `scale` is the interface's own, over the system's: the pen is said in the
 /// window's pixels and the interface is laid out in its own. `on_sample` is
 /// published ahead of each step's event with how the pen was held at it.
+/// `routing` says what the buttons are made, and `on_button` is published
+/// for a press or a release of one that is not a mouse button.
 pub fn layer<'a, Message, Theme, Renderer>(
     content: impl Into<Element<'a, Message, Theme, Renderer>>,
     scale: f32,
     on_sample: fn(PenState) -> Message,
+    routing: Routing,
+    on_button: fn(PenButton, bool) -> Message,
 ) -> Element<'a, Message, Theme, Renderer>
 where
     Message: 'a,
     Theme: 'a,
     Renderer: renderer::Renderer + 'a,
 {
-    Element::new(PenLayer { content: content.into(), scale, on_sample })
+    Element::new(PenLayer {
+        content: content.into(),
+        scale,
+        on_sample,
+        hands: Hands { routing, on_button },
+    })
 }
 
 struct PenLayer<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
     scale: f32,
     on_sample: fn(PenState) -> Message,
+    hands: Hands<Message>,
 }
+
+/// What the buttons are made, and what is published for one that is not a
+/// mouse's.
+struct Hands<Message> {
+    routing: Routing,
+    on_button: fn(PenButton, bool) -> Message,
+}
+
+impl<Message> Clone for Hands<Message> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Message> Copy for Hands<Message> {}
 
 /// Whether an event is a pointer's own doing, the mouse's or a finger's, so
 /// that the pointer is that one's from here on.
@@ -78,16 +111,25 @@ fn redraw_at(event: &Event) -> Option<Instant> {
     }
 }
 
-/// The mouse event a step of the pen stands for.
-fn event_of(input: &PenInput, scale: f32) -> Event {
-    Event::Mouse(match input.action {
+/// The mouse event a step of the pen stands for, if it is one.
+fn event_of(input: &PenInput, scale: f32) -> Option<Event> {
+    Some(Event::Mouse(match input.action {
         Action::Moved => mouse::Event::CursorMoved {
             position: super::point(input.at.unwrap_or_default(), scale),
         },
         Action::Pressed(button) => mouse::Event::ButtonPressed(button),
         Action::Released(button) => mouse::Event::ButtonReleased(button),
         Action::Left => mouse::Event::CursorLeft,
-    })
+        Action::Bound(..) => return None,
+    }))
+}
+
+/// The message for a step that is a button and not a mouse's, if it is one.
+fn bound<Message>(input: &PenInput, hands: Hands<Message>) -> Option<Message> {
+    match input.action {
+        Action::Bound(button, pressed) => Some((hands.on_button)(button, pressed)),
+        _ => None,
+    }
 }
 
 /// The pointer at a step: the pen where it was then.
@@ -187,14 +229,24 @@ where
             super::mouse_leads();
         }
         if let Some(at) = redraw_at(event) {
-            for step in super::steps_for_base(at) {
+            for step in super::steps_for_base(at, self.hands.routing) {
+                // A button that is not a mouse's is said once, and is all
+                // the step is.
+                if let Some(message) = bound(&step.input, self.hands) {
+                    if !step.heard {
+                        shell.publish(message);
+                    }
+                    continue;
+                }
                 if !step.heard {
                     shell.publish((self.on_sample)(step.input.state));
                 }
                 if step.captured {
                     continue;
                 }
-                let stands_for = event_of(&step.input, self.scale);
+                let Some(stands_for) = event_of(&step.input, self.scale) else {
+                    continue;
+                };
                 let pointer = if step.over {
                     mouse::Cursor::Unavailable
                 } else {
@@ -284,6 +336,7 @@ where
             nested: RefCell::new(overlay::Nested::new(inner)),
             scale: self.scale,
             on_sample: self.on_sample,
+            hands: self.hands,
         })))
     }
 }
@@ -297,6 +350,7 @@ struct PenOverlay<'a, Message, Theme, Renderer> {
     nested: RefCell<overlay::Nested<'a, Message, Theme, Renderer>>,
     scale: f32,
     on_sample: fn(PenState) -> Message,
+    hands: Hands<Message>,
 }
 
 impl<Message, Theme, Renderer> PenOverlay<'_, Message, Theme, Renderer>
@@ -350,9 +404,17 @@ where
             && super::first_pass(at)
         {
             let mut kept = Vec::new();
-            for input in super::pump() {
+            for input in super::pump(self.hands.routing) {
+                // Said here, and so not again under.
+                if let Some(message) = bound(&input, self.hands) {
+                    shell.publish(message);
+                    kept.push(Step { input, heard: true, captured: true, over: false });
+                    continue;
+                }
                 shell.publish((self.on_sample)(input.state));
-                let stands_for = event_of(&input, self.scale);
+                let Some(stands_for) = event_of(&input, self.scale) else {
+                    continue;
+                };
                 let pointer = pointer_at(&input, self.scale);
                 let nested = self.nested.get_mut();
                 let captured = hand(shell, |shell| {
@@ -418,7 +480,8 @@ mod tests {
     use iced_runtime::user_interface::{Cache, UserInterface};
 
     use super::*;
-    use crate::pen::{Raw, forget, say};
+    use crate::pen::{PenAction, PenButtons, Raw, forget, say};
+    use crate::spacemouse::ButtonAction;
 
     /// What the tests' widgets publish.
     #[derive(Debug, Clone, PartialEq)]
@@ -430,10 +493,16 @@ mod tests {
         Under(mouse::Event, Option<Point>),
         /// By the overlay.
         Over(mouse::Event),
+        /// A button that is not a mouse's.
+        Button(PenButton, bool),
     }
 
     fn sample(state: PenState) -> Said {
         Said::Sample(state.pressure)
+    }
+
+    fn button_said(button: PenButton, pressed: bool) -> Said {
+        Said::Button(button, pressed)
     }
 
     const WINDOW: Size = Size::new(800.0, 600.0);
@@ -610,10 +679,23 @@ mod tests {
         mouse: mouse::Cursor,
         at: Instant,
     ) -> Vec<Said> {
+        frame_routed(content, scale, Routing::default(), cache, events, mouse, at)
+    }
+
+    /// [`frame_at`], with the buttons made as `routing` says.
+    fn frame_routed<'a>(
+        content: impl Into<Element<'a, Said, Theme, ()>>,
+        scale: f32,
+        routing: Routing,
+        cache: &mut Cache,
+        events: &[Event],
+        mouse: mouse::Cursor,
+        at: Instant,
+    ) -> Vec<Said> {
         let mut renderer = ();
         let mut said = Vec::new();
         let mut interface = UserInterface::build(
-            layer(content, scale, sample),
+            layer(content, scale, sample, routing, button_said),
             WINDOW,
             std::mem::take(cache),
             &mut renderer,
@@ -845,7 +927,7 @@ mod tests {
         let mut renderer = ();
         let mut said = Vec::new();
         let mut interface = UserInterface::build(
-            layer(a_button(), 1.0, sample),
+            layer(a_button(), 1.0, sample, Routing::default(), button_said),
             WINDOW,
             Cache::default(),
             &mut renderer,
@@ -871,8 +953,218 @@ mod tests {
         let inside = a_button();
         let tag = inside.as_widget().tag();
         let children = inside.as_widget().children().len();
-        let wrapped: Element<'_, Said, Theme, ()> = layer(inside, 1.0, sample);
+        let wrapped: Element<'_, Said, Theme, ()> =
+            layer(inside, 1.0, sample, Routing::default(), button_said);
         assert_eq!(wrapped.as_widget().tag(), tag);
         assert_eq!(wrapped.as_widget().children().len(), children);
+    }
+
+    // The buttons of the pen and the tablet. Issue 222.
+
+    const STYLUS: u32 = 0x14b;
+    const STYLUS2: u32 = 0x14c;
+
+    fn press(code: u32, pressed: bool) {
+        say(Raw::Button { code, pressed });
+        say(Raw::Frame);
+    }
+
+    /// The buttons the probe under everything was handed, with where.
+    fn mouse_buttons(said: &[Said]) -> Vec<(mouse::Event, Option<Point>)> {
+        said.iter()
+            .filter_map(|said| match said {
+                Said::Under(
+                    event @ (mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_)),
+                    at,
+                ) => Some((*event, *at)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn buttons_said(said: &[Said]) -> Vec<Said> {
+        said.iter().filter(|said| matches!(said, Said::Button(..))).cloned().collect()
+    }
+
+    fn routed(change: impl FnOnce(&mut PenButtons)) -> Routing {
+        let mut buttons = PenButtons::default();
+        change(&mut buttons);
+        Routing { buttons, trying: false }
+    }
+
+    /// One frame of a fresh interface, with nothing of a mouse.
+    fn frame_of(routing: Routing, content: Element<'_, Said, Theme, ()>) -> Vec<Said> {
+        let mut cache = Cache::default();
+        let nowhere = mouse::Cursor::Unavailable;
+        frame_routed(content, 1.0, routing, &mut cache, &[], nowhere, Instant::now())
+    }
+
+    /// As before any of this: the lower button is the right, the upper the
+    /// middle, to the event and the place.
+    #[test]
+    fn with_the_defaults_the_lower_button_is_the_right_and_the_upper_the_middle() {
+        forget();
+        pose(100.0, 120.0, 0.0);
+        say(Raw::Frame);
+        press(STYLUS, true);
+        press(STYLUS, false);
+        press(STYLUS2, true);
+        press(STYLUS2, false);
+        let said = frame_of(Routing::default(), Element::new(Probe));
+        let at = Some(Point::new(100.0, 120.0));
+        assert_eq!(
+            mouse_buttons(&said),
+            [
+                (mouse::Event::ButtonPressed(mouse::Button::Right), at),
+                (mouse::Event::ButtonReleased(mouse::Button::Right), at),
+                (mouse::Event::ButtonPressed(mouse::Button::Middle), at),
+                (mouse::Event::ButtonReleased(mouse::Button::Middle), at),
+            ]
+        );
+        assert_eq!(buttons_said(&said), [], "{said:?}");
+    }
+
+    #[test]
+    fn a_button_set_to_an_action_is_said_as_itself_and_is_no_mouse_button() {
+        forget();
+        let routing = routed(|buttons| buttons.lower = PenAction::Run(ButtonAction::Undo));
+        pose(100.0, 120.0, 0.0);
+        say(Raw::Frame);
+        press(STYLUS, true);
+        press(STYLUS, false);
+        let said = frame_of(routing, Element::new(Probe));
+        assert_eq!(
+            buttons_said(&said),
+            [Said::Button(PenButton::Lower, true), Said::Button(PenButton::Lower, false)]
+        );
+        assert_eq!(mouse_buttons(&said), [], "{said:?}");
+    }
+
+    #[test]
+    fn a_button_set_to_nothing_is_nothing() {
+        forget();
+        let routing = routed(|buttons| buttons.upper = PenAction::NOTHING);
+        pose(100.0, 120.0, 0.0);
+        say(Raw::Frame);
+        press(STYLUS2, true);
+        press(STYLUS2, false);
+        say(Raw::Pad { index: 0, pressed: true });
+        say(Raw::Pad { index: 0, pressed: false });
+        let said = frame_of(routing, Element::new(Probe));
+        assert_eq!(buttons_said(&said), []);
+        assert_eq!(mouse_buttons(&said), []);
+    }
+
+    /// With Preferences up a button says which it is, and nothing else: not
+    /// the right button over a widget, not an orbit.
+    #[test]
+    fn with_preferences_up_every_button_is_said_as_itself_and_none_is_a_mouses() {
+        forget();
+        let routing = Routing { buttons: PenButtons::default(), trying: true };
+        pose(100.0, 120.0, 0.0);
+        say(Raw::Frame);
+        press(STYLUS, true);
+        press(STYLUS2, true);
+        say(Raw::Pad { index: 2, pressed: true });
+        press(STYLUS, false);
+        press(STYLUS2, false);
+        say(Raw::Pad { index: 2, pressed: false });
+        let said = frame_of(routing, Element::new(Probe));
+        assert_eq!(
+            buttons_said(&said),
+            [
+                Said::Button(PenButton::Lower, true),
+                Said::Button(PenButton::Upper, true),
+                Said::Button(PenButton::Pad(2), true),
+                Said::Button(PenButton::Lower, false),
+                Said::Button(PenButton::Upper, false),
+                Said::Button(PenButton::Pad(2), false),
+            ]
+        );
+        assert_eq!(mouse_buttons(&said), [], "{said:?}");
+    }
+
+    /// Once whether or not there is an overlay, and wherever the pen is.
+    #[test]
+    fn a_button_is_said_once_with_an_overlay_up() {
+        let routing = routed(|buttons| buttons.lower = PenAction::Smooth);
+        for x in [100.0, 500.0] {
+            forget();
+            pose(x, 300.0, 0.0);
+            say(Raw::Frame);
+            press(STYLUS, true);
+            let said = frame_of(routing, Element::new(Covered));
+            assert_eq!(buttons_said(&said), [Said::Button(PenButton::Lower, true)], "at {x}");
+            assert!(
+                !said.iter().any(|said| matches!(
+                    said,
+                    Said::Over(mouse::Event::ButtonPressed(_))
+                        | Said::Under(mouse::Event::ButtonPressed(_), _)
+                )),
+                "at {x}: {said:?}"
+            );
+        }
+    }
+
+    /// A tablet's button pressed with the pen away and the mouse in hand.
+    #[test]
+    fn a_tablet_button_does_not_take_the_pointer_from_the_mouse() {
+        forget();
+        let mut cache = Cache::default();
+        let mouse_at = Point::new(700.0, 500.0);
+        let mouse = mouse::Cursor::Available(mouse_at);
+        let routing = routed(|buttons| buttons.pad[0] = PenAction::Run(ButtonAction::Undo));
+        say(Raw::Pad { index: 0, pressed: true });
+        let probe = || Element::new(Probe);
+        let said = frame_routed(probe(), 1.0, routing, &mut cache, &[], mouse, Instant::now());
+        assert_eq!(buttons_said(&said), [Said::Button(PenButton::Pad(0), true)]);
+        let click = [Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))];
+        let said = frame_routed(probe(), 1.0, routing, &mut cache, &click, mouse, Instant::now());
+        assert_eq!(
+            said,
+            [Said::Under(mouse::Event::ButtonReleased(mouse::Button::Left), Some(mouse_at))]
+        );
+    }
+
+    /// A button lets go of what its press was made, whatever it has been
+    /// set to since, or whether Preferences has come up or gone: a right
+    /// button pressed and then set to undo is let go as the right, and one
+    /// tried in Preferences is let go as itself after the card has closed.
+    #[test]
+    fn a_button_lets_go_of_what_its_press_was_made() {
+        forget();
+        let mut cache = Cache::default();
+        let mut frame = |routing: Routing| {
+            let nowhere = mouse::Cursor::Unavailable;
+            frame_routed(
+                Element::new(Probe),
+                1.0,
+                routing,
+                &mut cache,
+                &[],
+                nowhere,
+                Instant::now(),
+            )
+        };
+        pose(100.0, 120.0, 0.0);
+        say(Raw::Frame);
+        press(STYLUS, true);
+        let said = frame(Routing::default());
+        assert_eq!(mouse_buttons(&said).len(), 1);
+        press(STYLUS, false);
+        let said = frame(routed(|buttons| buttons.lower = PenAction::Run(ButtonAction::Undo)));
+        assert_eq!(
+            mouse_buttons(&said),
+            [(mouse::Event::ButtonReleased(mouse::Button::Right), Some(Point::new(100.0, 120.0)))]
+        );
+        assert_eq!(buttons_said(&said), []);
+
+        press(STYLUS2, true);
+        let said = frame(Routing { trying: true, ..Routing::default() });
+        assert_eq!(buttons_said(&said), [Said::Button(PenButton::Upper, true)]);
+        press(STYLUS2, false);
+        let said = frame(Routing::default());
+        assert_eq!(buttons_said(&said), [Said::Button(PenButton::Upper, false)]);
+        assert_eq!(mouse_buttons(&said), [], "a release of a press that was no mouse's");
     }
 }
