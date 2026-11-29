@@ -597,3 +597,49 @@ fn a_key_on_an_old_shape_button_picks_simple_shapes_with_it() {
     assert_eq!(app.inserts.what, Some(Insert::Shape(Form::Ball)));
     assert_eq!(old_shape_button("Pipe"), None);
 }
+
+/// In Sculpt a model added is placed, to be moved before it is joined, and
+/// a model taken out with Ctrl held is made at once, one undo, as a shape
+/// is (`app/placed.rs`).
+#[test]
+fn a_model_added_is_placed_and_one_cut_is_made_at_once() {
+    let press = |app: &mut Hani, at: Vec2| {
+        let position = iced::Vector::new(at.x, at.y);
+        update(
+            app,
+            Message::Pointer(PointerEvent::Pressed {
+                button: PointerButton::Left,
+                position,
+                size: SIZE,
+            }),
+        );
+    };
+    let release = |app: &mut Hani, from: Vec2| {
+        for step in 1..=8 {
+            let at = from + Vec2::new(4.0 * step as f32, 0.0);
+            let position = iced::Vector::new(at.x, at.y);
+            update(app, Message::Pointer(PointerEvent::Moved { position, size: SIZE }));
+        }
+        update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
+    };
+    let mut app = app();
+    new_brush(&mut app, "Placed and cut gears");
+    send(&mut app, ModelsMessage::FileTaken(Some(Ok(kept_gear("Gear placed and cut", 10)))));
+    press(&mut app, MIDDLE);
+    release(&mut app, MIDDLE);
+    assert!(app.inserts.placed.is_some(), "an added model was not placed: {}", app.status);
+    app.finish_placed();
+    // As if a frame followed, which draws the joined body: see `drag`.
+    update(&mut app, Message::Frame);
+    let before = solid_voxels(&app);
+    let nodes = app.doc.node_count();
+    app.control = true;
+    press(&mut app, MIDDLE + Vec2::new(0.0, 60.0));
+    release(&mut app, MIDDLE + Vec2::new(0.0, 60.0));
+    app.control = false;
+    assert!(app.inserts.placed.is_none(), "a cut model was placed: {}", app.status);
+    assert_eq!(app.doc.node_count(), nodes, "the cut left a folder");
+    assert!(solid_voxels(&app) < before, "nothing was cut");
+    update(&mut app, Message::Undo);
+    assert_eq!(solid_voxels(&app), before, "the cut was not one undo");
+}
