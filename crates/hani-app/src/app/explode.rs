@@ -31,7 +31,7 @@
 use glam::{Vec2, Vec3, Vec4};
 
 use iced::Element;
-use iced::widget::{button, row};
+use iced::widget::row;
 
 use super::Hani;
 use crate::message::{Message, PointerButton};
@@ -390,21 +390,11 @@ impl Hani {
     /// The hierarchy's view buttons, in every mode: Explode and Solo active,
     /// each lit while on.
     pub(super) fn hierarchy_view_buttons(&self) -> Element<'_, Message> {
+        // Bigger than an inline icon, and a fixed square to hit:
+        // `theme::HIT`. Made in `ui.rs`, where the preview of another
+        // interface size makes its own of the same.
         let icon_toggle = |name: icon::IconName, on: bool, message: Message, tip: &'static str| {
-            crate::ui::tip(
-                // Bigger than an inline icon, and a fixed square to hit:
-                // `theme::HIT`.
-                button(
-                    iced::widget::container(icon::icon(name, theme::ICON_BUTTON, theme::TEXT_DIM))
-                        .center(iced::Length::Fill),
-                )
-                .padding(0)
-                .width(iced::Length::Fixed(theme::HIT))
-                .height(iced::Length::Fixed(theme::HIT))
-                .style(if on { theme::tool_button_active } else { theme::tool_button })
-                .on_press(message),
-                tip,
-            )
+            crate::ui::icon_square(name, on, 1.0, Some(message), tip)
         };
         row![
             icon_toggle(

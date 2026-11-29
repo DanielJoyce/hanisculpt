@@ -441,6 +441,11 @@ impl Hani {
         };
         // The lights, first in every workspace. See `app/lighting.rs`.
         sections.insert(0, self.lighting_section());
+        // Over them, while a combining folder's chip has asked: the soft
+        // joins of its rows. See `app/booleans.rs`.
+        if let Some(joins) = self.joins_block() {
+            sections.insert(0, joins);
+        }
         column(sections).spacing(theme::S4).into()
     }
 

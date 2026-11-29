@@ -1,0 +1,8 @@
+<!-- Generated from crates/hani-app/src/icon.rs by the
+     write_the_svg_twins test. Edit the drawing there, not here. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+     stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+     stroke-linejoin="round">
+  <path d="M5 3.5 L5 7 Q5 19 17 19 L20.5 19"/>
+  <path d="M5 9.6 L5 19 L14.4 19" stroke-dasharray="2.6 2.2"/>
+</svg>
