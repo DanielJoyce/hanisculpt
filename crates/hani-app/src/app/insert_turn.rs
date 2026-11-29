@@ -96,6 +96,9 @@ impl Default for TurnView {
 pub(super) enum Pictured<'a> {
     Shape(hani_core::solid::Form),
     Body(&'a hani_core::Volume, (Vec3, Vec3)),
+    /// A model of an insert brush: lent as a body is, standing on its own
+    /// up (`app/models.rs`, `STANDING`).
+    Model(&'a hani_core::Volume, (Vec3, Vec3)),
 }
 
 /// The insert turned by `turn`, its middle `lift` halves off the surface,
@@ -133,7 +136,7 @@ pub(super) fn small_picture(what: &Pictured<'_>, sheet: &Sheet) -> Vec<u8> {
     // ball, so it reaches out along an axis only as far as its box's
     // longest half is a share of that box's half diagonal.
     let lent_reach = match what {
-        Pictured::Body(source, (low, high)) => {
+        Pictured::Body(source, (low, high)) | Pictured::Model(source, (low, high)) => {
             let band = Vec3::splat((hani_core::OUTSIDE - 0.5) * source.voxel_size());
             let half = ((*high - band) - (*low + band)) * 0.5;
             (half.length() > 0.0).then(|| half.max_element() / half.length())
@@ -160,12 +163,16 @@ fn with_solid<R>(
     lift: f32,
     then: impl FnOnce(&dyn Solid) -> R,
 ) -> Option<R> {
+    let turn = match what {
+        Pictured::Model(..) => turn * super::models::STANDING,
+        _ => turn,
+    };
     let (normal, toward, centre) = (turn * Vec3::Z, turn * Vec3::Y, Vec3::Z * lift);
     match what {
         Pictured::Shape(form) => {
             Placed::on(*form, centre, normal, toward, 1.0, 0.0).map(|placed| then(&placed))
         }
-        Pictured::Body(source, extent) => {
+        Pictured::Body(source, extent) | Pictured::Model(source, extent) => {
             Lent::on(source, *extent, centre, normal, toward, 1.0, 0.0).map(|lent| then(&lent))
         }
     }
@@ -269,11 +276,15 @@ impl Hani {
     fn pictured(&self) -> Option<Pictured<'_>> {
         match self.inserts.what? {
             Insert::Shape(form) => Some(Pictured::Shape(form)),
-            // A model kept for an insert brush is lent as a body is. See
-            // `app/models.rs`.
-            Insert::Body(_) | Insert::Model(_) => {
+            Insert::Body(_) => {
                 let (source, extent) = self.inserts.lent()?;
                 Some(Pictured::Body(source, extent))
+            }
+            // A model kept for an insert brush is lent as a body is, standing
+            // on its own up. See `app/models.rs`.
+            Insert::Model(_) => {
+                let (source, extent) = self.inserts.lent()?;
+                Some(Pictured::Model(source, extent))
             }
             Insert::Laid | Insert::Hung | Insert::Map(_) | Insert::Nothing => None,
         }
@@ -337,8 +348,11 @@ impl Hani {
                 view.dragging = None;
             }
             TurnMessage::Stood(at) => {
+                // The model's own axis, for a model that stands on its own
+                // up: its turn is from that standing. See `app/models.rs`.
                 if let Some((_, axis)) = AXES.get(at) {
-                    self.inserts.turn = standing_on(*axis);
+                    let from = self.inserts.turn.inverse() * self.inserts.standing();
+                    self.inserts.turn = standing_on(*axis) * from.inverse();
                 }
             }
             TurnMessage::Reset => self.inserts.turn = Quat::IDENTITY,
@@ -364,7 +378,7 @@ impl Hani {
             .on_exit(send(TurnMessage::Left)),
             "Drag to turn it on the surface, right drag to look round it",
         );
-        let standing = self.inserts.turn;
+        let standing = self.inserts.standing();
         let axes = AXES.iter().enumerate().fold(
             row![].spacing(theme::S1),
             |assembled, (at, (label, axis))| {

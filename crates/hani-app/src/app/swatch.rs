@@ -287,7 +287,10 @@ fn stroked(preset: &Preset) -> Volume {
                 let seat =
                     Placed::on(solid::Form::Ball, middle, Vec3::Z, Vec3::X, half, setup.lift).map(
                         |seat| Placed {
-                            frame: super::insert_turn::turned(seat.frame, setup.turn),
+                            frame: super::insert_turn::turned(
+                                seat.frame,
+                                setup.turn * super::models::STANDING,
+                            ),
                             ..seat
                         },
                     );

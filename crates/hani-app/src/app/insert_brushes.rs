@@ -219,7 +219,7 @@ pub(super) fn picture_pixels(model: Model) -> Option<Vec<u8>> {
         Model::Kept(name) => {
             let ready = models::ready(name, Fineness::Preview).ok()?;
             Some(super::insert_turn::small_picture(
-                &Pictured::Body(&ready.volume, ready.extent),
+                &Pictured::Model(&ready.volume, ready.extent),
                 &sheet,
             ))
         }

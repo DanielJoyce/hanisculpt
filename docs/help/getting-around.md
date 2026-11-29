@@ -145,12 +145,17 @@ To make your own, open *+ Add a brush* on the palette, type a name such as
 "Gears", and press *New insert brush*. Then, with it in hand:
 
 - *Add body* keeps the shape of the active body as a model, without its
-  paint or its mask. It stays as it stood when you added it.
+  paint or its mask.
 - *Add file…* keeps an OBJ, STL, 3MF or HaniSculpt file as a model.
 - *Remove* takes the model in hand out of the brush. It stays in your
   library, where another brush may use it.
 - The name under the row is the model in hand's: type a new one and press
   Enter.
+
+A model goes on standing as it stood: its up out of the surface and its
+front the way you drag. A gear modelled lying flat on the print bed goes on
+flat against the model, and a bolt modelled standing stands out of it. The
+axis buttons under its picture turn it from there.
 
 A model is kept exactly as it came: the file itself, or for a body, its
 shape as a HaniSculpt file. Each time it is set down it is made from that,

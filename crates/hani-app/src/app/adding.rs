@@ -373,6 +373,16 @@ impl AddState {
         )
     }
 
+    /// How what is in hand is turned in the frame the surface gives it:
+    /// the turn in hand, and for a model of an insert brush that turn from
+    /// the model standing on its own up (`models::STANDING`).
+    pub(super) fn standing(&self) -> glam::Quat {
+        match self.what {
+            Some(Insert::Model(_)) => self.turn * super::models::STANDING,
+            _ => self.turn,
+        }
+    }
+
     fn how(&self) -> How {
         How { cut: self.cut && !self.separate, blend: self.blend }
     }
@@ -630,8 +640,9 @@ impl Hani {
                 // memory a shape that size took.
                 let size = drag.length().min(self.largest_insert_mm());
                 // Turned in the frame the surface gives it, which way up the
-                // panel says. See `app/insert_turn.rs`.
-                let turn = self.inserts.turn;
+                // panel says. See `app/insert_turn.rs`. A model of an insert
+                // brush stands on its own up. See `app/models.rs`.
+                let turn = self.inserts.standing();
                 let turned = |seat: Placed| Placed {
                     frame: super::insert_turn::turned(seat.frame, turn),
                     ..seat

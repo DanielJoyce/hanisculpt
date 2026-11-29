@@ -62,6 +62,26 @@ pub(super) const SIMPLE_SHAPES: &str = "Simple shapes";
 pub(super) const MOST_BYTES: u64 = 256 * 1024 * 1024;
 pub(super) const MOST_MESH_BYTES: u64 = 64 * 1024 * 1024;
 
+/// **Which way up a model goes on**: its own up out of the surface, and
+/// its front the way the drag goes. Decided by the lead on 2026-11-28, of a
+/// gear set down on its edge: the maintainer's own examples are gears and
+/// bolts, and a gear modelled flat on the bed goes on flat against the
+/// surface, a bolt modelled standing stands out of it. Up is the sculpt's
+/// Y, which is a file's Z after the importer's turn (every format is read
+/// Z up and turned Y up), and front the sculpt's +Z.
+///
+/// A placement's frame has the surface's normal for its z and the drag
+/// for its y, so this is the turn that takes a model's y to z and its z to
+/// y, and its x to -x to keep it a turn: half a turn about (0, 1, 1). Only
+/// a model of an insert brush: a body of the open document lent as a shape
+/// has its own z out of the surface, as it always had.
+pub(super) const STANDING: glam::Quat = glam::Quat::from_xyzw(
+    0.0,
+    std::f32::consts::FRAC_1_SQRT_2,
+    std::f32::consts::FRAC_1_SQRT_2,
+    0.0,
+);
+
 /// The most models an insert brush holds: four rows of pictures in the
 /// panel at the widths there are, and room to spare.
 pub(super) const MOST_MODELS: usize = 48;

@@ -629,8 +629,9 @@ fn a_model_added_is_placed_and_one_cut_is_made_at_once() {
     release(&mut app, MIDDLE);
     assert!(app.inserts.placed.is_some(), "an added model was not placed: {}", app.status);
     app.finish_placed();
-    // As if a frame followed, which draws the joined body: see `drag`.
-    update(&mut app, Message::Frame);
+    // Joined outside any message, with no frame after: the pick reads the
+    // rows as they are now (`app/placed.rs`).
+    assert_eq!(app.pick_mask().len(), app.doc.node_count());
     let before = solid_voxels(&app);
     let nodes = app.doc.node_count();
     app.control = true;
@@ -642,4 +643,144 @@ fn a_model_added_is_placed_and_one_cut_is_made_at_once() {
     assert!(solid_voxels(&app) < before, "nothing was cut");
     update(&mut app, Message::Undo);
     assert_eq!(solid_voxels(&app), before, "the cut was not one undo");
+}
+
+/// Joining a placed model, or placing one, and a pick straight after with
+/// no frame between: the mask the pick reads is the rows' as they are,
+/// whether the two come as two messages (iced hands `update` every queued
+/// message before it draws) or the join is called between them. It was a
+/// row out of step when `finish_placed` was called outside a message, and
+/// `Document::pick`'s debug check panicked (`app/placed.rs`).
+#[test]
+fn a_join_and_a_pick_with_no_frame_between_read_the_rows_as_they_are() {
+    let message = |app: &mut Hani, message: Message| drop(app.update(message));
+    let pressed = |at: Vec2| {
+        Message::Pointer(PointerEvent::Pressed {
+            button: PointerButton::Left,
+            position: iced::Vector::new(at.x, at.y),
+            size: SIZE,
+        })
+    };
+    let moved = |at: Vec2| {
+        Message::Pointer(PointerEvent::Moved {
+            position: iced::Vector::new(at.x, at.y),
+            size: SIZE,
+        })
+    };
+    let released = || Message::Pointer(PointerEvent::Released { button: PointerButton::Left });
+    let mut app = app();
+    new_brush(&mut app, "Gears with no frame");
+    send(&mut app, ModelsMessage::FileTaken(Some(Ok(kept_gear("Gear with no frame", 13)))));
+    // Placed by a press, moves and a release, as messages with no frame.
+    message(&mut app, pressed(MIDDLE));
+    for step in 1..=6 {
+        message(&mut app, moved(MIDDLE + Vec2::new(6.0 * step as f32, 0.0)));
+    }
+    app.handle_moves();
+    message(&mut app, released());
+    assert!(app.inserts.placed.is_some(), "{}", app.status);
+    assert_eq!(app.pick_mask().len(), app.doc.node_count(), "placing left the rows out of step");
+    // Put away, which joins it, and at once a press with Ctrl held, which
+    // picks: two messages, no frame.
+    message(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert!(app.inserts.placed.is_none());
+    app.control = true;
+    message(&mut app, pressed(MIDDLE));
+    message(&mut app, released());
+    app.control = false;
+    assert_eq!(app.pick_mask().len(), app.doc.node_count());
+    // Placed again, and joined outside any message, then picked.
+    take(&mut app, "Gears with no frame");
+    message(&mut app, pressed(MIDDLE + Vec2::new(0.0, 50.0)));
+    for step in 1..=6 {
+        message(&mut app, moved(MIDDLE + Vec2::new(6.0 * step as f32, 50.0)));
+    }
+    app.handle_moves();
+    message(&mut app, released());
+    assert!(app.inserts.placed.is_some(), "{}", app.status);
+    app.finish_placed();
+    assert_eq!(app.pick_mask().len(), app.doc.node_count(), "joining left the rows out of step");
+    assert!(app.pick(MIDDLE).is_some(), "the joined body is not picked");
+}
+
+/// **A model stands on its own up**: a rod kept from a body, long along
+/// the sculpt's Y, set down where it is pressed reaches further out along
+/// the surface's normal than across it. The same rod lent as a body of the
+/// open document goes on as a lent body always has, its own Z out of the
+/// surface, so lying across it. Both as a body of their own, to measure.
+#[test]
+fn a_model_stands_on_its_own_up_and_a_lent_body_as_before() {
+    let rod = |x: f32| {
+        let step = hani_core::solid::Step {
+            from: Vec3::new(x, -9.0, 0.0),
+            to: Vec3::new(x, 9.0, 0.0),
+            radius: 2.0,
+        };
+        hani_core::solid::body(0.25, &[&step])
+    };
+    // How far the solid voxels of `volume` spread along `along`.
+    let spread = |volume: &hani_core::Volume, along: Vec3| {
+        let (low, high) = volume.world_bounds().expect("a body");
+        let (lo, hi) = volume.voxel_bounds(low, high);
+        let (mut least, mut most) = (f32::INFINITY, f32::NEG_INFINITY);
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    let at = glam::IVec3::new(x, y, z);
+                    if volume.sample_voxel(at) < 0.0 {
+                        let along = (at.as_vec3() * volume.voxel_size()).dot(along);
+                        (least, most) = (least.min(along), most.max(along));
+                    }
+                }
+            }
+        }
+        most - least
+    };
+    let set_down = |app: &mut Hani| -> (hani_core::Volume, Vec3) {
+        update(app, Message::Add(AddMessage::SeparateToggled(true)));
+        let before: Vec<hani_core::NodeId> = app.doc.nodes().iter().map(|node| node.id).collect();
+        drag(app, MIDDLE, MIDDLE + Vec2::new(40.0, 0.0));
+        // After the drag, which told it the size of the view: the press was
+        // on the ball, the active body, under the middle of the view.
+        let normal = app.surface_under(MIDDLE).expect("the ball under the pointer").normalize();
+        let added = app.doc.nodes().iter().find(|node| !before.contains(&node.id)).expect("a body");
+        (added.volume().expect("a field").shape_only(), normal)
+    };
+    let reaches = |volume: &hani_core::Volume, normal: Vec3| {
+        let across = normal.any_orthonormal_vector();
+        let other = normal.cross(across);
+        (spread(volume, normal), spread(volume, across).max(spread(volume, other)))
+    };
+
+    // A model, kept from the rod.
+    let mut app = app();
+    new_brush(&mut app, "Rods");
+    let bytes = models::exemplar_of_body(&rod(0.0)).expect("written");
+    let kept = models::keep("Rod standing up", &bytes, models::HANI).expect("kept");
+    send(&mut app, ModelsMessage::FileTaken(Some(Ok(kept))));
+    assert_eq!(app.inserts.what, Some(Insert::Model(kept)));
+    let (made, normal) = set_down(&mut app);
+    let (out, across) = reaches(&made, normal);
+    assert!(out > across * 2.0, "the model does not stand up: {out} out, {across} across");
+
+    // The same rod, a body of the document far off, lent.
+    let mut lent = self::app();
+    let id = lent.doc.insert_body(1, 0, "Rod".to_string(), rod(160.0));
+    update(&mut lent, Message::Add(AddMessage::Chosen(Some(Insert::Body(id)))));
+    assert_eq!(lent.inserts.what, Some(Insert::Body(id)));
+    let (made, normal) = set_down(&mut lent);
+    let (out, across) = reaches(&made, normal);
+    assert!(across > out * 2.0, "the lent body was stood up: {out} out, {across} across");
+
+    // The turn buttons name the model's own axes: as it comes, +Y stands
+    // out of the surface; +Z stands its front out.
+    let stood = |app: &Hani, axis: Vec3| (app.inserts.standing() * axis - Vec3::Z).length() < 1e-3;
+    assert!(stood(&app, Vec3::Y));
+    update(&mut app, Message::Turn(crate::message::TurnMessage::Stood(4)));
+    assert!(stood(&app, Vec3::Z), "+Z did not stand the model's Z up");
+    update(&mut app, Message::Turn(crate::message::TurnMessage::Reset));
+    assert!(stood(&app, Vec3::Y), "Reset did not stand it on its up");
+    // And its front goes the way the drag goes: the frame's y.
+    let front = app.inserts.standing() * Vec3::Z;
+    assert!((front - Vec3::Y).length() < 1e-3, "its front is {front}");
 }
