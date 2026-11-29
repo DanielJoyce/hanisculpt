@@ -68,7 +68,7 @@ use iced::{Element, Length, Task};
 
 use super::Hani;
 use super::presets::{Place, Preset, Presets, StampOf};
-use crate::message::{LoadedStamp, Message, StudioMessage};
+use crate::message::{LoadedStamp, Message, ModelsMessage, StudioMessage};
 use crate::theme;
 
 /// How tall a stamp is, as a share of half its width. At 1 a dome is a
@@ -510,6 +510,9 @@ impl Hani {
                 self.studio.own = super::brush_pictures::kept();
                 super::maps::forget_kept();
                 self.inserts.maps = super::maps::kept();
+                // The models made ready, which are made again from their
+                // exemplars when next wanted. See `app/models.rs`.
+                super::models::forget_made();
                 self.status =
                     format!("brushes read again: {} of your own", self.studio.presets.list.len());
                 return Task::none();
@@ -626,6 +629,9 @@ impl Hani {
             build_up: self.studio.build_up,
             dabs: self.studio.dabs,
             add: self.inserts.setup(),
+            // The insert brush in hand's models. See
+            // `app/insert_brushes.rs`.
+            models: self.inserts.models_in_hand(),
             lazy_px: self.studio.lazy_px,
             size_from_pressure: self.studio.size_from_pressure,
         }
@@ -726,6 +732,9 @@ impl Hani {
                 // A brush that adds is taken up last, over the plain brush
                 // the rest of it is. See `app/adding.rs`.
                 if let Some(setup) = preset.add {
+                    // An insert brush's models, and the one last in hand
+                    // in it. See `app/insert_brushes.rs`.
+                    let setup = self.inserts.hold_group(&preset, setup);
                     self.take_up(setup);
                 }
                 self.status = match missing {
@@ -1348,6 +1357,17 @@ impl Hani {
                 ),
             ]
             .spacing(theme::S1),
+            // An insert brush of this name, with no models yet, to add
+            // models to. See `app/insert_brushes.rs`.
+            crate::ui::tip(
+                button(
+                    text("New insert brush").size(theme::LABEL_SIZE).width(Length::Fill).center()
+                )
+                .width(Length::Fill)
+                .style(theme::tool_button)
+                .on_press(Message::Models(ModelsMessage::NewBrush)),
+                "Make an insert brush under this name, to add models to"
+            ),
             // A brush is a file, and files come from elsewhere: take some
             // in, or read the directory again after putting some there by
             // hand.
@@ -1541,7 +1561,10 @@ impl Hani {
         let came = super::presets::core().len();
         let headings =
             super::presets::GROUPS.len() + usize::from(self.studio.presets.palette().len() > came);
-        POPUP_HEAD + self.popup_rows() as f32 * POPUP_ROW + headings as f32 * POPUP_GROUP
+        POPUP_HEAD
+            + self.popup_rows() as f32 * POPUP_ROW
+            + headings as f32 * POPUP_GROUP
+            + self.popup_models_height(POPUP_WIDTH)
     }
 
     /// Where the palette at the pointer goes, given where the pointer was:
@@ -1562,12 +1585,20 @@ impl Hani {
         // The open mode's palette: brushes, parts, the paint's touches.
         // Print has none. See `app/workspace.rs`.
         let (title, body): (&str, Element<'_, Message>) = match self.desk.now {
-            crate::message::Workspace::Sculpt => {
-                ("BRUSHES", self.brush_grid(POPUP_ACROSS, POPUP_ACROSS))
-            }
-            crate::message::Workspace::Transform => {
-                ("PARTS", self.brush_grid(POPUP_ACROSS, POPUP_ACROSS))
-            }
+            // With an insert brush in hand, its models over the brushes,
+            // to choose the one in hand. See `app/insert_brushes.rs`.
+            crate::message::Workspace::Sculpt => (
+                "BRUSHES",
+                column![self.popup_models(), self.brush_grid(POPUP_ACROSS, POPUP_ACROSS)]
+                    .spacing(theme::S2)
+                    .into(),
+            ),
+            crate::message::Workspace::Transform => (
+                "PARTS",
+                column![self.popup_models(), self.brush_grid(POPUP_ACROSS, POPUP_ACROSS)]
+                    .spacing(theme::S2)
+                    .into(),
+            ),
             // The rack in hand over the touches, painting in colour. See
             // `app/rack.rs`.
             crate::message::Workspace::Paint => (

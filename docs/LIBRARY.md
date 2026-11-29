@@ -19,7 +19,7 @@ which holds the design and the order of the stages.
 | 2. Decals moved in (after #216) | Not started |
 | 3. One picker, in place of the three | Not started |
 | 4. Brush files naming an item by name and hash | Not started |
-| 5. Shapes for insert brushes | Not started |
+| 5. Shapes for insert brushes | **Done**, 2026-11-28, with issue 218 (below) |
 | 6. The sponge and the drybrush taking a height | Not started |
 
 ## Stage 1: the library
@@ -243,8 +243,8 @@ cost more, and Windows and macOS.
 
 ### Not done
 
-- Decals are not in the library yet (stage 2, after #216); nor is a body
-  kept as a shape (stage 5).
+- Decals are not in the library yet (stage 2, after #216). A body kept as
+  a shape is stage 5, below.
 - No picker shows the library as one; rename and remove are not reached
   from the interface (stage 3).
 - A brush file names an item by name only, as before (stage 4). An item
@@ -258,3 +258,93 @@ cost more, and Windows and macOS.
 - The hash is checked against `ring` and the published vectors on the
   desktop only: the browser build's tests are not run (none of the
   application's are, in a browser).
+
+## Stage 5: shapes, for insert brushes
+
+Built with issue 218, insert brushes: `crates/hani-app/src/app/models.rs`
+(what a model is, its exemplar, and making it ready) and
+`app/insert_brushes.rs` (the brushes that hold them). Decided by the
+maintainer on 2026-11-28: *"We need some sort of exemplar format for the
+brush that is not lossy on storage / retrieval so that it doesn't degrade.
+I think they probably should be stored in their original format so long as
+it makes sense ( not super large ). So obj or stl or hani. Convert on
+initial use."* And of paint: *"Leave the paint for now. No paint."*
+
+**A model is a *shape* item**, kept as its exemplar: the file it came as,
+byte for byte (an OBJ stays that OBJ, an STL or a 3MF that file), or, for a
+body of the sculpt, a `.hani` of that body's shape alone, at its own voxel,
+standing where it stood, with no paint and no mask. The library never
+rewrites it. Its `extension` in the index is `hani`, `obj`, `stl` or `3mf`;
+nothing new is in the index's format.
+
+**The five shapes that come with the application** (ball, box, cylinder,
+cone, ring) are shapes that come with it, as the six pictures and three maps
+are: `library::built_in(Shape, "Cone")` finds one, and their names, in any
+capitals, are refused for a kept model. A model added under one of those
+names, or under a name another model already has, is given a number after
+it (`Ball 2`), so that no brush that names the other finds this one. Bytes
+the library has already are the model they were.
+
+**Made ready, always from the exemplar.** The first time a model is taken
+up it is made the field that is set down: a `.hani` is read, a mesh is made
+a field 96 of its own voxels across its longest side for its picture and
+the drag. When a model made from a mesh is set down, it is made again from
+the mesh at the size it was dragged to, one of its voxels to one of the
+document's, and never from what was made before, so nothing wears with
+use: set down twice at two sizes, it is what it is set down once at each
+(`a_model_set_down_at_two_sizes_is_what_each_is_alone`). A `.hani` is a
+field already and is lent at the size it is set down at, as a body of the
+document is.
+
+**What was made is a cache**, held in memory for the session, under the
+exemplar's hash and the fineness it was made at: at most 768 MiB of field,
+the oldest let go first (but always the newest). Nothing of it is on the
+disk; it is thrown away when the application closes and when brushes are
+read again, and what is wanted after that is made again from its exemplar.
+Nothing breaks when it is gone
+(`a_mesh_is_made_ready_from_its_exemplar_alone`).
+
+**Not super large.** An exemplar over the limit is refused when it is
+added, with its size and the limit on the status line: 256 MiB for a body's
+`.hani`, 64 MiB for a mesh. Measured with `what_a_model_costs`
+(`models/tests.rs`, `cargo test --release -p hani-app -- --ignored
+--nocapture what_a_model_costs`), on the build machine (an Intel i7-10850H,
+12 threads) while it was shared with other builds, load average 34 to 37,
+so these are slower than an idle machine:
+
+| A model | Its exemplar | Kept (written) | Read back | Hashed |
+|---|---|---|---|---|
+| A 75 mm figure of six parts at 0.25 mm (147 dense bricks, 18.4 MB of field) | `.hani`, 18.4 MB | 73 ms | 121 ms | 240 ms |
+| The same at 0.1 mm (1,037 dense bricks, 129.7 MB) | `.hani`, 129.6 MB | 295 ms | 447 ms | 877 ms |
+
+| A mesh of 303,420 triangles (a bumpy ball, 40 mm) | Parsed | Read through to be kept | Made for the drag | Made at 0.25 mm | Made at 0.1 mm |
+|---|---|---|---|---|---|
+| Binary STL, 14.5 MB | 160 ms | 1,829 ms | 1,192 ms | 1,338 ms (18.9 MB) | 7,765 ms (113.7 MB) |
+| OBJ, 35.0 MB | 1,797 ms | 2,701 ms | 2,507 ms | 1,579 ms (18.9 MB) | 6,529 ms (113.7 MB) |
+
+A `.hani` is the field as it is held, so its size is the memory it takes
+and reading it is a copy: a figure at a fine voxel is well inside 256 MiB,
+and twice that is still about a second. A mesh costs by its triangles and
+not by its bytes, and far more to make ready: 64 MiB is an OBJ of about
+550,000 triangles or an STL of about 1.3 million, which by these numbers is
+several seconds at its first use in a session and on each set-down at a
+fine voxel. (The read-through when it is added is kept as the drag's
+field, so it is not done twice.) Not measured: a disk that is not tmpfs, a
+3MF, and an idle machine.
+
+**In a browser** there is no directory: the models are held for the
+session with the library, as the brushes are.
+
+### Not done
+
+- A brush file names a model by its name only; a later stage (4) adds its
+  hash after it, `model:Spur gear @9f86...`, which this stage already reads
+  past.
+- A group handed to somebody else does not take its models with it: the
+  brush file names them, and the library holds them.
+- Taking a model out of a brush leaves it in the library, and nothing
+  removes a model from the library yet (the one picker, stage 3).
+- A model is made ready on the thread that draws, the first time it is
+  taken up or shown: a mesh of a few hundred thousand triangles holds the
+  window for a second or two then, and a set-down at a fine voxel for
+  several.

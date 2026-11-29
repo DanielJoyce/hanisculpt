@@ -84,6 +84,10 @@ mod keeping;
 mod ui_scale;
 // Which way up an insert goes on, and how deep: `app/insert_turn.rs`.
 mod insert_turn;
+// An insert brush: a named group of models, one in hand. Issue 218.
+mod insert_brushes;
+mod models;
+pub use models::Model;
 pub use references::Taken as ReferenceTaken;
 mod form;
 // A line drawn beside an axis, spun into a body. See `app/revolve.rs`.
@@ -3707,6 +3711,8 @@ impl Hani {
             Message::Revolve(message) => self.revolve_changed(message),
             Message::Measure(message) => self.measure_changed(message),
             Message::Add(message) => self.add_changed(message),
+            // See `app/insert_brushes.rs`.
+            Message::Models(message) => return self.models_changed(message),
             // See `app/maps.rs`.
             Message::Maps(message) => return self.maps_changed(message),
             Message::Workbench(message) => self.workbench_changed(message),

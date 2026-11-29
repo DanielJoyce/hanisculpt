@@ -85,8 +85,9 @@ use hani_core::brush::alpha::BuiltIn;
 use hani_core::brush::compound::{Actions, MOST_PLATEAU, Profile, Shape, Side};
 use hani_core::solid::{BuiltInMap, End, Form, MOST_BLEND};
 
-use super::adding::{DEFAULT_BLEND, Kind, LIFT_RANGE, MAP, SAG_RANGE, Setup};
+use super::adding::{DEFAULT_BLEND, Kind, LIFT_RANGE, MAP, MODELS, SAG_RANGE, Setup};
 use super::maps::MapOf;
+use super::models::{MOST_MODELS, Model, SIMPLE_SHAPES, simple_shapes};
 use super::studio::{ALONG_RANGE, HEIGHT_RANGE, LAZY_RANGE, SIZE_RANGE};
 use super::{MAX_STRENGTH, MIN_RADIUS_MM, MIN_STRENGTH};
 
@@ -163,6 +164,12 @@ pub(super) struct Preset {
     /// that is there: `app/adding.rs`. With one of these the brush is
     /// nothing else: no amounts, no stamp, no tip, no lead.
     pub add: Option<Setup>,
+    /// The models of an insert brush, in the order they are shown, one of
+    /// them in hand in `add` (or none, for a brush with none yet):
+    /// `app/insert_brushes.rs`. Empty for every other brush. A brush that
+    /// names one of the five shapes and no models holds those five, which
+    /// is what *Simple shapes* is.
+    pub models: Vec<Model>,
     pub lazy_px: f32,
     pub size_from_pressure: f32,
 }
@@ -188,6 +195,7 @@ impl Preset {
             build_up: true,
             dabs: 0.0,
             add: None,
+            models: Vec::new(),
             lazy_px: 0.0,
             size_from_pressure: 0.0,
         }
@@ -196,6 +204,13 @@ impl Preset {
     /// A brush that adds, under `name`.
     fn adding(name: &str, setup: Setup) -> Self {
         Self { add: Some(setup), ..Self::plain(name) }.settled()
+    }
+
+    /// An insert brush of the user's own with no models yet, joined
+    /// softly and with its middle on the surface: *New insert brush*. See
+    /// `app/insert_brushes.rs`.
+    pub(super) fn insert_brush(name: &str) -> Self {
+        Self::adding(name, Setup { blend: DEFAULT_BLEND, ..Setup::plain(Kind::Nothing) })
     }
 
     /// The classic brush of `kind`, under `name`.
@@ -212,15 +227,22 @@ impl Preset {
     /// true. See [`Preset::is_settled`].
     #[debug_ensures(ret.is_settled(), "what is settled is settled")]
     pub fn settled(mut self) -> Self {
-        if let Some(setup) = self.add {
+        if let Some(mut setup) = self.add {
+            // An insert brush's models, and one of them in hand.
+            let models = settled_models(setup.what, std::mem::take(&mut self.models));
+            if setup.what.is_model() {
+                setup.what = in_hand(setup.what, &models);
+            }
             // A brush that adds is that and nothing else. Its size is the
             // thickness of a cable, and stays.
             return Self {
                 add: Some(setup.settled()),
                 size_mm: self.size_mm,
+                models,
                 ..Self::plain(&self.name)
             };
         }
+        self.models.clear();
         if self.stamp.is_some() {
             self.custom = None;
             self.tip = None;
@@ -278,10 +300,21 @@ impl Preset {
             self.stamp.is_none() && (self.custom.is_some() || Actions::of(self.kind).is_some());
         let tip = on_the_field || (self.tip.is_none() && self.build_up && self.dabs == 0.0);
         let dabs = self.dabs == 0.0 || ALONG_RANGE.contains(&self.dabs);
-        let adds = self.add.is_none_or(|setup| {
-            setup == setup.settled()
-                && *self == Self { add: self.add, size_mm: self.size_mm, ..Self::plain(&self.name) }
-        });
+        let adds = match self.add {
+            None => self.models.is_empty(),
+            Some(setup) => {
+                setup == setup.settled()
+                    && settled_models(setup.what, self.models.clone()) == self.models
+                    && (!setup.what.is_model() || in_hand(setup.what, &self.models) == setup.what)
+                    && *self
+                        == Self {
+                            add: self.add,
+                            size_mm: self.size_mm,
+                            models: self.models.clone(),
+                            ..Self::plain(&self.name)
+                        }
+            }
+        };
         amounts
             && stamp
             && tip
@@ -304,9 +337,27 @@ impl Preset {
             && self.tip == now.tip
             && self.build_up == now.build_up
             && self.dabs == now.dabs
-            && self.add == now.add
+            && self.adds_as(now)
             && self.lazy_px == now.lazy_px
             && self.size_from_pressure == now.size_from_pressure
+    }
+
+    /// Whether this brush adds what `now` adds. **Which of an insert
+    /// brush's models is in hand is a choice within the brush, and not a
+    /// change of it**: with the third gear of *Gears* in hand, the brush in
+    /// hand is still *Gears*, lit on the palette and not "changed".
+    fn adds_as(&self, now: &Preset) -> bool {
+        match (self.add, now.add) {
+            (Some(mine), Some(theirs))
+                if mine.what.is_model()
+                    && theirs.what.is_model()
+                    && !self.models.is_empty()
+                    && self.models == now.models =>
+            {
+                Setup { what: theirs.what, ..mine } == theirs
+            }
+            (mine, theirs) => mine == theirs && self.models == now.models,
+        }
     }
 
     /// The amounts, in the order of [`AMOUNTS`].
@@ -363,7 +414,23 @@ impl Preset {
             fields.push(format!("tip:{}", pictured(tip)));
         }
         if let Some(setup) = self.add {
-            fields.push(format!("add:{}", setup.what.label()));
+            // An insert brush of the user's own lists its models, and the
+            // one in hand when it was kept where that is not the first.
+            // *Simple shapes*, and a brush from before insert brushes held
+            // models, says which of the five shapes, as it always did.
+            if setup.what.is_model() && self.models != simple_shapes() {
+                fields.push(format!("add:{MODELS}"));
+                for model in &self.models {
+                    fields.push(format!("model:{}", model.label()));
+                }
+                if let Some(hand) = Model::of_kind(setup.what)
+                    && self.models.first() != Some(&hand)
+                {
+                    fields.push(format!("hand:{}", hand.label()));
+                }
+            } else {
+                fields.push(format!("add:{}", setup.what.label()));
+            }
             if let Kind::Map(map) = setup.what {
                 fields.push(format!("map:{}", map.label()));
             }
@@ -508,8 +575,16 @@ impl Preset {
                         add.mapped = false;
                     } else if named(MAP) {
                         add.mapped = true;
+                    } else if named(MODELS) {
+                        add.what = Some(Kind::Nothing);
+                        add.mapped = false;
                     }
                 }
+                // One of an insert brush's models, in the order they are
+                // shown. See `app/insert_brushes.rs`.
+                "model" => add.models.extend(Model::named(value)),
+                // Which of them was in hand when it was kept.
+                "hand" => add.hand = Model::named(value).or(add.hand),
                 // Which map, for a brush that stamps one. Read whichever
                 // side of `add:Map` it is on.
                 "map" => add.map = MapOf::named(value).or(add.map),
@@ -571,6 +646,13 @@ impl Preset {
         if add.mapped {
             add.what = add.map.map(Kind::Map);
         }
+        // An insert brush of the user's own says which it had in hand
+        // apart, with `hand:`.
+        if add.what == Some(Kind::Nothing)
+            && let Some(hand) = add.hand
+        {
+            add.what = Some(hand.kind());
+        }
         if let Some(what) = add.what {
             self.add = Some(
                 Setup {
@@ -585,6 +667,7 @@ impl Preset {
                 }
                 .settled(),
             );
+            self.models = add.models;
         }
         // The amounts, laid over what the brush the line names does. A
         // line that names one of the two that do nothing to the field and
@@ -638,6 +721,45 @@ struct Adding {
     end: End,
     sag: f32,
     turn: Option<glam::Quat>,
+    /// The `model:`s of an insert brush, and its `hand:`.
+    models: Vec<Model>,
+    hand: Option<Model>,
+}
+
+/// An insert brush's models as a brush keeps them, for what it has in
+/// hand: each once, in the order first given, no more than
+/// [`MOST_MODELS`]; the five shapes that come with the application for a
+/// brush that names one of them and gives no models, which is how a brush
+/// from before insert brushes held models reads, and is *Simple shapes*;
+/// and none for any brush that does not hold models.
+#[debug_ensures(ret.len() <= MOST_MODELS)]
+#[debug_ensures(!what.is_model() -> ret.is_empty())]
+pub(super) fn settled_models(what: Kind, models: Vec<Model>) -> Vec<Model> {
+    if !what.is_model() {
+        return Vec::new();
+    }
+    let mut kept: Vec<Model> = Vec::with_capacity(models.len());
+    for model in models {
+        if !kept.contains(&model) && kept.len() < MOST_MODELS {
+            kept.push(model);
+        }
+    }
+    if kept.is_empty() && matches!(what, Kind::Shape(_)) {
+        return simple_shapes();
+    }
+    kept
+}
+
+/// What an insert brush has in hand of `models`, given that `what` was
+/// asked for: it, if it is one of them, and otherwise the first of them,
+/// or none when there are none.
+#[debug_ensures(Model::of_kind(ret).is_none_or(|model| models.contains(&model)))]
+#[debug_ensures(models.is_empty() == (ret == Kind::Nothing))]
+pub(super) fn in_hand(what: Kind, models: &[Model]) -> Kind {
+    match Model::of_kind(what) {
+        Some(model) if models.contains(&model) => what,
+        _ => models.first().map_or(Kind::Nothing, |model| model.kind()),
+    }
 }
 
 /// How a preset's line says a brush lays one layer: `buildup:off`.
@@ -770,12 +892,16 @@ pub(super) fn core() -> &'static [Preset] {
             },
             // The brushes that add (`app/adding.rs`): a shape set down by
             // a drag, a cable laid or hung. Each joined softly.
-            Preset::adding("Ball", joined(Kind::Shape(Form::Ball), 0.0)),
-            Preset::adding("Knob", joined(Kind::Shape(Form::Ball), 0.8)),
-            Preset::adding("Box", joined(Kind::Shape(Form::Box), 0.5)),
-            Preset::adding("Cylinder", joined(Kind::Shape(Form::Cylinder), 0.5)),
-            Preset::adding("Cone", joined(Kind::Shape(Form::Cone), 1.0)),
-            Preset::adding("Ring", joined(Kind::Shape(Form::Torus), 0.3)),
+            //
+            // The five shapes are one insert brush, *Simple shapes*, with
+            // one of them in hand (`app/insert_brushes.rs`), at the
+            // maintainer's word on 2026-11-28: "All the current insertable
+            // models then go into a 'simple shapes' insert brush." They
+            // were six buttons until then, Ball, Knob (a ball held off by
+            // 0.8), Box, Cylinder, Cone and Ring, each held off as suited
+            // it; one brush has one lift, its middle on the surface as
+            // Ball's was, and *Held off* changes it.
+            Preset::adding(SIMPLE_SHAPES, joined(Kind::Shape(Form::Ball), 0.0)),
             Preset::adding("Cable", joined(Kind::Laid, 0.5)),
             Preset::adding(
                 "Pipe",
@@ -811,7 +937,9 @@ const SCRAPE_DEPTH: f32 = -0.15;
 /// The brushes that come with the application, by what they are for: a
 /// heading on the palette, and the names under it in the order they are
 /// shown. Thirty names in one block were a lot of names to read. Each
-/// group fills its rows of three.
+/// group fills its rows of three, but for Add, whose last row has one
+/// since the five shapes became one insert brush (issue 218): two brushes
+/// made up to fill it would be two the maintainer did not ask for.
 pub(super) const GROUPS: [(&str, &[&str]); 3] = [
     (
         "Sculpt",
@@ -846,23 +974,7 @@ pub(super) const GROUPS: [(&str, &[&str]); 3] = [
         "Lines and stamps",
         &["Fine crease", "Long line", "Stitches", "Rivets", "Rivet row", "Scales"],
     ),
-    (
-        "Add",
-        &[
-            "Ball",
-            "Knob",
-            "Box",
-            "Cylinder",
-            "Cone",
-            "Ring",
-            "Cable",
-            "Pipe",
-            "Hung cable",
-            "Stud",
-            "Horn",
-            "Shingle",
-        ],
-    ),
+    ("Add", &[SIMPLE_SHAPES, "Cable", "Pipe", "Hung cable", "Stud", "Horn", "Shingle"]),
 ];
 
 /// Each group's heading and the places on the palette its brushes have.
@@ -1158,6 +1270,7 @@ mod tests {
             build_up: true,
             dabs: 0.0,
             add: None,
+            models: Vec::new(),
             lazy_px: 17.5,
             size_from_pressure: 0.4,
         }
@@ -1278,11 +1391,11 @@ mod tests {
 
     /// The brushes that come with the application: each is settled, is a
     /// brush on the field or a stamp, has a name of its own that a file
-    /// could hold, and they fill their rows of three.
+    /// could hold, and they fill their rows of three, but for the last row
+    /// of Add (see [`GROUPS`]).
     #[test]
     fn the_brushes_that_come_with_the_application_are_sound() {
         let came = core();
-        assert_eq!(came.len() % 3, 0, "{} brushes do not fill rows of three", came.len());
         // Every one of them is in a group, once, in the order of the
         // groups, and each group fills its rows.
         let grouped: Vec<&str> =
@@ -1292,7 +1405,9 @@ mod tests {
         let mut covered = 0;
         for (heading, places) in groups() {
             assert_eq!(places.start, covered, "{heading} does not follow the group before it");
-            assert_eq!(places.len() % 3, 0, "{heading} does not fill its rows of three");
+            if heading != "Add" {
+                assert_eq!(places.len() % 3, 0, "{heading} does not fill its rows of three");
+            }
             covered = places.end;
         }
         assert_eq!(covered, came.len());
@@ -1892,7 +2007,9 @@ mod tests {
             /// A brush that adds, as a file could give it: any kind a
             /// file can name, its numbers in and out of range.
             fn setup()(
-                what in prop::sample::select(Kind::kept().collect::<Vec<_>>()),
+                what in prop::sample::select(
+                    Kind::kept().chain([Kind::Nothing]).collect::<Vec<_>>()
+                ),
                 separate in any::<bool>(),
                 blend in -1.0_f32..4.0,
                 lift in -2.0_f32..2.0,
@@ -1923,6 +2040,7 @@ mod tests {
                 tip in stamp(),
                 build_up in any::<bool>(),
                 add in prop::option::weighted(0.3, setup()),
+                models in prop::collection::vec(model(), 0..6),
                 dabs in prop_oneof![Just(0.0_f32), -1.0_f32..=6.0],
                 along in prop_oneof![Just(0.0_f32), 0.5_f32..=4.0],
                 lazy_px in prop_oneof![Just(0.0_f32), 0.0_f32..=80.0],
@@ -1941,10 +2059,23 @@ mod tests {
                     build_up,
                     dabs,
                     add,
+                    models,
                     lazy_px,
                     size_from_pressure,
                 }
             }
+        }
+
+        /// A model an insert brush can hold: one of the five shapes, or a
+        /// kept one by any name a file can give.
+        fn model() -> impl Strategy<Value = Model> {
+            prop_oneof![
+                prop::sample::select(Form::ALL.to_vec()).prop_map(Model::BuiltIn),
+                "[A-Za-z][A-Za-z0-9 _-]{0,20}[A-Za-z0-9]"
+                    .prop_filter_map("a name a file can hold for a kept model", |name| {
+                        Model::named(&name).filter(|model| matches!(model, Model::Kept(_)))
+                    }),
+            ]
         }
 
         proptest! {

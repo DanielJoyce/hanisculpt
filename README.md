@@ -634,6 +634,17 @@ true of it too, and what it adds is this.
   rest of the body exactly as it was.
   They are brushes on the palette like the rest, and one you set up
   yourself can be kept under a name.
+- **Insert brushes.** An insert brush is a set of models with one in
+  hand, chosen from a row of their pictures in ADD and in the palette under
+  the pointer. *Simple shapes* holds the five that come with it. *New
+  insert brush* (under *+ Add a brush*) makes one of your own, "Gears" or
+  "Bolts", and *Add body* puts the shape of the active body in it (not its
+  paint), *Add file…* an OBJ, STL, 3MF or HaniSculpt file, and *Remove*
+  takes one out. A model is kept exactly as it came, the file itself or a
+  HaniSculpt file of the body, in your library, and is made what is set
+  down from that every time, at the size it is dragged to, so it never
+  wears. Up to 64 MB a mesh and 256 MB a body. The brush is one small file in `brushes`
+  listing its models by name, so it works in every sculpt.
 - **Vector displacement brushes.** A stamp that can lean over itself,
   which a height cannot say: a horn that curls, a stud with a neck, a
   scale with an undercut. Three come with it (*Stud*, *Horn*,

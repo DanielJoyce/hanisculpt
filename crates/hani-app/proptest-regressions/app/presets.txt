@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 397485d60a430eaeb4129dea24865dcb6b3fe7abe1df8525cee987120e56e335 # shrinks to preset = Preset { name: "A brush", kind: Draw, custom: None, profile: Profile { shape: Smooth, plateau: 0.0 }, size_mm: None, strength: None, stamp: None, along: 0.0, tip: None, build_up: false, dabs: 0.0, add: Some(Setup { what: Shape(Box), separate: false, blend: 0.0, lift: 0.0, start: Round, end: Round, sag: 0.0, turn: Quat(0.0, 0.0, 0.0, 1.0) }), models: [Kept(MapName("Aa")), BuiltIn(Box)], lazy_px: 0.0, size_from_pressure: 0.0 }
