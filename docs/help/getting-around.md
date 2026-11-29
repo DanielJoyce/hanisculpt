@@ -107,6 +107,11 @@ result at once. A folder inside a combining folder is a bracket, standing
 for its own result. Hover the **∪** chip to see the whole fold written out,
 as `((Body 1 − Hole) + Boss)`.
 
+The chip beside it, a rounded corner, brings up **Soft joins** at the top of
+the Inspector: a number for each row that joins, which rounds where it
+meets the rows above, from none to three voxels. Press the chip again to
+put them away.
+
 With the Transform tool up, press a folder's row to move, turn or scale
 everything in it at once with the gizmo; press a body's row to go back to
 moving that body alone.

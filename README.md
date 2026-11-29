@@ -435,7 +435,8 @@ true of it too, and what it adds is this.
   one solid, read top to bottom: the first the base, each after it added,
   cut or kept by the chip on its row, a nested folder a bracket. The result
   is drawn live, the rows that cut drawn see-through while you work on them,
-  and *Bake* collapses the folder into one body. See
+  a chip on the folder brings up the soft join of each of its rows, and
+  *Bake* collapses the folder into one body. See
   [`docs/BOOLEANS.md`](docs/BOOLEANS.md).
 - **Shell and extract.** *Shell* in FORM hollows a body to a wall of the
   thickness asked, its surface the outside of the wall, for a print that
