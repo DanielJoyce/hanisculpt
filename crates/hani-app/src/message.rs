@@ -1399,6 +1399,13 @@ pub enum Message {
     /// How the pen was held at the step whose pointer event comes next,
     /// from the compositor. See `pen.rs` and `app/pen.rs`.
     PenSample(crate::tablet::PenState),
+    /// A button of the pen or of the tablet pressed (`true`) or let go, that
+    /// is not a mouse button: set to something else, or pressed with
+    /// Preferences up. See `pen/buttons.rs` and `app/pen_buttons.rs`.
+    PenButton(crate::pen::PenButton, bool),
+    /// What a button of the pen or the tablet is set to, from its row in
+    /// Preferences.
+    PenButtonSet(crate::pen::PenButton, crate::pen::PenAction),
     PressureToggled(bool),
     PressureCurveChanged(f32),
     TiltToggled(bool),

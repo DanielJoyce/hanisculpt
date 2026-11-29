@@ -42,12 +42,23 @@ Rest the pointer on a button to see what it does.
 - **On a touch screen**, one finger on the model is the tool and one finger
   off it turns the view; two fingers slide the view as they move and zoom it
   as they spread or pinch. A tap is a click.
-- **With a pen**, the tip is the left button, the lower button on the barrel
-  the right and the upper the middle: hold either and move to turn the view.
-  Pressing harder presses the brush harder, and the other end of the pen
-  turns the brush round, as **Ctrl** does. Leaning the pen leans the way a
-  brush pushes; a brush that levels, such as Clay or Flatten, takes no notice
-  of the lean. To move the window or change its size, use the mouse.
+- **With a pen**, the tip is the left button, and to start with the lower
+  button on the barrel is the right and the upper the middle: hold either and
+  move to turn the view. Pressing harder presses the brush harder, and the
+  other end of the pen turns the brush round, as **Ctrl** does. Leaning the
+  pen leans the way a brush pushes; a brush that levels, such as Clay or
+  Flatten, takes no notice of the lean. To move the window or change its
+  size, use the mouse.
+- **What the pen's buttons do** is set in **Edit, Preferences**, under PEN:
+  a row for each button, and for each of the tablet's own buttons that the
+  system reports. Each can be the right or the middle button, nothing, Undo,
+  Redo, Frame model, Reset view or Toggle symmetry, or *Smooth while held*
+  (as **Shift**) or *Carve or erase while held* (as **Ctrl**). The tablet's
+  buttons start as nothing. With Preferences open, pressing a button lights
+  its row, so you can see which is which, and does nothing else. A pen with a
+  third button shows its row once that button is pressed there. This works
+  where the pen is read from the compositor, under Wayland; elsewhere the
+  pen's buttons are the system's.
 - The **cube** in the corner shows which way you are looking. Click a face to
   look straight at it.
 - **F** frames the active body.
