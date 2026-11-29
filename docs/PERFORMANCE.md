@@ -1118,30 +1118,49 @@ keeps it. The instrument's second part:
 HANI_SHAPE_ROUND_TWO=1 cargo run --release -p hani-core --example shape_costs
 ```
 
-On the figure at 0.1 mm; **the build machine was at a load of 28 to 32 on
-its 12 threads throughout** (other work shared it), so every number here is
-slower than the machine alone would give, by an amount this cannot say.
+On the figure at 0.1 mm, on the final tree of round two (the seam mended
+and the convexity read through its own small ball); **the build machine
+was at a load of 18 to 19 on its 12 threads** (other work shared it), so
+every number here is slower than the machine alone would give, by an
+amount this cannot say.
 
 | What | Round one | Round two |
 |---|---|---|
-| A 1 mm drybrush's first stamp, never used | 1.1 s and more (the whole body's relief, on 8 threads, load 6) | 392 ms; later stamps 9 ms on average, 192 at most |
-| A 1.5 mm drybrush's first stamp | as above | 640 ms; later 25 ms on average, 280 at most |
-| A 5 mm drybrush's first stamp | 0.15 s and more | 1034 ms; later 21 ms on average, 180 at most |
-| A sponge's, 1 / 1.5 / 5 mm | as the drybrush | 342 / 578 / 874 ms; later 8 / 22 / 19 ms |
-| The first wash, on the head (465 bricks dirty) | the whole body, 447 ms | 3271 ms |
-| Then on all of it (576 bricks) | | 85 ms |
-| The end of a local sculpt stroke (four 5 mm stamps) over a wash | not measured (a ring: 392 ms) | 1069, 904, 1080 ms |
+| A 1 mm drybrush's first stamp, never used | 1.1 s (the whole body's relief, 8 threads, load 6) | 1831 ms; later stamps 20 ms on average, 451 at most |
+| A 1.5 mm drybrush's first stamp | as above | 2933 ms; later 74 ms on average, 850 at most |
+| A 5 mm drybrush's first stamp | 0.15 s and more | 1373 ms; later 33 ms on average, 313 at most |
+| A sponge's, 1 / 1.5 / 5 mm | as the drybrush | 1612 / 2902 / 1556 ms; later 22 / 94 / 36 ms on average |
+| The first wash, on the head (465 bricks dirty) | the whole body, 447 ms | 6996 ms |
+| Then on all of it (576 bricks) | | 112 ms |
+| The end of a local sculpt stroke (four 5 mm stamps) over a wash | not measured (a ring round the body: 392 ms) | 3005, 2528, 2985 ms |
 
-So it is not done: a first stamp is not within 50 ms of a later one, and a
-first wash on part of the body costs more than round one's whole build did.
-What costs is a chunk's margin: each is worked out with the ball's reach
-round it flooded and thrown away, about four times its own area, and a
-stamp asks for the lattice a ball's reach past its own box as well. Tried:
-chunks of two bricks (1.6 s for the 1 mm drybrush's first stamp, 2.2 s for
-the 5 mm one) and of one brick (0.85 and 4.8 s); sixteen nodes follow the
-ball. Rebuilding the lattice's block index once a read and not once a
-chunk changed nothing measurable. Not tried: sharing what neighbouring
-chunks flood, and working a stamp's chunks out off the window's thread.
+So it is not done, and is worse than round one: a first stamp costs more
+than round one's whole build of the same ball, and a stroke's end over a
+wash several times more. "Later stamps ... at most" is a stamp that walked
+into chunks not yet worked out.
+
+What costs is the chunks' margins. Each chunk is worked out from the
+volume round it alone, so that it is the same whichever was asked for
+first; the lattice floods the ball's reach round each chunk and the
+closing the reach and the convexity's stencil, and throws that away: a
+chunk of sixteen nodes with a margin of seven floods about six times its
+own nodes (arithmetic). Before the seam was mended (a closing chunk was
+worked out over a lattice not yet covered at its far side) the first
+stamps measured 342 to 1034 ms at a load of about 30; covering the lattice
+past every chunk, and the convexity's own small ball (a second flood a
+chunk), cost the rest. Tried: chunks of two bricks (1.6 s for the 1 mm
+drybrush's first stamp, 2.2 s for the 5 mm one, before the seam was
+mended) and of one brick (0.85 and 4.8 s); sixteen nodes follow the ball.
+Building the lattice's block index once a cover, not once a chunk,
+changed nothing measurable.
+
+Not tried, and what would: one flood over all the chunks a cover is
+missing, margins shared. It is order-independent only if the flood is
+exact, and jump flooding is not quite (a node near a tie can take a
+different point with different neighbours), which is why each chunk is
+its own. An exact flood within the band (a brute nearest within reach,
+per node) would allow it. And working a stamp's chunks out off the
+window's thread, the stamp painting with the relief it has meanwhile.
 
 The flood of the ball rolled inside is gone (its job, what stands up, is
 the convexity now), and with it one flood a ball; the convexity's number
