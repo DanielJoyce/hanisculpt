@@ -167,6 +167,39 @@ pub fn tip<'a>(
     .into()
 }
 
+/// A square button that holds one icon, lit or not, named on hover: the
+/// hierarchy's view buttons. `scale` times the size the interface is drawn
+/// at, which is 1 everywhere but in the preview of another interface size
+/// (`app/ui_scale.rs`).
+///
+/// That preview is why this is one function. It drew such a button for
+/// itself, with a text button's padding where these have none, so its
+/// icons were squeezed to ten parts in fourteen of the real ones
+/// (arithmetic: a square of 26 less 8 each side, for an icon of 14), and
+/// the maintainer, on 2026-11-28, saw icons in the preview that did not
+/// follow the interface's.
+pub fn icon_square<'a>(
+    name: IconName,
+    lit: bool,
+    scale: f32,
+    on_press: Option<Message>,
+    said_on_hover: impl text::IntoFragment<'a>,
+) -> Element<'a, Message> {
+    let side = Length::Fixed(theme::HIT * scale);
+    tip(
+        button(
+            container(icon::icon(name, theme::ICON_BUTTON * scale, theme::TEXT_DIM))
+                .center(Length::Fill),
+        )
+        .padding(0)
+        .width(side)
+        .height(side)
+        .style(if lit { theme::tool_button_active } else { theme::tool_button })
+        .on_press_maybe(on_press),
+        said_on_hover,
+    )
+}
+
 /// [`tip`], shown to the right of `content` rather than under it: for the
 /// menu bar and the menus, where a tip underneath covered the menu that
 /// opens there (seen on a screen, 2026-11-28: Edit's tip over Undo).

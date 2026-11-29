@@ -72,6 +72,13 @@ implied:
 - A row inside a combining folder has a chip with its operation, **+**,
   **−** or **∩**, pressed in turn through the three; the first row says
   **Base**.
+- A folder that combines, with a row that joins, has a second chip beside
+  the **∪**: a rounded corner. Pressed, **SOFT JOINS** comes up first in the
+  Inspector, with a number for each row that joins: how far its join to the
+  rows above is rounded, from none to three voxels. Pressed again it is put
+  away. It was one number under the list, for the body in hand, shown where
+  that body joined and gone where it was the base, so the list moved up and
+  down as rows were chosen (found by the maintainer on 2026-11-28).
 - In Transform, under the verbs, **+**, **−** and **∩** put the body in hand
   and the body below it into a new folder that combines them, the one below
   the base and the one in hand added, cut or kept. **Bake** shows while the

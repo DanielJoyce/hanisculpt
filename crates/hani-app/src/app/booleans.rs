@@ -13,6 +13,8 @@
 //!   bracket, as `((Body 1 − Hole) + Boss)`;
 //! - each row inside a combining folder has a chip with its operation, the
 //!   first one "Base", pressed in turn through add, cut and keep;
+//! - a folder that combines has a second chip, for the soft joins of its
+//!   rows: a number a row, first in the Inspector while it is up;
 //! - in Transform, beside merge, three buttons make the body in hand and
 //!   the one below it a combining folder, the body in hand added, cut or
 //!   kept, and Bake collapses the folder the body in hand is in.
@@ -27,16 +29,19 @@ use iced::Element;
 use iced::widget::{button, row, text};
 
 use super::Hani;
-use crate::message::Message;
-use crate::theme;
+use crate::message::{DockTab, Message};
+use crate::{icon, theme};
 
 /// What the boolean controls ask for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BooleanMessage {
-    /// The body in hand's soft join, in voxels, as its slider moves.
-    Soft(f32),
+    /// A row's soft join, in voxels, as its slider moves.
+    Soft(NodeId, f32),
     /// The slider let go: one undo entry for the whole drag.
     SoftDone,
+    /// The soft joins of a combining folder's rows, brought into view in
+    /// the Inspector, or put away.
+    Joins(NodeId),
     /// A folder combines its children, or stops.
     Combine(NodeId),
     /// A row's operation, to the next one.
@@ -49,11 +54,37 @@ pub enum BooleanMessage {
 }
 
 /// What the soft join's slider was before its drag, for the one entry the
-/// drag makes.
+/// drag makes; and the folder whose rows' soft joins are up.
 #[derive(Debug, Default)]
 pub(super) struct SoftDrag {
     before: Option<(NodeId, BoolState)>,
+    /// The combining folder whose chip asked for its rows' soft joins. See
+    /// [`Hani::joins_block`].
+    shown: Option<NodeId>,
 }
+
+/// What a row's soft join is typed under while it is typed: a key a row, by
+/// its place in the folder, since a number's key is a name in the source.
+/// Rows past the last share its key, and a number being typed into one of
+/// those is shown in the others until Enter.
+const SOFT_KEYS: [&str; 16] = [
+    "boolean.soft.1",
+    "boolean.soft.2",
+    "boolean.soft.3",
+    "boolean.soft.4",
+    "boolean.soft.5",
+    "boolean.soft.6",
+    "boolean.soft.7",
+    "boolean.soft.8",
+    "boolean.soft.9",
+    "boolean.soft.10",
+    "boolean.soft.11",
+    "boolean.soft.12",
+    "boolean.soft.13",
+    "boolean.soft.14",
+    "boolean.soft.15",
+    "boolean.soft.16",
+];
 
 /// How see-through a row that cuts or keeps is drawn: as the Others button
 /// draws the rest. See `app/explode.rs`.
@@ -83,8 +114,21 @@ impl Hani {
                 change.into_iter().collect()
             }
             BooleanMessage::WithBelow(op) => self.combine_with_below(op),
-            BooleanMessage::Soft(voxels) => {
-                let id = self.doc.active();
+            BooleanMessage::Joins(folder) => {
+                // Pressed with them in view, they are put away. Pressed
+                // with the dock on its other tab, they are brought into
+                // view, which is what a press on the chip is for.
+                let now = self.desk.now as usize;
+                let memory = &mut self.desk.memory[now];
+                let in_view =
+                    self.soft_drag.shown == Some(folder) && memory.tab == DockTab::Inspector;
+                self.soft_drag.shown = (!in_view).then_some(folder);
+                if !in_view {
+                    memory.tab = DockTab::Inspector;
+                }
+                Vec::new()
+            }
+            BooleanMessage::Soft(id, voxels) => {
                 let state = self.doc.bool_state(id);
                 let blend = (voxels * 2.0).round().clamp(0.0, f32::from(MOST_BLEND_HALVES)) as u8;
                 if let Some(hani_core::Change::Boolean { state: before, .. }) =
@@ -218,12 +262,27 @@ impl Hani {
                 Some(formula) => format!("Combines, top to bottom: {formula}"),
                 None => "Combine the rows in this folder, top to bottom".to_string(),
             };
-            return Some(chip(
-                "\u{222a}".to_string(),
-                combines,
-                BooleanMessage::Combine(node.id),
-                tip,
-            ));
+            let combine =
+                chip("\u{222a}".to_string(), combines, BooleanMessage::Combine(node.id), tip);
+            // The soft joins of its rows, where it has a row that joins.
+            // On the folder, and not under the list for the row in hand:
+            // see `Hani::joins_block`.
+            if !combines || self.doc.operands(node.id).len() < 2 {
+                return Some(combine);
+            }
+            let up = self.joins_shown() == Some(node.id);
+            let joins = crate::ui::tip(
+                button(icon::icon(
+                    icon::IconName::Fillet,
+                    theme::ICON_INLINE,
+                    if up { theme::TEXT } else { theme::TEXT_DIM },
+                ))
+                .padding(iced::Padding { top: 1.0, bottom: 1.0, left: 3.0, right: 3.0 })
+                .style(if up { theme::tool_button_active } else { theme::section_heading })
+                .on_press(Message::Boolean(BooleanMessage::Joins(node.id))),
+                "The soft joins of this folder's rows",
+            );
+            return Some(row![combine, joins].spacing(2).align_y(iced::Alignment::Center).into());
         }
         let parent = self.doc.combining_parent(node.id)?;
         let first = self.doc.operands(parent).first().map(|(id, _)| *id) == Some(node.id);
@@ -283,33 +342,59 @@ impl Hani {
                 BooleanMessage::Bake,
             ));
         }
-        // The body in hand's soft join, where it joins a combining folder
-        // and is not its base.
-        let active = self.doc.active();
-        let joins = self.doc.combining_parent(active).is_some_and(|folder| {
-            self.doc.operands(folder).first().map(|(id, _)| *id) != Some(active)
-        });
-        if !joins {
-            return verbs.into();
-        }
-        let soft = self.doc.bool_state(active).blend_voxels();
-        iced::widget::column![
-            verbs,
-            crate::ui::number(
-                &self.drafts,
-                "boolean.soft",
-                "Soft join",
-                soft,
-                0.0..=f32::from(MOST_BLEND_HALVES) * 0.5,
-                |voxels| Message::Boolean(BooleanMessage::Soft(voxels)),
-            )
-            .step(0.5)
-            .shown(format!("{soft:.1} vx"))
-            .on_release(Message::Boolean(BooleanMessage::SoftDone))
-            .tip("How far the join to the rows above is rounded, in voxels"),
+        // One line, whatever is in hand. The soft join of the body in hand
+        // was a second line here, under the verbs, wherever that body
+        // joined a combining folder and was not its base: so the foot of
+        // the dock was a line taller for one row than for the next, and
+        // the list above it moved up and down under the pointer with each
+        // row chosen. Found by the maintainer on 2026-11-28. The soft
+        // joins are on the folder's chip now: `Hani::joins_block`.
+        verbs.into()
+    }
+
+    /// The combining folder whose rows' soft joins are up, while it still
+    /// combines.
+    pub(super) fn joins_shown(&self) -> Option<NodeId> {
+        self.soft_drag.shown.filter(|folder| self.doc.combines(*folder))
+    }
+
+    /// The soft joins of the rows of the folder whose chip asked for them:
+    /// a number a row that joins, under the row's name. First in the
+    /// Inspector of every mode while it is up (`app/workspace.rs`), which
+    /// scrolls and is over the list, so that nothing it does moves the
+    /// list. The maintainer, of the line it replaces: "I think it needs a
+    /// scrollpane and some other way to handle that setting, maybe a icon
+    /// on the group?"
+    pub(super) fn joins_block(&self) -> Option<Element<'_, Message>> {
+        let folder = self.joins_shown()?;
+        let mut block = iced::widget::column![
+            row![
+                text("SOFT JOINS").size(theme::HEADING_SIZE).color(theme::TEXT_MUTE),
+                text(self.name_of(folder)).size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
+            ]
+            .spacing(theme::S2)
+            .align_y(iced::Alignment::Center)
         ]
-        .spacing(theme::S2)
-        .into()
+        .spacing(theme::S2);
+        // Every row but the base, which joins nothing.
+        for (place, (id, _)) in self.doc.operands(folder).into_iter().enumerate().skip(1) {
+            let soft = self.doc.bool_state(id).blend_voxels();
+            block = block.push(
+                crate::ui::number(
+                    &self.drafts,
+                    SOFT_KEYS[(place - 1).min(SOFT_KEYS.len() - 1)],
+                    self.name_of(id),
+                    soft,
+                    0.0..=f32::from(MOST_BLEND_HALVES) * 0.5,
+                    move |voxels| Message::Boolean(BooleanMessage::Soft(id, voxels)),
+                )
+                .step(0.5)
+                .shown(format!("{soft:.1} vx"))
+                .on_release(Message::Boolean(BooleanMessage::SoftDone))
+                .tip("How far the join to the rows above is rounded, in voxels"),
+            );
+        }
+        Some(block.into())
     }
 
     /// The rows the renderer must not draw because a combining folder's
@@ -452,14 +537,73 @@ mod tests {
         let (mut app, first, _) = two();
         update(&mut app, Message::Boolean(BooleanMessage::WithBelow(BoolOp::Cut)));
         let entries = app.history_stats.undo_entries;
-        update(&mut app, Message::Boolean(BooleanMessage::Soft(1.0)));
-        update(&mut app, Message::Boolean(BooleanMessage::Soft(2.5)));
+        update(&mut app, Message::Boolean(BooleanMessage::Soft(first, 1.0)));
+        update(&mut app, Message::Boolean(BooleanMessage::Soft(first, 2.5)));
         update(&mut app, Message::Boolean(BooleanMessage::SoftDone));
         assert_eq!(app.doc.bool_state(first).blend, 5);
         assert_eq!(app.history_stats.undo_entries, entries + 1, "not one entry for the drag");
         update(&mut app, Message::Undo);
         assert_eq!(app.doc.bool_state(first).blend, 0);
         assert_eq!(app.doc.bool_state(first).op, BoolOp::Cut, "the undo took the cut as well");
+    }
+
+    /// The soft joins are asked for on the folder's chip, and choosing a row
+    /// neither brings them up nor puts them away. Found by the maintainer
+    /// on 2026-11-28: with the soft join of the body in hand a line under
+    /// the list, shown for a row that joins and not for the base, the list
+    /// "jumps up and down" as rows of a combining folder are chosen.
+    #[test]
+    fn the_soft_joins_are_on_the_folders_chip_and_not_on_what_is_in_hand() {
+        use crate::message::Workspace;
+        let (mut app, first, cube) = two();
+        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Boolean(BooleanMessage::WithBelow(BoolOp::Cut)));
+        let folder = app.doc.nodes()[0].id;
+        let tab = |app: &Hani| app.desk.memory[app.desk.now as usize].tab;
+
+        // Nothing is up, whichever row is in hand: the base, the row that
+        // cuts, the folder's own.
+        update(&mut app, Message::DockTabChosen(DockTab::Library));
+        for row in [cube, first, cube, first] {
+            update(&mut app, Message::BodySelected(row));
+            assert!(app.joins_block().is_none(), "choosing a row brought the soft joins up");
+            assert_eq!(tab(&app), DockTab::Library, "choosing a row changed the dock's tab");
+            drop(app.view());
+        }
+
+        // The chip brings them up, in the Inspector, and choosing a row
+        // leaves them up.
+        update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
+        assert_eq!(app.joins_shown(), Some(folder));
+        assert_eq!(tab(&app), DockTab::Inspector);
+        for row in [cube, first, cube] {
+            update(&mut app, Message::BodySelected(row));
+            assert!(app.joins_block().is_some(), "choosing a row put the soft joins away");
+            drop(app.view());
+        }
+
+        // A row's join is set there whatever is in hand: the base is, here.
+        assert_eq!(app.doc.active(), cube);
+        update(&mut app, Message::Boolean(BooleanMessage::Soft(first, 1.5)));
+        update(&mut app, Message::Boolean(BooleanMessage::SoftDone));
+        assert_eq!(app.doc.bool_state(first).blend, 3);
+        assert_eq!(app.doc.bool_state(cube).blend, 0, "the base took the join");
+        assert_eq!(app.doc.active(), cube, "setting a join changed what is in hand");
+
+        // With the dock on its other tab the chip brings them back into
+        // view; pressed with them in view it puts them away.
+        update(&mut app, Message::DockTabChosen(DockTab::Library));
+        update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
+        assert_eq!((app.joins_shown(), tab(&app)), (Some(folder), DockTab::Inspector));
+        update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
+        assert_eq!(app.joins_shown(), None);
+        assert!(app.joins_block().is_none());
+
+        // A folder that stops combining has no joins to show.
+        update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
+        update(&mut app, Message::Boolean(BooleanMessage::Combine(folder)));
+        assert_eq!(app.joins_shown(), None);
+        drop(app.view());
     }
 
     /// Baked: one body under the folder's name; one undo brings the folder

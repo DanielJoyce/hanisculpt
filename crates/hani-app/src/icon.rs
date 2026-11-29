@@ -783,6 +783,33 @@ const SPLIT: Glyph = Glyph {
     ],
 };
 
+/// Soft joins: a corner, and the round it is given.
+///
+/// On a combining folder's row, for the soft joins of its rows
+/// (`app/booleans.rs`). The round is the drawing and is solid; the corner
+/// as it was is dashed, which is what a dash means in this set: where
+/// something started. The round takes twelve of the grid's twenty-four
+/// units so that at [`crate::theme::ICON_INLINE`] its middle stands two
+/// pixels off the corner (arithmetic: 4.2 units at 11 px a side) and the two
+/// do not close up into one thick elbow.
+const FILLET: Glyph = Glyph {
+    subs: &[
+        Sub {
+            segs: &[
+                Seg::Move(5.0, 3.5),
+                Seg::Line(5.0, 7.0),
+                Seg::Quad { cx: 5.0, cy: 19.0, x: 17.0, y: 19.0 },
+                Seg::Line(20.5, 19.0),
+            ],
+            ink: Ink::Stroke,
+        },
+        Sub {
+            segs: &[Seg::Move(5.0, 9.6), Seg::Line(5.0, 19.0), Seg::Line(14.4, 19.0)],
+            ink: Ink::Dashed,
+        },
+    ],
+};
+
 /// Mask: a shield, for the one tool whose whole job is protecting material.
 ///
 /// **A shield rather than anything drawn from the model.** The two obvious
@@ -854,6 +881,7 @@ pub enum IconName {
     SeeThrough,
     MergeDown,
     Split,
+    Fillet,
 }
 
 impl IconName {
@@ -865,7 +893,7 @@ impl IconName {
     /// set's index, and anything that needs the whole set rather than one icon
     /// starts here.
     #[allow(dead_code)]
-    pub const ALL: [IconName; 33] = [
+    pub const ALL: [IconName; 34] = [
         IconName::Close,
         IconName::Minimise,
         IconName::Maximise,
@@ -899,6 +927,7 @@ impl IconName {
         IconName::SeeThrough,
         IconName::MergeDown,
         IconName::Split,
+        IconName::Fillet,
     ];
 
     /// The icon standing for a sculpting brush.
@@ -971,6 +1000,7 @@ impl IconName {
             IconName::SeeThrough => &SEE_THROUGH,
             IconName::MergeDown => &MERGE_DOWN,
             IconName::Split => &SPLIT,
+            IconName::Fillet => &FILLET,
         }
     }
 }
