@@ -263,9 +263,10 @@ impl FarField {
         field
     }
 
-    /// Work out every chunk that meets `region` and is not yet. What a
-    /// stamp, a put together and a read ask for first: the lattice is built
-    /// where it is read and nowhere else.
+    /// Work out every chunk that meets `region` and is not yet. The tests'
+    /// way in; the application's is [`Self::cover_closing`], which works out
+    /// the lattice past each chunk of a closing it is asked for.
+    #[cfg(test)]
     pub(crate) fn cover(&mut self, volume: &Volume, region: Region) {
         let missing: Vec<IVec3> = chunks_meeting(region, self.chunk_mm)
             .filter(|chunk| !self.covered.contains(chunk))
