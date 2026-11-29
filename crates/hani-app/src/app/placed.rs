@@ -10,13 +10,18 @@
 //! joined into the body in hand on the release, where it could no longer be
 //! moved. Now, on the release, the shape is a body of its own as in
 //! Transform, put with the body it was set down on into a folder that
-//! combines them (`app/booleans.rs`): the body the base, the shape added,
-//! or cut where Ctrl or Alt was held, with the brush's soft join. The
-//! result is drawn at once, a cut's shape see-through, and the shape can be
-//! moved, turned and scaled with the Transform tool. It is **joined when
-//! done**: the next shape set down, or the insert put away for another
+//! combines them (`app/booleans.rs`): the body the base, the shape added
+//! with the brush's soft join. The result is drawn at once, and the shape
+//! can be moved, turned and scaled with the Transform tool. It is **joined
+//! when done**: the next shape set down, or the insert put away for another
 //! brush, bakes the folder into the body (one undo puts the folder back),
 //! as does Bake under the list.
+//!
+//! **A cut, where Ctrl or Alt was held, is not placed: it is made at
+//! once**, through the same folder and the same bake, as one undo step. It
+//! was placed too at first, its shape drawn see-through over the hole until
+//! it was joined, and the maintainer found the ghost in the way the same
+//! day ([`Hani::place`]).
 //!
 //! # The largest shape
 //!
@@ -91,15 +96,32 @@ impl Hani {
         let blend =
             (self.inserts.blend * 2.0).round().clamp(0.0, f32::from(MOST_BLEND_HALVES)) as u8;
         changes.extend(self.doc.set_bool_state(id, BoolState { combines: false, op, blend }));
+        // **A cut is made at once.** Placed, a cutter is drawn see-through
+        // over the hole it makes until the next press or another brush
+        // joins it, and the maintainer, cutting with Alt held, found that
+        // in the way on 2026-11-28: "it shows the ghost mesh being
+        // subtracted, it should just avoid that as it takes a click to
+        // dismiss". So the folder is made and baked in the one step, and
+        // one undo takes the cut back. A shape that is added is still
+        // placed, to be moved before it is joined.
+        if cut {
+            changes.extend(self.bake_folder(folder));
+            let before = self.history.stats();
+            self.history.push(Entry::new(changes));
+            self.record_history(before);
+            self.unsaved = true;
+            self.status = format!("{name} cut from the body");
+            self.remesh_dirty();
+            self.refresh_overlay();
+            return;
+        }
         let before = self.history.stats();
         self.history.push(Entry::new(changes));
         self.record_history(before);
         self.unsaved = true;
         self.inserts.placed = Some(folder);
-        self.status = format!(
-            "{name} placed, {}: move it with the Transform tool; joined when done",
-            if cut { "cutting" } else { "adding" }
-        );
+        self.status =
+            format!("{name} placed, adding: move it with the Transform tool; joined when done");
         self.remesh_dirty();
         self.refresh_overlay();
     }

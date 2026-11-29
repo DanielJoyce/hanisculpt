@@ -1640,19 +1640,52 @@ mod tests {
         assert_eq!((shape.op, shape.blend), (hani_core::combine::BoolOp::Add, 4));
         assert_eq!(app.doc.active(), body, "the body in hand changed");
 
-        // The next press joins it, and places the next: a cut this time.
-        app.control = true;
+        // The next press joins it, and places the next.
+        let name = app.doc.node(body).expect("the body").name.clone();
         drag_placing(&mut app, MIDDLE + Vec2::new(0.0, 60.0), MIDDLE + Vec2::new(30.0, 60.0));
-        app.control = false;
         assert!(!same_field(&app, &self::app()), "the first shape was never joined");
         let second = app.inserts.placed.expect("placed again");
         assert_ne!(second, folder);
-        let cutter = app.doc.children_of(second)[1];
-        assert_eq!(app.doc.bool_state(cutter).op, hani_core::combine::BoolOp::Cut);
 
-        // Putting the insert away joins the second: one body again, named
-        // as it was.
-        let name = app.doc.node(body).expect("the body").name.clone();
+        // A cut, with Ctrl held, joins what is placed and is then made at
+        // once: no cutter is left placed, drawn see-through over its hole
+        // until something joins it (the maintainer, 2026-11-28: "it should
+        // just avoid that as it takes a click to dismiss"). One body, named
+        // as it was, with less in it than before; and one undo takes the
+        // cut back, and no more than the cut.
+        let filled = |app: &Hani| {
+            let volume = app.doc.volume(body).expect("the body");
+            let mut inside = 0_usize;
+            for coord in volume.brick_coords() {
+                let origin = coord.origin();
+                for index in 0..hani_core::BRICK_DIM.pow(3) {
+                    let d = hani_core::BRICK_DIM as i32;
+                    let i = index as i32;
+                    let voxel = origin + glam::IVec3::new(i % d, i / d % d, i / (d * d));
+                    inside += usize::from(volume.sample_voxel(voxel) < 0.0);
+                }
+            }
+            inside
+        };
+        app.control = true;
+        drag_placing(&mut app, MIDDLE + Vec2::new(-50.0, -40.0), MIDDLE + Vec2::new(-20.0, -40.0));
+        app.control = false;
+        assert!(app.inserts.placed.is_none(), "a cut was left placed");
+        assert_eq!(app.doc.node_count(), 1, "the cut was not made at once");
+        assert_eq!(app.doc.active(), body);
+        assert_eq!(app.doc.node(body).expect("the body").name, name, "the body was renamed");
+        let cut = filled(&app);
+        update(&mut app, Message::Undo);
+        assert_eq!(app.doc.node_count(), 1, "undoing the cut brought a folder back");
+        let before_the_cut = filled(&app);
+        assert!(cut < before_the_cut, "the cut took nothing out: {cut} of {before_the_cut}");
+        update(&mut app, Message::Redo);
+        assert_eq!(filled(&app), cut);
+
+        // A shape placed, and the insert put away: that joins it. One body
+        // again, named as it was.
+        drag_placing(&mut app, MIDDLE + Vec2::new(0.0, -60.0), MIDDLE + Vec2::new(30.0, -60.0));
+        assert!(app.inserts.placed.is_some());
         update(&mut app, Message::Add(AddMessage::Chosen(None)));
         assert!(app.inserts.placed.is_none());
         assert_eq!(app.doc.node_count(), 1, "the shapes were not joined into the body");
