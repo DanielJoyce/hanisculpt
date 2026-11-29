@@ -86,6 +86,10 @@ mod keeping;
 mod ui_scale;
 // Which way up an insert goes on, and how deep: `app/insert_turn.rs`.
 mod insert_turn;
+// An insert brush: a named group of models, one in hand. Issue 218.
+mod insert_brushes;
+mod models;
+pub use models::Model;
 pub use references::Taken as ReferenceTaken;
 mod form;
 // A line drawn beside an axis, spun into a body. See `app/revolve.rs`.
@@ -108,6 +112,9 @@ mod tips;
 mod touch;
 // A pen's samples, beside the moves they belong to. See `app/pen.rs`.
 mod pen;
+// What the pen's and the tablet's buttons are set to do, and their rows in
+// Preferences. See `app/pen_buttons.rs`.
+mod pen_buttons;
 // What a pen's stroke leaves, measured. See `app/pen_strokes.rs`.
 mod pen_strokes;
 // Where a frame's time goes. See `app/phases.rs`.
@@ -676,6 +683,9 @@ pub struct Hani {
     moves: Vec<PointerEvent>,
     /// How the pen was held at each of them. See `app/pen.rs`.
     pen: pen::PenTrail,
+    /// What the pen's and the tablet's buttons are set to, and which are
+    /// held. See `app/pen_buttons.rs`.
+    pen_buttons: pen_buttons::PenButtonsState,
     /// Set while all but the last of those moves are handled: the remesh,
     /// the pick for the ring and the ring itself wait for the last.
     batching: bool,
@@ -1224,8 +1234,14 @@ struct RowDrag {
 }
 
 /// How long a button's row in Preferences stays lit after the button is
-/// pressed there.
+/// pressed there: the SpaceMouse's, and the pen's and the tablet's at the
+/// least, which are lit for as long as they are held too.
 const BUTTON_LIT: std::time::Duration = std::time::Duration::from_millis(900);
+
+/// Whether a row for a button pressed at `at` is still lit by that press.
+fn lit_since(at: Instant) -> bool {
+    at.elapsed() < BUTTON_LIT
+}
 
 /// How far the pointer travels from where it was first heard after a press
 /// on a row before the press is a drag, in logical pixels down the list.
@@ -2095,6 +2111,8 @@ impl Hani {
         app.studio.presets = presets::Presets::load();
         // And the interface's size: `app/ui_scale.rs`.
         app.ui_scale = ui_scale::UiScale::kept();
+        // And what the pen's buttons do: `app/pen_buttons.rs`.
+        app.pen_buttons.bindings = crate::pen::PenButtons::kept();
         // And the lights: `app/lighting.rs`.
         app.lighting = lighting::LightingState::kept();
         app.publish_lighting();
@@ -2323,6 +2341,7 @@ impl Hani {
             measures_stale: false,
             moves: Vec::new(),
             pen: pen::PenTrail::default(),
+            pen_buttons: pen_buttons::PenButtonsState::default(),
             batching: false,
             history_stats: HistoryStats::default(),
             status: String::new(),
@@ -2682,6 +2701,16 @@ impl Hani {
         // below. See `app/pen.rs`.
         if let Message::PenSample(state) = message {
             self.pen_sample(state);
+            return Task::none();
+        }
+        // A button of the pen let go, or pressed with Preferences up, where
+        // it only says which it is: neither is anything done to the
+        // document, and neither closes a rename or puts a gizmo down. See
+        // `app/pen_buttons.rs`.
+        if let Message::PenButton(button, pressed) = message
+            && (self.preferences || !pressed)
+        {
+            self.pen_button(button, pressed);
             return Task::none();
         }
         // A number's slider and its field send what they set inside a
@@ -3700,6 +3729,8 @@ impl Hani {
             Message::Revolve(message) => self.revolve_changed(message),
             Message::Measure(message) => self.measure_changed(message),
             Message::Add(message) => self.add_changed(message),
+            // See `app/insert_brushes.rs`.
+            Message::Models(message) => return self.models_changed(message),
             // See `app/maps.rs`.
             Message::Maps(message) => return self.maps_changed(message),
             Message::Workbench(message) => self.workbench_changed(message),
@@ -3774,6 +3805,8 @@ impl Hani {
                 self.brush.radius =
                     (self.brush.radius * factor).clamp(MIN_RADIUS_MM, self.max_radius());
             }
+            Message::PenButton(button, pressed) => self.pen_button(button, pressed),
+            Message::PenButtonSet(button, action) => self.pen_button_set(button, action),
             Message::PressureToggled(on) => self.pressure_enabled = on,
             Message::PressureCurveChanged(curve) => self.pressure_curve = curve,
             Message::TiltToggled(on) => self.tilt_enabled = on,

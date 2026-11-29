@@ -828,6 +828,18 @@ impl Join {
             if off >= reach {
                 return value;
             }
+            // **A distance the solid is not sure of, short of the band's
+            // end, is "at least this far" and not a distance.** A body lent
+            // smaller than it was kept (`Lent`), or from a finer voxel, has
+            // a band narrower than the body's: past it its field holds the
+            // end of its own band, which here is less than three voxels.
+            // Taken for a distance, it lowered the outer band of the body it
+            // was joined to over the whole of the solid's box, found with an
+            // insert brush's model set down small (issue 218). There the
+            // body is left as it was.
+            if off >= solid.sure() / voxel_size && off < OUTSIDE {
+                return value;
+            }
             let before = region.get(voxel);
             let joined = if how.cut {
                 taken_out(value, before, off, blend)
@@ -1353,6 +1365,62 @@ mod tests {
         );
         let none = (Vec3::ZERO, Vec3::ZERO);
         assert!(Lent::on(&made, none, top, Vec3::Y, Vec3::X, 5.0, 0.0).is_none());
+    }
+
+    /// A body lent at a third of its size has a band a third of the
+    /// body's: past it its field holds the end of its own band, which is
+    /// "at least this far" and not a distance. Joined plainly or softly,
+    /// the body it is set on is left bit for bit as it was wherever the
+    /// lent body's true surface is three voxels away or more, which is
+    /// where the body's own band ends. Before, the short band was taken
+    /// for a distance and the body's band was lowered over the whole of
+    /// the lent body's box (issue 218).
+    #[test]
+    fn a_body_lent_small_leaves_the_body_alone_past_its_band() {
+        let source_radius = 18.0;
+        let made = body(
+            1.0,
+            &[&Placed::on(Form::Ball, Vec3::ZERO, Vec3::Y, Vec3::X, source_radius, 0.0)
+                .expect("a ball")],
+        );
+        let extent = made.surface_bounds().expect("a surface");
+        let top = CENTRE + Vec3::Y * RADIUS;
+        let band = Vec3::splat((OUTSIDE - 0.5) * made.voxel_size());
+        let shrunk = ((extent.1 - band) - (extent.0 + band)).length() * 0.5;
+        // A third of its size: its radius six voxels, its band one.
+        let half = shrunk / 3.0;
+        let lent = Lent::on(&made, extent, top, Vec3::Y, Vec3::X, half, 0.0).expect("lent");
+        assert!(lent.sure() < 1.5, "the fixture's band is {} voxels", lent.sure());
+        let radius = source_radius * lent.scale;
+        for blend in [0.0, 2.0] {
+            let before = ball();
+            let mut volume = ball();
+            volume.begin_stroke();
+            Join::new().add(&mut volume, &lent, How { cut: false, blend });
+            drop(volume.end_stroke());
+            let (lo, hi) = lent.bounds();
+            let (lo, hi) = (lo.floor().as_ivec3(), hi.ceil().as_ivec3());
+            let (mut far, mut changed) = (0, 0);
+            for z in lo.z..=hi.z {
+                for y in lo.y..=hi.y {
+                    for x in lo.x..=hi.x {
+                        let at = IVec3::new(x, y, z);
+                        let true_distance = (at.as_vec3() - lent.centre).length() - radius;
+                        if true_distance < OUTSIDE + blend {
+                            continue;
+                        }
+                        far += 1;
+                        if volume.sample_voxel(at).to_bits() != before.sample_voxel(at).to_bits() {
+                            changed += 1;
+                        }
+                    }
+                }
+            }
+            assert!(far > 1000, "the fixture has only {far} voxels away from the lent body");
+            assert_eq!(changed, 0, "blend {blend}: {changed} of {far} voxels past its band moved");
+            // And it was set down.
+            assert!(volume.sample_world(lent.centre) < 0.0, "blend {blend}: nothing set down");
+        }
     }
 
     /// A solid is joined to the body as it was before the stroke, so with

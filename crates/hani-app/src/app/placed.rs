@@ -112,6 +112,8 @@ impl Hani {
             self.unsaved = true;
             self.status = format!("{name} cut from the body");
             self.remesh_dirty();
+            // The rows changed: see `finish_placed`.
+            self.publish_visibility();
             self.refresh_overlay();
             return;
         }
@@ -123,6 +125,8 @@ impl Hani {
         self.status =
             format!("{name} placed, adding: move it with the Transform tool; joined when done");
         self.remesh_dirty();
+        // The rows changed: see `finish_placed`.
+        self.publish_visibility();
         self.refresh_overlay();
     }
 
@@ -144,6 +148,16 @@ impl Hani {
         self.record_history(before);
         self.unsaved = true;
         self.remesh_dirty();
+        // **The bake changes the rows**: the folder and the shape go, the
+        // body stays. What is drawn, and the mask a pick reads, are indexed
+        // by row and brought up to date after every message. Every call of
+        // this in the application is inside a message, and no pick was found
+        // after it in the same one; but a caller between two messages read
+        // them out of step, which `Document::pick`'s debug check caught in a
+        // test (issue 218). A release build reads `visible.get(index)` there:
+        // no panic, and rows hidden or picked by the mask of the rows as
+        // they were. So they are put in step here, before it returns.
+        self.publish_visibility();
     }
 
     /// After every message: an insert put away for another brush is done.

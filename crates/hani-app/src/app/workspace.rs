@@ -245,7 +245,17 @@ impl Hani {
                 let Some(place) = self.keyed_place(index) else {
                     return iced::Task::none();
                 };
-                self.update(Message::Studio(StudioMessage::PresetChosen(place)))
+                let shape = self.keyed_old_shape(index);
+                let task = self.update(Message::Studio(StudioMessage::PresetChosen(place)));
+                match shape {
+                    Some(form) => iced::Task::batch([
+                        task,
+                        self.update(Message::Models(crate::message::ModelsMessage::Chosen(
+                            super::Model::BuiltIn(form),
+                        ))),
+                    ]),
+                    None => task,
+                }
             }
             // The rack in hand's paints. See `app/rack.rs`.
             Workspace::Paint => {
@@ -277,7 +287,26 @@ impl Hani {
         let defaults = self.default_key_names();
         let name = self.keys.name(self.desk.now, key, |at| defaults.get(at).cloned().flatten())?;
         let palette = self.studio.presets.palette();
-        palette.iter().position(|(preset, _)| preset.name == name)
+        let found = |name: &str| palette.iter().position(|(preset, _)| preset.name == name);
+        // A key put on one of the shapes' buttons from before they were
+        // Simple shapes picks Simple shapes. See `app/insert_brushes.rs`.
+        found(&name).or_else(|| {
+            super::insert_brushes::old_shape_button(&name)
+                .and_then(|_| found(super::models::SIMPLE_SHAPES))
+        })
+    }
+
+    /// The shape a key put on one of the shapes' buttons from before they
+    /// were Simple shapes takes in hand, if the key is one of those and no
+    /// brush of the user's now has the name.
+    pub(super) fn keyed_old_shape(&self, key: usize) -> Option<hani_core::solid::Form> {
+        let defaults = self.default_key_names();
+        let name = self.keys.name(self.desk.now, key, |at| defaults.get(at).cloned().flatten())?;
+        let palette = self.studio.presets.palette();
+        if palette.iter().any(|(preset, _)| preset.name == name) {
+            return None;
+        }
+        super::insert_brushes::old_shape_button(&name)
     }
 
     /// Which key picks the palette's brush at `place` in the open mode.
@@ -446,6 +475,11 @@ impl Hani {
         };
         // The lights, first in every workspace. See `app/lighting.rs`.
         sections.insert(0, self.lighting_section());
+        // Over them, while a combining folder's chip has asked: the soft
+        // joins of its rows. See `app/booleans.rs`.
+        if let Some(joins) = self.joins_block() {
+            sections.insert(0, joins);
+        }
         column(sections).spacing(theme::S4).into()
     }
 

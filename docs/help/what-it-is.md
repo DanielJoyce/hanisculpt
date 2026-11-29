@@ -25,7 +25,9 @@ have to repair it before a print.
   deflate, pinch and widen, flatten, scrape, crease, ridges and beads, rows of
   rivets and scales, and pictures pressed into the surface.
 - **Add shapes**: balls, boxes, cylinders, cones, rings, cables and pipes, set
-  down on the model by a drag, joined in or kept as parts of their own.
+  down on the model by a drag, joined in or kept as parts of their own; and
+  insert brushes of your own, each a set of models kept from your sculpts or
+  from OBJ, STL and 3MF files.
 - **Model** with whole-body tools: hollow a body to a wall (*Shell*), lift a
   masked area into a plate of its own (*Extract*), twist, bend or taper a body
   (*Deform*), and spin a drawn line round an axis into a solid (*Revolve*).

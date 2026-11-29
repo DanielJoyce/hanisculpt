@@ -5331,3 +5331,31 @@ fn pictures_of_decal_slots() {
         dump(&format!("decal-slots-soft-edge-{name}"), &frame);
     }
 }
+
+/// A `.hani` file to look at, named by `HANI_LOOK_AT`: its active body
+/// drawn from three sides in the clay under the studio's lights, written
+/// where `HANI_DUMP_FRAMES` says as `look-<side>.ppm`. An instrument, not a
+/// claim: an insert brush's model set down on the ball is looked at this
+/// way (issue 218), the file written by the application's
+/// `pictures_of_models_to_look_at`.
+#[test]
+#[ignore = "a picture to look at, run by hand with HANI_LOOK_AT and HANI_DUMP_FRAMES set"]
+fn a_hani_file_to_look_at() {
+    use hani_gpu::lights::Material;
+    let Some(path) = std::env::var_os("HANI_LOOK_AT") else {
+        return;
+    };
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("no usable wgpu adapter, nothing drawn");
+        return;
+    };
+    let bytes = std::fs::read(&path).expect("the file to look at");
+    let (doc, _) = hani_core::project::read(&mut &bytes[..]).expect("a document");
+    for (side, degrees) in [("front", 0.0), ("side", 70.0), ("above", -40.0)] {
+        let toward = if side == "above" { Vec3::new(0.2, 1.0, 0.6) } else { turned(degrees) };
+        let camera = looking(toward, Vec3::ZERO, MODEL_RADIUS * 3.0);
+        let lights = hani_gpu::LightBlock::new(&hani_gpu::rigs::studio(), Material::Clay);
+        let frame = lit_frame(&mut harness, doc.active_volume().shape_only(), camera, lights, true);
+        dump(&format!("look-{side}"), &frame);
+    }
+}

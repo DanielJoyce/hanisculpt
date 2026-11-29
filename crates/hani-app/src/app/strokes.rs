@@ -116,7 +116,7 @@ impl Hani {
     /// live substitution the strip makes and the reason this is not just
     /// `self.tool`.
     pub(crate) fn live_tool_label(&self) -> String {
-        match (self.tool, self.shift) {
+        match (self.tool, self.smoothing()) {
             (Tool::Mask, true) => "MASK — BLUR".to_string(),
             (Tool::Mask, false) => "MASK".to_string(),
             // Shape-aware, through the same live substitution the mask's BLUR
@@ -355,12 +355,13 @@ impl Hani {
     /// Shift outranks the pair, which mirrors the field side: shift is Smooth
     /// there whatever the invert modifier says, and it is Blur here.
     pub(super) fn mask_op(&self) -> MaskOp {
-        if self.shift {
+        // Shift, or a pen's button set to smooth. See `app/pen_buttons.rs`.
+        if self.smoothing() {
             return MaskOp::Blur;
         }
         // Either modifier, and they do NOT compound -- holding both is still one
         // inversion, exactly as `stroke_direction` reads them.
-        let unmask = (self.control || self.alt) != self.eraser_in_use();
+        let unmask = self.inverting() != self.eraser_in_use();
         if unmask { MaskOp::Lower } else { MaskOp::Raise }
     }
 
@@ -642,7 +643,8 @@ impl Hani {
     /// ceiling, with no control on screen to say so. Every other brush keeps
     /// its own strength under shift, as before.
     pub(super) fn effective_brush(&self) -> Brush {
-        if !self.shift {
+        // Shift, or a pen's button set to smooth. See `app/pen_buttons.rs`.
+        if !self.smoothing() {
             return self.brush;
         }
         let strength = if self.brush.kind == BrushKind::Paint {
@@ -665,7 +667,8 @@ impl Hani {
         // neither habit is wrong. They do NOT compound -- holding both is still
         // one inversion, because a user pressing both means "invert", not
         // "invert twice".
-        let modifier = self.control || self.alt;
+        // And a pen's button set to carve. See `app/pen_buttons.rs`.
+        let modifier = self.inverting();
         let inverted = modifier != self.eraser_in_use();
         if inverted && self.brush.kind.is_directional() {
             BrushDirection::Subtract

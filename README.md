@@ -435,7 +435,8 @@ true of it too, and what it adds is this.
   one solid, read top to bottom: the first the base, each after it added,
   cut or kept by the chip on its row, a nested folder a bracket. The result
   is drawn live, the rows that cut drawn see-through while you work on them,
-  and *Bake* collapses the folder into one body. See
+  a chip on the folder brings up the soft join of each of its rows, and
+  *Bake* collapses the folder into one body. See
   [`docs/BOOLEANS.md`](docs/BOOLEANS.md).
 - **Shell and extract.** *Shell* in FORM hollows a body to a wall of the
   thickness asked, its surface the outside of the wall, for a print that
@@ -642,6 +643,17 @@ true of it too, and what it adds is this.
   rest of the body exactly as it was.
   They are brushes on the palette like the rest, and one you set up
   yourself can be kept under a name.
+- **Insert brushes.** An insert brush is a set of models with one in
+  hand, chosen from a row of their pictures in ADD and in the palette under
+  the pointer. *Simple shapes* holds the five that come with it. *New
+  insert brush* (under *+ Add a brush*) makes one of your own, "Gears" or
+  "Bolts", and *Add body* puts the shape of the active body in it (not its
+  paint), *Add file…* an OBJ, STL, 3MF or HaniSculpt file, and *Remove*
+  takes one out. A model is kept exactly as it came, the file itself or a
+  HaniSculpt file of the body, in your library, and is made what is set
+  down from that every time, at the size it is dragged to, so it never
+  wears. Up to 64 MB a mesh and 256 MB a body. The brush is one small file in `brushes`
+  listing its models by name, so it works in every sculpt.
 - **Vector displacement brushes.** A stamp that can lean over itself,
   which a height cannot say: a horn that curls, a stud with a neck, a
   scale with an undercut. Three come with it (*Stud*, *Horn*,
@@ -843,9 +855,18 @@ and no group is needed. A window that asks is no longer sent a mouse for the
 pen, on any compositor, so the pen is made a pointer for the whole interface
 by a widget around it: buttons, sliders and menus take a pen as they take a
 mouse, the lower button on the barrel is the right button and the upper the
-middle. Every sample keeps its own pressure through to the stamp it lays,
-several to a frame. This also makes the pen work at all under GNOME, which
-turns a pen into a mouse for no window.
+middle, to start with. Every sample keeps its own pressure through to the
+stamp it lays, several to a frame. This also makes the pen work at all under
+GNOME, which turns a pen into a mouse for no window.
+
+What each of the pen's buttons does, and each of the tablet's own buttons
+that the compositor reports, is chosen in Preferences (`src/pen/buttons.rs`,
+`src/app/pen_buttons.rs`, issue 222): the right or the middle button,
+nothing, one of the presses a SpaceMouse button can be, or smoothing or
+carving while it is held. With Preferences open a press lights the button's
+row and does nothing else. The choice is kept in `pen.conf` in the settings
+directory. Under X11, Windows and macOS the pen's buttons are still the
+system's.
 
 **Under X11, from the kernel** (`src/tablet.rs`). The X server makes the pen a
 mouse itself, and the pressure is read straight from evdev: a stylus is any

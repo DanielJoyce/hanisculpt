@@ -420,6 +420,27 @@ pub enum MapsMessage {
     Taken(Option<Result<crate::app::MapName, String>>),
 }
 
+/// The controls of an insert brush's models. See `app/insert_brushes.rs`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModelsMessage {
+    /// Take this model of the insert brush in hand in hand.
+    Chosen(crate::app::Model),
+    /// Make an insert brush under the name typed on the palette.
+    NewBrush,
+    /// Put the active body of the sculpt into the insert brush in hand.
+    BodyAdded,
+    /// Ask for a file to put into the insert brush in hand.
+    FileRequested,
+    /// The file was read and kept, or why not, or the dialog was
+    /// dismissed.
+    FileTaken(Option<Result<crate::app::MapName, String>>),
+    /// Take the model in hand out of the insert brush in hand.
+    Removed,
+    /// The name being typed for the model in hand, and its being given.
+    Named(String),
+    Renamed,
+}
+
 /// The controls of the brushes that add. See `app/adding.rs`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AddMessage {
@@ -1378,6 +1399,13 @@ pub enum Message {
     /// How the pen was held at the step whose pointer event comes next,
     /// from the compositor. See `pen.rs` and `app/pen.rs`.
     PenSample(crate::tablet::PenState),
+    /// A button of the pen or of the tablet pressed (`true`) or let go, that
+    /// is not a mouse button: set to something else, or pressed with
+    /// Preferences up. See `pen/buttons.rs` and `app/pen_buttons.rs`.
+    PenButton(crate::pen::PenButton, bool),
+    /// What a button of the pen or the tablet is set to, from its row in
+    /// Preferences.
+    PenButtonSet(crate::pen::PenButton, crate::pen::PenAction),
     PressureToggled(bool),
     PressureCurveChanged(f32),
     TiltToggled(bool),
@@ -1710,6 +1738,9 @@ pub enum Message {
     Revolve(RevolveMessage),
     /// One of the controls of the brushes that add. See `app/adding.rs`.
     Add(AddMessage),
+    /// An insert brush's models: one chosen, added, taken out, renamed, or
+    /// a new insert brush. See `app/insert_brushes.rs`.
+    Models(ModelsMessage),
     /// A vector displacement map asked for, taken in, or the maps read
     /// again. See `app/maps.rs`.
     Maps(MapsMessage),

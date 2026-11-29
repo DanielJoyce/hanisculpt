@@ -45,8 +45,13 @@ use hani_core::{BrushDirection, Change, Entry, NodeId, Volume};
 use iced::widget::{button, column, row, text};
 use iced::{Element, Length};
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use super::Hani;
+use super::insert_brushes::Group;
 use super::maps::{self, MapName, MapOf};
+use super::models::{Fineness, Model, Ready};
 use crate::message::{AddMessage, MapsMessage, Message};
 use crate::theme;
 
@@ -66,6 +71,10 @@ pub(super) const DEFAULT_BLEND: f32 = 3.0;
 /// What a brush file's `add:` says for a vector displacement map.
 pub(super) const MAP: &str = "Map";
 
+/// What a brush file's `add:` says for an insert brush of the user's own,
+/// whose models are its `model:`s. See `app/presets.rs`.
+pub(super) const MODELS: &str = "Models";
+
 /// The softest join the slider offers, in voxels: a boolean row's, which
 /// is the narrow band. A shape set down in Sculpt is placed and joined as a
 /// boolean row (`app/placed.rs`); the 8 voxels the solid's own join allows
@@ -84,6 +93,11 @@ const LAID_STEP: f32 = 0.6;
 pub enum Insert {
     /// One of the shapes that come with the application.
     Shape(Form),
+    /// A model kept in the library for an insert brush, lent as a body
+    /// is. See `app/models.rs` and `app/insert_brushes.rs`.
+    Model(MapName),
+    /// An insert brush with no model in it yet: a press sets nothing down.
+    Nothing,
     /// A body of the document, lent as a shape.
     Body(NodeId),
     /// A cable laid along the model under the pointer.
@@ -105,6 +119,12 @@ impl Insert {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Shape(Form),
+    /// A model kept in the library, in hand in an insert brush: the brush
+    /// file lists the brush's models (`app/presets.rs`), and which is in
+    /// hand is the hand's.
+    Model(MapName),
+    /// An insert brush with no model in it yet.
+    Nothing,
     Laid,
     Hung,
     /// A copy of a body. The body is a document's, so a brush cannot keep
@@ -125,6 +145,7 @@ impl Kind {
     pub(super) fn label(self) -> &'static str {
         match self {
             Kind::Shape(form) => form.label(),
+            Kind::Model(_) | Kind::Nothing => MODELS,
             Kind::Laid => "Cable",
             Kind::Hung => "Hung cable",
             Kind::Body => "Body",
@@ -134,6 +155,12 @@ impl Kind {
 
     fn is_cable(self) -> bool {
         matches!(self, Kind::Laid | Kind::Hung)
+    }
+
+    /// Whether this is an insert brush's model in hand, or its lack: what
+    /// a brush that holds models holds. See `app/insert_brushes.rs`.
+    pub(super) fn is_model(self) -> bool {
+        matches!(self, Kind::Shape(_) | Kind::Model(_) | Kind::Nothing)
     }
 }
 
@@ -242,8 +269,17 @@ pub(super) struct AddState {
     pub sag: f32,
     /// A copy of the body lent, taken when it was chosen, and the box of
     /// its surface. A copy, because the body it is set down on may be the
-    /// very one it was lent from.
-    lent: Option<(Volume, (Vec3, Vec3))>,
+    /// very one it was lent from. For a model of an insert brush, the
+    /// model made ready for the drag (`app/models.rs`).
+    pub(super) lent: Option<Arc<Ready>>,
+    /// The insert brush in hand and its models, when what is in hand is
+    /// one of them or it has none. See `app/insert_brushes.rs`.
+    pub(super) group: Option<Group>,
+    /// Which model was last in hand in each insert brush, by its name, for
+    /// the session: taken up again, it has that one in hand.
+    pub(super) hands: HashMap<String, Model>,
+    /// The name being typed for the model in hand.
+    pub(super) model_name: Option<String>,
     /// The maps that have been taken in, for the panel to list.
     pub maps: Vec<MapName>,
     join: Join,
@@ -282,6 +318,9 @@ impl Default for AddState {
             end: End::Round,
             sag: 0.15,
             lent: None,
+            group: None,
+            hands: HashMap::new(),
+            model_name: None,
             maps: Vec::new(),
             join: Join::new(),
             press: None,
@@ -305,13 +344,15 @@ impl AddState {
 
     /// The body lent as a shape, and the box of its surface.
     pub(super) fn lent(&self) -> Option<(&Volume, (Vec3, Vec3))> {
-        self.lent.as_ref().map(|(volume, extent)| (volume, *extent))
+        self.lent.as_ref().map(|ready| (&ready.volume, ready.extent))
     }
 
     /// What is in hand to add, as a brush keeps it.
     pub(super) fn setup(&self) -> Option<Setup> {
         let what = match self.what? {
             Insert::Shape(form) => Kind::Shape(form),
+            Insert::Model(name) => Kind::Model(name),
+            Insert::Nothing => Kind::Nothing,
             Insert::Body(_) => Kind::Body,
             Insert::Laid => Kind::Laid,
             Insert::Hung => Kind::Hung,
@@ -332,6 +373,16 @@ impl AddState {
         )
     }
 
+    /// How what is in hand is turned in the frame the surface gives it:
+    /// the turn in hand, and for a model of an insert brush that turn from
+    /// the model standing on its own up (`models::STANDING`).
+    pub(super) fn standing(&self) -> glam::Quat {
+        match self.what {
+            Some(Insert::Model(_)) => self.turn * super::models::STANDING,
+            _ => self.turn,
+        }
+    }
+
     fn how(&self) -> How {
         How { cut: self.cut && !self.separate, blend: self.blend }
     }
@@ -348,16 +399,16 @@ fn flips(symmetry: hani_core::Symmetry) -> Vec<hani_core::Flip> {
 /// The pieces of a gesture, and their mirrors, as solids.
 fn with_solids<R>(
     pieces: &[Piece],
-    source: Option<&(Volume, (Vec3, Vec3))>,
+    source: Option<&Ready>,
     flips: &[hani_core::Flip],
     then: impl FnOnce(&[&dyn Solid]) -> R,
 ) -> R {
     let lent: Vec<Lent<'_>> = pieces
         .iter()
         .filter_map(|piece| match (piece, source) {
-            (Piece::Lent(seat), Some((source, extent))) => Lent::on(
-                source,
-                *extent,
+            (Piece::Lent(seat), Some(source)) => Lent::on(
+                &source.volume,
+                source.extent,
                 seat.centre,
                 seat.frame.z_axis,
                 seat.frame.y_axis,
@@ -391,6 +442,8 @@ impl Hani {
     pub(super) fn take_up(&mut self, setup: Setup) {
         let what = match setup.what {
             Kind::Shape(form) => Insert::Shape(form),
+            Kind::Model(name) => Insert::Model(name),
+            Kind::Nothing => Insert::Nothing,
             Kind::Laid => Insert::Laid,
             Kind::Hung => Insert::Hung,
             Kind::Map(map) => Insert::Map(map),
@@ -432,12 +485,26 @@ impl Hani {
                         self.status = "that body is not in the document any more".to_string();
                         return;
                     };
-                    let Some(extent) = source.surface_bounds() else {
+                    let Some(ready) = Ready::of(source.duplicated(glam::IVec3::ZERO), false) else {
                         self.status = "that body has nothing in it to lend".to_string();
                         return;
                     };
-                    state.lent = Some((source.duplicated(glam::IVec3::ZERO), extent));
+                    state.lent = Some(Arc::new(ready));
                 }
+                // A model of an insert brush is made ready the first time
+                // it is taken up, from its exemplar, and one that cannot be
+                // is not taken up. See `app/models.rs`.
+                if let Insert::Model(name) = what {
+                    match super::models::ready(name, Fineness::Preview) {
+                        Ok(ready) => state.lent = Some(ready),
+                        Err(why) => {
+                            self.status = format!("{}: {why}", name.as_str());
+                            return;
+                        }
+                    }
+                }
+                // The insert brush it is one of. See `app/insert_brushes.rs`.
+                state.hold_group_for(what);
                 // A map is made a shape the first time it is taken up,
                 // and one that cannot be is not taken up.
                 if let Insert::Map(map) = what
@@ -454,9 +521,10 @@ impl Hani {
                 // amounts are put away, as they put each other away.
                 self.studio.put_away();
                 self.status = match what {
-                    Insert::Shape(_) | Insert::Body(_) | Insert::Map(_) => {
+                    Insert::Shape(_) | Insert::Body(_) | Insert::Map(_) | Insert::Model(_) => {
                         "press where it goes, drag to size and turn it".to_string()
                     }
+                    Insert::Nothing => "add a model to this insert brush".to_string(),
                     Insert::Laid => "drag along the model to lay a cable".to_string(),
                     Insert::Hung => "press at one end of the cable, drag to the other".to_string(),
                 };
@@ -512,6 +580,13 @@ impl Hani {
         let Some(what) = self.inserts.what else {
             return;
         };
+        // An insert brush with nothing in it has nothing to set down.
+        if what == Insert::Nothing {
+            if start {
+                self.status = "add a model to this insert brush first".to_string();
+            }
+            return;
+        }
         if start {
             // The shape placed by the last drag is done: joined now. See
             // `app/placed.rs`.
@@ -551,7 +626,7 @@ impl Hani {
             self.phases.count(|frame| frame.redone += 1);
         }
         match what {
-            Insert::Shape(_) | Insert::Body(_) | Insert::Map(_) => {
+            Insert::Shape(_) | Insert::Body(_) | Insert::Map(_) | Insert::Model(_) => {
                 // How far the pointer has gone from the press, in the plane
                 // of the surface there: as the stamp is sized.
                 let (origin, ray) = self.ray_through(pixel);
@@ -565,8 +640,9 @@ impl Hani {
                 // memory a shape that size took.
                 let size = drag.length().min(self.largest_insert_mm());
                 // Turned in the frame the surface gives it, which way up the
-                // panel says. See `app/insert_turn.rs`.
-                let turn = self.inserts.turn;
+                // panel says. See `app/insert_turn.rs`. A model of an insert
+                // brush stands on its own up. See `app/models.rs`.
+                let turn = self.inserts.standing();
                 let turned = |seat: Placed| Placed {
                     frame: super::insert_turn::turned(seat.frame, turn),
                     ..seat
@@ -641,6 +717,8 @@ impl Hani {
                 self.inserts.last = Some(here);
                 self.remesh_dirty();
             }
+            // Said and returned from above.
+            Insert::Nothing => {}
         }
     }
 
@@ -663,12 +741,12 @@ impl Hani {
             // Set down all at once, by `set_map`.
             Piece::Map(_) => {}
             Piece::Lent(seat) => {
-                let Some((source, extent)) = &state.lent else {
+                let Some(source) = &state.lent else {
                     return;
                 };
                 let lent = Lent::on(
-                    source,
-                    *extent,
+                    &source.volume,
+                    source.extent,
                     seat.centre,
                     seat.frame.z_axis,
                     seat.frame.y_axis,
@@ -687,7 +765,7 @@ impl Hani {
     fn preview_pieces(&mut self) {
         let flips = flips(self.framed_symmetry());
         let AddState { lent, pieces, preview, .. } = &mut self.inserts;
-        *preview = with_solids(pieces, lent.as_ref(), &flips, |solids| {
+        *preview = with_solids(pieces, lent.as_deref(), &flips, |solids| {
             super::insert_preview::coarse_mesh(solids)
         });
         self.refresh_overlay();
@@ -818,7 +896,7 @@ impl Hani {
         // What was previewed is set down now, once. See
         // `app/insert_preview.rs`.
         if !self.inserts.preview.is_empty()
-            || matches!(what, Insert::Shape(_) | Insert::Body(_) | Insert::Hung)
+            || matches!(what, Insert::Shape(_) | Insert::Body(_) | Insert::Model(_) | Insert::Hung)
         {
             self.inserts.preview.clear();
             self.refresh_overlay();
@@ -841,7 +919,7 @@ impl Hani {
         // own in a folder that joins it to the body in hand, to be moved and
         // then joined when done. See `app/placed.rs`.
         let placed = !self.inserts.separate
-            && matches!(what, Insert::Shape(_) | Insert::Body(_) | Insert::Hung);
+            && matches!(what, Insert::Shape(_) | Insert::Body(_) | Insert::Model(_) | Insert::Hung);
         if !self.inserts.separate && !placed {
             return;
         }
@@ -867,10 +945,33 @@ impl Hani {
         }
         let flips = flips(self.framed_symmetry());
         let voxel_size = self.doc.voxel_size();
+        // A model made from a mesh is set down made again from its
+        // exemplar at the size it was dragged to, one of its voxels to one
+        // of the document's; what the drag was shown with stays in hand for
+        // the next drag. See `app/models.rs`.
+        let exact = match (what, self.inserts.lent.as_ref()) {
+            (Insert::Model(name), Some(ready)) if ready.meshed => {
+                let half = pieces.iter().find_map(|piece| match piece {
+                    Piece::Lent(seat) => Some(seat.half),
+                    _ => None,
+                });
+                let made = half
+                    .filter(|half| *half > 0.0)
+                    .map(|half| super::models::ready(name, ready.fineness_for(half, voxel_size)));
+                match made {
+                    Some(Ok(made)) => Some(made),
+                    Some(Err(why)) => {
+                        self.status = format!("{}: {why}", name.as_str());
+                        return;
+                    }
+                    None => None,
+                }
+            }
+            _ => None,
+        };
+        let source = exact.as_deref().or(self.inserts.lent.as_deref());
         let made = stamped.unwrap_or_else(|| {
-            with_solids(&pieces, self.inserts.lent.as_ref(), &flips, |solids| {
-                solid::body(voxel_size, solids)
-            })
+            with_solids(&pieces, source, &flips, |solids| solid::body(voxel_size, solids))
         });
         if made.world_bounds().is_none() {
             self.status = "nothing was set down: drag further".to_string();
@@ -878,7 +979,8 @@ impl Hani {
         }
         let name = match what {
             Insert::Shape(form) => form.label().to_string(),
-            Insert::Body(_) => "Insert".to_string(),
+            Insert::Model(model) => model.as_str().to_string(),
+            Insert::Body(_) | Insert::Nothing => "Insert".to_string(),
             Insert::Laid | Insert::Hung => "Cable".to_string(),
             Insert::Map(map) => map.label().to_string(),
         };
@@ -910,6 +1012,8 @@ impl Hani {
     pub(super) fn adding_name(&self) -> Option<String> {
         Some(match self.inserts.what? {
             Insert::Shape(form) => format!("INSERT: {}", form.label().to_uppercase()),
+            Insert::Model(name) => format!("INSERT: {}", name.as_str().to_uppercase()),
+            Insert::Nothing => "INSERT".to_string(),
             Insert::Body(id) => {
                 let name = self.doc.node(id).map_or("a body", |node| node.name.as_str());
                 format!("INSERT: {}", name.to_uppercase())
@@ -1018,6 +1122,11 @@ impl Hani {
         if matches!(what, Insert::Map(_)) {
             return panel.into();
         }
+        // The insert brush's models to choose from, and adding and taking
+        // them out. See `app/insert_brushes.rs`.
+        if let Some(models) = self.models_block() {
+            panel = panel.push(models);
+        }
         // Which way up it goes on, and the surface it goes into. See
         // `app/insert_turn.rs`.
         if let Some(turn) = self.turn_block() {
@@ -1124,6 +1233,7 @@ impl Hani {
                 "Press, drag to size and turn; Ctrl or Alt turns it inside out"
             }
             (Insert::Hung, _) => "Press at one end, drag to the other",
+            (Insert::Nothing, _) => "Add a model to this insert brush",
             (_, true) => "Press where it goes, drag to size and turn it",
             (_, false) => "Press, drag to size and turn; Ctrl or Alt takes it out",
         })
@@ -1969,10 +2079,12 @@ mod tests {
         assert_eq!(app.status, "brush: Pipe");
         // A shape has no ends, and taking one up leaves the cable's ends
         // as they were for the next cable.
-        take(&mut app, "Knob");
+        // Knob, a ball held off by 0.8, went into Simple shapes with the
+        // other shapes (issue 218), whose middle is on the surface.
+        take(&mut app, "Simple shapes");
         assert_eq!(app.inserts.what, Some(Insert::Shape(Form::Ball)));
-        assert_eq!((app.inserts.start, app.inserts.lift), (End::Flange, 0.8));
-        assert_eq!(app.live_brush_name(), "KNOB");
+        assert_eq!((app.inserts.start, app.inserts.lift), (End::Flange, 0.0));
+        assert_eq!(app.live_brush_name(), "SIMPLE SHAPES");
         // An ordinary brush puts it away.
         take(&mut app, "Clay");
         assert!(!app.inserting());
@@ -1983,7 +2095,10 @@ mod tests {
         set(&mut app, AddMessage::LiftChanged(0.35));
         assert_eq!(app.live_brush_name(), "INSERT: BALL");
         set(&mut app, AddMessage::LiftChanged(0.0));
-        assert_eq!(app.live_brush_name(), "BALL");
+        assert_eq!(app.live_brush_name(), "SIMPLE SHAPES");
+        // With another of its shapes in hand, it is still that brush.
+        choose(&mut app, Insert::Shape(Form::Cone));
+        assert_eq!(app.live_brush_name(), "SIMPLE SHAPES");
 
         // Made by hand and kept: it comes back as it was made.
         choose(&mut app, Insert::Hung);

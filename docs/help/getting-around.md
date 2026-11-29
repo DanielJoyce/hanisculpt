@@ -42,12 +42,23 @@ Rest the pointer on a button to see what it does.
 - **On a touch screen**, one finger on the model is the tool and one finger
   off it turns the view; two fingers slide the view as they move and zoom it
   as they spread or pinch. A tap is a click.
-- **With a pen**, the tip is the left button, the lower button on the barrel
-  the right and the upper the middle: hold either and move to turn the view.
-  Pressing harder presses the brush harder, and the other end of the pen
-  turns the brush round, as **Ctrl** does. Leaning the pen leans the way a
-  brush pushes; a brush that levels, such as Clay or Flatten, takes no notice
-  of the lean. To move the window or change its size, use the mouse.
+- **With a pen**, the tip is the left button, and to start with the lower
+  button on the barrel is the right and the upper the middle: hold either and
+  move to turn the view. Pressing harder presses the brush harder, and the
+  other end of the pen turns the brush round, as **Ctrl** does. Leaning the
+  pen leans the way a brush pushes; a brush that levels, such as Clay or
+  Flatten, takes no notice of the lean. To move the window or change its
+  size, use the mouse.
+- **What the pen's buttons do** is set in **Edit, Preferences**, under PEN:
+  a row for each button, and for each of the tablet's own buttons that the
+  system reports. Each can be the right or the middle button, nothing, Undo,
+  Redo, Frame model, Reset view or Toggle symmetry, or *Smooth while held*
+  (as **Shift**) or *Carve or erase while held* (as **Ctrl**). The tablet's
+  buttons start as nothing. With Preferences open, pressing a button lights
+  its row, so you can see which is which, and does nothing else. A pen with a
+  third button shows its row once that button is pressed there. This works
+  where the pen is read from the compositor, under Wayland; elsewhere the
+  pen's buttons are the system's.
 - The **cube** in the corner shows which way you are looking. Click a face to
   look straight at it.
 - **F** frames the active body.
@@ -107,6 +118,11 @@ result at once. A folder inside a combining folder is a bracket, standing
 for its own result. Hover the **∪** chip to see the whole fold written out,
 as `((Body 1 − Hole) + Boss)`.
 
+The chip beside it, a rounded corner, brings up **Soft joins** at the top of
+the Inspector: a number for each row that joins, which rounds where it
+meets the rows above, from none to three voxels. Press the chip again to
+put them away.
+
 With the Transform tool up, press a folder's row to move, turn or scale
 everything in it at once with the gizmo; press a body's row to go back to
 moving that body alone.
@@ -127,6 +143,40 @@ that view sees it. Opacity, width, across, up and depth move it; *Flip*
 mirrors it; *Shown* hides it without losing it. The model is always drawn
 over the pictures, wherever they stand. *Floor* draws a grid under the
 lowest point of the model, a line every round number of millimetres.
+
+## Insert brushes
+
+An insert brush is a set of models with one of them in hand. *Simple
+shapes* comes with HaniSculpt and holds the ball, box, cylinder, cone and
+ring. With an insert brush in hand, ADD shows its models as a row of
+pictures, and so does the palette under the pointer (**b**): press one to
+have it in hand, and drag on the model to set it down.
+
+To make your own, open *+ Add a brush* on the palette, type a name such as
+"Gears", and press *New insert brush*. Then, with it in hand:
+
+- *Add body* keeps the shape of the active body as a model, without its
+  paint or its mask.
+- *Add file…* keeps an OBJ, STL, 3MF or HaniSculpt file as a model.
+- *Remove* takes the model in hand out of the brush. It stays in your
+  library, where another brush may use it.
+- The name under the row is the model in hand's: type a new one and press
+  Enter.
+
+A model goes on standing as it stood: its up out of the surface and its
+front the way you drag. A gear modelled lying flat on the print bed goes on
+flat against the model, and a bolt modelled standing stands out of it. The
+axis buttons under its picture turn it from there.
+
+A model is kept exactly as it came: the file itself, or for a body, its
+shape as a HaniSculpt file. Each time it is set down it is made from that,
+at the size you drag it to, so it never wears. A mesh file bigger than 64 MB,
+or a body bigger than 256 MB, is refused, and the status line says how big
+it was. A large mesh takes a few seconds to make ready the first time it is
+used. Your insert brushes are
+brush files like the others, and their models are in the library beside
+your pictures, so a brush works in every sculpt. In a browser they last
+until the page is closed.
 
 ## Inserts: which way up, and how deep
 

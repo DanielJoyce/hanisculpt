@@ -278,6 +278,42 @@ fn stroked(preset: &Preset) -> Volume {
                     pieces.push(Box::new(placed));
                 }
             }
+            // A model kept for an insert brush, lent as a body is, standing
+            // as it goes on. See `app/models.rs`.
+            Kind::Model(name) => {
+                let middle = Vec3::new(WIDTH as f32 * 0.5, HEIGHT as f32 * 0.5, 0.0);
+                let half = HEIGHT as f32 * 0.4;
+                // Seated as `app/adding.rs` seats it: a ball's seat, turned.
+                let seat =
+                    Placed::on(solid::Form::Ball, middle, Vec3::Z, Vec3::X, half, setup.lift).map(
+                        |seat| Placed {
+                            frame: super::insert_turn::turned(
+                                seat.frame,
+                                setup.turn * super::models::STANDING,
+                            ),
+                            ..seat
+                        },
+                    );
+                let ready = super::models::ready(name, super::models::Fineness::Preview).ok();
+                if let (Some(ready), Some(seat)) = (ready, seat) {
+                    let lent = solid::Lent::on(
+                        &ready.volume,
+                        ready.extent,
+                        seat.centre,
+                        seat.frame.z_axis,
+                        seat.frame.y_axis,
+                        seat.half,
+                        0.0,
+                    );
+                    if let Some(lent) = lent {
+                        volume.begin_stroke();
+                        join.add(&mut volume, &lent, how);
+                        drop(volume.end_stroke());
+                    }
+                }
+            }
+            // An insert brush with nothing in it yet: the slab.
+            Kind::Nothing => {}
             Kind::Laid | Kind::Body | Kind::Map(_) => {
                 let points: Vec<Vec3> =
                     every(&line(), thick).into_iter().map(|(at, _)| lifted(at, thick)).collect();
