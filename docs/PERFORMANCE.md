@@ -1110,8 +1110,8 @@ left as it was and no setting is added.
 The coordinator's condition, of round one: the first read of a ball over
 the whole body (0.3 s for the pooling's, 1.1 s for a 1 mm drybrush's) and
 the end of a sculpt stroke (0.4 s) are hitches a painter feels. Round two
-works the relief out only where it is read, a chunk of sixteen nodes (a
-brick at the least) at a time, each from the volume round it alone, and
+works the relief out only where it is read, a chunk of sixteen nodes (six
+bricks at the least) at a time, each from the volume round it alone, and
 keeps it. The instrument's second part:
 
 ```bash
@@ -1119,24 +1119,35 @@ HANI_SHAPE_ROUND_TWO=1 cargo run --release -p hani-core --example shape_costs
 ```
 
 On the figure at 0.1 mm, on the final tree of round two (the seam mended
-and the convexity read through its own small ball); **the build machine
-was at a load of 18 to 19 on its 12 threads** (other work shared it), so
-every number here is slower than the machine alone would give, by an
-amount this cannot say.
+and the convexity read through its own small ball). **The build machine
+was shared with other work throughout, at a load of 18 to 37 on its 12
+threads**, so every number here is slower than the machine alone would
+give, by an amount this cannot say, and two runs of the same build an
+hour apart differed by more than the changes between them: chunks of
+three bricks, at a load of 28 to 38, measured worse than both one and six.
 
-| What | Round one | Round two |
-|---|---|---|
-| A 1 mm drybrush's first stamp, never used | 1.1 s (the whole body's relief, 8 threads, load 6) | 1831 ms; later stamps 20 ms on average, 451 at most |
-| A 1.5 mm drybrush's first stamp | as above | 2933 ms; later 74 ms on average, 850 at most |
-| A 5 mm drybrush's first stamp | 0.15 s and more | 1373 ms; later 33 ms on average, 313 at most |
-| A sponge's, 1 / 1.5 / 5 mm | as the drybrush | 1612 / 2902 / 1556 ms; later 22 / 94 / 36 ms on average |
-| The first wash, on the head (465 bricks dirty) | the whole body, 447 ms | 6996 ms |
-| Then on all of it (576 bricks) | | 112 ms |
-| The end of a local sculpt stroke (four 5 mm stamps) over a wash | not measured (a ring round the body: 392 ms) | 3005, 2528, 2985 ms |
+| What | Round one | Round two, chunks of one brick (load 18) | Round two, chunks of six bricks (load 24), kept |
+|---|---|---|---|
+| A 1 mm drybrush's first stamp, never used | 1.1 s (the whole body's relief, 8 threads, load 6) | 1831 ms; later 20 on average | 4742 ms; later 1.4 on average |
+| A 1.5 mm drybrush's first stamp | as above | 2933 ms; later 74 | 3257 ms; later 22 |
+| A 5 mm drybrush's first stamp | 0.15 s and more | 1373 ms; later 33 | 696 ms; later 17 |
+| A sponge's, 1 / 1.5 / 5 mm | as the drybrush | 1612 / 2902 / 1556 ms | 2612 / 3758 / 647 ms |
+| The first wash, on the head (465 bricks dirty) | the whole body, 447 ms | 6996 ms | 1421 ms |
+| Then on all of it (576 bricks) | | 112 ms | 116 ms |
+| The end of a local sculpt stroke (four 5 mm stamps) over a wash | not measured (a ring round the body: 392 ms) | 3005, 2528, 2985 ms | 1115, 1007, 1213 ms |
+
+Round one's own instrument, on the final tree with chunks of one brick,
+at the same load: the whole relief for a 0.5 mm ball at 0.1 mm took 45 s
+on one thread and 16 s at best (round one: 5.6 and 1.1 s); for the 1 mm
+pooling ball 81 s and 10 s (round one: 1.3 and 0.3 s); the first put
+together of the whole stack 19.8 s (447 ms); the whole stack put together
+again 1115 ms on one thread (314 ms), the blended depth reading eight
+nodes where round one read the nearest; a sculpt stamp under a wash
+67.5 ms (16.7 ms).
 
 So it is not done, and is worse than round one: a first stamp costs more
-than round one's whole build of the same ball, and a stroke's end over a
-wash several times more. "Later stamps ... at most" is a stamp that walked
+than round one's whole build of the same ball, a stroke's end over a wash
+several times more, and a read of the depth about three times more. "Later stamps ... at most" is a stamp that walked
 into chunks not yet worked out.
 
 What costs is the chunks' margins. Each chunk is worked out from the

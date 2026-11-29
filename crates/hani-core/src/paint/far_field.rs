@@ -207,12 +207,14 @@ pub(crate) struct FarField {
 /// a closing are worked out a chunk at a time, each from the volume round
 /// it alone, so a chunk carries a margin of the ball's reach worked out
 /// with it and thrown away: a chunk of so many nodes keeps that margin in
-/// proportion. Measured on the figure at a tenth of a millimetre, a chunk
-/// of two bricks (3.2 mm) took 1.6 s to work out what a 1 mm drybrush's
-/// first stamp reads and one of one brick 0.85 s, where a 5 mm drybrush's
-/// took 2.2 and 4.8 s.
+/// proportion. Measured on the figure at a tenth of a millimetre, on a
+/// machine shared with other work (`docs/PERFORMANCE.md`, the rolling
+/// ball, round two): with chunks of one brick a first wash on the head
+/// took 7.0 s and a local sculpt stroke's end 2.5 to 3.0 s; of six bricks,
+/// 1.4 s and 1.0 to 1.2 s, the first stamp of a small brush dearer (4.7 s
+/// against 1.8 for a 1 mm drybrush) and of a large one cheaper.
 const CHUNK_NODES: f32 = 16.0;
-const CHUNK_BRICKS: f32 = 1.0;
+const CHUNK_BRICKS: f32 = 6.0;
 
 /// The chunks, of `chunk_mm` along an edge, that meet `region`.
 fn chunks_meeting(region: Region, chunk_mm: f32) -> impl Iterator<Item = IVec3> {
