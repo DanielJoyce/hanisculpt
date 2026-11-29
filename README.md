@@ -435,7 +435,8 @@ true of it too, and what it adds is this.
   one solid, read top to bottom: the first the base, each after it added,
   cut or kept by the chip on its row, a nested folder a bracket. The result
   is drawn live, the rows that cut drawn see-through while you work on them,
-  and *Bake* collapses the folder into one body. See
+  a chip on the folder brings up the soft join of each of its rows, and
+  *Bake* collapses the folder into one body. See
   [`docs/BOOLEANS.md`](docs/BOOLEANS.md).
 - **Shell and extract.** *Shell* in FORM hollows a body to a wall of the
   thickness asked, its surface the outside of the wall, for a print that
@@ -627,9 +628,10 @@ true of it too, and what it adds is this.
   In Sculpt a shape is placed beside the body it was set down on, in a
   folder that combines them, so it can still be moved with the Transform
   tool, and is joined into the body when you set down the next or choose
-  another brush; in Transform it is a body of its own. Ctrl takes the
-  shape out: a socket, a groove. *Soft join* is the fillet where it meets
-  the body, from none to three voxels wide.
+  another brush; in Transform it is a body of its own. Ctrl or Alt takes
+  the shape out, at once: a socket, a groove. *Soft join* is the fillet
+  where it meets the body, from none to three voxels wide, and leaves the
+  rest of the body exactly as it was.
   They are brushes on the palette like the rest, and one you set up
   yourself can be kept under a name.
 - **Vector displacement brushes.** A stamp that can lean over itself,
