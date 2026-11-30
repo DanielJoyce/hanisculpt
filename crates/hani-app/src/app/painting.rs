@@ -51,6 +51,12 @@ pub(super) struct PaintingState {
     /// changed since. What a decal's slot takes with the colour
     /// (`app/decal_slots.rs`); a brush lays metal by its layer's.
     pub metal: super::layers::Metal,
+    /// Whether the paint in hand is a varnish, its finish COATS' own
+    /// (`coats.varnish`): one of the rack taken up, or a Varnish layer
+    /// chosen, and no colour chosen since. Kept while erasing, so that the
+    /// varnish is in hand again when Paint is chosen (issue 240, found in
+    /// review: it was dropped). See `app/layers.rs`.
+    pub varnish: bool,
     pub opacity: f32,
     /// The way of painting last chosen. What the panel shows lit, and what
     /// the brush is, is [`Hani::mode_in_hand`], which follows the layer.
@@ -93,6 +99,7 @@ impl Default for PaintingState {
         Self {
             colour: FIRST_COLOUR,
             metal: super::layers::Metal::No,
+            varnish: false,
             opacity: 1.0,
             mode: PaintMode::default(),
             picking: false,
@@ -147,12 +154,14 @@ impl Hani {
             PaintingMessage::Colour(colour) => {
                 self.painting.colour = colour;
                 self.painting.metal = super::layers::Metal::No;
+                self.colour_taken();
             }
             PaintingMessage::Channel(channel, level) => {
                 if let Some(slot) = self.painting.colour.get_mut(channel) {
                     *slot = level;
                 }
                 self.painting.metal = super::layers::Metal::No;
+                self.colour_taken();
             }
             PaintingMessage::Opacity(opacity) => {
                 self.painting.opacity = opacity.clamp(*OPACITY_RANGE.start(), *OPACITY_RANGE.end());
@@ -175,9 +184,15 @@ impl Hani {
                 {
                     self.touch.kind = PaintTouch::Loaded;
                 }
-                // The layer follows the brush: see `app/layers.rs`.
+                // The layer follows the brush: see `app/layers.rs`. A varnish
+                // in hand wants a Varnish layer, as when it was taken up.
                 self.painting.mode = mode;
-                self.suit_the_layer_to_the_brush(None, None);
+                if mode == PaintMode::Paint && self.painting.varnish {
+                    self.suit_the_layer_for_a_varnish();
+                } else {
+                    self.suit_the_layer_to_the_brush(None, None);
+                }
+                self.varnish_left_or_kept();
             }
             PaintingMessage::FillLike(levels) => self.painting.fill_like = levels,
             PaintingMessage::PickArmed => self.painting.picking = !self.painting.picking,
@@ -272,6 +287,7 @@ impl Hani {
         self.touch.kind = touch;
         self.painting.mode = self.mode_in_hand();
         self.suit_the_layer_to_the_brush(None, None);
+        self.varnish_left_or_kept();
     }
 
     /// Take the colour of the paint at `point`.
@@ -288,6 +304,7 @@ impl Hani {
         self.painting.metal = super::layers::Metal::No;
         self.status =
             format!("took the colour {} {} {} from the model", paint[0], paint[1], paint[2]);
+        self.colour_taken();
     }
 
     /// Lay one stamp of the stroke in colour. `coat` is the stroke's own
@@ -433,23 +450,46 @@ impl Hani {
                 ))
             });
 
+        // On a Varnish layer a stroke lays the varnish's finish and not
+        // this colour: what is in hand says so (issue 240, found in review).
+        let varnish = self.lays_a_finish().then_some(painting.coats.varnish);
+        let swatch: Element<'_, Message> = match varnish {
+            Some(finish) => iced::widget::image(super::paint_preview::of_paint(
+                colour,
+                crate::paint_index::Kind::Varnish,
+                false,
+                finish,
+                18,
+                painting.pooling,
+            ))
+            .width(28)
+            .height(18)
+            .into(),
+            None => container(text(""))
+                .width(28)
+                .height(18)
+                .style(theme::swatch(swatch_colour(colour)))
+                .into(),
+        };
         // The button is as wide as the row will let it be and no wider: at
         // its own width, beside three three-digit numbers, its label broke
         // onto a second line. Seen on a screen.
         let in_hand = row![
             crate::ui::tip(
-                button(
-                    container(text(""))
-                        .width(28)
-                        .height(18)
-                        .style(theme::swatch(swatch_colour(colour))),
-                )
-                .padding(2)
-                .style(theme::tool_button)
-                .on_press(Message::Designer(crate::message::DesignerMessage::New)),
-                "New paint from this colour",
+                button(swatch)
+                    .padding(2)
+                    .style(theme::tool_button)
+                    .on_press(Message::Designer(crate::message::DesignerMessage::New)),
+                if varnish.is_some() {
+                    "Varnish in hand, on a Varnish layer; New paint from the colour"
+                } else {
+                    "New paint from this colour"
+                },
             ),
-            reading(format!("{:3} {:3} {:3}", colour[0], colour[1], colour[2])),
+            reading(match varnish {
+                Some(finish) => format!("{} varnish", finish.label()),
+                None => format!("{:3} {:3} {:3}", colour[0], colour[1], colour[2]),
+            }),
             crate::ui::tip(
                 button(text("Pick from model").size(theme::LABEL_SIZE))
                     .width(Length::Fill)

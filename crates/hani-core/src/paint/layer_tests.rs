@@ -134,7 +134,7 @@ fn a_change_to_the_stack_undoes() {
     let body = doc.active();
     let before = doc.volume(body).expect("a body").layer_state();
     let mut history = History::new(1 << 30);
-    doc.volume_mut(body).expect("a body").flatten_layers();
+    doc.volume_mut(body).expect("a body").flatten_layers().expect("room");
     assert_eq!(doc.volume(body).expect("a body").layers().len(), 1);
     history.push(Entry::new(vec![Change::Layers { body, state: Box::new(before.clone()) }]));
     history.undo(&mut doc, &[true]);
@@ -172,7 +172,7 @@ fn a_stack_is_saved_with_the_document() {
     assert_eq!(body.paint().at(ON), seen);
 
     // And a document flattened back to one plain layer writes no section.
-    doc.volume_mut(doc.active()).expect("a body").flatten_layers();
+    doc.volume_mut(doc.active()).expect("a body").flatten_layers().expect("room");
     let mut plain = Vec::new();
     write(&mut plain, &doc, &ProjectState::default()).expect("writing to memory");
     assert!(!plain.windows(8).any(|window| window == super::layer_file::TAG));
@@ -237,14 +237,14 @@ proptest! {
                 }
                 Step::Delete(at) => volume.delete_layer(at % len),
                 Step::Reorder(from, to) => volume.reorder_layer(from % len, to % len),
-                Step::MergeDown(at) => volume.merge_layer_down(at % len),
+                Step::MergeDown(at) => drop(volume.merge_layer_down(at % len)),
                 Step::Activate(at) => volume.set_active_layer(at % len),
                 Step::Opacity(at, opacity) => {
                     let meta = volume.layers().metas()[at % len].clone();
                     volume.set_layer_meta(at % len, LayerMeta { opacity: f32::from(opacity) / 255.0, ..meta });
                 }
                 Step::Paint(value) => coat(&mut volume, [value, 255 - value, 9, value.max(1)]),
-                Step::Flatten => volume.flatten_layers(),
+                Step::Flatten => drop(volume.flatten_layers()),
             }
             let layers = volume.layers();
             prop_assert!((1..=super::layers::MAX_LAYERS).contains(&layers.len()));
@@ -327,7 +327,7 @@ proptest! {
             prop_assert_eq!(&again, &seen, "up and back down changed what is seen");
         }
 
-        volume.flatten_layers();
+        volume.flatten_layers().expect("room");
         drained(&mut volume);
         prop_assert!(volume.layers().is_plain());
         let flat: Vec<Rgba> = cells.iter().map(|cell| volume.display_paint().at(*cell)).collect();
@@ -647,4 +647,580 @@ fn a_contrast_is_dark_in_the_fold_pale_on_the_ridge_and_between_on_the_run() {
     // 259, 216, 186, 163 and 141 toward the fold).
     let between = run.iter().filter(|t| **t < ridge - 10.0 && **t > fold + 10.0).count();
     assert!(between >= 4, "the run from ridge {ridge} to fold {fold} read {run:?}");
+}
+
+/// A layer of any kind a flatten keeps exactly where the surface is flat:
+/// a plain blend, metal or not, chrome or not, or a varnish of a finish
+/// that is not a metal.
+fn any_layer() -> impl Strategy<Value = (Blend, bool, bool, u8, Rgba)> {
+    let paint =
+        (flat_blend(), any::<bool>(), any::<bool>(), 1u8..=255, any::<[u8; 3]>(), 1u8..=255)
+            .prop_map(|(blend, metal, chrome, opacity, [r, g, b], a)| {
+                (blend, metal, chrome, opacity, [r, g, b, a])
+            });
+    let varnish = (1u8..=3, 1u8..=255, 1u8..=255)
+        .prop_map(|(code, opacity, a)| (Blend::Varnish, false, false, opacity, [code, 0, 0, a]));
+    prop_oneof![3 => paint, 1 => varnish]
+}
+
+type Look = (Rgba, crate::paint::finish::FinishAmounts);
+
+/// The colour and the finish at each of `cells`.
+fn seen_at(volume: &Volume, cells: &[IVec3]) -> Vec<Look> {
+    cells.iter().map(|cell| (volume.display_paint().at(*cell), volume.finish_at(*cell))).collect()
+}
+
+/// Whether two looks of a cell are the same to a level or two: the colour
+/// to the level, its coverage to one, each amount of the finish to two and
+/// a half, and the coat's roughness to five where there is a fifth of a
+/// coat or more for it to mean anything. Each amount is a byte, and a
+/// flatten shares a voxel's out over up to three layers of bytes.
+fn looks_the_same((colour, finish): Look, (was_colour, was): Look) -> bool {
+    let near = |a: f32, b: f32, levels: f32| (a - b).abs() <= levels / 255.0;
+    colour[..3] == was_colour[..3]
+        && colour[3].abs_diff(was_colour[3]) <= 1
+        && near(finish.metal, was.metal, 2.5)
+        && near(finish.flake, was.flake, 2.5)
+        && near(finish.coat, was.coat, 2.5)
+        && (was.coat < 0.2 || near(finish.coat_roughness, was.coat_roughness, 5.0))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
+
+    /// Issue 240: "Flatten layers removes most of the metallic effect". A
+    /// stack of any plain layers, metal or chrome or neither, and varnishes,
+    /// flattened, looks as it did at every cell of the surface: its colour,
+    /// and its metal, its flakes and its varnish. A stack with no metal
+    /// flattens to no metal layer.
+    #[test]
+    fn flattening_keeps_what_is_seen(layers in proptest::collection::vec(any_layer(), 1..6)) {
+        let mut volume = ball();
+        for (index, (blend, metal, chrome, opacity, rgba)) in layers.iter().enumerate() {
+            if index > 0 {
+                volume.add_layer("Layer", *blend).expect("room");
+            }
+            let meta = volume.layers().metas()[index].clone();
+            volume.set_layer_meta(index, LayerMeta {
+                blend: *blend,
+                metal: *metal,
+                chrome: *chrome,
+                opacity: f32::from(*opacity) / 255.0,
+                ..meta
+            });
+            coat(&mut volume, *rgba);
+        }
+        drained(&mut volume);
+        let cells = shell(&volume);
+        let before = seen_at(&volume, &cells);
+
+        volume.flatten_layers().expect("room");
+        drained(&mut volume);
+        let after = seen_at(&volume, &cells);
+        for ((now, was), cell) in after.into_iter().zip(before).zip(&cells) {
+            prop_assert!(looks_the_same(now, was), "at {:?}: {:?} was {:?}", cell, now, was);
+        }
+        let metas = volume.layers().metas();
+        prop_assert!(metas.len() <= super::layers::MAX_LAYERS);
+        let metal = layers.iter().any(|(blend, metal, _, _, _)| *metal && *blend != Blend::Varnish);
+        if !metal {
+            prop_assert!(metas.iter().all(|meta| !meta.metal), "{:?}", metas);
+        }
+    }
+}
+
+/// The maintainer's horn: gold metallic paint over a red base, a shade
+/// multiplied over the gold, and a gloss varnish over all of it.
+/// Flattened, it is the paint, its metal on a metal layer, and the varnish
+/// as it was, and every cell looks as it did; until issue 240 the gold was
+/// plain paint after a flatten, its finish only the varnish's.
+#[test]
+fn a_flattened_metallic_stays_metallic() {
+    use crate::paint::Finish;
+    let mut volume = ball();
+    coat(&mut volume, RED);
+    volume.add_layer("Gold", Blend::Normal).expect("room");
+    let meta = volume.layers().metas()[1].clone();
+    volume.set_layer_meta(1, LayerMeta { metal: true, ..meta });
+    coat(&mut volume, [200, 160, 40, 230]);
+    volume.add_layer("Shade", Blend::Multiply).expect("room");
+    coat(&mut volume, [150, 120, 90, 120]);
+    volume.add_layer("Varnish: Gloss", Blend::Varnish).expect("room");
+    coat(&mut volume, [Finish::Gloss.code(), 0, 0, 255]);
+    drained(&mut volume);
+    let cells = shell(&volume);
+    let before = seen_at(&volume, &cells);
+    assert!(before.iter().all(|(_, finish)| finish.metal > 0.85), "the fixture is not metal");
+
+    volume.flatten_layers().expect("room");
+    drained(&mut volume);
+    let metas = volume.layers().metas();
+    let names: Vec<&str> = metas.iter().map(|meta| meta.name.as_str()).collect();
+    assert_eq!(names, ["Paint", "Metal", "Varnish: Gloss"]);
+    assert!(metas[1].metal && !metas[1].chrome);
+    assert_eq!(metas[2].blend, Blend::Varnish);
+    for ((now, was), cell) in seen_at(&volume, &cells).into_iter().zip(before).zip(&cells) {
+        assert!(looks_the_same(now, was), "at {cell}: {now:?} was {was:?}");
+    }
+}
+
+/// A varnish with paint laid over it after: the paint covers the coat
+/// where it lies, which the varnish kept as it was over a flattened stack
+/// would not, so the coat is put together again on two varnish layers.
+/// Chrome half over a metallic keeps both, on a metal layer and a chrome
+/// one.
+#[test]
+fn a_varnish_painted_over_and_chrome_over_a_metallic_flatten_as_they_were() {
+    use crate::paint::Finish;
+    let mut volume = ball();
+    coat(&mut volume, RED);
+    let metal = |volume: &mut Volume, chrome: bool| {
+        let at = volume.layers().active();
+        let meta = volume.layers().metas()[at].clone();
+        volume.set_layer_meta(at, LayerMeta { metal: true, chrome, ..meta });
+    };
+    volume.add_layer("Silver", Blend::Normal).expect("room");
+    metal(&mut volume, false);
+    coat(&mut volume, [200, 200, 205, 255]);
+    volume.add_layer("Chrome", Blend::Normal).expect("room");
+    metal(&mut volume, true);
+    coat(&mut volume, [200, 200, 205, 128]);
+    volume.add_layer("Matte", Blend::Varnish).expect("room");
+    coat(&mut volume, [Finish::Matte.code(), 0, 0, 255]);
+    volume.add_layer("Gloss", Blend::Varnish).expect("room");
+    coat(&mut volume, [Finish::Gloss.code(), 0, 0, 150]);
+    volume.add_layer("Over", Blend::Normal).expect("room");
+    coat(&mut volume, BLUE);
+    drained(&mut volume);
+    let cells = shell(&volume);
+    let before = seen_at(&volume, &cells);
+
+    volume.flatten_layers().expect("room");
+    drained(&mut volume);
+    let metas = volume.layers().metas();
+    let names: Vec<&str> = metas.iter().map(|meta| meta.name.as_str()).collect();
+    assert_eq!(names, ["Paint", "Metal", "Chrome", "Varnish", "Varnish 2"]);
+    for ((now, was), cell) in seen_at(&volume, &cells).into_iter().zip(before).zip(&cells) {
+        assert!(looks_the_same(now, was), "at {cell}: {now:?} was {was:?}");
+    }
+
+    // Found in review: merging the flatten's layers down lost the metal,
+    // the Metal onto the Paint going plain and the Chrome onto the Metal
+    // turning to flakes. A layer holds one finish: each is refused, and
+    // the stack and what is seen stay as they were.
+    let flat = volume.layers().metas();
+    let seen = seen_at(&volume, &cells);
+    for index in [1, 2] {
+        let refused = volume.merge_layer_down(index);
+        assert_eq!(refused, Err(super::layers::MergeRefused::Finishes), "layer {index}");
+        assert_eq!(volume.layers().metas(), flat, "a refused merge changed the stack");
+    }
+    drained(&mut volume);
+    assert_eq!(seen_at(&volume, &cells), seen, "a refused merge changed what is seen");
+    assert_eq!(volume.merge_layer_down(4), Err(super::layers::MergeRefused::Varnish));
+}
+
+/// A merge down of two layers of one finish is one layer of it; with one
+/// of the two empty, the merged layer takes the finish of the one that has
+/// paint, metal onto an empty plain layer staying metal.
+#[test]
+fn a_merge_keeps_the_finish_of_the_paint_it_holds() {
+    use crate::paint::Finish;
+    use crate::paint::finish::FinishAmounts;
+    let mut volume = ball();
+    volume.add_layer("Gold", Blend::Normal).expect("room");
+    let meta = volume.layers().metas()[1].clone();
+    volume.set_layer_meta(1, LayerMeta { metal: true, ..meta });
+    coat(&mut volume, [200, 160, 40, 255]);
+    // The plain layer under it is empty.
+    assert_eq!(volume.merge_layer_down(1), Ok(super::layers::Merged::Whole));
+    drained(&mut volume);
+    let metas = volume.layers().metas();
+    assert_eq!(metas.len(), 1);
+    assert!(metas[0].metal, "metal merged onto an empty layer went plain");
+    assert_eq!(volume.finish_at(ON), FinishAmounts::pure(Finish::Metallic));
+    // Two metal layers of one finish merge.
+    volume.add_layer("More gold", Blend::Normal).expect("room");
+    let meta = volume.layers().metas()[1].clone();
+    volume.set_layer_meta(1, LayerMeta { metal: true, ..meta });
+    coat(&mut volume, [210, 170, 50, 128]);
+    assert_eq!(volume.merge_layer_down(1), Ok(super::layers::Merged::Whole));
+    assert!(volume.layers().metas()[0].metal);
+}
+
+/// What a flatten costs, in release, against what main's cost: main's put
+/// the colour together (`merge_fields`, what it did) and copied the
+/// varnishes; this puts the finish together too and shares it out. On the
+/// application's default body (a ball of 30 mm radius at 0.25
+/// mm) and on a stand-in for a 30 mm figure at 0.1 mm (a ball 30 mm
+/// across), each with four layers: a red coat, a gold metal over it, half a
+/// coat of glaze, and a gloss varnish over all. The median of five.
+///
+/// `cargo test --release -p hani-core what_a_flatten_costs -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore = "a measurement, not a claim: run by hand, in release"]
+fn what_a_flatten_costs() {
+    use crate::paint::Finish;
+    use std::time::Instant;
+    for (name, voxel, radius) in [("the default body", 0.25, 30.0), ("a 30 mm figure", 0.1, 15.0)] {
+        let mut volume = Volume::new(voxel);
+        volume.seed_sphere(Vec3::ZERO, radius);
+        let reach = (radius / voxel) as i32 + 8;
+        let paint = |volume: &mut Volume, rgba: Rgba| {
+            volume.edit_paint(IVec3::splat(-reach), IVec3::splat(reach), |_, _, _, _| rgba);
+        };
+        paint(&mut volume, RED);
+        let layers: [(Blend, bool, Rgba); 3] = [
+            (Blend::Normal, true, [200, 160, 40, 255]),
+            (Blend::Glaze, false, [20, 40, 210, 128]),
+            (Blend::Varnish, false, [Finish::Gloss.code(), 0, 0, 255]),
+        ];
+        for (index, (blend, metal, rgba)) in layers.iter().enumerate() {
+            volume.add_layer("Layer", *blend).expect("room");
+            let meta = volume.layers().metas()[index + 1].clone();
+            volume.set_layer_meta(index + 1, LayerMeta { metal: *metal, ..meta });
+            paint(&mut volume, *rgba);
+        }
+        drained(&mut volume);
+        let bricks = volume.layer_fields()[0].bricks().len();
+        let median = |mut times: Vec<f64>| {
+            times.sort_by(f64::total_cmp);
+            times[times.len() / 2]
+        };
+        let main: Vec<f64> = (0..5)
+            .map(|_| {
+                let stack = volume.layer_stack();
+                let metas: Vec<LayerMeta> = stack.iter().map(|(meta, _)| meta.clone()).collect();
+                let fields: Vec<&PaintField> = stack.iter().map(|(_, field)| *field).collect();
+                let start = Instant::now();
+                let flat = super::layers::merge_fields(&metas, &fields);
+                let kept: Vec<PaintField> = metas
+                    .iter()
+                    .zip(&fields)
+                    .filter(|(meta, _)| meta.blend == Blend::Varnish)
+                    .map(|(_, field)| (*field).clone())
+                    .collect();
+                let took = start.elapsed().as_secs_f64() * 1000.0;
+                drop((flat, kept));
+                took
+            })
+            .collect();
+        let stack = volume.layer_state();
+        let now: Vec<f64> = (0..5)
+            .map(|_| {
+                volume.restore_layers(stack.clone());
+                drained(&mut volume);
+                let start = Instant::now();
+                volume.flatten_layers().expect("room");
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        eprintln!(
+            "{name}, {bricks} bricks of paint: main's flatten {:.1} ms, this one {:.1} ms",
+            median(main),
+            median(now)
+        );
+    }
+}
+
+/// Found in review: a flatten that needed more layers than a body holds
+/// left hidden varnishes out without a word. Now it is refused, and the
+/// stack is left as it was: a metal under fifteen hidden varnishes would
+/// need seventeen, the paint, its metal and the fifteen.
+#[test]
+fn a_flatten_past_the_limit_is_refused_and_drops_nothing() {
+    use crate::paint::Finish;
+    let mut volume = ball();
+    let meta = volume.layers().metas()[0].clone();
+    volume.set_layer_meta(0, LayerMeta { metal: true, ..meta });
+    coat(&mut volume, [200, 160, 40, 255]);
+    for _ in 0..15 {
+        volume.add_layer("Hidden", Blend::Varnish).expect("room");
+        coat(&mut volume, [Finish::Matte.code(), 0, 0, 255]);
+        let at = volume.layers().active();
+        let meta = volume.layers().metas()[at].clone();
+        volume.set_layer_meta(at, LayerMeta { visible: false, ..meta });
+    }
+    assert_eq!(volume.layers().len(), super::layers::MAX_LAYERS);
+    let before = volume.layer_state();
+    let refused = volume.flatten_layers();
+    assert_eq!(refused, Err(super::flatten::TooManyLayers(17)));
+    assert_eq!(volume.layers().metas(), before.metas, "a refused flatten changed the stack");
+    for (field, was) in volume.layer_fields().iter().zip(&before.fields) {
+        assert!(same(field, was), "a refused flatten changed a layer's paint");
+    }
+}
+
+/// What a merge down of two layers that both hold paint gives, by their
+/// finishes and blends, as the help page says it: the merged layer's
+/// metal and chrome, or why it is refused. Written out apart from
+/// `Layers::merge_down`, which the test holds to it.
+fn merge_rule(
+    lower: (Blend, bool, bool),
+    upper: (Blend, bool, bool),
+) -> Result<(bool, bool), super::layers::MergeRefused> {
+    use super::layers::MergeRefused;
+    let finish = |(_, metal, chrome): (Blend, bool, bool)| (metal, metal && chrome);
+    if lower.0 == Blend::Varnish || upper.0 == Blend::Varnish {
+        return Err(MergeRefused::Varnish);
+    }
+    if finish(lower) == finish(upper) {
+        return Ok(finish(lower));
+    }
+    // A plain tint onto a metal or a chrome: the metal through the tint.
+    if !upper.1 && upper.0 != Blend::Normal && lower.1 {
+        return Ok(finish(lower));
+    }
+    Err(MergeRefused::Finishes)
+}
+
+/// Found in review: the first round's merge refused every pair of finishes
+/// that differ, and so refused what main merged rightly, a glaze or a wash
+/// over a metal, which is the metal seen through a tint. Over every pair
+/// of finish (plain, metal, chrome) and blend, both holding paint where
+/// the other does: the merged layer's finish, or the refusal, is the
+/// rule's; a refused merge leaves the stack as it was.
+#[test]
+fn a_merge_down_over_every_pair_of_finish_and_blend_is_the_rules() {
+    let finishes = [(false, false), (true, false), (true, true)];
+    let mut merged = 0;
+    let mut refused = 0;
+    for lower_blend in Blend::ALL {
+        for upper_blend in Blend::ALL {
+            for (lower_metal, lower_chrome) in finishes {
+                for (upper_metal, upper_chrome) in finishes {
+                    // A varnish layer is never metal.
+                    if (lower_blend == Blend::Varnish && lower_metal)
+                        || (upper_blend == Blend::Varnish && upper_metal)
+                    {
+                        continue;
+                    }
+                    let lower = (lower_blend, lower_metal, lower_chrome);
+                    let upper = (upper_blend, upper_metal, upper_chrome);
+                    let mut volume = ball();
+                    let meta = volume.layers().metas()[0].clone();
+                    let set = LayerMeta {
+                        blend: lower_blend,
+                        metal: lower_metal,
+                        chrome: lower_chrome,
+                        ..meta
+                    };
+                    volume.set_layer_meta(0, set);
+                    coat(&mut volume, [200, 160, 40, 255]);
+                    volume.add_layer("Upper", upper_blend).expect("room");
+                    let meta = volume.layers().metas()[1].clone();
+                    let set = LayerMeta { metal: upper_metal, chrome: upper_chrome, ..meta };
+                    volume.set_layer_meta(1, set);
+                    coat(&mut volume, [3, 40, 120, 160]);
+                    let before = volume.layers().metas();
+                    let got = volume.merge_layer_down(1);
+                    match merge_rule(lower, upper) {
+                        Ok((metal, chrome)) => {
+                            let whole = Ok(super::layers::Merged::Whole);
+                            assert_eq!(got, whole, "{lower:?} under {upper:?}");
+                            let after = &volume.layers().metas()[0];
+                            let finish = (after.metal, after.chrome);
+                            assert_eq!(finish, (metal, chrome), "{lower:?} under {upper:?}");
+                            merged += 1;
+                        }
+                        Err(why) => {
+                            assert_eq!(got, Err(why), "{lower:?} under {upper:?}");
+                            assert_eq!(
+                                volume.layers().metas(),
+                                before,
+                                "a refused merge changed it"
+                            );
+                            refused += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("{merged} pairs merge and {refused} are refused");
+    assert!(merged > 0 && refused > 0);
+}
+
+/// A tint over a metal merges into it where the metal under it is whole,
+/// and what lies past it, or over its feathered edge, stays on the tint's
+/// own layer: nothing is lost (found in the third review: a tint one voxel
+/// past its metal, at a 255th, was refused, and a real glaze or wash
+/// always strays). A layer that is not seen, hidden or at no opacity, is
+/// refused if it holds paint, which a merge would throw away, and merges
+/// away if it holds none (found in the same review: a metal at no opacity
+/// merged and its paint was gone; an empty hidden layer was refused).
+#[test]
+fn a_tint_past_its_metal_stays_and_an_unseen_layer_with_paint_does_not_merge() {
+    use super::layers::{MergeRefused, Merged};
+    let metal_under = |tint_from: i32| {
+        let mut volume = ball();
+        let meta = volume.layers().metas()[0].clone();
+        volume.set_layer_meta(0, LayerMeta { metal: true, ..meta });
+        let gold = |_, _, _, _| [200, 160, 40, 255];
+        volume.edit_paint(IVec3::new(0, -20, -20), IVec3::splat(20), gold);
+        volume.add_layer("Glaze", Blend::Glaze).expect("room");
+        let blue = |_, _, _, _| [20, 40, 210, 128];
+        volume.edit_paint(IVec3::new(tint_from, -20, -20), IVec3::splat(20), blue);
+        volume
+    };
+    let mut within = metal_under(4);
+    assert_eq!(within.merge_layer_down(1), Ok(Merged::Whole));
+    assert_eq!(within.layers().len(), 1);
+    assert!(within.layers().metas()[0].metal);
+
+    // The reviewer's case: one voxel past the metal, at a 255th.
+    let mut faint = metal_under(0);
+    let strip = |_, _, _, _| [20, 40, 210, 1];
+    faint.edit_paint(IVec3::new(-1, -20, -20), IVec3::new(-1, 20, 20), strip);
+    assert_eq!(faint.merge_layer_down(1), Ok(Merged::TintKept));
+    let fields = faint.layer_fields();
+    assert_eq!(fields.len(), 2);
+    assert!(faint.layers().metas()[0].metal);
+    let kept: Vec<IVec3> =
+        shell(&faint).into_iter().filter(|cell| fields[1].at(*cell)[3] != 0).collect();
+    assert!(!kept.is_empty() && kept.iter().all(|cell| cell.x == -1), "{kept:?}");
+
+    let mut past = metal_under(-20);
+    assert_eq!(past.merge_layer_down(1), Ok(Merged::TintKept));
+    let fields = past.layer_fields();
+    assert!(shell(&past).iter().all(|cell| fields[1].at(*cell)[3] == 0 || cell.x < 0));
+
+    for unseen in [
+        LayerMeta { visible: false, ..LayerMeta::plain(0, "") },
+        LayerMeta { opacity: 0.0, ..LayerMeta::plain(0, "") },
+    ] {
+        let mut volume = metal_under(4);
+        let meta = volume.layers().metas()[1].clone();
+        let set = LayerMeta { visible: unseen.visible, opacity: unseen.opacity, ..meta };
+        volume.set_layer_meta(1, set);
+        assert_eq!(volume.merge_layer_down(1), Err(MergeRefused::Unseen));
+        assert_eq!(volume.layers().len(), 2, "a layer not seen lost its paint");
+        // Not seen and empty: it merges away.
+        let mut volume = ball();
+        coat(&mut volume, RED);
+        volume.add_layer("Empty", Blend::Normal).expect("room");
+        let meta = volume.layers().metas()[1].clone();
+        let set = LayerMeta { visible: unseen.visible, opacity: unseen.opacity, ..meta };
+        volume.set_layer_meta(1, set);
+        assert_eq!(volume.merge_layer_down(1), Ok(Merged::Whole));
+        assert_eq!(volume.layers().len(), 1);
+    }
+}
+
+/// Found in the third review: the merge test held the code's branches to
+/// themselves, on whole layers, and never asked what a merge is for, that
+/// what is seen is what was seen. Over every pair of finish and blend that
+/// merges, on layers of uneven coverage, the upper straying past the lower
+/// and the lower feathered at its edge: at every cell of the surface the
+/// colour is what it was to a level, and its coverage to one; the flakes
+/// and the chrome to two and a half levels; and the metal too, but for a
+/// tint merged into the metal under it, where the metal is the whole of
+/// the finish after and the tint hid a share of it before: it only gains,
+/// by at most what the tint hid, 0.102 of the finish here (measured; the
+/// reviewer measured a whole contrast taking a metal from 0.88 to 1, a
+/// glaze from 0.95). A glaze's, a wash's or a contrast's pooling a merge
+/// never kept: their colour moves by at most 3 levels here (measured), and
+/// the rest by at most one.
+#[test]
+fn a_merge_down_keeps_what_is_seen() {
+    let finishes = [(false, false), (true, false), (true, true)];
+    // Uneven: the lower whole to the left, feathered across the middle and
+    // bare to the right; the upper over all of it but the far left, fading
+    // from top to bottom.
+    let lower_alpha = |cell: IVec3| match cell.x {
+        x if x < -2 => 255,
+        x if x > 6 => 0,
+        x => (255 - (x + 2) * 28) as u8,
+    };
+    let upper_alpha =
+        |cell: IVec3| if cell.x < -10 { 0 } else { (40 + (cell.y + 14) * 7).clamp(1, 255) as u8 };
+    let mut most_metal = 0.0f32;
+    let mut most_pooled = 0u8;
+    let mut pairs = 0;
+    for lower_blend in Blend::ALL {
+        for upper_blend in Blend::ALL {
+            for (lower_metal, lower_chrome) in finishes {
+                for (upper_metal, upper_chrome) in finishes {
+                    let lower = (lower_blend, lower_metal, lower_chrome);
+                    let upper = (upper_blend, upper_metal, upper_chrome);
+                    if (lower_blend == Blend::Varnish && lower_metal)
+                        || (upper_blend == Blend::Varnish && upper_metal)
+                        || merge_rule(lower, upper).is_err()
+                    {
+                        continue;
+                    }
+                    let mut volume = ball();
+                    let meta = volume.layers().metas()[0].clone();
+                    let set = LayerMeta {
+                        blend: lower_blend,
+                        metal: lower_metal,
+                        chrome: lower_chrome,
+                        ..meta
+                    };
+                    volume.set_layer_meta(0, set);
+                    volume.edit_paint(IVec3::splat(-20), IVec3::splat(20), |cell, _, _, _| {
+                        [200, 160, 40, lower_alpha(cell)]
+                    });
+                    volume.add_layer("Upper", upper_blend).expect("room");
+                    let meta = volume.layers().metas()[1].clone();
+                    let set = LayerMeta { metal: upper_metal, chrome: upper_chrome, ..meta };
+                    volume.set_layer_meta(1, set);
+                    volume.edit_paint(IVec3::splat(-20), IVec3::splat(20), |cell, _, _, _| {
+                        [30, 60, 160, upper_alpha(cell)]
+                    });
+                    drained(&mut volume);
+                    let cells = shell(&volume);
+                    let before = seen_at(&volume, &cells);
+                    let merged = volume.merge_layer_down(1);
+                    assert!(merged.is_ok(), "{lower:?} under {upper:?}: {merged:?}");
+                    drained(&mut volume);
+                    let after = seen_at(&volume, &cells);
+                    let tint_into_metal =
+                        lower_metal && !upper_metal && upper_blend != Blend::Normal;
+                    // A merge puts the pair together as on a flat, as it
+                    // always has: a glaze's, a wash's or a contrast's pooling
+                    // is not kept, and moves the colour by what it pooled.
+                    let pools = lower_blend.reads_the_shape() || upper_blend.reads_the_shape();
+                    for ((now, was), cell) in after.into_iter().zip(before).zip(&cells) {
+                        let ((colour, finish), (was_colour, was_finish)) = (now, was);
+                        let near = |a: f32, b: f32| (a - b).abs() <= 2.5 / 255.0;
+                        let apart = colour.iter().zip(&was_colour).map(|(a, b)| a.abs_diff(*b));
+                        let apart = apart.max().unwrap_or(0);
+                        if pools {
+                            most_pooled = most_pooled.max(apart);
+                        } else {
+                            assert!(
+                                apart <= 1,
+                                "{lower:?} under {upper:?} at {cell}: {colour:?} was {was_colour:?}"
+                            );
+                        }
+                        assert!(
+                            near(finish.flake, was_finish.flake) || tint_into_metal,
+                            "{lower:?} under {upper:?} at {cell}: {finish:?} was {was_finish:?}"
+                        );
+                        if tint_into_metal {
+                            // The metal only gains, by what the tint hid.
+                            let gained = finish.metal - was_finish.metal;
+                            assert!(gained >= -2.5 / 255.0, "{lower:?} under {upper:?} at {cell}");
+                            most_metal = most_metal.max(gained);
+                        } else {
+                            assert!(
+                                near(finish.metal, was_finish.metal),
+                                "{lower:?} under {upper:?} at {cell}: {finish:?} was {was_finish:?}"
+                            );
+                        }
+                    }
+                    pairs += 1;
+                }
+            }
+        }
+    }
+    eprintln!(
+        "{pairs} pairs merged; a tint merged into a metal raised its share by {most_metal:.3} at \
+         most; a pooling blend's colour moved by {most_pooled} levels at most"
+    );
+    // Measured: 3 levels and 0.102 of the finish.
+    assert!(most_pooled <= 4, "a merge moved a pooling blend's colour by {most_pooled}");
+    assert!(most_metal <= 0.12, "a tint merged into its metal raised it by {most_metal}");
 }

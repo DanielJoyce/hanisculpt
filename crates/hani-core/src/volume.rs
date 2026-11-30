@@ -1159,16 +1159,24 @@ impl Volume {
     }
 
     /// Merge the layer at `index` into the one under it.
-    pub fn merge_layer_down(&mut self, index: usize) {
-        self.layers.merge_down(index, &mut self.paint);
+    pub fn merge_layer_down(
+        &mut self,
+        index: usize,
+    ) -> Result<crate::paint::layers::Merged, crate::paint::layers::MergeRefused> {
+        let merged = self.layers.merge_down(index, &mut self.paint);
         self.layers_changed();
+        merged
     }
 
     /// The whole stack into one layer.
-    pub fn flatten_layers(&mut self) {
+    /// The whole stack into one layer, with its metal and varnishes kept
+    /// over it; refused, the stack left as it was, when that would need
+    /// more layers than a body holds. See `paint/flatten.rs`.
+    pub fn flatten_layers(&mut self) -> Result<(), crate::paint::flatten::TooManyLayers> {
         self.layers_changed();
-        self.layers.flatten(&mut self.paint);
+        let flattened = self.layers.flatten(&mut self.paint);
         self.layers_changed();
+        flattened
     }
 
     /// The whole stack put together into one field, as a flatten would,
