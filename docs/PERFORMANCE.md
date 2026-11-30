@@ -1280,9 +1280,11 @@ neighbours, which is diffusion: a form `L` voxels across took on the
 order of `L²` stamps to go, whatever the brush's size. A stamp of Smooth
 now also moves the surface toward a copy of itself smoothed over a reach
 of half the strength times the radius, worked out on a coarse grid
-(`brush/reach.rs`; the method is in its module comment). **It costs: a
-big or strong Smooth stamp holds the window two to eight times as long
-as it did.** The numbers are below.
+(`brush/reach.rs`; the method is in its module comment). As first
+opened it cost: a big or strong Smooth stamp held the window two to eight
+times as long as it did. Round two, below the first tables, brought that
+down; one of the four marks set for it is not met by the least of the
+measurements.
 
 The instrument for what it does is `cargo run --release -p hani-core
 --example smooth_reach`: a ball of radius at least 40 voxels with a half
@@ -1378,10 +1380,133 @@ Tried, and kept or dropped, measured with `smooth_reach`:
   a bump a third of a brush 7.5 across at 0.8 takes two passes and not
   one.
 
-Not done: the copy is worked out afresh each stamp, though a stroke's
-stamps overlap most of each other's box; the write goes voxel by voxel;
-the coarse copy is made of the whole box round the stamp, not only of
-the bricks near the surface. Each of those is a place the cost could go.
+**Round two (2026-11-30): the cost brought down.** The tables above are
+the pull request as first opened, and it was held back for them. What
+was done, in `brush/reach.rs` and `brush/runs.rs`:
+
+- **Runs of four.** A reaching stamp went voxel by voxel. Now the write
+  goes four voxels at a time (`Further::write_four`), to the bit, and a
+  four whose voxels all sit at an end of the band with their six
+  neighbours there too, most fours of a run, is the blend and no more.
+- **A copy kept for three stamps**, made ahead along the stroke by twice
+  the last stamp's travel, used while the stamp's box is inside it and
+  the field's count of writes says nothing else has written it.
+- **The blur makes only the cells read**, and a row along X of one value
+  once.
+- **The copy on one core**, but for its reading of a large box, which
+  goes across the cores in one pass. The copy across the cores in seven
+  passes, as it was first, was probably part of what made the first
+  measurements above as bad as they were on a loaded machine: each pass
+  waits for its slowest core.
+
+`what_a_stroke_costs`, main and this branch run one after the other in
+rounds (each run a build of its own tree, so a round is several minutes
+apart), the least of the four and their median, ms a frame. **The build
+machine was loaded throughout, at a load of 19 to 38**: other work on it varied
+by several times within a round, as the Draw rows (whose code did not
+change) show. The least of four is the nearest to an unloaded figure
+this machine could give.
+
+Four rounds of the round-two code without its last change (load 19 to
+38 at the rounds' starts), ms a frame:
+
+| Stroke | kind | edit median, main: least, median | branch: least, median | edit 95th, main: least, median | branch: least, median |
+|---|---|---|---|---|---|
+| The ball, 0.25 mm, 3 mm brush | Smooth | 0.208, 0.273 | 0.362, 0.565 | 0.37, 0.72 | 2.79, 3.43 |
+| | Draw | 0.349, 0.426 | 0.315, 0.417 | 0.53, 1.09 | 0.49, 0.56 |
+| 0.0625 mm, 3 mm brush | Smooth | 2.94, 5.42 | 3.19, 3.60 | 6.67, 15.27 | 6.18, 7.02 |
+| | Draw | 5.00, 6.83 | 3.11, 4.67 | 15.19, 29.08 | 4.46, 12.61 |
+| 0.0625 mm, 3 mm, 8 events a frame | Smooth | 7.42, 17.36 | 8.42, 13.73 | 8.31, 44.01 | 17.62, 24.82 |
+| | Draw | 11.05, 20.61 | 7.74, 11.61 | 23.88, 44.78 | 12.92, 25.57 |
+| 0.0625 mm, 8 mm brush | Smooth | 0.006, 0.007 | 0.005, 0.006 | 13.57, 26.82 | 20.94, 31.24 |
+| | Draw | 0.006, 0.007 | 0.007, 0.007 | 20.12, 37.72 | 29.76, 33.35 |
+
+Three rounds of the code as it stands, with its last change (four
+voxels that read between the same cells read them once, to the bit), at
+load 26 to 31 at the rounds' starts; the branch's halves met the heavier
+load in every round (Draw's 8 events a frame: 39.6 to 77.1 ms on the
+branch against 7.5 to 82.1 on main), so these say less than the four
+above:
+
+| Stroke | kind | edit median, main: least, median | branch: least, median | edit 95th, main: least, median | branch: least, median |
+|---|---|---|---|---|---|
+| The ball, 0.25 mm, 3 mm brush | Smooth | 0.133, 0.168 | 0.529, 0.644 | 0.23, 0.48 | 4.78, 4.92 |
+| | Draw | 0.232, 0.376 | 0.245, 0.331 | 0.56, 1.07 | 0.39, 1.02 |
+| 0.0625 mm, 3 mm brush | Smooth | 1.56, 3.38 | 5.14, 11.88 | 4.25, 28.17 | 27.89, 44.39 |
+| | Draw | 2.51, 5.57 | 7.02, 8.06 | 5.52, 20.09 | 28.31, 32.06 |
+| 0.0625 mm, 3 mm, 8 events a frame | Smooth | 5.64, 8.97 | 52.26, 62.35 | 8.10, 16.16 | 67.24, 152.03 |
+| | Draw | 7.46, 11.97 | 39.57, 47.22 | 14.28, 22.71 | 59.19, 62.88 |
+| 0.0625 mm, 8 mm brush | Smooth | 0.007, 0.008 | 0.007, 0.007 | 16.57, 24.22 | 48.75, 52.34 |
+| | Draw | 0.008, 0.008 | 0.007, 0.011 | 39.24, 71.62 | 49.34, 69.58 |
+
+Against the budget set for round two, by the four rounds (the least of
+them, and their median beside it):
+
+| Budget | main | branch | met |
+|---|---|---|---|
+| 0.0625 mm, 3 mm: edit median no more than 1.5 times main's | 2.94 (5.42) | 3.19 (3.60) | yes: 1.09 times (0.66) |
+| 0.0625 mm, 8 events a frame: no more than 11 ms | 7.42 (17.36) | 8.42 (13.73) | yes by the least; the median, 13.73, at a load where main's was 17.36 |
+| 0.0625 mm, 8 mm: edit 95th no more than 1.25 times main's | 13.57 (26.82) | 20.94 (31.24) | **no by the least: 1.54 times**; 1.16 times by the median |
+| The ball, 0.25 mm, 3 mm: no more than 0.6 ms | 0.208 (0.273) | 0.362 (0.565) | yes |
+
+**The grid, looked for.** `smooth_reach terrace`: three passes of the
+largest brush, 100 voxels at 0.8 (a reach of 40 on cells of 20), over a
+ball of 1200 voxels and one of 300, and the surface along the stroke's
+middle every half voxel. If the grid were left in the surface it would
+stand out at the cell's period. With the move cut off at a voxel, as
+round one had it, and then scaled (below):
+
+| ball radius voxels | the move | came in, mean | most from the mean | at 20 voxels (the cell) | at 13 | at 17 | at 23 | at 29 |
+|---|---|---|---|---|---|---|---|---|
+| 1200 | cut off | 0.645 | 0.412 | 0.0039 | 0.0024 | 0.0093 | 0.0069 | 0.0029 |
+| 300 | cut off | 0.160 | 0.195 | 0.0014 | 0.0024 | 0.0094 | 0.0303 | 0.0111 |
+| 1200 | scaled | 0.307 | 0.326 | 0.0011 | 0.0011 | 0.0044 | 0.0027 | 0.0017 |
+| 300 | scaled | 0.080 | 0.133 | 0.0009 | 0.0009 | 0.0065 | 0.0224 | 0.0081 |
+
+Nothing at the cell's period above the periods round it. The ball does
+come in a little: the move is held between nothing and the once-blurred
+move, and on a surface curved one way the hold lets the move in and not
+out. Without the hold the larger ball came in 0.36 and the smaller grew
+0.49 (both measured with the move cut off, the hold taken out for the
+run).
+
+**Looked at, and a fault found.** A bare ball says little: the wider
+smoothing leaves a ball much rounder than its reach nearly as it is, and
+a stroke of it over the offscreen tests' ball wrote nothing at all.
+`a_long_smooth_stroke_to_look_at` (`crates/hani-gpu/tests/offscreen.rs`,
+run by hand) draws three passes of a Smooth of 40 voxels at 0.8 over the
+bumpy ball of the lighting tests, and three clicks of Smooth all over at
+full strength. With the move cut off at a voxel, both sank each knob
+whole into the ball, a flat disc with a ring round it where the knob had
+met the ball: for a form much smaller than the reach the cut-off move is
+the same everywhere on it. Round one's code drew the same. Main's Smooth
+drew the knobs a little softened and nothing else. Now every move of a
+stamp is scaled alike so that the largest is a voxel (`scale_for`, from
+the copy's cells that hold surface), and a click has one scale for the
+whole body; drawn again, the knobs come down rounded with no ring. The
+bump table's passes and the ball's shrink were the same in every row; the
+band of the strong 30-voxel row is off by a tenth at 974 voxels of
+66,318, against 79 cut off and 317 for main's brush.
+
+Tried and dropped in round two, measured:
+
+- **Two voxels a cell along each axis**, read, for a cell of four or
+  more: the reading a quarter of what it is for the largest brush, and
+  the band, six voxels deep, crossed between reads: the surface along
+  the stroke above was 1.26 voxels from its mean, against 0.41.
+- **Rows half a cell apart**, every voxel along them: the larger ball
+  came in 2.38 voxels in three passes, against 0.73 with every second
+  or fourth row, probably because the cell then rounded less across its
+  rows than along them, which the weights do not allow for.
+- **The copy across the cores below 32,768 cells**: on the loaded
+  machine the ball's stroke took 16 ms a frame of edit against 0.2.
+
+Not timed with `what_a_stroke_costs`: the last change, the scale. It
+adds a pass over the copy's cells, a few thousand for the largest brush,
+against millions of voxels read to make the copy (arithmetic). The ms a
+stamp of the bump table, at load 15 to 29, were no more after it than
+before it at load 22 to 36.
+
 
 **Smooth all over.** A click of *Smooth* in Transform smooths the whole
 body in hand (`Volume::smooth_all_over`, `app/smooth_body.rs`). On
@@ -1400,6 +1525,15 @@ window goes on drawing; a click while one runs is refused. A strength of
 0.5 costs more than 1 because its cells are half the size. In the web
 build, which has no threads to start, the window waits for it; not
 measured there.
+
+Round two makes every piece's copy twice, once to find the one scale for
+the whole body (see the round-two notes above). Measured after it, one
+run each, at a load of 45 on the build machine, which is four times the
+load of the table above and says little beside it: 0.25 mm, 0.5, 1709
+and 1588 ms on 4 and 12 threads; 1, 439 and 621; 0.1 mm, 0.5, 3405 and
+5435; 1, 2260 and 3774. Before the scale, at a load of 23: 0.25 mm, 0.5,
+621 and 858; 1, 461 and 298; 0.1 mm, 0.5, 1533 and 2059. Not measured
+unloaded.
 
 ## The renderer: looked at, and not built
 

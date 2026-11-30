@@ -448,6 +448,8 @@ fn run<K: Kernel>(def: &BrushDef, volume: &mut Volume, stamp: &Stamp, scratch: &
             }
         },
     );
+    // The kept copy may serve the next stamp. See `brush/reach.rs`.
+    scratch.reach.stamped(volume);
 }
 
 struct InflateKernel;

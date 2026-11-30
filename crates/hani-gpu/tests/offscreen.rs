@@ -5359,3 +5359,78 @@ fn a_hani_file_to_look_at() {
         dump(&format!("look-{side}"), &frame);
     }
 }
+
+/// The wider smoothing's grid of cells, looked at: a long straight stroke
+/// of a large Smooth, 40 voxels across its radius at full strength (a reach
+/// of 16 voxels on cells of 8), three times over the top of the bumpy ball
+/// the lighting tests use, drawn from above under the studio's lights,
+/// beside the ball as it was and the ball after three clicks of Smooth all
+/// over. Written where `HANI_DUMP_FRAMES` says, as
+/// `smooth-stroke-before.ppm`, `smooth-stroke-after.ppm` and
+/// `smooth-all-over-after.ppm`. An instrument,
+/// not a claim: a grid left in the surface would show as ridges across the
+/// stroke a cell apart. A bare ball is no use for this: the wider smoothing
+/// leaves a ball much rounder than its reach as it is, and a stroke over
+/// one wrote nothing.
+#[test]
+#[ignore = "a picture to look at, run by hand with HANI_DUMP_FRAMES set"]
+fn a_long_smooth_stroke_to_look_at() {
+    use hani_gpu::lights::Material;
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("no usable wgpu adapter, nothing drawn");
+        return;
+    };
+    let mut volume = bumpy_ball();
+    volume.take_dirty(&mut Vec::new());
+    let before = volume.shape_only();
+    let brush = Brush { kind: BrushKind::Smooth, radius: 20.0, strength: 0.8, ..Brush::default() };
+    let mut scratch = BrushScratch::new();
+    let spacing = brush.spacing(VOXEL_SIZE);
+    let half_length = 2.0 * brush.radius;
+    let steps = (2.0 * half_length / spacing).round() as i32;
+    for pass in 0..3 {
+        for step in 0..=steps {
+            let along = -half_length + step as f32 * spacing;
+            let along = if pass % 2 == 0 { along } else { -along };
+            let angle = along / MODEL_RADIUS;
+            let towards = Vec3::new(angle.sin(), angle.cos(), 0.0);
+            // The surface along `towards`, from outside in.
+            let mut out = MODEL_RADIUS + 8.0;
+            while volume.sample_world(towards * out) > 0.0 && out > 0.0 {
+                out -= VOXEL_SIZE * 0.25;
+            }
+            let point = towards * out;
+            let stamp = Stamp::new(point, volume.gradient_world(point), BrushDirection::Add);
+            brush.apply(&mut volume, &stamp, &mut scratch);
+        }
+    }
+    // How far the field moved along the stroke's middle, so that a picture
+    // that shows nothing is known to have had nothing to show.
+    let mut most = 0.0_f32;
+    for step in -40..=40 {
+        let angle = step as f32 / 40.0 * half_length / MODEL_RADIUS;
+        let towards = Vec3::new(angle.sin(), angle.cos(), 0.0);
+        let at = towards * MODEL_RADIUS;
+        most = most.max((volume.sample_world(at) - before.sample_world(at)).abs());
+    }
+    eprintln!("the most the field moved along the stroke's middle: {most} voxels");
+    let camera = looking(Vec3::new(0.0, 1.0, 0.35), Vec3::ZERO, MODEL_RADIUS * 3.0);
+    // And three clicks of Smooth all over at full strength, which moves no
+    // further than a stamp a click.
+    let mut clicked = bumpy_ball();
+    for _ in 0..3 {
+        drop(clicked.smooth_all_over(1.0));
+    }
+    let mut once = bumpy_ball();
+    drop(once.smooth_all_over(0.5));
+    for (name, body) in [
+        ("stroke-before", before),
+        ("stroke-after", volume.shape_only()),
+        ("all-over-after", clicked.shape_only()),
+        ("all-over-once", once.shape_only()),
+    ] {
+        let lights = hani_gpu::LightBlock::new(&hani_gpu::rigs::studio(), Material::Clay);
+        let frame = lit_frame(&mut harness, body, camera, lights, false);
+        dump(&format!("smooth-{name}"), &frame);
+    }
+}

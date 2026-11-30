@@ -102,6 +102,9 @@ pub(super) struct Kernel<'a> {
     pub along: Option<Vec3>,
     pub plane_point: Vec3,
     pub region: &'a FieldRegion,
+    /// A smooth that reaches further than its six neighbours: its write in
+    /// place of the blend toward them. See `brush/reach.rs`.
+    pub further: Option<&'a super::reach::Further<'a>>,
 }
 
 #[cfg(test)]
@@ -422,9 +425,43 @@ impl Kernel<'_> {
                     );
                 }
 
+                // A smooth that reaches further: `held =
+                // further.write(region, voxel, value, held, patterned *
+                // actions.smooth, free)`, a voxel at a time, for the voxels
+                // that move. Its reads are wherever each voxel's surface is.
+                if smooths && let Some(further) = self.further {
+                    let share = _mm_mul_ps(patterned, _mm_set1_ps(actions.smooth));
+                    let here = IVec3::new(x, first.y, first.z);
+                    held = match copy.six(here) {
+                        // `held = further.write(region, voxel, value, held,
+                        // patterned * actions.smooth, free)`, four at a time.
+                        Some(six) => further.write_four(six, here, old, held, share, free, moved),
+                        // At the rim of the copy, a voxel at a time.
+                        None => {
+                            let (mut olds, mut helds, mut shares) =
+                                ([0.0_f32; 4], [0.0_f32; 4], [0.0_f32; 4]);
+                            _mm_storeu_ps(olds.as_mut_ptr(), old);
+                            _mm_storeu_ps(helds.as_mut_ptr(), held);
+                            _mm_storeu_ps(shares.as_mut_ptr(), share);
+                            for lane in 0..4 {
+                                if moved & (1 << lane) != 0 {
+                                    helds[lane] = further.write(
+                                        self.region,
+                                        IVec3::new(x + lane as i32, first.y, first.z),
+                                        olds[lane],
+                                        helds[lane],
+                                        shares[lane],
+                                        free,
+                                    );
+                                }
+                            }
+                            _mm_loadu_ps(helds.as_ptr())
+                        }
+                    };
+                }
                 // `average = region.neighbour_average(voxel)`, and
                 // `held += (average - held) * (weight * actions.smooth)`.
-                if smooths {
+                else if smooths {
                     let average =
                         copy.neighbours(self.region, IVec3::new(x, first.y, first.z), moved);
                     held = _mm_add_ps(
@@ -617,6 +654,41 @@ impl<'a> Source<'a> {
                 _mm_loadu_ps(new.as_ptr())
             }
         }
+    }
+
+    /// The six neighbours of four voxels along X from `first`, in
+    /// `neighbour_average`'s order, where all four are clear of the rim of
+    /// the copy; nothing where they are not.
+    ///
+    /// # Safety
+    ///
+    /// None of its own: SSE2 is part of x86-64, and every load is of a slice
+    /// that was bounds checked.
+    #[inline(always)]
+    unsafe fn six(&self, first: IVec3) -> Option<[std::arch::x86_64::__m128; 6]> {
+        use std::arch::x86_64::*;
+        let local = [first.x - self.low[0], first.y - self.low[1], first.z - self.low[2]];
+        let clear = local[0] > 0
+            && local[0] + 4 < self.size[0]
+            && local[1] > 0
+            && local[1] + 1 < self.size[1]
+            && local[2] > 0
+            && local[2] + 1 < self.size[2];
+        if !clear {
+            return None;
+        }
+        let (row, plane) = (self.row, self.plane);
+        let index = local[0] as usize + local[1] as usize * row + local[2] as usize * plane;
+        // SAFETY: as the function's own note says.
+        let four = |from: usize| unsafe { _mm_loadu_ps(self.field[from..from + 4].as_ptr()) };
+        Some([
+            four(index + 1),
+            four(index - 1),
+            four(index + row),
+            four(index - row),
+            four(index + plane),
+            four(index - plane),
+        ])
     }
 
     /// `region.neighbour_average(voxel)` for four voxels along X from

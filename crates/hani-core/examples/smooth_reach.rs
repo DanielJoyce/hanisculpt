@@ -246,6 +246,78 @@ fn plane() {
     }
 }
 
+/// Whether the grid of cells the wider smoothing is worked out on is left
+/// in the surface: a long straight stroke of the largest brush, 100 voxels
+/// and at full strength, a reach of 40 voxels on cells of 20, over the top of
+/// a ball of 1200 voxels, which under the brush is all but flat, and of one
+/// of 300. Then the surface along the stroke's line, every half voxel, as
+/// how far it is from where it was; and how much of that is at the cell's
+/// period and at periods round it, by the amplitude of that one frequency
+/// over the line. The grid is anchored at each stamp, so its edges move
+/// with the brush: a period of 20 standing out of the ones round it is
+/// what a grid left behind would look like.
+fn terrace() {
+    println!(
+        "| ball radius voxels | passes | moved, mean | most from the mean | at 20 voxels (the cell) | at 13 | at 17 | at 23 | at 29 |"
+    );
+    println!("|---|---|---|---|---|---|---|---|---|");
+    let radius = 100.0_f32;
+    let brush = Brush { kind: BrushKind::Smooth, radius, strength: 0.8, ..Brush::default() };
+    for ball in [1200.0_f32, 300.0] {
+        let mut volume = Volume::new(1.0);
+        let centre = Vec3::new(0.37, 0.21, 0.43);
+        volume.seed_sphere(centre, ball);
+        volume.take_dirty(&mut Vec::new());
+        let mut scratch = BrushScratch::new();
+        // Along the arc over the top in the plane of X and Y: angle `a` from
+        // straight up.
+        let towards = |a: f32| Vec3::new(a.sin(), a.cos(), 0.0);
+        let half_length = 3.0 * radius;
+        let spacing = brush.spacing(1.0);
+        let passes = 3;
+        for pass in 0..passes {
+            let steps = (2.0 * half_length / spacing).round() as i32;
+            for step in 0..=steps {
+                let along = -half_length + step as f32 * spacing;
+                let along = if pass % 2 == 0 { along } else { -along };
+                let direction = towards(along / ball).normalize();
+                let out = reach_along(&volume, centre, direction, 1.0, ball - 10.0);
+                let point = centre + direction * out;
+                let stamp = Stamp::new(point, volume.gradient_world(point), BrushDirection::Add);
+                brush.apply(&mut volume, &stamp, &mut scratch);
+            }
+        }
+        // The surface along the middle of the stroke, within its middle two
+        // radii either way, every half voxel of arc.
+        let mut moved = Vec::new();
+        let mut along = -2.0 * radius;
+        while along <= 2.0 * radius {
+            let direction = towards(along / ball).normalize();
+            moved.push(reach_along(&volume, centre, direction, 1.0, ball - 10.0) - ball);
+            along += 0.5;
+        }
+        let mean = moved.iter().sum::<f32>() / moved.len() as f32;
+        let most = moved.iter().map(|m| (m - mean).abs()).fold(0.0_f32, f32::max);
+        let amplitude = |period: f32| {
+            let (mut re, mut im) = (0.0_f64, 0.0_f64);
+            for (k, m) in moved.iter().enumerate() {
+                let phase = 2.0 * std::f64::consts::PI * (k as f64 * 0.5) / period as f64;
+                re += (m - mean) as f64 * phase.cos();
+                im += (m - mean) as f64 * phase.sin();
+            }
+            2.0 * (re * re + im * im).sqrt() / moved.len() as f64
+        };
+        println!(
+            "| {ball} | {passes} | {mean:.3} | {most:.3} | {:.4} | {:.4} | {:.4} | {:.4} | {:.4} |",
+            amplitude(20.0),
+            amplitude(13.0),
+            amplitude(17.0),
+            amplitude(23.0),
+            amplitude(29.0)
+        );
+    }
+}
+
 /// A capsule from `a` to `b` of radius `r`, signed distance in mm.
 fn capsule(p: Vec3, a: Vec3, b: Vec3, r: f32) -> f32 {
     let ab = b - a;
@@ -325,6 +397,10 @@ fn main() {
     }
     if std::env::args().nth(1).as_deref() == Some("cost") {
         cost();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("terrace") {
+        terrace();
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("plane") {

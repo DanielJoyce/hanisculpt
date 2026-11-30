@@ -30,6 +30,17 @@
 //! narrower than a cell is lost between them. The coarse copy is blurred by a
 //! Gaussian, `G`, and that blurred again, `G G`.
 //!
+//! # What it costs, and what keeps that down
+//!
+//! A stamp of Smooth had runs of four voxels at a time (`brush/runs.rs`), and
+//! the wider smoothing has them too: [`Further::write_four`] is
+//! [`Further::write`] four voxels at a time, to the bit, and the voxels at
+//! an end of the band, most of any run, are a blend toward their neighbours
+//! and nothing more. A copy is kept for the stamps after the one it was made
+//! for, [`KEPT_FOR`] of them, made a little ahead along the stroke, while
+//! nothing else writes the field; and its blur makes only the cells that
+//! are read. `docs/PERFORMANCE.md` has the measurements.
+//!
 //! # Why twice
 //!
 //! A blur rounds everything, a ball as well as a bump on it: a Gaussian of
@@ -64,7 +75,10 @@
 //! The move is at most what a stamp may move the surface
 //! ([`super::MAX_STAMP_VOXELS`], less for a small brush), weighted by the
 //! same weight the blend has: falloff, strength, pressure, pattern, tip and
-//! mask.
+//! mask. Every move of a stamp is scaled alike to keep the largest to that,
+//! and none is cut off at it: a cut-off move is the same for all of a form
+//! the smoothing would take away, and the form sank whole ([`scale_for`]).
+//! A click of Smooth all over has one scale for the whole body.
 //!
 //! # What reads what
 //!
@@ -125,9 +139,28 @@ const FLAT: f32 = 1.0e-3;
 
 /// Cells in a grid below which its passes stay on one core: handing out a
 /// grid of a stamp's size across the cores cost more than it saved on the
-/// build machine, which is shared. Raised from 4,096 to 32,768 together
-/// with the kernel's trim, and not measured on its own.
-const PARALLEL_CELLS: usize = 1 << 15;
+/// build machine, which is shared: each pass across the cores waits for its
+/// slowest core, and on a loaded machine one of them is late. A stamp's
+/// grid, a few tens of thousands of cells, stays on one core; a piece of a
+/// body smoothed all over is larger and goes across them.
+const PARALLEL_CELLS: usize = 1 << 17;
+
+/// Voxels a copy reads from the field for its cells' means, past which the
+/// reading is shared out across the cores, in one pass: a brush of 128
+/// voxels at 0.5 reads some twelve million (arithmetic), one of 12 a
+/// quarter of a million.
+const PARALLEL_READS: usize = 1 << 20;
+
+/// How many stamps one copy serves, counting the one it was made for. The
+/// copy is of the field as it was before the first of them, so the last is
+/// moved toward a smoothing of the field two stamps ago: a stroke's stamps
+/// overlap by three quarters, and a quarter of a brush is not far.
+const KEPT_FOR: u32 = 3;
+
+/// How far ahead along the stroke a copy is made, in stamps: the travel
+/// from the last stamp to this one, this many times over, is added to the
+/// box on the side the stroke is going.
+const AHEAD: f32 = 2.0;
 
 /// Working memory for the coarse copy, kept across a stroke so that a stamp
 /// does not allocate.
@@ -144,6 +177,41 @@ pub(crate) struct ReachScratch {
     spare_twice: Vec<f32>,
     /// The two blurs and their gradients, per cell, over the cells read.
     packed: Vec<Cell>,
+    /// How far the surface in each cell of `packed` would move, where it
+    /// has surface in it: see `moves`.
+    moves: Vec<f32>,
+    /// What `packed` is a copy of, while the next stamps may use it.
+    kept: Option<Kept>,
+    /// Where the last stamp was, in voxels, and of which body.
+    last: Option<(usize, Vec3)>,
+}
+
+/// A copy kept for the stamps after the one it was made for: which body it
+/// is of, at what reach, the box of voxels it can serve, the field's count
+/// of writes after the stamp that made or last used it, how many stamps it
+/// has served, and how to read it.
+#[derive(Debug)]
+struct Kept {
+    body: usize,
+    sigma: u32,
+    serves: (IVec3, IVec3),
+    written: u64,
+    used: u32,
+    origin: Vec3,
+    first_weight: f32,
+    second_weight: f32,
+    inverse_step: f32,
+    dims: IVec3,
+}
+
+impl ReachScratch {
+    /// The stamp that used the copy has written the field: if nothing else
+    /// writes it before the next stamp, that stamp may use the copy too.
+    pub(crate) fn stamped(&mut self, volume: &Volume) {
+        if let Some(kept) = &mut self.kept {
+            kept.written = volume.field_generation();
+        }
+    }
 }
 
 /// One cell of the copy: `G φ` and the length of its gradient, then `G G φ`
@@ -167,21 +235,60 @@ pub(crate) struct Smoothed<'a> {
 impl Smoothed<'_> {
     /// A cell's values at a point given in voxels, read trilinearly between
     /// the cells and held to the grid at its rim.
+    ///
+    /// Each step is written out, and not left to `Vec3`'s own, so that
+    /// `Further::write_four` can make the same steps four voxels at a time
+    /// and come to the same bits.
     #[inline]
     fn at(&self, point: Vec3) -> Cell {
-        let grid = ((point - self.origin) * self.inverse_step)
-            .clamp(Vec3::ZERO, (self.dims - IVec3::ONE).as_vec3());
-        let base = grid.floor().as_ivec3().min(self.dims - IVec3::splat(2)).max(IVec3::ZERO);
-        let t = grid - base.as_vec3();
+        let point = point.to_array();
+        let mut base = [0.0_f32; 3];
+        let mut share = [0.0_f32; 3];
+        for axis in 0..3 {
+            (base[axis], share[axis]) = self.place(point[axis], axis);
+        }
+        self.between(self.index(base), share)
+    }
+
+    /// Where along `axis` a coordinate falls: the cell before it, held to
+    /// the grid, and the share of the way on to the next.
+    #[inline(always)]
+    fn place(&self, coordinate: f32, axis: usize) -> (f32, f32) {
+        let last = (self.dims[axis] - 1) as f32;
+        let grid = (coordinate - self.origin[axis]) * self.inverse_step;
+        let grid = if grid < 0.0 {
+            0.0
+        } else if grid > last {
+            last
+        } else {
+            grid
+        };
+        // Not below nought, so the cast is the floor.
+        let base = grid as i32 as f32;
+        let base = if base > last - 1.0 { last - 1.0 } else { base };
+        let base = if base < 0.0 { 0.0 } else { base };
+        (base, grid - base)
+    }
+
+    /// The first of a place's eight cells.
+    #[inline(always)]
+    fn index(&self, base: [f32; 3]) -> usize {
         let row = self.dims.x as usize;
         let plane = (self.dims.x * self.dims.y) as usize;
-        let index = base.x as usize + base.y as usize * row + base.z as usize * plane;
+        base[0] as usize + base[1] as usize * row + base[2] as usize * plane
+    }
+
+    /// The cells read between, from the first of eight.
+    #[inline(always)]
+    fn between(&self, index: usize, share: [f32; 3]) -> Cell {
+        let row = self.dims.x as usize;
+        let plane = (self.dims.x * self.dims.y) as usize;
         let c = |offset: usize| self.cells[index + offset];
-        let x00 = c(0).lerp(c(1), t.x);
-        let x10 = c(row).lerp(c(row + 1), t.x);
-        let x01 = c(plane).lerp(c(plane + 1), t.x);
-        let x11 = c(plane + row).lerp(c(plane + row + 1), t.x);
-        x00.lerp(x10, t.y).lerp(x01.lerp(x11, t.y), t.z)
+        let x00 = c(0).lerp(c(1), share[0]);
+        let x10 = c(row).lerp(c(row + 1), share[0]);
+        let x01 = c(plane).lerp(c(plane + 1), share[0]);
+        let x11 = c(plane + row).lerp(c(plane + row + 1), share[0]);
+        x00.lerp(x10, share[1]).lerp(x01.lerp(x11, share[1]), share[2])
     }
 
     /// How far the surface through `foot`, a point on it in voxels, is from
@@ -223,7 +330,15 @@ impl Smoothed<'_> {
         }
         let first = once / slope_once;
         let combined = self.first_weight * first - self.second_weight * twice / slope_twice;
-        combined.clamp(first.min(0.0), first.max(0.0))
+        let low = if first < 0.0 { first } else { 0.0 };
+        let high = if first > 0.0 { first } else { 0.0 };
+        if combined < low {
+            low
+        } else if combined > high {
+            high
+        } else {
+            combined
+        }
     }
 }
 
@@ -248,6 +363,9 @@ pub(crate) struct Further<'a> {
     smoothed: Smoothed<'a>,
     degree: f32,
     most: f32,
+    /// What every move of the stamp is scaled by, so that the largest is
+    /// no more than `most`: see [`scale_for`].
+    scale: f32,
 }
 
 impl Further<'_> {
@@ -274,9 +392,75 @@ impl Further<'_> {
         // further from it than the band is wide, and a voxel past the band
         // moves only beside one in it.
         let foot = IVec3::splat(NARROW_BAND as i32 + 2);
-        let anchor = (centre / voxel_size).round().as_ivec3();
-        let smoothed = smoothed(volume, anchor, lo - foot, hi + foot, sigma, false, scratch);
-        Some(Further { smoothed, degree, most: displacement })
+        let (need_lo, need_hi) = (lo - foot, hi + foot);
+
+        // The copy the last stamps used, where it is of this body at this
+        // reach, covers this stamp's box, has served fewer than `KEPT_FOR`
+        // and nothing but those stamps has written the field since it was
+        // made. The body is told by where it is and by its count of writes.
+        let body = volume as *const Volume as usize;
+        let here = centre / voxel_size;
+        let travel = match scratch.last.replace((body, here)) {
+            Some((last, was)) if last == body => here - was,
+            _ => Vec3::ZERO,
+        };
+        let usable = scratch.kept.as_ref().is_some_and(|kept| {
+            kept.body == body
+                && kept.sigma == sigma.to_bits()
+                && kept.written == volume.field_generation()
+                && kept.used < KEPT_FOR
+                && need_lo.cmpge(kept.serves.0).all()
+                && need_hi.cmple(kept.serves.1).all()
+        });
+        if usable && let Some(kept) = &mut scratch.kept {
+            kept.used += 1;
+            let smoothed = Smoothed {
+                origin: kept.origin,
+                first_weight: kept.first_weight,
+                second_weight: kept.second_weight,
+                inverse_step: kept.inverse_step,
+                dims: kept.dims,
+                cells: &scratch.packed[..(kept.dims.x * kept.dims.y * kept.dims.z) as usize],
+            };
+            let scale = scale_for(&smoothed, &scratch.moves, lo, hi, displacement);
+            return Some(Further { smoothed, degree, most: displacement, scale });
+        }
+
+        // A new copy, of this stamp's box and as far again ahead along the
+        // stroke as the next stamps will want, by the way it last went.
+        let ahead = (travel * AHEAD).clamp(-extent / voxel_size, extent / voxel_size);
+        let serves = (
+            need_lo + ahead.min(Vec3::ZERO).floor().as_ivec3(),
+            need_hi + ahead.max(Vec3::ZERO).ceil().as_ivec3(),
+        );
+        let anchor = here.round().as_ivec3();
+        let (origin, first_weight, second_weight, inverse_step, dims) = {
+            let made = smoothed(volume, anchor, serves.0, serves.1, sigma, false, scratch);
+            (made.origin, made.first_weight, made.second_weight, made.inverse_step, made.dims)
+        };
+        scratch.kept = Some(Kept {
+            body,
+            sigma: sigma.to_bits(),
+            serves,
+            written: volume.field_generation(),
+            used: 1,
+            origin,
+            first_weight,
+            second_weight,
+            inverse_step,
+            dims,
+        });
+        let count = (dims.x * dims.y * dims.z) as usize;
+        let smoothed = Smoothed {
+            origin,
+            first_weight,
+            second_weight,
+            inverse_step,
+            dims,
+            cells: &scratch.packed[..count],
+        };
+        let scale = scale_for(&smoothed, &scratch.moves, lo, hi, displacement);
+        Some(Further { smoothed, degree, most: displacement, scale })
     }
 
     /// What the voxel at `voxel` is left holding by the smooth: `value` is
@@ -323,18 +507,248 @@ impl Further<'_> {
         // module documentation.
         let settled = (value == INSIDE || value == OUTSIDE)
             && [up_x, down_x, up_y, down_y, up_z, down_z].iter().all(|&next| next == value);
-        // The way the field faces at the voxel, and the point of the surface
-        // below it that way.
-        if !settled
-            && let Some(normal) =
-                Vec3::new(up_x - down_x, up_y - down_y, up_z - down_z).try_normalize()
-        {
-            let foot = voxel.as_vec3() - normal * value;
-            let smoothed = value + self.smoothed.shift(foot).clamp(-self.most, self.most);
-            target += (smoothed - average) * self.degree;
+        if !settled {
+            // The way the field faces at the voxel, `try_normalize`'s steps,
+            // and the point of the surface below it that way.
+            let (x, y, z) = (up_x - down_x, up_y - down_y, up_z - down_z);
+            let inverse = 1.0 / (x * x + y * y + z * z).sqrt();
+            if inverse.is_finite() && inverse > 0.0 {
+                let foot = Vec3::new(
+                    voxel.x as f32 - x * inverse * value,
+                    voxel.y as f32 - y * inverse * value,
+                    voxel.z as f32 - z * inverse * value,
+                );
+                let shift = self.smoothed.shift(foot) * self.scale;
+                let shift = if shift < -self.most {
+                    -self.most
+                } else if shift > self.most {
+                    self.most
+                } else {
+                    shift
+                };
+                let smoothed = value + shift;
+                target += (smoothed - average) * self.degree;
+            }
         }
         let full = (from + (target - from) * weight).clamp(INSIDE, OUTSIDE);
         super::admit(from, full, free)
+    }
+
+    /// [`Further::write`] for four voxels along X from `first`, given their
+    /// six neighbours in `FieldRegion::neighbours`' order, those whose bit
+    /// is set in `lanes`; what comes back for the others is not to be used.
+    /// The same steps, four at a time, to the same bits, but for the reads
+    /// of the cells, which are wherever each voxel's surface is.
+    ///
+    /// # Safety
+    ///
+    /// None of its own: SSE2 is part of x86-64, and every load is of a slice
+    /// that was bounds checked.
+    #[cfg(target_arch = "x86_64")]
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub(crate) unsafe fn write_four(
+        &self,
+        six: [std::arch::x86_64::__m128; 6],
+        first: IVec3,
+        value: std::arch::x86_64::__m128,
+        from: std::arch::x86_64::__m128,
+        weight: std::arch::x86_64::__m128,
+        free: f32,
+        lanes: i32,
+    ) -> std::arch::x86_64::__m128 {
+        use std::arch::x86_64::*;
+        // SAFETY: as the function's own note says.
+        unsafe {
+            let zero = _mm_setzero_ps();
+            let choose = |mask: __m128, yes: __m128, no: __m128| {
+                _mm_or_ps(_mm_and_ps(mask, yes), _mm_andnot_ps(mask, no))
+            };
+            // `if v < low { low } else if v > high { high } else { v }`
+            let hold = |v: __m128, low: __m128, high: __m128| {
+                choose(_mm_cmplt_ps(v, low), low, choose(_mm_cmpgt_ps(v, high), high, v))
+            };
+            let [up_x, down_x, up_y, down_y, up_z, down_z] = six;
+            let sum = _mm_add_ps(up_x, down_x);
+            let sum = _mm_add_ps(sum, up_y);
+            let sum = _mm_add_ps(sum, down_y);
+            let sum = _mm_add_ps(sum, up_z);
+            let sum = _mm_add_ps(sum, down_z);
+            let average = _mm_div_ps(sum, _mm_set1_ps(6.0));
+            let mut settled = _mm_or_ps(
+                _mm_cmpeq_ps(value, _mm_set1_ps(INSIDE)),
+                _mm_cmpeq_ps(value, _mm_set1_ps(OUTSIDE)),
+            );
+            for next in six {
+                settled = _mm_and_ps(settled, _mm_cmpeq_ps(next, value));
+            }
+            let mut target = average;
+            // Most fours are all at an end of the band with their neighbours,
+            // and for those that is all.
+            if _mm_movemask_ps(settled) & lanes != lanes {
+                let (x, y, z) =
+                    (_mm_sub_ps(up_x, down_x), _mm_sub_ps(up_y, down_y), _mm_sub_ps(up_z, down_z));
+                let squared =
+                    _mm_add_ps(_mm_add_ps(_mm_mul_ps(x, x), _mm_mul_ps(y, y)), _mm_mul_ps(z, z));
+                let inverse = _mm_div_ps(_mm_set1_ps(1.0), _mm_sqrt_ps(squared));
+                let finite = _mm_cmplt_ps(
+                    _mm_andnot_ps(_mm_set1_ps(-0.0), inverse),
+                    _mm_set1_ps(f32::INFINITY),
+                );
+                let faces = _mm_and_ps(finite, _mm_cmpgt_ps(inverse, zero));
+                let reaching = _mm_andnot_ps(settled, faces);
+                let active = _mm_movemask_ps(reaching) & lanes;
+                if active != 0 {
+                    let voxel = [
+                        _mm_cvtepi32_ps(_mm_setr_epi32(
+                            first.x,
+                            first.x + 1,
+                            first.x + 2,
+                            first.x + 3,
+                        )),
+                        _mm_set1_ps(first.y as f32),
+                        _mm_set1_ps(first.z as f32),
+                    ];
+                    let foot = [
+                        _mm_sub_ps(voxel[0], _mm_mul_ps(_mm_mul_ps(x, inverse), value)),
+                        _mm_sub_ps(voxel[1], _mm_mul_ps(_mm_mul_ps(y, inverse), value)),
+                        _mm_sub_ps(voxel[2], _mm_mul_ps(_mm_mul_ps(z, inverse), value)),
+                    ];
+                    // `Smoothed::place`, along each axis.
+                    let smoothed = &self.smoothed;
+                    let origin = smoothed.origin.to_array();
+                    let mut base = [[0.0_f32; 4]; 3];
+                    let mut share = [[0.0_f32; 4]; 3];
+                    for axis in 0..3 {
+                        let last = _mm_set1_ps((smoothed.dims[axis] - 1) as f32);
+                        let grid = _mm_mul_ps(
+                            _mm_sub_ps(foot[axis], _mm_set1_ps(origin[axis])),
+                            _mm_set1_ps(smoothed.inverse_step),
+                        );
+                        let grid = hold(grid, zero, last);
+                        let cell = _mm_cvtepi32_ps(_mm_cvttps_epi32(grid));
+                        let before = _mm_sub_ps(last, _mm_set1_ps(1.0));
+                        let cell = choose(_mm_cmpgt_ps(cell, before), before, cell);
+                        let cell = choose(_mm_cmplt_ps(cell, zero), zero, cell);
+                        _mm_storeu_ps(base[axis].as_mut_ptr(), cell);
+                        _mm_storeu_ps(share[axis].as_mut_ptr(), _mm_sub_ps(grid, cell));
+                    }
+                    // `Smoothed::between`. Where the four read between the
+                    // same eight cells, as voxels side by side mostly do,
+                    // the cells once and each number four lanes at a time:
+                    // each lane's sums are the same sums in the same order.
+                    let first_active = active.trailing_zeros() as usize;
+                    let same = (0..4).all(|lane| {
+                        active >> lane & 1 == 0
+                            || (0..3).all(|axis| base[axis][lane] == base[axis][first_active])
+                    });
+                    let [once, slope_once, twice, slope_twice] = if same {
+                        let index = smoothed.index([
+                            base[0][first_active],
+                            base[1][first_active],
+                            base[2][first_active],
+                        ]);
+                        let row = smoothed.dims.x as usize;
+                        let plane = (smoothed.dims.x * smoothed.dims.y) as usize;
+                        let corner = |offset: usize| {
+                            _mm_loadu_ps(smoothed.cells[index + offset].as_ref().as_ptr())
+                        };
+                        let corners = [
+                            corner(0),
+                            corner(1),
+                            corner(row),
+                            corner(row + 1),
+                            corner(plane),
+                            corner(plane + 1),
+                            corner(plane + row),
+                            corner(plane + row + 1),
+                        ];
+                        let along = [
+                            _mm_loadu_ps(share[0].as_ptr()),
+                            _mm_loadu_ps(share[1].as_ptr()),
+                            _mm_loadu_ps(share[2].as_ptr()),
+                        ];
+                        let one = _mm_set1_ps(1.0);
+                        // `Vec4::lerp`: `a * (1 - t) + b * t`.
+                        let lerp = |a: __m128, b: __m128, t: __m128| {
+                            _mm_add_ps(_mm_mul_ps(a, _mm_sub_ps(one, t)), _mm_mul_ps(b, t))
+                        };
+                        let number = |n: usize| {
+                            let take = |v: __m128| {
+                                let mut held = [0.0_f32; 4];
+                                _mm_storeu_ps(held.as_mut_ptr(), v);
+                                _mm_set1_ps(held[n])
+                            };
+                            let c: [__m128; 8] = std::array::from_fn(|k| take(corners[k]));
+                            let x00 = lerp(c[0], c[1], along[0]);
+                            let x10 = lerp(c[2], c[3], along[0]);
+                            let x01 = lerp(c[4], c[5], along[0]);
+                            let x11 = lerp(c[6], c[7], along[0]);
+                            lerp(lerp(x00, x10, along[1]), lerp(x01, x11, along[1]), along[2])
+                        };
+                        [number(0), number(1), number(2), number(3)]
+                    } else {
+                        // A voxel at a time, and then its four numbers dealt
+                        // out a number to a lane.
+                        let mut cells = [zero; 4];
+                        for (lane, cell) in cells.iter_mut().enumerate() {
+                            if active >> lane & 1 != 0 {
+                                let index =
+                                    smoothed.index([base[0][lane], base[1][lane], base[2][lane]]);
+                                let read = smoothed.between(
+                                    index,
+                                    [share[0][lane], share[1][lane], share[2][lane]],
+                                );
+                                *cell = _mm_loadu_ps(read.as_ref().as_ptr());
+                            }
+                        }
+                        let low = _mm_unpacklo_ps(cells[0], cells[1]);
+                        let high = _mm_unpacklo_ps(cells[2], cells[3]);
+                        let low_up = _mm_unpackhi_ps(cells[0], cells[1]);
+                        let high_up = _mm_unpackhi_ps(cells[2], cells[3]);
+                        [
+                            _mm_movelh_ps(low, high),
+                            _mm_movehl_ps(high, low),
+                            _mm_movelh_ps(low_up, high_up),
+                            _mm_movehl_ps(high_up, low_up),
+                        ]
+                    };
+                    // `Smoothed::shift`.
+                    let flat = _mm_or_ps(
+                        _mm_cmplt_ps(slope_once, _mm_set1_ps(FLAT)),
+                        _mm_cmplt_ps(slope_twice, _mm_set1_ps(FLAT)),
+                    );
+                    let first_distance = _mm_div_ps(once, slope_once);
+                    let combined = _mm_sub_ps(
+                        _mm_mul_ps(_mm_set1_ps(smoothed.first_weight), first_distance),
+                        _mm_div_ps(
+                            _mm_mul_ps(_mm_set1_ps(smoothed.second_weight), twice),
+                            slope_twice,
+                        ),
+                    );
+                    let low = choose(_mm_cmplt_ps(first_distance, zero), first_distance, zero);
+                    let high = choose(_mm_cmpgt_ps(first_distance, zero), first_distance, zero);
+                    let shift = choose(flat, zero, hold(combined, low, high));
+                    // `write`'s own steps from there.
+                    let shift = _mm_mul_ps(shift, _mm_set1_ps(self.scale));
+                    let most = _mm_set1_ps(self.most);
+                    let shift = hold(shift, _mm_sub_ps(zero, most), most);
+                    let moved = _mm_add_ps(value, shift);
+                    let further = _mm_add_ps(
+                        average,
+                        _mm_mul_ps(_mm_sub_ps(moved, average), _mm_set1_ps(self.degree)),
+                    );
+                    target = choose(reaching, further, average);
+                }
+            }
+            let full = _mm_add_ps(from, _mm_mul_ps(_mm_sub_ps(target, from), weight));
+            let full = hold(full, _mm_set1_ps(INSIDE), _mm_set1_ps(OUTSIDE));
+            if free >= 1.0 {
+                full
+            } else {
+                _mm_add_ps(from, _mm_mul_ps(_mm_sub_ps(full, from), _mm_set1_ps(free)))
+            }
+        }
     }
 }
 
@@ -366,12 +780,12 @@ pub(crate) fn smoothed<'s>(
     let step = ((sigma / CELLS_ACROSS).round() as i32).max(2);
     // Every row of a cell's voxels is read for a small cell, and for a large
     // one every second or fourth along Y and Z: see `gather`.
-    let rows_every = match step {
+    let every = match step {
         0..=3 => 1,
         4..=7 => 2,
         _ => 4,
     };
-    let step = (step / rows_every) * rows_every;
+    let step = (step / every) * every;
     let width = sigma / step as f32;
     let first = gaussian(width);
     let second = gaussian(width * std::f32::consts::SQRT_2);
@@ -395,18 +809,18 @@ pub(crate) fn smoothed<'s>(
     let count = (dims.x * dims.y * dims.z) as usize;
     let parallel = count >= PARALLEL_CELLS;
 
-    gather(volume, base, step, rows_every, dims, before, &mut scratch.means);
+    gather(volume, base, step, every, dims, before, &mut scratch.means);
     let means = &scratch.means[..count];
     let (once, twice) = (&mut scratch.once, &mut scratch.twice);
     let (spare_once, spare_twice) = (&mut scratch.spare_once, &mut scratch.spare_twice);
     if parallel {
         rayon::join(
-            || blur(means, once, dims, &first, spare_once, parallel),
-            || blur(means, twice, dims, &second, spare_twice, parallel),
+            || blur(means, once, dims, &first, spare_once, reach, parallel),
+            || blur(means, twice, dims, &second, spare_twice, reach, parallel),
         );
     } else {
-        blur(means, once, dims, &first, spare_once, parallel);
-        blur(means, twice, dims, &second, spare_twice, parallel);
+        blur(means, once, dims, &first, spare_once, reach, parallel);
+        blur(means, twice, dims, &second, spare_twice, reach, parallel);
     }
 
     // The two blurs and their gradients in voxels, over the cells read. The
@@ -467,24 +881,106 @@ pub(crate) fn smoothed<'s>(
             * step_f
     };
     let alike = (step_f * step_f - 1.0) / 12.0 + step_f * step_f / 6.0;
+    let every_f = every as f32;
     let (spread_once, spread_twice) = (spread(&first), spread(&second));
     let second_weight = (alike + spread_once) / (spread_twice - spread_once);
+    let first_weight = 1.0 + second_weight;
+    moves(
+        &scratch.means[..count],
+        &scratch.packed[..inner_count],
+        dims,
+        skip,
+        first_weight,
+        second_weight,
+        &mut scratch.moves,
+    );
     let inner_base = base + IVec3::splat(skip as i32 * step);
     Smoothed {
         // The middle of the voxels read of a cell: of all of them along X,
         // and of the rows read along Y and Z.
         origin: inner_base.as_vec3()
-            + Vec3::new(
-                (step_f - 1.0) * 0.5,
-                (step_f - rows_every as f32) * 0.5,
-                (step_f - rows_every as f32) * 0.5,
-            ),
-        first_weight: 1.0 + second_weight,
+            + Vec3::new((step_f - 1.0) * 0.5, (step_f - every_f) * 0.5, (step_f - every_f) * 0.5),
+        first_weight,
         second_weight,
         inverse_step: 1.0 / step_f,
         dims: inner,
         cells: &scratch.packed[..inner_count],
     }
+}
+
+/// The mean of a cell, in voxels, nearer the surface than which the cell is
+/// taken to hold some of it, for [`moves`].
+const NEAR: f32 = 1.5;
+
+/// For each cell of `packed` that holds some of the surface, how far
+/// [`Smoothed::shift`] would move that surface, into `out`; nought for the
+/// rest. Worked out at the cell's middle: the shift there, less the cell's
+/// own distance from the surface, which its mean is near enough to.
+fn moves(
+    means: &[f32],
+    packed: &[Cell],
+    dims: IVec3,
+    skip: usize,
+    first_weight: f32,
+    second_weight: f32,
+    out: &mut Vec<f32>,
+) {
+    out.clear();
+    out.resize(packed.len(), 0.0);
+    let inner = dims - IVec3::splat(2 * skip as i32);
+    let (row, plane) = (dims.x as usize, (dims.x * dims.y) as usize);
+    let mut at = 0;
+    for z in 0..inner.z as usize {
+        for y in 0..inner.y as usize {
+            for x in 0..inner.x as usize {
+                let mean = means[(x + skip) + (y + skip) * row + (z + skip) * plane];
+                let [once, slope_once, twice, slope_twice] = packed[at].to_array();
+                if mean.abs() < NEAR && slope_once >= FLAT && slope_twice >= FLAT {
+                    let first = once / slope_once - mean;
+                    let combined = first_weight * (once / slope_once)
+                        - second_weight * twice / slope_twice
+                        - mean;
+                    out[at] = combined.clamp(first.min(0.0), first.max(0.0)).abs();
+                }
+                at += 1;
+            }
+        }
+    }
+}
+
+/// What a stamp's moves are scaled by: one, or `most` over the largest move
+/// of a cell whose middle is in the voxel box `lo` to `hi`, if that is more.
+///
+/// Scaled and not cut off. A move cut off at `most` is the same move for all
+/// of a form much smaller than the reach, which the stamp then carries in
+/// as it is, and a stroke of a large Smooth over knobs on a ball sank each
+/// knob whole into the ball, a flat disc with a ring round it where the
+/// knob had met the ball; three clicks of Smooth all over at full strength
+/// did the same to every knob (`a_long_smooth_stroke_to_look_at` in
+/// `hani-gpu`'s offscreen tests, looked at). Scaled, the knob comes down as
+/// the smoothing would take it, its top fastest, and the bump table's
+/// passes were the same in every row (`examples/smooth_reach.rs`).
+fn scale_for(smoothed: &Smoothed, moves: &[f32], lo: IVec3, hi: IVec3, most: f32) -> f32 {
+    let dims = smoothed.dims;
+    let cell = |voxel: IVec3, up: bool| -> IVec3 {
+        let at = (voxel.as_vec3() - smoothed.origin) * smoothed.inverse_step;
+        let at = if up { at.ceil() } else { at.floor() };
+        at.as_ivec3().clamp(IVec3::ZERO, dims - IVec3::ONE)
+    };
+    let (from, to) = (cell(lo, true), cell(hi, false));
+    let mut largest: f32 = 0.0;
+    for z in from.z..=to.z {
+        for y in from.y..=to.y {
+            if from.x <= to.x {
+                let start = (from.x + y * dims.x + z * dims.x * dims.y) as usize;
+                let end = start + (to.x - from.x) as usize;
+                for &moved in &moves[start..=end] {
+                    largest = largest.max(moved);
+                }
+            }
+        }
+    }
+    if largest > most { most / largest } else { 1.0 }
 }
 
 /// A Gaussian `width` cells wide, to [`KERNEL_WIDTHS`] widths each side,
@@ -501,7 +997,16 @@ fn gaussian(width: f32) -> Vec<f32> {
 }
 
 /// The mean of the field over each cell of the grid: cell `(i, j, k)` holds
-/// the voxels from `base + (i, j, k) * step` for `step` each way.
+/// the voxels from `base + (i, j, k) * step` for `step` each way, every
+/// voxel along X and every `every`th row along Y and Z.
+///
+/// Not fewer rows than that. Rows half a cell apart, read every voxel of
+/// them, made a cell that rounded less across its rows than along them, and
+/// a ball under the largest brush came in 2.4 voxels in three passes; two
+/// voxels along each axis, half a cell apart, read too far apart to see the
+/// band, six voxels deep, cross between them, and the surface along a long
+/// stroke of the largest brush came out more than a voxel uneven (both
+/// `examples/smooth_reach.rs terrace`, `docs/PERFORMANCE.md`).
 ///
 /// A brick at a time, so that the brick map is asked once a brick and not
 /// once a voxel, and a brick that holds one value is not read at all. A
@@ -512,7 +1017,7 @@ fn gather(
     volume: &Volume,
     base: IVec3,
     step: i32,
-    rows_every: i32,
+    every: i32,
     dims: IVec3,
     before: bool,
     sums: &mut Vec<f32>,
@@ -528,15 +1033,15 @@ fn gather(
     // The cells along an axis a run of voxels from `lo` to `hi` falls in.
     let cells =
         |lo: i32, hi: i32, from: i32| ((lo - from).div_euclid(step), (hi - from).div_euclid(step));
-    let across = step / rows_every;
+    let across = step / every;
     let inverse = 1.0 / (step * across * across) as f32;
     // How many of the rows from `lo` to `hi` are read, counting from `from`.
     let read = |lo: i32, hi: i32, from: i32| -> i32 {
         if hi < lo {
             return 0;
         }
-        let first = lo + (from - lo).rem_euclid(rows_every);
-        if first > hi { 0 } else { (hi - first) / rows_every + 1 }
+        let first = lo + (from - lo).rem_euclid(every);
+        if first > hi { 0 } else { (hi - first) / every + 1 }
     };
     let box_lo = base;
     let box_hi = base + dims * step - IVec3::ONE;
@@ -572,10 +1077,10 @@ fn gather(
                                 let y0 = (base.y + cy * step).max(from.y);
                                 let y1 = (base.y + cy * step + step - 1).min(to.y);
                                 let mut rows = [0.0_f32; BRICK_DIM];
-                                let z_first = from.z + (base.z - from.z).rem_euclid(rows_every);
-                                let y_first = y0 + (base.y - y0).rem_euclid(rows_every);
-                                for z in (z_first..=to.z).step_by(rows_every as usize) {
-                                    for y in (y_first..=y1).step_by(rows_every as usize) {
+                                let z_first = from.z + (base.z - from.z).rem_euclid(every);
+                                let y_first = y0 + (base.y - y0).rem_euclid(every);
+                                for z in (z_first..=to.z).step_by(every as usize) {
+                                    for y in (y_first..=y1).step_by(every as usize) {
                                         let start = brick_index(
                                             0,
                                             (y - origin.y) as usize,
@@ -626,7 +1131,10 @@ fn gather(
             *sum *= inverse;
         }
     };
-    if count >= PARALLEL_CELLS {
+    // Across the cores when there is enough to read: one pass, and the
+    // reading is most of what a large copy costs.
+    let reads = count * step as usize * (across * across) as usize;
+    if count >= PARALLEL_CELLS || reads >= PARALLEL_READS {
         sums.par_chunks_mut(plane).enumerate().for_each(fill);
     } else {
         sums.chunks_mut(plane).enumerate().for_each(fill);
@@ -634,114 +1142,128 @@ fn gather(
 }
 
 /// Blur a grid of `dims` cells by `kernel` along each axis in turn, from
-/// `input` into `output`, its rim held. `spare` is working memory.
+/// `input` into `output`, for the cells `keep` or more from every face of
+/// the grid: those are all that are read of it, and `keep` is at least the
+/// kernel's half width, so no read of theirs falls off the grid. The cells
+/// nearer a face are left as nought. `spare` is working memory, and the two
+/// are swapped: what was `spare` holds the blur.
 ///
-/// Each pass is the grid shifted along its axis and added in, weighed by
-/// the kernel, as one long run of cells: along Z a shift is whole planes,
-/// along Y whole rows of each plane, and along X the grid laid flat, one
-/// cell. Long runs of the same multiply and add are what the compiler does
-/// several at a time. Where a shift reads past the end of a line, which
-/// along X is into the next row, the cells within the kernel's half width of
-/// the end are worked out again afterwards, reading the end of the line.
+/// Each pass makes only what the next reads: along X every row, for the
+/// cells kept along X; along Y the rows kept, of every plane; along Z the
+/// planes kept. That is about half the work of blurring the whole grid
+/// three times over. A row along X that holds one value, as most do away
+/// from the surface, is the same sum for every cell of it, and is worked
+/// out once. Each cell is the same sum, in the same order, as the plain
+/// blur makes of it (`the_blur_is_the_plain_blur`).
 fn blur(
     input: &[f32],
     output: &mut Vec<f32>,
     dims: IVec3,
     kernel: &[f32],
     spare: &mut Vec<f32>,
+    keep: i32,
     parallel: bool,
 ) {
     let count = (dims.x * dims.y * dims.z) as usize;
+    spare.clear();
     spare.resize(count, 0.0);
+    output.clear();
     output.resize(count, 0.0);
+    let half = kernel.len() / 2;
+    debug_assert!(keep as usize >= half && dims.min_element() > 2 * keep);
     let row = dims.x as usize;
     let plane = (dims.x * dims.y) as usize;
-    blur_along(&input[..count], &mut spare[..count], dims.x, 1, row, kernel, parallel);
-    blur_along(&spare[..count], &mut output[..count], dims.y, row, plane, kernel, parallel);
-    blur_along(&output[..count], &mut spare[..count], dims.z, plane, count, kernel, parallel);
-    output[..count].copy_from_slice(&spare[..count]);
-}
+    let keep = keep as usize;
+    let (x_lo, x_hi) = (keep, dims.x as usize - keep);
+    let (y_lo, y_hi) = (keep, dims.y as usize - keep);
+    let (z_lo, z_hi) = (keep, dims.z as usize - keep);
+    let input = &input[..count];
 
-/// One pass of [`blur`]: along lines `length` cells long, a cell `stride`
-/// apart, in blocks `block` cells long that hold whole lines (a row for X, a
-/// plane for Y, the whole grid for Z). The blocks are disjoint, and are
-/// shared out across the cores.
-fn blur_along(
-    input: &[f32],
-    output: &mut [f32],
-    length: i32,
-    stride: usize,
-    block: usize,
-    kernel: &[f32],
-    parallel: bool,
-) {
-    let half = (kernel.len() / 2) as i32;
-    let reach = half as usize * stride;
-    let span = length as usize * stride;
-    // Along Z the block is the whole grid, and is shared out a plane at a
-    // time instead; each piece then reads the planes round it.
-    let (piece, pieces) = if block == input.len() && stride > 1 {
-        (stride, input.len() / stride)
-    } else {
-        (block, input.len() / block)
-    };
-    let work = |(index, out): (usize, &mut [f32])| {
-        let start = index * piece;
-        // The block this piece is part of, and where in it the piece is.
-        let block_start = start - start % block;
-        let source = &input[block_start..block_start + block];
-        let offset = start - block_start;
-        out.fill(0.0);
-        // The shifted runs, for the cells whose reads all fall in the block.
-        for (k, &weight) in kernel.iter().enumerate() {
-            let shift = k as isize - half as isize;
-            let delta = shift * stride as isize;
-            // Cells of the piece whose read `offset + i + delta` is in the
-            // block.
-            let lo = (-(offset as isize) - delta).max(0) as usize;
-            let hi = ((block as isize - offset as isize - delta).min(out.len() as isize)).max(0)
-                as usize;
-            if lo >= hi {
-                continue;
-            }
-            let from = (offset as isize + lo as isize + delta) as usize;
-            for (cell, &value) in out[lo..hi].iter_mut().zip(&source[from..from + (hi - lo)]) {
-                *cell += weight * value;
-            }
-        }
-        // The cells within the kernel's reach of an end of their line, again,
-        // with each read held to the line.
-        let end = offset + out.len();
-        let mut fix = |at: usize| {
-            let in_block = offset + at;
-            let line_start = in_block - (in_block % span) + in_block % stride;
-            let position = ((in_block % span) / stride) as i32;
-            let mut total = 0.0;
-            for (k, &weight) in kernel.iter().enumerate() {
-                let along = (position + k as i32 - half).clamp(0, length - 1) as usize;
-                total += weight * source[line_start + along * stride];
-            }
-            out[at] = total;
-        };
-        // Those cells are the first and the last `reach` of each run of
-        // `span` cells, clipped to the piece.
-        let mut line = offset - offset % span;
-        while line < end {
-            for range in
-                [line..line + reach.min(span), (line + span).saturating_sub(reach)..line + span]
-            {
-                for in_block in range.start.max(offset)..range.end.min(end) {
-                    fix(in_block - offset);
+    // Along X, every row of every plane, into `spare`.
+    let along_x = |(z, out): (usize, &mut [f32])| {
+        for y in 0..dims.y as usize {
+            let from = z * plane + y * row;
+            let source = &input[from..from + row];
+            let line = &mut out[y * row..(y + 1) * row];
+            let read = &source[x_lo - half..x_hi + half];
+            let first = read[0];
+            if read.iter().all(|&value| value == first) {
+                let mut total = 0.0;
+                for &weight in kernel {
+                    total += weight * first;
+                }
+                line[x_lo..x_hi].fill(total);
+            } else {
+                for (k, &weight) in kernel.iter().enumerate() {
+                    let shifted = &source[x_lo + k - half..x_hi + k - half];
+                    for (cell, &value) in line[x_lo..x_hi].iter_mut().zip(shifted) {
+                        *cell += weight * value;
+                    }
                 }
             }
-            line += span;
         }
     };
+    // Along Y, the rows kept of every plane, into `output`.
+    let along_y = |source: &[f32], z: usize, out: &mut [f32]| {
+        let source = &source[z * plane..(z + 1) * plane];
+        for y in y_lo..y_hi {
+            let line = &mut out[y * row + x_lo..y * row + x_hi];
+            for (k, &weight) in kernel.iter().enumerate() {
+                let from = (y + k - half) * row;
+                let shifted = &source[from + x_lo..from + x_hi];
+                for (cell, &value) in line.iter_mut().zip(shifted) {
+                    *cell += weight * value;
+                }
+            }
+        }
+    };
+    // Along Z, the planes kept, into `spare`.
+    let along_z = |source: &[f32], z: usize, out: &mut [f32]| {
+        let z = z + z_lo;
+        for y in y_lo..y_hi {
+            let line = &mut out[y * row + x_lo..y * row + x_hi];
+            for (k, &weight) in kernel.iter().enumerate() {
+                let from = (z + k - half) * plane + y * row;
+                let shifted = &source[from + x_lo..from + x_hi];
+                for (cell, &value) in line.iter_mut().zip(shifted) {
+                    *cell += weight * value;
+                }
+            }
+        }
+    };
+
+    let spare_planes = &mut spare[..count];
     if parallel {
-        output.par_chunks_mut(piece).enumerate().take(pieces).for_each(work);
+        spare_planes.par_chunks_mut(plane).enumerate().for_each(along_x);
     } else {
-        output.chunks_mut(piece).enumerate().take(pieces).for_each(work);
+        spare_planes.chunks_mut(plane).enumerate().for_each(along_x);
     }
+    let output_planes = &mut output[..count];
+    if parallel {
+        output_planes
+            .par_chunks_mut(plane)
+            .enumerate()
+            .for_each(|(z, out)| along_y(&spare[..count], z, out));
+    } else {
+        output_planes
+            .chunks_mut(plane)
+            .enumerate()
+            .for_each(|(z, out)| along_y(&spare[..count], z, out));
+    }
+    // `spare` again, which the pass along Y is done reading: only its
+    // planes kept are written, so the others are set to nought first.
+    spare[..z_lo * plane].fill(0.0);
+    spare[z_hi * plane..count].fill(0.0);
+    let kept = &mut spare[z_lo * plane..z_hi * plane];
+    kept.fill(0.0);
+    if parallel {
+        kept.par_chunks_mut(plane)
+            .enumerate()
+            .for_each(|(z, out)| along_z(&output[..count], z, out));
+    } else {
+        kept.chunks_mut(plane).enumerate().for_each(|(z, out)| along_z(&output[..count], z, out));
+    }
+    std::mem::swap(output, spare);
 }
 
 /// The brush the whole-body smoothing is, in voxels of radius: a click is a
@@ -832,6 +1354,31 @@ impl Volume {
         let side = PIECE_BRICKS * BRICK_DIM as i32;
         let mut region = FieldRegion::new();
         let mut scratch = ReachScratch::default();
+        let foot = IVec3::splat(NARROW_BAND as i32 + 2);
+
+        // One scale for the whole body, so that the largest move of any
+        // piece is no more than `most` and no piece's is cut off: see
+        // `scale_for`. A scale for each piece would meet the next piece's
+        // at a seam. Each piece's copy is made twice for it, once here.
+        let mut scale: f32 = 1.0;
+        if degree > 0.0 {
+            for piece in &pieces {
+                let lo = *piece * side;
+                let hi = lo + IVec3::splat(side - 1);
+                let anchor = lo + IVec3::splat(side / 2);
+                let made = smoothed(self, anchor, lo - foot, hi + foot, sigma, false, &mut scratch);
+                let (origin, inverse_step, dims) = (made.origin, made.inverse_step, made.dims);
+                let made = Smoothed {
+                    origin,
+                    first_weight: 0.0,
+                    second_weight: 0.0,
+                    inverse_step,
+                    dims,
+                    cells: &scratch.packed[..(dims.x * dims.y * dims.z) as usize],
+                };
+                scale = scale.min(scale_for(&made, &scratch.moves, lo, hi, most));
+            }
+        }
 
         self.begin_stroke();
         for piece in &pieces {
@@ -839,7 +1386,6 @@ impl Volume {
             let hi = lo + IVec3::splat(side - 1);
             self.snapshot_before(lo, hi, &mut region);
             let further = (degree > 0.0).then(|| {
-                let foot = IVec3::splat(NARROW_BAND as i32 + 2);
                 let anchor = lo + IVec3::splat(side / 2);
                 Further {
                     smoothed: smoothed(
@@ -853,6 +1399,7 @@ impl Volume {
                     ),
                     degree,
                     most,
+                    scale,
                 }
             });
             let region = &region;
@@ -1285,8 +1832,8 @@ mod tests {
         crate::testing::assert_same_bits(&first, &second, "twice");
     }
 
-    /// The blur the long runs of `blur` stand for, a cell and a tap at a
-    /// time with every read held to its line.
+    /// The blur `blur` stands for, a cell and a tap at a time with every
+    /// read held to its line.
     fn blurred_plainly(input: &[f32], dims: IVec3, kernel: &[f32]) -> Vec<f32> {
         let half = (kernel.len() / 2) as i32;
         let index = |at: IVec3| (at.x + at.y * dims.x + at.z * dims.x * dims.y) as usize;
@@ -1315,29 +1862,48 @@ mod tests {
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(48))]
 
-        /// The long runs and the fixed up ends are the plain blur, for any
-        /// grid and any width, a grid narrower than the kernel among them.
+        /// The cells kept are the plain blur's to the bit, for any grid and
+        /// any width, with rows that hold one value among the rest.
         #[test]
         fn the_blur_is_the_plain_blur(
-            x in 1_i32..14,
-            y in 1_i32..14,
-            z in 1_i32..14,
+            x in 0_i32..10,
+            y in 0_i32..10,
+            z in 0_i32..10,
+            more in 0_i32..3,
             width in 0.6_f32..4.0,
             seed in 0_u32..1000,
             parallel in proptest::bool::ANY,
         ) {
-            let dims = IVec3::new(x, y, z);
-            let count = (x * y * z) as usize;
-            let input: Vec<f32> = (0..count)
-                .map(|i| (((i as u32).wrapping_mul(2_654_435_761) ^ seed) % 1000) as f32 / 160.0 - 3.0)
-                .collect();
             let kernel = gaussian(width);
+            let keep = (kernel.len() / 2) as i32 + more;
+            let dims = IVec3::new(x, y, z) + IVec3::splat(2 * keep + 1);
+            let count = (dims.x * dims.y * dims.z) as usize;
+            let hash = |i: u32| i.wrapping_mul(2_654_435_761) ^ seed;
+            // Every third row one value, an end of the band or another.
+            let input: Vec<f32> = (0..count)
+                .map(|i| {
+                    let line = (i / dims.x as usize) as u32;
+                    if hash(line) % 3 == 0 {
+                        [INSIDE, OUTSIDE, 1.25][(hash(line) / 3 % 3) as usize]
+                    } else {
+                        (hash(i as u32) % 1000) as f32 / 160.0 - 3.0
+                    }
+                })
+                .collect();
             let mut output = Vec::new();
             let mut spare = Vec::new();
-            blur(&input, &mut output, dims, &kernel, &mut spare, parallel);
+            blur(&input, &mut output, dims, &kernel, &mut spare, keep, parallel);
             let plain = blurred_plainly(&input, dims, &kernel);
-            for (fast, slow) in output.iter().zip(&plain) {
-                proptest::prop_assert!((fast - slow).abs() < 1.0e-4, "{fast} against {slow}");
+            for z in keep..dims.z - keep {
+                for y in keep..dims.y - keep {
+                    for x in keep..dims.x - keep {
+                        let at = (x + y * dims.x + z * dims.x * dims.y) as usize;
+                        proptest::prop_assert!(
+                            output[at].to_bits() == plain[at].to_bits(),
+                            "{} against {} at {x} {y} {z}", output[at], plain[at]
+                        );
+                    }
+                }
             }
         }
     }

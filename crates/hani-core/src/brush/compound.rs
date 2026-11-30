@@ -577,6 +577,7 @@ impl Compound {
         } else {
             None
         };
+        let further = further.as_ref();
         if reads {
             volume.snapshot(read_lo, read_hi, &mut scratch.region);
         }
@@ -661,24 +662,24 @@ impl Compound {
         // The same arithmetic a run of voxels at a time, where the brush
         // can be done that way: with no pattern and no picture across its
         // tip. See `brush/runs.rs`.
-        // Not while a smooth reaches further: the run has no reach in it.
-        let run =
-            (!TIPPED && pattern.is_off() && !crate::volume::shortcuts_off() && further.is_none())
-                .then_some(super::runs::Kernel {
-                    centre,
-                    radius_squared,
-                    inverse_radius,
-                    slope,
-                    gain,
-                    displacement,
-                    direction,
-                    normal,
-                    actions,
-                    pinch_turn,
-                    along,
-                    plane_point,
-                    region,
-                });
+        let run = (!TIPPED && pattern.is_off() && !crate::volume::shortcuts_off()).then_some(
+            super::runs::Kernel {
+                centre,
+                radius_squared,
+                inverse_radius,
+                slope,
+                gain,
+                displacement,
+                direction,
+                normal,
+                actions,
+                pinch_turn,
+                along,
+                plane_point,
+                region,
+                further,
+            },
+        );
 
         volume.edit_voxels_by_runs(
             lo,
@@ -821,6 +822,8 @@ impl Compound {
                 },
             },
         );
+        // The kept copy may serve the next stamp. See `brush/reach.rs`.
+        scratch.reach.stamped(volume);
     }
 }
 
@@ -1245,19 +1248,10 @@ mod tests {
                      {voxel_size}"
                 );
                 let taken = by_runs_and_by_voxels(&compound, direction, &what);
-                // A brush that smooths far enough to reach further takes no
-                // runs. See `brush/reach.rs`.
-                let reaches = actions.smooth > 0.0
-                    && super::super::reach::coming_in(super::super::reach::reach_voxels(
-                        strength * actions.smooth,
-                        19.4,
-                    )) > 0.0;
                 // The stamps are small enough to be made on this thread,
                 // which is where the count is kept.
                 #[cfg(target_arch = "x86_64")]
-                assert!(taken > 0 || reaches, "{what}: no voxel was done by a run");
-                #[cfg(not(target_arch = "x86_64"))]
-                let _ = reaches;
+                assert!(taken > 0, "{what}: no voxel was done by a run");
                 #[cfg(not(target_arch = "x86_64"))]
                 let _ = taken;
             }

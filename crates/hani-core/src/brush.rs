@@ -1583,9 +1583,8 @@ impl Brush {
         // two can be compared. The run is the studio's kernel doing the one
         // action this brush is, which `compound.rs` holds to the closure
         // below bit for bit. See `brush/runs.rs`.
-        // Not while a smooth reaches further: the run has no reach in it.
         let run = compound::Actions::of(kind)
-            .filter(|_| skipping == Skipping::On && pattern.is_off() && further.is_none())
+            .filter(|_| skipping == Skipping::On && pattern.is_off())
             .map(|actions| runs::Kernel {
                 centre,
                 radius_squared,
@@ -1602,6 +1601,7 @@ impl Brush {
                 along: None,
                 plane_point,
                 region,
+                further: further.as_ref(),
             });
 
         volume.edit_voxels_by_runs(
@@ -1765,6 +1765,8 @@ impl Brush {
                 },
             },
         );
+        // The kept copy may serve the next stamp. See `brush/reach.rs`.
+        scratch.reach.stamped(volume);
     }
 }
 
@@ -3692,12 +3694,6 @@ mod skipping_tests {
                     _ => BrushDirection::Subtract,
                 };
                 let (voxel_size, strength) = [(1.0f32, 0.9f32), (0.3, 0.35)][half];
-                // A Smooth strong enough to reach further takes no runs (see
-                // `brush/reach.rs`), so half of its turns are too gentle to,
-                // and the runs of the six-neighbour blend are still met.
-                let strength = if kind == BrushKind::Smooth && half == 1 { 0.12 } else { strength };
-                let reaches = kind == BrushKind::Smooth
-                    && reach::coming_in(reach::reach_voxels(strength, 19.4)) > 0.0;
                 let middle = Vec3::new(41.3, 39.9, 44.6) * voxel_size;
                 let ball = 31.7 * voxel_size;
                 let brush = Brush {
@@ -3759,9 +3755,7 @@ mod skipping_tests {
                 // The stamps are small enough to be made on this thread,
                 // which is where the count is kept.
                 #[cfg(target_arch = "x86_64")]
-                assert!(taken > 0 || reaches, "{what}: no voxel was done by a run");
-                #[cfg(not(target_arch = "x86_64"))]
-                let _ = reaches;
+                assert!(taken > 0, "{what}: no voxel was done by a run");
             }
         }
     }
