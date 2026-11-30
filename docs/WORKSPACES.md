@@ -11,16 +11,16 @@ the running window under Xvfb and an inventory of `crates/hani-app/src`.
   in one order, whatever was being done. While painting, the sculpt
   palette, FORM and PATTERN were still there above and below the paint.
 - Five ways of laying out a slider: a label above at 11 px, a label above
-  at 10 px, a label with a typed field (the right-click menu), label,
+  at 10 px, a label with a typed field (the tool menu), label,
   slider and value on one line (the colour), and a slider with an Apply
   button beside it.
 - Two kinds of heading that looked alike: seven folded, nine did not.
   "What it does" folded with a text triangle.
 - Three places to pick a brush: the strip of eight, the palette and the
   `b` popup. Falloff was five shapes and a flat middle in the panel and
-  four shapes in the right-click menu.
+  four shapes in the tool menu.
 - No tooltips. Every icon-only button (the body verbs, the eye, solo, the
-  pattern row of the right-click menu, the window controls) was unnamed.
+  pattern row of the tool menu, the window controls) was unnamed.
 - Buttons in three text sizes, a dozen literal paddings beside the
   spacing scale, and a disabled button drawn exactly as an enabled one.
 - Inter named as the font and not shipped, so the face was whatever the
@@ -35,7 +35,7 @@ changes:
    the workspace switcher, undo and redo, the window controls.
 2. **Context bar** over the viewport: what is changed every few strokes
    for the tool in hand (radius, strength, falloff, pressure, mirror).
-   The right-click popup is the same controls in a floating card, built
+   The tool popup is the same controls in a floating card, built
    by the same function.
 3. **Tool rail** on the left: the kinds of tool in this workspace, as
    icons named on hover. Brushes are not on it; they are in the library.
@@ -80,7 +80,7 @@ One pull request each, into `feature/studio`.
 |---|---|---|
 | U1 The kit | **Done**, 2026-11-25 | `ui.rs`: a folding section, a number, a choice of a few, a button, a tooltip. Every panel block under a heading that folds; every slider a number; every icon-only button named on hover; Inter shipped |
 | U2 Menus, status bar, Preferences | **Done**, 2026-11-25 | Edit and View menus, a status bar at the foot, a Preferences card (the pen, the SpaceMouse, updates), a Keyboard shortcuts card on `?`, and every grey caption out of the panel |
-| U3 Context bar and one popup | **Done**, 2026-11-25 | The bar over the viewport and the right-click card from the same functions; a rail of tool kinds; keys 1 to 8 pick the palette's first eight, numbered on their tiles |
+| U3 Context bar and one popup | **Done**, 2026-11-25 | The bar over the viewport and the tool card from the same functions; a rail of tool kinds; keys 1 to 8 pick the palette's first eight, numbered on their tiles |
 | U4 Workspaces | **Done**, 2026-11-25 | The switcher in the title bar, Ctrl and 1 to 4, Tab back; for each workspace a rail, a bar, a library and settings; what each remembers |
 | U5 Each workspace its own | **Part done**, 2026-11-25 | A drawn falloff (issue 78) and a drawn pressure curve (issue 76); what the core does to paint under a sculpt stroke, written up (issue 82). Kitbash's placement (issue 77) is not done |
 
@@ -101,7 +101,7 @@ One pull request each, into `feature/studio`.
   which `Hani::update` unwraps before anything else, so the guards that
   look at a message (the rename, the gizmo, the workbench, the welcome
   card) meet the message it carries and never the wrapper. Every slider
-  in the panel is one of these; the right-click menu's radius and
+  in the panel is one of these; the tool menu's radius and
   strength fields are its own until U3 rebuilds that menu.
 - **`segmented`**: two to five choices in a row, each given a share of
   the row by the length of its word. In equal shares "Smooth" and
@@ -126,7 +126,7 @@ with two places and a unit, reads back as that value),
 `every_button_that_is_only_an_icon_is_named_on_hover`.
 
 On a screen, under Xvfb at 1280 by 900: the panel scrolled top to bottom
-with the Draw brush and with the Paint brush, and the right-click menu
+with the Draw brush and with the Paint brush, and the tool menu
 with Paint. That is where the clipped words were found.
 
 Not done in U1:
@@ -134,7 +134,7 @@ Not done in U1:
 - The grey captions that explain keys ("ctrl or alt drag removes", the
   cheat sheet at the foot of the panel, the export path) are still
   there. They go in U2, with Help, Keyboard shortcuts to take them.
-- The right-click menu's radius and strength still use their own typed
+- The tool menu's radius and strength still use their own typed
   fields; its falloff row is the kit's.
 - Typing in a field cannot be seen working under Xvfb, which passes no
   keys; the draft and the submit are tested through messages.
@@ -204,7 +204,7 @@ Not done in U2:
   planes only. A number on the bar is the kit's number laid on one line:
   label, a short slider, the field. The row wraps when the window is
   narrower than it.
-- **The right-click menu** is built from the same functions: the same
+- **The tool menu** is built from the same functions: the same
   radius and strength numbers (the same drafts: typing in one shows in
   the other), the same falloff choice. Its own typed fields, which moved
   the value on every keystroke that parsed, are gone; like every number
@@ -241,7 +241,7 @@ menu's own field test. A test of the studio typed a strength through the
 menu's field and now sends what the field sends.
 
 On a screen: the bar with Draw, with the mask and with Paint; the rail;
-the numbered tiles; the right-click menu with Paint. The bar wrapped the
+the numbered tiles; the tool menu with Paint. The bar wrapped the
 mirror planes onto a second line at 1280 wide, and was tightened until
 it did not.
 
@@ -559,3 +559,143 @@ ball's row made it solid and the body glass; Explode moved the ball out
 and pulled the view back, and pressed again brought it in over a run of
 frames. Llvmpipe draws a frame in about a fifth of a second, so the
 travel took longer there than it says.
+
+## The tool menu is Space's, at the pointer (2026-11-30, issue 240)
+
+Said by the maintainer: "Right clicking brings up menu, icons inside don't
+respond to ui scale size. popup window always appears towards top of
+screen, not under mouse pointer. Lets swap right click for context menu and
+use space bar like zbrush does to bring it up."
+
+- **Space** brings the tool's card up at the pointer, over the 3D view;
+  Space again, Escape or a press elsewhere puts it away. A right click opens
+  nothing: a right drag still turns the view, and a right click on the
+  navigation cube opens the cube's own menu, and a right click on a palette
+  tile still offers the keys to put it on. Space is inert with the pointer
+  off the view, under a card that is asking something, with any modifier held
+  (Shift, Ctrl, Alt or the logo key, on every platform), while a stroke, a
+  drag, a size or a cut is under way, on a repeat of a held key (a held Space
+  would otherwise open and shut it), and in a text field, which takes it as
+  a space (the field
+  captures the key and a captured key never reaches the application's key
+  handler). The key is not kept in a file: `keys.conf` is which brush each
+  number picks and the other keys are fixed, so there is no setting to give a
+  control to. A button of the pen can be set to *The tool's menu*
+  (Preferences, PEN), which opens it at the pen.
+- **Where it came up.** The card was kept inside the view by a guess of its
+  height, 660, sized for the mask's block: `top = y.min((height - 660).max(0))`.
+  A view is about 620 high in a 1024 by 768 window, so the sum is negative,
+  `.max(0)` makes it 0, and the card's top was the view's top at every
+  pointer; its x was the pointer's. The height of a card is not known until
+  it is laid out, so `app/at_pointer.rs` is a widget that lays its content
+  out and then places it by the size it came out at (`corner`): the corner at
+  the pointer, turned about the pointer at the right and the bottom edge. A
+  property test holds that for any pointer, window and card that fit, the
+  card is inside the window and touches the pointer. The cube's card had the
+  same sum with 250 and uses the widget too.
+- **Why its icons were small.** The six pattern buttons were a drawing in a
+  button with iced's own padding (10 each side), in a row of 186 with five
+  gaps of 4: (186 - 20) / 6, about 27.7 wide
+  each, leaving about 7.7 for a drawing of 14. See
+  `ui::icon_button`. The falloff's *Smooth* ran past its button for another
+  reason: the card was 210 wide, the falloff choice is laid for 236 on the
+  bar, and the card is now that and its padding.
+- **A card taller than the view scrolls.** The mask's card is about 660
+  high, a view 620, and at interface size 2 in a 1024-wide window the view is
+  about 140 logical pixels wide. A column laid out in a bounded height squeezes
+  its last children until they cannot be pressed, so the card's content is in
+  a scroll pane held to the view's height and width (`at_pointer::card`), and
+  every control is reachable and none is crushed. A press on the card keeps
+  it up; a press in the view outside it puts it away and does nothing else; a
+  press on the dock or the bars is not the view's and leaves it up.
+
+## One component for an icon in a button (2026-11-30, issue 240)
+
+Asked for by the maintainer: "Since we keep having icon buttons with icon
+scaling issues we likely need our own components that will listen to our
+prefs or investigate what ice does."
+
+**What iced does.** It multiplies the whole interface by one factor
+(`Hani::interface_scale`, over the system's), so a size in logical pixels
+follows the interface's size with nothing to do. Text and `canvas` drawings,
+which is every icon, are laid out and drawn at the scaled size and are sharp
+at any of them. An `image` made from pixels of our own is sized in logical
+pixels and so follows, but its texture is made once at a fixed pixel count
+and iced stretches it: the brush swatches (`app/swatch.rs`, 72 by 28 texels,
+kept by preset name for the session) are not made again when the factor
+changes. The viewport's bounds and pointer are in logical pixels. The head
+of `ui.rs` says it at length.
+
+**So the component does not apply the factor.** An icon in the wrong size
+was never a size asked for in the wrong unit; it was a drawing given too
+little room, by a button that kept iced's own padding (10 each side) in a
+width the layout chose. Three times: the hierarchy's buttons, the
+Preferences preview, this card. `ui::icon_button` is where an icon goes into
+a button, with the drawing's size by name (`Drawing`), the shape (a square, a
+row's share, as wide as it is given, the drawing and a padding, with a word
+beside or under), the look, the ink, the hit area and the tip, none of which
+a site can get wrong; `ui::picture_button` is the same for a picture. The
+factor reaches it only for the preview of another size, and then every
+measure takes it (`what_an_icon_button_asks_for_follows_the_factor_in_every_shape`).
+`no_icon_is_drawn_outside_the_component` reads the source and fails an
+`icon::icon(` anywhere but `ui.rs` and `icon.rs`, and a `button(` of an
+image, a canvas or an svg; what it cannot see is in its comment.
+
+**The pixels a picture is made at.** iced multiplies the interface's factor
+by the system's, so a picture made at the interface's alone is soft wherever
+the system's is not 1. `Hani::picture_pixels(logical)` is the product (the
+system's is asked of the window when the monitor is, `window::scale_factor`,
+and heard again when the window is rescaled, `window::Event::Rescaled`; 1
+until then), and the pictures kept (`app/paint_preview.rs`) are let go when
+it changes, so choosing a size over and over does not keep a set of every
+paint for each: the 104 KB a paint a size, up to 23 sizes, was arithmetic of
+a slider dragged and applied step by step. A window moved to a screen of
+another density is heard by `Rescaled`; nothing else was done for it.
+
+**What a test holds, and what it does not.**
+`what_an_icon_button_asks_for_follows_the_factor_in_every_shape` holds
+`IconButton::measures` (the drawing, the side, the padding, the word's size
+and the gap, for every shape), which the button is built from; it does not
+lay the built button out, which needs iced's real renderer. The builder can be
+called in any order and names a contradictory pair
+(`the_builder_is_the_same_in_any_order_and_names_a_contradiction`). The scans
+read the whole of every file but the bodies of test modules, with comments
+stripped in the same pass that knows strings and characters (a `//` in
+`"https://.."` is not a comment, a `}` in a comment is not a bracket), a test
+module being any `mod` after a `#[cfg(..)]` that holds `test`, whatever its
+visibility and other attributes (they stopped at the first `#[cfg(test)]\nmod
+` before, which in `app.rs` is `mod paint_charts;` at line 65: about 4,000
+lines of it were read by neither scan), and a test holds that for every
+file there is no `#[test]` in what is read;
+catch `Button::new`, and a picture, a canvas, an svg or an icon anywhere in a
+button's content; they read 129 files and see 145 buttons, and found nothing
+untipped in what had not been read. An import under another name is not
+caught.
+
+**The audit** (every place an icon or a small picture is put in a button, by
+what road it asks for its size, and whether it follows the interface's):
+
+| Where | What | Asked for | Road | Follows |
+|---|---|---|---|---|
+| panel: title bar | minimise, maximise, close | 14 | `icon_button`, chrome, fitted | yes |
+| panel: stats, bug report | info, bug | 14 | `icon_button`, chrome, fitted | yes |
+| panel: bodies verbs | add, delete, duplicate, merge, split | 11 | `icon_button`, inline, fitted | yes |
+| panel: a body's rows | fold, delete a folder, solo, eye | 11 | `icon_button`, inline, quiet | yes |
+| panel: leave solo | close | 11 | `icon_button`, inline, quiet | yes |
+| panel: pattern panel | six patterns with a word | 14 | `icon_button`, chrome, label | yes |
+| panel: the tool card | six patterns | 14 | `icon_button`, across | yes |
+| explode: hierarchy view buttons | explode, solo, see-through | 14 | `icon_button`, square | yes |
+| ui_scale: Preferences preview | the same three, scaled | 14 times the preview's factor | `icon_button`, scale | yes |
+| rail | the tools, with a word under | 18 | `icon_button`, tool, caption | yes |
+| layers | eye; new, duplicate, merge down, delete | 11 | `icon_button`, inline | yes |
+| rack | new, duplicate, delete a rack; remove, put on | 11 | `icon_button`, inline | yes |
+| booleans | the soft joins chip | 11 | `icon_button`, inline, quiet | yes |
+| studio | leave the keys | 11 | `icon_button`, inline, quiet | yes |
+| rack: a swatch of a paint | 22 square picture | 22 | `picture_button`, made at `Hani::picture_pixels` (22 times the interface's factor times the system's) | yes, and sharp |
+| studio: palette tiles | a picture of a stroke and a name | width of a third of the dock by 24 | `image` inside a tile, not an icon button | size yes, texture no (72 by 28) |
+| insert brushes: models | a picture of a model | 52 by 40, made at 52 by 40 | `image` inside a tile | size yes, texture no |
+| painting: the colour in hand, "New paint from this colour" | a patch of colour, or on a Varnish layer a picture of the finish | 28 by 18 | `swatch_button` / `picture_button`, the picture made at `picture_pixels(18)` | yes, and sharp |
+| rack: the chosen paint's picture in its editor row (not in a button) | a picture | 22 square | `image`, made at `picture_pixels(22)` | yes, and sharp |
+| designer: the paint's picture (not in a button) | a picture | 160 square | `image`, made at 160 | size yes, texture no |
+| headings, disclosure (`ui.rs`) | a caret beside a title | 11 | `icon::icon` in `ui.rs` | yes |
+| curve, revolve, measure, snip | canvases, none in a button | logical | `canvas` | yes |

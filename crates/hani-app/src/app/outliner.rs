@@ -2404,29 +2404,28 @@ mod body_panel_tests {
         drag_row(app, row, 0, 0.1);
     }
 
-    /// Open the tool's own controls the way the user does: a right click in the
-    /// viewport that neither moves nor lingers.
+    /// Open the tool's own controls the way the user does: Space with the
+    /// pointer over the viewport (a right click did until issue 240).
     ///
-    /// Through the real gesture rather than by setting `menu` directly, so that
-    /// the day the click test changes shape this stops opening the menu and the
-    /// tree it builds stops being covered -- loudly, because the assertion is
-    /// right here.
+    /// Through the real key rather than by setting `menu` directly, so that
+    /// the day the key changes this stops opening the menu and the tree it
+    /// builds stops being covered -- loudly, because the assertion is right
+    /// here.
     fn open_the_tool_menu(app: &mut Hani) {
         // Widget-local pixels, and a size this module has no constant for --
         // the panel tests build no viewport. Anywhere inside it will do: the
-        // menu opens where the click was.
+        // menu opens where the pointer is.
         let size = iced::Vector::new(800.0, 600.0);
         let at = iced::Vector::new(size.x / 2.0, size.y / 2.0);
+        app.on_pointer(PointerEvent::Moved { position: at, size });
         update(
             app,
-            Message::Pointer(PointerEvent::Pressed {
-                button: PointerButton::Right,
-                position: at,
-                size,
-            }),
+            Message::KeyPressed {
+                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
+                modifiers: iced::keyboard::Modifiers::empty(),
+            },
         );
-        update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Right }));
-        assert!(app.menu.is_some(), "the right click did not open the tool menu");
+        assert!(app.menu.is_some(), "Space did not open the tool menu");
     }
 
     /// **The waterline.** Press `+`, pick Cube, and there is a second body in

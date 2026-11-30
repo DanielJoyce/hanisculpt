@@ -18,8 +18,6 @@ const STRENGTH_PER_PIXEL: f32 = 0.002;
 /// without one. See [`Hani::pointer_in`].
 const MOST_MOVES_KEPT: usize = 64;
 
-const CLICK_MS: u128 = 250;
-
 impl Hani {
     /// A pointer event, counted into the frame being timed. A stroke is
     /// noted on both sides of it, so that the press and the release are in a
@@ -380,6 +378,10 @@ impl Hani {
             {
                 self.update(Message::WorkspaceBack)
             }
+            // Space: the tool's card at the pointer. See `app/at_pointer.rs`.
+            iced::keyboard::Key::Named(iced::keyboard::key::Named::Space) => {
+                self.on_space(modifiers)
+            }
             iced::keyboard::Key::Named(_) | iced::keyboard::Key::Unidentified => Task::none(),
         }
     }
@@ -491,9 +493,8 @@ impl Hani {
                 // out of the model behind it.
                 //
                 // Both buttons are taken, not just the left one. A right press
-                // that fell through would start an orbit and then, on release,
-                // open the brush menu on top of the cube -- and the cube's own
-                // menu is what a right click there is for.
+                // that fell through would start an orbit on the cube, and the
+                // cube's own menu is what a right click there is for.
                 if let Some(part) = navcube::pick(&self.camera, self.viewport_size, position) {
                     match button {
                         PointerButton::Left => self.fly_to(part),
@@ -545,8 +546,6 @@ impl Hani {
                         button,
                         kind: DragKind::Transforming(handle),
                         origin: position,
-                        pressed_at: Instant::now(),
-                        moved: false,
                         pivot: None,
                     });
                     self.refresh_gizmo();
@@ -625,8 +624,6 @@ impl Hani {
                     button,
                     kind,
                     origin: position,
-                    pressed_at: Instant::now(),
-                    moved: false,
                     // `refresh_hover` ran on the motion event that brought the
                     // pointer here, so this costs a field read and no march.
                     //
@@ -702,15 +699,10 @@ impl Hani {
                         self.add_released();
                         self.finish_stroke();
                     }
-                    // A right press that neither moved nor lingered was a click,
-                    // and a click opens the tool's own controls where the hand
-                    // already is. Anything else was an orbit or a pan.
-                    if button == PointerButton::Right
-                        && !drag.moved
-                        && drag.pressed_at.elapsed().as_millis() < CLICK_MS
-                    {
-                        self.menu = Some(drag.origin);
-                    }
+                    // A right click opens nothing: the tool's own controls are
+                    // Space's, at the pointer, as ZBrush's are (issue 240, see
+                    // `app/at_pointer.rs`). A right press is an orbit or a
+                    // pan, whether or not it moved.
                     self.drag = None;
                 }
                 self.refresh_overlay();
@@ -724,15 +716,6 @@ impl Hani {
                 self.measure_hover(position);
                 // The revolve's line follows the pointer. See `app/revolve.rs`.
                 self.revolve_moved(position);
-
-                // Past the slop this is a drag, not a click, and it stays one
-                // even if it comes back: otherwise an orbit that ends where it
-                // began would open the menu.
-                if let Some(drag) = &mut self.drag
-                    && position.distance(drag.origin) > CLICK_SLOP_PX
-                {
-                    drag.moved = true;
-                }
 
                 // A held sizing key owns the pointer whether or not a button
                 // is down, so this comes before the drag cases.

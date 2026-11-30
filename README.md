@@ -212,7 +212,7 @@ sudo usermod -aG input $USER
 | hold shift | smooth, whatever brush is selected |
 | right or middle drag | orbit |
 | shift right drag | pan |
-| right click | the current tool's settings, at the cursor |
+| space | the current tool's settings, at the cursor; again, or escape, puts it away |
 | wheel | zoom |
 | `1`–`7` | select a brush, in the order the strip shows them |
 | `x` `y` `z` | toggle a mirror plane |

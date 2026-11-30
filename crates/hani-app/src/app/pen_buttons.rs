@@ -20,6 +20,9 @@
 //!   [`Hani::run_puck_button`], the code the SpaceMouse's buttons run: undo,
 //!   redo, frame the model, reset the view, the mirror. Not under another
 //!   card, as no shortcut is.
+//! - **A press set to the tool's menu** opens it at the pen, as Space opens
+//!   it at the pointer (`app/at_pointer.rs`); a right click opens nothing
+//!   now (issue 240), so this is how a pen has it.
 //! - **A press set to smooth, or to carve**, holds that until its release,
 //!   as Shift held does and as Ctrl or Alt held does: [`Hani::smoothing`]
 //!   and [`Hani::inverting`] are what a stroke asks.
@@ -106,6 +109,7 @@ impl Hani {
         let held = self.pen_buttons.held.iter().position(|(down, _)| *down == button);
         let doing = match (pressed, held) {
             (true, None) => {
+                let mut menu = false;
                 let (doing, run) = if self.preferences {
                     let tried = &mut self.pen_buttons.tried;
                     tried.retain(|(other, _)| *other != button);
@@ -118,6 +122,11 @@ impl Hani {
                         PenAction::Smooth => (Doing::Smooth, None),
                         PenAction::Invert => (Doing::Invert, None),
                         PenAction::Run(action) => (Doing::Nothing, Some(action)),
+                        // The tool's card at the pen. See `app/at_pointer.rs`.
+                        PenAction::Menu => {
+                            menu = true;
+                            (Doing::Nothing, None)
+                        }
                         // A mouse button is the pen's to press; one heard here
                         // was set to something else as it was pressed.
                         PenAction::Right | PenAction::Middle => (Doing::Nothing, None),
@@ -126,6 +135,9 @@ impl Hani {
                 self.pen_buttons.held.push((button, doing));
                 if let Some(action) = run {
                     self.run_puck_button(action);
+                }
+                if menu {
+                    self.menu_at_the_pen();
                 }
                 doing
             }
@@ -278,6 +290,28 @@ mod tests {
         pen(&mut app, PenButton::Pad(2), true);
         pen(&mut app, PenButton::Pad(2), false);
         assert!(mirrored(&app));
+    }
+
+    /// A button of the pen set to the tool's menu opens it at the pen, which
+    /// is where the pointer last was over the viewport, and with Preferences
+    /// up does not. A right click no longer opens it (issue 240).
+    #[test]
+    fn a_button_set_to_the_menu_opens_it_at_the_pen() {
+        let mut app = app();
+        app.on_pointer(crate::message::PointerEvent::Moved {
+            position: iced::Vector::new(120.0, 90.0),
+            size: iced::Vector::new(640.0, 620.0),
+        });
+        set(&mut app, PenButton::Lower, PenAction::Menu);
+        update(&mut app, Message::PreferencesOpened);
+        pen(&mut app, PenButton::Lower, true);
+        pen(&mut app, PenButton::Lower, false);
+        assert!(app.menu.is_none(), "a press with Preferences up opened it");
+        update(&mut app, Message::PreferencesClosed);
+        pen(&mut app, PenButton::Lower, true);
+        assert_eq!(app.menu, Some(glam::Vec2::new(120.0, 90.0)));
+        pen(&mut app, PenButton::Lower, false);
+        assert!(app.menu.is_some(), "the release put it away");
     }
 
     #[test]

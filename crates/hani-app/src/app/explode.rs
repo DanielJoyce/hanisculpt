@@ -393,8 +393,12 @@ impl Hani {
         // Bigger than an inline icon, and a fixed square to hit:
         // `theme::HIT`. Made in `ui.rs`, where the preview of another
         // interface size makes its own of the same.
-        let icon_toggle = |name: icon::IconName, on: bool, message: Message, tip: &'static str| {
-            crate::ui::icon_square(name, on, 1.0, Some(message), tip)
+        let icon_toggle = |name: icon::IconName,
+                           on: bool,
+                           message: Message,
+                           tip: &'static str|
+         -> Element<'static, Message> {
+            crate::ui::icon_button(name, tip).lit(on).on_press(message).into()
         };
         row![
             icon_toggle(
