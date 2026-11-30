@@ -1775,6 +1775,355 @@ holds.
 asked for now); flakes in the rack's paint pictures; a flake's tilt (how
 much each flake leans, 0.35) as a setting.
 
+### After use: varnish that goes on clear, and a flatten that keeps the metal (2026-11-29, issue 240)
+
+Found by the maintainer: "Applying varnish via settings should go on clear
+and not have milky or white coloring ( the modern varnishes for minis are
+quite good )"; "Varnish selected and applied from the paint rack seems to
+go on as white without affecting surface finish, it doesn't show up as
+gloss"; the paint card showed a gloss varnish as Kind *Paint*, colour
+E5E5E5, on a white ball, with no Varnish in its list and nothing to say
+what a kind does; and "Flatten layers removes most of the metallic effect".
+
+**Four causes, and none of them the same.**
+
+- *The coat was a haze.* COATS' *Apply* made a Varnish layer as it should,
+  and the colour put together under it was untouched. The haze was in the
+  shading: every coat, whatever its roughness, reflected 0.04 of the
+  surrounding, the room the lights light included, and a rough coat
+  spreads that over the whole surface. Over near black (20 20 22) on the
+  GTX 1650 Ti, a matte coat took the ball's mean lightness from 16.1 to
+  35.6 levels and gloss to 42.4; over a dark red (120 20 20) a matte coat
+  took its colourfulness from 88.3 to 71.1. Paint with no varnish reflects
+  nothing of the surrounding in this model, so every coat added a white
+  veil.
+- *The rack had no varnish.* The index filed each varnish by its product
+  line: AK's "Gloss Varnish" was a *paint*, Army Painter's "Anti-Shine Matt
+  Varnish" a *wash* and a *primer*, Vallejo's airbrush ones *air*, its
+  "Gloss Metal Varnish" a *metallic*, Citadel's 'Ardcoat and Stormshield
+  *effect*, with the white or grey the tables give them. Taken up, a varnish
+  was that colour on a Normal layer: white paint, and no finish.
+- *The card listed no Varnish*, the kind not existing, and said nothing of
+  what a kind does.
+- *A flatten dropped the metal.* A layer's metal is a flag on the layer,
+  not in its paint; a flatten put every colour on one plain layer, so a
+  metallic became plain paint of its colour.
+
+**A coat is clear** (`hani_gpu::lights`, `Surface::finished`, and the
+shader's `finished` line for line). It leaves the colour under it alone,
+and in place of the paint's own sheen lays a white reflection of the lights
+and the sky, as much of it seen as the coat is smooth: `clarity`, the
+square of one less the roughness, 0.72 for gloss, a quarter for satin, a
+hundredth for matte. A rough coat's scattered light is not drawn. And a
+coat over paint reflects none of the room the lights light (`Surface::room`,
+a new share, 1 for every material and metal), which over dark paint was a
+haze over the whole of what faced the eye. A metal keeps all of it.
+Measured on the GTX 1650 Ti, over the same near black: matte 16.1 to 15.7,
+satin to 19.1, gloss to 26.0 (its highlight and the sky in its upper
+half); over the dark red, matte keeps colourfulness 86.7 of 88.3, gloss
+78.8. A gloss's highlight on a grey ball now peaks at 255 over 219 pixels,
+satin at 106 over 12,799 and matte at 102 over 20,006. What was tried and
+dropped: the coat's reflection made smaller by the roughness alone, with
+the room left in (gloss over near black still went to 33); the coat's
+surrounding cut by a higher power of its smoothness (the room was most of
+it, and 29 at best). Both were drawn on the CPU by the Rust twin and looked
+at side by side.
+
+**A varnish is a kind** (`paint_index::Kind::Varnish`, code `varnish`). The
+classifier (`scripts/paint_index.py`) files a paint whose name has the word
+*varnish* as one, whatever its line (an airbrush or spray one keeps its
+`a` or `s`), and gives it the finish its name says as a flag, `g` gloss,
+`t` satin, `m` matte, satin where the name says neither (Munitorum Varnish);
+the overrides add Citadel's 'Ardcoat (gloss), Stormshield (satin) and
+Lahmian Medium (matte). "Varnished Wood" is a colour and stays a paint.
+The index has 32 varnishes, regenerated from the same commit of the tables.
+A rack paint keeps a finish, written after its name as `<TAB>gloss` and so
+on; a copy from before does not know the kind and leaves that line out.
+
+**Taken up**, a varnish leaves the colour in hand alone, gives COATS'
+varnish its finish, and suits the active layer: an empty one becomes a
+Varnish layer, one with paint gets a Varnish layer over it, "Varnish"
+(named for the varnish until review: a second varnish taken up lays its
+own finish on the same layer). Every touch then lays its finish, as strokes on a Varnish layer
+always did: brushed, sponged, sprayed or poured. A wash's or a contrast's
+touch in hand goes back to *Loaded*; in the Decal touch a varnish is not
+taken up, having no colour for a slot.
+
+**Seen as what it is.** A varnish's picture, on the rack and in the card,
+is the slapchopped ball's shape painted a mid slate (70 78 92) and
+varnished, lit by the viewport's model in Rust: a gloss shows its tight
+highlights and the sky, a matte none. Slate because a clear coat over
+white, the varnish's index colour, cannot be seen at all. In the card a
+varnish has *Finish* (Matte, Satin, Gloss) in place of the colour's hex,
+channels, filaments and mixer; a paint made a varnish there takes the
+finish its name says. The *Kind* list, in the card and in the index search,
+says on hover what the chosen kind does to the engine (the layer it goes
+on, the touch it is taken up with), and the help page *Paints* has every
+kind in full.
+
+**Racks kept before.** A paint with a brand came from the index as it was,
+since the designer keeps what it saves with no brand. So a rack paint whose
+brand, name and colour are a varnish of the index now, kept as another
+kind, is read as that varnish; the file is not written on reading, and is
+written as a varnish the next time the racks are kept. A paint the user
+made and named a varnish stays what it was made as. **Documents** saved
+with a "varnish" laid by the old fault hold white paint on a Normal layer
+(named for the varnish when it was given a new one): nothing marks it as
+a varnish, so it opens as that white paint, and is the user's to delete
+or hide.
+
+**A flatten keeps what is seen** (`paint/flatten.rs`). The colour is put
+together as before; the finish too, as the four amounts the shader draws
+by, and laid back on as few layers as hold it: *Paint*, plain; *Metal*, a
+metal layer of flakes, and *Chrome*, a chrome one, of the same colour, the
+coverage shared out so that the three over each other are that colour at
+that coverage, with the metal and the flakes it had (chrome at `M - F`
+over flakes at `F / (1 - (M - F))`); and the varnishes as they were. Where
+paint lay over a varnish, keeping the varnish over the flattened paint
+would have shown it there, so the coat is put together again on two
+varnish layers, the finishes either side of each voxel's roughness by
+their shares: the shown varnish layers the user made, their names and
+opacities, are then not kept, two new ones in their place (a hidden one
+is kept). A stack with no metal and no paint over a shown varnish
+flattens to one layer and its varnishes, as it did. What is not kept: pooling, as a merge never kept
+it (a film is put together as on a flat, its colour and how much of a
+metal under it it hides alike); two metals blended in a voxel are kept as
+what the shader draws (the share of flakes and of chrome), their colour
+the blended colour, as before; a varnish laid with a metal's code over
+bare clay, which no tool lays, loses its metal.
+
+**Tested.** The renderer: the Rust twin over five paints at every way a
+surface faces the eye, a matte coat lighter at no point by more than a
+level and the middle of how far each point moves at most 1, 3 and 10
+levels for matte, satin and gloss (19 for matte over near black before);
+offscreen on the GPU, a whole coat and half of one over four paints change
+the mean lightness and colourfulness by at most 2, 5 and 11 levels (the
+matte coat over near black moved it 19.5 before); the shader's mix is still
+the Rust twin's, and the gloss is still tighter and brighter than the
+matte. The index: every paint named a varnish is one, with the finish its
+name says, and Varnished Wood is not. The rack: a varnish's finish reads
+back from its file, for any rack (a property); an old rack's index varnish
+reads as a varnish, one of the user's own does not. The application, by
+its messages and pointer events: a gloss varnish taken from the rack keeps
+the colour in hand, makes a Varnish layer named for it, and a stroke lays
+the gloss code and no colour, the colour seen unchanged and a gloss coat
+over it; the airbrush and the fill lay it the same; a paint after it goes
+on a Normal layer of its own; the card opens it as a Varnish with its
+finish and keeps a finish changed. The flatten: any stack of plain layers,
+metal, chrome or neither, and varnishes, flattened, looks as it did at
+every cell of the surface to a level of colour and two and a half of each
+amount (a property, 32 stacks a run); the maintainer's horn (gold under a
+multiplied shade under gloss) flattens to Paint, Metal and the gloss;
+chrome over a metallic under paint over two varnishes flattens to Paint,
+Metal, Chrome and two varnishes, looking as it did. Each new test fails
+with its fix taken out.
+
+**Not seen in the window**: the desktop is the maintainer's. Seen in
+offscreen renders and the Rust twin's pictures. What to look for: a matte
+coat from COATS over dark paint leaves it as dark as it was; a gloss shows
+a small bright highlight and the sky over the top of a form, and no haze
+elsewhere; a varnish on the rack is a slate ball, glossy or flat; the card
+of a varnish says Varnish and has Matte, Satin and Gloss; a gold horn
+flattened keeps its sparkle.
+
+**Not done.** A merge of bodies (`Volume::flattened_paint`) brings the
+colour and not the metal. The finish of a paint of the other kinds (a
+wash's sheen, a contrast's satin) is not drawn: only a varnish lays a
+finish. (Merge down was in this list; see the review below.)
+
+**After review (2026-11-29).** An adversarial review of the pull request
+found these, each put right on the same branch:
+
+- *A varnish over a bare metal went black.* A coat set the reflectance
+  and the reflection of whatever it lay on to its own, and a bare metal
+  material (pewter) has all its colour in its reflection and no diffuse.
+  On main a matte coat over bare pewter took its mean from 106 to 26; on
+  the first round of this branch, to 0. Now over a surface that is itself
+  metal a coat changes only how rough it is, and a coat smoother than the
+  surface under it keeps the more of the two reflections, so a gloss over
+  a shining plastic is no duller (`Surface::finished`, `finished` in the
+  shader). The Rust twin, under the default rig, mean lightness bare,
+  matte, satin and gloss: clay 153.1, 151.3, 151.7, 153.0; polystyrene
+  138.2, 133.9, 134.4, 138.7 (gloss was 136.0); green stuff 117.7, 114.0,
+  118.7, 119.5; pewter 106.1, 105.3, 106.1, 102.1, its brightest 250
+  bare, 142 under matte and 255 under gloss; resin 222.0, 219.6, 219.8,
+  222.1. Offscreen on the GTX 1650 Ti, the shader draws each bare material
+  under each finish as the twin does (97% of pixels within 3 levels; in
+  fact all but at most 88 of 66,737), and bare pewter reads 124.7, matte
+  114.0, satin 124.6, gloss 120.6.
+- *A gloss over the dark red*: its colourfulness 88.3 to 78.8 is its
+  highlight and its reflection, and partly a reflection of the ground. On
+  the ball's lower half, which faces the ground and away from the
+  highlight and the sky, a gloss lifts the dark red's lightness from 28.2
+  to 31.7 and near black from 12.0 to 16.3; matte and satin move it by at
+  most 1.2. That is a mirror showing a dim floor, smaller than the haze
+  the maintainer saw, and is what a gloss coat does; it is said in the
+  help.
+- *A varnish taken up while erasing* made an empty Varnish layer for the
+  eraser to work on. Erasing, a varnish now changes no layer, as no paint
+  taken up does.
+- *After a varnish, a colour chosen* by its hex, a swatch, its channels or
+  the eyedropper left the brush on the Varnish layer, laying the varnish
+  while the colour in hand showed a colour. Each road now leaves it for a
+  layer the brush suits (`colour_taken`). A touch chosen keeps the
+  varnish (a varnish is sprayed, sponged and poured as well as brushed),
+  and the colour in hand shows the varnish, its picture and its finish,
+  whenever a stroke would lay one. The layer a varnish of the rack makes
+  is named "Varnish": a second varnish lays its own finish on it.
+- *Clear coats not named varnish* went on as white paint. Added by the
+  overrides, by product, never by the word "clear" (Clear Red and the like
+  are colours), with a fifth column for a finish the name does not say:
+  Tamiya's X-22, X-35 and XF-86, LP-9, LP-23 and LP-24, TS-13, TS-79 and
+  TS-80; Mr Hobby's Aqueous H20 and H30, Acrysion N20 and N30, Mr Color 46,
+  181 and 182, GX100, and the sprays SP30 and SP46; Mr Paint's four Super
+  Clears; Reaper's Gloss Sealer and Brush-on Sealer (satin, its name
+  saying no finish); Revell's two Email Clears. 59 varnishes in all.
+  Looked at and left: Italeri's three "Clear Acryl" (4636AP to 4638AP),
+  which the tables name alike, so that an override by name cannot tell
+  gloss from flat; Mr Hobby's GX114 Super Smooth Clear and "Super Clear
+  Gray Tone", whose finishes I could not be sure of; the mediums (AK's
+  Gloss and Matte Medium, Mission Models' Transparent Medium), Vallejo's
+  Clear Base, Mission Models' Clear Primer and Tamiya's Lacquer thinner,
+  which are not coats. A semi-gloss or semi-matt name is now a satin; it
+  was read as a gloss. A search by nearest colour leaves varnishes out
+  unless the kind asked for is Varnish.
+- *Merge down after a flatten lost the metal*: the Metal merged onto the
+  Paint went plain, the Chrome onto the Metal turned to flakes. A layer
+  holds one finish; two layers of different finishes, both with paint,
+  are refused with a status line, as a varnish was (silently, before;
+  now it says so too). Merging them rightly would need the flatten's
+  layers again, and a merge is asked for one layer. One of the two empty,
+  the merged layer takes the finish of the one with paint. This refuses
+  what main merged by taking the lower layer's flag: a contrast or a
+  glaze merged down onto a metallic, which main made all metal.
+- *Hidden varnishes past the layer limit were dropped* by a flatten. It is
+  refused instead, the stack left as it was, and the status line says how
+  many layers it would need.
+- *The cost.* Measured in release with `what_a_flatten_costs`, on the
+  application's default body (a ball of 30 mm radius at 0.25 mm, 320
+  bricks of paint) and on a stand-in for a 30 mm figure at 0.1 mm (a ball
+  30 mm across, 440 bricks), each with a red coat, a gold metal, half a
+  glaze and a gloss over all; the median of five, the machine shared with
+  other builds (load average 20 to 24 on 12 threads). The first round:
+  default body 1,690 ms against main's 850, the figure 2,250 against
+  1,548. Each brick is now worked out on its own across every core, and a
+  voxel no shown layer has paint at (most of each brick) is left bare
+  without working it out: default body 299 ms against main's 670, the
+  figure 471 against main's 994, in one run. Still over a quarter of a
+  second on the figure on this loaded machine: what is left is the
+  colour and the finish put together for every voxel of the band, once.
+
+**After the second review (2026-11-29).** Five more, put right:
+
+- *A decal stamp after a varnish laid near-black paint.* The stamp took
+  its pigment on the press from what a stroke on the active layer lays,
+  which on a Varnish layer is the finish's code, and laid it as a colour
+  on a new Normal layer "Decal: Hazard" (2,398 voxels of `[3, 0, 0]`, the
+  reviewer's run). Older than this work, but the rack is now the ordinary
+  road onto a Varnish layer. Chosen: with a varnish in hand on its Varnish
+  layer, a stamp lays the finish in its shape on that layer, a gloss
+  stencil on a matte model, and makes no layer; it is drawn pale while
+  dragged. With a paint in hand a stamp is that paint on a decal layer, as
+  before. A Varnish layer is never taken as a decal layer. Looked through
+  for any other road that laid a finish's code as a colour: a stroke, a
+  fill, the airbrush and a coat of the body each read the pigment as they
+  lay and lay on the active layer, so on a Varnish layer they lay the
+  finish there; the eyedropper reads what is seen, which a varnish leaves
+  as it was; a decal's slots take their paints from the rack, and a
+  varnish is not taken up in the Decal touch. The stamp was the one.
+- *Paint feathered onto bare pewter under a varnish was darker than
+  either side.* The surface was blended field by field before it was lit,
+  and the coat then cut the metal's reflection by the paint's share as
+  well as its own. Now each part is finished on its own, and over a
+  material that reflects or is metal the two parts are lit apart and the
+  light mixed (`painted_shade`, in the shader and the Rust twin line for
+  line); over the clay and the others that reflect nothing the fields
+  still blend, which lights the same at one shading. Red over pewter, the
+  Rust twin, mean lightness at coverage 0, 0.3, 0.8 and 1: no coat 106.1,
+  93.2, 61.4, 32.6 (was 106.2, 80.2, 42.7, 32.6); matte 105.2, 92.3,
+  60.5, 32.2 (was 105.3, 56.3, 27.9, 32.1); satin 106.1, 93.4, 62.2, 35.2;
+  gloss 102.1, 91.2, 64.2, 42.5. Offscreen on the GTX 1650 Ti every pixel
+  is the twin's within 3 levels but at most 144 of 66,737 under gloss, and
+  pewter at 0, 77, 204 and 255 of coverage reads 114.0, 99.8, 65.2, 34.0
+  under matte. A property over coverage, colour, material and finish
+  holds the mean light to its ends and its order to a twentieth of a
+  level; the mean lightness of sRGB colours is not held, since from grey
+  clay to a saturated green with no finish at all it steps past an end by
+  two levels, as it did before (that path did not change). The cost: a
+  pixel partly painted over pewter, polystyrene, green stuff or resin is
+  shaded twice; worked out, not measured.
+- *A varnish taken up while erasing was dropped* when Paint was chosen.
+  The varnish in hand is now kept (`PaintingState::varnish`): set by a
+  varnish of the rack, by COATS' varnish and by choosing a Varnish layer;
+  left by any colour chosen, a paint of the rack, a glaze, a wash's or a
+  contrast's touch, or another layer made active. Paint with it in hand
+  makes a Varnish layer; a colour chosen while erasing on a Varnish layer
+  goes on a paint layer when Paint is chosen.
+- *Merge down refused what main merged rightly.* A plain tint (Multiply,
+  Screen, Glaze, Wash, Contrast) over a metal or a chrome merges into that
+  metal, as on main: the metal seen through a tint. Refused where the tint
+  lies past the metal, which would make plain paint metal there. Covering
+  paint over a metal, a metal over plain, chrome over a metal and a metal
+  over chrome, both with paint seen, are refused. A layer empty or at no
+  opacity holds nothing seen, and the merged layer takes the other's
+  finish. A hidden layer is refused: a merge keeps what is seen, and on
+  main threw a hidden layer's paint away. A test over every pair of blend
+  and finish: 168 merge, 193 are refused, each as the rule written apart
+  in the test says.
+- *The finish by a varnish's name.* The application's rule had no
+  semi-gloss rule ("Semi-gloss Varnish" gloss, where the script gave
+  satin; "Semimatt" matte against satin). One rule now, the script's in
+  its order, tested on a table of names worked out by running the script,
+  and on every varnish of the index whose finish no override sets.
+  Revell's two Email Color Clears share a brand, a name and a colour, one
+  gloss and one matt, so an old rack's line cannot tell them apart: such a
+  paint is read as a varnish of the finish its name gives (satin), not the
+  first found, and the help page says to choose its finish.
+
+**After the third review (2026-11-29).** Five small things:
+
+- *A tint one voxel past its metal refused the merge.* Every real glaze or
+  wash strays past the metal it is over, so the merge restored in the
+  second review was refused nearly always. Now nothing is refused and
+  nothing lost: the tint goes into the metal where the metal under it is
+  whole (all its coverage, its layer at full opacity), and what lies past
+  it or over its feathered edge stays on the tint's own layer
+  (`Merged::TintKept`), with a status line saying so. All of it over whole
+  metal, the tint's layer goes, as before.
+- *A layer not seen was treated two ways*: a hidden one refused even when
+  empty, one at no opacity merged and its paint lost. One rule: a layer
+  that holds paint and is not seen (hidden, or at no opacity) is refused
+  (`MergeRefused::Unseen`); one that holds none merges away.
+- *An undo left the varnish in hand* after taking away the Varnish layer it
+  had made, so Paint made a new one. Undo and redo now put it right as
+  every change of the layers does (`varnish_follows_the_layer`): another
+  layer where a stroke goes, or that layer made or unmade a Varnish layer,
+  and the varnish is in hand on a Varnish layer and not on any other.
+- *The merge test held the code to itself.* A test now asks what a merge
+  is for: over every pair of finish and blend that merges, on layers of
+  uneven coverage with the upper straying past the lower, what is seen at
+  each cell of the surface after is what was seen before. Measured: the
+  colour to a level, and a glaze's, a wash's or a contrast's pooling,
+  which a merge puts together as on a flat as it always has, by at most
+  3; the flakes and the chrome to two and a half levels; the metal too,
+  but for a tint merged into its metal, which only gains, by at most 0.102
+  of the finish, what the tint hid. The help page says so.
+- *A seam could hide in the shader.* It lit a part painted pixel apart
+  over a material that reflects or is metal and blended it otherwise; a
+  made-up material reflecting nothing at 0.2 roughness, against the same
+  reflecting a millionth, was 51 levels apart at half coverage. Now it is
+  lit apart at every part painted pixel. Over the clay the two ways give
+  the same light (measured in the Rust twin: no difference to a
+  thousandth of a level at nine coverages under none, matte, gloss and a
+  metallic), and the made-up pair are equal to a hundredth. The cost was
+  measured by the coordinator: 3.1 ms a frame at 1920 by 1080 on the GTX
+  1650 Ti either way. The coverage property is now held on the mean light
+  before the display clips it, which a mix of two lights moves through in
+  order; the mean of each pixel's clipped sRGB lightness can step past an
+  end by a twentieth of a level (pewter under satin, from a green), the
+  case proptest found and keeps.
+
+
 ## 9. Where it goes in the window
 
 - **Paint's library tab** is the rack: the rack's name and a list to swap

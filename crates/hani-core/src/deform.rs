@@ -197,8 +197,18 @@ impl Frame {
                 };
                 let (across, along, rest) = self.bend_parts(p);
                 let angle = along / radius;
-                let from_centre = radius - across;
-                self.bend_join(radius - from_centre * angle.cos(), from_centre * angle.sin(), rest)
+                // `radius - (radius - across) * cos` and `(radius - across) *
+                // sin`, written so that `across` is never taken from the
+                // radius: a slight bend's radius is thousands of times the
+                // body, and a float that size holds `across` to no better
+                // than its own last place (see `a_slight_bend_comes_back`).
+                let (sin, cos) = angle.sin_cos();
+                let half = (angle * 0.5).sin();
+                self.bend_join(
+                    across * cos + 2.0 * radius * half * half,
+                    radius * sin - across * sin,
+                    rest,
+                )
             }
         }
     }
@@ -223,7 +233,12 @@ impl Frame {
                 let sign = radius.signum();
                 let from_centre = sign * (radius - across).hypot(along);
                 let angle = (along * sign).atan2((radius - across) * sign);
-                self.bend_join(radius - from_centre, angle * radius, rest)
+                // `radius - from_centre`, as the difference of their squares
+                // over their sum: the two are of one sign and nearly equal,
+                // and taking one from the other loses what the answer is.
+                let back = (2.0 * radius * across - across * across - along * along)
+                    / (radius + from_centre);
+                self.bend_join(back, angle * radius, rest)
             }
         }
     }
@@ -407,6 +422,53 @@ mod tests {
         let frame = Frame::new(how, low, high);
         let moved = (frame.forward(on_top.as_vec3() * 0.25) / 0.25).round().as_ivec3();
         assert_eq!(twisted.colour().at(moved), 5);
+    }
+
+    /// A bend too slight to see still comes back to where it started.
+    ///
+    /// Issue 182: `inverse_undoes_forward` failed once on macOS and once on
+    /// Linux (2026-11-30, a bend of -0.0338 degrees about Y: the origin came
+    /// back 0.00195 away, twice the tolerance). A bend of that little over a
+    /// box of 10 has a radius of 17,000, where a float's last place is
+    /// 0.00195 (2 to the -9, arithmetic): `radius - across` threw the point's
+    /// own place away. Held here to a tenth of the property's tolerance, at
+    /// every angle from the slightest that is a bend at all.
+    #[test]
+    fn a_slight_bend_comes_back() {
+        let mut worst = 0.0f32;
+        for axis in Axis::ALL {
+            for amount in [0.006, 0.01, 0.033_819_318, 0.067_638_636, 0.1, 0.5, 1.0, 5.0] {
+                for sign in [-1.0, 1.0] {
+                    let how = Deformation { kind: DeformKind::Bend, axis, amount: amount * sign };
+                    let frame = Frame::new(how, Vec3::splat(-5.0), Vec3::splat(5.0));
+                    for z in -2..=2 {
+                        for y in -2..=2 {
+                            for x in -2..=2 {
+                                let p = Vec3::new(x as f32, y as f32, z as f32) * 2.5;
+                                let moved = frame.forward(p);
+                                let back = frame.inverse(moved);
+                                worst = worst.max(back.distance(p));
+                                assert!(
+                                    back.distance(p) < 1e-4,
+                                    "{how:?} {p} went to {moved} and came back as {back}"
+                                );
+                                // And so slight a bend moves nothing far: a
+                                // point of this box turns through at most the
+                                // angle, about a centre no further than the
+                                // box's own diagonal from it (arithmetic: under
+                                // seven times the angle; eight, for room).
+                                let most = 8.0 * amount.to_radians() + 1e-4;
+                                assert!(
+                                    moved.distance(p) <= most,
+                                    "{how:?} moved {p} to {moved}, more than {most}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("the worst a slight bend came back by: {worst}");
     }
 
     proptest! {

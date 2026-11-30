@@ -388,7 +388,7 @@ mod tests {
         volume.set_layer_meta(1, meta.clone());
         assert!(volume.finish_at(TOP).is_none());
         volume.set_layer_meta(1, LayerMeta { visible: true, ..meta });
-        volume.flatten_layers();
+        volume.flatten_layers().expect("room");
         volume.take_dirty(&mut dirty);
         let blends: Vec<_> = volume.layers().metas().into_iter().map(|meta| meta.blend).collect();
         assert_eq!(blends, [Blend::Normal, Blend::Varnish], "a flatten lost the varnish");
