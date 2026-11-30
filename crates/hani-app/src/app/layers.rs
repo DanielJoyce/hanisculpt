@@ -96,7 +96,7 @@ impl Hani {
         let metas = self.doc.active_volume().layers().metas();
         let len = metas.len();
         let meta_of = |index: usize| metas.get(index).cloned();
-        let was = (self.doc.active_volume().layers().active_id(), self.on_a_varnish_layer());
+        let was = self.layer_in_hand();
         let mut gesture = None;
         let status: Option<String> = {
             let volume = self.doc.active_volume_mut();
@@ -179,32 +179,31 @@ impl Hani {
                     if index == 0 || index >= len {
                         return;
                     }
-                    use hani_core::paint::layers::MergeRefused;
-                    match volume.merge_layer_down(index) {
-                        Ok(()) => Some("merged the layer down".to_string()),
-                        Err(MergeRefused::Varnish) => {
-                            self.status = "a varnish does not merge with another layer".to_string();
+                    use hani_core::paint::layers::{MergeRefused, Merged};
+                    let said = match volume.merge_layer_down(index) {
+                        Ok(Merged::Whole) => "merged the layer down",
+                        Ok(Merged::TintKept) => {
+                            "merged the tint into the metal under it; what lay off the metal \
+                             stays on its layer"
+                        }
+                        Err(why) => {
+                            self.status = match why {
+                                MergeRefused::Varnish => {
+                                    "a varnish does not merge with another layer"
+                                }
+                                MergeRefused::Finishes => {
+                                    "a layer holds one finish: plain, metal and chrome do not merge"
+                                }
+                                MergeRefused::Unseen => {
+                                    "a hidden layer, or one at no opacity, does not merge: show it \
+                                     first"
+                                }
+                            }
+                            .to_string();
                             return;
                         }
-                        Err(MergeRefused::Finishes) => {
-                            self.status =
-                                "a layer holds one finish: plain, metal and chrome do not merge"
-                                    .to_string();
-                            return;
-                        }
-                        Err(MergeRefused::PastTheMetal) => {
-                            self.status =
-                                "the layer lies past the metal under it: merged, it would be metal \
-                                 there"
-                                    .to_string();
-                            return;
-                        }
-                        Err(MergeRefused::Hidden) => {
-                            self.status =
-                                "a hidden layer does not merge: show it first".to_string();
-                            return;
-                        }
-                    }
+                    };
+                    Some(said.to_string())
                 }
                 LayersMessage::Deleted(index) => {
                     if index >= len {
@@ -244,9 +243,28 @@ impl Hani {
         // unmade a Varnish layer: a varnish is in hand on a Varnish layer
         // and not on any other. A setting of the same layer changes nothing
         // (a varnish taken up while erasing stays in hand).
-        let now = (self.doc.active_volume().layers().active_id(), self.on_a_varnish_layer());
+        self.varnish_follows_the_layer(was);
+    }
+
+    /// The body and layer a stroke goes to, and whether that is a Varnish
+    /// layer: asked before a change to the layers, by hand or by an undo or
+    /// a redo, for [`Hani::varnish_follows_the_layer`] after it.
+    pub(super) fn layer_in_hand(&self) -> (hani_core::NodeId, LayerId, bool) {
+        let layers = self.doc.active_volume().layers();
+        (self.doc.active(), layers.active_id(), self.on_a_varnish_layer())
+    }
+
+    /// After a change to the layers: if another layer is now where a stroke
+    /// goes, or that layer was made or unmade a Varnish layer, a varnish is
+    /// in hand on a Varnish layer and not on any other. A change that
+    /// leaves it be (a setting of the same layer) leaves the varnish in hand
+    /// as it was, so one taken up while erasing stays. Found in review: an
+    /// undo took away the Varnish layer a varnish had made and left the
+    /// varnish in hand, so that Paint made a new one.
+    pub(super) fn varnish_follows_the_layer(&mut self, was: (hani_core::NodeId, LayerId, bool)) {
+        let now = self.layer_in_hand();
         if now != was {
-            self.painting.varnish = now.1;
+            self.painting.varnish = now.2;
         }
     }
 

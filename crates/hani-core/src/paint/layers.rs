@@ -154,7 +154,7 @@ impl Blend {
 
     /// Whether how this blend lies depends on the shape of the surface,
     /// so that a change to the field changes the composite.
-    fn reads_the_shape(self) -> bool {
+    pub(crate) fn reads_the_shape(self) -> bool {
         self.film().is_some_and(|film| film.into != 0.0 || film.off != 0.0)
     }
 
@@ -362,22 +362,60 @@ pub enum MergeRefused {
     /// The two hold paint of different finishes (plain, metal, chrome),
     /// and a layer holds one.
     Finishes,
-    /// A plain tint over a metal has paint where the metal has none:
-    /// merged, it would be metal there.
-    PastTheMetal,
-    /// One of the two is hidden: a merge keeps what is seen, and would
-    /// throw its paint away.
-    Hidden,
+    /// One of the two holds paint and is not seen, hidden or at no
+    /// opacity: a merge keeps what is seen, and would throw it away.
+    Unseen,
 }
 
-/// Whether `upper` has paint anywhere `lower` has none.
-fn lies_past(upper: &PaintField, lower: &PaintField) -> bool {
-    upper.bricks().iter().any(|(coord, brick)| {
-        let under = lower.brick(*coord);
-        (0..BRICK_VOXELS).any(|voxel| {
-            brick.rgba_at(voxel)[3] != 0 && under.is_none_or(|under| under.rgba_at(voxel)[3] == 0)
-        })
-    })
+/// What a merge down did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Merged {
+    /// The two are one layer.
+    Whole,
+    /// A tint over a metal went into the metal where the metal was whole,
+    /// and the rest of it stayed on its own layer.
+    TintKept,
+}
+
+/// A tint's paint split by the metal under it: what lies over whole metal
+/// (all of its coverage, its layer at full opacity), and the rest.
+fn over_whole_metal(
+    tint: &PaintField,
+    metal: &PaintField,
+    opacity: f32,
+) -> (PaintField, PaintField) {
+    let (mut over, mut past) = (PaintField::default(), PaintField::default());
+    for (coord, brick) in tint.bricks() {
+        let under = metal.brick(*coord).filter(|_| opacity >= 1.0);
+        let whole = |voxel: usize| under.is_some_and(|under| under.rgba_at(voxel)[3] == 255);
+        let (mut on, mut off) = (PaintBrick::dense_filled(BARE), PaintBrick::dense_filled(BARE));
+        let (mut any_on, mut any_off) = (false, false);
+        {
+            let (on_data, off_data) = (on.make_dense(), off.make_dense());
+            for voxel in 0..BRICK_VOXELS {
+                let rgba = brick.rgba_at(voxel);
+                if rgba[3] == 0 {
+                    continue;
+                }
+                if whole(voxel) {
+                    on_data[voxel] = rgba;
+                    any_on = true;
+                } else {
+                    off_data[voxel] = rgba;
+                    any_off = true;
+                }
+            }
+        }
+        if any_on {
+            over.insert(*coord, on);
+        }
+        if any_off {
+            past.insert(*coord, off);
+        }
+    }
+    over.collapse();
+    past.collapse();
+    (over, past)
 }
 
 /// A stroke's record of one layer's bricks, as they were before it.
@@ -1080,33 +1118,37 @@ impl Layers {
     /// one merged.
     ///
     /// A layer holds one finish, plain, metal or chrome, and a merge that
-    /// would lose a metal or make plain paint metal is refused (issue 240,
+    /// would lose a metal or make plain paint metal is not made (issue 240,
     /// found in review: a flatten's Metal merged onto its Paint went plain,
     /// and its Chrome onto its Metal turned to flakes). With both holding
-    /// paint that is seen (not empty, and not at no opacity):
+    /// paint:
     ///
     /// - the same finish merges, and keeps it;
     /// - a plain tint (Multiply, Screen, Glaze, Wash, Contrast: a blend
     ///   that lets what is under it through) onto a metal or a chrome
-    ///   merges, and is that metal, as on main: the metal shows through a
-    ///   tint. Refused where the tint lies past the metal, which would make
-    ///   it metal there ([`MergeRefused::PastTheMetal`]);
+    ///   merges into that metal where the metal under it is whole (all of
+    ///   its coverage, at full opacity), as on main: the metal seen through
+    ///   a tint. What of the tint lies anywhere else, past the metal or over
+    ///   its feathered edge, stays on its own layer, so that nothing is lost
+    ///   and the look is kept ([`Merged::TintKept`]). Merged, the metal is
+    ///   the whole of the voxel's finish, where the tint hid a share of it;
     /// - any other pair is refused ([`MergeRefused::Finishes`]): covering
     ///   paint over a metal, a metal over plain paint, chrome over a metal
     ///   or a metal over chrome.
     ///
-    /// One of the two holding nothing seen, the merged layer takes the
-    /// finish of the other. A varnish is refused, holding a finish and no
-    /// colour, and so is a hidden layer, whose paint a merge, which keeps
-    /// what is seen, would throw away ([`MergeRefused::Hidden`]).
+    /// A layer that holds no paint merges away, the merged layer taking the
+    /// other's finish. One that holds paint and is not seen, hidden or at
+    /// no opacity, is refused ([`MergeRefused::Unseen`]): a merge keeps what
+    /// is seen, and would throw its paint away. A varnish is refused,
+    /// holding a finish and no colour.
     pub(crate) fn merge_down(
         &mut self,
         index: usize,
         active_paint: &mut PaintField,
-    ) -> Result<(), MergeRefused> {
+    ) -> Result<Merged, MergeRefused> {
         self.realise();
         if index == 0 || index >= self.metas.len() {
-            return Ok(());
+            return Ok(Merged::Whole);
         }
         // A varnish holds a finish and a paint a colour: the two do not
         // merge into one layer.
@@ -1116,32 +1158,57 @@ impl Layers {
             return Err(MergeRefused::Varnish);
         }
         let below = index - 1;
-        let (lower_meta, upper_meta) = (&self.metas[below], &self.metas[index]);
-        if !lower_meta.visible || !upper_meta.visible {
-            return Err(MergeRefused::Hidden);
+        let (lower_meta, upper_meta) = (self.metas[below].clone(), self.metas[index].clone());
+        let (lower, upper) = (self.field(below, active_paint), self.field(index, active_paint));
+        let holds = |field: &PaintField| !field.is_empty();
+        let unseen = |meta: &LayerMeta| !meta.visible || meta.opacity <= 0.0;
+        if (unseen(&lower_meta) && holds(lower)) || (unseen(&upper_meta) && holds(upper)) {
+            return Err(MergeRefused::Unseen);
         }
         let finish = |meta: &LayerMeta| (meta.metal, meta.metal && meta.chrome);
-        let (lower, upper) = (self.field(below, active_paint), self.field(index, active_paint));
-        let seen = |meta: &LayerMeta, field: &PaintField| !field.is_empty() && meta.opacity > 0.0;
         let tint = !upper_meta.metal && upper_meta.blend != Blend::Normal;
-        let (metal, chrome) = match (seen(lower_meta, lower), seen(upper_meta, upper)) {
-            (_, false) => finish(lower_meta),
-            (false, true) => finish(upper_meta),
-            _ if finish(lower_meta) == finish(upper_meta) => finish(lower_meta),
+        // The tint split where a tint over a metal is merged into it, the
+        // part over whole metal and the rest.
+        let mut split = None;
+        let (metal, chrome) = match (holds(lower), holds(upper)) {
+            (_, false) => finish(&lower_meta),
+            (false, true) => finish(&upper_meta),
+            _ if finish(&lower_meta) == finish(&upper_meta) => finish(&lower_meta),
             _ if tint && lower_meta.metal => {
-                if lies_past(upper, lower) {
-                    return Err(MergeRefused::PastTheMetal);
-                }
-                finish(lower_meta)
+                split = Some(over_whole_metal(upper, lower, lower_meta.opacity));
+                finish(&lower_meta)
             }
             _ => return Err(MergeRefused::Finishes),
         };
-        let pair = [self.metas[below].clone(), self.metas[index].clone()];
-        let merged = {
-            let lower = self.field(below, active_paint);
-            let upper = self.field(index, active_paint);
-            merge_fields(&pair, &[lower, upper])
+        let pair = [lower_meta.clone(), upper_meta];
+        let (merged, kept) = match split {
+            Some((over, past)) => {
+                let lower = self.field(below, active_paint);
+                (merge_fields(&pair, &[lower, &over]), (!past.is_empty()).then_some(past))
+            }
+            None => {
+                let lower = self.field(below, active_paint);
+                let upper = self.field(index, active_paint);
+                (merge_fields(&pair, &[lower, upper]), None)
+            }
         };
+        let merged_meta = LayerMeta {
+            blend: Blend::Normal,
+            opacity: 1.0,
+            visible: true,
+            metal,
+            chrome,
+            ..lower_meta
+        };
+        if let Some(past) = kept {
+            // Both layers stay: the merged one, and the tint's own layer
+            // with what lay off the metal. Which is active stays active.
+            let (lower_id, upper_id) = (self.metas[below].id, self.metas[index].id);
+            *self.field_mut(lower_id, active_paint).expect("the lower layer") = merged;
+            *self.field_mut(upper_id, active_paint).expect("the upper layer") = past;
+            self.metas[below] = merged_meta;
+            return Ok(Merged::TintKept);
+        }
         let was_active = self.active_id();
         if self.active == below || self.active == index {
             *active_paint = merged;
@@ -1151,14 +1218,7 @@ impl Layers {
         } else {
             self.fields[below] = merged;
         }
-        self.metas[below] = LayerMeta {
-            blend: Blend::Normal,
-            opacity: 1.0,
-            visible: true,
-            metal,
-            chrome,
-            ..self.metas[below].clone()
-        };
+        self.metas[below] = merged_meta;
         self.metas.remove(index);
         self.fields.remove(index);
         self.recorders.remove(index);
@@ -1167,7 +1227,7 @@ impl Layers {
             .iter()
             .position(|meta| meta.id == was_active)
             .unwrap_or(below.min(self.metas.len() - 1));
-        Ok(())
+        Ok(Merged::Whole)
     }
 
     /// The whole stack into one layer, the composite, named "Paint", with

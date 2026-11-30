@@ -404,24 +404,16 @@ fn paint_surface(colour: vec3<f32>) -> Surface {
     return Surface(albedo, albedo, 0.0, albedo * p.y, p.w, 0.0, 0.0, albedo * p.z, vec3<f32>(0.0), 1.0);
 }
 
-// `b` laid over `a` by `share`, field by field: linear, so that a pixel half
-// painted is lit half as the paint and half as what is under it.
-fn over(a: Surface, b: Surface, share: f32) -> Surface {
-    return Surface(
-        mix(a.key, b.key, share), mix(a.shade, b.shade, share), mix(a.wrap, b.wrap, share),
-        mix(a.f0, b.f0, share), mix(a.roughness, b.roughness, share), mix(a.metal, b.metal, share),
-        mix(a.reflect, b.reflect, share), mix(a.rim, b.rim, share), mix(a.through, b.through, share),
-        mix(a.room, b.room, share),
-    );
-}
-
-// `top` over `base` by `share`, lit. Over a surface that reflects or is
-// metal the two are lit apart and the light mixed, so that a coverage
-// between them is lit between them: blended field by field, a metal's
+// `top` over `base` by `share`, lit: the two lit apart and the light mixed,
+// so that a coverage between them is lit between them. Blended field by
+// field and lit once, as it was until the review of issue 240, a metal's
 // reflection was scaled by its share and by the paint's alike, and paint
-// feathered onto varnished pewter was darker than either (issue 240, found
-// in review). Over any other the fields blend, which lights the same and
-// costs one shading. `hani_gpu::lights::painted_shade`.
+// feathered onto varnished pewter was darker than either. Over a surface
+// that reflects nothing, as paint over clay, the two give the same light,
+// every term being linear in the fields there; lit apart everywhere so that
+// no choice between them can make a seam. Twice the shading at a part
+// painted pixel only: 3.1 ms a frame at 1920 by 1080 on the GTX 1650 Ti
+// either way (the coordinator's measurement). `hani_gpu::lights::painted_shade`.
 fn painted_shade(base: Surface, top: Surface, share: f32, n: vec3<f32>, nw: vec3<f32>, glint: vec3<f32>, thin: f32) -> vec3<f32> {
     if (share <= 0.0) {
         return shade(base, n, nw, glint, thin);
@@ -429,10 +421,7 @@ fn painted_shade(base: Surface, top: Surface, share: f32, n: vec3<f32>, nw: vec3
     if (share >= 1.0) {
         return shade(top, n, nw, glint, thin);
     }
-    if (base.metal > 0.0 || base.reflect > 0.0) {
-        return mix(shade(base, n, nw, glint, thin), shade(top, n, nw, glint, thin), share);
-    }
-    return shade(over(base, top, share), n, nw, glint, thin);
+    return mix(shade(base, n, nw, glint, thin), shade(top, n, nw, glint, thin), share);
 }
 
 // Three numbers 0..1 from a cell of the model: Jarzynski and Olano's pcg3d

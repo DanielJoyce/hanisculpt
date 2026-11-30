@@ -389,34 +389,18 @@ impl Surface {
     }
 }
 
-impl Surface {
-    /// `top` laid over this by `share`, field by field: `over` in
-    /// `sculpt.wgsl`.
-    pub fn over(self, top: Surface, share: f32) -> Self {
-        let mix = |a: f32, b: f32| a + (b - a) * share;
-        Self {
-            key: self.key.lerp(top.key, share),
-            shade: self.shade.lerp(top.shade, share),
-            wrap: mix(self.wrap, top.wrap),
-            f0: self.f0.lerp(top.f0, share),
-            roughness: mix(self.roughness, top.roughness),
-            metal: mix(self.metal, top.metal),
-            reflect: mix(self.reflect, top.reflect),
-            rim: self.rim.lerp(top.rim, share),
-            through: self.through.lerp(top.through, share),
-            room: mix(self.room, top.room),
-        }
-    }
-}
-
 /// `top` over `base` by `share`, lit: `painted_shade` in `sculpt.wgsl`
-/// line for line. Over a surface that reflects or is metal the two are lit
-/// apart and the light mixed, so that a coverage between them is lit
-/// between them; over any other the fields blend ([`Surface::over`]),
-/// which lights the same. Found in review of issue 240: blended field by
-/// field, a metal's reflection was scaled by its share and again by the
-/// paint's, and red feathered onto varnished pewter at three tenths was
-/// 56.3 under matte, darker than either side (105.3 and 32.1).
+/// line for line. The two are lit apart and the light mixed, so that a
+/// coverage between them is lit between them. Found in review of issue
+/// 240: blended field by field and lit once, a metal's reflection was
+/// scaled by its share and again by the paint's, and red feathered onto
+/// varnished pewter at three tenths was 56.3 under matte, darker than
+/// either side (105.3 and 32.1). Lit apart everywhere, and not only over a
+/// surface that reflects, so that no choice between the two can make a
+/// seam: a made-up material that reflected nothing, 0.2 rough, against
+/// the same reflecting a millionth, was 51 levels apart at half coverage
+/// (found in the third review). Over a surface that reflects nothing the
+/// two ways give the same light.
 #[allow(clippy::too_many_arguments)]
 pub fn painted_shade(
     block: &LightBlock,
@@ -436,10 +420,7 @@ pub fn painted_shade(
     if share >= 1.0 {
         return lit(top);
     }
-    if base.metal > 0.0 || base.reflect > 0.0 {
-        return lit(base).lerp(lit(top), share);
-    }
-    lit(&base.over(*top, share))
+    lit(base).lerp(lit(top), share)
 }
 
 /// The clay's highlight colour, white: the strength whose GGX peak, under
@@ -1238,9 +1219,8 @@ mod tests {
     /// The mean lightness of a ball of `material` with paint of `colour`
     /// (sRGB) over it at `coverage`, under `finish` or none: as the
     /// fragment shader puts it together, each part finished and then the
-    /// paint over the material ([`painted_shade`]); and the mean of its light
-    /// as a grey, in sRGB levels, which a mix of two lights moves through
-    /// in order wherever the mix is linear.
+    /// paint over the material ([`painted_shade`]); and its mean light, the
+    /// luminance before the display clips it, as a grey in sRGB levels.
     fn painted_lightness(
         material: Material,
         colour: [u8; 3],
@@ -1258,13 +1238,23 @@ mod tests {
         let lit = |block: &LightBlock, n: Vec3| {
             painted_shade(block, Mat4::IDENTITY, &base, &top, coverage, n, n, n, 0.0)
         };
-        let luminance = |block: &LightBlock, n: Vec3| {
-            // As a grey of that luminance, so that its mean is the mean light.
-            let light = lit(block, n);
-            let y = 0.2126 * light.x + 0.7152 * light.y + 0.0722 * light.z;
-            Vec3::splat(y)
-        };
-        (mean_lit(block, lit).0, mean_lit(block, luminance).0)
+        // The mean light, its luminance in linear light before the display
+        // clips it, over the same ways of facing, as a grey in sRGB levels.
+        let (mut light, mut count) = (0.0, 0.0);
+        for at in 0..61 * 61 {
+            let (x, y) = ((at % 61) as f32 / 30.0 - 1.0, (at / 61) as f32 / 30.0 - 1.0);
+            let z2 = 1.0 - x * x - y * y;
+            if z2 <= 0.02 {
+                continue;
+            }
+            let seen = lit(&block, Vec3::new(x, y, z2.sqrt()));
+            light += 0.2126 * seen.x + 0.7152 * seen.y + 0.0722 * seen.z;
+            count += 1.0;
+        }
+        let mean = (light / count).clamp(0.0, 1.0);
+        let encoded =
+            if mean <= 0.003_130_8 { mean * 12.92 } else { 1.055 * mean.powf(1.0 / 2.4) - 0.055 };
+        (mean_lit(block, lit).0, encoded * 255.0)
     }
 
     /// Found in review of issue 240: red at three tenths over bare pewter
@@ -1303,11 +1293,11 @@ mod tests {
             Just(Material::Pewter),
             any::<[u8; 3]>().prop_map(Material::Resin),
         ];
-        // Held on the light, as a grey: the mean lightness of the sRGB
-        // colours, whose channels move apart as one part gives way to the
-        // other, steps past an end by two levels from grey clay to a
-        // saturated green with no finish at all, as it did before the
-        // review (that path is unchanged). A twentieth of a level of slack.
+        // Held on the mean light: the mean lightness of the sRGB colours,
+        // whose channels move apart as one part gives way to the other and
+        // which the display clips, steps past an end by two levels from
+        // grey clay to a saturated green with no finish at all, as it did
+        // before the review. A twentieth of a level of slack.
         const SLACK: f32 = 0.05;
         let config = ProptestConfig { cases: 64, ..ProptestConfig::default() };
         proptest!(config, |(material in materials, colour in any::<[u8; 3]>(), finish in finishes)| {
@@ -1330,5 +1320,76 @@ mod tests {
                 );
             }
         });
+    }
+
+    /// `top` over `base` by `share`, field by field: how a part painted
+    /// pixel was put together before the review of issue 240, kept here to
+    /// measure against.
+    fn blended(base: Surface, top: Surface, share: f32) -> Surface {
+        let mix = |a: f32, b: f32| a + (b - a) * share;
+        Surface {
+            key: base.key.lerp(top.key, share),
+            shade: base.shade.lerp(top.shade, share),
+            wrap: mix(base.wrap, top.wrap),
+            f0: base.f0.lerp(top.f0, share),
+            roughness: mix(base.roughness, top.roughness),
+            metal: mix(base.metal, top.metal),
+            reflect: mix(base.reflect, top.reflect),
+            rim: base.rim.lerp(top.rim, share),
+            through: base.through.lerp(top.through, share),
+            room: mix(base.room, top.room),
+        }
+    }
+
+    /// Found in the third review of issue 240: the shader lit a part painted
+    /// pixel apart over a material that reflects or is metal and blended it
+    /// otherwise, so a made-up material that reflected nothing, 0.2 rough,
+    /// and the same reflecting a millionth were 51 levels apart at half
+    /// coverage. Lit apart everywhere, the two are the same to a hundredth
+    /// of a level. And over the clay, paint lit apart gives the light it
+    /// gave blended, at every coverage and under each finish: every term of
+    /// the light is linear in the fields where the two parts share their
+    /// roughness and reflect nothing, so lighting apart changed nothing the
+    /// default material shows.
+    #[test]
+    fn a_part_painted_pixel_has_no_seam_and_the_clay_is_as_it_was() {
+        use hani_core::paint::Finish;
+        use hani_core::paint::finish::FinishAmounts;
+        let block = LightBlock::default();
+        let paint = Vec3::from(hani_core::paint::linear([120, 20, 20]));
+        let top = Surface::paint(paint);
+        let made_up = Surface { roughness: 0.2, reflect: 0.0, ..Material::Clay.surface() };
+        let barely = Surface { reflect: 1.0e-6, ..made_up };
+        let mean = |base: Surface, top: Surface, share: f32| {
+            mean_lit(block, |block, n| {
+                painted_shade(block, Mat4::IDENTITY, &base, &top, share, n, n, n, 0.0)
+            })
+            .0
+        };
+        let (none, little) = (mean(made_up, top, 0.5), mean(barely, top, 0.5));
+        eprintln!("half covered, reflecting nothing {none:.3}, a millionth {little:.3}");
+        assert!((none - little).abs() < 0.01, "{none} against {little}");
+
+        let clay = Material::Clay.surface();
+        let mut worst = 0.0f32;
+        for finish in [None, Some(Finish::Matte), Some(Finish::Gloss), Some(Finish::Metallic)] {
+            let (mut base, mut top) = (clay, top);
+            if let Some(finish) = finish {
+                let amounts = FinishAmounts::from_bytes(FinishAmounts::pure(finish).to_bytes());
+                (base, top) = (base.finished(paint, amounts), top.finished(paint, amounts));
+            }
+            for step in 1..10 {
+                let share = step as f32 / 10.0;
+                let apart = mean(base, top, share);
+                let once = mean_lit(block, |block, n| {
+                    let surface = blended(base, top, share);
+                    shade(block, Mat4::IDENTITY, &surface, n, n, n, 0.0)
+                })
+                .0;
+                worst = worst.max((apart - once).abs());
+            }
+        }
+        eprintln!("over the clay, lit apart against blended: {worst:.3} levels at most");
+        assert!(worst < 0.05, "{worst}");
     }
 }

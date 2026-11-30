@@ -1162,7 +1162,7 @@ impl Volume {
     pub fn merge_layer_down(
         &mut self,
         index: usize,
-    ) -> Result<(), crate::paint::layers::MergeRefused> {
+    ) -> Result<crate::paint::layers::Merged, crate::paint::layers::MergeRefused> {
         let merged = self.layers.merge_down(index, &mut self.paint);
         self.layers_changed();
         merged

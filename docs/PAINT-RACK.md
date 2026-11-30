@@ -1910,6 +1910,49 @@ found these, each put right on the same branch:
   paint is read as a varnish of the finish its name gives (satin), not the
   first found, and the help page says to choose its finish.
 
+**After the third review (2026-11-29).** Five small things:
+
+- *A tint one voxel past its metal refused the merge.* Every real glaze or
+  wash strays past the metal it is over, so the merge restored in the
+  second review was refused nearly always. Now nothing is refused and
+  nothing lost: the tint goes into the metal where the metal under it is
+  whole (all its coverage, its layer at full opacity), and what lies past
+  it or over its feathered edge stays on the tint's own layer
+  (`Merged::TintKept`), with a status line saying so. All of it over whole
+  metal, the tint's layer goes, as before.
+- *A layer not seen was treated two ways*: a hidden one refused even when
+  empty, one at no opacity merged and its paint lost. One rule: a layer
+  that holds paint and is not seen (hidden, or at no opacity) is refused
+  (`MergeRefused::Unseen`); one that holds none merges away.
+- *An undo left the varnish in hand* after taking away the Varnish layer it
+  had made, so Paint made a new one. Undo and redo now put it right as
+  every change of the layers does (`varnish_follows_the_layer`): another
+  layer where a stroke goes, or that layer made or unmade a Varnish layer,
+  and the varnish is in hand on a Varnish layer and not on any other.
+- *The merge test held the code to itself.* A test now asks what a merge
+  is for: over every pair of finish and blend that merges, on layers of
+  uneven coverage with the upper straying past the lower, what is seen at
+  each cell of the surface after is what was seen before. Measured: the
+  colour to a level, and a glaze's, a wash's or a contrast's pooling,
+  which a merge puts together as on a flat as it always has, by at most
+  3; the flakes and the chrome to two and a half levels; the metal too,
+  but for a tint merged into its metal, which only gains, by at most 0.102
+  of the finish, what the tint hid. The help page says so.
+- *A seam could hide in the shader.* It lit a part painted pixel apart
+  over a material that reflects or is metal and blended it otherwise; a
+  made-up material reflecting nothing at 0.2 roughness, against the same
+  reflecting a millionth, was 51 levels apart at half coverage. Now it is
+  lit apart at every part painted pixel. Over the clay the two ways give
+  the same light (measured in the Rust twin: no difference to a
+  thousandth of a level at nine coverages under none, matte, gloss and a
+  metallic), and the made-up pair are equal to a hundredth. The cost was
+  measured by the coordinator: 3.1 ms a frame at 1920 by 1080 on the GTX
+  1650 Ti either way. The coverage property is now held on the mean light
+  before the display clips it, which a mix of two lights moves through in
+  order; the mean of each pixel's clipped sRGB lightness can step past an
+  end by a twentieth of a level (pewter under satin, from a green), the
+  case proptest found and keeps.
+
 
 ## 9. Where it goes in the window
 

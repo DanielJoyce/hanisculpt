@@ -500,3 +500,31 @@ fn a_refused_merge_says_why_and_writes_no_undo() {
     assert_eq!(app.doc.active_volume().layers().len(), len);
     assert!(app.status.contains("varnish"), "{}", app.status);
 }
+
+/// Found in the third review: a varnish taken up made its Varnish layer,
+/// an undo took the layer away and left the varnish in hand, and Paint then
+/// made a new Varnish layer though the panel showed the colour. An undo and
+/// a redo put the varnish in hand as any other change of the layers does:
+/// after the undo the colour is in hand, and Paint leaves the red layer
+/// be; after the redo the Varnish layer is back, with the varnish in hand.
+#[test]
+fn an_undo_and_a_redo_put_the_varnish_in_hand_right() {
+    use crate::message::{PaintMode, PaintingMessage};
+    let mut app = varnish_in_hand();
+    assert_eq!(active_layer(&app).0, Blend::Varnish);
+    assert!(app.painting.varnish);
+    update(&mut app, Message::Undo);
+    let (blend, _, len) = active_layer(&app);
+    assert_eq!((blend, len), (Blend::Normal, 1), "the undo left the Varnish layer");
+    assert!(!app.painting.varnish, "the undo left the varnish in hand");
+    assert!(!app.lays_a_finish());
+    update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Paint)));
+    assert_eq!(active_layer(&app), (Blend::Normal, active_layer(&app).1, 1), "Paint made a layer");
+    update(&mut app, Message::Redo);
+    assert_eq!(active_layer(&app).0, Blend::Varnish, "the redo did not bring the layer back");
+    assert!(app.painting.varnish, "the redo left the varnish out of hand");
+    update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Paint)));
+    let (blend, _, len) = active_layer(&app);
+    assert_eq!((blend, len), (Blend::Varnish, 2));
+    assert!(app.lays_a_finish());
+}

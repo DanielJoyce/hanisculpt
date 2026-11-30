@@ -125,16 +125,25 @@ paint that is seen:
 | Under | Over it | Merged |
 |---|---|---|
 | any finish | the same finish, any blend | one layer of that finish |
-| metal or chrome | plain paint of a tint: Multiply, Screen, Glaze, Wash or Contrast | the metal, seen through the tint: a layer of that metal. Refused where the tint lies past the metal, which would make it metal there |
+| metal or chrome | plain paint of a tint: Multiply, Screen, Glaze, Wash or Contrast | the metal, seen through the tint: where the metal under it is whole, the tint goes into a layer of that metal. What of the tint lies past the metal, or over its feathered edge, stays on its own layer, and the status line says so: nothing is lost |
 | metal or chrome | plain Normal paint, which covers | refused |
 | plain | metal or chrome | refused |
 | metal | chrome, or chrome under metal | refused |
 | any | a varnish, or a varnish under anything | refused: a varnish holds a finish and no colour |
 
-A layer with no paint, or at no opacity, holds nothing seen: the merged
-layer takes the other's finish. A hidden layer is refused, since a merge
-keeps what is seen and would throw its paint away: show it first. Each
-refusal leaves the layers as they were and says why on the status line.
+A tint merged into its metal makes the metal look a little more metallic
+there: a glaze, a wash or a contrast hides a share of the metal under it,
+and once merged the metal is the whole of that finish. A whole contrast
+over a metal takes its share from 0.88 to all of it, a glaze from 0.95; a
+multiply or a screen hides none, and nothing changes. The colour is kept,
+but for a glaze's, a wash's or a contrast's pooling, which a merge puts
+together as on a flat, as it always has: a few levels in a crease.
+
+A layer that holds no paint merges away, the merged layer taking the
+other's finish. One that holds paint and is not seen, hidden or at no
+opacity, is refused, since a merge keeps what is seen and would throw its
+paint away: show it first. Each refusal leaves the layers as they were
+and says why on the status line.
 
 What a flatten does not keep: a wash's, a contrast's or a glaze's pooling.
 They are put together as if the surface were flat, their colour and how
