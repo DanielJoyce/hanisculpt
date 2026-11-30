@@ -125,6 +125,36 @@ impl FieldRegion {
         self.values[index as usize]
     }
 
+    /// The six axis neighbours of a voxel, in the order `+x`, `-x`, `+y`,
+    /// `-y`, `+z`, `-z`: fixed strides from the voxel away from the rim, as
+    /// [`FieldRegion::neighbour_average`] reads them.
+    #[inline]
+    pub(crate) fn six(&self, voxel: IVec3) -> [f32; 6] {
+        let local = voxel - self.lo;
+        if local.cmpgt(IVec3::ZERO).all() && (local + IVec3::ONE).cmplt(self.size).all() {
+            let row = self.size.x as usize;
+            let plane = (self.size.x * self.size.y) as usize;
+            let index = local.x as usize + local.y as usize * row + local.z as usize * plane;
+            let values = &self.values;
+            return [
+                values[index + 1],
+                values[index - 1],
+                values[index + row],
+                values[index - row],
+                values[index + plane],
+                values[index - plane],
+            ];
+        }
+        [
+            self.get(voxel + IVec3::X),
+            self.get(voxel - IVec3::X),
+            self.get(voxel + IVec3::Y),
+            self.get(voxel - IVec3::Y),
+            self.get(voxel + IVec3::Z),
+            self.get(voxel - IVec3::Z),
+        ]
+    }
+
     /// Mean of the six axis neighbours, which is the smoothing kernel.
     #[inline]
     pub fn neighbour_average(&self, voxel: IVec3) -> f32 {

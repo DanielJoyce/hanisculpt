@@ -46,27 +46,36 @@ impl Hani {
             && self.hover.is_some()
     }
 
-    /// Tint what the drybrush or the sponge would catch under the ring.
-    pub(super) fn add_catch_preview(&mut self, batch: &mut hani_gpu::OverlayBatch) {
+    /// The points of the surface under the ring the drybrush or the sponge
+    /// would catch, and how much: what the preview draws, and nothing where
+    /// it is not shown.
+    pub(super) fn catch_points(&mut self) -> Vec<hani_core::paint::touch::Caught> {
         if !self.shows_the_catch() {
-            return;
+            return Vec::new();
         }
         let Some(centre) = self.hover else {
-            return;
+            return Vec::new();
         };
         let radius = self.effective_brush().radius;
-        let voxel = self.doc.voxel_size();
         let (kind, dry, sponge) = (self.touch.kind, self.touch.dry, self.touch.sponge);
-        let caught = {
-            let Hani { doc, dry_preview, .. } = self;
-            let volume = doc.active_volume();
-            let scratch = &mut dry_preview.scratch;
-            if kind == PaintTouch::Sponge {
-                volume.sponge_would_catch(centre, radius, sponge, scratch)
-            } else {
-                volume.drybrush_would_catch(centre, radius, dry, scratch)
-            }
-        };
+        let Hani { doc, dry_preview, .. } = self;
+        let volume = doc.active_volume();
+        let scratch = &mut dry_preview.scratch;
+        if kind == PaintTouch::Sponge {
+            volume.sponge_would_catch(centre, radius, sponge, scratch)
+        } else {
+            volume.drybrush_would_catch(centre, radius, dry, scratch)
+        }
+    }
+
+    /// Tint what the drybrush or the sponge would catch under the ring.
+    pub(super) fn add_catch_preview(&mut self, batch: &mut hani_gpu::OverlayBatch) {
+        let caught = self.catch_points();
+        if caught.is_empty() {
+            return;
+        }
+        let voxel = self.doc.voxel_size();
+        let kind = self.touch.kind;
         // A sponge tints the whole ring, a point a voxel, and seen on a
         // screen squares wider than a voxel stacked their tint until every
         // share looked the same: its squares tile instead. And its share is

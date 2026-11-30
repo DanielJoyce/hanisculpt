@@ -697,48 +697,29 @@ impl Volume {
         self.snapshot(lo - reach, hi + reach, &mut scratch.region);
         let region = &scratch.region;
         let relief = self.relief_near(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size);
-        let sample = |voxel: IVec3| region.get(voxel);
         let mut caught = Vec::new();
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    let voxel = IVec3::new(x, y, z);
-                    // The surface's own layer, as the mesher draws it. Not
-                    // every voxel within half a voxel of nought: where the
-                    // field is lowered toward nought and not through it (a
-                    // soft join's gap) that drew squares in mid air, and
-                    // where it is steeper than a distance it left holes.
-                    // And a square only where its step lands on the
-                    // mesher's surface, or else at the crossing beside it:
-                    // between two near surfaces the gradient can point
-                    // along the gap. See `surface.rs`.
-                    //
-                    // Most of the box is further from nought than any
-                    // voxel that can have a square, and is passed over on
-                    // one read, as it always was.
-                    if sample(voxel).abs() >= surface::STEEPEST_END.max(0.5) {
-                        continue;
-                    }
-                    let Some(square) = surface::square(sample, voxel) else {
-                        continue;
-                    };
-                    let at = square.at * voxel_size;
-                    if at.distance_squared(centre) > radius * radius {
-                        continue;
-                    }
-                    // How much is asked where a stroke asks it for this
-                    // voxel, its foot, so that what is shown is what a
-                    // stroke lays; the square is drawn on the surface.
-                    let gate = surface::foot(sample, voxel)
-                        .unwrap_or(surface::Foot { at: voxel.as_vec3(), normal: Vec3::ZERO });
-                    let rolled = relief.rolled(gate.at * voxel_size, ball);
-                    let amount = amount(raised(rolled), shut(rolled), gate.normal);
-                    if amount > 0.0 {
-                        caught.push(Caught { at, normal: square.normal, amount });
-                    }
-                }
+        // The surface as the mesher draws it: a square for each voxel of the
+        // half layer and for the nearer end of each crossed edge the half
+        // layer misses, on the surface or not at all. Not every voxel within
+        // half a voxel of nought where it stands: where the field is lowered
+        // toward nought and not through it (a soft join's gap, a soft cut's
+        // skin) that drew squares in mid air, and where it is steeper than a
+        // distance it left holes. See `surface.rs`.
+        surface::squares(region, lo, hi, |voxel, square| {
+            let at = square.at * voxel_size;
+            if at.distance_squared(centre) > radius * radius {
+                return;
             }
-        }
+            // How much is asked where a stroke asks it for this voxel, its
+            // foot, so that what is shown is what a stroke lays.
+            let gate =
+                square.gate.unwrap_or(surface::Foot { at: voxel.as_vec3(), normal: Vec3::ZERO });
+            let rolled = relief.rolled(gate.at * voxel_size, ball);
+            let amount = amount(raised(rolled), shut(rolled), gate.normal);
+            if amount > 0.0 {
+                caught.push(Caught { at, normal: square.normal, amount });
+            }
+        });
         caught
     }
 }
@@ -1600,7 +1581,13 @@ mod timing {
     /// The catch preview's walk as it was before issue 240 (every voxel of
     /// the half layer, a step of its value down the unit gradient), for
     /// [`what_the_surface_test_costs_the_preview`] to time beside it.
-    fn half_layer_walk(volume: &Volume, centre: Vec3, radius: f32, dry: Drybrush) -> usize {
+    fn half_layer_walk(
+        volume: &Volume,
+        centre: Vec3,
+        radius: f32,
+        dry: Drybrush,
+        region: &mut FieldRegion,
+    ) -> usize {
         let voxel_size = volume.voxel_size();
         let (lo, hi) =
             volume.voxel_bounds(centre - Vec3::splat(radius), centre + Vec3::splat(radius));
@@ -1608,8 +1595,8 @@ mod timing {
         // As the walk asked, then and now.
         assert!(volume.relief_ready(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size));
         let reach = IVec3::splat(NARROW_BAND.ceil() as i32 + 3);
-        let mut region = FieldRegion::new();
-        volume.snapshot(lo - reach, hi + reach, &mut region);
+        volume.snapshot(lo - reach, hi + reach, region);
+        let region = &*region;
         let relief = volume.relief_near(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size);
         let sample = |voxel: IVec3| region.get(voxel);
         let mut caught = 0;
@@ -1644,34 +1631,72 @@ mod timing {
     #[test]
     #[ignore = "a measurement, not a claim: run by hand, in release"]
     fn what_the_surface_test_costs_the_preview() {
-        let voxel = 0.25;
-        let half = 12.0;
-        let mut volume = Volume::new(voxel);
-        let reach = Vec3::splat(half + 3.0);
-        volume.edit_box(-reach, reach, move |position, _| {
-            let outside = position.abs() - Vec3::splat(half);
-            let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
-            (distance / voxel).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
-        });
-        let centre = Vec3::new(half, half, 0.0);
-        let dry = Drybrush::default();
-        let mut scratch = TouchScratch::new();
-        for radius in [2.0_f32, 5.0, 10.0] {
-            let (mut before, mut now) = (f64::MAX, f64::MAX);
-            for _ in 0..15 {
-                let started = web_time::Instant::now();
-                std::hint::black_box(half_layer_walk(&volume, centre, radius, dry));
-                before = before.min(started.elapsed().as_secs_f64() * 1000.0);
-                let started = web_time::Instant::now();
-                std::hint::black_box(volume.drybrush_would_catch(
-                    centre,
-                    radius,
-                    dry,
-                    &mut scratch,
-                ));
-                now = now.min(started.elapsed().as_secs_f64() * 1000.0);
+        for voxel in [0.25_f32, 0.1] {
+            let half = 12.0;
+            let mut volume = Volume::new(voxel);
+            let reach = Vec3::splat(half + 3.0);
+            volume.edit_box(-reach, reach, move |position, _| {
+                let outside = position.abs() - Vec3::splat(half);
+                let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
+                (distance / voxel).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
+            });
+            let centre = Vec3::new(half, half, 0.0);
+            let dry = Drybrush::default();
+            let mut scratch = TouchScratch::new();
+            let mut old = FieldRegion::new();
+            for radius in [2.0_f32, 5.0, 10.0] {
+                let (mut before, mut now) = (f64::MAX, f64::MAX);
+                for _ in 0..15 {
+                    let started = web_time::Instant::now();
+                    std::hint::black_box(half_layer_walk(&volume, centre, radius, dry, &mut old));
+                    before = before.min(started.elapsed().as_secs_f64() * 1000.0);
+                    let started = web_time::Instant::now();
+                    std::hint::black_box(volume.drybrush_would_catch(
+                        centre,
+                        radius,
+                        dry,
+                        &mut scratch,
+                    ));
+                    now = now.min(started.elapsed().as_secs_f64() * 1000.0);
+                }
+                eprintln!(
+                    "voxel {voxel} mm, radius {radius} mm: before {before:.2} ms, now {now:.2} ms \
+                 (least of 15)"
+                );
+                // The walks alone, on one snapshot: what is new, without the
+                // snapshot and the reading of the relief the two share.
+                let (lo, hi) =
+                    volume.voxel_bounds(centre - Vec3::splat(radius), centre + Vec3::splat(radius));
+                let mut region = FieldRegion::new();
+                volume.snapshot(lo - IVec3::splat(6), hi + IVec3::splat(6), &mut region);
+                let (mut a, mut b) = (f64::MAX, f64::MAX);
+                for _ in 0..15 {
+                    let started = web_time::Instant::now();
+                    let mut n = 0;
+                    for z in lo.z..=hi.z {
+                        for y in lo.y..=hi.y {
+                            for x in lo.x..=hi.x {
+                                let voxel = IVec3::new(x, y, z);
+                                let d = region.get(voxel);
+                                if (-0.5..0.5).contains(&d) {
+                                    let g = surface::gradient(|v| region.get(v), voxel);
+                                    n += usize::from(g.x > 2.0);
+                                }
+                            }
+                        }
+                    }
+                    std::hint::black_box(n);
+                    a = a.min(started.elapsed().as_secs_f64() * 1000.0);
+                    let started = web_time::Instant::now();
+                    let mut n = 0;
+                    surface::squares(&region, lo, hi, |_, square| {
+                        n += usize::from(square.at.x > 1e9);
+                    });
+                    std::hint::black_box(n);
+                    b = b.min(started.elapsed().as_secs_f64() * 1000.0);
+                }
+                eprintln!("  the walks alone: before {a:.2} ms, now {b:.2} ms");
             }
-            eprintln!("radius {radius} mm: before {before:.2} ms, now {now:.2} ms (least of 15)");
         }
     }
 

@@ -909,99 +909,164 @@ ring in spikes and off the surface.
 The cause: the preview took for the surface every voxel whose stored value
 was within half a voxel of nought, and put its square a step of that value
 down the unit gradient. The mesher draws the surface only where the value
-changes sign between neighbouring voxels. The two agree only where the
-field is a true distance:
+changes sign along a lattice edge, through each edge's **crossing** (where
+the line between its two values is nought; a voxel holding exactly nought
+beside one inside is a crossing too, as every voxel of a face on a lattice
+plane is). The two agree only where the field is a true distance:
 
 * **Ghosts.** A soft join lowers the field toward nought and not through
-  it in the gap between two shapes (`BoolOp::apply_soft`: two surfaces
-  `d` voxels away either side give `d - soft / 4`, so at the insert
-  brush's default soft join of three voxels the middle of a gap a voxel
-  and a half to two and a half wide reads under half a voxel; arithmetic).
-  Measured on two soft-joined rods (`surface.rs`,
-  `ghosts_of_a_soft_join_are_in_the_gap`): 56 squares more than a voxel
-  from any change of sign along 24 voxels of rod; and in the application,
-  6 from five balls set down close together on the ball and joined
-  (`app/ghost_tests.rs`). No sculpting brush, smooth or deform made any.
+  it: in the gap between two shapes added (`BoolOp::apply_soft`: two
+  surfaces `d` voxels away either side give `d - soft / 4`, so at the
+  insert brush's default soft join of three voxels the middle of a gap a
+  voxel and a half to two and a half wide reads under half a voxel;
+  arithmetic), and in a thin skin left by a soft cut. Measured on two
+  soft-joined rods (`surface.rs`): 56 of the half layer's squares more than
+  a voxel from any crossing along 24 voxels of rod; in the application, 6
+  from five balls set down close together on the ball and joined, and 7
+  from eight strokes of Inflate at a 5 mm brush.
 * **Holes.** Where the field is steeper than a distance, a column of voxels
-  steps over the half layer. Measured in the application, three pairs of
-  strokes at full strength on the ball: crossings of the surface with no
-  square within a voxel, Draw 376, Clay 344, Move 101, Inflate 62, Flatten
-  7; Smooth, Pinch, the three deforms and the soft join none.
+  steps over the half layer. Measured in the application, eight strokes at
+  full strength on the ball and the census of the box round them
+  (`app/ghost_tests.rs`), crossings with no square of the half layer within
+  a voxel, at brushes of 0.5, 1, 2 and 5 mm: Draw 90, 912, 1,116 and 220;
+  Clay 77, 575, 714 and 822; Inflate 173, 720, 672 and none; Move none,
+  none, 9 and 63; Flatten 77 at 5 mm; Smooth and Pinch none. A ball's
+  distance times 2.5, 3 and 4: 144, 288 and 576 (the reviewer's count).
 
-The answer is one definition of the surface, the mesher's, in
-`hani_core::surface`: a voxel **touches** the surface when it is a corner
-of a cell with corners both sides (exactly the voxels whose paint a vertex
-of the mesh reads); a square is drawn for a voxel of the half layer, or
-for the nearer end of a crossed edge the half layer misses, at its step
-down the gradient where that lands on the mesher's surface (within a tenth
-of a voxel of nought, in a cell with corners both sides) and at the
-edge's crossing where it does not; a voxel with neither, as a ghost is,
-has no square. The step is
-the value over the gradient's length where the gradient is longer than
-one, the step it always was elsewhere. What is shown is still asked where
-a stroke asks it for that voxel, so the preview shows what a stroke lays.
-On a true distance the squares are the half layer's, every one.
+**The squares** are asked of the crossings themselves, whatever the values
+at their ends (`hani_core::surface::squares`): a square for each voxel of
+the half layer and for the nearer end of each crossed edge the half layer
+misses; at the voxel's step down the gradient where that is on the surface
+(the field between the lattice points within a tenth of a voxel of nought
+there, read only where the gradient is not a distance's, and a crossing of
+the voxel's own edges within a voxel), and else at the nearest crossing of
+its own edges; and a voxel with no crossed edge of its own only where its
+step is on the surface and within a voxel of a crossing. So every square
+is within a voxel of a crossing and every crossing has a square within a
+voxel, at any steepness. What is shown is still asked where a stroke asks
+it for that voxel, its step, so the preview shows what a stroke lays. On a
+true distance the squares are the half layer's, every one.
 
-The ring: each point was walked down the gradient four times and drawn
-wherever the walk stopped, which between soft-joined shapes was the sheet
-in the air, and where the field is flat (off the model's side, over a
-gap) was a walk of twelve voxels along `+Y`: the spikes. Now a point is
-drawn only on the mesher's surface; one the walk does not bring there is
-looked for along the ring's axis, the change of sign nearest it, and a
-point with none leaves a gap in the ring (`cursor.rs`).
+Held, measured against the mesh the mesher builds and through the
+application's own preview (`the_preview_s_squares_are_on_the_mesh_and_cover_it`):
+over a soft add's gap, a soft cut's skin, a soft keep's rim, balls at an
+eighth and at two and a half, four and eight times a distance, a box on the
+lattice's planes and off them, and the opening ball, no square is more than
+0.71 of a voxel from the mesh's triangles (0.71 at the edge of the box on
+the planes, where the mesher cuts the corner the field holds; 0.15 and less
+elsewhere but the soft keep's rim, 0.62), and no vertex of the mesh under
+the ring is more than 0.87 of a voxel from a square. In the core, no ghost
+and no hole over soft adds of 13 gaps, soft cuts of 7 skins and soft keeps
+of 3 overlaps at four softnesses each, and scales from an eighth to eight.
+
+**The ring** walked each point down the gradient four times and drew it
+wherever the walk stopped: on the soft join's sheet in the air, and where
+the field is flat (off the model, over a gap) `gradient_world` falls back
+to `+Y` and the walk drew a spike twelve voxels long. Now a point is drawn
+where the walk lands on the surface the mesher draws (the field changes
+sign within half a voxel along the way it walked); else where the pick's
+ray finds it, down the walk's gradient while the walk is in the band, then
+down the ring's axis; and where there is no surface under it, on the
+ring's own flat circle, fainter. A point past the band skips the walk,
+whose gradient there is nothing. The ring is always whole and the brush's
+size. Measured against the mesh (`cursor.rs`): over the soft rods, past
+their sides and off their end, and wrapping over the edge of a box on the
+lattice's planes and off them, every end of a full segment within 0.42 of
+a voxel of the mesh, and every middle within that and half the segment's
+length (a chord across a convex edge sits that far inside).
 
 Readers, asked whether a ghost could mislead them:
 
 * the preview: it was misled; fixed as above.
-* the fill: misled. Its flood stood on any voxel within a voxel of
-  nought, and walked across a soft join's gap onto the other shape (4,887
-  voxels of the far rod, `a_fill_does_not_cross_a_soft_join_s_gap`). It
-  now stands only where it also touches the surface, which on a true
-  distance is every voxel within a voxel of it.
+* the fill: misled. Its flood stood on any voxel within a voxel of nought
+  and walked across a soft join's gap onto the other shape (4,887 voxels
+  of the far rod). It now stands on no **ghost**: a voxel with no crossing
+  within its stored value of it and half a voxel more. On a true distance
+  no voxel is one: the nearest crossing is never more than 0.404 of a voxel
+  past the distance on twenty thousand planes at random, nor 0.452 on balls
+  of 2.5 to 18 voxels (worked out in a script). A fill on a distance is the
+  fill it was, voxel for voxel, on the slotted cube at 12 mm and at 12.13,
+  poured with nothing to stop it, stopping at creases and edges, begun in
+  the slot's corner and on its floor, on a ball, and on the cube cut at a
+  whole millimetre and on the mirror plane
+  (`a_fill_on_a_distance_is_the_fill_it_was`). The first version stood the
+  flood only on voxels that were corners of a crossed cell, which on a face
+  on a lattice plane, where the face's voxels hold exactly nought, dropped
+  14,406 of 40,930 shell voxels and moved the fills (the reviewer's count).
 * the stamps (`paint/touch.rs`, `paint/stroke.rs`) and the pooling
-  (`Volume::rolled_at`): they ask the relief at each voxel's step down
-  the gradient, which now steps by the gradient's length where it is
-  longer than one. A ghost voxel itself takes paint as any voxel of the
-  band does, and it shows nowhere: a vertex of the mesh reads only the
-  corners of its own cell, and a ghost is a corner of no cell the mesher
-  draws through. It can show later if a stroke brings the surface to it,
-  as any paint in the band does, or by being carried to a voxel new to
-  the band (`paint/carry.rs`), which takes the nearest painted voxel
-  along its normal.
-* the far field the rolling ball reads (`paint/far_field.rs`): not
-  misled, measured. A seed has to land within a tenth of a voxel of
-  nought, and over gaps from one voxel to three in twentieths no seed of
-  the soft-joined rods is more than a voxel from a change of sign
+  (`Volume::rolled_at`): they ask the relief at each voxel's step down the
+  gradient, which now steps by the gradient's length where it is longer
+  than one. On a true distance that is the step it was, to the bit. On a
+  field steeper than a distance the stamps now lay more: on a ball at one
+  and a half times a distance the sponge paints 2,093 voxels against 1,727
+  and the drybrush 2,521 against 1,734 (the reviewer's measurement). By
+  arithmetic, the old step of a voxel with value `d` went `d` voxels where
+  the surface was `d / 1.5` away, a third of `d` past it: a third of a
+  voxel at `d = 1`, a voxel at `d = 3`, into the air from inside and into
+  the solid from outside, where the ball's reading is not the surface's.
+  The extra voxels are those of the band away from the surface whose step
+  now lands on it and takes its answer; which is what the band is for
+  (`paint/touch.rs`: every voxel along a line through the band gets the
+  answer its surface point gets).
+* where paint on a ghost shows: a vertex of the mesh is coloured from the
+  eight corners of its cell (`PaintField::rgba_weighted_at_cells`), and its
+  slot from the cell's lowest corner (`ColourField::slots_at_cells`), so
+  paint on a voxel shows only where the voxel is a corner of a cell the
+  mesher draws through. A ghost further than the root of three from every
+  crossing is a corner of no such cell; a nearer one can be, and its paint,
+  laid by its gate at its own step, then shows blended at the vertex. It
+  can also show later if a stroke brings the surface to it, as any paint in
+  the band does, or by `paint/carry.rs`, which carries the nearest painted
+  voxel along the normal to a voxel new to the band.
+* the far field the rolling ball reads (`paint/far_field.rs`): not misled,
+  measured. A seed has to land within a tenth of a voxel of nought, and
+  over gaps from one voxel to three in twentieths no seed of the
+  soft-joined rods is more than a voxel from a crossing
   (`no_seed_is_a_ghost_of_a_soft_join`).
 * the spray, the decal and the removing of a paint: they lay or renumber
   through the band by position and read no surface point of their own.
 
-What it costs, on the build machine with three other agents building on
-it (load 11 to 33 on 12 threads). The preview, the walk before and the
-walk now timed in turn in one process on the edge of a box at the
-application's voxel, the least of fifteen each
-(`what_the_surface_test_costs_the_preview`): 0.23 against 0.29 ms at a
-2 mm brush, 1.65 against 2.19 at 5 mm, 8.12 against 11.81 at 10 mm. The
-first version asked every voxel within a voxel and a half of nought
-whether it was the nearer end of a crossed edge, and every voxel of the
-half layer whether it touched the surface: 16.7 ms at 10 mm, the reads of
-the voxels round each a miss of the cache. The stamps, before and after
-built side by side and run in turn three times, the least of each
-(`what_a_stamp_of_paint_costs`, `what_a_gated_stamp_costs`): within the
-noise, which moved even the loaded stamp, which this does not touch, by
-half again between rounds (a 10 mm sponge 13.1 against 13.1 ms, a 10 mm
-gated drybrush 40.3 against 37.9). The step's work is the old step's: a
-length, a division, and one more comparison.
+What it costs, on the build machine with other agents building on it (load
+17 to 36 on 12 threads), release builds. The preview, the walk before and
+the walk now timed in turn in one process on the edge of a box, the least
+of fifteen each (`what_the_surface_test_costs_the_preview`): at 0.25 mm a
+voxel, 0.23 against 0.28 ms at a 2 mm brush, 1.69 against 2.00 at 5 mm,
+5.44 against 6.21 at 10 mm; at 0.1 mm, 1.67 against 1.98, 13.74 against
+16.23, 76.8 against 92.5. The walks alone, without the snapshot and the
+relief they share, 0.34 against 0.69 ms and 5.35 against 7.99 at 0.1 mm
+and 2 and 5 mm. Asked of every voxel of the box, as the first round asked
+it, the question cost the preview half again; now a row of the box is
+passed over whole where it and its neighbours are all on one side and out
+of the half layer, and a voxel where it and its three forward neighbours
+are. The 10 mm brush at 0.1 mm is dear before and after for one reason:
+both walk every voxel of a box 201 voxels on a side, eight million, and
+snapshot it first, where the surface under the ring is a few tens of
+thousands of them; walking only the bricks the surface passes through
+would take most of it away, and is not done here.
+
+The ring, before and after timed in turn in one process, both rings, the
+least of ten (`what_the_ring_costs`): on a ball of 3 mm at 0.1 mm a voxel,
+the centre on top, 0.32 against 0.60 ms at a 2 mm brush, 0.59 against
+0.82 at 5 mm, 0.53 against 0.45 at 10 mm (where most of the ring is off
+the ball, and a point past the band now skips the walk); on the ball of
+30 mm at 0.25 mm, 0.10 against 0.14, 0.17 against 0.21, 0.32 against 0.54.
+The first round marched each point that did not land in half-voxel steps
+the length of the ring's axis: 9.7 and 24.1 ms there at 5 and 10 mm, and
+no ring at all at 10 (the reviewer's measurement).
+
+The stamps: the step's work is the old step's, a length, a division and
+one more comparison; before and after built side by side and run in turn
+three times in the first round, the difference was within the noise.
 
 Not done: a voxel next to the surface whose step down the gradient does
 not land on it (between two near surfaces, and at sharp creases and edges)
-is still asked there by the stamps: 140 of about 4,600 such voxels on hard
-joined rods, 221 to 358 on soft joined ones at the worst gaps
-(`feet_that_do_not_land`, a measurement). Moving them would move every
-crease's and edge's catch, which is the drybrush's and sponge's own
-tuning. The producers are not changed: the soft join is another agent's
-work, and the brushes would need a redistancing of the stroke's region,
-which the engine does not have.
+is still asked there by the stamps: on the first round's test of landing,
+140 of about 4,600 such voxels on hard joined rods and 221 to 358 on soft
+joined ones at the worst gaps; not measured again. Moving them would move every crease's and edge's catch, which is
+the drybrush's and sponge's own tuning. The producers are not changed: the
+soft join is another agent's work; the engine's redistance
+(`Volume::redistance`) is for the whole body, and the brushes would need
+one for a stroke's region.
 
 ### After use: a decal in slots of colour (2026-11-28, issue 216)
 
