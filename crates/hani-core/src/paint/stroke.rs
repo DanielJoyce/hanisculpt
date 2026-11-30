@@ -61,11 +61,10 @@ use crate::mask::PROTECTED;
 use crate::paint::field::{PaintVisit, Rgba, bricks_between};
 
 use crate::paint::occlusion::crease_of;
-use crate::paint::touch::{
-    Drybrush, Frame, Sponge, TouchScratch, ball_for, gradient_at, raised, shut,
-};
+use crate::paint::touch::{Drybrush, Frame, Sponge, TouchScratch, ball_for, raised, shut};
 use crate::paint::{linear, srgb};
 use crate::pattern::Prepared;
+use crate::surface;
 use crate::volume::Volume;
 
 /// How much of a wash stays on a flat, against a full crease. The rest runs
@@ -661,11 +660,11 @@ impl PaintStroke {
                 if let Some((ball, relief)) = &relief {
                     // One step down the gradient to the surface this voxel
                     // is paint for, as a gated slot stamp takes it.
-                    let distance = region.get(voxel);
-                    let normal = gradient_at(region, voxel).normalize_or_zero();
-                    let on_surface = voxel.as_vec3() - normal * distance;
-                    let rolled = relief.rolled(on_surface * voxel_size, *ball);
-                    let world = position - normal * (distance * voxel_size);
+                    let foot = surface::foot(|at| region.get(at), voxel)
+                        .unwrap_or(surface::Foot { at: voxel.as_vec3(), normal: Vec3::ZERO });
+                    let normal = foot.normal;
+                    let rolled = relief.rolled(foot.at * voxel_size, *ball);
+                    let world = position + (foot.at - voxel.as_vec3()) * voxel_size;
                     let in_source = flip.source_of(world);
                     thinned *= match lay.catch {
                         Catch::All => 1.0,

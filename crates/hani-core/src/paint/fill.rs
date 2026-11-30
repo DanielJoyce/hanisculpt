@@ -315,12 +315,12 @@ impl Volume {
                 if reached.contains(&next) || !judge.takes(next) {
                     continue;
                 }
-                let depth = judge.volume.sample_voxel(next).abs();
-                if depth <= SHELL {
+                if judge.in_the_shell(next) {
                     // A shell voxel the flood did not reach is one it was
                     // stopped from reaching.
                     continue;
                 }
+                let depth = judge.volume.sample_voxel(next).abs();
                 // How near the surface its nearest neighbour is, and then
                 // whether any neighbour that near is painted. "Any", because
                 // along a straight edge three neighbours in a row are
@@ -399,9 +399,21 @@ impl Judge<'_> {
     }
 
     /// Whether the flood itself can stand on a voxel: it can be painted,
-    /// and it is at the surface.
+    /// and it is at the surface: within [`SHELL`] of it, and a corner of a
+    /// cell the mesher draws through ([`crate::surface::touches`]).
+    ///
+    /// The second half is issue 240's. Between two shapes set down near
+    /// each other and joined softly, the field is lowered toward nought
+    /// and not through it, and a sheet of voxels in the air reads within a
+    /// voxel of the surface; the flood walked across it onto the other
+    /// shape (4,887 voxels of the far rod, in
+    /// `a_fill_does_not_cross_a_soft_join_s_gap`). On a true distance
+    /// every voxel within a voxel of the surface touches it, so the shell
+    /// is as it was there.
     fn in_the_shell(&self, voxel: IVec3) -> bool {
-        self.volume.sample_voxel(voxel).abs() <= SHELL && self.takes(voxel)
+        self.volume.sample_voxel(voxel).abs() <= SHELL
+            && self.takes(voxel)
+            && crate::surface::touches(|at| self.volume.sample_voxel(at), voxel)
     }
 
     fn normal(&mut self, voxel: IVec3) -> Option<Vec3> {
@@ -499,6 +511,31 @@ mod tests {
         }
     }
 
+    /// Issue 240. A fill poured on one of two rods set side by side a
+    /// little apart stays on it: between them the mesher draws nothing, and
+    /// a fill that runs over nothing but the surface has no way across.
+    /// Joined softly, the middle of the gap is lowered toward nought and
+    /// not through it, a sheet of voxels within a voxel of nought in the
+    /// air; the flood, which stood on any voxel within a voxel of nought,
+    /// walked across it onto the other rod.
+    #[test]
+    fn a_fill_does_not_cross_a_soft_join_s_gap() {
+        for gap in [2.25_f32, 2.5, 3.0] {
+            for soft in [0.0_f32, 3.0] {
+                let mut rods = crate::surface::soft_rods(gap, soft);
+                let centre = 2.6 + gap * VOXEL * 0.5;
+                let filled = rods.fill_paint(Vec3::new(-centre, 2.6, 0.0), fill(5));
+                assert!(filled.voxels > 1000, "gap {gap}, soft {soft}: {filled:?}");
+                let across = voxels(&rods)
+                    .into_iter()
+                    .filter(|(at, slot)| *slot == 5 && at.x > VOXEL)
+                    .count();
+                eprintln!("gap {gap}, soft {soft}: {across} voxels of the far rod filled");
+                assert_eq!(across, 0, "gap {gap}, soft {soft}: the fill crossed the gap");
+            }
+        }
+    }
+
     /// Every paintable voxel of the fixture, with where it is and its slot.
     fn voxels(volume: &Volume) -> Vec<(Vec3, u8)> {
         let reach = ((HALF / VOXEL) as i32) + 8;
@@ -516,11 +553,16 @@ mod tests {
         out
     }
 
-    /// Whether each voxel `voxels` lists is in the shell, in the same order.
+    /// Whether each voxel `voxels` lists is in the shell, in the same order:
+    /// within [`SHELL`] of the surface and a corner of a crossed cell.
     fn shell_of(volume: &Volume) -> Vec<bool> {
         voxels(volume)
             .iter()
-            .map(|(at, _)| volume.sample_voxel((*at / VOXEL).round().as_ivec3()).abs() <= SHELL)
+            .map(|(at, _)| {
+                let voxel = (*at / VOXEL).round().as_ivec3();
+                volume.sample_voxel(voxel).abs() <= SHELL
+                    && crate::surface::touches(|v| volume.sample_voxel(v), voxel)
+            })
             .collect()
     }
 

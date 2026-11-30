@@ -87,6 +87,7 @@ use crate::mask::PROTECTED;
 use crate::paint::ball::Rolled;
 use crate::pattern::Prepared;
 use crate::region::FieldRegion;
+use crate::surface;
 use crate::volume::Volume;
 
 /// The share of the brush's radius that the ball a drybrush or a sponge
@@ -401,16 +402,15 @@ impl Coat {
             }
 
             // One step down the gradient to the surface this voxel is
-            // paint for.
-            let distance = region.get(voxel);
-            let gradient = gradient_at(region, voxel);
-            let normal = gradient.normalize_or_zero();
-            let on_surface = voxel.as_vec3() - normal * distance;
-            let rolled = relief.rolled(on_surface * voxel_size, ball);
+            // paint for ([`surface::foot`]).
+            let foot = surface::foot(|at| region.get(at), voxel)
+                .unwrap_or(surface::Foot { at: voxel.as_vec3(), normal: Vec3::ZERO });
+            let normal = foot.normal;
+            let rolled = relief.rolled(foot.at * voxel_size, ball);
             let up = raised(rolled);
 
             // The gate's pattern is read where this point is the image of.
-            let world = position - normal * (distance * voxel_size);
+            let world = position + (foot.at - voxel.as_vec3()) * voxel_size;
             let in_source = flip.source_of(world);
             let caught = match gate {
                 Gate::Dry(dry) => {
@@ -697,44 +697,50 @@ impl Volume {
         self.snapshot(lo - reach, hi + reach, &mut scratch.region);
         let region = &scratch.region;
         let relief = self.relief_near(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size);
+        let sample = |voxel: IVec3| region.get(voxel);
         let mut caught = Vec::new();
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
                 for x in lo.x..=hi.x {
                     let voxel = IVec3::new(x, y, z);
-                    let distance = region.get(voxel);
-                    // The surface's own layer: one point a column of the band.
-                    if !(-0.5..0.5).contains(&distance) {
+                    // The surface's own layer, as the mesher draws it. Not
+                    // every voxel within half a voxel of nought: where the
+                    // field is lowered toward nought and not through it (a
+                    // soft join's gap) that drew squares in mid air, and
+                    // where it is steeper than a distance it left holes.
+                    // And a square only where its step lands on the
+                    // mesher's surface, or else at the crossing beside it:
+                    // between two near surfaces the gradient can point
+                    // along the gap. See `surface.rs`.
+                    //
+                    // Most of the box is further from nought than any
+                    // voxel that can have a square, and is passed over on
+                    // one read, as it always was.
+                    if sample(voxel).abs() >= surface::STEEPEST_END.max(0.5) {
                         continue;
                     }
-                    let normal = gradient_at(region, voxel).normalize_or_zero();
-                    if normal == Vec3::ZERO {
+                    let Some(square) = surface::square(sample, voxel) else {
                         continue;
-                    }
-                    let on_surface = voxel.as_vec3() - normal * distance;
-                    let at = on_surface * voxel_size;
+                    };
+                    let at = square.at * voxel_size;
                     if at.distance_squared(centre) > radius * radius {
                         continue;
                     }
-                    let rolled = relief.rolled(at, ball);
-                    let amount = amount(raised(rolled), shut(rolled), normal);
+                    // How much is asked where a stroke asks it for this
+                    // voxel, its foot, so that what is shown is what a
+                    // stroke lays; the square is drawn on the surface.
+                    let gate = surface::foot(sample, voxel)
+                        .unwrap_or(surface::Foot { at: voxel.as_vec3(), normal: Vec3::ZERO });
+                    let rolled = relief.rolled(gate.at * voxel_size, ball);
+                    let amount = amount(raised(rolled), shut(rolled), gate.normal);
                     if amount > 0.0 {
-                        caught.push(Caught { at, normal, amount });
+                        caught.push(Caught { at, normal: square.normal, amount });
                     }
                 }
             }
         }
         caught
     }
-}
-
-/// The gradient of the stored field at a voxel, by central differences.
-pub(super) fn gradient_at(region: &FieldRegion, voxel: IVec3) -> Vec3 {
-    Vec3::new(
-        region.get(voxel + IVec3::X) - region.get(voxel - IVec3::X),
-        region.get(voxel + IVec3::Y) - region.get(voxel - IVec3::Y),
-        region.get(voxel + IVec3::Z) - region.get(voxel - IVec3::Z),
-    ) * 0.5
 }
 
 /// One octave of value noise in 0..1: a hash at each lattice point, blended
@@ -937,6 +943,54 @@ mod tests {
         let bottom = Vec3::new(0.0, 0.0, -HALF);
         let away = volume.sponge_would_catch(bottom, 2.0, shy, &mut scratch);
         assert!(away.is_empty(), "the face from the light showed {} points", away.len());
+    }
+
+    /// Issue 240. What a sponge shows is the mesher's surface: no square
+    /// more than a voxel from a place the surface crosses a lattice edge
+    /// (a ghost), and no place of the surface under the ring, where the
+    /// sponge lays anything, without a square within a voxel (a hole).
+    /// Over the gap between two rods joined softly, where the field is
+    /// lowered toward nought and not through it, the half layer drew
+    /// squares in mid air; over a ball whose field is half again as steep
+    /// as a distance, it left holes.
+    #[test]
+    fn a_sponge_shows_the_surface_and_only_the_surface() {
+        let sponge = Sponge::PLAIN;
+        let mut scratch = TouchScratch::new();
+        let mut check = |volume: &Volume, centre: Vec3, radius: f32| {
+            let shown = volume.sponge_would_catch(centre, radius, sponge, &mut scratch);
+            let ghosts = shown.iter().filter(|point| !volume.near_a_crossing(point.at)).count();
+            // The surface under the ring, a voxel in from its rim so that a
+            // square just outside it does not count.
+            let (lo, hi) =
+                volume.voxel_bounds(centre - Vec3::splat(radius), centre + Vec3::splat(radius));
+            let under: Vec<Vec3> = volume
+                .crossings(lo, hi)
+                .into_iter()
+                .filter(|at| at.distance(centre) < radius - volume.voxel_size())
+                .collect();
+            let at: Vec<Vec3> = shown.iter().map(|point| point.at).collect();
+            let holes = volume.none_within_a_voxel(&under, &at).len();
+            (shown.len(), under.len(), ghosts, holes)
+        };
+        // The gap between the rods, from above: the middle of the gap is
+        // the plane x = 0.
+        for gap in [1.25_f32, 2.0, 2.25] {
+            let rods = crate::surface::soft_rods(gap, 3.0);
+            let (shown, under, ghosts, holes) = check(&rods, Vec3::new(0.0, 2.6, 0.0), 3.0);
+            assert!(shown > 50 && under > 50, "gap {gap}: {shown} shown over {under}");
+            assert_eq!((ghosts, holes), (0, 0), "gap {gap}: ghosts and holes of {shown}");
+        }
+        let mut steep = Volume::new(VOXEL);
+        let reach = Vec3::splat(14.0);
+        steep.edit_box(-reach, reach, |position, _| {
+            ((position.length() - 10.0) * 1.5 / VOXEL)
+                .clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
+        });
+        let top = Vec3::new(0.0, 10.0, 0.0);
+        let (shown, under, ghosts, holes) = check(&steep, top, 4.0);
+        assert!(shown > 100 && under > 100, "the dome: {shown} shown over {under}");
+        assert_eq!((ghosts, holes), (0, 0), "the dome: ghosts and holes of {shown}");
     }
 
     #[test]
@@ -1542,6 +1596,84 @@ mod tests {
 mod timing {
     use super::*;
     use crate::brush::BrushDirection;
+
+    /// The catch preview's walk as it was before issue 240 (every voxel of
+    /// the half layer, a step of its value down the unit gradient), for
+    /// [`what_the_surface_test_costs_the_preview`] to time beside it.
+    fn half_layer_walk(volume: &Volume, centre: Vec3, radius: f32, dry: Drybrush) -> usize {
+        let voxel_size = volume.voxel_size();
+        let (lo, hi) =
+            volume.voxel_bounds(centre - Vec3::splat(radius), centre + Vec3::splat(radius));
+        let ball = ball_for(voxel_size, radius);
+        // As the walk asked, then and now.
+        assert!(volume.relief_ready(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size));
+        let reach = IVec3::splat(NARROW_BAND.ceil() as i32 + 3);
+        let mut region = FieldRegion::new();
+        volume.snapshot(lo - reach, hi + reach, &mut region);
+        let relief = volume.relief_near(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size);
+        let sample = |voxel: IVec3| region.get(voxel);
+        let mut caught = 0;
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    let voxel = IVec3::new(x, y, z);
+                    let distance = sample(voxel);
+                    if !(-0.5..0.5).contains(&distance) {
+                        continue;
+                    }
+                    let normal = surface::gradient(sample, voxel).normalize_or_zero();
+                    if normal == Vec3::ZERO {
+                        continue;
+                    }
+                    let at = (voxel.as_vec3() - normal * distance) * voxel_size;
+                    if at.distance_squared(centre) > radius * radius {
+                        continue;
+                    }
+                    let rolled = relief.rolled(at, ball);
+                    caught += usize::from(dry.amount(raised(rolled), 0.5, 0.5, 1.0) > 0.0);
+                }
+            }
+        }
+        caught
+    }
+
+    /// Issue 240: what the mesher's surface costs the catch preview, the
+    /// walk before it and the walk now timed in turn in one process, so that
+    /// both see the same load on a shared machine. On the edge of a box at
+    /// the application's voxel, as `what_the_catch_costs` measures.
+    #[test]
+    #[ignore = "a measurement, not a claim: run by hand, in release"]
+    fn what_the_surface_test_costs_the_preview() {
+        let voxel = 0.25;
+        let half = 12.0;
+        let mut volume = Volume::new(voxel);
+        let reach = Vec3::splat(half + 3.0);
+        volume.edit_box(-reach, reach, move |position, _| {
+            let outside = position.abs() - Vec3::splat(half);
+            let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
+            (distance / voxel).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
+        });
+        let centre = Vec3::new(half, half, 0.0);
+        let dry = Drybrush::default();
+        let mut scratch = TouchScratch::new();
+        for radius in [2.0_f32, 5.0, 10.0] {
+            let (mut before, mut now) = (f64::MAX, f64::MAX);
+            for _ in 0..15 {
+                let started = web_time::Instant::now();
+                std::hint::black_box(half_layer_walk(&volume, centre, radius, dry));
+                before = before.min(started.elapsed().as_secs_f64() * 1000.0);
+                let started = web_time::Instant::now();
+                std::hint::black_box(volume.drybrush_would_catch(
+                    centre,
+                    radius,
+                    dry,
+                    &mut scratch,
+                ));
+                now = now.min(started.elapsed().as_secs_f64() * 1000.0);
+            }
+            eprintln!("radius {radius} mm: before {before:.2} ms, now {now:.2} ms (least of 15)");
+        }
+    }
 
     #[test]
     #[ignore = "a measurement, not a claim: run by hand, in release"]

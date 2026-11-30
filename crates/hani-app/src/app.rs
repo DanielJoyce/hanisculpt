@@ -4054,6 +4054,8 @@ mod camera_tests;
 #[cfg(test)]
 mod cut_tests;
 #[cfg(test)]
+mod ghost_tests;
+#[cfg(test)]
 mod import_tests;
 #[cfg(test)]
 mod prompt_tests;
