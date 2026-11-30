@@ -4092,9 +4092,13 @@ mod camera_tests;
 #[cfg(test)]
 mod cut_tests;
 #[cfg(test)]
+mod ghost_tests;
+#[cfg(test)]
 mod import_tests;
 #[cfg(test)]
 mod join_tests;
+#[cfg(test)]
+mod preview_pictures;
 #[cfg(test)]
 mod prompt_tests;
 #[cfg(test)]

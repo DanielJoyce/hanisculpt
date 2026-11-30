@@ -37,6 +37,8 @@ mod files;
 mod gizmo;
 mod icon;
 mod links;
+#[cfg(test)]
+mod mesh_truth;
 // `/dev/input` and the evdev crate are Linux only, and so is everything that
 // reads them: the stylus in `tablet` and the puck in `spacemouse` both sit
 // behind the same gate. Windows and macOS need Pointer Input, Wintab or IOKit

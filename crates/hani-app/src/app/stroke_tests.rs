@@ -1396,10 +1396,11 @@ fn undoing_a_stroke_walks_the_brush_ring_back_onto_the_surface_it_restores() {
             .map(|vertex| Vec3::from_array(vertex.position))
             .collect()
     };
+    // A point of the ring on the model is drawn `LIFT` voxels out of it.
     let worst_off_surface = |app: &Hani, points: &[Vec3]| -> f32 {
         points
             .iter()
-            .map(|point| app.doc.active_volume().sample_world(*point).abs())
+            .map(|point| (app.doc.active_volume().sample_world(*point) - crate::cursor::LIFT).abs())
             .fold(0.0f32, f32::max)
     };
 

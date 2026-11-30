@@ -112,6 +112,24 @@ pub const INTO_THE_LINE: usize = 2;
 /// underneath.
 pub const SHELL: f32 = 1.0;
 
+#[cfg(test)]
+thread_local! {
+    /// Whether the flood stands on ghosts as it did before issue 240: for
+    /// the test that holds a fill on a distance to the fill it was.
+    static KEEP_GHOSTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn ghosts_kept() -> bool {
+    KEEP_GHOSTS.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+#[inline]
+fn ghosts_kept() -> bool {
+    false
+}
+
 /// What a fill is asked to do.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Fill {
@@ -318,7 +336,17 @@ impl Volume {
                 let depth = judge.volume.sample_voxel(next).abs();
                 if depth <= SHELL {
                     // A shell voxel the flood did not reach is one it was
-                    // stopped from reaching.
+                    // stopped from reaching. A ghost too: one the flood
+                    // cannot stand on is not led down to either. Led down
+                    // to, ghosts past a stop line were painted from beside
+                    // it: on a wedge of 20 degrees at 0.25 mm a voxel with
+                    // its creases and edges stopping the fill, 772 voxels
+                    // more than main's fill, every one a ghost and none
+                    // drawn (the third review of pull request 248 found it
+                    // as 1,584 voxels on the seeded face against 1,366).
+                    // A fill now paints no ghost, and a ghost is no corner
+                    // of a cell the mesher draws through: what is drawn is
+                    // painted as it was.
                     continue;
                 }
                 // How near the surface its nearest neighbour is, and then
@@ -399,9 +427,20 @@ impl Judge<'_> {
     }
 
     /// Whether the flood itself can stand on a voxel: it can be painted,
-    /// and it is at the surface.
+    /// it is at the surface, within [`SHELL`] of it by value, and it is not
+    /// a [`crate::surface::ghost`].
+    ///
+    /// The last is issue 240's. Between two shapes set down near each other
+    /// and joined softly, the field is lowered toward nought and not
+    /// through it, and a sheet of voxels in the air reads within a voxel of
+    /// the surface; the flood walked across it onto the other shape (4,887
+    /// voxels of the far rod, in `a_fill_does_not_cross_a_soft_join_s_gap`).
+    /// On a true distance no voxel is a ghost, and the shell is as it was:
+    /// `a_fill_on_a_distance_is_the_fill_it_was` holds it to the voxel.
     fn in_the_shell(&self, voxel: IVec3) -> bool {
-        self.volume.sample_voxel(voxel).abs() <= SHELL && self.takes(voxel)
+        self.volume.sample_voxel(voxel).abs() <= SHELL
+            && self.takes(voxel)
+            && (ghosts_kept() || !crate::surface::ghost(|at| self.volume.sample_voxel(at), voxel))
     }
 
     fn normal(&mut self, voxel: IVec3) -> Option<Vec3> {
@@ -497,6 +536,351 @@ mod tests {
             limit: usize::MAX,
             into_the_line: INTO_THE_LINE,
         }
+    }
+
+    /// Issue 240. A fill poured on one of two rods set side by side a
+    /// little apart stays on it: between them the mesher draws nothing, and
+    /// a fill that runs over nothing but the surface has no way across.
+    /// Joined softly, the middle of the gap is lowered toward nought and
+    /// not through it, a sheet of voxels within a voxel of nought in the
+    /// air; the flood, which stood on any voxel within a voxel of nought,
+    /// walked across it onto the other rod.
+    #[test]
+    fn a_fill_does_not_cross_a_soft_join_s_gap() {
+        for gap in [2.25_f32, 2.5, 3.0] {
+            for soft in [0.0_f32, 3.0] {
+                let mut rods = crate::surface::soft_rods(gap, soft);
+                let centre = 2.6 + gap * VOXEL * 0.5;
+                let filled = rods.fill_paint(Vec3::new(-centre, 2.6, 0.0), fill(5));
+                assert!(filled.voxels > 1000, "gap {gap}, soft {soft}: {filled:?}");
+                let across = voxels(&rods)
+                    .into_iter()
+                    .filter(|(at, slot)| *slot == 5 && at.x > VOXEL)
+                    .count();
+                eprintln!("gap {gap}, soft {soft}: {across} voxels of the far rod filled");
+                assert_eq!(across, 0, "gap {gap}, soft {soft}: the fill crossed the gap");
+            }
+        }
+    }
+
+    /// The slotted cube with its faces at `half` mm: on the lattice's planes
+    /// at a whole number of half millimetres, off them otherwise.
+    fn slotted_cube_at(half: f32) -> Volume {
+        let mut volume = Volume::new(VOXEL);
+        let reach = Vec3::splat(half + NARROW_BAND * VOXEL * 2.0);
+        volume.edit_box(-reach, reach, move |position, _| {
+            let outside = position.abs() - Vec3::splat(half);
+            let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
+            (distance / VOXEL).clamp(INSIDE, OUTSIDE)
+        });
+        let floor = half - 5.0;
+        volume.clip_convex(&[
+            ClipPlane { point: Vec3::new(-SLOT_HALF, 0.0, 0.0), normal: Vec3::X },
+            ClipPlane { point: Vec3::new(SLOT_HALF, 0.0, 0.0), normal: -Vec3::X },
+            ClipPlane { point: Vec3::new(0.0, 0.0, floor), normal: Vec3::Z },
+        ]);
+        volume
+    }
+
+    /// Issue 240: on a true distance a fill paints what is drawn exactly as
+    /// it did before ghosts were taken out of the shell, and every voxel
+    /// that is not a ghost as it did; a ghost, which no drawn cell has for
+    /// a corner, it leaves bare. On the lattice's planes and off them: the
+    /// slotted cube at 12 mm and at 12.13, poured with nothing to stop it,
+    /// stopping at creases and edges on the top, begun in the corner of the
+    /// slot and on its floor; a ball; the cube cut at a whole millimetre and
+    /// on the mirror plane; and the thinnest shapes a distance holds, a
+    /// tilted plate half a voxel thick, balls of 0.6 to 1.6 voxels, wedges
+    /// of 20 and 40 degrees and a cone's tip; and a wedge of 20 degrees at a
+    /// quarter of a millimetre with its creases and edges stopping the fill,
+    /// where the third review of pull request 248 found the fill painting
+    /// ghosts past the stop that main's did not (all 772 of the voxels more
+    /// were ghosts, measured). Each fill is made twice, the flood standing
+    /// on every voxel within a voxel of nought (as before) and not on
+    /// ghosts, and the two compared voxel for voxel and vertex for vertex
+    /// of the mesh. Measured: the ghosts left bare are 4 on the cut, 45 on
+    /// the plate, 228 on each wedge and 50 and 28 at the cones' tips, and
+    /// none elsewhere.
+    #[test]
+    fn a_fill_on_a_distance_is_the_fill_it_was() {
+        let lines = Fill { stop_at_creases: Some(0.3), stop_at_edges: Some(0.3), ..fill(4) };
+        let creases = Fill { stop_at_creases: Some(0.3), ..fill(4) };
+        let cut = |half: f32| {
+            let mut volume = slotted_cube_at(half);
+            volume.clip_convex(&[
+                ClipPlane { point: Vec3::new(0.0, 3.0, 0.0), normal: -Vec3::Y },
+                ClipPlane { point: Vec3::ZERO, normal: -Vec3::X },
+            ]);
+            volume
+        };
+        let ball = || {
+            let mut volume = Volume::new(VOXEL);
+            volume.seed_sphere(Vec3::new(0.13, 0.31, 0.07), 9.0);
+            volume
+        };
+        // What is filled, the body it is poured on, where, and how.
+        type Case<'a> = (String, Box<dyn Fn() -> Volume + 'a>, Vec3, Fill);
+        let cases: Vec<Case> = vec![
+            ("top, nothing".into(), Box::new(|| slotted_cube_at(12.0)), ON_THE_TOP, fill(4)),
+            ("top, lines".into(), Box::new(|| slotted_cube_at(12.0)), ON_THE_TOP, lines),
+            ("corner".into(), Box::new(|| slotted_cube_at(12.0)), IN_THE_CORNER, creases),
+            ("floor".into(), Box::new(|| slotted_cube_at(12.0)), ON_THE_FLOOR, lines),
+            (
+                "top, lines, 12.13".into(),
+                Box::new(|| slotted_cube_at(12.13)),
+                ON_THE_TOP + Vec3::Z * 0.13,
+                lines,
+            ),
+            (
+                "corner, 12.13".into(),
+                Box::new(|| slotted_cube_at(12.13)),
+                IN_THE_CORNER + Vec3::Z * 0.13,
+                creases,
+            ),
+            ("ball".into(), Box::new(ball), Vec3::new(0.13, 9.31, 0.07), lines),
+            // The cut takes out what is both under y = 3 and under x = 0.
+            ("cut".into(), Box::new(|| cut(12.0)), Vec3::new(-8.0, 6.0, 12.0), lines),
+            ("cut, nothing".into(), Box::new(|| cut(12.0)), Vec3::new(8.0, 0.0, 12.0), fill(4)),
+        ];
+        // The thinnest shapes a distance holds, where every voxel near the
+        // surface is a corner of a cell the mesher draws through (the second
+        // review of pull request 248): a plate half a voxel thick at a
+        // tilt, balls of a voxel or so, the edges of wedges and a cone's tip.
+        use crate::surface::fixtures as shapes;
+        let off = Vec3::new(0.13, 0.31, 0.07);
+        let turn = glam::Quat::from_euler(glam::EulerRot::XYZ, 0.41, 0.23, 0.17);
+        let mut cases = cases;
+        cases.push((
+            "a plate half a voxel thick".into(),
+            Box::new(|| shapes::thin_plate(0.5)),
+            off + turn * Vec3::new(1.0, 1.0, 0.125),
+            fill(4),
+        ));
+        for radius in [0.6_f32, 1.0, 1.6] {
+            cases.push((
+                format!("a ball of {radius} voxels"),
+                Box::new(move || shapes::ball(off, radius * VOXEL)),
+                off + Vec3::Y * radius * VOXEL,
+                fill(4),
+            ));
+        }
+        let apex = Vec3::new(0.13, 3.31, 0.07);
+        for angle in [20.0_f32, 40.0] {
+            let (sin, cos) = (angle.to_radians() * 0.5).sin_cos();
+            let down_the_side = Vec3::new(sin, -cos, 0.0) * 3.0;
+            cases.push((
+                format!("a wedge of {angle} degrees"),
+                Box::new(move || shapes::wedge(angle)),
+                apex + down_the_side,
+                fill(4),
+            ));
+            cases.push((
+                format!("the tip of a cone of {angle} degrees"),
+                Box::new(move || shapes::cone(angle)),
+                apex + down_the_side * 0.3,
+                fill(4),
+            ));
+        }
+        // The wedge of 20 degrees at a quarter of a millimetre, its creases
+        // and edges stopping the fill: where the third review of pull
+        // request 248 found the fill painting more than main's.
+        let apex = Vec3::new(0.13, 3.31, 0.07);
+        let (sin, cos) = (10.0_f32.to_radians()).sin_cos();
+        cases.push((
+            "a wedge of 20 degrees at 0.25 mm, lines".into(),
+            Box::new(move || fine_wedge(20.0)),
+            apex + Vec3::new(sin, -cos, 0.0) * 3.0 + Vec3::Z * 1.3,
+            lines,
+        ));
+        let mut ghosts_left = 0;
+        for (what, make, seed, how) in cases {
+            let poured = |keep: bool| {
+                KEEP_GHOSTS.with(|kept| kept.set(keep));
+                let mut volume = make();
+                let filled = volume.fill_paint(seed, how);
+                KEEP_GHOSTS.with(|kept| kept.set(false));
+                (filled, painted(&volume, 4), drawn_pieces(&volume))
+            };
+            let (before, painted_before, drawn_before) = poured(true);
+            let (now, painted_now, drawn_now) = poured(false);
+            assert!(before.voxels > 20, "{what}: the fill painted only {before:?}");
+            let volume = make();
+            let differ: Vec<_> = painted_now.symmetric_difference(&painted_before).collect();
+            let not_ghosts = differ
+                .iter()
+                .filter(|voxel| !crate::surface::ghost(|at| volume.sample_voxel(at), ***voxel))
+                .count();
+            assert_eq!(not_ghosts, 0, "{what}: the fills differ on {not_ghosts} voxels not ghosts");
+            assert!(
+                differ.iter().all(|voxel| painted_before.contains(*voxel)),
+                "{what}: the fill painted a voxel main's did not"
+            );
+            assert!(drawn_now == drawn_before, "{what}: the fills differ on what is drawn");
+            ghosts_left += differ.len();
+            eprintln!(
+                "{what}: {} voxels against {}, {} ghosts left bare",
+                now.voxels,
+                before.voxels,
+                differ.len()
+            );
+        }
+        assert!(ghosts_left > 0, "no fill met a ghost: the fixtures do not hold the rule");
+    }
+
+    /// Issue 240, and what a fill now does that it did not: on a plate
+    /// thinner than a voxel, which the mesher draws with holes, a fill runs
+    /// over the drawn surface and stops at a hole too wide to stand across.
+    /// Each plate is a third of a voxel thick at a quarter of a millimetre,
+    /// at three tilts, poured on with nothing to stop it. Measured: at the
+    /// first tilt the plate is drawn in 5 pieces, and main's fill painted
+    /// the seed's piece and 1,304 drawn vertices of the others (12,587
+    /// voxels); this one paints the seed's piece whole and nothing of the
+    /// others (2,905 voxels). At the other two (19 and 23 pieces) the holes
+    /// are narrow and both fills reach every piece. A sheet thinner than a
+    /// voxel is no sound body, and is drawn with holes on main as well.
+    ///
+    /// Held here: this fill paints no drawn vertex main's did not, every
+    /// drawn vertex of the seed's own piece that main's painted, and at the
+    /// first tilt leaves drawn vertices of other pieces bare.
+    #[test]
+    fn a_fill_stops_at_a_hole_in_a_plate_thinner_than_a_voxel() {
+        let size = 0.25_f32;
+        let thickness = 0.3_f32;
+        let mut left_bare = Vec::new();
+        for normal in
+            [Vec3::new(0.05, 1.0, 0.9), Vec3::new(0.3, 1.0, 0.2), Vec3::new(0.7, 1.0, 0.45)]
+        {
+            let normal = normal.normalize();
+            let turn = glam::Quat::from_rotation_arc(Vec3::Z, normal);
+            let half = Vec3::new(5.0, 5.0, thickness * size * 0.5);
+            let make = || {
+                let mut volume = Volume::new(size);
+                let reach = Vec3::splat(8.0);
+                volume.edit_box(-reach, reach, move |p, _| {
+                    let outside = (turn.inverse() * p).abs() - half;
+                    let d = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
+                    (d / size).clamp(INSIDE, OUTSIDE)
+                });
+                volume
+            };
+            let seed = normal * thickness * size * 0.5 + turn * Vec3::new(1.0, 0.5, 0.0);
+            let poured = |keep: bool| {
+                KEEP_GHOSTS.with(|kept| kept.set(keep));
+                let mut volume = make();
+                volume.fill_paint(seed, fill(4));
+                KEEP_GHOSTS.with(|kept| kept.set(false));
+                drawn_pieces(&volume)
+            };
+            let (main, now) = (poured(true), poured(false));
+            let home = main
+                .keys()
+                .min_by(|a, b| {
+                    let at = |cell: &IVec3| cell.as_vec3().distance(seed / size);
+                    at(a).total_cmp(&at(b))
+                })
+                .map(|cell| main[cell].0)
+                .expect("the plate is drawn");
+            let mut bare = 0;
+            for (cell, (piece, slot)) in &main {
+                let slot_now = now[cell].1;
+                assert!(
+                    slot_now != 4 || *slot == 4,
+                    "{normal}: {cell} painted where main's was not"
+                );
+                if *slot == 4 && slot_now != 4 {
+                    assert_ne!(*piece, home, "{normal}: {cell} of the seed's own piece left bare");
+                    bare += 1;
+                }
+            }
+            eprintln!(
+                "a plate tilted to {normal}: {bare} drawn vertices of other pieces left bare"
+            );
+            left_bare.push(bare);
+        }
+        assert!(left_bare[0] > 1000, "the plate drawn with holes is not: {left_bare:?}");
+    }
+
+    /// A wedge of `angle` degrees at a quarter of a millimetre a voxel, its
+    /// edge along z at y = 3.31 mm and opening down `-y`, 10 mm long: an
+    /// exact distance.
+    fn fine_wedge(angle: f32) -> Volume {
+        let size = 0.25_f32;
+        let apex = Vec3::new(0.13, 3.31, 0.07);
+        let mut volume = Volume::new(size);
+        let reach = Vec3::splat(8.0);
+        volume.edit_box(-reach, reach, move |p, _| {
+            let p = p - apex;
+            let flat = crate::surface::fixtures::wedge_2d(p.x.abs(), p.y, angle);
+            let w = glam::Vec2::new(flat, p.z.abs() - 5.0);
+            ((w.max_element().min(0.0) + w.max(glam::Vec2::ZERO).length()) / size)
+                .clamp(INSIDE, OUTSIDE)
+        });
+        volume
+    }
+
+    /// Every voxel of `volume` that can be painted and holds `slot`.
+    fn painted(volume: &Volume, slot: u8) -> HashSet<IVec3> {
+        let side = crate::brick::BRICK_DIM as i32;
+        let mut out = HashSet::new();
+        for coord in volume.brick_coords() {
+            let origin = coord.origin();
+            for index in 0..side * side * side {
+                let voxel =
+                    origin + IVec3::new(index % side, index / side % side, index / (side * side));
+                if ColourField::paintable(volume.sample_voxel(voxel))
+                    && volume.colour().at(voxel) == slot
+                {
+                    out.insert(voxel);
+                }
+            }
+        }
+        out
+    }
+
+    /// The drawn surface's pieces, as joined by its triangles: for each
+    /// drawn vertex's cell, which piece, and the filament slot the mesh
+    /// shows there.
+    fn drawn_pieces(volume: &Volume) -> HashMap<IVec3, (usize, u8)> {
+        let coords: Vec<_> = volume.brick_coords().collect();
+        let mut meshes = vec![crate::BrickMesh::default(); coords.len()];
+        volume.mesh_bricks(&coords, &mut meshes);
+        let mut parent: HashMap<IVec3, IVec3> = HashMap::new();
+        fn root(parent: &mut HashMap<IVec3, IVec3>, at: IVec3) -> IVec3 {
+            let mut at = at;
+            while let Some(&up) = parent.get(&at) {
+                if up == at {
+                    break;
+                }
+                at = up;
+            }
+            at
+        }
+        let mut slots = HashMap::new();
+        for mesh in &meshes {
+            for triangle in mesh.indices.as_chunks::<3>().0 {
+                let cells = triangle.map(|index| mesh.cells[index as usize]);
+                for (index, cell) in triangle.iter().zip(cells) {
+                    parent.entry(cell).or_insert(cell);
+                    slots.insert(cell, mesh.colour[*index as usize]);
+                }
+                for other in &cells[1..] {
+                    let (a, b) = (root(&mut parent, cells[0]), root(&mut parent, *other));
+                    if a != b {
+                        parent.insert(a, b);
+                    }
+                }
+            }
+        }
+        let cells: Vec<IVec3> = parent.keys().copied().collect();
+        let mut names: HashMap<IVec3, usize> = HashMap::new();
+        let mut out = HashMap::new();
+        for cell in cells {
+            let top = root(&mut parent, cell);
+            let next = names.len();
+            let name = *names.entry(top).or_insert(next);
+            out.insert(cell, (name, slots[&cell]));
+        }
+        out
     }
 
     /// Every paintable voxel of the fixture, with where it is and its slot.
