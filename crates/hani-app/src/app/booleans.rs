@@ -279,6 +279,8 @@ impl Hani {
             .fitted(iced::Padding { top: 1.0, bottom: 1.0, left: 3.0, right: 3.0 })
             .quiet()
             .lit(up)
+            // As it was drawn: a quiet button's own ink is dimmer.
+            .ink(if up { theme::TEXT } else { theme::TEXT_DIM })
             .on_press(Message::Boolean(BooleanMessage::Joins(node.id)));
             return Some(row![combine, joins].spacing(2).align_y(iced::Alignment::Center).into());
         }

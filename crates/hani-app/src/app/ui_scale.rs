@@ -66,11 +66,24 @@ pub(super) struct UiScale {
     pub lines: Option<f32>,
     /// Whether the monitor has been asked.
     pub asked: bool,
+    /// The system's own factor for the window, which iced multiplies this
+    /// application's by: 1 until it is heard.
+    pub system: f32,
+    /// The pixels to a logical pixel that the pictures kept were made at.
+    pub pictures_at: f32,
 }
 
 impl Default for UiScale {
     fn default() -> Self {
-        Self { auto: true, chosen: 1.0, pending: 1.0, lines: None, asked: false }
+        Self {
+            auto: true,
+            chosen: 1.0,
+            pending: 1.0,
+            lines: None,
+            asked: false,
+            system: 1.0,
+            pictures_at: 1.0,
+        }
     }
 }
 
@@ -135,15 +148,31 @@ impl Hani {
         self.ui_scale.factor()
     }
 
+    /// The pixels a picture of `logical` logical pixels is made at to be one
+    /// to one with the screen: iced stretches a texture and does not make it
+    /// again, and it multiplies the interface's factor by the system's, so a
+    /// picture made at the interface's alone is soft wherever the system's is
+    /// not 1. The system's is heard when the window is asked and when it is
+    /// rescaled; until then it is 1.
+    pub fn picture_pixels(&self, logical: usize) -> usize {
+        let per = self.ui_scale.factor() * self.ui_scale.system;
+        (logical as f32 * per).ceil().max(1.0) as usize
+    }
+
     /// Ask the monitor its size, once, when there is a window to ask about.
     pub(super) fn ask_the_monitor(&mut self) -> Task<Message> {
         if self.ui_scale.asked {
             return Task::none();
         }
         self.ui_scale.asked = true;
-        iced::window::latest()
-            .and_then(iced::window::monitor_size)
-            .map(|size| Message::Scale(ScaleMessage::MonitorMeasured(size.map(|size| size.height))))
+        Task::batch([
+            iced::window::latest().and_then(iced::window::monitor_size).map(|size| {
+                Message::Scale(ScaleMessage::MonitorMeasured(size.map(|size| size.height)))
+            }),
+            iced::window::latest()
+                .and_then(iced::window::scale_factor)
+                .map(|factor| Message::Scale(ScaleMessage::SystemMeasured(factor))),
+        ])
     }
 
     pub(super) fn scale_changed(&mut self, message: ScaleMessage) {
@@ -157,6 +186,11 @@ impl Hani {
                 scale.lines = height.map(|height| height * drawn_at);
                 if scale.auto {
                     scale.pending = scale.factor();
+                }
+            }
+            ScaleMessage::SystemMeasured(factor) => {
+                if factor.is_finite() && factor > 0.0 {
+                    scale.system = factor;
                 }
             }
             ScaleMessage::AutoToggled(on) => {
@@ -176,10 +210,23 @@ impl Hani {
                 self.keep_scale();
             }
             ScaleMessage::Reset => {
-                *scale = UiScale { lines: scale.lines, asked: scale.asked, ..UiScale::default() };
+                *scale = UiScale {
+                    lines: scale.lines,
+                    asked: scale.asked,
+                    system: scale.system,
+                    pictures_at: scale.pictures_at,
+                    ..UiScale::default()
+                };
                 scale.pending = scale.factor();
                 self.keep_scale();
             }
+        }
+        // The pictures kept were made for the pixels there were: when those
+        // change they are of no use at the new ones, and are let go.
+        let per = self.ui_scale.factor() * self.ui_scale.system;
+        if (per - self.ui_scale.pictures_at).abs() > 1e-3 {
+            self.ui_scale.pictures_at = per;
+            super::paint_preview::forget();
         }
     }
 
@@ -353,5 +400,35 @@ mod tests {
         assert!(UiScale::from_setting(None).auto);
         assert_eq!(UiScale::from_setting(Some("9")).chosen, *RANGE.end());
         assert!(UiScale::from_setting(Some("NaN")).auto);
+    }
+
+    /// A picture of our own is made at the pixels the screen has: the
+    /// interface's factor times the system's, which iced multiplies together
+    /// (the factor alone was soft wherever the system's was not 1); and when
+    /// those change the pictures kept are let go and made again, so a size
+    /// chosen over and over does not keep a set of every paint for each.
+    #[test]
+    fn pictures_are_made_at_the_screens_pixels_and_made_again_when_they_change() {
+        use crate::paint_index::Kind;
+        let mut app = app();
+        assert_eq!(app.picture_pixels(22), 22, "a system factor of 1 until it is heard");
+        update(&mut app, Message::Scale(ScaleMessage::SystemMeasured(2.0)));
+        assert_eq!(app.picture_pixels(22), 44);
+        update(&mut app, Message::Scale(ScaleMessage::SystemMeasured(0.0)));
+        assert_eq!(app.picture_pixels(22), 44, "nonsense is not heard");
+        // A picture kept at 44, and the size taken to 1.5 (66 pixels) and
+        // back: the same size again is made afresh, not the one kept before.
+        let made =
+            || super::super::paint_preview::handle([10, 20, 30], Kind::Paint, false, 44, 0.0);
+        let before = made();
+        update(&mut app, Message::Scale(ScaleMessage::AutoToggled(false)));
+        update(&mut app, Message::Scale(ScaleMessage::Previewed(1.5)));
+        update(&mut app, Message::Scale(ScaleMessage::Applied));
+        assert_eq!(app.picture_pixels(22), 66, "1.5 times 2");
+        update(&mut app, Message::Scale(ScaleMessage::Previewed(1.0)));
+        update(&mut app, Message::Scale(ScaleMessage::Applied));
+        assert_eq!(app.picture_pixels(22), 44);
+        let after = made();
+        assert_ne!(after.id(), before.id(), "the pictures were not let go");
     }
 }

@@ -31,6 +31,10 @@
 //!   pixels, soft and not small. Arithmetic, not a measurement of a screen.
 //!   Not changed here: a picture that is sharp at every size needs the stroke
 //!   rendered again at the factor, which the brush engine does at a cost.
+//!   The paints' swatches (`app/paint_preview.rs`: the rack's, and the colour
+//!   in hand's on a Varnish layer) are made at `Hani::picture_pixels`, the
+//!   interface's factor times the system's, which iced multiplies together,
+//!   and are let go when that changes.
 //! - *`svg`*: not used by the application.
 //! - *The `shader` viewport* and what is drawn over it: the viewport's bounds
 //!   are in logical pixels and the pointer's events too (`widget_local`), and
@@ -205,19 +209,27 @@ pub fn tip<'a>(
     .into()
 }
 
-/// The one way to put an icon in a button. See the notes at the head of this
-/// file for what iced does and does not scale, and why this is a component.
+/// The one way to put an icon, or a small picture, in a button. See the notes
+/// at the head of this file for what iced does and does not scale, and why
+/// this is a component.
 ///
-/// Built by [`icon_button`]: the icon, and what the button says on hover,
-/// which is not optional. Then what the site needs of it, and nothing it
-/// needs can make the drawing smaller than it asked for:
+/// Built by [`icon_button`] (an icon), [`picture_button`] (a picture of the
+/// application's own making) or [`swatch_button`] (a patch of one colour):
+/// what is drawn, and what the button says on hover, which is not optional.
+/// Then what the site needs of it, and nothing it needs can make the drawing
+/// smaller than it asked for. **The calls can be made in any order**: they set
+/// what is wanted, and [`IconButton::measures`] works out the one shape from
+/// all of it; a pair that contradicts (`across` and `dense`, say) is named by
+/// [`IconButton::conflict`] and is a `debug_assert!` where it is built.
 ///
 /// - **Shape.** A square of [`theme::HIT`] by default; [`IconButton::dense`]
 ///   for a row short of room; [`IconButton::across`] for a button that takes
 ///   the width it is given, [`theme::HIT`] high (a row of equal choices);
 ///   [`IconButton::fitted`] for one that is the drawing and a padding, which
-///   is what the hierarchy's rows and the title bar had.
-/// - **Drawing.** [`Drawing`]: the size the icon is asked for, by name, from
+///   is what the hierarchy's rows and the title bar had; [`IconButton::share`]
+///   for a share of a row. With a word, [`IconButton::fitted`] says the
+///   padding and the rest is as given.
+/// - **Drawing.** [`Drawing`]: the size an icon is asked for, by name, from
 ///   `theme.rs`'s table of them.
 /// - **Look.** Lit or not, as the chosen one of a set or a switch that is
 ///   on; [`IconButton::quiet`], with no background until the pointer is on
@@ -230,21 +242,23 @@ pub fn tip<'a>(
 ///   [`IconButton::caption`] under it, for a button that has both.
 /// - **Scale.** [`IconButton::scale`] times the size the interface is drawn
 ///   at, which is 1 everywhere but in the preview of another interface size
-///   (`app/ui_scale.rs`). The drawing, the side and the padding all take it.
+///   (`app/ui_scale.rs`). The drawing, the side, the padding, the word's size
+///   and the gap all take it, and [`IconButton::measures`] is what the
+///   button is built from, so a test that holds it holds the button.
 pub struct IconButton<'a> {
     face: Face,
     said_on_hover: std::borrow::Cow<'a, str>,
     lit: bool,
     scale: f32,
-    shape: Shape,
-    /// Takes the width it is given, whatever its shape.
-    wide: bool,
-    /// Takes this share of the width of a row.
+    // What was asked for, in any order.
+    dense: bool,
+    across: bool,
+    fit: Option<iced::Padding>,
     portion: Option<u16>,
-    drawing: Drawing,
+    word: Option<(Word, std::borrow::Cow<'a, str>)>,
+    drawing: Option<Drawing>,
     look: Look,
     ink: Option<iced::Color>,
-    word: Option<(Word, std::borrow::Cow<'a, str>)>,
     on_press: Option<Message>,
 }
 
@@ -254,13 +268,22 @@ enum Face {
     /// An icon, at the size of its [`Drawing`].
     Icon(IconName),
     /// A picture of the application's own making (a swatch of a paint), this
-    /// many logical pixels square. It is the caller's to make it at the
-    /// pixels the screen has (`Hani::interface_scale` times the side), as iced
-    /// stretches a texture and does not make it again.
-    Picture(iced::widget::image::Handle, f32),
+    /// many logical pixels. It is the caller's to make it at the pixels the
+    /// screen has (see `Hani::picture_pixels`), as iced stretches a texture
+    /// and does not make it again.
+    Picture(iced::widget::image::Handle, Size),
+    /// A patch of one colour, this many logical pixels.
+    Swatch(iced::Color, Size),
 }
 
-/// How big the button is.
+/// A width and a height, in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Size {
+    pub width: f32,
+    pub height: f32,
+}
+
+/// How big the button is, once everything asked for is read.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Shape {
     /// A square of this side, before the interface's scale.
@@ -317,15 +340,20 @@ enum Word {
 }
 
 /// The measures of an icon button at the interface size it is asked at, in
-/// the pixels the layout is in.
+/// the pixels the layout is in. The button is built from these and from
+/// nothing else.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Measures {
-    /// The side of the drawing.
-    pub drawing: f32,
+    /// The size of the drawing: a square for an icon.
+    pub drawing: Size,
     /// The side of a square button, or the height of one that is across.
     pub side: Option<f32>,
-    /// The padding of a fitted one.
+    /// The padding.
     pub padding: iced::Padding,
+    /// The size of the word, if there is one.
+    pub word: Option<f32>,
+    /// The gap between the drawing and a word beside it.
+    pub gap: f32,
 }
 
 /// An icon button: see [`IconButton`].
@@ -333,38 +361,58 @@ pub fn icon_button<'a>(
     name: IconName,
     said_on_hover: impl Into<std::borrow::Cow<'a, str>>,
 ) -> IconButton<'a> {
-    IconButton {
-        face: Face::Icon(name),
-        said_on_hover: said_on_hover.into(),
-        lit: false,
-        scale: 1.0,
-        shape: Shape::Square(theme::HIT),
-        wide: false,
-        portion: None,
-        drawing: Drawing::Button,
-        look: Look::Tool,
-        ink: None,
-        word: None,
-        on_press: None,
-    }
+    IconButton::of(Face::Icon(name), said_on_hover.into())
 }
 
-/// A button that is a picture of the application's own making, `side`
-/// logical pixels square, named on hover: a swatch of a paint. The same
+/// A button that is a picture of the application's own making, `width` by
+/// `height` logical pixels, named on hover: a swatch of a paint. The same
 /// component as [`icon_button`], so the shape, the look, the hit area and the
-/// tip are the same; see [`Face::Picture`] for what the picture is.
+/// tip are the same.
 pub fn picture_button<'a>(
     picture: iced::widget::image::Handle,
-    side: f32,
+    width: f32,
+    height: f32,
     said_on_hover: impl Into<std::borrow::Cow<'a, str>>,
 ) -> IconButton<'a> {
-    let mut made = icon_button(IconName::Plus, said_on_hover);
-    made.face = Face::Picture(picture, side);
-    made.shape = Shape::Fitted(iced::Padding::new(1.0));
+    let mut made =
+        IconButton::of(Face::Picture(picture, Size { width, height }), said_on_hover.into());
+    made.fit = Some(iced::Padding::new(1.0));
+    made
+}
+
+/// A button that is a patch of one colour, `width` by `height` logical
+/// pixels, named on hover.
+pub fn swatch_button<'a>(
+    colour: iced::Color,
+    width: f32,
+    height: f32,
+    said_on_hover: impl Into<std::borrow::Cow<'a, str>>,
+) -> IconButton<'a> {
+    let mut made =
+        IconButton::of(Face::Swatch(colour, Size { width, height }), said_on_hover.into());
+    made.fit = Some(iced::Padding::new(1.0));
     made
 }
 
 impl<'a> IconButton<'a> {
+    fn of(face: Face, said_on_hover: std::borrow::Cow<'a, str>) -> Self {
+        Self {
+            face,
+            said_on_hover,
+            lit: false,
+            scale: 1.0,
+            dense: false,
+            across: false,
+            fit: None,
+            portion: None,
+            word: None,
+            drawing: None,
+            look: Look::Tool,
+            ink: None,
+            on_press: None,
+        }
+    }
+
     /// Lit, as the chosen one of a set or a switch that is on.
     pub fn lit(mut self, lit: bool) -> Self {
         self.lit = lit;
@@ -379,36 +427,34 @@ impl<'a> IconButton<'a> {
 
     /// As wide as the room it is given, [`theme::HIT`] high.
     pub fn across(mut self) -> Self {
-        self.shape = Shape::Across;
-        self.wide = true;
+        self.across = true;
         self
     }
 
     /// A smaller square, with the small drawing, for a row short of room.
     pub fn dense(mut self) -> Self {
-        self.shape = Shape::Square(theme::HIT_DENSE);
-        self.drawing = Drawing::Inline;
+        self.dense = true;
         self
     }
 
     /// The drawing and this padding and nothing else: the width is the
-    /// content's, so nothing can squeeze the drawing.
+    /// content's, so nothing can squeeze the drawing. With a word or a share,
+    /// the padding it has.
     pub fn fitted(mut self, padding: impl Into<iced::Padding>) -> Self {
-        self.shape = Shape::Fitted(padding.into());
+        self.fit = Some(padding.into());
         self
     }
 
     /// A share of the width of a row, the drawing in the middle of it: for a
     /// row of buttons some of which have words.
     pub fn share(mut self, portion: u16) -> Self {
-        self.shape = Shape::Fitted(theme::PAD_CHOICE);
         self.portion = Some(portion);
         self
     }
 
-    /// The size of the drawing, by where it is.
+    /// The size of an icon, by where it is.
     pub fn drawing(mut self, drawing: Drawing) -> Self {
-        self.drawing = drawing;
+        self.drawing = Some(drawing);
         self
     }
 
@@ -440,16 +486,12 @@ impl<'a> IconButton<'a> {
     /// A word beside the drawing. The button takes the width it is given.
     pub fn label(mut self, word: impl Into<std::borrow::Cow<'a, str>>) -> Self {
         self.word = Some((Word::Beside, word.into()));
-        self.shape = Shape::Fitted(theme::PAD_BUTTON);
-        self.wide = true;
         self
     }
 
     /// A word under the drawing. The button takes the width it is given.
     pub fn caption(mut self, word: impl Into<std::borrow::Cow<'a, str>>) -> Self {
         self.word = Some((Word::Under, word.into()));
-        self.shape = Shape::Fitted(theme::PAD_ICON_BUTTON);
-        self.wide = true;
         self
     }
 
@@ -466,11 +508,56 @@ impl<'a> IconButton<'a> {
         self
     }
 
-    /// What this asks of the layout, in the pixels it is in: what a test
-    /// holds to the one factor every size is read from.
+    /// What was asked for that cannot all be had, if anything: two shapes at
+    /// once, or a word on a button that is a fixed square or height.
+    pub fn conflict(&self) -> Option<&'static str> {
+        let shapes = [self.across, self.dense, self.portion.is_some(), self.word.is_some()]
+            .into_iter()
+            .filter(|asked| *asked)
+            .count();
+        if shapes > 1 {
+            return Some("two of across, dense, share and a word are two shapes");
+        }
+        if self.fit.is_some() && (self.across || self.dense) {
+            return Some("fitted is a shape of its own: not across or dense");
+        }
+        if self.dense && !matches!(self.face, Face::Icon(_)) {
+            return Some("dense is a size for an icon");
+        }
+        if self.drawing.is_some() && !matches!(self.face, Face::Icon(_)) {
+            return Some("a drawing's size is for an icon");
+        }
+        None
+    }
+
+    /// The one shape, from everything asked for.
+    fn shape(&self) -> Shape {
+        if let Some((word, _)) = &self.word {
+            let padding = match word {
+                Word::Beside => theme::PAD_BUTTON,
+                Word::Under => theme::PAD_ICON_BUTTON,
+            };
+            Shape::Fitted(self.fit.unwrap_or(padding))
+        } else if self.portion.is_some() {
+            Shape::Fitted(self.fit.unwrap_or(theme::PAD_CHOICE))
+        } else if self.across {
+            Shape::Across
+        } else if let Some(padding) = self.fit {
+            Shape::Fitted(padding)
+        } else if self.dense {
+            Shape::Square(theme::HIT_DENSE)
+        } else {
+            Shape::Square(theme::HIT)
+        }
+    }
+
+    /// What this asks of the layout, in the pixels it is in: what the button
+    /// is built from, and what a test holds to the one factor every size is
+    /// read from.
     pub fn measures(&self) -> Measures {
+        debug_assert!(self.conflict().is_none(), "{:?}", self.conflict());
         let scale = self.scale;
-        let (side, padding) = match self.shape {
+        let (side, padding) = match self.shape() {
             Shape::Square(side) => (Some(side * scale), iced::Padding::ZERO),
             Shape::Across => (Some(theme::HIT * scale), iced::Padding::ZERO),
             Shape::Fitted(padding) => (
@@ -484,10 +571,25 @@ impl<'a> IconButton<'a> {
             ),
         };
         let drawing = match self.face {
-            Face::Icon(_) => self.drawing.px(),
-            Face::Picture(_, side) => side,
+            Face::Icon(_) => {
+                let px = self
+                    .drawing
+                    .unwrap_or(if self.dense { Drawing::Inline } else { Drawing::Button })
+                    .px();
+                Size { width: px * scale, height: px * scale }
+            }
+            Face::Picture(_, size) | Face::Swatch(_, size) => {
+                Size { width: size.width * scale, height: size.height * scale }
+            }
         };
-        Measures { drawing: drawing * scale, side, padding }
+        let word = self.word.as_ref().map(|(place, _)| {
+            scale
+                * match place {
+                    Word::Beside => theme::LABEL_SIZE,
+                    Word::Under => theme::CAPTION_SIZE,
+                }
+        });
+        Measures { drawing, side, padding, word, gap: theme::S2 * scale }
     }
 
     fn style_and_ink(&self) -> (theme::ButtonStyle, iced::Color) {
@@ -504,52 +606,56 @@ impl<'a> IconButton<'a> {
 impl<'a> From<IconButton<'a>> for Element<'a, Message> {
     fn from(this: IconButton<'a>) -> Self {
         let measures = this.measures();
+        let shape = this.shape();
         let (style, ink) = this.style_and_ink();
         let ink = this.ink.unwrap_or(ink);
-        let drawing: Element<'a, Message> = match this.face {
-            Face::Icon(name) => icon::icon(name, measures.drawing, ink),
-            Face::Picture(handle, _) => iced::widget::image(handle)
-                .width(Length::Fixed(measures.drawing))
-                .height(Length::Fixed(measures.drawing))
+        let drawing: Element<'a, Message> = match &this.face {
+            Face::Icon(name) => icon::icon(*name, measures.drawing.width, ink),
+            Face::Picture(handle, _) => iced::widget::image(handle.clone())
+                .width(Length::Fixed(measures.drawing.width))
+                .height(Length::Fixed(measures.drawing.height))
+                .into(),
+            Face::Swatch(colour, _) => container(text(""))
+                .width(Length::Fixed(measures.drawing.width))
+                .height(Length::Fixed(measures.drawing.height))
+                .style(theme::swatch(*colour))
                 .into(),
         };
-        let content: Element<'a, Message> = match this.word {
-            None => match this.shape {
+        let content: Element<'a, Message> = match (&this.word, measures.word) {
+            (Some((Word::Beside, word)), Some(size)) => container(
+                row![drawing, text(word.clone()).size(size)]
+                    .spacing(measures.gap)
+                    .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .align_x(Alignment::Center)
+            .into(),
+            (Some((Word::Under, word)), Some(size)) => {
+                column![drawing, text(word.clone()).size(size)]
+                    .width(Length::Fill)
+                    .spacing(0)
+                    .align_x(Alignment::Center)
+                    .into()
+            }
+            _ => match shape {
                 Shape::Fitted(_) if this.portion.is_some() => {
                     container(drawing).center_x(Length::Fill).into()
                 }
                 Shape::Fitted(_) => drawing,
                 Shape::Square(_) | Shape::Across => container(drawing).center(Length::Fill).into(),
             },
-            Some((Word::Beside, word)) => container(
-                row![drawing, text(word).size(theme::LABEL_SIZE)]
-                    .spacing(theme::S2 * this.scale)
-                    .align_y(Alignment::Center),
-            )
-            .width(Length::Fill)
-            .align_x(Alignment::Center)
-            .into(),
-            Some((Word::Under, word)) => column![drawing, text(word).size(theme::CAPTION_SIZE)]
-                .width(Length::Fill)
-                .spacing(0)
-                .align_x(Alignment::Center)
-                .into(),
         };
         let pressed = button(content).padding(measures.padding).style(style);
-        let pressed = match this.shape {
-            // The content's height, so a word is never cut.
-            Shape::Fitted(_) if this.portion.is_some() => {
-                pressed.width(Length::FillPortion(this.portion.unwrap_or(1)))
-            }
-            Shape::Fitted(_) if this.wide => pressed.width(Length::Fill),
-            Shape::Fitted(_) => pressed,
-            Shape::Across => {
-                pressed.width(Length::Fill).height(Length::Fixed(measures.side.unwrap_or_default()))
-            }
-            Shape::Square(_) => {
-                let side = Length::Fixed(measures.side.unwrap_or_default());
-                pressed.width(side).height(side)
-            }
+        let side = Length::Fixed(measures.side.unwrap_or_default());
+        let pressed = match shape {
+            Shape::Fitted(_) => match this.portion {
+                Some(portion) => pressed.width(Length::FillPortion(portion)),
+                // The content's height, so a word is never cut.
+                None if this.word.is_some() => pressed.width(Length::Fill),
+                None => pressed,
+            },
+            Shape::Across => pressed.width(Length::Fill).height(side),
+            Shape::Square(_) => pressed.width(side).height(side),
         };
         tip(pressed.on_press_maybe(this.on_press), this.said_on_hover)
     }
@@ -768,18 +874,19 @@ mod tests {
         assert_eq!(parse_number("-"), None);
     }
 
-    /// Every button says what it does when the pointer rests on it, which
-    /// it can do only through [`tip`]. Asked for by the maintainer on
-    /// 2026-11-28: tooltips on every button, held by a test.
+    /// Every source file of the application as the code the interface is made
+    /// of: comments gone, and the bodies of test modules gone, which is an
+    /// inline `#[cfg(test)] mod name { .. }` wherever it is in a file (the
+    /// scans used to stop reading a file at the first `#[cfg(test)]\nmod `,
+    /// and in `app.rs` that is a declaration, `mod paint_charts;`, at line 65:
+    /// about 4,000 lines were read by neither scan) and every file that is a
+    /// test module, which is one declared by `#[cfg(test)] mod name;`, one
+    /// called `tests`, or in a folder called `tests`.
     ///
-    /// Read from the source: in each file but this one, outside its tests,
-    /// every call of `button`, `button_secondary` or `toggle` is the first
-    /// argument of a `tip(` (or a `tooltip(`), and `segmented` is not
-    /// called at all, [`segmented_tips`] being the one with a tip a choice.
-    /// The folding headings made here, [`section`] and [`disclosure`], are
-    /// left out: their caret says what they do.
-    #[test]
-    fn every_button_says_what_it_does_on_hover() {
+    /// What it cannot do: follow an import under another name (`use
+    /// iced::widget::button as b`, then `b(..)`), or a macro that makes a
+    /// button.
+    fn application_code() -> Vec<(std::path::PathBuf, String)> {
         fn rust_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(dir).expect("the source directory reads") {
                 let path = entry.expect("an entry reads").path();
@@ -792,47 +899,189 @@ mod tests {
         }
         let mut files = Vec::new();
         rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
-        let mut untipped = Vec::new();
-        for path in files.iter().filter(|path| !path.ends_with("ui.rs")) {
-            let source = std::fs::read_to_string(path).expect("a source file reads");
-            // As it is on Linux: a checkout on Windows ends its lines with a
-            // carriage return too, the cut below then found no test module
-            // to stop at, and a button in a test was read as one of the
-            // interface's (`pen/layer.rs`, on the Windows runner alone).
-            let source = source.replace("\r\n", "\n");
-            // The code, not its tests, and not its comments. Cut at the first
-            // test module and not the first `cfg(test)`, which can mark one
-            // helper above the views.
-            let code = source.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
-            let code: String = code
-                .lines()
-                .map(|line| line.split("//").next().unwrap_or_default())
-                .collect::<Vec<_>>()
-                .join("\n");
-            let squeezed: String = code.split_whitespace().collect();
-            for (open, _) in squeezed.match_indices('(') {
-                let before = &squeezed[..open];
-                let start = before
-                    .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
-                    .map_or(0, |at| at + 1);
-                let path_called = &before[start..];
-                let name = path_called.rsplit("::").next().unwrap_or_default();
-                let leading = &before[..start];
-                let called = match name {
-                    // A definition, or a method of the same name, or the
-                    // tablet's reading of a pen's button.
-                    _ if leading.ends_with("fn") || leading.ends_with('.') => continue,
-                    _ if path_called.starts_with("raw_input") => continue,
-                    "segmented" => false,
-                    "button" | "button_secondary" | "toggle" => {
-                        leading.ends_with("tip(") || leading.ends_with("tooltip(")
+        let read = |path: &std::path::PathBuf| {
+            std::fs::read_to_string(path).expect("a source file reads").replace("\r\n", "\n")
+        };
+        // The modules that are only tests, by name.
+        let mut test_modules = std::collections::HashSet::new();
+        for path in &files {
+            let source = read(path);
+            for (at, _) in source.match_indices("#[cfg(test)]") {
+                let rest = source[at + "#[cfg(test)]".len()..].trim_start();
+                if let Some(rest) = rest.strip_prefix("mod ")
+                    && let Some((name, after)) = rest.split_once([';', '{'])
+                    && rest[name.len()..].starts_with(';')
+                {
+                    let _ = after;
+                    test_modules.insert(name.trim().to_string());
+                }
+            }
+        }
+        files
+            .into_iter()
+            .filter(|path| {
+                let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default();
+                !(stem == "tests"
+                    || test_modules.contains(stem)
+                    || path.components().any(|part| part.as_os_str() == "tests"))
+            })
+            .map(|path| {
+                let source = read(&path);
+                let code: String = source
+                    .lines()
+                    .map(|line| line.split("//").next().unwrap_or_default())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (path, without_test_modules(&code))
+            })
+            .collect()
+    }
+
+    /// `code` without the bodies of its inline test modules, and without the
+    /// declarations of the ones that are files.
+    fn without_test_modules(code: &str) -> String {
+        let mut kept = String::new();
+        let mut rest = code;
+        while let Some(at) = rest.find("#[cfg(test)]") {
+            let after = &rest[at + "#[cfg(test)]".len()..];
+            let trimmed = after.trim_start();
+            let Some(declared) = trimmed.strip_prefix("mod ") else {
+                // Not a module: a helper for tests, left in.
+                kept.push_str(&rest[..at + "#[cfg(test)]".len()]);
+                rest = after;
+                continue;
+            };
+            kept.push_str(&rest[..at]);
+            let skipped = after.len() - declared.len();
+            match declared.find([';', '{']) {
+                Some(end) if declared[end..].starts_with(';') => {
+                    rest = &after[skipped + end + 1..];
+                }
+                Some(end) => {
+                    let open = skipped + end;
+                    rest = match matching(after, open) {
+                        Some(close) => &after[close + 1..],
+                        None => "",
+                    };
+                }
+                None => rest = "",
+            }
+        }
+        kept.push_str(rest);
+        kept
+    }
+
+    /// The index of the bracket that closes the one at `open` in `text`,
+    /// reading past strings, raw strings and characters, which may hold
+    /// brackets of their own.
+    fn matching(text: &str, open: usize) -> Option<usize> {
+        let bytes = text.as_bytes();
+        let (up, down) = match bytes[open] {
+            b'(' => (b'(', b')'),
+            b'{' => (b'{', b'}'),
+            b'[' => (b'[', b']'),
+            _ => return None,
+        };
+        let mut depth = 0_usize;
+        let mut at = open;
+        while at < bytes.len() {
+            match bytes[at] {
+                b'"' => {
+                    // A raw string, if the quote has an `r` and some `#`s in
+                    // front of it; otherwise a string with escapes.
+                    let mut hashes = 0;
+                    let mut back = at;
+                    while back > 0 && bytes[back - 1] == b'#' {
+                        hashes += 1;
+                        back -= 1;
                     }
-                    _ => continue,
-                };
-                if !called {
-                    let end = (open + 60).min(squeezed.len());
-                    let shown = squeezed[start..end].to_string();
-                    untipped.push(format!("{}: {shown}", path.display()));
+                    if back > 0 && bytes[back - 1] == b'r' {
+                        let end = format!("\"{}", "#".repeat(hashes));
+                        at = text[at + 1..]
+                            .find(&end)
+                            .map_or(bytes.len(), |far| at + 1 + far + end.len() - 1);
+                    } else {
+                        at += 1;
+                        while at < bytes.len() && bytes[at] != b'"' {
+                            if bytes[at] == b'\\' {
+                                at += 1;
+                            }
+                            at += 1;
+                        }
+                    }
+                }
+                b'\'' => {
+                    // A character, `'x'` or `'\n'`, and not a lifetime.
+                    if bytes.get(at + 1) == Some(&b'\\') && bytes.get(at + 3) == Some(&b'\'') {
+                        at += 3;
+                    } else if bytes.get(at + 2) == Some(&b'\'') {
+                        at += 2;
+                    }
+                }
+                byte if byte == up => depth += 1,
+                byte if byte == down => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(at);
+                    }
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+        None
+    }
+
+    /// The buttons of `code`: where each is called, by its path, and what it
+    /// holds. A `button(` and an `iced::widget::Button::new(`, however it is
+    /// written and over however many lines.
+    fn buttons_in(code: &str) -> Vec<(String, String, String)> {
+        let squeezed: String = code.split_whitespace().collect();
+        let mut found = Vec::new();
+        for (open, _) in squeezed.match_indices('(') {
+            let before = &squeezed[..open];
+            let start = before
+                .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
+                .map_or(0, |at| at + 1);
+            let path_called = &before[start..];
+            let leading = &before[..start];
+            if leading.ends_with("fn") || leading.ends_with('.') {
+                continue;
+            }
+            let name = path_called.rsplit("::").next().unwrap_or_default();
+            let is_button = matches!(name, "button" | "button_secondary" | "toggle")
+                || path_called.ends_with("Button::new");
+            if !is_button || path_called.starts_with("raw_input") {
+                continue;
+            }
+            let inside = matching(&squeezed, open)
+                .map(|close| squeezed[open + 1..close].to_string())
+                .unwrap_or_default();
+            // What it sits in: the call before, which is `tip(` or `tooltip(`
+            // for a button that says what it does.
+            found.push((path_called.to_string(), leading.to_string(), inside));
+        }
+        found
+    }
+
+    /// Every button says what it does when the pointer rests on it, which
+    /// it can do only through [`tip`]. Asked for by the maintainer on
+    /// 2026-11-28: tooltips on every button, held by a test.
+    ///
+    /// Read from the source (`application_code`): in each file but this one,
+    /// outside its tests, every call of `button`, `button_secondary`,
+    /// `toggle` or `Button::new` is the first argument of a `tip(` (or a
+    /// `tooltip(`). The folding headings made here, [`section`] and
+    /// [`disclosure`], are left out: their caret says what they do. An import
+    /// under another name cannot be caught.
+    #[test]
+    fn every_button_says_what_it_does_on_hover() {
+        let mut untipped = Vec::new();
+        for (path, code) in application_code().iter().filter(|(path, _)| !path.ends_with("ui.rs")) {
+            for (called, leading, inside) in buttons_in(code) {
+                if !(leading.ends_with("tip(") || leading.ends_with("tooltip(")) {
+                    let shown: String = inside.chars().take(60).collect();
+                    untipped.push(format!("{}: {called}({shown}", path.display()));
                 }
             }
         }
@@ -844,8 +1093,8 @@ mod tests {
     /// our own components"). Read from the source, as
     /// `every_button_says_what_it_does_on_hover` is: outside this file, the
     /// icon module's own and the tests, there is no call of `icon::icon(` (the
-    /// one function that draws an icon), and no `button(` whose first
-    /// argument is a picture or a canvas (`image(`, `canvas(`, `svg(`).
+    /// one function that draws an icon), and no button, however made, with an
+    /// icon, a picture, a canvas or an svg anywhere in what it holds.
     ///
     /// What it cannot see: a picture made in one place and handed to
     /// `button(face)` from a variable, which is how the palette's tiles and
@@ -854,31 +1103,16 @@ mod tests {
     /// follows the interface; its texture does not, see the head of this
     /// file); an icon drawn by building `IconProgram` by some other road
     /// (nothing outside `icon.rs` can name it); a canvas that is not in a
-    /// button; and an icon button given a wrong `Drawing` for where it is. And
-    /// the headings, which are made here with a caret and a title, are not
-    /// icon buttons and are left to this file.
+    /// button; an import under another name; and an icon button given a wrong
+    /// `Drawing` for where it is. And the headings, which are made here with
+    /// a caret and a title, are not icon buttons and are left to this file.
     #[test]
     fn no_icon_is_drawn_outside_the_component() {
-        fn rust_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(dir).expect("the source directory reads") {
-                let path = entry.expect("an entry reads").path();
-                if path.is_dir() {
-                    rust_files(&path, found);
-                } else if path.extension().is_some_and(|ext| ext == "rs") {
-                    found.push(path);
-                }
-            }
-        }
-        let mut files = Vec::new();
-        rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
         let mut by_hand = Vec::new();
-        for path in
-            files.iter().filter(|path| !path.ends_with("ui.rs") && !path.ends_with("icon.rs"))
+        for (path, code) in application_code()
+            .iter()
+            .filter(|(path, _)| !path.ends_with("ui.rs") && !path.ends_with("icon.rs"))
         {
-            let source = std::fs::read_to_string(path).expect("a source file reads");
-            // As it is on Linux, and the code and not its tests.
-            let source = source.replace("\r\n", "\n");
-            let code = source.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
             for found in made_by_hand(code) {
                 by_hand.push(format!("{}: {found}", path.display()));
             }
@@ -891,60 +1125,111 @@ mod tests {
     }
 
     /// What the scan looks for: the one function that draws an icon, and a
-    /// button whose first argument is a picture or a canvas.
-    fn made_by_hand(code: &str) -> Vec<&'static str> {
-        let code: String = code
-            .lines()
-            .map(|line| line.split("//").next().unwrap_or_default())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let squeezed: String = code.split_whitespace().collect();
+    /// picture, a canvas or an svg anywhere inside a button.
+    fn made_by_hand(code: &str) -> Vec<String> {
         let mut found = Vec::new();
-        for needle in [
-            "icon::icon(",
-            "button(image(",
-            "button(iced::widget::image(",
-            "button(canvas(",
-            "button(iced::widget::canvas(",
-            "button(svg(",
-            "button(iced::widget::svg(",
-        ] {
-            for (at, _) in squeezed.match_indices(needle) {
-                // A name that merely ends in it (`my_icon::icon(`).
-                let before = squeezed[..at].chars().next_back();
-                if !before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
-                    found.push(needle);
+        let squeezed: String = code.split_whitespace().collect();
+        let loose = |at: usize| {
+            // A name that merely ends in it (`my_icon::icon(`).
+            !squeezed[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_')
+        };
+        for (at, _) in squeezed.match_indices("icon::icon(") {
+            if loose(at) {
+                found.push("icon::icon(".to_string());
+            }
+        }
+        for (called, _, inside) in buttons_in(code) {
+            for needle in ["image(", "canvas(", "svg(", "Image::new(", "icon::icon("] {
+                for (at, _) in inside.match_indices(needle) {
+                    let before = inside[..at].chars().next_back();
+                    if !before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                        found.push(format!("{called}( .. {needle}"));
+                    }
                 }
             }
         }
         found
     }
 
-    /// The scan finds what it is for: a button made as the hierarchy's was,
-    /// by hand, however it is spread over lines; and not a comment, a name
-    /// that only ends the same way, or the component itself.
+    /// The scans find what they are for: a button made as the hierarchy's
+    /// was, by hand, however it is spread over lines or wrapped; a button
+    /// made with `Button::new`; one that holds a picture in a container; the
+    /// code after a test module's declaration; and not the code in a test
+    /// module's body, a comment, a name that only ends the same way, or the
+    /// component.
     #[test]
-    fn the_scan_for_hand_made_icons_finds_one() {
+    fn the_scans_find_a_hand_made_button_and_a_button_with_no_tip() {
         let by_hand = "crate::ui::tip(\n    button(\n        icon::icon(name, 14.0, ink)\n    ).padding(3), \"x\")";
-        assert_eq!(made_by_hand(by_hand), ["icon::icon("]);
+        assert_eq!(made_by_hand(by_hand), ["icon::icon(", "button( .. icon::icon("]);
         assert_eq!(
-            made_by_hand("let a = button(\n  iced::widget::image(h)).width(2);"),
-            ["button(iced::widget::image("]
+            made_by_hand("let a = button(\n  container(iced::widget::image(h))).width(2);"),
+            ["button( .. image("]
         );
-        assert!(
-            made_by_hand("// button(icon::icon(a, 1.0, c))\nlet b = my_icon::icon(x);").is_empty()
+        assert_eq!(
+            made_by_hand("tip(iced::widget::Button::new(image(h)), \"x\")"),
+            ["iced::widget::Button::new( .. image("]
         );
+        assert!(made_by_hand("let b = my_icon::icon(x);").is_empty());
         assert!(made_by_hand("crate::ui::icon_button(IconName::Plus, \"New\").into()").is_empty());
+        // The tip scan: a button inside a tip, and one that is not.
+        let tipped = buttons_in("crate::ui::tip(button(text(\"a (b)\")).on_press(m), \"x\")");
+        assert_eq!(tipped.len(), 1);
+        assert!(tipped[0].1.ends_with("tip("));
+        let bare = buttons_in("let b = iced::widget::Button::new(text(\"a\"));");
+        assert_eq!(bare.len(), 1);
+        assert!(!bare[0].1.ends_with("tip("), "{bare:?}");
+        // What is read: a declaration of a test file, then code, then an
+        // inline test module whose body has braces in strings.
+        let code = "#[cfg(test)]\nmod paint_charts;\nfn a() { button(icon::icon(x)) }\n#[cfg(test)]\nmod tests {\n    fn t() { let s = \"}\"; button(icon::icon(y)); }\n}\nfn b() {}";
+        let read = without_test_modules(code);
+        assert!(read.contains("fn a()") && read.contains("fn b()"), "{read}");
+        assert!(!read.contains("fn t()") && !read.contains("paint_charts"), "{read}");
+    }
+
+    /// The scans read what they should: the whole of `app.rs` (past the
+    /// `mod paint_charts;` at its line 65 that they used to stop at), and
+    /// nothing from a test module, in a file of its own or inline; and they see
+    /// as many buttons as there are, which a silent break would drop to none.
+    #[test]
+    fn the_scans_read_the_whole_application_and_none_of_its_tests() {
+        let code = application_code();
+        let of = |name: &str| {
+            code.iter()
+                .find(|(path, _)| path.ends_with(name))
+                .map(|(_, code)| code.as_str())
+                .unwrap_or_else(|| panic!("{name} was not read"))
+        };
+        let app = of("app.rs");
+        assert!(app.contains("fn key_event("), "the end of app.rs was not read");
+        assert!(of("panel.rs").contains("fn build_view"));
+        assert!(!of("at_pointer.rs").contains("fn a_held_space_does_not_strobe_the_card"));
+        for tests in ["camera_tests.rs", "test_support.rs", "prompt_tests.rs"] {
+            assert!(
+                !code.iter().any(|(path, _)| path.ends_with(tests)),
+                "{tests} is a test module and was read"
+            );
+        }
+        let buttons: usize = code.iter().map(|(_, code)| buttons_in(code).len()).sum();
+        assert!(buttons > 100, "the scans see {buttons} buttons");
+        eprintln!("the scans read {} files and see {buttons} buttons", code.len());
     }
 
     /// Changing the interface's size changes nothing an icon button asks for
     /// in logical pixels: iced multiplies the whole interface by the one
     /// factor (`Hani::interface_scale`), so a button that asked for its own
     /// would be counted twice. The factor reaches the component only where it
-    /// is told (the preview of another size), and then everything it asks for
-    /// takes it, in every shape.
+    /// is told (the preview of another size), and then everything
+    /// [`IconButton::measures`] gives takes it, in every shape: the drawing,
+    /// the side, the padding, the word and the gap.
+    ///
+    /// What this holds is `measures`, and the button is built from nothing
+    /// else (`From<IconButton>` reads its numbers from it and from no
+    /// constant); it does not lay the built button out, which needs iced's real
+    /// renderer, so a number written into the builder past `measures` would not
+    /// be seen by it.
     #[test]
     fn what_an_icon_button_asks_for_follows_the_factor_in_every_shape() {
+        let swatch = || iced::widget::image::Handle::from_rgba(1, 1, vec![0; 4]);
         let shapes = |scale: f32| {
             vec![
                 icon_button(IconName::Plus, "x").scale(scale),
@@ -954,26 +1239,68 @@ mod tests {
                 icon_button(IconName::Plus, "x").scale(scale).label("Word"),
                 icon_button(IconName::Plus, "x").scale(scale).caption("Word"),
                 icon_button(IconName::Plus, "x").scale(scale).share(2),
+                icon_button(IconName::Plus, "x").scale(scale).share(2).fitted(3.0),
                 icon_button(IconName::Plus, "x").scale(scale).drawing(Drawing::Tool),
-                picture_button(iced::widget::image::Handle::from_rgba(1, 1, vec![0; 4]), 22.0, "x")
-                    .scale(scale),
+                icon_button(IconName::Plus, "x").scale(scale).dense().drawing(Drawing::Chrome),
+                picture_button(swatch(), 28.0, 18.0, "x").scale(scale),
+                swatch_button(iced::Color::WHITE, 28.0, 18.0, "x").scale(scale),
             ]
         };
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
         for scale in [0.75_f32, 1.5, 2.0] {
             for (at_scale, at_one) in shapes(scale).into_iter().zip(shapes(1.0)) {
                 let (scaled, one) = (at_scale.measures(), at_one.measures());
-                assert!((scaled.drawing - one.drawing * scale).abs() < 1e-4);
-                assert_eq!(scaled.side.map(|side| side / scale), one.side);
-                assert!((scaled.padding.left - one.padding.left * scale).abs() < 1e-4);
-                assert!((scaled.padding.top - one.padding.top * scale).abs() < 1e-4);
+                assert!(near(scaled.drawing.width, one.drawing.width * scale));
+                assert!(near(scaled.drawing.height, one.drawing.height * scale));
+                assert_eq!(
+                    scaled.side.map(|side| side / scale).map(|side| (side * 1e3).round()),
+                    one.side.map(|side| (side * 1e3).round())
+                );
+                for (a, b) in [
+                    (scaled.padding.left, one.padding.left),
+                    (scaled.padding.right, one.padding.right),
+                    (scaled.padding.top, one.padding.top),
+                    (scaled.padding.bottom, one.padding.bottom),
+                    (scaled.gap, one.gap),
+                ] {
+                    assert!(near(a, b * scale), "{a} against {b} at {scale}");
+                }
+                assert_eq!(scaled.word.map(|word| word / scale), one.word);
             }
         }
     }
 
+    /// The builder does not depend on the order of its calls, and a
+    /// contradictory pair is named.
+    #[test]
+    fn the_builder_is_the_same_in_any_order_and_names_a_contradiction() {
+        let one = icon_button(IconName::Plus, "x").dense().drawing(Drawing::Chrome).measures();
+        let other = icon_button(IconName::Plus, "x").drawing(Drawing::Chrome).dense().measures();
+        assert_eq!(one, other);
+        let one = icon_button(IconName::Plus, "x").share(2).fitted(3.0).measures();
+        let other = icon_button(IconName::Plus, "x").fitted(3.0).share(2).measures();
+        assert_eq!(one, other);
+        let one = icon_button(IconName::Plus, "x").label("a").lit(true).scale(2.0).measures();
+        let other = icon_button(IconName::Plus, "x").scale(2.0).lit(true).label("a").measures();
+        assert_eq!(one, other);
+        // A share is not lost to an `across` that comes after: it is a
+        // contradiction, said.
+        assert!(icon_button(IconName::Plus, "x").share(2).across().conflict().is_some());
+        assert!(icon_button(IconName::Plus, "x").across().share(2).conflict().is_some());
+        assert!(icon_button(IconName::Plus, "x").dense().across().conflict().is_some());
+        assert!(icon_button(IconName::Plus, "x").label("a").across().conflict().is_some());
+        assert!(icon_button(IconName::Plus, "x").label("a").caption("b").conflict().is_none());
+        assert!(icon_button(IconName::Plus, "x").across().fitted(2.0).conflict().is_some());
+        assert!(icon_button(IconName::Plus, "x").label("a").fitted(2.0).conflict().is_none());
+        assert!(
+            icon_button(IconName::Plus, "x").dense().drawing(Drawing::Tool).conflict().is_none()
+        );
+    }
+
     /// An icon button leaves its drawing room, at every size and in every
-    /// shape, and follows the one factor it is given. The card's six
-    /// patterns were a drawing of 14 in 6 pixels of room: a share of a row
-    /// of the falloff's width, less iced's padding of 10 each side.
+    /// shape of a square, and follows the one factor it is given. The card's
+    /// six patterns were a drawing of 14 in about 7.7 pixels of room: a share of
+    /// a row of the falloff's width, less iced's padding of 10 each side.
     #[test]
     fn an_icon_button_leaves_its_drawing_room_and_follows_the_factor() {
         for scale in [0.75_f32, 1.0, 1.25, 2.0] {
@@ -983,7 +1310,7 @@ mod tests {
                     button_of = button_of.dense();
                 }
                 let measures = button_of.measures();
-                let (hit, drawing) = (measures.side.unwrap_or_default(), measures.drawing);
+                let (hit, drawing) = (measures.side.unwrap_or_default(), measures.drawing.width);
                 let (hit_1, drawing_1) = if dense {
                     (theme::HIT_DENSE, theme::ICON_INLINE)
                 } else {

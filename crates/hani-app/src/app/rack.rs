@@ -684,7 +684,7 @@ impl Hani {
                 };
                 // Made at the pixels the interface has: iced stretches a
                 // texture and does not make it again at another size.
-                let pixels = (PICTURE as f32 * self.interface_scale()).ceil() as usize;
+                let pixels = self.picture_pixels(PICTURE);
                 swatches = swatches.push(
                     crate::ui::picture_button(
                         super::paint_preview::of_paint(
@@ -695,6 +695,7 @@ impl Hani {
                             pixels,
                             self.painting.pooling,
                         ),
+                        PICTURE as f32,
                         PICTURE as f32,
                         title,
                     )
