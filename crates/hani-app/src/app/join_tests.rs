@@ -12,10 +12,12 @@
 //!
 //! The join was soft, 3 voxels, unless asked otherwise, and a soft join is
 //! the smooth minimum of the two values at each voxel, which draws together
-//! shapes nearer than its width whether they touch or not. It is hard now
-//! unless asked (`app/adding.rs`, `DEFAULT_BLEND`).
+//! shapes nearer than its width whether they touch or not. It is one voxel
+//! now unless asked (`app/adding.rs`, `DEFAULT_BLEND`), which draws
+//! together only shapes under half a voxel apart.
 
 use glam::{IVec3, Vec2, Vec3};
+use hani_core::combine::BoolOp;
 use hani_core::solid::{Form, Placed};
 
 use super::Hani;
@@ -101,12 +103,16 @@ fn release_for(app: &Hani, from: Vec2, want: f32, measure: &dyn Fn((Vec3, f32)) 
     Vec2::new(near, from.y)
 }
 
-/// What one pair measures, between the two balls and more than a voxel off
-/// the model's ball: voxels not the hard join, and voxels outside both
-/// turned solid (a bridge).
-#[derive(Debug, Default, PartialEq)]
-struct Between {
-    off: usize,
+/// What one pair measures against each ball as if it had been set down
+/// alone, by where the surface crosses the edges between voxels.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct Crossings {
+    /// Edges the surface crosses, set down alone.
+    edges: usize,
+    /// The most a crossing moved, in voxels; a whole voxel where an edge is
+    /// crossed in one and not the other.
+    moved: f32,
+    /// Voxels outside, set down alone, and solid now: a bridge.
     bridged: usize,
 }
 
@@ -114,11 +120,17 @@ struct Between {
 /// second of the same size beside it, its surface `gap` voxels off the
 /// first's; the first is joined into the body when the second is set down,
 /// the second when a press is made where nothing is. What the folder
-/// showed and what the bake left, between the two.
-fn two_balls(blend: Option<f32>, radius: f32, gap: f32) -> (Between, Between) {
+/// showed and what the bake left, against the two set down alone: the
+/// body as the first left it, and the second joined to the body as it was
+/// before either, as softly, the union of the two. Wherever the first
+/// plays no part in the second's join, that is the fold, to the bit; so
+/// what differs is the one ball's doing to the other.
+fn two_balls(blend: Option<f32>, radius: f32, gap: f32) -> (Crossings, Crossings) {
     let mut app = with_balls(blend);
+    let soft = blend.unwrap_or(super::adding::DEFAULT_BLEND);
     let voxel = app.doc.voxel_size();
     let body = app.doc.active();
+    let before = app.doc.volume(body).expect("the body").shape_only();
     let from_a = Vec2::new(360.0, 300.0);
     let to_a = release_for(&app, from_a, -radius, &|(_, half)| -half);
     let first = seat(&app, from_a, to_a);
@@ -137,32 +149,37 @@ fn two_balls(blend: Option<f32>, radius: f32, gap: f32) -> (Between, Between) {
     let base = app.doc.volume(body).expect("the body").shape_only();
     let shape = app.doc.volume(rows[1]).expect("the shape").shape_only();
     let shown = app.doc.boolean_result(folder).expect("a result").shape_only();
-    let model = super::MODEL_RADIUS_MM;
     let (c1, c2, r) = (first.0, second.0, first.1.max(second.1));
     let lo = ((c1.min(c2) - Vec3::splat(r + 1.0)) / voxel).floor().as_ivec3();
     let hi = ((c1.max(c2) + Vec3::splat(r + 1.0)) / voxel).ceil().as_ivec3();
+    let alone = |v: IVec3| {
+        let second_alone =
+            BoolOp::Add.apply_soft(before.sample_voxel(v), shape.sample_voxel(v), soft);
+        base.sample_voxel(v).min(second_alone)
+    };
     let measure = |field: &dyn Fn(IVec3) -> f32| {
-        let mut between = Between::default();
+        let mut crossings = Crossings::default();
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
                 for x in lo.x..=hi.x {
                     let v = IVec3::new(x, y, z);
-                    let p = v.as_vec3() * voxel;
-                    let d1 = (p.distance(c1) - first.1) / voxel;
-                    let d2 = (p.distance(c2) - second.1) / voxel;
-                    let db = (p.length() - model) / voxel;
-                    let reach = 1.5 + gap;
-                    if !(d1 > 0.0 && d2 > 0.0 && d1 < reach && d2 < reach && db > 1.0) {
-                        continue;
+                    let (was, now) = (alone(v), field(v));
+                    crossings.bridged += usize::from(was >= 0.0 && now < 0.0);
+                    for step in [IVec3::X, IVec3::Y, IVec3::Z] {
+                        let (was2, now2) = (alone(v + step), field(v + step));
+                        let crossed = ((was < 0.0) != (was2 < 0.0), (now < 0.0) != (now2 < 0.0));
+                        let moved = match crossed {
+                            (false, false) => continue,
+                            (true, true) => (now / (now - now2) - was / (was - was2)).abs(),
+                            _ => 1.0,
+                        };
+                        crossings.edges += usize::from(crossed.0);
+                        crossings.moved = crossings.moved.max(moved);
                     }
-                    let hard = base.sample_voxel(v).min(shape.sample_voxel(v));
-                    let now = field(v);
-                    between.off += usize::from(now.to_bits() != hard.to_bits());
-                    between.bridged += usize::from(hard >= 0.0 && now < 0.0);
                 }
             }
         }
-        between
+        crossings
     };
     let as_shown = measure(&|v| shown.sample_voxel(v));
     // Joined: the next press bakes it. Press where nothing is.
@@ -174,32 +191,76 @@ fn two_balls(blend: Option<f32>, radius: f32, gap: f32) -> (Between, Between) {
 }
 
 /// At the insert brush's defaults, a ball set down beside another that it
-/// does not touch is not changed by it, nor is the other: for balls of 1
-/// to 4 mm at the default lift, a voxel to 8 voxels apart, between the two
-/// the folder shows and the bake leaves the hard join, to the bit.
+/// does not touch is not changed by it, nor is the other, nor the body:
+/// for balls of 1 to 4 mm at the default lift, a voxel to 8 voxels apart,
+/// shown and baked, the surface crosses the edges between voxels where it
+/// would with each set down alone, to within what the mesher's reading of
+/// the voxels a voxel off it allows, and nothing between the two is made
+/// solid. Half a voxel apart and nearer, the two are drawn together.
+/// Printed beside it: what the old default of 3 voxels did to the pairs.
 #[test]
 fn at_the_defaults_a_shape_beside_another_is_not_changed_by_it() {
     for radius in [1.0, 2.0, 4.0] {
         for gap in [1.0, 2.0, 4.0, 8.0] {
             let (shown, baked) = two_balls(None, radius, gap);
-            assert_eq!(shown, Between::default(), "{radius} mm, {gap} voxels apart, shown");
-            assert_eq!(baked, Between::default(), "{radius} mm, {gap} voxels apart, baked");
+            let (old_shown, old_baked) = two_balls(Some(3.0), radius, gap);
+            eprintln!(
+                "{radius} mm, {gap} voxels apart: at the default, over {} edges a crossing moved up \
+                 to {:.3} shown and {:.3} baked, {} and {} bridged; at the old default of 3, up to \
+                 {:.3} and {:.3}, {} and {} bridged",
+                shown.edges,
+                shown.moved,
+                baked.moved,
+                shown.bridged,
+                baked.bridged,
+                old_shown.moved,
+                old_baked.moved,
+                old_shown.bridged,
+                old_baked.bridged
+            );
+            assert!(shown.edges > 0, "{radius} mm, {gap} voxels apart: nothing measured");
+            // Where a field is nought, a voxel or more from the other ball,
+            // the two values differ by a voxel or more and a join of one
+            // voxel is hard: the surface itself is not moved. The mesher
+            // puts it on an edge from the values at the edge's two ends, up
+            // to a voxel off it, and an end within a voxel of both balls is
+            // softened. On an edge pointing straight at the other ball the
+            // crossing moves by up to a sixth of a voxel a voxel apart, and
+            // by up to 0.021 two apart (arithmetic); from three, an end a
+            // voxel off the one surface is two off the other and nothing
+            // moves.
+            let most = if gap >= 3.0 {
+                0.0
+            } else if gap >= 2.0 {
+                0.021
+            } else {
+                1.0 / 6.0
+            };
+            assert!(
+                shown.moved <= most && shown.bridged == 0,
+                "{radius} mm, {gap} voxels apart, shown: {shown:?}"
+            );
+            // And the bake has the crossings the folder showed.
+            assert_eq!(baked, shown, "{radius} mm, {gap} voxels apart, baked");
+            if gap == 1.0 {
+                assert!(old_shown.bridged > 0, "the old default bridged {radius} mm a voxel apart");
+            }
         }
-    }
-}
-
-/// With a soft join of 3 voxels asked for, the smooth minimum draws two
-/// balls a voxel apart together, as its tooltip says: the case the
-/// maintainer reported, now only when asked. Printed for the pull request.
-#[test]
-fn a_soft_join_asked_for_draws_near_shapes_together() {
-    for radius in [1.0, 4.0] {
-        let (shown, baked) = two_balls(Some(3.0), radius, 1.0);
-        eprintln!(
-            "{radius} mm, a voxel apart, soft 3: {} voxels off the hard join and {} bridged \
-             shown, {} and {} baked",
-            shown.off, shown.bridged, baked.off, baked.bridged
-        );
-        assert!(shown.bridged > 0 && baked.bridged == shown.bridged, "{shown:?} {baked:?}");
+        // Nearer than half a voxel, midway between the two both values are
+        // under a quarter of a voxel and the join takes a quarter off: a
+        // bridge, where a voxel falls in it. Half a voxel apart the middle
+        // is nought, touching (arithmetic); whether a voxel is solid there
+        // is where the lattice falls, so that is printed, not held.
+        for gap in [0.25, 0.4, 0.5] {
+            let (shown, baked) = two_balls(None, radius, gap);
+            eprintln!(
+                "{radius} mm, {gap} voxels apart: {} voxels bridged shown, {} baked",
+                shown.bridged, baked.bridged
+            );
+            if gap < 0.5 {
+                assert!(shown.bridged > 0, "{radius} mm, {gap} voxels apart: not drawn together");
+            }
+            assert_eq!(baked, shown, "{radius} mm, {gap} voxels apart, baked");
+        }
     }
 }

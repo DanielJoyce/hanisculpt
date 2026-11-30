@@ -193,10 +193,10 @@ folder that combines them (see Boolean groups above), and you can still
 move, turn or scale it with the Transform tool. It is joined into the body
 when you set down the next one or choose another brush, or with Bake. Undo
 after that puts it back to placed. With Ctrl or Alt held the shape is cut
-out of the body instead, and that is done at once. It is joined hard unless
-*Soft join* is set above nought: a soft join rounds where the shape meets
-the body, and draws together shapes nearer each other than its width,
-touching or not.
+out of the body instead, and that is done at once. *Soft join* rounds
+where the shape meets the body, one voxel unless you set it, and draws
+together shapes nearer each other than its width, touching or not: at one
+voxel, only shapes under half a voxel apart.
 
 ## Interface size
 

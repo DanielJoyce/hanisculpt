@@ -639,9 +639,10 @@ true of it too, and what it adds is this.
   tool, and is joined into the body when you set down the next or choose
   another brush; in Transform it is a body of its own. Ctrl or Alt takes
   the shape out, at once: a socket, a groove. *Soft join* is the fillet
-  where it meets the body, from none to three voxels wide, none unless
+  where it meets the body, from none to three voxels wide, one unless
   asked for, and leaves the rest of the body exactly as it was. Shapes
-  nearer each other than its width are drawn together, touching or not.
+  nearer each other than its width are drawn together, touching or not:
+  at one voxel, only those under half a voxel apart.
   They are brushes on the palette like the rest, and one you set up
   yourself can be kept under a name.
 - **Insert brushes.** An insert brush is a set of models with one in

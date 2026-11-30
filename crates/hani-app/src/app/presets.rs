@@ -1550,6 +1550,11 @@ mod tests {
         // Which body is a document's, and not a file's to say.
         assert_eq!(read("a = add:Body").add, None);
         assert_eq!(read("a = join:1, lift:1").add, None, "settings alone made a brush that adds");
+        // A line that names no join is joined hard, as it always was, and a
+        // new insert brush is written with the default's.
+        assert_eq!(read("a = add:Ball").add.map(|setup| setup.blend), Some(0.0));
+        let fresh = Preset::insert_brush("New");
+        assert!(fresh.line().contains(&format!("join:{DEFAULT_BLEND}")), "{}", fresh.line());
         // As the five the application used to start with were written.
         let crease = read("a = brush:Draw, size:1.5, strength:0.3, studio:Crease, lazy:12");
         assert_eq!(crease.custom, Some(Actions::CREASE));

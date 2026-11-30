@@ -53,13 +53,25 @@ fn ms(started: Instant) -> f64 {
     started.elapsed().as_secs_f64() * 1000.0
 }
 
+/// The time every thread of this process has spent on a core, in
+/// milliseconds, where the system says (Linux): less moved by other work on
+/// the machine than the time on the clock.
+fn on_cores() -> Option<f64> {
+    let mut nanoseconds = 0u64;
+    for task in std::fs::read_dir("/proc/self/task").ok()? {
+        let stat = std::fs::read_to_string(task.ok()?.path().join("schedstat")).ok()?;
+        nanoseconds += stat.split_whitespace().next()?.parse::<u64>().ok()?;
+    }
+    Some(nanoseconds as f64 / 1e6)
+}
+
 fn median(mut times: Vec<f64>) -> f64 {
     times.sort_by(f64::total_cmp);
     times[times.len() / 2]
 }
 
 fn run(name: &str, make: &dyn Fn() -> (Volume, Volume), moved: &dyn Fn(f32) -> Volume, lump: Vec3) {
-    for blend in [0u8, 6] {
+    for blend in [0u8, 2, 6] {
         let (base, shape) = make();
         let started = Instant::now();
         let (mut doc, folder, body, shape_id) = placed(base, shape, blend);
@@ -90,25 +102,31 @@ fn run(name: &str, make: &dyn Fn() -> (Volume, Volume), moved: &dyn Fn(f32) -> V
             dabs.push(ms(started));
         }
         drop(doc.volume_mut(body).expect("body").end_stroke());
-        let mut bakes = Vec::new();
-        for _ in 0..3 {
+        let (mut bakes, mut worked) = (Vec::new(), Vec::new());
+        for _ in 0..9 {
             let (base, shape) = make();
             let (mut doc, folder, _, _) = placed(base, shape, blend);
-            let started = Instant::now();
+            let (started, cores) = (Instant::now(), on_cores());
             doc.bake_boolean(folder).expect("baked");
             bakes.push(ms(started));
+            if let (Some(before), Some(after)) = (cores, on_cores()) {
+                worked.push(after - before);
+            }
         }
         let _ = folder;
         println!(
             "{name}, blend {blend} halves: placed and built {first:.1} ms; after a move {:.1} ms \
              (median of 5, max {:.1}); a dab {:.1} ms (median of 20, max {:.1}, total {:.0}); \
-             baked {:.1} ms (median of 3)",
+             baked {:.1} ms (median of 9, least {:.1}; on the cores, median {:.1}, least {:.1})",
             median(moves.clone()),
             moves.iter().cloned().fold(0.0, f64::max),
             median(dabs.clone()),
             dabs.iter().cloned().fold(0.0, f64::max),
             dabs.iter().sum::<f64>(),
-            median(bakes),
+            median(bakes.clone()),
+            bakes.iter().cloned().fold(f64::INFINITY, f64::min),
+            if worked.is_empty() { f64::NAN } else { median(worked.clone()) },
+            worked.iter().cloned().fold(f64::INFINITY, f64::min),
         );
     }
 }

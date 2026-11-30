@@ -14,18 +14,22 @@
 //! how far the softening moved it, all of it from [`SOLVED_FROM`] of a
 //! voxel, so that a voxel the join barely touched is barely changed. No
 //! sign changes, and no voxel the softening did not move changes at all.
+//! A join of a voxel or narrower is left as it was shown ([`SOLVED_OVER`]).
 //!
-//! **What it moves.** The signs are the softened join's, so every cell the
-//! mesher reads a surface in is the same cell. Where on a cell's edge the
-//! surface is put comes from the two values at its ends, and those are
-//! what this changes: measured on two balls (`fold_tests.rs`,
-//! `the_bake_puts_back_distances`), from crossing two voxels deep to two
-//! voxels apart, the crossing on an edge moved by up to 0.31 of a voxel
-//! for an add and a keep and 0.05 for a cut. And the box is the brick's
-//! own: the same fields shifted against the bricks bake to values up to
-//! 0.002 apart, in no sign. The folder, while it is shown, draws the
-//! softened join without this, so the bake has the surface the folder
-//! showed, with its distances.
+//! **The surface is held.** A voxel with a neighbour on the other side is
+//! an end of an edge the mesher puts the surface on, at a place worked out
+//! from the two values; those voxels are not solved but solved from. So
+//! the bake has the surface the folder showed, every crossing to the bit:
+//! measured on two balls from crossing two voxels deep to two apart, and
+//! on the shapes the second review of pull request 246 found it moving
+//! (`fold_tests.rs`). Solved too, they had moved a crossing by up to 0.61
+//! of a voxel on a cut leaving a thin wall. What holding them leaves is
+//! the smooth minimum's gradient beside the surface: `| |grad| - 1 |` on
+//! the voxels there, the mean, 0.564 baked against 0.575 shown on the
+//! thin wall, where solving every voxel made it 0.323, and 0.209 against
+//! 0.296 (0.108) for a soft add across a wall cut thin. And the box is the
+//! brick's own: the same fields shifted against the bricks bake to values
+//! up to 0.002 apart, in no sign and on no crossing.
 
 use glam::IVec3;
 use rayon::prelude::*;
@@ -33,6 +37,21 @@ use rayon::prelude::*;
 use super::{BoolOp, Tile, TileView};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE, brick_index};
 use crate::volume::Volume;
+
+/// A soft join this many voxels wide or narrower is baked as the folder
+/// showed it, its values not solved for.
+///
+/// A join of one voxel takes at most a quarter of a voxel off any value
+/// (`soft * h * h / 4`, `h` at most one: arithmetic), and the voxels beside
+/// the surface are held whatever the width. Solving the rest made the bake
+/// of an insert at the brush's default, one voxel since 2026-11-29, cost
+/// two to three times what main's bake of the old default of three voxels
+/// costs, which was the budget set for it: 99 to 121 ms against 46 to 49
+/// for a 4 mm ball on a 30 mm figure at 0.1 mm, 208 to 213 against 71 to
+/// 92 for a flush plate (`examples/soft_join_costs.rs`, docs/PERFORMANCE.md).
+/// What it leaves is counted in `fold_tests.rs`,
+/// `a_join_of_one_voxel_is_baked_as_shown`.
+pub(super) const SOLVED_OVER: f32 = 1.0;
 
 /// How far, in voxels, a soft join has to move a voxel for its distance to
 /// be taken whole; less, and that share of it.
@@ -142,7 +161,31 @@ fn solve_brick(
             }
         }
     }
-    let free = vec![true; solved.len()];
+    // **The voxels beside the surface are held**, and are what the rest is
+    // solved from. A voxel with a neighbour on the other side is one end of
+    // an edge the mesher puts the surface on, and where on the edge comes
+    // from the two values; solved too, they moved the surface the folder
+    // showed by up to 0.61 of a voxel on a cut leaving a thin wall, and a
+    // hard cut's own face by 0.23 where an earlier soft row had touched the
+    // same voxels (the second review of pull request 246, which tried this
+    // and found every crossing then held).
+    let (side_x, side_y) = (across.x, across.y);
+    let free: Vec<bool> = (0..solved.len())
+        .map(|at| {
+            let at = at as i32;
+            let voxel = IVec3::new(at % side_x, at / side_x % side_y, at / (side_x * side_y));
+            let inside = solved[at as usize] < 0.0;
+            let beside = [IVec3::X, -IVec3::X, IVec3::Y, -IVec3::Y, IVec3::Z, -IVec3::Z]
+                .into_iter()
+                .map(|step| voxel + step)
+                .filter(|near| near.cmpge(IVec3::ZERO).all() && near.cmplt(across).all())
+                .any(|near| {
+                    let near = (near.x + near.y * side_x + near.z * side_x * side_y) as usize;
+                    (solved[near] < 0.0) != inside
+                });
+            !beside
+        })
+        .collect();
     let size = [across.x as usize, across.y as usize, across.z as usize];
     crate::redistance::redistance_free(&mut solved, size, &free);
     let mut out = values.clone();

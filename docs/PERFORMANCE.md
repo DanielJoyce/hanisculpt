@@ -1296,10 +1296,36 @@ the crease.
 
 - **A move** is faster: the bricks a change touches are worked out on
   every core, where they were one at a time (`refresh_booleans`).
-- **A bake** of a soft join is two to five times dearer: every voxel the
-  join moved is solved for its distance again (`combine/distances.rs`),
-  and on a plate set flush the smooth minimum moves the whole face. A
-  hard bake is as it was. It is paid once, when the folder is joined.
+- **A bake** of a soft join of three voxels is two to five times dearer:
+  every voxel the join moved is solved for its distance again
+  (`combine/distances.rs`), and on a plate set flush the smooth minimum
+  moves the whole face. A hard bake is as it was. It is paid once, when
+  the folder is joined.
+
+**At the default of one voxel** (from 2026-11-29; the second review set
+the budget: an insert at the new default bakes in no more time than an
+insert at the old default of three voxels on main). With the solve it
+did not: two rounds, each the median of three bakes, load 28 to 31, 99
+to 121 ms against 46 to 49 for the 4 mm ball, 208 to 213 against 71 to
+92 for the plate. A join of one voxel or narrower is now
+baked as shown, unsolved (`distances::SOLVED_OVER`), the work of main's
+bake. On the clock the two could not be told apart at a load of 20 to
+50 on 12 threads, so the example also reads the time every thread of
+the process spent on a core (`/proc/self/task/*/schedstat`), less moved
+by other work. Three rounds, main and this tree in turn, nine bakes
+each, load 44 to 49, the medians of each round:
+
+| On the cores | Main, 3 voxels | This tree, 1 voxel | This tree, 3 voxels |
+|---|---|---|---|
+| 4 mm ball | 26.6, 26.4, 25.1 ms | 26.3, 25.9, 19.0 ms | 100.3, 99.2, 104.3 ms |
+| 10 mm ball | 141.4, 148.4, 150.8 ms | 148.4, 149.1, 142.5 ms | 444.8, 437.6, 431.7 ms |
+| Flush plate | 47.6, 43.5, 44.1 ms | 40.7, 43.5, 47.8 ms | 345.3, 337.4, 328.5 ms |
+
+The least of the 27: 21.1 against 16.5 ms, 138.5 against 122.1, 37.6
+against 34.5. The budget is met. A soft join asked for, three voxels,
+still costs three to eight times main's on the cores; the plate's solve
+runs on every core, so on the clock it is less (221 to 275 ms least and
+median in one round).
 
 A soft join that rounds only where two surfaces cross was built first and
 not shipped, partly for cost: measured with the same file, a dab near the

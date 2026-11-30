@@ -142,28 +142,51 @@ shapes under one and a half voxels apart are bridged and shapes up to
 three apart bulge toward each other (arithmetic). The tooltip on each
 *Soft join* number says so.
 
-- **The insert brush joins hard unless asked.** Until issue 240 a shape
-  set down in Sculpt was joined with a soft join of three voxels by
+- **The insert brush joins by one voxel unless asked.** Until issue 240 a
+  shape set down in Sculpt was joined with a soft join of three voxels by
   default, and the maintainer found shapes set down near each other drawn
   together: "like the other meshes have a force field. Doesn't even have
-  to touch." The default is now none. A brush kept with a soft join says
-  so in its file and keeps it.
+  to touch." It was made none, and a hard crease is drawn with a dark
+  fringe (issue 251); the maintainer: "One voxel is fine for smooth". Where a field is nought a voxel or more
+  from the other shape the two values are a voxel or more apart and a
+  join of one voxel is hard there, so that surface is not moved, and only
+  shapes under half a voxel apart are bridged (arithmetic). The mesher
+  puts the surface on an edge from the values at its two ends, up to a
+  voxel off it, so measured through the pointer (`app/join_tests.rs`),
+  against each ball as if set down alone, a crossing moved by up to 0.12
+  of a voxel with the other a voxel off, 0.006 two off, and none from
+  four (a sixth, 0.021 and none, on an edge pointing straight at the
+  other: arithmetic); the old three voxels bridged them a voxel and two
+  apart. A brush file that names no join
+  reads as none, as it always has; a new insert brush is written with
+  `join:1`; a brush kept with `join:3` keeps it.
 - **Past the band.** Where either field is at the end of its band (it says
   "at least this far", not how far) the join is hard.
-- **A baked soft join is a distance again.** The smooth minimum leaves
-  values lowered where no surface is and gradients off one. When a folder
-  is baked, every voxel a soft join moved is given its distance to the
-  surface it made, by the narrow band's sweep over the brick and four
-  voxels round it (`combine/distances.rs`), in proportion to how far the
-  join moved it, all of it from a tenth of a voxel, once every row of every
-  folder is in. No voxel changes sign and no voxel the join did not move
-  changes. The folder, while shown, draws the smooth minimum itself, so
-  the bake has the surface the folder showed with distances in it:
-  measured on two balls (`fold_tests.rs`), the crossing on a cell's edge,
-  where the mesher puts the surface, moved by up to 0.31 of a voxel for an
-  add and a keep and 0.05 for a cut; and the same fields shifted against
-  the bricks bake to values up to 0.002 apart, the sweep's box being the
-  brick's own.
+- **A baked soft join is a distance again, and its surface is held.**
+  The smooth minimum leaves values lowered where no surface is and
+  gradients off one. When a folder is baked, every voxel a soft join
+  moved is given its distance to the surface it made, by the narrow
+  band's sweep over the brick and four voxels round it
+  (`combine/distances.rs`), in proportion to how far the join moved it,
+  all of it from a tenth of a voxel, once every row of every folder is
+  in. The voxels beside the surface, each with a neighbour on the other
+  side, are not solved but solved from, so every crossing on a cell's
+  edge, where the mesher puts the surface, is the one the folder showed,
+  to the bit: on two balls, and on thin walls, slivers and a hard cut
+  through a soft add (`fold_tests.rs`), where solving them too had moved
+  a crossing by up to 0.61 of a voxel. The price is the smooth minimum's
+  gradient beside the surface, which is kept: `| |grad| - 1 |` there, the
+  mean, 0.564 baked and 0.575 shown on a cut leaving a thin wall, 0.323
+  with every voxel solved. The same fields shifted against the bricks
+  bake to values up to 0.002 apart, on no crossing.
+- **A join of one voxel or narrower is baked as shown**, not solved: it
+  takes at most a quarter of a voxel off a value (arithmetic), and
+  solving it made the bake of an insert at the default two to three
+  times dearer than main's of the old default (`docs/PERFORMANCE.md`).
+  What that leaves, values within half a voxel of nought with no surface
+  beside them, counted on two balls from two voxels deep to two apart
+  (`fold_tests.rs`): 33 over add, cut and keep at seven gaps, where the
+  hard join leaves 30.
 - A plain folder among the operands is the hard union of its rows, as the
   bake has always collapsed it; it was drawn with its rows' own softness.
 

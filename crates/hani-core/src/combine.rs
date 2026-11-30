@@ -796,6 +796,7 @@ impl Volume {
     /// it made (`combine/distances.rs`), in proportion to how far it moved
     /// them, and no sign changes: handed back here, how far each voxel was
     /// moved, for [`Document::bake_boolean`] to do once every row is in.
+    /// Not for a join of a voxel or narrower ([`distances::SOLVED_OVER`]).
     /// What the folder showed is the soft join before this; the bake has
     /// the same surface and its distances.
     pub(crate) fn combine_from(
@@ -821,7 +822,7 @@ impl Volume {
         };
         let mut moved: Vec<(BrickCoord, Box<[f32; BRICK_VOXELS]>)> = Vec::new();
         for coord in coords {
-            if soft > 0.0
+            if soft > distances::SOLVED_OVER
                 && let Some(by) =
                     distances::moved_by(self.brick(coord), other.brick(coord), op, soft)
             {
@@ -1085,13 +1086,32 @@ mod tests {
                             changed +=
                                 usize::from(baked.sample_voxel(voxel) != big.sample_voxel(voxel));
                             // Beside it the bake has the surface the folder
-                            // showed, every voxel on the same side; its values
-                            // are distances again (`combine/distances.rs`).
+                            // showed: every voxel on the same side, and every
+                            // voxel with a neighbour on the other side, the
+                            // ends of the edges the mesher puts the surface
+                            // on, to the bit. The rest are distances again
+                            // (`combine/distances.rs`), which the folder's
+                            // smooth minimum is not, so not the bits there.
+                            let baked_here = baked.sample_voxel(voxel);
                             assert_eq!(
-                                baked.sample_voxel(voxel) < 0.0,
+                                baked_here < 0.0,
                                 shown_here < 0.0,
                                 "{op:?} baked beside it at {voxel}"
                             );
+                            let beside =
+                                [IVec3::X, -IVec3::X, IVec3::Y, -IVec3::Y, IVec3::Z, -IVec3::Z]
+                                    .iter()
+                                    .any(|step| {
+                                        (baked.sample_voxel(voxel + *step) < 0.0)
+                                            != (baked_here < 0.0)
+                                    });
+                            if beside {
+                                assert_eq!(
+                                    baked_here.to_bits(),
+                                    shown_here.to_bits(),
+                                    "{op:?} at the surface beside it at {voxel}"
+                                );
+                            }
                             continue;
                         }
                         looked += 1;
