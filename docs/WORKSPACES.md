@@ -608,3 +608,94 @@ use space bar like zbrush does to bring it up."
   every control is reachable and none is crushed. A press on the card keeps
   it up; a press in the view outside it puts it away and does nothing else; a
   press on the dock or the bars is not the view's and leaves it up.
+
+## One component for an icon in a button (2026-11-30, issue 240)
+
+Asked for by the maintainer: "Since we keep having icon buttons with icon
+scaling issues we likely need our own components that will listen to our
+prefs or investigate what ice does."
+
+**What iced does.** It multiplies the whole interface by one factor
+(`Hani::interface_scale`, over the system's), so a size in logical pixels
+follows the interface's size with nothing to do. Text and `canvas` drawings,
+which is every icon, are laid out and drawn at the scaled size and are sharp
+at any of them. An `image` made from pixels of our own is sized in logical
+pixels and so follows, but its texture is made once at a fixed pixel count
+and iced stretches it: the brush swatches (`app/swatch.rs`, 72 by 28 texels,
+kept by preset name for the session) are not made again when the factor
+changes. The viewport's bounds and pointer are in logical pixels. The head
+of `ui.rs` says it at length.
+
+**So the component does not apply the factor.** An icon in the wrong size
+was never a size asked for in the wrong unit; it was a drawing given too
+little room, by a button that kept iced's own padding (10 each side) in a
+width the layout chose. Three times: the hierarchy's buttons, the
+Preferences preview, this card. `ui::icon_button` is where an icon goes into
+a button, with the drawing's size by name (`Drawing`), the shape (a square, a
+row's share, as wide as it is given, the drawing and a padding, with a word
+beside or under), the look, the ink, the hit area and the tip, none of which
+a site can get wrong; `ui::picture_button` is the same for a picture. The
+factor reaches it only for the preview of another size, and then every
+measure takes it (`what_an_icon_button_asks_for_follows_the_factor_in_every_shape`).
+`no_icon_is_drawn_outside_the_component` reads the source and fails an
+`icon::icon(` anywhere but `ui.rs` and `icon.rs`, and a `button(` of an
+image, a canvas or an svg; what it cannot see is in its comment.
+
+**The pixels a picture is made at.** iced multiplies the interface's factor
+by the system's, so a picture made at the interface's alone is soft wherever
+the system's is not 1. `Hani::picture_pixels(logical)` is the product (the
+system's is asked of the window when the monitor is, `window::scale_factor`,
+and heard again when the window is rescaled, `window::Event::Rescaled`; 1
+until then), and the pictures kept (`app/paint_preview.rs`) are let go when
+it changes, so choosing a size over and over does not keep a set of every
+paint for each: the 104 KB a paint a size, up to 23 sizes, was arithmetic of
+a slider dragged and applied step by step. A window moved to a screen of
+another density is heard by `Rescaled`; nothing else was done for it.
+
+**What a test holds, and what it does not.**
+`what_an_icon_button_asks_for_follows_the_factor_in_every_shape` holds
+`IconButton::measures` (the drawing, the side, the padding, the word's size
+and the gap, for every shape), which the button is built from; it does not
+lay the built button out, which needs iced's real renderer. The builder can be
+called in any order and names a contradictory pair
+(`the_builder_is_the_same_in_any_order_and_names_a_contradiction`). The scans
+read the whole of every file but the bodies of test modules, with comments
+stripped in the same pass that knows strings and characters (a `//` in
+`"https://.."` is not a comment, a `}` in a comment is not a bracket), a test
+module being any `mod` after a `#[cfg(..)]` that holds `test`, whatever its
+visibility and other attributes (they stopped at the first `#[cfg(test)]\nmod
+` before, which in `app.rs` is `mod paint_charts;` at line 65: about 4,000
+lines of it were read by neither scan), and a test holds that for every
+file there is no `#[test]` in what is read;
+catch `Button::new`, and a picture, a canvas, an svg or an icon anywhere in a
+button's content; they read 129 files and see 145 buttons, and found nothing
+untipped in what had not been read. An import under another name is not
+caught.
+
+**The audit** (every place an icon or a small picture is put in a button, by
+what road it asks for its size, and whether it follows the interface's):
+
+| Where | What | Asked for | Road | Follows |
+|---|---|---|---|---|
+| panel: title bar | minimise, maximise, close | 14 | `icon_button`, chrome, fitted | yes |
+| panel: stats, bug report | info, bug | 14 | `icon_button`, chrome, fitted | yes |
+| panel: bodies verbs | add, delete, duplicate, merge, split | 11 | `icon_button`, inline, fitted | yes |
+| panel: a body's rows | fold, delete a folder, solo, eye | 11 | `icon_button`, inline, quiet | yes |
+| panel: leave solo | close | 11 | `icon_button`, inline, quiet | yes |
+| panel: pattern panel | six patterns with a word | 14 | `icon_button`, chrome, label | yes |
+| panel: the tool card | six patterns | 14 | `icon_button`, across | yes |
+| explode: hierarchy view buttons | explode, solo, see-through | 14 | `icon_button`, square | yes |
+| ui_scale: Preferences preview | the same three, scaled | 14 times the preview's factor | `icon_button`, scale | yes |
+| rail | the tools, with a word under | 18 | `icon_button`, tool, caption | yes |
+| layers | eye; new, duplicate, merge down, delete | 11 | `icon_button`, inline | yes |
+| rack | new, duplicate, delete a rack; remove, put on | 11 | `icon_button`, inline | yes |
+| booleans | the soft joins chip | 11 | `icon_button`, inline, quiet | yes |
+| studio | leave the keys | 11 | `icon_button`, inline, quiet | yes |
+| rack: a swatch of a paint | 22 square picture | 22 | `picture_button`, made at `Hani::picture_pixels` (22 times the interface's factor times the system's) | yes, and sharp |
+| studio: palette tiles | a picture of a stroke and a name | width of a third of the dock by 24 | `image` inside a tile, not an icon button | size yes, texture no (72 by 28) |
+| insert brushes: models | a picture of a model | 52 by 40, made at 52 by 40 | `image` inside a tile | size yes, texture no |
+| painting: the colour in hand, "New paint from this colour" | a patch of colour, or on a Varnish layer a picture of the finish | 28 by 18 | `swatch_button` / `picture_button`, the picture made at `picture_pixels(18)` | yes, and sharp |
+| rack: the chosen paint's picture in its editor row (not in a button) | a picture | 22 square | `image`, made at `picture_pixels(22)` | yes, and sharp |
+| designer: the paint's picture (not in a button) | a picture | 160 square | `image`, made at 160 | size yes, texture no |
+| headings, disclosure (`ui.rs`) | a caret beside a title | 11 | `icon::icon` in `ui.rs` | yes |
+| curve, revolve, measure, snip | canvases, none in a button | logical | `canvas` | yes |

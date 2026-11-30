@@ -17,11 +17,11 @@
 //! drag will cost the surface anything.
 
 use hani_core::BrushKind;
-use iced::widget::{button, column, container, scrollable, text};
-use iced::{Alignment, Element, Length};
+use iced::widget::{column, container, scrollable};
+use iced::{Element, Length};
 
 use super::{Hani, Tool};
-use crate::icon::{self, IconName};
+use crate::icon::IconName;
 use crate::message::{Message, Rail, StudioMessage};
 use crate::theme;
 
@@ -137,7 +137,7 @@ impl Hani {
         let lit = self.rail_lit();
         // Shift, or a pen's button set to smooth. See `app/pen_buttons.rs`.
         let smoothing = self.smoothing();
-        let button_of = |which: Rail| {
+        let button_of = |which: Rail| -> Element<'static, Message> {
             let on = lit == which;
             let (name, word, tip): (IconName, &'static str, &'static str) = match which {
                 // While shift is held every stroke smooths, so the button
@@ -184,23 +184,12 @@ impl Hani {
                     "Cut; with Alt, part it with keys  C",
                 ),
             };
-            let (style, ink) = theme::tool_toggle(on);
-            crate::ui::tip(
-                button(
-                    column![
-                        icon::icon(name, theme::ICON_TOOL, ink),
-                        text(word).size(theme::CAPTION_SIZE),
-                    ]
-                    .width(Length::Fill)
-                    .spacing(0)
-                    .align_x(Alignment::Center),
-                )
-                .width(Length::Fill)
-                .padding(theme::PAD_ICON_BUTTON)
-                .style(style)
-                .on_press(Message::RailChosen(which)),
-                tip,
-            )
+            crate::ui::icon_button(name, tip)
+                .drawing(crate::ui::Drawing::Tool)
+                .caption(word)
+                .lit(on)
+                .on_press(Message::RailChosen(which))
+                .into()
         };
         let buttons = self
             .desk

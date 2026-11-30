@@ -510,13 +510,12 @@ impl Hani {
                 super::tips::blend(meta.blend),
             );
             let line = row![
-                crate::ui::tip(
-                    button(icon::icon(eye, theme::ICON_INLINE, ink))
-                        .padding(theme::PAD_CHOICE)
-                        .style(theme::section_heading)
-                        .on_press(send(LayersMessage::Shown(index))),
-                    "Show or hide",
-                ),
+                crate::ui::icon_button(eye, "Show or hide")
+                    .drawing(crate::ui::Drawing::Inline)
+                    .fitted(theme::PAD_CHOICE)
+                    .quiet()
+                    .ink(ink)
+                    .on_press(send(LayersMessage::Shown(index))),
                 name,
                 blend,
                 crate::ui::tip(
@@ -560,19 +559,17 @@ impl Hani {
 
         // Each a share of the row by what it shows, so that the row fills
         // the dock and no label is squeezed.
-        let icon_button = |name: icon::IconName, tip: &'static str, message: Option<Message>| {
+        let icon_button = |name: icon::IconName,
+                           tip: &'static str,
+                           message: Option<Message>|
+         -> Element<'static, Message> {
             let ink = if message.is_some() { theme::TEXT } else { theme::TEXT_MUTE };
-            crate::ui::tip(
-                button(
-                    iced::widget::container(icon::icon(name, theme::ICON_INLINE, ink))
-                        .center_x(Length::Fill),
-                )
-                .width(Length::FillPortion(2))
-                .padding(theme::PAD_CHOICE)
-                .style(theme::tool_button)
-                .on_press_maybe(message),
-                tip,
-            )
+            crate::ui::icon_button(name, tip)
+                .drawing(crate::ui::Drawing::Inline)
+                .share(2)
+                .ink(ink)
+                .on_press_maybe(message)
+                .into()
         };
         let word = |label: &'static str, what: &'static str, message: Option<Message>| {
             let ink = if message.is_some() { theme::TEXT } else { theme::TEXT_MUTE };

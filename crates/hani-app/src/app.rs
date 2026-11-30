@@ -1859,6 +1859,12 @@ fn key_event(
         iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. }) => {
             Some(Message::KeyPressed { key, modifiers })
         }
+        // The window moved to a screen of another density, or the system's
+        // factor changed: the pictures made at the pixels there were are
+        // made again. See `Hani::picture_pixels`.
+        iced::Event::Window(iced::window::Event::Rescaled(factor)) => {
+            Some(Message::Scale(crate::message::ScaleMessage::SystemMeasured(factor)))
+        }
         // An ignored LEFT press is a blur, and nothing else in the application
         // can see one. Left only, because that is the button `text_input`
         // blurs on.

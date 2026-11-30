@@ -261,6 +261,9 @@ pub enum DeformMessage {
 pub enum ScaleMessage {
     /// The monitor's height in logical pixels, as iced gives it, or none.
     MonitorMeasured(Option<f32>),
+    /// The system's own factor for the window: pixels to a logical pixel,
+    /// before this application's, as the window was asked or was rescaled.
+    SystemMeasured(f32),
     AutoToggled(bool),
     /// The slider moved: shown in the preview, not yet applied.
     Previewed(f32),
