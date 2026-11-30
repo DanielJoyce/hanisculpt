@@ -638,7 +638,7 @@ fn unindex(index: usize) -> (usize, usize, usize) {
 /// says are solved; every other voxel is read as it is and is a distance
 /// the solve starts from, which is how a soft join's fillet is made a
 /// distance again without touching the body round it
-/// (`combine/contact.rs`). As in [`Volume::redistance`]: the voxels
+/// (`combine/distances.rs`). As in [`Volume::redistance`]: the voxels
 /// beside the surface are seeded with `|d| / |grad d|`, the rest are
 /// swept from them and from the fixed voxels by Godunov's update, no sign
 /// changes, and a saturated voxel stays saturated.

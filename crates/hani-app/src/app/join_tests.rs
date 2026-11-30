@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! A shape set down beside another with the insert brush, through the
-//! pointer: what the soft join does to two shapes that do not touch.
+//! pointer, at the brush's defaults: what the join does to two shapes that
+//! do not touch.
 //!
 //! Found by the maintainer (issue 240): "When using the insert brush to
 //! insert something next to something else ( the regular brush that
 //! modifies an existing object ), the inserted mesh will become distorted
 //! by any already inserted meshes near them, like the other meshes have a
 //! force field. Doesn't even have to touch."
+//!
+//! The join was soft, 3 voxels, unless asked otherwise, and a soft join is
+//! the smooth minimum of the two values at each voxel, which draws together
+//! shapes nearer than its width whether they touch or not. It is hard now
+//! unless asked (`app/adding.rs`, `DEFAULT_BLEND`).
 
 use glam::{IVec3, Vec2, Vec3};
 use hani_core::solid::{Form, Placed};
@@ -15,9 +21,12 @@ use hani_core::solid::{Form, Placed};
 use super::Hani;
 use super::adding::Insert;
 use crate::message::{AddMessage, Message, PointerButton, PointerEvent};
-use hani_core::combine::BoolOp;
 
 const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
+
+/// The brush's default lift: a shape's middle half its size off the
+/// surface.
+const LIFT: f32 = 0.5;
 
 fn update(app: &mut Hani, message: Message) {
     drop(app.update(message));
@@ -51,12 +60,15 @@ fn drag_placing(app: &mut Hani, from: Vec2, to: Vec2) {
     update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
 }
 
-/// An application with a ball in hand, resting on the surface, with the
-/// default soft join.
-fn with_balls() -> Hani {
+/// An application with a ball in hand at the default lift, joined as
+/// `blend` asks, or as the brush's default when it is `None`.
+fn with_balls(blend: Option<f32>) -> Hani {
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
     update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
-    update(&mut app, Message::Add(AddMessage::LiftChanged(1.0)));
+    update(&mut app, Message::Add(AddMessage::LiftChanged(LIFT)));
+    if let Some(blend) = blend {
+        update(&mut app, Message::Add(AddMessage::BlendChanged(blend)));
+    }
     // The viewport's size comes with the pointer.
     move_to(&mut app, Vec2::new(5.0, 5.0));
     app
@@ -71,233 +83,123 @@ fn seat(app: &Hani, from: Vec2, to: Vec2) -> (Vec3, f32) {
     let drag = origin + ray * ((point - origin).dot(normal) / ray.dot(normal)) - point;
     let size = drag.length();
     let placed =
-        Placed::on(Form::Ball, point, normal, drag, size, 1.0).expect("a ball can be set down");
+        Placed::on(Form::Ball, point, normal, drag, size, LIFT).expect("a ball can be set down");
     (placed.centre, placed.half)
 }
 
-/// The pixel to drag to from `from`, along x, for a ball whose surface is
-/// `gap` voxels from the ball `(centre, half)`: found by halving.
-fn release_for_gap(app: &Hani, first: (Vec3, f32), from: Vec2, gap: f32) -> Vec2 {
-    let voxel = app.doc.voxel_size();
-    let gap_at = |x: f32| {
-        let (centre, half) = seat(app, from, Vec2::new(x, from.y));
-        (centre.distance(first.0) - first.1 - half) / voxel
-    };
-    // Further along x, the ball is bigger and the gap smaller.
-    let (mut near, mut far) = (from.x + 2.0, from.x + 300.0);
+/// The pixel to drag to from `from`, along x, for `measure` of the seat to
+/// come to `want`, where it shrinks as the drag grows: found by halving.
+fn release_for(app: &Hani, from: Vec2, want: f32, measure: &dyn Fn((Vec3, f32)) -> f32) -> Vec2 {
+    let at = |x: f32| measure(seat(app, from, Vec2::new(x, from.y)));
+    let (mut near, mut far) = (from.x + 1.0, from.x + 300.0);
     for _ in 0..60 {
         let middle = (near + far) * 0.5;
-        if gap_at(middle) > gap { near = middle } else { far = middle }
+        if at(middle) > want { near = middle } else { far = middle }
     }
-    let at = Vec2::new(near, from.y);
-    let found = gap_at(near);
-    assert!((found - gap).abs() < 0.05 && found >= gap, "a gap of {found} for {gap}");
-    at
+    let found = at(near);
+    assert!((found - want).abs() < 0.05 && found >= want, "{found} for {want}");
+    Vec2::new(near, from.y)
 }
 
-/// How far the surface of `shown` is from the surface of `alone`, along
-/// the normal of `alone`, at the most, over the surface of `alone` where
-/// `keep` says so; in voxels. And how many points of that surface have no
-/// surface of `shown` within four voxels: bridged over, or gone.
-fn surface_moves(
-    shown: &dyn Fn(Vec3) -> f32,
-    alone: &dyn Fn(Vec3) -> f32,
-    keep: &dyn Fn(Vec3) -> bool,
-    box_of: (IVec3, IVec3),
-    voxel: f32,
-) -> (f32, usize, usize, f32) {
-    let (mut most, mut lost, mut looked, mut turned) = (0.0_f32, 0, 0, 0.0_f32);
-    let (lo, hi) = box_of;
-    for z in lo.z..=hi.z {
-        for y in lo.y..=hi.y {
-            for x in lo.x..=hi.x {
-                let at = IVec3::new(x, y, z).as_vec3() * voxel;
-                let value = alone(at);
-                if value.abs() > 0.5 || !keep(at) {
-                    continue;
-                }
-                let h = voxel * 0.5;
-                let gradient = |field: &dyn Fn(Vec3) -> f32, at: Vec3| {
-                    Vec3::new(
-                        field(at + Vec3::X * h) - field(at - Vec3::X * h),
-                        field(at + Vec3::Y * h) - field(at - Vec3::Y * h),
-                        field(at + Vec3::Z * h) - field(at - Vec3::Z * h),
-                    )
-                    .normalize_or_zero()
-                };
-                let normal = gradient(alone, at);
-                if normal == Vec3::ZERO {
-                    continue;
-                }
-                looked += 1;
-                let on = at - normal * value * voxel;
-                // The crossing of each along the normal nearest `on`.
-                let crossing = |field: &dyn Fn(Vec3) -> f32| {
-                    let mut nearest: Option<f32> = None;
-                    let steps = 80;
-                    let mut before = field(on - normal * 4.0 * voxel);
-                    for step in 1..=steps {
-                        let t = -4.0 + 8.0 * step as f32 / steps as f32;
-                        let now = field(on + normal * t * voxel);
-                        if (before < 0.0) != (now < 0.0) {
-                            let back = t - 8.0 / steps as f32;
-                            let crossing = back + (t - back) * before / (before - now);
-                            if nearest.is_none_or(|was| crossing.abs() < was.abs()) {
-                                nearest = Some(crossing);
-                            }
-                        }
-                        before = now;
-                    }
-                    nearest
-                };
-                match (crossing(shown), crossing(alone)) {
-                    (Some(there), Some(here)) => {
-                        most = most.max((there - here).abs());
-                        // How far the shading there turned: the normal the
-                        // mesher reads, against the normal alone.
-                        let turned_to = gradient(shown, on + normal * there * voxel);
-                        let alone_there = gradient(alone, on + normal * here * voxel);
-                        if turned_to != Vec3::ZERO && alone_there != Vec3::ZERO {
-                            turned = turned.max(turned_to.angle_between(alone_there).to_degrees());
-                        }
-                    }
-                    _ => lost += 1,
-                }
-            }
-        }
-    }
-    (most, lost, looked, turned)
-}
-
-/// A field given voxel by voxel, read between its voxels as a body's is.
-fn between(value: &dyn Fn(IVec3) -> f32, at: Vec3, voxel: f32) -> f32 {
-    let grid = at / voxel;
-    let base = grid.floor();
-    let frac = grid - base;
-    let b = base.as_ivec3();
-    let c = |dx: i32, dy: i32, dz: i32| value(b + IVec3::new(dx, dy, dz));
-    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    let x00 = lerp(c(0, 0, 0), c(1, 0, 0), frac.x);
-    let x10 = lerp(c(0, 1, 0), c(1, 1, 0), frac.x);
-    let x01 = lerp(c(0, 0, 1), c(1, 0, 1), frac.x);
-    let x11 = lerp(c(0, 1, 1), c(1, 1, 1), frac.x);
-    lerp(lerp(x00, x10, frac.y), lerp(x01, x11, frac.y), frac.z)
-}
-
-/// What the reproduction measures of one field for one gap: how far each
-/// ball's surface moved from where the hard join has it, the most, in
-/// voxels; how far its normal turned, in degrees; how many points of the
-/// two surfaces were bridged over; and how many voxels away from the
-/// model's own ball are not bit for bit the hard join.
-#[derive(Debug, Default)]
-struct Moved {
-    first: f32,
-    second: f32,
-    turned: f32,
-    lost: usize,
+/// What one pair measures, between the two balls and more than a voxel off
+/// the model's ball: voxels not the hard join, and voxels outside both
+/// turned solid (a bridge).
+#[derive(Debug, Default, PartialEq)]
+struct Between {
     off: usize,
+    bridged: usize,
 }
 
-/// Two balls set down on the model's ball by the insert brush in Sculpt,
-/// resting on it, the second `gap` voxels from the first; measured away
-/// from the model's ball, where only the two balls are. What the soft join
-/// as it was before issue 240 made of the same two fields (the smooth
-/// minimum at every voxel, which is [`BoolOp::apply_soft`] with a weight of
-/// one throughout), what the folder shows, and what the bake leaves.
-fn two_balls(gap: f32) -> [Moved; 3] {
-    let mut app = with_balls();
+/// A ball of `radius` mm set down by the insert brush in Sculpt, and a
+/// second of the same size beside it, its surface `gap` voxels off the
+/// first's; the first is joined into the body when the second is set down,
+/// the second when a press is made where nothing is. What the folder
+/// showed and what the bake left, between the two.
+fn two_balls(blend: Option<f32>, radius: f32, gap: f32) -> (Between, Between) {
+    let mut app = with_balls(blend);
     let voxel = app.doc.voxel_size();
     let body = app.doc.active();
-    let (from_a, to_a) = (Vec2::new(330.0, 300.0), Vec2::new(378.0, 300.0));
-    let from_b = Vec2::new(440.0, 300.0);
+    let from_a = Vec2::new(360.0, 300.0);
+    let to_a = release_for(&app, from_a, -radius, &|(_, half)| -half);
     let first = seat(&app, from_a, to_a);
-    let to_b = release_for_gap(&app, first, from_b, gap);
+    // About two radii and the gap on, at this view: a drag of 48 pixels
+    // made a ball of 4.1 mm here.
+    let from_b = from_a + Vec2::new(12.0 * (2.0 * radius + gap * voxel), 0.0);
+    let to_b = release_for(&app, from_b, gap, &|(centre, half)| {
+        (centre.distance(first.0) - first.1 - half) / voxel
+    });
     let second = seat(&app, from_b, to_b);
     drag_placing(&mut app, from_a, to_a);
     drag_placing(&mut app, from_b, to_b);
     let folder = app.inserts.placed.expect("the second is placed");
     let rows = app.doc.children_of(folder);
-    assert_eq!(rows.len(), 2);
     assert_eq!(rows[0], body);
-    let soft = app.doc.bool_state(rows[1]).blend_voxels();
-    assert_eq!(soft, super::adding::DEFAULT_BLEND, "not the brush's default join");
     let base = app.doc.volume(body).expect("the body").shape_only();
     let shape = app.doc.volume(rows[1]).expect("the shape").shape_only();
     let shown = app.doc.boolean_result(folder).expect("a result").shape_only();
-
-    // Where only the two balls are: further from the model's ball than any
-    // join with it reaches.
-    let radius = super::MODEL_RADIUS_MM;
-    let clear = |at: Vec3| at.length() - radius > 12.0 * voxel;
-    let low = first.0.min(second.0) - Vec3::splat(first.1.max(second.1) + 4.0 * voxel);
-    let high = first.0.max(second.0) + Vec3::splat(first.1.max(second.1) + 4.0 * voxel);
-    let box_of = ((low / voxel).floor().as_ivec3(), (high / voxel).ceil().as_ivec3());
-    let hard_voxel = |at: IVec3| base.sample_voxel(at).min(shape.sample_voxel(at));
-    let pointwise_voxel = |at: IVec3| {
-        BoolOp::Add.apply_soft(base.sample_voxel(at), shape.sample_voxel(at), soft, 1.0)
-    };
-    let hard = |at: Vec3| between(&hard_voxel, at, voxel);
-    // Each ball's surface is where its own field is the nearer.
-    let on_first = |at: Vec3| clear(at) && base.sample_world(at) <= shape.sample_world(at);
-    let on_second = |at: Vec3| clear(at) && base.sample_world(at) > shape.sample_world(at);
+    let model = super::MODEL_RADIUS_MM;
+    let (c1, c2, r) = (first.0, second.0, first.1.max(second.1));
+    let lo = ((c1.min(c2) - Vec3::splat(r + 1.0)) / voxel).floor().as_ivec3();
+    let hi = ((c1.max(c2) + Vec3::splat(r + 1.0)) / voxel).ceil().as_ivec3();
     let measure = |field: &dyn Fn(IVec3) -> f32| {
-        let read = |at: Vec3| between(field, at, voxel);
-        let (first, lost_a, looked_a, turned_a) =
-            surface_moves(&read, &hard, &on_first, box_of, voxel);
-        let (second, lost_b, looked_b, turned_b) =
-            surface_moves(&read, &hard, &on_second, box_of, voxel);
-        assert!(looked_a > 500 && looked_b > 500, "{looked_a} and {looked_b} looked at");
-        let (lo, hi) = box_of;
-        let mut off = 0;
+        let mut between = Between::default();
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
                 for x in lo.x..=hi.x {
-                    let at = IVec3::new(x, y, z);
-                    if clear(at.as_vec3() * voxel) {
-                        off += usize::from(field(at).to_bits() != hard_voxel(at).to_bits());
+                    let v = IVec3::new(x, y, z);
+                    let p = v.as_vec3() * voxel;
+                    let d1 = (p.distance(c1) - first.1) / voxel;
+                    let d2 = (p.distance(c2) - second.1) / voxel;
+                    let db = (p.length() - model) / voxel;
+                    let reach = 1.5 + gap;
+                    if !(d1 > 0.0 && d2 > 0.0 && d1 < reach && d2 < reach && db > 1.0) {
+                        continue;
                     }
+                    let hard = base.sample_voxel(v).min(shape.sample_voxel(v));
+                    let now = field(v);
+                    between.off += usize::from(now.to_bits() != hard.to_bits());
+                    between.bridged += usize::from(hard >= 0.0 && now < 0.0);
                 }
             }
         }
-        Moved { first, second, turned: turned_a.max(turned_b), lost: lost_a + lost_b, off }
+        between
     };
-    let as_it_was = measure(&pointwise_voxel);
-    let as_shown = measure(&|at| shown.sample_voxel(at));
-
+    let as_shown = measure(&|v| shown.sample_voxel(v));
     // Joined: the next press bakes it. Press where nothing is.
     press(&mut app, Vec2::new(5.0, 5.0));
     update(&mut app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
     assert!(!app.doc.combines(folder), "the folder was not baked");
     let baked = app.doc.volume(body).expect("the body").shape_only();
-    let as_baked = measure(&|at| baked.sample_voxel(at));
-    [as_it_was, as_shown, as_baked]
+    (as_shown, measure(&|v| baked.sample_voxel(v)))
 }
 
-/// A ball set down beside another, not touching, is not changed by it, nor
-/// is the other: at gaps of 1, 2, 4 and 8 voxels, with the brush's default
-/// soft join of 3 voxels, away from the model's ball the folder shows, and
-/// the bake leaves, the hard join bit for bit. The soft join as it was
-/// bridged the two at a voxel apart.
+/// At the insert brush's defaults, a ball set down beside another that it
+/// does not touch is not changed by it, nor is the other: for balls of 1
+/// to 4 mm at the default lift, a voxel to 8 voxels apart, between the two
+/// the folder shows and the bake leaves the hard join, to the bit.
 #[test]
-fn a_shape_set_down_beside_another_is_not_changed_by_it() {
-    let all: Vec<(f32, [Moved; 3])> =
-        [1.0, 2.0, 4.0, 8.0].into_iter().map(|gap| (gap, two_balls(gap))).collect();
-    for (gap, measured) in &all {
-        for (name, moved) in ["as it was", "shown", "baked"].iter().zip(measured) {
-            eprintln!(
-                "gap {gap}, {name}: first moved {:.3}, second {:.3}, normal turned {:.1} deg, \
-                 {} bridged, {} voxels off the hard join",
-                moved.first, moved.second, moved.turned, moved.lost, moved.off
-            );
+fn at_the_defaults_a_shape_beside_another_is_not_changed_by_it() {
+    for radius in [1.0, 2.0, 4.0] {
+        for gap in [1.0, 2.0, 4.0, 8.0] {
+            let (shown, baked) = two_balls(None, radius, gap);
+            assert_eq!(shown, Between::default(), "{radius} mm, {gap} voxels apart, shown");
+            assert_eq!(baked, Between::default(), "{radius} mm, {gap} voxels apart, baked");
         }
     }
-    for (gap, [as_it_was, shown, baked]) in &all {
-        assert_eq!((shown.off, shown.lost), (0, 0), "a gap of {gap} voxels, shown: {shown:?}");
-        assert_eq!((baked.off, baked.lost), (0, 0), "a gap of {gap} voxels, baked: {baked:?}");
-        // The fixture is the one the maintainer's report is about: the join
-        // as it was bridged the two at a voxel apart.
-        if *gap <= 1.0 {
-            assert!(as_it_was.off > 0 && as_it_was.lost > 0, "{as_it_was:?}");
-        }
+}
+
+/// With a soft join of 3 voxels asked for, the smooth minimum draws two
+/// balls a voxel apart together, as its tooltip says: the case the
+/// maintainer reported, now only when asked. Printed for the pull request.
+#[test]
+fn a_soft_join_asked_for_draws_near_shapes_together() {
+    for radius in [1.0, 4.0] {
+        let (shown, baked) = two_balls(Some(3.0), radius, 1.0);
+        eprintln!(
+            "{radius} mm, a voxel apart, soft 3: {} voxels off the hard join and {} bridged \
+             shown, {} and {} baked",
+            shown.off, shown.bridged, baked.off, baked.bridged
+        );
+        assert!(shown.bridged > 0 && baked.bridged == shown.bridged, "{shown:?} {baked:?}");
     }
 }

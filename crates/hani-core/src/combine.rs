@@ -29,11 +29,11 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher};
 
 use crate::body::{Document, Node, NodeId};
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE};
+use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE};
 use crate::undo::Change;
 use crate::volume::Volume;
 
-mod contact;
+mod distances;
 #[cfg(test)]
 mod fold_tests;
 
@@ -143,21 +143,23 @@ impl BoolOp {
         }
     }
 
-    /// [`BoolOp::apply`] with the join softened over `soft` voxels, by as
-    /// much as `weight` says: the polynomial smooth minimum (or maximum),
-    /// which leaves the result as it was where the two are further apart
-    /// than `soft` and fills the crease, or rounds the cut's edge, where
-    /// they are nearer. `soft` or `weight` of nought is the hard join
-    /// exactly.
+    /// [`BoolOp::apply`] with the join softened over `soft` voxels: the
+    /// polynomial smooth minimum (or maximum), which leaves the result as it
+    /// was where the two are further apart than `soft` and fills the crease,
+    /// or rounds the cut's edge, where they are nearer. `soft` of nought is
+    /// the hard join exactly.
     ///
-    /// **The weight is where the two surfaces meet** (`combine/contact.rs`):
-    /// nought wherever they do not meet nearby, which is how two shapes
-    /// that do not touch are left as a hard join leaves them. Without it,
-    /// two shapes a voxel apart were bridged and shapes up to three apart
-    /// bulged toward each other: found by the maintainer on 2026-11-29
+    /// **It draws together shapes nearer than `soft`, touching or not.**
+    /// Midway between two shapes `g` apart both values are `g / 2`, and the
+    /// result is `g / 2 - soft / 4` (arithmetic): at 3 voxels, shapes under
+    /// one and a half voxels apart are bridged and shapes up to three apart
+    /// bulge toward each other. Found by the maintainer on 2026-11-29
     /// (issue 240), "like the other meshes have a force field. Doesn't even
-    /// have to touch". The softening can change by no more than
-    /// `soft / 4` for a change of one in the weight.
+    /// have to touch", of the insert brush, whose join was soft unless
+    /// asked otherwise; it is hard now unless asked (`app/adding.rs`). A
+    /// join that rounds only where two surfaces cross was built and
+    /// measured, and was not good enough to ship: the history of pull
+    /// request 246 has it, and the ticket filed from it what it found.
     ///
     /// **Where either is past the end of its band the join is hard.** A
     /// field says how far only within the band; past it, it says
@@ -172,16 +174,15 @@ impl BoolOp {
     /// fades out over the last [`FADE`] of the band, to nothing where
     /// either is at its end.
     #[inline]
-    pub fn apply_soft(self, so_far: f32, operand: f32, soft: f32, weight: f32) -> f32 {
-        if soft <= 0.0 || weight <= 0.0 {
+    pub fn apply_soft(self, so_far: f32, operand: f32, soft: f32) -> f32 {
+        if soft <= 0.0 {
             return self.apply(so_far, operand);
         }
-        let weight = weight.min(1.0);
         let smooth_min = |a: f32, b: f32| {
             let h = (soft - (a - b).abs()).max(0.0) / soft;
             // How much of a distance the further of the two still is.
             let known = ((OUTSIDE - a.max(b)) / FADE).clamp(0.0, 1.0);
-            a.min(b) - weight * known * h * h * soft * 0.25
+            a.min(b) - known * h * h * soft * 0.25
         };
         let value = match self {
             BoolOp::Add => smooth_min(so_far, operand),
@@ -273,37 +274,28 @@ impl Tile {
         }
     }
 
-    /// A tile of its own holding what `view` holds.
-    fn owned(view: TileView<'_>) -> Self {
-        match view {
-            TileView::Uniform(value) => Tile::Uniform(value),
-            TileView::Dense(data) => Tile::Dense(Box::new(*data)),
-        }
-    }
-
-    /// `self = op(self, operand)`, voxel by voxel: the hard join. A soft one
-    /// needs the bricks round this one, and is `contact::soft_step`.
-    fn apply(&mut self, op: BoolOp, operand: TileView<'_>) {
+    /// `self = op(self, operand)`, voxel by voxel.
+    fn apply(&mut self, op: BoolOp, soft: f32, operand: TileView<'_>) {
         match (&mut *self, operand) {
             (Tile::Uniform(held), TileView::Uniform(value)) => {
-                *held = op.apply(*held, value);
+                *held = op.apply_soft(*held, value, soft);
             }
             (Tile::Uniform(held), TileView::Dense(data)) => {
                 let held = *held;
                 let mut out = Box::new([0.0; BRICK_VOXELS]);
                 for (out, value) in out.iter_mut().zip(data.iter()) {
-                    *out = op.apply(held, *value);
+                    *out = op.apply_soft(held, *value, soft);
                 }
                 *self = Tile::Dense(out);
             }
             (Tile::Dense(held), TileView::Uniform(value)) => {
                 for held in held.iter_mut() {
-                    *held = op.apply(*held, value);
+                    *held = op.apply_soft(*held, value, soft);
                 }
             }
             (Tile::Dense(held), TileView::Dense(data)) => {
                 for (held, value) in held.iter_mut().zip(data.iter()) {
-                    *held = op.apply(*held, *value);
+                    *held = op.apply_soft(*held, *value, soft);
                 }
             }
         }
@@ -506,154 +498,42 @@ impl Document {
             || self.booleans.states.values().any(|state| state.combines)
     }
 
-    /// One operand's shape, read a brick at a time.
+    /// One operand's shape at a brick, joined into `tile` by `op`, as soft
+    /// as `soft`.
     ///
-    /// A plain folder among the operands is the HARD union of its shown
-    /// children, as the bake collapses it. It was each child joined with
-    /// its own row's softness, which the bake never used.
-    fn shape_of(&self, id: NodeId, coords: &[BrickCoord]) -> Shape<'_> {
+    /// A plain folder's rows are joined hard, as the bake collapses them.
+    /// They were joined with each row's own softness while shown, which
+    /// the bake never used.
+    fn join_operand(&self, id: NodeId, coord: BrickCoord, op: BoolOp, soft: f32, tile: &mut Tile) {
         let Some(node) = self.node(id) else {
-            return Shape::Field(None);
+            return;
         };
         if let Some(volume) = node.volume() {
-            Shape::Field(Some(volume))
+            tile.apply(op, soft, Tile::of(volume.brick(coord)));
         } else if self.combines(id) {
-            Shape::Field(self.booleans.results.get(&id))
+            let brick = self.booleans.results.get(&id).and_then(|result| result.brick(coord));
+            tile.apply(op, soft, Tile::of(brick));
         } else {
-            Shape::Tiles(
-                coords.par_iter().map(|coord| (*coord, self.plain_tile(id, *coord))).collect(),
-            )
-        }
-    }
-
-    /// A plain folder's shape at one brick: the union of its shown children.
-    fn plain_tile(&self, folder: NodeId, coord: BrickCoord) -> Tile {
-        let mut plain = Tile::Uniform(OUTSIDE);
-        for child in self.children_of(folder) {
-            let Some(node) = self.node(child).filter(|node| node.visible) else {
-                continue;
-            };
-            if let Some(volume) = node.volume() {
-                plain.apply(BoolOp::Add, Tile::of(volume.brick(coord)));
-            } else if self.combines(child) {
-                let brick =
-                    self.booleans.results.get(&child).and_then(|result| result.brick(coord));
-                plain.apply(BoolOp::Add, Tile::of(brick));
-            } else {
-                let inner = self.plain_tile(child, coord);
-                plain.apply(BoolOp::Add, inner.view());
-            }
-        }
-        plain
-    }
-
-    /// A combining folder's operands, each with its operation and how soft
-    /// its join is. The base's softness is none: it joins nothing.
-    fn joins(&self, folder: NodeId) -> Vec<(NodeId, BoolOp, f32)> {
-        self.operands(folder)
-            .into_iter()
-            .enumerate()
-            .map(|(index, (id, op))| {
-                let soft = if index == 0 { 0.0 } else { self.bool_state(id).blend_voxels() };
-                (id, op, soft)
-            })
-            .collect()
-    }
-
-    /// How far a change to one brick of a body under a folder can carry in
-    /// the folder's result, in voxels: nothing for a folder of hard joins,
-    /// where a brick of the result is that brick of each operand and
-    /// nothing else. A soft join reads the bricks round it
-    /// (`combine/contact.rs`), and each soft join a change goes through,
-    /// in the folder or in a combining folder inside it, carries it
-    /// further.
-    fn reach_of(&self, folder: NodeId) -> i32 {
-        let Some(range) = self.subtree_of(folder) else {
-            return 0;
-        };
-        let soft_rows = self.nodes()[range]
-            .iter()
-            .filter(|node| {
-                self.combining_parent(node.id).is_some()
-                    && self.bool_state(node.id).blend_voxels() > 0.0
-            })
-            .count();
-        soft_rows as i32 * contact::INFLUENCE
-    }
-
-    /// A combining folder's result at the bricks `wanted`, from its operands
-    /// as they stand (and from its nested folders' results as last built).
-    ///
-    /// With every join hard, each brick is its own work, as it always was.
-    /// With a soft join among them the fold goes a row at a time over every
-    /// brick a later row reads: a soft join of a brick reads the bricks
-    /// round it as the rows above left them.
-    fn fold_bricks(&self, folder: NodeId, wanted: &[BrickCoord]) -> Vec<(BrickCoord, Tile)> {
-        let joins = self.joins(folder);
-        if !joins.iter().any(|(_, _, soft)| *soft > 0.0) {
-            return wanted
-                .par_iter()
-                .map(|coord| {
-                    let mut tile = Tile::Uniform(OUTSIDE);
-                    for (operand, op, _) in &joins {
-                        let shape = self.shape_of(*operand, &[*coord]);
-                        tile.apply(*op, shape.view(*coord));
-                    }
-                    (*coord, tile)
-                })
-                .collect();
-        }
-        let Some(((base, _, _), rest)) = joins.split_first() else {
-            return wanted.iter().map(|coord| (*coord, Tile::Uniform(OUTSIDE))).collect();
-        };
-        // What each row has to be worked out over, from the last back. A
-        // soft row reads the rows above over the bricks round its own, and
-        // where they meet in those a voxel round each: two rings.
-        let mut need: Vec<Vec<BrickCoord>> = vec![wanted.to_vec()];
-        for (_, _, soft) in rest.iter().rev() {
-            let after = need.last().expect("one to start from");
-            let before = if *soft > 0.0 { around(&around(after)) } else { after.clone() };
-            need.push(before);
-        }
-        need.reverse();
-        // The base is read where it is, not copied.
-        let base = self.shape_of(*base, &need[0]);
-        let mut tiles: Option<FxHashMap<BrickCoord, Tile>> = None;
-        for (row, (operand, op, soft)) in rest.iter().enumerate() {
-            let here = &need[row + 1];
-            let next = {
-                let reads = if *soft > 0.0 { around(&around(here)) } else { here.clone() };
-                let shape = self.shape_of(*operand, &reads);
-                let so_far = |coord: BrickCoord| match &tiles {
-                    None => base.view(coord),
-                    Some(tiles) => tiles.get(&coord).map_or(TileView::Uniform(OUTSIDE), Tile::view),
-                };
-                let operand = |coord: BrickCoord| shape.view(coord);
-                if *soft > 0.0 {
-                    let seeds = contact::meetings(&around(here), *op, &so_far, &operand);
-                    let seeds_in =
-                        |coord: BrickCoord| seeds.get(&coord).map_or(&[][..], |seeds| &seeds[..]);
-                    here.par_iter()
-                        .map(|coord| {
-                            let tile = contact::soft_step_with(
-                                *coord, *op, *soft, &so_far, &operand, &seeds_in,
-                            );
-                            (*coord, tile)
-                        })
-                        .collect::<FxHashMap<BrickCoord, Tile>>()
-                } else {
-                    here.par_iter()
-                        .map(|coord| (*coord, contact::hard(*coord, *op, &so_far, &operand)))
-                        .collect()
+            let mut plain = Tile::Uniform(OUTSIDE);
+            for child in self.children_of(id) {
+                if self.node(child).is_some_and(|node| node.visible) {
+                    self.join_operand(child, coord, BoolOp::Add, 0.0, &mut plain);
                 }
-            };
-            tiles = Some(next);
+            }
+            tile.apply(op, soft, plain.view());
         }
-        let mut tiles = tiles.unwrap_or_default();
-        wanted
-            .iter()
-            .map(|coord| (*coord, tiles.remove(coord).unwrap_or(Tile::Uniform(OUTSIDE))))
-            .collect()
+    }
+
+    /// A combining folder's result at one brick, from its operands as they
+    /// stand (and from its nested folders' results as last built).
+    fn fold_brick(&self, folder: NodeId, coord: BrickCoord) -> Tile {
+        let mut tile = Tile::Uniform(OUTSIDE);
+        for (index, (operand, op)) in self.operands(folder).into_iter().enumerate() {
+            // The base joins nothing.
+            let soft = if index == 0 { 0.0 } else { self.bool_state(operand).blend_voxels() };
+            self.join_operand(operand, coord, op, soft, &mut tile);
+        }
+        tile
     }
 
     /// Every brick any body inside a folder holds.
@@ -713,43 +593,29 @@ impl Document {
             (u8::MAX - depth, folder.0, coord.0.x, coord.0.y, coord.0.z)
         });
         work.dedup();
+        // A folder at a time, the deepest first, and the bricks of each on
+        // every core: a brick of a result is that brick of each operand and
+        // nothing else. They were worked one at a time.
         let mut at = 0;
         while at < work.len() {
             let folder = work[at].1;
-            let mut coords: Vec<BrickCoord> = work[at..]
+            let coords: Vec<BrickCoord> = work[at..]
                 .iter()
                 .take_while(|(_, other, _)| *other == folder)
                 .map(|(_, _, coord)| *coord)
                 .collect();
             at += coords.len();
-            // A soft join carries a change to the bricks round it: those
-            // that hold anything, in a body under the folder or in what the
-            // folder shows.
-            let rings = (self.reach_of(folder) + BRICK_DIM as i32 - 1) / BRICK_DIM as i32;
-            if rings > 0 {
-                for _ in 0..rings {
-                    coords = around(&coords);
-                }
-                let bodies: Vec<&Volume> = self
-                    .subtree_of(folder)
-                    .map(|range| self.nodes()[range].iter().filter_map(Node::volume).collect())
-                    .unwrap_or_default();
-                let shown = self.booleans.results.get(&folder);
-                coords.retain(|coord| {
-                    bodies.iter().any(|body| body.brick(*coord).is_some())
-                        || shown.is_some_and(|result| result.brick(*coord).is_some())
-                });
-            }
-            let tiles = self.fold_bricks(folder, &coords);
+            let tiles: Vec<(BrickCoord, Tile)> =
+                coords.par_iter().map(|coord| (*coord, self.fold_brick(folder, *coord))).collect();
             if let Some(result) = self.booleans.results.get_mut(&folder) {
                 for (coord, tile) in tiles {
                     match tile.into_brick() {
                         Some(brick) => result.insert_brick(coord, brick),
                         None => drop(result.take_brick(coord)),
                     }
-                    dirty.push((folder, coord));
                 }
             }
+            dirty.extend(coords.into_iter().map(|coord| (folder, coord)));
         }
     }
 
@@ -766,10 +632,13 @@ impl Document {
         folders.sort_unstable_by_key(|(depth, id)| (u8::MAX - depth, id.0));
         for (_, folder) in folders {
             let coords = self.coords_under(folder);
-            let tiles = self.fold_bricks(folder, &coords);
+            let tiles: Vec<(BrickCoord, Option<Brick>)> = coords
+                .par_iter()
+                .map(|coord| (*coord, self.fold_brick(folder, *coord).into_brick()))
+                .collect();
             let mut result = Volume::new(self.voxel_size());
-            for (coord, tile) in tiles {
-                if let Some(brick) = tile.into_brick() {
+            for (coord, brick) in tiles {
+                if let Some(brick) = brick {
                     result.insert_brick(coord, brick);
                 }
                 dirty.push((folder, coord));
@@ -810,18 +679,43 @@ impl Document {
             return Err(BakeRefusal::Empty);
         }
         let mut changes = Vec::new();
-        self.collapse(folder, &mut changes);
+        let mut moved = FxHashMap::default();
+        let base = self.collapse(folder, &mut changes, &mut moved);
+        // The soft joins' distances put back, once, when every row of every
+        // folder is in: put back after each, a later row joined to the
+        // solved values and not to what the folder showed, and the bake
+        // left three voxels of a four-row folder on the other side.
+        if let Some(base) = base
+            && !moved.is_empty()
+            && let Some(volume) = self.volume_mut(base)
+        {
+            volume.begin_stroke();
+            let mut moved: Vec<_> = moved.into_iter().collect();
+            moved.sort_unstable_by_key(|(coord, _)| *coord);
+            distances::put_back(volume, &moved);
+            if let Some(edit) = volume.end_stroke().filter(|edit| !edit.is_empty()) {
+                changes.push(Change::Bricks { body: base, edit });
+            }
+        }
         Ok(changes)
     }
 
     /// Collapse one folder into its first body, recursing into folders
     /// among its children first, and record every change.
-    fn collapse(&mut self, folder: NodeId, changes: &mut Vec<Change>) -> Option<NodeId> {
+    ///
+    /// How far each voxel a soft join moved is gathered in `moved`, the most
+    /// over every join, for the bake to make distances of.
+    fn collapse(
+        &mut self,
+        folder: NodeId,
+        changes: &mut Vec<Change>,
+        moved: &mut FxHashMap<BrickCoord, Box<[f32; BRICK_VOXELS]>>,
+    ) -> Option<NodeId> {
         let combines = self.combines(folder);
         for child in self.children_of(folder) {
             if self.node(child).is_some_and(|node| !node.is_body()) {
                 // An empty folder is dropped; it adds nothing.
-                if self.collapse(child, changes).is_none()
+                if self.collapse(child, changes, moved).is_none()
                     && let Some(at) = self.index_of(child)
                 {
                     let node = self.remove(at);
@@ -851,11 +745,13 @@ impl Document {
                 match op {
                     BoolOp::Add if soft <= 0.0 => drop(into.union_from(from)),
                     BoolOp::Add => {
-                        into.combine_from(from, op, soft);
+                        distances::gather(moved, into.combine_from(from, op, soft));
                         into.union_colour_from(from);
                         into.union_paint_from(from);
                     }
-                    BoolOp::Cut | BoolOp::Keep => into.combine_from(from, op, soft),
+                    BoolOp::Cut | BoolOp::Keep => {
+                        distances::gather(moved, into.combine_from(from, op, soft));
+                    }
                 }
             }
             removed.push(Change::NodeRemoved { at, node: Box::new(node) });
@@ -878,9 +774,9 @@ impl Document {
         // **And the folder's own row: how it joins the rows above it.** A
         // folder inside a combining folder is cut, kept or added by its own
         // chip, softly or not. The base read its own row's instead, the
-        // base's of the inner folder, so a nested folder shown as a cut
-        // was baked as an add: found by the review of pull request 246,
-        // 1563 voxels apart for a soft cut, 387 of them in sign. Whether it
+        // base's of the inner folder, so a nested folder shown as a cut was
+        // baked as an add: found by the review of pull request 246, 1563
+        // voxels apart for a soft cut, 387 of them in sign. Whether it
         // combined goes with the folder; a body does not combine.
         let row = BoolState { combines: false, op: joined_as.op, blend: joined_as.blend };
         changes.extend(self.set_bool_state(base, row));
@@ -889,15 +785,25 @@ impl Document {
 }
 
 impl Volume {
-    /// `self = op(self, other)`, brick by brick, on one lattice, recording
-    /// for undo. The colour and the mask are left as they are: a cut face
-    /// is bare.
+    /// `self = op(self, other)` for a cut or a keep, brick by brick, on one
+    /// lattice, recording for undo. The colour and the mask are left as
+    /// they are: a cut face is bare.
     ///
-    /// A soft join is worked out brick by brick as the folder shows it
-    /// (`combine/contact.rs`), every brick from this body as it was before
-    /// the join, and only then written: a brick of a soft join reads the
-    /// bricks round it.
-    pub(crate) fn combine_from(&mut self, other: &Volume, op: BoolOp, soft: f32) {
+    /// **A soft join is made a distance again.** A smooth minimum leaves
+    /// values lowered where no surface is, and gradients off one; once a
+    /// soft join is baked they would stay in the body for every brush to
+    /// read. So the voxels it moved are given their distance to the surface
+    /// it made (`combine/distances.rs`), in proportion to how far it moved
+    /// them, and no sign changes: handed back here, how far each voxel was
+    /// moved, for [`Document::bake_boolean`] to do once every row is in.
+    /// What the folder showed is the soft join before this; the bake has
+    /// the same surface and its distances.
+    pub(crate) fn combine_from(
+        &mut self,
+        other: &Volume,
+        op: BoolOp,
+        soft: f32,
+    ) -> Vec<(BrickCoord, Box<[f32; BRICK_VOXELS]>)> {
         debug_assert!(self.is_recording(), "an unbracketed boolean records nothing");
         let coords: Vec<BrickCoord> = match op {
             // Where the cutter has no brick it is all outside, and cuts
@@ -913,84 +819,32 @@ impl Volume {
             // shape added to one corner of it.
             BoolOp::Add => other.brick_coords().collect(),
         };
-        if soft > 0.0 {
-            let this: &Volume = self;
-            let so_far = |coord: BrickCoord| Tile::of(this.brick(coord));
-            let operand = |coord: BrickCoord| Tile::of(other.brick(coord));
-            let seeds = contact::meetings(&around(&coords), op, &so_far, &operand);
-            let seeds_in =
-                |coord: BrickCoord| seeds.get(&coord).map_or(&[][..], |seeds| &seeds[..]);
-            let tiles: Vec<(BrickCoord, Tile)> = coords
-                .par_iter()
-                .map(|coord| {
-                    (
-                        *coord,
-                        contact::soft_step_with(*coord, op, soft, &so_far, &operand, &seeds_in),
-                    )
-                })
-                .collect();
-            for (coord, tile) in tiles {
-                self.put_joined(coord, tile);
-            }
-            return;
-        }
+        let mut moved: Vec<(BrickCoord, Box<[f32; BRICK_VOXELS]>)> = Vec::new();
         for coord in coords {
-            let mut tile = Tile::owned(Tile::of(self.brick(coord)));
-            tile.apply(op, Tile::of(other.brick(coord)));
-            self.put_joined(coord, tile);
+            if soft > 0.0
+                && let Some(by) =
+                    distances::moved_by(self.brick(coord), other.brick(coord), op, soft)
+            {
+                moved.push((coord, by));
+            }
+            let mut tile = match self.brick(coord) {
+                None => Tile::Uniform(OUTSIDE),
+                Some(Brick::Uniform(value)) => Tile::Uniform(*value),
+                Some(Brick::Dense(data)) => Tile::Dense(data.clone()),
+            };
+            let before = tile.view_value();
+            tile.apply(op, soft, Tile::of(other.brick(coord)));
+            if before.is_some() && before == tile.view_value() {
+                continue;
+            }
+            self.record_for_undo(coord);
+            match tile.into_brick() {
+                Some(brick) => self.insert_brick(coord, brick),
+                None => drop(self.take_brick(coord)),
+            }
+            self.mark_dirty_voxel_range(coord.origin(), coord.max_voxel());
         }
-    }
-
-    /// One brick of a join written in, recorded for undo; a uniform brick
-    /// that comes out as it went in is left.
-    fn put_joined(&mut self, coord: BrickCoord, tile: Tile) {
-        let before = match self.brick(coord) {
-            None => Some(OUTSIDE),
-            Some(Brick::Uniform(value)) => Some(*value),
-            Some(Brick::Dense(_)) => None,
-        };
-        if before.is_some() && before == tile.view_value() {
-            return;
-        }
-        self.record_for_undo(coord);
-        match tile.into_brick() {
-            Some(brick) => self.insert_brick(coord, brick),
-            None => drop(self.take_brick(coord)),
-        }
-        self.mark_dirty_voxel_range(coord.origin(), coord.max_voxel());
-    }
-}
-
-/// Bricks and every brick beside them, each once, in order.
-fn around(coords: &[BrickCoord]) -> Vec<BrickCoord> {
-    let mut out: Vec<BrickCoord> = coords
-        .iter()
-        .flat_map(|coord| {
-            (-1..=1).flat_map(move |z| {
-                (-1..=1).flat_map(move |y| {
-                    (-1..=1).map(move |x| BrickCoord(coord.0 + glam::IVec3::new(x, y, z)))
-                })
-            })
-        })
-        .collect();
-    out.sort_unstable_by_key(|coord| (coord.0.x, coord.0.y, coord.0.z));
-    out.dedup();
-    out
-}
-
-/// One operand's shape, read a brick at a time: a field held already, or
-/// tiles worked out for the bricks wanted (a plain folder's union).
-enum Shape<'a> {
-    Field(Option<&'a Volume>),
-    Tiles(FxHashMap<BrickCoord, Tile>),
-}
-
-impl Shape<'_> {
-    fn view(&self, coord: BrickCoord) -> TileView<'_> {
-        match self {
-            Shape::Field(volume) => Tile::of(volume.and_then(|volume| volume.brick(coord))),
-            Shape::Tiles(tiles) => tiles.get(&coord).map_or(TileView::Uniform(OUTSIDE), Tile::view),
-        }
+        moved
     }
 }
 
@@ -1230,10 +1084,12 @@ mod tests {
                         if near(voxel) {
                             changed +=
                                 usize::from(baked.sample_voxel(voxel) != big.sample_voxel(voxel));
-                            // Beside it the bake is what the folder showed.
+                            // Beside it the bake has the surface the folder
+                            // showed, every voxel on the same side; its values
+                            // are distances again (`combine/distances.rs`).
                             assert_eq!(
-                                baked.sample_voxel(voxel),
-                                shown_here,
+                                baked.sample_voxel(voxel) < 0.0,
+                                shown_here < 0.0,
                                 "{op:?} baked beside it at {voxel}"
                             );
                             continue;
@@ -1256,279 +1112,27 @@ mod tests {
         /// Past the end of either's band a soft join is the hard one, and
         /// on the way there it has no step in it: a voxel's worth of
         /// change in either moves the result by no more than a voxel's
-        /// worth and what the softening can add. With no weight it is the
-        /// hard join exactly, and a change in the weight moves it by no
-        /// more than a quarter of the softness times that change, so where
-        /// the weight fades over the voxels round where two meet
-        /// (`combine/contact.rs`) the field has no step either.
+        /// worth and what the softening can add.
         #[test]
         fn a_soft_join_is_hard_past_the_band_and_has_no_step(
             a in INSIDE..=OUTSIDE,
             b in INSIDE..=OUTSIDE,
             halves in 1u8..=MOST_BLEND_HALVES,
             op in 0usize..3,
-            weight in 0.0f32..=1.0,
         ) {
             let op = BoolOp::ALL[op];
             let soft = f32::from(halves) * 0.5;
             // What "far" is for each: outside what is added or cut, inside
             // what is kept; and for the body, the side the join cannot reach.
             let far_operand = if op == BoolOp::Keep { INSIDE } else { OUTSIDE };
-            proptest::prop_assert_eq!(op.apply_soft(a, far_operand, soft, weight), op.apply(a, far_operand));
+            proptest::prop_assert_eq!(op.apply_soft(a, far_operand, soft), op.apply(a, far_operand));
             let far_body = if op == BoolOp::Add { OUTSIDE } else { INSIDE };
-            proptest::prop_assert_eq!(op.apply_soft(far_body, b, soft, weight), op.apply(far_body, b));
-            // No weight, no softening, to the bit.
-            proptest::prop_assert_eq!(op.apply_soft(a, b, soft, 0.0).to_bits(), op.apply(a, b).to_bits());
+            proptest::prop_assert_eq!(op.apply_soft(far_body, b, soft), op.apply(far_body, b));
             // No step: against the same join a hundredth of a voxel on.
             let step = 0.01;
             let nudged = (b + step).min(OUTSIDE);
-            let moved = (op.apply_soft(a, nudged, soft, weight) - op.apply_soft(a, b, soft, weight)).abs();
+            let moved = (op.apply_soft(a, nudged, soft) - op.apply_soft(a, b, soft)).abs();
             proptest::prop_assert!(moved <= step * 2.0, "{:?} soft {}: {} for a step of {}", op, soft, moved, step);
-            // Nor a hundredth more weight.
-            let heavier = (weight + step).min(1.0);
-            let moved = (op.apply_soft(a, b, soft, heavier) - op.apply_soft(a, b, soft, weight)).abs();
-            proptest::prop_assert!(moved <= step * soft * 0.25 + 1e-6, "{:?} soft {}: {} for a weight of {}", op, soft, moved, step);
-        }
-    }
-
-    /// Two bodies in a folder that combines, the second joined by `op`
-    /// over `blend` half voxels; refreshed.
-    fn joined_pair(a: Volume, b: Volume, op: BoolOp, blend: u8) -> (Document, NodeId, [NodeId; 2]) {
-        let mut doc = Document::from_volume(a);
-        let first = doc.active();
-        let second = doc.insert_body(1, 0, "B", b);
-        let (folder, _) = doc.group(first, "Group").expect("room for a folder");
-        doc.move_to_folder(second, Some(folder)).expect("moved");
-        doc.set_bool_state(folder, BoolState { combines: true, op: BoolOp::Add, blend: 0 });
-        doc.set_bool_state(second, BoolState { combines: false, op, blend });
-        refresh(&mut doc);
-        (doc, folder, [first, second])
-    }
-
-    /// Every voxel of a box, `reach` either way of the origin.
-    fn every_voxel(reach: i32) -> impl Iterator<Item = IVec3> {
-        (-reach..=reach).flat_map(move |z| {
-            (-reach..=reach).flat_map(move |y| (-reach..=reach).map(move |x| IVec3::new(x, y, z)))
-        })
-    }
-
-    /// Two shapes whose surfaces are a voxel or more apart are, after a
-    /// soft join, bit for bit what the hard join gives: added, cut, and
-    /// kept (a ball well inside another), as the folder shows them and as
-    /// the bake leaves them. Found by the maintainer on 2026-11-29 (issue
-    /// 240): a shape set down beside another, not touching, bulged toward
-    /// it, "like the other meshes have a force field".
-    #[test]
-    fn shapes_apart_are_joined_as_a_hard_join_joins_them() {
-        for gap in [1.0, 2.0, 4.0, 8.0] {
-            // Off the lattice's axes, so that no voxel lines up with both.
-            let along = Vec3::new(1.0, 0.07, 0.03).normalize();
-            let beside = along * (4.0 + 2.0 + gap * VOXEL);
-            let cases = [
-                (BoolOp::Add, beside),
-                (BoolOp::Cut, beside),
-                // Kept: a ball inside the other, `gap` from its surface.
-                (BoolOp::Keep, along * (4.0 - 2.0 - gap * VOXEL)),
-            ];
-            for (op, at) in cases {
-                if op == BoolOp::Keep && gap > 2.0 {
-                    continue;
-                }
-                for blend in [2, MOST_BLEND_HALVES] {
-                    let (mut doc, folder, [a, b]) =
-                        joined_pair(ball(Vec3::ZERO, 4.0), ball(at, 2.0), op, blend);
-                    let want: Vec<f32> = every_voxel(24)
-                        .map(|voxel| {
-                            let value = |id| doc.volume(id).expect("a body").sample_voxel(voxel);
-                            op.apply(value(a), value(b))
-                        })
-                        .collect();
-                    let result = doc.boolean_result(folder).expect("a result");
-                    for (voxel, want) in every_voxel(24).zip(&want) {
-                        assert_eq!(
-                            result.sample_voxel(voxel).to_bits(),
-                            want.to_bits(),
-                            "{op:?} over {blend} halves, {gap} voxels apart, shown at {voxel}"
-                        );
-                    }
-                    doc.bake_boolean(folder).expect("baked");
-                    let baked = doc.volume(a).expect("the body");
-                    for (voxel, want) in every_voxel(24).zip(&want) {
-                        assert_eq!(
-                            baked.sample_voxel(voxel).to_bits(),
-                            want.to_bits(),
-                            "{op:?} over {blend} halves, {gap} voxels apart, baked at {voxel}"
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    /// Where two meet, the folder shows what the bake leaves, to the bit,
-    /// for each operation; and the soft join still changes something.
-    #[test]
-    fn where_two_meet_what_is_shown_is_what_is_baked() {
-        for op in BoolOp::ALL {
-            let (mut doc, folder, [a, b]) = joined_pair(
-                ball(Vec3::ZERO, 4.0),
-                ball(Vec3::new(5.0, 0.4, -0.3), 2.5),
-                op,
-                MOST_BLEND_HALVES,
-            );
-            let hard: Vec<f32> = every_voxel(24)
-                .map(|voxel| {
-                    let value = |id| doc.volume(id).expect("a body").sample_voxel(voxel);
-                    op.apply(value(a), value(b))
-                })
-                .collect();
-            let shown: Vec<f32> = every_voxel(24)
-                .map(|voxel| doc.boolean_result(folder).expect("a result").sample_voxel(voxel))
-                .collect();
-            doc.bake_boolean(folder).expect("baked");
-            let baked = doc.volume(a).expect("the body");
-            let mut softened = 0;
-            for ((voxel, shown), hard) in every_voxel(24).zip(&shown).zip(&hard) {
-                assert_eq!(
-                    baked.sample_voxel(voxel).to_bits(),
-                    shown.to_bits(),
-                    "{op:?} at {voxel}"
-                );
-                softened += usize::from(shown.to_bits() != hard.to_bits());
-            }
-            assert!(softened > 0, "{op:?}: the soft join changed nothing");
-        }
-    }
-
-    /// A body under a folder with a soft join, changed beside the join, is
-    /// shown as building the folder again from nothing shows it: the bricks
-    /// round the one that changed, which the join reads, are worked out
-    /// again too.
-    #[test]
-    fn a_change_beside_a_soft_join_is_shown_as_a_rebuild_shows_it() {
-        // The second ball across a brick's face from the first, so that a
-        // change to one brick reaches into the next.
-        let (mut doc, folder, [a, _]) = joined_pair(
-            ball(Vec3::new(11.0, 3.0, 3.0), 4.0),
-            ball(Vec3::new(16.6, 3.4, 2.7), 2.5),
-            BoolOp::Add,
-            MOST_BLEND_HALVES,
-        );
-        // A lump on the first where the two meet, in brick 0 only: brick 1
-        // starts at 16 mm, a few voxels on, within the join's reach.
-        doc.volume_mut(a).expect("A").edit_box(
-            Vec3::new(13.5, 4.5, 1.5),
-            Vec3::new(15.0, 6.5, 4.0),
-            |_, before| before.min(-1.0),
-        );
-        refresh(&mut doc);
-        let refreshed: Vec<f32> = every_voxel(48)
-            .map(|voxel| doc.boolean_result(folder).expect("a result").sample_voxel(voxel))
-            .collect();
-        // Built again from nothing: the arrangement changed and back.
-        let state = doc.bool_state(folder);
-        doc.set_bool_state(folder, BoolState { combines: false, ..state });
-        refresh(&mut doc);
-        doc.set_bool_state(folder, state);
-        refresh(&mut doc);
-        for (voxel, refreshed) in every_voxel(48).zip(&refreshed) {
-            let rebuilt = doc.boolean_result(folder).expect("a result").sample_voxel(voxel);
-            assert_eq!(refreshed.to_bits(), rebuilt.to_bits(), "at {voxel}");
-        }
-    }
-
-    /// How many voxels hold a value within half a voxel of nought with no
-    /// change of sign within a voxel: a surface the field says is there and
-    /// is not. A distance that small always has a neighbour across the
-    /// surface.
-    fn ghosts(value: &dyn Fn(IVec3) -> f32, reach: i32) -> usize {
-        every_voxel(reach)
-            .filter(|voxel| {
-                let here = value(*voxel);
-                here.abs() < 0.5
-                    && [IVec3::X, IVec3::Y, IVec3::Z, -IVec3::X, -IVec3::Y, -IVec3::Z]
-                        .iter()
-                        .all(|step| (value(*voxel + *step) < 0.0) == (here < 0.0))
-            })
-            .count()
-    }
-
-    /// `| |grad d| - 1 |` summed over the voxels `near` picks whose six
-    /// neighbours are all inside the band, and how many: how far from a
-    /// distance a field is there.
-    fn drift(
-        value: &dyn Fn(IVec3) -> f32,
-        near: &dyn Fn(IVec3) -> bool,
-        reach: i32,
-    ) -> (f32, usize) {
-        let in_band = |v: f32| v > INSIDE && v < OUTSIDE;
-        every_voxel(reach)
-            .filter(|voxel| near(*voxel))
-            .filter_map(|voxel| {
-                let at = |step: IVec3| value(voxel + step);
-                let all =
-                    [IVec3::ZERO, IVec3::X, -IVec3::X, IVec3::Y, -IVec3::Y, IVec3::Z, -IVec3::Z];
-                all.iter().all(|step| in_band(at(*step))).then(|| {
-                    let gradient = Vec3::new(
-                        at(IVec3::X) - at(-IVec3::X),
-                        at(IVec3::Y) - at(-IVec3::Y),
-                        at(IVec3::Z) - at(-IVec3::Z),
-                    ) * 0.5;
-                    (gradient.length() - 1.0).abs()
-                })
-            })
-            .fold((0.0, 0), |(sum, count), off| (sum + off, count + 1))
-    }
-
-    /// After a soft join the field is a distance again round the join. A
-    /// ball set into another, and a third two voxels off the first: with the
-    /// smooth minimum at every voxel, values were lowered toward nought
-    /// where no surface is (between the two that do not touch), and the
-    /// gradient round the crease was off one. Now no voxel says a surface
-    /// is near where none is, and round the crease the gradient is nearer
-    /// one, on the mean, than the smooth minimum left it.
-    #[test]
-    fn a_soft_join_leaves_a_distance() {
-        let soft = f32::from(MOST_BLEND_HALVES) * 0.5;
-        let along = Vec3::new(1.0, 0.07, 0.03).normalize();
-        // The second crosses the first; the third is two voxels off it.
-        let second = along * 5.0;
-        let third = Vec3::new(-0.6, 1.0, 0.02).normalize() * (4.0 + 1.5 + 2.0 * VOXEL);
-        let mut joined = ball(second, 2.5);
-        joined.begin_stroke();
-        joined.union_from(&ball(third, 1.5));
-        drop(joined.end_stroke());
-        let (mut doc, folder, [a, b]) =
-            joined_pair(ball(Vec3::ZERO, 4.0), joined, BoolOp::Add, MOST_BLEND_HALVES);
-        let value = |id, voxel| doc.volume(id).expect("a body").sample_voxel(voxel);
-        let everywhere =
-            |voxel| BoolOp::Add.apply_soft(value(a, voxel), value(b, voxel), soft, 1.0);
-        let hard = |voxel| BoolOp::Add.apply(value(a, voxel), value(b, voxel));
-        let changed = |voxel: IVec3| everywhere(voxel).to_bits() != hard(voxel).to_bits();
-        let reach = 24;
-        let (ghosts_hard, ghosts_before) = (ghosts(&hard, reach), ghosts(&everywhere, reach));
-        let mean = |(sum, count): (f32, usize)| sum / count.max(1) as f32;
-        let drift_before = mean(drift(&everywhere, &changed, reach));
-        let drift_hard = mean(drift(&hard, &changed, reach));
-        let result = |voxel| doc.boolean_result(folder).expect("result").sample_voxel(voxel);
-        let (ghosts_shown, drift_shown) =
-            (ghosts(&result, reach), mean(drift(&result, &changed, reach)));
-        let shown: Vec<f32> = every_voxel(reach).map(result).collect();
-        doc.bake_boolean(folder).expect("baked");
-        let baked = |voxel| doc.volume(a).expect("the body").sample_voxel(voxel);
-        let ghosts_baked = ghosts(&baked, reach);
-        eprintln!(
-            "voxels within half a voxel of nought and no change of sign within one: \
-             hard {ghosts_hard}, the smooth minimum everywhere {ghosts_before}, \
-             shown {ghosts_shown}, baked {ghosts_baked}; | |grad| - 1 | on the mean where the \
-             smooth minimum changed a voxel: {drift_hard:.3} hard, {drift_before:.3} before, \
-             {drift_shown:.3} now"
-        );
-        assert!(ghosts_before > ghosts_hard, "the fixture shows nothing: {ghosts_before}");
-        assert!(ghosts_shown <= ghosts_hard, "{ghosts_shown} shown against {ghosts_hard} hard");
-        assert!(drift_shown < drift_before, "{drift_shown} against {drift_before}");
-        for (voxel, shown) in every_voxel(reach).zip(&shown) {
-            assert_eq!(baked(voxel).to_bits(), shown.to_bits(), "baked at {voxel}");
         }
     }
 

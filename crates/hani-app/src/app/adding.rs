@@ -1158,7 +1158,7 @@ impl Hani {
                 } else {
                     format!("{:.2} mm", state.blend * voxel_size)
                 })
-                .tip("How far the shape is rounded where it meets the body; what it does not touch is not changed"),
+                .tip("How far the shape is rounded where it meets the body. Shapes nearer each other than this are drawn together, touching or not"),
             )
             .push(
                 crate::ui::number(
