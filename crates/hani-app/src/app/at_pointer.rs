@@ -306,10 +306,23 @@ impl Hani {
 
     /// Whether the pointer is in the middle of something a card would take it
     /// from: a button held down on the view (a stroke, a drag of the gizmo, an
-    /// orbit, a pan), a size or a strength being dragged with S or U, or a
-    /// cut being drawn.
+    /// orbit, a pan), a size or a strength being dragged with S or U, a cut
+    /// being drawn, a Revolve profile being drawn (which keeps its own flag
+    /// and sets no `drag`: `revolve_pressed`), or a finger down (a touch
+    /// gesture keeps its own state, `app/touch.rs`, and a one-finger tool
+    /// stroke sets `drag` but a waiting finger or two fingers do not).
+    ///
+    /// The others looked at and not needed: the measure is two clicks and
+    /// holds nothing between them; a snip is a modal, so Space is inert already;
+    /// the insert turn and a row dragged are with the pointer off the view; the
+    /// gizmo, the group gizmo, the ring cut, a pen stroke, the mask and an insert
+    /// dragged out all set `drag`.
     fn gesture_under_way(&self) -> bool {
-        self.drag.is_some() || self.sizing.is_some() || !self.cut_path.is_empty()
+        self.drag.is_some()
+            || self.sizing.is_some()
+            || !self.cut_path.is_empty()
+            || self.revolve.drawing
+            || self.touches.any()
     }
 
     /// A key press that is Space, for [`Hani::on_key`]. Only bare: with any
@@ -787,5 +800,49 @@ mod tests {
         );
         assert_eq!(status_at(Point::new(60.0, 60.0)), iced::event::Status::Captured, "on its edge");
         assert_eq!(status_at(Point::new(300.0, 200.0)), iced::event::Status::Ignored, "beside it");
+    }
+
+    /// Not while a Revolve profile is being drawn: it keeps its own flag and
+    /// sets no `drag`, so a card that came up took the pointer and the line
+    /// stalled (found by review, by arming Revolve, pressing in the view and
+    /// pressing Space). Nor with a finger down.
+    #[test]
+    fn space_is_inert_while_a_revolve_profile_is_drawn_or_a_finger_is_down() {
+        let mut app = app();
+        update(&mut app, Message::Revolve(crate::message::RevolveMessage::Armed(true)));
+        move_to(&mut app, 300.0, 300.0);
+        app.on_pointer(PointerEvent::Pressed {
+            button: PointerButton::Left,
+            position: Vector::new(300.0, 300.0),
+            size: SIZE,
+        });
+        assert!(app.revolve.drawing, "the fixture is not drawing a profile");
+        assert!(app.drag.is_none(), "Revolve sets no drag, which was the fault");
+        update(&mut app, space());
+        assert!(app.menu.is_none(), "it came up under a Revolve profile");
+        assert!(app.revolve.drawing, "and the line was stalled");
+        app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
+        update(&mut app, space());
+        assert!(app.menu.is_some(), "it did not come up once the line was done");
+
+        // A finger down.
+        let mut touched = self::app();
+        move_to(&mut touched, 300.0, 300.0);
+        touched.on_pointer(PointerEvent::Touch {
+            finger: 1,
+            phase: crate::message::TouchPhase::Down,
+            position: Vector::new(300.0, 300.0),
+            size: SIZE,
+        });
+        update(&mut touched, space());
+        assert!(touched.menu.is_none(), "it came up under a finger");
+        touched.on_pointer(PointerEvent::Touch {
+            finger: 1,
+            phase: crate::message::TouchPhase::Up,
+            position: Vector::new(300.0, 300.0),
+            size: SIZE,
+        });
+        update(&mut touched, space());
+        assert!(touched.menu.is_some(), "it did not come up with the finger lifted");
     }
 }

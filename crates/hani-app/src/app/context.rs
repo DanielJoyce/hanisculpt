@@ -153,7 +153,7 @@ impl Hani {
                 "add.blend",
                 "Soft join",
                 state.blend,
-                0.0..=hani_core::solid::MOST_BLEND,
+                0.0..=super::adding::MOST_BLEND,
                 |voxels| Message::Add(AddMessage::BlendChanged(voxels)),
             )
             .step(0.25)
@@ -162,6 +162,7 @@ impl Hani {
             } else {
                 format!("{:.2} mm", state.blend * voxel_size)
             })
+            .tip(super::adding::SOFT_JOIN_TIP)
             .inline()
             .into(),
             crate::ui::number(

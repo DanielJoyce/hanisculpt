@@ -124,8 +124,9 @@ as `((Body 1 − Hole) + Boss)`.
 
 The chip beside it, a rounded corner, brings up **Soft joins** at the top of
 the Inspector: a number for each row that joins, which rounds where it
-meets the rows above, from none to three voxels. Press the chip again to
-put them away.
+meets the rows above, from none to three voxels. Rows nearer each other
+than that are drawn together whether they touch or not. Press the chip
+again to put them away.
 
 With the Transform tool up, press a folder's row to move, turn or scale
 everything in it at once with the gizmo; press a body's row to go back to
@@ -135,7 +136,8 @@ In Transform, **+**, **−** and **∩** under the list put the active body and
 the body below it into a new combining folder. While you work on a row of
 one, the rows that cut or keep are drawn see-through so you can see and
 sculpt them. A hidden row is left out. **Bake** collapses the folder into
-one body that holds the result; Undo puts it all back. See
+one body that holds the result exactly as it was drawn, soft joins and
+all; Undo puts it all back. See
 `docs/BOOLEANS.md`.
 
 ## Reference pictures and the floor
@@ -196,7 +198,10 @@ folder that combines them (see Boolean groups above), and you can still
 move, turn or scale it with the Transform tool. It is joined into the body
 when you set down the next one or choose another brush, or with Bake. Undo
 after that puts it back to placed. With Ctrl or Alt held the shape is cut
-out of the body instead, and that is done at once.
+out of the body instead, and that is done at once. *Soft join* rounds
+where the shape meets the body, one voxel unless you set it, and draws
+together shapes nearer each other than its width, touching or not: at one
+voxel, only shapes under half a voxel apart.
 
 ## Interface size
 

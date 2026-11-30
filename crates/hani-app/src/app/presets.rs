@@ -207,7 +207,8 @@ impl Preset {
     }
 
     /// An insert brush of the user's own with no models yet, joined
-    /// softly and with its middle on the surface: *New insert brush*. See
+    /// as [`DEFAULT_BLEND`] says and with its middle on the surface: *New
+    /// insert brush*. See
     /// `app/insert_brushes.rs`.
     pub(super) fn insert_brush(name: &str) -> Self {
         Self::adding(name, Setup { blend: DEFAULT_BLEND, ..Setup::plain(Kind::Nothing) })
@@ -799,7 +800,8 @@ pub(super) fn named(name: &str) -> Option<String> {
 pub(super) fn core() -> &'static [Preset] {
     static CORE: LazyLock<Vec<Preset>> = LazyLock::new(|| {
         let nothing = Actions::default();
-        // One of a kind, held this far off the surface and joined softly.
+        // One of a kind, held this far off the surface, joined as
+        // `DEFAULT_BLEND` says.
         let joined =
             |what: Kind, lift: f32| Setup { blend: DEFAULT_BLEND, lift, ..Setup::plain(what) };
         let stamp = |name: &str, picture: BuiltIn| Preset {
@@ -1548,6 +1550,11 @@ mod tests {
         // Which body is a document's, and not a file's to say.
         assert_eq!(read("a = add:Body").add, None);
         assert_eq!(read("a = join:1, lift:1").add, None, "settings alone made a brush that adds");
+        // A line that names no join is joined hard, as it always was, and a
+        // new insert brush is written with the default's.
+        assert_eq!(read("a = add:Ball").add.map(|setup| setup.blend), Some(0.0));
+        let fresh = Preset::insert_brush("New");
+        assert!(fresh.line().contains(&format!("join:{DEFAULT_BLEND}")), "{}", fresh.line());
         // As the five the application used to start with were written.
         let crease = read("a = brush:Draw, size:1.5, strength:0.3, studio:Crease, lazy:12");
         assert_eq!(crease.custom, Some(Actions::CREASE));
