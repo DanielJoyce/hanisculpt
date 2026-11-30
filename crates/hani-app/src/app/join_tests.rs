@@ -103,14 +103,29 @@ fn release_for(app: &Hani, from: Vec2, want: f32, measure: &dyn Fn((Vec3, f32)) 
     Vec2::new(near, from.y)
 }
 
+/// Nearer nought than this, in voxels, a value that goes from outside to
+/// inside is the surface grazing a voxel and no bridge.
+///
+/// A join of one voxel takes a little off a value beside the one surface
+/// wherever the other is within a voxel of it: 0.000025 of a voxel where
+/// the other is 0.99 off (arithmetic: a quarter of the square of a
+/// hundredth). A voxel that happens to hold less than that goes inside.
+/// None did on Linux or Windows; one did on macOS on 2026-11-30, in the
+/// run for pull request 246 (1 mm balls a voxel apart: "1 bridged", and
+/// the edges beside it counted as moved by a whole voxel), where the same
+/// balls are set down a rounding apart. A twentieth of a voxel is far over
+/// the one and far under a bridge, which is solid where the two set down
+/// alone are a quarter of a voxel and more outside.
+const GRAZE: f32 = 0.05;
+
 /// What one pair measures against each ball as if it had been set down
 /// alone, by where the surface crosses the edges between voxels.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 struct Crossings {
     /// Edges the surface crosses, set down alone.
     edges: usize,
-    /// The most a crossing moved, in voxels; a whole voxel where an edge is
-    /// crossed in one and not the other.
+    /// The most a crossing moved, in voxels. Where an edge is crossed in
+    /// one and not the other, as far as the value at its end moved.
     moved: f32,
     /// Voxels outside, set down alone, and solid now: a bridge.
     bridged: usize,
@@ -164,14 +179,19 @@ fn two_balls(blend: Option<f32>, radius: f32, gap: f32) -> (Crossings, Crossings
                 for x in lo.x..=hi.x {
                     let v = IVec3::new(x, y, z);
                     let (was, now) = (alone(v), field(v));
-                    crossings.bridged += usize::from(was >= 0.0 && now < 0.0);
+                    crossings.bridged += usize::from(was >= GRAZE && now < 0.0);
                     for step in [IVec3::X, IVec3::Y, IVec3::Z] {
                         let (was2, now2) = (alone(v + step), field(v + step));
                         let crossed = ((was < 0.0) != (was2 < 0.0), (now < 0.0) != (now2 < 0.0));
                         let moved = match crossed {
                             (false, false) => continue,
                             (true, true) => (now / (now - now2) - was / (was - was2)).abs(),
-                            _ => 1.0,
+                            // Crossed in one and not the other: the surface
+                            // went past an end of the edge. It moved as far
+                            // as that end's value did, which is a distance
+                            // in voxels; a whole voxel only where a value
+                            // changed by one.
+                            _ => (now - was).abs().max((now2 - was2).abs()).min(1.0),
                         };
                         crossings.edges += usize::from(crossed.0);
                         crossings.moved = crossings.moved.max(moved);
