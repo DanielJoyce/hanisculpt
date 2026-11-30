@@ -128,6 +128,23 @@ impl Workspace {
     }
 }
 
+/// The pane of the dock that scrolls: the Library or the Inspector,
+/// whichever tab is forward. One pane, so its place is kept from one tab to
+/// the other.
+const DOCK_PANE: &str = "dock-pane";
+
+/// Bring the head of the dock's pane into view.
+///
+/// For a control that puts something first in the Inspector and brings the
+/// Inspector forward: the pane keeps the place the other tab was scrolled
+/// to, and what was asked for would come up out of sight above it. Seen on
+/// a screen on 2026-11-30: with the brushes scrolled down in Sculpt, the
+/// chip for a folder's soft joins brought the Inspector forward part way
+/// down, and SOFT JOINS was above the pane's top.
+pub(super) fn dock_to_its_head() -> iced::Task<Message> {
+    iced::widget::operation::snap_to(DOCK_PANE, scrollable::RelativeOffset::START)
+}
+
 impl Hani {
     /// Open a workspace, keeping what the one being left had.
     pub(super) fn enter_workspace(&mut self, to: Workspace) -> iced::Task<Message> {
@@ -383,6 +400,7 @@ impl Hani {
                     container(body)
                         .padding(iced::Padding { right: theme::S4, ..iced::Padding::ZERO })
                 )
+                .id(DOCK_PANE)
                 .height(Length::Fill),
                 // The bodies, always: which part a stroke, a coat, a move
                 // or a cut goes to is chosen here in every mode, so it does
