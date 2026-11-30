@@ -450,15 +450,14 @@ impl Hani {
         // because an icon cannot take the button's text colour.
         let control = |name: icon::IconName,
                        tip: &'static str,
-                       style: theme::ButtonStyle,
-                       message: Message| {
-            crate::ui::tip(
-                button(icon::icon(name, theme::ICON_CHROME, theme::TEXT_DIM))
-                    .padding(Padding { top: theme::S1, bottom: theme::S1, left: 7.0, right: 7.0 })
-                    .style(style)
-                    .on_press(message),
-                tip,
-            )
+                       close: bool,
+                       message: Message|
+         -> Element<'static, Message> {
+            let button_of = crate::ui::icon_button(name, tip)
+                .drawing(crate::ui::Drawing::Chrome)
+                .fitted(Padding { top: theme::S1, bottom: theme::S1, left: 7.0, right: 7.0 })
+                .on_press(message);
+            if close { button_of.window_close() } else { button_of.window() }.into()
         };
 
         // The window's own buttons: on the desktop, and in a browser only
@@ -470,24 +469,14 @@ impl Hani {
             row![]
         } else {
             row![
-                control(
-                    icon::IconName::Minimise,
-                    "Minimise",
-                    theme::window_control,
-                    Message::WindowMinimise
-                ),
+                control(icon::IconName::Minimise, "Minimise", false, Message::WindowMinimise),
                 control(
                     icon::IconName::Maximise,
                     "Maximise",
-                    theme::window_control,
+                    false,
                     Message::TitleBarDoubleClicked,
                 ),
-                control(
-                    icon::IconName::Close,
-                    "Close",
-                    theme::window_control_close,
-                    Message::WindowClose
-                ),
+                control(icon::IconName::Close, "Close", true, Message::WindowClose),
             ]
             .spacing(theme::S4)
         };
@@ -1385,14 +1374,13 @@ impl Hani {
         // `tool_toggle` rather than a style and a colour picked side by side:
         // the icon is a canvas drawn at a fixed colour and cannot follow the
         // button's foreground the way text does. See `icon.rs`'s header.
-        let (style, ink) = theme::tool_toggle(self.stats_open);
-        let toggle = crate::ui::tip(
-            button(icon::icon(icon::IconName::Info, theme::ICON_CHROME, ink))
-                .padding(theme::S2)
-                .style(style)
-                .on_press(Message::StatsToggled),
-            "Frame stats",
-        );
+        let toggle: Element<'_, Message> =
+            crate::ui::icon_button(icon::IconName::Info, "Frame stats")
+                .drawing(crate::ui::Drawing::Chrome)
+                .fitted(theme::S2)
+                .lit(self.stats_open)
+                .on_press(Message::StatsToggled)
+                .into();
 
         let mut stacked = column![toggle].spacing(theme::S2);
 
@@ -1488,13 +1476,12 @@ impl Hani {
         // sculpts. The `Button` inside captures, and only inside its own
         // bounds. That is the rule this file records for `mask_card`, applied
         // the other way round -- see [`Self::mask_card`] and [`modal_layer`].
-        let bug = container(crate::ui::tip(
-            button(icon::icon(icon::IconName::Bug, theme::ICON_CHROME, theme::TEXT_DIM))
-                .padding(theme::S2)
-                .style(theme::tool_button)
+        let bug = container(
+            crate::ui::icon_button(icon::IconName::Bug, "Report a bug")
+                .drawing(crate::ui::Drawing::Chrome)
+                .fitted(theme::S2)
                 .on_press(Message::BugReportOpened),
-            "Report a bug",
-        ))
+        )
         .width(Length::Fill)
         .height(Length::Fill)
         .align_x(Alignment::End)
@@ -2383,13 +2370,11 @@ impl Hani {
             row![
                 text("SOLO").size(theme::CAPTION_SIZE).color(theme::ACCENT),
                 text(node.name.as_str()).size(theme::CAPTION_SIZE).color(theme::TEXT_DIM),
-                crate::ui::tip(
-                    button(icon::icon(icon::IconName::Close, theme::ICON_INLINE, theme::TEXT_MUTE))
-                        .padding(theme::PAD_FIELD)
-                        .style(theme::section_heading)
-                        .on_press(Message::SoloExited),
-                    "Leave solo"
-                ),
+                crate::ui::icon_button(icon::IconName::Close, "Leave solo")
+                    .drawing(crate::ui::Drawing::Inline)
+                    .fitted(theme::PAD_FIELD)
+                    .quiet()
+                    .on_press(Message::SoloExited),
             ]
             .align_y(Alignment::Center)
             .spacing(theme::S1)
@@ -2541,23 +2526,18 @@ impl Hani {
         let visible_rows = if self.thumbnails { VISIBLE_ROWS } else { VISIBLE_ROWS_BARE };
 
         let verbs = row![
-            crate::ui::tip(
-                button(icon::icon(icon::IconName::Plus, theme::ICON_INLINE, theme::TEXT_DIM))
-                    .padding(theme::PAD_BUTTON)
-                    .style(if self.adding { theme::tool_button_active } else { theme::tool_button })
-                    .on_press(Message::PrimitiveMenuToggled),
-                "Add a body"
-            ),
-            crate::ui::tip(
-                button(icon::icon(icon::IconName::Trash, theme::ICON_INLINE, theme::TEXT_DIM))
-                    .padding(theme::PAD_BUTTON)
-                    .style(theme::tool_button)
-                    // Greyed rather than refusing on press: the last body cannot go,
-                    // and a button that looks pressable and is not teaches the user
-                    // that the application ignores them.
-                    .on_press_maybe((self.doc.body_count() > 1).then_some(Message::BodyDeleted)),
-                "Delete this body"
-            ),
+            crate::ui::icon_button(icon::IconName::Plus, "Add a body")
+                .drawing(crate::ui::Drawing::Inline)
+                .fitted(theme::PAD_BUTTON)
+                .lit(self.adding)
+                .on_press(Message::PrimitiveMenuToggled),
+            // Greyed rather than refusing on press: the last body cannot go,
+            // and a button that looks pressable and is not teaches the user
+            // that the application ignores them.
+            crate::ui::icon_button(icon::IconName::Trash, "Delete this body")
+                .drawing(crate::ui::Drawing::Inline)
+                .fitted(theme::PAD_BUTTON)
+                .on_press_maybe((self.doc.body_count() > 1).then_some(Message::BodyDeleted)),
             // Always pressable, and REFUSING on press with the count in the
             // status line -- never greyed. Three reasons, in order of weight:
             //
@@ -2577,13 +2557,10 @@ impl Hani {
             // * a greyed button says only "no". The refusal says which ceiling
             //   and how far over it, which is the only form in which any of
             //   this is useful to someone with sixty-four bodies open.
-            crate::ui::tip(
-                button(icon::icon(icon::IconName::Copy, theme::ICON_INLINE, theme::TEXT_DIM))
-                    .padding(theme::PAD_BUTTON)
-                    .style(theme::tool_button)
-                    .on_press(Message::BodyDuplicated),
-                "Duplicate"
-            ),
+            crate::ui::icon_button(icon::IconName::Copy, "Duplicate")
+                .drawing(crate::ui::Drawing::Inline)
+                .fitted(theme::PAD_BUTTON)
+                .on_press(Message::BodyDuplicated),
             // Always pressable and refusing on press, for the three reasons
             // above -- and here the first of them is sharper still. Whether a
             // merge is legal is "is the next row a body at this depth", which
@@ -2591,25 +2568,19 @@ impl Hani {
             // brick map, which is not, and this row is built every frame. Two
             // of merge's outcomes could be greyed for and the third could not,
             // so all three refuse the same way and each says which it is.
-            crate::ui::tip(
-                button(icon::icon(icon::IconName::MergeDown, theme::ICON_INLINE, theme::TEXT_DIM))
-                    .padding(theme::PAD_BUTTON)
-                    .style(theme::tool_button)
-                    .on_press(Message::BodyMergedDown),
-                "Merge into the body below"
-            ),
+            crate::ui::icon_button(icon::IconName::MergeDown, "Merge into the body below")
+                .drawing(crate::ui::Drawing::Inline)
+                .fitted(theme::PAD_BUTTON)
+                .on_press(Message::BodyMergedDown),
             // Always pressable and refusing on press, for the same three
             // reasons. Whether a split would do anything cannot be known
             // without walking every voxel of the body, which is the one thing
             // a row built every frame may never do -- so there is nothing to
             // grey on, and the answer arrives as a card or as a status line.
-            crate::ui::tip(
-                button(icon::icon(icon::IconName::Split, theme::ICON_INLINE, theme::TEXT_DIM))
-                    .padding(theme::PAD_BUTTON)
-                    .style(theme::tool_button)
-                    .on_press(Message::BodySplit),
-                "Split into its separate pieces"
-            ),
+            crate::ui::icon_button(icon::IconName::Split, "Split into its separate pieces")
+                .drawing(crate::ui::Drawing::Inline)
+                .fitted(theme::PAD_BUTTON)
+                .on_press(Message::BodySplit),
         ]
         .spacing(theme::S2);
 
@@ -2792,13 +2763,13 @@ impl Hani {
             } else {
                 icon::IconName::CaretDown
             };
-            line = line.push(crate::ui::tip(
-                button(icon::icon(chevron, theme::ICON_INLINE, theme::TEXT_MUTE))
-                    .padding(0)
-                    .style(theme::section_heading)
+            line = line.push(
+                crate::ui::icon_button(chevron, "Fold or unfold")
+                    .drawing(crate::ui::Drawing::Inline)
+                    .fitted(0.0)
+                    .quiet()
                     .on_press(Message::FolderCollapseToggled(node.id)),
-                "Fold or unfold",
-            ));
+            );
         }
 
         // Whether a folder combines, or how a row joins one that does. See
@@ -2839,13 +2810,13 @@ impl Hani {
                 // collapsed folder can never swallow a body delete -- that is
                 // the ZBrush hour-losing failure made unrepresentable rather
                 // than remembered.
-                .push(crate::ui::tip(
-                    button(icon::icon(icon::IconName::Trash, theme::ICON_INLINE, theme::TEXT_MUTE))
-                        .padding(theme::PAD_CHOICE)
-                        .style(theme::section_heading)
+                .push(
+                    crate::ui::icon_button(icon::IconName::Trash, "Delete this folder")
+                        .drawing(crate::ui::Drawing::Inline)
+                        .fitted(theme::PAD_CHOICE)
+                        .quiet()
                         .on_press(Message::FolderDeleted(node.id)),
-                    "Delete this folder",
-                ));
+                );
         }
 
         // The solo circle, on the active row and on the folders holding it and
@@ -2856,29 +2827,34 @@ impl Hani {
         // also select or rename the row.
         if facts.soloable {
             let ring = if facts.soloed { theme::ACCENT } else { theme::TEXT_MUTE };
-            line = line.push(crate::ui::tip(
-                button(icon::icon(icon::IconName::Solo, theme::ICON_INLINE, ring))
-                    .padding(theme::PAD_CHOICE)
-                    .style(theme::section_heading)
-                    // A toggle, so the way in is also a way out and the button
-                    // never lies about what it will do. Escape and the header
-                    // indicator are the other two.
-                    .on_press(if facts.soloed {
-                        Message::SoloExited
-                    } else {
-                        Message::SoloEntered(node.id)
-                    }),
-                if facts.soloed { "Leave solo" } else { "Solo" },
-            ));
+            line = line.push(
+                crate::ui::icon_button(
+                    icon::IconName::Solo,
+                    if facts.soloed { "Leave solo" } else { "Solo" },
+                )
+                .drawing(crate::ui::Drawing::Inline)
+                .fitted(theme::PAD_CHOICE)
+                .quiet()
+                .ink(ring)
+                // A toggle, so the way in is also a way out and the button
+                // never lies about what it will do. Escape and the header
+                // indicator are the other two.
+                .on_press(if facts.soloed {
+                    Message::SoloExited
+                } else {
+                    Message::SoloEntered(node.id)
+                }),
+            );
         }
 
-        let line = line.push(crate::ui::tip(
-            button(icon::icon(eye, theme::ICON_INLINE, eye_ink))
-                .padding(theme::PAD_CHOICE)
-                .style(theme::section_heading)
+        let line = line.push(
+            crate::ui::icon_button(eye, "Show or hide")
+                .drawing(crate::ui::Drawing::Inline)
+                .fitted(theme::PAD_CHOICE)
+                .quiet()
+                .ink(eye_ink)
                 .on_press(Message::BodyVisibilityToggled(node.id)),
-            "Show or hide",
-        ));
+        );
 
         // Active outranks out-of-scope, and it has to: selecting a row solo is
         // not showing is allowed -- a view mode never vetoes a structural
@@ -3231,33 +3207,16 @@ impl Hani {
 
         let kinds =
             PatternKind::ALL.into_iter().fold(column![].spacing(theme::S1), |assembled, kind| {
-                let (style, ink) = theme::tool_toggle(kind == pattern.kind);
-                assembled.push(crate::ui::tip(
-                    button(
-                        // A container, because a row lays its children out from
-                        // its left edge and a button does not centre `Shrink`
-                        // content -- so neither `row` nor `button` alone can put
-                        // this pair in the middle of a full-width row.
-                        container(
-                            row![
-                                icon::icon(
-                                    icon::IconName::for_pattern(kind),
-                                    theme::ICON_CHROME,
-                                    ink
-                                ),
-                                text(kind.label()).size(theme::LABEL_SIZE),
-                            ]
-                            .spacing(theme::S2)
-                            .align_y(Alignment::Center),
-                        )
-                        .width(Length::Fill)
-                        .align_x(Alignment::Center),
+                assembled.push(
+                    crate::ui::icon_button(
+                        icon::IconName::for_pattern(kind),
+                        super::tips::pattern(kind),
                     )
-                    .width(Length::Fill)
-                    .style(style)
+                    .drawing(crate::ui::Drawing::Chrome)
+                    .label(kind.label())
+                    .lit(kind == pattern.kind)
                     .on_press(Message::PatternChanged(kind)),
-                    super::tips::pattern(kind),
-                ))
+                )
             });
 
         // The size and depth sliders only mean anything once a pattern is

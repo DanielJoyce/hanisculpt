@@ -678,29 +678,29 @@ impl Hani {
             for (offset, paint) in line.iter().enumerate() {
                 let at = line_at * across + offset;
                 let lit = state.chosen == Some(at);
-                let (style, _) = theme::tool_toggle(lit);
                 let title = match at {
                     0..8 => format!("{}  {}", at + 1, paint.title()),
                     _ => paint.title(),
                 };
-                swatches = swatches.push(crate::ui::tip(
-                    button(
-                        image(super::paint_preview::of_paint(
+                // Made at the pixels the interface has: iced stretches a
+                // texture and does not make it again at another size.
+                let pixels = (PICTURE as f32 * self.interface_scale()).ceil() as usize;
+                swatches = swatches.push(
+                    crate::ui::picture_button(
+                        super::paint_preview::of_paint(
                             paint.rgb,
                             paint.kind,
                             paint.is_chrome(),
                             paint.varnish(),
-                            PICTURE,
+                            pixels,
                             self.painting.pooling,
-                        ))
-                        .width(Length::Fixed(PICTURE as f32))
-                        .height(Length::Fixed(PICTURE as f32)),
+                        ),
+                        PICTURE as f32,
+                        title,
                     )
-                    .padding(1)
-                    .style(style)
+                    .lit(lit)
                     .on_press(Message::Rack(RackMessage::Picked(at))),
-                    title,
-                ));
+                );
             }
             grid = grid.push(swatches);
         }
@@ -721,14 +721,16 @@ impl Hani {
             .map(|(at, rack)| RackChoice(at, rack.name.clone()))
             .collect();
         let current = choices.get(state.in_hand).cloned();
-        let icon_button = |name: icon::IconName, tip: &'static str, message: Message| {
-            crate::ui::tip(
-                button(icon::icon(name, theme::ICON_INLINE, theme::TEXT))
-                    .padding(theme::PAD_CHOICE)
-                    .style(theme::tool_button)
-                    .on_press(message),
-                tip,
-            )
+        let icon_button = |name: icon::IconName,
+                           tip: &'static str,
+                           message: Message|
+         -> Element<'static, Message> {
+            crate::ui::icon_button(name, tip)
+                .drawing(crate::ui::Drawing::Inline)
+                .fitted(theme::PAD_CHOICE)
+                .ink(theme::TEXT)
+                .on_press(message)
+                .into()
         };
         let header = row![
             pick_list(choices, current, |choice: RackChoice| Message::Rack(RackMessage::Chosen(
@@ -905,13 +907,11 @@ impl Hani {
                         "Try this paint in the brush"
                     ),
                     text(paint.kind.label()).size(theme::LABEL_SIZE).color(theme::TEXT_MUTE),
-                    crate::ui::tip(
-                        button(icon::icon(icon::IconName::Plus, theme::ICON_INLINE, theme::TEXT))
-                            .padding(theme::PAD_CHOICE)
-                            .style(theme::tool_button)
-                            .on_press(Message::Rack(RackMessage::Added(at))),
-                        "Put on the rack",
-                    ),
+                    crate::ui::icon_button(icon::IconName::Plus, "Put on the rack")
+                        .drawing(crate::ui::Drawing::Inline)
+                        .fitted(theme::PAD_CHOICE)
+                        .ink(theme::TEXT)
+                        .on_press(Message::Rack(RackMessage::Added(at))),
                 ]
                 .spacing(theme::S1)
                 .align_y(Alignment::Center),

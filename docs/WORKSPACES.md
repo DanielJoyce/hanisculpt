@@ -595,3 +595,61 @@ use space bar like zbrush does to bring it up."
   icons, below. The falloff's *Smooth* ran past its button for another
   reason: the card was 210 wide, the falloff choice is laid for 236 on the
   bar, and the card is now that and its padding.
+
+## One component for an icon in a button (2026-11-30, issue 240)
+
+Asked for by the maintainer: "Since we keep having icon buttons with icon
+scaling issues we likely need our own components that will listen to our
+prefs or investigate what ice does."
+
+**What iced does.** It multiplies the whole interface by one factor
+(`Hani::interface_scale`, over the system's), so a size in logical pixels
+follows the interface's size with nothing to do. Text and `canvas` drawings,
+which is every icon, are laid out and drawn at the scaled size and are sharp
+at any of them. An `image` made from pixels of our own is sized in logical
+pixels and so follows, but its texture is made once at a fixed pixel count
+and iced stretches it: the brush swatches (`app/swatch.rs`, 72 by 28 texels,
+kept by preset name for the session) are not made again when the factor
+changes. The viewport's bounds and pointer are in logical pixels. The head
+of `ui.rs` says it at length.
+
+**So the component does not apply the factor.** An icon in the wrong size
+was never a size asked for in the wrong unit; it was a drawing given too
+little room, by a button that kept iced's own padding (10 each side) in a
+width the layout chose. Three times: the hierarchy's buttons, the
+Preferences preview, this card. `ui::icon_button` is where an icon goes into
+a button, with the drawing's size by name (`Drawing`), the shape (a square, a
+row's share, as wide as it is given, the drawing and a padding, with a word
+beside or under), the look, the ink, the hit area and the tip, none of which
+a site can get wrong; `ui::picture_button` is the same for a picture. The
+factor reaches it only for the preview of another size, and then every
+measure takes it (`what_an_icon_button_asks_for_follows_the_factor_in_every_shape`).
+`no_icon_is_drawn_outside_the_component` reads the source and fails an
+`icon::icon(` anywhere but `ui.rs` and `icon.rs`, and a `button(` of an
+image, a canvas or an svg; what it cannot see is in its comment.
+
+**The audit** (every place an icon or a small picture is put in a button, by
+what road it asks for its size, and whether it follows the interface's):
+
+| Where | What | Asked for | Road | Follows |
+|---|---|---|---|---|
+| panel: title bar | minimise, maximise, close | 14 | `icon_button`, chrome, fitted | yes |
+| panel: stats, bug report | info, bug | 14 | `icon_button`, chrome, fitted | yes |
+| panel: bodies verbs | add, delete, duplicate, merge, split | 11 | `icon_button`, inline, fitted | yes |
+| panel: a body's rows | fold, delete a folder, solo, eye | 11 | `icon_button`, inline, quiet | yes |
+| panel: leave solo | close | 11 | `icon_button`, inline, quiet | yes |
+| panel: pattern panel | six patterns with a word | 14 | `icon_button`, chrome, label | yes |
+| panel: the tool card | six patterns | 14 | `icon_button`, across | yes |
+| explode: hierarchy view buttons | explode, solo, see-through | 14 | `icon_button`, square | yes |
+| ui_scale: Preferences preview | the same three, scaled | 14 times the preview's factor | `icon_button`, scale | yes |
+| rail | the tools, with a word under | 18 | `icon_button`, tool, caption | yes |
+| layers | eye; new, duplicate, merge down, delete | 11 | `icon_button`, inline | yes |
+| rack | new, duplicate, delete a rack; remove, put on | 11 | `icon_button`, inline | yes |
+| booleans | the soft joins chip | 11 | `icon_button`, inline, quiet | yes |
+| studio | leave the keys | 11 | `icon_button`, inline, quiet | yes |
+| rack: a swatch of a paint | 22 square picture | 22 | `picture_button`, made at 22 times the factor | yes, and sharp |
+| studio: palette tiles | a picture of a stroke and a name | width of a third of the dock by 24 | `image` inside a tile, not an icon button | size yes, texture no (72 by 28) |
+| insert brushes: models | a picture of a model | 52 by 40, made at 52 by 40 | `image` inside a tile | size yes, texture no |
+| painting, designer | a paint's swatch, not in a button | 28 by 18; 160 square | `image` | size yes, texture no |
+| headings, disclosure (`ui.rs`) | a caret beside a title | 11 | `icon::icon` in `ui.rs` | yes |
+| curve, revolve, measure, snip | canvases, none in a button | logical | `canvas` | yes |

@@ -8,6 +8,44 @@
 //! heading that looked alike and only one of which folded, and buttons in
 //! three text sizes. `docs/WORKSPACES.md` is the design this follows.
 //!
+//! # What iced scales, and what it does not (issue 240, 2026-11-30)
+//!
+//! The whole interface is drawn through one factor, [`crate::app::Hani`]'s
+//! `interface_scale` (`app/ui_scale.rs`), which `main.rs` gives to
+//! `iced::application` and iced multiplies by the system's own. So **a size in
+//! logical pixels follows the interface's size with nothing to do**, and a
+//! site that asks for one cannot be the reason an icon is the wrong size. What
+//! was found, by reading iced 0.14 and the call sites:
+//!
+//! - *Text*: laid out and drawn at the scaled size. Follows.
+//! - *`canvas` drawings*, which is what every icon is (`icon::icon`, a grid of
+//!   24 units drawn as paths): geometry in logical pixels, scaled by the
+//!   renderer, and so sharp at any size. Follows.
+//! - *`image` handles made from pixels of our own* (`app/swatch.rs`,
+//!   `app/brush_pictures.rs`, `app/paint_preview.rs`, `app/insert_turn.rs`):
+//!   the widget's size is in logical pixels and follows, but the texture is
+//!   made once at a fixed pixel count and iced stretches it. `swatch.rs`
+//!   makes 72 by 28 and shows it contained in a height of 24 (about 62 by
+//!   24), and is kept by preset name for the session: it is **not made again
+//!   when the factor changes**, so at 2 it is 72 texels over 124 physical
+//!   pixels, soft and not small. Arithmetic, not a measurement of a screen.
+//!   Not changed here: a picture that is sharp at every size needs the stroke
+//!   rendered again at the factor, which the brush engine does at a cost.
+//! - *`svg`*: not used by the application.
+//! - *The `shader` viewport* and what is drawn over it: the viewport's bounds
+//!   are in logical pixels and the pointer's events too (`widget_local`), and
+//!   the overlay is drawn by the application's own pipeline in physical ones;
+//!   neither is an icon.
+//!
+//! So the one way an icon came to be the wrong size is **the room it was
+//! given, not the size it asked for**: a drawing of 14 inside a button that
+//! still had iced's default padding (5 above and below, 10 each side), with a
+//! width the layout had already chosen. The hierarchy's buttons (2026-11-27),
+//! the Preferences preview (2026-11-28) and the tool's card (2026-11-30) are
+//! the same fault. [`icon_button`] is the one place an icon goes into a
+//! button, and a test (`no_icon_is_drawn_outside_the_component`) fails a
+//! drawing made anywhere else. What it cannot see is in that test.
+//!
 //! # A number
 //!
 //! [`number`] is a label, a field that takes typing and a slider under them.
@@ -167,37 +205,127 @@ pub fn tip<'a>(
     .into()
 }
 
-/// The one way to put an icon in a button.
+/// The one way to put an icon in a button. See the notes at the head of this
+/// file for what iced does and does not scale, and why this is a component.
 ///
-/// Built by [`icon_button`]: the icon, what the button says on hover, and
-/// then what the site needs of it. It has the size of the drawing, the
-/// button's hit area, the ink and the tip in it, so a site can give none of
-/// them wrong. A square of [`theme::HIT`] by default, `across` for a button
-/// that takes the width it is given (a row of equal choices), `dense` for a
-/// row that is short of room, lit with `lit`, and drawn `scale` times the
-/// size the interface is drawn at with `scale`, which is 1 everywhere but in
-/// the preview of another interface size (`app/ui_scale.rs`).
+/// Built by [`icon_button`]: the icon, and what the button says on hover,
+/// which is not optional. Then what the site needs of it, and nothing it
+/// needs can make the drawing smaller than it asked for:
 ///
-/// # Why this is a component and not a style
-///
-/// An icon button was made by hand three times, and went wrong three times
-/// in the same way: the hierarchy's (2026-11-27), the Preferences preview
-/// (2026-11-28) and the tool's card (2026-11-30). In each the drawing was
-/// asked for at its size inside a button that still had iced's default
-/// padding, 5 above and below and 10 each side, so the room left for it was
-/// the button's width less 20. Where the button was 26 wide, as the card's
-/// six were, the drawing of 14 was squeezed into 6 and came out about 8
-/// across (arithmetic; the maintainer's picture of it agrees). Here the
-/// padding is none and the drawing is centred, whatever the size of the
-/// button.
+/// - **Shape.** A square of [`theme::HIT`] by default; [`IconButton::dense`]
+///   for a row short of room; [`IconButton::across`] for a button that takes
+///   the width it is given, [`theme::HIT`] high (a row of equal choices);
+///   [`IconButton::fitted`] for one that is the drawing and a padding, which
+///   is what the hierarchy's rows and the title bar had.
+/// - **Drawing.** [`Drawing`]: the size the icon is asked for, by name, from
+///   `theme.rs`'s table of them.
+/// - **Look.** Lit or not, as the chosen one of a set or a switch that is
+///   on; [`IconButton::quiet`], with no background until the pointer is on
+///   it, for a mark among text; [`IconButton::window`] and
+///   [`IconButton::window_close`] for the title bar's. The ink follows the
+///   look and the lit state (an icon cannot follow the button's foreground
+///   as text does, see `icon.rs`), and [`IconButton::ink`] says another where
+///   the state is the site's own.
+/// - **A word.** [`IconButton::label`] beside the drawing, or
+///   [`IconButton::caption`] under it, for a button that has both.
+/// - **Scale.** [`IconButton::scale`] times the size the interface is drawn
+///   at, which is 1 everywhere but in the preview of another interface size
+///   (`app/ui_scale.rs`). The drawing, the side and the padding all take it.
 pub struct IconButton<'a> {
-    name: IconName,
+    face: Face,
     said_on_hover: std::borrow::Cow<'a, str>,
     lit: bool,
     scale: f32,
-    across: bool,
-    dense: bool,
+    shape: Shape,
+    /// Takes the width it is given, whatever its shape.
+    wide: bool,
+    /// Takes this share of the width of a row.
+    portion: Option<u16>,
+    drawing: Drawing,
+    look: Look,
+    ink: Option<iced::Color>,
+    word: Option<(Word, std::borrow::Cow<'a, str>)>,
     on_press: Option<Message>,
+}
+
+/// What is drawn in it.
+#[derive(Debug, Clone)]
+enum Face {
+    /// An icon, at the size of its [`Drawing`].
+    Icon(IconName),
+    /// A picture of the application's own making (a swatch of a paint), this
+    /// many logical pixels square. It is the caller's to make it at the
+    /// pixels the screen has (`Hani::interface_scale` times the side), as iced
+    /// stretches a texture and does not make it again.
+    Picture(iced::widget::image::Handle, f32),
+}
+
+/// How big the button is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shape {
+    /// A square of this side, before the interface's scale.
+    Square(f32),
+    /// The width it is given, [`theme::HIT`] high.
+    Across,
+    /// The drawing and this padding, before the interface's scale.
+    Fitted(iced::Padding),
+}
+
+/// The size an icon is asked for, by where it is. The values are in
+/// `theme.rs`, in logical pixels, and are the only ones a site can ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drawing {
+    /// Beside a line of text, or in a row of small verbs ([`theme::ICON_INLINE`]).
+    Inline,
+    /// On the window's chrome ([`theme::ICON_CHROME`]).
+    Chrome,
+    /// Standing on its own ([`theme::ICON_BUTTON`]): the default.
+    Button,
+    /// On the rail of tools ([`theme::ICON_TOOL`]).
+    Tool,
+}
+
+impl Drawing {
+    fn px(self) -> f32 {
+        match self {
+            Drawing::Inline => theme::ICON_INLINE,
+            Drawing::Chrome => theme::ICON_CHROME,
+            Drawing::Button => theme::ICON_BUTTON,
+            Drawing::Tool => theme::ICON_TOOL,
+        }
+    }
+}
+
+/// How the button is dressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// A raised button, orange when lit.
+    Tool,
+    /// No background until the pointer is on it; orange when lit.
+    Quiet,
+    /// The title bar's.
+    Window,
+    /// The title bar's close.
+    WindowClose,
+}
+
+/// Where a word goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Word {
+    Beside,
+    Under,
+}
+
+/// The measures of an icon button at the interface size it is asked at, in
+/// the pixels the layout is in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Measures {
+    /// The side of the drawing.
+    pub drawing: f32,
+    /// The side of a square button, or the height of one that is across.
+    pub side: Option<f32>,
+    /// The padding of a fitted one.
+    pub padding: iced::Padding,
 }
 
 /// An icon button: see [`IconButton`].
@@ -206,14 +334,34 @@ pub fn icon_button<'a>(
     said_on_hover: impl Into<std::borrow::Cow<'a, str>>,
 ) -> IconButton<'a> {
     IconButton {
-        name,
+        face: Face::Icon(name),
         said_on_hover: said_on_hover.into(),
         lit: false,
         scale: 1.0,
-        across: false,
-        dense: false,
+        shape: Shape::Square(theme::HIT),
+        wide: false,
+        portion: None,
+        drawing: Drawing::Button,
+        look: Look::Tool,
+        ink: None,
+        word: None,
         on_press: None,
     }
+}
+
+/// A button that is a picture of the application's own making, `side`
+/// logical pixels square, named on hover: a swatch of a paint. The same
+/// component as [`icon_button`], so the shape, the look, the hit area and the
+/// tip are the same; see [`Face::Picture`] for what the picture is.
+pub fn picture_button<'a>(
+    picture: iced::widget::image::Handle,
+    side: f32,
+    said_on_hover: impl Into<std::borrow::Cow<'a, str>>,
+) -> IconButton<'a> {
+    let mut made = icon_button(IconName::Plus, said_on_hover);
+    made.face = Face::Picture(picture, side);
+    made.shape = Shape::Fitted(iced::Padding::new(1.0));
+    made
 }
 
 impl<'a> IconButton<'a> {
@@ -231,13 +379,77 @@ impl<'a> IconButton<'a> {
 
     /// As wide as the room it is given, [`theme::HIT`] high.
     pub fn across(mut self) -> Self {
-        self.across = true;
+        self.shape = Shape::Across;
+        self.wide = true;
         self
     }
 
-    /// A smaller square, for a row that is short of room.
+    /// A smaller square, with the small drawing, for a row short of room.
     pub fn dense(mut self) -> Self {
-        self.dense = true;
+        self.shape = Shape::Square(theme::HIT_DENSE);
+        self.drawing = Drawing::Inline;
+        self
+    }
+
+    /// The drawing and this padding and nothing else: the width is the
+    /// content's, so nothing can squeeze the drawing.
+    pub fn fitted(mut self, padding: impl Into<iced::Padding>) -> Self {
+        self.shape = Shape::Fitted(padding.into());
+        self
+    }
+
+    /// A share of the width of a row, the drawing in the middle of it: for a
+    /// row of buttons some of which have words.
+    pub fn share(mut self, portion: u16) -> Self {
+        self.shape = Shape::Fitted(theme::PAD_CHOICE);
+        self.portion = Some(portion);
+        self
+    }
+
+    /// The size of the drawing, by where it is.
+    pub fn drawing(mut self, drawing: Drawing) -> Self {
+        self.drawing = drawing;
+        self
+    }
+
+    /// No background until the pointer is on it.
+    pub fn quiet(mut self) -> Self {
+        self.look = Look::Quiet;
+        self
+    }
+
+    /// The title bar's own.
+    pub fn window(mut self) -> Self {
+        self.look = Look::Window;
+        self
+    }
+
+    /// The title bar's close.
+    pub fn window_close(mut self) -> Self {
+        self.look = Look::WindowClose;
+        self
+    }
+
+    /// The drawing's ink where the state it shows is the site's own (an eye
+    /// that is dim when the body is not drawn); the look's otherwise.
+    pub fn ink(mut self, ink: iced::Color) -> Self {
+        self.ink = Some(ink);
+        self
+    }
+
+    /// A word beside the drawing. The button takes the width it is given.
+    pub fn label(mut self, word: impl Into<std::borrow::Cow<'a, str>>) -> Self {
+        self.word = Some((Word::Beside, word.into()));
+        self.shape = Shape::Fitted(theme::PAD_BUTTON);
+        self.wide = true;
+        self
+    }
+
+    /// A word under the drawing. The button takes the width it is given.
+    pub fn caption(mut self, word: impl Into<std::borrow::Cow<'a, str>>) -> Self {
+        self.word = Some((Word::Under, word.into()));
+        self.shape = Shape::Fitted(theme::PAD_ICON_BUTTON);
+        self.wide = true;
         self
     }
 
@@ -254,32 +466,92 @@ impl<'a> IconButton<'a> {
         self
     }
 
-    /// The side of the button and the side of the drawing, in the pixels the
-    /// layout is in: what a test holds to the one factor every size is read
-    /// from.
-    pub fn sizes(&self) -> (f32, f32) {
-        let (hit, drawing) = if self.dense {
-            (theme::HIT_DENSE, theme::ICON_INLINE)
-        } else {
-            (theme::HIT, theme::ICON_BUTTON)
+    /// What this asks of the layout, in the pixels it is in: what a test
+    /// holds to the one factor every size is read from.
+    pub fn measures(&self) -> Measures {
+        let scale = self.scale;
+        let (side, padding) = match self.shape {
+            Shape::Square(side) => (Some(side * scale), iced::Padding::ZERO),
+            Shape::Across => (Some(theme::HIT * scale), iced::Padding::ZERO),
+            Shape::Fitted(padding) => (
+                None,
+                iced::Padding {
+                    top: padding.top * scale,
+                    right: padding.right * scale,
+                    bottom: padding.bottom * scale,
+                    left: padding.left * scale,
+                },
+            ),
         };
-        (hit * self.scale, drawing * self.scale)
+        let drawing = match self.face {
+            Face::Icon(_) => self.drawing.px(),
+            Face::Picture(_, side) => side,
+        };
+        Measures { drawing: drawing * scale, side, padding }
+    }
+
+    fn style_and_ink(&self) -> (theme::ButtonStyle, iced::Color) {
+        match (self.look, self.lit) {
+            (Look::Tool, lit) => theme::tool_toggle(lit),
+            (Look::Quiet, true) => theme::tool_toggle(true),
+            (Look::Quiet, false) => (theme::section_heading, theme::TEXT_MUTE),
+            (Look::Window, _) => (theme::window_control, theme::TEXT_DIM),
+            (Look::WindowClose, _) => (theme::window_control_close, theme::TEXT_DIM),
+        }
     }
 }
 
 impl<'a> From<IconButton<'a>> for Element<'a, Message> {
     fn from(this: IconButton<'a>) -> Self {
-        let (hit, drawing) = this.sizes();
-        let (style, ink) = theme::tool_toggle(this.lit);
-        tip(
-            button(container(icon::icon(this.name, drawing, ink)).center(Length::Fill))
-                .padding(0)
-                .width(if this.across { Length::Fill } else { Length::Fixed(hit) })
-                .height(Length::Fixed(hit))
-                .style(style)
-                .on_press_maybe(this.on_press),
-            this.said_on_hover,
-        )
+        let measures = this.measures();
+        let (style, ink) = this.style_and_ink();
+        let ink = this.ink.unwrap_or(ink);
+        let drawing: Element<'a, Message> = match this.face {
+            Face::Icon(name) => icon::icon(name, measures.drawing, ink),
+            Face::Picture(handle, _) => iced::widget::image(handle)
+                .width(Length::Fixed(measures.drawing))
+                .height(Length::Fixed(measures.drawing))
+                .into(),
+        };
+        let content: Element<'a, Message> = match this.word {
+            None => match this.shape {
+                Shape::Fitted(_) if this.portion.is_some() => {
+                    container(drawing).center_x(Length::Fill).into()
+                }
+                Shape::Fitted(_) => drawing,
+                Shape::Square(_) | Shape::Across => container(drawing).center(Length::Fill).into(),
+            },
+            Some((Word::Beside, word)) => container(
+                row![drawing, text(word).size(theme::LABEL_SIZE)]
+                    .spacing(theme::S2 * this.scale)
+                    .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .align_x(Alignment::Center)
+            .into(),
+            Some((Word::Under, word)) => column![drawing, text(word).size(theme::CAPTION_SIZE)]
+                .width(Length::Fill)
+                .spacing(0)
+                .align_x(Alignment::Center)
+                .into(),
+        };
+        let pressed = button(content).padding(measures.padding).style(style);
+        let pressed = match this.shape {
+            // The content's height, so a word is never cut.
+            Shape::Fitted(_) if this.portion.is_some() => {
+                pressed.width(Length::FillPortion(this.portion.unwrap_or(1)))
+            }
+            Shape::Fitted(_) if this.wide => pressed.width(Length::Fill),
+            Shape::Fitted(_) => pressed,
+            Shape::Across => {
+                pressed.width(Length::Fill).height(Length::Fixed(measures.side.unwrap_or_default()))
+            }
+            Shape::Square(_) => {
+                let side = Length::Fixed(measures.side.unwrap_or_default());
+                pressed.width(side).height(side)
+            }
+        };
+        tip(pressed.on_press_maybe(this.on_press), this.said_on_hover)
     }
 }
 
@@ -567,6 +839,137 @@ mod tests {
         assert!(untipped.is_empty(), "buttons with no tip:\n{}", untipped.join("\n"));
     }
 
+    /// **No icon is drawn outside the component** (issue 240, the third report
+    /// of an icon the wrong size, and the maintainer's word: "we likely need
+    /// our own components"). Read from the source, as
+    /// `every_button_says_what_it_does_on_hover` is: outside this file, the
+    /// icon module's own and the tests, there is no call of `icon::icon(` (the
+    /// one function that draws an icon), and no `button(` whose first
+    /// argument is a picture or a canvas (`image(`, `canvas(`, `svg(`).
+    ///
+    /// What it cannot see: a picture made in one place and handed to
+    /// `button(face)` from a variable, which is how the palette's tiles and
+    /// the insert brushes' models are made (a tile with a picture and a
+    /// caption is not an icon button, and its size is in logical pixels, so it
+    /// follows the interface; its texture does not, see the head of this
+    /// file); an icon drawn by building `IconProgram` by some other road
+    /// (nothing outside `icon.rs` can name it); a canvas that is not in a
+    /// button; and an icon button given a wrong `Drawing` for where it is. And
+    /// the headings, which are made here with a caret and a title, are not
+    /// icon buttons and are left to this file.
+    #[test]
+    fn no_icon_is_drawn_outside_the_component() {
+        fn rust_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("the source directory reads") {
+                let path = entry.expect("an entry reads").path();
+                if path.is_dir() {
+                    rust_files(&path, found);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    found.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let mut by_hand = Vec::new();
+        for path in
+            files.iter().filter(|path| !path.ends_with("ui.rs") && !path.ends_with("icon.rs"))
+        {
+            let source = std::fs::read_to_string(path).expect("a source file reads");
+            // As it is on Linux, and the code and not its tests.
+            let source = source.replace("\r\n", "\n");
+            let code = source.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
+            for found in made_by_hand(code) {
+                by_hand.push(format!("{}: {found}", path.display()));
+            }
+        }
+        assert!(
+            by_hand.is_empty(),
+            "an icon or a picture put in a button by hand; use `ui::icon_button`:\n{}",
+            by_hand.join("\n")
+        );
+    }
+
+    /// What the scan looks for: the one function that draws an icon, and a
+    /// button whose first argument is a picture or a canvas.
+    fn made_by_hand(code: &str) -> Vec<&'static str> {
+        let code: String = code
+            .lines()
+            .map(|line| line.split("//").next().unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let squeezed: String = code.split_whitespace().collect();
+        let mut found = Vec::new();
+        for needle in [
+            "icon::icon(",
+            "button(image(",
+            "button(iced::widget::image(",
+            "button(canvas(",
+            "button(iced::widget::canvas(",
+            "button(svg(",
+            "button(iced::widget::svg(",
+        ] {
+            for (at, _) in squeezed.match_indices(needle) {
+                // A name that merely ends in it (`my_icon::icon(`).
+                let before = squeezed[..at].chars().next_back();
+                if !before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                    found.push(needle);
+                }
+            }
+        }
+        found
+    }
+
+    /// The scan finds what it is for: a button made as the hierarchy's was,
+    /// by hand, however it is spread over lines; and not a comment, a name
+    /// that only ends the same way, or the component itself.
+    #[test]
+    fn the_scan_for_hand_made_icons_finds_one() {
+        let by_hand = "crate::ui::tip(\n    button(\n        icon::icon(name, 14.0, ink)\n    ).padding(3), \"x\")";
+        assert_eq!(made_by_hand(by_hand), ["icon::icon("]);
+        assert_eq!(
+            made_by_hand("let a = button(\n  iced::widget::image(h)).width(2);"),
+            ["button(iced::widget::image("]
+        );
+        assert!(
+            made_by_hand("// button(icon::icon(a, 1.0, c))\nlet b = my_icon::icon(x);").is_empty()
+        );
+        assert!(made_by_hand("crate::ui::icon_button(IconName::Plus, \"New\").into()").is_empty());
+    }
+
+    /// Changing the interface's size changes nothing an icon button asks for
+    /// in logical pixels: iced multiplies the whole interface by the one
+    /// factor (`Hani::interface_scale`), so a button that asked for its own
+    /// would be counted twice. The factor reaches the component only where it
+    /// is told (the preview of another size), and then everything it asks for
+    /// takes it, in every shape.
+    #[test]
+    fn what_an_icon_button_asks_for_follows_the_factor_in_every_shape() {
+        let shapes = |scale: f32| {
+            vec![
+                icon_button(IconName::Plus, "x").scale(scale),
+                icon_button(IconName::Plus, "x").scale(scale).dense(),
+                icon_button(IconName::Plus, "x").scale(scale).across(),
+                icon_button(IconName::Plus, "x").scale(scale).fitted(theme::PAD_BUTTON),
+                icon_button(IconName::Plus, "x").scale(scale).label("Word"),
+                icon_button(IconName::Plus, "x").scale(scale).caption("Word"),
+                icon_button(IconName::Plus, "x").scale(scale).share(2),
+                icon_button(IconName::Plus, "x").scale(scale).drawing(Drawing::Tool),
+                picture_button(iced::widget::image::Handle::from_rgba(1, 1, vec![0; 4]), 22.0, "x")
+                    .scale(scale),
+            ]
+        };
+        for scale in [0.75_f32, 1.5, 2.0] {
+            for (at_scale, at_one) in shapes(scale).into_iter().zip(shapes(1.0)) {
+                let (scaled, one) = (at_scale.measures(), at_one.measures());
+                assert!((scaled.drawing - one.drawing * scale).abs() < 1e-4);
+                assert_eq!(scaled.side.map(|side| side / scale), one.side);
+                assert!((scaled.padding.left - one.padding.left * scale).abs() < 1e-4);
+                assert!((scaled.padding.top - one.padding.top * scale).abs() < 1e-4);
+            }
+        }
+    }
+
     /// An icon button leaves its drawing room, at every size and in every
     /// shape, and follows the one factor it is given. The card's six
     /// patterns were a drawing of 14 in 6 pixels of room: a share of a row
@@ -579,7 +982,8 @@ mod tests {
                 if dense {
                     button_of = button_of.dense();
                 }
-                let (hit, drawing) = button_of.sizes();
+                let measures = button_of.measures();
+                let (hit, drawing) = (measures.side.unwrap_or_default(), measures.drawing);
                 let (hit_1, drawing_1) = if dense {
                     (theme::HIT_DENSE, theme::ICON_INLINE)
                 } else {

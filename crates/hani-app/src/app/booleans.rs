@@ -271,17 +271,15 @@ impl Hani {
                 return Some(combine);
             }
             let up = self.joins_shown() == Some(node.id);
-            let joins = crate::ui::tip(
-                button(icon::icon(
-                    icon::IconName::Fillet,
-                    theme::ICON_INLINE,
-                    if up { theme::TEXT } else { theme::TEXT_DIM },
-                ))
-                .padding(iced::Padding { top: 1.0, bottom: 1.0, left: 3.0, right: 3.0 })
-                .style(if up { theme::tool_button_active } else { theme::section_heading })
-                .on_press(Message::Boolean(BooleanMessage::Joins(node.id))),
+            let joins = crate::ui::icon_button(
+                icon::IconName::Fillet,
                 "The soft joins of this folder's rows",
-            );
+            )
+            .drawing(crate::ui::Drawing::Inline)
+            .fitted(iced::Padding { top: 1.0, bottom: 1.0, left: 3.0, right: 3.0 })
+            .quiet()
+            .lit(up)
+            .on_press(Message::Boolean(BooleanMessage::Joins(node.id)));
             return Some(row![combine, joins].spacing(2).align_y(iced::Alignment::Center).into());
         }
         let parent = self.doc.combining_parent(node.id)?;

@@ -1302,17 +1302,14 @@ impl Hani {
                         .size(theme::LABEL_SIZE)
                         .color(theme::TEXT_DIM)
                         .width(Length::Fill),
-                    crate::ui::tip(
-                        button(crate::icon::icon(
-                            crate::icon::IconName::Close,
-                            theme::ICON_INLINE,
-                            theme::TEXT_MUTE
-                        ))
-                        .padding(theme::PAD_CHOICE)
-                        .style(theme::section_heading)
-                        .on_press(Message::KeyMenuClosed),
+                    crate::ui::icon_button(
+                        crate::icon::IconName::Close,
                         "Leave the keys as they are",
-                    ),
+                    )
+                    .drawing(crate::ui::Drawing::Inline)
+                    .fitted(theme::PAD_CHOICE)
+                    .quiet()
+                    .on_press(Message::KeyMenuClosed),
                 ]
                 .align_y(iced::Alignment::Center),
                 keys,
