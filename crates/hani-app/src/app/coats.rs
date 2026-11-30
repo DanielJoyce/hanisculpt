@@ -131,6 +131,9 @@ impl Hani {
             CoatsMessage::VarnishCoat => {
                 let finish = coats.varnish;
                 self.apply_coat("varnish", move |volume| volume.varnish_coat(finish));
+                // The coat's layer is active: the varnish is in hand, as a
+                // Varnish layer chosen puts it (`PaintingState::varnish`).
+                self.painting.varnish = self.on_a_varnish_layer();
             }
             CoatsMessage::Spongechop => {
                 // A new speckle each time it is pressed, so two spongechops

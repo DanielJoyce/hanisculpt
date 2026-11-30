@@ -52,9 +52,28 @@ const SOFT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=0.5;
 struct Gesture {
     pressed: Vec2,
     dab: Dab,
+    /// Whether it stamps a varnish's finish on the Varnish layer, and not
+    /// a colour on a decal layer ([`Hani::stamps_a_finish`]).
+    finish: bool,
     /// What is drawn of it until it is laid: triangles on the surface, each
     /// with its colour.
     preview: Vec<([glam::Vec3; 3], [f32; 4])>,
+}
+
+/// What a stamp of a finish is drawn in while it is dragged: a pale sheen,
+/// and not the finish's code, which as a colour is near black.
+const FINISH_SHOWN: [u8; 3] = [226, 232, 238];
+
+/// The dab as it is drawn while dragged: a finish's stamp in
+/// [`FINISH_SHOWN`].
+fn shown(dab: Dab, finish: bool) -> Dab {
+    match dab.stamp {
+        Some(pigment) if finish => Dab {
+            stamp: Some(hani_core::paint::stroke::Pigment { colour: FINISH_SHOWN, ..pigment }),
+            ..dab
+        },
+        _ => dab,
+    }
 }
 
 /// How many cells across the preview's grid is.
@@ -269,6 +288,16 @@ impl Hani {
         Task::none()
     }
 
+    /// Whether a stamp now stamps the varnish in hand's finish, on the
+    /// active Varnish layer: the varnish is in hand, its layer active, and
+    /// the brush not erasing.
+    pub(super) fn stamps_a_finish(&self) -> bool {
+        self.painting.decal.as_stamp
+            && self.painting.varnish
+            && self.on_a_varnish_layer()
+            && self.painting.mode != crate::message::PaintMode::Erase
+    }
+
     /// Whether a drag of the paint brush is a decal's.
     pub(super) fn dabbing(&self) -> bool {
         self.touch.kind == PaintTouch::Decal
@@ -288,8 +317,20 @@ impl Hani {
                 (ray - along * ray.dot(along)).normalize_or_zero()
             };
             let (right, up) = (across(Vec2::new(10.0, 0.0)), across(Vec2::new(0.0, -10.0)));
-            let stamp =
-                self.painting.decal.as_stamp.then(|| self.pigment(hani_core::BrushDirection::Add));
+            // A stamp is in the colour in hand, on a decal layer of its own;
+            // with a varnish in hand on its Varnish layer, the varnish's
+            // finish in the picture's shape on that layer: a gloss stencil
+            // on a matte model. Until the review of issue 240 the stamp
+            // took what a stroke on the active layer lays, which on a
+            // Varnish layer is the finish's code, and laid it as a colour
+            // on a new decal layer: a near-black stamp.
+            let finish = self.stamps_a_finish();
+            let add = hani_core::BrushDirection::Add;
+            let stamp = self
+                .painting
+                .decal
+                .as_stamp
+                .then(|| if finish { self.pigment(add) } else { self.painting.pigment(add) });
             let dab = Dab {
                 at,
                 along,
@@ -300,8 +341,8 @@ impl Hani {
                 soft: self.painting.decal.soft,
                 stamp,
             };
-            let preview = self.decal_preview(&dab);
-            self.painting.decal.gesture = Some(Gesture { pressed: pixel, dab, preview });
+            let preview = self.decal_preview(&shown(dab, finish));
+            self.painting.decal.gesture = Some(Gesture { pressed: pixel, dab, finish, preview });
             self.refresh_overlay();
             return;
         }
@@ -321,7 +362,7 @@ impl Hani {
             turn: (-pulled.y).atan2(pulled.x),
             ..gesture.dab
         };
-        let preview = self.decal_preview(&dab);
+        let preview = self.decal_preview(&shown(dab, gesture.finish));
         self.painting.decal.gesture = Some(Gesture { dab, preview, ..gesture });
         self.refresh_overlay();
     }
@@ -333,14 +374,15 @@ impl Hani {
         let Some(gesture) = self.painting.decal.gesture.as_ref() else {
             return;
         };
-        let dab = gesture.dab;
+        let (dab, finish) = (gesture.dab, gesture.finish);
         #[cfg(test)]
         {
             self.painting.decal.last_size = dab.size;
         }
         let held = self.painting.decal.held().clone();
         let before = self.before_the_dab();
-        let mut made = self.decal_layer();
+        // A finish goes on the Varnish layer it was taken on.
+        let mut made = !finish && self.decal_layer();
         // In its slots, each on its layer, unless it is a stamp or has
         // none: see `app/decal_slots.rs`. The layers before the stroke, so
         // that it records them.
@@ -464,9 +506,11 @@ impl Hani {
     /// layer is not a decal's own, being where its metallic slots go (see
     /// `app/decal_slots.rs`). Its entry waits for the dab's.
     fn decal_layer(&mut self) -> bool {
+        use hani_core::paint::layers::Blend;
         let layers = self.doc.active_volume().layers();
         let active = layers.metas()[layers.active()].clone();
-        if active.name.starts_with("Decal") && !active.metal {
+        // A Varnish layer holds finishes, never a decal's colours.
+        if active.name.starts_with("Decal") && !active.metal && active.blend != Blend::Varnish {
             return false;
         }
         let name = self.painting.decal.held().name.clone();

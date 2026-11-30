@@ -241,6 +241,7 @@ mod tests {
         all.extend(hani_core::deform::DeformKind::ALL.map(deform));
         all.extend(hani_core::deform::Axis::ALL.map(deform_axis));
         all.extend(hani_core::paint::Finish::ALL.map(finish));
+        all.extend(crate::paint_index::Kind::ALL.map(crate::paint_index::Kind::tip));
         for tip in all {
             assert!(!tip.is_empty() && tip.len() <= 80, "{tip:?}");
             assert!(!tip.contains('\u{2014}') && !tip.contains('\n'), "{tip:?}");

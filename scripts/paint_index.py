@@ -11,8 +11,9 @@ It prints the count of each kind.
 With an out.tsv, it writes the index the application ships,
 assets/paints/index.tsv: one paint a line, brand, line, name, code, hex,
 kind and flags, tab separated, sorted. The flags are `a` for a paint made
-for the airbrush, `s` for a spray, and `D`, `B` or `L` for the dark, base
-and light of a Foundry triad. The kinds in `scripts/paint_overrides.tsv`
+for the airbrush, `s` for a spray, `D`, `B` or `L` for the dark, base and
+light of a Foundry triad, and for a varnish the finish it dries to, `g`
+gloss, `t` satin or `m` matte. The kinds in `scripts/paint_overrides.tsv`
 (brand, line, name, kind) win over the rules.
 
 The tables are https://github.com/Arcturus5404/miniature-paints (MIT).
@@ -53,13 +54,20 @@ METAL_NAME=r'\b(pearl|glitter|glittering|chameleon|gold|golden|silver|steel|iron
 NOT_METAL=re.compile(r'pearl skin|glittering green|steel legion|ironjawz|gold(en)? (yellow|ochre|brown)|yellow ochre|golden (skin|blonde|brown|fur)|iron oxide|silver ?(grey|gray)', re.I)
 WASH_NAME=r'\b(wash|washes|quickshade)\b'
 CONTRAST_NAME=r'\b(contrast|speedpaint)\b'
+# A varnish is told by its name, whatever line it is sold in (AK sells
+# theirs in a primer line, Army Painter one in its washes): "Varnished Wood"
+# is a colour, and the word must be "varnish". Added for issue 240, where a
+# gloss varnish from the rack went on as white paint.
+VARNISH_NAME=r'\bvarnish\b'
 def kind(r):
     if r['brand'] in REFERENCE: return "reference"
     s=r['set'].lower(); n=r['name']
     for pat,k in SET_RULES:
-        if re.search(pat,s): 
+        if re.search(pat,s):
             base=k; break
     else: base="paint"
+    if re.search(VARNISH_NAME,n,re.I):
+        return base+"+varnish" if base in ("air","spray") else "varnish"
     if base in ("paint","air","dry","spray"):
         if re.search(METAL_NAME,n,re.I) and not NOT_METAL.search(n): return "metallic" if base=="paint" else base+"+metallic"
         if re.search(WASH_NAME,n,re.I): return "wash"
@@ -78,20 +86,36 @@ if os.path.exists(OVERRIDES):
     table={}
     for l in open(OVERRIDES):
         if l.startswith('#') or not l.strip(): continue
-        b,st,n,k=l.rstrip('\n').split('\t')
-        table[(b,st,n)]=k
+        # brand, line, name, kind, and for a varnish its finish if its
+        # name does not say it (a clear coat called only "Clear").
+        parts=l.rstrip('\n').split('\t')
+        b,st,n,k=parts[:4]
+        table[(b,st,n)]=(k,parts[4] if len(parts)>4 else '')
     for r in rows:
-        k=table.get((r['brand'],r['set'],r['name']))
-        if k: r['kind']=k; overridden+=1
+        k,f=table.get((r['brand'],r['set'],r['name']),('',''))
+        if k: r['kind']=k; r['finish']=f; overridden+=1
 print(overridden,'kinds overridden')
 c=collections.Counter(r['kind'] for r in rows)
 print(sum(c.values()),'rows;',len(BAD),'without a colour;',sum(r['shifted'] for r in rows),'with shifted columns'); 
 for k,v in c.most_common(): print(f"{k:16}{v}")
+# The finish a varnish dries to, by the overrides' fifth column, or by its
+# name: `g` gloss, `t` satin (a semi-gloss or semi-matt too), `m` matte. Citadel's are named for neither: 'Ardcoat is their gloss,
+# Stormshield their satin, Lahmian Medium their matte. A varnish whose name
+# says none (Munitorum Varnish) is taken as satin, the middle.
+def finish(r):
+    if r.get('finish'): return r['finish']
+    n=r['name'].lower()
+    # Half way, before gloss and matte: a semi-gloss or a semi-matt is a satin.
+    if re.search(r"semi[- ]?(gloss|matt)|satin",n): return 't'
+    if re.search(r"gloss|ardcoat",n): return 'g'
+    if re.search(r"\bmatt|\bmatte|\bflat|anti-shine|dull|lahmian",n): return 'm'
+    return 't'
 def flags(r):
     f=''
     if r['kind'].startswith('air') or r['kind'].endswith('air'): f+='a'
     if r['kind'].startswith('spray'): f+='s'
     if r['role']: f+={'shade':'D','base':'B','light':'L'}[r['role']]
+    if r['kind'].endswith('varnish'): f+=finish(r)
     return f
 def plain_kind(k):
     # "air+metallic" is a metallic made for the airbrush: the flag says air.

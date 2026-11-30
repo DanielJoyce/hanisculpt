@@ -3818,6 +3818,11 @@ enum Coat {
     Paint([u8; 3]),
     Varnished([u8; 3], hani_core::paint::Finish),
     Metal([u8; 3], hani_core::paint::Finish),
+    /// Unpainted, and varnished: the bare material under a clear coat.
+    Clear(hani_core::paint::Finish),
+    /// Paint at a coverage, 0..=255, over the bare material, and a clear
+    /// coat over all if one is given.
+    Part([u8; 3], u8, Option<hani_core::paint::Finish>),
 }
 
 /// `volume` with `coat` on every voxel of it.
@@ -3834,6 +3839,17 @@ fn coated(mut volume: Volume, coat: Coat) -> Volume {
             all(&mut volume, [r, g, b, 255]);
             volume.add_layer("Varnish", Blend::Varnish).expect("room");
             all(&mut volume, [finish.code(), 0, 0, 255]);
+        }
+        Coat::Clear(finish) => {
+            volume.add_layer("Varnish", Blend::Varnish).expect("room");
+            all(&mut volume, [finish.code(), 0, 0, 255]);
+        }
+        Coat::Part([r, g, b], coverage, finish) => {
+            all(&mut volume, [r, g, b, coverage]);
+            if let Some(finish) = finish {
+                volume.add_layer("Varnish", Blend::Varnish).expect("room");
+                all(&mut volume, [finish.code(), 0, 0, 255]);
+            }
         }
         Coat::Metal([r, g, b], finish) => {
             volume.add_layer("Metal", Blend::Normal).expect("room");
@@ -4176,6 +4192,226 @@ fn a_gloss_highlight_is_tighter_and_brighter_than_a_matte_one() {
     assert!(gloss_peak > matte_peak + 30.0, "gloss {gloss_peak}, matte {matte_peak}");
     assert!(gloss_area * 4 < matte_area, "gloss over {gloss_area} pixels, matte {matte_area}");
     assert!(satin_peak > matte_peak && satin_peak < gloss_peak);
+}
+
+/// A varnish over a bare material, unpainted (issue 240, found in review:
+/// varnished bare pewter went black, and on main it went from 106 to 26
+/// under matte). The shader draws each material under each coat as the
+/// Rust model does, and a metal keeps its lightness: within a twentieth
+/// under satin and gloss, and three twentieths under matte, which dulls
+/// its highlight. Measured on bare pewter: 124.7 bare, matte 114.0, satin
+/// 124.6, gloss 120.6.
+#[test]
+fn a_varnish_over_a_bare_material_is_drawn_as_the_twin_and_keeps_a_metal() {
+    use hani_core::paint::Finish;
+    use hani_core::paint::finish::FinishAmounts;
+    use hani_gpu::lights::{Material, Rig, shade};
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("no usable wgpu adapter, skipping the bare varnish test");
+        return;
+    };
+    let toward = turned(20.0);
+    let camera = looking(toward, Vec3::ZERO, MODEL_RADIUS * 3.0);
+    let eye = toward.normalize() * MODEL_RADIUS * 3.0;
+    let points = on_the_smooth_ball(camera.1, eye);
+    for material in Material::ALL {
+        let block = hani_gpu::LightBlock::new(&Rig::default(), material);
+        let mut means = Vec::new();
+        for finish in [None, Some(Finish::Matte), Some(Finish::Satin), Some(Finish::Gloss)] {
+            let coat = finish.map_or(Coat::Bare, Coat::Clear);
+            let frame = lit_frame(&mut harness, coated(smooth_ball(), coat), camera, block, false);
+            let bare = material.surface();
+            let surface = match finish {
+                // The roughness as the vertex carries it, a byte.
+                Some(finish) => {
+                    let amounts = FinishAmounts::from_bytes(FinishAmounts::pure(finish).to_bytes());
+                    bare.finished(bare.key, amounts)
+                }
+                None => bare,
+            };
+            let mut close = 0;
+            let mut total = 0.0;
+            for (x, y, point) in &points {
+                let world = point.normalize();
+                let normal = camera.0.transform_vector3(world).normalize();
+                let wanted = shade(&block, camera.0, &surface, normal, world, normal, 0.0);
+                let wanted = hani_core::paint::srgb(wanted.to_array());
+                let got = pixel(&frame, *x, *y);
+                close += usize::from((0..3).all(|c| wanted[c].abs_diff(got[c]) <= 3));
+                total += pixel_luma(&frame, *x, *y);
+            }
+            let mean = total / points.len() as f32;
+            eprintln!(
+                "{} under {}: {close} of {} pixels the twin's, mean lightness {mean:.1}",
+                material.label(),
+                finish.map_or("nothing", Finish::label),
+                points.len()
+            );
+            assert!(
+                close * 100 >= points.len() * 97,
+                "{}: {close} of {}",
+                material.label(),
+                points.len()
+            );
+            means.push(mean);
+        }
+        if material.surface().metal >= 1.0 {
+            // A matte takes the highlight off, which from this side is a
+            // tenth of the light; satin and gloss keep it.
+            for (coated, least) in means[1..].iter().zip([0.85, 0.95, 0.95]) {
+                assert!(*coated >= means[0] * least, "{}: {means:?}", material.label());
+            }
+        }
+    }
+}
+
+/// Paint feathered onto a bare metal and varnished is drawn as the Rust
+/// model draws it ([`hani_gpu::lights::painted_shade`]), and lies between
+/// the varnished metal and the varnished paint (found in review of issue
+/// 240: red at three tenths over pewter under a matte coat was darker than
+/// either). Red over pewter at three tenths and eight tenths, under no
+/// coat and each finish.
+#[test]
+fn paint_feathered_onto_a_metal_is_drawn_as_the_twin_and_lies_between() {
+    use hani_core::paint::Finish;
+    use hani_core::paint::finish::FinishAmounts;
+    use hani_gpu::lights::{Material, Rig, Surface, painted_shade};
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("no usable wgpu adapter, skipping the feathered paint test");
+        return;
+    };
+    let toward = turned(20.0);
+    let camera = looking(toward, Vec3::ZERO, MODEL_RADIUS * 3.0);
+    let eye = toward.normalize() * MODEL_RADIUS * 3.0;
+    let points = on_the_smooth_ball(camera.1, eye);
+    let block = hani_gpu::LightBlock::new(&Rig::default(), Material::Pewter);
+    let red = [120, 20, 20];
+    let paint = Vec3::from(hani_core::paint::linear(red));
+    for finish in [None, Some(Finish::Matte), Some(Finish::Satin), Some(Finish::Gloss)] {
+        let (mut base, mut top) = (block.surface(), Surface::paint(paint));
+        if let Some(finish) = finish {
+            let amounts = FinishAmounts::from_bytes(FinishAmounts::pure(finish).to_bytes());
+            (base, top) = (base.finished(paint, amounts), top.finished(paint, amounts));
+        }
+        let mut means = Vec::new();
+        for coverage in [0u8, 77, 204, 255] {
+            let coat = Coat::Part(red, coverage, finish);
+            let frame = lit_frame(&mut harness, coated(smooth_ball(), coat), camera, block, false);
+            let share = f32::from(coverage) / 255.0;
+            let (mut close, mut total) = (0, 0.0);
+            for (x, y, point) in &points {
+                let world = point.normalize();
+                let normal = camera.0.transform_vector3(world).normalize();
+                let wanted =
+                    painted_shade(&block, camera.0, &base, &top, share, normal, world, normal, 0.0);
+                let wanted = hani_core::paint::srgb(wanted.to_array());
+                let got = pixel(&frame, *x, *y);
+                close += usize::from((0..3).all(|c| wanted[c].abs_diff(got[c]) <= 3));
+                total += pixel_luma(&frame, *x, *y);
+            }
+            let mean = total / points.len() as f32;
+            eprintln!(
+                "red at {coverage} over pewter under {}: {close} of {} pixels the twin's, \
+                 mean lightness {mean:.1}",
+                finish.map_or("nothing", Finish::label),
+                points.len()
+            );
+            assert!(close * 100 >= points.len() * 97, "{close} of {}", points.len());
+            means.push(mean);
+        }
+        let (high, low) = (means[0].max(means[3]), means[0].min(means[3]));
+        for (at, mean) in means.iter().enumerate() {
+            assert!(*mean <= high + 2.0 && *mean >= low - 2.0, "{finish:?}: {means:?} at {at}");
+        }
+        assert!(means.windows(2).all(|pair| pair[1] <= pair[0] + 2.0), "{finish:?}: {means:?}");
+    }
+}
+
+/// A varnish goes on clear (issue 240: "Applying varnish via settings
+/// should go on clear and not have milky or white coloring"): over a dark
+/// paint, a near black, a mid blue and a light grey, a whole coat or half
+/// of one changes the ball's mean lightness and its mean colourfulness
+/// (the brightest channel less the dimmest) by little: matte by at most
+/// two levels of 255 (it takes the paint's own coloured sheen away),
+/// satin five, gloss eleven, by its highlight and its reflection of the
+/// sky over the ball's upper half. Before the coat was clear, a matte
+/// coat over the near black took its mean from 16.1 to 35.6 and over the
+/// dark red its colourfulness from 88.3 to 71.1 (measured on the GTX 1650
+/// Ti): a white haze.
+#[test]
+fn a_varnish_lays_no_haze_over_paint() {
+    use hani_core::paint::Finish;
+    use hani_core::paint::layers::LayerMeta;
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("no usable wgpu adapter, skipping the clear varnish test");
+        return;
+    };
+    let camera = looking(turned(0.0), Vec3::ZERO, MODEL_RADIUS * 3.0);
+    let eye = turned(0.0).normalize() * MODEL_RADIUS * 3.0;
+    let points = on_the_smooth_ball(camera.1, eye);
+    // The ball's lower half, which faces the ground: away from the
+    // highlight and from the sky a gloss reflects, so what a coat does
+    // there is a veil or nothing.
+    let below: Vec<(u32, u32, Vec3)> =
+        points.iter().copied().filter(|(_, _, point)| point.y < -MODEL_RADIUS * 0.2).collect();
+    let mean_of = |frame: &[u8], points: &[(u32, u32, Vec3)]| {
+        let (mut luma, mut colourful) = (0.0, 0.0);
+        for (x, y, _) in points {
+            let [r, g, b] = pixel(frame, *x, *y).map(f32::from);
+            luma += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            colourful += r.max(g).max(b) - r.min(g).min(b);
+        }
+        (luma / points.len() as f32, colourful / points.len() as f32)
+    };
+    let mean = |frame: &[u8]| mean_of(frame, &points);
+    for colour in [[20, 20, 22], [120, 20, 20], [40, 60, 130], [200, 200, 196]] {
+        let bare = lit_frame(
+            &mut harness,
+            coated(smooth_ball(), Coat::Paint(colour)),
+            camera,
+            hani_gpu::LightBlock::default(),
+            false,
+        );
+        let (luma, colourful) = mean(&bare);
+        let (luma_below, colourful_below) = mean_of(&bare, &below);
+        for (finish, most) in [(Finish::Matte, 2.0), (Finish::Satin, 5.0), (Finish::Gloss, 11.0)] {
+            for opacity in [1.0, 0.5] {
+                let mut volume = coated(smooth_ball(), Coat::Varnished(colour, finish));
+                let meta = volume.layers().metas()[1].clone();
+                volume.set_layer_meta(1, LayerMeta { opacity, ..meta });
+                let frame =
+                    lit_frame(&mut harness, volume, camera, hani_gpu::LightBlock::default(), false);
+                dump(&format!("clear-{colour:?}-{finish}-{opacity}"), &frame);
+                let (coat_luma, coat_colourful) = mean(&frame);
+                let (coat_below, coat_colourful_below) = mean_of(&frame, &below);
+                eprintln!(
+                    "{colour:?} under {finish} at {opacity}: lightness {luma:.1} to \
+                     {coat_luma:.1}, colourfulness {colourful:.1} to {coat_colourful:.1}; \
+                     the lower half {luma_below:.1} to {coat_below:.1} and \
+                     {colourful_below:.1} to {coat_colourful_below:.1}"
+                );
+                // No veil. Under matte and satin the lower half is as it
+                // was to two levels. A gloss is a mirror and shows the dim
+                // ground there: 4.3 levels over near black, 3.5 over the dark red,
+                // measured, against its highlight and sky above.
+                let veil = if finish == Finish::Gloss { 4.5 } else { 2.0 };
+                assert!(
+                    (coat_below - luma_below).abs() <= veil
+                        && (coat_colourful_below - colourful_below).abs() <= veil,
+                    "{colour:?} under {finish} at {opacity}: a veil over the lower half"
+                );
+                assert!(
+                    coat_luma - luma <= most,
+                    "{colour:?} under {finish} at {opacity}: {luma:.1} went to {coat_luma:.1}"
+                );
+                assert!(
+                    colourful - coat_colourful <= most,
+                    "{colour:?} under {finish} at {opacity}: its colour went from \
+                     {colourful:.1} to {coat_colourful:.1}"
+                );
+            }
+        }
+    }
 }
 
 /// Where a light fixed in the world lands stays on the same part of the
