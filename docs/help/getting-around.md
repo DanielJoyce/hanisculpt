@@ -132,7 +132,8 @@ In Transform, **+**, **−** and **∩** under the list put the active body and
 the body below it into a new combining folder. While you work on a row of
 one, the rows that cut or keep are drawn see-through so you can see and
 sculpt them. A hidden row is left out. **Bake** collapses the folder into
-one body that holds the result; Undo puts it all back. See
+one body that holds the result exactly as it was drawn, soft joins and
+all; Undo puts it all back. See
 `docs/BOOLEANS.md`.
 
 ## Reference pictures and the floor

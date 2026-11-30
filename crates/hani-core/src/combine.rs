@@ -33,7 +33,6 @@ use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE};
 use crate::undo::Change;
 use crate::volume::Volume;
 
-mod distances;
 #[cfg(test)]
 mod fold_tests;
 
@@ -156,7 +155,8 @@ impl BoolOp {
     /// bulge toward each other. Found by the maintainer on 2026-11-29
     /// (issue 240), "like the other meshes have a force field. Doesn't even
     /// have to touch", of the insert brush, whose join was soft unless
-    /// asked otherwise; it is hard now unless asked (`app/adding.rs`). A
+    /// asked otherwise; it is one voxel now unless asked (`app/adding.rs`),
+    /// which bridges only shapes under half a voxel apart. A
     /// join that rounds only where two surfaces cross was built and
     /// measured, and was not good enough to ship: the history of pull
     /// request 246 has it, and the ticket filed from it what it found.
@@ -679,43 +679,18 @@ impl Document {
             return Err(BakeRefusal::Empty);
         }
         let mut changes = Vec::new();
-        let mut moved = FxHashMap::default();
-        let base = self.collapse(folder, &mut changes, &mut moved);
-        // The soft joins' distances put back, once, when every row of every
-        // folder is in: put back after each, a later row joined to the
-        // solved values and not to what the folder showed, and the bake
-        // left three voxels of a four-row folder on the other side.
-        if let Some(base) = base
-            && !moved.is_empty()
-            && let Some(volume) = self.volume_mut(base)
-        {
-            volume.begin_stroke();
-            let mut moved: Vec<_> = moved.into_iter().collect();
-            moved.sort_unstable_by_key(|(coord, _)| *coord);
-            distances::put_back(volume, &moved);
-            if let Some(edit) = volume.end_stroke().filter(|edit| !edit.is_empty()) {
-                changes.push(Change::Bricks { body: base, edit });
-            }
-        }
+        self.collapse(folder, &mut changes);
         Ok(changes)
     }
 
     /// Collapse one folder into its first body, recursing into folders
     /// among its children first, and record every change.
-    ///
-    /// How far each voxel a soft join moved is gathered in `moved`, the most
-    /// over every join, for the bake to make distances of.
-    fn collapse(
-        &mut self,
-        folder: NodeId,
-        changes: &mut Vec<Change>,
-        moved: &mut FxHashMap<BrickCoord, Box<[f32; BRICK_VOXELS]>>,
-    ) -> Option<NodeId> {
+    fn collapse(&mut self, folder: NodeId, changes: &mut Vec<Change>) -> Option<NodeId> {
         let combines = self.combines(folder);
         for child in self.children_of(folder) {
             if self.node(child).is_some_and(|node| !node.is_body()) {
                 // An empty folder is dropped; it adds nothing.
-                if self.collapse(child, changes, moved).is_none()
+                if self.collapse(child, changes).is_none()
                     && let Some(at) = self.index_of(child)
                 {
                     let node = self.remove(at);
@@ -745,13 +720,11 @@ impl Document {
                 match op {
                     BoolOp::Add if soft <= 0.0 => drop(into.union_from(from)),
                     BoolOp::Add => {
-                        distances::gather(moved, into.combine_from(from, op, soft));
+                        into.combine_from(from, op, soft);
                         into.union_colour_from(from);
                         into.union_paint_from(from);
                     }
-                    BoolOp::Cut | BoolOp::Keep => {
-                        distances::gather(moved, into.combine_from(from, op, soft));
-                    }
+                    BoolOp::Cut | BoolOp::Keep => into.combine_from(from, op, soft),
                 }
             }
             removed.push(Change::NodeRemoved { at, node: Box::new(node) });
@@ -789,22 +762,14 @@ impl Volume {
     /// lattice, recording for undo. The colour and the mask are left as
     /// they are: a cut face is bare.
     ///
-    /// **A soft join is made a distance again.** A smooth minimum leaves
-    /// values lowered where no surface is, and gradients off one; once a
-    /// soft join is baked they would stay in the body for every brush to
-    /// read. So the voxels it moved are given their distance to the surface
-    /// it made (`combine/distances.rs`), in proportion to how far it moved
-    /// them, and no sign changes: handed back here, how far each voxel was
-    /// moved, for [`Document::bake_boolean`] to do once every row is in.
-    /// Not for a join of a voxel or narrower ([`distances::SOLVED_OVER`]).
-    /// What the folder showed is the soft join before this; the bake has
-    /// the same surface and its distances.
-    pub(crate) fn combine_from(
-        &mut self,
-        other: &Volume,
-        op: BoolOp,
-        soft: f32,
-    ) -> Vec<(BrickCoord, Box<[f32; BRICK_VOXELS]>)> {
+    /// **A soft join is baked as the folder showed it**, to the bit: the
+    /// same [`BoolOp::apply_soft`] at each voxel, and nothing after it. Its
+    /// values are the smooth minimum's, not distances, beside the crease.
+    /// Making them distances again was built and taken out (pull request
+    /// 246, and `docs/BOOLEANS.md`): it either turned the mesher's normals
+    /// at the bake or left the values as they were, and cost several times
+    /// the bake.
+    pub(crate) fn combine_from(&mut self, other: &Volume, op: BoolOp, soft: f32) {
         debug_assert!(self.is_recording(), "an unbracketed boolean records nothing");
         let coords: Vec<BrickCoord> = match op {
             // Where the cutter has no brick it is all outside, and cuts
@@ -820,14 +785,7 @@ impl Volume {
             // shape added to one corner of it.
             BoolOp::Add => other.brick_coords().collect(),
         };
-        let mut moved: Vec<(BrickCoord, Box<[f32; BRICK_VOXELS]>)> = Vec::new();
         for coord in coords {
-            if soft > distances::SOLVED_OVER
-                && let Some(by) =
-                    distances::moved_by(self.brick(coord), other.brick(coord), op, soft)
-            {
-                moved.push((coord, by));
-            }
             let mut tile = match self.brick(coord) {
                 None => Tile::Uniform(OUTSIDE),
                 Some(Brick::Uniform(value)) => Tile::Uniform(*value),
@@ -845,7 +803,6 @@ impl Volume {
             }
             self.mark_dirty_voxel_range(coord.origin(), coord.max_voxel());
         }
-        moved
     }
 }
 
@@ -1085,33 +1042,12 @@ mod tests {
                         if near(voxel) {
                             changed +=
                                 usize::from(baked.sample_voxel(voxel) != big.sample_voxel(voxel));
-                            // Beside it the bake has the surface the folder
-                            // showed: every voxel on the same side, and every
-                            // voxel with a neighbour on the other side, the
-                            // ends of the edges the mesher puts the surface
-                            // on, to the bit. The rest are distances again
-                            // (`combine/distances.rs`), which the folder's
-                            // smooth minimum is not, so not the bits there.
-                            let baked_here = baked.sample_voxel(voxel);
+                            // Beside it the bake is what the folder showed.
                             assert_eq!(
-                                baked_here < 0.0,
-                                shown_here < 0.0,
+                                baked.sample_voxel(voxel).to_bits(),
+                                shown_here.to_bits(),
                                 "{op:?} baked beside it at {voxel}"
                             );
-                            let beside =
-                                [IVec3::X, -IVec3::X, IVec3::Y, -IVec3::Y, IVec3::Z, -IVec3::Z]
-                                    .iter()
-                                    .any(|step| {
-                                        (baked.sample_voxel(voxel + *step) < 0.0)
-                                            != (baked_here < 0.0)
-                                    });
-                            if beside {
-                                assert_eq!(
-                                    baked_here.to_bits(),
-                                    shown_here.to_bits(),
-                                    "{op:?} at the surface beside it at {voxel}"
-                                );
-                            }
                             continue;
                         }
                         looked += 1;

@@ -1272,65 +1272,62 @@ The charts drawn on the final tree match round two's to the pixel
 (`balls`, `flats`, `folds` and `thin`: 0 pixels differ, by ImageMagick's
 `compare -metric AE`).
 
-### Boolean folders: the fold on every core, and a soft join's distances when baked (2026-11-29, issue 240)
+### Boolean folders: the fold on every core, and the bake as main's (2026-11-30, issue 240)
 
 Timed with `cargo run --release -p hani-core --example soft_join_costs`
 (written by the review of pull request 246), the same file on
-`origin/main` and on this tree, taken in turn, twice; the maintainer's
-i7-10850H (12 threads) shared with other agents' builds, load average 14
-to 19. A 30 mm figure at 0.1 mm with a 4 mm or a 10 mm ball half sunk in
-it, and a 16 by 16 mm plate set flat on a block, each in a folder joined
-softly by 3 voxels: "a move" is the folder brought up to date after the
-shape is moved (the gizmo's release), "a dab" a 1 mm lump on the body at
-the crease.
+`origin/main` and on this tree, taken in turn; the maintainer's
+i7-10850H (12 threads) shared with other agents' builds. A 30 mm figure
+at 0.1 mm with a 4 mm or a 10 mm ball half sunk in it, and a 16 by 16 mm
+plate set flat on a block, each in a folder joined hard, by one voxel
+and by three: "a move" is the folder brought up to date after the shape
+is moved (the gizmo's release), "a dab" a 1 mm lump on the body at the
+crease. The bake is timed nine times, on the clock and on the cores (the
+time every thread of the process spent on one,
+`/proc/self/task/*/schedstat`, which other work on the machine moves
+less), after 50 ms for the worker threads of the fold to go to sleep.
 
-| Soft 3 voxels | Main | This tree |
-|---|---|---|
-| 4 mm ball: a move | 35.3, 27.6 ms | 12.8, 10.9 ms |
-| 4 mm ball: a dab | 3.3, 2.8 ms | 2.5, 1.3 ms |
-| 4 mm ball: baked | 23.4, 32.4 ms | 68.2, 59.6 ms |
-| 10 mm ball: a move | 198.6, 111.9 ms | 70.4, 40.6 ms |
-| 10 mm ball: baked | 141.9, 78.1 ms | 361.2, 157.0 ms |
-| Flush plate: a move | 100.3, 63.0 ms | 38.8, 15.6 ms |
-| Flush plate: baked | 41.4, 20.5 ms | 116.0, 98.3 ms |
+**A move** is faster: the bricks a change touches are worked out on every
+core, where they were one at a time (`refresh_booleans`). Medians of
+five, three rounds, load 17 to 25, soft one voxel: the 4 mm ball 7.4 to
+29.5 ms against 31.0 to 50.0 on main, the 10 mm ball 36.5 to 84.8
+against 59.2 to 202.5, the plate 20.8 to 45.2 against 32.4 to 221.5.
 
-- **A move** is faster: the bricks a change touches are worked out on
-  every core, where they were one at a time (`refresh_booleans`).
-- **A bake** of a soft join of three voxels is two to five times dearer:
-  every voxel the join moved is solved for its distance again
-  (`combine/distances.rs`), and on a plate set flush the smooth minimum
-  moves the whole face. A hard bake is as it was. It is paid once, when
-  the folder is joined.
+**A bake** runs main's code: the bake works out the same smooth minimum
+at each voxel and nothing after it, so it is what the folder shows to
+the bit. Medians of nine on the cores, a round each, and the least of
+27, the same three rounds:
 
-**At the default of one voxel** (from 2026-11-29; the second review set
-the budget: an insert at the new default bakes in no more time than an
-insert at the old default of three voxels on main). With the solve it
-did not: two rounds, each the median of three bakes, load 28 to 31, 99
-to 121 ms against 46 to 49 for the 4 mm ball, 208 to 213 against 71 to
-92 for the plate. A join of one voxel or narrower is now
-baked as shown, unsolved (`distances::SOLVED_OVER`), the work of main's
-bake. On the clock the two could not be told apart at a load of 20 to
-50 on 12 threads, so the example also reads the time every thread of
-the process spent on a core (`/proc/self/task/*/schedstat`), less moved
-by other work. Three rounds, main and this tree in turn, nine bakes
-each, load 44 to 49, the medians of each round:
-
-| On the cores | Main, 3 voxels | This tree, 1 voxel | This tree, 3 voxels |
+| On the cores | Main | This tree | Least, main / this |
 |---|---|---|---|
-| 4 mm ball | 26.6, 26.4, 25.1 ms | 26.3, 25.9, 19.0 ms | 100.3, 99.2, 104.3 ms |
-| 10 mm ball | 141.4, 148.4, 150.8 ms | 148.4, 149.1, 142.5 ms | 444.8, 437.6, 431.7 ms |
-| Flush plate | 47.6, 43.5, 44.1 ms | 40.7, 43.5, 47.8 ms | 345.3, 337.4, 328.5 ms |
+| 4 mm ball, 1 voxel | 20.4, 21.8, 24.3 ms | 9.9, 16.4, 26.7 ms | 9.2 / 9.5 ms |
+| 4 mm ball, 3 voxels | 9.2, 16.8, 27.7 | 15.3, 24.0, 19.7 | 8.9 / 9.4 |
+| 10 mm ball, 1 voxel | 49.4, 138.8, 139.2 | 53.8, 150.6, 140.9 | 48.7 / 49.8 |
+| 10 mm ball, 3 voxels | 49.6, 60.0, 142.4 | 69.1, 128.0, 151.7 | 47.8 / 50.1 |
+| Flush plate, 1 voxel | 26.3, 25.6, 43.3 | 34.9, 42.9, 45.4 | 14.8 / 23.4 |
+| Flush plate, 3 voxels | 15.3, 25.7, 40.8 | 27.2, 41.2, 40.6 | 14.8 / 24.2 |
 
-The least of the 27: 21.1 against 16.5 ms, 138.5 against 122.1, 37.6
-against 34.5. The budget is met. A soft join asked for, three voxels,
-still costs three to eight times main's on the cores; the plate's solve
-runs on every core, so on the clock it is less (221 to 275 ms least and
-median in one round).
+The balls bake in main's time. The plate bakes dearer after the parallel
+fold: with the fold made one brick at a time again (a build for the
+measurement, not kept) its bake on the cores was main's, medians 33.0
+and 34.4 ms against 32.8 and 34.1 at one voxel and 32.9 and 34.2 against
+33.1 and 32.8 at three (two rounds, load 16 to 22). So it is what the
+fold on every core leaves behind it, not the bake's own work; why was
+not found (where the worker threads put the memory they used is a
+guess). It is paid once a set-down, against a move two to four times
+cheaper.
 
-A soft join that rounds only where two surfaces cross was built first and
-not shipped, partly for cost: measured with the same file, a dab near the
-crease of the 4 mm ball 27.5 ms against 2.1 on main, its bake 28.2 against
-9.6 (the history of pull request 246 has both forms of it).
+**What was tried at the bake and taken out.** A soft join's voxels
+solved for their distance to the surface at the bake, so that the body
+held distances after it. It cost three to eight times main's bake on
+the cores (with the voxels beside the surface held: 99 to 102 ms
+against 25 to 27 for the 4 mm ball, 445 to 460 against 146 to 151 for
+the 10 mm, 345 to 354 against 44 to 45 for the plate; the third review's
+runs) and either turned the mesher's normals or left the values as they
+were (`docs/BOOLEANS.md`). And before it, a soft join that rounds only
+where two surfaces cross: a dab near the crease of the 4 mm ball 27.5 ms
+against 2.1 on main, its bake 28.2 against 9.6 (the history of pull
+request 246 has every form of it).
 
 ## The renderer: looked at, and not built
 

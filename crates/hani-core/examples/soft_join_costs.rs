@@ -106,6 +106,9 @@ fn run(name: &str, make: &dyn Fn() -> (Volume, Volume), moved: &dyn Fn(f32) -> V
         for _ in 0..9 {
             let (base, shape) = make();
             let (mut doc, folder, _, _) = placed(base, shape, blend);
+            // Worker threads that have just folded spin a while before they
+            // sleep, and would be counted on the cores against the bake.
+            std::thread::sleep(std::time::Duration::from_millis(50));
             let (started, cores) = (Instant::now(), on_cores());
             doc.bake_boolean(folder).expect("baked");
             bakes.push(ms(started));
