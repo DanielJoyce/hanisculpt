@@ -80,7 +80,7 @@ was built and what was measured.
 | The rolling ball: pooling, drybrush and sponge | **Done**, 2026-11-28 (section 15.9, "Built, 2026-11-28: the rolling ball"). Found by the maintainer: "The pooling / wash effect still doesn't work well. Maybe AO is not a good proxy and we need something else? The dry brush barely works at all. And the larger the sponge the less it should get into crevices" | A glaze, a wash and a contrast pool by how deep a point lies under a ball of the *Pooling reach* (now a radius in millimetres) rolled over the surface, and thin where it is convex at the ball's size: folds fill, a fine line goes dark by its depth, a crest stays pale, a flat between fine lines stays a flat. A drybrush catches what is convex at the size of a ball half its own, so a large brush finds broad crests a small one does not, on forms of any thickness. A sponge is that ball: a large one stays out of a crevice a small one paints. The previews and the paint pictures read the same. A wash put together is about three times faster and a sculpt stamp under one twice as fast; the first read of a ball and the end of a stroke that changed the shape pay for it (`PERFORMANCE.md`). Round two (convexity for what stands up, a depth that runs on across cells, built only where read) and round three (one flood a read, worked out off the window's thread: a first stamp laid about 0.1 s after asking, the whole body ready in about 0.45 s, the end of a sculpt stroke 1 ms): see the section. Not done: a frame that puts a waiting wash together again takes up to 20 ms, against 5; in a browser the relief is worked out on the window's thread; the tangent planes' error on tight curves |
 | The library, stage one | **Done**, 2026-11-28, stage one of issue 215: [`LIBRARY.md`](LIBRARY.md). Asked for by the maintainer: "We need a bitmap/vector displacement/insert brush librar(ies) that is shared by all sorts of brushes ( where it makes sense ). The current bitmaps become part of the library. We could store hashes for easy de-duping." | Pictures and maps of your own are kept in one library (`app/library.rs`), each a file named by the SHA-256 of its bytes, with a plain text index of names, kinds and tags. The same picture or map taken in twice is one item, listed once, and every name it was taken in under finds it. What was in `brush-pictures` and `maps` is taken in at the start, those folders left as they are, and every name a brush file used goes on finding its picture or map. Not done: decals (stage 2), the one picker (stage 3), brush files naming an item by hash (stage 4), shapes (stage 5), the sponge and drybrush taking a height (stage 6); renaming and removing are not reached from the interface; the old folders are not removed |
 | Insert brushes hold several models | **Done**, 2026-11-28, issue 218, with stage five of the library ([`LIBRARY.md`](LIBRARY.md), "Stage 5"). Asked for by the maintainer: "Insert brushes should support multiple models per brush with the user able to select which model is the current item being inserted. All the current insertable models then go into a 'simple shapes' insert brush. Users can create a new insert brush group and then add models to it and supply a nane such as 'Gears' or 'bolts' or whatever." | `app/insert_brushes.rs`, `app/models.rs`. An insert brush is a brush on the palette holding a named group of models, one in hand, chosen from a row of their pictures in ADD and in the palette under the pointer; choosing another is not a change of the brush. *Simple shapes* holds the five shapes, which stopped being five buttons (Knob, a ball held off, went with them; a key a user put on one of the six picks Simple shapes with that shape in hand, and a brush file naming one takes up the five with it in hand). *New insert brush* under *+ Add a brush*, then *Add body* (the active body's shape, no paint, no mask), *Add file…* (OBJ, STL, 3MF, HaniSculpt), *Remove*, and the name of the one in hand. Its file: `add:Models, model:<name>, …, hand:<name>`. A model is kept as its exemplar, byte for byte, in the library, made ready from it on first use and, for a mesh, made again from it at the size it is set down at, so it does not wear; what was made is a cache in memory. Refused over 64 MiB a mesh, 256 MiB a body, from measurements. Found on the way and fixed in the core: a body lent smaller than it was kept lowered the body's outer band over its whole box (`Join::join_slab` now leaves the body where the solid's distance is only "at least"). Not done: a model is made ready on the thread that draws; a group handed to somebody does not take its models; nothing removes a model from the library; stepping through models from the keyboard |
-| Smooth that reaches, and Smooth all over | **Done**, 2026-11-29, section 19. Asked for by the maintainer: "Also smooth doesn't seem strong enough. And there should be a 'smooth' transformation that is a button you can click to apply smoothing to the current object at some strength, repeatedly." | `brush/reach.rs`, `app/smooth_body.rs`. A big or strong Smooth stamp also moves the surface toward a copy of it smoothed over half the strength times the radius: at 0.8 a bump a third of the brush's width is halved in one or two passes where it took 3 to 47, and a ball rounds off less for the detail taken. *Smooth* and *Strength* at the foot of DEFORM smooth the whole body a click at a time, off the window's thread, one undo a click. Round two (2026-11-30) brought the cost down (runs of four, a copy kept for three stamps, a blur of only the cells read) and, from an offscreen picture, scales a stamp's moves where they were cut off, which had sunk knobs whole into a ball. Not done: the 95th percentile of an 8 mm Smooth stroke at 0.0625 mm is 1.54 times main's against a budget of 1.25 (`docs/PERFORMANCE.md`); not seen on a screen by a person; the strength of the button is not kept |
+| Smooth that reaches, and Smooth all over | **Done**, 2026-11-29, section 19. Asked for by the maintainer: "Also smooth doesn't seem strong enough. And there should be a 'smooth' transformation that is a button you can click to apply smoothing to the current object at some strength, repeatedly." | `brush/reach.rs`, `app/smooth_body.rs`. A big or strong Smooth stamp also moves the surface toward a copy of it smoothed over half the strength times the radius: at 0.8 a bump a third of the brush's width is halved in one or two passes where it took 3 to 47, and a ball rounds off less for the detail taken. *Smooth* and *Strength* at the foot of DEFORM smooth the whole body a click at a time, off the window's thread, one undo a click. Round two (2026-11-30) brought the cost down (runs of four, a copy kept for three stamps, a blur of only the cells read) and, from an offscreen picture, scales a stamp's moves where they were cut off, which had sunk knobs whole into a ball. Round three (19.5): the six-neighbour blend kept under the wider move, so knobs round off rather than sinking as pucks (the sharpest bend along a knob falls every pass); the reach 0.6 of strength times radius from 1.9 voxels, so the default 3 mm Smooth at 0.4 on 0.25 mm halves a 10-voxel bump in 5 passes (main 24) and 0.1 is main's brush; Shift at the Smooth brush's strength; the next copy made a part a stamp. Not done: the ball, 3 mm and 8-events marks are not met now that the default reaches (`docs/PERFORMANCE.md`); not seen on a screen by a person; the strength of the button is not kept |
 | The insert brush joins by one voxel unless asked | **Done**, 2026-11-29, issue 240. Found by the maintainer: "When using the insert brush to insert something next to something else ( the regular brush that modifies an existing object ), the inserted mesh will become distorted by any already inserted meshes near them, like the other meshes have a force field. Doesn't even have to touch." | The design is under *Soft joins* in [`BOOLEANS.md`](BOOLEANS.md). The cause: a shape placed in Sculpt was joined with a soft join of 3 voxels unless asked otherwise, and a soft join is the smooth minimum of the two values at each voxel, which draws together shapes nearer than its width whether they touch or not: measured through the pointer, two balls a voxel apart were bridged (18 voxels at 1 mm, 56 at 4 mm). It was made nought; a hard crease is drawn with a dark fringe (issue 251), and the maintainer: "One voxel is fine for smooth". So `DEFAULT_BLEND` is one voxel, for the brush, the insert brushes that come with the application and a new insert brush (written with `join:1`); a brush file that names no join reads as none, as it always has; a brush or group kept with `join:3` keeps it. A join of one voxel leaves a surface a voxel or more from the other shape where it is and bridges only gaps under half a voxel (arithmetic). Measured through the pointer against each ball as if set down alone (`app/join_tests.rs`), balls of 1 to 4 mm: a crossing on an edge between voxels moved by up to 0.117 of a voxel a voxel apart, 0.006 two apart, none four and eight apart, nothing bridged, the mesher reading voxels up to a voxel off the surface; 0.25 and 0.4 of a voxel apart, bridged. The old three voxels bridged 18 to 56 voxels a voxel apart and 3 to 4 two apart. The two *Soft join* numbers share one tooltip and one range, to three voxels. A folder is baked as it is shown, to the bit, at every width, as on main: a soft join's values beside the crease are the smooth minimum's and not distances (on two balls at seven gaps, 30 values within half a voxel of nought with no surface beside them hard, 33 by one voxel, 62 by three, the same shown and baked); pull request 248 has the paint and the ring read the surface from the mesher's crossings instead. A nested folder is baked by its own row: it was baked as an add whatever its chip said (1563 voxels apart, 387 in sign, for a soft cut; the same on main). A plain folder in a combining one is drawn as the hard union the bake makes of it. A folder's bricks are refolded on every core (`examples/soft_join_costs.rs`). Tried and not shipped, in the history of pull request 246, each with its numbers under *Soft joins* in BOOLEANS.md: a join weighted by where two shapes meet (a dab near a crease 59.3 ms against 2.1); the same licensed by the faces a meeting sees (still bridged balls of 1 to 1.5 mm a voxel apart, their own crease with the body 1.6 voxels from the neighbour; a dab 13 times dearer); a soft join solved for its distances at the bake, holding the voxels beside the surface (normals turned by up to 36 degrees on a thin wall) or the corners of every cell it crosses (the values left as they were), three to eight times main's bake on the cores either way. The bake runs main's code; on the cores the balls bake in main's time (least of 27, 9.5 against 9.2 ms for the 4 mm ball, 49.8 against 48.7 for the 10 mm), and the plate set flush dearer after the parallel fold (23.4 against 14.8), its bake main's when the fold is made sequential; a move is two to four times cheaper (`docs/PERFORMANCE.md`). Not done: a soft join wider than a voxel that rounds its crease and leaves a neighbour alone, and a field that is a distance again after one without the shading changing (a ticket); brushes and groups kept with `join:3` are not changed and still draw their neighbours together, since nothing tells a chosen 3 from the old default, and are the user's to set by hand; not seen on a screen |
 | Performance | **Under way**, since 2026-11-24. Not a milestone of this plan: its tickets, its measurements and what each change did are in [`PERFORMANCE.md`](PERFORMANCE.md) | Two lines of phase timings behind the Info toggle, and a stroke that can be recorded and replayed for a table of what it cost |
 
@@ -4324,11 +4324,13 @@ the model.
 
 ### 19.2 What a stamp does now
 
-`brush/reach.rs`. A stamp of Smooth whose reach, half the strength times
-the pressure times the radius, is past 2.5 voxels also moves the surface
-toward a copy of itself smoothed by a Gaussian of that width. Under 2.5
-voxels it is the stamp it was, to the bit; from 2.5 to 5 the wider
-smoothing comes in by degrees. The copy is made on a grid of cells some
+`brush/reach.rs`. A stamp of Smooth whose reach, 0.6 of the strength times
+the pressure times the radius, is past 1.9 voxels also moves the surface
+toward a copy of itself smoothed by a Gaussian of that width, the move
+added to the six-neighbour blend the stamp always made (19.5). Under 1.9
+voxels it is the stamp it was, to the bit; from 1.9 to 2.8 the wider
+smoothing comes in by degrees. (Until round three the reach was half, and
+it began at 2.5 and was whole at 5.) The copy is made on a grid of cells some
 voxels across, the mean of the field over each, so that its cost does not
 grow as the cube of the reach. It is read only at the surface: each voxel
 is moved by how far the smoothed surface lies from the point of the
@@ -4348,41 +4350,56 @@ with a Smooth amount takes the same wider smoothing for its share
 with Smooth in it, Polish among them, smooths harder now, as the plain
 brush does, when it is big or strong enough to reach.
 
-| bump voxels | brush radius voxels | strength | passes to half, main | now | ball shrink at half, main | now |
+`examples/smooth_reach.rs`, a bump on a ball under a stroke of a brush
+one and a half times its width, passes to halve the bump, how far a ball
+with no bump came in under the same passes, and how many of the band's
+voxels are off one by more than a tenth after them:
+
+| bump voxels | brush radius voxels | strength | passes to half, main | now | ball shrink, main | now | band off, main | now |
+|---|---|---|---|---|---|---|---|---|
+| 2 | 3 | 0.4 | 1 | 1 | 0.01 | 0.01 | 29 of 800 | 29 of 800 |
+| 2 | 3 | 0.8 | 1 | 1 | 0.02 | 0.02 | 31 of 799 | 31 of 799 |
+| 5 | 7.5 | 0.4 | 6 | 6 | 0.07 | 0.07 | 640 of 4,503 | 640 of 4,503 |
+| 5 | 7.5 | 0.8 | 3 | 1 | 0.07 | 0.04 | 642 of 4,503 | 36 of 4,364 |
+| 10 | 15 | 0.4 | 23 | 3 | 0.20 | 0.04 | 8,069 of 19,914 | 203 of 17,256 |
+| 10 | 15 | 0.8 | 12 | 1 | 0.21 | 0.03 | 8,208 of 19,996 | 686 of 17,312 |
+| 20 | 30 | 0.4 | 94 | 4 | 0.42 | 0.07 | 61,627 of 101,887 | 1,950 of 66,694 |
+| 20 | 30 | 0.8 | 47 | 2 | 0.42 | 0.09 | 61,653 of 101,911 | 6,066 of 67,348 |
+
+In voxels, and alike at 0.25 and 0.1 mm a voxel; main's columns are
+this code with the wider smoothing turned off, which is main's brush to
+the bit. Round two's, before the blend was kept and the reach changed:
+passes 1, 1, 6, 2, 10, 1, 5, 2; shrink 0.01 to 0.07 but for 0.17 in the
+fifth row; band off 29 to 1,327. What a stamp costs is in
+`docs/PERFORMANCE.md`.
+
+**Who gets it.** The default Smooth brush, 3 mm, at the strengths a user
+sets, on bumps 5 and 10 voxels across (`examples/smooth_reach.rs
+defaults`): the reach in voxels, and the passes to halve the bump, main
+against now. Main's brush is the same at every reach.
+
+| voxel | strength | reach, voxels | 5-voxel bump, main | now | 10-voxel bump, main | now |
 |---|---|---|---|---|---|---|
-| 2 | 3 | 0.4 | 1 | 1 | 0.01 | 0.01 |
-| 2 | 3 | 0.8 | 1 | 1 | 0.02 | 0.02 |
-| 5 | 7.5 | 0.4 | 6 | 6 | 0.07 | 0.07 |
-| 5 | 7.5 | 0.8 | 3 | 2 | 0.07 | 0.06 |
-| 10 | 15 | 0.4 | 23 | 10 | 0.20 | 0.17 |
-| 10 | 15 | 0.8 | 12 | 1 | 0.21 | 0.01 |
-| 20 | 30 | 0.4 | 94 | 5 | 0.42 | 0.02 |
-| 20 | 30 | 0.8 | 47 | 2 | 0.42 | 0.07 |
+| 0.25 mm | 0.1 | 0.72 | 20 | 20 | over 40 | over 40 |
+| 0.25 mm | 0.2 | 1.44 | 10 | 10 | over 40 | over 40 |
+| 0.25 mm | 0.4 (Smooth's own) | 2.88 | 5 | 1 | 24 | 5 |
+| 0.25 mm | 0.8 | 5.76 | 3 | 1 | 12 | 1 |
+| 0.1 mm | 0.1 | 1.8 | 19 | 19 | over 40 | over 40 |
+| 0.1 mm | 0.2 | 3.6 | 10 | 2 | over 40 | 5 |
+| 0.1 mm | 0.4 | 7.2 | 5 | 1 | 21 | 2 |
+| 0.1 mm | 0.8 | 14.4 | 3 | 1 | 11 | 1 |
 
-In voxels, and alike at 0.25 and 0.1 mm a voxel. The band's distances
-and what a stamp costs are in `docs/PERFORMANCE.md`. As first opened the
-two rows at 0.4 took 9 and 4 passes; a copy kept for three stamps (19.3)
-took a pass more of each.
+So the brush the application opens with, 3 mm at 0.4 on the model it
+opens with, 0.25 mm, has the whole of the wider smoothing, and a strength
+of 0.1 is main's brush on either voxel, as 0.2 is on 0.25 mm. A pen's
+pressure scales the reach as it scales the strength.
 
-**Who gets it.** The reach is `0.5 × strength × pressure × radius` in
-voxels, so it begins where `strength × radius in mm` reaches five voxels'
-width and is whole at ten (arithmetic):
-
-| voxel | the brush | strength | reach, voxels | the wider smoothing |
-|---|---|---|---|---|
-| 0.25 mm | Smooth, 3 mm (the radius it opens with) | 0.4 (its own) | 2.4 | none: the stamp it was |
-| 0.25 mm | Smooth, 3 mm | 0.8 (the most) | 4.8 | nine tenths |
-| 0.1 mm | Smooth, 3 mm | 0.4 | 6.0 | whole |
-| 0.25 mm | Shift on Draw, 3 mm | 0.15 (Draw's) | 0.9 | none |
-| 0.1 mm | Shift on Draw, 3 mm | 0.15 | 2.25 | none |
-
-At 0.1 mm it begins at `strength × radius` of 0.5 mm (a 3 mm brush from
-0.17, a 1 mm one from 0.5) and is whole at 1 mm; at 0.25 mm it begins at
-1.25 mm and is whole at 2.5 mm, so a 3 mm brush there has it from 0.42
-and nine tenths of it at 0.8. Shift smooths at the strength of the brush
-in hand (Paint's excepted, which uses Smooth's own), so over Draw's 0.15
-it is the old smooth at either size; a pen's pressure scales the reach as
-it scales the strength.
+**Shift smooths at the Smooth brush's strength**, whatever brush is in
+hand, at the radius of the brush in hand, and so does a pen's button set
+to *Smooth while held* (`effective_brush`, `app/strokes.rs`). It took the
+strength of the brush in hand before round three, and over Draw's 0.15 a
+Shift stroke was the old smooth at either voxel. Draw's own strength is
+left alone; the Smooth brush's strength is set by choosing Smooth.
 
 ### 19.3 What a stamp costs, round two
 
@@ -4468,16 +4485,80 @@ further; a click while one runs is refused; what the mask protects is not
 smoothed; the paint stays on; the strength is held to its range; and
 Shift, a pen button and the Smooth brush are the same smoothing.
 
+### 19.5 Round three: a smooth that looks like one
+
+Held back again after round two, with four things to do; two of them
+decided for it.
+
+**The look.** Round two's close pictures showed the knobs under a big
+Smooth stroke coming out as pucks: lower, with a crisp rim where the top
+met the side, a crease at the foot, and a dimple on one. The wider move
+had taken the place of the six-neighbour blend at full degree, so the
+bulk went down and the fine shape went with it unrounded. Now the move is
+added to the blend (`brush/reach.rs`, `Further::write` and
+`write_four`, to the bit alike): what the old stamp would do at that
+strength is still done. Measured along a profile through a knob's middle
+(`smooth_reach profile`, `docs/PERFORMANCE.md`): the sharpest bend falls
+every pass, at 0.4 and at 0.8, with the default brush and one four times
+the knob's width, until it is what the same measure makes of a plain
+ball, and no top appears that the plain ball does not show. The dimple
+was the wider move alone carrying the knob's place below the surface
+round it (0.1 to 0.15 voxels after six passes of the 40-voxel brush); it
+is gone with the blend kept. Looked at: `a_long_smooth_stroke_to_look_at`
+now draws 1, 2, 3 and 6 passes at 0.4 and 0.8, far and close.
+
+**Shift** smooths at the Smooth brush's strength, whatever brush is in
+hand (decided; 19.2).
+
+**The default Smooth is the new smooth** (decided). The law of the reach
+is 0.6 of strength times pressure times radius, begun at 1.9 voxels and
+whole at 2.8, so that 3 mm at 0.4 on 0.25 mm has all of it, and 0.1 is
+main's brush on either voxel (19.2's table). At those defaults a bump 5
+voxels across halves in one pass (main 5) and one of 10 in five (main
+24). Three quarters, begun at 2.25, took the second in 3 and made every
+big brush's copy wider; half, begun at 1.5 and whole at 2.4, took 8.
+
+**The cost.** The next copy is made a part a stamp over the five a copy
+now serves, where the stroke will be when it is wanted (`make_next`),
+and blurred at the last of them, so a stroke going on in a line makes no
+whole copy at any one stamp after its first two. Measured on one core
+with `examples/stroke_work.rs`, the work of a stamp, and with
+`what_a_stroke_costs` (`docs/PERFORMANCE.md`).
+
+**The crash.** The application's tests died once on round two's branch
+with SIGSEGV. The core dump's backtrace (`coredumpctl info`) has the
+faulting thread in the Vulkan loader, `vkEnumerateInstanceExtensionProperties`
+jumping to a null pointer, called from `wgpu` making an instance for
+`viewport::apply_tests::the_meshes_of_a_forgotten_body_come_back_for_reuse`,
+while another test thread was in `vkCreateInstance` for
+`the_hidden_set_reaches_the_renderer_on_the_frame_it_is_published`: two
+instances made at once, the loader's race, of a kind with issue 247. No
+thread was in the brush or in anything of this branch. Six more whole
+runs of the suite on the merged branch, at load 22 to 36, did not crash.
+Not shown on main, where the maintainer's twenty runs did not crash
+either; it is rare.
+
 **Not done:**
 
-* **What a stamp costs is not wholly in the budget set for it.** The
-  95th percentile of a stroke of an 8 mm Smooth at 0.0625 mm was 1.54
-  times main's by the least of four rounds, against a quarter over; the
-  other three marks were met. The machine was loaded throughout
-  (`docs/PERFORMANCE.md`).
+* **What a stamp costs is not in the budget set for it.** By the least
+  of three rounds of `what_a_stroke_costs` (load 16 to 45): the opening
+  ball's edit median 0.935 ms a frame against the 0.6 asked (main
+  0.288); the 3 mm brush at 0.0625 mm 21.7 against main's 3.9, where 1.5
+  times was asked; 8 events a frame 76.3 against the 11 asked. The 8 mm
+  brush's 95th percentile, 82.7 against main's 70.6, is within the
+  quarter asked (on one core, `examples/stroke_work.rs`, 1.29 to 1.50
+  times). What costs it is that the default and the replay's Smooth now
+  reach: the ball's stroke at 0.5 had a fifth of the wider smoothing in
+  round two and has all of it now, and on one core most of its stamp is
+  the copy. Not shown to be the least it can be: coarser cells for a short
+  reach, the copy across the cores for a small brush, and one copy for
+  the several events of a frame are not tried.
 * The band of a strong Smooth of 30 voxels is off by more than a tenth at
-  974 voxels of 66,318, against 317 for the old brush and 79 before the
-  scale.
+  6,066 voxels of 67,348 after its two passes, against 61,653 of 101,911
+  for the old brush after its 47; with the wider move in place of the
+  blend it was 79. Keeping the blend is what costs it.
+* A plane stamped sixty times at one place moves 0.057 voxels (the old
+  brush 0.004): the grid's own error, which grows with the reach.
 * A click of Smooth all over makes every piece's copy twice, once for
   the scale; what that costs is in `docs/PERFORMANCE.md`.
 * Not seen on a screen by a person; the offscreen pictures are the

@@ -5596,18 +5596,18 @@ fn a_hani_file_to_look_at() {
     }
 }
 
-/// The wider smoothing's grid of cells, looked at: a long straight stroke
-/// of a large Smooth, 40 voxels across its radius at full strength (a reach
-/// of 16 voxels on cells of 8), three times over the top of the bumpy ball
-/// the lighting tests use, drawn from above under the studio's lights,
-/// beside the ball as it was and the ball after three clicks of Smooth all
-/// over. Written where `HANI_DUMP_FRAMES` says, as
-/// `smooth-stroke-before.ppm`, `smooth-stroke-after.ppm` and
-/// `smooth-all-over-after.ppm`. An instrument,
-/// not a claim: a grid left in the surface would show as ridges across the
-/// stroke a cell apart. A bare ball is no use for this: the wider smoothing
-/// leaves a ball much rounder than its reach as it is, and a stroke over
-/// one wrote nothing.
+/// The Smooth brush looked at, pass by pass: a long straight stroke of a
+/// large Smooth, 40 voxels across its radius, at 0.4 and at 0.8, over the
+/// top of the bumpy ball the lighting tests use, drawn after 1, 2, 3 and 6
+/// passes from above and close to, under the studio's lights; and the ball
+/// after one click of Smooth all over at 0.5 and three at full strength.
+/// Written where `HANI_DUMP_FRAMES` says, as `smooth-before`,
+/// `smooth-0.8-pass-3`, `smooth-0.8-pass-3-close`, `smooth-all-over-once`
+/// and so on. An instrument, not a claim: a smooth takes the sharpest
+/// edges first, and what to look for is any edge the knobs did not have, a
+/// ring where a knob met the ball, a dimple on a knob's top, or ridges a
+/// cell apart across the stroke. A bare ball is no use for this: the wider
+/// smoothing leaves a ball much rounder than its reach as it is.
 #[test]
 #[ignore = "a picture to look at, run by hand with HANI_DUMP_FRAMES set"]
 fn a_long_smooth_stroke_to_look_at() {
@@ -5616,57 +5616,51 @@ fn a_long_smooth_stroke_to_look_at() {
         eprintln!("no usable wgpu adapter, nothing drawn");
         return;
     };
-    let mut volume = bumpy_ball();
-    volume.take_dirty(&mut Vec::new());
-    let before = volume.shape_only();
-    let brush = Brush { kind: BrushKind::Smooth, radius: 20.0, strength: 0.8, ..Brush::default() };
-    let mut scratch = BrushScratch::new();
-    let spacing = brush.spacing(VOXEL_SIZE);
-    let half_length = 2.0 * brush.radius;
-    let steps = (2.0 * half_length / spacing).round() as i32;
-    for pass in 0..3 {
-        for step in 0..=steps {
-            let along = -half_length + step as f32 * spacing;
-            let along = if pass % 2 == 0 { along } else { -along };
-            let angle = along / MODEL_RADIUS;
-            let towards = Vec3::new(angle.sin(), angle.cos(), 0.0);
-            // The surface along `towards`, from outside in.
-            let mut out = MODEL_RADIUS + 8.0;
-            while volume.sample_world(towards * out) > 0.0 && out > 0.0 {
-                out -= VOXEL_SIZE * 0.25;
+    let far = looking(Vec3::new(0.0, 1.0, 0.35), Vec3::ZERO, MODEL_RADIUS * 3.0);
+    let close = looking(Vec3::new(0.0, 1.0, 0.6), Vec3::Y * MODEL_RADIUS * 0.9, MODEL_RADIUS * 1.2);
+    let mut draw = |name: &str, body: Volume| {
+        for (camera, suffix) in [(far, ""), (close, "-close")] {
+            let lights = hani_gpu::LightBlock::new(&hani_gpu::rigs::studio(), Material::Clay);
+            let frame = lit_frame(&mut harness, body.shape_only(), camera, lights, false);
+            dump(&format!("smooth-{name}{suffix}"), &frame);
+        }
+    };
+    let mut start = bumpy_ball();
+    start.take_dirty(&mut Vec::new());
+    draw("before", start.shape_only());
+    for strength in [0.4_f32, 0.8] {
+        let mut volume = start.shape_only();
+        let brush = Brush { kind: BrushKind::Smooth, radius: 20.0, strength, ..Brush::default() };
+        let mut scratch = BrushScratch::new();
+        let spacing = brush.spacing(VOXEL_SIZE);
+        let half_length = 2.0 * brush.radius;
+        let steps = (2.0 * half_length / spacing).round() as i32;
+        for pass in 1..=6 {
+            for step in 0..=steps {
+                let along = -half_length + step as f32 * spacing;
+                let along = if pass % 2 == 1 { along } else { -along };
+                let angle = along / MODEL_RADIUS;
+                let towards = Vec3::new(angle.sin(), angle.cos(), 0.0);
+                // The surface along `towards`, from outside in.
+                let mut out = MODEL_RADIUS + 8.0;
+                while volume.sample_world(towards * out) > 0.0 && out > 0.0 {
+                    out -= VOXEL_SIZE * 0.25;
+                }
+                let point = towards * out;
+                let stamp = Stamp::new(point, volume.gradient_world(point), BrushDirection::Add);
+                brush.apply(&mut volume, &stamp, &mut scratch);
             }
-            let point = towards * out;
-            let stamp = Stamp::new(point, volume.gradient_world(point), BrushDirection::Add);
-            brush.apply(&mut volume, &stamp, &mut scratch);
+            if [1, 2, 3, 6].contains(&pass) {
+                draw(&format!("{strength}-pass-{pass}"), volume.shape_only());
+            }
         }
     }
-    // How far the field moved along the stroke's middle, so that a picture
-    // that shows nothing is known to have had nothing to show.
-    let mut most = 0.0_f32;
-    for step in -40..=40 {
-        let angle = step as f32 / 40.0 * half_length / MODEL_RADIUS;
-        let towards = Vec3::new(angle.sin(), angle.cos(), 0.0);
-        let at = towards * MODEL_RADIUS;
-        most = most.max((volume.sample_world(at) - before.sample_world(at)).abs());
-    }
-    eprintln!("the most the field moved along the stroke's middle: {most} voxels");
-    let camera = looking(Vec3::new(0.0, 1.0, 0.35), Vec3::ZERO, MODEL_RADIUS * 3.0);
-    // And three clicks of Smooth all over at full strength, which moves no
-    // further than a stamp a click.
-    let mut clicked = bumpy_ball();
-    for _ in 0..3 {
-        drop(clicked.smooth_all_over(1.0));
-    }
-    let mut once = bumpy_ball();
+    let mut once = start.shape_only();
     drop(once.smooth_all_over(0.5));
-    for (name, body) in [
-        ("stroke-before", before),
-        ("stroke-after", volume.shape_only()),
-        ("all-over-after", clicked.shape_only()),
-        ("all-over-once", once.shape_only()),
-    ] {
-        let lights = hani_gpu::LightBlock::new(&hani_gpu::rigs::studio(), Material::Clay);
-        let frame = lit_frame(&mut harness, body, camera, lights, false);
-        dump(&format!("smooth-{name}"), &frame);
+    draw("all-over-once", once);
+    let mut thrice = start.shape_only();
+    for _ in 0..3 {
+        drop(thrice.smooth_all_over(1.0));
     }
+    draw("all-over-thrice", thrice);
 }

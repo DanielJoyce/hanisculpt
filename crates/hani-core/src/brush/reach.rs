@@ -24,6 +24,14 @@
 //! was to the bit; a big strong one takes away forms a third of its width in
 //! a pass or two.
 //!
+//! The wider move is added to the blend, and does not take its place. In
+//! place of it, as rounds one and two had it, the wider move took the bulk
+//! of a knob down and left its fine shape standing: the knobs under a stroke
+//! came out as pucks, with a rim where the top met the side and a crease at
+//! the foot. The blend is what takes the sharpest bend first, and with it
+//! kept, the sharpest bend along a knob's profile falls every pass, to what
+//! the measure makes of a plain ball (`examples/smooth_reach.rs profile`).
+//!
 //! The copy is worked out on a coarser grid than the field, cells some
 //! voxels across ([`smoothed`]), so that its cost does not grow with the
 //! cube of the reach. Each cell is the mean of every voxel in it, so nothing
@@ -38,8 +46,11 @@
 //! an end of the band, most of any run, are a blend toward their neighbours
 //! and nothing more. A copy is kept for the stamps after the one it was made
 //! for, [`KEPT_FOR`] of them, made a little ahead along the stroke, while
-//! nothing else writes the field; and its blur makes only the cells that
-//! are read. `docs/PERFORMANCE.md` has the measurements.
+//! nothing else writes the field; the next copy is made a part a stamp over
+//! those, where the stroke will be when it is wanted ([`make_next`]), so
+//! that no stamp of a stroke going on as it went makes a whole one; and its
+//! blur makes only the cells that are read. `docs/PERFORMANCE.md` has the
+//! measurements.
 //!
 //! # Why twice
 //!
@@ -100,21 +111,26 @@ use crate::volume::Volume;
 /// How far a stamp's smoothing reaches, as a share of the brush's radius at
 /// full strength and full pressure: the width `σ` of the Gaussian, in voxels,
 /// is this times the strength times the pressure times the radius.
-pub const REACH: f32 = 0.5;
+///
+/// Set, with [`LEAST_REACH`] and [`WHOLE_REACH`], so that the Smooth brush
+/// the application opens with, 3 mm at 0.4 on a voxel of 0.25 mm, has the
+/// whole of the wider smoothing (a reach of 2.88), and at 0.1 a 3 mm brush
+/// is the old brush on a voxel of 0.25 or of 0.1 mm (0.72 and 1.8). Half,
+/// as it was first, left the opening brush the old one (a reach of 2.4, under
+/// the least of 2.5), and a bump 10 voxels across took 24 passes to halve;
+/// now 4 (`examples/smooth_reach.rs defaults`). Three quarters took it in 3
+/// and made every copy of a big brush half as wide again, and the copy's
+/// cost goes with its width.
+pub const REACH: f32 = 0.6;
 
 /// The least reach, in voxels, at which the wider smoothing is done at all.
 /// Below it the six neighbours reach as far, and the stamp is the Smooth
-/// stamp it always was, to the bit. Between this and twice it the wider
+/// stamp it always was, to the bit. From this to [`WHOLE_REACH`] the wider
 /// smoothing comes in by degrees, so that no strength is a step.
-///
-/// One and a half was tried first, and it took a bump a third of a small
-/// brush's width away a pass sooner; but it put the wider smoothing under
-/// the brush the application opens with (12 voxels at the default 0.4, a
-/// reach of 2.4), and that stamp went from half a millisecond to several
-/// (`examples/smooth_reach.rs cost`, `docs/PERFORMANCE.md`). At two and a
-/// half that brush is the brush it was, and the reach is for the brushes
-/// too big or too strong for the six neighbours.
-pub const LEAST_REACH: f32 = 2.5;
+pub const LEAST_REACH: f32 = 1.9;
+
+/// The reach, in voxels, from which the wider smoothing is whole.
+pub const WHOLE_REACH: f32 = 2.8;
 
 /// The width of the Gaussian in cells of the coarse grid, near enough: the
 /// cell is the reach over this, rounded, and never under two voxels. Two
@@ -151,16 +167,21 @@ const PARALLEL_CELLS: usize = 1 << 17;
 /// quarter of a million.
 const PARALLEL_READS: usize = 1 << 20;
 
-/// How many stamps one copy serves, counting the one it was made for. The
-/// copy is of the field as it was before the first of them, so the last is
-/// moved toward a smoothing of the field two stamps ago: a stroke's stamps
-/// overlap by three quarters, and a quarter of a brush is not far.
-const KEPT_FOR: u32 = 3;
+/// How many stamps one copy serves, counting the one it was made for. A
+/// copy is of the field as the stamps before the first of them left it,
+/// read over up to five stamps (see [`make_next`]), so the last stamp moves
+/// toward a smoothing of the field up to nine stamps old: a stroke's stamps
+/// overlap by three quarters, and the knob profiles and the pictures were
+/// looked at with it so. Three, as it was in round two, finished a copy on
+/// every third stamp, and that stamp was the slow one (`examples/
+/// stroke_work.rs`: the 8 mm brush's 95th percentile 154 to 169 ms of a
+/// core against 140 to 151 at five).
+const KEPT_FOR: u32 = 5;
 
 /// How far ahead along the stroke a copy is made, in stamps: the travel
 /// from the last stamp to this one, this many times over, is added to the
-/// box on the side the stroke is going.
-const AHEAD: f32 = 2.0;
+/// box on the side the stroke is going, the rest of the stamps it serves.
+const AHEAD: f32 = 4.0;
 
 /// Working memory for the coarse copy, kept across a stroke so that a stamp
 /// does not allocate.
@@ -184,6 +205,28 @@ pub(crate) struct ReachScratch {
     kept: Option<Kept>,
     /// Where the last stamp was, in voxels, and of which body.
     last: Option<(usize, Vec3)>,
+    /// The next copy, made a part a stamp while `kept` serves, ahead of
+    /// where the stroke is going: see [`Further::of`].
+    next: Option<Next>,
+    /// What the next copy is made into, and then swapped with `packed` and
+    /// `moves`.
+    next_packed: Vec<Cell>,
+    next_moves: Vec<f32>,
+}
+
+/// The next copy, while it is being made: of which body, at what reach, for
+/// what box, after which write of the field, its grid, and how much of it
+/// is made. `shape` is there once it is whole, in `next_packed`.
+#[derive(Debug)]
+struct Next {
+    body: usize,
+    sigma: u32,
+    serves: (IVec3, IVec3),
+    written: u64,
+    plan: Plan,
+    begun: u32,
+    gathered: usize,
+    shape: Option<Shape>,
 }
 
 /// A copy kept for the stamps after the one it was made for: which body it
@@ -197,6 +240,12 @@ struct Kept {
     serves: (IVec3, IVec3),
     written: u64,
     used: u32,
+    shape: Shape,
+}
+
+/// How to read a finished copy: [`Smoothed`] without its cells.
+#[derive(Debug, Clone, Copy)]
+struct Shape {
     origin: Vec3,
     first_weight: f32,
     second_weight: f32,
@@ -204,12 +253,40 @@ struct Kept {
     dims: IVec3,
 }
 
+impl Shape {
+    fn of(smoothed: &Smoothed) -> Shape {
+        Shape {
+            origin: smoothed.origin,
+            first_weight: smoothed.first_weight,
+            second_weight: smoothed.second_weight,
+            inverse_step: smoothed.inverse_step,
+            dims: smoothed.dims,
+        }
+    }
+
+    fn over<'a>(self, cells: &'a [Cell]) -> Smoothed<'a> {
+        let count = (self.dims.x * self.dims.y * self.dims.z) as usize;
+        Smoothed {
+            origin: self.origin,
+            first_weight: self.first_weight,
+            second_weight: self.second_weight,
+            inverse_step: self.inverse_step,
+            dims: self.dims,
+            cells: &cells[..count],
+        }
+    }
+}
+
 impl ReachScratch {
     /// The stamp that used the copy has written the field: if nothing else
-    /// writes it before the next stamp, that stamp may use the copy too.
+    /// writes it before the next stamp, that stamp may use the copy too, and
+    /// the next copy may go on being made.
     pub(crate) fn stamped(&mut self, volume: &Volume) {
         if let Some(kept) = &mut self.kept {
             kept.written = volume.field_generation();
+        }
+        if let Some(next) = &mut self.next {
+            next.written = volume.field_generation();
         }
     }
 }
@@ -350,10 +427,10 @@ pub fn reach_voxels(gain: f32, radius_voxels: f32) -> f32 {
 }
 
 /// How much of the wider smoothing a stamp of this reach has: nothing below
-/// [`LEAST_REACH`], all of it from twice that, and in between by degrees.
+/// [`LEAST_REACH`], all of it from [`WHOLE_REACH`], and in between by degrees.
 #[inline]
 pub fn coming_in(sigma: f32) -> f32 {
-    ((sigma - LEAST_REACH) / LEAST_REACH).clamp(0.0, 1.0)
+    ((sigma - LEAST_REACH) / (WHOLE_REACH - LEAST_REACH)).clamp(0.0, 1.0)
 }
 
 /// The wider smoothing one stamp does, made ready before its write: the
@@ -404,61 +481,73 @@ impl Further<'_> {
             Some((last, was)) if last == body => here - was,
             _ => Vec3::ZERO,
         };
+        let generation = volume.field_generation();
+        let fits =
+            |serves: (IVec3, IVec3)| need_lo.cmpge(serves.0).all() && need_hi.cmple(serves.1).all();
+        // A next copy of another body or reach, or after a write that was
+        // not these stamps', is of nothing this stroke wants.
+        if scratch.next.as_ref().is_some_and(|next| {
+            next.body != body || next.sigma != sigma.to_bits() || next.written != generation
+        }) {
+            scratch.next = None;
+        }
         let usable = scratch.kept.as_ref().is_some_and(|kept| {
             kept.body == body
                 && kept.sigma == sigma.to_bits()
-                && kept.written == volume.field_generation()
+                && kept.written == generation
                 && kept.used < KEPT_FOR
-                && need_lo.cmpge(kept.serves.0).all()
-                && need_hi.cmple(kept.serves.1).all()
+                && fits(kept.serves)
         });
         if usable && let Some(kept) = &mut scratch.kept {
             kept.used += 1;
-            let smoothed = Smoothed {
-                origin: kept.origin,
-                first_weight: kept.first_weight,
-                second_weight: kept.second_weight,
-                inverse_step: kept.inverse_step,
-                dims: kept.dims,
-                cells: &scratch.packed[..(kept.dims.x * kept.dims.y * kept.dims.z) as usize],
-            };
-            let scale = scale_for(&smoothed, &scratch.moves, lo, hi, displacement);
-            return Some(Further { smoothed, degree, most: displacement, scale });
+        } else if let Some(next) =
+            scratch.next.take_if(|next| next.shape.is_some() && fits(next.serves))
+        {
+            // The next copy is whole and serves this stamp: it is the kept
+            // one now.
+            std::mem::swap(&mut scratch.packed, &mut scratch.next_packed);
+            std::mem::swap(&mut scratch.moves, &mut scratch.next_moves);
+            scratch.kept = Some(Kept {
+                body,
+                sigma: sigma.to_bits(),
+                serves: next.serves,
+                written: generation,
+                used: 1,
+                shape: next.shape.expect("a whole copy"),
+            });
+        } else {
+            // A new copy, now, of this stamp's box and as far again ahead
+            // along the stroke as the next stamps will want, by the way it
+            // last went. What was being made of the next is lost with the
+            // working memory this takes.
+            scratch.next = None;
+            let serves = ahead_of(need_lo, need_hi, travel, radius / voxel_size);
+            let anchor = here.round().as_ivec3();
+            let shape =
+                Shape::of(&smoothed(volume, anchor, serves.0, serves.1, sigma, false, scratch));
+            scratch.kept = Some(Kept {
+                body,
+                sigma: sigma.to_bits(),
+                serves,
+                written: generation,
+                used: 1,
+                shape,
+            });
         }
-
-        // A new copy, of this stamp's box and as far again ahead along the
-        // stroke as the next stamps will want, by the way it last went.
-        let ahead = (travel * AHEAD).clamp(-extent / voxel_size, extent / voxel_size);
-        let serves = (
-            need_lo + ahead.min(Vec3::ZERO).floor().as_ivec3(),
-            need_hi + ahead.max(Vec3::ZERO).ceil().as_ivec3(),
-        );
-        let anchor = here.round().as_ivec3();
-        let (origin, first_weight, second_weight, inverse_step, dims) = {
-            let made = smoothed(volume, anchor, serves.0, serves.1, sigma, false, scratch);
-            (made.origin, made.first_weight, made.second_weight, made.inverse_step, made.dims)
-        };
-        scratch.kept = Some(Kept {
+        let used = scratch.kept.as_ref().map_or(KEPT_FOR, |kept| kept.used);
+        make_next(
+            volume,
+            scratch,
             body,
-            sigma: sigma.to_bits(),
-            serves,
-            written: volume.field_generation(),
-            used: 1,
-            origin,
-            first_weight,
-            second_weight,
-            inverse_step,
-            dims,
-        });
-        let count = (dims.x * dims.y * dims.z) as usize;
-        let smoothed = Smoothed {
-            origin,
-            first_weight,
-            second_weight,
-            inverse_step,
-            dims,
-            cells: &scratch.packed[..count],
-        };
+            sigma,
+            used,
+            (here, travel),
+            (need_lo, need_hi),
+            radius / voxel_size,
+        );
+
+        let shape = scratch.kept.as_ref().expect("a kept copy").shape;
+        let smoothed = shape.over(&scratch.packed);
         let scale = scale_for(&smoothed, &scratch.moves, lo, hi, displacement);
         Some(Further { smoothed, degree, most: displacement, scale })
     }
@@ -526,8 +615,8 @@ impl Further<'_> {
                 } else {
                     shift
                 };
-                let smoothed = value + shift;
-                target += (smoothed - average) * self.degree;
+                // Added to the six-neighbour blend, not put in its place.
+                target += shift * self.degree;
             }
         }
         let full = (from + (target - from) * weight).clamp(INSIDE, OUTSIDE);
@@ -733,11 +822,7 @@ impl Further<'_> {
                     let shift = _mm_mul_ps(shift, _mm_set1_ps(self.scale));
                     let most = _mm_set1_ps(self.most);
                     let shift = hold(shift, _mm_sub_ps(zero, most), most);
-                    let moved = _mm_add_ps(value, shift);
-                    let further = _mm_add_ps(
-                        average,
-                        _mm_mul_ps(_mm_sub_ps(moved, average), _mm_set1_ps(self.degree)),
-                    );
+                    let further = _mm_add_ps(average, _mm_mul_ps(shift, _mm_set1_ps(self.degree)));
                     target = choose(reaching, further, average);
                 }
             }
@@ -749,6 +834,158 @@ impl Further<'_> {
                 _mm_add_ps(from, _mm_mul_ps(_mm_sub_ps(full, from), _mm_set1_ps(free)))
             }
         }
+    }
+}
+
+/// The box a copy made for a stamp needing `need_lo` to `need_hi` serves:
+/// that, and as far again ahead as [`AHEAD`] times the last stamp's
+/// `travel`, held to `extent`, the brush's radius in voxels.
+///
+/// Not more on every side for a stroke that bends. With a stamp's travel
+/// added all round, a stroke over a ball four radii across made a copy
+/// whole at a stamp only at its start, where it had made one every few
+/// stamps; but every copy was bigger, and the stamps that finished one
+/// cost more than that saved (`examples/stroke_work.rs`, 95th percentile of
+/// the 8 mm brush 181 ms of a core against 151 to 158).
+fn ahead_of(need_lo: IVec3, need_hi: IVec3, travel: Vec3, extent: f32) -> (IVec3, IVec3) {
+    let ahead = (travel * AHEAD).clamp(Vec3::splat(-extent), Vec3::splat(extent));
+    (
+        need_lo + ahead.min(Vec3::ZERO).floor().as_ivec3(),
+        need_hi + ahead.max(Vec3::ZERO).ceil().as_ivec3(),
+    )
+}
+
+/// A part of the next copy, at the stamp that has used the kept one `used`
+/// times. The kept copy serves [`KEPT_FOR`] stamps; the next is begun at
+/// the first of them that knows which way the stroke is going (not the
+/// first of a stroke), for where the stroke will be when it is wanted,
+/// read from the field a share a stamp over all of them but the last, and
+/// blurred at the last. So no stamp makes a whole copy while the stroke
+/// goes on in a line, but the first two of a stroke and one where it has
+/// bent out of the box the copy was made for: over a ball four radii
+/// across, four or five whole copies to a stroke of twelve stamps
+/// (`examples/stroke_work.rs`, counted while it was being made).
+///
+/// Made from the field as these stamps leave it, a part a stamp, so a
+/// next copy is of a field one to five stamps old when it is taken.
+#[allow(clippy::too_many_arguments)]
+fn make_next(
+    volume: &Volume,
+    scratch: &mut ReachScratch,
+    body: usize,
+    sigma: f32,
+    used: u32,
+    (here, travel): (Vec3, Vec3),
+    (need_lo, need_hi): (IVec3, IVec3),
+    extent: f32,
+) {
+    // Begun at the first stamp of a kept copy that knows which way the
+    // stroke is going: not the first of a stroke, which does not.
+    if scratch.next.is_none() && used < KEPT_FOR && travel != Vec3::ZERO {
+        // Where the stroke will be when the kept copy is spent, if it goes
+        // on as it went.
+        let stamps = (KEPT_FOR + 1 - used) as f32;
+        let shift = (travel * stamps).round().as_ivec3();
+        let serves = ahead_of(need_lo + shift, need_hi + shift, travel, extent);
+        let anchor = (here + travel * stamps).round().as_ivec3();
+        let plan = Plan::new(anchor, serves.0, serves.1, sigma);
+        scratch.means.clear();
+        scratch.means.resize(plan.count, 0.0);
+        scratch.next = Some(Next {
+            body,
+            sigma: sigma.to_bits(),
+            serves,
+            written: volume.field_generation(),
+            plan,
+            begun: used,
+            gathered: 0,
+            shape: None,
+        });
+    }
+    let Some(next) = &mut scratch.next else { return };
+    if next.shape.is_some() {
+        return;
+    }
+    // Read a share of the field at each stamp from the one it was begun at
+    // to the last but one of the kept copy's, and the rest, with the blur,
+    // at its last.
+    let slabs = next.plan.dims.z as usize;
+    let to = if used >= KEPT_FOR {
+        slabs
+    } else {
+        let parts = (KEPT_FOR - next.begun) as usize;
+        let done = (used - next.begun + 1) as usize;
+        (slabs * done / parts.max(1)).clamp(next.gathered, slabs)
+    };
+    if to > next.gathered {
+        gather(volume, &next.plan, false, &mut scratch.means, next.gathered..to);
+        next.gathered = to;
+    }
+    if used >= KEPT_FOR {
+        let made = finish(
+            &next.plan,
+            &scratch.means,
+            (&mut scratch.once, &mut scratch.twice),
+            (&mut scratch.spare_once, &mut scratch.spare_twice),
+            (&mut scratch.next_packed, &mut scratch.next_moves),
+        );
+        next.shape = Some(made);
+    }
+}
+
+/// The grid and the kernels of a copy, worked out before any of it is read.
+#[derive(Debug)]
+struct Plan {
+    step: i32,
+    every: i32,
+    first: Vec<f32>,
+    second: Vec<f32>,
+    reach: i32,
+    dims: IVec3,
+    base: IVec3,
+    count: usize,
+}
+
+impl Plan {
+    /// The copy round the voxel box `need_lo` to `need_hi`, reaching `sigma`
+    /// voxels, on a grid anchored at `anchor`: see [`smoothed`].
+    fn new(anchor: IVec3, need_lo: IVec3, need_hi: IVec3, sigma: f32) -> Plan {
+        // The cell, and the Gaussians' widths in cells: the second is the
+        // first twice over, a Gaussian as wide again by the root of two.
+        // Never a cell of one voxel: a grid as fine as the field, round a
+        // brush of a dozen voxels, was 140,000 cells, forty times the stamp
+        // it served (measured, `examples/smooth_reach.rs cost`), for a reach
+        // so short that it is only coming in.
+        let step = ((sigma / CELLS_ACROSS).round() as i32).max(2);
+        // Every row of a cell's voxels is read for a small cell, and for a
+        // large one every second or fourth along Y and Z: see `gather`.
+        let every = match step {
+            0..=3 => 1,
+            4..=7 => 2,
+            _ => 4,
+        };
+        let step = (step / every) * every;
+        let width = sigma / step as f32;
+        let first = gaussian(width);
+        let second = gaussian(width * std::f32::consts::SQRT_2);
+        let reach = (second.len() / 2) as i32;
+        // The cells read: the box's, with one more each side for the reads
+        // between cells. Their gradients read two cells further, and the
+        // blurs of those read the kernel's half width further again.
+        let cell_of = |voxel: IVec3| {
+            IVec3::new(
+                (voxel.x - anchor.x).div_euclid(step),
+                (voxel.y - anchor.y).div_euclid(step),
+                (voxel.z - anchor.z).div_euclid(step),
+            )
+        };
+        let margin = 1 + 2 + reach;
+        let low = cell_of(need_lo) - IVec3::splat(margin);
+        let high = cell_of(need_hi) + IVec3::splat(margin);
+        let dims = high - low + IVec3::ONE;
+        let base = anchor + low * step;
+        let count = (dims.x * dims.y * dims.z) as usize;
+        Plan { step, every, first, second, reach, dims, base, count }
     }
 }
 
@@ -771,56 +1008,41 @@ pub(crate) fn smoothed<'s>(
     before: bool,
     scratch: &'s mut ReachScratch,
 ) -> Smoothed<'s> {
-    // The cell, and the Gaussians' widths in cells: the second is the first
-    // twice over, a Gaussian as wide again by the root of two. Never a cell
-    // of one voxel: a grid as fine as the field, round a brush of a dozen
-    // voxels, was 140,000 cells, forty times the stamp it served (measured,
-    // `examples/smooth_reach.rs cost`), for a reach so short that it is only
-    // coming in.
-    let step = ((sigma / CELLS_ACROSS).round() as i32).max(2);
-    // Every row of a cell's voxels is read for a small cell, and for a large
-    // one every second or fourth along Y and Z: see `gather`.
-    let every = match step {
-        0..=3 => 1,
-        4..=7 => 2,
-        _ => 4,
-    };
-    let step = (step / every) * every;
-    let width = sigma / step as f32;
-    let first = gaussian(width);
-    let second = gaussian(width * std::f32::consts::SQRT_2);
-    let reach = (second.len() / 2) as i32;
+    let plan = Plan::new(anchor, need_lo, need_hi, sigma);
+    scratch.means.clear();
+    scratch.means.resize(plan.count, 0.0);
+    gather(volume, &plan, before, &mut scratch.means, 0..plan.dims.z as usize);
+    let shape = finish(
+        &plan,
+        &scratch.means,
+        (&mut scratch.once, &mut scratch.twice),
+        (&mut scratch.spare_once, &mut scratch.spare_twice),
+        (&mut scratch.packed, &mut scratch.moves),
+    );
+    shape.over(&scratch.packed)
+}
 
-    // The cells read: the box's, with one more each side for the reads
-    // between cells. Their gradients read two cells further, and the blurs
-    // of those read the kernel's half width further again.
-    let cell_of = |voxel: IVec3| {
-        IVec3::new(
-            (voxel.x - anchor.x).div_euclid(step),
-            (voxel.y - anchor.y).div_euclid(step),
-            (voxel.z - anchor.z).div_euclid(step),
-        )
-    };
-    let margin = 1 + 2 + reach;
-    let low = cell_of(need_lo) - IVec3::splat(margin);
-    let high = cell_of(need_hi) + IVec3::splat(margin);
-    let dims = high - low + IVec3::ONE;
-    let base = anchor + low * step;
-    let count = (dims.x * dims.y * dims.z) as usize;
+/// Blur the cells' means of `plan` twice, into `once` and `twice`, and pack
+/// the blurs and their gradients into `packed`, with each cell's move into
+/// `moves`: how to read them comes back.
+fn finish(
+    plan: &Plan,
+    means: &[f32],
+    (once, twice): (&mut Vec<f32>, &mut Vec<f32>),
+    (spare_once, spare_twice): (&mut Vec<f32>, &mut Vec<f32>),
+    (packed, moves_out): (&mut Vec<Cell>, &mut Vec<f32>),
+) -> Shape {
+    let Plan { step, every, ref first, ref second, reach, dims, base, count } = *plan;
     let parallel = count >= PARALLEL_CELLS;
-
-    gather(volume, base, step, every, dims, before, &mut scratch.means);
-    let means = &scratch.means[..count];
-    let (once, twice) = (&mut scratch.once, &mut scratch.twice);
-    let (spare_once, spare_twice) = (&mut scratch.spare_once, &mut scratch.spare_twice);
+    let means = &means[..count];
     if parallel {
         rayon::join(
-            || blur(means, once, dims, &first, spare_once, reach, parallel),
-            || blur(means, twice, dims, &second, spare_twice, reach, parallel),
+            || blur(means, once, dims, first, spare_once, reach, parallel),
+            || blur(means, twice, dims, second, spare_twice, reach, parallel),
         );
     } else {
-        blur(means, once, dims, &first, spare_once, reach, parallel);
-        blur(means, twice, dims, &second, spare_twice, reach, parallel);
+        blur(means, once, dims, first, spare_once, reach, parallel);
+        blur(means, twice, dims, second, spare_twice, reach, parallel);
     }
 
     // The two blurs and their gradients in voxels, over the cells read. The
@@ -829,12 +1051,12 @@ pub(crate) fn smoothed<'s>(
     // the second: a gradient a little short at the surface is a distance a
     // little long, by a share that is not the same for the two blurs, and
     // that would undo the cancelling.
-    let once = &scratch.once[..count];
-    let twice = &scratch.twice[..count];
+    let once = &once[..count];
+    let twice = &twice[..count];
     let skip = (2 + reach) as usize;
     let inner = dims - IVec3::splat(2 * skip as i32);
     let inner_count = (inner.x * inner.y * inner.z) as usize;
-    scratch.packed.resize(inner_count, Vec4::ZERO);
+    packed.resize(inner_count, Vec4::ZERO);
     let row = dims.x as usize;
     let plane = (dims.x * dims.y) as usize;
     let inverse = 1.0 / (12.0 * step as f32);
@@ -858,11 +1080,11 @@ pub(crate) fn smoothed<'s>(
             }
         }
     };
-    let packed = &mut scratch.packed[..inner_count];
+    let cells = &mut packed[..inner_count];
     if parallel {
-        packed.par_chunks_mut(inner_plane).enumerate().for_each(pack);
+        cells.par_chunks_mut(inner_plane).enumerate().for_each(pack);
     } else {
-        packed.chunks_mut(inner_plane).enumerate().for_each(pack);
+        cells.chunks_mut(inner_plane).enumerate().for_each(pack);
     }
 
     // How wide a blur each Gaussian is, in voxels squared along an axis, and
@@ -882,20 +1104,12 @@ pub(crate) fn smoothed<'s>(
     };
     let alike = (step_f * step_f - 1.0) / 12.0 + step_f * step_f / 6.0;
     let every_f = every as f32;
-    let (spread_once, spread_twice) = (spread(&first), spread(&second));
+    let (spread_once, spread_twice) = (spread(first), spread(second));
     let second_weight = (alike + spread_once) / (spread_twice - spread_once);
     let first_weight = 1.0 + second_weight;
-    moves(
-        &scratch.means[..count],
-        &scratch.packed[..inner_count],
-        dims,
-        skip,
-        first_weight,
-        second_weight,
-        &mut scratch.moves,
-    );
+    moves(means, &packed[..inner_count], dims, skip, first_weight, second_weight, moves_out);
     let inner_base = base + IVec3::splat(skip as i32 * step);
-    Smoothed {
+    Shape {
         // The middle of the voxels read of a cell: of all of them along X,
         // and of the rows read along Y and Z.
         origin: inner_base.as_vec3()
@@ -904,7 +1118,6 @@ pub(crate) fn smoothed<'s>(
         second_weight,
         inverse_step: 1.0 / step_f,
         dims: inner,
-        cells: &scratch.packed[..inner_count],
     }
 }
 
@@ -1012,19 +1225,14 @@ fn gaussian(width: f32) -> Vec<f32> {
 /// once a voxel, and a brick that holds one value is not read at all. A
 /// slab of cells at a time, across the cores when there are enough: the
 /// slabs hold disjoint voxels.
-#[allow(clippy::too_many_arguments)]
 fn gather(
     volume: &Volume,
-    base: IVec3,
-    step: i32,
-    every: i32,
-    dims: IVec3,
+    plan: &Plan,
     before: bool,
-    sums: &mut Vec<f32>,
+    sums: &mut [f32],
+    slabs: std::ops::Range<usize>,
 ) {
-    let count = (dims.x * dims.y * dims.z) as usize;
-    sums.clear();
-    sums.resize(count, 0.0);
+    let Plan { base, step, every, dims, .. } = *plan;
     let plane = (dims.x * dims.y) as usize;
     let dim = BRICK_DIM as i32;
     let brick_at = |coord: BrickCoord| -> Option<&Brick> {
@@ -1133,11 +1341,13 @@ fn gather(
     };
     // Across the cores when there is enough to read: one pass, and the
     // reading is most of what a large copy costs.
-    let reads = count * step as usize * (across * across) as usize;
-    if count >= PARALLEL_CELLS || reads >= PARALLEL_READS {
-        sums.par_chunks_mut(plane).enumerate().for_each(fill);
+    let first = slabs.start;
+    let part = &mut sums[slabs.start * plane..slabs.end * plane];
+    let reads = part.len() * step as usize * (across * across) as usize;
+    if plan.count >= PARALLEL_CELLS || reads >= PARALLEL_READS {
+        part.par_chunks_mut(plane).enumerate().for_each(|(z, slab)| fill((z + first, slab)));
     } else {
-        sums.chunks_mut(plane).enumerate().for_each(fill);
+        part.chunks_mut(plane).enumerate().for_each(|(z, slab)| fill((z + first, slab)));
     }
 }
 
@@ -1269,10 +1479,10 @@ fn blur(
 /// The brush the whole-body smoothing is, in voxels of radius: a click is a
 /// stamp of Smooth this size laid everywhere at once, at the click's
 /// strength and with no falloff, so that at full strength it reaches
-/// [`REACH`] times this, eight voxels. The wider smoothing comes in from a
-/// strength of about a third ([`LEAST_REACH`] over the reach at full) and is
-/// whole from about two thirds; below a third a click is the six
-/// neighbours' blend alone. A click is meant to be clicked again: it takes
+/// [`REACH`] times this, 9.6 voxels. The wider smoothing comes in from a
+/// strength of about a fifth ([`LEAST_REACH`] over the reach at full) and is
+/// whole from under a third ([`WHOLE_REACH`] over it); below a fifth a click
+/// is the six neighbours' blend alone. A click is meant to be clicked again: it takes
 /// away forms of a few voxels and leaves the larger ones, and each click
 /// after reaches as far again.
 pub const BODY_RADIUS_VOXELS: f32 = 16.0;
@@ -1366,16 +1576,16 @@ impl Volume {
                 let lo = *piece * side;
                 let hi = lo + IVec3::splat(side - 1);
                 let anchor = lo + IVec3::splat(side / 2);
-                let made = smoothed(self, anchor, lo - foot, hi + foot, sigma, false, &mut scratch);
-                let (origin, inverse_step, dims) = (made.origin, made.inverse_step, made.dims);
-                let made = Smoothed {
-                    origin,
-                    first_weight: 0.0,
-                    second_weight: 0.0,
-                    inverse_step,
-                    dims,
-                    cells: &scratch.packed[..(dims.x * dims.y * dims.z) as usize],
-                };
+                let shape = Shape::of(&smoothed(
+                    self,
+                    anchor,
+                    lo - foot,
+                    hi + foot,
+                    sigma,
+                    false,
+                    &mut scratch,
+                ));
+                let made = shape.over(&scratch.packed);
                 scale = scale.min(scale_for(&made, &scratch.moves, lo, hi, most));
             }
         }
@@ -1519,14 +1729,21 @@ mod tests {
     fn the_wider_smoothing_comes_in_by_degrees_and_only_past_its_least() {
         assert_eq!(coming_in(0.0), 0.0);
         assert_eq!(coming_in(LEAST_REACH), 0.0);
-        assert_eq!(coming_in(2.0 * LEAST_REACH), 1.0);
+        assert_eq!(coming_in(WHOLE_REACH), 1.0);
         assert_eq!(coming_in(50.0), 1.0);
         let mut was = 0.0;
         for step in 0..=200 {
             let now = coming_in(step as f32 * 0.02);
-            assert!(now >= was && now - was <= 0.02 / LEAST_REACH + 1e-6, "a step at {step}");
+            let most = 0.02 / (WHOLE_REACH - LEAST_REACH) + 1e-5;
+            assert!(now >= was && now - was <= most, "a step at {step}");
             was = now;
         }
+        // The brush the application opens with, 3 mm at 0.4 on a voxel of
+        // 0.25 mm, has the whole of it; at 0.1 a 3 mm brush has none, at
+        // 0.25 mm or at 0.1 mm.
+        assert_eq!(coming_in(reach_voxels(0.4, 12.0)), 1.0);
+        assert_eq!(coming_in(reach_voxels(0.1, 12.0)), 0.0);
+        assert_eq!(coming_in(reach_voxels(0.1, 30.0)), 0.0);
         // A gentle or a small brush has none of it, and is the Smooth stamp
         // it always was.
         let (volume, centre) = ball(20.0, None);
@@ -1595,8 +1812,13 @@ mod tests {
         }
     }
 
-    /// A flat surface stamped sixty times over one place at full strength
-    /// stays where it was: under five hundredths of a voxel everywhere.
+    /// A flat surface stamped sixty times over one place at 0.8 stays where
+    /// it was: under a tenth of a voxel everywhere. Under five hundredths
+    /// until the six neighbours' blend was kept under the wider smoothing
+    /// and the reach made 0.6 of the radius: then 0.057, against 0.033 with
+    /// the blend kept at the reach of half, and 0.004 for the old brush. The
+    /// grid's own error, which grows with the reach; sixty stamps on one
+    /// place is far more than a stroke lays.
     #[test]
     fn a_plane_stamped_over_and_over_stays_where_it_is() {
         let normal = Vec3::new(0.31, 1.0, 0.17).normalize();
@@ -1629,7 +1851,7 @@ mod tests {
                 most = most.max((0.5 * (low + high)).abs());
             }
         }
-        assert!(most < 0.05, "the plane moved {most} voxels");
+        assert!(most < 0.1, "the plane moved {most} voxels");
     }
 
     /// Nothing outside the ball moves, and a voxel the mask protects in full
@@ -1675,9 +1897,13 @@ mod tests {
     }
 
     /// The band holds distances after the bump is half smoothed away: the
-    /// old brush left most of it off one by more than a tenth (61,627 of
-    /// 101,887 voxels on this fixture's larger cousin), this leaves next to
-    /// none.
+    /// old brush, the same two passes with the wider smoothing turned off,
+    /// left 2,364 of 17,160 band voxels here off one by more than a tenth;
+    /// this leaves under one in ten (784 of 16,701 when it was written).
+    /// It left fewer before the six neighbours' blend was kept under the
+    /// wider smoothing (686 of 16,663 with the law of the reach before;
+    /// round two's two in a hundred), and that blend is what makes the
+    /// sharpest edges go first.
     #[test]
     fn the_band_stays_a_distance_field() {
         let across = 10.0;
@@ -1708,7 +1934,7 @@ mod tests {
             }
         }
         assert!(band > 1000);
-        assert!(off * 50 < band, "{off} of {band} band voxels are off one by more than a tenth");
+        assert!(off * 10 < band, "{off} of {band} band voxels are off one by more than a tenth");
     }
 
     proptest::proptest! {

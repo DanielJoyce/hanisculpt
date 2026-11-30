@@ -636,21 +636,25 @@ impl Hani {
     /// and the tool strip does not flicker between two highlights during a
     /// stroke. The selection is never touched, so there is nothing to restore.
     ///
-    /// **Shift over the paint brush smooths at Smooth's OWN remembered
-    /// strength**, not the paint brush's. Paint's strength is a fixed 1.0 the
-    /// panel hides -- a slot has no half -- and carrying it into Smooth meant
-    /// shift-drag smoothed at 2.5x Smooth's default and above the slider's
-    /// ceiling, with no control on screen to say so. Every other brush keeps
-    /// its own strength under shift, as before.
+    /// **Shift smooths at the Smooth brush's own strength**, whatever brush
+    /// is in hand, at the radius of the brush in hand. It took the strength
+    /// of the brush in hand at first, and over Draw's 0.15 a Shift stroke was
+    /// a smooth too gentle to reach past the six neighbours; the maintainer
+    /// said of it "smooth doesn't seem strong enough", and Shift is how
+    /// Smooth is mostly used. Over Paint, whose strength is a fixed 1.0 the
+    /// panel hides, it was Smooth's strength already. The strength is set by
+    /// choosing Smooth and setting it there; Draw's own is left alone.
     pub(super) fn effective_brush(&self) -> Brush {
         // Shift, or a pen's button set to smooth. See `app/pen_buttons.rs`.
         if !self.smoothing() {
             return self.brush;
         }
-        let strength = if self.brush.kind == BrushKind::Paint {
-            self.strengths[Self::strength_slot(BrushKind::Smooth)]
-        } else {
+        let slot = Self::strength_slot(BrushKind::Smooth);
+        // The live brush's strength is held on it and not in the table.
+        let strength = if self.live_strength_slot() == slot {
             self.brush.strength
+        } else {
+            self.strengths[slot]
         };
         Brush { kind: BrushKind::Smooth, strength, ..self.brush }
     }

@@ -38,7 +38,8 @@ changes the numbers in the voxels under it:
   a third of the brush's width, and a gentle or a small brush is as gentle as
   it was. It rounds a ball off far less than it takes away a bump on it.
   Shift, and a pen's button set to *Smooth while held*, smooth just as the
-  brush does, at the strength of the brush in hand.
+  brush does, at the Smooth brush's strength and the radius of the brush
+  in hand.
 - **Smooth** at the foot of DEFORM in Transform smooths the whole body in
   hand once a click, at its *Strength*, less what the mask protects; click
   again for more. Each click is one undo. A large body takes a moment, and

@@ -346,20 +346,27 @@ fn shift_a_pen_button_and_the_smooth_brush_are_the_same_smoothing() {
     );
     strokes(&mut brush);
 
+    // Shift and the pen's button smooth at the Smooth brush's strength, set
+    // by choosing Smooth; Draw keeps its own.
+    let smooth_at = |app: &mut Hani| {
+        update(app, Message::BrushKindChanged(BrushKind::Smooth));
+        update(app, Message::BrushStrengthChanged(strength));
+        update(app, Message::BrushKindChanged(BrushKind::Draw));
+        update(app, Message::BrushRadiusChanged(radius));
+    };
     let mut shift = app();
-    update(&mut shift, Message::BrushKindChanged(BrushKind::Draw));
-    update(&mut shift, Message::BrushStrengthChanged(strength));
-    update(&mut shift, Message::BrushRadiusChanged(radius));
+    smooth_at(&mut shift);
+    let draws_at = shift.brush.strength;
+    assert!(draws_at != strength, "Draw's own strength is {draws_at}, the same as Smooth's");
     update(
         &mut shift,
         Message::Pointer(PointerEvent::Modifiers { shift: true, control: false, alt: false }),
     );
     strokes(&mut shift);
+    assert_eq!(shift.brush.strength, draws_at, "Draw's own strength moved");
 
     let mut pen = app();
-    update(&mut pen, Message::BrushKindChanged(BrushKind::Draw));
-    update(&mut pen, Message::BrushStrengthChanged(strength));
-    update(&mut pen, Message::BrushRadiusChanged(radius));
+    smooth_at(&mut pen);
     update(&mut pen, Message::PenButtonSet(PenButton::Upper, PenAction::Smooth));
     update(&mut pen, Message::PenButton(PenButton::Upper, true));
     strokes(&mut pen);
@@ -368,6 +375,73 @@ fn shift_a_pen_button_and_the_smooth_brush_are_the_same_smoothing() {
     assert!(smoothed != untouched, "the strokes smoothed nothing");
     assert!(field(&shift) == smoothed, "shift smoothed otherwise than the Smooth brush");
     assert!(field(&pen) == smoothed, "the pen's button smoothed otherwise than the Smooth brush");
+}
+
+/// The field of the active body, bit for bit.
+fn field_bits(app: &Hani) -> Vec<u32> {
+    let volume = app.doc.active_volume();
+    let (low, high) = volume.world_bounds().expect("a field");
+    let (lo, hi) = volume.voxel_bounds(low, high);
+    let mut bits = Vec::new();
+    for z in lo.z..=hi.z {
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                bits.push(volume.sample_voxel(glam::IVec3::new(x, y, z)).to_bits());
+            }
+        }
+    }
+    bits
+}
+
+/// Shift over Draw smooths at the Smooth brush's strength, not Draw's:
+/// changed on the Smooth brush, what Shift does changes with it, and Draw's
+/// own strength is what it was.
+#[test]
+fn shift_over_draw_smooths_at_the_smooth_brushs_strength() {
+    // One stroke, from the middle of the view a little to the right.
+    let stroke = |app: &mut Hani| {
+        update(app, Message::BrushRadiusChanged(12.0 * app.doc.voxel_size()));
+        app.on_pointer(PointerEvent::Moved { position: centre_of_viewport(), size: SIZE });
+        press(app, centre_of_viewport());
+        let to = Vector::new(SIZE.x / 2.0 + 12.0, SIZE.y / 2.0 - 4.0);
+        app.on_pointer(PointerEvent::Moved { position: to, size: SIZE });
+        release(app);
+    };
+    // Shift held over Draw, the Smooth brush's strength first set to
+    // `smooth`, or left as it opens.
+    let by_shift = |smooth: Option<f32>| -> (Vec<u32>, f32) {
+        let mut app = app();
+        if let Some(strength) = smooth {
+            update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+            update(&mut app, Message::BrushStrengthChanged(strength));
+        }
+        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+        let draws_at = app.brush.strength;
+        update(
+            &mut app,
+            Message::Pointer(PointerEvent::Modifiers { shift: true, control: false, alt: false }),
+        );
+        assert_eq!(app.effective_brush().kind, BrushKind::Smooth);
+        stroke(&mut app);
+        assert_eq!(app.brush.strength, draws_at, "Draw's own strength moved");
+        (field_bits(&app), draws_at)
+    };
+    // The Smooth brush in hand, at `strength` or as it opens.
+    let by_brush = |strength: Option<f32>| -> Vec<u32> {
+        let mut app = app();
+        update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+        if let Some(strength) = strength {
+            update(&mut app, Message::BrushStrengthChanged(strength));
+        }
+        stroke(&mut app);
+        field_bits(&app)
+    };
+    let (as_opened, draws_at) = by_shift(None);
+    assert!(as_opened == by_brush(None), "Shift over Draw is not the Smooth brush at its own");
+    let (stronger, _) = by_shift(Some(0.8));
+    assert!(stronger == by_brush(Some(0.8)), "Shift did not follow the Smooth brush's strength");
+    assert!(stronger != as_opened, "the Smooth brush's strength changed nothing Shift does");
+    assert!(as_opened != by_brush(Some(draws_at)), "Shift smoothed at Draw's strength");
 }
 
 #[test]

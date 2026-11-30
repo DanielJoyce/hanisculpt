@@ -26,6 +26,11 @@ use hani_core::{Brush, BrushDirection, BrushKind, BrushScratch, NARROW_BAND, Sta
 /// The most passes tried before giving up on halving a bump.
 const MOST_PASSES: usize = 400;
 
+/// The most passes the default brush is given in `defaults`: past it the
+/// brush is far weaker than the brief asks, and how much weaker is not worth
+/// the minutes it takes to count.
+const FEWEST_SHOWN: usize = 40;
+
 /// A ball of `radius` voxels at a voxel of `voxel` mm, with, when `bump` is
 /// some, a half ball of that diameter in voxels standing on its top.
 fn fixture(voxel: f32, radius: f32, bump: Option<f32>) -> (Volume, Vec3) {
@@ -390,7 +395,146 @@ fn all_over() {
     }
 }
 
+/// Passes of [`pass`] to halve a bump `across` voxels wide on a ball, with
+/// `brush`: the count, or `None` past [`FEWEST_SHOWN`].
+fn passes_to_half(voxel: f32, across: f32, brush: &Brush) -> Option<usize> {
+    let radius_voxels = brush.radius / voxel;
+    let ball = (4.0 * radius_voxels).max(40.0);
+    let (mut volume, centre) = fixture(voxel, ball, Some(across));
+    let (mut plain, _) = fixture(voxel, ball, None);
+    let mut scratch = BrushScratch::new();
+    let top = |volume: &Volume| reach_along(volume, centre, Vec3::Y, voxel, ball - 4.0);
+    let height = |volume: &Volume, plain: &Volume| top(volume) - top(plain);
+    let first = height(&volume, &plain);
+    let mut passes = 0;
+    while height(&volume, &plain) > 0.5 * first {
+        if passes == FEWEST_SHOWN {
+            return None;
+        }
+        pass(&mut volume, centre, ball, brush, &mut scratch);
+        pass(&mut plain, centre, ball, brush, &mut scratch);
+        passes += 1;
+    }
+    Some(passes)
+}
+
+/// The default Smooth brush, 3 mm, at the strengths a user sets, on the two
+/// bumps the round-three brief names: passes to half, and the reach in
+/// voxels. Main's column in `docs/STUDIO-PLAN.md` was made with the wider
+/// smoothing turned off by hand, which leaves main's brush to the bit.
+fn defaults() {
+    println!(
+        "| voxel mm | bump voxels | brush radius voxels | strength | reach voxels | passes to half |"
+    );
+    println!("|---|---|---|---|---|---|");
+    for voxel in [0.25_f32, 0.1] {
+        for across in [5.0_f32, 10.0] {
+            for strength in [0.1_f32, 0.2, 0.4, 0.8] {
+                let brush =
+                    Brush { kind: BrushKind::Smooth, radius: 3.0, strength, ..Brush::default() };
+                let radius_voxels = brush.radius / voxel;
+                let reach = hani_core::brush::reach::reach_voxels(strength, radius_voxels);
+                let passes = passes_to_half(voxel, across, &brush)
+                    .map_or(format!("more than {FEWEST_SHOWN}"), |passes| passes.to_string());
+                println!(
+                    "| {voxel} | {across} | {radius_voxels} | {strength} | {reach:.2} | {passes} |"
+                );
+            }
+        }
+    }
+}
+
+/// The surface along the arc through the ball's top across X, `reach`
+/// voxels each way: its height over the ball's radius every voxel, the
+/// sharpest bend on it (the largest second difference of the height, in
+/// voxels) and where, and how many tops it has that stand [`TOP`] or more
+/// over the lowest point within three voxels on either side.
+fn bends(volume: &Volume, centre: Vec3, ball: f32, reach: i32) -> (Vec<f32>, (f32, i32), usize) {
+    let voxel = volume.voxel_size();
+    let heights: Vec<f32> = (-reach..=reach)
+        .map(|x| {
+            let towards = Vec3::new(x as f32, ball, 0.0).normalize();
+            reach_along(volume, centre, towards, voxel, ball - 4.0) - ball
+        })
+        .collect();
+    let mut sharpest: (f32, i32) = (0.0, 0);
+    for i in 1..heights.len() - 1 {
+        let bend = (heights[i + 1] - 2.0 * heights[i] + heights[i - 1]).abs();
+        if bend > sharpest.0 {
+            sharpest = (bend, i as i32 - reach);
+        }
+    }
+    let tops = (3..heights.len() - 3)
+        .filter(|&i| {
+            let near = &heights[i - 3..=i + 3];
+            let highest = near.iter().all(|&h| h <= heights[i]);
+            let left = heights[i - 3..i].iter().copied().fold(f32::INFINITY, f32::min);
+            let right = heights[i + 1..=i + 3].iter().copied().fold(f32::INFINITY, f32::min);
+            highest && heights[i] - left >= TOP && heights[i] - right >= TOP
+        })
+        .count();
+    (heights, sharpest, tops)
+}
+
+/// How far a top must stand over the surface round it to be counted, in
+/// voxels: past what the reading of the surface between voxels makes of a
+/// plain ball.
+const TOP: f32 = 0.02;
+
+/// A knob's profile, pass by pass: [`bends`] of the surface through a knob
+/// 10 voxels across at 0.25 mm, after each pass of the default brush and of
+/// one four times the knob's width, at 0.4 and 0.8; beside it, the same of
+/// a plain ball under the same passes, which is the most the measure makes
+/// of a surface with no edge on it. A smooth takes the sharpest bend down
+/// every pass, to that, and makes no new top.
+fn profile() {
+    println!(
+        "| brush radius voxels | strength | passes | knob height | sharpest bend | at voxels from the middle | tops | plain ball's sharpest bend | its tops |"
+    );
+    println!("|---|---|---|---|---|---|---|---|---|");
+    let voxel = 0.25_f32;
+    let across = 10.0_f32;
+    for (radius_voxels, strength) in [(12.0_f32, 0.4_f32), (12.0, 0.8), (40.0, 0.4), (40.0, 0.8)] {
+        let brush = Brush {
+            kind: BrushKind::Smooth,
+            radius: radius_voxels * voxel,
+            strength,
+            ..Brush::default()
+        };
+        let ball = (4.0 * radius_voxels).max(40.0);
+        let (mut volume, centre) = fixture(voxel, ball, Some(across));
+        let (mut plain, _) = fixture(voxel, ball, None);
+        let mut scratch = BrushScratch::new();
+        let reach = (across as i32) + 6;
+        for passes in 0..=6 {
+            if passes > 0 {
+                pass(&mut volume, centre, ball, &brush, &mut scratch);
+                pass(&mut plain, centre, ball, &brush, &mut scratch);
+            }
+            let (heights, sharpest, tops) = bends(&volume, centre, ball, reach);
+            let (_, floor, floor_tops) = bends(&plain, centre, ball, reach);
+            let middle = heights[reach as usize];
+            println!(
+                "| {radius_voxels} | {strength} | {passes} | {middle:.2} | {:.3} | {} | {tops} | {:.3} | {floor_tops} |",
+                sharpest.0, sharpest.1, floor.0
+            );
+            if std::env::var_os("HANI_HEIGHTS").is_some() {
+                let row: Vec<String> = heights.iter().map(|h| format!("{h:.2}")).collect();
+                println!("heights {}", row.join(" "));
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("defaults") {
+        defaults();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("profile") {
+        profile();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("all_over") {
         all_over();
         return;
