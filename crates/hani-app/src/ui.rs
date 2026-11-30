@@ -875,13 +875,17 @@ mod tests {
     }
 
     /// Every source file of the application as the code the interface is made
-    /// of: comments gone, and the bodies of test modules gone, which is an
-    /// inline `#[cfg(test)] mod name { .. }` wherever it is in a file (the
-    /// scans used to stop reading a file at the first `#[cfg(test)]\nmod `,
-    /// and in `app.rs` that is a declaration, `mod paint_charts;`, at line 65:
-    /// about 4,000 lines were read by neither scan) and every file that is a
-    /// test module, which is one declared by `#[cfg(test)] mod name;`, one
-    /// called `tests`, or in a folder called `tests`.
+    /// of: comments gone (line, block and nested, read in the same pass that
+    /// knows strings and characters, so a `//` in `"https://.."` is not a
+    /// comment and a `}` in a comment is not a bracket), and the bodies of test
+    /// modules gone. A test module is any `mod` after a `#[cfg(..)]` that holds
+    /// `test` (`#[cfg(test)]`, `#[cfg(all(test, target_os = "linux"))]`), with
+    /// other attributes between and any visibility (`pub(super) mod tests`),
+    /// inline or declared; and every file that is one, by the declaration, by
+    /// being called `tests`, or by being in a folder of that name. The
+    /// scans used to stop at the first `#[cfg(test)]\nmod `, and in `app.rs`
+    /// that is a declaration, `mod paint_charts;`, at line 65: about 4,000
+    /// lines were read by neither.
     ///
     /// What it cannot do: follow an import under another name (`use
     /// iced::widget::button as b`, then `b(..)`), or a macro that makes a
@@ -900,23 +904,13 @@ mod tests {
         let mut files = Vec::new();
         rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
         let read = |path: &std::path::PathBuf| {
-            std::fs::read_to_string(path).expect("a source file reads").replace("\r\n", "\n")
+            without_comments(
+                &std::fs::read_to_string(path).expect("a source file reads").replace("\r\n", "\n"),
+            )
         };
         // The modules that are only tests, by name.
-        let mut test_modules = std::collections::HashSet::new();
-        for path in &files {
-            let source = read(path);
-            for (at, _) in source.match_indices("#[cfg(test)]") {
-                let rest = source[at + "#[cfg(test)]".len()..].trim_start();
-                if let Some(rest) = rest.strip_prefix("mod ")
-                    && let Some((name, after)) = rest.split_once([';', '{'])
-                    && rest[name.len()..].starts_with(';')
-                {
-                    let _ = after;
-                    test_modules.insert(name.trim().to_string());
-                }
-            }
-        }
+        let test_modules: std::collections::HashSet<String> =
+            files.iter().flat_map(|path| split_off_tests(&read(path)).1).collect();
         files
             .into_iter()
             .filter(|path| {
@@ -926,41 +920,150 @@ mod tests {
                     || path.components().any(|part| part.as_os_str() == "tests"))
             })
             .map(|path| {
-                let source = read(&path);
-                let code: String = source
-                    .lines()
-                    .map(|line| line.split("//").next().unwrap_or_default())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                (path, without_test_modules(&code))
+                let code = split_off_tests(&read(&path)).0;
+                (path, code)
             })
             .collect()
     }
 
-    /// `code` without the bodies of its inline test modules, and without the
-    /// declarations of the ones that are files.
-    fn without_test_modules(code: &str) -> String {
+    /// If a string, a raw string or a character starts at `at` (on its opening
+    /// quote), the index of its closing quote; none for a lifetime or a label.
+    fn literal_end(text: &str, at: usize) -> Option<usize> {
+        let bytes = text.as_bytes();
+        match bytes[at] {
+            b'"' => {
+                // A raw string, if the quote has an `r` and some `#`s in front
+                // of it; otherwise a string with escapes.
+                let mut hashes = 0;
+                let mut back = at;
+                while back > 0 && bytes[back - 1] == b'#' {
+                    hashes += 1;
+                    back -= 1;
+                }
+                if back > 0 && bytes[back - 1] == b'r' {
+                    let end = format!("\"{}", "#".repeat(hashes));
+                    return Some(
+                        text[at + 1..]
+                            .find(&end)
+                            .map_or(bytes.len() - 1, |far| at + 1 + far + end.len() - 1),
+                    );
+                }
+                let mut i = at + 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                Some(i.min(bytes.len() - 1))
+            }
+            b'\'' => {
+                if bytes.get(at + 1) == Some(&b'\\') {
+                    // `'\n'`, `'\''`, `'\u{7b}'`.
+                    let mut i = at + 3;
+                    while i < bytes.len() && i < at + 12 && bytes[i] != b'\'' {
+                        i += 1;
+                    }
+                    (bytes.get(i) == Some(&b'\'')).then_some(i)
+                } else {
+                    let width = text[at + 1..].chars().next()?.len_utf8();
+                    (bytes.get(at + 1 + width) == Some(&b'\'')).then_some(at + 1 + width)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// `source` without its comments, line and block, the block ones nested as
+    /// Rust's are; strings and characters are copied through whole.
+    fn without_comments(source: &str) -> String {
+        let bytes = source.as_bytes();
+        let mut out = String::with_capacity(source.len());
+        let mut at = 0;
+        while at < bytes.len() {
+            if (bytes[at] == b'"' || bytes[at] == b'\'')
+                && let Some(end) = literal_end(source, at)
+            {
+                out.push_str(&source[at..=end]);
+                at = end + 1;
+            } else if source[at..].starts_with("//") {
+                while at < bytes.len() && bytes[at] != b'\n' {
+                    at += 1;
+                }
+            } else if source[at..].starts_with("/*") {
+                let mut depth = 0;
+                while at < bytes.len() {
+                    if source[at..].starts_with("/*") {
+                        depth += 1;
+                        at += 2;
+                    } else if source[at..].starts_with("*/") {
+                        depth -= 1;
+                        at += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        at += 1;
+                    }
+                }
+                out.push(' ');
+            } else {
+                let c = source[at..].chars().next().unwrap_or(' ');
+                out.push(c);
+                at += c.len_utf8();
+            }
+        }
+        out
+    }
+
+    /// `code` (comments gone) without the bodies of its inline test modules
+    /// and the declarations of the ones that are files, and the names of those
+    /// that are files.
+    fn split_off_tests(code: &str) -> (String, Vec<String>) {
         let mut kept = String::new();
+        let mut files = Vec::new();
         let mut rest = code;
-        while let Some(at) = rest.find("#[cfg(test)]") {
-            let after = &rest[at + "#[cfg(test)]".len()..];
-            let trimmed = after.trim_start();
-            let Some(declared) = trimmed.strip_prefix("mod ") else {
+        while let Some(at) = rest.find("#[cfg(") {
+            let attribute_end = matching(rest, at + 1).unwrap_or(rest.len() - 1);
+            let attribute = &rest[at..=attribute_end];
+            let is_test = attribute
+                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .any(|word| word == "test")
+                && !attribute.contains("not(test");
+            let after = &rest[attribute_end + 1..];
+            if !is_test {
+                kept.push_str(&rest[..=attribute_end]);
+                rest = after;
+                continue;
+            }
+            // Past other attributes, and a visibility, to the `mod`.
+            let mut tail = after.trim_start();
+            while tail.starts_with("#[") {
+                let close = matching(tail, 1).unwrap_or(tail.len() - 1);
+                tail = tail[close + 1..].trim_start();
+            }
+            if let Some(visible) = tail.strip_prefix("pub") {
+                tail = visible.trim_start();
+                if tail.starts_with('(') {
+                    let close = matching(tail, 0).unwrap_or(tail.len() - 1);
+                    tail = tail[close + 1..].trim_start();
+                }
+            }
+            let Some(declared) = tail.strip_prefix("mod ") else {
                 // Not a module: a helper for tests, left in.
-                kept.push_str(&rest[..at + "#[cfg(test)]".len()]);
+                kept.push_str(&rest[..=attribute_end]);
                 rest = after;
                 continue;
             };
             kept.push_str(&rest[..at]);
-            let skipped = after.len() - declared.len();
             match declared.find([';', '{']) {
                 Some(end) if declared[end..].starts_with(';') => {
-                    rest = &after[skipped + end + 1..];
+                    files.push(declared[..end].trim().to_string());
+                    rest = &declared[end + 1..];
                 }
                 Some(end) => {
-                    let open = skipped + end;
-                    rest = match matching(after, open) {
-                        Some(close) => &after[close + 1..],
+                    rest = match matching(declared, end) {
+                        Some(close) => &declared[close + 1..],
                         None => "",
                     };
                 }
@@ -968,7 +1071,7 @@ mod tests {
             }
         }
         kept.push_str(rest);
-        kept
+        (kept, files)
     }
 
     /// The index of the bracket that closes the one at `open` in `text`,
@@ -985,47 +1088,17 @@ mod tests {
         let mut depth = 0_usize;
         let mut at = open;
         while at < bytes.len() {
-            match bytes[at] {
-                b'"' => {
-                    // A raw string, if the quote has an `r` and some `#`s in
-                    // front of it; otherwise a string with escapes.
-                    let mut hashes = 0;
-                    let mut back = at;
-                    while back > 0 && bytes[back - 1] == b'#' {
-                        hashes += 1;
-                        back -= 1;
-                    }
-                    if back > 0 && bytes[back - 1] == b'r' {
-                        let end = format!("\"{}", "#".repeat(hashes));
-                        at = text[at + 1..]
-                            .find(&end)
-                            .map_or(bytes.len(), |far| at + 1 + far + end.len() - 1);
-                    } else {
-                        at += 1;
-                        while at < bytes.len() && bytes[at] != b'"' {
-                            if bytes[at] == b'\\' {
-                                at += 1;
-                            }
-                            at += 1;
-                        }
-                    }
+            if (bytes[at] == b'"' || bytes[at] == b'\'')
+                && let Some(end) = literal_end(text, at)
+            {
+                at = end;
+            } else if bytes[at] == up {
+                depth += 1;
+            } else if bytes[at] == down {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at);
                 }
-                b'\'' => {
-                    // A character, `'x'` or `'\n'`, and not a lifetime.
-                    if bytes.get(at + 1) == Some(&b'\\') && bytes.get(at + 3) == Some(&b'\'') {
-                        at += 3;
-                    } else if bytes.get(at + 2) == Some(&b'\'') {
-                        at += 2;
-                    }
-                }
-                byte if byte == up => depth += 1,
-                byte if byte == down => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(at);
-                    }
-                }
-                _ => {}
             }
             at += 1;
         }
@@ -1180,10 +1253,35 @@ mod tests {
         assert!(!bare[0].1.ends_with("tip("), "{bare:?}");
         // What is read: a declaration of a test file, then code, then an
         // inline test module whose body has braces in strings.
+        let read = |source: &str| split_off_tests(&without_comments(source)).0;
         let code = "#[cfg(test)]\nmod paint_charts;\nfn a() { button(icon::icon(x)) }\n#[cfg(test)]\nmod tests {\n    fn t() { let s = \"}\"; button(icon::icon(y)); }\n}\nfn b() {}";
-        let read = without_test_modules(code);
-        assert!(read.contains("fn a()") && read.contains("fn b()"), "{read}");
-        assert!(!read.contains("fn t()") && !read.contains("paint_charts"), "{read}");
+        let kept = read(code);
+        assert!(kept.contains("fn a()") && kept.contains("fn b()"), "{kept}");
+        assert!(!kept.contains("fn t()") && !kept.contains("paint_charts"), "{kept}");
+        // A `//` in a string is not a comment (it cut the string in half and
+        // hid what followed), nor is a `}` in a comment a bracket.
+        let hidden = "#[cfg(test)]\nmod tests {\n  fn t() { open(\"https://x/\"); }\n}\nfn real() { button(icon::icon(a)) }";
+        let kept = read(hidden);
+        assert!(kept.contains("fn real()") && !kept.contains("fn t()"), "{kept}");
+        let block = "#[cfg(test)]\nmod tests { /* } */ fn t() {} }\nfn real() {}";
+        let kept = read(block);
+        assert!(kept.contains("fn real()") && !kept.contains("fn t()"), "{kept}");
+        // Any visibility, other attributes between, `cfg(all(test, ..))`.
+        for header in [
+            "#[cfg(test)]\npub(super) mod tests",
+            "#[cfg(all(test, target_os = \"linux\"))]\nmod uinput",
+            "#[cfg(test)]\n#[allow(dead_code)]\nmod tests",
+        ] {
+            let kept = read(&format!("{header} {{ fn t() {{}} }}\nfn real() {{}}"));
+            assert!(kept.contains("fn real()") && !kept.contains("fn t()"), "{header}: {kept}");
+        }
+        assert!(read("#[cfg(not(test))]\nmod real { fn k() {} }").contains("fn k()"));
+        // What a button holds is read whole when it holds a string with `//`.
+        let held = buttons_in(&read(
+            "fn f() { tip(button(text(s.trim_start_matches(\"https://\"))), \"x\") }",
+        ));
+        assert_eq!(held.len(), 1);
+        assert!(held[0].2.contains("https://"), "{held:?}");
     }
 
     /// The scans read what they should: the whole of `app.rs` (past the
@@ -1207,6 +1305,14 @@ mod tests {
             assert!(
                 !code.iter().any(|(path, _)| path.ends_with(tests)),
                 "{tests} is a test module and was read"
+            );
+        }
+        // For every file, nothing that is a test is in what is read.
+        for (path, code) in &code {
+            assert!(
+                !code.contains("#[test]") && !code.contains("proptest!"),
+                "{} is read with a test in it",
+                path.display()
             );
         }
         let buttons: usize = code.iter().map(|(_, code)| buttons_in(code).len()).sum();

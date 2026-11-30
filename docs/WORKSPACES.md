@@ -659,9 +659,14 @@ and the gap, for every shape), which the button is built from; it does not
 lay the built button out, which needs iced's real renderer. The builder can be
 called in any order and names a contradictory pair
 (`the_builder_is_the_same_in_any_order_and_names_a_contradiction`). The scans
-read the whole of every file but the bodies of test modules (they stopped at
-the first `#[cfg(test)]\nmod ` before, which in `app.rs` is `mod
-paint_charts;` at line 65: about 4,000 lines of it were read by neither scan),
+read the whole of every file but the bodies of test modules, with comments
+stripped in the same pass that knows strings and characters (a `//` in
+`"https://.."` is not a comment, a `}` in a comment is not a bracket), a test
+module being any `mod` after a `#[cfg(..)]` that holds `test`, whatever its
+visibility and other attributes (they stopped at the first `#[cfg(test)]\nmod
+` before, which in `app.rs` is `mod paint_charts;` at line 65: about 4,000
+lines of it were read by neither scan), and a test holds that for every
+file there is no `#[test]` in what is read;
 catch `Button::new`, and a picture, a canvas, an svg or an icon anywhere in a
 button's content; they read 129 files and see 145 buttons, and found nothing
 untipped in what had not been read. An import under another name is not
@@ -690,6 +695,7 @@ what road it asks for its size, and whether it follows the interface's):
 | studio: palette tiles | a picture of a stroke and a name | width of a third of the dock by 24 | `image` inside a tile, not an icon button | size yes, texture no (72 by 28) |
 | insert brushes: models | a picture of a model | 52 by 40, made at 52 by 40 | `image` inside a tile | size yes, texture no |
 | painting: the colour in hand, "New paint from this colour" | a patch of colour, or on a Varnish layer a picture of the finish | 28 by 18 | `swatch_button` / `picture_button`, the picture made at `picture_pixels(18)` | yes, and sharp |
+| rack: the chosen paint's picture in its editor row (not in a button) | a picture | 22 square | `image`, made at `picture_pixels(22)` | yes, and sharp |
 | designer: the paint's picture (not in a button) | a picture | 160 square | `image`, made at 160 | size yes, texture no |
 | headings, disclosure (`ui.rs`) | a caret beside a title | 11 | `icon::icon` in `ui.rs` | yes |
 | curve, revolve, measure, snip | canvases, none in a button | logical | `canvas` | yes |

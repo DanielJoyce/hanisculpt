@@ -777,7 +777,8 @@ impl Hani {
                         paint.kind,
                         paint.is_chrome(),
                         paint.varnish(),
-                        PICTURE,
+                        // At the pixels the screen has, as the swatches are.
+                        self.picture_pixels(PICTURE),
                         self.painting.pooling
                     ))
                     .width(Length::Fixed(PICTURE as f32))
