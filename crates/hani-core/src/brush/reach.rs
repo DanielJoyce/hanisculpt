@@ -1799,7 +1799,7 @@ mod tests {
                 .with_pressure(pressure(step as usize));
             brush.apply_symmetric(volume, &stamp, symmetry, centre, &mut scratch);
             if let Some(frame) = frame
-                && ((step as usize + 1) % frame == 0 || step == steps)
+                && ((step as usize + 1).is_multiple_of(frame) || step == steps)
             {
                 scratch.finish_frame(volume);
             }
@@ -1824,9 +1824,10 @@ mod tests {
     /// The wider move made once a frame comes to what it came to stamp by
     /// stamp: over a bump, two passes, in frames of one, three (seventeen
     /// stamps: the stroke's last frame is two) and eight; and a ball's shrink.
-    /// Measured, in release: the surfaces at most 0.019, 0.088 and 0.094
-    /// voxels apart, of the 4.57 the stroke moved the bump's top, and the
-    /// plain balls 0.003, 0.054 and 0.075.
+    /// A frame's first stamp is made whole, so a frame of one stamp is the
+    /// stamp to the bit. Measured, in release: by frames of three and eight
+    /// the surfaces at most 0.174 and 0.220 voxels apart, of the 4.57 the
+    /// stroke moved the bump's top, and the plain balls 0.043 and 0.059.
     #[test]
     fn a_frame_moves_the_surface_as_its_stamps_did() {
         let across = 10.0;
@@ -1850,13 +1851,17 @@ mod tests {
             let shrink = apart(&plain_stamped, &plain_framed, centre);
             let moved = apart(&start, &stamped, centre);
             assert!(moved > 4.0, "the stroke moved the bump {moved}");
-            assert!(surface < 0.15, "by frames of {frame} the surface is {surface} off");
+            if frame == 1 {
+                assert_eq!(surface, 0.0, "a frame of one stamp is not the stamp");
+                assert_eq!(shrink, 0.0, "a frame of one stamp is not the stamp");
+            }
+            assert!(surface < 0.25, "by frames of {frame} the surface is {surface} off");
             assert!(shrink < 0.1, "by frames of {frame} a plain ball is {shrink} off");
         }
     }
 
-    /// One stamp, by itself a frame, is the stamp: measured 0.016 voxels
-    /// apart, of 0.82 it moved the bump's top.
+    /// One stamp, by itself a frame, is the stamp: the first of a frame is
+    /// made whole.
     #[test]
     fn a_single_dab_by_frames_is_the_stamp() {
         let ball_radius = 60.0;
@@ -1875,14 +1880,14 @@ mod tests {
         let (stamped, framed) = (dab(false), dab(true));
         let (off, moved) = (apart(&stamped, &framed, centre), apart(&start, &stamped, centre));
         assert!(moved > 0.5, "the dab moved the bump {moved}");
-        assert!(off < 0.03, "the dab by a frame is {off} off");
+        assert_eq!(off, 0.0, "the dab by a frame is {off} off");
     }
 
     /// A stroke and its mirror twin, each a group of its own with a copy of
     /// its own: the two sides move alike, and as they did stamp by stamp.
-    /// Measured: 0.061 voxels from the stroke stamp by stamp, and the twins
-    /// 0.037 apart (0.013 stamp by stamp: one twin's copy is made at the
-    /// frame's first stamp and the other's at its end).
+    /// Measured: 0.045 voxels from the stroke stamp by stamp, and the twins
+    /// 0.033 apart (0.013 stamp by stamp: the first stamp of a frame is
+    /// made whole and its twin is kept for the frame's end).
     #[test]
     fn a_mirrored_stroke_by_frames_moves_both_sides_alike() {
         let ball_radius = 60.0;
@@ -1914,7 +1919,7 @@ mod tests {
 
     /// A pen pressing harder and softer from stamp to stamp within a frame:
     /// one reach for the frame, the mean of its stamps' by how much each
-    /// moves, and each stamp's weight its own. Measured: 0.32 voxels apart
+    /// moves, and each stamp's weight its own. Measured: 0.30 voxels apart
     /// of the 4.01 the stroke moved the bump's top, the furthest of these;
     /// stamp by stamp each stamp has a copy at its own reach.
     #[test]

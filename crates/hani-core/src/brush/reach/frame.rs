@@ -14,11 +14,15 @@
 //! cost 11.5 (`what_a_stroke_costs`, round three, `docs/PERFORMANCE.md`).
 //!
 //! So where the caller says where its frames end
-//! ([`crate::BrushScratch::smooth_by_frames`]), a stamp of the Smooth brush
-//! is the old Smooth stamp, to the bit and at its cost, and is kept: its
-//! middle, radius, strength, pressure, falloff and pattern. At the frame's end
-//! ([`crate::BrushScratch::finish_frame`]) the wider move of all its stamps is
-//! made once, over their boxes, against one copy.
+//! ([`crate::BrushScratch::smooth_by_frames`]), the first stamp of Smooth in a
+//! frame is made whole, as a stamp of its own, and every later one is the old
+//! Smooth stamp, to the bit and at its cost, and is kept: its middle, radius,
+//! strength, pressure, falloff and pattern. At the frame's end
+//! ([`crate::BrushScratch::finish_frame`]) the wider move of the kept stamps
+//! is made once, over their boxes, against one copy, a brick to a core. A
+//! frame of one stamp is the stamp to the bit; when every stamp was kept, a
+//! frame of one stamp paid for a group, a copy and a pass over its bricks,
+//! and the opening ball's edit was 5 to 12 times main's.
 //!
 //! Kept and not added up voxel by voxel as the stamps went: the stamp's own
 //! write untouched is main's, and a sum kept beside each voxel of the band
@@ -26,6 +30,11 @@
 //! a stamp (`examples/stroke_work.rs`, round four). A stamp's weight at a
 //! voxel is a falloff of its distance from the middle, which is as cheap to
 //! work out again at the end.
+//!
+//! On one core the frame's end costs more than the kept stamps' own wider
+//! writes did: it reads every voxel of every brick its stamps reach, where a
+//! stamp's write visits only the band through the volume's settled lines.
+//! What it gains is that it goes across the cores (`docs/PERFORMANCE.md`).
 //!
 //! # Why it is the same move
 //!
@@ -40,10 +49,13 @@
 //! stamp may move the surface. The mask is let in after, as the blends that
 //! may overshoot let it in (`super::super::admit`).
 //!
-//! What differs: the copy is of the field as the frame's blends left it, not
-//! as they found it, and each stamp's scale is read from it; and the frame
-//! has one reach, where a pen's pressure changed along it: the mean of its
-//! stamps', each by how much it moves (its strength, pressure and degree).
+//! What differs: the copy is made at a group's first kept stamp, from the
+//! field before its blend, as a stamp's own is made; each stamp's scale is
+//! read from it; and the group has one reach, where a pen's pressure changed
+//! along it: the mean of its stamps', each by how much it moves (its
+//! strength, pressure and degree). Made at the frame's end instead, the copy
+//! was of the field the frame's blends had shrunk, and a crease showed across
+//! a knob in the offscreen picture.
 //!
 //! # Stamps far apart
 //!
@@ -154,6 +166,9 @@ pub(crate) struct Frame {
     /// is going, and how many stamps the largest group had.
     last: Vec<Vec3>,
     last_stamps: u32,
+    /// Whether the frame has had its first stamp of Smooth, which is made
+    /// whole, as a stamp of its own: a frame of one stamp is the stamp.
+    pub(crate) begun: bool,
 }
 
 impl Frame {
@@ -266,13 +281,13 @@ impl ReachScratch {
     }
 
     /// The copy a frame's wider move is made against, made at its first
-    /// stamp, from the field as the stamps before it left it, as a stamp's
-    /// own copy is: over the stamp's box `lo` to `hi` and as far again on as
-    /// the last frame's stamps went, the way they went. Made at the frame's
-    /// end instead, it was of the field the frame's blends had shrunk, and
-    /// the wider move no longer took a ball back toward where it was: a ball
-    /// under the 30-voxel brush at 0.4 shrank 0.17 voxels where it shrank
-    /// 0.05 stamp by stamp (`examples/smooth_reach.rs`, frames of two).
+    /// kept stamp, from the field as the stamps before it left it, as a
+    /// stamp's own copy is: over the stamp's box `lo` to `hi` and as far
+    /// again on as the last frame's stamps went, the way they went. Made at
+    /// the frame's end instead, it was of the field the frame's blends had
+    /// shrunk: a crease across a knob in the offscreen picture after two
+    /// passes at 0.8, and a pen pressing harder and softer 0.79 voxels from
+    /// stamp by stamp, against 0.32.
     fn copy_for_the_frame(
         &mut self,
         volume: &Volume,
@@ -304,6 +319,7 @@ impl ReachScratch {
     /// documentation. Nothing if there were none, or if the field has been
     /// written since by something else, or the body is not theirs.
     pub(crate) fn finish_frame(&mut self, volume: &mut Volume, region: &mut FieldRegion) {
+        self.frame.begun = false;
         if self.frame.groups.is_empty() {
             return;
         }
@@ -513,10 +529,10 @@ impl Wider<'_> {
             && local.z > 0
             && local.z + 1 < size.z;
         if !clear {
-            for lane in 0..4 {
+            for (lane, value) in values.iter_mut().enumerate().take(4) {
                 if lanes >> lane & 1 != 0 {
                     let voxel = here + IVec3::X * lane as i32;
-                    values[lane] = self.one(region, voxel, values[lane], at(lane));
+                    *value = self.one(region, voxel, *value, at(lane));
                 }
             }
             return;
@@ -654,6 +670,7 @@ impl Wider<'_> {
                 }
                 let values = &mut values[..count];
                 values.copy_from_slice(before);
+                #[cfg_attr(not(target_arch = "x86_64"), allow(unused_mut))]
                 let mut done = 0;
                 #[cfg(target_arch = "x86_64")]
                 while done + 4 <= count {

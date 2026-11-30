@@ -1458,8 +1458,9 @@ impl Brush {
         // the stamp, as the snapshot is. See `brush/reach.rs`.
         let further = match self.kind {
             // Or, where the caller ends its frames, the old stamp, kept for
-            // its wider move at the frame's end. See `brush/reach/frame.rs`.
-            BrushKind::Smooth if scratch.reach.frame.on => {
+            // its wider move at the frame's end: every stamp of a frame but
+            // its first, which is made whole. See `brush/reach/frame.rs`.
+            BrushKind::Smooth if scratch.reach.frame.on && scratch.reach.frame.begun => {
                 let pattern = if self.pattern.is_off() {
                     Prepared::OFF
                 } else {
@@ -1476,14 +1477,17 @@ impl Brush {
                 );
                 None
             }
-            BrushKind::Smooth => reach::Further::of(
-                volume,
-                stamp.centre,
-                self.radius,
-                gain,
-                displacement,
-                &mut scratch.reach,
-            ),
+            BrushKind::Smooth => {
+                scratch.reach.frame.begun = true;
+                reach::Further::of(
+                    volume,
+                    stamp.centre,
+                    self.radius,
+                    gain,
+                    displacement,
+                    &mut scratch.reach,
+                )
+            }
             _ => None,
         };
 

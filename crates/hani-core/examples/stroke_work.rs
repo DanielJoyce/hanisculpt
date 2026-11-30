@@ -95,7 +95,7 @@ fn stroke(radius_voxels: f32, frame: usize) -> Vec<f64> {
             let point = centre + towards * ball;
             let stamp = Stamp::new(point, volume.gradient_world(point), BrushDirection::Add);
             brush.apply(&mut volume, &stamp, &mut scratch);
-            if (step as usize + 1) % frame == 0 || step == steps {
+            if (step as usize + 1).is_multiple_of(frame) || step == steps {
                 scratch.finish_frame(&mut volume); // frames
                 times.push((on_core() - started) as f64 / 1e6);
                 started = on_core();

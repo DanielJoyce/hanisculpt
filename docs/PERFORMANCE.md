@@ -1647,6 +1647,151 @@ A click of Smooth all over after round three, one run each at load 35 to
 0.5, 1334 and 2391; at 1, 630 and 479; 0.1 mm at 0.5, 3248 and 4857; at
 1, 1305 and 1903. Its reach at full strength is 9.6 voxels now, 8 before.
 
+**Round four (2026-11-30): the wider move once a frame.** The coordinator
+set four marks for the cost, measured with `what_a_stroke_costs` against
+main under the same load: eight events a frame at 0.0625 mm within 16 ms a
+frame; the 3 mm brush there within twice main's edit median; the opening
+ball within 0.6 ms; the 8 mm brush's 95th percentile within a quarter over
+main's. And four ways in, each to be measured.
+
+- **One: the wider move once a frame.** Kept, in this form
+  (`brush/reach/frame.rs`): where the caller ends its frames (the
+  application does, at the last pointer move of a frame and at a stroke's
+  end), the first stamp of Smooth in a frame is the stamp of round three,
+  whole; every later one is the old six-neighbour stamp, to the bit and at
+  its cost, and is kept as a record (middle, radius, strength times
+  pressure, falloff, pattern, degree). At the frame's end the wider move of
+  the records is made once: stamps whose boxes meet are a group with one
+  copy, made at the group's first kept stamp from the field before its
+  blend; each stamp's scale is read from the copy over its own box; a
+  voxel's weights are worked out again from the records, four at a time;
+  the move is `1 - (1 - Σ fᵢ sᵢ / n)ⁿ` of the copy's distance, the product
+  `1 - Π(1 - fᵢ sᵢ)` the stamps would have made with weights alike, held to
+  `Σ fᵢ mᵢ`; worked out a brick at a time across the cores and written with
+  the mask let in after. A frame of one stamp is the stamp of round three
+  to the bit.
+- **Two: the wider move not written under a two-hundredth of a voxel, and a
+  brick where nothing passes not touched.** Dropped, for the look. Built
+  as a loudness per cell of the copy (the largest move of the cells a
+  voxel's point of the surface reads) and a test per voxel and per brick.
+  Stamp by stamp the 40-voxel brush at 0.4 left a plain ball's sharpest
+  bend 0.043 after six passes where it is 0.004 without it, and by frames
+  of 8 the 40-voxel brush at 0.8 left the knob 3.46 voxels high after a
+  pass where it is 0.79 without it (`smooth_reach profile`). It had taken
+  the 8 mm stamp's mean from 125 to 93 ms of a core (`stroke_work`, one
+  run each) and left its 95th percentile where it was.
+- **Three: the copy across the cores for a small brush, and coarser cells
+  where the reach is short.** Not tried: the time went to one and two, and
+  the machine was loaded three to five times over for most of the round.
+- **Four: one copy a frame.** By construction for a stroke going one way:
+  the first stamp's copy, and one for the kept stamps of each group, which
+  is the first's where it covers them (it is made over the stamp's box and
+  as far on as the last frame went). A mirrored stroke makes one a twin.
+
+Tried on the way and dropped, each measured:
+
+- **The weights added up voxel by voxel as the stamps went**, in a pool of
+  a brick's worth of atomics a brick, in place of records: the fine stamp
+  cost 1.4 to 1.5 times main's on one core (`stroke_work`, frames of 8, the
+  frame's end left out), a second stream of memory as large as the field's.
+- **The copy made at the frame's end**, of the field the frame's blends had
+  left: the offscreen picture showed a crease across the big knob after two
+  passes at 0.8, and a pen pressing harder and softer came out 0.79 voxels
+  from stamp by stamp, against 0.32 with the copy made first.
+- **One scale for the frame**, over the union of its boxes: the numbers did
+  not move. Each stamp's own is kept, for the arithmetic's sake.
+- **Every stamp of a frame kept, the first too.** The opening ball's edit
+  median was 3.39 and 1.53 ms a frame in two rounds (main 0.286 and
+  0.323), and the 8 mm brush's 95th percentile 204 and 171 (main 93 and
+  19): a frame of one stamp paid for a group, a copy and a pass over its
+  bricks. With the first stamp whole, a frame of one stamp is the stamp.
+
+**The same to the eye and to the table?** `smooth_reach` with `HANI_FRAME`
+(frames of 2 and 8 stamps, the stroke's last frame as short as it comes),
+against stamp by stamp:
+
+| Measure | Stamp by stamp | Frames of 2 | Frames of 8 |
+|---|---|---|---|
+| Passes to halve, table and defaults (32 rows) | | the same in 30, one fewer in 2 | the same in 30, one fewer in 2 |
+| Sharpest bend after six passes, 12 voxels at 0.4 / 0.8 | 0.094 / 0.014 | 0.076 / 0.017 | 0.065 / 0.037 |
+| The same, 40 voxels at 0.4 / 0.8 | 0.004 / 0.014 | 0.005 / 0.017 | 0.006 / 0.016 |
+| A plain ball's, 12 voxels at 0.8 | 0.014 | 0.017 | 0.041 |
+| Ball shrink at half, 10 and 20 voxels at 0.4 | 0.04, 0.07 | 0.10, 0.16 | 0.11, 0.20 |
+| Ball shrink at half, 10 and 20 voxels at 0.8 | 0.03, 0.09 | 0.04, 0.12 | 0.03, 0.09 |
+
+The passes are within one; the bend is within a hundredth by frames of 2
+and not by frames of 8 with the small brush (0.037 against 0.014, and the
+plain ball's the same, so it is a grain on any surface and not the knob);
+the ball's shrink is not within a hundredth: up to 0.13 voxels more. The
+tests (`brush/reach.rs`): a frame of one stamp is the stamp to the bit, as
+is a single dab; by frames of 3 and 8 the surfaces 0.174 and 0.220 voxels from stamp by stamp, of the 4.57 the stroke moved the bump, and a plain ball 0.043 and 0.059; a mirrored stroke 0.045 from
+stamp by stamp, its twins 0.033 apart (0.013 stamp by stamp); a pen whose
+pressure changes along the frame 0.30 voxels of the 4.01 the stroke moved.
+The offscreen pictures after 1, 2, 3 and 6 passes at 0.4 and 0.8 are not
+told from round three's by eye.
+
+**What it costs.** On one core (`stroke_work`, `HANI_FRAME`, main and this
+tree in turn, two rounds, load 9), ms of a core a frame:
+
+| Stroke | Frames of 2: main | this tree | Frames of 8: main | this tree |
+|---|---|---|---|---|
+| The ball, 3 mm at 0.25 mm, mean | 0.33 to 0.38 | 3.03 to 4.67 | 1.81 | 13.05 to 13.06 |
+| 3 mm at 0.0625 mm, median | 11.9 to 17.9 | 31.8 to 48.5 | 42.1 to 72.3 | 148.5 to 154.6 |
+| 8 mm at 0.0625 mm, 95th | 130.0 to 149.7 | 295.6 to 322.3 | 505.6 to 625.0 | 1045.7 to 1072.2 |
+
+Stamp by stamp, the same day (load 27 to 30): the 3 mm brush 15.9 to 17.8
+against main's 9.2 to 9.6, the 8 mm brush 99 to 105 against 69 to 72. So
+on one core a frame's end costs more than the stamps' own wider writes it
+takes the place of: it reads every voxel of every brick its stamps reach
+(a snapshot of each and a scan for the band), where a stamp's write visits
+only the band, through the volume's settled lines. What it gains is that
+the frame's end goes across the cores, a brick to a core, where a stamp's
+copy did not.
+
+In the application, `what_a_stroke_costs`, main (`16ac68d` with the
+replay's Smooth rows) and this tree in turn, three rounds; the load at the
+rounds' starts 9, 33 and 19, and it moved within each: Draw, whose code is
+main's on both sides, moved by up to five times between a round's halves.
+Ms a frame, edit; the least of the three, and the median:
+
+| Stroke | Smooth median, main | this tree | Smooth 95th, main | this tree | Draw median, main | this tree |
+|---|---|---|---|---|---|---|
+| The ball, 0.25 mm, 3 mm | 0.133; 0.199 | 0.698; 0.868 | 0.22; 0.39 | 4.04; 4.25 | 0.232; 0.390 | 0.288; 0.478 |
+| 0.0625 mm, 3 mm | 2.46; 2.69 | 4.47; 6.57 | 5.69; 16.2 | 9.35; 11.6 | 3.23; 3.60 | 2.65; 5.50 |
+| 0.0625 mm, 3 mm, 8 events a frame | 7.51; 8.51 | 17.8; 31.5 | 11.6; 15.1 | 21.0; 39.9 | 9.96; 11.2 | 7.67; 14.2 |
+| 0.0625 mm, 8 mm | 0.005; 0.008 | 0.007; 0.007 | 9.76; 23.3 | 18.5; 32.9 | 0.006; 0.007 | 0.006; 0.007 |
+
+Each round's Smooth over its own half's Draw, this tree's over main's: the
+ball 3.6, 3.7 and 3.3; the 3 mm brush 1.1, 5.8 and 1.6; eight events 1.9,
+4.3 and 3.3; the 8 mm 95th percentile 0.8, 1.6 and 2.8.
+
+Against the marks: **the 3 mm brush is within twice main's by the least of
+three (1.82) and not by the median (2.44)**; eight events a frame 17.8 ms
+by the least, 31.5 by the median, against 16; the ball 0.70 against 0.6;
+the 8 mm brush's 95th percentile 1.89 times main's by the least and 1.41
+by the median, against 1.25. Round three's, by the least of its three at
+load 16 to 45: 5.5, 76.3 ms, 0.94 ms and 1.17. What would have to give for
+the rest: the ball's frames are mostly of one stamp, which is round three's
+stamp, and most of that is its copy (1.4 of 2 ms of a core): the copy
+across the cores (way three, not tried) or a shorter reach for the opening
+brush. The 8 mm brush is two events a frame of a stamp or none, so it is
+round three's stamp, but its 95th percentile has frames that do a frame's
+end as well; a frame's end that visits only the band (the volume's settled
+lines, or the brick's own data read in place of a snapshot) is the next
+thing to try for it and for eight events a frame.
+
+**The faint diagonal streaks on the largest knob after six passes at
+0.8** are in the field, and not the shading of the mesh: the same field
+made a distance again over the whole body (`Volume::redistance`, 83
+bricks, 244,504 voxels corrected, the band's worst |grad| off one from 1.0
+to 0.29) and meshed shows them the same (`a_long_smooth_stroke_to_look_at`
+draws both now). They are the copy's reading: a cell of 8 voxels or more
+(the 40-voxel brush at 0.8 has cells of 8) is the mean of every fourth row
+of its voxels along Y and Z, and what the band holds between those rows
+is not in it. Drawn again with every row read, the knob is clean. Not
+changed: every row is sixteen times the reading for such a cell
+(arithmetic), and the reading is most of a large copy's cost.
+
 ### Boolean folders: the fold on every core, and the bake as main's (2026-11-30, issue 240)
 
 Timed with `cargo run --release -p hani-core --example soft_join_costs`
