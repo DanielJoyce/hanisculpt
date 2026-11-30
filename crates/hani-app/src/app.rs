@@ -2969,7 +2969,15 @@ impl Hani {
             }
             Message::GraphicsNamed(name) => self.graphics = Some(name),
             Message::Kept(message) => self.kept_changed(message),
-            Message::Lighting(message) => self.lighting_changed(message),
+            Message::Lighting(message) => {
+                let asked_for = matches!(message, LightingMessage::Shown(true));
+                self.lighting_changed(message);
+                // View > Lighting brings the block up at the head of the
+                // Inspector, or under the soft joins: bring it into view.
+                if asked_for {
+                    return workspace::dock_to_its_head();
+                }
+            }
             Message::Shelf(message) => return self.shelf_changed(message),
             Message::Snip(message) => return self.snip_changed(message),
             Message::WelcomeOpened => {

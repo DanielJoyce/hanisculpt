@@ -136,11 +136,13 @@ const DOCK_PANE: &str = "dock-pane";
 /// Bring the head of the dock's pane into view.
 ///
 /// For a control that puts something first in the Inspector and brings the
-/// Inspector forward: the pane keeps the place the other tab was scrolled
-/// to, and what was asked for would come up out of sight above it. Seen on
-/// a screen on 2026-11-30: with the brushes scrolled down in Sculpt, the
+/// Inspector forward: the pane keeps the place it was scrolled to, on
+/// either tab and in whichever mode (it is one pane for all of them), and
+/// what was asked for would come up out of sight above it. Seen on a
+/// screen on 2026-11-30: with the brushes scrolled down in Sculpt, the
 /// chip for a folder's soft joins brought the Inspector forward part way
-/// down, and SOFT JOINS was above the pane's top.
+/// down, and SOFT JOINS was above the pane's top. The two such controls
+/// are that chip and View > Lighting.
 pub(super) fn dock_to_its_head() -> iced::Task<Message> {
     iced::widget::operation::snap_to(DOCK_PANE, scrollable::RelativeOffset::START)
 }
