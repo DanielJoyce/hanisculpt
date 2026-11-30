@@ -267,6 +267,13 @@ impl Hani {
         self.suit_the_layer(name.unwrap_or(blend.label()), blend, metal);
     }
 
+    /// The active layer suited to a varnish of the rack named `name`: a
+    /// Varnish layer, as an empty one becomes and one with paint gets over
+    /// it. Nothing when it is a Varnish layer already.
+    pub(super) fn suit_the_layer_for_a_varnish(&mut self, name: &str) {
+        self.suit_the_layer(name, Blend::Varnish, Some(Metal::No));
+    }
+
     /// Give the active layer `blend`, and `metal` where it is given: an
     /// empty unlocked layer takes them, and one with paint on it gets a new
     /// layer over it that has them, named `name`. One undo entry.
@@ -501,7 +508,7 @@ impl Hani {
             ),
             word(
                 "Flatten",
-                "Merge every layer into one",
+                "Merge every layer into one, keeping metal and varnish on their own",
                 (len > 1).then(|| send(LayersMessage::Flattened))
             ),
             icon_button(

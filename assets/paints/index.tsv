@@ -804,9 +804,9 @@ AK	Primer (3rd Gen)	Olive Drab Surface Primer	AK11249	655238	primer
 AK	Primer (3rd Gen)	Russian Green Surface Primer	AK11246	385B2F	primer	
 AK	Primer (3rd Gen)	Rust Surface Primer	AK11250	852F25	primer	
 AK	Primer (3rd Gen)	Tracks Surface Primer	AK11251	5D3B2C	primer	
-AK	Primer (3rd Gen)	Varnish Gloss	AK11239	FEFEFE	primer	
-AK	Primer (3rd Gen)	Varnish Matt	AK11237	DADBE1	primer	
-AK	Primer (3rd Gen)	Varnish Satin	AK11238	F5F6F8	primer	
+AK	Primer (3rd Gen)	Varnish Gloss	AK11239	FEFEFE	varnish	g
+AK	Primer (3rd Gen)	Varnish Matt	AK11237	DADBE1	varnish	m
+AK	Primer (3rd Gen)	Varnish Satin	AK11238	F5F6F8	varnish	t
 AK	Primer (3rd Gen)	White Primer	AK11240	EAEAEA	primer	
 AK	Standard (3rd Gen)	Alga Green	AK11152	555E1B	paint	
 AK	Standard (3rd Gen)	Amaranth Red	AK11086	CF4E27	paint	
@@ -1223,9 +1223,9 @@ AKRC	Real Colors - Modern	Clear Yellow	RC507	ECC31B	paint
 AKRC	Real Colors - Modern	Cream White, RAL 9001	RC002	FEEECC	paint	
 AKRC	Real Colors - Modern	Deck Tan	RC019	99907F	paint	
 AKRC	Real Colors - Modern	Flat Black, RAL 9005	RC001	000000	paint	
-AKRC	Real Colors - Modern	Flat Varnish	RC500	F0F0F0	paint	
+AKRC	Real Colors - Modern	Flat Varnish	RC500	F0F0F0	varnish	m
 AKRC	Real Colors - Modern	Flat White, RAL 9003	RC004	FFFFFF	paint	
-AKRC	Real Colors - Modern	Gloss Varnish	RC502	E5E5E5	paint	
+AKRC	Real Colors - Modern	Gloss Varnish	RC502	E5E5E5	varnish	g
 AKRC	Real Colors - Modern	Gun Metal	RC015	221F18	metallic	
 AKRC	Real Colors - Modern	Maize Yellow, RAL 1006	RC008	FAB013	paint	
 AKRC	Real Colors - Modern	Ochre	RC016	A87B20	paint	
@@ -1238,7 +1238,7 @@ AKRC	Real Colors - Modern	Pure Blue, RAL 5005	RC010	2C3D73	paint
 AKRC	Real Colors - Modern	Pure Green, RAL 6037	RC012	1C6E30	paint	
 AKRC	Real Colors - Modern	Red, RAL 3000	RC006	A61B18	paint	
 AKRC	Real Colors - Modern	Rubber Black	RC022	1D1D1B	paint	
-AKRC	Real Colors - Modern	Satin Varnish	RC501	DCDCDC	paint	
+AKRC	Real Colors - Modern	Satin Varnish	RC501	DCDCDC	varnish	t
 AKRC	Real Colors - Modern	Signal Red, RAL 3020	RC005	C5170E	paint	
 AKRC	Real Colors - Modern	White Grey, RAL 9002	RC003	F1EDE2	paint	
 AKRC	Real Colors - Modern	Yellow, RAL 1003	RC007	FDC109	paint	
@@ -1254,9 +1254,9 @@ AKRC	Real Colors - Standard	Clear Yellow	RC507	ECC31B	paint
 AKRC	Real Colors - Standard	Cream White, RAL 9001	RC002	FEEECC	paint	
 AKRC	Real Colors - Standard	Deck Tan	RC019	99907F	paint	
 AKRC	Real Colors - Standard	Flat Black, RAL 9005	RC001	000000	paint	
-AKRC	Real Colors - Standard	Flat Varnish	RC500	F0F0F0	paint	
+AKRC	Real Colors - Standard	Flat Varnish	RC500	F0F0F0	varnish	m
 AKRC	Real Colors - Standard	Flat White, RAL 9003	RC004	FFFFFF	paint	
-AKRC	Real Colors - Standard	Gloss Varnish	RC502	E5E5E5	paint	
+AKRC	Real Colors - Standard	Gloss Varnish	RC502	E5E5E5	varnish	g
 AKRC	Real Colors - Standard	Gun Metal	RC015	221F18	metallic	
 AKRC	Real Colors - Standard	Maize Yellow, RAL 1006	RC008	FAB013	paint	
 AKRC	Real Colors - Standard	Ochre	RC016	A87B20	paint	
@@ -1269,7 +1269,7 @@ AKRC	Real Colors - Standard	Pure Blue, RAL 5005	RC010	2C3D73	paint
 AKRC	Real Colors - Standard	Pure Green, RAL 6037	RC012	1C6E30	paint	
 AKRC	Real Colors - Standard	Red, RAL 3000	RC006	A61B18	paint	
 AKRC	Real Colors - Standard	Rubber Black	RC022	1D1D1B	paint	
-AKRC	Real Colors - Standard	Satin Varnish	RC501	DCDCDC	paint	
+AKRC	Real Colors - Standard	Satin Varnish	RC501	DCDCDC	varnish	t
 AKRC	Real Colors - Standard	Signal Red, RAL 3020	RC005	C5170E	paint	
 AKRC	Real Colors - Standard	White Grey, RAL 9002	RC003	F1EDE2	paint	
 AKRC	Real Colors - Standard	Yellow, RAL 1003	RC007	FDC109	paint	
@@ -1890,7 +1890,7 @@ Army_Painter	Warpaints	Fire Lizard	WP1426	F07000	paint
 Army_Painter	Warpaints	Fog Grey	WP1427	7A97B1	paint	
 Army_Painter	Warpaints	Fur Brown	WP1122	A13A0F	paint	
 Army_Painter	Warpaints	Glistening Blood	WP1476	B3082D	paint	
-Army_Painter	Warpaints	Gloss Varnish	WP1473	F7F7F7	paint	
+Army_Painter	Warpaints	Gloss Varnish	WP1473	F7F7F7	varnish	g
 Army_Painter	Warpaints	Goblin Green	WP1109	338E46	paint	
 Army_Painter	Warpaints	Gorgon Hide	WP1428	CFD7E7	paint	
 Army_Painter	Warpaints	Greedy Gold	WP1132	CC7D00	metallic	
@@ -2296,10 +2296,10 @@ Army_Painter	Warpaints Fanatic Wash	Strong Tone	null	211913	wash
 Army_Painter	Warpaints Fanatic Wash	True Blood	null	8D0422	wash	
 Army_Painter	Warpaints Fanatic Wash	Verdigris	null	61B89B	wash	
 Army_Painter	Warpaints Fanatic Wash	Wash Medium	null	B1B3B4	wash	
-Army_Painter	Warpaints Primer	Aegis Suit Satin Varnish	CP3027	F4F7F7	primer	
+Army_Painter	Warpaints Primer	Aegis Suit Satin Varnish	CP3027	F4F7F7	varnish	t
 Army_Painter	Warpaints Primer	Alien Purple	CP3019	492B79	primer	
 Army_Painter	Warpaints Primer	Angel Green	CP3020	273B2F	primer	
-Army_Painter	Warpaints Primer	Anti-Shine Matt Varnish	CP3003	F0F0F0	primer	
+Army_Painter	Warpaints Primer	Anti-Shine Matt Varnish	CP3003	F0F0F0	varnish	m
 Army_Painter	Warpaints Primer	Army Green	CP3005	66693A	primer	
 Army_Painter	Warpaints Primer	Barbarian Flesh	CP3007	E59B66	primer	
 Army_Painter	Warpaints Primer	Brush-On Primer	WP1472	A0A3A2	primer	
@@ -2332,7 +2332,7 @@ Army_Painter	Warpaints Tone	Purple Tone	WP1140	2A1C4D	wash
 Army_Painter	Warpaints Tone	Red Tone	WP1138	502114	wash	
 Army_Painter	Warpaints Tone	Soft Tone	WP1134	532814	wash	
 Army_Painter	Warpaints Tone	Strong Tone	WP1135	3A2A11	wash	
-Army_Painter	Warpaints Wash	Anti-Shine Matt Varnish	WP1103	F0F0F0	wash	
+Army_Painter	Warpaints Wash	Anti-Shine Matt Varnish	WP1103	F0F0F0	varnish	m
 Army_Painter	Warpaints Wash	Quickshade Wash Mixing Medium	WP1474	EEEFEF	wash	
 Arteza	Acrylic Pearl Paints	Aztec Gold	A201	CD8B45	metallic	
 Arteza	Acrylic Pearl Paints	Bronze	A202	A8724E	metallic	
@@ -2852,11 +2852,11 @@ Citadel_Colour	Spray	Leadbelcher		868686	metallic	s
 Citadel_Colour	Spray	Macragge Blue		103E7C	spray	s
 Citadel_Colour	Spray	Mechanicus Standard Grey		39484A	spray	s
 Citadel_Colour	Spray	Mephiston Red		960D0A	spray	s
-Citadel_Colour	Spray	Munitorum Varnish		FAFAFA	spray	s
+Citadel_Colour	Spray	Munitorum Varnish		FAFAFA	varnish	st
 Citadel_Colour	Spray	Retributor Armour		EDC06A	spray	s
 Citadel_Colour	Spray	Wraithbone		DBD1B2	spray	s
 Citadel_Colour	Spray	Zandri Dust		988E56	spray	s
-Citadel_Colour	Technical	'Ardcoat		F9F9F9	effect	
+Citadel_Colour	Technical	'Ardcoat		F9F9F9	varnish	g
 Citadel_Colour	Technical	Agrellan Badland		B39E80	effect	
 Citadel_Colour	Technical	Agrellan Earth		B39E80	effect	
 Citadel_Colour	Technical	Armageddon Dunes		E8D36F	effect	
@@ -2866,7 +2866,7 @@ Citadel_Colour	Technical	Astrogranite Debris		9D9D9D	effect
 Citadel_Colour	Technical	Blood For The Blood God		600106	effect	
 Citadel_Colour	Technical	Contrast Medium		F9F9F9	effect	
 Citadel_Colour	Technical	Hexwraith Flame		29A236	effect	
-Citadel_Colour	Technical	Lahmian Medium		F9F9F9	effect	
+Citadel_Colour	Technical	Lahmian Medium		F9F9F9	varnish	m
 Citadel_Colour	Technical	Martian Ironcrust		CF705D	effect	
 Citadel_Colour	Technical	Martian Ironearth		CF705D	effect	
 Citadel_Colour	Technical	Mordant Earth		171314	effect	
@@ -2877,7 +2877,7 @@ Citadel_Colour	Technical	Soulstone Blue		142758	effect
 Citadel_Colour	Technical	Spiritstone Red		8A2A1E	effect	
 Citadel_Colour	Technical	Stirland Battlemire		70490D	effect	
 Citadel_Colour	Technical	Stirland Mud		482B00	effect	
-Citadel_Colour	Technical	Stormshield		F9F9F9	effect	
+Citadel_Colour	Technical	Stormshield		F9F9F9	varnish	t
 Citadel_Colour	Technical	Tesseract Glow		65AB46	effect	
 Citadel_Colour	Technical	Typhus Corrosion		373A22	effect	
 Citadel_Colour	Technical	Valhallan Blizzard		E1E1E1	effect	
@@ -3239,14 +3239,14 @@ Duncan	Wave 3	Faust Blue		45515B	paint
 Duncan	Wave 3	Fire Opal		C36E4A	paint	
 Duncan	Wave 3	Flak Gun Yellow		C5AA5A	paint	
 Duncan	Wave 3	Frost Blue		78969D	paint	
-Duncan	Wave 3	Gloss Varnish		A5A5A4	paint	
+Duncan	Wave 3	Gloss Varnish		A5A5A4	varnish	g
 Duncan	Wave 3	Hazard Yellow Wash		E5C0B4	wash	
 Duncan	Wave 3	Heirloom Gold		C69C53	metallic	
 Duncan	Wave 3	Incubus Purple		6A696C	paint	
 Duncan	Wave 3	Inferno Orange		CE4A32	paint	
 Duncan	Wave 3	Ion Blue		B7D5D8	paint	
 Duncan	Wave 3	Legion Green		2A6A66	paint	
-Duncan	Wave 3	Matt Varnish		DCDCDD	paint	
+Duncan	Wave 3	Matt Varnish		DCDCDD	varnish	m
 Duncan	Wave 3	Mythic Turquoise		599E9C	paint	
 Duncan	Wave 3	Omega Blue		58B9B6	paint	
 Duncan	Wave 3	Oxidation Green		34444C	paint	
@@ -4643,7 +4643,7 @@ Humbrol	Humbrol Acrylics - Gloss	Extra Dark Sea Grey	123	6E6D75	paint
 Humbrol	Humbrol Acrylics - Gloss	Fire Orange	209	E0181B	paint	
 Humbrol	Humbrol Acrylics - Gloss	Fluorescent Signal Green	208	5AAA31	paint	
 Humbrol	Humbrol Acrylics - Gloss	French Blue	14	0E4595	paint	
-Humbrol	Humbrol Acrylics - Gloss	Gloss Varnish	35	FFFFFF	paint	
+Humbrol	Humbrol Acrylics - Gloss	Gloss Varnish	35	FFFFFF	varnish	g
 Humbrol	Humbrol Acrylics - Gloss	Ivory	41	F8F4C7	paint	
 Humbrol	Humbrol Acrylics - Gloss	Lime	38	7EAD2B	paint	
 Humbrol	Humbrol Acrylics - Gloss	Mediterranean Blue	48	328AB0	paint	
@@ -4651,7 +4651,7 @@ Humbrol	Humbrol Acrylics - Gloss	Midnight Blue	15	212F5E	paint
 Humbrol	Humbrol Acrylics - Gloss	Orange	18	E7650D	paint	
 Humbrol	Humbrol Acrylics - Gloss	Purple	68	2A1744	paint	
 Humbrol	Humbrol Acrylics - Gloss	Red	19	D80D20	paint	
-Humbrol	Humbrol Acrylics - Gloss	Satin Varnish	135	FFFFFF	paint	
+Humbrol	Humbrol Acrylics - Gloss	Satin Varnish	135	FFFFFF	varnish	t
 Humbrol	Humbrol Acrylics - Gloss	Service Brown	10	433323	paint	
 Humbrol	Humbrol Acrylics - Gloss	Signal Red	174	D32C19	paint	
 Humbrol	Humbrol Acrylics - Gloss	Tan	9	B05318	paint	
@@ -5107,7 +5107,7 @@ Mig	Acrylics	Lime Green	AMIG0124	109F45	paint
 Mig	Acrylics	Marine Blue	AMIG0123	18568F	paint	
 Mig	Acrylics	Matt Aluminum	AMIG0194	AABCB0	metallic	
 Mig	Acrylics	Matt Black	AMIG0046	131313	paint	
-Mig	Acrylics	Matt Varnish	AMIG0089	FEFEFE	paint	
+Mig	Acrylics	Matt Varnish	AMIG0089	FEFEFE	varnish	m
 Mig	Acrylics	Matt White	AMIG0050	FCFEFB	paint	
 Mig	Acrylics	Medium Blue	AMIG0103	294888	paint	
 Mig	Acrylics	Medium Brown Dark Earth (bs 450)	AMIG0070	523628	paint	
@@ -10050,7 +10050,7 @@ Vallejo	Arte Deco	Flesh Tone no. 2	85.018	EEC3B2	paint
 Vallejo	Arte Deco	Forest Green	85.089	055D2B	paint	
 Vallejo	Arte Deco	French Blue	85.066	3F6A8A	paint	
 Vallejo	Arte Deco	Georgia Clay	85.031	BE3E17	paint	
-Vallejo	Arte Deco	Gloss Varnish	84.154	E5E5E5	paint	
+Vallejo	Arte Deco	Gloss Varnish	84.154	E5E5E5	varnish	g
 Vallejo	Arte Deco	Gold	81.122	E4B239	metallic	
 Vallejo	Arte Deco	Golden Ochre	85.110	C87356	paint	
 Vallejo	Arte Deco	Gooseberry Pink	85.023	DC6888	paint	
@@ -10070,7 +10070,7 @@ Vallejo	Arte Deco	Light Avocado	85.096	5DA97A	paint
 Vallejo	Arte Deco	Light Magenta	85.047	FA68B8	paint	
 Vallejo	Arte Deco	Lila	85.051	DDABD9	paint	
 Vallejo	Arte Deco	Lt Cinnamon	85.115	A27784	paint	
-Vallejo	Arte Deco	Matt Varnish	84.155	DCDCDC	paint	
+Vallejo	Arte Deco	Matt Varnish	84.155	DCDCDC	varnish	m
 Vallejo	Arte Deco	Mauve	85.041	9F4F5E	paint	
 Vallejo	Arte Deco	Medium Blue	85.063	29409A	paint	
 Vallejo	Arte Deco	Medium Flesh	85.017	FAD0D1	paint	
@@ -10103,7 +10103,7 @@ Vallejo	Arte Deco	Rose Red	85.035	E82B6D	paint
 Vallejo	Arte Deco	Sable Brown	85.114	915E48	paint	
 Vallejo	Arte Deco	Salem Blue	85.062	5A7E9F	paint	
 Vallejo	Arte Deco	Sapphire Blue	85.059	244997	paint	
-Vallejo	Arte Deco	Satin Varnish	84.169	FFFFFF	paint	
+Vallejo	Arte Deco	Satin Varnish	84.169	FFFFFF	varnish	t
 Vallejo	Arte Deco	Sea Aqua	85.076	85CAC7	paint	
 Vallejo	Arte Deco	Silver	81.121	C8CAC9	metallic	
 Vallejo	Arte Deco	Slate Grey	85.104	B4B3AE	paint	
@@ -10483,9 +10483,9 @@ Vallejo	Mecha Color	Light Rust Wash	69.505	EB7919	wash
 Vallejo	Mecha Color	Light Steel	69.064	CDD6D3	metallic	
 Vallejo	Mecha Color	Magenta	69.010	C11126	paint	
 Vallejo	Mecha Color	Magenta Fluorescent	69.056	E7418D	paint	
-Vallejo	Mecha Color	Mecha Gloss Varnish	69.701	FFFFFF	paint	
-Vallejo	Mecha Color	Mecha Matt Varnish	69.702	FFFFFF	paint	
-Vallejo	Mecha Color	Mecha Satin Varnish	69.703	FFFFFF	paint	
+Vallejo	Mecha Color	Mecha Gloss Varnish	69.701	FFFFFF	varnish	g
+Vallejo	Mecha Color	Mecha Matt Varnish	69.702	FFFFFF	varnish	m
+Vallejo	Mecha Color	Mecha Satin Varnish	69.703	FFFFFF	varnish	t
 Vallejo	Mecha Color	Medium Grey	69.038	828385	paint	
 Vallejo	Mecha Color	Metallic Blue	69.067	373C4F	metallic	
 Vallejo	Mecha Color	Metallic Green	69.068	1B927F	metallic	
@@ -10527,7 +10527,7 @@ Vallejo	Metal Color	Dark Aluminium	77.703	949496	metallic
 Vallejo	Metal Color	Dull Aluminium	77.717	BBBBBB	metallic	
 Vallejo	Metal Color	Duraluminium	77.702	A4A4A4	metallic	
 Vallejo	Metal Color	Exhaust Manifold	77.723	7D7D7B	metallic	
-Vallejo	Metal Color	Gloss Metal Varnish	77.657	FFFFFF	metallic	
+Vallejo	Metal Color	Gloss Metal Varnish	77.657	FFFFFF	varnish	g
 Vallejo	Metal Color	Gold	77.725	AAA184	metallic	
 Vallejo	Metal Color	Gunmetal Grey	77.720	737373	metallic	
 Vallejo	Metal Color	Jet Exhaust	77.713	797979	metallic	
@@ -11106,12 +11106,12 @@ Vallejo	Premium Airbrush Color	Fluorescent Rose	62.035	E73E8F	air	a
 Vallejo	Premium Airbrush Color	Fluorescent Scarlet	62.034	EC4F60	air	a
 Vallejo	Premium Airbrush Color	Fluorescent Violet	62.037	693E76	air	a
 Vallejo	Premium Airbrush Color	Fluorescent Yellow	62.031	F2E500	air	a
-Vallejo	Premium Airbrush Color	Gloss Varnish	62.064	FFFFFF	air	a
+Vallejo	Premium Airbrush Color	Gloss Varnish	62.064	FFFFFF	varnish	ag
 Vallejo	Premium Airbrush Color	Gold	62.049	F0E3D2	metallic	a
 Vallejo	Premium Airbrush Color	Grey	62.019	898995	air	a
 Vallejo	Premium Airbrush Color	Gunmetal	62.052	D1CFD2	metallic	a
 Vallejo	Premium Airbrush Color	Magenta	62.007	A52E64	air	a
-Vallejo	Premium Airbrush Color	Matt Varnish	62.062	FFFFFF	air	a
+Vallejo	Premium Airbrush Color	Matt Varnish	62.062	FFFFFF	varnish	am
 Vallejo	Premium Airbrush Color	Metallic Black	62.053	BEBABB	metallic	a
 Vallejo	Premium Airbrush Color	Metallic Blue	62.046	D0D7E9	metallic	a
 Vallejo	Premium Airbrush Color	Metallic Green	62.047	DBEBE1	metallic	a
@@ -11126,7 +11126,7 @@ Vallejo	Premium Airbrush Color	Phosphorescent	62.040	E9EAE2	air	a
 Vallejo	Premium Airbrush Color	Raw Sienna	62.017	824B44	air	a
 Vallejo	Premium Airbrush Color	Reducer	62.066	FFFFFF	air	a
 Vallejo	Premium Airbrush Color	Retarder	62.065	FFFFFF	air	a
-Vallejo	Premium Airbrush Color	Satin Varnish	62.063	FFFFFF	air	a
+Vallejo	Premium Airbrush Color	Satin Varnish	62.063	FFFFFF	varnish	at
 Vallejo	Premium Airbrush Color	Sepia	62.018	503428	air	a
 Vallejo	Premium Airbrush Color	Silver	62.048	ECECEE	metallic	a
 Vallejo	Premium Airbrush Color	Steel	62.051	DFDFDF	metallic	a

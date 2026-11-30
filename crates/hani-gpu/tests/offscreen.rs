@@ -4178,6 +4178,73 @@ fn a_gloss_highlight_is_tighter_and_brighter_than_a_matte_one() {
     assert!(satin_peak > matte_peak && satin_peak < gloss_peak);
 }
 
+/// A varnish goes on clear (issue 240: "Applying varnish via settings
+/// should go on clear and not have milky or white coloring"): over a dark
+/// paint, a near black, a mid blue and a light grey, a whole coat or half
+/// of one changes the ball's mean lightness and its mean colourfulness
+/// (the brightest channel less the dimmest) by little: matte by at most
+/// two levels of 255 (it takes the paint's own coloured sheen away),
+/// satin five, gloss eleven, by its highlight and its reflection of the
+/// sky over the ball's upper half. Before the coat was clear, a matte
+/// coat over the near black took its mean from 16.1 to 35.6 and over the
+/// dark red its colourfulness from 88.3 to 71.1 (measured on the GTX 1650
+/// Ti): a white haze.
+#[test]
+fn a_varnish_lays_no_haze_over_paint() {
+    use hani_core::paint::Finish;
+    use hani_core::paint::layers::LayerMeta;
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("no usable wgpu adapter, skipping the clear varnish test");
+        return;
+    };
+    let camera = looking(turned(0.0), Vec3::ZERO, MODEL_RADIUS * 3.0);
+    let eye = turned(0.0).normalize() * MODEL_RADIUS * 3.0;
+    let points = on_the_smooth_ball(camera.1, eye);
+    let mean = |frame: &[u8]| {
+        let (mut luma, mut colourful) = (0.0, 0.0);
+        for (x, y, _) in &points {
+            let [r, g, b] = pixel(frame, *x, *y).map(f32::from);
+            luma += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            colourful += r.max(g).max(b) - r.min(g).min(b);
+        }
+        (luma / points.len() as f32, colourful / points.len() as f32)
+    };
+    for colour in [[20, 20, 22], [120, 20, 20], [40, 60, 130], [200, 200, 196]] {
+        let bare = lit_frame(
+            &mut harness,
+            coated(smooth_ball(), Coat::Paint(colour)),
+            camera,
+            hani_gpu::LightBlock::default(),
+            false,
+        );
+        let (luma, colourful) = mean(&bare);
+        for (finish, most) in [(Finish::Matte, 2.0), (Finish::Satin, 5.0), (Finish::Gloss, 11.0)] {
+            for opacity in [1.0, 0.5] {
+                let mut volume = coated(smooth_ball(), Coat::Varnished(colour, finish));
+                let meta = volume.layers().metas()[1].clone();
+                volume.set_layer_meta(1, LayerMeta { opacity, ..meta });
+                let frame =
+                    lit_frame(&mut harness, volume, camera, hani_gpu::LightBlock::default(), false);
+                dump(&format!("clear-{colour:?}-{finish}-{opacity}"), &frame);
+                let (coat_luma, coat_colourful) = mean(&frame);
+                eprintln!(
+                    "{colour:?} under {finish} at {opacity}: lightness {luma:.1} to \
+                     {coat_luma:.1}, colourfulness {colourful:.1} to {coat_colourful:.1}"
+                );
+                assert!(
+                    coat_luma - luma <= most,
+                    "{colour:?} under {finish} at {opacity}: {luma:.1} went to {coat_luma:.1}"
+                );
+                assert!(
+                    colourful - coat_colourful <= most,
+                    "{colour:?} under {finish} at {opacity}: its colour went from \
+                     {colourful:.1} to {coat_colourful:.1}"
+                );
+            }
+        }
+    }
+}
+
 /// Where a light fixed in the world lands stays on the same part of the
 /// MODEL as the camera turns, and where one with the camera lands stays at
 /// the same place on the SCREEN. Measured by the middle of the lightest

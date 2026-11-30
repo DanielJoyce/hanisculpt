@@ -648,3 +648,159 @@ fn a_contrast_is_dark_in_the_fold_pale_on_the_ridge_and_between_on_the_run() {
     let between = run.iter().filter(|t| **t < ridge - 10.0 && **t > fold + 10.0).count();
     assert!(between >= 4, "the run from ridge {ridge} to fold {fold} read {run:?}");
 }
+
+/// A layer of any kind a flatten keeps exactly where the surface is flat:
+/// a plain blend, metal or not, chrome or not, or a varnish of a finish
+/// that is not a metal.
+fn any_layer() -> impl Strategy<Value = (Blend, bool, bool, u8, Rgba)> {
+    let paint =
+        (flat_blend(), any::<bool>(), any::<bool>(), 1u8..=255, any::<[u8; 3]>(), 1u8..=255)
+            .prop_map(|(blend, metal, chrome, opacity, [r, g, b], a)| {
+                (blend, metal, chrome, opacity, [r, g, b, a])
+            });
+    let varnish = (1u8..=3, 1u8..=255, 1u8..=255)
+        .prop_map(|(code, opacity, a)| (Blend::Varnish, false, false, opacity, [code, 0, 0, a]));
+    prop_oneof![3 => paint, 1 => varnish]
+}
+
+type Look = (Rgba, crate::paint::finish::FinishAmounts);
+
+/// The colour and the finish at each of `cells`.
+fn seen_at(volume: &Volume, cells: &[IVec3]) -> Vec<Look> {
+    cells.iter().map(|cell| (volume.display_paint().at(*cell), volume.finish_at(*cell))).collect()
+}
+
+/// Whether two looks of a cell are the same to a level or two: the colour
+/// to the level, its coverage to one, each amount of the finish to two and
+/// a half, and the coat's roughness to five where there is a fifth of a
+/// coat or more for it to mean anything. Each amount is a byte, and a
+/// flatten shares a voxel's out over up to three layers of bytes.
+fn looks_the_same((colour, finish): Look, (was_colour, was): Look) -> bool {
+    let near = |a: f32, b: f32, levels: f32| (a - b).abs() <= levels / 255.0;
+    colour[..3] == was_colour[..3]
+        && colour[3].abs_diff(was_colour[3]) <= 1
+        && near(finish.metal, was.metal, 2.5)
+        && near(finish.flake, was.flake, 2.5)
+        && near(finish.coat, was.coat, 2.5)
+        && (was.coat < 0.2 || near(finish.coat_roughness, was.coat_roughness, 5.0))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
+
+    /// Issue 240: "Flatten layers removes most of the metallic effect". A
+    /// stack of any plain layers, metal or chrome or neither, and varnishes,
+    /// flattened, looks as it did at every cell of the surface: its colour,
+    /// and its metal, its flakes and its varnish. A stack with no metal
+    /// flattens to no metal layer.
+    #[test]
+    fn flattening_keeps_what_is_seen(layers in proptest::collection::vec(any_layer(), 1..6)) {
+        let mut volume = ball();
+        for (index, (blend, metal, chrome, opacity, rgba)) in layers.iter().enumerate() {
+            if index > 0 {
+                volume.add_layer("Layer", *blend).expect("room");
+            }
+            let meta = volume.layers().metas()[index].clone();
+            volume.set_layer_meta(index, LayerMeta {
+                blend: *blend,
+                metal: *metal,
+                chrome: *chrome,
+                opacity: f32::from(*opacity) / 255.0,
+                ..meta
+            });
+            coat(&mut volume, *rgba);
+        }
+        drained(&mut volume);
+        let cells = shell(&volume);
+        let before = seen_at(&volume, &cells);
+
+        volume.flatten_layers();
+        drained(&mut volume);
+        let after = seen_at(&volume, &cells);
+        for ((now, was), cell) in after.into_iter().zip(before).zip(&cells) {
+            prop_assert!(looks_the_same(now, was), "at {:?}: {:?} was {:?}", cell, now, was);
+        }
+        let metas = volume.layers().metas();
+        prop_assert!(metas.len() <= super::layers::MAX_LAYERS);
+        let metal = layers.iter().any(|(blend, metal, _, _, _)| *metal && *blend != Blend::Varnish);
+        if !metal {
+            prop_assert!(metas.iter().all(|meta| !meta.metal), "{:?}", metas);
+        }
+    }
+}
+
+/// The maintainer's horn: gold metallic paint over a red base, a shade
+/// multiplied over the gold, and a gloss varnish over all of it.
+/// Flattened, it is the paint, its metal on a metal layer, and the varnish
+/// as it was, and every cell looks as it did; until issue 240 the gold was
+/// plain paint after a flatten, its finish only the varnish's.
+#[test]
+fn a_flattened_metallic_stays_metallic() {
+    use crate::paint::Finish;
+    let mut volume = ball();
+    coat(&mut volume, RED);
+    volume.add_layer("Gold", Blend::Normal).expect("room");
+    let meta = volume.layers().metas()[1].clone();
+    volume.set_layer_meta(1, LayerMeta { metal: true, ..meta });
+    coat(&mut volume, [200, 160, 40, 230]);
+    volume.add_layer("Shade", Blend::Multiply).expect("room");
+    coat(&mut volume, [150, 120, 90, 120]);
+    volume.add_layer("Varnish: Gloss", Blend::Varnish).expect("room");
+    coat(&mut volume, [Finish::Gloss.code(), 0, 0, 255]);
+    drained(&mut volume);
+    let cells = shell(&volume);
+    let before = seen_at(&volume, &cells);
+    assert!(before.iter().all(|(_, finish)| finish.metal > 0.85), "the fixture is not metal");
+
+    volume.flatten_layers();
+    drained(&mut volume);
+    let metas = volume.layers().metas();
+    let names: Vec<&str> = metas.iter().map(|meta| meta.name.as_str()).collect();
+    assert_eq!(names, ["Paint", "Metal", "Varnish: Gloss"]);
+    assert!(metas[1].metal && !metas[1].chrome);
+    assert_eq!(metas[2].blend, Blend::Varnish);
+    for ((now, was), cell) in seen_at(&volume, &cells).into_iter().zip(before).zip(&cells) {
+        assert!(looks_the_same(now, was), "at {cell}: {now:?} was {was:?}");
+    }
+}
+
+/// A varnish with paint laid over it after: the paint covers the coat
+/// where it lies, which the varnish kept as it was over a flattened stack
+/// would not, so the coat is put together again on two varnish layers.
+/// Chrome half over a metallic keeps both, on a metal layer and a chrome
+/// one.
+#[test]
+fn a_varnish_painted_over_and_chrome_over_a_metallic_flatten_as_they_were() {
+    use crate::paint::Finish;
+    let mut volume = ball();
+    coat(&mut volume, RED);
+    let metal = |volume: &mut Volume, chrome: bool| {
+        let at = volume.layers().active();
+        let meta = volume.layers().metas()[at].clone();
+        volume.set_layer_meta(at, LayerMeta { metal: true, chrome, ..meta });
+    };
+    volume.add_layer("Silver", Blend::Normal).expect("room");
+    metal(&mut volume, false);
+    coat(&mut volume, [200, 200, 205, 255]);
+    volume.add_layer("Chrome", Blend::Normal).expect("room");
+    metal(&mut volume, true);
+    coat(&mut volume, [200, 200, 205, 128]);
+    volume.add_layer("Matte", Blend::Varnish).expect("room");
+    coat(&mut volume, [Finish::Matte.code(), 0, 0, 255]);
+    volume.add_layer("Gloss", Blend::Varnish).expect("room");
+    coat(&mut volume, [Finish::Gloss.code(), 0, 0, 150]);
+    volume.add_layer("Over", Blend::Normal).expect("room");
+    coat(&mut volume, BLUE);
+    drained(&mut volume);
+    let cells = shell(&volume);
+    let before = seen_at(&volume, &cells);
+
+    volume.flatten_layers();
+    drained(&mut volume);
+    let metas = volume.layers().metas();
+    let names: Vec<&str> = metas.iter().map(|meta| meta.name.as_str()).collect();
+    assert_eq!(names, ["Paint", "Metal", "Chrome", "Varnish", "Varnish 2"]);
+    for ((now, was), cell) in seen_at(&volume, &cells).into_iter().zip(before).zip(&cells) {
+        assert!(looks_the_same(now, was), "at {cell}: {now:?} was {was:?}");
+    }
+}

@@ -108,6 +108,9 @@ struct Surface {
     reflect: f32,
     rim: vec3<f32>,
     through: vec3<f32>,
+    // How much of the room the lights light is in what it reflects: none
+    // for a varnish's clear coat over paint. `Surface::room` in Rust.
+    room: f32,
 }
 
 // Luminance of the matcap's BASE clay colour in linear light, which is what a
@@ -129,6 +132,8 @@ const LIGHT_SIZE: f32 = 0.05;
 const HORIZON: f32 = 0.75;
 const THIN_GLOW: f32 = 0.6;
 const ROOM: f32 = 0.7;
+// What a clear coat reflects head on. `hani_gpu::lights::CLEAR_COAT_F0`.
+const CLEAR_COAT_F0: f32 = 0.04;
 const ROOM_POWER: f32 = 3.0;
 const RIM_POWER: f32 = 3.5;
 const PI: f32 = 3.14159265;
@@ -242,15 +247,22 @@ struct VertexOutput {
 // `hani_gpu::lights::Surface::finished` is the other copy.
 fn finished(s: Surface, metal_colour: vec3<f32>, metal: f32, flake: f32, coat: f32, coat_rough: f32) -> Surface {
     var out = s;
-    out.f0 = mix(s.f0, vec3<f32>(0.04), coat);
+    // The coat is clear: a white reflection of the lights and the sky in
+    // place of the paint's own sheen, as much of it seen as the coat is
+    // smooth, and none of the room. `hani_gpu::lights::clarity`.
+    let smoothness = 1.0 - clamp(coat_rough, 0.0, 1.0);
+    let clarity = smoothness * smoothness;
+    out.f0 = mix(s.f0, vec3<f32>(CLEAR_COAT_F0 * clarity), coat);
     out.roughness = mix(s.roughness, coat_rough, coat);
-    out.reflect = mix(s.reflect, 1.0, coat);
+    out.reflect = mix(s.reflect, clarity, coat);
+    out.room = mix(s.room, 0.0, coat);
     let flakes = clamp(flake / max(metal, 1.0e-4), 0.0, 1.0);
     let shine = mix(mix(CHROME_ROUGHNESS, METALLIC_ROUGHNESS, flakes), coat_rough, coat);
     out.f0 = mix(out.f0, metal_colour, metal);
     out.roughness = mix(out.roughness, shine, metal);
     out.metal = mix(s.metal, 1.0, metal);
     out.reflect = mix(out.reflect, 1.0, metal);
+    out.room = mix(out.room, 1.0, metal);
     out.rim = s.rim * (1.0 - metal);
     out.through = s.through * (1.0 - metal);
     return out;
@@ -362,7 +374,7 @@ fn shade(s: Surface, n: vec3<f32>, nw: vec3<f32>, glint: vec3<f32>, thin: f32) -
     var environment = vec3<f32>(0.0);
     if (s.reflect > 0.0) {
         let turn = mat3x3<f32>(uniforms.view[0].xyz, uniforms.view[1].xyz, uniforms.view[2].xyz);
-        let seen = surrounding(normalize(transpose(turn) * r), s.roughness) + room * ROOM;
+        let seen = surrounding(normalize(transpose(turn) * r), s.roughness) + room * (ROOM * s.room);
         environment = seen * environment_brdf(s.f0, s.roughness, nv) * s.reflect;
     }
     let glow = s.through * thin * behind * THIN_GLOW;
@@ -372,7 +384,7 @@ fn shade(s: Surface, n: vec3<f32>, nw: vec3<f32>, glint: vec3<f32>, thin: f32) -
 // The model's material, as the block holds it.
 fn material() -> Surface {
     let m = uniforms.lights;
-    return Surface(m.key.rgb, m.shade.rgb, m.key.w, m.f0.rgb, m.f0.w, m.rim.w, m.shade.w, m.rim.rgb, m.through.rgb);
+    return Surface(m.key.rgb, m.shade.rgb, m.key.w, m.f0.rgb, m.f0.w, m.rim.w, m.shade.w, m.rim.rgb, m.through.rgb, 1.0);
 }
 
 // Unvarnished paint of a colour, linear, already multiplied by its coverage:
@@ -381,7 +393,7 @@ fn material() -> Surface {
 fn paint_surface(colour: vec3<f32>) -> Surface {
     let p = uniforms.lights.paint;
     let albedo = colour * p.x;
-    return Surface(albedo, albedo, 0.0, albedo * p.y, p.w, 0.0, 0.0, albedo * p.z, vec3<f32>(0.0));
+    return Surface(albedo, albedo, 0.0, albedo * p.y, p.w, 0.0, 0.0, albedo * p.z, vec3<f32>(0.0), 1.0);
 }
 
 // `b` laid over `a` by `share`, field by field: linear, so that a pixel half
@@ -391,6 +403,7 @@ fn over(a: Surface, b: Surface, share: f32) -> Surface {
         mix(a.key, b.key, share), mix(a.shade, b.shade, share), mix(a.wrap, b.wrap, share),
         mix(a.f0, b.f0, share), mix(a.roughness, b.roughness, share), mix(a.metal, b.metal, share),
         mix(a.reflect, b.reflect, share), mix(a.rim, b.rim, share), mix(a.through, b.through, share),
+        mix(a.room, b.room, share),
     );
 }
 

@@ -78,6 +78,7 @@ pub mod field;
 pub mod file;
 pub mod fill;
 pub mod finish;
+mod flatten;
 pub mod layer_file;
 #[cfg(test)]
 mod layer_tests;

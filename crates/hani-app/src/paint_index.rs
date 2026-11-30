@@ -33,13 +33,18 @@ pub enum Kind {
     Spray,
     Dry,
     Effect,
+    /// A clear coat: no colour of its own, a finish (matte, satin or
+    /// gloss) over what is under it, laid on a Varnish layer. Added for
+    /// issue 240; until then the index filed a varnish as the white or
+    /// grey paint its tables give it the colour of, and it went on white.
+    Varnish,
     /// A colour reference, Pantone or RAL: not a paint, and only searched
     /// when asked for.
     Reference,
 }
 
 impl Kind {
-    pub(crate) const ALL: [Kind; 11] = [
+    pub(crate) const ALL: [Kind; 12] = [
         Kind::Paint,
         Kind::Air,
         Kind::Metallic,
@@ -50,6 +55,7 @@ impl Kind {
         Kind::Spray,
         Kind::Dry,
         Kind::Effect,
+        Kind::Varnish,
         Kind::Reference,
     ];
 
@@ -65,6 +71,7 @@ impl Kind {
             Kind::Spray => "Spray",
             Kind::Dry => "Dry",
             Kind::Effect => "Effect",
+            Kind::Varnish => "Varnish",
             Kind::Reference => "Reference",
         }
     }
@@ -82,6 +89,7 @@ impl Kind {
             Kind::Spray => "spray",
             Kind::Dry => "dry",
             Kind::Effect => "effect",
+            Kind::Varnish => "varnish",
             Kind::Reference => "reference",
         }
     }
@@ -104,14 +112,35 @@ impl Kind {
     }
 
     /// The blend a layer of this kind of paint takes: a wash pools, a
-    /// stain glazes, a contrast tints by what is under it, and the rest
-    /// cover.
+    /// stain glazes, a contrast tints by what is under it, a varnish lays
+    /// a finish and no colour, and the rest cover.
     pub(crate) fn blend(self) -> Blend {
         match self {
             Kind::Wash => Blend::Wash,
             Kind::Stain => Blend::Glaze,
             Kind::Contrast => Blend::Contrast,
+            Kind::Varnish => Blend::Varnish,
             _ => Blend::Normal,
+        }
+    }
+
+    /// What this kind does in the paint engine, on hover: the layer it
+    /// goes on and the touch it is taken up with. `docs/help/paints.md`
+    /// says it at length.
+    pub(crate) fn tip(self) -> &'static str {
+        match self {
+            Kind::Paint => "Covers what is under it, on a Normal layer",
+            Kind::Air => "Covers, on a Normal layer; taken up with the Airbrush",
+            Kind::Metallic => "Covers, on a metal layer: shines as metal, with fine flakes",
+            Kind::Contrast => "A coat on a Contrast layer: tints what is under it and pools",
+            Kind::Wash => "A film on a Wash layer: runs off flats and edges, pools in creases",
+            Kind::Stain => "A thin film on a Glaze layer: tints every layer under it",
+            Kind::Primer => "Covers what is under it, on a Normal layer, as Paint does",
+            Kind::Spray => "Covers, on a Normal layer; taken up with the Airbrush",
+            Kind::Dry => "Covers, on a Normal layer; taken up with the Drybrush",
+            Kind::Effect => "Covers what is under it, on a Normal layer, as Paint does",
+            Kind::Varnish => "Clear: on a Varnish layer, gives what is under it its finish",
+            Kind::Reference => "A colour reference, not a paint: covers, as Paint does",
         }
     }
 }
@@ -142,6 +171,34 @@ impl IndexPaint {
     /// The brand as it is shown.
     pub(crate) fn maker(&self) -> String {
         self.brand.replace('_', " ")
+    }
+
+    /// The finish a varnish dries to, by its flag (`g` gloss, `t` satin,
+    /// `m` matte), or by its name for one without: satin, the middle,
+    /// where the name says neither. Means nothing for another kind.
+    pub(crate) fn finish(&self) -> hani_core::paint::Finish {
+        use hani_core::paint::Finish;
+        match self.flags.chars().find(|flag| matches!(flag, 'g' | 't' | 'm')) {
+            Some('g') => Finish::Gloss,
+            Some('t') => Finish::Satin,
+            Some('m') => Finish::Matte,
+            _ => varnish_finish(self.name),
+        }
+    }
+}
+
+/// The finish a varnish named `name` dries to: gloss, matte or flat, or
+/// satin where the name says neither. What `scripts/paint_index.py` gives
+/// the index, for a varnish of the user's own that has no flag.
+pub(crate) fn varnish_finish(name: &str) -> hani_core::paint::Finish {
+    use hani_core::paint::Finish;
+    let name = name.to_lowercase();
+    if name.contains("gloss") || name.contains("ardcoat") {
+        Finish::Gloss
+    } else if ["matt", "flat", "anti-shine", "dull", "lahmian"].iter().any(|w| name.contains(w)) {
+        Finish::Matte
+    } else {
+        Finish::Satin
     }
 }
 
@@ -377,6 +434,49 @@ mod tests {
         assert_eq!(count(Kind::Reference), 1534);
         assert!(count(Kind::Wash) > 200 && count(Kind::Contrast) > 250);
         assert_eq!(brands().len(), 34);
+    }
+
+    /// Issue 240: every varnish of the index is a Varnish, with the finish
+    /// its name says, and "Varnished Wood", a colour, is not. Until then the
+    /// index filed them as the paint, primer, wash, air, spray or metallic
+    /// of their line, white or grey, and a gloss varnish went on white.
+    #[test]
+    fn every_varnish_of_the_index_is_a_varnish_of_its_finish() {
+        use hani_core::paint::Finish;
+        let varnishes: Vec<&IndexPaint> =
+            index().iter().filter(|paint| paint.kind == Kind::Varnish).collect();
+        assert_eq!(varnishes.len(), 32);
+        for paint in index() {
+            let named = paint.name.to_lowercase();
+            let says = named.split(|c: char| !c.is_alphanumeric()).any(|word| word == "varnish");
+            if says {
+                assert_eq!(paint.kind, Kind::Varnish, "{} {}", paint.brand, paint.name);
+            }
+        }
+        let find = |brand: &str, name: &str| {
+            index().iter().find(|paint| paint.brand == brand && paint.name == name).expect(name)
+        };
+        assert_eq!(find("AKRC", "Gloss Varnish").finish(), Finish::Gloss);
+        assert_eq!(find("Army_Painter", "Anti-Shine Matt Varnish").finish(), Finish::Matte);
+        assert_eq!(find("Vallejo", "Mecha Satin Varnish").finish(), Finish::Satin);
+        assert_eq!(find("Citadel_Colour", "'Ardcoat").finish(), Finish::Gloss);
+        assert_eq!(find("Citadel_Colour", "Stormshield").finish(), Finish::Satin);
+        assert_eq!(find("Citadel_Colour", "Lahmian Medium").finish(), Finish::Matte);
+        assert_eq!(find("Citadel_Colour", "Munitorum Varnish").finish(), Finish::Satin);
+        assert_eq!(find("AK", "Varnished Wood").kind, Kind::Paint);
+        // An airbrush varnish keeps its airbrush flag beside its finish.
+        let air = index()
+            .iter()
+            .find(|paint| {
+                paint.brand == "Vallejo"
+                    && paint.name == "Gloss Varnish"
+                    && paint.flags.contains('a')
+            })
+            .expect("Vallejo's airbrush gloss");
+        assert_eq!((air.kind, air.finish()), (Kind::Varnish, Finish::Gloss));
+        for kind in Kind::ALL {
+            assert_eq!(Kind::from_code(kind.code()), Some(kind));
+        }
     }
 
     /// The examples the design gives: a word finds a paint by the start

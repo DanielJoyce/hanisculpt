@@ -1096,7 +1096,9 @@ impl Layers {
             .unwrap_or(below.min(self.metas.len() - 1));
     }
 
-    /// The whole stack into one layer, the composite, named "Paint".
+    /// The whole stack into one layer, the composite, named "Paint", with
+    /// what is not colour kept over it: its metal on a metal layer and a
+    /// chrome one, and its varnishes. See [`super::flatten`].
     pub(crate) fn flatten(&mut self, active_paint: &mut PaintField) {
         if self.metas.is_empty() {
             return;
@@ -1104,28 +1106,22 @@ impl Layers {
         let metas = self.metas();
         let fields: Vec<&PaintField> =
             (0..metas.len()).map(|index| self.field(index, active_paint)).collect();
-        let flat = merge_fields(&metas, &fields);
-        // Every varnish stays, over the paint put together: a finish is not
-        // a colour to merge.
-        let varnishes: Vec<(LayerMeta, PaintField)> = metas
-            .iter()
-            .zip(&fields)
-            .filter(|(meta, _)| meta.blend == Blend::Varnish)
-            .map(|(meta, field)| (meta.clone(), (*field).clone()))
-            .collect();
-        *active_paint = flat;
+        let flat = super::flatten::flatten(&metas, &fields);
+        *active_paint = flat.paint;
         self.metas.clear();
         self.fields.clear();
         self.recorders.clear();
         self.active = 0;
-        if !varnishes.is_empty() {
+        if !flat.above.is_empty() {
             self.metas.push(LayerMeta::plain(self.next_id, "Paint"));
             self.next_id += 1;
             self.fields.push(PaintField::default());
             self.recorders.push(None);
-            for (meta, field) in varnishes {
-                self.metas.push(meta);
-                self.fields.push(field);
+            for above in flat.above {
+                let id = if above.kept { above.meta.id } else { self.next_id };
+                self.next_id = self.next_id.max(id + 1);
+                self.metas.push(LayerMeta { id, ..above.meta });
+                self.fields.push(above.field);
                 self.recorders.push(None);
             }
         }

@@ -4063,3 +4063,5 @@ mod saving_tests;
 mod stroke_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod varnish_tests;

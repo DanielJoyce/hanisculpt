@@ -21,6 +21,11 @@
 //! drawn nearly a mirror, as the rare true chrome paints are, and not as a
 //! miniature paint's flake metal (issue 203). It is kept with the paint on
 //! the rack.
+//!
+//! A varnish has no colour: in place of the colour's controls it has its
+//! finish, matte, satin or gloss, and its picture is a ball varnished with
+//! it (issue 240). Each kind says what it does to the paint engine on
+//! hover over the Kind list; `docs/help/paints.md` says it at length.
 
 use iced::widget::{
     button, checkbox, column, container, image, pick_list, row, scrollable, space, text, text_input,
@@ -48,6 +53,9 @@ pub(super) struct Designer {
     /// A metallic is chrome. Kept whatever the kind, so that a kind tried
     /// and changed back does not lose it; saved only on a metallic.
     pub chrome: bool,
+    /// A varnish's finish. Kept whatever the kind, as `chrome` is; saved
+    /// only on a varnish.
+    pub finish: hani_core::paint::Finish,
     /// The colour before anything is mixed into it.
     pub base: [u8; 3],
     /// What is mixed in, and how much of it, 0..=1.
@@ -64,6 +72,7 @@ impl Designer {
             name,
             kind,
             chrome: false,
+            finish: crate::paint_index::varnish_finish(""),
             base,
             mix_with: None,
             mix: 0.5,
@@ -99,8 +108,10 @@ impl Hani {
                 let Some(paint) = self.painting.rack.rack().paints.get(at).cloned() else {
                     return;
                 };
+                let finish = paint.varnish();
                 let mut designer = Designer::new(Some(at), paint.name, paint.kind, paint.rgb);
                 designer.chrome = paint.chrome;
+                designer.finish = finish;
                 self.painting.designer = Some(designer);
             }
             DesignerMessage::Close => self.painting.designer = None,
@@ -111,8 +122,16 @@ impl Hani {
                 };
                 match other {
                     DesignerMessage::Name(name) => designer.name = name,
-                    DesignerMessage::Kind(kind) => designer.kind = kind,
+                    DesignerMessage::Kind(kind) => {
+                        // A paint made a varnish takes the finish its name
+                        // says, a "Gloss Varnish" gloss.
+                        if kind == Kind::Varnish && designer.kind != Kind::Varnish {
+                            designer.finish = crate::paint_index::varnish_finish(&designer.name);
+                        }
+                        designer.kind = kind;
+                    }
                     DesignerMessage::Chrome(chrome) => designer.chrome = chrome,
+                    DesignerMessage::Finish(finish) => designer.finish = finish,
                     DesignerMessage::Colour(rgb) => {
                         designer.base = rgb;
                         designer.mix_with = None;
@@ -158,6 +177,11 @@ impl Hani {
             rgb: designer.colour(),
             kind: designer.kind,
             chrome: designer.is_chrome(),
+            finish: if designer.kind == Kind::Varnish {
+                designer.finish
+            } else {
+                hani_core::paint::Finish::Matte
+            },
         };
         let (at, kept) = self.painting.rack.keep_paint(designer.editing, paint);
         self.painting.designer = None;
@@ -176,10 +200,11 @@ impl Hani {
             |words: &'static str| text(words).size(theme::LABEL_SIZE).color(theme::TEXT_DIM);
         let colour = designer.colour();
 
-        let picture = image(super::paint_preview::handle(
+        let picture = image(super::paint_preview::of_paint(
             colour,
             designer.kind,
             designer.is_chrome(),
+            designer.finish,
             PICTURE,
             self.painting.pooling,
         ))
@@ -286,27 +311,47 @@ impl Hani {
                 .padding(theme::PAD_FIELD),
             row![
                 label("Kind"),
-                pick_list(kinds, Some(designer.kind), |kind| Message::Designer(
-                    DesignerMessage::Kind(kind)
-                ))
-                .text_size(theme::LABEL_SIZE)
-                .width(Length::Fill),
+                crate::ui::tip(
+                    pick_list(kinds, Some(designer.kind), |kind| Message::Designer(
+                        DesignerMessage::Kind(kind)
+                    ))
+                    .text_size(theme::LABEL_SIZE)
+                    .width(Length::Fill),
+                    designer.kind.tip(),
+                ),
             ]
             .spacing(theme::S2)
             .align_y(Alignment::Center),
             chrome,
-            super::colour_field::hex_row(
-                colour,
-                designer.hex.clone(),
-                |typed| Message::Designer(DesignerMessage::Hex(typed)),
-                None,
-            ),
-            channels,
-            column![label("Filaments"), quick].spacing(theme::S1),
-            mixer,
         ]
         .spacing(theme::S3)
         .width(Length::Fill);
+        // A varnish has a finish and no colour: the colour's controls are
+        // for every other kind.
+        let right = if designer.kind == Kind::Varnish {
+            let finish = crate::ui::segmented_tips(
+                [
+                    hani_core::paint::Finish::Matte,
+                    hani_core::paint::Finish::Satin,
+                    hani_core::paint::Finish::Gloss,
+                ]
+                .map(|finish| (finish, finish.label(), super::tips::finish(finish))),
+                designer.finish,
+                |finish| Message::Designer(DesignerMessage::Finish(finish)),
+            );
+            right.push(column![label("Finish"), finish].spacing(theme::S1))
+        } else {
+            right
+                .push(super::colour_field::hex_row(
+                    colour,
+                    designer.hex.clone(),
+                    |typed| Message::Designer(DesignerMessage::Hex(typed)),
+                    None,
+                ))
+                .push(channels)
+                .push(column![label("Filaments"), quick].spacing(theme::S1))
+                .push(mixer)
+        };
 
         let title = if designer.editing.is_some() { "Change paint" } else { "New paint" };
         let card = container(

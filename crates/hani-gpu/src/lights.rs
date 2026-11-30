@@ -261,7 +261,30 @@ pub struct Surface {
     /// The colour of light let through: what its wrapped light past each
     /// light's own reach is, and what glows on a thin edge lit from behind.
     pub through: Vec3,
+    /// How much of the room the lights light ([`ROOM`]) is in what it
+    /// reflects, 0..=1: all of it for a metal and for every material, none
+    /// for a varnish's clear coat over paint, which showed it as a haze
+    /// over the whole of the paint (issue 240; see
+    /// [`Surface::finished`]).
+    pub room: f32,
 }
+
+/// How much of a clear coat's reflection is seen as a reflection, by how
+/// rough the coat is, 0..=1: the square of its smoothness. A gloss coat
+/// (0.15) shows 0.72 of a clear coat's reflection, satin (0.5) a quarter,
+/// matte (0.9) a hundredth. What a rough coat would scatter is not drawn:
+/// drawn, it was a white haze over the paint, the milkiness the maintainer
+/// found on 2026-11-29 ("the modern varnishes for minis are quite good").
+/// The shader's `clarity` is the other copy.
+pub fn clarity(roughness: f32) -> f32 {
+    let smooth = 1.0 - roughness.clamp(0.0, 1.0);
+    smooth * smooth
+}
+
+/// What a clear coat reflects head on, as a share of the light: 0.04, the
+/// Fresnel reflectance of a varnish's resin, at a coat that is all
+/// reflection ([`clarity`] 1).
+pub const CLEAR_COAT_F0: f32 = 0.04;
 
 impl Surface {
     /// Unvarnished paint of a colour, linear, before [`PAINT_EXPOSURE`]: lit
@@ -279,6 +302,7 @@ impl Surface {
             reflect: 0.0,
             rim: albedo * paint_rim(),
             through: Vec3::ZERO,
+            room: 1.0,
         }
     }
 
@@ -295,6 +319,7 @@ impl Surface {
             reflect: 1.0,
             rim: Vec3::ZERO,
             through: Vec3::ZERO,
+            room: 1.0,
         }
     }
 
@@ -307,6 +332,16 @@ impl Surface {
     /// its share, keeping the diffuse colours under it, since [`shade`]
     /// already takes the diffuse away by the metal's share. `finished` in
     /// `sculpt.wgsl` line for line. A whole metal is [`Surface::metal`].
+    ///
+    /// The coat is clear: it leaves the diffuse colour of what is under it
+    /// as it was, and replaces the paint's own sheen with a white
+    /// reflection of the lights and the sky, as much of it seen as the
+    /// coat is smooth ([`clarity`]), and none of the room the lights light.
+    /// Until 2026-11-29 every coat reflected [`CLEAR_COAT_F0`] of all of
+    /// it, the room included, whatever its roughness: a white haze over
+    /// the paint, measured on a near-black ball drawn on the GTX 1650 Ti as
+    /// its mean lightness going from 16 levels to 36 under a matte coat and
+    /// 42 under gloss, and the maintainer's "milky or white coloring".
     pub fn finished(
         self,
         metal_colour: Vec3,
@@ -315,10 +350,12 @@ impl Surface {
         let metal = finish.metal.clamp(0.0, 1.0);
         let coat = finish.coat.clamp(0.0, 1.0);
         let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let clear = clarity(finish.coat_roughness);
         let coated = Self {
-            f0: self.f0.lerp(Vec3::splat(0.04), coat),
+            f0: self.f0.lerp(Vec3::splat(CLEAR_COAT_F0 * clear), coat),
             roughness: mix(self.roughness, finish.coat_roughness, coat),
-            reflect: mix(self.reflect, 1.0, coat),
+            reflect: mix(self.reflect, clear, coat),
+            room: mix(self.room, 0.0, coat),
             ..self
         };
         let shine = mix(finish.metal_roughness(), finish.coat_roughness, coat);
@@ -327,6 +364,7 @@ impl Surface {
             roughness: mix(coated.roughness, shine, metal),
             metal: mix(self.metal, 1.0, metal),
             reflect: mix(coated.reflect, 1.0, metal),
+            room: mix(coated.room, 1.0, metal),
             rim: self.rim * (1.0 - metal),
             through: self.through * (1.0 - metal),
             ..coated
@@ -422,6 +460,7 @@ impl Material {
                 reflect: 0.0,
                 rim: matcap::RIM_COLOUR * matcap::RIM_SHARE / matcap::AMBIENT,
                 through: Vec3::ZERO,
+                room: 1.0,
             },
             // A plastic: a soft broad white highlight, a little of the
             // surrounding, no metal.
@@ -435,6 +474,7 @@ impl Material {
                 reflect: 1.0,
                 rim: Vec3::ZERO,
                 through: Vec3::ZERO,
+                room: 1.0,
             },
             // Nearly matte, a little waxy: a broad dim highlight, light
             // reaching a little past side-on, and a sheen of its own colour
@@ -451,6 +491,7 @@ impl Material {
                     reflect: 1.0,
                     rim: colour * 0.8,
                     through: colour * 0.8,
+                    room: 1.0,
                 }
             }
             Material::Pewter => Surface::metal(linear(PEWTER), 0.5),
@@ -469,6 +510,7 @@ impl Material {
                     reflect: 1.0,
                     rim: Vec3::ZERO,
                     through: colour * Vec3::new(1.0, 0.82, 0.66),
+                    room: 1.0,
                 }
             }
         }
@@ -564,6 +606,7 @@ impl LightBlock {
             reflect: self.shade[3],
             rim: three(self.rim),
             through: three(self.through),
+            room: 1.0,
         }
     }
 }
@@ -684,9 +727,9 @@ pub fn shade(
     let nv = normal.z.max(0.0);
     let rim = surface.rim * hemisphere * (1.0 - nv).max(0.0).powf(matcap::RIM_POWER);
     // What it reflects: the sky and the ground, in the world, and the room
-    // the lights light.
+    // the lights light, as much of it as the surface shows.
     let in_world = view.inverse().transform_vector3(reflected).normalize_or(Vec3::Y);
-    let seen = surrounding(block, in_world, surface.roughness) + room * ROOM;
+    let seen = surrounding(block, in_world, surface.roughness) + room * (ROOM * surface.room);
     let environment = seen * environment_brdf(surface.f0, surface.roughness, nv) * surface.reflect;
     let glow = surface.through * thin * behind * THIN_GLOW;
     diffuse * (1.0 - surface.metal) + specular + rim + environment + glow
@@ -890,6 +933,7 @@ mod tests {
         assert_eq!(read("ROOM"), ROOM);
         assert_eq!(read("ROOM_POWER"), ROOM_POWER);
         assert_eq!(read("RIM_POWER"), matcap::RIM_POWER);
+        assert_eq!(read("CLEAR_COAT_F0"), CLEAR_COAT_F0);
     }
 
     /// The sculpt shader translates to GLSL ES 3.00, which is what the
@@ -972,9 +1016,12 @@ mod tests {
             );
         }
         let gloss = paint.finished(colour, FinishAmounts::pure(Finish::Gloss));
-        assert_eq!(gloss.f0, Vec3::splat(0.04));
-        assert_eq!(gloss.roughness, Finish::Gloss.roughness_and_metal().0);
-        assert_eq!(gloss.reflect, 1.0);
+        let rough = Finish::Gloss.roughness_and_metal().0;
+        assert_eq!(gloss.f0, Vec3::splat(CLEAR_COAT_F0 * clarity(rough)));
+        assert_eq!(gloss.roughness, rough);
+        assert_eq!(gloss.reflect, clarity(rough));
+        assert_eq!(gloss.room, 0.0);
+        assert_eq!((gloss.key, gloss.shade), (paint.key, paint.shade), "a coat changed the colour");
 
         // Half chrome keeps the paint's diffuse colour, which `shade` halves
         // by the metal's share, and is half way to chrome in the rest.
@@ -984,5 +1031,64 @@ mod tests {
         assert!((half.roughness - (paint.roughness + chrome) / 2.0).abs() < 1e-6);
         assert!((half.f0 - (paint.f0 + colour) / 2.0).length() < 1e-6);
         assert!((half.rim - paint.rim / 2.0).length() < 1e-6);
+    }
+
+    /// A varnish is clear (issue 240): over any paint, under the default
+    /// rig, at every way a surface can face the eye, a matte coat makes no
+    /// point lighter (it takes the paint's own sheen away and adds none),
+    /// and no coat lays a haze: the middle of how far each point moves is
+    /// a few levels of 255, the rest being a satin's or a gloss's
+    /// highlight and a gloss's reflection of the sky. And smoother is
+    /// shinier: the brightest a gloss coat makes a point is brighter than
+    /// a satin's, and a satin's than a matte's.
+    #[test]
+    fn a_varnish_is_clear() {
+        use hani_core::paint::Finish;
+        use hani_core::paint::finish::FinishAmounts;
+        let block = LightBlock::default();
+        // Every way a surface faces the eye, on a grid over the disc a
+        // ball shows.
+        let normals: Vec<Vec3> = (0..41 * 41)
+            .filter_map(|at| {
+                let (x, y) = ((at % 41) as f32 / 20.0 - 1.0, (at / 41) as f32 / 20.0 - 1.0);
+                let z2 = 1.0 - x * x - y * y;
+                (z2 > 0.02).then(|| Vec3::new(x, y, z2.sqrt()))
+            })
+            .collect();
+        let seen = |surface: &Surface, normal: Vec3| -> [u8; 3] {
+            let lit = shade(&block, Mat4::IDENTITY, surface, normal, normal, normal, 0.0);
+            hani_core::paint::srgb(lit.to_array())
+        };
+        let apart = |a: [u8; 3], b: [u8; 3]| (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0);
+        let lighter = |a: [u8; 3], b: [u8; 3]| (0..3).map(|c| b[c].saturating_sub(a[c])).max();
+        for srgb in [[20, 20, 22], [120, 20, 20], [40, 60, 130], [170, 40, 35], [230, 230, 225]] {
+            let colour = Vec3::from(hani_core::paint::linear(srgb));
+            let paint = Surface::paint(colour);
+            let mut brightest = Vec::new();
+            for (finish, median) in [(Finish::Matte, 1), (Finish::Satin, 3), (Finish::Gloss, 10)] {
+                let coat = paint.finished(colour, FinishAmounts::pure(finish));
+                let pairs: Vec<([u8; 3], [u8; 3])> = normals
+                    .iter()
+                    .map(|normal| (seen(&paint, *normal), seen(&coat, *normal)))
+                    .collect();
+                let mut moved: Vec<u8> = pairs.iter().map(|(a, b)| apart(*a, *b)).collect();
+                moved.sort_unstable();
+                let middle = moved[moved.len() / 2];
+                let whitest = pairs.iter().filter_map(|(a, b)| lighter(*a, *b)).max().unwrap_or(0);
+                eprintln!("{srgb:?} under {finish}: half moved {middle}, lighter by {whitest}");
+                assert!(middle <= median, "{srgb:?} under {finish}: half moved {middle} or more");
+                if finish == Finish::Matte {
+                    assert!(whitest <= 1, "{srgb:?} under matte: a point is {whitest} lighter");
+                }
+                let luma = |c: [u8; 3]| c.iter().map(|v| u32::from(*v)).sum::<u32>();
+                brightest.push(pairs.iter().map(|(_, b)| luma(*b)).max().unwrap_or(0));
+            }
+            assert!(
+                brightest[0] <= brightest[1] && brightest[1] < brightest[2],
+                "{srgb:?}: the brightest under matte, satin and gloss is {brightest:?}"
+            );
+        }
+        assert_eq!(clarity(0.0), 1.0);
+        assert_eq!(clarity(1.0), 0.0);
     }
 }

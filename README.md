@@ -512,11 +512,12 @@ true of it too, and what it adds is this.
   texture of an *OBJ+PNG* or a *GLB*, and in a 3MF the loaded filament
   nearest the colour, wherever the paint covers at least half.
 - **Varnish.** Matte, satin or gloss, coated over the whole body from
-  COATS or brushed on a layer set to *Varnish* (gloss on the eyes, matte
-  over the rest). It lays no colour; the viewport draws it as a clear
-  coat as rough as the finish (matte a wide dim sheen, gloss a tight
-  bright highlight and a faint reflection of the surroundings), and a
-  GLB export carries it as the model's roughness.
+  COATS, or taken from the rack and brushed, sponged, sprayed or poured
+  on as paint is (gloss on the eyes, matte over the rest). It goes on
+  clear: it lays no colour and no haze, and changes only how the surface
+  shines (matte no shine at all, satin a soft sheen, gloss a tight bright
+  highlight and a reflection of the sky). A GLB export carries it as the
+  model's roughness.
 - **Metallics and chrome.** A metallic paint is drawn as a miniature
   paint's metal is: a fairly rough metal whose colour is what it
   reflects, with a fine sparkle from its flakes that stays on the model
@@ -570,14 +571,17 @@ true of it too, and what it adds is this.
   hobby paints from 34 brands (the
   [miniature-paints](https://github.com/Arcturus5404/miniature-paints)
   tables, MIT) by name, code or nearest colour, narrowed by brand and by
-  kind: paint, air, metallic, contrast, wash, stain, primer, spray, dry
-  or effect. Each paint is shown on a slapchopped ball, so a wash is
-  seen pooling and a metal shining. *New paint* and *Edit* open the paint
-  designer: a name, a kind (and for a metallic, *Chrome*), the colour by
-  hex or three channels or from a filament, and a rack paint mixed in. The keys 1 to 8 pick the rack's
-  first eight. Choosing a paint chooses how it goes on (a wash as a
-  wash, a contrast as a contrast) and gives a wash, a stain or a
-  contrast a layer of its own blend.
+  kind: paint, air, metallic, contrast, wash, stain, primer, spray, dry,
+  effect or varnish. Each paint is shown on a slapchopped ball, so a wash
+  is seen pooling and a metal shining, and a varnish on a slate ball
+  varnished with it. *New paint* and *Edit* open the paint designer: a
+  name, a kind (and for a metallic, *Chrome*), the colour by hex or three
+  channels or from a filament, and a rack paint mixed in; a varnish has
+  its finish in place of a colour. What each kind does is on the kind
+  list's hover line and in the help page *Paints*. The keys 1 to 8 pick
+  the rack's first eight. Choosing a paint chooses how it goes on (a wash
+  as a wash, a contrast as a contrast) and gives a wash, a stain, a
+  contrast or a varnish a layer of its own blend.
 - **Layers of paint.** LAYERS, at the top of the Paint mode's settings:
   up to sixteen a body, each with a name, a blend (*Normal*, *Multiply*,
   *Screen*, and three films that what is under them is seen through, as
@@ -585,7 +589,9 @@ true of it too, and what it adds is this.
   and pools in the creases, and a *Contrast* that over white is its own
   colour and over anything else tints it, deeper in the creases and
   thinner on the edges), an opacity, an eye and a lock. Strokes go on the active layer; new, duplicate, up, down, merge
-  down, flatten and delete are each an undo step. The layers are saved
+  down, flatten and delete are each an undo step. Flatten keeps what is
+  seen: the colour on one layer, any metal on a metal layer over it of
+  the same colour, and the varnishes. The layers are saved
   with the project and go with the model when it is moved, bulked,
   split or turned.
   *Pooling*, under them, sets how strongly a glaze, a wash or a contrast
