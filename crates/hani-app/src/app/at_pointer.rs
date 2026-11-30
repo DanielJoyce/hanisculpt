@@ -337,6 +337,10 @@ impl Hani {
     }
 }
 
+// Four of these lay a widget out with iced's renderer of nothing, `()`, which
+// iced has only where debug assertions are on. They are marked so, or the
+// tests would not build with `--release`, which is how `what_a_stroke_costs`
+// is run.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -437,6 +441,7 @@ mod tests {
 
     /// The widget places what it holds by the size it laid out at, which is
     /// the fault: the card was placed by a guess of that size.
+    #[cfg(debug_assertions)]
     #[test]
     fn the_widget_places_its_content_by_the_size_it_came_out_at() {
         use iced::widget::{container, space};
@@ -555,6 +560,7 @@ mod tests {
     /// application's key handler never hears of it: through iced's own loop,
     /// with a real `text_input`, and then `key_event`, the function that
     /// turns what iced did not take into a message.
+    #[cfg(debug_assertions)]
     #[test]
     fn space_in_a_text_field_types_a_space() {
         use iced::widget::text_input;
@@ -732,6 +738,7 @@ mod tests {
     /// A card taller than the view scrolls inside itself and no row is
     /// crushed: ten rows of 66 in a view 620 high were squeezed until the last
     /// could not be pressed. And a card wider than the view is held to it.
+    #[cfg(debug_assertions)]
     #[test]
     fn a_card_taller_than_the_view_scrolls_and_no_row_is_crushed() {
         use iced::widget::{column, container, space};
@@ -770,6 +777,7 @@ mod tests {
 
     /// A press on the card, anywhere on it, is the card's and keeps it up; a
     /// press in the view outside it is not taken, so the viewport puts it away.
+    #[cfg(debug_assertions)]
     #[test]
     fn a_press_on_the_card_is_taken_and_a_press_beside_it_is_not() {
         use iced::widget::{container, space};
