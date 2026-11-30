@@ -1848,6 +1848,14 @@ fn key_event(
         return None;
     }
     match event {
+        // A held Space repeats, and Space opens and shuts a card: a repeat
+        // would strobe it (`app/at_pointer.rs`). Every other key goes on
+        // repeating: `[` and `]` step the brush size as long as they are held.
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
+            repeat: true,
+            ..
+        }) => None,
         iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. }) => {
             Some(Message::KeyPressed { key, modifiers })
         }

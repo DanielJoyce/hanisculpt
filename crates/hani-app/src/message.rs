@@ -1332,7 +1332,7 @@ pub enum Message {
     /// -- `key_event` drops captured events, and the field, a row's
     /// `mouse_area` and the viewport shader all capture their own.
     PressedNothing,
-    /// Close the right-click menu.
+    /// Close the tool's menu (Space opens it; see `app/at_pointer.rs`).
     MenuClosed,
     /// Turn the model so the face the cube menu was opened on becomes this
     /// direction.

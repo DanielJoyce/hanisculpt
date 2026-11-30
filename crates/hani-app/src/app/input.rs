@@ -493,9 +493,8 @@ impl Hani {
                 // out of the model behind it.
                 //
                 // Both buttons are taken, not just the left one. A right press
-                // that fell through would start an orbit and then, on release,
-                // open the brush menu on top of the cube -- and the cube's own
-                // menu is what a right click there is for.
+                // that fell through would start an orbit on the cube, and the
+                // cube's own menu is what a right click there is for.
                 if let Some(part) = navcube::pick(&self.camera, self.viewport_size, position) {
                     match button {
                         PointerButton::Left => self.fly_to(part),

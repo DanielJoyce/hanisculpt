@@ -35,6 +35,24 @@
 //! `keys.conf` is which brush each number picks. So there is no setting to
 //! give a control to.
 //!
+//! Space acts on the press and never on a repeat of it (`key_event` in
+//! `app.rs` drops a repeated Space: a held key would otherwise open and shut
+//! the card at the repeat rate); only bare, with no modifier held; and not
+//! while a gesture is under way (`gesture_under_way`).
+//!
+//! # A card taller than the view
+//!
+//! [`card`] puts the content in a scroll pane held to the view's height and
+//! width, so a card that does not fit (the mask's is about 660 high, and at
+//! interface size 2 in a 1024-wide window the view is about 140 logical pixels
+//! wide) has every control reachable and none crushed: a column laid out in
+//! a bounded height gives each child what is left, and the last ones are
+//! squeezed until they cannot be pressed. A press anywhere on the card keeps
+//! it up (the card is `opaque`: it takes the press, and the viewport under it
+//! never sees one); a press in the view outside it puts it away and does
+//! nothing else; a press on the dock or the bars is not the view's, and
+//! leaves the card up.
+//!
 //! Space was nobody's before this: the application's key handler
 //! (`Hani::on_key`) ignored every named key but Escape and Tab, and no
 //! widget takes Space (a button is pressed by the pointer here, as iced's
@@ -94,6 +112,26 @@ pub fn at_pointer<'a, Message, Theme, Renderer>(
     at: Point,
 ) -> AtPointer<'a, Message, Theme, Renderer> {
     AtPointer { content: content.into(), at }
+}
+
+/// A card at the pointer: `content` in a scroll pane that is never larger
+/// than the view, that takes every press on it, placed by [`corner`]. See the
+/// head of this file.
+pub fn card<'a, Message, Theme, Renderer>(
+    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+    at: Point,
+) -> Element<'a, Message, Theme, Renderer>
+where
+    Message: 'a,
+    Theme: iced::widget::scrollable::Catalog + 'a,
+    Renderer: iced::advanced::text::Renderer + 'a,
+{
+    use iced::widget::scrollable::{Direction, Scrollbar};
+    let scrolling = iced::widget::scrollable(content).direction(Direction::Both {
+        vertical: Scrollbar::default(),
+        horizontal: Scrollbar::default(),
+    });
+    at_pointer(iced::widget::opaque(scrolling), at).into()
 }
 
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer>
@@ -239,6 +277,11 @@ impl Hani {
         if self.menu.take().is_some() {
             return;
         }
+        // A card that came up under a stroke, a drag of the gizmo or of a
+        // size would take the pointer and stall it.
+        if self.gesture_under_way() {
+            return;
+        }
         let Some(at) = self.cursor else { return };
         let size = self.viewport_size;
         if at.x < 0.0 || at.y < 0.0 || at.x > size.x || at.y > size.y {
@@ -250,6 +293,9 @@ impl Hani {
     /// The tool's card at the pen, for a button of the pen set to it: where
     /// the pen last was over the viewport, or the middle of it.
     pub(super) fn menu_at_the_pen(&mut self) {
+        if self.gesture_under_way() {
+            return;
+        }
         let size = self.viewport_size;
         let at = self
             .cursor
@@ -258,9 +304,20 @@ impl Hani {
         self.open_tool_menu(at);
     }
 
-    /// A key press that is Space, for [`Hani::on_key`].
+    /// Whether the pointer is in the middle of something a card would take it
+    /// from: a button held down on the view (a stroke, a drag of the gizmo, an
+    /// orbit, a pan), a size or a strength being dragged with S or U, or a
+    /// cut being drawn.
+    fn gesture_under_way(&self) -> bool {
+        self.drag.is_some() || self.sizing.is_some() || !self.cut_path.is_empty()
+    }
+
+    /// A key press that is Space, for [`Hani::on_key`]. Only bare: with any
+    /// modifier held, Shift, Ctrl, Alt or the logo key, on any platform, it is
+    /// another key and this does nothing. (It is not `modifiers.command()`,
+    /// which is Ctrl on Linux and Windows and the logo key on macOS.)
     pub(super) fn on_space(&mut self, modifiers: keyboard::Modifiers) -> Task<Message> {
-        if !self.modal_open() && !modifiers.command() && !modifiers.alt() {
+        if !self.modal_open() && modifiers.is_empty() {
             self.space_pressed();
         }
         Task::none()
@@ -532,5 +589,203 @@ mod tests {
         );
         // And what was captured never becomes a key press.
         assert!(super::super::key_event(press, statuses[0], iced::window::Id::unique()).is_none());
+    }
+
+    fn space_event(repeat: bool) -> Event {
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Space),
+            modified_key: keyboard::Key::Named(keyboard::key::Named::Space),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: Some(" ".into()),
+            repeat,
+        })
+    }
+
+    /// Holding Space repeats it, and a repeat acts as a second press: open,
+    /// shut, open, shut. Space acts on the press only; other keys still repeat
+    /// (`[` and `]` step the size as long as they are held).
+    #[test]
+    fn a_held_space_does_not_strobe_the_card() {
+        let window = iced::window::Id::unique();
+        let status = iced::event::Status::Ignored;
+        let mut app = app();
+        move_to(&mut app, 200.0, 200.0);
+        let mut said = Vec::new();
+        for repeat in [false, true, true, true] {
+            said.extend(super::super::key_event(space_event(repeat), status, window));
+        }
+        assert_eq!(said.len(), 1, "the repeats were passed on: {said:?}");
+        for message in said {
+            update(&mut app, message);
+        }
+        assert!(app.menu.is_some(), "one press and three repeats left it shut");
+        let bracket = |repeat| {
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Character("]".into()),
+                modified_key: keyboard::Key::Character("]".into()),
+                physical_key: keyboard::key::Physical::Unidentified(
+                    keyboard::key::NativeCode::Unidentified,
+                ),
+                location: keyboard::Location::Standard,
+                modifiers: keyboard::Modifiers::empty(),
+                text: None,
+                repeat,
+            })
+        };
+        assert!(super::super::key_event(bracket(true), status, window).is_some());
+    }
+
+    /// Not in the middle of a stroke, a drag of the gizmo, an orbit, a size
+    /// being dragged or a cut being drawn: a card that came up would take the
+    /// pointer and stall it.
+    #[test]
+    fn space_is_inert_while_a_gesture_is_under_way() {
+        // A button held on the view.
+        let mut held = app();
+        held.on_pointer(PointerEvent::Pressed {
+            button: PointerButton::Left,
+            position: Vector::new(300.0, 300.0),
+            size: SIZE,
+        });
+        assert!(held.drag.is_some(), "the fixture holds no drag");
+        update(&mut held, space());
+        assert!(held.menu.is_none(), "it came up under a drag");
+        assert!(held.drag.is_some(), "and the drag was stalled");
+        // A right drag, an orbit.
+        let mut orbit = app();
+        orbit.on_pointer(PointerEvent::Pressed {
+            button: PointerButton::Right,
+            position: Vector::new(300.0, 300.0),
+            size: SIZE,
+        });
+        update(&mut orbit, space());
+        assert!(orbit.menu.is_none(), "it came up under an orbit");
+        // A size dragged with S.
+        let mut sizing = app();
+        move_to(&mut sizing, 300.0, 300.0);
+        update(&mut sizing, Message::SizingStarted(crate::app::SizingTarget::Radius));
+        assert!(sizing.sizing.is_some(), "the fixture holds no size");
+        update(&mut sizing, space());
+        assert!(sizing.menu.is_none(), "it came up under a size");
+        // A cut being drawn.
+        let mut cutting = app();
+        move_to(&mut cutting, 300.0, 300.0);
+        cutting.cut_path.push(Vec2::new(300.0, 300.0));
+        update(&mut cutting, space());
+        assert!(cutting.menu.is_none(), "it came up under a cut");
+        // And with the gesture over, it comes up.
+        held.on_pointer(PointerEvent::Released { button: PointerButton::Left });
+        update(&mut held, space());
+        assert!(held.menu.is_some());
+        // A pen's button is the same.
+        let mut pen = app();
+        move_to(&mut pen, 300.0, 300.0);
+        pen.on_pointer(PointerEvent::Pressed {
+            button: PointerButton::Left,
+            position: Vector::new(300.0, 300.0),
+            size: SIZE,
+        });
+        pen.menu_at_the_pen();
+        assert!(pen.menu.is_none(), "the pen's button opened it under a stroke");
+    }
+
+    /// Bare Space only. With any one modifier held, on any platform, it does
+    /// nothing: not Shift, not Ctrl, not Alt, not the logo key.
+    #[test]
+    fn space_is_inert_with_any_modifier_held() {
+        for modifiers in [
+            keyboard::Modifiers::SHIFT,
+            keyboard::Modifiers::CTRL,
+            keyboard::Modifiers::ALT,
+            keyboard::Modifiers::LOGO,
+        ] {
+            let mut app = app();
+            move_to(&mut app, 100.0, 100.0);
+            update(
+                &mut app,
+                Message::KeyPressed {
+                    key: keyboard::Key::Named(keyboard::key::Named::Space),
+                    modifiers,
+                },
+            );
+            assert!(app.menu.is_none(), "it opened with {modifiers:?} held");
+        }
+    }
+
+    /// A card taller than the view scrolls inside itself and no row is
+    /// crushed: ten rows of 66 in a view 620 high were squeezed until the last
+    /// could not be pressed. And a card wider than the view is held to it.
+    #[test]
+    fn a_card_taller_than_the_view_scrolls_and_no_row_is_crushed() {
+        use iced::widget::{column, container, space};
+        let rows = |width: f32| -> Element<'_, (), iced::Theme, ()> {
+            container(column((0..10).map(|_| space().width(width).height(66.0).into())))
+                .width(width)
+                .into()
+        };
+        for (window, content_width) in
+            [(Size::new(640.0, 620.0), 260.0), (Size::new(140.0, 620.0), 260.0)]
+        {
+            let limits = layout::Limits::new(Size::ZERO, window);
+            let mut element: Element<'_, (), iced::Theme, ()> =
+                card(rows(content_width), Point::new(10.0, 10.0));
+            let mut tree = Tree::new(element.as_widget());
+            let node = element.as_widget_mut().layout(&mut tree, &(), &limits);
+            // The widget's node holds the card; the card is the scroll pane.
+            let pane = &node.children()[0];
+            assert!(pane.size().height <= window.height + 0.01, "taller than the view");
+            assert!(pane.size().width <= window.width + 0.01, "wider than the view");
+            // The pane holds the content as it is: every row its own 66.
+            fn leaves(node: &layout::Node, found: &mut Vec<f32>) {
+                if node.children().is_empty() {
+                    found.push(node.size().height);
+                }
+                for child in node.children() {
+                    leaves(child, found);
+                }
+            }
+            let mut found = Vec::new();
+            leaves(pane, &mut found);
+            assert_eq!(found.len(), 10);
+            assert!(found.iter().all(|height| *height == 66.0), "a row was crushed: {found:?}");
+        }
+    }
+
+    /// A press on the card, anywhere on it, is the card's and keeps it up; a
+    /// press in the view outside it is not taken, so the viewport puts it away.
+    #[test]
+    fn a_press_on_the_card_is_taken_and_a_press_beside_it_is_not() {
+        use iced::widget::{container, space};
+        use iced_runtime::user_interface::{Cache, UserInterface};
+        let mut renderer = ();
+        let content: Element<'_, (), iced::Theme, ()> =
+            container(space().width(100.0).height(80.0)).width(100.0).height(80.0).into();
+        let element = card(content, Point::new(50.0, 50.0));
+        let mut interface =
+            UserInterface::build(element, Size::new(400.0, 300.0), Cache::default(), &mut renderer);
+        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let mut said: Vec<()> = Vec::new();
+        let mut status_at = |at: Point| {
+            interface
+                .update(
+                    std::slice::from_ref(&press),
+                    mouse::Cursor::Available(at),
+                    &mut renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut said,
+                )
+                .1[0]
+        };
+        assert_eq!(
+            status_at(Point::new(100.0, 90.0)),
+            iced::event::Status::Captured,
+            "on the card"
+        );
+        assert_eq!(status_at(Point::new(60.0, 60.0)), iced::event::Status::Captured, "on its edge");
+        assert_eq!(status_at(Point::new(300.0, 200.0)), iced::event::Status::Ignored, "beside it");
     }
 }
