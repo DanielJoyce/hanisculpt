@@ -1273,9 +1273,14 @@ pub enum Message {
     /// Put the whole body on the clipboard.
     BugReportCopied,
     BugReportDismissed,
-    /// One presented frame, used to drive the frame rate readout and to keep
-    /// the viewport redrawing while a stroke is in progress.
+    /// One presented frame, asked for only while something moves or is owed
+    /// one: what is on that list is `Hani::why_frames` (`app/redraw.rs`).
     Frame,
+    /// Something kept for later came due (the crash net, the lights kept,
+    /// a lit row going out), or the SpaceMouse was touched while the window
+    /// was drawing nothing. Not the user's doing: it passes every guard of
+    /// `Hani::update`. See `app/redraw.rs`.
+    Wake,
     BrushKindChanged(BrushKind),
     BrushRadiusChanged(f32),
     BrushStrengthChanged(f32),

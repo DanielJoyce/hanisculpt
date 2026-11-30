@@ -1884,19 +1884,164 @@ where two surfaces cross: a dab near the crease of the 4 mm ball 27.5 ms
 against 2.1 on main, its bake 28.2 against 9.6 (the history of pull
 request 246 has every form of it).
 
+### Redraw on change (2026-11-30, issue 50)
+
+Taken on at the maintainer's word of 2026-11-30, after the reviewers'
+measurements on a GTX 1650 Ti with 4 GB that other programs share:
+"Maybe we need to take on some of the perf tickets then."
+
+**What was wrong.** `subscription()` subscribed to `window::frames()`
+whatever the application was doing. iced broadcasts every redraw to the
+subscriptions, `frames()` makes it a `Message::Frame`, and iced answers
+every message by building the interface again and asking for another
+redraw (`iced_winit` 0.14, the `AboutToWait` arm). So a window with a
+model open and nobody touching it ran the frame handler, built every
+widget, wrote the viewport's uniforms, uploaded the overlays and drew the
+whole model at every refresh of the display.
+
+**What it does now.** Frames are asked for only while
+`Hani::wants_frames` (`app/redraw.rs`), which is one list with a reason a
+term: a message just handled (one frame after any message, for what the
+frame does after any change), the first frame, a stroke or any drag, a
+finger down, a camera flight, Explode's parts travelling, the airbrush
+held, the SpaceMouse pushed or a press of it not yet taken, the pen read
+from the kernel in range with Preferences up (its readout there), a
+body's picture to ask for or not yet drawn, the shape being read for
+paint on other threads, the crash net being written, a replay or a
+recording. **A recording (`HANI_RECORD`) never idles**: it keeps a line
+for every frame, as it did when every refresh was one.
+
+What is kept for later is on a timer of the application's own, since
+iced's `time::every` is not there under the `thread-pool` feature: one
+thread for the window's life, fed each deadline as it changes
+(`app/clock.rs`), for the crash net begun, the lights kept once still,
+each lit row of Preferences going out when its own time comes, and a
+body's picture once its geometry has settled. Its subscription stays in
+place whether frames are asked for or not, so the pointer moving makes no
+threads. A ring counts as rung only once a listener has it: one that rang
+into a listener let go of is owed to the next. In a browser the timer is
+a timeout of the page's, which sleeps first and is cleared when its
+deadline is dropped. The SpaceMouse's reader thread wakes the window through a
+subscription (`SpaceMouse::wakes`), as does the kernel's pen reader while
+Preferences shows its readout (`Tablet::wakes`); each listens before the
+window asks whether it wants frames, so that an event in between is not
+lost. **Preferences up with the kernel's pen in range costs full frames**
+for as long as both are so: that readout is live by frames.
+
+The pen on Wayland is read by a redraw and nothing else (a window that
+asks the compositor for the pen is sent no mouse for it), so its widget
+asks for the redraws it needs (`pen::watch_at`): every frame for half a
+second after the pen does something, every 100 ms while it is still or
+away, every 100 ms for five seconds after the compositor is asked while
+its tablets may not be listed yet, and every five seconds after that
+where none is. Each read is a whole redraw, as iced updates a widget only
+in one, so by arithmetic: with a tablet listed and the pen doing nothing,
+10 redraws a second (600 a minute); with no tablet listed, which is every
+Wayland desktop that offers the tablet protocol and has no tablet, 12 a
+minute, and a tablet plugged in while nothing moves is seen within five
+seconds or at the next input. A move by less than half a pixel with
+nothing else changed, while the pen hovers, is the tablet's tremor and is
+handed on as nothing; with the tip or a button down every sample is
+handed on. The frame stats readout
+says *idle* when no frames are asked for, the worst of the last second
+is emptied, and the first frame after an idle spell is not measured from
+the last one before it.
+
+**A pen in range, in the same kind of model** (`pen::costs`, a second
+at 60 Hz, the pen come into range a second before; "before" is the rules
+of `b4b2f9e`, the first form of this change):
+
+| A pen in range for a second | Views built | Redraws drawn |
+|---|---|---|
+| Still, before | 0 | 60 |
+| Still, now | 0 | 10 |
+| Trembling by a tenth of a pixel, before | 60 | 60 |
+| Trembling by a tenth of a pixel, now | 0 | 10 |
+
+**Counted, in a model of the event loop.** One second of a 60 Hz display
+with the window idle, stepped as `iced_winit` steps it: a redraw drawn
+when one was asked for and broadcast to the subscription, a frame from
+it handled as a message, the interface built again, another redraw
+asked for (`an_idle_second_builds_nothing_and_draws_nothing`, run with
+`--nocapture`; the same stepping copied onto the base commit `16ac68d`
+for the before). Every redraw is one `prepare` of the viewport.
+
+| An idle second at 60 Hz | Interfaces built (`view()`) | Redraws drawn (`prepare`) |
+|---|---|---|
+| Before | 60 | 60 |
+| After | 0 | 1, the one asked for by the last message |
+
+This is the application's side counted, not a window. **On a screen**,
+the lead measured it on the maintainer's machine (a GTX 1650 Ti with
+4 GB; the figures are on pull request 259): a window idle with a model
+open went from 33 to 34% of the card and 7.1 W to 1.1% and 3.8 W, and
+from 19 to 26% of a core to 0.3%; strokes after an idle spell and a
+flight to a face of the cube worked through the pointer.
+
+**A stroke costs what it did.** `what_a_stroke_costs`, the two release
+test binaries built once each and run in turn, three rounds, the machine
+shared with other agents' builds. Median milliseconds a frame. First
+before `main` took pull request 254, whose tests did not build in release
+until pull request 260: before `16ac68d`, after `9e93191` (this branch's
+first form on that base), load 9 to 27:
+
+| | Before | After |
+|---|---|---|
+| The opening ball, 3 mm | 0.99, 1.69, 1.25 | 1.14, 1.70, 1.07 |
+| 4610 bricks, 3 mm | 5.38, 6.86, 6.92 | 6.43, 10.19, 5.53 |
+| 4610 bricks, 8 events a frame | 13.6, 34.9, 13.7 | 30.8, 30.1, 12.8 |
+| 4610 bricks, 8 mm | 1.22, 1.38, 1.49 | 1.63, 1.60, 1.59 |
+
+And on the merged head, after the review's changes: before `8d1e931`
+(`main` with pull request 260), after `7b53d75` (this branch with `main`
+merged in), load 26 to 30:
+
+| | Before | After |
+|---|---|---|
+| The opening ball, 3 mm | 2.51, 1.02, 1.27 | 2.21, 1.51, 0.94 |
+| 4610 bricks, 3 mm | 7.47, 4.74, 5.82 | 5.20, 7.82, 16.15 |
+| 4610 bricks, 8 events a frame | 18.4, 21.4, 15.8 | 13.7, 21.6, 28.3 |
+| 4610 bricks, 8 mm | 1.26, 1.52, 1.64 | 1.52, 1.83, 1.34 |
+
+The rounds differ among themselves by more than the two sides do. What
+a frame of a stroke runs that it did not is the list asked once (a few
+comparisons and a lock a body), which the replay's phases do not see.
+
+**For the maintainer to measure on a screen.**
+
+1. Idle: the application open on a model of some size, nothing touched,
+   for a minute, with `nvidia-smi --query-gpu=utilization.gpu,power.draw
+   --format=csv -l 1` beside it; on this branch and on `main` before it.
+   Before, the card is busy at the display's rate; after, it should be at
+   its idle figure. *Frame stats* (View) should say *idle*. Under Wayland
+   with a tablet plugged in there are ten redraws a second while the pen
+   is away or resting in range, and one every five seconds with no tablet
+   listed.
+   Lay the pen on the tablet, in range, and watch the card too: it should
+   be near idle, not busy at the display's rate.
+2. Nothing that moves should freeze. By hand: a stroke held still with
+   the airbrush (it builds); a finger held still on a touch screen (it
+   becomes a stroke); a click on the cube (the view flies and lands);
+   Explode and back; the SpaceMouse pushed from rest, and a button of it
+   pressed from rest (with Preferences up, its row lights and goes out);
+   the pen brought to the window from rest, hovered (the ring follows)
+   and pressed, and the pen reached for first thing after the
+   application starts, before any mouse or key; with Preferences up and
+   the pen read from the kernel (X11), its pressure readout live; a paint stroke with a wash or a drybrush on a large model
+   (its stamps are laid as the shape is read, with the hand still); a
+   body's picture in the list after a stroke (it comes a moment after);
+   a lighting slider moved and let go (kept in `lighting.conf` half a
+   second later); the crash net (`autosave.hani` in the state directory
+   written two minutes after a change with the window idle; minimised, it
+   is begun and its pieces wait for the window to be shown).
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine
 that draws on its CPU. The replay is there to judge it with.
 
-- **Redraw on change** (issue 50). The window redraws every frame because the
-  frame tick is also the application's clock: it is what polls the SpaceMouse
-  and the pen, advances a camera flight and the timeline, begins and advances
-  the autosave, and asks for thumbnails. iced's timer is not in the feature
-  set this is built with, which upstream's own comment on the autosave says.
-  Stopping the frames when nothing has changed needs each of those to wake the
-  application itself first. That is a piece of work in its own right, and
-  what it buys is power and heat on an idle window, not speed.
+- **Redraw on change** (issue 50). Built on 2026-11-30: the section before
+  this one.
 - **Fewer draw calls** (issue 56). The pool draws a brick a call. Drawing many
   in one needs either a device feature iced does not ask for, or runs of
   bricks that are neighbours in the index buffer, with the padding between

@@ -244,6 +244,15 @@ impl Phases {
         frame
     }
 
+    /// No frame is asked for until something moves again (`app/redraw.rs`):
+    /// the next frame's interval is not the time the window stood still,
+    /// and the worst of the last second is of no frames, where it was the
+    /// last second of the stroke for as long as the window stayed idle.
+    pub(super) fn frames_stopped(&mut self) {
+        self.last_frame_at = None;
+        self.recent.clear();
+    }
+
     /// The frame before this one.
     pub(super) fn last(&self) -> Frame {
         self.last

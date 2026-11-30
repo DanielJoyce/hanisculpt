@@ -403,6 +403,13 @@ impl Replay {
     pub(super) fn playing(&self) -> bool {
         self.player.is_some()
     }
+
+    /// Whether a stroke is being recorded or played: a replay is played a
+    /// frame line a frame, and a recording keeps a line for every frame, as
+    /// it did when every refresh was one (`app/redraw.rs`).
+    pub(super) fn wants_frames(&self) -> bool {
+        self.player.is_some() || self.recorder.is_some()
+    }
 }
 
 impl Hani {

@@ -1598,19 +1598,14 @@ impl Hani {
     /// What the stats readout says: frame rate, frame time, triangles, bricks,
     /// resident memory and what history is holding.
     fn stats_readout(&self, pool: hani_gpu::PoolStats) -> Element<'_, Message> {
-        let frame_ms = self.perf.average_frame_ms();
-        let fps = if frame_ms > 0.0 { 1000.0 / frame_ms } else { 0.0 };
-
         let volume_mb = self.doc_stats.resident_bytes as f64 / (1024.0 * 1024.0);
         let pool_mb =
             (pool.vertices as f64 * 24.0 + pool.triangles as f64 * 12.0) / (1024.0 * 1024.0);
         let history_mb = self.history_stats.bytes as f64 / (1024.0 * 1024.0);
 
         let lines = vec![
-            format!(
-                "{fps:6.1} fps    {frame_ms:5.2} ms avg   {:5.2} ms worst",
-                self.perf.worst_frame_ms()
-            ),
+            // Or idle, when no frames are asked for. See `app/redraw.rs`.
+            self.frame_rate_said(),
             format!(
                 "edit {:5.3} ms   remesh {:5.3} ms   {} stamps   {} dirty   (load {:.0} ms)",
                 self.perf.edit_ms,
@@ -3486,6 +3481,25 @@ impl Hani {
             .into()
     }
 
+    /// The pen as the readout below shows it: which end, how hard, the peak
+    /// and the lean, or that it is away. Its own function so that a test can
+    /// read what is shown (`app/redraw_tests.rs`).
+    pub(super) fn pen_readout(&self) -> String {
+        let pen = self.tablet.state();
+        if pen.in_proximity {
+            format!(
+                "{} {:.2}  peak {:.2}\ntilt {:+.2} {:+.2}",
+                if pen.eraser { "eraser" } else { "tip   " },
+                pen.pressure,
+                self.tablet.peak(),
+                pen.tilt.x,
+                pen.tilt.y
+            )
+        } else {
+            format!("pen away   peak {:.2}", self.tablet.peak())
+        }
+    }
+
     /// Pen controls, plus enough of a live readout that a user can tell whether
     /// their tablet is being seen at all.
     ///
@@ -3533,19 +3547,7 @@ impl Hani {
                 .into(),
         };
 
-        let pen = self.tablet.state();
-        let live = if pen.in_proximity {
-            format!(
-                "{} {:.2}  peak {:.2}\ntilt {:+.2} {:+.2}",
-                if pen.eraser { "eraser" } else { "tip   " },
-                pen.pressure,
-                self.tablet.peak(),
-                pen.tilt.x,
-                pen.tilt.y
-            )
-        } else {
-            format!("pen away   peak {:.2}", self.tablet.peak())
-        };
+        let live = self.pen_readout();
 
         let capabilities = devices.first().map(|device| {
             let mut parts = Vec::new();

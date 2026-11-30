@@ -752,8 +752,15 @@ impl Hani {
         self.publish_lighting();
     }
 
-    /// From the frame tick: keep the setting once it has been still for
-    /// [`STILL_FOR`].
+    /// When the setting will have been still for [`STILL_FOR`], if it has
+    /// changed and not been kept: when a window drawing nothing must look
+    /// again (`app/redraw.rs`).
+    pub(super) fn lighting_kept_at(&self) -> Option<Instant> {
+        self.lighting.changed.map(|changed| changed + std::time::Duration::from_secs_f32(STILL_FOR))
+    }
+
+    /// From the frame tick, or the timer when no frames come: keep the
+    /// setting once it has been still for [`STILL_FOR`].
     pub(super) fn keep_lighting_when_still(&mut self) {
         let Some(changed) = self.lighting.changed else {
             return;
