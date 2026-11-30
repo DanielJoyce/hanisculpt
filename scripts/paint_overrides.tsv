@@ -1,5 +1,38 @@
-# Kinds the rules in paint_index.py get wrong: brand, line, name, kind.
-# Tab separated. Add a line when a paint is found misfiled.
+# Kinds the rules in paint_index.py get wrong: brand, line, name, kind, and
+# for a varnish its finish (g gloss, t satin, m matte) where its name does
+# not say it. Tab separated. Add a line when a paint is found misfiled.
 Citadel_Colour	Base	Retributor Armour	metallic
 Citadel_Colour	Base	Screaming Bell	metallic
 Citadel_Colour	Layer	Ironbreaker	metallic
+Citadel_Colour	Technical	'Ardcoat	varnish
+Citadel_Colour	Technical	Stormshield	varnish
+Citadel_Colour	Technical	Lahmian Medium	varnish
+# Clear coats not named "varnish" (issue 240, found in review): each by its
+# product, never by the word "clear", which names colours as well.
+Tamiya	Acrylics Mini Gloss	Clear	varnish	g
+Tamiya	Acrylics Mini Gloss	Semi-gloss clear	varnish	t
+Tamiya	Acrylics Mini Flat	Flat clear	varnish	m
+Tamiya	Lacquer Paint	Clear	varnish	g
+Tamiya	Lacquer Paint	Semi gloss clear	varnish	t
+Tamiya	Lacquer Paint	Flat clear	varnish	m
+Tamiya	Tamiya Spray	Clear	spray+varnish	g
+Tamiya	Tamiya Spray	Semi gloss clear	spray+varnish	t
+Tamiya	Tamiya Spray	Flat clear	spray+varnish	m
+MrHobby	Aqueous Hobby Color	Clear	varnish	g
+MrHobby	Aqueous Hobby Color	Flat Clear	varnish	m
+MrHobby	Acrysion	Clear	varnish	g
+MrHobby	Acrysion	Flat Clear	varnish	m
+MrHobby	Mr Color	Clear	varnish	g
+MrHobby	Mr Color	Flat Clear	varnish	m
+MrHobby	Mr Color	Semi-gloss Super Clear	varnish	t
+MrHobby	Mr Color GX	Super Clear III	varnish	g
+MrHobby	Mr Color Spray	Clear	spray+varnish	g
+MrHobby	Mr Color Spray	Flat Clear	spray+varnish	m
+MrPaint	Mr Paint	Super Clear Gloss	varnish	g
+MrPaint	Mr Paint	Super Clear Matt	varnish	m
+MrPaint	Mr Paint	Super Clear Semigloss	varnish	t
+MrPaint	Mr Paint	Super Clear Semimatt	varnish	t
+Reaper	Master Series Paints Core Colors	Gloss Sealer	varnish	g
+Reaper	Master Series Paints Core Colors	Brush-on Sealer	varnish	t
+Revell	Email Color - Gloss	Clear	varnish	g
+Revell	Email Color - Matt	Clear	varnish	m

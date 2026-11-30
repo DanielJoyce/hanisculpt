@@ -26,6 +26,11 @@
 //! arithmetic, so every paint on a rack has its picture, made the first
 //! time it is drawn and kept. A metallic's flakes are not drawn here: the
 //! picture is too small for them.
+//!
+//! A varnish has no colour to lay over the slapchop, and a clear coat over
+//! white cannot be seen: its picture is the same ball painted a mid slate
+//! and varnished with its finish, lit by the viewport's model as a metal is
+//! ([`varnish_pixels`], issue 240).
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -218,6 +223,68 @@ pub(super) fn pixels(
         out.push(255);
     }
     out
+}
+
+/// What a varnish's picture is painted over, so that a clear coat can be
+/// seen at all: a mid slate, dark enough for a highlight and a reflection
+/// to show on it and plain enough not to be taken for the varnish's own
+/// colour. A varnish has none (issue 240: its picture was the white of its
+/// index colour on the slapchop, a white ball).
+pub(super) const UNDER_A_VARNISH: [u8; 3] = [70, 78, 92];
+
+/// The picture's pixels for a varnish of `finish`: the ball painted
+/// [`UNDER_A_VARNISH`] and varnished, lit as the viewport lights a varnish
+/// ([`hani_gpu::lights::shade`] under the default rig), so a gloss shows
+/// its tight highlights and the sky in its upper half, and a matte none.
+pub(super) fn varnish_pixels(finish: hani_core::paint::Finish, size: usize) -> Vec<u8> {
+    let seen = looked_at(size);
+    let block = hani_gpu::LightBlock::default();
+    let colour = Vec3::from(hani_core::paint::linear(UNDER_A_VARNISH));
+    let coat = hani_core::paint::finish::FinishAmounts::pure(finish);
+    let surface = hani_gpu::Surface::paint(colour).finished(colour, coat);
+    let mut out = Vec::with_capacity(size * size * 4);
+    for pixel in seen.iter() {
+        let Some(seen) = pixel else {
+            out.extend_from_slice(&[0, 0, 0, 0]);
+            continue;
+        };
+        let normal = seen.normal;
+        let lit = hani_gpu::lights::shade(
+            &block,
+            glam::Mat4::IDENTITY,
+            &surface,
+            normal,
+            normal,
+            normal,
+            0.0,
+        );
+        out.extend(hani_core::paint::srgb(lit.to_array()));
+        out.push(255);
+    }
+    out
+}
+
+/// The picture of a paint of any kind, `size` pixels across: a varnish's
+/// by its finish ([`varnish_pixels`]), any other's by its colour, kind and
+/// chrome ([`handle`]). Made the first time it is asked for and kept.
+pub(super) fn of_paint(
+    colour: [u8; 3],
+    kind: Kind,
+    chrome: bool,
+    finish: hani_core::paint::Finish,
+    size: usize,
+    pooling: f32,
+) -> Handle {
+    if kind != Kind::Varnish {
+        return handle(colour, kind, chrome, size, pooling);
+    }
+    static KEPT: LazyLock<Mutex<HashMap<(u8, usize), Handle>>> = LazyLock::new(Mutex::default);
+    let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    kept.entry((finish.code(), size))
+        .or_insert_with(|| {
+            Handle::from_rgba(size as u32, size as u32, varnish_pixels(finish, size))
+        })
+        .clone()
 }
 
 /// A picture made: its colour, its kind, whether chrome, its size and the
@@ -423,6 +490,37 @@ mod tests {
         assert_eq!(pixels(blue, Kind::Paint, false, 48, POOLING).len(), 48 * 48 * 4);
     }
 
+    /// A varnish's picture is a varnished ball and not a white one (issue
+    /// 240: a gloss varnish's was its index colour, E5E5E5, on the
+    /// slapchop): its middle is the slate under it, a gloss's brightest is
+    /// brighter than a matte's, and a matte's is no lighter than the slate
+    /// as paint anywhere by more than a level or two.
+    #[test]
+    fn a_varnish_is_drawn_varnished_and_not_white() {
+        use hani_core::paint::Finish;
+        let middle = |values: &[u32]| {
+            let mut sorted = values.to_vec();
+            sorted.sort_unstable();
+            sorted[sorted.len() / 2]
+        };
+        let top = |values: &[u32]| values.iter().copied().max().unwrap_or(0);
+        let matte = lightness(&varnish_pixels(Finish::Matte, 48));
+        let gloss = lightness(&varnish_pixels(Finish::Gloss, 48));
+        let slate: u32 = UNDER_A_VARNISH.iter().map(|c| u32::from(*c)).sum();
+        for (finish, values) in [("matte", &matte), ("gloss", &gloss)] {
+            assert!(
+                middle(values) < slate + 60,
+                "the {finish} is {} against {slate}",
+                middle(values)
+            );
+        }
+        assert!(top(&gloss) > top(&matte) + 150, "gloss {} matte {}", top(&gloss), top(&matte));
+        let white = lightness(&pixels([0xE5; 3], Kind::Paint, false, 48, POOLING));
+        assert!(middle(&gloss) + 200 < middle(&white), "a varnish is drawn as white paint is");
+        let handle = of_paint([0xE5; 3], Kind::Varnish, false, Finish::Gloss, 48, POOLING);
+        assert_ne!(handle, of_paint([0xE5; 3], Kind::Varnish, false, Finish::Matte, 48, POOLING));
+    }
+
     /// A strip of every kind, written where `HANI_DUMP_FRAMES` says: to
     /// look at, not a claim.
     #[test]
@@ -482,5 +580,28 @@ mod tests {
             image::ColorType::Rgba8,
         )
         .expect("written");
+
+        // The varnishes, matte, satin and gloss, at the size given and at
+        // the rack's.
+        use hani_core::paint::Finish;
+        for size in [size, 22] {
+            let finishes = [Finish::Matte, Finish::Satin, Finish::Gloss];
+            let mut row = vec![0u8; size * size * 4 * finishes.len()];
+            for (at, finish) in finishes.iter().enumerate() {
+                let one = varnish_pixels(*finish, size);
+                for y in 0..size {
+                    let to = (y * size * finishes.len() + at * size) * 4;
+                    row[to..to + size * 4].copy_from_slice(&one[y * size * 4..(y + 1) * size * 4]);
+                }
+            }
+            image::save_buffer(
+                std::path::Path::new(&directory).join(format!("varnish-previews-{size}.png")),
+                &row,
+                (size * finishes.len()) as u32,
+                size as u32,
+                image::ColorType::Rgba8,
+            )
+            .expect("written");
+        }
     }
 }
