@@ -1151,6 +1151,25 @@ mod tests {
     use crate::brick::{INSIDE, OUTSIDE};
     use glam::Vec2;
 
+    /// Issue 240: between two rods joined softly, a voxel in the air can
+    /// hold a stored value near nought with no surface near it. The test a
+    /// seed passes (its step lands within a tenth of a voxel of nought)
+    /// keeps every one of them out: over gaps from one voxel to three in
+    /// twentieths, every seed is within a voxel of a place the mesher's
+    /// surface crosses a lattice edge. Measured with the seeding as it is,
+    /// so the far field needed no change for the ghosts.
+    #[test]
+    fn no_seed_is_a_ghost_of_a_soft_join() {
+        for gap in (0..=40).map(|step| 1.0 + step as f32 * 0.05) {
+            let volume = crate::surface::soft_rods(gap, 3.0);
+            let seeds = seeds_of(&volume, |_| true);
+            assert!(seeds.len() > 1000, "{} seeds at a gap of {gap}", seeds.len());
+            for seed in seeds {
+                assert!(volume.near_a_crossing(seed.at), "a seed at {} is a ghost", seed.at);
+            }
+        }
+    }
+
     #[test]
     fn a_plane_reads_its_own_distance_at_every_tilt_and_phase() {
         let voxel = 0.25;

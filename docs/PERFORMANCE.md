@@ -1792,6 +1792,41 @@ is not in it. Drawn again with every row read, the knob is clean. Not
 changed: every row is sixteen times the reading for such a cell
 (arithmetic), and the reading is most of a large copy's cost.
 
+### The catch preview drawn from the mesher (2026-11-30, issue 240)
+
+The drybrush's and sponge's preview drew a square a voxel across for each
+voxel of a layer under the ring, found by snapshotting the box round the
+ring and walking every voxel of it. It is now the mesher's own triangles
+under the ring (`docs/PAINT-RACK.md`, "Ghosts, holes and the ring"), from
+the mesher run on only the part of each brick the ring covers
+(`Volume::brick_surface_within`, `surface_nets_within` in `mesh/nets.rs`,
+`Volume::gather_apron_within`): the samples gathered are those of the box
+and a voxel or two round it, and the mesher finds the cells the surface is
+in a line of 34 at a time with its bits, as it does for a whole brick. What
+each vertex shows is asked at the eight corners of its cell, each voxel
+once, on every core, 256 at least to a core.
+
+Measured on the machine the agents build on, twelve threads shared with
+other agents' builds (load 36 to 38), release, the least of fifteen, on the
+edge of a box (`what_the_surface_test_costs_the_preview`). Main's walk and
+the preview timed in turn in one process; the squares of the pull
+request's second round timed against main's walk the same way in their own
+build, in turn with this one; three rounds each, milliseconds:
+
+| Voxel, brush | Main's walk | The squares (round two) | The mesh (now) |
+|---|---|---|---|
+| 0.25 mm, 2 mm | 0.17 to 0.24 | 0.29 to 0.31 | 0.35 to 0.40 |
+| 0.25 mm, 5 mm | 1.62 to 1.73 | 1.96 to 2.06 | 1.93 (once 3.50) |
+| 0.25 mm, 10 mm | 7.69 to 13.42 | 7.84 to 9.43 | 7.24 to 12.48 |
+| 0.1 mm, 2 mm | 1.52 to 1.71 | 1.90 to 1.98 | 1.61 to 2.19 |
+| 0.1 mm, 5 mm | 13.34 to 27.36 | 15.83 to 16.81 | 8.82 to 19.06 |
+| 0.1 mm, 10 mm | 72.70 to 137.51 | 90.62 to 107.85 | 37.82 to 44.13 |
+
+Tried and dropped, each measured the same way: meshing every brick the
+ring touched whole, three to six times main's at 2 mm and 0.25 mm (0.48 to
+0.96 ms); the corners asked on one core, 0.37 ms at 2 mm and 1.86 at 5 mm
+at 0.25 mm, of which the asking was half (0.19 and 0.98 without it).
+
 ### Boolean folders: the fold on every core, and the bake as main's (2026-11-30, issue 240)
 
 Timed with `cargo run --release -p hani-core --example soft_join_costs`

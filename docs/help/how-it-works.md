@@ -97,6 +97,22 @@ moment late, as it would have been at once; the status line says
 *reading the shape* meanwhile. An undo, a save or anything else done
 while a stroke waits lays it first.
 
+With a drybrush or a sponge in hand and no button down, the part of the
+surface under the ring is tinted by what one dab there would leave: the
+brush's falloff, the paint's opacity and what the ball catches, so the tint
+fades to nothing at the ring as a dab does. Where a sponge's specks will
+fall is drawn afresh each stroke, so what is shown is what they leave on
+average.
+
+A fill runs over the surface as it is drawn. It reaches what is joined to
+where it was poured by drawn surface, and stops where its lines say. Where
+the drawn surface is broken by more than a voxel or so it stops at the
+break, even where the material looks joined: a sheet thinner than a voxel
+is drawn with holes in it, and a fill poured on one side of a wide hole
+does not reach the patches beyond it;
+two shapes set down near each other and joined softly have a gap between
+them that is drawn as nothing, and a fill does not cross it.
+
 Because paint belongs to the material, it moves when the surface is moved and
 is cut when the model is cut.
 

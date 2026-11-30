@@ -130,31 +130,190 @@ fn tangent_frame(normal: Vec3) -> (Vec3, Vec3) {
     (u, normal.cross(u).normalize_or(Vec3::Z))
 }
 
-/// Walk a point onto the surface along the gradient.
-///
-/// Enough steps to cross the narrow band several times over. Each step can move
-/// at most [`hani_core::NARROW_BAND`] voxels because that is where the field
-/// saturates, so a single step is not enough for a wide brush on a tight form.
-fn onto_surface(volume: &Volume, at: Vec3) -> Vec3 {
-    let voxel_size = volume.voxel_size();
-    let mut at = at;
-    for _ in 0..SURFACE_STEPS {
-        let value = volume.sample_world(at);
-        if !value.is_finite() {
-            return at;
+/// How near nought, in voxels, the field has to be for a ring point to be on
+/// the surface. A tenth of a voxel is closer than a pixel at any sane zoom.
+const ON_SURFACE: f32 = 0.1;
+
+/// How much fainter a stretch of the ring with no surface under it is drawn.
+/// It is dashed as well ([`DASH`]): under Add or Subtract the inner falloff
+/// ring is drawn at 0.45, and a faint outer stretch at a third of 0.95 could
+/// be taken for it (the second review of pull request 248).
+const OFF_MODEL_ALPHA: f32 = 0.3;
+
+/// A faint stretch of the ring is drawn as dashes this many segments long,
+/// with gaps as long between them.
+const DASH: usize = 2;
+
+/// How far, in voxels, a point of the ring on the surface is drawn out of
+/// it (the way out as its finding knows it). A point is on the field's surface, which is
+/// up to 0.42 voxel from the mesher's flat facets (measured, over the rods);
+/// the lines' depth bias toward the viewer is a few steps of the depth
+/// buffer, a small part of that at a working distance, so a ring drawn on
+/// the point went under the facets by turns and looked dashed: seen on
+/// pictures from the viewport's renderer of the inner falloff ring over a
+/// ball (`app/preview_pictures.rs`), where it could be taken for the faint
+/// stretches, which are dashed on purpose. In a browser the lines have no
+/// bias at all. Drawing only: where the point is measured is where it is.
+pub(crate) const LIFT: f32 = 0.5;
+
+/// Where a point of the ring is drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RingPoint {
+    /// On the surface the mesher draws.
+    On(Vec3),
+    /// On the ring's own flat circle: there is no surface under it.
+    Off(Vec3),
+}
+
+impl RingPoint {
+    fn at(self) -> Vec3 {
+        match self {
+            RingPoint::On(at) | RingPoint::Off(at) => at,
         }
-        // Distances are held in voxels, so convert before stepping in world
-        // space. Within a tenth of a voxel is closer than a pixel at any sane
-        // zoom, so stop rather than keep sampling.
-        if value.abs() < 0.1 {
+    }
+}
+
+/// How a point of the ring was put on the surface, for the tests that
+/// count which way does the work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Found {
+    /// The walk down the gradient landed.
+    Walked,
+    /// A ray in along the walk's gradient, from outside where the walk
+    /// ended.
+    AlongTheGradient,
+    /// A ray down the ring's axis.
+    DownTheAxis,
+    /// Nothing: the point is on the ring's flat circle.
+    Nowhere,
+}
+
+/// Whether `at`, where the field reads within a tenth of a voxel of nought,
+/// is on the surface the mesher draws: the field changes sign within half a
+/// voxel either way along `way` (the gradient the walk last stepped down,
+/// or the ring's axis), inside being below nought and nought outside as the
+/// mesher has it. Where the field is lowered toward nought and not through
+/// it, between two shapes set down near each other with a soft join (issue
+/// 240), it does not, and the walk's point is not on the surface however
+/// near nought it reads.
+fn settled(volume: &Volume, at: Vec3, way: Vec3) -> bool {
+    let half = way * (volume.voxel_size() * 0.5);
+    let inside = |point: Vec3| volume.sample_world(point) < 0.0;
+    inside(at - half) != inside(at + half)
+}
+
+/// Put a point of the ring onto the surface, or onto the ring's flat circle
+/// where there is no surface under it.
+///
+/// First a walk down the gradient, a few steps: each step can move at most
+/// [`hani_core::NARROW_BAND`] voxels because that is where the field
+/// saturates, so a single step is not enough for a wide brush on a tight
+/// form. Where the walk lands on the surface the mesher draws, that is the
+/// point.
+///
+/// Issue 240, the maintainer: "the brush cursor doesn't always project to
+/// the surface", with pictures of a ring in spikes and in mid air. The walk
+/// alone stopped wherever the field read under a tenth of a voxel, which
+/// between two soft-joined shapes is a sheet in the air; and where the field
+/// is flat (past the band, out over a gap or off the model's edge) the
+/// gradient falls back to `+Y`, and four steps of three voxels each drew a
+/// spike twelve voxels long.
+///
+/// So a walk that does not land is followed by the pick's own question
+/// ([`hani_core::raycast`], which steps by the stored distance and crosses
+/// empty bricks whole, and stops only where the field is below nought):
+/// first in along the walk's gradient from outside the band's reach where
+/// the walk ended in the band, and then down the ring's axis from `reach`
+/// above the point to `reach` below it. Where it meets the surface, that
+/// is the point; where it does not, the point stays where it is on the
+/// flat circle, and the ring is drawn fainter and dashed there.
+///
+/// Until the second review of pull request 248 a walk that ended inside
+/// started the ray along its gradient deeper inside, where the pick reports
+/// only that it started inside, and it never landed. Started from outside,
+/// it is what puts on the surface the points where a ring wraps over the
+/// edge of a face on the lattice's planes and the ray down the axis passes
+/// the edge by (`which_way_finds_the_ring`).
+///
+/// With the point, which way is out of the surface there as near as the
+/// finding knows it (the walk's last gradient, or the ray's way back), or
+/// the gradient where the ray down the axis landed, for drawing it out from the facets ([`LIFT`]).
+fn onto_surface(volume: &Volume, at: Vec3, across: Vec3, reach: f32) -> (RingPoint, Found, Vec3) {
+    let voxel_size = volume.voxel_size();
+    let mut walked = at;
+    let mut way = across;
+    for step in 0..SURFACE_STEPS {
+        let value = volume.sample_world(walked);
+        if !value.is_finite() {
             break;
         }
-        at -= volume.gradient_world(at) * (value * voxel_size);
+        // Past the band the field is flat and its gradient says nothing:
+        // the walk would go up `+Y`. The ray down the axis finds the
+        // surface, or that there is none.
+        if step == 0 && value.abs() >= hani_core::NARROW_BAND {
+            return down_the_axis(volume, at, across, reach);
+        }
+        if value.abs() < ON_SURFACE {
+            if settled(volume, walked, way) {
+                return (RingPoint::On(walked), Found::Walked, way);
+            }
+            break;
+        }
+        way = volume.gradient_world(walked);
+        walked -= way * (value * voxel_size);
     }
-    at
+    let value = volume.sample_world(walked);
+    if value.is_finite() && value.abs() < hani_core::NARROW_BAND {
+        let out = volume.gradient_world(walked);
+        let band = hani_core::NARROW_BAND * voxel_size;
+        let from = walked + out * (band + value.max(0.0) * voxel_size).min(band * 2.0);
+        if let Some(hit) = hani_core::raycast(volume, from, -out, band * 3.0)
+            && hit.distance > 0.0
+        {
+            return (RingPoint::On(hit.position), Found::AlongTheGradient, out);
+        }
+    }
+    down_the_axis(volume, at, across, reach)
+}
+
+/// The surface under `at` along the ring's axis, from `reach` above it to
+/// `reach` below, as the pick finds it; or `at` itself, off the model.
+fn down_the_axis(volume: &Volume, at: Vec3, across: Vec3, reach: f32) -> (RingPoint, Found, Vec3) {
+    let from = at + across * reach;
+    match hani_core::raycast(volume, from, -across, reach * 2.0) {
+        // A ray that starts inside the model reports where it starts.
+        // The axis is no way out of a surface that slopes from it.
+        Some(hit) if hit.distance > 0.0 => {
+            (RingPoint::On(hit.position), Found::DownTheAxis, volume.gradient_world(hit.position))
+        }
+        _ => (RingPoint::Off(at), Found::Nowhere, across),
+    }
+}
+
+/// The ring's points, [`RING_SEGMENTS`] of them, round `centre` at `radius`
+/// across `normal`, each on the surface or on the ring's flat circle.
+fn ring_points(
+    volume: &Volume,
+    centre: Vec3,
+    normal: Vec3,
+    radius: f32,
+) -> impl Iterator<Item = (RingPoint, Found, Vec3)> + '_ {
+    let (u, v) = tangent_frame(normal);
+    let across = normal.normalize_or(Vec3::Y);
+    // As far as the rim of a ball of the ring's radius falls away from its
+    // tangent plane, and a few voxels more.
+    let reach = radius + volume.voxel_size() * 4.0;
+    (0..RING_SEGMENTS).map(move |step| {
+        let angle = step as f32 / RING_SEGMENTS as f32 * std::f32::consts::TAU;
+        let (sin, cos) = angle.sin_cos();
+        onto_surface(volume, centre + (u * cos + v * sin) * radius, across, reach)
+    })
 }
 
 /// A ring of the given radius around a surface point, following the surface.
+///
+/// Always the brush's size: a stretch with an end off the model is drawn
+/// fainter and dashed, on the ring's own flat circle.
 fn push_ring(
     batch: &mut OverlayBatch,
     volume: &Volume,
@@ -166,18 +325,25 @@ fn push_ring(
     if radius <= 0.0 {
         return;
     }
-    let (u, v) = tangent_frame(normal);
-    let point = |step: usize| {
-        let angle = step as f32 / RING_SEGMENTS as f32 * std::f32::consts::TAU;
-        let (sin, cos) = angle.sin_cos();
-        onto_surface(volume, centre + (u * cos + v * sin) * radius)
-    };
-
-    let mut previous = point(0);
-    for step in 1..=RING_SEGMENTS {
-        let next = point(step % RING_SEGMENTS);
-        batch.push_line(previous, next, colour);
-        previous = next;
+    // On the stack: this runs on every pointer move.
+    let mut points = [RingPoint::Off(centre); RING_SEGMENTS];
+    let lift = volume.voxel_size() * LIFT;
+    for (slot, (point, _, out)) in
+        points.iter_mut().zip(ring_points(volume, centre, normal, radius))
+    {
+        *slot = match point {
+            RingPoint::On(at) => RingPoint::On(at + out * lift),
+            off => off,
+        };
+    }
+    let faint = [colour[0], colour[1], colour[2], colour[3] * OFF_MODEL_ALPHA];
+    for step in 0..RING_SEGMENTS {
+        let (from, to) = (points[step], points[(step + 1) % RING_SEGMENTS]);
+        match (from, to) {
+            (RingPoint::On(_), RingPoint::On(_)) => batch.push_line(from.at(), to.at(), colour),
+            _ if (step / DASH).is_multiple_of(2) => batch.push_line(from.at(), to.at(), faint),
+            _ => {}
+        }
     }
 }
 
@@ -458,6 +624,315 @@ mod tests {
         // pulls the rim back toward the centre of the model.
         let deepest = batch.lines.iter().map(|v| v.position[2]).fold(f32::MAX, f32::min);
         assert!(deepest < 19.0, "the ring stayed flat: nearest z was {deepest}");
+    }
+
+    /// The outer ring alone, as a press that selects draws it, around `centre`.
+    fn ring_of(volume: &Volume, centre: Vec3, radius: f32) -> OverlayBatch {
+        let mut batch = OverlayBatch::default();
+        build(
+            &mut batch,
+            volume,
+            &brush(radius, FalloffCurve::Linear),
+            Symmetry::OFF,
+            Vec3::ZERO,
+            Some(centre),
+            CursorMood::Selecting,
+            20.0,
+        );
+        batch
+    }
+
+    /// How the ring of `radius` at `centre` lies against the mesh: its
+    /// points on the model, its points off it, and the furthest from the
+    /// mesh, in voxels, of the points on it and of the middles of the
+    /// segments between two of them (a middle less half its segment's
+    /// length, which a chord across a convex edge is inside the solid by at
+    /// most). Every point on the model is measured, whether a segment
+    /// beside it is drawn faint or not. Asserts the points off the model
+    /// are on the ring's flat circle, and that the drawn ring has a full
+    /// segment between every two points on the model and a faint dash or a
+    /// gap everywhere else.
+    fn measured(volume: &Volume, centre: Vec3, radius: f32) -> (usize, usize, f32) {
+        let truth = crate::mesh_truth::MeshTruth::of(volume);
+        assert!(!truth.is_empty());
+        let normal = volume.gradient_world(centre);
+        let points: Vec<RingPoint> =
+            ring_points(volume, centre, normal, radius).map(|(point, ..)| point).collect();
+        assert_eq!(points.len(), RING_SEGMENTS);
+        let (mut on, mut off, mut worst) = (0, 0, 0.0_f32);
+        let mut both = 0;
+        for (step, point) in points.iter().enumerate() {
+            match point {
+                RingPoint::On(at) => {
+                    on += 1;
+                    worst = worst.max(truth.distance(*at));
+                    if let RingPoint::On(next) = points[(step + 1) % RING_SEGMENTS] {
+                        both += 1;
+                        let length = at.distance(next) / volume.voxel_size();
+                        worst = worst.max(truth.distance((*at + next) * 0.5) - length * 0.5);
+                    }
+                }
+                RingPoint::Off(at) => {
+                    off += 1;
+                    let flat = *at - centre;
+                    let across = flat - normal * flat.dot(normal);
+                    assert!(
+                        (across.length() - radius).abs() <= radius * 0.01,
+                        "a point {at} off the model and off the ring's circle"
+                    );
+                }
+            }
+        }
+        // The ring as drawn: full where both ends are on the model.
+        let batch = ring_of(volume, centre, radius);
+        let full = crate::theme::linear(crate::theme::TEXT, 0.95)[3];
+        let drawn_full =
+            batch.lines.as_chunks::<2>().0.iter().filter(|line| line[0].colour[3] >= full * 0.99);
+        assert_eq!(drawn_full.count(), both, "full segments");
+        let faint = RING_SEGMENTS - both;
+        let dashes = batch.lines.len() / 2 - both;
+        assert!(dashes <= faint && dashes * 2 + DASH * 2 >= faint, "{dashes} dashes of {faint}");
+        (on, off, worst)
+    }
+
+    /// Two rods side by side along z, 5.2 mm thick, a gap of about a
+    /// millimetre between them, joined softly over three voxels as a shape
+    /// set down in Sculpt is: the middle of the gap is lowered toward nought
+    /// and not through it.
+    fn soft_rods() -> Volume {
+        crate::mesh_truth::fixtures::soft_rods()
+    }
+
+    /// The ring as it was before issue 240 (the walk alone, each point
+    /// drawn where it stopped), measured as [`measured`] measures: its
+    /// points, and the furthest of them from the mesh in voxels.
+    fn the_old_ring_s_worst(volume: &Volume, centre: Vec3, radius: f32) -> f32 {
+        let truth = crate::mesh_truth::MeshTruth::of(volume);
+        let normal = volume.gradient_world(centre);
+        let (u, v) = tangent_frame(normal);
+        (0..RING_SEGMENTS)
+            .map(|step| {
+                let angle = step as f32 / RING_SEGMENTS as f32 * std::f32::consts::TAU;
+                let mut at = centre + (u * angle.cos() + v * angle.sin()) * radius;
+                for _ in 0..SURFACE_STEPS {
+                    let value = volume.sample_world(at);
+                    if value.abs() < 0.1 {
+                        break;
+                    }
+                    at -= volume.gradient_world(at) * (value * volume.voxel_size());
+                }
+                truth.distance(at)
+            })
+            .fold(0.0, f32::max)
+    }
+
+    /// Issue 240: "the brush cursor doesn't always project to the surface".
+    /// Every point of the ring on the model lies on the mesh, and every
+    /// segment between two such, its middle too, over the soft join's gap,
+    /// where the field is lowered toward nought in the air, and past the
+    /// rods' sides and end, where it is flat and the walk alone drew spikes
+    /// along `+Y`. The ring is always the brush's size: what has no surface
+    /// under it is drawn faint and dashed on the ring's own circle. Measured
+    /// against the mesh the mesher builds, and not by the test the code
+    /// draws by; and each case first shown off the mesh as the ring was.
+    #[test]
+    fn every_point_of_the_ring_is_on_the_mesh_or_on_its_own_circle() {
+        let volume = soft_rods();
+        for (centre, radius, least) in [
+            (Vec3::new(-3.1, 2.6, 0.0), 2.0, RING_SEGMENTS),
+            (Vec3::new(-3.1, 2.6, 0.0), 3.0, RING_SEGMENTS / 2),
+            (Vec3::new(-3.1, 2.6, 0.0), 5.0, RING_SEGMENTS / 4),
+            (Vec3::new(3.1, 2.6, 4.0), 4.0, RING_SEGMENTS / 4),
+            (Vec3::new(-3.1, 2.6, 7.0), 6.0, RING_SEGMENTS / 8),
+        ] {
+            assert!(volume.sample_world(centre).abs() < 0.2, "{centre} is not on a rod");
+            let old = the_old_ring_s_worst(&volume, centre, radius);
+            let (on, off, worst) = measured(&volume, centre, radius);
+            eprintln!(
+                "ring of {radius} at {centre}: {on} on, {off} off, {worst:.2} voxels off the \
+                 mesh; the old ring {old:.2}"
+            );
+            assert!(on >= least, "a ring of {radius} at {centre} has only {on} on the model");
+            assert!(worst <= 0.5, "a ring of {radius} at {centre} is {worst} voxels off the mesh");
+            // Rings of 2 and 3 lie wholly on one rod, where the old one was
+            // right too, and one of 4 by the rods' end strays by little;
+            // those of 5 and 6 reach past the rods' sides and end.
+            if radius >= 5.0 {
+                assert!(old > 1.0, "the old ring of {radius} at {centre} was on the mesh: {old}");
+            }
+        }
+    }
+
+    /// Issue 240: a ring wrapping over the edge of a box whose faces lie on
+    /// the lattice's planes, where the voxels of the faces hold exactly
+    /// nought, is whole and on the mesh, as one on a box off the planes is.
+    #[test]
+    fn a_ring_wraps_over_the_edge_of_a_face_on_a_lattice_plane() {
+        for half in [12.0_f32, 12.13] {
+            let volume = crate::mesh_truth::fixtures::box_at(half);
+            for x in [half - 1.5, half - 1.0] {
+                let (on, off, worst) = measured(&volume, Vec3::new(x, 0.0, half), 2.0);
+                assert_eq!((on, off), (RING_SEGMENTS, 0), "the box at {half}, centre {x}");
+                // Where the box's edge lies on the lattice the mesher cuts
+                // the corner the field holds, by up to 0.7 of a voxel.
+                assert!(worst <= 0.75, "the box at {half}, centre {x}: {worst} voxels off");
+            }
+        }
+    }
+
+    /// A brush larger than the body: the ring is still the brush's size,
+    /// faint where it leaves the body.
+    #[test]
+    fn a_brush_larger_than_the_body_still_draws_its_ring() {
+        let mut volume = Volume::new(0.1);
+        volume.seed_sphere(Vec3::ZERO, 3.0);
+        let top = Vec3::new(0.0, 3.0, 0.0);
+        for radius in [5.0_f32, 10.0] {
+            let (on, off, worst) = measured(&volume, top, radius);
+            assert_eq!(on + off, RING_SEGMENTS, "a ring of {radius}");
+            assert!(off > RING_SEGMENTS / 2, "a ring of {radius} over a ball of 3 drew {on} on it");
+            assert!(worst <= 0.5, "a ring of {radius}: {worst} voxels off");
+        }
+    }
+
+    /// Which way puts the ring's points on the surface, over the fixtures
+    /// the tests use. A measurement, run by hand:
+    /// `cargo test -p hani-app -- --ignored which_way_finds_the_ring --nocapture`.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn which_way_finds_the_ring() {
+        let rods = soft_rods();
+        let boxes =
+            [crate::mesh_truth::fixtures::box_at(12.0), crate::mesh_truth::fixtures::box_at(12.13)];
+        let mut small = Volume::new(0.1);
+        small.seed_sphere(Vec3::ZERO, 3.0);
+        let mut cases: Vec<(&Volume, Vec3, f32)> = Vec::new();
+        for radius in [2.0_f32, 3.0, 5.0, 8.0] {
+            for centre in [
+                Vec3::new(-3.1, 2.6, 0.0),
+                Vec3::new(3.1, 2.6, 4.0),
+                Vec3::new(-3.1, 2.6, 7.0),
+                Vec3::new(-1.5, 1.4, 0.0),
+            ] {
+                if rods.sample_world(centre).abs() < 0.5 {
+                    cases.push((&rods, centre, radius));
+                }
+            }
+        }
+        for volume in &boxes {
+            for x in [10.5_f32, 11.0, 11.5] {
+                for radius in [1.0_f32, 2.0, 4.0] {
+                    cases.push((volume, Vec3::new(x, 0.0, 12.0), radius));
+                }
+            }
+        }
+        for radius in [1.0_f32, 2.5, 5.0] {
+            cases.push((&small, Vec3::new(0.0, 3.0, 0.0), radius));
+        }
+        let mut tally: std::collections::BTreeMap<String, usize> = Default::default();
+        let (mut both, mut only, mut apart) = (0, 0, 0.0_f32);
+        for (volume, centre, radius) in cases {
+            let normal = volume.gradient_world(centre);
+            let across = normal.normalize_or(Vec3::Y);
+            let reach = radius + volume.voxel_size() * 4.0;
+            let (u, v) = tangent_frame(normal);
+            for (step, (point, found, _)) in ring_points(volume, centre, normal, radius).enumerate()
+            {
+                *tally.entry(format!("{found:?}")).or_default() += 1;
+                if found == Found::AlongTheGradient {
+                    // What the ray down the axis would have found instead.
+                    let angle = step as f32 / RING_SEGMENTS as f32 * std::f32::consts::TAU;
+                    let at = centre + (u * angle.cos() + v * angle.sin()) * radius;
+                    match down_the_axis(volume, at, across, reach).0 {
+                        RingPoint::On(instead) => {
+                            both += 1;
+                            apart = apart.max(instead.distance(point.at()) / volume.voxel_size());
+                        }
+                        RingPoint::Off(_) => only += 1,
+                    }
+                }
+            }
+        }
+        for (found, count) in tally {
+            eprintln!("{found}: {count}");
+        }
+        eprintln!(
+            "along the gradient: the axis finds the same {both} times, up to {apart:.2} voxels \
+             apart, and nothing {only} times"
+        );
+    }
+
+    /// The ring as it was drawn before issue 240: the walk alone, every
+    /// point drawn where it stopped. For [`what_the_ring_costs`].
+    fn old_ring(batch: &mut OverlayBatch, volume: &Volume, centre: Vec3, radius: f32) {
+        let walk = |at: Vec3| {
+            let mut at = at;
+            for _ in 0..SURFACE_STEPS {
+                let value = volume.sample_world(at);
+                if value.abs() < 0.1 {
+                    break;
+                }
+                at -= volume.gradient_world(at) * (value * volume.voxel_size());
+            }
+            at
+        };
+        let normal = volume.gradient_world(centre);
+        let (u, v) = tangent_frame(normal);
+        for r in [radius, radius * 0.5] {
+            let point = |step: usize| {
+                let angle = step as f32 / RING_SEGMENTS as f32 * std::f32::consts::TAU;
+                walk(centre + (u * angle.cos() + v * angle.sin()) * r)
+            };
+            let mut previous = point(0);
+            for step in 1..=RING_SEGMENTS {
+                let next = point(step % RING_SEGMENTS);
+                batch.push_line(previous, next, [1.0; 4]);
+                previous = next;
+            }
+        }
+    }
+
+    /// What the ring costs a pointer move, before issue 240 and now, timed
+    /// in turn in one process: on a ball of 3 mm at 0.1 mm a voxel, the
+    /// centre on top, where a large brush is larger than the body, and on
+    /// the ball the application opens with. Both rings, release, least of
+    /// ten. A measurement, run by hand:
+    /// `cargo test --release -p hani-app -- --ignored what_the_ring_costs --nocapture`.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn what_the_ring_costs() {
+        let mut small = Volume::new(0.1);
+        small.seed_sphere(Vec3::ZERO, 3.0);
+        let mut large = Volume::new(0.25);
+        large.seed_sphere(Vec3::ZERO, 30.0);
+        for (what, volume, top) in
+            [("a ball of 3 mm", &small, 3.0_f32), ("a ball of 30 mm", &large, 30.0)]
+        {
+            let centre = Vec3::new(0.0, top, 0.0);
+            for radius in [2.0_f32, 5.0, 10.0] {
+                let mut batch = OverlayBatch::default();
+                let (mut before, mut now) = (f64::MAX, f64::MAX);
+                for _ in 0..10 {
+                    batch.clear();
+                    let started = web_time::Instant::now();
+                    old_ring(&mut batch, volume, centre, radius);
+                    before = before.min(started.elapsed().as_secs_f64() * 1000.0);
+                    let started = web_time::Instant::now();
+                    build(
+                        &mut batch,
+                        volume,
+                        &brush(radius, FalloffCurve::Linear),
+                        Symmetry::OFF,
+                        Vec3::ZERO,
+                        Some(centre),
+                        CursorMood::Add,
+                        20.0,
+                    );
+                    now = now.min(started.elapsed().as_secs_f64() * 1000.0);
+                }
+                eprintln!("{what}, {radius} mm: before {before:.3} ms, now {now:.3} ms");
+            }
+        }
     }
 
     #[test]
