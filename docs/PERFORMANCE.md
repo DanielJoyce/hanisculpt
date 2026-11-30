@@ -1409,10 +1409,12 @@ for the before). Every redraw is one `prepare` of the viewport.
 This is the application's side counted, not a window: nothing here was
 measured on a graphics card or a screen.
 
-**A stroke costs what it did.** `what_a_stroke_costs` on the base commit
-and on this branch, the two test binaries built once and run in turn,
-three rounds each, the machine shared with other agents' builds (load 9
-to 27). Median milliseconds a frame:
+**A stroke costs what it did.** `what_a_stroke_costs`, the two release
+test binaries built once each and run in turn, three rounds, the machine
+shared with other agents' builds. Median milliseconds a frame. First
+before `main` took pull request 254, whose tests did not build in release
+until pull request 260: before `16ac68d`, after `9e93191` (this branch's
+first form on that base), load 9 to 27:
 
 | | Before | After |
 |---|---|---|
@@ -1420,6 +1422,17 @@ to 27). Median milliseconds a frame:
 | 4610 bricks, 3 mm | 5.38, 6.86, 6.92 | 6.43, 10.19, 5.53 |
 | 4610 bricks, 8 events a frame | 13.6, 34.9, 13.7 | 30.8, 30.1, 12.8 |
 | 4610 bricks, 8 mm | 1.22, 1.38, 1.49 | 1.63, 1.60, 1.59 |
+
+And on the merged head, after the review's changes: before `8d1e931`
+(`main` with pull request 260), after `7b53d75` (this branch with `main`
+merged in), load 26 to 30:
+
+| | Before | After |
+|---|---|---|
+| The opening ball, 3 mm | 2.51, 1.02, 1.27 | 2.21, 1.51, 0.94 |
+| 4610 bricks, 3 mm | 7.47, 4.74, 5.82 | 5.20, 7.82, 16.15 |
+| 4610 bricks, 8 events a frame | 18.4, 21.4, 15.8 | 13.7, 21.6, 28.3 |
+| 4610 bricks, 8 mm | 1.26, 1.52, 1.64 | 1.52, 1.83, 1.34 |
 
 The rounds differ among themselves by more than the two sides do. What
 a frame of a stroke runs that it did not is the list asked once (a few
