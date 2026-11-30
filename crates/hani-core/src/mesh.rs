@@ -13,7 +13,7 @@ use crate::brick::BrickCoord;
 // It was the `fast-surface-nets` crate, which is now what this is tested
 // against. See `mesh/nets.rs`.
 mod nets;
-use nets::{NetsBuffer, surface_nets};
+pub(crate) use nets::{NetsBuffer, surface_nets, surface_nets_within};
 
 /// One mesh vertex.
 ///

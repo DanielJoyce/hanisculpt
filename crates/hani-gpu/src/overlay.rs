@@ -24,7 +24,8 @@
 //!   depth bias pulling it toward the viewer or it is z-fought into dashes.
 //! * Surfaces — a mirror plane is translucent and passes through the model, so
 //!   it tests depth but must **not write** it, or it would occlude whatever is
-//!   drawn after it and self-occlude where it folds.
+//!   drawn after it and self-occlude where it folds. The catch preview's
+//!   tint is the model's own triangles, so surfaces take the lines' bias.
 //! * Solids — the navigation cube is opaque and convex and must occlude its own
 //!   far faces, so it both tests and writes depth in its own pass.
 //!
@@ -300,7 +301,12 @@ impl OverlayRenderer {
                 // Translucent and passing through the model: writing depth
                 // would occlude whatever is drawn next and self-occlude.
                 false,
-                Default::default(),
+                // The catch preview is the mesher's own triangles, on the
+                // surface exactly, so it needs the ring's pull toward the
+                // viewer or it is z-fought into speckle (issue 240). A
+                // mirror plane through the model moves by as little, which
+                // no one can see. WebGPU allows a bias on triangles.
+                toward_viewer,
             ),
             solids_pipeline: build(
                 "hani overlay solids",

@@ -576,8 +576,13 @@ mod tests {
     /// painted before ghosts were taken out of the shell, on the lattice's
     /// planes and off them: the slotted cube at 12 mm and at 12.13, poured
     /// with nothing to stop it, stopping at creases and edges on the top,
-    /// begun in the corner of the slot and on its floor; a ball; and the
-    /// cube cut at a whole millimetre and on the mirror plane. Each fill is
+    /// begun in the corner of the slot and on its floor; a ball; the cube
+    /// cut at a whole millimetre and on the mirror plane; and the thinnest
+    /// shapes a distance holds, a tilted plate half a voxel thick, balls of
+    /// 0.6 to 1.6 voxels, wedges of 20 and 40 degrees and a cone's tip. On
+    /// the plate the slack alone took 86 of its 457 shell voxels for ghosts,
+    /// and a fill there painted 9,172 voxels against 9,443 (the second
+    /// review of pull request 248). Each fill is
     /// made twice, the flood standing on every voxel within a voxel of
     /// nought (as before) and not on ghosts, and the two compared voxel for
     /// voxel.
@@ -622,6 +627,45 @@ mod tests {
             ("cut".into(), Box::new(|| cut(12.0)), Vec3::new(-8.0, 6.0, 12.0), lines),
             ("cut, nothing".into(), Box::new(|| cut(12.0)), Vec3::new(8.0, 0.0, 12.0), fill(4)),
         ];
+        // The thinnest shapes a distance holds, where every voxel near the
+        // surface is a corner of a cell the mesher draws through (the second
+        // review of pull request 248): a plate half a voxel thick at a
+        // tilt, balls of a voxel or so, the edges of wedges and a cone's tip.
+        use crate::surface::fixtures as shapes;
+        let off = Vec3::new(0.13, 0.31, 0.07);
+        let turn = glam::Quat::from_euler(glam::EulerRot::XYZ, 0.41, 0.23, 0.17);
+        let mut cases = cases;
+        cases.push((
+            "a plate half a voxel thick".into(),
+            Box::new(|| shapes::thin_plate(0.5)),
+            off + turn * Vec3::new(1.0, 1.0, 0.125),
+            fill(4),
+        ));
+        for radius in [0.6_f32, 1.0, 1.6] {
+            cases.push((
+                format!("a ball of {radius} voxels"),
+                Box::new(move || shapes::ball(off, radius * VOXEL)),
+                off + Vec3::Y * radius * VOXEL,
+                fill(4),
+            ));
+        }
+        let apex = Vec3::new(0.13, 3.31, 0.07);
+        for angle in [20.0_f32, 40.0] {
+            let (sin, cos) = (angle.to_radians() * 0.5).sin_cos();
+            let down_the_side = Vec3::new(sin, -cos, 0.0) * 3.0;
+            cases.push((
+                format!("a wedge of {angle} degrees"),
+                Box::new(move || shapes::wedge(angle)),
+                apex + down_the_side,
+                fill(4),
+            ));
+            cases.push((
+                format!("the tip of a cone of {angle} degrees"),
+                Box::new(move || shapes::cone(angle)),
+                apex + down_the_side * 0.3,
+                fill(4),
+            ));
+        }
         for (what, make, seed, how) in cases {
             let poured = |keep: bool| {
                 KEEP_GHOSTS.with(|kept| kept.set(keep));
@@ -632,7 +676,7 @@ mod tests {
             };
             let (before, painted_before) = poured(true);
             let (now, painted_now) = poured(false);
-            assert!(before.voxels > 200, "{what}: the fill painted only {before:?}");
+            assert!(before.voxels > 20, "{what}: the fill painted only {before:?}");
             assert_eq!(now, before, "{what}");
             assert!(painted_now == painted_before, "{what}: the fills differ");
         }

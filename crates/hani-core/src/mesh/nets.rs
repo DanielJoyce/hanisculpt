@@ -73,6 +73,24 @@ pub(crate) struct NetsBuffer {
 
 /// Mesh an apron of samples. Negative is inside.
 pub(crate) fn surface_nets(sdf: &[f32; APRON_VOXELS], out: &mut NetsBuffer) {
+    surface_nets_within(sdf, [0; 3], [CELLS - 1; 3], out);
+}
+
+/// Mesh the cells of an apron from `low` to `high` (each 0 to 32), and make
+/// the quads only of the vertices of those a cell or more above `low` on
+/// every axis, whose quads' other cells are among them: the same vertices
+/// and the same quads [`surface_nets`] makes there, to the bit. Only the
+/// samples from `low` to `high` and one more on each axis are read.
+///
+/// For the catch preview, which wants the mesh under the brush and not the
+/// whole brick (issue 240). From nought to 32 on every axis it is
+/// [`surface_nets`].
+pub(crate) fn surface_nets_within(
+    sdf: &[f32; APRON_VOXELS],
+    low: [usize; 3],
+    high: [usize; 3],
+    out: &mut NetsBuffer,
+) {
     out.positions.clear();
     out.normals.clear();
     out.indices.clear();
@@ -84,11 +102,14 @@ pub(crate) fn surface_nets(sdf: &[f32; APRON_VOXELS], out: &mut NetsBuffer) {
     // Which samples are negative, a row of bits a line.
     let (mut any, mut all) = (0 as Row, !(0 as Row));
     let (lines, _) = sdf.as_chunks::<DIM>();
-    for (row, line) in out.rows.iter_mut().zip(lines) {
-        let bits = negatives(line);
-        *row = bits;
-        any |= bits;
-        all &= bits;
+    for z in low[2]..=high[2] + 1 {
+        for y in low[1]..=high[1] + 1 {
+            let line = y + z * DIM;
+            let bits = negatives(&lines[line]);
+            out.rows[line] = bits;
+            any |= bits;
+            all &= bits;
+        }
     }
     let whole: Row = (1 << DIM) - 1;
     if any == 0 || all & whole == whole {
@@ -96,9 +117,10 @@ pub(crate) fn surface_nets(sdf: &[f32; APRON_VOXELS], out: &mut NetsBuffer) {
         return;
     }
 
-    let cells: Row = (1 << CELLS) - 1;
-    for z in 0..CELLS {
-        for y in 0..CELLS {
+    // The cells from `low` to `high` along a line.
+    let cells: Row = ((1 << (high[0] + 1)) - 1) & !((1 << low[0]) - 1);
+    for z in low[2]..=high[2] {
+        for y in low[1]..=high[1] {
             let row = y + z * DIM;
             let (a, b, c, d) =
                 (out.rows[row], out.rows[row + 1], out.rows[row + DIM], out.rows[row + DIM + 1]);
@@ -115,7 +137,7 @@ pub(crate) fn surface_nets(sdf: &[f32; APRON_VOXELS], out: &mut NetsBuffer) {
         }
     }
 
-    quads(sdf, out);
+    quads(sdf, low.map(|at| at as u32), out);
 }
 
 /// Which samples of a line are negative, a bit each, the first sample lowest.
@@ -266,13 +288,23 @@ fn gradient(d: &[f32; 8], s: [f32; 3]) -> [f32; 3] {
 
 /// A quad for every edge of the lattice the surface crosses, between the
 /// vertices of the four cells round that edge.
-fn quads(sdf: &[f32; APRON_VOXELS], out: &mut NetsBuffer) {
+///
+/// A quad's other cells are below its vertex's along the two axes across
+/// its edge, so only the vertices of cells above `low` on every axis (or at
+/// nought, where the apron's own rule below leaves them out) have quads.
+fn quads(sdf: &[f32; APRON_VOXELS], low: [u32; 3], out: &mut NetsBuffer) {
     let NetsBuffer { positions, indices, surface_points, surface_strides, stride_to_index, .. } =
         out;
     // No faces on the highest plane of cells: the brick beyond owns those,
     // which is what makes neighbours tile with no gap and no doubled quad.
     let last = (CELLS - 1) as u32;
     for (&[x, y, z], &stride) in surface_points.iter().zip(surface_strides.iter()) {
+        if x < low[0] + u32::from(low[0] > 0)
+            || y < low[1] + u32::from(low[1] > 0)
+            || z < low[2] + u32::from(low[2] > 0)
+        {
+            continue;
+        }
         let p = stride as usize;
         if y != 0 && z != 0 && x != last {
             quad(sdf, stride_to_index, positions, p, p + 1, STRIDE_Y, STRIDE_Z, indices);
@@ -405,6 +437,66 @@ mod tests {
                 .enumerate()
                 .fold(0 as Row, |bits, (x, value)| bits | (Row::from(*value < 0.0) << x));
             assert_eq!(negatives(&line), expected, "{line:?}");
+        }
+    }
+
+    /// The triangles of a buffer, each as the cells of its corners and
+    /// their positions' bits, in the order the mesher winds them.
+    fn triangles_of(out: &NetsBuffer) -> Vec<[([u32; 3], [u32; 3]); 3]> {
+        out.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|triangle| {
+                triangle.map(|index| {
+                    let index = index as usize;
+                    (out.surface_points[index], out.positions[index].map(f32::to_bits))
+                })
+            })
+            .collect()
+    }
+
+    /// Part of an apron meshes as the whole does there: every triangle the
+    /// part makes is one the whole makes, to the bit and wound the same,
+    /// and every triangle the whole makes whose quad's vertex is in the
+    /// part, a cell or more above its low corner, the part makes. Issue
+    /// 240's catch preview meshes only what is under the brush.
+    #[test]
+    fn part_of_an_apron_meshes_as_the_whole_does_there() {
+        let mut noise = crate::testing::Noise::seeded(248);
+        let ball = apron(|x, y, z| {
+            ((x - 16.3).powi(2) + (y - 15.1).powi(2) + (z - 17.7).powi(2)).sqrt() - 11.4
+        });
+        let rough = apron(|x, y, z| (x * 0.9 + y * 0.4).sin() * 3.0 + (z * 0.7).cos() * 2.0 - 0.3);
+        for sdf in [&ball, &rough] {
+            let mut whole = NetsBuffer::default();
+            surface_nets(sdf, &mut whole);
+            let all = triangles_of(&whole);
+            let known: std::collections::HashSet<_> = all.iter().copied().collect();
+            let mut part = NetsBuffer::default();
+            for _ in 0..40 {
+                let low: [usize; 3] = std::array::from_fn(|_| noise.below(CELLS));
+                let high: [usize; 3] =
+                    std::array::from_fn(|axis| low[axis] + noise.below(CELLS - low[axis]));
+                surface_nets_within(sdf, low, high, &mut part);
+                let some = triangles_of(&part);
+                for triangle in &some {
+                    assert!(known.contains(triangle), "{low:?} to {high:?}: {triangle:?}");
+                }
+                // The quad's own vertex is the one all four of its cells
+                // are at or below: the highest of its corners' cells.
+                let inside = |triangle: &[([u32; 3], [u32; 3]); 3]| {
+                    let top: [u32; 3] = std::array::from_fn(|axis| {
+                        triangle.iter().map(|(cell, _)| cell[axis]).max().unwrap_or(0)
+                    });
+                    (0..3).all(|axis| {
+                        let above = low[axis] as u32 + u32::from(low[axis] > 0);
+                        top[axis] >= above && top[axis] <= high[axis] as u32
+                    })
+                };
+                let wanted = all.iter().filter(|triangle| inside(triangle)).count();
+                assert_eq!(some.len(), wanted, "{low:?} to {high:?}");
+            }
         }
     }
 

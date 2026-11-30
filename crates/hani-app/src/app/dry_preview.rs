@@ -21,7 +21,6 @@
 //! each speck falls is drawn afresh each stroke, so the share is shown and
 //! not the specks.
 
-use glam::Vec3;
 use hani_core::paint::touch::TouchScratch;
 
 use super::Hani;
@@ -29,6 +28,14 @@ use crate::message::PaintTouch;
 
 /// The tint: the brush ring's own orange, so that it reads over any paint.
 const TINT: [f32; 3] = [1.0, 0.45, 0.1];
+
+/// How opaque the tint is where a stroke would leave a share of a full
+/// touch: the least, and how much more for the whole of one. A sponge's
+/// share is a third or so on a flat and less where it fades, which the
+/// drybrush's floor of tint would hide: its ramp starts lower and climbs
+/// further. Capped at 0.85 so the surface reads through.
+const SPONGE_RAMP: (f32, f32) = (0.05, 1.2);
+const DRYBRUSH_RAMP: (f32, f32) = (0.25, 0.6);
 
 /// The scratch the question is asked in, kept from one move to the next.
 #[derive(Debug, Default)]
@@ -46,15 +53,15 @@ impl Hani {
             && self.hover.is_some()
     }
 
-    /// The points of the surface under the ring the drybrush or the sponge
-    /// would catch, and how much: what the preview draws, and nothing where
-    /// it is not shown.
-    pub(super) fn catch_points(&mut self) -> Vec<hani_core::paint::touch::Caught> {
+    /// The part of the drawn surface under the ring the drybrush or the
+    /// sponge would catch, and how much: what the preview draws, and
+    /// nothing where it is not shown.
+    pub(super) fn catch_points(&mut self) -> hani_core::paint::touch::CatchMesh {
         if !self.shows_the_catch() {
-            return Vec::new();
+            return Default::default();
         }
         let Some(centre) = self.hover else {
-            return Vec::new();
+            return Default::default();
         };
         let radius = self.effective_brush().radius;
         let (kind, dry, sponge) = (self.touch.kind, self.touch.dry, self.touch.sponge);
@@ -68,34 +75,39 @@ impl Hani {
         }
     }
 
-    /// Tint what the drybrush or the sponge would catch under the ring.
+    /// Tint what the drybrush or the sponge would catch under the ring:
+    /// the mesher's own triangles, each corner tinted by what a stroke
+    /// would lay there.
+    ///
+    /// Issue 240. Until 2026-11-30 this drew a square a voxel across at a
+    /// point of the surface for each voxel of a layer, turned its own way
+    /// and lifted 0.6 of a voxel off it. Seen on a screen by the lead, on
+    /// the untouched ball the squares overlapped in zigzag rows and left
+    /// gaps between the rows, and on the horns set down on it they stood
+    /// off the surface like scales: squares at points of a tilted surface
+    /// cannot tile it. The mesher's quads tile what is drawn exactly, so
+    /// these lie on it, kept in front of it by the overlay's depth bias
+    /// (`hani_gpu::overlay`) and not by a lift.
     pub(super) fn add_catch_preview(&mut self, batch: &mut hani_gpu::OverlayBatch) {
         let caught = self.catch_points();
         if caught.is_empty() {
             return;
         }
-        let voxel = self.doc.voxel_size();
         let kind = self.touch.kind;
-        // A sponge tints the whole ring, a point a voxel, and seen on a
-        // screen squares wider than a voxel stacked their tint until every
-        // share looked the same: its squares tile instead. And its share is
-        // a third or so on a flat and less where it fades, which the
-        // drybrush's floor of tint hid: its ramp starts lower and climbs
-        // further.
-        let (half, least, span) = if kind == PaintTouch::Sponge {
-            (voxel * 0.5, 0.1, 1.6)
-        } else {
-            (voxel * 0.6, 0.25, 0.6)
+        let (least, span) = if kind == PaintTouch::Sponge { SPONGE_RAMP } else { DRYBRUSH_RAMP };
+        let colour = |amount: f32| {
+            let alpha = if amount > 0.0 { (least + span * amount).min(0.85) } else { 0.0 };
+            [TINT[0], TINT[1], TINT[2], alpha]
         };
-        for point in caught {
-            let (across, along) = point.normal.any_orthonormal_pair();
-            let middle = point.at + point.normal * voxel * 0.6;
-            let corner = |a: f32, b: f32| middle + (across * a + along * b) * half;
-            let (p, q, r, s): (Vec3, Vec3, Vec3, Vec3) =
-                (corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0));
-            let colour = [TINT[0], TINT[1], TINT[2], (least + span * point.amount).min(0.85)];
-            batch.push_triangle(p, q, r, colour);
-            batch.push_triangle(p, r, s, colour);
+        batch.surfaces.reserve(caught.triangles.len() * 3);
+        for triangle in &caught.triangles {
+            for index in triangle {
+                let index = *index as usize;
+                batch.surfaces.push(hani_gpu::OverlayVertex::new(
+                    caught.points[index],
+                    colour(caught.amounts[index]),
+                ));
+            }
         }
     }
 }
@@ -104,6 +116,7 @@ impl Hani {
 mod tests {
     use super::*;
     use crate::message::{Message, TouchSetting};
+    use glam::Vec3;
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));

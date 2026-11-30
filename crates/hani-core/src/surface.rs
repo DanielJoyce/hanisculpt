@@ -16,12 +16,14 @@
 //! a lattice edge (`mesh/nets.rs`: inside is below nought, and nought is
 //! outside), and nowhere else: its surface passes through the **crossings**
 //! of the edges, each where the line between the edge's two values is
-//! nought. A voxel that holds exactly nought beside one inside is a
-//! crossing too, the field's own word that the surface is there: on a face
-//! lying on a lattice plane every voxel of the face holds it. But the catch preview took for "the surface's own layer" every
-//! voxel whose stored value was within half a voxel of nought, and put its
-//! square a step of that value down the gradient. That is the surface only
-//! where the stored field is a true distance:
+//! nought, with a vertex in each cell whose corners are not all on one
+//! side. A voxel that holds exactly nought beside one inside is a crossing
+//! too, the field's own word that the surface is there: on a face lying on
+//! a lattice plane every voxel of the face holds it. But the catch preview
+//! took for "the surface's own layer" every voxel whose stored value was
+//! within half a voxel of nought, and put its square a step of that value
+//! down the gradient. That is the surface only where the stored field is a
+//! true distance:
 //!
 //! * **A ghost.** Where the field is lowered toward nought and not through
 //!   it, a voxel reads "half a voxel from the surface" with no surface near
@@ -35,26 +37,23 @@
 //!   voxels can step from below minus a half to above a half with no voxel
 //!   in between, and the surface there had no square.
 //!
+//! And even on a true distance a square a voxel across at a point of a
+//! tilted surface cannot tile it: seen on a screen, the squares overlapped
+//! in zigzag rows with gaps between them, and stood off a curve like
+//! scales.
+//!
 //! # The answer
 //!
-//! Everything is asked of the crossings themselves, whatever the values at
-//! the ends of their edges, so that there is no steepness at which it stops
-//! working:
-//!
-//! * A **square** of the catch preview ([`squares`]) is drawn for each
-//!   voxel of the half layer, and for the nearer end of each crossed edge
-//!   the half layer misses. It is at the voxel's [`foot`] where that is on
-//!   the surface (the field between the lattice points is within a tenth of
-//!   a voxel of it there, and a crossing of the voxel's own edges is within
-//!   a voxel), and else at the nearest crossing of the voxel's own edges. A
-//!   voxel of the half layer with no crossed edge of its own has a square
-//!   only where its foot is on the surface and within a voxel of a
-//!   crossing; a ghost is neither. So every square is within a voxel of a
-//!   crossing, and every crossing has a square within a voxel.
-//! * A voxel is a **ghost** ([`ghost`]) when no crossing is within its
-//!   stored value of it and [`GHOST_SLACK`] more: the value says the surface
-//!   is near and the lattice says it is not. On a true distance no voxel
-//!   is one (measured on planes at random and on balls).
+//! * The **catch preview** is the mesher's own triangles, from the mesher
+//!   itself (`Volume::brick_surface_within`), tinted: see
+//!   `paint/touch.rs`, `Volume::sponge_would_catch`. It is the drawn
+//!   surface, so it has no ghost, no hole and no gap by construction.
+//! * A voxel is a **ghost** ([`ghost`]) when it is a corner of no cell the
+//!   mesher draws through and no crossing is within its stored value of it
+//!   and [`GHOST_SLACK`] more: the value says the surface is near and the
+//!   lattice says it is not. A corner of a drawn cell never is one, since
+//!   its paint shows on the mesh. On a true distance no voxel is one
+//!   (measured on planes at random and on balls).
 //! * The **foot** of a voxel, the point of the surface its paint is for, is
 //!   one step down the gradient by the stored value over the gradient's
 //!   length where that is longer than one ([`foot`]): exact on a plane at
@@ -82,12 +81,6 @@ pub const SIX: [IVec3; 6] = [
     IVec3::new(0, 0, 1),
     IVec3::new(0, 0, -1),
 ];
-
-/// How near nought, in voxels of distance, the field between the lattice
-/// points has to be where a step lands for the step to have reached the
-/// surface: the field's value there over the length of its gradient. The
-/// tenth the far field seeds the rolling ball with (`paint/far_field.rs`).
-pub const LANDED: f32 = 0.1;
 
 /// How much further than its stored value a crossing may be from a voxel
 /// before the voxel is a [`ghost`], in voxels. On a true distance the
@@ -161,15 +154,25 @@ fn crossed(here: f32, there: f32) -> Option<f32> {
     (inside(here) != inside(there)).then(|| here / (here - there))
 }
 
-/// Whether a voxel that holds exactly nought is on the surface: some voxel
-/// of the block of 27 about it is inside, so that it is a corner of a cell
-/// the mesher draws through. One with nothing inside round it touches the
-/// surface at a point, and the mesher draws nothing there.
-fn nought_on_surface(sample: &impl Fn(IVec3) -> f32, voxel: IVec3) -> bool {
+/// Whether a voxel is a corner of a cell the mesher draws through: some
+/// voxel of the block of 27 about it is on the other side, which is to say
+/// one of the eight cells it is a corner of has corners on both sides. The
+/// mesh shows such a voxel's paint (`PaintField::rgba_weighted_at_cells`
+/// blends a vertex's eight corners).
+pub fn corner_of_a_drawn_cell(sample: impl Fn(IVec3) -> f32, voxel: IVec3) -> bool {
+    let side = inside(sample(voxel));
     (0..27).any(|index: i32| {
         let step = IVec3::new(index % 3, index / 3 % 3, index / 9) - IVec3::ONE;
-        inside(sample(voxel + step))
+        step != IVec3::ZERO && inside(sample(voxel + step)) != side
     })
+}
+
+/// Whether a voxel that holds exactly nought is on the surface: it is a
+/// corner of a cell the mesher draws through. One with nothing inside
+/// round it touches the surface at a point, and the mesher draws nothing
+/// there.
+fn nought_on_surface(sample: &impl Fn(IVec3) -> f32, voxel: IVec3) -> bool {
+    corner_of_a_drawn_cell(sample, voxel)
 }
 
 /// Whether some lattice edge is crossed, or some voxel holds exactly
@@ -214,167 +217,26 @@ pub fn crossing_within(sample: impl Fn(IVec3) -> f32, point: Vec3, reach: f32) -
     false
 }
 
-/// Whether a voxel is a ghost: no lattice edge is crossed within its stored
-/// value of it and [`GHOST_SLACK`] more. The value says the surface is that
-/// near, and the mesher draws none there. Asked of voxels within a voxel of
-/// nought by value; past that it says nothing useful.
+/// Whether a voxel is a ghost: it is a corner of no cell the mesher draws
+/// through ([`corner_of_a_drawn_cell`]), and no lattice edge is crossed
+/// within its stored value of it and [`GHOST_SLACK`] more. The value says
+/// the surface is that near, and the mesher draws none there. Asked of
+/// voxels within a voxel of nought by value; past that it says nothing
+/// useful.
+///
+/// A corner of a drawn cell is never a ghost, whatever its value: the mesh
+/// shows its paint. Until 2026-11-30 the slack alone decided, and on thin
+/// shapes that are true distances (a plate half a voxel thick, a ball of a
+/// voxel, the edge of a wedge, the tip of a cone) it called such corners
+/// ghosts, and a fill there painted less than it had (the second review of
+/// pull request 248).
 pub fn ghost(sample: impl Fn(IVec3) -> f32, voxel: IVec3) -> bool {
-    let here = sample(voxel);
-    if here == 0.0 && nought_on_surface(&sample, voxel) {
+    if corner_of_a_drawn_cell(&sample, voxel) {
         return false;
     }
+    let here = sample(voxel);
     let reach = here.abs() + GHOST_SLACK;
-    // The voxel's own edges answer for nearly every voxel of a surface.
-    for step in SIX {
-        if let Some(t) = crossed(here, sample(voxel + step))
-            && t <= reach
-        {
-            return false;
-        }
-    }
     !crossing_within(&sample, voxel.as_vec3(), reach.min(1.5))
-}
-
-/// A square of the catch preview: where it is drawn, the way out there,
-/// and where a stroke asks what it lays for the voxel (its [`foot`]).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Square {
-    /// On the surface, in voxels.
-    pub at: Vec3,
-    /// Unit length.
-    pub normal: Vec3,
-    /// The voxel's foot, where a stroke's gate is asked; `None` where the
-    /// field is flat at the voxel.
-    pub gate: Option<Foot>,
-}
-
-/// The square for a voxel of the half layer, or for the nearer end of a
-/// crossed edge, or `None` where it has none (a ghost). See the module
-/// documentation.
-fn square_at(region: &FieldRegion, voxel: IVec3) -> Option<Square> {
-    let here = region.get(voxel);
-    let around = region.six(voxel);
-    let slope =
-        Vec3::new(around[0] - around[1], around[2] - around[3], around[4] - around[5]) * 0.5;
-    let gate = foot_of(voxel, here, slope);
-    let length = slope.length();
-    // The nearest crossing of the voxel's own edges.
-    let mut nearest: Option<(f32, IVec3)> = None;
-    for (step, there) in SIX.iter().zip(around) {
-        if let Some(t) = crossed(here, there)
-            && nearest.is_none_or(|(best, _)| t < best)
-        {
-            nearest = Some((t, *step));
-        }
-    }
-    // Where the gradient is a distance's, a step lands on a plane exactly
-    // and on a curve within a hair; the field is read between the lattice
-    // points only where it is not, as between two near surfaces, where the
-    // gradient can point along the gap and a step lands in the air.
-    let on_surface = |foot: &Foot| {
-        (0.9..=1.1).contains(&length) || region.sample(foot.at).abs() <= LANDED * length
-    };
-    match nearest {
-        Some((t, step)) => {
-            let crossing = voxel.as_vec3() + step.as_vec3() * t;
-            if let Some(foot) = gate
-                && (foot.at - voxel.as_vec3()).length() <= 0.5 + 1e-4
-                && foot.at.distance(crossing) <= 1.0 + 1e-4
-                && on_surface(&foot)
-            {
-                return Some(Square { at: foot.at, normal: foot.normal, gate });
-            }
-            let outward = if inside(here) { step.as_vec3() } else { -step.as_vec3() };
-            let normal = gate.map_or(outward, |foot| foot.normal);
-            Some(Square { at: crossing, normal, gate })
-        }
-        None => {
-            let foot = gate?;
-            (on_surface(&foot) && crossing_within(|at| region.get(at), foot.at, 1.0))
-                .then_some(Square { at: foot.at, normal: foot.normal, gate })
-        }
-    }
-}
-
-/// Every square of the catch preview for the voxels from `lo` to `hi`,
-/// handed to `each` with its voxel. `region` has to hold the box and four
-/// voxels round it.
-///
-/// One read a voxel and three of its forward neighbours, along rows of the
-/// region: the half layer is found by its values, and the nearer ends of
-/// the crossed edges it misses by the edges themselves.
-pub fn squares(region: &FieldRegion, lo: IVec3, hi: IVec3, mut each: impl FnMut(IVec3, Square)) {
-    let half = |value: f32| (-0.5..0.5).contains(&value);
-    let mut steep: Vec<IVec3> = Vec::new();
-    for z in lo.z - 1..=hi.z {
-        for y in lo.y - 1..=hi.y {
-            let row = region.row(lo.x - 1, hi.x + 1, y, z);
-            let up = region.row(lo.x - 1, hi.x + 1, y + 1, z);
-            let far = region.row(lo.x - 1, hi.x + 1, y, z + 1);
-            // Most rows of the box are wholly out of the half layer on one
-            // side, with their neighbours on the same side: no square and
-            // no crossed edge, found by a pass a compiler can run several
-            // values at a time.
-            let all_out = |values: &[f32], least: f32| values.iter().all(|value| *value >= least);
-            let all_in = |values: &[f32], most: f32| values.iter().all(|value| *value <= most);
-            if (all_out(row, 0.5) && all_out(up, 0.0) && all_out(far, 0.0))
-                || (all_in(row, -0.5 - f32::EPSILON)
-                    && all_in(up, -f32::MIN_POSITIVE)
-                    && all_in(far, -f32::MIN_POSITIVE))
-            {
-                continue;
-            }
-            let in_box = y >= lo.y && z >= lo.z;
-            for k in 0..row.len() - 1 {
-                let here = row[k];
-                // Out of the half layer, and on the side its three forward
-                // neighbours are on: nearly every voxel near the surface.
-                let side = inside(here);
-                if !half(here)
-                    && inside(row[k + 1]) == side
-                    && inside(up[k]) == side
-                    && inside(far[k]) == side
-                {
-                    continue;
-                }
-                let voxel = IVec3::new(lo.x - 1 + k as i32, y, z);
-                if half(here) {
-                    // A crossed edge from a voxel of the half layer has its
-                    // nearer end in the half layer too.
-                    if in_box
-                        && voxel.x >= lo.x
-                        && let Some(square) = square_at(region, voxel)
-                    {
-                        each(voxel, square);
-                    }
-                    continue;
-                }
-                for (step, there) in [(IVec3::X, row[k + 1]), (IVec3::Y, up[k]), (IVec3::Z, far[k])]
-                {
-                    if inside(here) == inside(there) || half(there) {
-                        continue;
-                    }
-                    let nearer = if here.abs() < there.abs()
-                        || (here.abs() == there.abs() && inside(here))
-                    {
-                        voxel
-                    } else {
-                        voxel + step
-                    };
-                    if nearer.cmpge(lo).all() && nearer.cmple(hi).all() {
-                        steep.push(nearer);
-                    }
-                }
-            }
-        }
-    }
-    steep.sort_unstable_by_key(|voxel| (voxel.z, voxel.y, voxel.x));
-    steep.dedup();
-    for voxel in steep {
-        if let Some(square) = square_at(region, voxel) {
-            each(voxel, square);
-        }
-    }
 }
 
 /// The voxels of the box from `lo` to `hi`.
@@ -438,8 +300,9 @@ impl Near {
 }
 
 /// How a box of a field reads, against the mesher's surface: what the
-/// catch preview drew before issue 240 and what it draws now. A
-/// measurement, for the tests of the producers and the readers.
+/// catch preview drew before issue 240, a square for each voxel of the half
+/// layer. A measurement of the old drawing's faults, for the tests that
+/// show a case's fault on it before they show its absence on the mesh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Census {
     /// Lattice edges the surface crosses.
@@ -452,12 +315,6 @@ pub struct Census {
     pub ghosts: usize,
     /// Crossings with no square of the half layer within a voxel: holes.
     pub holes: usize,
-    /// The squares the catch preview draws now ([`squares`]).
-    pub squares: usize,
-    /// Of those, the ones more than a voxel from any crossing.
-    pub square_ghosts: usize,
-    /// Crossings with none of those squares within a voxel.
-    pub square_holes: usize,
 }
 
 impl Volume {
@@ -476,17 +333,6 @@ impl Volume {
         let near_crossing = Near::of(&crossed);
         let crossed: Vec<Vec3> = crossed.into_iter().filter(|at| in_box(*at)).collect();
         let mut census = Census { crossings: crossed.len(), ..Census::default() };
-        let mut drawn = Vec::new();
-        squares(&region, outer_lo, outer_hi, |voxel, square| {
-            drawn.push(square.at);
-            if !in_box(voxel.as_vec3()) {
-                return;
-            }
-            census.squares += 1;
-            if !near_crossing.any_within(square.at, 1.0) {
-                census.square_ghosts += 1;
-            }
-        });
         let mut old = Vec::new();
         for voxel in voxels_of(outer_lo, outer_hi) {
             let value = sample(voxel);
@@ -505,9 +351,8 @@ impl Volume {
             }
             old.push(square);
         }
-        let (near_old, near_new) = (Near::of(&old), Near::of(&drawn));
+        let near_old = Near::of(&old);
         census.holes = crossed.iter().filter(|at| !near_old.any_within(**at, 1.0)).count();
-        census.square_holes = crossed.iter().filter(|at| !near_new.any_within(**at, 1.0)).count();
         census
     }
 
@@ -523,22 +368,6 @@ impl Volume {
             bounds = Some(bounds.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
         }
         bounds.map_or_else(Census::default, |(lo, hi)| self.surface_census(lo, hi))
-    }
-
-    /// Every place in the voxels from `lo` to `hi` where the surface
-    /// crosses a lattice edge, in world units: the mesher's surface.
-    pub fn crossings(&self, lo: IVec3, hi: IVec3) -> Vec<Vec3> {
-        let sample = |voxel: IVec3| self.sample_voxel(voxel);
-        crossings(&sample, voxels_of(lo, hi)).into_iter().map(|at| at * self.voxel_size()).collect()
-    }
-
-    /// Of `wanted`, the places with none of `shown` within a voxel; all
-    /// in world units.
-    pub fn none_within_a_voxel(&self, wanted: &[Vec3], shown: &[Vec3]) -> Vec<Vec3> {
-        let voxel = self.voxel_size();
-        let shown: Vec<Vec3> = shown.iter().map(|at| *at / voxel).collect();
-        let near = Near::of(&shown);
-        wanted.iter().copied().filter(|at| !near.any_within(*at / voxel, 1.0)).collect()
     }
 
     /// Whether `point`, in world units, is within a voxel of a place where
@@ -621,6 +450,49 @@ pub(crate) mod fixtures {
         })
     }
 
+    /// A plate `thickness` voxels thick and 12 mm square about the origin,
+    /// turned off every axis of the lattice: an exact box in its own frame.
+    pub(crate) fn thin_plate(thickness: f32) -> Volume {
+        let turn = glam::Quat::from_euler(glam::EulerRot::XYZ, 0.41, 0.23, 0.17);
+        let half = Vec3::new(6.0, 6.0, thickness * VOXEL * 0.5);
+        field(9.0, move |p| {
+            let outside = (turn.inverse() * (p - Vec3::new(0.13, 0.31, 0.07))).abs() - half;
+            voxels(outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0))
+        })
+    }
+
+    /// The exact distance from a 2D wedge whose apex is at the origin and
+    /// which opens down `-y` by `angle` degrees, at `(across, up)` with
+    /// `across` not negative.
+    fn wedge_2d(across: f32, up: f32, angle: f32) -> f32 {
+        let (sin, cos) = (angle.to_radians() * 0.5).sin_cos();
+        // Down the wedge's middle, and along its side.
+        let q = glam::Vec2::new(across, -up);
+        if q.dot(glam::Vec2::new(sin, cos)) < 0.0 { q.length() } else { q.x * cos - q.y * sin }
+    }
+
+    /// A wedge of `angle` degrees, its edge along z at y = 3.31 mm off the
+    /// lattice and opening down `-y`, 10 mm long: an exact distance,
+    /// extruded with its ends.
+    pub(crate) fn wedge(angle: f32) -> Volume {
+        field(9.0, move |p| {
+            let p = p - Vec3::new(0.13, 3.31, 0.07);
+            let flat = wedge_2d(p.x.abs(), p.y, angle);
+            let w = glam::Vec2::new(flat, p.z.abs() - 5.0);
+            voxels(w.max_element().min(0.0) + w.max(glam::Vec2::ZERO).length())
+        })
+    }
+
+    /// A cone of `angle` degrees, its tip at y = 3.31 mm off the lattice and
+    /// opening down `-y`: an exact distance where the box it is written in
+    /// does not cut it.
+    pub(crate) fn cone(angle: f32) -> Volume {
+        field(9.0, move |p| {
+            let p = p - Vec3::new(0.13, 3.31, 0.07);
+            voxels(wedge_2d(Vec3::new(p.x, 0.0, p.z).length(), p.y, angle))
+        })
+    }
+
     /// A ball of `radius` mm about `centre`, a true distance.
     pub(crate) fn ball(centre: Vec3, radius: f32) -> Volume {
         field(radius + centre.abs().max_element() + 3.0, move |p| {
@@ -641,10 +513,11 @@ mod tests {
         volume.surface_census_of_every_brick()
     }
 
-    /// On a true distance the squares are the half layer's, every one, with
-    /// no ghost and no hole, on the lattice's planes and off them.
+    /// On a true distance the half layer has no ghost and no hole, on the
+    /// lattice's planes and off them: its faults there are the squares'
+    /// own, which `paint/touch.rs` and the application's tests measure.
     #[test]
-    fn a_distance_has_no_ghosts_and_no_holes() {
+    fn a_distance_has_no_ghosts_and_no_holes_in_the_half_layer() {
         for volume in [
             ball(Vec3::ZERO, 5.0),
             ball(Vec3::new(0.13, 0.31, 0.07), 4.3),
@@ -654,90 +527,111 @@ mod tests {
             let census = census_of(&volume);
             assert!(census.crossings > 1000, "{census:?}");
             assert_eq!((census.ghosts, census.holes), (0, 0), "{census:?}");
-            assert_eq!(census.squares, census.half_layer, "{census:?}");
-            assert_eq!((census.square_ghosts, census.square_holes), (0, 0), "{census:?}");
         }
     }
 
-    /// A field steeper than a distance has holes in the half layer, and one
-    /// shallower draws the half layer far from the surface. The squares have
-    /// neither at any scale from an eighth to eight times a distance: they
-    /// are asked of the crossed edges, whatever the values at their ends.
+    /// The fixtures make the faults they are for: a field steeper than a
+    /// distance holes in the half layer, and soft joins of every kind ghosts
+    /// (an add in the gap between two rods, a cut in a thin skin over a
+    /// cavity, a keep along the rim of a lens); joined hard, the half layer
+    /// has neither.
     #[test]
-    fn the_squares_hold_at_any_steepness() {
-        let mut steep_holes = 0;
-        for scale in [0.125_f32, 0.25, 0.5, 0.8, 1.5, 2.0, 2.5, 3.0, 4.0, 6.0, 8.0] {
-            let census = census_of(&scaled_ball(scale));
-            if scale >= 2.5 {
-                steep_holes = steep_holes.max(census.holes);
-            }
-            assert!(census.crossings > 1000, "scale {scale}: {census:?}");
-            assert_eq!(
-                (census.square_ghosts, census.square_holes),
-                (0, 0),
-                "scale {scale}: {census:?}"
-            );
-        }
-        assert!(steep_holes > 100, "the steep balls had too few holes to test: {steep_holes}");
-    }
-
-    /// Soft joins of every kind leave the field near nought where the
-    /// mesher draws nothing: an add in the gap between two rods, a cut in a
-    /// thin skin over a cavity, a keep along the rim of a lens. The squares
-    /// have no ghost and no hole at any gap, skin or overlap; joined hard,
-    /// the half layer has none either.
-    #[test]
-    fn the_squares_hold_over_every_soft_join() {
-        let mut ghosts = 0;
-        let mut check = |what: &str, census: Census| {
-            ghosts = ghosts.max(census.ghosts);
-            assert_eq!((census.square_ghosts, census.square_holes), (0, 0), "{what}: {census:?}");
-        };
-        for soft in [1.0_f32, 2.0, 3.0, 4.0] {
-            for step in 0..=12 {
-                let gap = 1.0 + step as f32 * 0.25;
-                check(&format!("add, gap {gap}, soft {soft}"), census_of(&soft_rods(gap, soft)));
-            }
-            for skin in [0.5_f32, 0.75, 1.0, 1.125, 1.25, 1.5, 2.0] {
-                check(&format!("cut, skin {skin}, soft {soft}"), census_of(&soft_cut(skin, soft)));
-            }
-            for overlap in [1.0_f32, 2.0, 3.0] {
-                check(
-                    &format!("keep, overlap {overlap}, soft {soft}"),
-                    census_of(&soft_keep(overlap, soft)),
-                );
-            }
-        }
-        // Measured: up to 56 of the half layer's squares more than a voxel
-        // from any crossing, along 24 voxels of rod.
-        assert!(ghosts > 40, "the soft joins made only {ghosts} ghosts of the half layer");
+    fn the_fixtures_make_the_faults_they_are_for() {
+        let steep: usize =
+            [2.5_f32, 4.0, 8.0].into_iter().map(|scale| census_of(&scaled_ball(scale)).holes).sum();
+        assert!(steep > 100, "the steep balls had {steep} holes");
+        let ghosts = |volume: Volume| census_of(&volume).ghosts;
+        assert!(ghosts(soft_rods(2.25, 3.0)) > 20, "the soft rods");
+        assert!(ghosts(soft_cut(1.125, 3.0)) > 0, "the soft cut");
         let hard = census_of(&soft_rods(2.0, 0.0));
         assert_eq!((hard.ghosts, hard.holes), (0, 0), "{hard:?}");
     }
 
+    /// The ghosts of a volume within a voxel of nought by value, in the box
+    /// of 12 mm about the origin.
+    fn ghosts_of(volume: &Volume) -> Vec<IVec3> {
+        let sample = |voxel: IVec3| volume.sample_voxel(voxel);
+        let (lo, hi) = volume.voxel_bounds(Vec3::splat(-12.0), Vec3::splat(12.0));
+        voxels_of(lo, hi)
+            .filter(|voxel| sample(*voxel).abs() <= 1.0 && ghost(sample, *voxel))
+            .collect()
+    }
+
+    /// Every corner of every cell the mesher itself gives a vertex.
+    fn corners_of_drawn_cells(volume: &Volume) -> std::collections::HashSet<IVec3> {
+        let coords: Vec<_> = volume
+            .brick_coords()
+            .flat_map(|coord| {
+                (0..27).map(move |index: i32| {
+                    let step = IVec3::new(index % 3, index / 3 % 3, index / 9) - IVec3::ONE;
+                    coord.0 + step
+                })
+            })
+            .map(|coord| (coord.z, coord.y, coord.x))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .map(|(z, y, x)| crate::brick::BrickCoord::new(x, y, z))
+            .collect();
+        let mut meshes = vec![crate::BrickMesh::default(); coords.len()];
+        volume.mesh_bricks(&coords, &mut meshes);
+        let mut corners = std::collections::HashSet::new();
+        for cell in meshes.iter().flat_map(|mesh| mesh.cells.iter()) {
+            for bit in 0..8 {
+                corners.insert(*cell + IVec3::new(bit & 1, (bit >> 1) & 1, (bit >> 2) & 1));
+            }
+        }
+        corners
+    }
+
     /// No voxel within a voxel of nought by value is a ghost on a true
-    /// distance, on the lattice's planes or off them; the middle of a soft
-    /// join's gap is.
+    /// distance the lattice holds, on its planes or off them, nor on balls
+    /// of 0.6 to 1.6 voxels. The middle of a soft join's gap is.
     #[test]
     fn a_ghost_is_one_only_where_the_field_is_not_a_distance() {
-        for volume in [
+        let mut volumes = vec![
             ball(Vec3::ZERO, 5.0),
             ball(Vec3::new(0.13, 0.31, 0.07), 2.1),
             box_at(8.0),
             box_at(8.13),
-        ] {
-            let sample = |voxel: IVec3| volume.sample_voxel(voxel);
-            let (lo, hi) = volume.voxel_bounds(Vec3::splat(-12.0), Vec3::splat(12.0));
-            let ghosts = voxels_of(lo, hi)
-                .filter(|voxel| sample(*voxel).abs() <= 1.0 && ghost(sample, *voxel))
-                .count();
-            assert_eq!(ghosts, 0);
+        ];
+        for radius in [0.6_f32, 0.8, 1.0, 1.2, 1.4, 1.6] {
+            volumes.push(ball(Vec3::new(0.13, 0.31, 0.07), radius * VOXEL));
         }
+        let counts: Vec<usize> = volumes.iter().map(|volume| ghosts_of(volume).len()).collect();
+        assert!(counts.iter().all(|count| *count == 0), "ghosts, shape by shape: {counts:?}");
         let rods = soft_rods(2.25, 3.0);
         let sample = |voxel: IVec3| rods.sample_voxel(voxel);
         // The middle of the gap is the plane x = 0.
         let middle = (-4..=4).filter(|y| ghost(sample, IVec3::new(0, *y, 0))).count();
         assert!(middle >= 5, "{middle} of the gap's middle are ghosts");
+    }
+
+    /// On a shape thinner or sharper than the lattice holds (a plate half a
+    /// voxel thick at a tilt, the edges of wedges of 20 and 40 degrees, a
+    /// cone's tip) the mesher draws the surface with holes where it slips
+    /// between the lattice points, and blunts the edge and the tip: a voxel
+    /// past where the drawn surface stops, and more than its value and a
+    /// half from where it goes on, is a ghost, though the field is a
+    /// distance. None of those is a corner of a cell the mesher draws, held
+    /// against the mesher's own cells: its paint could not show. Measured:
+    /// 10 on the plate, 43 on each wedge, 6 at the tip.
+    #[test]
+    fn a_ghost_is_never_a_corner_of_a_cell_the_mesher_draws() {
+        for (what, volume) in [
+            ("the plate", thin_plate(0.5)),
+            ("the wedge of 20", wedge(20.0)),
+            ("the wedge of 40", wedge(40.0)),
+            ("the cone", cone(20.0)),
+            ("the soft rods", soft_rods(2.25, 3.0)),
+            ("the soft cut", soft_cut(1.125, 3.0)),
+        ] {
+            let ghosts = ghosts_of(&volume);
+            let drawn = corners_of_drawn_cells(&volume);
+            eprintln!("{what}: {} ghosts", ghosts.len());
+            for voxel in ghosts {
+                assert!(!drawn.contains(&voxel), "{what}: {voxel} is a ghost and a drawn corner");
+            }
+        }
     }
 
     /// Planes at random tilts and offsets: no voxel within a voxel of one is

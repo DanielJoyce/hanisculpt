@@ -6,8 +6,8 @@
 //! preview's squares) was checked by the same test of "on the surface" the
 //! code drew it by, which can catch nothing wrong with that test. The
 //! surface a user sees is the mesh, so this measures against the mesh's own
-//! triangles: how far a point is from the nearest of them, and the mesh's
-//! vertices to ask the other way about.
+//! triangles: how far a point is from the nearest of them, and the
+//! triangles themselves to ask the other way about.
 
 use std::collections::HashMap;
 
@@ -17,7 +17,6 @@ use hani_core::{BrickCoord, BrickMesh, Volume};
 /// The triangles of a body's mesh, bucketed by the voxel they pass over.
 pub struct MeshTruth {
     triangles: Vec<[Vec3; 3]>,
-    vertices: Vec<Vec3>,
     buckets: HashMap<IVec3, Vec<u32>>,
     voxel: f32,
 }
@@ -41,10 +40,8 @@ impl MeshTruth {
         volume.mesh_bricks(&coords, &mut meshes);
         let voxel = volume.voxel_size();
         let mut triangles = Vec::new();
-        let mut vertices = Vec::new();
         for mesh in &meshes {
             let at = |index: u32| Vec3::from_array(mesh.vertices[index as usize].position);
-            vertices.extend(mesh.vertices.iter().map(|vertex| Vec3::from_array(vertex.position)));
             for corner in mesh.indices.as_chunks::<3>().0 {
                 triangles.push([at(corner[0]), at(corner[1]), at(corner[2])]);
             }
@@ -61,7 +58,7 @@ impl MeshTruth {
                 }
             }
         }
-        Self { triangles, vertices, buckets, voxel }
+        Self { triangles, buckets, voxel }
     }
 
     /// How far `point` is from the nearest triangle, in voxels; infinite
@@ -85,9 +82,9 @@ impl MeshTruth {
         best / self.voxel
     }
 
-    /// The mesh's vertices, in world units.
-    pub fn vertices(&self) -> &[Vec3] {
-        &self.vertices
+    /// The mesh's triangles, in world units.
+    pub fn triangles(&self) -> &[[Vec3; 3]] {
+        &self.triangles
     }
 
     pub fn is_empty(&self) -> bool {
@@ -174,10 +171,10 @@ pub mod fixtures {
         })
     }
 
-    /// Two balls of 4 mm overlapping by two voxels, kept where both are,
+    /// Two balls of 4 mm overlapping by three voxels, kept where both are,
     /// softly over three: a lens about the origin, thin along x.
     pub fn soft_keep() -> Volume {
-        let apart = 4.0 - 2.0 * VOXEL * 0.5;
+        let apart = 4.0 - 3.0 * VOXEL * 0.5;
         field(8.0, move |p| {
             let a = voxels((p - Vec3::new(-apart, 0.0, 0.0)).length() - 4.0);
             let b = voxels((p - Vec3::new(apart, 0.0, 0.0)).length() - 4.0);

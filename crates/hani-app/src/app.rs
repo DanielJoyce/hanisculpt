@@ -4066,6 +4066,8 @@ mod ghost_tests;
 #[cfg(test)]
 mod import_tests;
 #[cfg(test)]
+mod preview_pictures;
+#[cfg(test)]
 mod prompt_tests;
 #[cfg(test)]
 mod saving_tests;

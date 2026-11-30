@@ -1478,9 +1478,23 @@ impl Volume {
     /// still has to be meshed, because its apron sees the edit and the tiling
     /// scheme assigns those boundary quads to it.
     pub fn gather_apron(&self, coord: BrickCoord, apron: &mut ApronBuffer) {
-        let dim = BRICK_DIM as i32;
-        let apron_lo = coord.origin() - IVec3::ONE;
-        let apron_hi = coord.origin() + IVec3::splat(dim);
+        self.gather_apron_within(coord, IVec3::ZERO, IVec3::splat(APRON_DIM as i32 - 1), apron);
+    }
+
+    /// [`Volume::gather_apron`] of the samples from `low` to `high` of the
+    /// apron (each 0 to 33) and no others: the rest of the buffer is what
+    /// it was. For a reader of part of a brick's mesh
+    /// ([`Volume::brick_surface_within`]).
+    pub(crate) fn gather_apron_within(
+        &self,
+        coord: BrickCoord,
+        low: IVec3,
+        high: IVec3,
+        apron: &mut ApronBuffer,
+    ) {
+        let full_lo = coord.origin() - IVec3::ONE;
+        let apron_lo = full_lo + low;
+        let apron_hi = full_lo + high;
         let samples = apron.samples_mut();
 
         for dz in -1..=1 {
@@ -1510,9 +1524,9 @@ impl Volume {
                     // had the gather at as many instructions as the surface
                     // nets it feeds (`docs/PERFORMANCE.md`).
                     let first = apron_index(
-                        (lo.x - apron_lo.x) as usize,
-                        (lo.y - apron_lo.y) as usize,
-                        (lo.z - apron_lo.z) as usize,
+                        (lo.x - full_lo.x) as usize,
+                        (lo.y - full_lo.y) as usize,
+                        (lo.z - full_lo.z) as usize,
                     );
                     match self.bricks.get(&neighbour) {
                         Some(Brick::Dense(data)) => {
@@ -1654,6 +1668,53 @@ impl Volume {
             out.vertices.len(),
             "one colour byte per vertex, or the pool writes a short attribute slice"
         );
+    }
+}
+
+impl Volume {
+    /// The mesher's own geometry for part of one brick, before any paint,
+    /// mask or cut is put on it, into `scratch.surface_nets`: a vertex in
+    /// apron coordinates for each cell from `low` to `high` of the brick's
+    /// apron (each 0 to 32) the surface is in, the cell each came from, and
+    /// three indices a triangle, for the quads of the cells a cell or more
+    /// above `low` that the brick owns.
+    ///
+    /// The same gate, the same gather and the same mesher as
+    /// [`Volume::mesh_brick`] (`surface_nets_within`), so what is drawn from
+    /// it lies on the drawn surface to the bit (`mesh_brick`'s second gate,
+    /// an apron of one sign, only saves the mesher's own finding that there
+    /// is nothing): a vertex `local` in the apron is at
+    /// `(local + origin - 1) * voxel_size` in the world, as `mesh_apron`
+    /// puts it. Issue 240's catch preview draws the drawn surface itself
+    /// this way.
+    ///
+    /// Only the samples from a voxel below `low` to two past `high` are
+    /// gathered (the mesher reads from `low` to one past), and which of the
+    /// apron those are is handed back: a reader may ask the field of those
+    /// of the apron and no others. `None` where there is no surface there.
+    pub(crate) fn brick_surface_within(
+        &self,
+        coord: BrickCoord,
+        low: IVec3,
+        high: IVec3,
+        scratch: &mut MeshScratch,
+    ) -> Option<(IVec3, IVec3)> {
+        scratch.surface_nets.indices.clear();
+        if self.neighbourhood_has_no_surface(coord) {
+            return None;
+        }
+        let top = IVec3::splat(APRON_DIM as i32 - 1);
+        let (from, to) = ((low - IVec3::ONE).max(IVec3::ZERO), (high + IVec3::splat(2)).min(top));
+        self.gather_apron_within(coord, from, to, &mut scratch.apron);
+        let (low, high) =
+            (low.to_array().map(|at| at as usize), high.to_array().map(|at| at as usize));
+        crate::mesh::surface_nets_within(
+            scratch.apron.samples(),
+            low,
+            high,
+            &mut scratch.surface_nets,
+        );
+        (!scratch.surface_nets.indices.is_empty()).then_some((from, to))
     }
 }
 
