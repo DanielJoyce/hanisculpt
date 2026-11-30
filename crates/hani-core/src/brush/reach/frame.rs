@@ -151,6 +151,18 @@ struct Group {
     stamps: Vec<Kept>,
 }
 
+/// The most kept stamps a group holds before its wider move is made: the
+/// stamp after them is the first of a frame, made whole. MEASURE.
+pub(crate) const MOST_KEPT: usize = 4;
+
+fn most_kept() -> usize {
+    // TEMP: for measuring.
+    static AT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *AT.get_or_init(|| {
+        std::env::var("HANI_MOST_KEPT").ok().and_then(|v| v.parse().ok()).unwrap_or(MOST_KEPT)
+    })
+}
+
 /// The stamps of the frame so far.
 #[derive(Debug, Default)]
 pub(crate) struct Frame {
@@ -179,6 +191,17 @@ impl Frame {
         }
     }
 
+    /// Whether a stamp of Smooth has been laid since the frame's end.
+    pub(crate) fn is_open(&self) -> bool {
+        self.begun || !self.groups.is_empty()
+    }
+
+    /// Whether a group holds as many kept stamps as one may: see
+    /// [`MOST_KEPT`].
+    pub(crate) fn full(&self) -> bool {
+        self.groups.iter().any(|group| group.stamps.len() >= most_kept())
+    }
+
     /// Forget the frame's stamps.
     fn forget(&mut self) {
         self.groups.clear();
@@ -202,6 +225,9 @@ impl ReachScratch {
         falloff: FalloffCurve,
         pattern: Prepared,
     ) {
+        // A stamp of the frame, whose blend the copy and the kept stamps
+        // outlive, whether it reaches or not.
+        self.smoothing = true;
         let voxel_size = volume.voxel_size();
         let sigma = reach_voxels(gain, radius / voxel_size);
         let degree = coming_in(sigma);
@@ -298,10 +324,10 @@ impl ReachScratch {
         extent: f32,
     ) {
         let stamps = self.frame.last_stamps.max(1);
-        // A stamp's travel: the last frame's middle was half its stamps back.
-        let step = self
-            .frame
-            .last
+        // A stamp's travel: the last frame's middle was half its stamps back,
+        // where nothing but Smooth has written the field since.
+        let last: &[Vec3] = if self.continues(volume) { &self.frame.last } else { &[] };
+        let step = last
             .iter()
             .copied()
             .min_by(|a, b| a.distance_squared(here).total_cmp(&b.distance_squared(here)))
@@ -334,10 +360,11 @@ impl ReachScratch {
             self.frame.last = heres;
             self.frame.last_stamps =
                 groups.iter().map(|group| group.stamps.len() as u32).max().unwrap_or(1);
+            // The copy the frame used may serve the next.
+            self.smoothing = true;
+            self.stamped(volume);
         }
         self.frame.forget();
-        // The copy the frame used may serve the next.
-        self.stamped(volume);
     }
 
     /// The wider move of one group of a frame's stamps.

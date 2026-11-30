@@ -882,6 +882,13 @@ impl BrushScratch {
     pub fn finish_frame(&mut self, volume: &mut Volume) {
         self.reach.finish_frame(volume, &mut self.region);
     }
+
+    /// Whether a frame is open: a stamp of Smooth laid since the last
+    /// [`BrushScratch::finish_frame`]. A caller that ends its frames ends
+    /// one that is open on every way out of a frame and of a stroke.
+    pub fn frame_open(&self) -> bool {
+        self.reach.frame.is_open()
+    }
 }
 
 /// A configured brush.
@@ -1416,6 +1423,16 @@ impl Brush {
         if self.radius <= 0.0 || self.strength <= 0.0 || stamp.pressure <= 0.0 {
             return;
         }
+        // A frame's kept stamps of Smooth have their wider move made before
+        // any other stamp writes the field (Shift let go of in a frame), and
+        // when a group of them is full: the stamp is then the first of a
+        // frame, made whole. See `brush/reach/frame.rs`.
+        let kept = self.kind == BrushKind::Smooth && scratch.reach.frame.on;
+        if !(kept && scratch.reach.frame.begun && !scratch.reach.frame.full()) {
+            scratch.finish_frame(volume);
+        }
+        // A stamp of Smooth, whose writes the copy outlives.
+        scratch.reach.smoothing = self.kind == BrushKind::Smooth;
 
         // Move is a gesture rather than a stamp, and is steered by the drag
         // rather than by the surface, so a stroke that has not travelled yet

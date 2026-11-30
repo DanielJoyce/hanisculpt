@@ -311,6 +311,9 @@ fn run<K: Kernel>(def: &BrushDef, volume: &mut Volume, stamp: &Stamp, scratch: &
     if def.radius <= 0.0 || def.strength <= 0.0 || stamp.pressure <= 0.0 {
         return;
     }
+    // A frame's kept stamps of Smooth have their wider move made first.
+    scratch.finish_frame(volume);
+    scratch.reach.smoothing = false;
 
     let voxel_size = volume.voxel_size();
     let radius = def.radius;

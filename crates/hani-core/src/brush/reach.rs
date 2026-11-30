@@ -211,6 +211,10 @@ pub(crate) struct ReachScratch {
     kept: Option<Kept>,
     /// Where the last stamp was, in voxels, and of which body.
     last: Option<(usize, Vec3)>,
+    /// The body and its count of writes after the last stamp of Smooth: where
+    /// the field is still that, the stamps since are one run, and the way the
+    /// last went is the way the next goes.
+    after: (usize, u64),
     /// The next copy, made a part a stamp while `kept` serves, ahead of
     /// where the stroke is going: see [`Further::of`].
     next: Option<Next>,
@@ -221,6 +225,9 @@ pub(crate) struct ReachScratch {
     /// The stamps of a frame whose wider move waits for its end, when the
     /// caller asks for that: see [`frame`].
     pub(crate) frame: Frame,
+    /// Whether the stamp now being made is one of Smooth's, whose writes the
+    /// copy may outlive: see [`ReachScratch::stamped`].
+    pub(crate) smoothing: bool,
 }
 
 /// The next copy, while it is being made: of which body, at what reach, for
@@ -287,17 +294,38 @@ impl Shape {
 }
 
 impl ReachScratch {
-    /// The stamp that used the copy has written the field: if nothing else
-    /// writes it before the next stamp, that stamp may use the copy too, and
-    /// the next copy may go on being made.
+    /// A stamp has written the field. If it was one of Smooth's, whose
+    /// writes the copy may outlive, the copy and the frame's stamps are of
+    /// the field as it left it: if nothing else writes it before the next
+    /// stamp, that stamp may use the copy too, and the next copy may go on
+    /// being made. Any other write (another brush, an undo, a deformer, a
+    /// boolean) leaves them behind the field's count of writes, and the
+    /// next stamp of Smooth makes a copy of its own.
+    ///
+    /// Every brush once called this whatever it was, so a Draw stamp
+    /// between two strokes of Smooth (Draw, then Shift) left the copy taken
+    /// for current: in the application, 1,907 voxels came out up to 1.586
+    /// voxels from a fresh scratch's (the review of pull request 250).
     pub(crate) fn stamped(&mut self, volume: &Volume) {
+        if !std::mem::take(&mut self.smoothing) {
+            return;
+        }
+        let generation = volume.field_generation();
+        self.after = (volume as *const Volume as usize, generation);
         if let Some(kept) = &mut self.kept {
-            kept.written = volume.field_generation();
+            kept.written = generation;
         }
         if let Some(next) = &mut self.next {
-            next.written = volume.field_generation();
+            next.written = generation;
         }
         self.frame.stamped(volume);
+    }
+
+    /// Whether nothing but Smooth's stamps has written `volume` since the
+    /// last of them: the stamps are one run, and the way the last went is
+    /// the way the next will.
+    pub(crate) fn continues(&self, volume: &Volume) -> bool {
+        self.after == (volume as *const Volume as usize, volume.field_generation())
     }
 }
 
@@ -646,8 +674,11 @@ impl Further<'_> {
         let body = volume as *const Volume as usize;
         let here = centre / voxel_size;
 
+        // Which way the stroke goes, where the last stamp of Smooth was the
+        // last write: after any other, as a fresh scratch would have it.
+        let continues = scratch.continues(volume);
         let travel = match scratch.last.replace((body, here)) {
-            Some((last, was)) if last == body => here - was,
+            Some((last, was)) if last == body && continues => here - was,
             _ => Vec3::ZERO,
         };
         copy_for(volume, scratch, body, sigma, (here, travel), (lo, hi), radius / voxel_size, 1);
@@ -824,6 +855,7 @@ fn copy_for(
     // moves only beside one in it.
     let foot = IVec3::splat(NARROW_BAND as i32 + 2);
     let (need_lo, need_hi) = (lo - foot, hi + foot);
+    scratch.smoothing = true;
     // The copy the last stamps used, where it is of this body at this
     // reach, covers this stamp's box, has served fewer than `KEPT_FOR`
     // and nothing but those stamps has written the field since it was
@@ -1699,6 +1731,9 @@ impl Volume {
         SmoothedAllOver { edit: self.end_stroke(), pieces: pieces.len() }
     }
 }
+
+#[cfg(test)]
+mod frame_tests;
 
 #[cfg(test)]
 mod tests {
