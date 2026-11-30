@@ -2572,8 +2572,12 @@ impl Hani {
         self.finish_symmetry_drag();
         let shown = self.saved_nodes();
         let before = self.body_ids();
+        let layer = self.layer_in_hand();
         match self.history.undo(&mut self.doc, &shown) {
-            UndoOutcome::Applied(_) => self.after_history_step(&before),
+            UndoOutcome::Applied(_) => {
+                self.after_history_step(&before);
+                self.varnish_follows_the_layer(layer);
+            }
             UndoOutcome::Refused(node) => self.refuse_history_step("undo", node),
             UndoOutcome::Nothing => {}
         }
@@ -2584,8 +2588,12 @@ impl Hani {
         self.finish_symmetry_drag();
         let shown = self.saved_nodes();
         let before = self.body_ids();
+        let layer = self.layer_in_hand();
         match self.history.redo(&mut self.doc, &shown) {
-            UndoOutcome::Applied(_) => self.after_history_step(&before),
+            UndoOutcome::Applied(_) => {
+                self.after_history_step(&before);
+                self.varnish_follows_the_layer(layer);
+            }
             UndoOutcome::Refused(node) => self.refuse_history_step("redo", node),
             UndoOutcome::Nothing => {}
         }
@@ -2958,10 +2966,26 @@ impl Hani {
             Message::Help(message) => self.help_changed(message),
             Message::About(open) => return self.about_changed(open),
             // See `app/booleans.rs`.
-            Message::Boolean(message) => self.boolean_changed(message),
+            Message::Boolean(message) => {
+                let asked_for = matches!(message, BooleanMessage::Joins(_));
+                self.boolean_changed(message);
+                // Brought up, the soft joins are first in the Inspector:
+                // bring its head into view, wherever the pane was.
+                if asked_for && self.joins_shown().is_some() {
+                    return workspace::dock_to_its_head();
+                }
+            }
             Message::GraphicsNamed(name) => self.graphics = Some(name),
             Message::Kept(message) => self.kept_changed(message),
-            Message::Lighting(message) => self.lighting_changed(message),
+            Message::Lighting(message) => {
+                let asked_for = matches!(message, LightingMessage::Shown(true));
+                self.lighting_changed(message);
+                // View > Lighting brings the block up at the head of the
+                // Inspector, or under the soft joins: bring it into view.
+                if asked_for {
+                    return workspace::dock_to_its_head();
+                }
+            }
             Message::Shelf(message) => return self.shelf_changed(message),
             Message::Snip(message) => return self.snip_changed(message),
             Message::WelcomeOpened => {
@@ -4072,3 +4096,5 @@ mod saving_tests;
 mod stroke_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod varnish_tests;

@@ -10,7 +10,8 @@ tables on 2026-11-25.
 
 One paint a line, tab separated: brand, product line, name, product code,
 colour as six hex digits, kind, and flags (`a` airbrush, `s` spray, `D`,
-`B` and `L` for the dark, base and light of a Foundry triad).
+`B` and `L` for the dark, base and light of a Foundry triad, and for a
+varnish the finish it dries to: `g` gloss, `t` satin, `m` matte).
 
 The kind is the script's guess from the product line and the name,
 corrected by `scripts/paint_overrides.tsv`. See `docs/PAINT-RACK.md`,

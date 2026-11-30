@@ -99,6 +99,9 @@ while a stroke waits lays it first.
 Because paint belongs to the material, it moves when the surface is moved and
 is cut when the model is cut.
 
+What each kind of paint does, how a varnish goes on, and what flattening the
+layers keeps are in [Paints](help:paints).
+
 ## How the viewport is lit
 
 The model is lit by a few lights, which follow the camera, and by a dim light

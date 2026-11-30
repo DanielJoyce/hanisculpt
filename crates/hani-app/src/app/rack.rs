@@ -15,8 +15,20 @@
 //! `paint = kind<TAB>hex<TAB>brand<TAB>name` a line, so that a rack can be
 //! handed to someone; a metallic that is chrome has `<TAB>chrome` after its
 //! name (added on 2026-11-27, after the name so that a copy from before
-//! reads the line as the metallic it otherwise is). Which rack is in hand
-//! is a setting, `rack.conf`.
+//! reads the line as the metallic it otherwise is). A varnish is the kind
+//! `varnish` with its finish after its name, `<TAB>gloss`, `<TAB>satin` or
+//! `<TAB>matte` (issue 240, 2026-11-29); a copy from before does not know
+//! the kind and leaves the line out. Which rack is in hand is a setting,
+//! `rack.conf`.
+//!
+//! A rack kept before the index knew varnishes holds an index varnish as
+//! the paint, primer or wash the index filed it as, white or grey. A paint
+//! with a brand came from the index as it was, since the designer keeps a
+//! paint it saves with no brand: so one whose brand, name and colour are a
+//! varnish of the index now is read as that varnish. The file is not
+//! written on reading; it is written as a varnish the next time the racks
+//! are kept. A paint of the user's own named a varnish stays the paint it
+//! was made as.
 
 use std::path::{Path, PathBuf};
 
@@ -28,6 +40,7 @@ use crate::icon;
 use crate::message::{DesignerMessage, Message, PaintMode, PaintTouch, RackMessage, SearchBy};
 use crate::paint_index::{self, Filter, Kind};
 use crate::theme;
+use hani_core::paint::Finish;
 
 /// The directory of racks in the data directory.
 const DIRECTORY: &str = "racks";
@@ -52,6 +65,9 @@ pub(crate) struct RackPaint {
     /// paint's flake metal. Means nothing for any other kind. Set in the
     /// paint designer.
     pub chrome: bool,
+    /// The finish a varnish lays. Means nothing for any other kind, and is
+    /// [`Finish::Matte`] there. Set in the paint designer, or by the index.
+    pub finish: Finish,
 }
 
 impl RackPaint {
@@ -63,6 +79,7 @@ impl RackPaint {
             rgb: paint.rgb,
             kind: paint.kind,
             chrome: false,
+            finish: if paint.kind == Kind::Varnish { paint.finish() } else { Finish::Matte },
         })
     }
 
@@ -71,13 +88,58 @@ impl RackPaint {
         self.kind == Kind::Metallic && self.chrome
     }
 
-    /// What it is called on a tooltip: its name, its brand and its kind.
+    /// The finish it lays, a varnish's; matte for any other kind, where it
+    /// means nothing.
+    pub(super) fn varnish(&self) -> Finish {
+        if self.kind == Kind::Varnish { self.finish } else { Finish::Matte }
+    }
+
+    /// What it is called on a tooltip: its name, its brand and its kind,
+    /// with a varnish's finish.
     fn title(&self) -> String {
+        let kind = match self.kind {
+            Kind::Varnish => format!("{} {}", self.finish.label(), self.kind.label()),
+            kind => kind.label().to_string(),
+        };
         if self.brand.is_empty() {
-            format!("{} ({})", self.name, self.kind.label())
+            format!("{} ({kind})", self.name)
         } else {
-            format!("{}, {} ({})", self.name, self.brand.replace('_', " "), self.kind.label())
+            format!("{}, {} ({kind})", self.name, self.brand.replace('_', " "))
         }
+    }
+
+    /// This paint as the index has it now, where the rack kept it before
+    /// the index knew varnishes: a paint with a brand whose brand, name and
+    /// colour are a varnish of the index, kept as another kind, is that
+    /// varnish. See the module's notes.
+    fn refiled(self) -> Self {
+        if self.brand.is_empty() || self.kind == Kind::Varnish {
+            return self;
+        }
+        let finishes: Vec<Finish> = paint_index::index()
+            .iter()
+            .filter(|paint| {
+                paint.kind == Kind::Varnish
+                    && paint.brand == self.brand
+                    && paint.name == self.name
+                    && paint.rgb == self.rgb
+            })
+            .map(paint_index::IndexPaint::finish)
+            .collect();
+        let Some(first) = finishes.first().copied() else {
+            return self;
+        };
+        // Two varnishes of the index alike in brand, name and colour and
+        // not in finish (Revell's Email Color Clear, gloss and matt), which
+        // a rack line cannot tell apart: a varnish all the same, of the
+        // finish its name gives (satin, for "Clear"), and not the first
+        // found. The help page says to choose its finish in the paint card.
+        let finish = if finishes.iter().all(|finish| *finish == first) {
+            first
+        } else {
+            paint_index::varnish_finish(&self.name)
+        };
+        Self { kind: Kind::Varnish, finish, chrome: false, ..self }
     }
 }
 
@@ -102,7 +164,11 @@ impl Rack {
                 paint.rgb[2],
                 paint.brand,
                 paint.name,
-                if paint.is_chrome() { "\tchrome" } else { "" },
+                match paint.kind {
+                    _ if paint.is_chrome() => "\tchrome".to_string(),
+                    Kind::Varnish => format!("\t{}", paint.finish.label().to_lowercase()),
+                    _ => String::new(),
+                },
             ));
         }
         text
@@ -130,14 +196,25 @@ impl Rack {
                     if name.is_empty() {
                         continue;
                     }
-                    let chrome = fields.any(|field| field.trim() == "chrome");
-                    rack.paints.push(RackPaint {
+                    let after: Vec<&str> = fields.map(str::trim).collect();
+                    let chrome = after.contains(&"chrome");
+                    let finish = after
+                        .iter()
+                        .find_map(|word| {
+                            [Finish::Matte, Finish::Satin, Finish::Gloss]
+                                .into_iter()
+                                .find(|finish| finish.label().eq_ignore_ascii_case(word))
+                        })
+                        .unwrap_or_else(|| paint_index::varnish_finish(name));
+                    let paint = RackPaint {
                         name: name.to_string(),
                         brand: brand.trim().to_string(),
                         rgb,
                         kind,
                         chrome: chrome && kind == Kind::Metallic,
-                    });
+                        finish: if kind == Kind::Varnish { finish } else { Finish::Matte },
+                    };
+                    rack.paints.push(paint.refiled());
                 }
                 _ => {}
             }
@@ -505,7 +582,12 @@ impl Hani {
     /// on, and its kind's blend on the active layer. Puts the palette at
     /// the pointer away.
     fn take_up_paint(&mut self, paint: &RackPaint) {
+        if paint.kind == Kind::Varnish {
+            self.take_up_varnish(paint);
+            return;
+        }
         self.painting.colour = paint.rgb;
+        self.painting.varnish = false;
         self.studio.popup = None;
         self.status = format!("paint: {}", paint.name);
         // The way this kind of paint is put on, already chosen: a wash as a
@@ -543,6 +625,41 @@ impl Hani {
         }
     }
 
+    /// Take a varnish into the brush (issue 240): no colour, so the colour
+    /// in hand stays as it was; its finish is what a stroke on a Varnish
+    /// layer lays ([`Hani::pigment`]), the finish COATS' Varnish shows and
+    /// coats with; and the active layer is suited to it, a Varnish layer
+    /// ("Varnish") over one that has paint. Erasing, no layer changes, as
+    /// for any paint taken up. The touch in hand stays, but
+    /// for a wash's or a contrast's, which want layers of their own: a
+    /// varnish is brushed, sponged, sprayed or poured on as paint is. Until
+    /// then a varnish from the rack was its index colour, white or grey,
+    /// on a Normal layer. In the Decal touch a varnish gives a slot no
+    /// colour, and is not taken up.
+    fn take_up_varnish(&mut self, paint: &RackPaint) {
+        if self.touch.kind == PaintTouch::Decal {
+            self.status = format!("{} has no colour to give a decal", paint.name);
+            return;
+        }
+        self.studio.popup = None;
+        self.painting.coats.varnish = paint.varnish();
+        self.painting.metal = super::layers::Metal::No;
+        self.painting.varnish = true;
+        if matches!(self.touch.kind, PaintTouch::Wash | PaintTouch::Contrast) {
+            self.touch.kind = PaintTouch::Loaded;
+        }
+        // Said first, so that what the layer did is said over it.
+        self.status = format!("varnish: {}, {}", paint.name, paint.varnish().label());
+        // Erasing, a paint taken up changes no layer, and the eraser goes on
+        // taking paint off the layer it was on; so does a varnish, which is
+        // in hand when Paint is chosen (`PaintingState::varnish`).
+        if self.painting.mode == PaintMode::Erase {
+            return;
+        }
+        self.painting.mode = PaintMode::Paint;
+        self.suit_the_layer_for_a_varnish();
+    }
+
     /// The key from 1 to 8 in Paint, painting in colour: the rack's paint
     /// in that place.
     pub(super) fn rack_key(&mut self, key: usize) {
@@ -568,10 +685,11 @@ impl Hani {
                 };
                 swatches = swatches.push(crate::ui::tip(
                     button(
-                        image(super::paint_preview::handle(
+                        image(super::paint_preview::of_paint(
                             paint.rgb,
                             paint.kind,
                             paint.is_chrome(),
+                            paint.varnish(),
                             PICTURE,
                             self.painting.pooling,
                         ))
@@ -651,10 +769,11 @@ impl Hani {
             };
             block = block.push(
                 row![
-                    image(super::paint_preview::handle(
+                    image(super::paint_preview::of_paint(
                         paint.rgb,
                         paint.kind,
                         paint.is_chrome(),
+                        paint.varnish(),
                         PICTURE,
                         self.painting.pooling
                     ))
@@ -748,11 +867,14 @@ impl Hani {
             .chain(paint_index::brands().iter().map(|brand| BrandChoice(Some(brand))))
             .collect();
         let filters = row![
-            pick_list(kinds, Some(KindChoice(state.kind)), |choice: KindChoice| {
-                Message::Rack(RackMessage::KindFilter(choice.0))
-            })
-            .text_size(theme::LABEL_SIZE)
-            .width(Length::Fill),
+            crate::ui::tip(
+                pick_list(kinds, Some(KindChoice(state.kind)), |choice: KindChoice| {
+                    Message::Rack(RackMessage::KindFilter(choice.0))
+                })
+                .text_size(theme::LABEL_SIZE)
+                .width(Length::Fill),
+                state.kind.map_or("Paints of every kind but colour references", Kind::tip),
+            ),
             pick_list(brands, Some(BrandChoice(state.brand)), |choice: BrandChoice| {
                 Message::Rack(RackMessage::BrandFilter(choice.0))
             })
@@ -849,10 +971,11 @@ mod tests {
             paints in proptest::collection::vec(
                 (
                     "[A-Za-z][A-Za-z0-9 '!]{0,20}",
-                    0usize..11,
+                    0usize..Kind::ALL.len(),
                     any::<[u8; 3]>(),
                     proptest::bool::ANY,
                     proptest::bool::ANY,
+                    0usize..3,
                 ),
                 0..20,
             ),
@@ -861,13 +984,19 @@ mod tests {
                 name: name.trim().to_string(),
                 paints: paints
                     .into_iter()
-                    .map(|(name, kind, rgb, custom, chrome)| RackPaint {
+                    .map(|(name, kind, rgb, custom, chrome, finish)| RackPaint {
                         name: name.trim().to_string(),
                         brand: if custom { String::new() } else { "Vallejo".to_string() },
                         rgb,
                         kind: Kind::ALL[kind],
                         // Kept only on a metallic, where it means something.
                         chrome: chrome && Kind::ALL[kind] == Kind::Metallic,
+                        // And a finish only on a varnish.
+                        finish: if Kind::ALL[kind] == Kind::Varnish {
+                            [Finish::Matte, Finish::Satin, Finish::Gloss][finish]
+                        } else {
+                            Finish::Matte
+                        },
                     })
                     .collect(),
             };
