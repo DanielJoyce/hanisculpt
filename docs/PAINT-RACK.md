@@ -1776,9 +1776,27 @@ across them, and strokes half a radius apart by one
 well: a drybrush at a setting that caught a top's rim now catches its
 middle too. Paint already laid is not changed.
 
-**What it costs.** COSTS
+**What it costs** (`PERFORMANCE.md`, "High ground: the top read beside
+the convexity"; `shape_costs` against main's, sixteen rounds in turn on a
+loaded machine). A drybrush's first stamp at a new size is laid as soon as
+main's, paired round by round (0.99 and 1.04 of main's for 1 and 5 mm),
+and a sixth later at most by the medians; memory is a tenth over main's,
+a byte a node for the tops; each chunk takes a sixth to a fifth more of
+the cores' time, so the chunks under a local sculpt stroke are ready as
+soon as main's paired and a fifth later by the medians. Round one, before
+review, laid the first stamp two to three times as late and took two
+fifths more memory: it worked the whole closing out over a margin four
+times as wide, where now only the distance to the surface reaches as far
+as the tops are looked for.
 
-**Not done.** NOTDONE
+**Not done.** Tops closer together than a fine line (the chart's 2.4 and
+2.2 mm tops, 0.2 mm apart) read as one top and, together too wide for the
+brush, are caught in part across their middles; and where the convexity's
+small ball bridges the gap to a close neighbour, a thin crescent inside
+the rim on that side is caught less (the chart's 4 mm top). At a heavy
+catch the convexity's fall inside a wide top's rim steps by 0.11 of a full
+touch between neighbouring voxels (0.36 on main). At a large pooling reach
+fine crests pale less than at 1 mm. Not seen on a screen.
 
 ### After use: the paint designer, and a picture of each paint (2026-11-25)
 

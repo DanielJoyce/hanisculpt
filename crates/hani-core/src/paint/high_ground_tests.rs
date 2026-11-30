@@ -607,22 +607,21 @@ fn a_drybrush_much_larger_than_a_top_catches_all_of_it() {
     let mean = |voxels: &[IVec3]| voxels.iter().map(read).sum::<f32>() / voxels.len() as f32;
     assert!(mean(&rim) > mean(&middle), "the rim {} and the middle {}", mean(&rim), mean(&middle));
 
-    // The preview shows what a stroke lays: every point of the top within
-    // the ring.
+    // The preview shows what a stroke lays: paint at every vertex of the
+    // mesh on the top within the ring.
     let mut scratch = crate::paint::touch::TouchScratch::new();
-    let shown =
-        volume.drybrush_would_catch(Vec3::new(0.0, BOSS_HEIGHT, 0.0), radius, dry, &mut scratch);
-    let on_top = shown
+    let dab = crate::paint::touch::Dab::plain(&volume, Vec3::new(0.0, BOSS_HEIGHT, 0.0), radius);
+    let shown = volume.drybrush_would_catch(&dab, dry, &mut scratch);
+    let on_top: Vec<f32> = shown
+        .points
         .iter()
-        .filter(|point| {
-            point.at.y > BOSS_HEIGHT - 0.1 && Vec3::new(point.at.x, 0.0, point.at.z).length() < 1.75
-        })
-        .count();
-    assert!(
-        on_top >= middle.len() + rim.len() - rim.len() / 4,
-        "the preview shows {on_top} of the top's {} points",
-        middle.len() + rim.len()
-    );
+        .zip(&shown.amounts)
+        .filter(|(at, _)| at.y > BOSS_HEIGHT - 0.1 && Vec3::new(at.x, 0.0, at.z).length() < 1.75)
+        .map(|(_, amount)| *amount)
+        .collect();
+    assert!(on_top.len() > 20, "the preview has {} vertices on the top", on_top.len());
+    let bare = on_top.iter().filter(|amount| **amount <= 0.0).count();
+    assert_eq!(bare, 0, "the preview shows {bare} of the top's {} vertices bare", on_top.len());
 }
 
 /// A top that stands up is caught evenly across itself: the review of

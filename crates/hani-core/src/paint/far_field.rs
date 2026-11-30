@@ -481,9 +481,9 @@ fn closing_margin(lattice: Lattice, radius_mm: f32) -> f32 {
 }
 
 /// How far round a chunk the distance to the surface is read to find its
-/// tops ([`stands_at`]), millimetres: from a node of the top lattice (one
-/// past the chunk, and up to [`TOP_BAND`] nodes off the surface) out along
-/// the surface to the brush's radius, and the cell round the last place
+/// tops ([`stands_at`]), millimetres: from a node of the chunk (one past
+/// it, and up to [`TOP_BAND`] nodes off the surface) out along the surface
+/// to a tenth past the brush's radius, and the cell round the last place
 /// read.
 fn top_margin(lattice: Lattice, radius_mm: f32) -> f32 {
     let spacing = lattice.spacing;
@@ -659,26 +659,9 @@ pub(crate) fn build_chunks(
                 slots: [NONE; CHUNK_SLOTS],
                 shut: Vec::new(),
                 convex: Vec::new(),
-                tops: vec![NO_TOP; TOP_CELLS].into_boxed_slice(),
+                tops: Vec::new(),
                 outside: Vec::new(),
             };
-            // How much of a top the surface is, at the chunk's nodes on it.
-            for (index, slot) in out.tops.iter_mut().enumerate() {
-                let node = chunk * CHUNK_NODES + top_within(index) * TOP_EVERY;
-                let Some((at, place)) = far.blocks.find(node) else {
-                    continue;
-                };
-                let d = far.signed[at][place];
-                if d.is_nan() || d.abs() > TOP_BAND * spacing {
-                    continue;
-                }
-                let Some(normal) = far.gradient(at, unlocal(place)) else {
-                    continue;
-                };
-                let foot = node.as_vec3() * spacing - normal * d;
-                let stands = stands_at(volume, &far, foot, normal, radius_mm);
-                *slot = (stands.clamp(0.0, 1.0) * TOP_LEVELS).round() as u8;
-            }
             let mut renumbered: FxHashMap<u32, u32> = FxHashMap::default();
             for slot in 0..CHUNK_SLOTS {
                 let offset = unchunk(slot);
@@ -692,8 +675,18 @@ pub(crate) fn build_chunks(
                 let (from, at) = (from as usize, at as usize);
                 let mut shut = [NONE; BLOCK_NODES];
                 let mut bent = [f32::NAN; BLOCK_NODES];
+                let mut tops = [NO_TOP; BLOCK_NODES];
                 for (index, &held) in nearest[from].iter().enumerate() {
                     let node = block * BLOCK + unlocal(index);
+                    // How much of a top the surface is, at the nodes on it.
+                    let d = far.signed[at][index];
+                    if d.abs() <= TOP_BAND * spacing
+                        && let Some(normal) = far.gradient(at, unlocal(index))
+                    {
+                        let foot = node.as_vec3() * spacing - normal * d;
+                        let stands = stands_at(volume, &far, foot, normal, radius_mm);
+                        tops[index] = (stands.clamp(0.0, 1.0) * TOP_LEVELS).round() as u8;
+                    }
                     if held != NONE {
                         let next = out.outside.len() as u32;
                         let place = *renumbered.entry(held).or_insert_with(|| {
@@ -754,6 +747,7 @@ pub(crate) fn build_chunks(
                 out.slots[slot] = out.shut.len() as u32;
                 out.shut.push(shut);
                 out.convex.push(bent);
+                out.tops.push(tops);
             }
             (chunk, out)
         })
@@ -802,19 +796,22 @@ pub(crate) struct ClosingChunk {
     slots: [u32; CHUNK_SLOTS],
     shut: Vec<[u32; BLOCK_NODES]>,
     convex: Vec<[f32; BLOCK_NODES]>,
-    /// How much of a top the surface is ([`stands_at`]) at every
-    /// [`TOP_EVERY`]th node of the chunk, by [`top_index`], out of
-    /// [`TOP_LEVELS`]; [`NO_TOP`] off the surface. A byte a node: kept as a
-    /// number, as the first version kept it, a node held 12 bytes where it
-    /// had held 8; as a byte, 9.
-    tops: Box<[u8]>,
+    /// How much of a top the surface is ([`stands_at`]) at each node of
+    /// the block, out of [`TOP_LEVELS`]; [`NO_TOP`] off the surface. A byte
+    /// a node, by block as the rest: kept as a number, as the first version
+    /// kept it, a node held 12 bytes where it had held 8; as a byte for
+    /// every node of the chunk whether its block was near the surface or
+    /// not, a sparse chunk held up to twice main's (the whole body for a
+    /// ball of half a millimetre took 33.1 MB where main's took 19.4,
+    /// `shape_costs`); by block, 9.
+    tops: Vec<[u8; BLOCK_NODES]>,
     outside: Vec<Seed>,
 }
 
 impl ClosingChunk {
     fn resident_bytes(&self) -> usize {
         self.shut.len() * BLOCK_NODES * 8
-            + self.tops.len()
+            + self.tops.len() * BLOCK_NODES
             + self.outside.len() * std::mem::size_of::<Seed>()
     }
 }
@@ -927,7 +924,7 @@ impl Closing {
 
     /// The depth under the ball at `at_mm`, millimetres, nought or more,
     /// the convexity there, unclamped, and how much of a top it is
-    /// ([`top_of`]); `None` where no chunk round it is held.
+    /// ([`stands_at`]), each blended over the nodes round it that hold one; `None` where no chunk round it is held.
     pub(crate) fn depths(&self, at_mm: Vec3) -> Option<(f32, f32, f32)> {
         let spacing = self.lattice.spacing;
         let grid = at_mm / spacing;
@@ -939,6 +936,7 @@ impl Closing {
         let mut any = false;
         let (mut gap, mut gap_weight, mut held_by) = (0.0_f32, 0.0_f32, 0.0_f32);
         let (mut convex, mut convex_weight) = (0.0_f32, 0.0_f32);
+        let (mut stands, mut stands_weight) = (0.0_f32, 0.0_f32);
         for corner in 0..8 {
             let offset = IVec3::new(corner & 1, corner >> 1 & 1, corner >> 2);
             let node = b + offset;
@@ -981,6 +979,11 @@ impl Closing {
                 convex += weight * bent;
                 convex_weight += weight;
             }
+            let top = data.tops[at as usize][index];
+            if top != NO_TOP {
+                stands += weight * f32::from(top) / TOP_LEVELS;
+                stands_weight += weight;
+            }
         }
         if !any {
             return None;
@@ -1001,46 +1004,8 @@ impl Closing {
             self.radius
         };
         let convex = if convex_weight > 1e-6 { convex / convex_weight } else { 0.0 };
-        Some((shut, convex, self.stands(at_mm)))
-    }
-
-    /// How much of a top the surface is at `at_mm`, by the top lattice's
-    /// nodes round it that are on the surface, blended by where the point
-    /// is in their cell.
-    fn stands(&self, at_mm: Vec3) -> f32 {
-        let grid = at_mm / (self.lattice.spacing * TOP_EVERY as f32);
-        let base = grid.floor();
-        let f = grid - base;
-        let b = base.as_ivec3();
-        let per_chunk = IVec3::splat(CHUNK_NODES / TOP_EVERY);
-        let (mut sum, mut weight) = (0.0_f32, 0.0_f32);
-        let mut last: Option<(IVec3, Option<&ClosingChunk>)> = None;
-        for corner in 0..8 {
-            let offset = IVec3::new(corner & 1, corner >> 1 & 1, corner >> 2);
-            let node = b + offset;
-            let chunk = node.div_euclid(per_chunk);
-            let data = match last {
-                Some((held, data)) if held == chunk => data,
-                _ => {
-                    let data = self.chunks.get(&chunk).map(|c| &**c);
-                    last = Some((chunk, data));
-                    data
-                }
-            };
-            let Some(data) = data else {
-                continue;
-            };
-            let top = data.tops[top_index(node - chunk * per_chunk)];
-            if top == NO_TOP {
-                continue;
-            }
-            let w = (if offset.x == 1 { f.x } else { 1.0 - f.x })
-                * (if offset.y == 1 { f.y } else { 1.0 - f.y })
-                * (if offset.z == 1 { f.z } else { 1.0 - f.z });
-            sum += w * f32::from(top) / TOP_LEVELS;
-            weight += w;
-        }
-        if weight > 1e-6 { sum / weight } else { 0.0 }
+        let stands = if stands_weight > 1e-6 { stands / stands_weight } else { 0.0 };
+        Some((shut, convex, stands))
     }
 
     /// Bytes its nodes and points hold.
@@ -1101,33 +1066,15 @@ const TOP_FADE: f32 = 0.1;
 /// so that a top's reading runs on smoothly as it is made taller.
 const TOP_LOW: f32 = 0.25;
 
-/// How far apart, in nodes of the closing's lattice, the tops are read:
-/// every node. Read at every other node, a top three cells of that lattice
+/// The tops are read at every node of the closing's lattice near the
+/// surface: read at every other node, a top three cells of that lattice
 /// across (3 mm under a 4 mm brush at a quarter of a millimetre) took into
 /// its middle what the nodes over its rim read, whose feet are on the
 /// rim's corner, and its middle stepped by 0.35 of a full touch from one
 /// voxel to the next (`a_top_is_caught_evenly_across_itself`).
-const TOP_EVERY: i32 = 1;
-
-/// Nodes of the top lattice along a chunk's edge, and in a chunk.
-const TOP_SIDE: i32 = CHUNK_NODES / TOP_EVERY;
-const TOP_CELLS: usize = (TOP_SIDE * TOP_SIDE * TOP_SIDE) as usize;
-
-/// The place in a chunk's tops of its node `within`.
-#[inline]
-fn top_index(within: IVec3) -> usize {
-    (within.x + (within.y + within.z * TOP_SIDE) * TOP_SIDE) as usize
-}
-
-/// The node of a chunk's tops at `index`.
-#[inline]
-fn top_within(index: usize) -> IVec3 {
-    let index = index as i32;
-    IVec3::new(index % TOP_SIDE, index / TOP_SIDE % TOP_SIDE, index / (TOP_SIDE * TOP_SIDE))
-}
-
-/// How far off the surface, in nodes of the closing's lattice, a node of
-/// the top lattice is read at: half of one, so that a node whose own foot
+///
+/// How far off the surface, in nodes of the closing's lattice, a node is
+/// read at: half of one, so that a node whose own foot
 /// is on another face than a point round it is not read. Of the eight
 /// round a point of a plane, at least one is that near at any tilt
 /// (arithmetic: along the normal the corners' distances step by no more
@@ -1310,15 +1257,26 @@ fn stands_at(volume: &Volume, far: &Far, foot: Vec3, normal: Vec3, radius_mm: f3
     let mut sum = 0.0;
     for way in [one, other, (one + other) * diagonal, (one - other) * diagonal] {
         let curve = fall(way, near).min(fall(-way, near)) / (near * near);
-        let mut ahead = [0.0_f32; TOP_PLACES];
-        let mut behind = [0.0_f32; TOP_PLACES];
-        for at in 0..places {
-            let t = (at + 1) as f32 * step;
-            let bend = curve * t * t;
-            ahead[at] = ((fall(way, t) - bend) / full).clamp(-1.0, 1.0);
-            behind[at] = ((fall(-way, t) - bend) / full).clamp(-1.0, 1.0);
+        let read = |way: Vec3| {
+            let mut below = [0.0_f32; TOP_PLACES];
+            for (at, slot) in below[..places].iter_mut().enumerate() {
+                let t = (at + 1) as f32 * step;
+                *slot = ((fall(way, t) - curve * t * t) / full).clamp(-1.0, 1.0);
+            }
+            below
+        };
+        // A line counts only where both sides have a rim, so where the first
+        // has none the second is not read, which changes nothing read. The
+        // whole body's closing took a sixth more of the cores' time than
+        // main's with both sides read everywhere (`shape_costs`), and the
+        // machine was too loaded to show what this took back.
+        let ahead = read(way);
+        let ahead_rims = rims(&ahead[..places]);
+        if ahead_rims.iter().all(|(counts, rim)| *counts <= 0.0 || rim.is_none()) {
+            continue;
         }
-        for (ahead_counts, ahead_rim) in rims(&ahead[..places]) {
+        let behind = read(-way);
+        for (ahead_counts, ahead_rim) in ahead_rims {
             for (behind_counts, behind_rim) in rims(&behind[..places]) {
                 let (Some((there, high)), Some((back, low))) = (ahead_rim, behind_rim) else {
                     continue;
