@@ -256,9 +256,10 @@ fn preview<'a>(relative: f32) -> Element<'a, Message> {
     // The hierarchy's own buttons, made by what makes them (`ui.rs`), so
     // that the preview cannot draw them another way: it did, and its icons
     // were smaller than the interface's at every size.
-    let icon_button = |name: icon::IconName, lit: bool, tip: &'static str| {
-        crate::ui::icon_square(name, lit, relative, None, tip)
-    };
+    let icon_button =
+        |name: icon::IconName, lit: bool, tip: &'static str| -> Element<'static, Message> {
+            crate::ui::icon_button(name, tip).lit(lit).scale(relative).into()
+        };
     let sample = column![
         text("Preview").size(at(theme::HEADING_SIZE)).color(theme::TEXT_MUTE),
         row![

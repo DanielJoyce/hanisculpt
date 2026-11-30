@@ -876,7 +876,7 @@ impl Hani {
                 key("w", "move, turn and scale a body"),
                 key("m", "mask, to protect what you have"),
                 key("ctrl+Z", "undo, a whole stroke at a time"),
-                key("right-click", "the current tool's settings"),
+                key("space", "the current tool's settings"),
             ]
             .spacing(2)
             .width(Length::Fill),
@@ -994,7 +994,7 @@ impl Hani {
 
     /// The panel that drops from an open top bar menu.
     ///
-    /// Positioned with the same padding trick the right click menu uses, since
+    /// Positioned with the same padding trick the tool menu uses, since
     /// the widget tree is already a `stack!` over the viewport and iced 0.14 has
     /// no popup of its own. That is also why `iced_aw` is not here: it lags iced
     /// releases, and this codebase is pinned to iced 0.14 and wgpu 27 for
@@ -1720,8 +1720,6 @@ impl Hani {
     /// landing upright on the plate is the whole reason it exists.
     fn cube_menu_card(&self, menu: super::CubeMenu) -> Element<'_, Message> {
         const WIDTH: f32 = 190.0;
-        // Roughly how tall it comes out; only used to keep it on screen.
-        const HEIGHT: f32 = 250.0;
 
         let choices = hani_core::Facing::ALL.into_iter().fold(
             column![].spacing(theme::S1),
@@ -1754,16 +1752,13 @@ impl Hani {
         ]
         .spacing(theme::S3);
 
-        // Kept on screen. The cube lives in the top right corner, so this one
-        // opens against the right edge every time and would always hang off.
-        let left = menu.at.x.min((self.viewport_size.x - WIDTH).max(0.0)).max(0.0);
-        let top = menu.at.y.min((self.viewport_size.y - HEIGHT).max(0.0)).max(0.0);
-
-        container(
+        // Kept on screen by the size it comes out at. The cube lives in the
+        // top right corner, so this one opens against the right edge every
+        // time and is turned about the pointer.
+        super::at_pointer::card(
             container(body).padding(theme::S4).width(Length::Fixed(WIDTH)).style(theme::menu_card),
+            iced::Point::new(menu.at.x, menu.at.y),
         )
-        .padding(Padding { left, top, ..Padding::ZERO })
-        .into()
     }
 
     /// Offer to stand an imported model up.
@@ -1835,30 +1830,23 @@ impl Hani {
     /// Radius and strength get a typed field as well as a slider, because that
     /// is the thing a slider genuinely cannot do: name an exact 2.5 mm.
     fn tool_menu(&self, at: Vec2) -> Element<'_, Message> {
-        const WIDTH: f32 = 210.0;
-        // Roughly how tall it comes out. Only used to keep it on screen, so
-        // being a little out costs nothing. Sized for the taller of the two
-        // blocks at the foot, which is the mask's: three verb buttons, two rows
-        // of filters, an amount slider, a tint slider, a switch and a pattern
-        // readout all come out well above the pattern block they replace.
-        // **Sized once for all seven verbs**, which is why Grow and Shrink ship
-        // with Blur and Sharpen rather than after them -- and once again for the
-        // three generators, their two sliders and the masked split, which is
-        // where the block's growth stops. At a 768-high window this card now
-        // reaches most of the way down it; anything further has to take
-        // something out rather than add to the number.
-        const HEIGHT: f32 = 660.0;
+        // As wide as the falloff's five choices are on the bar, and the
+        // card's padding either side. It was 210, which left those five 186
+        // and made "Smooth" run past its button (seen on a screen, issue 240).
+        const WIDTH: f32 = super::FALLOFF_WIDTH + 2.0 * theme::S4;
 
+        // Each pattern is an icon button made by the one component
+        // (`ui::icon_button`), taking its share of the row. They were bare
+        // drawings in a button with iced's own padding, so six in a row of
+        // 186 had 6 pixels each for a drawing of 14.
         let patterns = || {
             PatternKind::ALL.into_iter().fold(row![].spacing(theme::S1), |assembled, kind| {
-                let (style, ink) = theme::tool_toggle(kind == self.brush.pattern.kind);
-                assembled.push(crate::ui::tip(
-                    button(icon::icon(icon::IconName::for_pattern(kind), theme::ICON_CHROME, ink))
-                        .width(Length::Fill)
-                        .style(style)
+                assembled.push(
+                    crate::ui::icon_button(icon::IconName::for_pattern(kind), kind.label())
+                        .across()
+                        .lit(kind == self.brush.pattern.kind)
                         .on_press(Message::PatternChanged(kind)),
-                    kind.label(),
-                ))
+                )
             })
         };
 
@@ -1922,17 +1910,13 @@ impl Hani {
             }
         }
 
-        // Kept on screen: opened near the right or bottom edge it would
-        // otherwise hang off, and the controls furthest from the cursor are the
-        // ones that would go.
-        let left = at.x.min((self.viewport_size.x - WIDTH).max(0.0)).max(0.0);
-        let top = at.y.min((self.viewport_size.y - HEIGHT).max(0.0)).max(0.0);
-
-        container(
+        // At the pointer, turned about it where it would run out of the
+        // viewport, by the size it comes out at: `app/at_pointer.rs`, which
+        // says why a guess of that size put it at the top every time.
+        super::at_pointer::card(
             container(body).padding(theme::S4).width(Length::Fixed(WIDTH)).style(theme::menu_card),
+            iced::Point::new(at.x, at.y),
         )
-        .padding(Padding { left, top, ..Padding::ZERO })
-        .into()
     }
 
     /// The mask's own controls, in place of the PATTERN block.

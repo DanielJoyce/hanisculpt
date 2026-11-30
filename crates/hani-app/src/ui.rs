@@ -167,37 +167,120 @@ pub fn tip<'a>(
     .into()
 }
 
-/// A square button that holds one icon, lit or not, named on hover: the
-/// hierarchy's view buttons. `scale` times the size the interface is drawn
-/// at, which is 1 everywhere but in the preview of another interface size
-/// (`app/ui_scale.rs`).
+/// The one way to put an icon in a button.
 ///
-/// That preview is why this is one function. It drew such a button for
-/// itself, with a text button's padding where these have none, so its
-/// icons were squeezed to ten parts in fourteen of the real ones
-/// (arithmetic: a square of 26 less 8 each side, for an icon of 14), and
-/// the maintainer, on 2026-11-28, saw icons in the preview that did not
-/// follow the interface's.
-pub fn icon_square<'a>(
+/// Built by [`icon_button`]: the icon, what the button says on hover, and
+/// then what the site needs of it. It has the size of the drawing, the
+/// button's hit area, the ink and the tip in it, so a site can give none of
+/// them wrong. A square of [`theme::HIT`] by default, `across` for a button
+/// that takes the width it is given (a row of equal choices), `dense` for a
+/// row that is short of room, lit with `lit`, and drawn `scale` times the
+/// size the interface is drawn at with `scale`, which is 1 everywhere but in
+/// the preview of another interface size (`app/ui_scale.rs`).
+///
+/// # Why this is a component and not a style
+///
+/// An icon button was made by hand three times, and went wrong three times
+/// in the same way: the hierarchy's (2026-11-27), the Preferences preview
+/// (2026-11-28) and the tool's card (2026-11-30). In each the drawing was
+/// asked for at its size inside a button that still had iced's default
+/// padding, 5 above and below and 10 each side, so the room left for it was
+/// the button's width less 20. Where the button was 26 wide, as the card's
+/// six were, the drawing of 14 was squeezed into 6 and came out about 8
+/// across (arithmetic; the maintainer's picture of it agrees). Here the
+/// padding is none and the drawing is centred, whatever the size of the
+/// button.
+pub struct IconButton<'a> {
     name: IconName,
+    said_on_hover: std::borrow::Cow<'a, str>,
     lit: bool,
     scale: f32,
+    across: bool,
+    dense: bool,
     on_press: Option<Message>,
-    said_on_hover: impl text::IntoFragment<'a>,
-) -> Element<'a, Message> {
-    let side = Length::Fixed(theme::HIT * scale);
-    tip(
-        button(
-            container(icon::icon(name, theme::ICON_BUTTON * scale, theme::TEXT_DIM))
-                .center(Length::Fill),
+}
+
+/// An icon button: see [`IconButton`].
+pub fn icon_button<'a>(
+    name: IconName,
+    said_on_hover: impl Into<std::borrow::Cow<'a, str>>,
+) -> IconButton<'a> {
+    IconButton {
+        name,
+        said_on_hover: said_on_hover.into(),
+        lit: false,
+        scale: 1.0,
+        across: false,
+        dense: false,
+        on_press: None,
+    }
+}
+
+impl<'a> IconButton<'a> {
+    /// Lit, as the chosen one of a set or a switch that is on.
+    pub fn lit(mut self, lit: bool) -> Self {
+        self.lit = lit;
+        self
+    }
+
+    /// Drawn `scale` times the size the interface is drawn at.
+    pub fn scale(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    /// As wide as the room it is given, [`theme::HIT`] high.
+    pub fn across(mut self) -> Self {
+        self.across = true;
+        self
+    }
+
+    /// A smaller square, for a row that is short of room.
+    pub fn dense(mut self) -> Self {
+        self.dense = true;
+        self
+    }
+
+    /// What it does when pressed.
+    pub fn on_press(mut self, message: Message) -> Self {
+        self.on_press = Some(message);
+        self
+    }
+
+    /// What it does when pressed, if anything: a button that cannot be
+    /// pressed is drawn as one.
+    pub fn on_press_maybe(mut self, message: Option<Message>) -> Self {
+        self.on_press = message;
+        self
+    }
+
+    /// The side of the button and the side of the drawing, in the pixels the
+    /// layout is in: what a test holds to the one factor every size is read
+    /// from.
+    pub fn sizes(&self) -> (f32, f32) {
+        let (hit, drawing) = if self.dense {
+            (theme::HIT_DENSE, theme::ICON_INLINE)
+        } else {
+            (theme::HIT, theme::ICON_BUTTON)
+        };
+        (hit * self.scale, drawing * self.scale)
+    }
+}
+
+impl<'a> From<IconButton<'a>> for Element<'a, Message> {
+    fn from(this: IconButton<'a>) -> Self {
+        let (hit, drawing) = this.sizes();
+        let (style, ink) = theme::tool_toggle(this.lit);
+        tip(
+            button(container(icon::icon(this.name, drawing, ink)).center(Length::Fill))
+                .padding(0)
+                .width(if this.across { Length::Fill } else { Length::Fixed(hit) })
+                .height(Length::Fixed(hit))
+                .style(style)
+                .on_press_maybe(this.on_press),
+            this.said_on_hover,
         )
-        .padding(0)
-        .width(side)
-        .height(side)
-        .style(if lit { theme::tool_button_active } else { theme::tool_button })
-        .on_press_maybe(on_press),
-        said_on_hover,
-    )
+    }
 }
 
 /// [`tip`], shown to the right of `content` rather than under it: for the
@@ -482,6 +565,39 @@ mod tests {
             }
         }
         assert!(untipped.is_empty(), "buttons with no tip:\n{}", untipped.join("\n"));
+    }
+
+    /// An icon button leaves its drawing room, at every size and in every
+    /// shape, and follows the one factor it is given. The card's six
+    /// patterns were a drawing of 14 in 6 pixels of room: a share of a row
+    /// of the falloff's width, less iced's padding of 10 each side.
+    #[test]
+    fn an_icon_button_leaves_its_drawing_room_and_follows_the_factor() {
+        for scale in [0.75_f32, 1.0, 1.25, 2.0] {
+            for dense in [false, true] {
+                let mut button_of = icon_button(IconName::Explode, "x").scale(scale);
+                if dense {
+                    button_of = button_of.dense();
+                }
+                let (hit, drawing) = button_of.sizes();
+                let (hit_1, drawing_1) = if dense {
+                    (theme::HIT_DENSE, theme::ICON_INLINE)
+                } else {
+                    (theme::HIT, theme::ICON_BUTTON)
+                };
+                assert_eq!(hit, hit_1 * scale);
+                assert_eq!(drawing, drawing_1 * scale);
+                assert!(hit - drawing >= 8.0 * scale, "{hit} leaves {drawing} no margin");
+            }
+        }
+        // The card's row: six across in the falloff's width, at the interface
+        // size 1, each with the whole of its drawing and a margin.
+        let each = (crate::app::FALLOFF_WIDTH - 5.0 * theme::S1) / 6.0;
+        assert!(
+            each - theme::ICON_BUTTON >= 8.0,
+            "{each} wide for a drawing of {}",
+            theme::ICON_BUTTON
+        );
     }
 
     /// Pressing enter sends what the slider would send for the number typed,

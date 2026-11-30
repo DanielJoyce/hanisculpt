@@ -11,16 +11,16 @@ the running window under Xvfb and an inventory of `crates/hani-app/src`.
   in one order, whatever was being done. While painting, the sculpt
   palette, FORM and PATTERN were still there above and below the paint.
 - Five ways of laying out a slider: a label above at 11 px, a label above
-  at 10 px, a label with a typed field (the right-click menu), label,
+  at 10 px, a label with a typed field (the tool menu), label,
   slider and value on one line (the colour), and a slider with an Apply
   button beside it.
 - Two kinds of heading that looked alike: seven folded, nine did not.
   "What it does" folded with a text triangle.
 - Three places to pick a brush: the strip of eight, the palette and the
   `b` popup. Falloff was five shapes and a flat middle in the panel and
-  four shapes in the right-click menu.
+  four shapes in the tool menu.
 - No tooltips. Every icon-only button (the body verbs, the eye, solo, the
-  pattern row of the right-click menu, the window controls) was unnamed.
+  pattern row of the tool menu, the window controls) was unnamed.
 - Buttons in three text sizes, a dozen literal paddings beside the
   spacing scale, and a disabled button drawn exactly as an enabled one.
 - Inter named as the font and not shipped, so the face was whatever the
@@ -35,7 +35,7 @@ changes:
    the workspace switcher, undo and redo, the window controls.
 2. **Context bar** over the viewport: what is changed every few strokes
    for the tool in hand (radius, strength, falloff, pressure, mirror).
-   The right-click popup is the same controls in a floating card, built
+   The tool popup is the same controls in a floating card, built
    by the same function.
 3. **Tool rail** on the left: the kinds of tool in this workspace, as
    icons named on hover. Brushes are not on it; they are in the library.
@@ -80,7 +80,7 @@ One pull request each, into `feature/studio`.
 |---|---|---|
 | U1 The kit | **Done**, 2026-11-25 | `ui.rs`: a folding section, a number, a choice of a few, a button, a tooltip. Every panel block under a heading that folds; every slider a number; every icon-only button named on hover; Inter shipped |
 | U2 Menus, status bar, Preferences | **Done**, 2026-11-25 | Edit and View menus, a status bar at the foot, a Preferences card (the pen, the SpaceMouse, updates), a Keyboard shortcuts card on `?`, and every grey caption out of the panel |
-| U3 Context bar and one popup | **Done**, 2026-11-25 | The bar over the viewport and the right-click card from the same functions; a rail of tool kinds; keys 1 to 8 pick the palette's first eight, numbered on their tiles |
+| U3 Context bar and one popup | **Done**, 2026-11-25 | The bar over the viewport and the tool card from the same functions; a rail of tool kinds; keys 1 to 8 pick the palette's first eight, numbered on their tiles |
 | U4 Workspaces | **Done**, 2026-11-25 | The switcher in the title bar, Ctrl and 1 to 4, Tab back; for each workspace a rail, a bar, a library and settings; what each remembers |
 | U5 Each workspace its own | **Part done**, 2026-11-25 | A drawn falloff (issue 78) and a drawn pressure curve (issue 76); what the core does to paint under a sculpt stroke, written up (issue 82). Kitbash's placement (issue 77) is not done |
 
@@ -101,7 +101,7 @@ One pull request each, into `feature/studio`.
   which `Hani::update` unwraps before anything else, so the guards that
   look at a message (the rename, the gizmo, the workbench, the welcome
   card) meet the message it carries and never the wrapper. Every slider
-  in the panel is one of these; the right-click menu's radius and
+  in the panel is one of these; the tool menu's radius and
   strength fields are its own until U3 rebuilds that menu.
 - **`segmented`**: two to five choices in a row, each given a share of
   the row by the length of its word. In equal shares "Smooth" and
@@ -126,7 +126,7 @@ with two places and a unit, reads back as that value),
 `every_button_that_is_only_an_icon_is_named_on_hover`.
 
 On a screen, under Xvfb at 1280 by 900: the panel scrolled top to bottom
-with the Draw brush and with the Paint brush, and the right-click menu
+with the Draw brush and with the Paint brush, and the tool menu
 with Paint. That is where the clipped words were found.
 
 Not done in U1:
@@ -134,7 +134,7 @@ Not done in U1:
 - The grey captions that explain keys ("ctrl or alt drag removes", the
   cheat sheet at the foot of the panel, the export path) are still
   there. They go in U2, with Help, Keyboard shortcuts to take them.
-- The right-click menu's radius and strength still use their own typed
+- The tool menu's radius and strength still use their own typed
   fields; its falloff row is the kit's.
 - Typing in a field cannot be seen working under Xvfb, which passes no
   keys; the draft and the submit are tested through messages.
@@ -204,7 +204,7 @@ Not done in U2:
   planes only. A number on the bar is the kit's number laid on one line:
   label, a short slider, the field. The row wraps when the window is
   narrower than it.
-- **The right-click menu** is built from the same functions: the same
+- **The tool menu** is built from the same functions: the same
   radius and strength numbers (the same drafts: typing in one shows in
   the other), the same falloff choice. Its own typed fields, which moved
   the value on every keystroke that parsed, are gone; like every number
@@ -241,7 +241,7 @@ menu's own field test. A test of the studio typed a strength through the
 menu's field and now sends what the field sends.
 
 On a screen: the bar with Draw, with the mask and with Paint; the rail;
-the numbered tiles; the right-click menu with Paint. The bar wrapped the
+the numbered tiles; the tool menu with Paint. The bar wrapped the
 mirror planes onto a second line at 1280 wide, and was tightened until
 it did not.
 
@@ -559,3 +559,52 @@ ball's row made it solid and the body glass; Explode moved the ball out
 and pulled the view back, and pressed again brought it in over a run of
 frames. Llvmpipe draws a frame in about a fifth of a second, so the
 travel took longer there than it says.
+
+## The tool menu is Space's, at the pointer (2026-11-30, issue 240)
+
+Said by the maintainer: "Right clicking brings up menu, icons inside don't
+respond to ui scale size. popup window always appears towards top of
+screen, not under mouse pointer. Lets swap right click for context menu and
+use space bar like zbrush does to bring it up."
+
+- **Space** brings the tool's card up at the pointer, over the 3D view;
+  Space again, Escape or a press elsewhere puts it away. A right click opens
+  nothing: a right drag still turns the view, and a right click on the
+  navigation cube opens the cube's own menu, and a right click on a palette
+  tile still offers the keys to put it on. Space is inert with the pointer
+  off the view, under a card that is asking something, with any modifier held
+  (Shift, Ctrl, Alt or the logo key, on every platform), while a stroke, a
+  drag, a size or a cut is under way, on a repeat of a held key (a held Space
+  would otherwise open and shut it), and in a text field, which takes it as
+  a space (the field
+  captures the key and a captured key never reaches the application's key
+  handler). The key is not kept in a file: `keys.conf` is which brush each
+  number picks and the other keys are fixed, so there is no setting to give a
+  control to. A button of the pen can be set to *The tool's menu*
+  (Preferences, PEN), which opens it at the pen.
+- **Where it came up.** The card was kept inside the view by a guess of its
+  height, 660, sized for the mask's block: `top = y.min((height - 660).max(0))`.
+  A view is about 620 high in a 1024 by 768 window, so the sum is negative,
+  `.max(0)` makes it 0, and the card's top was the view's top at every
+  pointer; its x was the pointer's. The height of a card is not known until
+  it is laid out, so `app/at_pointer.rs` is a widget that lays its content
+  out and then places it by the size it came out at (`corner`): the corner at
+  the pointer, turned about the pointer at the right and the bottom edge. A
+  property test holds that for any pointer, window and card that fit, the
+  card is inside the window and touches the pointer. The cube's card had the
+  same sum with 250 and uses the widget too.
+- **Why its icons were small.** The six pattern buttons were a drawing in a
+  button with iced's own padding (10 each side), in a row of 186 with five
+  gaps of 4: (186 - 20) / 6, about 27.7 wide
+  each, leaving about 7.7 for a drawing of 14. See
+  `ui::icon_button`. The falloff's *Smooth* ran past its button for another
+  reason: the card was 210 wide, the falloff choice is laid for 236 on the
+  bar, and the card is now that and its padding.
+- **A card taller than the view scrolls.** The mask's card is about 660
+  high, a view 620, and at interface size 2 in a 1024-wide window the view is
+  about 140 logical pixels wide. A column laid out in a bounded height squeezes
+  its last children until they cannot be pressed, so the card's content is in
+  a scroll pane held to the view's height and width (`at_pointer::card`), and
+  every control is reachable and none is crushed. A press on the card keeps
+  it up; a press in the view outside it puts it away and does nothing else; a
+  press on the dock or the bars is not the view's and leaves it up.
