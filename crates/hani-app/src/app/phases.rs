@@ -244,6 +244,12 @@ impl Phases {
         frame
     }
 
+    /// No frame is asked for until something moves again (`app/redraw.rs`):
+    /// the next frame's interval is not the time the window stood still.
+    pub(super) fn frames_stopped(&mut self) {
+        self.last_frame_at = None;
+    }
+
     /// The frame before this one.
     pub(super) fn last(&self) -> Frame {
         self.last

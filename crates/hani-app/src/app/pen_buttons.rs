@@ -153,6 +153,15 @@ impl Hani {
         }
     }
 
+    /// When the last row lit by a press, and not held, goes out: when a
+    /// window drawing nothing must draw again (`app/redraw.rs`).
+    pub(super) fn pen_rows_lit_until(&self) -> Option<Instant> {
+        if !self.preferences {
+            return None;
+        }
+        self.pen_buttons.tried.iter().map(|(_, at)| *at + super::BUTTON_LIT).max()
+    }
+
     /// Whether a button's row in Preferences is lit: it is held there, or
     /// was pressed there a moment ago.
     pub(super) fn pen_button_lit(&self, button: PenButton) -> bool {

@@ -126,6 +126,8 @@ mod phases;
 mod presets;
 // A stroke kept in a file and played back. See `app/replay.rs`.
 mod replay;
+// When the window asks for frames, and why. See `app/redraw.rs`.
+mod redraw;
 mod studio;
 mod swatch;
 mod workbench;
@@ -666,6 +668,8 @@ pub struct Hani {
     phases: phases::Phases,
     /// A stroke being recorded or played back. See `app/replay.rs`.
     replay: replay::Replay,
+    /// Whether a frame is owed. See `app/redraw.rs`.
+    redraw: redraw::Redraw,
     /// What the whole document costs, summed over every body, refreshed on
     /// remesh.
     ///
@@ -2351,6 +2355,7 @@ impl Hani {
             perf: Perf::default(),
             phases: phases::Phases::default(),
             replay: replay::Replay::default(),
+            redraw: redraw::Redraw::default(),
             doc_stats: VolumeStats::default(),
             measures_stale: false,
             moves: Vec::new(),
@@ -2719,6 +2724,15 @@ impl Hani {
     /// typing in the field", and that is a question about the message, asked
     /// once, before the message is acted on. See [`keeps_the_rename_open`].
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // Every message but the frame is owed a frame after it; and one
+        // that only says something came due, or the puck was touched, is
+        // nobody's action and passes every guard below. See
+        // `app/redraw.rs`.
+        self.note_message(&message);
+        if let Message::Wake = message {
+            self.woken();
+            return Task::none();
+        }
         // How a pen was held, which is no action and passes every guard
         // below. See `app/pen.rs`.
         if let Message::PenSample(state) = message {
@@ -2854,6 +2868,8 @@ impl Hani {
                 self.record_pointer(event);
                 self.pointer_in(event);
             }
+            // Taken in `update` before it gets here. See `app/redraw.rs`.
+            Message::Wake => {}
             Message::Frame => {
                 let elapsed_ms = self.perf.record_frame();
                 // A finger held still on the model. See `app/touch.rs`.
@@ -2912,11 +2928,14 @@ impl Hani {
                 // `app/ui_scale.rs`.
                 // And the compositor for the pen, as that is asked: once.
                 // See `app/pen.rs`.
-                return Task::batch([
+                let tasks = Task::batch([
                     self.ask_the_monitor(),
                     self.ask_for_the_pen(),
                     self.replay_frame(),
                 ]);
+                // Whether another is asked for. See `app/redraw.rs`.
+                self.frame_handled();
+                return tasks;
             }
             Message::BrushKindChanged(kind) => {
                 // Remember what the outgoing brush was set to, and restore what

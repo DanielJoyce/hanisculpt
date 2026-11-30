@@ -73,16 +73,21 @@ impl Hani {
 
     /// Write the crash net if it is due.
     ///
-    /// Driven from the frame tick rather than a timer, because iced's `time`
-    /// module is empty under this feature set -- the defaults here include
-    /// `thread-pool`, not `tokio` or `smol`, so `iced::time::every` does not
-    /// exist to be called.
+    /// Looked at on every frame, and on a timer set for [`Hani::autosave_due`]
+    /// when no frames come (`app/redraw.rs`, issue 50). It was the frame tick
+    /// alone while every display refresh was a frame, because iced's `time`
+    /// module is empty under this feature set (`thread-pool`, not `tokio` or
+    /// `smol`, so `iced::time::every` does not exist on the desktop): the
+    /// timer is the application's own, a thread that sleeps until it is due.
     ///
-    /// Known limitation: `window::frames()` stops arriving when the compositor
-    /// stops asking for frames, so autosave stalls on a minimised or fully
-    /// occluded window. That is the acceptable direction -- the case worth
-    /// protecting is a crash during active sculpting, and during active
-    /// sculpting there are frames. Revisit if iced gains a timer here.
+    /// What used to be the known limitation here, that frames stop when the
+    /// compositor stops asking and so the crash net stalled on a minimised
+    /// or covered window, is half lifted. The timer does not stop, so the
+    /// write is begun; its pieces go a piece a frame, and those wait for
+    /// the window to be drawn again. The document cannot change while it is
+    /// not drawn, and the first thing the user does on coming back gives
+    /// that write up and begins another at the next pause, so nothing is
+    /// lost but the work of the first piece.
     pub(super) fn maybe_autosave(&mut self) {
         // One in flight goes on a piece, whatever else is so: the checks
         // below are about beginning one. See `app/autosave.rs`.
@@ -90,20 +95,7 @@ impl Hani {
             self.advance_autosave();
             return;
         }
-        // The crash net is of the document, and on the workbench what is
-        // in the document's place is not it.
-        if self.on_the_bench() {
-            return;
-        }
-        if !self.unsaved
-            // Never mid-stroke: the document has to hold still while it is
-            // written.
-            || self.stroke.is_active()
-            || self.drag.is_some()
-            || self.last_autosave.elapsed() < Self::AUTOSAVE_INTERVAL
-            // And not while the pointer is still moving. See the constant.
-            || self.last_activity.elapsed() < Self::AUTOSAVE_IDLE_GAP
-        {
+        if self.autosave_due().is_none_or(|due| Instant::now() < due) {
             return;
         }
         if self.begin_autosave() {
@@ -114,6 +106,32 @@ impl Hani {
             // matter: it is tried again at the next pause.
             self.last_autosave = Instant::now();
         }
+    }
+
+    /// When the crash net is next to be begun, or `None` if there is none
+    /// to begin: one being written, nowhere to write it, nothing unsaved, a
+    /// stroke down. One answer for [`Hani::maybe_autosave`] and for the
+    /// timer that wakes a window drawing nothing to call it, so that the
+    /// two cannot disagree about when.
+    pub(super) fn autosave_due(&self) -> Option<Instant> {
+        if self.autosave.in_flight()
+            || self.autosave_file.is_none()
+            // The crash net is of the document, and on the workbench what
+            // is in the document's place is not it.
+            || self.on_the_bench()
+            || !self.unsaved
+            // Never mid-stroke: the document has to hold still while it is
+            // written.
+            || self.stroke.is_active()
+            || self.drag.is_some()
+        {
+            return None;
+        }
+        // And not while the pointer is still moving. See the constant.
+        Some(
+            (self.last_autosave + Self::AUTOSAVE_INTERVAL)
+                .max(self.last_activity + Self::AUTOSAVE_IDLE_GAP),
+        )
     }
 
     /// The session state a `.hani` file carries alongside the field.

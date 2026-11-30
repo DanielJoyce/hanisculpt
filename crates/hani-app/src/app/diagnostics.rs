@@ -144,16 +144,13 @@ impl Hani {
         let pool = self.shared.stats();
         let _ = writeln!(
             out,
-            "view: {} triangles, {} drawn / {} culled / {} hidden, {:.1} fps",
+            "view: {} triangles, {} drawn / {} culled / {} hidden, {}",
             pool.triangles,
             pool.drawn,
             pool.culled,
             pool.hidden,
-            if self.perf.average_frame_ms() > 0.0 {
-                1000.0 / self.perf.average_frame_ms()
-            } else {
-                0.0
-            },
+            // Idle when no frames are asked for. See `app/redraw.rs`.
+            self.frame_rate_said().trim(),
         );
         let _ = writeln!(out, "tablet: {}", self.tablet.describe());
         let _ = writeln!(out, "spacemouse: {}", self.spacemouse.diagnosis().explain());

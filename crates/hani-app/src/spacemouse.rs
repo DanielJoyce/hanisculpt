@@ -442,6 +442,9 @@ struct Shared {
     started: Instant,
     devices: Mutex<Vec<PuckDevice>>,
     permission_denied: AtomicBool,
+    /// Where to say the puck was touched, while the window draws nothing and
+    /// so does not look. See [`SpaceMouse::wakes`].
+    waker: Mutex<Option<iced::futures::channel::mpsc::Sender<()>>>,
 }
 
 /// A floor for the learnt full scale, so the readout bar is not wildly
@@ -459,6 +462,23 @@ impl Shared {
             started: Instant::now(),
             devices: Mutex::new(Vec::new()),
             permission_denied: AtomicBool::new(false),
+            waker: Mutex::new(None),
+        }
+    }
+
+    /// Say the puck was touched, to a window that is drawing nothing.
+    ///
+    /// A channel of one, so that a burst of events is one wake and not a
+    /// message each: the window that wakes looks at the puck every frame
+    /// from then on.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn wake(&self) {
+        let mut waker = self.waker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(sender) = waker.as_mut()
+            && let Err(refused) = sender.try_send(())
+            && refused.is_disconnected()
+        {
+            *waker = None;
         }
     }
 
@@ -478,12 +498,14 @@ impl Shared {
         self.full_scale.fetch_max(value.saturating_abs(), Ordering::Relaxed);
         self.last_event_ms.store(self.now_ms(), Ordering::Relaxed);
         self.seen.store(true, Ordering::Relaxed);
+        self.wake();
     }
 
     // Same as `set_axis` above: written only by the evdev backend.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn press(&self, index: usize) {
         self.presses[index].fetch_add(1, Ordering::Relaxed);
+        self.wake();
     }
 
     // Written only by the evdev backend, which is Linux only. The fields and
@@ -565,6 +587,25 @@ impl Diagnosis {
     }
 }
 
+/// The puck's reader, as a subscription knows it: by which puck it is.
+struct Waking(Arc<Shared>);
+
+impl std::hash::Hash for Waking {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (Arc::as_ptr(&self.0) as usize).hash(state);
+    }
+}
+
+impl Waking {
+    /// Hand the reader somewhere to say it was touched, in place of any
+    /// before: one window listens.
+    fn listen(&self) -> iced::futures::channel::mpsc::Receiver<()> {
+        let (sender, receiver) = iced::futures::channel::mpsc::channel(1);
+        *self.0.waker.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+        receiver
+    }
+}
+
 /// The application's handle on the puck.
 pub struct SpaceMouse {
     shared: Arc<Shared>,
@@ -595,6 +636,19 @@ impl SpaceMouse {
     /// The latest deflection, already zeroed if the puck has gone quiet.
     pub fn motion(&self) -> Motion {
         self.shared.motion(self.config.stale_ms)
+    }
+
+    /// Whether a button has been pressed that has not been taken yet.
+    pub fn presses_pending(&self) -> bool {
+        self.shared.press_counts() != self.acknowledged
+    }
+
+    /// One `()` each time the puck is touched, for as long as this is
+    /// subscribed to: what wakes a window that asks for no frames, and so
+    /// does not look at the puck (issue 50). Subscribed to only while the
+    /// window draws nothing; drawing, it looks every frame.
+    pub fn wakes(&self) -> iced::Subscription<()> {
+        iced::Subscription::run_with(Waking(Arc::clone(&self.shared)), Waking::listen)
     }
 
     pub fn devices(&self) -> Vec<PuckDevice> {

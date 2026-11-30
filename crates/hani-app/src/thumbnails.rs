@@ -238,6 +238,12 @@ impl Thumbnails {
         self.last_change.elapsed() >= SETTLE
     }
 
+    /// When it will have been, unless it changes again: when a window that
+    /// is drawing nothing should look again (`app/redraw.rs`).
+    pub fn settles_at(&self) -> Instant {
+        self.last_change + SETTLE
+    }
+
     /// Pretend the last change was long ago, so a test does not have to sleep.
     #[cfg(test)]
     pub fn settle_now(&mut self) {

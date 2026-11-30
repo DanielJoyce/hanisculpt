@@ -44,6 +44,12 @@ impl Seat {
         Ok(Self { manager: ManuallyDrop::new(manager), tablet, broken: false })
     }
 
+    /// Whether the compositor has said there is a tablet, as of the last
+    /// [`Seat::pump`].
+    pub fn has_tablets(&self) -> bool {
+        !self.broken && !self.manager.tablets().is_empty()
+    }
+
     /// What the compositor has said since the last call, onto `raw`.
     pub fn pump(&mut self, raw: &mut Vec<Raw>) {
         if self.broken {

@@ -410,6 +410,56 @@ thread_local! {
     static PORT: RefCell<Port> = RefCell::default();
 }
 
+/// How long the pen may wait to be read while it is away from the window
+/// and the window draws nothing else. What it says waits on the
+/// connection, and nothing of it is lost by waiting: a pen brought into
+/// range is a tenth of a second late at most in being seen, and its first
+/// steps are handed on in order when it is.
+pub const WATCH: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// How often the pen is to be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Watch {
+    /// There is no pen to read from the compositor: none asked for, none
+    /// there, or the connection failed. The pen is then a mouse, or read
+    /// from the kernel, and either wakes the window itself.
+    Not,
+    /// Every [`WATCH`]: there is a tablet, and the pen is away.
+    Slowly,
+    /// Every frame: the pen is in range, or something it said is not yet
+    /// handed on.
+    EveryFrame,
+}
+
+/// How often the pen is to be read now.
+///
+/// **Why the pen asks for redraws of its own** (issue 50). The compositor's
+/// news of the pen waits on the window's connection until something reads
+/// it, and what reads it is a redraw ([`layer`], once a frame). While
+/// every display refresh was a frame that was always soon. Now a window
+/// with nothing moving draws nothing, and a pen brought to it says nothing
+/// iced hears: no mouse is sent for a pen to a window that asked for the
+/// pen. So the pen's widget asks for the redraws it needs itself.
+pub fn watch() -> Watch {
+    PORT.with_borrow(|port| {
+        #[cfg(target_os = "linux")]
+        let tablets = port.seat.as_ref().is_some_and(seat::Seat::has_tablets);
+        #[cfg(not(target_os = "linux"))]
+        let tablets = false;
+        watch_for(tablets, port.at.is_some(), !port.raw.is_empty())
+    })
+}
+
+/// [`watch`], from whether the compositor has said there is a tablet,
+/// whether the pen is in range, and whether something it said is unread.
+fn watch_for(tablets: bool, in_range: bool, unread: bool) -> Watch {
+    match (tablets, in_range || unread) {
+        (false, _) => Watch::Not,
+        (true, true) => Watch::EveryFrame,
+        (true, false) => Watch::Slowly,
+    }
+}
+
 /// Begin asking the compositor for the pen, once there is a window.
 ///
 /// Says in the log what came of it and nothing to the user: a window on X11
@@ -973,5 +1023,21 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The pen is read every frame in range, a few times a second away,
+    /// and not at all where the compositor has no tablet to say of: a
+    /// window drawing nothing would otherwise never hear a pen brought to
+    /// it (issue 50). A pen with no compositor behind it in this test, so
+    /// the whole of it is the decision; the redraws it asks for are
+    /// `layer`'s and want a compositor to see.
+    #[test]
+    fn the_pen_is_watched_by_how_near_it_is() {
+        assert_eq!(watch_for(false, true, true), Watch::Not);
+        assert_eq!(watch_for(true, false, false), Watch::Slowly);
+        assert_eq!(watch_for(true, true, false), Watch::EveryFrame);
+        assert_eq!(watch_for(true, false, true), Watch::EveryFrame);
+        assert_eq!(watch(), Watch::Not, "a pen with no seat is watched");
+        assert!(WATCH <= std::time::Duration::from_millis(100));
     }
 }

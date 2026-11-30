@@ -266,6 +266,13 @@ where
                     );
                 });
             }
+            // The next look at the pen, which only a redraw takes. See
+            // `pen::watch`.
+            match super::watch() {
+                super::Watch::EveryFrame => shell.request_redraw(),
+                super::Watch::Slowly => shell.request_redraw_at(at + super::WATCH),
+                super::Watch::Not => {}
+            }
         }
         self.content.as_widget_mut().update(
             tree,

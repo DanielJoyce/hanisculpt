@@ -1,0 +1,485 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The list of why the window asks for frames, held term by term (issue 50).
+//!
+//! Each test drives the application by its messages and asks its
+//! subscription, handed a redraw as `iced_winit` hands it one, whether it
+//! answers with a frame. So what is held is the subscription the window
+//! runs, and not only the list it is made from.
+
+use std::time::Duration;
+
+use glam::Vec3;
+use iced::Vector;
+use iced::advanced::subscription::{self, Event};
+use iced::futures::stream::BoxStream;
+use iced::futures::{FutureExt, StreamExt};
+
+use super::super::test_support::{SIZE, app, app_with_unsaved_work, centre_of_viewport, update};
+use super::*;
+use crate::message::{PaintTouch, PointerButton, PointerEvent, TouchPhase};
+
+/// A redraw of the window, as `iced_winit` broadcasts it to the
+/// subscriptions after drawing.
+fn redraw() -> Event {
+    Event::Interaction {
+        window: iced::window::Id::unique(),
+        event: iced::Event::Window(
+            iced::window::Event::RedrawRequested(iced::time::Instant::now()),
+        ),
+        status: iced::event::Status::Ignored,
+    }
+}
+
+/// Whether the application's subscription answers a redraw with a frame.
+fn asks_for_frames(app: &Hani) -> bool {
+    subscription::into_recipes(app.subscription()).into_iter().any(|recipe| {
+        let mut out = recipe.stream(iced::futures::stream::iter([redraw()]).boxed());
+        matches!(out.next().now_or_never(), Some(Some(Message::Frame)))
+    })
+}
+
+/// The subscription's streams, begun, with nothing coming in to them: what
+/// wakes the window of its own accord.
+fn begun(app: &Hani) -> Vec<BoxStream<'static, Message>> {
+    subscription::into_recipes(app.subscription())
+        .into_iter()
+        .map(|recipe| recipe.stream(iced::futures::stream::pending().boxed()))
+        .collect()
+}
+
+/// Whether one of `streams` says something, within `most`.
+fn woken_within(streams: &mut [BoxStream<'static, Message>], most: Duration) -> bool {
+    let until = std::time::Instant::now() + most;
+    loop {
+        for stream in streams.iter_mut() {
+            if let Some(Some(message)) = stream.next().now_or_never() {
+                assert!(matches!(message, Message::Wake), "woken by {message:?}");
+                return true;
+            }
+        }
+        if std::time::Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// The application with the bodies' pictures off, which wait by the clock
+/// and are held by a test of their own.
+fn quiet() -> Hani {
+    let mut app = app();
+    app.thumbnails = false;
+    app
+}
+
+/// Frames as the window would have them, while it asks, standing in for
+/// the viewport's `prepare` where a picture of a body is drawn. How many
+/// it took; a panic if it never stops asking.
+fn settle(app: &mut Hani) -> usize {
+    for frames in 0..20_000 {
+        if !asks_for_frames(app) {
+            return frames;
+        }
+        update(app, Message::Frame);
+        let _ = app.shared.take_thumbnail_for_tests();
+        std::thread::sleep(Duration::from_micros(200));
+    }
+    panic!("the window never stopped asking for frames: {:?}", app.why_frames());
+}
+
+fn press(app: &mut Hani, at: Vector) {
+    update(
+        app,
+        Message::Pointer(PointerEvent::Pressed {
+            button: PointerButton::Left,
+            position: at,
+            size: SIZE,
+        }),
+    );
+}
+
+fn release(app: &mut Hani) {
+    update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
+}
+
+fn moved(app: &mut Hani, to: Vector) {
+    update(app, Message::Pointer(PointerEvent::Moved { position: to, size: SIZE }));
+}
+
+/// The done-when of issue 50: with the window open and nothing moving, no
+/// frames. Before, the subscription asked for one at every refresh,
+/// whatever the application was doing, and this failed at its last line.
+#[test]
+fn an_idle_window_asks_for_no_frames() {
+    let mut app = quiet();
+    assert!(asks_for_frames(&app), "a new window did not ask for its first frame");
+    assert_eq!(app.why_frames(), Some(Why::FirstFrame));
+    let frames = settle(&mut app);
+    assert!(frames <= 2, "a new window took {frames} frames to come to rest");
+    assert_eq!(app.why_frames(), None);
+    assert!(!asks_for_frames(&app), "an idle window asked for frames");
+}
+
+/// One second of a 60 Hz display with nobody touching the model, stepped
+/// as `iced_winit` steps it: at each refresh a redraw, if one was asked
+/// for, is drawn and broadcast to the subscription; a frame from it is
+/// handled as a message, after which iced builds the interface again
+/// (`view()`) and asks for another redraw. Counts the interfaces built and
+/// the redraws drawn, and every redraw is one `prepare` of the viewport.
+///
+/// A model of the event loop, not a window: `--nocapture` prints the two
+/// counts. Before this change both were 60 a second, one a refresh, by
+/// this same stepping (run on `origin/main` before the change).
+#[test]
+fn an_idle_second_builds_nothing_and_draws_nothing() {
+    let mut app = quiet();
+    settle(&mut app);
+    let (mut views, mut draws) = (0, 0);
+    // The last frame of `settle` was a message, so iced asked for one
+    // redraw after it.
+    let mut redraw_asked = true;
+    for _refresh in 0..60 {
+        if !redraw_asked {
+            continue;
+        }
+        draws += 1;
+        redraw_asked = false;
+        if asks_for_frames(&app) {
+            update(&mut app, Message::Frame);
+            drop(app.view());
+            views += 1;
+            redraw_asked = true;
+        }
+    }
+    println!("an idle second at 60 Hz: {views} views built, {draws} redraws drawn");
+    assert_eq!(views, 0, "an idle second built the interface");
+    assert!(draws <= 1, "an idle second drew {draws} redraws");
+}
+
+/// Any message is owed one frame after it, for what the frame does after
+/// any change, and no more.
+#[test]
+fn every_message_is_owed_one_frame_and_no_more() {
+    let mut app = quiet();
+    settle(&mut app);
+    update(&mut app, Message::StatsToggled);
+    assert_eq!(app.why_frames(), Some(Why::Owed));
+    assert!(asks_for_frames(&app));
+    update(&mut app, Message::Frame);
+    assert!(!asks_for_frames(&app), "the owed frame was followed by another");
+}
+
+/// A pointer moved over the model is handled on the frame after it: the
+/// ring follows the pointer with no other reason for frames.
+#[test]
+fn a_move_of_the_pointer_is_handled_on_the_frame_it_is_owed() {
+    let mut app = quiet();
+    settle(&mut app);
+    moved(&mut app, centre_of_viewport());
+    assert!(!app.moves.is_empty(), "the move was not kept for the frame");
+    assert!(asks_for_frames(&app), "a kept move asked for no frame");
+    update(&mut app, Message::Frame);
+    assert!(app.moves.is_empty(), "the frame did not handle the move");
+    assert!(app.hover.is_some(), "the pointer over the model found no surface");
+    assert!(!asks_for_frames(&app));
+}
+
+/// A stroke gets a frame at every refresh while it is down, moving or not,
+/// and the frame rate readout counts them; let go, the window comes to
+/// rest and the readout says it is idle.
+#[test]
+fn a_stroke_gets_a_frame_every_refresh_and_the_readout_says_idle_after() {
+    let mut app = quiet();
+    settle(&mut app);
+    assert_eq!(app.frame_rate_said(), "idle");
+    press(&mut app, centre_of_viewport());
+    for step in 0..10 {
+        if step % 3 == 0 {
+            moved(&mut app, centre_of_viewport() + Vector::new(step as f32, 0.0));
+        }
+        assert!(asks_for_frames(&app), "a stroke down went {step} frames and asked for no more");
+        update(&mut app, Message::Frame);
+        assert!(app.frames_for(Why::Gesture));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(app.frame_rate_said().contains("fps"), "the readout said {}", app.frame_rate_said());
+    release(&mut app);
+    let frames = settle(&mut app);
+    assert!(frames <= 2, "a stroke let go took {frames} frames to come to rest");
+    assert_eq!(app.frame_rate_said(), "idle");
+    assert!(app.unsaved, "the stroke did nothing");
+}
+
+/// A flight to a face of the cube gets a frame every refresh until it
+/// lands, and lands where it was sent.
+#[test]
+fn a_camera_flight_gets_frames_until_it_lands() {
+    let mut app = quiet();
+    settle(&mut app);
+    // What a press on the cube does. See `Hani::on_pointer`.
+    app.fly_to(crate::navcube::Part { direction: Vec3::X, extremes: 1 });
+    assert!(app.frames_for(Why::Flight));
+    let frames = settle(&mut app);
+    assert!(frames > 3, "the flight took {frames} frames");
+    assert!(app.flight.is_none(), "the flight stopped short");
+}
+
+/// Explode's parts travel apart, and back, by frames, and stop.
+#[test]
+fn the_parts_of_explode_travel_by_frames_and_stop() {
+    let mut app = quiet();
+    // The viewport's size, which framing the parts apart reads.
+    moved(&mut app, Vector::new(1.0, 1.0));
+    let bead = {
+        let ball = app.doc.active();
+        let (min, max) = app.doc.node(ball).and_then(|node| node.bounds()).expect("the ball");
+        let radius = (max.x - min.x) * 0.15;
+        let mut bead = hani_core::Volume::new(app.doc.voxel_size());
+        bead.seed_sphere(Vec3::new(max.x - radius * 0.5, 0.0, 0.0), radius);
+        bead.mark_everything_dirty();
+        bead
+    };
+    app.doc.add_body("Bead", bead);
+    app.publish_visibility();
+    app.remesh_dirty();
+    settle(&mut app);
+    update(&mut app, Message::ExplodeToggled);
+    assert!(app.explode.on, "the parts did not come apart: {}", app.status);
+    assert!(app.frames_for(Why::Explode));
+    assert!(settle(&mut app) > 1);
+    assert_eq!(app.explode.apart, 1.0, "the parts stopped short of apart");
+    update(&mut app, Message::ExplodeToggled);
+    assert!(settle(&mut app) > 1);
+    assert_eq!(app.explode.apart, 0.0, "the parts stopped short of together");
+}
+
+/// A finger held still on the model becomes a stroke by the clock, with no
+/// move to wake the window: the finger down is a reason for frames.
+#[test]
+fn a_finger_held_still_becomes_a_stroke_by_frames() {
+    let mut app = quiet();
+    settle(&mut app);
+    update(
+        &mut app,
+        Message::Pointer(PointerEvent::Touch {
+            finger: 1,
+            phase: TouchPhase::Down,
+            position: centre_of_viewport(),
+            size: SIZE,
+        }),
+    );
+    assert!(app.frames_for(Why::Touch));
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while app.drag.is_none() {
+        assert!(asks_for_frames(&app), "a finger held down asked for no frames");
+        assert!(std::time::Instant::now() < until, "the finger held never became a stroke");
+        update(&mut app, Message::Frame);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    update(
+        &mut app,
+        Message::Pointer(PointerEvent::Touch {
+            finger: 1,
+            phase: TouchPhase::Up,
+            position: centre_of_viewport(),
+            size: SIZE,
+        }),
+    );
+    settle(&mut app);
+    assert!(app.unsaved, "the held finger laid nothing");
+}
+
+/// The airbrush held still sprays by the frame.
+#[test]
+fn the_airbrush_held_still_sprays_by_frames() {
+    let mut app = quiet();
+    update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Airbrush));
+    settle(&mut app);
+    press(&mut app, centre_of_viewport());
+    update(&mut app, Message::Frame);
+    assert!(app.frames_for(Why::Airbrush), "the airbrush pressed is not held");
+    for _ in 0..5 {
+        assert!(asks_for_frames(&app));
+        update(&mut app, Message::Frame);
+    }
+    release(&mut app);
+    settle(&mut app);
+    assert!(!app.frames_for(Why::Airbrush), "the airbrush let go is still held");
+}
+
+/// The puck pushed is looked at every frame until it goes quiet, and a
+/// press of it until it is taken.
+#[test]
+fn the_puck_gets_frames_while_it_moves_and_until_a_press_is_taken() {
+    let mut app = quiet();
+    settle(&mut app);
+    let yaw = app.camera.yaw;
+    app.spacemouse.simulate([0, 0, 0, 0, 0, 300]);
+    assert!(asks_for_frames(&app), "the puck pushed asked for no frames");
+    assert_eq!(app.why_frames(), Some(Why::Puck));
+    update(&mut app, Message::Frame);
+    std::thread::sleep(Duration::from_millis(5));
+    update(&mut app, Message::Frame);
+    assert_ne!(app.camera.yaw, yaw, "the puck turned nothing");
+    // Let go: the kernel says nothing, and the puck goes stale.
+    std::thread::sleep(Duration::from_millis(app.spacemouse.config.stale_ms + 30));
+    settle(&mut app);
+    app.spacemouse.simulate_press(0);
+    assert_eq!(app.why_frames(), Some(Why::Puck));
+    update(&mut app, Message::Frame);
+    assert!(!app.spacemouse.presses_pending(), "the frame did not take the press");
+    assert!(!asks_for_frames(&app));
+}
+
+/// A window drawing nothing is woken by the puck, whose reader says nothing
+/// to iced; the frame owed takes the press.
+#[test]
+fn the_puck_wakes_a_window_that_draws_nothing() {
+    let mut app = quiet();
+    settle(&mut app);
+    let mut streams = begun(&app);
+    assert!(!woken_within(&mut streams, Duration::ZERO), "something woke an idle window");
+    app.spacemouse.simulate_press(1);
+    assert!(woken_within(&mut streams, Duration::from_secs(2)), "the puck did not wake the window");
+    update(&mut app, Message::Wake);
+    assert!(asks_for_frames(&app), "woken, the window asked for no frame");
+    update(&mut app, Message::Frame);
+    assert!(!app.spacemouse.presses_pending(), "the press was not taken");
+    assert!(!asks_for_frames(&app));
+}
+
+/// A body's picture waits by the clock for the geometry to settle, with no
+/// frames; the timer wakes the window; the picture is asked for and drawn
+/// by frames; and then nothing.
+#[test]
+fn a_bodys_picture_is_asked_for_by_the_timer_and_drawn_by_frames() {
+    let mut app = app();
+    assert!(app.thumbnails, "the pictures are off by default");
+    settle(&mut app);
+    let body = app.doc.active();
+    app.thumbs.geometry_changed(body);
+    assert!(!app.thumbs.settled());
+    assert!(!asks_for_frames(&app), "a picture waiting to settle asked for frames");
+    assert!(app.next_due().is_some(), "a picture waiting to settle set no timer");
+    let mut streams = begun(&app);
+    assert!(woken_within(&mut streams, Duration::from_secs(2)), "the timer never rang");
+    drop(streams);
+    update(&mut app, Message::Wake);
+    update(&mut app, Message::Frame);
+    assert!(app.shared.thumbnail_pending(), "the settled body's picture was not asked for");
+    assert_eq!(app.why_frames(), Some(Why::Thumbnail));
+    // The viewport's `prepare` draws it.
+    assert!(app.shared.take_thumbnail_for_tests().is_some());
+    assert!(!asks_for_frames(&app), "a picture drawn left the window asking");
+    assert_eq!(app.next_due(), None);
+}
+
+/// The shape read for paint on other threads is taken by frames asked for
+/// by it alone, and the stamps that waited on it are laid.
+#[test]
+fn the_shape_read_on_other_threads_is_taken_with_no_other_reason_for_frames() {
+    use hani_core::paint::ball::set_relief_in_background;
+    let mut app = quiet();
+    update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
+    settle(&mut app);
+    set_relief_in_background(true);
+    press(&mut app, centre_of_viewport());
+    for step in [20.0, 40.0, 60.0, 40.0, 20.0] {
+        moved(&mut app, centre_of_viewport() + Vector::new(step, step * 0.3));
+    }
+    release(&mut app);
+    assert!(!app.painting.waiting.is_empty(), "no stamp waited for the shape");
+    // The frame the release is owed.
+    update(&mut app, Message::Frame);
+    let mut frames = 0;
+    while asks_for_frames(&app) {
+        assert_eq!(app.why_frames(), Some(Why::ShapeReading));
+        update(&mut app, Message::Frame);
+        frames += 1;
+        assert!(frames < 20_000, "the shape was never read");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    set_relief_in_background(false);
+    assert!(app.painting.waiting.is_empty(), "stamps still wait, and no frame is asked for");
+    assert!(!app.doc.active_volume().relief_busy(), "the relief is still being read");
+}
+
+/// The crash net is begun by the timer, with no frames asked for, and its
+/// pieces are written by frames asked for by it alone.
+#[test]
+fn the_crash_net_is_begun_by_the_timer_and_written_by_frames() {
+    let mut app = app_with_unsaved_work();
+    app.thumbnails = false;
+    settle(&mut app);
+    let path = app.autosave_file.clone().expect("the tests' crash net");
+    std::fs::remove_file(&path).ok();
+    // Due a while ago.
+    let long_ago = Instant::now() - Duration::from_secs(600);
+    app.last_autosave = long_ago;
+    app.last_activity = long_ago;
+    assert!(!asks_for_frames(&app), "a crash net due asked for frames");
+    let mut streams = begun(&app);
+    assert!(woken_within(&mut streams, Duration::from_secs(2)), "the timer never rang");
+    drop(streams);
+    update(&mut app, Message::Wake);
+    assert!(app.autosave.in_flight(), "the timer began no crash net");
+    // The frame the wake is owed, and then the crash net's alone.
+    update(&mut app, Message::Frame);
+    while app.autosave.in_flight() {
+        assert_eq!(app.why_frames(), Some(Why::Autosave));
+        update(&mut app, Message::Frame);
+    }
+    app.autosave.settle();
+    assert!(path.exists(), "the crash net was not written");
+    assert!(!asks_for_frames(&app));
+    // And the next is two minutes off, not now.
+    assert!(app.next_due().is_some_and(|due| due > Instant::now() + Duration::from_secs(60)));
+    std::fs::remove_file(&path).ok();
+}
+
+/// The lights are kept by the timer once still, with no frames.
+#[test]
+fn the_lights_are_kept_by_the_timer_once_still() {
+    let mut app = quiet();
+    settle(&mut app);
+    update(&mut app, Message::Lighting(super::super::lighting::LightingMessage::Global(0.7)));
+    settle(&mut app);
+    assert!(app.lighting_kept_at().is_some(), "the change was not noted to be kept");
+    assert!(!asks_for_frames(&app));
+    let mut streams = begun(&app);
+    assert!(woken_within(&mut streams, Duration::from_secs(2)), "the timer never rang");
+    drop(streams);
+    update(&mut app, Message::Wake);
+    assert_eq!(app.lighting_kept_at(), None, "the lights were not kept");
+}
+
+/// A row of Preferences lit by a press of the puck goes out by the timer.
+#[test]
+fn a_lit_row_goes_out_by_the_timer() {
+    let mut app = quiet();
+    update(&mut app, Message::PreferencesOpened);
+    settle(&mut app);
+    app.spacemouse.simulate_press(0);
+    update(&mut app, Message::Frame);
+    assert!(app.puck_button_lit(0), "the press lit no row");
+    settle(&mut app);
+    let due = app.next_due().expect("a lit row set no timer");
+    assert!(due > Instant::now() && due <= Instant::now() + super::super::BUTTON_LIT);
+}
+
+/// A replayed stroke is played a frame line a frame, to its end.
+#[test]
+fn a_replay_is_played_by_frames_to_its_end() {
+    let mut app = quiet();
+    settle(&mut app);
+    let points: Vec<[f32; 2]> = (0..20).map(|step| [380.0 + step as f32 * 2.0, 300.0]).collect();
+    app.begin_replay(super::super::replay::Recording::drag(&points, [SIZE.x, SIZE.y], 2), 0, false);
+    assert_eq!(app.why_frames(), Some(Why::Replay));
+    let frames = settle(&mut app);
+    assert!(frames >= 10, "a replay of ten frame lines took {frames} frames");
+    assert!(!app.replay.wants_frames(), "the replay did not end");
+    assert!(app.unsaved, "the replay laid nothing");
+}
