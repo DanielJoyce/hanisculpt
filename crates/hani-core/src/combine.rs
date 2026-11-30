@@ -33,6 +33,9 @@ use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE};
 use crate::undo::Change;
 use crate::volume::Volume;
 
+#[cfg(test)]
+mod fold_tests;
+
 /// The tag of the file's section that holds the boolean groups.
 pub const TAG: &[u8; 8] = b"HANBOOLS";
 
@@ -144,6 +147,19 @@ impl BoolOp {
     /// was where the two are further apart than `soft` and fills the crease,
     /// or rounds the cut's edge, where they are nearer. `soft` of nought is
     /// the hard join exactly.
+    ///
+    /// **It draws together shapes nearer than `soft`, touching or not.**
+    /// Midway between two shapes `g` apart both values are `g / 2`, and the
+    /// result is `g / 2 - soft / 4` (arithmetic): at 3 voxels, shapes under
+    /// one and a half voxels apart are bridged and shapes up to three apart
+    /// bulge toward each other. Found by the maintainer on 2026-11-29
+    /// (issue 240), "like the other meshes have a force field. Doesn't even
+    /// have to touch", of the insert brush, whose join was soft unless
+    /// asked otherwise; it is one voxel now unless asked (`app/adding.rs`),
+    /// which bridges only shapes under half a voxel apart. A
+    /// join that rounds only where two surfaces cross was built and
+    /// measured, and was not good enough to ship: the history of pull
+    /// request 246 has it, and the ticket filed from it what it found.
     ///
     /// **Where either is past the end of its band the join is hard.** A
     /// field says how far only within the band; past it, it says
@@ -482,9 +498,13 @@ impl Document {
             || self.booleans.states.values().any(|state| state.combines)
     }
 
-    /// One operand's shape at a brick, joined into `tile` by `op`.
-    fn join_operand(&self, id: NodeId, coord: BrickCoord, op: BoolOp, tile: &mut Tile) {
-        let soft = self.bool_state(id).blend_voxels();
+    /// One operand's shape at a brick, joined into `tile` by `op`, as soft
+    /// as `soft`.
+    ///
+    /// A plain folder's rows are joined hard, as the bake collapses them.
+    /// They were joined with each row's own softness while shown, which
+    /// the bake never used.
+    fn join_operand(&self, id: NodeId, coord: BrickCoord, op: BoolOp, soft: f32, tile: &mut Tile) {
         let Some(node) = self.node(id) else {
             return;
         };
@@ -497,7 +517,7 @@ impl Document {
             let mut plain = Tile::Uniform(OUTSIDE);
             for child in self.children_of(id) {
                 if self.node(child).is_some_and(|node| node.visible) {
-                    self.join_operand(child, coord, BoolOp::Add, &mut plain);
+                    self.join_operand(child, coord, BoolOp::Add, 0.0, &mut plain);
                 }
             }
             tile.apply(op, soft, plain.view());
@@ -508,8 +528,10 @@ impl Document {
     /// stand (and from its nested folders' results as last built).
     fn fold_brick(&self, folder: NodeId, coord: BrickCoord) -> Tile {
         let mut tile = Tile::Uniform(OUTSIDE);
-        for (operand, op) in self.operands(folder) {
-            self.join_operand(operand, coord, op, &mut tile);
+        for (index, (operand, op)) in self.operands(folder).into_iter().enumerate() {
+            // The base joins nothing.
+            let soft = if index == 0 { 0.0 } else { self.bool_state(operand).blend_voxels() };
+            self.join_operand(operand, coord, op, soft, &mut tile);
         }
         tile
     }
@@ -571,15 +593,29 @@ impl Document {
             (u8::MAX - depth, folder.0, coord.0.x, coord.0.y, coord.0.z)
         });
         work.dedup();
-        for (_, folder, coord) in work {
-            let tile = self.fold_brick(folder, coord);
+        // A folder at a time, the deepest first, and the bricks of each on
+        // every core: a brick of a result is that brick of each operand and
+        // nothing else. They were worked one at a time.
+        let mut at = 0;
+        while at < work.len() {
+            let folder = work[at].1;
+            let coords: Vec<BrickCoord> = work[at..]
+                .iter()
+                .take_while(|(_, other, _)| *other == folder)
+                .map(|(_, _, coord)| *coord)
+                .collect();
+            at += coords.len();
+            let tiles: Vec<(BrickCoord, Tile)> =
+                coords.par_iter().map(|coord| (*coord, self.fold_brick(folder, *coord))).collect();
             if let Some(result) = self.booleans.results.get_mut(&folder) {
-                match tile.into_brick() {
-                    Some(brick) => result.insert_brick(coord, brick),
-                    None => drop(result.take_brick(coord)),
+                for (coord, tile) in tiles {
+                    match tile.into_brick() {
+                        Some(brick) => result.insert_brick(coord, brick),
+                        None => drop(result.take_brick(coord)),
+                    }
                 }
             }
-            dirty.push((folder, coord));
+            dirty.extend(coords.into_iter().map(|coord| (folder, coord)));
         }
     }
 
@@ -700,6 +736,7 @@ impl Document {
 
         // The base rises out of the folder, and takes the folder's name.
         let name = self.node(folder)?.name.clone();
+        let joined_as = self.bool_state(folder);
         changes.extend(self.ungroup(folder)?);
         let before = self.outline();
         let mut meta = before.iter().find(|meta| meta.id == base)?.clone();
@@ -707,8 +744,15 @@ impl Document {
         self.set_meta(&meta);
         let after = self.outline();
         changes.push(Change::Outline { before, after });
-        // The folder's own state goes with it; a row that combined no longer
-        // is a row.
+        // **And the folder's own row: how it joins the rows above it.** A
+        // folder inside a combining folder is cut, kept or added by its own
+        // chip, softly or not. The base read its own row's instead, the
+        // base's of the inner folder, so a nested folder shown as a cut was
+        // baked as an add: found by the review of pull request 246, 1563
+        // voxels apart for a soft cut, 387 of them in sign. Whether it
+        // combined goes with the folder; a body does not combine.
+        let row = BoolState { combines: false, op: joined_as.op, blend: joined_as.blend };
+        changes.extend(self.set_bool_state(base, row));
         Some(base)
     }
 }
@@ -717,6 +761,14 @@ impl Volume {
     /// `self = op(self, other)` for a cut or a keep, brick by brick, on one
     /// lattice, recording for undo. The colour and the mask are left as
     /// they are: a cut face is bare.
+    ///
+    /// **A soft join is baked as the folder showed it**, to the bit: the
+    /// same [`BoolOp::apply_soft`] at each voxel, and nothing after it. Its
+    /// values are the smooth minimum's, not distances, beside the crease.
+    /// Making them distances again was built and taken out (pull request
+    /// 246, and `docs/BOOLEANS.md`): it either turned the mesher's normals
+    /// at the bake or left the values as they were, and cost several times
+    /// the bake.
     pub(crate) fn combine_from(&mut self, other: &Volume, op: BoolOp, soft: f32) {
         debug_assert!(self.is_recording(), "an unbracketed boolean records nothing");
         let coords: Vec<BrickCoord> = match op {
@@ -992,8 +1044,8 @@ mod tests {
                                 usize::from(baked.sample_voxel(voxel) != big.sample_voxel(voxel));
                             // Beside it the bake is what the folder showed.
                             assert_eq!(
-                                baked.sample_voxel(voxel),
-                                shown_here,
+                                baked.sample_voxel(voxel).to_bits(),
+                                shown_here.to_bits(),
                                 "{op:?} baked beside it at {voxel}"
                             );
                             continue;

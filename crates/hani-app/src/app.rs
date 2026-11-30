@@ -4088,6 +4088,8 @@ mod cut_tests;
 #[cfg(test)]
 mod import_tests;
 #[cfg(test)]
+mod join_tests;
+#[cfg(test)]
 mod prompt_tests;
 #[cfg(test)]
 mod saving_tests;
