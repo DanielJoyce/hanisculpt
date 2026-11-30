@@ -98,9 +98,10 @@ implied:
   cutting can be seen, picked and sculpted: reddened for a cut, bluer for a
   keep (`hani_gpu::tint`).
 - The result follows its rows as they change, a brick at a time: every body
-  shares one lattice, so each operation is a pointwise `min` or `max` of two
+  shares one lattice, so a hard join is a pointwise `min` or `max` of two
   fields and a brick of the result depends on that brick of each row and
-  nothing else. A stroke on a row, or a row moved with the gizmo, shows in
+  nothing else; a soft join reads the bricks round it too (see *Soft
+  joins*). A stroke on a row, or a row moved with the gizmo, shows in
   the result as it lands. A change to the arrangement (a chip, a row moved
   in the list, an eye, an undo) builds every result again, on every core.
 
@@ -128,8 +129,57 @@ saved; they are built again on load.
 
 `min(a, b)` for an add, `max(a, -b)` for a cut, `max(a, b)` for a keep, on
 distances held in the narrow band. The cut and the keep are exact only near
-the surface they make, which is all the band holds anywhere. The joins are
-hard: there is no blend between rows.
+the surface they make, which is all the band holds anywhere.
+
+## Soft joins
+
+A row's soft join rounds the crease where its surface meets the surface of
+the rows above, from none to three voxels wide, and changes nothing else.
+The code is `hani_core::combine` and `combine/contact.rs`.
+
+- **Only where the two meet.** The softening is the polynomial smooth
+  minimum (a smooth maximum for a cut and a keep), scaled by a weight that
+  is full within `soft + 1` voxels of a place where the two surfaces meet
+  and fades smoothly to nothing by `2 soft + 1`. A voxel is a place where
+  they meet when its distances to the two surfaces add up to less than a
+  voxel. That sum is never less than the distance between the surfaces, so
+  two shapes a voxel or more apart are joined as a hard join joins them,
+  to the bit.
+- **Why it has to know where.** Until issue 240 the smooth minimum acted
+  wherever the two values were within `soft` of each other, touching or
+  not: two shapes a voxel apart were bridged, and shapes up to three apart
+  bulged toward each other. Found by the maintainer: "like the other
+  meshes have a force field. Doesn't even have to touch." No rule that
+  reads only the two values at a voxel can tell those apart: a point `d`
+  from both surfaces on the bisector of a crease has the same two values
+  as the point midway between two shapes `2 d` apart, and only the first
+  is to be rounded.
+- **How it comes in.** A shape brought up to another is joined as it comes
+  within the last voxel. A place where they meet counts for nothing at a
+  sum of one voxel and fully at half a voxel, growing smoothly between.
+  Measured on two balls of 3 and 2 mm at a 0.5 mm voxel and a 3 voxel join
+  (`how_the_join_comes_in`): the first new solid is at a gap of 0.85 of a
+  voxel, the neck is half a voxel thick by a gap of 0.6, and at the touch
+  the join reaches 0.69 of a voxel out from where the two surfaces were.
+- **Past the band.** Where either field is at the end of its band (it says
+  "at least this far", not how far) the join is hard.
+- **A distance again.** A smooth minimum leaves values lowered where no
+  surface is, and gradients off one. Each voxel the softening moved is
+  given its distance to the surface the join made, by the narrow band
+  redistance (`redistance::redistance_free`) over the brick and four voxels
+  round it: all of it where the softening moved the voxel a tenth of a
+  voxel or more, that share of it where less. No sign changes, so the
+  surface is the softened join's. Where a neck first forms between two
+  shapes the distances beside it change at once, as distances do; the
+  signs, and so the surface, do not.
+- **What is shown is what is baked.** A brick of a soft join reads both
+  fields eleven voxels round it (the weight's reach and the solve's
+  margin), the same way whether the folder is drawn or baked, so the bake
+  leaves what was drawn, to the bit. A change to a row is worked out again
+  in the bricks beside the one it changed.
+- A plain folder among the operands is the hard union of its rows, as the
+  bake has always collapsed it. It was joined with each row's own softness
+  while drawn.
 
 ## Moving a folder
 

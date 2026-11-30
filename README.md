@@ -435,7 +435,8 @@ true of it too, and what it adds is this.
   one solid, read top to bottom: the first the base, each after it added,
   cut or kept by the chip on its row, a nested folder a bracket. The result
   is drawn live, the rows that cut drawn see-through while you work on them,
-  a chip on the folder brings up the soft join of each of its rows, and
+  a chip on the folder brings up the soft join of each of its rows (which
+  rounds where the rows meet and nowhere else), and
   *Bake* collapses the folder into one body. See
   [`docs/BOOLEANS.md`](docs/BOOLEANS.md).
 - **Shell and extract.** *Shell* in FORM hollows a body to a wall of the
@@ -640,7 +641,9 @@ true of it too, and what it adds is this.
   another brush; in Transform it is a body of its own. Ctrl or Alt takes
   the shape out, at once: a socket, a groove. *Soft join* is the fillet
   where it meets the body, from none to three voxels wide, and leaves the
-  rest of the body exactly as it was.
+  rest of the body exactly as it was: it rounds only where two surfaces
+  meet, so a shape set down beside another that it does not touch is not
+  drawn toward it.
   They are brushes on the palette like the rest, and one you set up
   yourself can be kept under a name.
 - **Insert brushes.** An insert brush is a set of models with one in

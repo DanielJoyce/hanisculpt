@@ -120,8 +120,9 @@ as `((Body 1 − Hole) + Boss)`.
 
 The chip beside it, a rounded corner, brings up **Soft joins** at the top of
 the Inspector: a number for each row that joins, which rounds where it
-meets the rows above, from none to three voxels. Press the chip again to
-put them away.
+meets the rows above, from none to three voxels. It rounds only where the
+surfaces meet: a row that does not touch the rows above, a voxel or more
+off, is joined as with none. Press the chip again to put them away.
 
 With the Transform tool up, press a folder's row to move, turn or scale
 everything in it at once with the gizmo; press a body's row to go back to

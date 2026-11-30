@@ -1272,6 +1272,42 @@ The charts drawn on the final tree match round two's to the pixel
 (`balls`, `flats`, `folds` and `thin`: 0 pixels differ, by ImageMagick's
 `compare -metric AE`).
 
+### A soft join that rounds only where two meet (2026-11-29, issue 240)
+
+A soft join now reads the bricks round each brick it works out: where the
+two surfaces meet within eleven voxels of it, and a solve for distances
+over the voxels it softened (`combine/contact.rs`). Timed with
+`cargo run --release -p hani-core --example join_costs`, which is written
+against the public interface so that the same file ran on `origin/main`
+before the change: the default model's ball (30 mm at 0.25 mm) and a 4 mm
+ball half sunk into it, in a folder that combines them, as the insert
+brush in Sculpt leaves it. The median of five each, three runs of each tree
+taken in turn; the machine is the maintainer's i7-10850H (12 threads),
+shared with three other agents' builds, load average 17 to 24 throughout,
+so the spread between runs is wide. The middle run of the three:
+
+| | Before | After |
+|---|---|---|
+| Hard join: brought up to date after the ball is moved | 11.4 ms | 0.6 ms |
+| Soft join, 3 voxels: built again from nothing | 28.6 ms | 36.2 ms |
+| Soft join: brought up to date after the ball is moved | 19.1 ms | 25.6 ms |
+| Soft join: baked | 4.2 ms | 15.1 ms |
+
+Across the three runs the soft join's update after a move was 18 to 22 ms
+before and 26 to 37 after, and the bake 4 to 7 before and 15 to 26 after.
+
+- **The update after a move** is what the gizmo's release costs a folder
+  (the fold is not worked out while the handle is held: the part is drawn
+  through the drag's map). It is the ball's bricks and, now, the bricks
+  round them, each worked out from a window of both fields eleven voxels
+  round it.
+- **The hard join got faster** as a side effect: the bricks a change
+  touches are now worked out on every core, where they were one at a time.
+- **The bake** works out every brick of the ball before writing any, as
+  the folder does, so that what is baked is what was shown.
+- What it does to a stroke on a row under a folder with a soft join, which
+  now refolds the bricks round each dab's, was not measured.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine
