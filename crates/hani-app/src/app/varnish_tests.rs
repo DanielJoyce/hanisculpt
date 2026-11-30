@@ -204,7 +204,9 @@ fn an_old_racks_varnish_reads_as_a_varnish() {
                 paint = wash\tF0F0F0\tArmy_Painter\tAnti-Shine Matt Varnish\n\
                 paint = paint\tE5E5E5\t\tGloss Varnish\n\
                 paint = paint\tE5E5E5\tAKRC\tGloss Varnosh\n\
-                paint = varnish\tFFFFFF\t\tMy Matt Varnish\n";
+                paint = varnish\tFFFFFF\t\tMy Matt Varnish\n\
+                paint = paint\tFFFFFF\tTamiya\tClear\n\
+                paint = paint\tFFFFFF\tRevell\tClear\n";
     let rack = super::rack::Rack::from_text(text).expect("a rack");
     let kinds: Vec<(Kind, Finish)> =
         rack.paints.iter().map(|paint| (paint.kind, paint.varnish())).collect();
@@ -216,6 +218,12 @@ fn an_old_racks_varnish_reads_as_a_varnish() {
             (Kind::Paint, Finish::Matte),
             (Kind::Paint, Finish::Matte),
             (Kind::Varnish, Finish::Matte),
+            // Tamiya's three Clears are all gloss.
+            (Kind::Varnish, Finish::Gloss),
+            // Revell's two, one gloss and one matt, alike in brand, name and
+            // colour: the finish its name gives, satin, and not the first
+            // found (found in review: the matt one read as gloss).
+            (Kind::Varnish, Finish::Satin),
         ]
     );
     let written = rack.to_text();
@@ -319,4 +327,176 @@ fn a_second_varnish_goes_on_the_plainly_named_layer() {
     let (blend, name, _) = active_layer(&app);
     assert_eq!((blend, name.as_str()), (Blend::Varnish, "Varnish"));
     assert_eq!(app.painting.coats.varnish, Finish::Matte);
+}
+
+/// Every layer's name, blend, and the paint on it.
+fn every_layer(app: &Hani) -> Vec<(String, Blend, Vec<Rgba>)> {
+    let volume = app.doc.active_volume();
+    let coords: Vec<_> = volume.brick_coords().collect();
+    volume
+        .layer_stack()
+        .into_iter()
+        .map(|(meta, field)| {
+            let mut paint = Vec::new();
+            for coord in &coords {
+                let origin = coord.origin();
+                for index in 0..32 * 32 * 32 {
+                    let cell = origin + IVec3::new(index % 32, (index / 32) % 32, index / 1024);
+                    let rgba = field.at(cell);
+                    if rgba != BARE {
+                        paint.push(rgba);
+                    }
+                }
+            }
+            (meta.name, meta.blend, paint)
+        })
+        .collect()
+}
+
+/// A dab of the built-in Hazard stamp across the middle of the view.
+fn stamp_hazard(app: &mut Hani) {
+    use crate::message::{DecalMessage, DecalPick, PointerButton, PointerEvent};
+    use hani_core::paint::decal::BuiltInPicture;
+    update(app, Message::PaintTouchChosen(PaintTouch::Decal));
+    update(app, Message::Decal(DecalMessage::Chosen(DecalPick::BuiltIn(BuiltInPicture::Hazard))));
+    assert!(app.painting.decal.as_stamp, "the Hazard picture is a stamp");
+    let pressed =
+        PointerEvent::Pressed { button: PointerButton::Left, position: CENTRE, size: SIZE };
+    update(app, Message::Pointer(pressed));
+    let to = Vector { x: CENTRE.x + 40.0, y: CENTRE.y };
+    update(app, Message::Pointer(PointerEvent::Moved { position: to, size: SIZE }));
+    update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
+}
+
+/// Found in review: a gloss varnish taken up, then the Decal touch and
+/// the Hazard stamp, laid 2,398 voxels of [3, 0, 0], the gloss's code, as
+/// a near-black colour on a new layer "Decal: Hazard": the stamp took what
+/// a stroke on the Varnish layer lays and laid it as paint. With the
+/// varnish in hand a stamp now lays the finish in the stamp's shape on the
+/// Varnish layer, a gloss stencil, and makes no layer; no code is laid as
+/// a colour anywhere.
+#[test]
+fn a_stamp_with_a_varnish_in_hand_stamps_the_finish_on_its_layer() {
+    let mut app = varnish_in_hand();
+    let layers = every_layer(&app).len();
+    stamp_hazard(&mut app);
+    assert!(app.lays_a_finish(), "what is in hand no longer says varnish");
+    let stack = every_layer(&app);
+    assert_eq!(
+        stack.len(),
+        layers,
+        "a layer was made: {:?}",
+        stack.iter().map(|l| &l.0).collect::<Vec<_>>()
+    );
+    let (_, blend, paint) = stack.last().expect("the varnish's layer");
+    assert_eq!(*blend, Blend::Varnish);
+    assert!(!paint.is_empty(), "the stamp laid no finish");
+    assert!(paint.iter().all(|rgba| rgba[..3] == [Finish::Gloss.code(), 0, 0]));
+    for (name, blend, paint) in &stack {
+        if *blend != Blend::Varnish {
+            assert!(
+                paint.iter().all(|rgba| rgba[..3] != [Finish::Gloss.code(), 0, 0]),
+                "{name} holds the gloss's code as a colour"
+            );
+        }
+    }
+}
+
+/// A paint of the rack taken up in the Decal touch, over the Varnish layer
+/// a varnish left active: the stamp is that paint, on a decal layer of its
+/// own, and no code is laid as a colour.
+#[test]
+fn a_stamp_after_a_paint_is_that_paint_on_a_decal_layer() {
+    let mut app = varnish_in_hand();
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Decal));
+    let blue = paint_index::index()
+        .iter()
+        .position(|paint| paint.kind == Kind::Paint && paint.rgb[2] > 150 && paint.rgb[0] < 60)
+        .expect("a blue paint");
+    update(&mut app, Message::Rack(RackMessage::Added(blue)));
+    let at = app.painting.rack.rack().paints.len() - 1;
+    update(&mut app, Message::Rack(RackMessage::Picked(at)));
+    let colour = app.painting.colour;
+    assert!(!app.lays_a_finish(), "a paint in hand still says varnish");
+    stamp_hazard(&mut app);
+    let stack = every_layer(&app);
+    let (name, blend, paint) = stack.last().expect("a layer");
+    assert_eq!((name.as_str(), *blend), ("Decal: Hazard", Blend::Normal));
+    assert!(!paint.is_empty() && paint.iter().all(|rgba| rgba[..3] == colour), "{name}");
+    for (name, blend, paint) in &stack {
+        if *blend != Blend::Varnish {
+            assert!(paint.iter().all(|rgba| rgba[..3] != [Finish::Gloss.code(), 0, 0]), "{name}");
+        }
+    }
+}
+
+/// The eyedropper on a Varnish layer takes the colour seen, which a
+/// varnish does not change, and never the finish's code.
+#[test]
+fn the_eyedropper_over_a_varnish_takes_the_colour_under_it() {
+    let mut app = varnish_in_hand();
+    press(&mut app, CENTRE);
+    release(&mut app);
+    update(&mut app, Message::Painting(crate::message::PaintingMessage::PickArmed));
+    press(&mut app, CENTRE);
+    release(&mut app);
+    assert_eq!(app.painting.colour, [170, 40, 35]);
+    assert_eq!(active_layer(&app).0, Blend::Normal);
+}
+
+/// Found in review: with the eraser on a paint layer, a matte varnish taken
+/// up and then Paint chosen left the layer Normal and the strokes laid the
+/// old red, while the status line said the varnish was in hand. A varnish
+/// taken up while erasing is now in hand when Paint is chosen, as a colour
+/// is: Paint makes a Varnish layer and a stroke lays the matte. And a
+/// colour taken up while erasing on a Varnish layer goes on a paint layer
+/// when Paint is chosen.
+#[test]
+fn a_varnish_taken_up_while_erasing_is_in_hand_for_paint() {
+    use crate::message::{PaintMode, PaintingMessage};
+    let mut app = varnish_in_hand();
+    press(&mut app, CENTRE);
+    release(&mut app);
+    update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
+    update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Erase)));
+    let red = laid(&app);
+    let matte = paint_index::index()
+        .iter()
+        .position(|paint| paint.brand == "AKRC" && paint.name == "Flat Varnish")
+        .expect("AK's flat varnish");
+    update(&mut app, Message::Rack(RackMessage::Tried(matte)));
+    update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Paint)));
+    let (blend, name, _) = active_layer(&app);
+    assert_eq!((blend, name.as_str()), (Blend::Varnish, "Varnish"), "{}", app.status);
+    assert!(app.lays_a_finish());
+    assert_eq!(app.painting.coats.varnish, Finish::Matte);
+    press(&mut app, CENTRE);
+    release(&mut app);
+    assert!(laid(&app).iter().all(|rgba| rgba[..3] == [Finish::Matte.code(), 0, 0]));
+    update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
+    assert_eq!(laid(&app), red, "a stroke laid on the red");
+
+    // A colour, while erasing on a Varnish layer, then Paint.
+    let top = app.doc.active_volume().layers().len() - 1;
+    update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(top)));
+    update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Erase)));
+    update(&mut app, Message::Painting(PaintingMessage::Colour([10, 120, 40])));
+    update(&mut app, Message::Painting(PaintingMessage::Mode(PaintMode::Paint)));
+    assert_eq!(active_layer(&app).0, Blend::Normal, "the colour went on the varnish");
+    assert!(!app.lays_a_finish());
+}
+
+/// A refused merge says why and writes no undo entry: a varnish merged down
+/// onto the red it lies over.
+#[test]
+fn a_refused_merge_says_why_and_writes_no_undo() {
+    let mut app = varnish_in_hand();
+    press(&mut app, CENTRE);
+    release(&mut app);
+    let revision = app.history.revision();
+    let len = app.doc.active_volume().layers().len();
+    update(&mut app, Message::Layers(crate::message::LayersMessage::MergedDown(len - 1)));
+    assert_eq!(app.history.revision(), revision, "a refused merge wrote an undo entry");
+    assert_eq!(app.doc.active_volume().layers().len(), len);
+    assert!(app.status.contains("varnish"), "{}", app.status);
 }

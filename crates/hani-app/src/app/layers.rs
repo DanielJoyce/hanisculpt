@@ -96,6 +96,7 @@ impl Hani {
         let metas = self.doc.active_volume().layers().metas();
         let len = metas.len();
         let meta_of = |index: usize| metas.get(index).cloned();
+        let was = (self.doc.active_volume().layers().active_id(), self.on_a_varnish_layer());
         let mut gesture = None;
         let status: Option<String> = {
             let volume = self.doc.active_volume_mut();
@@ -115,8 +116,11 @@ impl Hani {
                 }
                 LayersMessage::Chosen(index) => {
                     // Not an edit: which layer is active is where the brush
-                    // goes, as which body is active is.
+                    // goes, as which body is active is. A Varnish layer
+                    // chosen puts the varnish in hand, its finish COATS'.
+                    let varnish = meta_of(index).is_some_and(|meta| meta.blend == Blend::Varnish);
                     volume.set_active_layer(index);
+                    self.painting.varnish = varnish;
                     return;
                 }
                 LayersMessage::Shown(index) => {
@@ -188,6 +192,18 @@ impl Hani {
                                     .to_string();
                             return;
                         }
+                        Err(MergeRefused::PastTheMetal) => {
+                            self.status =
+                                "the layer lies past the metal under it: merged, it would be metal \
+                                 there"
+                                    .to_string();
+                            return;
+                        }
+                        Err(MergeRefused::Hidden) => {
+                            self.status =
+                                "a hidden layer does not merge: show it first".to_string();
+                            return;
+                        }
                     }
                 }
                 LayersMessage::Deleted(index) => {
@@ -223,6 +239,14 @@ impl Hani {
         self.remesh_dirty();
         if let Some(status) = status {
             self.status = status;
+        }
+        // Another layer made active by hand, or the active one made or
+        // unmade a Varnish layer: a varnish is in hand on a Varnish layer
+        // and not on any other. A setting of the same layer changes nothing
+        // (a varnish taken up while erasing stays in hand).
+        let now = (self.doc.active_volume().layers().active_id(), self.on_a_varnish_layer());
+        if now != was {
+            self.painting.varnish = now.1;
         }
     }
 
@@ -279,10 +303,16 @@ impl Hani {
     pub(super) fn suit_the_layer_to_the_brush(&mut self, name: Option<&str>, metal: Option<Metal>) {
         let Some(blend) = self.blend_in_hand() else { return };
         // A stroke on a Varnish layer lays its finish and not a colour
-        // (`app/coats.rs`): a brush that covers leaves it be.
+        // (`app/coats.rs`): a brush that covers leaves it be while the
+        // varnish is in hand, and leaves it for a colour's layer when a
+        // colour is (a colour chosen while erasing, then Paint).
         let layers = self.doc.active_volume().layers();
         let on = layers.metas().get(layers.active()).map(|meta| meta.blend);
-        if blend == Blend::Normal && on == Some(Blend::Varnish) && metal.is_none() {
+        if blend == Blend::Normal
+            && on == Some(Blend::Varnish)
+            && metal.is_none()
+            && self.painting.varnish
+        {
             return;
         }
         self.suit_the_layer(name.unwrap_or(blend.label()), blend, metal);
@@ -300,9 +330,28 @@ impl Hani {
     /// hand: the active layer is a Varnish layer and the brush is not
     /// erasing. What the colour in hand shows ([`Hani::colour_picker`]).
     pub(super) fn lays_a_finish(&self) -> bool {
-        let layers = self.doc.active_volume().layers();
+        // In the Decal touch a stamp is laid in the colour in hand, unless
+        // the varnish is in hand (`app/decal.rs`).
+        let decal = self.touch.kind == crate::message::PaintTouch::Decal;
         self.painting.mode != crate::message::PaintMode::Erase
-            && layers.metas().get(layers.active()).is_some_and(|meta| meta.blend == Blend::Varnish)
+            && self.on_a_varnish_layer()
+            && (!decal || self.painting.varnish)
+    }
+
+    /// Whether the active layer is a Varnish layer.
+    pub(super) fn on_a_varnish_layer(&self) -> bool {
+        let layers = self.doc.active_volume().layers();
+        layers.metas().get(layers.active()).is_some_and(|meta| meta.blend == Blend::Varnish)
+    }
+
+    /// After a way of painting or a touch is chosen: a varnish in hand is
+    /// left when the layer it went to is not a Varnish layer (a glaze, a
+    /// wash's or a contrast's touch, each wanting a layer of its own and a
+    /// colour), and kept while erasing, which asks no layer.
+    pub(super) fn varnish_left_or_kept(&mut self) {
+        if self.painting.mode != crate::message::PaintMode::Erase && !self.on_a_varnish_layer() {
+            self.painting.varnish = false;
+        }
     }
 
     /// A colour chosen by any road (its hex, its channels, a swatch, the
@@ -311,7 +360,8 @@ impl Hani {
     /// of the rack does. Found in review of issue 240: after a varnish,
     /// the colour in hand showed a colour and strokes laid the varnish.
     pub(super) fn colour_taken(&mut self) {
-        if !self.lays_a_finish() {
+        self.painting.varnish = false;
+        if self.painting.mode == crate::message::PaintMode::Erase || !self.on_a_varnish_layer() {
             return;
         }
         if let Some(blend) = self.blend_in_hand() {

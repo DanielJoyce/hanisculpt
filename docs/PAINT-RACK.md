@@ -1843,6 +1843,73 @@ found these, each put right on the same branch:
   second on the figure on this loaded machine: what is left is the
   colour and the finish put together for every voxel of the band, once.
 
+**After the second review (2026-11-29).** Five more, put right:
+
+- *A decal stamp after a varnish laid near-black paint.* The stamp took
+  its pigment on the press from what a stroke on the active layer lays,
+  which on a Varnish layer is the finish's code, and laid it as a colour
+  on a new Normal layer "Decal: Hazard" (2,398 voxels of `[3, 0, 0]`, the
+  reviewer's run). Older than this work, but the rack is now the ordinary
+  road onto a Varnish layer. Chosen: with a varnish in hand on its Varnish
+  layer, a stamp lays the finish in its shape on that layer, a gloss
+  stencil on a matte model, and makes no layer; it is drawn pale while
+  dragged. With a paint in hand a stamp is that paint on a decal layer, as
+  before. A Varnish layer is never taken as a decal layer. Looked through
+  for any other road that laid a finish's code as a colour: a stroke, a
+  fill, the airbrush and a coat of the body each read the pigment as they
+  lay and lay on the active layer, so on a Varnish layer they lay the
+  finish there; the eyedropper reads what is seen, which a varnish leaves
+  as it was; a decal's slots take their paints from the rack, and a
+  varnish is not taken up in the Decal touch. The stamp was the one.
+- *Paint feathered onto bare pewter under a varnish was darker than
+  either side.* The surface was blended field by field before it was lit,
+  and the coat then cut the metal's reflection by the paint's share as
+  well as its own. Now each part is finished on its own, and over a
+  material that reflects or is metal the two parts are lit apart and the
+  light mixed (`painted_shade`, in the shader and the Rust twin line for
+  line); over the clay and the others that reflect nothing the fields
+  still blend, which lights the same at one shading. Red over pewter, the
+  Rust twin, mean lightness at coverage 0, 0.3, 0.8 and 1: no coat 106.1,
+  93.2, 61.4, 32.6 (was 106.2, 80.2, 42.7, 32.6); matte 105.2, 92.3,
+  60.5, 32.2 (was 105.3, 56.3, 27.9, 32.1); satin 106.1, 93.4, 62.2, 35.2;
+  gloss 102.1, 91.2, 64.2, 42.5. Offscreen on the GTX 1650 Ti every pixel
+  is the twin's within 3 levels but at most 144 of 66,737 under gloss, and
+  pewter at 0, 77, 204 and 255 of coverage reads 114.0, 99.8, 65.2, 34.0
+  under matte. A property over coverage, colour, material and finish
+  holds the mean light to its ends and its order to a twentieth of a
+  level; the mean lightness of sRGB colours is not held, since from grey
+  clay to a saturated green with no finish at all it steps past an end by
+  two levels, as it did before (that path did not change). The cost: a
+  pixel partly painted over pewter, polystyrene, green stuff or resin is
+  shaded twice; worked out, not measured.
+- *A varnish taken up while erasing was dropped* when Paint was chosen.
+  The varnish in hand is now kept (`PaintingState::varnish`): set by a
+  varnish of the rack, by COATS' varnish and by choosing a Varnish layer;
+  left by any colour chosen, a paint of the rack, a glaze, a wash's or a
+  contrast's touch, or another layer made active. Paint with it in hand
+  makes a Varnish layer; a colour chosen while erasing on a Varnish layer
+  goes on a paint layer when Paint is chosen.
+- *Merge down refused what main merged rightly.* A plain tint (Multiply,
+  Screen, Glaze, Wash, Contrast) over a metal or a chrome merges into that
+  metal, as on main: the metal seen through a tint. Refused where the tint
+  lies past the metal, which would make plain paint metal there. Covering
+  paint over a metal, a metal over plain, chrome over a metal and a metal
+  over chrome, both with paint seen, are refused. A layer empty or at no
+  opacity holds nothing seen, and the merged layer takes the other's
+  finish. A hidden layer is refused: a merge keeps what is seen, and on
+  main threw a hidden layer's paint away. A test over every pair of blend
+  and finish: 168 merge, 193 are refused, each as the rule written apart
+  in the test says.
+- *The finish by a varnish's name.* The application's rule had no
+  semi-gloss rule ("Semi-gloss Varnish" gloss, where the script gave
+  satin; "Semimatt" matte against satin). One rule now, the script's in
+  its order, tested on a table of names worked out by running the script,
+  and on every varnish of the index whose finish no override sets.
+  Revell's two Email Color Clears share a brand, a name and a colour, one
+  gloss and one matt, so an old rack's line cannot tell them apart: such a
+  paint is read as a varnish of the finish its name gives (satin), not the
+  first found, and the help page says to choose its finish.
+
 
 ## 9. Where it goes in the window
 

@@ -59,7 +59,8 @@ else: the colour, the metal of a metallic and its flakes stay as they were.
 A matte varnish over a metallic, or over a bare metal such as pewter,
 dulls its highlight and keeps its colour, as it does on a model; a gloss
 one keeps it sharp. A gloss over a shining material is no duller than the
-material bare.
+material bare. Paint feathered onto a bare metal, varnished or not, is lit
+between the metal and the paint, by how much paint there is.
 
 A varnish goes on in either of two ways, and each lays the same thing, a
 Varnish layer:
@@ -76,7 +77,16 @@ Varnish layer:
   varnishes the whole body the same. Choosing a colour after it (its hex,
   its channels, a swatch, *Pick from model*, or a paint of the rack) goes
   back to a paint layer. A varnish taken up while erasing changes no
-  layer, as no paint taken up does.
+  layer, as no paint taken up does, and is in hand when *Paint* is chosen.
+  Choosing a Varnish layer in LAYERS puts its varnish in hand too.
+
+With a varnish in hand on its Varnish layer, the *Decal* touch's stamps
+stamp the varnish's finish in the stamp's shape on that layer, as a gloss
+stencil goes on a matte model; it is drawn pale while it is dragged. With
+a paint in hand, a stamp is that paint on a decal layer of its own. A
+decal's picture goes on in its own colours, on a decal layer, whatever is
+in hand. A varnish is not taken up in the *Decal* touch, having no colour
+for a decal's slot.
 
 A varnish's picture on the rack is a slate grey ball varnished with it: a
 gloss one glossy, a matte one flat.
@@ -87,7 +97,10 @@ varnish it is, and written as one the next time the rack is kept. A paint
 you made yourself and named a varnish stays what you made it: open it in
 the paint card and choose *Varnish*. Paint already laid on a model by such a
 "varnish" is white paint on its layer (usually a layer named for the
-varnish); delete or hide that layer, and varnish again.
+varnish); delete or hide that layer, and varnish again. Revell's Email
+Color Clear comes in gloss and in matt under one name and one colour, and
+an old rack cannot say which it held: it is read as a satin varnish.
+Choose its finish in the paint card.
 
 ## Flattening layers
 
@@ -105,9 +118,23 @@ A stack with no metal and no paint over a varnish flattens to the one
 layer and its varnishes, as it always has. A flatten that would need more
 layers than a body holds is refused, and the status line says so.
 
-*Merge down* puts two layers into one, and a layer holds one finish: a
-plain layer, a metal one and a chrome one, both with paint, do not merge,
-nor does a varnish with anything; the status line says so.
+*Merge down* puts a layer into the one under it, and a layer holds one
+finish: plain, metal (a metallic's flakes) or chrome. With both holding
+paint that is seen:
+
+| Under | Over it | Merged |
+|---|---|---|
+| any finish | the same finish, any blend | one layer of that finish |
+| metal or chrome | plain paint of a tint: Multiply, Screen, Glaze, Wash or Contrast | the metal, seen through the tint: a layer of that metal. Refused where the tint lies past the metal, which would make it metal there |
+| metal or chrome | plain Normal paint, which covers | refused |
+| plain | metal or chrome | refused |
+| metal | chrome, or chrome under metal | refused |
+| any | a varnish, or a varnish under anything | refused: a varnish holds a finish and no colour |
+
+A layer with no paint, or at no opacity, holds nothing seen: the merged
+layer takes the other's finish. A hidden layer is refused, since a merge
+keeps what is seen and would throw its paint away: show it first. Each
+refusal leaves the layers as they were and says why on the status line.
 
 What a flatten does not keep: a wash's, a contrast's or a glaze's pooling.
 They are put together as if the surface were flat, their colour and how

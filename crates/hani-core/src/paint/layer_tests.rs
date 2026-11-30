@@ -951,3 +951,136 @@ fn a_flatten_past_the_limit_is_refused_and_drops_nothing() {
         assert!(same(field, was), "a refused flatten changed a layer's paint");
     }
 }
+
+/// What a merge down of two layers that both hold paint gives, by their
+/// finishes and blends, as the help page says it: the merged layer's
+/// metal and chrome, or why it is refused. Written out apart from
+/// `Layers::merge_down`, which the test holds to it.
+fn merge_rule(
+    lower: (Blend, bool, bool),
+    upper: (Blend, bool, bool),
+) -> Result<(bool, bool), super::layers::MergeRefused> {
+    use super::layers::MergeRefused;
+    let finish = |(_, metal, chrome): (Blend, bool, bool)| (metal, metal && chrome);
+    if lower.0 == Blend::Varnish || upper.0 == Blend::Varnish {
+        return Err(MergeRefused::Varnish);
+    }
+    if finish(lower) == finish(upper) {
+        return Ok(finish(lower));
+    }
+    // A plain tint onto a metal or a chrome: the metal through the tint.
+    if !upper.1 && upper.0 != Blend::Normal && lower.1 {
+        return Ok(finish(lower));
+    }
+    Err(MergeRefused::Finishes)
+}
+
+/// Found in review: the first round's merge refused every pair of finishes
+/// that differ, and so refused what main merged rightly, a glaze or a wash
+/// over a metal, which is the metal seen through a tint. Over every pair
+/// of finish (plain, metal, chrome) and blend, both holding paint where
+/// the other does: the merged layer's finish, or the refusal, is the
+/// rule's; a refused merge leaves the stack as it was.
+#[test]
+fn a_merge_down_over_every_pair_of_finish_and_blend_is_the_rules() {
+    let finishes = [(false, false), (true, false), (true, true)];
+    let mut merged = 0;
+    let mut refused = 0;
+    for lower_blend in Blend::ALL {
+        for upper_blend in Blend::ALL {
+            for (lower_metal, lower_chrome) in finishes {
+                for (upper_metal, upper_chrome) in finishes {
+                    // A varnish layer is never metal.
+                    if (lower_blend == Blend::Varnish && lower_metal)
+                        || (upper_blend == Blend::Varnish && upper_metal)
+                    {
+                        continue;
+                    }
+                    let lower = (lower_blend, lower_metal, lower_chrome);
+                    let upper = (upper_blend, upper_metal, upper_chrome);
+                    let mut volume = ball();
+                    let meta = volume.layers().metas()[0].clone();
+                    let set = LayerMeta {
+                        blend: lower_blend,
+                        metal: lower_metal,
+                        chrome: lower_chrome,
+                        ..meta
+                    };
+                    volume.set_layer_meta(0, set);
+                    coat(&mut volume, [200, 160, 40, 255]);
+                    volume.add_layer("Upper", upper_blend).expect("room");
+                    let meta = volume.layers().metas()[1].clone();
+                    let set = LayerMeta { metal: upper_metal, chrome: upper_chrome, ..meta };
+                    volume.set_layer_meta(1, set);
+                    coat(&mut volume, [3, 40, 120, 160]);
+                    let before = volume.layers().metas();
+                    let got = volume.merge_layer_down(1);
+                    match merge_rule(lower, upper) {
+                        Ok((metal, chrome)) => {
+                            assert_eq!(got, Ok(()), "{lower:?} under {upper:?}");
+                            let after = &volume.layers().metas()[0];
+                            let finish = (after.metal, after.chrome);
+                            assert_eq!(finish, (metal, chrome), "{lower:?} under {upper:?}");
+                            merged += 1;
+                        }
+                        Err(why) => {
+                            assert_eq!(got, Err(why), "{lower:?} under {upper:?}");
+                            assert_eq!(
+                                volume.layers().metas(),
+                                before,
+                                "a refused merge changed it"
+                            );
+                            refused += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("{merged} pairs merge and {refused} are refused");
+    assert!(merged > 0 && refused > 0);
+}
+
+/// A tint over a metal merges onto it only where the metal is: past it,
+/// the merged layer would be metal where the tint lay over bare clay. A
+/// hidden layer does not merge, a merge keeping what is seen and so
+/// throwing its paint away; at no opacity, a layer holds nothing seen,
+/// and the merged layer takes the other's finish.
+#[test]
+fn a_tint_past_its_metal_and_a_hidden_layer_do_not_merge() {
+    use super::layers::MergeRefused;
+    let metal_under = |tint_from: i32| {
+        let mut volume = ball();
+        let meta = volume.layers().metas()[0].clone();
+        volume.set_layer_meta(0, LayerMeta { metal: true, ..meta });
+        let gold = |_, _, _, _| [200, 160, 40, 255];
+        volume.edit_paint(IVec3::new(0, -20, -20), IVec3::splat(20), gold);
+        volume.add_layer("Glaze", Blend::Glaze).expect("room");
+        let blue = |_, _, _, _| [20, 40, 210, 128];
+        volume.edit_paint(IVec3::new(tint_from, -20, -20), IVec3::splat(20), blue);
+        volume
+    };
+    let mut within = metal_under(4);
+    assert_eq!(within.merge_layer_down(1), Ok(()));
+    assert!(within.layers().metas()[0].metal);
+    let mut past = metal_under(-20);
+    assert_eq!(past.merge_layer_down(1), Err(MergeRefused::PastTheMetal));
+    assert_eq!(past.layers().len(), 2);
+
+    let mut hidden = metal_under(4);
+    let meta = hidden.layers().metas()[1].clone();
+    hidden.set_layer_meta(1, LayerMeta { visible: false, ..meta });
+    assert_eq!(hidden.merge_layer_down(1), Err(MergeRefused::Hidden));
+    assert_eq!(hidden.layers().len(), 2, "a hidden layer's paint was thrown away");
+
+    // A metal at no opacity over plain paint: nothing of it is seen, and
+    // the merged layer is plain.
+    let mut volume = ball();
+    coat(&mut volume, RED);
+    volume.add_layer("Gold", Blend::Normal).expect("room");
+    let meta = volume.layers().metas()[1].clone();
+    volume.set_layer_meta(1, LayerMeta { metal: true, opacity: 0.0, ..meta });
+    coat(&mut volume, [200, 160, 40, 255]);
+    assert_eq!(volume.merge_layer_down(1), Ok(()));
+    assert!(!volume.layers().metas()[0].metal);
+}

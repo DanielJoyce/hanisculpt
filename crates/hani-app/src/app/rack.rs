@@ -116,18 +116,30 @@ impl RackPaint {
         if self.brand.is_empty() || self.kind == Kind::Varnish {
             return self;
         }
-        let varnish = paint_index::index().iter().find(|paint| {
-            paint.kind == Kind::Varnish
-                && paint.brand == self.brand
-                && paint.name == self.name
-                && paint.rgb == self.rgb
-        });
-        match varnish {
-            Some(varnish) => {
-                Self { kind: Kind::Varnish, finish: varnish.finish(), chrome: false, ..self }
-            }
-            None => self,
-        }
+        let finishes: Vec<Finish> = paint_index::index()
+            .iter()
+            .filter(|paint| {
+                paint.kind == Kind::Varnish
+                    && paint.brand == self.brand
+                    && paint.name == self.name
+                    && paint.rgb == self.rgb
+            })
+            .map(paint_index::IndexPaint::finish)
+            .collect();
+        let Some(first) = finishes.first().copied() else {
+            return self;
+        };
+        // Two varnishes of the index alike in brand, name and colour and
+        // not in finish (Revell's Email Color Clear, gloss and matt), which
+        // a rack line cannot tell apart: a varnish all the same, of the
+        // finish its name gives (satin, for "Clear"), and not the first
+        // found. The help page says to choose its finish in the paint card.
+        let finish = if finishes.iter().all(|finish| *finish == first) {
+            first
+        } else {
+            paint_index::varnish_finish(&self.name)
+        };
+        Self { kind: Kind::Varnish, finish, chrome: false, ..self }
     }
 }
 
@@ -575,6 +587,7 @@ impl Hani {
             return;
         }
         self.painting.colour = paint.rgb;
+        self.painting.varnish = false;
         self.studio.popup = None;
         self.status = format!("paint: {}", paint.name);
         // The way this kind of paint is put on, already chosen: a wash as a
@@ -631,13 +644,15 @@ impl Hani {
         self.studio.popup = None;
         self.painting.coats.varnish = paint.varnish();
         self.painting.metal = super::layers::Metal::No;
+        self.painting.varnish = true;
         if matches!(self.touch.kind, PaintTouch::Wash | PaintTouch::Contrast) {
             self.touch.kind = PaintTouch::Loaded;
         }
         // Said first, so that what the layer did is said over it.
         self.status = format!("varnish: {}, {}", paint.name, paint.varnish().label());
         // Erasing, a paint taken up changes no layer, and the eraser goes on
-        // taking paint off the layer it was on; so does a varnish.
+        // taking paint off the layer it was on; so does a varnish, which is
+        // in hand when Paint is chosen (`PaintingState::varnish`).
         if self.painting.mode == PaintMode::Erase {
             return;
         }

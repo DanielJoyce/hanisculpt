@@ -51,6 +51,12 @@ pub(super) struct PaintingState {
     /// changed since. What a decal's slot takes with the colour
     /// (`app/decal_slots.rs`); a brush lays metal by its layer's.
     pub metal: super::layers::Metal,
+    /// Whether the paint in hand is a varnish, its finish COATS' own
+    /// (`coats.varnish`): one of the rack taken up, or a Varnish layer
+    /// chosen, and no colour chosen since. Kept while erasing, so that the
+    /// varnish is in hand again when Paint is chosen (issue 240, found in
+    /// review: it was dropped). See `app/layers.rs`.
+    pub varnish: bool,
     pub opacity: f32,
     /// The way of painting last chosen. What the panel shows lit, and what
     /// the brush is, is [`Hani::mode_in_hand`], which follows the layer.
@@ -93,6 +99,7 @@ impl Default for PaintingState {
         Self {
             colour: FIRST_COLOUR,
             metal: super::layers::Metal::No,
+            varnish: false,
             opacity: 1.0,
             mode: PaintMode::default(),
             picking: false,
@@ -177,9 +184,15 @@ impl Hani {
                 {
                     self.touch.kind = PaintTouch::Loaded;
                 }
-                // The layer follows the brush: see `app/layers.rs`.
+                // The layer follows the brush: see `app/layers.rs`. A varnish
+                // in hand wants a Varnish layer, as when it was taken up.
                 self.painting.mode = mode;
-                self.suit_the_layer_to_the_brush(None, None);
+                if mode == PaintMode::Paint && self.painting.varnish {
+                    self.suit_the_layer_for_a_varnish();
+                } else {
+                    self.suit_the_layer_to_the_brush(None, None);
+                }
+                self.varnish_left_or_kept();
             }
             PaintingMessage::FillLike(levels) => self.painting.fill_like = levels,
             PaintingMessage::PickArmed => self.painting.picking = !self.painting.picking,
@@ -274,6 +287,7 @@ impl Hani {
         self.touch.kind = touch;
         self.painting.mode = self.mode_in_hand();
         self.suit_the_layer_to_the_brush(None, None);
+        self.varnish_left_or_kept();
     }
 
     /// Take the colour of the paint at `point`.

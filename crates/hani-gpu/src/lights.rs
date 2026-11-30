@@ -389,6 +389,59 @@ impl Surface {
     }
 }
 
+impl Surface {
+    /// `top` laid over this by `share`, field by field: `over` in
+    /// `sculpt.wgsl`.
+    pub fn over(self, top: Surface, share: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * share;
+        Self {
+            key: self.key.lerp(top.key, share),
+            shade: self.shade.lerp(top.shade, share),
+            wrap: mix(self.wrap, top.wrap),
+            f0: self.f0.lerp(top.f0, share),
+            roughness: mix(self.roughness, top.roughness),
+            metal: mix(self.metal, top.metal),
+            reflect: mix(self.reflect, top.reflect),
+            rim: self.rim.lerp(top.rim, share),
+            through: self.through.lerp(top.through, share),
+            room: mix(self.room, top.room),
+        }
+    }
+}
+
+/// `top` over `base` by `share`, lit: `painted_shade` in `sculpt.wgsl`
+/// line for line. Over a surface that reflects or is metal the two are lit
+/// apart and the light mixed, so that a coverage between them is lit
+/// between them; over any other the fields blend ([`Surface::over`]),
+/// which lights the same. Found in review of issue 240: blended field by
+/// field, a metal's reflection was scaled by its share and again by the
+/// paint's, and red feathered onto varnished pewter at three tenths was
+/// 56.3 under matte, darker than either side (105.3 and 32.1).
+#[allow(clippy::too_many_arguments)]
+pub fn painted_shade(
+    block: &LightBlock,
+    view: Mat4,
+    base: &Surface,
+    top: &Surface,
+    share: f32,
+    normal: Vec3,
+    world: Vec3,
+    glint: Vec3,
+    thin: f32,
+) -> Vec3 {
+    let lit = |surface: &Surface| shade(block, view, surface, normal, world, glint, thin);
+    if share <= 0.0 {
+        return lit(base);
+    }
+    if share >= 1.0 {
+        return lit(top);
+    }
+    if base.metal > 0.0 || base.reflect > 0.0 {
+        return lit(base).lerp(lit(top), share);
+    }
+    lit(&base.over(*top, share))
+}
+
 /// The clay's highlight colour, white: the strength whose GGX peak, under
 /// the default key, is the matcap's highlight's (arithmetic).
 fn clay_sheen() -> f32 {
@@ -755,6 +808,7 @@ pub fn shade(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     /// A light fixed in the world is where the view matrix turns it: from
     /// the upper left of the world, seen by a camera that has gone a quarter
@@ -1113,7 +1167,15 @@ mod tests {
     /// rig, over a grid of the ways a surface faces the eye, and its
     /// brightest.
     fn mean_lightness(surface: &Surface) -> (f32, f32) {
-        let block = LightBlock::default();
+        mean_lit(LightBlock::default(), |block, n| {
+            shade(block, Mat4::IDENTITY, surface, n, n, n, 0.0)
+        })
+    }
+
+    /// The mean lightness and the brightest, as [`mean_lightness`], of
+    /// whatever `lit` gives for each way the ball faces.
+    fn mean_lit(block: LightBlock, lit: impl Fn(&LightBlock, Vec3) -> Vec3) -> (f32, f32) {
+        let block = &block;
         let mut total = 0.0;
         let mut count = 0.0;
         let mut peak = 0.0f32;
@@ -1124,7 +1186,7 @@ mod tests {
                 continue;
             }
             let n = Vec3::new(x, y, z2.sqrt());
-            let lit = shade(&block, Mat4::IDENTITY, surface, n, n, n, 0.0);
+            let lit = lit(block, n);
             let [r, g, b] = hani_core::paint::srgb(lit.to_array()).map(f32::from);
             let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             total += luma;
@@ -1171,5 +1233,102 @@ mod tests {
                 assert!(matte >= base - 12.0, "{}: matte {matte} against {base}", material.label());
             }
         }
+    }
+
+    /// The mean lightness of a ball of `material` with paint of `colour`
+    /// (sRGB) over it at `coverage`, under `finish` or none: as the
+    /// fragment shader puts it together, each part finished and then the
+    /// paint over the material ([`painted_shade`]); and the mean of its light
+    /// as a grey, in sRGB levels, which a mix of two lights moves through
+    /// in order wherever the mix is linear.
+    fn painted_lightness(
+        material: Material,
+        colour: [u8; 3],
+        coverage: f32,
+        finish: Option<hani_core::paint::Finish>,
+    ) -> (f32, f32) {
+        use hani_core::paint::finish::FinishAmounts;
+        let block = LightBlock::new(&Rig::default(), material);
+        let paint = Vec3::from(hani_core::paint::linear(colour));
+        let (mut base, mut top) = (block.surface(), Surface::paint(paint));
+        if let Some(finish) = finish {
+            let amounts = FinishAmounts::from_bytes(FinishAmounts::pure(finish).to_bytes());
+            (base, top) = (base.finished(paint, amounts), top.finished(paint, amounts));
+        }
+        let lit = |block: &LightBlock, n: Vec3| {
+            painted_shade(block, Mat4::IDENTITY, &base, &top, coverage, n, n, n, 0.0)
+        };
+        let luminance = |block: &LightBlock, n: Vec3| {
+            // As a grey of that luminance, so that its mean is the mean light.
+            let light = lit(block, n);
+            let y = 0.2126 * light.x + 0.7152 * light.y + 0.0722 * light.z;
+            Vec3::splat(y)
+        };
+        (mean_lit(block, lit).0, mean_lit(block, luminance).0)
+    }
+
+    /// Found in review of issue 240: red at three tenths over bare pewter
+    /// under a matte varnish was 56.3, darker than the pewter (105.3) and
+    /// the red (32.1) under it alike; the surface was blended field by
+    /// field before it was lit, and a metal's reflection was scaled by its
+    /// share and again by the paint's. Now under any finish, or none, a
+    /// surface part paint and part material lies between the two at every
+    /// coverage, and moves from one to the other as the coverage does.
+    #[test]
+    fn paint_over_a_material_lies_between_the_two_at_every_coverage() {
+        use hani_core::paint::Finish;
+        // Recorded for the documents, the reviewer's case.
+        for finish in [None, Some(Finish::Matte), Some(Finish::Satin), Some(Finish::Gloss)] {
+            let at: Vec<String> = [0.0, 0.3, 0.8, 1.0]
+                .iter()
+                .map(|a| {
+                    format!(
+                        "{:.1}",
+                        painted_lightness(Material::Pewter, [120, 20, 20], *a, finish).0
+                    )
+                })
+                .collect();
+            eprintln!("red over pewter under {finish:?}, at 0, 0.3, 0.8 and 1: {}", at.join(", "));
+        }
+        let finishes = prop_oneof![
+            Just(None),
+            Just(Some(Finish::Matte)),
+            Just(Some(Finish::Satin)),
+            Just(Some(Finish::Gloss))
+        ];
+        let materials = prop_oneof![
+            Just(Material::Clay),
+            any::<[u8; 3]>().prop_map(Material::Polystyrene),
+            Just(Material::GreenStuff),
+            Just(Material::Pewter),
+            any::<[u8; 3]>().prop_map(Material::Resin),
+        ];
+        // Held on the light, as a grey: the mean lightness of the sRGB
+        // colours, whose channels move apart as one part gives way to the
+        // other, steps past an end by two levels from grey clay to a
+        // saturated green with no finish at all, as it did before the
+        // review (that path is unchanged). A twentieth of a level of slack.
+        const SLACK: f32 = 0.05;
+        let config = ProptestConfig { cases: 64, ..ProptestConfig::default() };
+        proptest!(config, |(material in materials, colour in any::<[u8; 3]>(), finish in finishes)| {
+            let both: Vec<(f32, f32)> = (0..=10)
+                .map(|step| painted_lightness(material, colour, step as f32 / 10.0, finish))
+                .collect();
+            let steps: Vec<f32> = both.iter().map(|pair| pair.1).collect();
+            let (from, to) = (steps[0], steps[10]);
+            let (low, high) = (from.min(to), from.max(to));
+            for (step, pair) in steps.windows(2).enumerate() {
+                prop_assert!(
+                    pair[1] >= low - SLACK && pair[1] <= high + SLACK,
+                    "{} under {finish:?}: {steps:?} leaves {from}..{to} at {}",
+                    material.label(), step + 1
+                );
+                let toward = (pair[1] - pair[0]) * (to - from).signum();
+                prop_assert!(
+                    toward >= -SLACK,
+                    "{} under {finish:?}: {steps:?} turns back", material.label()
+                );
+            }
+        });
     }
 }

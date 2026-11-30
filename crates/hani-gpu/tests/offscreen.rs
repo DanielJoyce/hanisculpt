@@ -3820,6 +3820,9 @@ enum Coat {
     Metal([u8; 3], hani_core::paint::Finish),
     /// Unpainted, and varnished: the bare material under a clear coat.
     Clear(hani_core::paint::Finish),
+    /// Paint at a coverage, 0..=255, over the bare material, and a clear
+    /// coat over all if one is given.
+    Part([u8; 3], u8, Option<hani_core::paint::Finish>),
 }
 
 /// `volume` with `coat` on every voxel of it.
@@ -3840,6 +3843,13 @@ fn coated(mut volume: Volume, coat: Coat) -> Volume {
         Coat::Clear(finish) => {
             volume.add_layer("Varnish", Blend::Varnish).expect("room");
             all(&mut volume, [finish.code(), 0, 0, 255]);
+        }
+        Coat::Part([r, g, b], coverage, finish) => {
+            all(&mut volume, [r, g, b, coverage]);
+            if let Some(finish) = finish {
+                volume.add_layer("Varnish", Blend::Varnish).expect("room");
+                all(&mut volume, [finish.code(), 0, 0, 255]);
+            }
         }
         Coat::Metal([r, g, b], finish) => {
             volume.add_layer("Metal", Blend::Normal).expect("room");
@@ -4252,6 +4262,68 @@ fn a_varnish_over_a_bare_material_is_drawn_as_the_twin_and_keeps_a_metal() {
                 assert!(*coated >= means[0] * least, "{}: {means:?}", material.label());
             }
         }
+    }
+}
+
+/// Paint feathered onto a bare metal and varnished is drawn as the Rust
+/// model draws it ([`hani_gpu::lights::painted_shade`]), and lies between
+/// the varnished metal and the varnished paint (found in review of issue
+/// 240: red at three tenths over pewter under a matte coat was darker than
+/// either). Red over pewter at three tenths and eight tenths, under no
+/// coat and each finish.
+#[test]
+fn paint_feathered_onto_a_metal_is_drawn_as_the_twin_and_lies_between() {
+    use hani_core::paint::Finish;
+    use hani_core::paint::finish::FinishAmounts;
+    use hani_gpu::lights::{Material, Rig, Surface, painted_shade};
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("no usable wgpu adapter, skipping the feathered paint test");
+        return;
+    };
+    let toward = turned(20.0);
+    let camera = looking(toward, Vec3::ZERO, MODEL_RADIUS * 3.0);
+    let eye = toward.normalize() * MODEL_RADIUS * 3.0;
+    let points = on_the_smooth_ball(camera.1, eye);
+    let block = hani_gpu::LightBlock::new(&Rig::default(), Material::Pewter);
+    let red = [120, 20, 20];
+    let paint = Vec3::from(hani_core::paint::linear(red));
+    for finish in [None, Some(Finish::Matte), Some(Finish::Satin), Some(Finish::Gloss)] {
+        let (mut base, mut top) = (block.surface(), Surface::paint(paint));
+        if let Some(finish) = finish {
+            let amounts = FinishAmounts::from_bytes(FinishAmounts::pure(finish).to_bytes());
+            (base, top) = (base.finished(paint, amounts), top.finished(paint, amounts));
+        }
+        let mut means = Vec::new();
+        for coverage in [0u8, 77, 204, 255] {
+            let coat = Coat::Part(red, coverage, finish);
+            let frame = lit_frame(&mut harness, coated(smooth_ball(), coat), camera, block, false);
+            let share = f32::from(coverage) / 255.0;
+            let (mut close, mut total) = (0, 0.0);
+            for (x, y, point) in &points {
+                let world = point.normalize();
+                let normal = camera.0.transform_vector3(world).normalize();
+                let wanted =
+                    painted_shade(&block, camera.0, &base, &top, share, normal, world, normal, 0.0);
+                let wanted = hani_core::paint::srgb(wanted.to_array());
+                let got = pixel(&frame, *x, *y);
+                close += usize::from((0..3).all(|c| wanted[c].abs_diff(got[c]) <= 3));
+                total += pixel_luma(&frame, *x, *y);
+            }
+            let mean = total / points.len() as f32;
+            eprintln!(
+                "red at {coverage} over pewter under {}: {close} of {} pixels the twin's, \
+                 mean lightness {mean:.1}",
+                finish.map_or("nothing", Finish::label),
+                points.len()
+            );
+            assert!(close * 100 >= points.len() * 97, "{close} of {}", points.len());
+            means.push(mean);
+        }
+        let (high, low) = (means[0].max(means[3]), means[0].min(means[3]));
+        for (at, mean) in means.iter().enumerate() {
+            assert!(*mean <= high + 2.0 && *mean >= low - 2.0, "{finish:?}: {means:?} at {at}");
+        }
+        assert!(means.windows(2).all(|pair| pair[1] <= pair[0] + 2.0), "{finish:?}: {means:?}");
     }
 }
 

@@ -187,15 +187,33 @@ impl IndexPaint {
     }
 }
 
-/// The finish a varnish named `name` dries to: gloss, matte or flat, or
-/// satin where the name says neither. What `scripts/paint_index.py` gives
-/// the index, for a varnish of the user's own that has no flag.
+/// The finish a varnish named `name` dries to, by the rule
+/// `scripts/paint_index.py`'s `finish` gives the index, in the same order:
+/// a semi-gloss, a semi-matt or a satin is a satin; then a gloss (or
+/// 'Ardcoat); then a matt, matte or flat at the start of a word, an
+/// anti-shine, a dull or Lahmian; and a satin where the name says none.
+/// For a varnish of the user's own, and a rack's varnish line that names
+/// no finish. Until the review of issue 240 this had no semi-gloss rule,
+/// and read "Semi-gloss Varnish" as gloss where the script read it satin.
 pub(crate) fn varnish_finish(name: &str) -> hani_core::paint::Finish {
     use hani_core::paint::Finish;
     let name = name.to_lowercase();
-    if name.contains("gloss") || name.contains("ardcoat") {
+    let has = |word: &str| name.contains(word);
+    // A word that begins where `word` does: Python's `\b` before it.
+    let begins = |word: &str| {
+        name.match_indices(word).any(|(at, _)| {
+            name[..at].chars().next_back().is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+        })
+    };
+    let semi = ["semi-gloss", "semi gloss", "semigloss", "semi-matt", "semi matt", "semimatt"];
+    if semi.iter().any(|word| has(word)) || has("satin") {
+        Finish::Satin
+    } else if has("gloss") || has("ardcoat") {
         Finish::Gloss
-    } else if ["matt", "flat", "anti-shine", "dull", "lahmian"].iter().any(|w| name.contains(w)) {
+    } else if begins("matt")
+        || begins("flat")
+        || ["anti-shine", "dull", "lahmian"].iter().any(|w| has(w))
+    {
         Finish::Matte
     } else {
         Finish::Satin
@@ -541,6 +559,73 @@ mod tests {
             let paint = &index()[*at];
             paint.kind == Kind::Wash && paint.brand == "Citadel_Colour"
         }));
+    }
+
+    /// One rule for a varnish's finish by its name, here and in the script:
+    /// each name of the table is given what `scripts/paint_index.py`'s
+    /// `finish` gives it (worked out by running it), and every varnish of
+    /// the index whose finish no override sets has the finish its name
+    /// gives here. Found in review: "Semi-gloss Varnish" read gloss here
+    /// and satin in the script, "Semimatt" matte against satin.
+    #[test]
+    fn a_varnish_finish_by_its_name_is_the_scripts() {
+        use hani_core::paint::Finish::{Gloss, Matte, Satin};
+        let table = [
+            ("Semi-gloss Varnish", Satin),
+            ("Semi Gloss Varnish", Satin),
+            ("Semigloss Varnish", Satin),
+            ("Super Clear Semimatt", Satin),
+            ("Semi-matt Varnish", Satin),
+            ("Satin Varnish", Satin),
+            ("Gloss Varnish", Gloss),
+            ("'Ardcoat", Gloss),
+            ("Matt Varnish", Matte),
+            ("Matte Varnish", Matte),
+            ("Flat Varnish", Matte),
+            ("Anti-Shine Matt Varnish", Matte),
+            ("Dullcote", Matte),
+            ("Lahmian Medium", Matte),
+            ("Munitorum Varnish", Satin),
+            ("Stormshield", Satin),
+            ("Ultra Matt Varnish", Matte),
+            ("Inflatable Varnish", Satin),
+            ("High Gloss Varnish", Gloss),
+            ("Satin Matt Varnish", Satin),
+            ("Gloss Flat Varnish", Gloss),
+            ("Semi-Gloss Clear", Satin),
+            ("Flat clear", Matte),
+            ("Clear", Satin),
+            ("Polyurethane Varnish Matte", Matte),
+            ("Matt-Varnish", Matte),
+            ("Mega Gloss", Gloss),
+        ];
+        for (name, finish) in table {
+            assert_eq!(varnish_finish(name), finish, "{name}");
+        }
+        let overrides = include_str!("../../../scripts/paint_overrides.tsv");
+        let set: Vec<(&str, &str, &str)> = overrides
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| {
+                let parts: Vec<&str> = line.split('\t').collect();
+                (parts.len() > 4).then(|| (parts[0], parts[1], parts[2]))
+            })
+            .collect();
+        let mut checked = 0;
+        for paint in index().iter().filter(|paint| paint.kind == Kind::Varnish) {
+            if set.contains(&(paint.brand, paint.line, paint.name)) {
+                continue;
+            }
+            assert_eq!(
+                paint.finish(),
+                varnish_finish(paint.name),
+                "{} {}",
+                paint.brand,
+                paint.name
+            );
+            checked += 1;
+        }
+        assert!(checked >= 32, "{checked}");
     }
 
     /// A search by colour never offers a varnish, unless varnishes are

@@ -362,6 +362,22 @@ pub enum MergeRefused {
     /// The two hold paint of different finishes (plain, metal, chrome),
     /// and a layer holds one.
     Finishes,
+    /// A plain tint over a metal has paint where the metal has none:
+    /// merged, it would be metal there.
+    PastTheMetal,
+    /// One of the two is hidden: a merge keeps what is seen, and would
+    /// throw its paint away.
+    Hidden,
+}
+
+/// Whether `upper` has paint anywhere `lower` has none.
+fn lies_past(upper: &PaintField, lower: &PaintField) -> bool {
+    upper.bricks().iter().any(|(coord, brick)| {
+        let under = lower.brick(*coord);
+        (0..BRICK_VOXELS).any(|voxel| {
+            brick.rgba_at(voxel)[3] != 0 && under.is_none_or(|under| under.rgba_at(voxel)[3] == 0)
+        })
+    })
 }
 
 /// A stroke's record of one layer's bricks, as they were before it.
@@ -1063,11 +1079,26 @@ impl Layers {
     /// active one stays active, or becomes the merged one if it was the
     /// one merged.
     ///
-    /// A layer holds one finish, plain, metal or chrome: two that differ,
-    /// both with paint, are refused, as a varnish is (issue 240, found in
-    /// review: a flatten's Metal merged onto its Paint went plain, and its
-    /// Chrome onto its Metal turned to flakes). One of them empty, the
-    /// merged layer takes the finish of the one with paint.
+    /// A layer holds one finish, plain, metal or chrome, and a merge that
+    /// would lose a metal or make plain paint metal is refused (issue 240,
+    /// found in review: a flatten's Metal merged onto its Paint went plain,
+    /// and its Chrome onto its Metal turned to flakes). With both holding
+    /// paint that is seen (not empty, and not at no opacity):
+    ///
+    /// - the same finish merges, and keeps it;
+    /// - a plain tint (Multiply, Screen, Glaze, Wash, Contrast: a blend
+    ///   that lets what is under it through) onto a metal or a chrome
+    ///   merges, and is that metal, as on main: the metal shows through a
+    ///   tint. Refused where the tint lies past the metal, which would make
+    ///   it metal there ([`MergeRefused::PastTheMetal`]);
+    /// - any other pair is refused ([`MergeRefused::Finishes`]): covering
+    ///   paint over a metal, a metal over plain paint, chrome over a metal
+    ///   or a metal over chrome.
+    ///
+    /// One of the two holding nothing seen, the merged layer takes the
+    /// finish of the other. A varnish is refused, holding a finish and no
+    /// colour, and so is a hidden layer, whose paint a merge, which keeps
+    /// what is seen, would throw away ([`MergeRefused::Hidden`]).
     pub(crate) fn merge_down(
         &mut self,
         index: usize,
@@ -1085,18 +1116,25 @@ impl Layers {
             return Err(MergeRefused::Varnish);
         }
         let below = index - 1;
+        let (lower_meta, upper_meta) = (&self.metas[below], &self.metas[index]);
+        if !lower_meta.visible || !upper_meta.visible {
+            return Err(MergeRefused::Hidden);
+        }
         let finish = |meta: &LayerMeta| (meta.metal, meta.metal && meta.chrome);
-        let (lower_empty, upper_empty) = (
-            self.field(below, active_paint).is_empty(),
-            self.field(index, active_paint).is_empty(),
-        );
-        let (metal, chrome) = match (lower_empty, upper_empty) {
-            (_, true) => finish(&self.metas[below]),
-            (true, false) => finish(&self.metas[index]),
-            (false, false) if finish(&self.metas[below]) == finish(&self.metas[index]) => {
-                finish(&self.metas[below])
+        let (lower, upper) = (self.field(below, active_paint), self.field(index, active_paint));
+        let seen = |meta: &LayerMeta, field: &PaintField| !field.is_empty() && meta.opacity > 0.0;
+        let tint = !upper_meta.metal && upper_meta.blend != Blend::Normal;
+        let (metal, chrome) = match (seen(lower_meta, lower), seen(upper_meta, upper)) {
+            (_, false) => finish(lower_meta),
+            (false, true) => finish(upper_meta),
+            _ if finish(lower_meta) == finish(upper_meta) => finish(lower_meta),
+            _ if tint && lower_meta.metal => {
+                if lies_past(upper, lower) {
+                    return Err(MergeRefused::PastTheMetal);
+                }
+                finish(lower_meta)
             }
-            (false, false) => return Err(MergeRefused::Finishes),
+            _ => return Err(MergeRefused::Finishes),
         };
         let pair = [self.metas[below].clone(), self.metas[index].clone()];
         let merged = {

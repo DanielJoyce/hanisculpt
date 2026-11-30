@@ -415,6 +415,26 @@ fn over(a: Surface, b: Surface, share: f32) -> Surface {
     );
 }
 
+// `top` over `base` by `share`, lit. Over a surface that reflects or is
+// metal the two are lit apart and the light mixed, so that a coverage
+// between them is lit between them: blended field by field, a metal's
+// reflection was scaled by its share and by the paint's alike, and paint
+// feathered onto varnished pewter was darker than either (issue 240, found
+// in review). Over any other the fields blend, which lights the same and
+// costs one shading. `hani_gpu::lights::painted_shade`.
+fn painted_shade(base: Surface, top: Surface, share: f32, n: vec3<f32>, nw: vec3<f32>, glint: vec3<f32>, thin: f32) -> vec3<f32> {
+    if (share <= 0.0) {
+        return shade(base, n, nw, glint, thin);
+    }
+    if (share >= 1.0) {
+        return shade(top, n, nw, glint, thin);
+    }
+    if (base.metal > 0.0 || base.reflect > 0.0) {
+        return mix(shade(base, n, nw, glint, thin), shade(top, n, nw, glint, thin), share);
+    }
+    return shade(over(base, top, share), n, nw, glint, thin);
+}
+
 // Three numbers 0..1 from a cell of the model: Jarzynski and Olano's pcg3d
 // ("Hash Functions for GPU Rendering", 2020). A hash and not a texture.
 fn flake_hash(cell: vec3<i32>) -> vec3<f32> {
@@ -610,8 +630,14 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
         if (slotted) {
             surface = paint_surface(albedo);
         }
+        // The paint, kept apart from what is under it until both are
+        // finished: a coat lies over each, and a surface part metal and part
+        // paint is finished as the two parts (`painted_shade`).
+        var top = surface;
+        var share = 0.0;
         if (coated) {
-            surface = over(surface, paint_surface(in.paint.rgb / in.paint.a), in.paint.a);
+            top = paint_surface(in.paint.rgb / in.paint.a);
+            share = in.paint.a;
         }
         var glint = normal;
         let metal = clamp(in.finish.x, 0.0, 1.0);
@@ -628,6 +654,7 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
             let paint = in.paint.rgb / max(in.paint.a, 1.0e-3);
             let metal_colour = select(surface.key / uniforms.lights.paint.x, paint, coated);
             surface = finished(surface, metal_colour, metal, flake, coat, coat_rough);
+            top = finished(top, metal_colour, metal, flake, coat, coat_rough);
             if (flake > 0.0) {
                 // A metallic paint's flakes, each a cell of the model a
                 // fraction of a millimetre across and leant its own way,
@@ -649,7 +676,7 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
         // How thin the surface is here, from the edge signal: where light
         // let into a resin comes through.
         let thin = clamp(-in.cavity * uniforms.cavity.y, 0.0, 1.0);
-        colour = shade(surface, normal, world_normal, glint, thin);
+        colour = painted_shade(surface, top, share, normal, world_normal, glint, thin);
     }
 
     // The creases and edges, AFTER the paint so they model a painted surface
