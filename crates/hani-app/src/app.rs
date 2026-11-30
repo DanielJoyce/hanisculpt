@@ -2328,7 +2328,12 @@ impl Hani {
             history: History::default(),
             shared,
             mesh_buffers: Vec::new(),
-            brush_scratch: BrushScratch::new(),
+            // Smooth's wider move made once a frame: see `app/strokes.rs`.
+            brush_scratch: {
+                let mut scratch = BrushScratch::new();
+                scratch.smooth_by_frames(true);
+                scratch
+            },
             mask_stroke: hani_core::mask_stroke::MaskStroke::new(),
             strengths: {
                 let mut seeded = [MAX_MASK_STRENGTH; MASK_STRENGTH_SLOT + 1];

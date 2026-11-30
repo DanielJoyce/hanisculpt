@@ -77,6 +77,37 @@ fn reach_along(volume: &Volume, centre: Vec3, towards: Vec3, voxel: f32, from: f
     0.5 * (lo + hi)
 }
 
+/// The stamps of a frame, from `HANI_FRAME`: with it, Smooth's wider move
+/// is made once a frame of that many stamps
+/// (`BrushScratch::smooth_by_frames`); without it, by every stamp.
+fn frame() -> Option<usize> {
+    std::env::var("HANI_FRAME").ok().and_then(|n| n.parse().ok())
+}
+
+/// Working memory for a stroke, by frames if `HANI_FRAME` says.
+fn scratch() -> BrushScratch {
+    let mut scratch = BrushScratch::new();
+    scratch.smooth_by_frames(frame().is_some());
+    scratch
+}
+
+/// Lay a stamp, and end the frame if it is the last of one or of the
+/// stroke.
+fn lay(
+    volume: &mut Volume,
+    brush: &Brush,
+    stamp: &Stamp,
+    scratch: &mut BrushScratch,
+    (index, last): (usize, bool),
+) {
+    brush.apply(volume, stamp, scratch);
+    if let Some(frame) = frame()
+        && ((index + 1) % frame.max(1) == 0 || last)
+    {
+        scratch.finish_frame(volume);
+    }
+}
+
 /// One pass: a straight stroke over the ball's top from one side to the
 /// other, the stamps on the surface where it is now.
 fn pass(volume: &mut Volume, centre: Vec3, ball: f32, brush: &Brush, scratch: &mut BrushScratch) {
@@ -94,7 +125,7 @@ fn pass(volume: &mut Volume, centre: Vec3, ball: f32, brush: &Brush, scratch: &m
         let point = centre + towards * out * voxel;
         let normal = volume.gradient_world(point);
         let stamp = Stamp::new(point, normal, BrushDirection::Add);
-        brush.apply(volume, &stamp, scratch);
+        lay(volume, brush, &stamp, scratch, (step as usize, step == steps));
     }
 }
 
@@ -159,7 +190,7 @@ fn cost() {
                 ..Brush::default()
             };
             let (mut volume, centre) = fixture(1.0, ball, Some(radius_voxels / 1.5));
-            let mut scratch = BrushScratch::new();
+            let mut scratch = scratch();
             let mut times = Vec::new();
             let mut processor = 0.0;
             for round in 0..60 {
@@ -204,7 +235,7 @@ fn plane() {
                 strength,
                 ..Brush::default()
             };
-            let mut scratch = BrushScratch::new();
+            let mut scratch = scratch();
             let stamps: usize =
                 std::env::var("STAMPS").ok().and_then(|n| n.parse().ok()).unwrap_or(60);
             for round in 0..stamps {
@@ -273,7 +304,7 @@ fn terrace() {
         let centre = Vec3::new(0.37, 0.21, 0.43);
         volume.seed_sphere(centre, ball);
         volume.take_dirty(&mut Vec::new());
-        let mut scratch = BrushScratch::new();
+        let mut scratch = scratch();
         // Along the arc over the top in the plane of X and Y: angle `a` from
         // straight up.
         let towards = |a: f32| Vec3::new(a.sin(), a.cos(), 0.0);
@@ -402,7 +433,7 @@ fn passes_to_half(voxel: f32, across: f32, brush: &Brush) -> Option<usize> {
     let ball = (4.0 * radius_voxels).max(40.0);
     let (mut volume, centre) = fixture(voxel, ball, Some(across));
     let (mut plain, _) = fixture(voxel, ball, None);
-    let mut scratch = BrushScratch::new();
+    let mut scratch = scratch();
     let top = |volume: &Volume| reach_along(volume, centre, Vec3::Y, voxel, ball - 4.0);
     let height = |volume: &Volume, plain: &Volume| top(volume) - top(plain);
     let first = height(&volume, &plain);
@@ -504,7 +535,7 @@ fn profile() {
         let ball = (4.0 * radius_voxels).max(40.0);
         let (mut volume, centre) = fixture(voxel, ball, Some(across));
         let (mut plain, _) = fixture(voxel, ball, None);
-        let mut scratch = BrushScratch::new();
+        let mut scratch = scratch();
         let reach = (across as i32) + 6;
         for passes in 0..=6 {
             if passes > 0 {
@@ -578,7 +609,7 @@ fn main() {
                 // the bump's height is over that, so the shrink is not counted
                 // as detail taken away.
                 let (mut plain, _) = fixture(voxel, ball, None);
-                let mut scratch = BrushScratch::new();
+                let mut scratch = scratch();
                 let top = |volume: &Volume| reach_along(volume, centre, Vec3::Y, voxel, ball - 4.0);
                 let was = top(&plain);
                 let height = |volume: &Volume, plain: &Volume| top(volume) - top(plain);

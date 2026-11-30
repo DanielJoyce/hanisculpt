@@ -5631,7 +5631,10 @@ fn a_long_smooth_stroke_to_look_at() {
     for strength in [0.4_f32, 0.8] {
         let mut volume = start.shape_only();
         let brush = Brush { kind: BrushKind::Smooth, radius: 20.0, strength, ..Brush::default() };
+        // By frames of two stamps, as the application lays a stroke of two
+        // pointer events a frame.
         let mut scratch = BrushScratch::new();
+        scratch.smooth_by_frames(true);
         let spacing = brush.spacing(VOXEL_SIZE);
         let half_length = 2.0 * brush.radius;
         let steps = (2.0 * half_length / spacing).round() as i32;
@@ -5649,9 +5652,26 @@ fn a_long_smooth_stroke_to_look_at() {
                 let point = towards * out;
                 let stamp = Stamp::new(point, volume.gradient_world(point), BrushDirection::Add);
                 brush.apply(&mut volume, &stamp, &mut scratch);
+                if step % 2 == 1 || step == steps {
+                    scratch.finish_frame(&mut volume);
+                }
             }
             if [1, 2, 3, 6].contains(&pass) {
                 draw(&format!("{strength}-pass-{pass}"), volume.shape_only());
+            }
+            // The same field made a distance again over the whole body, with
+            // its surface where it is: what is left of a streak after it is
+            // in the surface, and what goes was in the band about it, which
+            // the shading's normals are read from.
+            if pass == 6 {
+                let mut again = volume.shape_only();
+                let before = again.gradient_drift();
+                let report = again.redistance();
+                eprintln!(
+                    "{strength} after six passes: the band's worst |grad| off one {before:.3}; \
+                     redistanced: {report:?}"
+                );
+                draw(&format!("{strength}-pass-6-redistanced"), again);
             }
         }
     }

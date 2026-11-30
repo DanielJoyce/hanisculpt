@@ -867,6 +867,21 @@ impl BrushScratch {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Whether the wider move of Smooth's stamps waits for
+    /// [`BrushScratch::finish_frame`], to be made once for all of a frame's
+    /// stamps, or is made by each stamp, as it is unless this is asked for.
+    /// See `brush/reach/frame.rs`.
+    pub fn smooth_by_frames(&mut self, on: bool) {
+        self.reach.frame.on = on;
+    }
+
+    /// The end of a frame: the wider move of Smooth's stamps since the last
+    /// call, made once. Nothing if none waits, or if the field has been
+    /// written since by something other than those stamps.
+    pub fn finish_frame(&mut self, volume: &mut Volume) {
+        self.reach.finish_frame(volume, &mut self.region);
+    }
 }
 
 /// A configured brush.
@@ -1442,6 +1457,25 @@ impl Brush {
         // bigger and the stronger the brush. Made ready from the field before
         // the stamp, as the snapshot is. See `brush/reach.rs`.
         let further = match self.kind {
+            // Or, where the caller ends its frames, the old stamp, kept for
+            // its wider move at the frame's end. See `brush/reach/frame.rs`.
+            BrushKind::Smooth if scratch.reach.frame.on => {
+                let pattern = if self.pattern.is_off() {
+                    Prepared::OFF
+                } else {
+                    self.pattern.prepare(voxel_size, stamp.normal, stamp.tangent)
+                };
+                scratch.reach.defer(
+                    volume,
+                    stamp.centre,
+                    self.radius,
+                    gain,
+                    displacement,
+                    self.falloff,
+                    pattern,
+                );
+                None
+            }
             BrushKind::Smooth => reach::Further::of(
                 volume,
                 stamp.centre,

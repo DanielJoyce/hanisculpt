@@ -20,6 +20,11 @@
 //! most, in milliseconds of a core a stamp. The kernel counts a thread's
 //! time on a core a scheduler's tick at a time, about a millisecond here,
 //! so a stamp of the small brush, under that, is told only by the mean.
+//!
+//! `HANI_FRAME=n` times a frame of `n` stamps in place of a stamp, and on
+//! this branch makes Smooth's wider move once a frame
+//! (`BrushScratch::smooth_by_frames`); a line that says `frames` is taken
+//! out for main, which has neither.
 
 use glam::Vec3;
 use hani_core::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp, Volume};
@@ -34,14 +39,16 @@ fn on_core() -> u64 {
 
 fn main() {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().expect("a pool");
-    println!("| stroke | stamps | mean ms | median ms | 95th ms | most ms |");
+    let frame: usize = std::env::var("HANI_FRAME").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+    println!("frames of {frame} stamps");
+    println!("| stroke | frames | mean ms | median ms | 95th ms | most ms |");
     println!("|---|---|---|---|---|---|");
     for (name, radius_voxels) in [
         ("ball, 3 mm at 0.25 mm", 12.0_f32),
         ("3 mm at 0.0625 mm", 48.0),
         ("8 mm at 0.0625 mm", 128.0),
     ] {
-        let times = pool.install(|| stroke(radius_voxels));
+        let times = pool.install(|| stroke(radius_voxels, frame));
         let mut sorted = times.clone();
         sorted.sort_by(f64::total_cmp);
         let at = |share: f64| sorted[((sorted.len() - 1) as f64 * share).round() as usize];
@@ -57,8 +64,8 @@ fn main() {
 }
 
 /// Three strokes of Smooth at 0.5 with a brush of `radius_voxels`, and the
-/// milliseconds of a core each stamp took.
-fn stroke(radius_voxels: f32) -> Vec<f64> {
+/// milliseconds of a core each frame of `frame` stamps took.
+fn stroke(radius_voxels: f32, frame: usize) -> Vec<f64> {
     let voxel = 1.0_f32;
     let ball = 4.0 * radius_voxels;
     let mut volume = Volume::new(voxel);
@@ -72,6 +79,7 @@ fn stroke(radius_voxels: f32) -> Vec<f64> {
         ..Brush::default()
     };
     let mut scratch = BrushScratch::new();
+    scratch.smooth_by_frames(frame > 1); // frames
     let spacing = brush.spacing(voxel);
     let mut times = Vec::new();
     for (turn, tilt) in [(0.0_f32, 0.0_f32), (0.7, 0.3), (1.9, -0.4)] {
@@ -79,15 +87,19 @@ fn stroke(radius_voxels: f32) -> Vec<f64> {
         // leaned by `tilt`, a little under three radii long.
         let half = 1.4 * radius_voxels;
         let steps = (2.0 * half / spacing).round() as i32;
+        let mut started = on_core();
         for step in 0..=steps {
             let along = (-half + step as f32 * spacing) / ball;
             let local = Vec3::new(along.sin(), along.cos(), tilt * along.cos() * 0.5).normalize();
             let towards = glam::Quat::from_rotation_y(turn) * local;
             let point = centre + towards * ball;
             let stamp = Stamp::new(point, volume.gradient_world(point), BrushDirection::Add);
-            let started = on_core();
             brush.apply(&mut volume, &stamp, &mut scratch);
-            times.push((on_core() - started) as f64 / 1e6);
+            if (step as usize + 1) % frame == 0 || step == steps {
+                scratch.finish_frame(&mut volume); // frames
+                times.push((on_core() - started) as f64 / 1e6);
+                started = on_core();
+            }
         }
     }
     times

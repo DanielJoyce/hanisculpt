@@ -49,8 +49,10 @@
 //! nothing else writes the field; the next copy is made a part a stamp over
 //! those, where the stroke will be when it is wanted ([`make_next`]), so
 //! that no stamp of a stroke going on as it went makes a whole one; and its
-//! blur makes only the cells that are read. `docs/PERFORMANCE.md` has the
-//! measurements.
+//! blur makes only the cells that are read. Where the caller ends its frames
+//! (the application does), a stamp of the Smooth brush is the old stamp and
+//! the wider move of all a frame's stamps is made once at its end, against
+//! one copy (`reach/frame.rs`). `docs/PERFORMANCE.md` has the measurements.
 //!
 //! # Why twice
 //!
@@ -107,6 +109,10 @@ use rayon::prelude::*;
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
 use crate::region::FieldRegion;
 use crate::volume::Volume;
+
+mod frame;
+
+pub(crate) use frame::Frame;
 
 /// How far a stamp's smoothing reaches, as a share of the brush's radius at
 /// full strength and full pressure: the width `σ` of the Gaussian, in voxels,
@@ -212,6 +218,9 @@ pub(crate) struct ReachScratch {
     /// `moves`.
     next_packed: Vec<Cell>,
     next_moves: Vec<f32>,
+    /// The stamps of a frame whose wider move waits for its end, when the
+    /// caller asks for that: see [`frame`].
+    pub(crate) frame: Frame,
 }
 
 /// The next copy, while it is being made: of which body, at what reach, for
@@ -288,6 +297,7 @@ impl ReachScratch {
         if let Some(next) = &mut self.next {
             next.written = volume.field_generation();
         }
+        self.frame.stamped(volume);
     }
 }
 
@@ -366,6 +376,174 @@ impl Smoothed<'_> {
         let x01 = c(plane).lerp(c(plane + 1), share[0]);
         let x11 = c(plane + row).lerp(c(plane + row + 1), share[0]);
         x00.lerp(x10, share[1]).lerp(x01.lerp(x11, share[1]), share[2])
+    }
+
+    /// [`Smoothed::shift`] at the points of the surface below four voxels
+    /// along X from `first`, given their six neighbours in
+    /// `FieldRegion::neighbours`' order and their values, for those whose
+    /// bit is set in `lanes` and not in `settled` and where the field has a
+    /// way it faces: the shifts and those lanes, or nothing if there are
+    /// none. To the bits [`Further::write`] has, a voxel at a time.
+    ///
+    /// # Safety
+    ///
+    /// None of its own: SSE2 is part of x86-64, and every load is of a slice
+    /// that was bounds checked.
+    #[cfg(target_arch = "x86_64")]
+    #[inline]
+    pub(crate) unsafe fn shift_four(
+        &self,
+        six: [std::arch::x86_64::__m128; 6],
+        first: IVec3,
+        value: std::arch::x86_64::__m128,
+        settled: std::arch::x86_64::__m128,
+        lanes: i32,
+    ) -> Option<(std::arch::x86_64::__m128, std::arch::x86_64::__m128)> {
+        use std::arch::x86_64::*;
+        // SAFETY: as the function's own note says.
+        unsafe {
+            let zero = _mm_setzero_ps();
+            let choose = |mask: __m128, yes: __m128, no: __m128| {
+                _mm_or_ps(_mm_and_ps(mask, yes), _mm_andnot_ps(mask, no))
+            };
+            // `if v < low { low } else if v > high { high } else { v }`
+            let hold = |v: __m128, low: __m128, high: __m128| {
+                choose(_mm_cmplt_ps(v, low), low, choose(_mm_cmpgt_ps(v, high), high, v))
+            };
+            let [up_x, down_x, up_y, down_y, up_z, down_z] = six;
+            let (x, y, z) =
+                (_mm_sub_ps(up_x, down_x), _mm_sub_ps(up_y, down_y), _mm_sub_ps(up_z, down_z));
+            let squared =
+                _mm_add_ps(_mm_add_ps(_mm_mul_ps(x, x), _mm_mul_ps(y, y)), _mm_mul_ps(z, z));
+            let inverse = _mm_div_ps(_mm_set1_ps(1.0), _mm_sqrt_ps(squared));
+            let finite =
+                _mm_cmplt_ps(_mm_andnot_ps(_mm_set1_ps(-0.0), inverse), _mm_set1_ps(f32::INFINITY));
+            let faces = _mm_and_ps(finite, _mm_cmpgt_ps(inverse, zero));
+            let reaching = _mm_andnot_ps(settled, faces);
+            let active = _mm_movemask_ps(reaching) & lanes;
+            if active == 0 {
+                return None;
+            }
+            let voxel = [
+                _mm_cvtepi32_ps(_mm_setr_epi32(first.x, first.x + 1, first.x + 2, first.x + 3)),
+                _mm_set1_ps(first.y as f32),
+                _mm_set1_ps(first.z as f32),
+            ];
+            let foot = [
+                _mm_sub_ps(voxel[0], _mm_mul_ps(_mm_mul_ps(x, inverse), value)),
+                _mm_sub_ps(voxel[1], _mm_mul_ps(_mm_mul_ps(y, inverse), value)),
+                _mm_sub_ps(voxel[2], _mm_mul_ps(_mm_mul_ps(z, inverse), value)),
+            ];
+            // `Smoothed::place`, along each axis.
+            let smoothed = self;
+            let origin = smoothed.origin.to_array();
+            let mut base = [[0.0_f32; 4]; 3];
+            let mut share = [[0.0_f32; 4]; 3];
+            for axis in 0..3 {
+                let last = _mm_set1_ps((smoothed.dims[axis] - 1) as f32);
+                let grid = _mm_mul_ps(
+                    _mm_sub_ps(foot[axis], _mm_set1_ps(origin[axis])),
+                    _mm_set1_ps(smoothed.inverse_step),
+                );
+                let grid = hold(grid, zero, last);
+                let cell = _mm_cvtepi32_ps(_mm_cvttps_epi32(grid));
+                let before = _mm_sub_ps(last, _mm_set1_ps(1.0));
+                let cell = choose(_mm_cmpgt_ps(cell, before), before, cell);
+                let cell = choose(_mm_cmplt_ps(cell, zero), zero, cell);
+                _mm_storeu_ps(base[axis].as_mut_ptr(), cell);
+                _mm_storeu_ps(share[axis].as_mut_ptr(), _mm_sub_ps(grid, cell));
+            }
+            // `Smoothed::between`. Where the four read between the
+            // same eight cells, as voxels side by side mostly do,
+            // the cells once and each number four lanes at a time:
+            // each lane's sums are the same sums in the same order.
+            let first_active = active.trailing_zeros() as usize;
+            let same = (0..4).all(|lane| {
+                active >> lane & 1 == 0
+                    || (0..3).all(|axis| base[axis][lane] == base[axis][first_active])
+            });
+            let [once, slope_once, twice, slope_twice] = if same {
+                let index = smoothed.index([
+                    base[0][first_active],
+                    base[1][first_active],
+                    base[2][first_active],
+                ]);
+                let row = smoothed.dims.x as usize;
+                let plane = (smoothed.dims.x * smoothed.dims.y) as usize;
+                let corner =
+                    |offset: usize| _mm_loadu_ps(smoothed.cells[index + offset].as_ref().as_ptr());
+                let corners = [
+                    corner(0),
+                    corner(1),
+                    corner(row),
+                    corner(row + 1),
+                    corner(plane),
+                    corner(plane + 1),
+                    corner(plane + row),
+                    corner(plane + row + 1),
+                ];
+                let along = [
+                    _mm_loadu_ps(share[0].as_ptr()),
+                    _mm_loadu_ps(share[1].as_ptr()),
+                    _mm_loadu_ps(share[2].as_ptr()),
+                ];
+                let one = _mm_set1_ps(1.0);
+                // `Vec4::lerp`: `a * (1 - t) + b * t`.
+                let lerp = |a: __m128, b: __m128, t: __m128| {
+                    _mm_add_ps(_mm_mul_ps(a, _mm_sub_ps(one, t)), _mm_mul_ps(b, t))
+                };
+                let number = |n: usize| {
+                    let take = |v: __m128| {
+                        let mut held = [0.0_f32; 4];
+                        _mm_storeu_ps(held.as_mut_ptr(), v);
+                        _mm_set1_ps(held[n])
+                    };
+                    let c: [__m128; 8] = std::array::from_fn(|k| take(corners[k]));
+                    let x00 = lerp(c[0], c[1], along[0]);
+                    let x10 = lerp(c[2], c[3], along[0]);
+                    let x01 = lerp(c[4], c[5], along[0]);
+                    let x11 = lerp(c[6], c[7], along[0]);
+                    lerp(lerp(x00, x10, along[1]), lerp(x01, x11, along[1]), along[2])
+                };
+                [number(0), number(1), number(2), number(3)]
+            } else {
+                // A voxel at a time, and then its four numbers dealt
+                // out a number to a lane.
+                let mut cells = [zero; 4];
+                for (lane, cell) in cells.iter_mut().enumerate() {
+                    if active >> lane & 1 != 0 {
+                        let index = smoothed.index([base[0][lane], base[1][lane], base[2][lane]]);
+                        let read = smoothed
+                            .between(index, [share[0][lane], share[1][lane], share[2][lane]]);
+                        *cell = _mm_loadu_ps(read.as_ref().as_ptr());
+                    }
+                }
+                let low = _mm_unpacklo_ps(cells[0], cells[1]);
+                let high = _mm_unpacklo_ps(cells[2], cells[3]);
+                let low_up = _mm_unpackhi_ps(cells[0], cells[1]);
+                let high_up = _mm_unpackhi_ps(cells[2], cells[3]);
+                [
+                    _mm_movelh_ps(low, high),
+                    _mm_movehl_ps(high, low),
+                    _mm_movelh_ps(low_up, high_up),
+                    _mm_movehl_ps(high_up, low_up),
+                ]
+            };
+            // `Smoothed::shift`.
+            let flat = _mm_or_ps(
+                _mm_cmplt_ps(slope_once, _mm_set1_ps(FLAT)),
+                _mm_cmplt_ps(slope_twice, _mm_set1_ps(FLAT)),
+            );
+            let first_distance = _mm_div_ps(once, slope_once);
+            let combined = _mm_sub_ps(
+                _mm_mul_ps(_mm_set1_ps(smoothed.first_weight), first_distance),
+                _mm_div_ps(_mm_mul_ps(_mm_set1_ps(smoothed.second_weight), twice), slope_twice),
+            );
+            let low = choose(_mm_cmplt_ps(first_distance, zero), first_distance, zero);
+            let high = choose(_mm_cmpgt_ps(first_distance, zero), first_distance, zero);
+            let shift = choose(flat, zero, hold(combined, low, high));
+            Some((shift, reaching))
+        }
     }
 
     /// How far the surface through `foot`, a point on it in voxels, is from
@@ -465,87 +643,14 @@ impl Further<'_> {
         }
         let extent = Vec3::splat(radius);
         let (lo, hi) = volume.voxel_bounds(centre - extent, centre + extent);
-        // The point of the surface below a voxel the stamp moves is no
-        // further from it than the band is wide, and a voxel past the band
-        // moves only beside one in it.
-        let foot = IVec3::splat(NARROW_BAND as i32 + 2);
-        let (need_lo, need_hi) = (lo - foot, hi + foot);
-
-        // The copy the last stamps used, where it is of this body at this
-        // reach, covers this stamp's box, has served fewer than `KEPT_FOR`
-        // and nothing but those stamps has written the field since it was
-        // made. The body is told by where it is and by its count of writes.
         let body = volume as *const Volume as usize;
         let here = centre / voxel_size;
+
         let travel = match scratch.last.replace((body, here)) {
             Some((last, was)) if last == body => here - was,
             _ => Vec3::ZERO,
         };
-        let generation = volume.field_generation();
-        let fits =
-            |serves: (IVec3, IVec3)| need_lo.cmpge(serves.0).all() && need_hi.cmple(serves.1).all();
-        // A next copy of another body or reach, or after a write that was
-        // not these stamps', is of nothing this stroke wants.
-        if scratch.next.as_ref().is_some_and(|next| {
-            next.body != body || next.sigma != sigma.to_bits() || next.written != generation
-        }) {
-            scratch.next = None;
-        }
-        let usable = scratch.kept.as_ref().is_some_and(|kept| {
-            kept.body == body
-                && kept.sigma == sigma.to_bits()
-                && kept.written == generation
-                && kept.used < KEPT_FOR
-                && fits(kept.serves)
-        });
-        if usable && let Some(kept) = &mut scratch.kept {
-            kept.used += 1;
-        } else if let Some(next) =
-            scratch.next.take_if(|next| next.shape.is_some() && fits(next.serves))
-        {
-            // The next copy is whole and serves this stamp: it is the kept
-            // one now.
-            std::mem::swap(&mut scratch.packed, &mut scratch.next_packed);
-            std::mem::swap(&mut scratch.moves, &mut scratch.next_moves);
-            scratch.kept = Some(Kept {
-                body,
-                sigma: sigma.to_bits(),
-                serves: next.serves,
-                written: generation,
-                used: 1,
-                shape: next.shape.expect("a whole copy"),
-            });
-        } else {
-            // A new copy, now, of this stamp's box and as far again ahead
-            // along the stroke as the next stamps will want, by the way it
-            // last went. What was being made of the next is lost with the
-            // working memory this takes.
-            scratch.next = None;
-            let serves = ahead_of(need_lo, need_hi, travel, radius / voxel_size);
-            let anchor = here.round().as_ivec3();
-            let shape =
-                Shape::of(&smoothed(volume, anchor, serves.0, serves.1, sigma, false, scratch));
-            scratch.kept = Some(Kept {
-                body,
-                sigma: sigma.to_bits(),
-                serves,
-                written: generation,
-                used: 1,
-                shape,
-            });
-        }
-        let used = scratch.kept.as_ref().map_or(KEPT_FOR, |kept| kept.used);
-        make_next(
-            volume,
-            scratch,
-            body,
-            sigma,
-            used,
-            (here, travel),
-            (need_lo, need_hi),
-            radius / voxel_size,
-        );
-
+        copy_for(volume, scratch, body, sigma, (here, travel), (lo, hi), radius / voxel_size, 1);
         let shape = scratch.kept.as_ref().expect("a kept copy").shape;
         let smoothed = shape.over(&scratch.packed);
         let scale = scale_for(&smoothed, &scratch.moves, lo, hi, displacement);
@@ -672,153 +777,13 @@ impl Further<'_> {
                 settled = _mm_and_ps(settled, _mm_cmpeq_ps(next, value));
             }
             let mut target = average;
-            // Most fours are all at an end of the band with their neighbours,
-            // and for those that is all.
             if _mm_movemask_ps(settled) & lanes != lanes {
-                let (x, y, z) =
-                    (_mm_sub_ps(up_x, down_x), _mm_sub_ps(up_y, down_y), _mm_sub_ps(up_z, down_z));
-                let squared =
-                    _mm_add_ps(_mm_add_ps(_mm_mul_ps(x, x), _mm_mul_ps(y, y)), _mm_mul_ps(z, z));
-                let inverse = _mm_div_ps(_mm_set1_ps(1.0), _mm_sqrt_ps(squared));
-                let finite = _mm_cmplt_ps(
-                    _mm_andnot_ps(_mm_set1_ps(-0.0), inverse),
-                    _mm_set1_ps(f32::INFINITY),
-                );
-                let faces = _mm_and_ps(finite, _mm_cmpgt_ps(inverse, zero));
-                let reaching = _mm_andnot_ps(settled, faces);
-                let active = _mm_movemask_ps(reaching) & lanes;
-                if active != 0 {
-                    let voxel = [
-                        _mm_cvtepi32_ps(_mm_setr_epi32(
-                            first.x,
-                            first.x + 1,
-                            first.x + 2,
-                            first.x + 3,
-                        )),
-                        _mm_set1_ps(first.y as f32),
-                        _mm_set1_ps(first.z as f32),
-                    ];
-                    let foot = [
-                        _mm_sub_ps(voxel[0], _mm_mul_ps(_mm_mul_ps(x, inverse), value)),
-                        _mm_sub_ps(voxel[1], _mm_mul_ps(_mm_mul_ps(y, inverse), value)),
-                        _mm_sub_ps(voxel[2], _mm_mul_ps(_mm_mul_ps(z, inverse), value)),
-                    ];
-                    // `Smoothed::place`, along each axis.
-                    let smoothed = &self.smoothed;
-                    let origin = smoothed.origin.to_array();
-                    let mut base = [[0.0_f32; 4]; 3];
-                    let mut share = [[0.0_f32; 4]; 3];
-                    for axis in 0..3 {
-                        let last = _mm_set1_ps((smoothed.dims[axis] - 1) as f32);
-                        let grid = _mm_mul_ps(
-                            _mm_sub_ps(foot[axis], _mm_set1_ps(origin[axis])),
-                            _mm_set1_ps(smoothed.inverse_step),
-                        );
-                        let grid = hold(grid, zero, last);
-                        let cell = _mm_cvtepi32_ps(_mm_cvttps_epi32(grid));
-                        let before = _mm_sub_ps(last, _mm_set1_ps(1.0));
-                        let cell = choose(_mm_cmpgt_ps(cell, before), before, cell);
-                        let cell = choose(_mm_cmplt_ps(cell, zero), zero, cell);
-                        _mm_storeu_ps(base[axis].as_mut_ptr(), cell);
-                        _mm_storeu_ps(share[axis].as_mut_ptr(), _mm_sub_ps(grid, cell));
-                    }
-                    // `Smoothed::between`. Where the four read between the
-                    // same eight cells, as voxels side by side mostly do,
-                    // the cells once and each number four lanes at a time:
-                    // each lane's sums are the same sums in the same order.
-                    let first_active = active.trailing_zeros() as usize;
-                    let same = (0..4).all(|lane| {
-                        active >> lane & 1 == 0
-                            || (0..3).all(|axis| base[axis][lane] == base[axis][first_active])
-                    });
-                    let [once, slope_once, twice, slope_twice] = if same {
-                        let index = smoothed.index([
-                            base[0][first_active],
-                            base[1][first_active],
-                            base[2][first_active],
-                        ]);
-                        let row = smoothed.dims.x as usize;
-                        let plane = (smoothed.dims.x * smoothed.dims.y) as usize;
-                        let corner = |offset: usize| {
-                            _mm_loadu_ps(smoothed.cells[index + offset].as_ref().as_ptr())
-                        };
-                        let corners = [
-                            corner(0),
-                            corner(1),
-                            corner(row),
-                            corner(row + 1),
-                            corner(plane),
-                            corner(plane + 1),
-                            corner(plane + row),
-                            corner(plane + row + 1),
-                        ];
-                        let along = [
-                            _mm_loadu_ps(share[0].as_ptr()),
-                            _mm_loadu_ps(share[1].as_ptr()),
-                            _mm_loadu_ps(share[2].as_ptr()),
-                        ];
-                        let one = _mm_set1_ps(1.0);
-                        // `Vec4::lerp`: `a * (1 - t) + b * t`.
-                        let lerp = |a: __m128, b: __m128, t: __m128| {
-                            _mm_add_ps(_mm_mul_ps(a, _mm_sub_ps(one, t)), _mm_mul_ps(b, t))
-                        };
-                        let number = |n: usize| {
-                            let take = |v: __m128| {
-                                let mut held = [0.0_f32; 4];
-                                _mm_storeu_ps(held.as_mut_ptr(), v);
-                                _mm_set1_ps(held[n])
-                            };
-                            let c: [__m128; 8] = std::array::from_fn(|k| take(corners[k]));
-                            let x00 = lerp(c[0], c[1], along[0]);
-                            let x10 = lerp(c[2], c[3], along[0]);
-                            let x01 = lerp(c[4], c[5], along[0]);
-                            let x11 = lerp(c[6], c[7], along[0]);
-                            lerp(lerp(x00, x10, along[1]), lerp(x01, x11, along[1]), along[2])
-                        };
-                        [number(0), number(1), number(2), number(3)]
-                    } else {
-                        // A voxel at a time, and then its four numbers dealt
-                        // out a number to a lane.
-                        let mut cells = [zero; 4];
-                        for (lane, cell) in cells.iter_mut().enumerate() {
-                            if active >> lane & 1 != 0 {
-                                let index =
-                                    smoothed.index([base[0][lane], base[1][lane], base[2][lane]]);
-                                let read = smoothed.between(
-                                    index,
-                                    [share[0][lane], share[1][lane], share[2][lane]],
-                                );
-                                *cell = _mm_loadu_ps(read.as_ref().as_ptr());
-                            }
-                        }
-                        let low = _mm_unpacklo_ps(cells[0], cells[1]);
-                        let high = _mm_unpacklo_ps(cells[2], cells[3]);
-                        let low_up = _mm_unpackhi_ps(cells[0], cells[1]);
-                        let high_up = _mm_unpackhi_ps(cells[2], cells[3]);
-                        [
-                            _mm_movelh_ps(low, high),
-                            _mm_movehl_ps(high, low),
-                            _mm_movelh_ps(low_up, high_up),
-                            _mm_movehl_ps(high_up, low_up),
-                        ]
-                    };
-                    // `Smoothed::shift`.
-                    let flat = _mm_or_ps(
-                        _mm_cmplt_ps(slope_once, _mm_set1_ps(FLAT)),
-                        _mm_cmplt_ps(slope_twice, _mm_set1_ps(FLAT)),
-                    );
-                    let first_distance = _mm_div_ps(once, slope_once);
-                    let combined = _mm_sub_ps(
-                        _mm_mul_ps(_mm_set1_ps(smoothed.first_weight), first_distance),
-                        _mm_div_ps(
-                            _mm_mul_ps(_mm_set1_ps(smoothed.second_weight), twice),
-                            slope_twice,
-                        ),
-                    );
-                    let low = choose(_mm_cmplt_ps(first_distance, zero), first_distance, zero);
-                    let high = choose(_mm_cmpgt_ps(first_distance, zero), first_distance, zero);
-                    let shift = choose(flat, zero, hold(combined, low, high));
-                    // `write`'s own steps from there.
+                // Most fours are all at an end of the band with their
+                // neighbours, and for those the blend is all.
+                // `write`'s own steps from the shift.
+                if let Some((shift, reaching)) =
+                    self.smoothed.shift_four(six, first, value, settled, lanes)
+                {
                     let shift = _mm_mul_ps(shift, _mm_set1_ps(self.scale));
                     let most = _mm_set1_ps(self.most);
                     let shift = hold(shift, _mm_sub_ps(zero, most), most);
@@ -835,6 +800,88 @@ impl Further<'_> {
             }
         }
     }
+}
+
+/// Make ready the copy a stamp, or a frame's stamps, at `here` reaches
+/// with: the kept one, or the next one if it is whole, or a new one. `lo` to
+/// `hi` is the voxel box written, `travel` the way the stroke went at the
+/// last stamp, in voxels, `extent` the brush's radius in voxels and
+/// `stamps` how many stamps the copy serves now. It is in
+/// `scratch.packed`, read as `scratch.kept`'s shape says.
+#[allow(clippy::too_many_arguments)]
+fn copy_for(
+    volume: &Volume,
+    scratch: &mut ReachScratch,
+    body: usize,
+    sigma: f32,
+    (here, travel): (Vec3, Vec3),
+    (lo, hi): (IVec3, IVec3),
+    extent: f32,
+    stamps: u32,
+) {
+    // The point of the surface below a voxel the stamp moves is no
+    // further from it than the band is wide, and a voxel past the band
+    // moves only beside one in it.
+    let foot = IVec3::splat(NARROW_BAND as i32 + 2);
+    let (need_lo, need_hi) = (lo - foot, hi + foot);
+    // The copy the last stamps used, where it is of this body at this
+    // reach, covers this stamp's box, has served fewer than `KEPT_FOR`
+    // and nothing but those stamps has written the field since it was
+    // made. The body is told by where it is and by its count of writes.
+    let generation = volume.field_generation();
+    let fits =
+        |serves: (IVec3, IVec3)| need_lo.cmpge(serves.0).all() && need_hi.cmple(serves.1).all();
+    // A next copy of another body or reach, or after a write that was
+    // not these stamps', is of nothing this stroke wants.
+    if scratch.next.as_ref().is_some_and(|next| {
+        next.body != body || next.sigma != sigma.to_bits() || next.written != generation
+    }) {
+        scratch.next = None;
+    }
+    let usable = scratch.kept.as_ref().is_some_and(|kept| {
+        kept.body == body
+            && kept.sigma == sigma.to_bits()
+            && kept.written == generation
+            && kept.used < KEPT_FOR
+            && fits(kept.serves)
+    });
+    if usable && let Some(kept) = &mut scratch.kept {
+        kept.used += stamps;
+    } else if let Some(next) =
+        scratch.next.take_if(|next| next.shape.is_some() && fits(next.serves))
+    {
+        // The next copy is whole and serves this stamp: it is the kept
+        // one now.
+        std::mem::swap(&mut scratch.packed, &mut scratch.next_packed);
+        std::mem::swap(&mut scratch.moves, &mut scratch.next_moves);
+        scratch.kept = Some(Kept {
+            body,
+            sigma: sigma.to_bits(),
+            serves: next.serves,
+            written: generation,
+            used: stamps,
+            shape: next.shape.expect("a whole copy"),
+        });
+    } else {
+        // A new copy, now, of this stamp's box and as far again ahead
+        // along the stroke as the next stamps will want, by the way it
+        // last went. What was being made of the next is lost with the
+        // working memory this takes.
+        scratch.next = None;
+        let serves = ahead_of(need_lo, need_hi, travel, extent);
+        let anchor = here.round().as_ivec3();
+        let shape = Shape::of(&smoothed(volume, anchor, serves.0, serves.1, sigma, false, scratch));
+        scratch.kept = Some(Kept {
+            body,
+            sigma: sigma.to_bits(),
+            serves,
+            written: generation,
+            used: stamps,
+            shape,
+        });
+    }
+    let used = scratch.kept.as_ref().map_or(KEPT_FOR, |kept| kept.used);
+    make_next(volume, scratch, body, sigma, used, (here, travel), (need_lo, need_hi), extent);
 }
 
 /// The box a copy made for a stamp needing `need_lo` to `need_hi` serves:
@@ -1597,20 +1644,16 @@ impl Volume {
             self.snapshot_before(lo, hi, &mut region);
             let further = (degree > 0.0).then(|| {
                 let anchor = lo + IVec3::splat(side / 2);
-                Further {
-                    smoothed: smoothed(
-                        self,
-                        anchor,
-                        lo - foot,
-                        hi + foot,
-                        sigma,
-                        true,
-                        &mut scratch,
-                    ),
-                    degree,
-                    most,
-                    scale,
-                }
+                let shape = Shape::of(&smoothed(
+                    self,
+                    anchor,
+                    lo - foot,
+                    hi + foot,
+                    sigma,
+                    true,
+                    &mut scratch,
+                ));
+                Further { smoothed: shape.over(&scratch.packed), degree, most, scale }
             });
             let region = &region;
             let decide = |preview: &crate::volume::BrickPreview| {
@@ -1723,6 +1766,184 @@ mod tests {
 
     fn smooth(radius: f32, strength: f32) -> Brush {
         Brush { kind: BrushKind::Smooth, radius, strength, ..Brush::default() }
+    }
+
+    /// A stroke as [`pass`] lays one, along Z over the top `aside` voxels to
+    /// one side of the middle, by frames of `frame` stamps where there is a
+    /// frame (the stroke's last as short as it comes) and stamp by stamp
+    /// where there is not: each stamp's pressure `pressure` of its index, and
+    /// mirrored across the middle in X if `mirrored`.
+    #[allow(clippy::too_many_arguments)]
+    fn pass_by_frames(
+        volume: &mut Volume,
+        centre: Vec3,
+        ball: f32,
+        brush: &Brush,
+        frame: Option<usize>,
+        pressure: &dyn Fn(usize) -> f32,
+        mirrored: bool,
+        aside: f32,
+    ) {
+        let mut scratch = BrushScratch::new();
+        scratch.smooth_by_frames(frame.is_some());
+        let spacing = brush.spacing(1.0);
+        let half_length = 2.0 * brush.radius;
+        let steps = (2.0 * half_length / spacing).round() as i32;
+        let symmetry =
+            if mirrored { crate::brush::Symmetry::X } else { crate::brush::Symmetry::OFF };
+        for step in 0..=steps {
+            let angle = (-half_length + step as f32 * spacing) / ball;
+            let towards = Vec3::new(aside / ball, angle.cos(), angle.sin()).normalize();
+            let point = centre + towards * out_along(volume, centre, towards);
+            let stamp = Stamp::new(point, volume.gradient_world(point), BrushDirection::Add)
+                .with_pressure(pressure(step as usize));
+            brush.apply_symmetric(volume, &stamp, symmetry, centre, &mut scratch);
+            if let Some(frame) = frame
+                && ((step as usize + 1) % frame == 0 || step == steps)
+            {
+                scratch.finish_frame(volume);
+            }
+        }
+    }
+
+    /// How far apart two fields' surfaces are, in voxels, at most, over the
+    /// rays from `centre` through a grid on the top of the ball.
+    fn apart(one: &Volume, other: &Volume, centre: Vec3) -> f32 {
+        let mut most: f32 = 0.0;
+        for i in -12..=12 {
+            for k in -12..=12 {
+                let towards = Vec3::new(i as f32 * 0.04, 1.0, k as f32 * 0.04).normalize();
+                most = most.max(
+                    (out_along(one, centre, towards) - out_along(other, centre, towards)).abs(),
+                );
+            }
+        }
+        most
+    }
+
+    /// The wider move made once a frame comes to what it came to stamp by
+    /// stamp: over a bump, two passes, in frames of one, three (seventeen
+    /// stamps: the stroke's last frame is two) and eight; and a ball's shrink.
+    /// Measured, in release: the surfaces at most 0.019, 0.088 and 0.094
+    /// voxels apart, of the 4.57 the stroke moved the bump's top, and the
+    /// plain balls 0.003, 0.054 and 0.075.
+    #[test]
+    fn a_frame_moves_the_surface_as_its_stamps_did() {
+        let across = 10.0;
+        let ball_radius = 60.0;
+        let brush = smooth(1.5 * across, 0.8);
+        let full = |_: usize| 1.0;
+        let run = |frame: Option<usize>, bump: bool| {
+            let (mut volume, centre) = ball(ball_radius, bump.then_some(across));
+            for _ in 0..2 {
+                pass_by_frames(&mut volume, centre, ball_radius, &brush, frame, &full, false, 0.0);
+            }
+            (volume, centre)
+        };
+        let (stamped, centre) = run(None, true);
+        let (plain_stamped, _) = run(None, false);
+        let (start, _) = ball(ball_radius, Some(across));
+        for frame in [1, 3, 8] {
+            let (framed, _) = run(Some(frame), true);
+            let (plain_framed, _) = run(Some(frame), false);
+            let surface = apart(&stamped, &framed, centre);
+            let shrink = apart(&plain_stamped, &plain_framed, centre);
+            let moved = apart(&start, &stamped, centre);
+            assert!(moved > 4.0, "the stroke moved the bump {moved}");
+            assert!(surface < 0.15, "by frames of {frame} the surface is {surface} off");
+            assert!(shrink < 0.1, "by frames of {frame} a plain ball is {shrink} off");
+        }
+    }
+
+    /// One stamp, by itself a frame, is the stamp: measured 0.016 voxels
+    /// apart, of 0.82 it moved the bump's top.
+    #[test]
+    fn a_single_dab_by_frames_is_the_stamp() {
+        let ball_radius = 60.0;
+        let brush = smooth(15.0, 0.8);
+        let (start, centre) = ball(ball_radius, Some(10.0));
+        let dab = |frames: bool| {
+            let mut volume = start.shape_only();
+            let mut scratch = BrushScratch::new();
+            scratch.smooth_by_frames(frames);
+            let point = centre + Vec3::Y * out_along(&volume, centre, Vec3::Y);
+            let stamp = Stamp::new(point, volume.gradient_world(point), BrushDirection::Add);
+            brush.apply(&mut volume, &stamp, &mut scratch);
+            scratch.finish_frame(&mut volume);
+            volume
+        };
+        let (stamped, framed) = (dab(false), dab(true));
+        let (off, moved) = (apart(&stamped, &framed, centre), apart(&start, &stamped, centre));
+        assert!(moved > 0.5, "the dab moved the bump {moved}");
+        assert!(off < 0.03, "the dab by a frame is {off} off");
+    }
+
+    /// A stroke and its mirror twin, each a group of its own with a copy of
+    /// its own: the two sides move alike, and as they did stamp by stamp.
+    /// Measured: 0.061 voxels from the stroke stamp by stamp, and the twins
+    /// 0.037 apart (0.013 stamp by stamp: one twin's copy is made at the
+    /// frame's first stamp and the other's at its end).
+    #[test]
+    fn a_mirrored_stroke_by_frames_moves_both_sides_alike() {
+        let ball_radius = 60.0;
+        let brush = smooth(15.0, 0.8);
+        let full = |_: usize| 1.0;
+        let run = |frame: Option<usize>| {
+            let (mut volume, centre) = ball(ball_radius, Some(10.0));
+            pass_by_frames(&mut volume, centre, ball_radius, &brush, frame, &full, true, 20.0);
+            (volume, centre)
+        };
+        let (stamped, centre) = run(None);
+        let (framed, _) = run(Some(4));
+        let side = |volume: &Volume, sign: f32| {
+            let mut most: f32 = 0.0;
+            for k in -10..=10 {
+                let towards = Vec3::new(sign * 0.33, 1.0, k as f32 * 0.05).normalize();
+                let mirror = Vec3::new(-towards.x, towards.y, towards.z);
+                most = most.max(
+                    (out_along(volume, centre, towards) - out_along(volume, centre, mirror)).abs(),
+                );
+            }
+            most
+        };
+        let off = apart(&stamped, &framed, centre);
+        assert!(off < 0.1, "the mirrored stroke by frames is {off} off");
+        let (twins, stamp_by_stamp) = (side(&framed, 1.0), side(&stamped, 1.0));
+        assert!(twins < 0.06, "the twins are {twins} apart, {stamp_by_stamp} stamp by stamp");
+    }
+
+    /// A pen pressing harder and softer from stamp to stamp within a frame:
+    /// one reach for the frame, the mean of its stamps' by how much each
+    /// moves, and each stamp's weight its own. Measured: 0.32 voxels apart
+    /// of the 4.01 the stroke moved the bump's top, the furthest of these;
+    /// stamp by stamp each stamp has a copy at its own reach.
+    #[test]
+    fn a_pen_whose_pressure_changes_along_a_frame() {
+        let ball_radius = 60.0;
+        let brush = smooth(15.0, 0.8);
+        let pressing = |index: usize| [0.35, 1.0, 0.6, 0.9][index % 4];
+        let run = |frame: Option<usize>| {
+            let (mut volume, centre) = ball(ball_radius, Some(10.0));
+            for _ in 0..2 {
+                pass_by_frames(
+                    &mut volume,
+                    centre,
+                    ball_radius,
+                    &brush,
+                    frame,
+                    &pressing,
+                    false,
+                    0.0,
+                );
+            }
+            (volume, centre)
+        };
+        let (stamped, centre) = run(None);
+        let (framed, _) = run(Some(4));
+        let (start, _) = ball(ball_radius, Some(10.0));
+        let (off, moved) = (apart(&stamped, &framed, centre), apart(&start, &stamped, centre));
+        assert!(moved > 3.5, "the stroke moved the bump {moved}");
+        assert!(off < 0.4, "the stroke by frames is {off} off");
     }
 
     #[test]
@@ -1941,9 +2162,12 @@ mod tests {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
 
         /// A stamp of Smooth moves no voxel further than toward the mean of
-        /// its neighbours or a stamp's most, whichever is further: it blends
-        /// toward targets, and adds nothing of its own. For any strength,
-        /// radius, pressure and place on a bumped ball.
+        /// its neighbours and then a stamp's most: the blend and the wider
+        /// move added to it, and nothing of its own. For any strength,
+        /// radius, pressure and place on a bumped ball. It said "or,
+        /// whichever is further" until round four, true while the wider move
+        /// took the blend's place and not since it was added to it (round
+        /// three); the cases it drew had passed by chance.
         #[test]
         fn a_smooth_stamp_only_blends_toward_its_targets(
             strength in 0.05_f32..=1.0,
@@ -1974,7 +2198,7 @@ mod tests {
                             .map(|axis| before.sample_voxel(at + *axis) + before.sample_voxel(at - *axis))
                             .sum::<f32>()
                             / 6.0;
-                        let bound = (average - was).abs().max(most) + 1e-4;
+                        let bound = (average - was).abs() + most + 1e-4;
                         proptest::prop_assert!(
                             (now - was).abs() <= bound,
                             "{at:?} moved {} past {bound}", (now - was).abs()

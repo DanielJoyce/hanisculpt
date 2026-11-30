@@ -613,6 +613,12 @@ impl Hani {
                 // `app/studio.rs`.
                 self.stamp_field(brush, &stamp);
             }
+            // Smooth's wider move, once for all the stamps of the frame's
+            // moves, at the last of them. See `hani_core::brush::reach`'s
+            // `frame.rs`.
+            if !self.batching {
+                self.brush_scratch.finish_frame(self.doc.active_volume_mut());
+            }
             self.perf.stamps = self.stamp_centres.len();
             self.count_stamps();
         }
@@ -738,6 +744,9 @@ impl Hani {
         // A decal dragged out is laid as the button comes up, and its new
         // layer goes in the same entry as its dab. See `app/decal.rs`.
         self.set_the_decal_down();
+        // What of Smooth's wider move waits, made before the stroke's
+        // entry is closed: the last move may have run off the model.
+        self.brush_scratch.finish_frame(self.doc.active_volume_mut());
         let edit = self.doc.active_volume_mut().end_stroke();
         if let Some(entry) = self.stroke_entry(body, edit) {
             let before = self.history.stats();
