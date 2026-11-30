@@ -3,6 +3,9 @@
 //! Application state, input handling and the widget tree.
 
 mod about;
+// A card at the pointer, and Space, which raises the tool's. See
+// `app/at_pointer.rs`.
+mod at_pointer;
 // The graphics adapter, for the About card. See `app/adapter.rs`.
 mod adapter;
 mod adding;
@@ -22,6 +25,7 @@ pub(crate) use booleans::BooleanMessage;
 mod cards;
 // The gizmo on a folder. See `app/group_gizmo.rs`.
 mod context;
+pub(crate) use context::FALLOFF_WIDTH;
 mod group_gizmo;
 mod kept_settings;
 mod keys;
@@ -420,13 +424,8 @@ enum DragKind {
 struct Drag {
     button: PointerButton,
     kind: DragKind,
-    /// Where the button went down, and when.
+    /// Where the button went down.
     origin: Vec2,
-    pressed_at: Instant,
-    /// Whether the pointer has travelled far enough to count as a drag rather
-    /// than a click. Once true it stays true: a drag that returns to where it
-    /// started is still a drag.
-    moved: bool,
     /// The world point a camera drag turns about, latched at the press.
     ///
     /// **Latched, and not asked for again per motion event.** The pivot is the
@@ -868,7 +867,8 @@ pub struct Hani {
     cube_hover: Option<navcube::Part>,
     /// A camera move in progress after clicking the cube.
     flight: Option<Flight>,
-    /// Where the right-click menu is open, in widget pixels.
+    /// Where the tool's card is open, in widget pixels: Space, or a button of
+    /// the pen set to it. See `app/at_pointer.rs`.
     menu: Option<Vec2>,
     /// The navigation cube's own menu: where it is drawn and the face it acts
     /// on. See [`CubeMenu`].
@@ -1848,8 +1848,22 @@ fn key_event(
         return None;
     }
     match event {
+        // A held Space repeats, and Space opens and shuts a card: a repeat
+        // would strobe it (`app/at_pointer.rs`). Every other key goes on
+        // repeating: `[` and `]` step the brush size as long as they are held.
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
+            repeat: true,
+            ..
+        }) => None,
         iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. }) => {
             Some(Message::KeyPressed { key, modifiers })
+        }
+        // The window moved to a screen of another density, or the system's
+        // factor changed: the pictures made at the pixels there were are
+        // made again. See `Hani::picture_pixels`.
+        iced::Event::Window(iced::window::Event::Rescaled(factor)) => {
+            Some(Message::Scale(crate::message::ScaleMessage::SystemMeasured(factor)))
         }
         // An ignored LEFT press is a blur, and nothing else in the application
         // can see one. Left only, because that is the button `text_input`

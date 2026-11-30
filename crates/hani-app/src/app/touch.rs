@@ -68,6 +68,11 @@ pub(super) struct Touches {
 }
 
 impl Touches {
+    /// Whether a finger is down.
+    pub(super) fn any(&self) -> bool {
+        !self.down.is_empty()
+    }
+
     fn middle_and_apart(&self) -> Option<(Vec2, f32)> {
         let [(_, a), (_, b), ..] = self.down[..] else {
             return None;

@@ -352,7 +352,7 @@ impl Hani {
     /// Commit a filter gesture whose slider is no longer there to release it.
     ///
     /// **On the frame tick, and two `Option` comparisons.** The amount slider
-    /// lives in the right-click tool menu, and the menu can go away mid-drag --
+    /// lives in the tool menu, and the menu can go away mid-drag --
     /// Escape closes it, and Escape is also how a user dismisses anything. The
     /// active body can change under it too. Either way the `MaskAmountReleased`
     /// that would have committed the drag is never coming, and what is left is
@@ -1559,7 +1559,7 @@ mod mask_verb_tests {
 
     /// **A gesture whose slider went away is committed on the next frame.**
     ///
-    /// The amount slider lives in the right-click menu, and Escape closes that
+    /// The amount slider lives in the tool menu, and Escape closes that
     /// menu -- so the release that commits a drag can simply never arrive. What
     /// would be left is a filtered mask with no history entry and no `unsaved`:
     /// work ctrl+Z cannot reach and that quitting would not prompt about.

@@ -187,19 +187,20 @@ fn right_release(app: &mut Hani) {
     app.on_pointer(PointerEvent::Released { button: PointerButton::Right });
 }
 
-/// Right drag already orbits, so the menu has to be told apart from it by
-/// movement and time. All three outcomes matter, and getting any of them
-/// wrong makes either the menu or the orbit unusable.
+/// A right click opens nothing since issue 240 (the maintainer: "Lets swap
+/// right click for context menu and use space bar like zbrush does to bring
+/// it up"), and a right press, moved or not, is the camera's. What opens the
+/// card is Space: `app/at_pointer.rs`.
 #[test]
-fn a_right_click_opens_the_menu_but_a_right_drag_orbits() {
+fn a_right_click_opens_nothing_and_a_right_drag_orbits() {
     let centre = centre_of_viewport();
     let moved_to = |dx: f32| Vector::new(SIZE.x / 2.0 + dx, SIZE.y / 2.0);
 
-    // A click that does not move: the menu.
+    // A click that does not move: nothing.
     let mut click = app();
     right_press(&mut click, centre);
     right_release(&mut click);
-    assert!(click.menu.is_some(), "a right click did not open the menu");
+    assert!(click.menu.is_none(), "a right click opened the menu");
 
     // A drag: orbits, and opens nothing.
     let mut orbit = app();
@@ -209,29 +210,23 @@ fn a_right_click_opens_the_menu_but_a_right_drag_orbits() {
     right_release(&mut orbit);
     assert!(orbit.menu.is_none(), "an orbit opened the menu");
     assert_ne!(orbit.camera.yaw, before, "the orbit did not happen");
+}
 
-    // A drag that returns to where it started is still a drag.
-    let mut returned = app();
-    right_press(&mut returned, centre);
-    for dx in [40.0, 0.0] {
-        returned.on_pointer(PointerEvent::Moved { position: moved_to(dx), size: SIZE });
-    }
-    right_release(&mut returned);
-    assert!(returned.menu.is_none(), "an orbit that came back opened the menu");
-
-    // Inside the slop is still a click: a hand never holds perfectly still.
-    let mut wobble = app();
-    right_press(&mut wobble, centre);
-    wobble.on_pointer(PointerEvent::Moved { position: moved_to(CLICK_SLOP_PX * 0.5), size: SIZE });
-    right_release(&mut wobble);
-    assert!(wobble.menu.is_some(), "a click that wobbled a pixel opened nothing");
+fn space(app: &mut Hani) {
+    update(
+        app,
+        Message::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Space),
+            modifiers: iced::keyboard::Modifiers::empty(),
+        },
+    );
 }
 
 #[test]
 fn the_menu_closes_on_escape_and_on_a_click_elsewhere() {
     let mut app = app();
-    right_press(&mut app, centre_of_viewport());
-    right_release(&mut app);
+    app.on_pointer(PointerEvent::Moved { position: centre_of_viewport(), size: SIZE });
+    space(&mut app);
     assert!(app.menu.is_some());
 
     update(&mut app, Message::MenuClosed);
@@ -239,8 +234,8 @@ fn the_menu_closes_on_escape_and_on_a_click_elsewhere() {
 
     // Open again, then click elsewhere: the click closes it and must not
     // also sculpt, or dismissing a menu would carve the model.
-    right_press(&mut app, centre_of_viewport());
-    right_release(&mut app);
+    space(&mut app);
+    assert!(app.menu.is_some());
     let probe = app
         .surface_under(Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0))
         .expect("the centre should hit the sphere");
