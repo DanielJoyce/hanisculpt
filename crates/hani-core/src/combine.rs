@@ -34,6 +34,8 @@ use crate::undo::Change;
 use crate::volume::Volume;
 
 mod contact;
+#[cfg(test)]
+mod fold_tests;
 
 /// The tag of the file's section that holds the boolean groups.
 pub const TAG: &[u8; 8] = b"HANBOOLS";
@@ -604,31 +606,50 @@ impl Document {
         let Some(((base, _, _), rest)) = joins.split_first() else {
             return wanted.iter().map(|coord| (*coord, Tile::Uniform(OUTSIDE))).collect();
         };
-        // What each row has to be worked out over, from the last back.
+        // What each row has to be worked out over, from the last back. A
+        // soft row reads the rows above over the bricks round its own, and
+        // where they meet in those a voxel round each: two rings.
         let mut need: Vec<Vec<BrickCoord>> = vec![wanted.to_vec()];
         for (_, _, soft) in rest.iter().rev() {
             let after = need.last().expect("one to start from");
-            let before = if *soft > 0.0 { around(after) } else { after.clone() };
+            let before = if *soft > 0.0 { around(&around(after)) } else { after.clone() };
             need.push(before);
         }
         need.reverse();
-        let shape = self.shape_of(*base, &need[0]);
-        let mut tiles: FxHashMap<BrickCoord, Tile> =
-            need[0].iter().map(|coord| (*coord, Tile::owned(shape.view(*coord)))).collect();
+        // The base is read where it is, not copied.
+        let base = self.shape_of(*base, &need[0]);
+        let mut tiles: Option<FxHashMap<BrickCoord, Tile>> = None;
         for (row, (operand, op, soft)) in rest.iter().enumerate() {
             let here = &need[row + 1];
-            let reads = if *soft > 0.0 { around(here) } else { here.clone() };
-            let shape = self.shape_of(*operand, &reads);
-            let so_far = |coord: BrickCoord| {
-                tiles.get(&coord).map_or(TileView::Uniform(OUTSIDE), Tile::view)
+            let next = {
+                let reads = if *soft > 0.0 { around(&around(here)) } else { here.clone() };
+                let shape = self.shape_of(*operand, &reads);
+                let so_far = |coord: BrickCoord| match &tiles {
+                    None => base.view(coord),
+                    Some(tiles) => tiles.get(&coord).map_or(TileView::Uniform(OUTSIDE), Tile::view),
+                };
+                let operand = |coord: BrickCoord| shape.view(coord);
+                if *soft > 0.0 {
+                    let seeds = contact::meetings(&around(here), *op, &so_far, &operand);
+                    let seeds_in =
+                        |coord: BrickCoord| seeds.get(&coord).map_or(&[][..], |seeds| &seeds[..]);
+                    here.par_iter()
+                        .map(|coord| {
+                            let tile = contact::soft_step_with(
+                                *coord, *op, *soft, &so_far, &operand, &seeds_in,
+                            );
+                            (*coord, tile)
+                        })
+                        .collect::<FxHashMap<BrickCoord, Tile>>()
+                } else {
+                    here.par_iter()
+                        .map(|coord| (*coord, contact::hard(*coord, *op, &so_far, &operand)))
+                        .collect()
+                }
             };
-            let operand = |coord: BrickCoord| shape.view(coord);
-            let next: FxHashMap<BrickCoord, Tile> = here
-                .par_iter()
-                .map(|coord| (*coord, contact::soft_step(*coord, *op, *soft, &so_far, &operand)))
-                .collect();
-            tiles = next;
+            tiles = Some(next);
         }
+        let mut tiles = tiles.unwrap_or_default();
         wanted
             .iter()
             .map(|coord| (*coord, tiles.remove(coord).unwrap_or(Tile::Uniform(OUTSIDE))))
@@ -706,14 +727,16 @@ impl Document {
             // folder shows.
             let rings = (self.reach_of(folder) + BRICK_DIM as i32 - 1) / BRICK_DIM as i32;
             if rings > 0 {
-                let under = self.coords_under(folder);
                 for _ in 0..rings {
                     coords = around(&coords);
                 }
+                let bodies: Vec<&Volume> = self
+                    .subtree_of(folder)
+                    .map(|range| self.nodes()[range].iter().filter_map(Node::volume).collect())
+                    .unwrap_or_default();
                 let shown = self.booleans.results.get(&folder);
-                let key = |coord: &BrickCoord| (coord.0.x, coord.0.y, coord.0.z);
                 coords.retain(|coord| {
-                    under.binary_search_by_key(&key(coord), key).is_ok()
+                    bodies.iter().any(|body| body.brick(*coord).is_some())
                         || shown.is_some_and(|result| result.brick(*coord).is_some())
                 });
             }
@@ -844,6 +867,7 @@ impl Document {
 
         // The base rises out of the folder, and takes the folder's name.
         let name = self.node(folder)?.name.clone();
+        let joined_as = self.bool_state(folder);
         changes.extend(self.ungroup(folder)?);
         let before = self.outline();
         let mut meta = before.iter().find(|meta| meta.id == base)?.clone();
@@ -851,8 +875,15 @@ impl Document {
         self.set_meta(&meta);
         let after = self.outline();
         changes.push(Change::Outline { before, after });
-        // The folder's own state goes with it; a row that combined no longer
-        // is a row.
+        // **And the folder's own row: how it joins the rows above it.** A
+        // folder inside a combining folder is cut, kept or added by its own
+        // chip, softly or not. The base read its own row's instead, the
+        // base's of the inner folder, so a nested folder shown as a cut
+        // was baked as an add: found by the review of pull request 246,
+        // 1563 voxels apart for a soft cut, 387 of them in sign. Whether it
+        // combined goes with the folder; a body does not combine.
+        let row = BoolState { combines: false, op: joined_as.op, blend: joined_as.blend };
+        changes.extend(self.set_bool_state(base, row));
         Some(base)
     }
 }
@@ -886,9 +917,17 @@ impl Volume {
             let this: &Volume = self;
             let so_far = |coord: BrickCoord| Tile::of(this.brick(coord));
             let operand = |coord: BrickCoord| Tile::of(other.brick(coord));
+            let seeds = contact::meetings(&around(&coords), op, &so_far, &operand);
+            let seeds_in =
+                |coord: BrickCoord| seeds.get(&coord).map_or(&[][..], |seeds| &seeds[..]);
             let tiles: Vec<(BrickCoord, Tile)> = coords
                 .par_iter()
-                .map(|coord| (*coord, contact::soft_step(*coord, op, soft, &so_far, &operand)))
+                .map(|coord| {
+                    (
+                        *coord,
+                        contact::soft_step_with(*coord, op, soft, &so_far, &operand, &seeds_in),
+                    )
+                })
                 .collect();
             for (coord, tile) in tiles {
                 self.put_joined(coord, tile);

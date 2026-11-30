@@ -63,10 +63,20 @@ pub(super) const LIFT_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.0;
 /// ends.
 pub(super) const SAG_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
 
-/// How soft a join is until it is set, in voxels: a fillet that can be
-/// seen. Wider than the field's own distances will do, so it is worked
-/// out (`hani_core::solid`, stage C9 of the plan).
-pub(super) const DEFAULT_BLEND: f32 = 3.0;
+/// How soft a join is until it is set, in voxels: none. The insert brush
+/// joins hard unless a soft join is asked for.
+///
+/// It was 3 voxels, a fillet that could be seen, from stage C9 of the
+/// plan. Both the maintainer's reports of the insert brush in Sculpt were
+/// of that join doing what had not been asked for: the body round a shape
+/// looking "resampled" (pull request 226), and a shape set down beside
+/// another drawn toward it, "like the other meshes have a force field.
+/// Doesn't even have to touch" (issue 240). What the maintainer expects
+/// of it is that the shape is "unioned". So, on 2026-11-29, nought, for
+/// the brush, the insert brushes that come with the application and a new
+/// insert brush. A brush the user has kept with a soft join says so in its
+/// file (`join:3`) and keeps it.
+pub(super) const DEFAULT_BLEND: f32 = 0.0;
 
 /// What a brush file's `add:` says for a vector displacement map.
 pub(super) const MAP: &str = "Map";
@@ -305,7 +315,7 @@ pub(super) struct AddState {
 }
 
 impl Default for AddState {
-    /// Baked in with a soft join, half proud of the surface, a cable with
+    /// Baked in with a hard join, half proud of the surface, a cable with
     /// round ends and a little sag: what reads as something set down on
     /// the model and belonging to it.
     fn default() -> Self {

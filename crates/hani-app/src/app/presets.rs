@@ -207,7 +207,8 @@ impl Preset {
     }
 
     /// An insert brush of the user's own with no models yet, joined
-    /// softly and with its middle on the surface: *New insert brush*. See
+    /// as [`DEFAULT_BLEND`] says and with its middle on the surface: *New
+    /// insert brush*. See
     /// `app/insert_brushes.rs`.
     pub(super) fn insert_brush(name: &str) -> Self {
         Self::adding(name, Setup { blend: DEFAULT_BLEND, ..Setup::plain(Kind::Nothing) })
@@ -799,7 +800,8 @@ pub(super) fn named(name: &str) -> Option<String> {
 pub(super) fn core() -> &'static [Preset] {
     static CORE: LazyLock<Vec<Preset>> = LazyLock::new(|| {
         let nothing = Actions::default();
-        // One of a kind, held this far off the surface and joined softly.
+        // One of a kind, held this far off the surface, joined as
+        // `DEFAULT_BLEND` says.
         let joined =
             |what: Kind, lift: f32| Setup { blend: DEFAULT_BLEND, lift, ..Setup::plain(what) };
         let stamp = |name: &str, picture: BuiltIn| Preset {

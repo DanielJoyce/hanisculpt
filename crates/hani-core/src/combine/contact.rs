@@ -65,7 +65,7 @@
 //! whether the folder is being shown or baked, so what is shown is what is
 //! baked, to the bit.
 
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 
 use super::{BoolOp, Tile, TileView};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, OUTSIDE, brick_index};
@@ -184,16 +184,18 @@ impl Window {
     }
 }
 
-/// Whether a brick's values can be within [`CONTACT`] of nought anywhere.
+/// Whether a cell with a corner in this brick can be crossed by its
+/// surface: not where the brick holds one value further from nought than
+/// the field can change across a cell.
 fn may_be_near(view: TileView<'_>) -> bool {
     match view {
-        TileView::Uniform(value) => value.abs() < CONTACT,
+        TileView::Uniform(value) => value.abs() < crate::solid::STEEPEST,
         TileView::Dense(_) => true,
     }
 }
 
 /// The hard join of one brick.
-fn hard<'a, 'b>(
+pub(super) fn hard<'a, 'b>(
     coord: BrickCoord,
     op: BoolOp,
     so_far: &dyn Fn(BrickCoord) -> TileView<'a>,
@@ -224,53 +226,199 @@ impl Softened {
     }
 }
 
+/// A place where the two meet: the voxel, how much of a meeting it is, and
+/// the way each surface faces there (its field's gradient, made a unit).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Seed {
+    at: IVec3,
+    strength: f32,
+    faces_a: Vec3,
+    faces_b: Vec3,
+}
+
+/// Under this, `v . n` for a voxel's way to a surface `v` and the way the
+/// surface faced where the two met `n`, the meeting licenses nothing there.
+const LICENCE_NONE: f32 = 0.5;
+
+/// At or over this it licenses the whole of its weight.
+const LICENCE_FULL: f32 = 0.9;
+
+/// How far a voxel faces the surface the way a meeting does: nothing
+/// under [`LICENCE_NONE`], all of it from [`LICENCE_FULL`], smoothly.
+fn licence(along: f32) -> f32 {
+    smooth((along - LICENCE_NONE) / (LICENCE_FULL - LICENCE_NONE))
+}
+
+/// The gradient of a window's field at one of its voxels, by central
+/// differences, in voxels.
+fn gradient(window: &Window, voxel: IVec3) -> Vec3 {
+    let at = |step: IVec3| window.values[window.index(voxel + step)];
+    Vec3::new(
+        at(IVec3::X) - at(-IVec3::X),
+        at(IVec3::Y) - at(-IVec3::Y),
+        at(IVec3::Z) - at(-IVec3::Z),
+    ) * 0.5
+}
+
+/// Where the two meet within one brick: each cell of the lattice (the
+/// cube on eight voxels, named by its lowest) that both surfaces cross and
+/// that makes the joined surface. In the maintainer's words, on
+/// 2026-11-29: "Can't we join hard by default and then mark the cells
+/// touched by both that also generate the surface and if soft join is
+/// true then blend there?"
+///
+/// `a` changes sign among the cell's corners, so does `b`, and so does the
+/// hard join of the two: the mesher's own test of a cell that holds the
+/// surface, made of all three. It does not lean on either field being a
+/// distance, so a field squashed by a scale or a brush's drift is no
+/// nearer for it (the review of pull request 246 found the sum of the two
+/// values, the test before this, let fields with a gradient of 0.8 a voxel
+/// apart meet). Two shapes whose surfaces do not cross have no such cell,
+/// and are the hard join to the bit. Two faces set flush on one another
+/// cross in every cell along the face, and make no surface there: no
+/// meeting, so the face of a plate set on a block is not worked over.
+pub(super) fn seeds_of<'a, 'b>(
+    coord: BrickCoord,
+    op: BoolOp,
+    so_far: &dyn Fn(BrickCoord) -> TileView<'a>,
+    operand: &dyn Fn(BrickCoord) -> TileView<'b>,
+) -> Vec<Seed> {
+    if !(may_be_near(so_far(coord)) && may_be_near(operand(coord))) {
+        return Vec::new();
+    }
+    let low = coord.origin();
+    let size = BRICK_DIM as i32 + 1;
+    let a = Window::read(low, size, so_far);
+    let b = Window::read(low, size, operand);
+    let corners = [
+        IVec3::new(0, 0, 0),
+        IVec3::new(1, 0, 0),
+        IVec3::new(0, 1, 0),
+        IVec3::new(1, 1, 0),
+        IVec3::new(0, 0, 1),
+        IVec3::new(1, 0, 1),
+        IVec3::new(0, 1, 1),
+        IVec3::new(1, 1, 1),
+    ];
+    let mut seeds = Vec::new();
+    for z in 0..BRICK_DIM as i32 {
+        for y in 0..BRICK_DIM as i32 {
+            for x in 0..BRICK_DIM as i32 {
+                let cell = low + IVec3::new(x, y, z);
+                let (mut values_a, mut values_b) = ([0.0f32; 8], [0.0f32; 8]);
+                for (index, corner) in corners.iter().enumerate() {
+                    values_a[index] = a.values[a.index(cell + *corner)];
+                    values_b[index] = b.values[b.index(cell + *corner)];
+                }
+                let crosses = |values: &[f32; 8]| {
+                    let inside = values.iter().filter(|value| **value < 0.0).count();
+                    inside > 0 && inside < 8
+                };
+                if !crosses(&values_a) || !crosses(&values_b) {
+                    continue;
+                }
+                let mut joined = [0.0f32; 8];
+                for index in 0..8 {
+                    joined[index] = op.apply(values_a[index], values_b[index]);
+                }
+                if !crosses(&joined) {
+                    continue;
+                }
+                // The way each face faces in the cell: the mean of the
+                // differences along its edges.
+                let slope = |values: &[f32; 8]| {
+                    Vec3::new(
+                        (values[1] - values[0])
+                            + (values[3] - values[2])
+                            + (values[5] - values[4])
+                            + (values[7] - values[6]),
+                        (values[2] - values[0])
+                            + (values[3] - values[1])
+                            + (values[6] - values[4])
+                            + (values[7] - values[5]),
+                        (values[4] - values[0])
+                            + (values[5] - values[1])
+                            + (values[6] - values[2])
+                            + (values[7] - values[3]),
+                    )
+                };
+                let (Some(faces_a), Some(faces_b)) =
+                    (slope(&values_a).try_normalize(), slope(&values_b).try_normalize())
+                else {
+                    continue;
+                };
+                seeds.push(Seed { at: cell, strength: 1.0, faces_a, faces_b });
+            }
+        }
+    }
+    seeds
+}
+
+/// Whether any of a brick's own voxels can be where two meet: what a brick
+/// is asked first, before its seeds are worked out.
+pub(super) fn may_meet<'a, 'b>(
+    coord: BrickCoord,
+    so_far: &dyn Fn(BrickCoord) -> TileView<'a>,
+    operand: &dyn Fn(BrickCoord) -> TileView<'b>,
+) -> bool {
+    may_be_near(so_far(coord)) && may_be_near(operand(coord))
+}
+
 /// The soft join of one brick and the margin round it, before the solve;
-/// nothing where it is the hard join throughout: the two do not meet
-/// within reach, or the softening moves no voxel.
-pub(super) fn soften<'a, 'b>(
+/// nothing where it is the hard join throughout: no place where the two
+/// meet is within reach, or the softening moves no voxel. `seeds` gives
+/// the places where they meet in a brick ([`seeds_of`]), asked of the brick
+/// and the 26 round it.
+///
+/// **A meeting rounds the crease it belongs to and does not reach across
+/// to a neighbour.** Being near a place where two meet was not enough:
+/// found by the review of pull request 246, a ball set down beside one
+/// already joined to the body meets the BODY, and the gap to its neighbour
+/// lay within that meeting's reach and was rounded as before. So a meeting
+/// gives a voxel its weight only where the voxel sees the same two faces
+/// it did: each field's gradient at the voxel against the way that face
+/// faced at the meeting ([`licence`]). Between two neighbours on a floor
+/// the nearest meeting is the new one's crease with the floor, which faced
+/// up, and the gap faces the old neighbour, across: nothing.
+pub(super) fn soften_with<'a, 'b, 's>(
     coord: BrickCoord,
     op: BoolOp,
     soft: f32,
     so_far: &dyn Fn(BrickCoord) -> TileView<'a>,
     operand: &dyn Fn(BrickCoord) -> TileView<'b>,
+    seeds: &dyn Fn(BrickCoord) -> &'s [Seed],
 ) -> Option<Softened> {
     if soft <= 0.0 {
         return None;
     }
-    // Nowhere near can both be within a voxel of their surfaces: the two
-    // do not meet within reach of this brick.
-    let meets = (-1..=1).any(|z| {
-        (-1..=1).any(|y| {
-            (-1..=1).any(|x| {
-                let near = BrickCoord(coord.0 + IVec3::new(x, y, z));
-                may_be_near(so_far(near)) && may_be_near(operand(near))
-            })
-        })
-    });
-    if !meets {
-        return None;
-    }
-    let size = BRICK_DIM as i32 + 2 * READ_MARGIN;
-    let low = coord.origin() - IVec3::splat(READ_MARGIN);
-    let a = Window::read(low, size, so_far);
-    let b = Window::read(low, size, operand);
-    // Where the two meet, and how much.
-    let mut seeds: Vec<(IVec3, f32)> = Vec::new();
-    for (index, (a, b)) in a.values.iter().zip(&b.values).enumerate() {
-        let strength = strength(a.abs() + b.abs());
-        if strength > 0.0 {
-            let index = index as i32;
-            let local = IVec3::new(index % size, index / size % size, index / (size * size));
-            seeds.push((low + local, strength));
-        }
-    }
-    if seeds.is_empty() {
-        return None;
-    }
-    // The weight over the brick and the margin it is solved over.
     let solve_size = BRICK_DIM as i32 + 2 * SOLVE_MARGIN;
     let solve_low = coord.origin() - IVec3::splat(SOLVE_MARGIN);
     let solve_high = solve_low + IVec3::splat(solve_size - 1);
+    let (_, gone) = reach(soft);
+    // The meetings within reach of the box.
+    let mut near: Vec<Seed> = Vec::new();
+    for z in -1..=1 {
+        for y in -1..=1 {
+            for x in -1..=1 {
+                for seed in seeds(BrickCoord(coord.0 + IVec3::new(x, y, z))) {
+                    let off = (solve_low - seed.at - IVec3::ONE)
+                        .max(seed.at - solve_high)
+                        .max(IVec3::ZERO);
+                    if off.as_vec3().length() < gone {
+                        near.push(*seed);
+                    }
+                }
+            }
+        }
+    }
+    if near.is_empty() {
+        return None;
+    }
+    // Both fields over the box and a voxel round it, for their gradients.
+    let low = solve_low - IVec3::ONE;
+    let size = solve_size + 2;
+    let a = Window::read(low, size, so_far);
+    let b = Window::read(low, size, operand);
     let count = (solve_size * solve_size * solve_size) as usize;
     let mut out = Softened {
         low: solve_low,
@@ -279,21 +427,33 @@ pub(super) fn soften<'a, 'b>(
         joined: vec![0.0f32; count],
         moved: vec![0.0f32; count],
     };
-    let (_, gone) = reach(soft);
+    // Which way each face is from each voxel, worked out where a meeting
+    // first reaches it.
+    let mut faces: Vec<Option<(Vec3, Vec3)>> = vec![None; count];
     let span = gone.ceil() as i32;
-    for (at, strength) in seeds {
-        let from = (at - IVec3::splat(span)).max(solve_low);
-        let to = (at + IVec3::splat(span)).min(solve_high);
+    for seed in near {
+        let from = (seed.at - IVec3::splat(span)).max(solve_low);
+        let to = (seed.at + IVec3::splat(span + 1)).min(solve_high);
         for z in from.z..=to.z {
             for y in from.y..=to.y {
                 for x in from.x..=to.x {
                     let voxel = IVec3::new(x, y, z);
-                    let distance = (voxel - at).as_vec3().length();
+                    let distance =
+                        (voxel.as_vec3() - seed.at.as_vec3() - Vec3::splat(0.5)).length();
                     if distance >= gone {
                         continue;
                     }
-                    let given = strength * falloff(distance, soft);
                     let index = out.index(voxel);
+                    let most = seed.strength * falloff(distance, soft);
+                    if most <= out.weight[index] {
+                        continue;
+                    }
+                    let (way_a, way_b) = *faces[index].get_or_insert_with(|| {
+                        let unit = |slope: Vec3| slope.try_normalize().unwrap_or(Vec3::ZERO);
+                        (unit(gradient(&a, voxel)), unit(gradient(&b, voxel)))
+                    });
+                    let given =
+                        most * licence(way_a.dot(seed.faces_a)) * licence(way_b.dot(seed.faces_b));
                     if given > out.weight[index] {
                         out.weight[index] = given;
                     }
@@ -322,18 +482,64 @@ pub(super) fn soften<'a, 'b>(
     any.then_some(out)
 }
 
-/// One brick of `so_far` joined softly to `operand`: hard wherever the two
-/// do not meet nearby, softened by [`BoolOp::apply_soft`] with the weight
-/// where they meet gives, and the softened voxels solved for distances
-/// again. See the module's documentation.
-pub(super) fn soft_step<'a, 'b>(
+/// Where the two meet in each of some bricks, the bricks with none left
+/// out: worked out once a row, on every core, and read by each brick
+/// round them.
+pub(super) fn meetings<'a, 'b, A, B>(
+    coords: &[BrickCoord],
+    op: BoolOp,
+    so_far: &A,
+    operand: &B,
+) -> rustc_hash::FxHashMap<BrickCoord, Vec<Seed>>
+where
+    A: Fn(BrickCoord) -> TileView<'a> + Sync,
+    B: Fn(BrickCoord) -> TileView<'b> + Sync,
+{
+    use rayon::prelude::*;
+    coords
+        .par_iter()
+        .filter(|coord| may_meet(**coord, so_far, operand))
+        .map(|coord| (*coord, seeds_of(*coord, op, so_far, operand)))
+        .filter(|(_, seeds)| !seeds.is_empty())
+        .collect()
+}
+
+/// [`soften_with`], the meetings worked out here: for a test, or a single
+/// brick.
+#[cfg(test)]
+pub(super) fn soften<'a, 'b>(
     coord: BrickCoord,
     op: BoolOp,
     soft: f32,
     so_far: &dyn Fn(BrickCoord) -> TileView<'a>,
     operand: &dyn Fn(BrickCoord) -> TileView<'b>,
+) -> Option<Softened> {
+    let around: Vec<(BrickCoord, Vec<Seed>)> = (-1..=1)
+        .flat_map(|z| (-1..=1).flat_map(move |y| (-1..=1).map(move |x| IVec3::new(x, y, z))))
+        .map(|step| {
+            let near = BrickCoord(coord.0 + step);
+            (near, seeds_of(near, op, so_far, operand))
+        })
+        .collect();
+    let seeds = |near: BrickCoord| {
+        around.iter().find(|(at, _)| *at == near).map_or(&[][..], |(_, seeds)| &seeds[..])
+    };
+    soften_with(coord, op, soft, so_far, operand, &seeds)
+}
+
+/// One brick of `so_far` joined softly to `operand`: hard wherever the two
+/// do not meet nearby, softened by [`BoolOp::apply_soft`] with the weight
+/// where they meet gives, and the softened voxels solved for distances
+/// again. See the module's documentation.
+pub(super) fn soft_step_with<'a, 'b, 's>(
+    coord: BrickCoord,
+    op: BoolOp,
+    soft: f32,
+    so_far: &dyn Fn(BrickCoord) -> TileView<'a>,
+    operand: &dyn Fn(BrickCoord) -> TileView<'b>,
+    seeds: &dyn Fn(BrickCoord) -> &'s [Seed],
 ) -> Tile {
-    let Some(mut softened) = soften(coord, op, soft, so_far, operand) else {
+    let Some(mut softened) = soften_with(coord, op, soft, so_far, operand, seeds) else {
         return hard(coord, op, so_far, operand);
     };
     // Only the brick's own voxels are kept, so the solve is over the box
@@ -406,6 +612,29 @@ pub(super) fn soft_step<'a, 'b>(
     let mut tile = Tile::Dense(out);
     tile.settle();
     tile
+}
+
+/// [`soft_step_with`], the meetings worked out here: for a test, or a
+/// single brick.
+#[cfg(test)]
+pub(super) fn soft_step<'a, 'b>(
+    coord: BrickCoord,
+    op: BoolOp,
+    soft: f32,
+    so_far: &dyn Fn(BrickCoord) -> TileView<'a>,
+    operand: &dyn Fn(BrickCoord) -> TileView<'b>,
+) -> Tile {
+    let around: Vec<(BrickCoord, Vec<Seed>)> = (-1..=1)
+        .flat_map(|z| (-1..=1).flat_map(move |y| (-1..=1).map(move |x| IVec3::new(x, y, z))))
+        .map(|step| {
+            let near = BrickCoord(coord.0 + step);
+            (near, seeds_of(near, op, so_far, operand))
+        })
+        .collect();
+    let seeds = |near: BrickCoord| {
+        around.iter().find(|(at, _)| *at == near).map_or(&[][..], |(_, seeds)| &seeds[..])
+    };
+    soft_step_with(coord, op, soft, so_far, operand, &seeds)
 }
 
 #[cfg(test)]
