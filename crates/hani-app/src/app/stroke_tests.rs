@@ -295,6 +295,81 @@ fn holding_shift_sculpts_with_smooth_without_changing_the_selection() {
     assert_eq!(app.effective_brush().kind, BrushKind::Draw, "releasing shift should restore");
 }
 
+/// Shift held, a pen's button set to Smooth held, and the Smooth brush in
+/// hand are one smoothing: the same strokes leave the same field to the bit.
+/// At a strength and a size where the Smooth stamp reaches further than its
+/// six neighbours (`hani_core::brush::reach`), so that the wider smoothing
+/// is what is compared and not only the blend it always had.
+#[test]
+fn shift_a_pen_button_and_the_smooth_brush_are_the_same_smoothing() {
+    use crate::pen::{PenAction, PenButton};
+    let strength = 0.8;
+    // Sixteen voxels across the radius: at 0.8 a reach of 6.4, past where
+    // the wider smoothing is whole.
+    let radius = 16.0 * app().doc.voxel_size();
+    let strokes = |app: &mut Hani| {
+        app.on_pointer(PointerEvent::Moved { position: centre_of_viewport(), size: SIZE });
+        for step in 0..3 {
+            press(app, centre_of_viewport());
+            let to = Vector::new(SIZE.x / 2.0 + 6.0 * step as f32, SIZE.y / 2.0 - 4.0);
+            app.on_pointer(PointerEvent::Moved { position: to, size: SIZE });
+            release(app);
+        }
+    };
+    let field = |app: &Hani| -> Vec<u32> {
+        let volume = app.doc.active_volume();
+        let (low, high) = volume.world_bounds().expect("a field");
+        let (lo, hi) = volume.voxel_bounds(low, high);
+        let mut bits = Vec::new();
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    bits.push(volume.sample_voxel(glam::IVec3::new(x, y, z)).to_bits());
+                }
+            }
+        }
+        bits
+    };
+    let untouched = field(&app());
+
+    let mut brush = app();
+    update(&mut brush, Message::BrushKindChanged(BrushKind::Smooth));
+    update(&mut brush, Message::BrushStrengthChanged(strength));
+    update(&mut brush, Message::BrushRadiusChanged(radius));
+    let reach = hani_core::brush::reach::reach_voxels(
+        strength,
+        brush.brush.radius / brush.doc.voxel_size(),
+    );
+    assert!(
+        hani_core::brush::reach::coming_in(reach) >= 1.0,
+        "a reach of {reach} voxels does not test the wider smoothing"
+    );
+    strokes(&mut brush);
+
+    let mut shift = app();
+    update(&mut shift, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut shift, Message::BrushStrengthChanged(strength));
+    update(&mut shift, Message::BrushRadiusChanged(radius));
+    update(
+        &mut shift,
+        Message::Pointer(PointerEvent::Modifiers { shift: true, control: false, alt: false }),
+    );
+    strokes(&mut shift);
+
+    let mut pen = app();
+    update(&mut pen, Message::BrushKindChanged(BrushKind::Draw));
+    update(&mut pen, Message::BrushStrengthChanged(strength));
+    update(&mut pen, Message::BrushRadiusChanged(radius));
+    update(&mut pen, Message::PenButtonSet(PenButton::Upper, PenAction::Smooth));
+    update(&mut pen, Message::PenButton(PenButton::Upper, true));
+    strokes(&mut pen);
+
+    let smoothed = field(&brush);
+    assert!(smoothed != untouched, "the strokes smoothed nothing");
+    assert!(field(&shift) == smoothed, "shift smoothed otherwise than the Smooth brush");
+    assert!(field(&pen) == smoothed, "the pen's button smoothed otherwise than the Smooth brush");
+}
+
 #[test]
 fn holding_shift_actually_smooths_the_model_rather_than_drawing_on_it() {
     let mut app = app();

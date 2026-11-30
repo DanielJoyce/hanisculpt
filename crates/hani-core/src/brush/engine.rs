@@ -259,6 +259,10 @@ trait Kernel {
     /// unchanged. See [`blend_toward_plane_clamps_back`].
     const BLENDS_TOWARD_A_PLANE: bool = false;
 
+    /// Whether this kernel is the six-neighbour smooth, which reaches
+    /// further as a Smooth stamp does. See `brush/reach.rs`.
+    const SMOOTHS: bool = false;
+
     /// How far from the voxel being written this kernel can read, in voxels,
     /// not counting the one voxel of padding every snapshot already has.
     fn reach_voxels(_gain: f32, _displacement: f32) -> f32 {
@@ -322,6 +326,21 @@ fn run<K: Kernel>(def: &BrushDef, volume: &mut Volume, stamp: &Stamp, scratch: &
     let read_extent = extent + Vec3::splat(reach);
     let (read_lo, read_hi) =
         volume.voxel_bounds(stamp.centre - read_extent, stamp.centre + read_extent);
+
+    // Smooth's wider reach, made ready from the field before the stamp, as
+    // `Brush::stamp` makes it. See `brush/reach.rs`.
+    let further = if K::SMOOTHS {
+        super::reach::Further::of(
+            volume,
+            stamp.centre,
+            radius,
+            gain,
+            displacement,
+            &mut scratch.reach,
+        )
+    } else {
+        None
+    };
 
     if K::READS_THE_FIELD {
         volume.snapshot(read_lo, read_hi, &mut scratch.region);
@@ -421,7 +440,12 @@ fn run<K: Kernel>(def: &BrushDef, volume: &mut Volume, stamp: &Stamp, scratch: &
             if patterned <= 0.0 || free <= 0.0 {
                 return value;
             }
-            K::write(&plan, region, voxel, position, value, patterned, free)
+            // Smooth reaching further writes its own blend, as `Brush::stamp`
+            // does. See `brush/reach.rs`.
+            match &further {
+                Some(further) => further.write(region, voxel, value, value, patterned, free),
+                None => K::write(&plan, region, voxel, position, value, patterned, free),
+            }
         },
     );
 }
@@ -490,6 +514,7 @@ struct SmoothKernel;
 
 impl Kernel for SmoothKernel {
     const READS_THE_FIELD: bool = true;
+    const SMOOTHS: bool = true;
 
     /// The mean of six equal values is that value.
     fn leaves_saturated_alone(_value: f32, _direction: BrushDirection) -> bool {

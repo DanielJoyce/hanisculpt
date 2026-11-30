@@ -74,6 +74,8 @@ pub mod alpha;
 mod build_up;
 pub mod compound;
 pub mod engine;
+// How far a smooth reaches. See `brush/reach.rs`.
+pub mod reach;
 // A brush's arithmetic, a run of voxels at a time. See `brush/runs.rs`.
 mod runs;
 pub mod stamp;
@@ -856,6 +858,9 @@ pub struct BrushScratch {
     /// interactive path keeps its own [`MoveStroke`] alive across the whole
     /// gesture instead, which is the entire point of the brush.
     locked: MoveStroke,
+    /// The smoothed copy a Smooth stamp moves the surface toward. See
+    /// `brush/reach.rs`.
+    reach: reach::ReachScratch,
 }
 
 impl BrushScratch {
@@ -1433,6 +1438,21 @@ impl Brush {
         let (read_lo, read_hi) =
             volume.voxel_bounds(stamp.centre - read_extent, stamp.centre + read_extent);
 
+        // Smooth reaches further than its six neighbours, the further the
+        // bigger and the stronger the brush. Made ready from the field before
+        // the stamp, as the snapshot is. See `brush/reach.rs`.
+        let further = match self.kind {
+            BrushKind::Smooth => reach::Further::of(
+                volume,
+                stamp.centre,
+                self.radius,
+                gain,
+                displacement,
+                &mut scratch.reach,
+            ),
+            _ => None,
+        };
+
         // Only the resampling brushes need the copy. See `reads_the_field`.
         if self.reads_the_field() {
             volume.snapshot(read_lo, read_hi, &mut scratch.region);
@@ -1563,8 +1583,9 @@ impl Brush {
         // two can be compared. The run is the studio's kernel doing the one
         // action this brush is, which `compound.rs` holds to the closure
         // below bit for bit. See `brush/runs.rs`.
+        // Not while a smooth reaches further: the run has no reach in it.
         let run = compound::Actions::of(kind)
-            .filter(|_| skipping == Skipping::On && pattern.is_off())
+            .filter(|_| skipping == Skipping::On && pattern.is_off() && further.is_none())
             .map(|actions| runs::Kernel {
                 centre,
                 radius_squared,
@@ -1641,10 +1662,16 @@ impl Brush {
                             region.sample((position - shift) / voxel_size)
                         }
 
-                        BrushKind::Smooth => {
-                            let average = region.neighbour_average(voxel);
-                            value + (average - value) * weight
-                        }
+                        BrushKind::Smooth => match &further {
+                            // Reaching further. See `brush/reach.rs`.
+                            Some(further) => {
+                                further.write(region, voxel, value, value, patterned, free)
+                            }
+                            None => {
+                                let average = region.neighbour_average(voxel);
+                                value + (average - value) * weight
+                            }
+                        },
 
                         BrushKind::Pinch => {
                             // Read the field from slightly closer to the brush axis,
@@ -3665,6 +3692,12 @@ mod skipping_tests {
                     _ => BrushDirection::Subtract,
                 };
                 let (voxel_size, strength) = [(1.0f32, 0.9f32), (0.3, 0.35)][half];
+                // A Smooth strong enough to reach further takes no runs (see
+                // `brush/reach.rs`), so half of its turns are too gentle to,
+                // and the runs of the six-neighbour blend are still met.
+                let strength = if kind == BrushKind::Smooth && half == 1 { 0.12 } else { strength };
+                let reaches = kind == BrushKind::Smooth
+                    && reach::coming_in(reach::reach_voxels(strength, 19.4)) > 0.0;
                 let middle = Vec3::new(41.3, 39.9, 44.6) * voxel_size;
                 let ball = 31.7 * voxel_size;
                 let brush = Brush {
@@ -3726,7 +3759,9 @@ mod skipping_tests {
                 // The stamps are small enough to be made on this thread,
                 // which is where the count is kept.
                 #[cfg(target_arch = "x86_64")]
-                assert!(taken > 0, "{what}: no voxel was done by a run");
+                assert!(taken > 0 || reaches, "{what}: no voxel was done by a run");
+                #[cfg(not(target_arch = "x86_64"))]
+                let _ = reaches;
             }
         }
     }
@@ -4166,6 +4201,9 @@ mod skipping_tests {
     ///
     /// Smooth is the control: it blends toward a local average, which is in
     /// band by construction, so it was always right and must stay right.
+    /// Smooth has a bump on the ball to take away: a brush this big and this
+    /// strong reaches past the six neighbours (`brush::reach`), and over the
+    /// bare ball that leaves the surface where it is.
     #[test]
     fn a_half_masked_stroke_moves_a_voxel_half_way() {
         // A byte of 127 out of 255 leaves `1.0 - 127/255` of the stroke.
@@ -4182,14 +4220,26 @@ mod skipping_tests {
         for kind in [BrushKind::Flatten, BrushKind::Clay, BrushKind::Smooth] {
             for direction in [BrushDirection::Add, BrushDirection::Subtract] {
                 let brush = Brush { kind, radius, strength: 1.0, ..Brush::default() };
-                let untouched = ball();
+                let fixture = || {
+                    let mut volume = ball();
+                    if kind == BrushKind::Smooth {
+                        let bump = Vec3::splat(9.0);
+                        let (low, high) = volume.voxel_bounds(at - bump, at + bump);
+                        volume.edit_voxels(low, high, |_, position, value| {
+                            value.min(position.distance(at) - 6.0)
+                        });
+                        volume.take_dirty(&mut Vec::new());
+                    }
+                    volume
+                };
+                let untouched = fixture();
                 let normal = untouched.gradient_world(at);
                 let stamp = stamp_at(at, normal, direction);
 
-                let mut unmasked = ball();
+                let mut unmasked = fixture();
                 brush.apply(&mut unmasked, &stamp, &mut BrushScratch::new());
 
-                let mut masked = ball();
+                let mut masked = fixture();
                 paint_bricks(&mut masked, lo, hi, |_| HELD);
                 brush.apply(&mut masked, &stamp, &mut BrushScratch::new());
 

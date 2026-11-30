@@ -563,6 +563,20 @@ impl Compound {
         let (lo, hi) = volume.voxel_bounds(centre - extent, centre + extent);
         let read_extent = extent + Vec3::splat(reach);
         let (read_lo, read_hi) = volume.voxel_bounds(centre - read_extent, centre + read_extent);
+        // A brush that smooths reaches further as a Smooth stamp does, by
+        // its amount of smoothing. See `brush/reach.rs`.
+        let further = if SMOOTHS {
+            super::reach::Further::of(
+                volume,
+                centre,
+                radius,
+                gain * actions.smooth,
+                displacement,
+                &mut scratch.reach,
+            )
+        } else {
+            None
+        };
         if reads {
             volume.snapshot(read_lo, read_hi, &mut scratch.region);
         }
@@ -647,23 +661,24 @@ impl Compound {
         // The same arithmetic a run of voxels at a time, where the brush
         // can be done that way: with no pattern and no picture across its
         // tip. See `brush/runs.rs`.
-        let run = (!TIPPED && pattern.is_off() && !crate::volume::shortcuts_off()).then_some(
-            super::runs::Kernel {
-                centre,
-                radius_squared,
-                inverse_radius,
-                slope,
-                gain,
-                displacement,
-                direction,
-                normal,
-                actions,
-                pinch_turn,
-                along,
-                plane_point,
-                region,
-            },
-        );
+        // Not while a smooth reaches further: the run has no reach in it.
+        let run =
+            (!TIPPED && pattern.is_off() && !crate::volume::shortcuts_off() && further.is_none())
+                .then_some(super::runs::Kernel {
+                    centre,
+                    radius_squared,
+                    inverse_radius,
+                    slope,
+                    gain,
+                    displacement,
+                    direction,
+                    normal,
+                    actions,
+                    pinch_turn,
+                    along,
+                    plane_point,
+                    region,
+                });
 
         volume.edit_voxels_by_runs(
             lo,
@@ -763,8 +778,24 @@ impl Compound {
 
                     // Toward the mean of the neighbours.
                     if SMOOTHS {
-                        let average = region.neighbour_average(voxel);
-                        held += (average - held) * (weight * actions.smooth);
+                        match &further {
+                            // Reaching further, the mask let in after the
+                            // band's clamp. See `brush/reach.rs`.
+                            Some(further) => {
+                                held = further.write(
+                                    region,
+                                    voxel,
+                                    value,
+                                    held,
+                                    patterned * actions.smooth,
+                                    free,
+                                );
+                            }
+                            None => {
+                                let average = region.neighbour_average(voxel);
+                                held += (average - held) * (weight * actions.smooth);
+                            }
+                        }
                     }
 
                     // Toward the plane. The mask is let in after the blend and
@@ -1025,7 +1056,14 @@ mod tests {
                         });
                     assert_same_field(&old, &new, &what);
                     assert_eq!(old_undo, new_undo, "{what}: the undo entry differs");
-                    assert!(old_undo.is_some(), "{what}: the stroke changed nothing");
+                    // A Smooth this big reaches past the six neighbours
+                    // (`brush::reach`), and a smoothed ball is the ball: it
+                    // may leave every voxel as it was, in both.
+                    let reaches = op == FieldOp::Smooth
+                        && super::super::reach::coming_in(super::super::reach::reach_voxels(
+                            0.6, radius,
+                        )) >= 1.0;
+                    assert!(old_undo.is_some() || reaches, "{what}: the stroke changed nothing");
                 }
             }
         }
@@ -1207,10 +1245,19 @@ mod tests {
                      {voxel_size}"
                 );
                 let taken = by_runs_and_by_voxels(&compound, direction, &what);
+                // A brush that smooths far enough to reach further takes no
+                // runs. See `brush/reach.rs`.
+                let reaches = actions.smooth > 0.0
+                    && super::super::reach::coming_in(super::super::reach::reach_voxels(
+                        strength * actions.smooth,
+                        19.4,
+                    )) > 0.0;
                 // The stamps are small enough to be made on this thread,
                 // which is where the count is kept.
                 #[cfg(target_arch = "x86_64")]
-                assert!(taken > 0, "{what}: no voxel was done by a run");
+                assert!(taken > 0 || reaches, "{what}: no voxel was done by a run");
+                #[cfg(not(target_arch = "x86_64"))]
+                let _ = reaches;
                 #[cfg(not(target_arch = "x86_64"))]
                 let _ = taken;
             }

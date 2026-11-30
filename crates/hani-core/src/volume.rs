@@ -1902,6 +1902,11 @@ impl Volume {
     /// stroke's undo record if the stroke has changed it, and the brick the
     /// volume holds if it has not or no stroke is open.
     #[inline]
+    pub(crate) fn brick_before_stroke(&self, coord: BrickCoord) -> Option<&Brick> {
+        self.brick_before(coord)
+    }
+
+    #[inline]
     fn brick_before(&self, coord: BrickCoord) -> Option<&Brick> {
         match self.recorder.as_ref().and_then(|recorder| recorder.get(&coord)) {
             Some(prior) => prior.as_ref(),

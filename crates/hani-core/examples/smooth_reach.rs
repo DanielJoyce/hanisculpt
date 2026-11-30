@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! How strong the Smooth brush is: passes of a stroke to halve a bump.
+//!
+//! A ball with a bump on it, a straight stroke of the Smooth brush across the
+//! bump's top laid the way the application lays one (a stamp every quarter of
+//! the radius, each on the surface and facing the way it faces), and the
+//! bump's height measured after each pass until it is half what it was. The
+//! brush is three times the bump's width. Printed, for the pull request and
+//! `docs/PERFORMANCE.md`:
+//!
+//! ```text
+//! cargo run --release -p hani-core --example smooth_reach
+//! ```
+//!
+//! Beside each count: how far a ball with no bump on it, stroked the same
+//! number of times, came in under the stroke (the shrink a smooth costs), and
+//! how many voxels of the band have a gradient more than a tenth off one,
+//! before and after.
+
+use std::time::Instant;
+
+use glam::{IVec3, Vec3};
+use hani_core::{Brush, BrushDirection, BrushKind, BrushScratch, NARROW_BAND, Stamp, Volume};
+
+/// The most passes tried before giving up on halving a bump.
+const MOST_PASSES: usize = 400;
+
+/// A ball of `radius` voxels at a voxel of `voxel` mm, with, when `bump` is
+/// some, a half ball of that diameter in voxels standing on its top.
+fn fixture(voxel: f32, radius: f32, bump: Option<f32>) -> (Volume, Vec3) {
+    let mut volume = Volume::new(voxel);
+    let centre = Vec3::splat(0.37 * voxel);
+    volume.seed_sphere(centre, radius * voxel);
+    if let Some(across) = bump {
+        let top = centre + Vec3::Y * radius * voxel;
+        let half = across * 0.5 * voxel;
+        let (lo, hi) = volume.voxel_bounds(
+            top - Vec3::splat(half + 4.0 * voxel),
+            top + Vec3::splat(half + 4.0 * voxel),
+        );
+        volume.edit_voxels(lo, hi, |_, position, value| {
+            let bump = (position.distance(top) - half) / voxel;
+            value.min(bump)
+        });
+    }
+    volume.take_dirty(&mut Vec::new());
+    (volume, centre)
+}
+
+/// How far from `centre` the surface is along `towards`, in voxels: the
+/// outermost crossing of zero.
+fn reach_along(volume: &Volume, centre: Vec3, towards: Vec3, voxel: f32, from: f32) -> f32 {
+    let at = |t: f32| volume.sample_world(centre + towards * t * voxel);
+    let mut outer = from;
+    while at(outer) <= 0.0 {
+        outer += 4.0;
+    }
+    let mut inner = outer;
+    while at(inner) > 0.0 && inner > 0.0 {
+        inner -= 0.5;
+    }
+    let (mut lo, mut hi) = (inner, inner + 0.5);
+    for _ in 0..40 {
+        let middle = 0.5 * (lo + hi);
+        if at(middle) > 0.0 {
+            hi = middle;
+        } else {
+            lo = middle;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+/// One pass: a straight stroke over the ball's top from one side to the
+/// other, the stamps on the surface where it is now.
+fn pass(volume: &mut Volume, centre: Vec3, ball: f32, brush: &Brush, scratch: &mut BrushScratch) {
+    let voxel = volume.voxel_size();
+    let radius_voxels = brush.radius / voxel;
+    let spacing = brush.spacing(voxel) / voxel;
+    let half_length = 2.0 * radius_voxels;
+    let steps = (2.0 * half_length / spacing).round() as i32;
+    for step in 0..=steps {
+        let along = -half_length + step as f32 * spacing;
+        // An angle on the ball's great circle through the top, across X.
+        let angle = along / ball;
+        let towards = Vec3::new(angle.sin(), angle.cos(), 0.0);
+        let out = reach_along(volume, centre, towards, voxel, ball - 4.0);
+        let point = centre + towards * out * voxel;
+        let normal = volume.gradient_world(point);
+        let stamp = Stamp::new(point, normal, BrushDirection::Add);
+        brush.apply(volume, &stamp, scratch);
+    }
+}
+
+/// Voxels of the band under the stroke, and of them how many have a
+/// gradient more than a tenth off one.
+fn off_one(volume: &Volume, centre: Vec3, ball: f32, reach: f32) -> (usize, usize) {
+    let voxel = volume.voxel_size();
+    let top = centre / voxel + Vec3::Y * ball;
+    let lo = (top - Vec3::splat(reach)).floor().as_ivec3();
+    let hi = (top + Vec3::splat(reach)).ceil().as_ivec3();
+    let (mut band, mut off) = (0, 0);
+    for z in lo.z..=hi.z {
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let at = IVec3::new(x, y, z);
+                let value = volume.sample_voxel(at);
+                // Two voxels in, so every difference reads inside the band.
+                if value.abs() >= NARROW_BAND - 1.0 {
+                    continue;
+                }
+                let d = |axis: IVec3| {
+                    (volume.sample_voxel(at + axis) - volume.sample_voxel(at - axis)) * 0.5
+                };
+                let length = Vec3::new(d(IVec3::X), d(IVec3::Y), d(IVec3::Z)).length();
+                band += 1;
+                if (length - 1.0).abs() > 0.1 {
+                    off += 1;
+                }
+            }
+        }
+    }
+    (band, off)
+}
+
+/// The least time a stamp took, over many at one place on a ball: the
+/// least, because the machine is shared and a stamp can only be slowed.
+/// Processor time this process has had, in milliseconds, from
+/// `/proc/self/stat`: what a stamp costs whatever else the machine is doing,
+/// to a hundredth of a second over the whole run of stamps.
+fn processor_ms() -> f64 {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    // The fields after the command's name, which is in brackets.
+    let after = stat.rsplit(')').next().unwrap_or("");
+    let fields: Vec<&str> = after.split_whitespace().collect();
+    let ticks = |index: usize| fields.get(index).and_then(|field| field.parse::<f64>().ok());
+    // utime and stime are the 14th and 15th fields, the 12th and 13th here.
+    (ticks(11).unwrap_or(0.0) + ticks(12).unwrap_or(0.0)) * 10.0
+}
+
+fn cost() {
+    println!(
+        "| brush radius voxels | strength | least ms a stamp | median | processor ms a stamp |"
+    );
+    println!("|---|---|---|---|---|");
+    for radius_voxels in [12.0_f32, 30.0, 48.0] {
+        let ball = 4.0 * radius_voxels;
+        for strength in [0.4_f32, 0.8] {
+            let brush = Brush {
+                kind: BrushKind::Smooth,
+                radius: radius_voxels,
+                strength,
+                ..Brush::default()
+            };
+            let (mut volume, centre) = fixture(1.0, ball, Some(radius_voxels / 1.5));
+            let mut scratch = BrushScratch::new();
+            let mut times = Vec::new();
+            let mut processor = 0.0;
+            for round in 0..60 {
+                let angle = 0.02 * (round % 5) as f32;
+                let towards = Vec3::new(angle.sin(), angle.cos(), 0.0);
+                let out = reach_along(&volume, centre, towards, 1.0, ball - 4.0);
+                let point = centre + towards * out;
+                let stamp = Stamp::new(point, volume.gradient_world(point), BrushDirection::Add);
+                let started = Instant::now();
+                let held = processor_ms();
+                brush.apply(&mut volume, &stamp, &mut scratch);
+                processor += processor_ms() - held;
+                times.push(started.elapsed().as_secs_f64() * 1000.0);
+            }
+            times.sort_by(f64::total_cmp);
+            println!(
+                "| {radius_voxels} | {strength} | {:.3} | {:.3} | {:.2} |",
+                times[0],
+                times[times.len() / 2],
+                processor / times.len() as f64
+            );
+        }
+    }
+}
+
+/// A tilted plane stamped over and over at one place: how far the plane
+/// moves, which it should not at all.
+fn plane() {
+    println!("| brush radius voxels | strength | stamps | most moved voxels | mean moved |");
+    println!("|---|---|---|---|---|");
+    let normal = Vec3::new(0.31, 1.0, 0.17).normalize();
+    let origin = Vec3::new(40.3, 40.6, 40.1);
+    for radius_voxels in [12.0_f32, 30.0] {
+        for strength in [0.4_f32, 0.8] {
+            let mut volume = Volume::new(1.0);
+            let extent = Vec3::splat(radius_voxels * 4.0 + 8.0);
+            let (lo, hi) = volume.voxel_bounds(origin - extent, origin + extent);
+            volume.edit_voxels(lo, hi, |_, position, _| (position - origin).dot(normal));
+            let brush = Brush {
+                kind: BrushKind::Smooth,
+                radius: radius_voxels,
+                strength,
+                ..Brush::default()
+            };
+            let mut scratch = BrushScratch::new();
+            let stamps: usize =
+                std::env::var("STAMPS").ok().and_then(|n| n.parse().ok()).unwrap_or(60);
+            for round in 0..stamps {
+                // A little to and fro, as a hand is.
+                let wobble = Vec3::new((round % 3) as f32 * 0.37, 0.0, (round % 5) as f32 * 0.29);
+                let at = origin + wobble - normal * wobble.dot(normal);
+                let stamp = Stamp::new(at, normal, BrushDirection::Add);
+                brush.apply(&mut volume, &stamp, &mut scratch);
+            }
+            // How far the surface is from the plane along the normal, over a
+            // grid of points under the brush.
+            let (mut most, mut total, mut count) = (0.0_f32, 0.0_f32, 0);
+            let u = normal.any_orthonormal_vector();
+            let v = normal.cross(u);
+            let reach = radius_voxels * 0.8;
+            let mut a = -reach;
+            while a <= reach {
+                let mut b = -reach;
+                while b <= reach {
+                    let on = origin + u * a + v * b;
+                    // Where the field is nought along the normal through `on`.
+                    let (mut low, mut high) = (-4.0_f32, 4.0_f32);
+                    for _ in 0..40 {
+                        let middle = 0.5 * (low + high);
+                        if volume.sample_world(on + normal * middle) > 0.0 {
+                            high = middle;
+                        } else {
+                            low = middle;
+                        }
+                    }
+                    let moved = (0.5 * (low + high)).abs();
+                    most = most.max(moved);
+                    total += moved;
+                    count += 1;
+                    b += 1.7;
+                }
+                a += 1.7;
+            }
+            println!(
+                "| {radius_voxels} | {strength} | {stamps} | {most:.3} | {:.3} |",
+                total / count as f32
+            );
+        }
+    }
+}
+
+/// A capsule from `a` to `b` of radius `r`, signed distance in mm.
+fn capsule(p: Vec3, a: Vec3, b: Vec3, r: f32) -> f32 {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
+    (p - (a + ab * t)).length() - r
+}
+
+/// `examples/shape_costs.rs`'s figure, 30 mm tall, which the performance
+/// document times paint on: legs, a body, arms and a head, the body ringed
+/// with folds and the head grooved. Copied and not shared: that example is
+/// paint's, and this one's figure must not change under it.
+fn figure(voxel: f32) -> Volume {
+    let mut volume = Volume::new(voxel);
+    let lo = Vec3::new(-11.0, -1.5, -6.5);
+    let hi = Vec3::new(11.0, 31.0, 6.5);
+    volume.edit_box(lo, hi, move |p, _| {
+        let legs = capsule(p, Vec3::new(-2.5, 1.5, 0.0), Vec3::new(-2.0, 11.0, 0.0), 2.0)
+            .min(capsule(p, Vec3::new(2.5, 1.5, 0.0), Vec3::new(2.0, 11.0, 0.0), 2.0));
+        let body = capsule(p, Vec3::new(0.0, 11.0, 0.0), Vec3::new(0.0, 19.0, 0.0), 4.5);
+        let arms = capsule(p, Vec3::new(-4.0, 19.0, 0.0), Vec3::new(-9.0, 12.0, 1.5), 1.4)
+            .min(capsule(p, Vec3::new(4.0, 19.0, 0.0), Vec3::new(9.0, 12.0, 1.5), 1.4));
+        let head = (p - Vec3::new(0.0, 25.0, 0.0)).length() - 4.0;
+        let mut d = legs.min(body).min(arms).min(head);
+        for ring in 0..5 {
+            let y = 12.0 + ring as f32 * 1.6;
+            let q = Vec3::new(p.x, p.y - y, p.z);
+            let torus = (Vec3::new(q.x, 0.0, q.z).length() - 4.6).hypot(q.y) - 0.45;
+            d = d.max(-torus);
+        }
+        for groove in 0..4 {
+            let turn = groove as f32 * 0.8;
+            let n = Vec3::new(turn.cos(), 0.3, turn.sin()).normalize();
+            let q = p - Vec3::new(0.0, 25.0, 0.0);
+            let ring = (q - n * q.dot(n)).length() - 4.0;
+            let cut = ring.hypot(q.dot(n)) - 0.15;
+            d = d.max(-cut);
+        }
+        (d / voxel).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
+    });
+    volume.take_dirty(&mut Vec::new());
+    volume
+}
+
+/// What one click of the whole-body Smooth costs on the figure, on 4 and on
+/// all the threads: the best of three.
+fn all_over() {
+    println!("| voxel mm | dense bricks | strength | threads | ms a click |");
+    println!("|---|---|---|---|---|");
+    let most = std::thread::available_parallelism().map_or(1, |n| n.get());
+    for voxel in [0.25_f32, 0.1] {
+        let body = figure(voxel);
+        let dense = body.stats().dense_bricks;
+        for strength in [0.5_f32, 1.0] {
+            for threads in [4, most] {
+                let pool =
+                    rayon::ThreadPoolBuilder::new().num_threads(threads).build().expect("a pool");
+                let best = pool.install(|| {
+                    (0..3)
+                        .map(|_| {
+                            let mut copy = body.duplicated(glam::IVec3::ZERO);
+                            let began = Instant::now();
+                            drop(copy.smooth_all_over(strength));
+                            began.elapsed().as_secs_f64() * 1000.0
+                        })
+                        .fold(f64::INFINITY, f64::min)
+                });
+                println!("| {voxel} | {dense} | {strength} | {threads} | {best:.0} |");
+            }
+        }
+    }
+}
+
+fn main() {
+    if std::env::args().nth(1).as_deref() == Some("all_over") {
+        all_over();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("cost") {
+        cost();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("plane") {
+        plane();
+        return;
+    }
+    println!(
+        "| voxel mm | bump voxels | brush radius voxels | strength | passes to half | \
+         ball shrink voxels | band off one, before | after | ms a stamp |"
+    );
+    println!("|---|---|---|---|---|---|---|---|---|");
+    for voxel in [0.25_f32, 0.1] {
+        for across in [2.0_f32, 5.0, 10.0, 20.0] {
+            // `smooth_reach 20` measures the one bump size only.
+            if let Some(only) = std::env::args().nth(1).and_then(|only| only.parse::<f32>().ok())
+                && only != across
+            {
+                continue;
+            }
+            let radius_voxels = 1.5 * across;
+            let ball = (4.0 * radius_voxels).max(40.0);
+            for strength in [0.4_f32, 0.8] {
+                let brush = Brush {
+                    kind: BrushKind::Smooth,
+                    radius: radius_voxels * voxel,
+                    strength,
+                    ..Brush::default()
+                };
+                let (mut volume, centre) = fixture(voxel, ball, Some(across));
+                // The same passes over a ball with nothing on it, alongside:
+                // the bump's height is over that, so the shrink is not counted
+                // as detail taken away.
+                let (mut plain, _) = fixture(voxel, ball, None);
+                let mut scratch = BrushScratch::new();
+                let top = |volume: &Volume| reach_along(volume, centre, Vec3::Y, voxel, ball - 4.0);
+                let was = top(&plain);
+                let height = |volume: &Volume, plain: &Volume| top(volume) - top(plain);
+                let first = height(&volume, &plain);
+                let before = off_one(&volume, centre, ball, 2.0 * radius_voxels);
+                let mut passes = 0;
+                let mut spent = 0.0;
+                let mut stamps = 0usize;
+                while height(&volume, &plain) > 0.5 * first && passes < MOST_PASSES {
+                    let started = Instant::now();
+                    pass(&mut volume, centre, ball, &brush, &mut scratch);
+                    spent += started.elapsed().as_secs_f64();
+                    pass(&mut plain, centre, ball, &brush, &mut scratch);
+                    passes += 1;
+                    stamps +=
+                        (4.0 * radius_voxels / (brush.spacing(voxel) / voxel)).round() as usize + 1;
+                }
+                let per_stamp = spent * 1000.0 / stamps.max(1) as f64;
+                let after = off_one(&volume, centre, ball, 2.0 * radius_voxels);
+                let shrink = was - top(&plain);
+
+                let passes = if height(&volume, &plain) > 0.5 * first {
+                    format!("more than {MOST_PASSES}")
+                } else {
+                    passes.to_string()
+                };
+                println!(
+                    "| {voxel} | {across} | {radius_voxels} | {strength} | {passes} | \
+                     {shrink:.2} | {} of {} | {} of {} | {per_stamp:.2} |",
+                    before.1, before.0, after.1, after.0
+                );
+            }
+        }
+    }
+}
