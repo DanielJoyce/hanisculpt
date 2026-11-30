@@ -1216,6 +1216,9 @@ mod tests {
         );
     }
 
+    /// What a dab is laid over, the function that makes it, and where.
+    type Shape = (&'static str, fn() -> Volume, Vec3);
+
     /// The preview is what one dab lays: the catch preview is taken, the
     /// same dab is laid through the stroke the application paints with
     /// (`PaintStroke::stamp_symmetric`, as its first stamp), and the paint
@@ -1331,7 +1334,7 @@ mod tests {
         let smooth = Catch::Specks(Sponge { foam: Foam::Smooth, edges: 0.6, ..Sponge::default() });
         let mut worst = 0.0_f32;
         for opacity in [1.0, 0.5] {
-            let cases: [(&str, fn() -> Volume, Vec3); 3] = [
+            let cases: [Shape; 3] = [
                 ("a box's edge", edge, at_edge),
                 ("a ball", ball, on_ball),
                 ("the horns", horns, on_horns),
@@ -1354,7 +1357,7 @@ mod tests {
         eprintln!("shown against laid, a vertex at a time: at worst {worst:.4} apart");
         // A speckled sponge, each quarter of the radius on average.
         let speckled = Catch::Specks(Sponge::default());
-        let cases: [(&str, fn() -> Volume, Vec3); 3] = [
+        let cases: [Shape; 3] = [
             ("a box's edge", edge, at_edge),
             ("a ball", ball, on_ball),
             ("the horns", horns, on_horns),
@@ -1431,7 +1434,7 @@ mod tests {
         let mut check = |what: &str, volume: &Volume, centre: Vec3, radius: f32| {
             let drawn = drawn_triangles(volume);
             let shown = volume.sponge_would_catch(
-                &Dab::plain(&volume, centre, radius),
+                &Dab::plain(volume, centre, radius),
                 sponge,
                 &mut scratch,
             );
