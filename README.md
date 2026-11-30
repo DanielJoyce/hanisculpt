@@ -591,7 +591,8 @@ true of it too, and what it adds is this.
   thinner on the edges), an opacity, an eye and a lock. Strokes go on the active layer; new, duplicate, up, down, merge
   down, flatten and delete are each an undo step. Flatten keeps what is
   seen: the colour on one layer, any metal on a metal layer over it of
-  the same colour, and the varnishes. The layers are saved
+  the same colour, and the varnishes. A layer holds one finish, so merge
+  down will not put plain, metal and chrome paint into one. The layers are saved
   with the project and go with the model when it is moved, bulked,
   split or turned.
   *Pooling*, under them, sets how strongly a glaze, a wash or a contrast

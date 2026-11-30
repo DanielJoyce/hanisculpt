@@ -354,6 +354,16 @@ impl LayerMeta {
     }
 }
 
+/// Why a merge down was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeRefused {
+    /// One of the two is a varnish, which holds a finish and no colour.
+    Varnish,
+    /// The two hold paint of different finishes (plain, metal, chrome),
+    /// and a layer holds one.
+    Finishes,
+}
+
 /// A stroke's record of one layer's bricks, as they were before it.
 pub(crate) type LayerRecorder = Option<FxHashMap<BrickCoord, Option<PaintBrick>>>;
 
@@ -1052,19 +1062,42 @@ impl Layers {
     /// two as the composite of the pair, and becomes a normal layer. The
     /// active one stays active, or becomes the merged one if it was the
     /// one merged.
-    pub(crate) fn merge_down(&mut self, index: usize, active_paint: &mut PaintField) {
+    ///
+    /// A layer holds one finish, plain, metal or chrome: two that differ,
+    /// both with paint, are refused, as a varnish is (issue 240, found in
+    /// review: a flatten's Metal merged onto its Paint went plain, and its
+    /// Chrome onto its Metal turned to flakes). One of them empty, the
+    /// merged layer takes the finish of the one with paint.
+    pub(crate) fn merge_down(
+        &mut self,
+        index: usize,
+        active_paint: &mut PaintField,
+    ) -> Result<(), MergeRefused> {
         self.realise();
         if index == 0 || index >= self.metas.len() {
-            return;
+            return Ok(());
         }
         // A varnish holds a finish and a paint a colour: the two do not
         // merge into one layer.
         if self.metas[index].blend == Blend::Varnish
             || self.metas[index - 1].blend == Blend::Varnish
         {
-            return;
+            return Err(MergeRefused::Varnish);
         }
         let below = index - 1;
+        let finish = |meta: &LayerMeta| (meta.metal, meta.metal && meta.chrome);
+        let (lower_empty, upper_empty) = (
+            self.field(below, active_paint).is_empty(),
+            self.field(index, active_paint).is_empty(),
+        );
+        let (metal, chrome) = match (lower_empty, upper_empty) {
+            (_, true) => finish(&self.metas[below]),
+            (true, false) => finish(&self.metas[index]),
+            (false, false) if finish(&self.metas[below]) == finish(&self.metas[index]) => {
+                finish(&self.metas[below])
+            }
+            (false, false) => return Err(MergeRefused::Finishes),
+        };
         let pair = [self.metas[below].clone(), self.metas[index].clone()];
         let merged = {
             let lower = self.field(below, active_paint);
@@ -1084,6 +1117,8 @@ impl Layers {
             blend: Blend::Normal,
             opacity: 1.0,
             visible: true,
+            metal,
+            chrome,
             ..self.metas[below].clone()
         };
         self.metas.remove(index);
@@ -1094,19 +1129,23 @@ impl Layers {
             .iter()
             .position(|meta| meta.id == was_active)
             .unwrap_or(below.min(self.metas.len() - 1));
+        Ok(())
     }
 
     /// The whole stack into one layer, the composite, named "Paint", with
     /// what is not colour kept over it: its metal on a metal layer and a
     /// chrome one, and its varnishes. See [`super::flatten`].
-    pub(crate) fn flatten(&mut self, active_paint: &mut PaintField) {
+    pub(crate) fn flatten(
+        &mut self,
+        active_paint: &mut PaintField,
+    ) -> Result<(), super::flatten::TooManyLayers> {
         if self.metas.is_empty() {
-            return;
+            return Ok(());
         }
         let metas = self.metas();
         let fields: Vec<&PaintField> =
             (0..metas.len()).map(|index| self.field(index, active_paint)).collect();
-        let flat = super::flatten::flatten(&metas, &fields);
+        let flat = super::flatten::flatten(&metas, &fields)?;
         *active_paint = flat.paint;
         self.metas.clear();
         self.fields.clear();
@@ -1127,6 +1166,7 @@ impl Layers {
         }
         self.composite = PaintField::default();
         self.finish = PaintField::default();
+        Ok(())
     }
 }
 
@@ -1555,7 +1595,7 @@ mod tests {
         layers.reorder(1, 0);
         assert_eq!(layers.metas()[0].id, second);
         assert_eq!(layers.active(), 1, "the active layer did not follow its move");
-        layers.flatten(&mut active);
+        layers.flatten(&mut active).expect("room");
         assert!(layers.is_plain());
         // The red one is on top now, normal and opaque: it is what shows.
         assert_eq!(active.at(glam::IVec3::new(1, 1, 1)), [255, 0, 0, 255]);

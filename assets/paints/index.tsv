@@ -5586,7 +5586,7 @@ MrHobby	Acrysion	Bright Blue	N15	004098	paint
 MrHobby	Acrysion	Bright Green	N26	009944	paint	
 MrHobby	Acrysion	Brown	N7	CA3A29	paint	
 MrHobby	Acrysion	Burnt Iron	N76	4D4F52	metallic	
-MrHobby	Acrysion	Clear	N30	FFFFFF	paint	
+MrHobby	Acrysion	Clear	N30	FFFFFF	varnish	g
 MrHobby	Acrysion	Clear Blue	N93	00A0E9	paint	
 MrHobby	Acrysion	Clear Green	N94	009944	paint	
 MrHobby	Acrysion	Clear Orange	N92	EB6100	paint	
@@ -5604,7 +5604,7 @@ MrHobby	Acrysion	Darkgray (2)	N83	3A555A	paint
 MrHobby	Acrysion	Emerald Green	N46	00A051	paint	
 MrHobby	Acrysion	Flat Base	N40	FFFFFF	paint	
 MrHobby	Acrysion	Flat Black	N12	000000	paint	
-MrHobby	Acrysion	Flat Clear	N20	FFFFFF	paint	
+MrHobby	Acrysion	Flat Clear	N20	FFFFFF	varnish	m
 MrHobby	Acrysion	Flat Red	N13	D80C18	paint	
 MrHobby	Acrysion	Flat White	N11	FFFFFF	paint	
 MrHobby	Acrysion	Flesh	N44	E6B378	paint	
@@ -5688,7 +5688,7 @@ MrHobby	Aqueous Hobby Color	Cement Gray	H455	B1A991	paint
 MrHobby	Aqueous Hobby Color	Chalky White	H451	FFFFFF	paint	
 MrHobby	Aqueous Hobby Color	Chocolate Brown T	H406	492F32	paint	
 MrHobby	Aqueous Hobby Color	Chrome Green	H464	56673A	metallic	
-MrHobby	Aqueous Hobby Color	Clear	H30	FFFFFF	paint	
+MrHobby	Aqueous Hobby Color	Clear	H30	FFFFFF	varnish	g
 MrHobby	Aqueous Hobby Color	Clear Blue	H93	00A0E9	paint	
 MrHobby	Aqueous Hobby Color	Clear Orange	H92	EB6100	paint	
 MrHobby	Aqueous Hobby Color	Clear Red	H90	E60012	paint	
@@ -5719,7 +5719,7 @@ MrHobby	Aqueous Hobby Color	Field Gray (2)	H48	2B4E49	paint
 MrHobby	Aqueous Hobby Color	Field Green Fs34097 A	H340	074239	paint	
 MrHobby	Aqueous Hobby Color	Flat Base	H40	FFFFFF	paint	
 MrHobby	Aqueous Hobby Color	Flat Black	H12	000000	paint	
-MrHobby	Aqueous Hobby Color	Flat Clear	H20	FFFFFF	paint	
+MrHobby	Aqueous Hobby Color	Flat Clear	H20	FFFFFF	varnish	m
 MrHobby	Aqueous Hobby Color	Flat Red	H13	D80C18	paint	
 MrHobby	Aqueous Hobby Color	Flat White	H11	FFFFFF	paint	
 MrHobby	Aqueous Hobby Color	Flesh	H44	E6B378	paint	
@@ -5896,7 +5896,7 @@ MrHobby	Mr Color	Character Red	108	C8161E	paint
 MrHobby	Mr Color	Character White	107	F5F6F4	paint	
 MrHobby	Mr Color	Character Yellow	109	F08300	paint	
 MrHobby	Mr Color	Chromate Yellow Primer Fs33481	352	BAA310	paint	
-MrHobby	Mr Color	Clear	46	FFFFFF	paint	
+MrHobby	Mr Color	Clear	46	FFFFFF	varnish	g
 MrHobby	Mr Color	Clear Blue	50	00A0E9	paint	
 MrHobby	Mr Color	Clear Green	138	009944	paint	
 MrHobby	Mr Color	Clear Orange	49	EB6100	paint	
@@ -5937,7 +5937,7 @@ MrHobby	Mr Color	Flat Base	30	FFFFFF	paint
 MrHobby	Mr Color	Flat Base Rough	188	FFFFFF	paint	
 MrHobby	Mr Color	Flat Base Smooth	189	FFFFFF	paint	
 MrHobby	Mr Color	Flat Black	33	000000	paint	
-MrHobby	Mr Color	Flat Clear	182	FFFFFF	paint	
+MrHobby	Mr Color	Flat Clear	182	FFFFFF	varnish	m
 MrHobby	Mr Color	Flat White	62	FFFFFF	paint	
 MrHobby	Mr Color	Flesh	51	E6B378	paint	
 MrHobby	Mr Color	Fluorescent Green	175	009944	paint	
@@ -6065,7 +6065,7 @@ MrHobby	Mr Color	Russianircraft Blueii	393	000001	paint
 MrHobby	Mr Color	Sail Color	45	C0B77F	paint	
 MrHobby	Mr Color	Sandy Brown	19	9F8237	paint	
 MrHobby	Mr Color	Semi Gloss Black	92	000000	paint	
-MrHobby	Mr Color	Semi-gloss Super Clear	181	FFFFFF	paint	
+MrHobby	Mr Color	Semi-gloss Super Clear	181	FFFFFF	varnish	t
 MrHobby	Mr Color	Shine Red	79	E60012	paint	
 MrHobby	Mr Color	Shine Silver	90	D3D3D4	metallic	
 MrHobby	Mr Color	Silver	8	DCDDDD	metallic	
@@ -6110,7 +6110,7 @@ MrHobby	Mr Color GX	Chiara Yellow	GX4	FFE100	paint
 MrHobby	Mr Color GX	Cool White	GX1	FFFFFF	paint	
 MrHobby	Mr Color GX	Harmann Red	GX3	E60012	paint	
 MrHobby	Mr Color GX	Morrie Green	GX6	006830	paint	
-MrHobby	Mr Color GX	Super Clear III	GX100	FFFFFF	paint	
+MrHobby	Mr Color GX	Super Clear III	GX100	FFFFFF	varnish	g
 MrHobby	Mr Color GX	Super Smooth Clear	GX114	DCDDDD	paint	
 MrHobby	Mr Color GX	Susie Blue	GX5	004EA2	paint	
 MrHobby	Mr Color GX	Ueno Black	GX2	000000	paint	
@@ -6145,7 +6145,7 @@ MrHobby	Mr Color Spray	Character Flesh (2)	SP112	F6BCB8	spray	s
 MrHobby	Mr Color Spray	Character Red	SP108	C8161E	spray	s
 MrHobby	Mr Color Spray	Character White	SP107	F5F6F4	spray	s
 MrHobby	Mr Color Spray	Character Yellow	SP109	F08300	spray	s
-MrHobby	Mr Color Spray	Clear	SP46	FFFFFF	spray	s
+MrHobby	Mr Color Spray	Clear	SP46	FFFFFF	varnish	sg
 MrHobby	Mr Color Spray	Clear Blue	SP50	00A0E9	spray	s
 MrHobby	Mr Color Spray	Clear Orange	SP49	EB6100	spray	s
 MrHobby	Mr Color Spray	Clear Red	SP47	E60012	spray	s
@@ -6158,7 +6158,7 @@ MrHobby	Mr Color Spray	Dark Green (Mitsubishi)	SP124	00423B	spray	s
 MrHobby	Mr Color Spray	Dark Green (Nakajima)	SP129	45644D	spray	s
 MrHobby	Mr Color Spray	Dark Yellow (Sandy Yellow)	SP39	BF9D5A	spray	s
 MrHobby	Mr Color Spray	Flat Black	SP33	000000	spray	s
-MrHobby	Mr Color Spray	Flat Clear	SP30	FFFFFF	spray	s
+MrHobby	Mr Color Spray	Flat Clear	SP30	FFFFFF	varnish	sm
 MrHobby	Mr Color Spray	Flat White	SP62	FFFFFF	spray	s
 MrHobby	Mr Color Spray	German Gray	SP40	113C41	spray	s
 MrHobby	Mr Color Spray	Gold	SP9	DFB603	metallic	s
@@ -6641,10 +6641,10 @@ MrPaint	Mr Paint	Steel	MRP-030	595A54	metallic
 MrPaint	Mr Paint	Sukhoi Cockpit	MRP-195	6EA1A4	paint	
 MrPaint	Mr Paint	Sulfur Yellow RAL 1016	MRP-163	F0D500	paint	
 MrPaint	Mr Paint	Sunset Violet	MRP-157	361E34	paint	
-MrPaint	Mr Paint	Super Clear Gloss	MRP-048	FFFFFF	paint	
-MrPaint	Mr Paint	Super Clear Matt	MRP-127	FFFFFF	paint	
-MrPaint	Mr Paint	Super Clear Semigloss	MRP-125	FFFFFF	paint	
-MrPaint	Mr Paint	Super Clear Semimatt	MRP-126	FFFFFF	paint	
+MrPaint	Mr Paint	Super Clear Gloss	MRP-048	FFFFFF	varnish	g
+MrPaint	Mr Paint	Super Clear Matt	MRP-127	FFFFFF	varnish	m
+MrPaint	Mr Paint	Super Clear Semigloss	MRP-125	FFFFFF	varnish	t
+MrPaint	Mr Paint	Super Clear Semimatt	MRP-126	FFFFFF	varnish	t
 MrPaint	Mr Paint	Super Gloss Black	MRP-172	000000	paint	
 MrPaint	Mr Paint	Super Matt Black	MRP-171	000000	paint	
 MrPaint	Mr Paint	Super Silver Metallic	MRP-003	747A7A	metallic	
@@ -8622,7 +8622,7 @@ Reaper	Master Series Paints Core Colors	Bronzed Skin Shadow	9259	A63201	paint
 Reaper	Master Series Paints Core Colors	Brown Ink	9209	612C00	paint	
 Reaper	Master Series Paints Core Colors	Brown Liner	9064	241711	paint	
 Reaper	Master Series Paints Core Colors	Brown Sand	9246	8A693C	paint	
-Reaper	Master Series Paints Core Colors	Brush-on Sealer	9107	FFFFFF	paint	
+Reaper	Master Series Paints Core Colors	Brush-on Sealer	9107	FFFFFF	varnish	t
 Reaper	Master Series Paints Core Colors	Buckskin Pale	9075	DCB85A	paint	
 Reaper	Master Series Paints Core Colors	Burgundy Wine	9025	462035	paint	
 Reaper	Master Series Paints Core Colors	Burnt Orange	9111	E18749	paint	
@@ -8680,7 +8680,7 @@ Reaper	Master Series Paints Core Colors	Ghost White	9063	EAF5FB	paint
 Reaper	Master Series Paints Core Colors	Ghoul Skin	9148	909473	paint	
 Reaper	Master Series Paints Core Colors	Ginger Cookie	9659	C69B6E	paint	
 Reaper	Master Series Paints Core Colors	Glacial Mist	9323	618095	paint	
-Reaper	Master Series Paints Core Colors	Gloss Sealer	9298	FFFFFF	paint	
+Reaper	Master Series Paints Core Colors	Gloss Sealer	9298	FFFFFF	varnish	g
 Reaper	Master Series Paints Core Colors	Golden Blonde	9033	F2E294	paint	
 Reaper	Master Series Paints Core Colors	Golden Glow	9671	FFD664	metallic	
 Reaper	Master Series Paints Core Colors	Golden Highlight	9093	F2CE9A	metallic	
@@ -8920,7 +8920,7 @@ Reaper	Master Series Paints Pathfinder	Urgathoa Red	89508	6F2A3D	paint
 Reaper	Master Series Paints Pathfinder	Valeros Gold	89552	A4834E	metallic	
 Revell	Email Color - Gloss	Black		17181C	paint	
 Revell	Email Color - Gloss	Blue		01448A	paint	
-Revell	Email Color - Gloss	Clear		FFFFFF	paint	
+Revell	Email Color - Gloss	Clear		FFFFFF	varnish	g
 Revell	Email Color - Gloss	Clear Blue		A8DEF8	paint	
 Revell	Email Color - Gloss	Clear Orange		FE8C45	paint	
 Revell	Email Color - Gloss	Clear Red		FE6255	paint	
@@ -8944,7 +8944,7 @@ Revell	Email Color - Matt	Blue		0070B4	paint
 Revell	Email Color - Matt	Bronze Green		4A563E	metallic	
 Revell	Email Color - Matt	Brown		A45D33	paint	
 Revell	Email Color - Matt	Carmine Red		991523	paint	
-Revell	Email Color - Matt	Clear		FFFFFF	paint	
+Revell	Email Color - Matt	Clear		FFFFFF	varnish	m
 Revell	Email Color - Matt	Dark Earth (RAF)		8C673B	paint	
 Revell	Email Color - Matt	Dark Green		1C5A45	paint	
 Revell	Email Color - Matt	Dark Green (RAF)		274837	paint	
@@ -9389,7 +9389,7 @@ Tamiya	Acrylics Mini Flat	Flat aluminum	XF-16	CCCCCC	metallic
 Tamiya	Acrylics Mini Flat	Flat black	XF-1	333333	paint	
 Tamiya	Acrylics Mini Flat	Flat blue	XF-8	284C7B	paint	
 Tamiya	Acrylics Mini Flat	Flat brown	XF-10	3E2A09	paint	
-Tamiya	Acrylics Mini Flat	Flat clear	XF-86	FFFFFF	paint	
+Tamiya	Acrylics Mini Flat	Flat clear	XF-86	FFFFFF	varnish	m
 Tamiya	Acrylics Mini Flat	Flat earth	XF-52	734834	paint	
 Tamiya	Acrylics Mini Flat	Flat flesh	XF-15	FDCDA1	paint	
 Tamiya	Acrylics Mini Flat	Flat green	XF-5	244313	paint	
@@ -9441,7 +9441,7 @@ Tamiya	Acrylics Mini Gloss	Blue	X-4	09347B	paint
 Tamiya	Acrylics Mini Gloss	Bronze	X-33	672622	metallic	
 Tamiya	Acrylics Mini Gloss	Brown	X-9	4D2207	paint	
 Tamiya	Acrylics Mini Gloss	Chrome silver	X-11	C2C8CA	metallic	
-Tamiya	Acrylics Mini Gloss	Clear	X-22	FFFFFF	paint	
+Tamiya	Acrylics Mini Gloss	Clear	X-22	FFFFFF	varnish	g
 Tamiya	Acrylics Mini Gloss	Clear blue	X-23	34B3D1	paint	
 Tamiya	Acrylics Mini Gloss	Clear green	X-25	1A9641	paint	
 Tamiya	Acrylics Mini Gloss	Clear orange	X-26	FE8C14	paint	
@@ -9462,7 +9462,7 @@ Tamiya	Acrylics Mini Gloss	Purple	X-16	474BA0	paint
 Tamiya	Acrylics Mini Gloss	Red	X-7	FF0000	paint	
 Tamiya	Acrylics Mini Gloss	Royal blue	X-3	1D2D53	paint	
 Tamiya	Acrylics Mini Gloss	Semi gloss black	X-18	333333	paint	
-Tamiya	Acrylics Mini Gloss	Semi-gloss clear	X-35	FFFFFF	paint	
+Tamiya	Acrylics Mini Gloss	Semi-gloss clear	X-35	FFFFFF	varnish	t
 Tamiya	Acrylics Mini Gloss	Sky blue	X-14	1D99C4	paint	
 Tamiya	Acrylics Mini Gloss	Smoke	X-19	8F918C	paint	
 Tamiya	Acrylics Mini Gloss	Titanium gold	X-31	CBBB72	metallic	
@@ -9505,7 +9505,7 @@ Tamiya	Lacquer Paint	Bright red	LP-50	E50014	paint
 Tamiya	Lacquer Paint	Brown (JGSDF)	LP-25	715A3D	paint	
 Tamiya	Lacquer Paint	Buff	LP-75	CCA77B	paint	
 Tamiya	Lacquer Paint	Champagne gold	LP-71	D2C79A	metallic	
-Tamiya	Lacquer Paint	Clear	LP-9	FFFFFF	paint	
+Tamiya	Lacquer Paint	Clear	LP-9	FFFFFF	varnish	g
 Tamiya	Lacquer Paint	Clear blue	LP-68	00A6EA	paint	
 Tamiya	Lacquer Paint	Clear orange	LP-53	F08900	paint	
 Tamiya	Lacquer Paint	Clear red	LP-52	E5007F	paint	
@@ -9521,7 +9521,7 @@ Tamiya	Lacquer Paint	Flat aluminum	LP-38	DCDEDD	metallic
 Tamiya	Lacquer Paint	Flat base	LP-22	FFFFFE	paint	
 Tamiya	Lacquer Paint	Flat black	LP-3	040000	paint	
 Tamiya	Lacquer Paint	Flat blue	LP-78	006A94	paint	
-Tamiya	Lacquer Paint	Flat clear	LP-23	9DB3BF	paint	
+Tamiya	Lacquer Paint	Flat clear	LP-23	9DB3BF	varnish	m
 Tamiya	Lacquer Paint	Flat earth	LP-74	99472F	paint	
 Tamiya	Lacquer Paint	Flat flesh	LP-66	FACC8E	paint	
 Tamiya	Lacquer Paint	Flat red	LP-79	E6001C	paint	
@@ -9574,7 +9574,7 @@ Tamiya	Lacquer Paint	Racing white	LP-39	FFFFFF	paint
 Tamiya	Lacquer Paint	Red brown 2	LP-57	4F3733	paint	
 Tamiya	Lacquer Paint	Rubber black	LP-65	000000	paint	
 Tamiya	Lacquer Paint	Semi gloss black	LP-5	040000	paint	
-Tamiya	Lacquer Paint	Semi gloss clear	LP-24	FFFFFE	paint	
+Tamiya	Lacquer Paint	Semi gloss clear	LP-24	FFFFFE	varnish	t
 Tamiya	Lacquer Paint	Silver	LP-11	DFDFDF	metallic	
 Tamiya	Lacquer Paint	Smoke	LP-67	C7C9C8	paint	
 Tamiya	Lacquer Paint	Sparkling silver	LP-48	DEE0DF	metallic	
@@ -9598,7 +9598,7 @@ Tamiya	Tamiya Spray	Camel yellow	TS-34	FFB300	spray	s
 Tamiya	Tamiya Spray	Candy lime green	TS-52	4DAC26	spray	s
 Tamiya	Tamiya Spray	Champagne gold	TS-75	C3B87E	metallic	s
 Tamiya	Tamiya Spray	Chrome yellow	TS-47	FFCC00	metallic	s
-Tamiya	Tamiya Spray	Clear	TS-13	FFFFFF	spray	s
+Tamiya	Tamiya Spray	Clear	TS-13	FFFFFF	varnish	sg
 Tamiya	Tamiya Spray	Clear blue	TS-72	34B0B9	spray	s
 Tamiya	Tamiya Spray	Clear orange	TS-73	FF7300	spray	s
 Tamiya	Tamiya Spray	Clear red	TS-74	F0027F	spray	s
@@ -9611,7 +9611,7 @@ Tamiya	Tamiya Spray	Dark yellow	TS-3	CBAF5B	spray	s
 Tamiya	Tamiya Spray	Deep metallic blue	TS-53	112135	metallic	s
 Tamiya	Tamiya Spray	Dull red	TS-33	660000	spray	s
 Tamiya	Tamiya Spray	Field grey	TS-78	4F6C56	spray	s
-Tamiya	Tamiya Spray	Flat clear	TS-80	FFFFFF	spray	s
+Tamiya	Tamiya Spray	Flat clear	TS-80	FFFFFF	varnish	sm
 Tamiya	Tamiya Spray	Flat flesh	TS-77	FDC086	spray	s
 Tamiya	Tamiya Spray	Fluorescent orange	TS-96	FFFFFF	spray	s
 Tamiya	Tamiya Spray	Fluorescent red	TS-36	FC0019	spray	s
@@ -9676,7 +9676,7 @@ Tamiya	Tamiya Spray	Red brown	TS-1	66370A	spray	s
 Tamiya	Tamiya Spray	Royal light gray	TS-81	C1CAC8	spray	s
 Tamiya	Tamiya Spray	Rubber black	TS-82	444648	spray	s
 Tamiya	Tamiya Spray	Semi gloss black	TS-29	333333	spray	s
-Tamiya	Tamiya Spray	Semi gloss clear	TS-79	FFFFFF	spray	s
+Tamiya	Tamiya Spray	Semi gloss clear	TS-79	FFFFFF	varnish	st
 Tamiya	Tamiya Spray	Semi-gloss bright gun metal	TS-100	FFFFFF	metallic	s
 Tamiya	Tamiya Spray	Silver leaf	TS-30	CCCCCC	metallic	s
 Tamiya	Tamiya Spray	Smoke	TS-71	B3AAAE	spray	s

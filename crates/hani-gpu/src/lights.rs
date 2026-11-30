@@ -350,12 +350,29 @@ impl Surface {
         let metal = finish.metal.clamp(0.0, 1.0);
         let coat = finish.coat.clamp(0.0, 1.0);
         let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
-        let clear = clarity(finish.coat_roughness);
+        let rough = finish.coat_roughness;
+        let clear = clarity(rough);
+        // A coat smoother than what is under it hides none of that
+        // surface's own reflection: it keeps the more of the two, so a
+        // gloss over a shining plastic is no duller (`kept`, ramped over a
+        // tenth of roughness so a coat feathered across the surface's own
+        // roughness has no seam). A coat rougher than it takes its shine
+        // off. Paint and clay reflect nothing of their own (`reflect` 0),
+        // so over them this is the coat alone.
+        let kept = ((self.roughness - rough) / 0.1 + 0.5).clamp(0.0, 1.0) * self.reflect;
+        let coat_f0 = Vec3::splat(CLEAR_COAT_F0 * clear);
+        let coat_reflect = mix(clear, clear.max(self.reflect), kept);
+        let coat_room =
+            if coat_reflect > 0.0 { self.reflect * self.room * kept / coat_reflect } else { 0.0 };
+        // Over a surface that is itself metal (a bare metal material) the
+        // coat changes only how rough it is: its colour is all in its
+        // reflection, which the coat lets through.
+        let over = coat * (1.0 - self.metal.clamp(0.0, 1.0));
         let coated = Self {
-            f0: self.f0.lerp(Vec3::splat(CLEAR_COAT_F0 * clear), coat),
-            roughness: mix(self.roughness, finish.coat_roughness, coat),
-            reflect: mix(self.reflect, clear, coat),
-            room: mix(self.room, 0.0, coat),
+            f0: self.f0.lerp(coat_f0.lerp(coat_f0.max(self.f0), kept), over),
+            roughness: mix(self.roughness, rough, coat),
+            reflect: mix(self.reflect, coat_reflect, over),
+            room: mix(self.room, coat_room.clamp(0.0, 1.0), over),
             ..self
         };
         let shine = mix(finish.metal_roughness(), finish.coat_roughness, coat);
@@ -1090,5 +1107,69 @@ mod tests {
         }
         assert_eq!(clarity(0.0), 1.0);
         assert_eq!(clarity(1.0), 0.0);
+    }
+
+    /// The mean lightness, 0..=255, of a ball of `surface` under the default
+    /// rig, over a grid of the ways a surface faces the eye, and its
+    /// brightest.
+    fn mean_lightness(surface: &Surface) -> (f32, f32) {
+        let block = LightBlock::default();
+        let mut total = 0.0;
+        let mut count = 0.0;
+        let mut peak = 0.0f32;
+        for at in 0..61 * 61 {
+            let (x, y) = ((at % 61) as f32 / 30.0 - 1.0, (at / 61) as f32 / 30.0 - 1.0);
+            let z2 = 1.0 - x * x - y * y;
+            if z2 <= 0.02 {
+                continue;
+            }
+            let n = Vec3::new(x, y, z2.sqrt());
+            let lit = shade(&block, Mat4::IDENTITY, surface, n, n, n, 0.0);
+            let [r, g, b] = hani_core::paint::srgb(lit.to_array()).map(f32::from);
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            total += luma;
+            peak = peak.max(luma);
+            count += 1.0;
+        }
+        (total / count, peak)
+    }
+
+    /// A varnish over a bare material (issue 240, found in review): a metal
+    /// stays that metal, its colour and its lightness: under a gloss its
+    /// highlight is brighter (a smoother metal shows the room in sharper
+    /// patches, and its mean is within a twentieth), under a matte only its
+    /// highlight dulls. A material that already shines is no duller under
+    /// a gloss; a matte takes the shine off and leaves the colour. Until the review a coat
+    /// replaced a bare metal's colour, which is all in its reflection, with
+    /// the coat's own: varnished bare pewter went black.
+    #[test]
+    fn a_varnish_over_a_bare_material_keeps_it() {
+        use hani_core::paint::Finish;
+        use hani_core::paint::finish::FinishAmounts;
+        for material in Material::ALL {
+            let bare = material.surface();
+            let colour = bare.key;
+            let (base, base_peak) = mean_lightness(&bare);
+            let under = |finish: Finish| {
+                mean_lightness(&bare.finished(colour, FinishAmounts::pure(finish)))
+            };
+            let ((matte, matte_peak), (satin, _), (gloss, gloss_peak)) =
+                (under(Finish::Matte), under(Finish::Satin), under(Finish::Gloss));
+            eprintln!(
+                "{}: bare {base:.1} (brightest {base_peak:.0}), matte {matte:.1} ({matte_peak:.0}), \
+                 satin {satin:.1}, gloss {gloss:.1} ({gloss_peak:.0})",
+                material.label()
+            );
+            if bare.metal >= 1.0 {
+                assert!(gloss >= base * 0.95, "{}: gloss {gloss} against {base}", material.label());
+                assert!(gloss_peak > base_peak, "{}: the gloss is no brighter", material.label());
+                assert!(matte >= base * 0.95, "{}: matte {matte} against {base}", material.label());
+                assert!(matte_peak < base_peak, "{}: the matte is no duller", material.label());
+            } else {
+                assert!(gloss >= base - 1.0, "{}: gloss {gloss} against {base}", material.label());
+                assert!(matte <= base + 1.0, "{}: matte {matte} against {base}", material.label());
+                assert!(matte >= base - 12.0, "{}: matte {matte} against {base}", material.label());
+            }
+        }
     }
 }

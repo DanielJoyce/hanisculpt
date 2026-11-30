@@ -616,7 +616,8 @@ impl Hani {
     /// in hand stays as it was; its finish is what a stroke on a Varnish
     /// layer lays ([`Hani::pigment`]), the finish COATS' Varnish shows and
     /// coats with; and the active layer is suited to it, a Varnish layer
-    /// named for it over one that has paint. The touch in hand stays, but
+    /// ("Varnish") over one that has paint. Erasing, no layer changes, as
+    /// for any paint taken up. The touch in hand stays, but
     /// for a wash's or a contrast's, which want layers of their own: a
     /// varnish is brushed, sponged, sprayed or poured on as paint is. Until
     /// then a varnish from the rack was its index colour, white or grey,
@@ -633,12 +634,15 @@ impl Hani {
         if matches!(self.touch.kind, PaintTouch::Wash | PaintTouch::Contrast) {
             self.touch.kind = PaintTouch::Loaded;
         }
-        if self.painting.mode != PaintMode::Erase {
-            self.painting.mode = PaintMode::Paint;
-        }
         // Said first, so that what the layer did is said over it.
         self.status = format!("varnish: {}, {}", paint.name, paint.varnish().label());
-        self.suit_the_layer_for_a_varnish(&paint.name);
+        // Erasing, a paint taken up changes no layer, and the eraser goes on
+        // taking paint off the layer it was on; so does a varnish.
+        if self.painting.mode == PaintMode::Erase {
+            return;
+        }
+        self.painting.mode = PaintMode::Paint;
+        self.suit_the_layer_for_a_varnish();
     }
 
     /// The key from 1 to 8 in Paint, painting in colour: the rack's paint

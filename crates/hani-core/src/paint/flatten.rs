@@ -80,7 +80,10 @@ pub(crate) struct Above {
 
 /// The stack, `metas` and `fields` bottom to top, flattened. See the
 /// module's notes.
-pub(crate) fn flatten(metas: &[LayerMeta], fields: &[&PaintField]) -> Flattened {
+pub(crate) fn flatten(
+    metas: &[LayerMeta],
+    fields: &[&PaintField],
+) -> Result<Flattened, TooManyLayers> {
     debug_assert_eq!(metas.len(), fields.len(), "a field for each layer");
     let shown = |meta: &LayerMeta| meta.visible && meta.opacity > 0.0;
     let varnish = |meta: &LayerMeta| meta.blend == Blend::Varnish;
@@ -110,16 +113,20 @@ pub(crate) fn flatten(metas: &[LayerMeta], fields: &[&PaintField]) -> Flattened 
     coords.sort_unstable_by_key(|coord| (coord.0.x, coord.0.y, coord.0.z));
     coords.dedup();
 
-    let mut out = Laid::default();
-    for coord in coords {
+    // Each brick on its own, across every core, as the stack is put
+    // together for drawing; and a voxel no shown layer has paint at is
+    // left bare without being worked out, most of every brick, which is
+    // nothing but the band round the surface. Both found needed in review,
+    // when a flatten in release took twice main's.
+    let one_brick = |coord: &BrickCoord| -> Option<(BrickCoord, BrickOut)> {
         let bricks: Vec<(&LayerMeta, &PaintBrick)> = metas
             .iter()
             .zip(fields)
             .filter(|(meta, _)| shown(meta))
-            .filter_map(|(meta, field)| field.brick(coord).map(|brick| (meta, brick)))
+            .filter_map(|(meta, field)| field.brick(*coord).map(|brick| (meta, brick)))
             .collect();
         if bricks.is_empty() {
-            continue;
+            return None;
         }
         let finishers: Vec<&PaintBrick> = bricks
             .iter()
@@ -128,6 +135,9 @@ pub(crate) fn flatten(metas: &[LayerMeta], fields: &[&PaintField]) -> Flattened 
             .collect();
         let mut brick = BrickOut::default();
         for voxel in 0..BRICK_VOXELS {
+            if bricks.iter().all(|(_, brick)| brick.rgba_at(voxel)[3] == 0) {
+                continue;
+            }
             let layers = || bricks.iter().map(|(meta, brick)| (*meta, brick.rgba_at(voxel)));
             let colour = composite_voxel(layers(), 0.0);
             let finish = if finishers.iter().any(|brick| brick.rgba_at(voxel)[3] != 0) {
@@ -145,6 +155,14 @@ pub(crate) fn flatten(metas: &[LayerMeta], fields: &[&PaintField]) -> Flattened 
                 brick.set(Out::Rougher, voxel, rougher);
             }
         }
+        Some((*coord, brick))
+    };
+    let built: Vec<(BrickCoord, BrickOut)> = {
+        use rayon::prelude::*;
+        coords.par_iter().filter_map(one_brick).collect()
+    };
+    let mut out = Laid::default();
+    for (coord, brick) in built {
         brick.store(coord, &mut out);
     }
     for field in &mut out.fields {
@@ -176,12 +194,23 @@ pub(crate) fn flatten(metas: &[LayerMeta], fields: &[&PaintField]) -> Flattened 
     // The varnishes: every one kept, or, put together again above, those
     // hidden, which showed nothing and are the user's to show again.
     for (meta, field) in metas.iter().zip(fields) {
-        if varnish(meta) && (keep || !shown(meta)) && above.len() + 1 < MAX_LAYERS {
+        if varnish(meta) && (keep || !shown(meta)) {
             above.push(Above { meta: meta.clone(), field: (*field).clone(), kept: true });
         }
     }
-    Flattened { paint, above }
+    // Nothing is dropped to make room: a flatten that would need more
+    // layers than a body holds is refused (found in review: hidden
+    // varnishes past the limit were left out without a word).
+    let needed = 1 + above.len();
+    if needed > MAX_LAYERS {
+        return Err(TooManyLayers(needed));
+    }
+    Ok(Flattened { paint, above })
 }
+
+/// A flatten refused: the layers it would need, more than a body holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooManyLayers(pub usize);
 
 /// Whether a varnish's brick holds a metal's code anywhere it has paint.
 fn holds_a_metal_code(brick: &PaintBrick) -> bool {

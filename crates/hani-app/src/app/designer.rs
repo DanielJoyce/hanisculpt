@@ -96,6 +96,12 @@ impl Designer {
     }
 }
 
+/// The kinds the card's Kind list offers: every kind the engine knows but a
+/// colour reference, which is not a paint.
+pub(super) fn kinds_offered() -> Vec<Kind> {
+    Kind::ALL.into_iter().filter(|kind| *kind != Kind::Reference).collect()
+}
+
 impl Hani {
     pub(super) fn designer_changed(&mut self, message: DesignerMessage) {
         match message {
@@ -210,8 +216,7 @@ impl Hani {
         ))
         .width(Length::Fixed(PICTURE as f32))
         .height(Length::Fixed(PICTURE as f32));
-        let kinds: Vec<Kind> =
-            Kind::ALL.into_iter().filter(|kind| *kind != Kind::Reference).collect();
+        let kinds = kinds_offered();
         let effect = match designer.kind.touch() {
             Some(touch) => touch.label(),
             None => "Loaded",

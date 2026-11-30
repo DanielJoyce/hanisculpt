@@ -1672,8 +1672,9 @@ on; a copy from before does not know the kind and leaves that line out.
 
 **Taken up**, a varnish leaves the colour in hand alone, gives COATS'
 varnish its finish, and suits the active layer: an empty one becomes a
-Varnish layer, one with paint gets a Varnish layer over it named for the
-varnish. Every touch then lays its finish, as strokes on a Varnish layer
+Varnish layer, one with paint gets a Varnish layer over it, "Varnish"
+(named for the varnish until review: a second varnish taken up lays its
+own finish on the same layer). Every touch then lays its finish, as strokes on a Varnish layer
 always did: brushed, sponged, sprayed or poured. A wash's or a contrast's
 touch in hand goes back to *Loaded*; in the Decal touch a varnish is not
 taken up, having no colour for a slot.
@@ -1711,8 +1712,10 @@ over flakes at `F / (1 - (M - F))`); and the varnishes as they were. Where
 paint lay over a varnish, keeping the varnish over the flattened paint
 would have shown it there, so the coat is put together again on two
 varnish layers, the finishes either side of each voxel's roughness by
-their shares. A stack with no metal flattens to one layer and its
-varnishes, as it did. What is not kept: pooling, as a merge never kept
+their shares: the shown varnish layers the user made, their names and
+opacities, are then not kept, two new ones in their place (a hidden one
+is kept). A stack with no metal and no paint over a shown varnish
+flattens to one layer and its varnishes, as it did. What is not kept: pooling, as a merge never kept
 it (a film is put together as on a flat, its colour and how much of a
 metal under it it hides alike); two metals blended in a voxel are kept as
 what the shader draws (the share of flakes and of chrome), their colour
@@ -1753,14 +1756,93 @@ elsewhere; a varnish on the rack is a slate ball, glossy or flat; the card
 of a varnish says Varnish and has Matte, Satin and Gloss; a gold horn
 flattened keeps its sparkle.
 
-**Not done.** Merge down still makes one layer of a metal and a paint that
-is not, taking the metal of the lower layer for both (a metal merged down
-onto plain paint loses its metal, and plain paint merged onto a metal
-becomes metal); a flatten's metal layers are its answer to that, and merge
-down was not asked about. A merge of bodies (`Volume::flattened_paint`)
-brings the colour and not the metal. The finish of a paint of the other
-kinds (a wash's sheen, a contrast's satin) is not drawn: only a varnish
-lays a finish.
+**Not done.** A merge of bodies (`Volume::flattened_paint`) brings the
+colour and not the metal. The finish of a paint of the other kinds (a
+wash's sheen, a contrast's satin) is not drawn: only a varnish lays a
+finish. (Merge down was in this list; see the review below.)
+
+**After review (2026-11-29).** An adversarial review of the pull request
+found these, each put right on the same branch:
+
+- *A varnish over a bare metal went black.* A coat set the reflectance
+  and the reflection of whatever it lay on to its own, and a bare metal
+  material (pewter) has all its colour in its reflection and no diffuse.
+  On main a matte coat over bare pewter took its mean from 106 to 26; on
+  the first round of this branch, to 0. Now over a surface that is itself
+  metal a coat changes only how rough it is, and a coat smoother than the
+  surface under it keeps the more of the two reflections, so a gloss over
+  a shining plastic is no duller (`Surface::finished`, `finished` in the
+  shader). The Rust twin, under the default rig, mean lightness bare,
+  matte, satin and gloss: clay 153.1, 151.3, 151.7, 153.0; polystyrene
+  138.2, 133.9, 134.4, 138.7 (gloss was 136.0); green stuff 117.7, 114.0,
+  118.7, 119.5; pewter 106.1, 105.3, 106.1, 102.1, its brightest 250
+  bare, 142 under matte and 255 under gloss; resin 222.0, 219.6, 219.8,
+  222.1. Offscreen on the GTX 1650 Ti, the shader draws each bare material
+  under each finish as the twin does (97% of pixels within 3 levels; in
+  fact all but at most 88 of 66,737), and bare pewter reads 124.7, matte
+  114.0, satin 124.6, gloss 120.6.
+- *A gloss over the dark red*: its colourfulness 88.3 to 78.8 is its
+  highlight and its reflection, and partly a reflection of the ground. On
+  the ball's lower half, which faces the ground and away from the
+  highlight and the sky, a gloss lifts the dark red's lightness from 28.2
+  to 31.7 and near black from 12.0 to 16.3; matte and satin move it by at
+  most 1.2. That is a mirror showing a dim floor, smaller than the haze
+  the maintainer saw, and is what a gloss coat does; it is said in the
+  help.
+- *A varnish taken up while erasing* made an empty Varnish layer for the
+  eraser to work on. Erasing, a varnish now changes no layer, as no paint
+  taken up does.
+- *After a varnish, a colour chosen* by its hex, a swatch, its channels or
+  the eyedropper left the brush on the Varnish layer, laying the varnish
+  while the colour in hand showed a colour. Each road now leaves it for a
+  layer the brush suits (`colour_taken`). A touch chosen keeps the
+  varnish (a varnish is sprayed, sponged and poured as well as brushed),
+  and the colour in hand shows the varnish, its picture and its finish,
+  whenever a stroke would lay one. The layer a varnish of the rack makes
+  is named "Varnish": a second varnish lays its own finish on it.
+- *Clear coats not named varnish* went on as white paint. Added by the
+  overrides, by product, never by the word "clear" (Clear Red and the like
+  are colours), with a fifth column for a finish the name does not say:
+  Tamiya's X-22, X-35 and XF-86, LP-9, LP-23 and LP-24, TS-13, TS-79 and
+  TS-80; Mr Hobby's Aqueous H20 and H30, Acrysion N20 and N30, Mr Color 46,
+  181 and 182, GX100, and the sprays SP30 and SP46; Mr Paint's four Super
+  Clears; Reaper's Gloss Sealer and Brush-on Sealer (satin, its name
+  saying no finish); Revell's two Email Clears. 59 varnishes in all.
+  Looked at and left: Italeri's three "Clear Acryl" (4636AP to 4638AP),
+  which the tables name alike, so that an override by name cannot tell
+  gloss from flat; Mr Hobby's GX114 Super Smooth Clear and "Super Clear
+  Gray Tone", whose finishes I could not be sure of; the mediums (AK's
+  Gloss and Matte Medium, Mission Models' Transparent Medium), Vallejo's
+  Clear Base, Mission Models' Clear Primer and Tamiya's Lacquer thinner,
+  which are not coats. A semi-gloss or semi-matt name is now a satin; it
+  was read as a gloss. A search by nearest colour leaves varnishes out
+  unless the kind asked for is Varnish.
+- *Merge down after a flatten lost the metal*: the Metal merged onto the
+  Paint went plain, the Chrome onto the Metal turned to flakes. A layer
+  holds one finish; two layers of different finishes, both with paint,
+  are refused with a status line, as a varnish was (silently, before;
+  now it says so too). Merging them rightly would need the flatten's
+  layers again, and a merge is asked for one layer. One of the two empty,
+  the merged layer takes the finish of the one with paint. This refuses
+  what main merged by taking the lower layer's flag: a contrast or a
+  glaze merged down onto a metallic, which main made all metal.
+- *Hidden varnishes past the layer limit were dropped* by a flatten. It is
+  refused instead, the stack left as it was, and the status line says how
+  many layers it would need.
+- *The cost.* Measured in release with `what_a_flatten_costs`, on the
+  application's default body (a ball of 30 mm radius at 0.25 mm, 320
+  bricks of paint) and on a stand-in for a 30 mm figure at 0.1 mm (a ball
+  30 mm across, 440 bricks), each with a red coat, a gold metal, half a
+  glaze and a gloss over all; the median of five, the machine shared with
+  other builds (load average 20 to 24 on 12 threads). The first round:
+  default body 1,690 ms against main's 850, the figure 2,250 against
+  1,548. Each brick is now worked out on its own across every core, and a
+  voxel no shown layer has paint at (most of each brick) is left bare
+  without working it out: default body 299 ms against main's 670, the
+  figure 471 against main's 994, in one run. Still over a quarter of a
+  second on the figure on this loaded machine: what is left is the
+  colour and the finish put together for every voxel of the band, once.
+
 
 ## 9. Where it goes in the window
 

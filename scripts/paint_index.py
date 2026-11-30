@@ -86,21 +86,27 @@ if os.path.exists(OVERRIDES):
     table={}
     for l in open(OVERRIDES):
         if l.startswith('#') or not l.strip(): continue
-        b,st,n,k=l.rstrip('\n').split('\t')
-        table[(b,st,n)]=k
+        # brand, line, name, kind, and for a varnish its finish if its
+        # name does not say it (a clear coat called only "Clear").
+        parts=l.rstrip('\n').split('\t')
+        b,st,n,k=parts[:4]
+        table[(b,st,n)]=(k,parts[4] if len(parts)>4 else '')
     for r in rows:
-        k=table.get((r['brand'],r['set'],r['name']))
-        if k: r['kind']=k; overridden+=1
+        k,f=table.get((r['brand'],r['set'],r['name']),('',''))
+        if k: r['kind']=k; r['finish']=f; overridden+=1
 print(overridden,'kinds overridden')
 c=collections.Counter(r['kind'] for r in rows)
 print(sum(c.values()),'rows;',len(BAD),'without a colour;',sum(r['shifted'] for r in rows),'with shifted columns'); 
 for k,v in c.most_common(): print(f"{k:16}{v}")
-# The finish a varnish dries to, by its name: `g` gloss, `t` satin, `m`
-# matte. Citadel's are named for neither: 'Ardcoat is their gloss,
+# The finish a varnish dries to, by the overrides' fifth column, or by its
+# name: `g` gloss, `t` satin (a semi-gloss or semi-matt too), `m` matte. Citadel's are named for neither: 'Ardcoat is their gloss,
 # Stormshield their satin, Lahmian Medium their matte. A varnish whose name
 # says none (Munitorum Varnish) is taken as satin, the middle.
 def finish(r):
+    if r.get('finish'): return r['finish']
     n=r['name'].lower()
+    # Half way, before gloss and matte: a semi-gloss or a semi-matt is a satin.
+    if re.search(r"semi[- ]?(gloss|matt)|satin",n): return 't'
     if re.search(r"gloss|ardcoat",n): return 'g'
     if re.search(r"\bmatt|\bmatte|\bflat|anti-shine|dull|lahmian",n): return 'm'
     return 't'

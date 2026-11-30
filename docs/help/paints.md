@@ -12,7 +12,7 @@ after; the kind is where they start.
 
 The kind of a paint is changed in the paint card (*Edit* beside the chosen
 paint, or *New paint*). Resting the pointer on the *Kind* list says what the
-chosen kind does.
+kind chosen in it does; the table below has them all.
 
 ## The kinds
 
@@ -36,20 +36,30 @@ of another kind while one of those touches is in hand changes the touch to
 *Loaded*.
 
 The kinds of the paints in the index were read from their product lines and
-names. Where one is wrong, change it on your rack in the paint card.
+names. Where one is wrong, change it on your rack in the paint card. Clear
+coats sold under other names than varnish (Tamiya's X-22 Clear and XF-86
+Flat Clear, Mr Hobby's Clear and Flat Clear, Mr Paint's Super Clears,
+Reaper's sealers, Revell's Clear) are varnishes too. A search by nearest
+colour leaves varnishes out, a varnish having no colour to be near, unless
+the kind asked for is Varnish.
 
 ## Varnish
 
 A varnish is clear. It changes how the surface under it shines and nothing
 else: the colour, the metal of a metallic and its flakes stay as they were.
 
-- **Matte**: no shine at all, flatter than paint with no varnish.
+- **Matte** takes the shine off what is under it: a gloss varnish, a shining
+  plastic, a metal's highlight. Over paint with no varnish, which shines
+  little, it changes next to nothing.
 - **Satin**: a soft, wide sheen.
-- **Gloss**: a tight bright highlight and a reflection of the sky, as wet
-  paint, an eye or a gem has.
+- **Gloss**: a tight bright highlight and a reflection of what is round the
+  model, the sky above and the dim ground below, as wet paint, an eye or a
+  gem has. Over dark paint the reflection of the ground lifts it a little.
 
-A matte varnish over a metallic dulls its reflection, as it does on a
-model; a gloss one keeps it sharp.
+A matte varnish over a metallic, or over a bare metal such as pewter,
+dulls its highlight and keeps its colour, as it does on a model; a gloss
+one keeps it sharp. A gloss over a shining material is no duller than the
+material bare.
 
 A varnish goes on in either of two ways, and each lays the same thing, a
 Varnish layer:
@@ -59,11 +69,14 @@ Varnish layer:
   layer, "Varnish: Gloss" and so on, goes over the active one.
 - **Brushed, sponged, sprayed or poured** like paint: take a varnish from
   the rack, or make one in the paint card with the kind *Varnish* and its
-  finish. The active layer becomes a Varnish layer named for it (or one
+  finish. The active layer becomes a Varnish layer, "Varnish" (or one
   goes over it, if it has paint), and every touch then lays the varnish's
-  finish where it goes. The colour in hand stays what it was. The finish
-  is also *COATS*' varnish finish, so an *Apply* after it varnishes the
-  whole body the same.
+  finish where it goes; the colour in hand shows the varnish while it
+  does. The finish is also *COATS*' varnish finish, so an *Apply* after it
+  varnishes the whole body the same. Choosing a colour after it (its hex,
+  its channels, a swatch, *Pick from model*, or a paint of the rack) goes
+  back to a paint layer. A varnish taken up while erasing changes no
+  layer, as no paint taken up does.
 
 A varnish's picture on the rack is a slate grey ball varnished with it: a
 gloss one glossy, a matte one flat.
@@ -82,10 +95,19 @@ varnish); delete or hide that layer, and varnish again.
 it did. The colour of every shown layer goes onto one layer, "Paint". What
 is not colour is kept over it: a layer is metal or not, so where there was
 metal it is kept on a metal layer, "Metal", and chrome on a chrome one,
-"Chrome", of the same colour; and the varnishes stay as they were. Where
-paint lay over a varnish, the varnish is put together again on one or two
-varnish layers that give each point the shine it had. A stack with no
-metal flattens to the one layer and its varnishes, as it always has.
+"Chrome", of the same colour; and the varnishes stay as they were, with
+their names and opacities. Where paint lay over a shown varnish, keeping
+the varnish over the flattened paint would put its shine on that paint:
+so the shown varnishes are put together again instead, on one or two new
+varnish layers, "Varnish" and "Varnish 2", that give each point the shine
+it had, and the varnish layers you made are not kept (a hidden one is).
+A stack with no metal and no paint over a varnish flattens to the one
+layer and its varnishes, as it always has. A flatten that would need more
+layers than a body holds is refused, and the status line says so.
+
+*Merge down* puts two layers into one, and a layer holds one finish: a
+plain layer, a metal one and a chrome one, both with paint, do not merge,
+nor does a varnish with anything; the status line says so.
 
 What a flatten does not keep: a wash's, a contrast's or a glaze's pooling.
 They are put together as if the surface were flat, their colour and how

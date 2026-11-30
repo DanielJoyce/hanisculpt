@@ -82,7 +82,7 @@ fn seen(app: &Hani) -> Vec<(IVec3, Rgba, f32)> {
 }
 
 /// Taken up, a gloss varnish leaves the colour in hand, makes its layer a
-/// Varnish layer named for it, and puts its finish in COATS; a stroke
+/// Varnish layer, named plainly, and puts its finish in COATS; a stroke
 /// across the model lays the gloss and no colour: what is seen is the red
 /// it was, under a coat of gloss.
 #[test]
@@ -92,10 +92,7 @@ fn a_varnish_from_the_rack_is_brushed_on_clear_and_glossy() {
     assert_eq!(app.painting.coats.varnish, Finish::Gloss);
     let layers = app.doc.active_volume().layers();
     let meta = layers.metas()[layers.active()].clone();
-    assert_eq!(
-        (meta.blend, meta.metal, meta.name.as_str()),
-        (Blend::Varnish, false, "Gloss Varnish")
-    );
+    assert_eq!((meta.blend, meta.metal, meta.name.as_str()), (Blend::Varnish, false, "Varnish"));
     let before = seen(&app);
 
     press(&mut app, CENTRE);
@@ -168,6 +165,10 @@ fn a_paint_after_a_varnish_goes_on_a_layer_of_its_own() {
 /// its list but a colour reference.
 #[test]
 fn the_designer_shows_a_varnish_as_a_varnish() {
+    let offered = super::designer::kinds_offered();
+    for kind in Kind::ALL {
+        assert_eq!(offered.contains(&kind), kind != Kind::Reference, "{kind}");
+    }
     let mut app = varnish_in_hand();
     let at = app.painting.rack.rack().paints.len() - 1;
     update(&mut app, Message::Designer(DesignerMessage::Edit(at)));
@@ -220,4 +221,102 @@ fn an_old_racks_varnish_reads_as_a_varnish() {
     let written = rack.to_text();
     assert!(written.contains("paint = varnish\tE5E5E5\tAKRC\tGloss Varnish\tgloss\n"), "{written}");
     assert_eq!(super::rack::Rack::from_text(&written), Some(rack));
+}
+
+/// The active layer's blend and name, and how many layers there are.
+fn active_layer(app: &Hani) -> (Blend, String, usize) {
+    let layers = app.doc.active_volume().layers();
+    let meta = layers.metas()[layers.active()].clone();
+    (meta.blend, meta.name, layers.len())
+}
+
+/// Found in review: a varnish taken up while erasing made a new empty
+/// Varnish layer, and the eraser then worked on that and took nothing
+/// off. Erasing, a varnish changes no layer, as any paint taken up does
+/// not, and the eraser still takes paint off the layer it was on.
+#[test]
+fn a_varnish_taken_up_while_erasing_leaves_the_layer() {
+    let mut app = varnish_in_hand();
+    press(&mut app, CENTRE);
+    release(&mut app);
+    // Back on the red, erasing.
+    update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
+    let erase = crate::message::PaintingMessage::Mode(crate::message::PaintMode::Erase);
+    update(&mut app, Message::Painting(erase));
+    let before = active_layer(&app);
+    let red: u32 = laid(&app).iter().map(|rgba| u32::from(rgba[3])).sum();
+    let at = app.painting.rack.rack().paints.len() - 1;
+    update(&mut app, Message::Rack(RackMessage::Picked(at)));
+    assert_eq!(active_layer(&app), before, "a varnish taken up while erasing changed the layer");
+    press(&mut app, CENTRE);
+    release(&mut app);
+    let left: u32 = laid(&app).iter().map(|rgba| u32::from(rgba[3])).sum();
+    assert!(left < red, "nothing was erased: {left} of {red}");
+}
+
+/// Found in review: after a varnish, a colour chosen by its hex or a
+/// swatch, by a channel, or by the eyedropper left the brush on the
+/// Varnish layer, the colour in hand showing a colour and strokes laying
+/// the varnish. Each road now leaves it for a Normal layer, as taking up a
+/// paint of the rack does. A touch chosen keeps the varnish in hand (a
+/// varnish is sprayed, sponged or poured as well as brushed), and what is
+/// in hand says it is a varnish.
+#[test]
+fn a_colour_chosen_by_any_road_leaves_the_varnish() {
+    use crate::message::PaintingMessage;
+    type Road<'a> = (&'a str, &'a dyn Fn(&mut Hani));
+    let roads: [Road; 3] = [
+        ("the hex", &|app: &mut Hani| {
+            update(app, Message::Painting(PaintingMessage::Colour([10, 120, 40])));
+        }),
+        ("a channel", &|app: &mut Hani| {
+            update(app, Message::Painting(PaintingMessage::Channel(1, 200)));
+        }),
+        ("the eyedropper", &|app: &mut Hani| {
+            update(app, Message::Painting(PaintingMessage::PickArmed));
+            press(app, CENTRE);
+            release(app);
+        }),
+    ];
+    for (road, take) in roads {
+        let mut app = varnish_in_hand();
+        press(&mut app, CENTRE);
+        release(&mut app);
+        assert!(app.lays_a_finish());
+        take(&mut app);
+        let (blend, _, _) = active_layer(&app);
+        assert_eq!(blend, Blend::Normal, "by {road} the brush stayed on the varnish");
+        assert!(!app.lays_a_finish(), "by {road} what is in hand still says varnish");
+        press(&mut app, CENTRE);
+        release(&mut app);
+        let paint = laid(&app);
+        assert!(!paint.is_empty(), "by {road} a stroke laid nothing");
+        assert!(
+            paint.iter().all(|rgba| rgba[..3] == app.painting.colour),
+            "by {road} a stroke laid another colour than the one in hand"
+        );
+    }
+    // A touch keeps the varnish in hand, and says so.
+    let mut app = varnish_in_hand();
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
+    assert_eq!(active_layer(&app).0, Blend::Varnish);
+    assert!(app.lays_a_finish());
+    drop(app.painting_picker(true));
+}
+
+/// A second varnish taken up over the first goes on the same layer, which
+/// is named plainly and not for the first.
+#[test]
+fn a_second_varnish_goes_on_the_plainly_named_layer() {
+    let mut app = varnish_in_hand();
+    press(&mut app, CENTRE);
+    release(&mut app);
+    let matte = paint_index::index()
+        .iter()
+        .position(|paint| paint.brand == "AKRC" && paint.name == "Flat Varnish")
+        .expect("AK's flat varnish");
+    update(&mut app, Message::Rack(RackMessage::Tried(matte)));
+    let (blend, name, _) = active_layer(&app);
+    assert_eq!((blend, name.as_str()), (Blend::Varnish, "Varnish"));
+    assert_eq!(app.painting.coats.varnish, Finish::Matte);
 }

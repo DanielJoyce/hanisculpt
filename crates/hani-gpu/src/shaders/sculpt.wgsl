@@ -249,13 +249,21 @@ fn finished(s: Surface, metal_colour: vec3<f32>, metal: f32, flake: f32, coat: f
     var out = s;
     // The coat is clear: a white reflection of the lights and the sky in
     // place of the paint's own sheen, as much of it seen as the coat is
-    // smooth, and none of the room. `hani_gpu::lights::clarity`.
+    // smooth, and none of the room. `hani_gpu::lights::clarity`. A coat
+    // smoother than the surface under it keeps the more of the two
+    // surfaces' reflections, ramped over a tenth of roughness; over a
+    // surface that is itself metal it changes only how rough it is.
     let smoothness = 1.0 - clamp(coat_rough, 0.0, 1.0);
     let clarity = smoothness * smoothness;
-    out.f0 = mix(s.f0, vec3<f32>(CLEAR_COAT_F0 * clarity), coat);
+    let kept = clamp((s.roughness - coat_rough) / 0.1 + 0.5, 0.0, 1.0) * s.reflect;
+    let coat_f0 = vec3<f32>(CLEAR_COAT_F0 * clarity);
+    let coat_reflect = mix(clarity, max(clarity, s.reflect), kept);
+    let coat_room = select(0.0, s.reflect * s.room * kept / coat_reflect, coat_reflect > 0.0);
+    let over = coat * (1.0 - clamp(s.metal, 0.0, 1.0));
+    out.f0 = mix(s.f0, mix(coat_f0, max(coat_f0, s.f0), kept), over);
     out.roughness = mix(s.roughness, coat_rough, coat);
-    out.reflect = mix(s.reflect, clarity, coat);
-    out.room = mix(s.room, 0.0, coat);
+    out.reflect = mix(s.reflect, coat_reflect, over);
+    out.room = mix(s.room, clamp(coat_room, 0.0, 1.0), over);
     let flakes = clamp(flake / max(metal, 1.0e-4), 0.0, 1.0);
     let shine = mix(mix(CHROME_ROUGHNESS, METALLIC_ROUGHNESS, flakes), coat_rough, coat);
     out.f0 = mix(out.f0, metal_colour, metal);

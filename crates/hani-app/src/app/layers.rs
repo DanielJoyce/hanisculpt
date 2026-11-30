@@ -175,8 +175,20 @@ impl Hani {
                     if index == 0 || index >= len {
                         return;
                     }
-                    volume.merge_layer_down(index);
-                    Some("merged the layer down".to_string())
+                    use hani_core::paint::layers::MergeRefused;
+                    match volume.merge_layer_down(index) {
+                        Ok(()) => Some("merged the layer down".to_string()),
+                        Err(MergeRefused::Varnish) => {
+                            self.status = "a varnish does not merge with another layer".to_string();
+                            return;
+                        }
+                        Err(MergeRefused::Finishes) => {
+                            self.status =
+                                "a layer holds one finish: plain, metal and chrome do not merge"
+                                    .to_string();
+                            return;
+                        }
+                    }
                 }
                 LayersMessage::Deleted(index) => {
                     if index >= len {
@@ -193,8 +205,17 @@ impl Hani {
                     if len == 1 {
                         return;
                     }
-                    volume.flatten_layers();
-                    Some("flattened the layers".to_string())
+                    match volume.flatten_layers() {
+                        Ok(()) => Some("flattened the layers".to_string()),
+                        Err(hani_core::paint::flatten::TooManyLayers(needed)) => {
+                            self.status = format!(
+                                "a flatten would need {needed} layers, more than {}: delete a \
+                                 hidden varnish first",
+                                hani_core::paint::layers::MAX_LAYERS
+                            );
+                            return;
+                        }
+                    }
                 }
             }
         };
@@ -267,11 +288,35 @@ impl Hani {
         self.suit_the_layer(name.unwrap_or(blend.label()), blend, metal);
     }
 
-    /// The active layer suited to a varnish of the rack named `name`: a
-    /// Varnish layer, as an empty one becomes and one with paint gets over
-    /// it. Nothing when it is a Varnish layer already.
-    pub(super) fn suit_the_layer_for_a_varnish(&mut self, name: &str) {
-        self.suit_the_layer(name, Blend::Varnish, Some(Metal::No));
+    /// The active layer suited to a varnish of the rack: a Varnish layer,
+    /// as an empty one becomes and one with paint gets over it, named
+    /// plainly "Varnish" since a later varnish taken up lays its own finish
+    /// on it. Nothing when it is a Varnish layer already.
+    pub(super) fn suit_the_layer_for_a_varnish(&mut self) {
+        self.suit_the_layer(Blend::Varnish.label(), Blend::Varnish, Some(Metal::No));
+    }
+
+    /// Whether a stroke now lays a varnish's finish and not the colour in
+    /// hand: the active layer is a Varnish layer and the brush is not
+    /// erasing. What the colour in hand shows ([`Hani::colour_picker`]).
+    pub(super) fn lays_a_finish(&self) -> bool {
+        let layers = self.doc.active_volume().layers();
+        self.painting.mode != crate::message::PaintMode::Erase
+            && layers.metas().get(layers.active()).is_some_and(|meta| meta.blend == Blend::Varnish)
+    }
+
+    /// A colour chosen by any road (its hex, its channels, a swatch, the
+    /// eyedropper) is a colour to paint with: a brush on a Varnish layer
+    /// leaves it for a layer the brush in hand suits, as taking up a paint
+    /// of the rack does. Found in review of issue 240: after a varnish,
+    /// the colour in hand showed a colour and strokes laid the varnish.
+    pub(super) fn colour_taken(&mut self) {
+        if !self.lays_a_finish() {
+            return;
+        }
+        if let Some(blend) = self.blend_in_hand() {
+            self.suit_the_layer(blend.label(), blend, Some(self.painting.metal));
+        }
     }
 
     /// Give the active layer `blend`, and `metal` where it is given: an

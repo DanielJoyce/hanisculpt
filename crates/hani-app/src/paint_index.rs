@@ -402,12 +402,17 @@ pub(crate) fn distance(one: [u8; 3], other: [u8; 3]) -> f32 {
 }
 
 /// The paints the filter admits nearest `rgb`, nearest first, at most
-/// `limit`, with how far each is.
+/// `limit`, with how far each is. A varnish only when varnishes are asked
+/// for: its colour in the tables is the white or grey of its pot, and it
+/// lays no colour, so it is never the nearest paint to a colour (issue
+/// 240, found in review: a search by white offered varnishes).
 pub(crate) fn nearest(rgb: [u8; 3], filter: Filter<'_>, limit: usize) -> Vec<(usize, f32)> {
+    let varnishes = filter.kind == Some(Kind::Varnish);
     let mut found: Vec<(usize, f32)> = index()
         .iter()
         .enumerate()
         .filter(|(_, paint)| filter.admits(paint))
+        .filter(|(_, paint)| varnishes || paint.kind != Kind::Varnish)
         .map(|(at, paint)| (at, distance(rgb, paint.rgb)))
         .collect();
     found.sort_by(|(a, one), (b, other)| one.total_cmp(other).then(a.cmp(b)));
@@ -445,7 +450,9 @@ mod tests {
         use hani_core::paint::Finish;
         let varnishes: Vec<&IndexPaint> =
             index().iter().filter(|paint| paint.kind == Kind::Varnish).collect();
-        assert_eq!(varnishes.len(), 32);
+        // 32 named varnish or Citadel's three, and 27 clear coats of
+        // Tamiya, Mr Hobby, Mr Paint, Reaper and Revell by the overrides.
+        assert_eq!(varnishes.len(), 59);
         for paint in index() {
             let named = paint.name.to_lowercase();
             let says = named.split(|c: char| !c.is_alphanumeric()).any(|word| word == "varnish");
@@ -464,6 +471,33 @@ mod tests {
         assert_eq!(find("Citadel_Colour", "Lahmian Medium").finish(), Finish::Matte);
         assert_eq!(find("Citadel_Colour", "Munitorum Varnish").finish(), Finish::Satin);
         assert_eq!(find("AK", "Varnished Wood").kind, Kind::Paint);
+        // Clear coats not named varnish, by their products, and colours
+        // named clear left alone.
+        let product = |brand: &str, line: &str, name: &str| {
+            index()
+                .iter()
+                .find(|paint| paint.brand == brand && paint.line == line && paint.name == name)
+                .expect(name)
+        };
+        let x22 = product("Tamiya", "Acrylics Mini Gloss", "Clear");
+        assert_eq!((x22.code, x22.kind, x22.finish()), ("X-22", Kind::Varnish, Finish::Gloss));
+        let xf86 = product("Tamiya", "Acrylics Mini Flat", "Flat clear");
+        assert_eq!((xf86.kind, xf86.finish()), (Kind::Varnish, Finish::Matte));
+        let x35 = product("Tamiya", "Acrylics Mini Gloss", "Semi-gloss clear");
+        assert_eq!((x35.kind, x35.finish()), (Kind::Varnish, Finish::Satin));
+        assert_eq!(product("Tamiya", "Lacquer Paint", "Clear").finish(), Finish::Gloss);
+        for (line, name) in [
+            ("Aqueous Hobby Color", "Flat Clear"),
+            ("Acrysion", "Flat Clear"),
+            ("Mr Color", "Flat Clear"),
+            ("Mr Color Spray", "Flat Clear"),
+        ] {
+            let paint = product("MrHobby", line, name);
+            assert_eq!((paint.kind, paint.finish()), (Kind::Varnish, Finish::Matte), "{line}");
+        }
+        assert!(product("MrHobby", "Mr Color Spray", "Flat Clear").flags.contains('s'));
+        assert_ne!(product("AKRC", "Real Colors - Modern", "Clear Red").kind, Kind::Varnish);
+        assert_ne!(product("Tamiya", "Lacquer Paint", "Pearl clear").kind, Kind::Varnish);
         // An airbrush varnish keeps its airbrush flag beside its finish.
         let air = index()
             .iter()
@@ -507,6 +541,20 @@ mod tests {
             let paint = &index()[*at];
             paint.kind == Kind::Wash && paint.brand == "Citadel_Colour"
         }));
+    }
+
+    /// A search by colour never offers a varnish, unless varnishes are
+    /// asked for: white is nearest white paints, and a varnish is found by
+    /// its kind.
+    #[test]
+    fn a_search_by_colour_offers_no_varnish_unless_asked() {
+        let white = nearest([255, 255, 255], Filter::default(), 200);
+        assert!(white.iter().all(|(at, _)| index()[*at].kind != Kind::Varnish));
+        let asked = Filter { kind: Some(Kind::Varnish), brand: None };
+        let found = nearest([255, 255, 255], asked, 10);
+        assert!(
+            !found.is_empty() && found.iter().all(|(at, _)| index()[*at].kind == Kind::Varnish)
+        );
     }
 
     #[test]
