@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The context bar over the viewport, and the controls it shares with the
-//! right-click menu.
+//! tool menu.
 //!
 //! `docs/WORKSPACES.md` is the design (stage U3). What is changed every
 //! few strokes for the tool in hand (its size, its strength or opacity,
 //! its falloff, the mirror planes) is on one line over the viewport,
-//! always in the same place. The right-click menu is the same controls in
+//! always in the same place. The tool menu is the same controls in
 //! a card at the pointer, built here by the same functions, so the two
 //! cannot come to offer different things: before this, the panel offered
 //! five falloff shapes and a flat middle while the menu offered four, and
@@ -213,7 +213,7 @@ const NAME_WIDTH: f32 = 96.0;
 
 /// How wide the falloff choice is on the bar: five shapes at the label
 /// size, which is what a profile has.
-const FALLOFF_WIDTH: f32 = 236.0;
+pub(crate) const FALLOFF_WIDTH: f32 = 236.0;
 
 #[cfg(test)]
 mod tests {
@@ -225,7 +225,7 @@ mod tests {
         app
     }
 
-    /// The bar and the right-click menu offer the same falloff, for every
+    /// The bar and the tool menu offer the same falloff, for every
     /// kind of tool: they are built by one function, and this says which
     /// choice that function makes for each.
     #[test]

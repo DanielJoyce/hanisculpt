@@ -109,7 +109,7 @@ impl Hani {
         }
     }
 
-    /// What the right-click menu's heading should read.
+    /// What the tool menu's heading should read.
     ///
     /// The menu is contextual on the live tool, so in mask mode it has to say
     /// MASK -- and it has to say BLUR while shift is held, which is the same

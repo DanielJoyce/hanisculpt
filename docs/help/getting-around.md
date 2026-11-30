@@ -90,7 +90,7 @@ Rest the pointer on a button to see what it does.
   mirror plane that misses it is.
 - **M** picks the mask: masked parts are protected from brushes, and a softly
   painted mask protects softly.
-- **Right click** brings up the tool's own settings where the pointer is.
+- **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere puts them away. A right click does nothing now: a right drag still turns the view, and a right click on the navigation cube opens the cube's own menu. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space.
 - A brush changed from the one on the palette says so beside its name.
   *Save* keeps the change in it, *Save as new…* keeps it under a new name,
   and *Revert* puts the brush back as it was kept.
