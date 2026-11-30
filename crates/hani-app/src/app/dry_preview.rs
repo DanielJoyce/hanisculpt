@@ -29,13 +29,15 @@ use crate::message::PaintTouch;
 /// The tint: the brush ring's own orange, so that it reads over any paint.
 const TINT: [f32; 3] = [1.0, 0.45, 0.1];
 
-/// How opaque the tint is where a stroke would leave a share of a full
-/// touch: the least, and how much more for the whole of one. A sponge's
-/// share is a third or so on a flat and less where it fades, which the
-/// drybrush's floor of tint would hide: its ramp starts lower and climbs
-/// further. Capped at 0.85 so the surface reads through.
-const SPONGE_RAMP: (f32, f32) = (0.05, 1.2);
-const DRYBRUSH_RAMP: (f32, f32) = (0.25, 0.6);
+/// How opaque the tint is where a dab leaves its whole touch, so that the
+/// surface reads through. Less paint is tinted by its square root: what a
+/// dab leaves fades with the brush's falloff to nothing at the ring, and
+/// the root keeps a little paint from vanishing while still fading to
+/// nothing there. Until the third review of pull request 248 each touch
+/// had a ramp with a floor (0.25 for the drybrush, 0.05 for the sponge)
+/// over a share that left the falloff out; with the falloff in, a floor
+/// tints the ring's rim where a dab leaves next to nothing.
+const MOST: f32 = 0.85;
 
 /// The scratch the question is asked in, kept from one move to the next.
 #[derive(Debug, Default)]
@@ -55,7 +57,11 @@ impl Hani {
 
     /// The part of the drawn surface under the ring the drybrush or the
     /// sponge would catch, and how much: what the preview draws, and
-    /// nothing where it is not shown.
+    /// nothing where it is not shown. What one dab at the pointer would
+    /// lay, set down as a press there sets down the first stamp of a
+    /// stroke (`Hani::paint_to`): the brush in hand at a mouse's full
+    /// pressure, square to the surface but for the pen's lean, and the
+    /// paint's opacity.
     pub(super) fn catch_points(&mut self) -> hani_core::paint::touch::CatchMesh {
         if !self.shows_the_catch() {
             return Default::default();
@@ -63,15 +69,22 @@ impl Hani {
         let Some(centre) = self.hover else {
             return Default::default();
         };
-        let radius = self.effective_brush().radius;
+        let brush = self.studio.sized(self.effective_brush(), 1.0);
+        let normal = hani_core::lean_normal(
+            self.doc.active_volume().gradient_world(centre),
+            self.pen_lean(),
+        );
+        let stamp = hani_core::Stamp::new(centre, normal, hani_core::BrushDirection::Add);
+        let opacity = self.pigment(hani_core::BrushDirection::Add).opacity;
+        let dab = hani_core::paint::touch::Dab { brush, stamp, opacity };
         let (kind, dry, sponge) = (self.touch.kind, self.touch.dry, self.touch.sponge);
         let Hani { doc, dry_preview, .. } = self;
         let volume = doc.active_volume();
         let scratch = &mut dry_preview.scratch;
         if kind == PaintTouch::Sponge {
-            volume.sponge_would_catch(centre, radius, sponge, scratch)
+            volume.sponge_would_catch(&dab, sponge, scratch)
         } else {
-            volume.drybrush_would_catch(centre, radius, dry, scratch)
+            volume.drybrush_would_catch(&dab, dry, scratch)
         }
     }
 
@@ -86,24 +99,23 @@ impl Hani {
     /// gaps between the rows, and on the horns set down on it they stood
     /// off the surface like scales: squares at points of a tilted surface
     /// cannot tile it. The mesher's quads tile what is drawn exactly, so
-    /// these lie on it, kept in front of it by the overlay's depth bias
-    /// (`hani_gpu::overlay`) and not by a lift.
+    /// these lie on it, kept in front of it by the depth bias of the
+    /// overlay's pipeline for triangles on the surface
+    /// (`OverlayBatch::on_surface`) and not by a lift.
     pub(super) fn add_catch_preview(&mut self, batch: &mut hani_gpu::OverlayBatch) {
         let caught = self.catch_points();
         if caught.is_empty() {
             return;
         }
-        let kind = self.touch.kind;
-        let (least, span) = if kind == PaintTouch::Sponge { SPONGE_RAMP } else { DRYBRUSH_RAMP };
         let colour = |amount: f32| {
-            let alpha = if amount > 0.0 { (least + span * amount).min(0.85) } else { 0.0 };
+            let alpha = MOST * amount.clamp(0.0, 1.0).sqrt();
             [TINT[0], TINT[1], TINT[2], alpha]
         };
-        batch.surfaces.reserve(caught.triangles.len() * 3);
+        batch.on_surface.reserve(caught.triangles.len() * 3);
         for triangle in &caught.triangles {
             for index in triangle {
                 let index = *index as usize;
-                batch.surfaces.push(hani_gpu::OverlayVertex::new(
+                batch.on_surface.push(hani_gpu::OverlayVertex::new(
                     caught.points[index],
                     colour(caught.amounts[index]),
                 ));
@@ -147,7 +159,7 @@ mod tests {
         let shown = |app: &mut Hani| {
             let mut batch = hani_gpu::OverlayBatch::default();
             app.add_catch_preview(&mut batch);
-            batch.surfaces.len()
+            batch.on_surface.len()
         };
         let mut last = 0;
         for catch in [0.2, 0.6, 1.0] {
@@ -186,7 +198,7 @@ mod tests {
         let shown = |app: &mut Hani| {
             let mut batch = hani_gpu::OverlayBatch::default();
             app.add_catch_preview(&mut batch);
-            batch.surfaces.len()
+            batch.on_surface.len()
         };
         // The light is overhead, up the Y axis, unless a zenithal says
         // otherwise: the top face is lit and the bottom is not.
@@ -227,11 +239,11 @@ mod tests {
             let runs = 10;
             let started = web_time::Instant::now();
             for _ in 0..runs {
-                batch.surfaces.clear();
+                batch.on_surface.clear();
                 app.add_catch_preview(&mut batch);
             }
             let each = started.elapsed().as_secs_f32() * 1000.0 / runs as f32;
-            eprintln!("radius {radius} mm: {each:.2} ms, {} triangles", batch.surfaces.len() / 3);
+            eprintln!("radius {radius} mm: {each:.2} ms, {} triangles", batch.on_surface.len() / 3);
         }
     }
 }

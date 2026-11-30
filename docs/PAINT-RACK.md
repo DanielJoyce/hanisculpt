@@ -957,14 +957,30 @@ triangles under the ring, from the mesher itself a brick at a time
 (`Volume::brick_surface`: the gates, the gather and the surface nets
 `mesh_brick` runs, before any paint, mask or cut is put on, of only the
 part of each brick under the ring), each corner tinted by what a stroke
-would lay there. So there is no ghost, no hole and no gap by construction:
+would leave there. So there is no ghost, no hole and no gap by construction:
 the triangles shown are the mesh's, to the bit, and every triangle of the
-mesh under the ring is shown. What a corner shows is asked as a stroke asks
-it (`apply_flipped`), voxel by voxel at each voxel's step down the gradient
-and within the ring, at the eight corners of the vertex's cell, and blended
-by where the vertex is in the cell as the mesh blends paint
-(`PaintField::rgba_weighted_at_cells`): what is shown is what the mesh would
-show after a stroke. The asking is the most of the cost (on the edge of a
+mesh under the ring is shown. What a corner shows is what one dab at the
+pointer leaves, set down as a press sets down the first stamp of a stroke,
+asked as the stroke asks it (`PaintStroke::stamp_symmetric`): voxel by voxel
+at each voxel's step down the gradient, the brush's falloff and pressure
+(`stroke::dab_reach`, the stroke's own sweep), the mask, the pattern, what
+the ball catches and the paint's opacity; at the eight corners of the
+vertex's cell, blended by where the vertex is in the cell as the mesh
+blends paint (`PaintField::rgba_weighted_at_cells`). A sponge's specks fall
+where a seed each stroke draws afresh puts them, so for a speckled sponge
+what is shown is what they leave on average (`Sponge::expected`, worked out
+over specks falling evenly, arithmetic). Until the third review of pull
+request 248 the falloff and the opacity were left out, as they were on
+main: the reviewer laid a dab after the preview and found a drybrush on a
+box's edge showing 0.41 at the ring's rim where the dab left 0.03, and a
+sponge a flat 0.48 over a ball where the dab left 0.66 falling to 0.12.
+Held now (`the_preview_is_what_one_dab_lays`): a preview, then the dab, and
+the mesh's paint at each vertex shown against what was shown, for a
+drybrush without streaks and a smooth sponge over a box's edge, a ball and
+a ball with three horns, at full opacity and at half: at worst 0.0039
+apart (measured), and no vertex the dab painted left out. A speckled
+sponge, a quarter of the radius at a time with 30 vertices or more: the
+means within 0.08 (0.077 at the worst, over the ball). The asking is the most of the cost (on the edge of a
 box at 0.25 mm, 0.37 ms a 2 mm brush with it and 0.19 without, 1.86 and
 0.98 at 5 mm; measured), so each voxel is asked once across the bricks, and
 on every core. Two cheaper questions were tried and dropped: asked once at
@@ -972,9 +988,12 @@ the vertex itself with the mesh's normal, it showed nothing on a box's edge,
 since the mesher cuts the edge's corner and on the cut the ball finds
 nothing raised, where the voxels' feet are on the edge the field holds;
 and asked at the nearest corner of the cell, what an edge showed hung on
-which of two corners as near as each other won. The overlay's
-translucent pipeline now takes the ring's depth bias toward the viewer, so
-the tint lies on the surface and is not z-fought into it, with no lift.
+which of two corners as near as each other won. The tint is drawn by an
+overlay pipeline of its own (`OverlayBatch::on_surface`) that takes the
+ring's depth bias toward the viewer, so it lies on the surface and is not
+z-fought into it, with no lift. For a time the whole translucent pipeline
+took the bias, which pulled the floor, the mirror planes and the cut's fill
+toward the viewer with it (the third review); they keep their depth.
 
 Held, through the application, against the mesh the viewport is sent
 (`app/ghost_tests.rs`): every triangle shown is one of the mesh's, and every
@@ -991,17 +1010,21 @@ covers), measured as above. In the core
 at three gaps, a soft cut, a soft keep, balls at four scales, two boxes and
 a ball tilted to the lattice.
 
-The tint is the drybrush's ramp as it was (0.25, and 0.6 more for a full
-touch) and the sponge's lowered from 0.1 and 1.6 to 0.05 and 1.2.
-Overlapping squares had doubled the tint where they overlapped and the
-gaps had shown none, so on a sponge's even share over a ball's untouched
-top (about 0.4 of a touch) the old ramp read as patchy; on the mesh it is
-even, and at the old ramp it read as a solid coat. Judged on pictures from
-the viewport's own renderer, offscreen (`app/preview_pictures.rs`, run with
-`HANI_DUMP_PREVIEW` set to a folder): over the ball the sponge's tint is
-one even disc to the ring, with no rows and no gaps; over a ball with three
-cones set down on it, both tools tint the cones' raised edges and leave the
-hollows between bare, and the tint lies on the surface with no lift.
+The tint's opacity is 0.85 times the square root of what the dab leaves,
+for both tools: it fades to nothing at the ring as the dab does, and the
+root keeps a little paint from vanishing. Before, each tool had a ramp with
+a floor (0.25 and 0.6 more for a full touch for the drybrush; 0.05 and 1.2
+for the sponge, lowered in the third round from 0.1 and 1.6) over a share
+with no falloff, and with the falloff in a floor would tint the rim where a
+dab leaves next to nothing. Overlapping squares had doubled the tint where
+they overlapped and the gaps had shown none. Judged on pictures from the
+viewport's own renderer, offscreen (`app/preview_pictures.rs`, run with
+`HANI_DUMP_PREVIEW` set to a folder): over the untouched ball the sponge's
+tint is one smooth disc, strongest at the pointer and fading to nothing at
+the ring, with no rows and no gaps; over a ball with three cones set down on
+it, both tools tint the cones' raised edges most, fading toward the ring,
+and leave the hollows between bare, and the tint lies on the surface with
+no lift.
 
 **The ring** walked each point down the gradient four times and drew it
 wherever the walk stopped: on the soft join's sheet in the air, and where
@@ -1077,6 +1100,28 @@ Readers, asked whether a ghost could mislead them:
   floor; on a ball; on the cube cut at a whole millimetre and on the mirror
   plane; and on a tilted plate half a voxel thick, balls of 0.6, 1 and 1.6
   voxels, wedges of 20 and 40 degrees and the tips of cones of 20 and 40.
+  That is, the same on every vertex of the mesh and on every voxel but
+  ghosts, which it leaves bare: a ghost is no corner of a drawn cell, so
+  its paint is never shown (4 on the cut, 45 on the plate, 228 on each
+  wedge, 50 and 28 at the cones' tips). Until the third review a ghost the
+  flood could not stand on could still be painted from beside it, as a
+  voxel off the shell is, and past a stop line it was: on a wedge of 20
+  degrees at a quarter of a millimetre with its creases and edges stopping
+  the fill, 772 voxels more than main's fill, every one a ghost and none
+  drawn (the reviewer counted it as 1,584 voxels on the seeded face
+  against 1,366). A fill now paints no ghost.
+
+  A fill reaches what is joined to where it was poured by drawn surface,
+  or across a gap of a voxel or so where every voxel it stands on is a
+  corner of a drawn cell. A sheet thinner than a voxel is drawn with holes
+  (on main too), and where a hole is wider than that the fill stops at it:
+  on a plate a third of a voxel thick at a quarter of a millimetre, tilted
+  to (0.05, 1, 0.9), drawn in five pieces, main's fill painted the seed's
+  piece and 1,304 drawn vertices of the others (12,587 voxels) and this one
+  paints the seed's piece whole and nothing else (2,905);
+  at two other tilts the holes are narrow and both reach every piece
+  (`a_fill_stops_at_a_hole_in_a_plate_thinner_than_a_voxel`). Said in the
+  help (`docs/help/how-it-works.md`).
 * the stamps (`paint/touch.rs`, `paint/stroke.rs`) and the pooling
   (`Volume::rolled_at`): they ask the relief at each voxel's step down the
   gradient, which now steps by the gradient's length where it is longer
@@ -1134,6 +1179,16 @@ snapshots and walks every voxel of the box round the ring. Meshing every
 brick the ring touched whole, as a first version did, cost three to six
 times main's at 2 mm and 0.25 mm. The voxels asked are asked on every core,
 256 at least to a core.
+
+With the falloff, the opacity and the mask in (the third review), the same
+instrument again, three rounds at a load of 10 to 14, milliseconds, main's
+walk, round two's squares and the mesh: 0.25 mm and 2 mm, 0.14 to 0.20,
+0.26 to 0.30 and 0.29 to 0.44; 5 mm, 1.68 to 1.75, 2.09 to 2.30 and 2.01 to
+2.23; 10 mm, 5.36 to 7.55, 8.52 to 9.42 and 6.26 to 7.31; 0.1 mm and 2 mm,
+1.67 to 1.74, 1.97 to 2.10 and 1.81 to 1.98; 5 mm, 12.03 to 13.19, 10.97 to
+15.69 and 8.12 to 11.02; 10 mm, 44.41 to 47.93, 57.12 to 70.02 and 26.12 to
+34.78. Still over the squares at 0.25 mm and 2 mm; at 0.25 mm and 10 mm
+over main's walk in one round of three (6.26 against 5.36).
 
 The ring, before and after timed in turn in one process, both rings, the
 least of ten (`what_the_ring_costs`):

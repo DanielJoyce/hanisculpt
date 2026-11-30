@@ -464,7 +464,7 @@ pub(crate) mod fixtures {
     /// The exact distance from a 2D wedge whose apex is at the origin and
     /// which opens down `-y` by `angle` degrees, at `(across, up)` with
     /// `across` not negative.
-    fn wedge_2d(across: f32, up: f32, angle: f32) -> f32 {
+    pub(crate) fn wedge_2d(across: f32, up: f32, angle: f32) -> f32 {
         let (sin, cos) = (angle.to_radians() * 0.5).sin_cos();
         // Down the wedge's middle, and along its side.
         let q = glam::Vec2::new(across, -up);
@@ -490,6 +490,30 @@ pub(crate) mod fixtures {
         field(9.0, move |p| {
             let p = p - Vec3::new(0.13, 3.31, 0.07);
             voxels(wedge_2d(Vec3::new(p.x, 0.0, p.z).length(), p.y, angle))
+        })
+    }
+
+    /// A ball of 5 mm about the origin with three horns set into it, as a
+    /// model with shapes set down on it: cones of 40 degrees, their tips
+    /// 9 mm out, leaning from straight up, each cut off inside the ball.
+    /// The least of their distances: the cones' sharp edges and the
+    /// creases where they meet the ball are what a drybrush and a sponge
+    /// are for.
+    pub(crate) fn horns() -> Volume {
+        let axes = [Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.7, 0.7, 0.1), Vec3::new(-0.5, 0.8, 0.4)]
+            .map(Vec3::normalize);
+        field(12.0, move |p| {
+            let ball = p.length() - 5.0;
+            let horn = axes
+                .iter()
+                .map(|axis| {
+                    let tip = *axis * 9.0;
+                    let up = (p - tip).dot(*axis);
+                    let across = (p - tip - *axis * up).length();
+                    wedge_2d(across, up, 40.0).max(-(up + 6.0))
+                })
+                .fold(f32::INFINITY, f32::min);
+            voxels(ball.min(horn))
         })
     }
 

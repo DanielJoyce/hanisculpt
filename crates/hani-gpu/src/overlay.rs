@@ -24,8 +24,11 @@
 //!   depth bias pulling it toward the viewer or it is z-fought into dashes.
 //! * Surfaces — a mirror plane is translucent and passes through the model, so
 //!   it tests depth but must **not write** it, or it would occlude whatever is
-//!   drawn after it and self-occlude where it folds. The catch preview's
-//!   tint is the model's own triangles, so surfaces take the lines' bias.
+//!   drawn after it and self-occlude where it folds.
+//! * On the surface — the catch preview's tint is the model's own triangles,
+//!   exactly on the drawn surface, so it is a surface with the lines' pull
+//!   toward the viewer, in a pipeline of its own: the other surfaces (the
+//!   floor, the mirror planes, the cut's fill) keep their depth as it is.
 //! * Solids — the navigation cube is opaque and convex and must occlude its own
 //!   far faces, so it both tests and writes depth in its own pass.
 //!
@@ -63,16 +66,22 @@ pub struct OverlayBatch {
     pub lines: Vec<OverlayVertex>,
     /// Vertex triples, one translucent triangle each.
     pub surfaces: Vec<OverlayVertex>,
+    /// Vertex triples, one translucent triangle each, lying on the model's
+    /// own drawn surface (the catch preview): drawn as `surfaces` are, but
+    /// pulled toward the viewer as the lines are, or they are z-fought into
+    /// speckle by the very triangles they lie on.
+    pub on_surface: Vec<OverlayVertex>,
 }
 
 impl OverlayBatch {
     pub fn clear(&mut self) {
         self.lines.clear();
         self.surfaces.clear();
+        self.on_surface.clear();
     }
 
     pub fn is_empty(&self) -> bool {
-        self.lines.is_empty() && self.surfaces.is_empty()
+        self.lines.is_empty() && self.surfaces.is_empty() && self.on_surface.is_empty()
     }
 
     pub fn push_line(&mut self, from: glam::Vec3, to: glam::Vec3, colour: [f32; 4]) {
@@ -169,11 +178,13 @@ impl GrowBuffer {
 pub struct OverlayRenderer {
     lines_pipeline: wgpu::RenderPipeline,
     surfaces_pipeline: wgpu::RenderPipeline,
+    on_surface_pipeline: wgpu::RenderPipeline,
     solids_pipeline: wgpu::RenderPipeline,
     bind_group: wgpu::BindGroup,
     uniform_buffer: wgpu::Buffer,
     lines: GrowBuffer,
     surfaces: GrowBuffer,
+    on_surface: GrowBuffer,
     srgb_target: bool,
 }
 
@@ -301,11 +312,19 @@ impl OverlayRenderer {
                 // Translucent and passing through the model: writing depth
                 // would occlude whatever is drawn next and self-occlude.
                 false,
+                Default::default(),
+            ),
+            on_surface_pipeline: build(
+                "hani overlay on the surface",
+                wgpu::PrimitiveTopology::TriangleList,
+                Some(wgpu::BlendState::ALPHA_BLENDING),
+                false,
                 // The catch preview is the mesher's own triangles, on the
                 // surface exactly, so it needs the ring's pull toward the
-                // viewer or it is z-fought into speckle (issue 240). A
-                // mirror plane through the model moves by as little, which
-                // no one can see. WebGPU allows a bias on triangles.
+                // viewer or it is z-fought into speckle (issue 240). Only
+                // it: the floor, the mirror planes and the cut's fill keep
+                // their depth (the third review of pull request 248).
+                // WebGPU allows a bias on triangles.
                 toward_viewer,
             ),
             solids_pipeline: build(
@@ -320,6 +339,7 @@ impl OverlayRenderer {
             uniform_buffer,
             lines: GrowBuffer::new(device, "hani overlay lines buffer", 256),
             surfaces: GrowBuffer::new(device, "hani overlay surfaces buffer", 256),
+            on_surface: GrowBuffer::new(device, "hani overlay on the surface buffer", 256),
             srgb_target: target_format.is_srgb(),
         }
     }
@@ -343,6 +363,7 @@ impl OverlayRenderer {
         );
         self.lines.write(device, queue, &batch.lines);
         self.surfaces.write(device, queue, &batch.surfaces);
+        self.on_surface.write(device, queue, &batch.on_surface);
     }
 
     /// Draw into an already configured pass, whose viewport and scissor are the
@@ -362,6 +383,12 @@ impl OverlayRenderer {
             pass.draw(0..self.surfaces.len as u32, 0..1);
         }
 
+        if self.on_surface.len > 0 {
+            pass.set_pipeline(&self.on_surface_pipeline);
+            pass.set_vertex_buffer(0, self.on_surface.buffer.slice(..));
+            pass.draw(0..self.on_surface.len as u32, 0..1);
+        }
+
         if self.lines.len > 0 {
             pass.set_pipeline(&self.lines_pipeline);
             pass.set_vertex_buffer(0, self.lines.buffer.slice(..));
@@ -371,6 +398,6 @@ impl OverlayRenderer {
 
     /// Vertices drawn last frame, for the debug overlay.
     pub fn vertex_count(&self) -> usize {
-        self.lines.len + self.surfaces.len
+        self.lines.len + self.surfaces.len + self.on_surface.len
     }
 }

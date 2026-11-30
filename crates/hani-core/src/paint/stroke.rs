@@ -401,6 +401,24 @@ impl Sweep {
     }
 }
 
+/// What one stamp set down by itself, the first of a stroke, reaches at a
+/// world position, 0..=1, before the mask, the pattern and what the surface
+/// catches: the brush's falloff across the surface times how hard it is
+/// pressed, as [`PaintStroke::stamp_symmetric`] lays it, from the same
+/// sweep. A stamp set down by itself deposits nothing beyond that (its
+/// sweep has no length), so a full touch times this is what it leaves,
+/// before the pigment's opacity. The catch preview asks it
+/// (`paint/touch.rs`, issue 240).
+pub(crate) fn dab_reach(brush: &Brush, stamp: &Stamp) -> impl Fn(Vec3) -> f32 + Sync + use<> {
+    let here = End::of(stamp);
+    let sweep = Sweep::between(here, here, brush.radius);
+    let falloff = brush.falloff;
+    move |position| {
+        let (across, pressed) = sweep.reach(position);
+        falloff.weight(across) * pressed
+    }
+}
+
 /// One end of a sweep: where a stamp was, which way the surface faced
 /// there, and how hard the pen was pressed.
 #[derive(Debug, Clone, Copy)]
