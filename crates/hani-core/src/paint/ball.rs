@@ -164,10 +164,12 @@ pub struct Rolled {
     /// on a crest broader than the ball, one on a sharper one.
     pub convex: f32,
     /// How much of a top the surface is there at the ball's size, 0 to 1:
-    /// the share of the lines across it along which the surface falls away
-    /// on both sides, by a step, within the ball's radius. One on the
-    /// middle of a flat top narrower than the ball's diameter, nought on a
-    /// flat, a smooth form or a crest. See `far_field::top_of`.
+    /// over the lines across it, how much of the way out to the ball's
+    /// diameter (the brush's radius) the surface lies a step below the
+    /// curve it is on, on both sides. One on the middle of a flat top up to
+    /// the brush's radius across, less as the top widens, nought on a top
+    /// twice that, a flat, a smooth form or the face beside an edge. See
+    /// `far_field::stands_at`.
     pub stands: f32,
     /// How convex the surface is there at the size a film runs off an
     /// edge, 0 to 1: [`Rolled::convex`] as a ball of no more than
@@ -189,6 +191,11 @@ pub struct Rolled {
 /// 0.70 convex, where a ball of 1 mm read it 0.12, and a wash on its top
 /// lay at 62% of a flat's thickness, a contrast at 72%, and the wash touch
 /// at nothing (measured, `high_ground_tables`).
+///
+/// Chosen, not tuned: the default *Pooling reach*, so that nothing changes
+/// at it. Measured only on `high_ground_tests`' dome (a cap of a ball of
+/// 10 mm) and grooves (0.5, 1 and 2 mm): at a reach of 4 mm the dome's top
+/// keeps 94% of a flat's wash and the grooves pool as deep as before.
 pub const FILM_EDGE_MM: f32 = 1.0;
 
 /// The closings of one volume's solid by each ball in use, worked out only

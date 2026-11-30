@@ -1354,10 +1354,13 @@ even when under the sponge/brush when in fact it should use the normal
 contrast/wash amount for high areas."
 
 **Measured first** (`paint/high_ground_tests.rs`, `high_ground_tables`):
-a plate with round flat tops 1, 2, 4 and 8 mm across and 0.5 mm tall, a
-dome (a cap of a ball of 10 mm, 2 mm tall) and grooves 0.5, 1 and 2 mm
-wide and 1 mm deep, at 0.1 and 0.25 mm a voxel. The tables are in the
-pull request.
+a plate with round flat tops 1, 2, 4, 6 and 8 mm across and 0.5 mm tall,
+two domes (caps of balls of 10 and 6 mm, the second the high ground
+chart's) and grooves 0.5, 1 and 2 mm wide and 1 mm deep, at 0.1 and 0.25
+mm a voxel. What a drybrush lays is also measured for how rough it is: the
+largest difference between neighbouring voxels' amounts, as a share of a
+full touch, over a top's face more than the convexity's stencil in from
+its rim and over a dome's top. The tables are in the pull request.
 
 **The tops.** A drybrush and a sponge read what stands up by how convex
 the surface is at the ball's size, by a stencil of half the ball's radius
@@ -1366,78 +1369,94 @@ so a top was caught only where that stencil reached its rim from: at 0.1
 mm a voxel, a 4 mm top under a 5 mm brush was caught over 78% of its rim
 and none of its middle, an 8 mm top under a 10 mm brush 40% and none. The
 sponge's *More on edges* read the same, so its specks were twice as thick
-round the rim as in the middle (64% and 35% of a top under a 2 mm sponge).
-Now the reading also asks how much of a **top** a point is
-(`far_field::top_of`, `Rolled::stands`): along four lines across the
-surface (its tangent plane), whether it steps down on both sides within
-the brush's radius, read at four rings of half the ball's radius each, by
-more than a smooth curve falls (a curve falls with the square of the
-distance; where the ground has levelled off by the last ring, a rim the
-first ring only grazed is a step too). The middle of a top smaller than
-the brush's radius reads one, and is raised three quarters as much as a
-full edge (`touch::TOP_SHARE`), so the rim is still caught most and the
-lightest catch still takes only the sharpest edges. A face beside a
-cube's edge falls on one side only and is no top; a dome or a cylinder
-falls as a curve and is no top (the convexity reads those as before); a
-round that gives way to a flat face is no top either; a top wider than
-the brush is caught round its rim as before. At 0.1 mm the 4 mm top under
-a 5 mm brush is caught all over now, rim and middle, and the 8 mm one
-under 10 mm all over its middle; a sponge's share on the middle of the
-4 mm top went from 35% to 59%, against 64% on its rim.
+round the rim as in the middle. Now the reading also asks how much of a
+**top** a point is (`far_field::stands_at`, `Rolled::stands`): along four
+lines across the surface (its tangent plane), whether it falls away for
+good on both sides within the brush's radius (and a tenth past it, over
+which a rim found fades), below the curve it is on, and how far apart
+the two rims are. A top up to the brush's radius across is a whole top at
+every point of it; a wider one less, in a straight line with its width,
+to nothing at twice the brush's radius. A whole top is raised four fifths
+as much as a full edge (`touch::TOP_SHARE`), as much as the lightest catch
+still leaves alone, so the rim is still caught most (at three quarters
+the chart's tops showed a grey middle inside a pale rim). A side that
+falls into a gap and comes back up within the reach has a rim at the
+gap if the gap is wider than a fine line (`far_field::TOP_FINE`,
+`TOP_GAP`, a twentieth to three twentieths of the ball's radius, as the
+reading measures it): the chart's 4 mm top has a 2 mm and a 6 mm top
+0.6 mm off it, and read with them as one top too wide for the brush, a
+drybrush left a bare patch either side of its middle. The same reading
+took the dip out between a top's middle and its rim, where the nodes
+over the rim read along tangent planes that dip into the top's side and
+come back up: a 4 mm top under a 4 mm drybrush took 0.33 of a full touch
+0.4 mm inside its rim and 0.75 in its middle, and takes 0.75 to where the
+convexity takes over. A face beside a cube's edge falls on one side
+only and is no top; a dome or a cylinder falls along its curve and is no top (the
+convexity reads those as before); a fine line cut in a top falls and
+comes back and is no rim.
+
+The first version of this (in the same pull request, before review) read
+four rings of half the ball's radius at the nearest node to each, and
+counted each line all or nothing: it caught the tops' middles in blotches
+a node across, which the review saw on the high ground chart. A second
+read how much of the way out lay a step down: smooth, but uneven across a
+top, by how far its far rim was from each point. Both are in
+`stands_at`'s documentation with what was measured.
+
+**Where the reading wobbled.** The review's other picture: the dome under
+the larger drybrush laid in a plaid of caught and bare squares, on main
+as well. The convexity is the Laplacian of the distance to the surface
+closed by a small ball, and that distance was read from the nearest of the
+small ball's centres by its tangent plane. On a convex form the plane
+stands off the centres' curve by the square of how far across the centre
+is over twice the form's radius, up to 0.05 mm on the dome, and the
+stencil's six differences multiply it: the top of the dome under a 10 mm
+brush read from 0.59 to 0.91 convex where one number is true. The depth
+under the ball, read from the ball's own centres the same way, read up to
+0.04 mm there where nought is true, and that let the convexity go by up to
+a quarter. Both are mended at the source: where a ball resting on the
+surface right over a node is not held off it (the distance at its centre,
+read from the lattice, is its radius), the node's own distance is the
+closed surface's and its depth is nought, and the centres' planes are not
+read (`far_field::build_chunks`). The dome's top now reads 0.88 to 0.90
+under the 10 mm brush, and the largest step between neighbours there went
+from 0.42 to nought at 0.1 mm a voxel and from 0.79 to nought at 0.25.
 
 **What a point under the ball took twice.** The convexity is let go where
 the ball cannot reach (`Relief::rolled`), and `raised` let it go again by
-the same depth. The depth the lattice reads on a convex form is up to
-0.04 mm where nought is true, so the second time took up to a third off:
-the top of the dome under a 10 mm brush read from 0.39 to 0.91 raised
-where it read 0.59 to 0.91 convex, and a drybrush caught 80% of it in a
-pattern of squares. Once now: 0.59 to 0.91, and all of it caught.
+the same depth. Once now.
 
 **The pooling reach.** A glaze, a wash and a contrast thin on what is
 convex at the reach's ball, and the convexity is the ball's radius over
 the form's: a ball of 4 mm read the dome 0.70 convex where a ball of 1 mm
 read it 0.12, and a wash on its top lay at 62% of a flat's thickness, a
-contrast at 72%. The wash touch (a stroke that pools as it is laid,
-`Catch::Recesses`) took a ridge's relief off a flat's 30% outright and
-laid nothing there at all. Now a film thins by the convexity as a ball no
-larger than 1 mm reads it (`Rolled::edge`, `ball::FILM_EDGE_MM`), whatever
-the reach: at 4 mm the dome's top takes 94% to 96% of a flat's, as at 1
-mm, and every groove still pools. The wash touch thins a full edge to a
-quarter of a flat's and no further (`stroke::RIDGE_LOSS`), as the Wash
-layer's film does. What a flat takes is each paint's own and is not
+contrast at 72%. The wash touch (`Catch::Recesses`) took a ridge's relief
+off a flat's 30% outright and laid nothing there at all. Now a film thins
+by the convexity as a ball no larger than 1 mm reads it (`Rolled::edge`,
+`ball::FILM_EDGE_MM`), whatever the reach: at 4 mm the dome's top takes
+94% to 96% of a flat's, as at 1 mm, and every groove still pools. The wash
+touch thins a full edge to a quarter of a flat's and no further
+(`stroke::RIDGE_LOSS`). What a flat takes is each paint's own and is not
 changed: a wash a fifth of a coat (`Film::WASH`), a contrast a whole coat,
 a glaze a third; the wash touch 30% (`WASH_FLAT`). A wash and a contrast
-differ there on purpose: a wash is hardly there on a flat and a contrast is
-its own colour. The application lays a wash and a contrast as films on
-their layers and not by the wash touch, which only the core's own strokes
-use.
+differ there on purpose. The application lays a wash and a contrast as
+films on their layers and not by the wash touch, which only the core's
+own strokes use.
+
+**The sponge's bands.** The bands across the high ground chart's sponge
+panels, on main as on this, are its strokes': on a plain flat, where what
+a sponge reads of the shape is the same everywhere, strokes one radius
+apart (as on the chart) left the coat varying by 13 levels of red in 255
+across them, and strokes half a radius apart by one
+(`a_sponges_bands_on_a_flat`).
 
 **Kept brushes.** *Catches* reads what stands up as before, and a top as
 well: a drybrush at a setting that caught a top's rim now catches its
 middle too. Paint already laid is not changed.
 
-**What it costs.** The top is read at every node of the lattice by the
-surface where the convexity is (32 more reads a node), and the rings
-reach four times as far as the convexity's stencil, so each chunk is
-worked out over a wider margin, and a node holds one more number.
-`PERFORMANCE.md`, "High ground", has the measures: an eighth to a sixth
-more of the cores' time for the whole body, two fifths more memory, and
-the chunks under a stamp of a new size ready twice to three times later.
+**What it costs.** COSTS
 
-**Not done.** A top broader than the brush's radius is caught round its
-rim and partly in the middle (a 4 mm top under a 2 mm brush, 14% of its
-middle). The convexity on a smooth form carries the lattice's error: the
-top of the dome under a 10 mm brush reads from 0.59 to 0.91 convex at a
-quarter of a millimetre, where one number is true, so a drybrush set near
-its threshold there lays a pattern of squares (the 4 mm drybrush on the
-dome of the high ground chart). That is the reading's, issue 239's third
-item, and is not mended here. The top's own reading is quantised by its
-four lines, and on the chart a 4 mm drybrush over the 4 and 6 mm tops
-leaves blotches where it sits near the threshold. At a reach of 4 mm a
-fine crest pales less under a film than at 1 mm (the folds chart): the
-reach's ball is too coarse to see how sharp it is, and a second ball of 1
-mm for the films' edges would, at the cost of a second relief. Not seen on
-a screen: drawn offscreen only.
+**Not done.** NOTDONE
 
 ### After use: the paint designer, and a picture of each paint (2026-11-25)
 

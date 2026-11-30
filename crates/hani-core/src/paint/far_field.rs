@@ -358,9 +358,9 @@ impl Far {
 
     /// The signed distance at `at_mm`, millimetres, by trilinear
     /// interpolation of the nodes round it: what the tests hold the
-    /// lattice to. `None` where a node holds none.
-    #[cfg(test)]
-    fn distance(&self, at_mm: Vec3) -> Option<f32> {
+    /// lattice to, and what the tops ([`stands_at`]) and the small ball's
+    /// footing (`build_chunks`) read. `None` where a node holds none.
+    fn sample(&self, at_mm: Vec3) -> Option<f32> {
         let grid = at_mm / self.lattice.spacing;
         let base = grid.floor();
         let f = grid - base;
@@ -477,19 +477,34 @@ fn closing_margin(lattice: Lattice, radius_mm: f32) -> f32 {
     let Lattice { spacing, reach, across } = lattice;
     let k = stencil(radius_mm, spacing);
     let small = SMOOTHING * radius_mm;
-    // The convexity's stencil reads the small ball's centres as far as it
-    // reaches, and the rings a top is looked for at (`top_of`) four times
-    // as far.
-    let rings = TOP_RINGS * k;
-    (reach + spacing).max((rings + 3) as f32 * spacing + small + across + 0.71 * spacing)
+    (reach + spacing).max((k + 3) as f32 * spacing + small + across + 0.71 * spacing)
+}
+
+/// How far round a chunk the distance to the surface is read to find its
+/// tops ([`stands_at`]), millimetres: from a node of the top lattice (one
+/// past the chunk, and up to [`TOP_BAND`] nodes off the surface) out along
+/// the surface to the brush's radius, and the cell round the last place
+/// read.
+fn top_margin(lattice: Lattice, radius_mm: f32) -> f32 {
+    let spacing = lattice.spacing;
+    let along = TOP_REACH * (1.0 + TOP_FADE) * radius_mm;
+    let off = TOP_BAND * spacing;
+    (along * along + off * off).sqrt() + 3.0 * spacing
+}
+
+/// How far round a chunk the distance to the surface is worked out: as far
+/// as the closing reads it, and as far as the tops are looked for.
+fn far_margin(lattice: Lattice, radius_mm: f32) -> f32 {
+    (closing_margin(lattice, radius_mm) + 2.0 * lattice.spacing).max(top_margin(lattice, radius_mm))
 }
 
 /// How far from a change to the surface a node of a closing by a ball of
 /// `radius_mm` can change, millimetres: the closing's margin (its centres,
-/// and the small ball's for the convexity's stencil), and the lattice's
-/// reach from the surface to them.
+/// and the small ball's for the convexity's stencil) or the tops' (the
+/// distance read out to the brush's radius), and the lattice's reach from
+/// the surface to them.
 fn influence(lattice: Lattice, radius_mm: f32) -> f32 {
-    closing_margin(lattice, radius_mm) + 2.0 * lattice.spacing + lattice.reach + lattice.across
+    far_margin(lattice, radius_mm) + lattice.reach + lattice.across
 }
 
 /// The bricks of `volume`'s field `chunks` of a closing by a ball of
@@ -516,11 +531,7 @@ pub(crate) fn bricks_read(
 /// crossings and their gradients, and the surface as far again as a node
 /// of the lattice reaches. Millimetres.
 pub(crate) fn field_margin(lattice: Lattice, radius_mm: f32) -> f32 {
-    closing_margin(lattice, radius_mm)
-        + 2.0 * lattice.spacing
-        + lattice.reach
-        + lattice.across
-        + lattice.spacing
+    far_margin(lattice, radius_mm) + lattice.reach + lattice.across + lattice.spacing
 }
 
 /// `chunks` of the closing by a ball of `radius_mm` on `lattice`, worked out
@@ -542,7 +553,10 @@ pub(crate) fn build_chunks(
     }
     let spacing = lattice.spacing;
     let margin = closing_margin(lattice, radius_mm);
-    let far = Far::over(volume, lattice, &Zone::new(chunks, spacing, margin + 2.0 * spacing));
+    // The distance as far out as the tops are looked for; the closing's
+    // centres no further than they are read.
+    let far =
+        Far::over(volume, lattice, &Zone::new(chunks, spacing, far_margin(lattice, radius_mm)));
     let region = Zone::new(chunks, spacing, margin);
     let across = lattice.across + 0.71 * spacing;
     let k = stencil(radius_mm, spacing);
@@ -613,10 +627,29 @@ pub(crate) fn build_chunks(
         }
         let (at, index) = thin.find(node)?;
         let held = small_nearest[at][index];
-        (held != NONE).then(|| {
-            let here = node.as_vec3() * spacing;
-            distance_to(smoothed[held as usize], here, across) - small
-        })
+        if held == NONE {
+            return None;
+        }
+        let here = node.as_vec3() * spacing;
+        let centred = distance_to(smoothed[held as usize], here, across) - small;
+        if d.is_nan() {
+            return Some(centred);
+        }
+        // Where the small ball sits on the surface right over the node, the
+        // closed surface is the surface, and the node's own distance is
+        // exact. The nearest centre's tangent plane is not: on a convex
+        // form it stands off the centres' curve by the square of how far
+        // across the centre is, over twice the form's radius, which the
+        // stencil's six differences multiply (issue 240: a dome of 10 mm
+        // under a 10 mm drybrush read from 0.59 to 0.91 convex, in squares
+        // a node across, at a quarter of a millimetre). So the centres are
+        // taken only where the ball over the node is held off, as in a
+        // line too narrow for it, by as much as it is.
+        let held_off = far.gradient(whole, unlocal(place)).map_or(1.0, |normal| {
+            far.sample(here + normal * (small - d))
+                .map_or(1.0, |there| ((small - there) / (FREE_BALL_SLACK * small)).clamp(0.0, 1.0))
+        });
+        Some(-d + held_off * (centred.max(-d) + d))
     };
     let h = k as f32 * spacing;
     chunks
@@ -626,9 +659,26 @@ pub(crate) fn build_chunks(
                 slots: [NONE; CHUNK_SLOTS],
                 shut: Vec::new(),
                 convex: Vec::new(),
-                stands: Vec::new(),
+                tops: vec![NO_TOP; TOP_CELLS].into_boxed_slice(),
                 outside: Vec::new(),
             };
+            // How much of a top the surface is, at the chunk's nodes on it.
+            for (index, slot) in out.tops.iter_mut().enumerate() {
+                let node = chunk * CHUNK_NODES + top_within(index) * TOP_EVERY;
+                let Some((at, place)) = far.blocks.find(node) else {
+                    continue;
+                };
+                let d = far.signed[at][place];
+                if d.is_nan() || d.abs() > TOP_BAND * spacing {
+                    continue;
+                }
+                let Some(normal) = far.gradient(at, unlocal(place)) else {
+                    continue;
+                };
+                let foot = node.as_vec3() * spacing - normal * d;
+                let stands = stands_at(volume, &far, foot, normal, radius_mm);
+                *slot = (stands.clamp(0.0, 1.0) * TOP_LEVELS).round() as u8;
+            }
             let mut renumbered: FxHashMap<u32, u32> = FxHashMap::default();
             for slot in 0..CHUNK_SLOTS {
                 let offset = unchunk(slot);
@@ -642,15 +692,30 @@ pub(crate) fn build_chunks(
                 let (from, at) = (from as usize, at as usize);
                 let mut shut = [NONE; BLOCK_NODES];
                 let mut bent = [f32::NAN; BLOCK_NODES];
-                let mut top = [f32::NAN; BLOCK_NODES];
                 for (index, &held) in nearest[from].iter().enumerate() {
                     let node = block * BLOCK + unlocal(index);
                     if held != NONE {
                         let next = out.outside.len() as u32;
-                        shut[index] = *renumbered.entry(held).or_insert_with(|| {
+                        let place = *renumbered.entry(held).or_insert_with(|| {
                             out.outside.push(outside[held as usize]);
                             next
                         });
+                        // Whether the ball resting on the surface right
+                        // over the node is held off it: where it is not,
+                        // the node is under no depth, whatever its centre's
+                        // tangent plane says (see `gap` below; on a dome of
+                        // 10 mm under a 10 mm drybrush the planes read up
+                        // to 0.04 mm deep, and let the convexity go by a
+                        // quarter, in squares a node across).
+                        let d = far.signed[at][index];
+                        let held_off = far.gradient(at, unlocal(index)).map_or(1.0, |normal| {
+                            let here = node.as_vec3() * spacing;
+                            far.sample(here + normal * (radius_mm - d)).map_or(1.0, |there| {
+                                ((radius_mm - there) / (FREE_BALL_SLACK * radius_mm))
+                                    .clamp(0.0, 1.0)
+                            })
+                        });
+                        shut[index] = pack_held(place, if d.is_nan() { 1.0 } else { held_off });
                     }
                     // How convex the surface is here, at the ball's size: the
                     // sum of its curvatures (the Laplacian of the distance) by
@@ -684,16 +749,11 @@ pub(crate) fn build_chunks(
                             // negative there.
                             bent[index] = -radius_mm * sum / (h * h);
                         }
-                        let normal = far.gradient(at, unlocal(index));
-                        top[index] = normal.map_or(0.0, |normal| {
-                            top_of(node, here, normal, k, spacing, radius_mm, &gap)
-                        });
                     }
                 }
                 out.slots[slot] = out.shut.len() as u32;
                 out.shut.push(shut);
                 out.convex.push(bent);
-                out.stands.push(top);
             }
             (chunk, out)
         })
@@ -716,6 +776,23 @@ fn unchunk(slot: usize) -> IVec3 {
     )
 }
 
+/// A node's centre, by its place in its chunk's list, and how far the ball
+/// over the node is held off the surface (0 resting on it, to 1), in one
+/// word: the place in its low 24 bits, the share in its high 8. A chunk
+/// holds no more centres than its 4096 nodes.
+fn pack_held(place: u32, held_off: f32) -> u32 {
+    debug_assert!(place < HELD_PLACE, "a chunk's centre is one of its nodes'");
+    place | ((held_off.clamp(0.0, 1.0) * 255.0).round() as u32) << 24
+}
+
+/// The place and the share [`pack_held`] packed.
+fn unpack_held(held: u32) -> (u32, f32) {
+    (held & (HELD_PLACE - 1), (held >> 24) as f32 / 255.0)
+}
+
+/// One past the largest place [`pack_held`] holds.
+const HELD_PLACE: u32 = 1 << 24;
+
 /// One chunk of a closing: for each of its blocks near the surface, the
 /// place each node's ball centre is ([`ClosingChunk::outside`]) and how
 /// convex the surface is at the nodes on it.
@@ -725,15 +802,20 @@ pub(crate) struct ClosingChunk {
     slots: [u32; CHUNK_SLOTS],
     shut: Vec<[u32; BLOCK_NODES]>,
     convex: Vec<[f32; BLOCK_NODES]>,
-    /// How much of a top the surface is at the nodes on it, 0..=1. See
-    /// [`top_of`].
-    stands: Vec<[f32; BLOCK_NODES]>,
+    /// How much of a top the surface is ([`stands_at`]) at every
+    /// [`TOP_EVERY`]th node of the chunk, by [`top_index`], out of
+    /// [`TOP_LEVELS`]; [`NO_TOP`] off the surface. A byte a node: kept as a
+    /// number, as the first version kept it, a node held 12 bytes where it
+    /// had held 8; as a byte, 9.
+    tops: Box<[u8]>,
     outside: Vec<Seed>,
 }
 
 impl ClosingChunk {
     fn resident_bytes(&self) -> usize {
-        self.shut.len() * BLOCK_NODES * 12 + self.outside.len() * std::mem::size_of::<Seed>()
+        self.shut.len() * BLOCK_NODES * 8
+            + self.tops.len()
+            + self.outside.len() * std::mem::size_of::<Seed>()
     }
 }
 
@@ -855,9 +937,8 @@ impl Closing {
         let home = b.div_euclid(IVec3::splat(CHUNK_NODES));
         let mut home_chunk: Option<Option<&ClosingChunk>> = None;
         let mut any = false;
-        let (mut gap, mut gap_weight) = (0.0_f32, 0.0_f32);
+        let (mut gap, mut gap_weight, mut held_by) = (0.0_f32, 0.0_f32, 0.0_f32);
         let (mut convex, mut convex_weight) = (0.0_f32, 0.0_f32);
-        let (mut stands, mut stands_weight) = (0.0_f32, 0.0_f32);
         for corner in 0..8 {
             let offset = IVec3::new(corner & 1, corner >> 1 & 1, corner >> 2);
             let node = b + offset;
@@ -887,21 +968,18 @@ impl Closing {
                 // point along the centre's normal: exact on a plane however
                 // far across the centre lies, which the distance from the
                 // point itself is not (it read a tilted flat 0.045 mm shut).
-                let seed = data.outside[held as usize];
+                let (place, held_off) = unpack_held(held);
+                let seed = data.outside[place as usize];
                 let node = node.as_vec3() * spacing;
                 let reading = distance_to(seed, node, self.across) - seed.normal.dot(at_mm - node);
                 gap += weight * reading;
+                held_by += weight * held_off;
                 gap_weight += weight;
             }
             let bent = data.convex[at as usize][index];
             if !bent.is_nan() {
                 convex += weight * bent;
                 convex_weight += weight;
-            }
-            let top = data.stands[at as usize][index];
-            if !top.is_nan() {
-                stands += weight * top;
-                stands_weight += weight;
             }
         }
         if !any {
@@ -914,14 +992,55 @@ impl Closing {
         // takes for all the way down.
         // Held to the radius: a ball does not tell deeper from deeper still,
         // and what the flood carries runs out not far past it.
+        // Where the ball rests on the surface over every node round the
+        // point, it rests on the point: nought, and the centres' tangent
+        // planes are not read.
         let shut = if gap_weight > 1e-6 {
-            (gap / gap_weight - self.radius).clamp(0.0, self.radius)
+            (gap / gap_weight - self.radius).clamp(0.0, self.radius) * (held_by / gap_weight)
         } else {
             self.radius
         };
         let convex = if convex_weight > 1e-6 { convex / convex_weight } else { 0.0 };
-        let stands = if stands_weight > 1e-6 { stands / stands_weight } else { 0.0 };
-        Some((shut, convex, stands))
+        Some((shut, convex, self.stands(at_mm)))
+    }
+
+    /// How much of a top the surface is at `at_mm`, by the top lattice's
+    /// nodes round it that are on the surface, blended by where the point
+    /// is in their cell.
+    fn stands(&self, at_mm: Vec3) -> f32 {
+        let grid = at_mm / (self.lattice.spacing * TOP_EVERY as f32);
+        let base = grid.floor();
+        let f = grid - base;
+        let b = base.as_ivec3();
+        let per_chunk = IVec3::splat(CHUNK_NODES / TOP_EVERY);
+        let (mut sum, mut weight) = (0.0_f32, 0.0_f32);
+        let mut last: Option<(IVec3, Option<&ClosingChunk>)> = None;
+        for corner in 0..8 {
+            let offset = IVec3::new(corner & 1, corner >> 1 & 1, corner >> 2);
+            let node = b + offset;
+            let chunk = node.div_euclid(per_chunk);
+            let data = match last {
+                Some((held, data)) if held == chunk => data,
+                _ => {
+                    let data = self.chunks.get(&chunk).map(|c| &**c);
+                    last = Some((chunk, data));
+                    data
+                }
+            };
+            let Some(data) = data else {
+                continue;
+            };
+            let top = data.tops[top_index(node - chunk * per_chunk)];
+            if top == NO_TOP {
+                continue;
+            }
+            let w = (if offset.x == 1 { f.x } else { 1.0 - f.x })
+                * (if offset.y == 1 { f.y } else { 1.0 - f.y })
+                * (if offset.z == 1 { f.z } else { 1.0 - f.z });
+            sum += w * f32::from(top) / TOP_LEVELS;
+            weight += w;
+        }
+        if weight > 1e-6 { sum / weight } else { 0.0 }
     }
 
     /// Bytes its nodes and points hold.
@@ -930,70 +1049,178 @@ impl Closing {
     }
 }
 
-/// How high a top has to stand over what is round it to be a whole top,
-/// as a share of the ball's radius: a tenth. Under the ball a 10 mm
-/// drybrush reads by (5 mm), half a millimetre; under a 2 mm one's, a
-/// tenth of a millimetre.
+/// How high a step has to fall, past the curve the surface was on, for the
+/// ground past it to count wholly to a top, as a share of the ball's
+/// radius: a tenth. Half a millimetre under the ball a 10 mm drybrush
+/// reads by (5 mm), a tenth of a millimetre under a 2 mm one's. Tuned on
+/// `high_ground_tests`' round tops half a millimetre tall: at a tenth, the
+/// middle of a 4 mm top under a 5 mm brush reads a whole top at a tenth
+/// of a millimetre a voxel and at a quarter (`high_ground_tables`).
 const TOP_HEIGHT: f32 = 0.1;
 
-/// How far out a top is looked for, in the convexity's stencils (half the
-/// ball's radius each): four, the ball's diameter, which is the brush's
-/// own radius.
-const TOP_RINGS: i32 = 4;
+/// The brush's radius, in the ball's radii: two. A top is whole up to it
+/// across ([`TOP_WHOLE`]), and is looked for out to it and a little past
+/// ([`TOP_FADE`]).
+const TOP_REACH: f32 = 2.0;
 
-/// How little the surface may fall between the last two rings, as a share
-/// of a whole top's height, and be taken to have levelled off. See
-/// [`top_of`].
-const TOP_LEVEL: f32 = 0.25;
+/// The chord a top is whole across, and the chord it is nothing across, in
+/// brush radii ([`TOP_REACH`]): along a line through a point, the rims on either side
+/// are as far apart as a top is across there. Up to the brush's radius a
+/// top is whole at every point of it, so its middle is caught evenly (a
+/// tenth over, as a rim is found where the surface has fallen half its
+/// step, a twentieth of the ball's radius past its corner at most:
+/// arithmetic); between the two its reading falls in a straight line with
+/// its width, about a quarter less for every millimetre under a 4 mm
+/// brush; at twice the brush's radius it is a broad flat. Tuned on
+/// `high_ground_tests`' round tops half a millimetre tall only, against
+/// the issue's own words ("a drybrush much larger than the tops"):
+/// `a_top_is_caught_evenly_across_itself` and
+/// `a_tops_middle_reads_less_of_a_top_as_it_widens_and_smoothly` hold
+/// them.
+const TOP_WHOLE: f32 = 1.1;
+const TOP_NONE: f32 = 2.0;
 
-/// How much of a top the closed surface is at `node`, 0..=1: of the four
-/// lines across the surface through it (along its tangent plane, a
-/// quarter turn apart and the two halves between), the share along which
-/// the surface steps down on both sides within the brush's radius, each by
-/// as much as it steps up to [`TOP_HEIGHT`].
+/// How far past the brush's radius a top is looked for, as a share of it,
+/// and over which a rim found fades out as it nears the end of what is
+/// read, so that a top's reading runs on to nothing as its far rim leaves
+/// the reach and does not drop there: a tenth. A top up to the brush's
+/// radius across has every rim within the brush's radius of every point
+/// of it, so none of it fades. Looked for no further than the brush's
+/// radius, the fade fell inside it: a 4 mm top under a 4 mm brush read
+/// less between its middle and its rim, where the convexity had not yet
+/// taken over, and laid 0.37 of a full touch there against 0.61 in its
+/// middle (`high_ground_tables`). Over a fifth of it, its middle stepped
+/// by 0.16 from one voxel to the next at a quarter of a millimetre. Taken
+/// with the chord by the smaller of the two: by their product a top's
+/// reading fell by 0.38 from 6 mm across to 7 under a 4 mm brush.
+const TOP_FADE: f32 = 0.1;
+
+/// How little a fall that goes on to the end of what is read may be, as a
+/// share of a whole step ([`TOP_HEIGHT`]), and still be a rim: a quarter,
+/// from which a rim counts in proportion to its height up to a whole step,
+/// so that a top's reading runs on smoothly as it is made taller.
+const TOP_LOW: f32 = 0.25;
+
+/// How far apart, in nodes of the closing's lattice, the tops are read:
+/// every node. Read at every other node, a top three cells of that lattice
+/// across (3 mm under a 4 mm brush at a quarter of a millimetre) took into
+/// its middle what the nodes over its rim read, whose feet are on the
+/// rim's corner, and its middle stepped by 0.35 of a full touch from one
+/// voxel to the next (`a_top_is_caught_evenly_across_itself`).
+const TOP_EVERY: i32 = 1;
+
+/// Nodes of the top lattice along a chunk's edge, and in a chunk.
+const TOP_SIDE: i32 = CHUNK_NODES / TOP_EVERY;
+const TOP_CELLS: usize = (TOP_SIDE * TOP_SIDE * TOP_SIDE) as usize;
+
+/// The place in a chunk's tops of its node `within`.
+#[inline]
+fn top_index(within: IVec3) -> usize {
+    (within.x + (within.y + within.z * TOP_SIDE) * TOP_SIDE) as usize
+}
+
+/// The node of a chunk's tops at `index`.
+#[inline]
+fn top_within(index: usize) -> IVec3 {
+    let index = index as i32;
+    IVec3::new(index % TOP_SIDE, index / TOP_SIDE % TOP_SIDE, index / (TOP_SIDE * TOP_SIDE))
+}
+
+/// How far off the surface, in nodes of the closing's lattice, a node of
+/// the top lattice is read at: half of one, so that a node whose own foot
+/// is on another face than a point round it is not read. Of the eight
+/// round a point of a plane, at least one is that near at any tilt
+/// (arithmetic: along the normal the corners' distances step by no more
+/// than a node, and the plane lies between the nearest and the furthest).
+/// At two, a node over a top's rim read the top and lent it to the ground
+/// beside its foot: 0.36 of a top a millimetre off a 3 mm top's foot under
+/// a 5 mm brush (`the_ground_beside_a_top_and_a_broad_dome_are_no_tops`).
+/// At one, the nodes just under a top's face near its side wall, nearer
+/// the wall, read the wall's plane and lent it to the face: a 4 mm top
+/// under a 4 mm brush read 0.98 of a top to 1.2 mm from its axis and 0.79
+/// at 1.6 (`high_ground_tables`).
+const TOP_BAND: f32 = 0.5;
+
+/// The most places read along each way, a node of the closing's lattice
+/// apart: a lattice is spaced from a quarter of the ball's radius to an
+/// eighth (`ball::lattice_for`), so the brush's radius is from eight of
+/// its nodes to sixteen, and a tenth past it eighteen at most.
+const TOP_PLACES: usize = 18;
+
+/// How wide a gap a side falls into and comes back up from is, in the
+/// ball's radii (a ball of half the brush's radius, `ball::ball_for`),
+/// where it is a fine line and no rim, and where it is a gap and a rim:
+/// from a twentieth to three twentieths, in a straight line. Measured from
+/// where the fall passes half a whole step ([`TOP_HEIGHT`]) on one side to
+/// where it passes it again, which on a gap between flat tops is a tenth
+/// of the ball's radius narrower than the gap: under a 4 mm brush a line
+/// cut 0.3 mm wide is a fine line and a gap of 0.5 mm a whole gap.
+/// Tuned on `high_ground_tests`' close tops 0.6 mm apart under a 4 mm
+/// brush only (`close_tops_are_each_caught_whole`), with room for the
+/// reading to be out by half a place either way.
+const TOP_FINE: f32 = 0.05;
+const TOP_GAP: f32 = 0.15;
+
+/// A top is kept as a byte: this is a whole one.
+const TOP_LEVELS: f32 = 254.0;
+
+/// No top was read at this node: it is off the surface.
+const NO_TOP: u8 = u8::MAX;
+
+/// How far the small ball over a node may be held off, as a share of its
+/// radius, before its centres are read in place of the node's own distance
+/// (see `build_chunks`' `gap`): a fiftieth. Interpolating the distance over
+/// a convex form reads it a little long, never short, so a ball resting on
+/// a convex form is never taken for one held off.
+const FREE_BALL_SLACK: f32 = 0.02;
+
+/// How much of a top the surface is at `foot`, a point of it facing
+/// `normal`, for a ball of `radius_mm`, 0..=1: over the four lines across
+/// the surface through it (along its tangent plane, a quarter turn apart
+/// and the two halves between), whether it falls away for good on both
+/// sides within the brush's radius ([`TOP_REACH`]), and how far apart the
+/// two rims are ([`TOP_WHOLE`], [`TOP_NONE`]).
 ///
 /// Issue 240: a drybrush much larger than the round flat tops under it
 /// caught each round its rim and left its middle bare ("Drybrush and
 /// sponge can still be patchy even on high areas where every part should
 /// be caught"). The middle of a flat top is convex at no size, and the
-/// convexity's stencil, half the ball's radius, did not reach the rim from
-/// it. A top's middle stands over everything round it: along every line
-/// through it the surface falls away past the rim, on both sides.
+/// convexity's stencil, half the ball's radius, did not reach the rim
+/// from it. A top's middle stands over everything round it: along every
+/// line through it the surface falls away past the rim, on both sides.
 ///
-/// Along each way the surface is read at rings of half the ball's radius,
-/// out to [`TOP_RINGS`] of them: how far below the node's tangent plane it
-/// lies at each. A step is what it falls by past the flattest smooth curve
-/// those falls allow (see `side` below): a dome or a cylinder, which the
-/// convexity reads, is no top, and the middle of a form broader than the
-/// brush is none. Read on both sides of each line, so that the face beside
-/// a cube's edge, which falls away on the edge's side only, is no top
-/// either.
+/// Along each line the distance to the surface is read a node of the
+/// lattice apart out to the brush's radius, interpolated, so that a rim's
+/// place runs on smoothly as the point moves. What the surface falls below
+/// the curve it is on at the foot (read half a place out either side, the
+/// flatter of the two: a dome or a cylinder falls along its curve and is
+/// no top, and the convexity reads it) is a step where it has fallen by
+/// half of what it falls by at the end and stays so to the end: a fine
+/// line cut in a top, which falls and comes back, is no rim, and a
+/// neighbouring top beyond a narrow gap is part of the same high ground.
+/// A gap wider than the small ball is a rim all the same, the more the
+/// wider ([`TOP_FINE`], [`TOP_GAP`]): the high ground chart's 4 mm top, a
+/// 2 mm top 0.6 mm off it on one side and a 6 mm top on the other, read as
+/// one top with them along the line through all three, too wide for a 4 mm
+/// brush, and a drybrush left a bare patch either side of its middle.
+/// Read on both sides of each line, so that the face beside a cube's edge,
+/// which falls away on the edge's side only, is no top, nor the ground
+/// beside a top's foot, which rises on its side.
 ///
-/// Tried first and dropped, each measured: one ring at the ball's radius
-/// against one at half it, which found the middle of a top only where the
-/// rim was within the ball's radius on both sides, and raised the middle
-/// of a 4 mm top under a 5 mm brush to 0.19 of the 0.75 it should read
-/// (`high_ground_tables`); four rings, each step taken against the curve
-/// the ring before it gave, which read a rim that fell part of its height
-/// by one ring as a curve and took the rest off, so that an 8 mm top under
-/// a 10 mm brush read 0.51; and four rings against the flattest curve of
-/// all four, outer ones as well, which read a rounded edge as a step where
-/// its round gives way to a flat face, so that a 2 mm drybrush caught 18
-/// voxels of a cube's edge rounded to 3 mm, which is no edge at its size
-/// (`the_brush_size_decides_what_is_raised`).
-///
-/// The ring's points are nodes, the nearest to each place; the tangent
-/// plane's own fall to that node is taken off, so a flat reads nothing at
-/// any tilt. `k` is the convexity's stencil in nodes, half the radius.
-fn top_of(
-    node: IVec3,
-    here: f32,
-    normal: Vec3,
-    k: i32,
-    spacing: f32,
-    radius_mm: f32,
-    gap: &impl Fn(IVec3) -> Option<f32>,
-) -> f32 {
+/// Tried first and dropped, each found on the high ground chart or
+/// measured: the fall read at four rings of half the ball's radius, at the
+/// nearest node to each, a step where it passed the flattest curve the
+/// rings inside allowed, which read the 4 and 6 mm tops under a 4 mm
+/// drybrush in blotches a node across (a ring rounded to its node took a
+/// rim or missed it, and each line counted all or nothing), and needed the
+/// closing worked out four times as far past the chunk; and how much of
+/// the way out lay a step down, on the side where least did, which was
+/// smooth but read a top's middle by how far its far rim was from each
+/// point, so that a 4 mm top under a 4 mm brush varied by a fifth of a
+/// full touch from one voxel to the next at a quarter of a millimetre
+/// (`high_ground_tables`), and stepped as the far rim passed the last
+/// place.
+fn stands_at(volume: &Volume, far: &Far, foot: Vec3, normal: Vec3, radius_mm: f32) -> f32 {
     // Two directions across the surface, from the world's axis that lies
     // most across it, so that a mirror image looks along the mirror images
     // of the same lines.
@@ -1009,71 +1236,99 @@ fn top_of(
     };
     let other = normal.cross(one);
     let full = TOP_HEIGHT * radius_mm;
-    // How far below the tangent plane through the node the closed surface
-    // lies `nodes` along `way`, and the square of how far across the plane
-    // the node read there is (the nearest node to the place, so not quite
-    // `nodes` along).
-    let fall = |way: Vec3, nodes: i32| -> Option<(f32, f32)> {
-        let offset = (way * nodes as f32).round().as_ivec3();
-        let there = gap(node + offset)?;
-        // The gap is how far into the closed solid a node is: the plane
-        // would have it at `here` less the offset's height over the node.
-        let apart = offset.as_vec3() * spacing;
-        let up = normal.dot(apart);
-        let plane = here - up;
-        Some((plane - there, (apart.length_squared() - up * up).max(1e-6)))
+    let brush = TOP_REACH * radius_mm;
+    let reach = brush * (1.0 + TOP_FADE);
+    let places = ((reach / far.lattice.spacing).round() as usize).clamp(2, TOP_PLACES);
+    let step = reach / places as f32;
+    // How far below the tangent plane the surface lies `t` along `way`: the
+    // distance from the plane's point to the surface, which is the fall on
+    // a smooth form and on a step as far as the rim is from the point. Past
+    // the lattice's reach, a whole step down, or up inside the solid.
+    // Taken from what is read at the foot itself, which is nought where the
+    // foot is on the surface and carries the interpolation's error where
+    // it is not quite.
+    let at_foot = far.sample(foot).unwrap_or(0.0);
+    let fall = |way: Vec3, t: f32| -> f32 {
+        let at = foot + way * t;
+        far.sample(at).unwrap_or_else(|| if volume.sample_world(at) < 0.0 { -full } else { full })
+            - at_foot
     };
-    // The most the surface falls along `way`: at the first ring, all of
-    // it, and at each ring out from there, what it falls past the flattest
-    // curve the rings inside allow. A smooth form falls with the square of
-    // the distance, so its fall at a ring over the ring's distance squared
-    // is the same at every ring, and the least of those inside is the curve
-    // it goes on along; a step falls by nothing before it, so the curve
-    // inside it is flat, and by its height at the rings past it. At the
-    // first ring a smooth form broader than the ball falls by less than a
-    // tenth of the ball's radius, which is what a whole top falls by
-    // ([`TOP_HEIGHT`]).
-    //
-    // A rim the first ring only grazes falls there by part of its height,
-    // and that part, taken for a curve, takes the rest off at the rings
-    // past it. So where the surface has levelled off by the last ring, as
-    // the ground round a top does, the curve is the flattest of all the
-    // rings, outer as well: a curve does not level off. (Not where it goes
-    // on falling: a round that gives way to a flat face falls more slowly
-    // than a curve past the join, and the flattest of all its rings read
-    // its round as a step.) Nothing is read past where the lattice stops.
-    let side = |way: Vec3| -> f32 {
-        let mut rings = [(0.0_f32, 1.0_f32); TOP_RINGS as usize];
-        let mut read = 0;
-        let (mut most, mut curve) = (0.0_f32, f32::INFINITY);
-        for (ring, slot) in (1..=TOP_RINGS).zip(&mut rings) {
-            let Some((drop, across)) = fall(way, ring * k) else {
-                break;
-            };
-            most = most.max(drop - curve.max(0.0) * across);
-            curve = curve.min(drop / across);
-            *slot = (drop, across);
-            read += 1;
+    // The curve is read half a place out: a top's rim at the first place
+    // out read as a curve there, and a top 2 mm across under a 4 mm brush
+    // read a third of a top in its middle.
+    let near = 0.5 * step;
+    // Where along one side the surface falls away for good, and by how
+    // much of a whole step: `None` where it does not.
+    let rim = |below: &[f32]| -> Option<(f32, f32)> {
+        let last = *below.last()?;
+        if last < TOP_LOW {
+            return None;
         }
-        // Levelled off: the ground past a top. Not risen again, as at the
-        // next form along: where the last ring lands on another form the
-        // closed surface there depends on centres past the chunk's margin
-        // (`a_stroke_lays_the_same_paint_whether_its_relief_waited_or_not`
-        // caught it).
-        let levelled = read == TOP_RINGS as usize
-            && (rings[read - 1].0 - rings[read - 2].0).abs() <= TOP_LEVEL * full;
-        if levelled {
-            let flattest = curve.max(0.0);
-            for (drop, across) in &rings[..read] {
-                most = most.max(drop - flattest * across);
+        let half = 0.5 * last;
+        let mut first = below.len() - 1;
+        while first > 0 && below[first - 1] >= half {
+            first -= 1;
+        }
+        let (t0, x0) =
+            if first == 0 { (0.0, 0.0) } else { (first as f32 * step, below[first - 1]) };
+        let t1 = (first + 1) as f32 * step;
+        let x1 = below[first];
+        let at = if x1 > x0 { t0 + (half - x0.min(half)) / (x1 - x0) * (t1 - t0) } else { t1 };
+        Some((at, ((last - TOP_LOW) / (1.0 - TOP_LOW)).clamp(0.0, 1.0)))
+    };
+    // Where along one side the surface first falls half a whole step into
+    // a gap and comes back up within the reach, by how much, and how much a
+    // gap it is by its width, from a fine line (0) to a gap ([`TOP_GAP`]).
+    let gap = |below: &[f32]| -> Option<(f32, f32, f32)> {
+        // Where the fall passes half a step between place `at` and the one
+        // before it (or the foot).
+        let crossing = |at: usize| -> f32 {
+            let (t0, x0) = if at == 0 { (0.0, 0.0) } else { (at as f32 * step, below[at - 1]) };
+            let (t1, x1) = ((at + 1) as f32 * step, below[at]);
+            if (x1 - x0).abs() > f32::EPSILON {
+                t0 + ((0.5 - x0) / (x1 - x0)).clamp(0.0, 1.0) * (t1 - t0)
+            } else {
+                t1
             }
+        };
+        let enter = below.iter().position(|&x| x >= 0.5)?;
+        let leave = enter + below[enter..].iter().position(|&x| x < 0.5)?;
+        let (start, end) = (crossing(enter), crossing(leave));
+        let deep = below[enter..leave].iter().fold(0.0_f32, |most, &x| most.max(x));
+        let wide = ((end - start) / radius_mm - TOP_FINE) / (TOP_GAP - TOP_FINE);
+        Some((start, ((deep - TOP_LOW) / (1.0 - TOP_LOW)).clamp(0.0, 1.0), wide.clamp(0.0, 1.0)))
+    };
+    // The rims a side may have, each with how much it counts: a gap as much
+    // as it is one, and the fall for good the rest.
+    let rims = |below: &[f32]| -> [(f32, Option<(f32, f32)>); 2] {
+        match gap(below) {
+            Some((at, high, wide)) => [(wide, Some((at, high))), (1.0 - wide, rim(below))],
+            None => [(1.0, rim(below)), (0.0, None)],
         }
-        most
     };
     let diagonal = std::f32::consts::FRAC_1_SQRT_2;
     let mut sum = 0.0;
     for way in [one, other, (one + other) * diagonal, (one - other) * diagonal] {
-        sum += (side(way).min(side(-way)) / full).clamp(0.0, 1.0);
+        let curve = fall(way, near).min(fall(-way, near)) / (near * near);
+        let mut ahead = [0.0_f32; TOP_PLACES];
+        let mut behind = [0.0_f32; TOP_PLACES];
+        for at in 0..places {
+            let t = (at + 1) as f32 * step;
+            let bend = curve * t * t;
+            ahead[at] = ((fall(way, t) - bend) / full).clamp(-1.0, 1.0);
+            behind[at] = ((fall(-way, t) - bend) / full).clamp(-1.0, 1.0);
+        }
+        for (ahead_counts, ahead_rim) in rims(&ahead[..places]) {
+            for (behind_counts, behind_rim) in rims(&behind[..places]) {
+                let (Some((there, high)), Some((back, low))) = (ahead_rim, behind_rim) else {
+                    continue;
+                };
+                let across = (there + back) / brush;
+                let whole = ((TOP_NONE - across) / (TOP_NONE - TOP_WHOLE)).clamp(0.0, 1.0);
+                let held = ((reach - there.max(back)) / (TOP_FADE * brush)).clamp(0.0, 1.0);
+                sum += ahead_counts * behind_counts * whole.min(held) * high.min(low);
+            }
+        }
     }
     sum / 4.0
 }
@@ -1340,7 +1595,7 @@ mod tests {
                 for off in [-1.7, -1.0, -0.3, 0.4, 1.1, 1.8] {
                     for a in -3..=3 {
                         let at = point + across * (a as f32 * 0.37) + normal * off;
-                        let read = far.distance(at).expect("within reach");
+                        let read = far.sample(at).expect("within reach");
                         worst = worst.max((read - off).abs());
                     }
                 }
@@ -1361,15 +1616,15 @@ mod tests {
         {
             for off in [-2.0, -1.0, 0.5, 1.5, 2.2] {
                 let at = way * (3.0 + off + index as f32 * 0.01);
-                let read = far.distance(at).expect("within reach");
+                let read = far.sample(at).expect("within reach");
                 worst = worst.max((read - off).abs());
-                let further = far.distance(at + way * 0.1).expect("within reach");
+                let further = far.sample(at + way * 0.1).expect("within reach");
                 assert!(further > read + 0.08, "the distance grows {read} to {further} at {at}");
             }
         }
         // Interpolated across half a millimetre over a curved surface.
         assert!(worst < 0.06, "a ball's distance was read {worst} mm out");
-        assert!(far.distance(Vec3::splat(9.0)).is_none(), "far off reads a distance");
+        assert!(far.sample(Vec3::splat(9.0)).is_none(), "far off reads a distance");
     }
 
     /// A closing worked out a stamp's width at a time reads what one worked

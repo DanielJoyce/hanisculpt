@@ -23,10 +23,10 @@ use crate::paint::touch::{Drybrush, Sponge, ball_for, raised, shut};
 const BOSS_HEIGHT: f32 = 0.5;
 
 /// The bosses' diameters, millimetres, and where along x each stands.
-const BOSSES: [(f32, f32); 4] = [(1.0, -24.0), (2.0, -12.0), (4.0, 2.0), (8.0, 20.0)];
+const BOSSES: [(f32, f32); 5] = [(1.0, -24.0), (2.0, -12.0), (4.0, 2.0), (8.0, 20.0), (6.0, 34.0)];
 
 /// Half the plate's length along x and its width along z, millimetres.
-const PLATE_X: f32 = 36.0;
+const PLATE_X: f32 = 46.0;
 const PLATE_Z: f32 = 14.0;
 
 /// How deep the plate is: deep enough that no ball read here sees its
@@ -63,6 +63,14 @@ pub(super) fn bosses(voxel: f32) -> Volume {
 pub(super) fn dome(voxel: f32) -> Volume {
     plate(voxel, |p, slab| slab.min((p - Vec3::new(0.0, -8.0, 0.0)).length() - 10.0))
 }
+
+/// The high ground chart's dome: a cap of a ball of 6 mm, 1.2 mm tall.
+fn small_dome(voxel: f32) -> Volume {
+    plate(voxel, |p, slab| slab.min((p - Vec3::new(0.0, SMALL_DOME_Y, 0.0)).length() - 6.0))
+}
+
+/// Where the small dome's ball's centre is, below the plate's top.
+const SMALL_DOME_Y: f32 = -4.8;
 
 /// The grooves' widths, millimetres, and where along x each runs. Each is
 /// a millimetre deep, along z, with a flat floor.
@@ -116,6 +124,68 @@ fn dry_amount(dry: Drybrush, up: f32) -> f32 {
     dry.amount(up, 0.5, 0.5, 1.0)
 }
 
+/// How rough what a drybrush lays is over a patch of surface: the largest
+/// difference between the amounts at two neighbouring places of `patch`
+/// (by its grid, a voxel apart), and the mean amount. A top that stands up
+/// is caught evenly across itself; a reading that wobbles shows as a
+/// pattern under a threshold (issue 240).
+fn roughness(
+    volume: &Volume,
+    relief: &crate::paint::ball::Relief,
+    ball: f32,
+    dry: Drybrush,
+    patch: &[(IVec3, IVec3)],
+) -> (f32, f32) {
+    let amounts: std::collections::HashMap<IVec3, f32> = patch
+        .iter()
+        .map(|(grid, at)| (*grid, dry_amount(dry, raised(volume.rolled_at(relief, *at, ball)))))
+        .collect();
+    let mut most: f32 = 0.0;
+    for (grid, amount) in &amounts {
+        for way in [IVec3::X, IVec3::Z] {
+            if let Some(next) = amounts.get(&(*grid + way)) {
+                most = most.max((amount - next).abs());
+            }
+        }
+    }
+    (most, amounts.values().sum::<f32>() / amounts.len().max(1) as f32)
+}
+
+/// The face of a top `diameter` mm across at `x` more than `clear` mm in
+/// from its rim, by its grid: what [`roughness`] reads.
+fn top_patch(volume: &Volume, diameter: f32, x: f32, clear: f32) -> Vec<(IVec3, IVec3)> {
+    let (middle, rim) = top_of(volume, diameter, x);
+    let voxel = volume.voxel_size();
+    middle
+        .into_iter()
+        .chain(rim)
+        .filter(|at| {
+            Vec3::new(at.x as f32 * voxel - x, 0.0, at.z as f32 * voxel).length()
+                <= diameter * 0.5 - clear
+        })
+        .map(|at| (at, at))
+        .collect()
+}
+
+/// The dome's surface within `round` mm of its axis, a voxel apart, by
+/// its grid.
+fn dome_patch(volume: &Volume, round: f32, ball: f32, centre: f32) -> Vec<(IVec3, IVec3)> {
+    let voxel = volume.voxel_size();
+    let n = (round / voxel) as i32;
+    let mut out = Vec::new();
+    for i in -n..=n {
+        for j in -n..=n {
+            let (x, z) = (i as f32 * voxel, j as f32 * voxel);
+            if x * x + z * z > round * round {
+                continue;
+            }
+            let y = centre + (ball * ball - x * x - z * z).sqrt();
+            out.push((IVec3::new(i, 0, j), on_face(volume, Vec3::new(x, y, z))));
+        }
+    }
+    out
+}
+
 /// A share as a percentage, for the tables.
 fn pc(share: f32) -> String {
     format!("{:.0}%", share * 100.0)
@@ -140,7 +210,7 @@ fn high_ground_tables() {
              | Sponge share, middle | rim |"
         );
         println!("|---|---|---|---|---|---|---|---|");
-        for radius in [2.0_f32, 5.0, 10.0] {
+        for radius in [2.0_f32, 4.0, 5.0, 10.0] {
             let ball = ball_for(voxel, radius);
             let relief = volume.relief(ball);
             // Places that are not high ground, which must stay as they
@@ -240,6 +310,97 @@ fn high_ground_tables() {
                 pc(sponge.share(raised(rolled), shut(rolled), 1.0))
             );
         }
+        // How even what a drybrush lays is: over a top's face more than the
+        // convexity's stencil in from its rim, and over the dome's top.
+        let small_domed = small_dome(voxel);
+        println!("\n### How rough a drybrush lays at {voxel} mm a voxel");
+        println!(
+            "\n| Brush | Where | Largest step between neighbours, catch 0.4 | mean | catch 0.6 | mean | catch 0.8 | mean |"
+        );
+        println!("|---|---|---|---|---|---|---|---|");
+        for radius in [2.0_f32, 4.0, 5.0, 10.0] {
+            let ball = ball_for(voxel, radius);
+            let relief = volume.relief(ball);
+            let dome_relief = domed.relief(ball);
+            let small_relief = small_domed.relief(ball);
+            let mut rows: Vec<(String, &Volume, &crate::paint::ball::Relief, Vec<_>)> = BOSSES
+                .iter()
+                .filter(|(diameter, _)| *diameter >= 4.0)
+                .map(|(diameter, x)| {
+                    (
+                        format!("{diameter} mm top, more than {:.2} mm in", 0.5 * ball),
+                        &volume,
+                        &*relief,
+                        top_patch(&volume, *diameter, *x, 0.5 * ball),
+                    )
+                })
+                .collect();
+            rows.push((
+                "the dome, 3 mm round".into(),
+                &domed,
+                &*dome_relief,
+                dome_patch(&domed, 3.0, 10.0, -8.0),
+            ));
+            rows.push((
+                "the chart's dome, 2 mm round".into(),
+                &small_domed,
+                &*small_relief,
+                dome_patch(&small_domed, 2.0, 6.0, SMALL_DOME_Y),
+            ));
+            for (name, body, read, patch) in rows.into_iter().filter(|row| !row.3.is_empty()) {
+                let cells: Vec<String> = [0.4, 0.6, 0.8]
+                    .into_iter()
+                    .map(|catch| {
+                        let (rough, mean) =
+                            roughness(body, read, ball, Drybrush { catch, ..dry }, &patch);
+                        format!("{rough:.2} | {mean:.2}")
+                    })
+                    .collect();
+                println!("| {radius} mm | {name} | {} |", cells.join(" | "));
+            }
+        }
+    }
+
+    // Across the 4 mm top under a 4 mm brush, from its axis to its rim:
+    // where the convexity gives way to the reading of a top.
+    if only != "films" {
+        let volume = bosses(0.1);
+        let ball = ball_for(0.1, 4.0);
+        let relief = volume.relief(ball);
+        println!("\n### Across the 4 mm top under a 4 mm brush, at 0.1 mm a voxel");
+        println!("\n| From its axis | convex | stands | raised | drybrush amount |");
+        println!("|---|---|---|---|---|");
+        for step in 0..=19 {
+            let r = step as f32 * 0.1;
+            let rolled = volume.rolled_at(
+                &relief,
+                on_face(&volume, Vec3::new(2.0 + r, BOSS_HEIGHT, 0.0)),
+                ball,
+            );
+            println!(
+                "| {r:.1} mm | {:.2} | {:.2} | {:.2} | {:.2} |",
+                rolled.convex,
+                rolled.stands,
+                raised(rolled),
+                dry_amount(dry, raised(rolled))
+            );
+        }
+    }
+
+    // How much of a top a top's middle reads as it widens, a millimetre at
+    // a time: it falls smoothly, without a step.
+    if only != "films" {
+        println!("\n### A top's middle against its width, at 0.25 mm a voxel");
+        println!("\n| Brush | Top | stands | raised | drybrush amount |");
+        println!("|---|---|---|---|---|");
+        for radius in [4.0_f32, 5.0] {
+            for (diameter, stands, up) in widening(radius) {
+                println!(
+                    "| {radius} mm | {diameter} mm | {stands:.2} | {up:.2} | {:.2} |",
+                    dry_amount(dry, up)
+                );
+            }
+        }
     }
 
     for voxel in [0.1_f32, 0.25].into_iter().filter(|_| only != "touches") {
@@ -333,6 +494,97 @@ fn one_boss(diameter: f32) -> Volume {
     })
 }
 
+/// The sponge of the high ground chart (`hani-app`'s `paint_charts`) on a
+/// plain flat, where what a sponge reads of the shape is the same at every
+/// point: how the coat it lays varies across its strokes, with the
+/// strokes one radius apart (as on the chart) and half a radius apart. A
+/// measurement for the pull request: the bands on the chart are the
+/// strokes', not the reading's.
+#[test]
+#[ignore = "a measurement, not a claim: run by hand, in release"]
+fn a_sponges_bands_on_a_flat() {
+    use crate::brush::{Brush, BrushDirection, BrushKind, Stamp};
+    use crate::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
+    use crate::paint::touch::Foam;
+    let sponge = Sponge { foam: Foam::Smooth, reach: 0.0, ..Sponge::default() };
+    let light = Pigment { colour: [238, 232, 214], opacity: 1.0, mode: Mode::Paint };
+    for radius in [1.0_f32, 4.0] {
+        for (name, apart) in [("a radius", radius), ("half a radius", radius * 0.5)] {
+            let mut volume = small(|_, slab| slab);
+            let (lo, hi) = volume.voxel_bounds(Vec3::splat(-12.0), Vec3::new(12.0, 2.0, 12.0));
+            volume.edit_paint(lo, hi, |_, _, _, _| [42, 40, 44, 255]);
+            let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
+            let mut stroke = PaintStroke::new();
+            let rows = (16.0 / apart) as i32;
+            for row in 0..=rows {
+                let z = -8.0 + row as f32 * apart;
+                volume.begin_stroke();
+                stroke.begin();
+                for step in 0..=(16.0 / (radius * 0.25)) as i32 {
+                    let at = Vec3::new(-8.0 + step as f32 * radius * 0.25, 0.0, z);
+                    let stamp = Stamp::new(at, Vec3::Y, BrushDirection::Add).with_tangent(Vec3::X);
+                    let lay = Lay {
+                        catch: Catch::Specks(sponge),
+                        seed: 11 + row as u32,
+                        ..Lay::loaded(light)
+                    };
+                    stroke.stamp(&mut volume, &brush, &stamp, &lay);
+                }
+                drop(volume.end_stroke());
+            }
+            volume.take_dirty(&mut Vec::new());
+            // Along z at x = 0, over the strokes' middle, the red channel.
+            let voxel = volume.voxel_size();
+            let reds: Vec<f32> = (-(4.0 / voxel) as i32..=(4.0 / voxel) as i32)
+                .map(|z| f32::from(volume.display_paint().at(IVec3::new(0, 0, z))[0]))
+                .collect();
+            let low = reds.iter().copied().fold(f32::INFINITY, f32::min);
+            let high = reds.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            println!("sponge {radius} mm, strokes {name} apart: red {low:.0} to {high:.0}");
+        }
+    }
+}
+
+/// What the middle of a top reads under a brush of `radius` mm as the top
+/// widens from 2 mm to 14, a millimetre at a time: the diameter, how much
+/// of a top it is, and how raised.
+fn widening(radius: f32) -> Vec<(f32, f32, f32)> {
+    (2..=14)
+        .map(|diameter| {
+            let diameter = diameter as f32;
+            let volume = one_boss(diameter);
+            let ball = ball_for(volume.voxel_size(), radius);
+            let rolled = volume.rolled_at(
+                &volume.relief(ball),
+                on_face(&volume, Vec3::new(0.0, BOSS_HEIGHT, 0.0)),
+                ball,
+            );
+            (diameter, rolled.stands, raised(rolled))
+        })
+        .collect()
+}
+
+/// A top's middle reads less of a top as the top widens, smoothly: for
+/// each millimetre, no more than a straight fall from whole at the
+/// brush's radius to nothing at twice it allows, with the rims found up to
+/// a fifth of a millimetre past their corners (3/8 under a 4 mm brush);
+/// and nothing once it is twice the brush's radius across, where it is a
+/// broad flat. A larger brush is what catches a wider top's middle
+/// (`docs/help/paints.md`).
+#[test]
+fn a_tops_middle_reads_less_of_a_top_as_it_widens_and_smoothly() {
+    let radius = 4.0;
+    let read = widening(radius);
+    let mut last = 1.0_f32;
+    for (diameter, stands, _) in &read {
+        assert!(*stands <= last + 0.02, "{diameter} mm: {stands} after {last}");
+        assert!(last - stands <= 1.5 / radius, "{diameter} mm: {stands} after {last}, a step");
+        last = *stands;
+    }
+    assert!(read[0].1 > 0.95 && read[2].1 > 0.95, "a top narrower than the brush: {read:?}");
+    assert!(read.last().expect("read").1 < 0.05, "a top much wider than the brush: {read:?}");
+}
+
 /// Issue 240, the maintainer's picture: a drybrush much larger than a
 /// round flat top caught it round its rim and left its middle bare. Every
 /// voxel of a top 4 mm across under a brush of 5 mm is caught now, by the
@@ -371,6 +623,134 @@ fn a_drybrush_much_larger_than_a_top_catches_all_of_it() {
         "the preview shows {on_top} of the top's {} points",
         middle.len() + rim.len()
     );
+}
+
+/// A top that stands up is caught evenly across itself: the review of
+/// pull request 256 found the first reading of a top laid the middles of
+/// the high ground chart's 4 and 6 mm tops under a 4 mm drybrush in
+/// blotches a node across. More than the convexity's stencil in from the
+/// rim, no two neighbouring voxels differ by more than a tenth of a full
+/// touch, at a light catch, the default and a heavy one, on a top up to
+/// the brush's radius across. On the 6 mm top under the 4 mm brush, whose
+/// middle is no whole top, at the light and default catches, which leave
+/// it bare: at a heavy one main steps as much there as this does (0.36 of
+/// a full touch at a tenth of a millimetre, `high_ground_tables`), from
+/// the convexity falling off inside the rim.
+#[test]
+fn a_top_is_caught_evenly_across_itself() {
+    for (diameter, radius, catches) in [
+        (3.0_f32, 4.0_f32, &[0.4_f32, 0.6, 0.8][..]),
+        (4.0, 4.0, &[0.4, 0.6, 0.8]),
+        (4.0, 5.0, &[0.4, 0.6, 0.8]),
+        (6.0, 4.0, &[0.4, 0.6]),
+    ] {
+        let volume = one_boss(diameter);
+        let ball = ball_for(volume.voxel_size(), radius);
+        let relief = volume.relief(ball);
+        let patch = top_patch(&volume, diameter, 0.0, 0.5 * ball);
+        assert!(patch.len() > 10, "{} on the {diameter} mm top", patch.len());
+        for &catch in catches {
+            let dry = Drybrush { catch, streak: 0.0, ..Drybrush::default() };
+            let (rough, mean) = roughness(&volume, &relief, ball, dry, &patch);
+            assert!(
+                rough <= EVEN,
+                "the {diameter} mm top under {radius} mm, catch {catch}: steps of {rough}, \
+                 {mean} laid"
+            );
+        }
+    }
+}
+
+/// How much two neighbouring voxels of a top or a dome may differ in what
+/// a drybrush lays there, as a share of a full touch.
+const EVEN: f32 = 0.1;
+
+/// From a top's middle to its rim a default drybrush lays no less than in
+/// the middle, less a little. Between the two, where the convexity has not
+/// yet risen, the nodes over the rim read the top along their own tangent
+/// planes, which dip into the top's side and come back up, and took that
+/// for a fine line and no rim: a 4 mm top under a 4 mm brush read 0.80 of a
+/// top 0.4 mm inside its rim, and a drybrush laid 0.33 of a full touch
+/// there where the middle took 0.75 (`high_ground_tables`, at a tenth of a
+/// millimetre), a dark ring inside a pale rim on the high ground chart.
+#[test]
+fn a_tops_middle_runs_on_to_its_rim_without_a_dip() {
+    let volume = bosses(0.1);
+    let ball = ball_for(0.1, 4.0);
+    let relief = volume.relief(ball);
+    let dry = Drybrush { streak: 0.0, ..Drybrush::default() };
+    let laid = |r: f32| {
+        let at = on_face(&volume, Vec3::new(2.0 + r, BOSS_HEIGHT, 0.0));
+        dry_amount(dry, raised(volume.rolled_at(&relief, at, ball)))
+    };
+    let middle = laid(0.0);
+    for step in 1..=19 {
+        let r = step as f32 * 0.1;
+        let here = laid(r);
+        assert!(here >= middle - 0.2, "{here} at {r} mm from the axis, {middle} in the middle");
+    }
+}
+
+/// Close tops are each a top: the high ground chart's 4 mm top has a 2 mm
+/// top 0.6 mm off it on one side and a 6 mm top 0.6 mm off it on the
+/// other. Read as one high ground with them along the line through all
+/// three, too wide for a 4 mm brush, its middle read three quarters of a
+/// top and a drybrush left a bare patch either side of it (the chart after
+/// the review of pull request 256). A gap that wide is a rim: the top's
+/// middle is a whole top, and the top is caught evenly.
+#[test]
+fn close_tops_are_each_caught_whole() {
+    let volume = small(|p, slab| {
+        let mut d = slab;
+        for (x, diameter) in [(-3.6_f32, 2.0_f32), (0.0, 4.0), (5.6, 6.0)] {
+            let across = Vec3::new(p.x - x, 0.0, p.z).length() - diameter * 0.5;
+            d = d.min(across.max(p.y - BOSS_HEIGHT).max(-p.y - 1.0));
+        }
+        d
+    });
+    let ball = ball_for(volume.voxel_size(), 4.0);
+    let relief = volume.relief(ball);
+    let at = on_face(&volume, Vec3::new(0.0, BOSS_HEIGHT, 0.0));
+    let middle = volume.rolled_at(&relief, at, ball);
+    assert!(middle.stands > 0.9, "the middle of the 4 mm top: {middle:?}");
+    let patch = top_patch(&volume, 4.0, 0.0, 0.5 * ball);
+    assert!(patch.len() > 10, "{} on the 4 mm top", patch.len());
+    for catch in [0.4_f32, 0.6, 0.8] {
+        let dry = Drybrush { catch, streak: 0.0, ..Drybrush::default() };
+        let (rough, mean) = roughness(&volume, &relief, ball, dry, &patch);
+        assert!(rough <= EVEN, "catch {catch}: steps of {rough}, {mean} laid");
+    }
+}
+
+/// A gentle dome takes an even amount under a drybrush: the review of pull
+/// request 256 found the high ground chart's dome laid in a plaid under a
+/// 4 mm drybrush, on main as well, and `high_ground_tables` the dome of 10
+/// mm under a 10 mm one (on main, steps of 0.79 of a full touch between
+/// neighbouring voxels at a quarter of a millimetre). The convexity read
+/// from the small ball's centres by their tangent planes, and the depth
+/// under the ball from its own, carry an error a node across that the
+/// stencil multiplies; where the ball rests on the surface they are not
+/// read now.
+#[test]
+fn a_gentle_dome_is_caught_evenly() {
+    for (ball_radius, centre, radius) in [(10.0_f32, -8.0_f32, 10.0_f32), (6.0, SMALL_DOME_Y, 4.0)]
+    {
+        let domed = small(move |p, slab| {
+            slab.min((p - Vec3::new(0.0, centre, 0.0)).length() - ball_radius)
+        });
+        let ball = ball_for(domed.voxel_size(), radius);
+        let relief = domed.relief(ball);
+        let patch = dome_patch(&domed, 2.0, ball_radius, centre);
+        for catch in [0.4, 0.6, 0.8] {
+            let dry = Drybrush { catch, streak: 0.0, ..Drybrush::default() };
+            let (rough, mean) = roughness(&domed, &relief, ball, dry, &patch);
+            assert!(
+                rough <= EVEN,
+                "the dome of {ball_radius} mm under {radius} mm, catch {catch}: steps of \
+                 {rough}, {mean} laid"
+            );
+        }
+    }
 }
 
 /// What is not high ground is read as it was: the plate beside a top's

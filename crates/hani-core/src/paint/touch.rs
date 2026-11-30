@@ -118,10 +118,10 @@ pub fn ball_for(voxel: f32, radius: f32) -> f32 {
 /// round two, a form thinner than the ball had none).
 ///
 /// And the whole of a top that stands up into the brush, to
-/// [`TOP_SHARE`]: the middle of a flat top narrower than the ball's
-/// diameter is convex at no size, and a drybrush much larger than a row of
-/// round tops caught each round its rim and left its middle bare (issue
-/// 240, [`Rolled::stands`]).
+/// [`TOP_SHARE`]: the middle of a flat top up to the brush's radius across
+/// is convex at no size, and a drybrush much larger than a row of round
+/// tops caught each round its rim and left its middle bare (issue 240,
+/// [`Rolled::stands`]).
 ///
 /// Where the ball cannot reach, both are let go already, by how deep under
 /// it the point lies (`Relief::rolled`). Until issue 240 they were let go a
@@ -138,7 +138,15 @@ pub fn raised(rolled: Rolled) -> f32 {
 /// How raised the middle of a whole top is, against a full edge: less, so
 /// that the lightest catch still takes the sharpest edges only and a top's
 /// rim, which is convex as well, is caught the most.
-pub const TOP_SHARE: f32 = 0.75;
+///
+/// Tuned on `high_ground_tests`' round tops half a millimetre tall only:
+/// as much as the lightest catch (0.2) leaves alone where the surface
+/// faces squarely into the stroke
+/// (`the_lightest_catch_takes_a_tops_rim_and_not_its_middle`), so that a
+/// default drybrush lays as full a coat on a top's middle as it can. At
+/// three quarters it laid six tenths of a full touch there, and the high
+/// ground chart's tops showed a grey middle inside a pale rim.
+pub const TOP_SHARE: f32 = 0.8;
 
 /// How far out of a ball's reach a point lies, 0 where the ball touches it
 /// to 1 deep under it. In millimetres of depth and not in shares of the

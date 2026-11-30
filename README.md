@@ -602,9 +602,10 @@ true of it too, and what it adds is this.
   than it fills, a fine line as dark as its depth, and a crest as round as
   it stays pale; a larger reach pools wider folds and leaves the high
   ground as a flat is. A drybrush catches what is convex at half the
-  brush's size, on forms of any thickness, and the whole of a top smaller
-  than the brush, its middle as well as its rim; a sponge favours the same
-  by its *More on edges*, and keeps out of what that
+  brush's size, on forms of any thickness, and the whole of a top up to
+  the brush's radius across, its middle evenly as well as its rim (a
+  wider top's middle less, and nothing at twice the radius); a sponge
+  favours the same by its *More on edges*, and keeps out of what that
   ball cannot reach, so a large sponge stays out of crevices a small one
   gets into. The ball is worked out beside the window, never holding it
   up: a film lies flat until it arrives, and a drybrush or a sponge
