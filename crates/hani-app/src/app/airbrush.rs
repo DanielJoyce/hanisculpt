@@ -64,6 +64,14 @@ impl Default for AirbrushState {
     }
 }
 
+impl AirbrushState {
+    /// Whether it is held, and so sprays by the frame though the pointer
+    /// is still: one of the reasons for frames (`app/redraw.rs`).
+    pub(super) fn is_held(&self) -> bool {
+        self.held.is_some()
+    }
+}
+
 impl Hani {
     pub(super) fn airbrush_changed(&mut self, message: AirbrushMessage) {
         match message {

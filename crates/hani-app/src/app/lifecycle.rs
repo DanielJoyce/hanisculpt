@@ -23,8 +23,9 @@ impl Hani {
 
     /// The window title, which is where the unsaved marker is most visible.
     ///
-    /// iced re-evaluates this every frame through `program::with_title`, so the
-    /// star appears the moment a stroke lands with nothing else to wire.
+    /// iced re-evaluates this after every message through
+    /// `program::with_title`, so the star appears the moment a stroke lands
+    /// with nothing else to wire.
     pub fn title(&self) -> String {
         let star = if self.unsaved { "*" } else { "" };
         format!("{}{star} — HaniSculpt", self.document_name())
@@ -32,9 +33,10 @@ impl Hani {
 
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
-            // Drives the frame rate readout and keeps the viewport presenting
-            // while a stroke is in flight.
-            iced::window::frames().map(|_| Message::Frame),
+            // Frames while something moves or is owed one, and otherwise
+            // what wakes a window that draws nothing. The list is
+            // `why_frames`: see `app/redraw.rs` (issue 50).
+            self.redraw_subscription(),
             // The window manager's close button. `main` sets
             // `exit_on_close_request(false)`, so this is the ONLY thing that
             // ends the application -- if this subscription is ever dropped the
