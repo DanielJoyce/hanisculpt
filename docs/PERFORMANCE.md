@@ -1349,20 +1349,49 @@ whole model at every refresh of the display.
 term: a message just handled (one frame after any message, for what the
 frame does after any change), the first frame, a stroke or any drag, a
 finger down, a camera flight, Explode's parts travelling, the airbrush
-held, the SpaceMouse pushed or a press of it not yet taken, a body's
-picture to ask for or not yet drawn, the shape being read for paint on
-other threads, the crash net being written, a replay or a recording.
-What is kept for later is on a timer of the application's own, a thread
-that sleeps until the next thing is due, since iced's `time::every` is
-not there under the `thread-pool` feature: the crash net begun, the
-lights kept once still, a lit row of Preferences going out, a body's
-picture once its geometry has settled. The SpaceMouse's reader thread
-wakes the window through a subscription (`SpaceMouse::wakes`). The pen
-on Wayland is read by a redraw and nothing else, so its widget asks for
-a redraw every frame while it is in range and every 100 ms while it is
-away (`pen::watch`). The frame stats readout says *idle* when no frames
-are asked for, and the first frame after an idle spell is not measured
-from the last one before it.
+held, the SpaceMouse pushed or a press of it not yet taken, the pen read
+from the kernel in range with Preferences up (its readout there), a
+body's picture to ask for or not yet drawn, the shape being read for
+paint on other threads, the crash net being written, a replay or a
+recording. **A recording (`HANI_RECORD`) never idles**: it keeps a line
+for every frame, as it did when every refresh was one.
+
+What is kept for later is on a timer of the application's own, since
+iced's `time::every` is not there under the `thread-pool` feature: one
+thread for the window's life, fed each deadline as it changes
+(`app/clock.rs`), for the crash net begun, the lights kept once still,
+each lit row of Preferences going out when its own time comes, and a
+body's picture once its geometry has settled. Its subscription stays in
+place whether frames are asked for or not, so the pointer moving makes no
+threads. In a browser the timer is a timeout of the page's, which sleeps
+first. The SpaceMouse's reader thread wakes the window through a
+subscription (`SpaceMouse::wakes`), as does the kernel's pen reader while
+Preferences shows its readout (`Tablet::wakes`); each listens before the
+window asks whether it wants frames, so that an event in between is not
+lost.
+
+The pen on Wayland is read by a redraw and nothing else (a window that
+asks the compositor for the pen is sent no mouse for it), so its widget
+asks for the redraws it needs (`pen::watch_at`): every frame for half a
+second after the pen does something, every 100 ms while it is still or
+away, every 100 ms for five seconds after the compositor is asked while
+its tablets may not be listed yet, and once a second after that where
+none is. A move by less than half a pixel with nothing else changed is
+the tablet's tremor and is handed on as nothing. The frame stats readout
+says *idle* when no frames are asked for, the worst of the last second
+is emptied, and the first frame after an idle spell is not measured from
+the last one before it.
+
+**A pen in range, in the same kind of model** (`pen::costs`, a second
+at 60 Hz, the pen come into range a second before; "before" is the rules
+of `b4b2f9e`, the first form of this change):
+
+| A pen in range for a second | Views built | Redraws drawn |
+|---|---|---|
+| Still, before | 0 | 60 |
+| Still, now | 0 | 10 |
+| Trembling by a tenth of a pixel, before | 60 | 60 |
+| Trembling by a tenth of a pixel, now | 0 | 10 |
 
 **Counted, in a model of the event loop.** One second of a 60 Hz display
 with the window idle, stepped as `iced_winit` steps it: a redraw drawn
@@ -1402,16 +1431,20 @@ comparisons and a lock a body), which the replay's phases do not see.
    for a minute, with `nvidia-smi --query-gpu=utilization.gpu,power.draw
    --format=csv -l 1` beside it; on this branch and on `main` before it.
    Before, the card is busy at the display's rate; after, it should be at
-   its idle figure. *Frame stats* (View) should say *idle*. With a tablet
-   plugged in under Wayland there are ten redraws a second while the pen
-   is away; with the tablet unplugged, none.
+   its idle figure. *Frame stats* (View) should say *idle*. Under Wayland
+   with a tablet plugged in there are ten redraws a second while the pen
+   is away or resting in range, and one a second with no tablet listed.
+   Lay the pen on the tablet, in range, and watch the card too: it should
+   be near idle, not busy at the display's rate.
 2. Nothing that moves should freeze. By hand: a stroke held still with
    the airbrush (it builds); a finger held still on a touch screen (it
    becomes a stroke); a click on the cube (the view flies and lands);
    Explode and back; the SpaceMouse pushed from rest, and a button of it
    pressed from rest (with Preferences up, its row lights and goes out);
    the pen brought to the window from rest, hovered (the ring follows)
-   and pressed; a paint stroke with a wash or a drybrush on a large model
+   and pressed, and the pen reached for first thing after the
+   application starts, before any mouse or key; with Preferences up and
+   the pen read from the kernel (X11), its pressure readout live; a paint stroke with a wash or a drybrush on a large model
    (its stamps are laid as the shape is read, with the hand still); a
    body's picture in the list after a stroke (it comes a moment after);
    a lighting slider moved and let go (kept in `lighting.conf` half a

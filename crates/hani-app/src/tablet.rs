@@ -182,6 +182,12 @@ struct Shared {
     /// How many buttons of their own the compositor says those tablets have,
     /// over every pad. See `pen/buttons.rs`.
     pad_buttons: AtomicU32,
+    /// Whether the window wants to hear of the pen from the reader thread:
+    /// it draws nothing, and Preferences shows the pen's readout. See
+    /// [`Tablet::wakes`].
+    listening: AtomicBool,
+    /// Where to say so.
+    waker: Mutex<Option<iced::futures::channel::mpsc::Sender<()>>>,
 }
 
 impl Shared {
@@ -204,6 +210,30 @@ impl Shared {
             seat_live: AtomicBool::new(false),
             seat_devices: Mutex::new(Vec::new()),
             pad_buttons: AtomicU32::new(0),
+            listening: AtomicBool::new(false),
+            waker: Mutex::new(None),
+        }
+    }
+
+    /// Say the pen changed, to a window that is listening: the kernel
+    /// reader's, and not the compositor's, which comes as messages already.
+    /// The fence pairs with [`Tablet::listen`]'s: either the window, about
+    /// to stop asking for frames, sees what changed, or this sees it
+    /// listening.
+    fn wake(&self) {
+        if self.seat_live.load(Ordering::Relaxed) {
+            return;
+        }
+        std::sync::atomic::fence(Ordering::SeqCst);
+        if !self.listening.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut waker = self.waker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(sender) = waker.as_mut()
+            && let Err(refused) = sender.try_send(())
+            && refused.is_disconnected()
+        {
+            *waker = None;
         }
     }
 
@@ -221,6 +251,7 @@ impl Shared {
     fn touch(&self) {
         self.last_event_ms.store(self.now_ms(), Ordering::Relaxed);
         self.seen.store(true, Ordering::Relaxed);
+        self.wake();
     }
 
     /// Record that the reading pipe could not be set up. Kept rather than
@@ -304,6 +335,23 @@ impl Shared {
     }
 }
 
+/// The reader's state, as a subscription knows it: by which it is.
+struct Waking(Arc<Shared>);
+
+impl std::hash::Hash for Waking {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (Arc::as_ptr(&self.0) as usize).hash(state);
+    }
+}
+
+impl Waking {
+    fn listen(&self) -> iced::futures::channel::mpsc::Receiver<()> {
+        let (sender, receiver) = iced::futures::channel::mpsc::channel(1);
+        *self.0.waker.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+        receiver
+    }
+}
+
 /// Watches for tablets and tracks the current pen pressure.
 ///
 /// Cheap to clone: everything lives behind an `Arc` shared with the reader
@@ -331,6 +379,30 @@ impl Tablet {
 
     pub fn state(&self) -> PenState {
         self.shared.state()
+    }
+
+    /// Whether the pen is the kernel reader's to report, and not the
+    /// compositor's: its readout changes on another thread, which says
+    /// nothing to the window but through [`Tablet::wakes`].
+    pub fn read_from_the_kernel(&self) -> bool {
+        !self.shared.seat_live.load(Ordering::Relaxed)
+    }
+
+    /// Whether the window wants to hear of the pen from the reader thread.
+    /// Set before the window asks itself whether it wants frames, which
+    /// reads the pen: the fence pairs with the reader's, so a change in
+    /// between is either seen by that question or heard as a wake.
+    pub fn listen(&self, listening: bool) {
+        self.shared.listening.store(listening, Ordering::Relaxed);
+        std::sync::atomic::fence(Ordering::SeqCst);
+    }
+
+    /// One `()` each time the kernel reader hears the pen while the window
+    /// is listening: what keeps the readout in Preferences live on a window
+    /// that asks for no frames (issue 50). In place for the window's life,
+    /// so that no change is lost in a gap between one listener and the next.
+    pub fn wakes(&self) -> iced::Subscription<()> {
+        iced::Subscription::run_with(Waking(Arc::clone(&self.shared)), Waking::listen)
     }
 
     /// The pen as the compositor has just said it is. See `pen.rs`.

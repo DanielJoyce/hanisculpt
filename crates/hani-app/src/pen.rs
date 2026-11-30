@@ -48,6 +48,7 @@
 //! Windows and macOS, which keep the readers they had. A browser.
 
 use std::cell::RefCell;
+use std::time::Duration;
 
 use glam::Vec2;
 use iced::mouse;
@@ -404,34 +405,87 @@ struct Port {
     for_base: Option<Vec<Step>>,
     /// The redraw the pen was last asked at. See [`first_pass`].
     asked_at: Option<iced::time::Instant>,
+    /// When the compositor was asked for the pen. See [`watch_at`].
+    attached: Option<iced::time::Instant>,
+    /// When the pen last did something that was handed on. See
+    /// [`watch_at`].
+    stirred: Option<iced::time::Instant>,
+    /// The last step handed on, which a move is told from a tremor by.
+    handed: Option<PenInput>,
+    /// A seat in a test, with a tablet listed or not.
+    #[cfg(test)]
+    seat_for_tests: Option<bool>,
+    /// The rules of before the review of pull request 259 (in range, every
+    /// frame; no tremor let go by), for the test that measures the two.
+    #[cfg(test)]
+    as_before: bool,
 }
 
 thread_local! {
     static PORT: RefCell<Port> = RefCell::default();
 }
 
-/// How long the pen may wait to be read while it is away from the window
-/// and the window draws nothing else. What it says waits on the
-/// connection, and nothing of it is lost by waiting: a pen brought into
-/// range is a tenth of a second late at most in being seen, and its first
-/// steps are handed on in order when it is.
-pub const WATCH: std::time::Duration = std::time::Duration::from_millis(100);
+/// How long after the pen last did something it is read every frame. A pen
+/// moving, pressing or leaving does something every few milliseconds; one
+/// laid on the tablet, or held still over it, stays in range and does
+/// nothing, and is then read every [`WATCH`] and not at the display's rate.
+pub const BUSY: Duration = Duration::from_millis(500);
+
+/// How long the pen may wait to be read while it is still or away and a
+/// tablet is listed. What it says waits on the connection, and nothing of
+/// it is lost by waiting: a pen brought into range, or moved from rest, is
+/// a tenth of a second late at most in being seen, and its first steps are
+/// handed on in order when it is.
+pub const WATCH: Duration = Duration::from_millis(100);
+
+/// How long after the compositor is asked for the pen its tablets are
+/// looked for every [`WATCH`]. The listing takes two round trips to come
+/// (the globals, then the tablet seat's tablets), each read by a redraw of
+/// its own, and the window may have drawn its last before then.
+pub const SETTLING: Duration = Duration::from_secs(5);
+
+/// How often a seat with no tablet listed is read once [`SETTLING`] is
+/// over: what sees a tablet plugged in while nothing moves.
+pub const SEAT_WATCH: Duration = Duration::from_secs(1);
+
+/// A move of the pen by less than this, in the window's own pixels, with
+/// nothing else about it changed, is the tablet's own tremor and is handed
+/// on as nothing: a pen held still over a tablet reports a stream of them.
+const TREMOR_PX: f32 = 0.5;
+
+/// And a change of pressure, or of lean, by less than these.
+const TREMOR_PRESSURE: f32 = 1.0 / 512.0;
+const TREMOR_TILT: f32 = 1.0 / 256.0;
 
 /// How often the pen is to be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Watch {
-    /// There is no pen to read from the compositor: none asked for, none
-    /// there, or the connection failed. The pen is then a mouse, or read
-    /// from the kernel, and either wakes the window itself.
+    /// There is no pen to read from the compositor: none asked for, or the
+    /// connection failed. The pen is then a mouse, or read from the
+    /// kernel, and either wakes the window itself.
     Not,
-    /// Every [`WATCH`]: there is a tablet, and the pen is away.
-    Slowly,
-    /// Every frame: the pen is in range, or something it said is not yet
-    /// handed on.
+    /// Once in so long: the pen still or away ([`WATCH`]), or a seat with no
+    /// tablet listed ([`WATCH`] while it settles, [`SEAT_WATCH`] after).
+    Every(Duration),
+    /// Every frame: the pen did something less than [`BUSY`] ago, or
+    /// something it said is not yet read.
     EveryFrame,
 }
 
-/// How often the pen is to be read now.
+/// What [`watch_for`] decides by.
+#[derive(Debug, Clone, Copy)]
+struct Seen {
+    /// The compositor lists a tablet.
+    tablets: bool,
+    /// Since the compositor was asked for the pen.
+    since_attached: Duration,
+    /// Since the pen last did something that was handed on, if it has.
+    since_stirred: Option<Duration>,
+    /// Something it said is not yet read.
+    unread: bool,
+}
+
+/// How often the pen is to be read, at the redraw `now`.
 ///
 /// **Why the pen asks for redraws of its own** (issue 50). The compositor's
 /// news of the pen waits on the window's connection until something reads
@@ -439,25 +493,74 @@ pub enum Watch {
 /// every display refresh was a frame that was always soon. Now a window
 /// with nothing moving draws nothing, and a pen brought to it says nothing
 /// iced hears: no mouse is sent for a pen to a window that asked for the
-/// pen. So the pen's widget asks for the redraws it needs itself.
-pub fn watch() -> Watch {
+/// pen. So the pen's widget asks for the redraws it needs itself, and no
+/// more than it needs.
+pub fn watch_at(now: iced::time::Instant) -> Watch {
     PORT.with_borrow(|port| {
+        let Some(attached) = port.attached else {
+            return Watch::Not;
+        };
         #[cfg(target_os = "linux")]
-        let tablets = port.seat.as_ref().is_some_and(seat::Seat::has_tablets);
+        let (open, tablets) = match &port.seat {
+            Some(seat) => (seat.is_open(), seat.has_tablets()),
+            None => (false, false),
+        };
         #[cfg(not(target_os = "linux"))]
-        let tablets = false;
-        watch_for(tablets, port.at.is_some(), !port.raw.is_empty())
+        let (open, tablets) = (false, false);
+        #[cfg(test)]
+        let (open, tablets) = match port.seat_for_tests {
+            Some(listed) => (true, listed),
+            None => (open, tablets),
+        };
+        if !open {
+            return Watch::Not;
+        }
+        #[cfg(test)]
+        if port.as_before {
+            return if !tablets {
+                Watch::Not
+            } else if port.at.is_some() || !port.raw.is_empty() {
+                Watch::EveryFrame
+            } else {
+                Watch::Every(WATCH)
+            };
+        }
+        watch_for(Seen {
+            tablets,
+            since_attached: now.saturating_duration_since(attached),
+            since_stirred: port.stirred.map(|at| now.saturating_duration_since(at)),
+            unread: !port.raw.is_empty(),
+        })
     })
 }
 
-/// [`watch`], from whether the compositor has said there is a tablet,
-/// whether the pen is in range, and whether something it said is unread.
-fn watch_for(tablets: bool, in_range: bool, unread: bool) -> Watch {
-    match (tablets, in_range || unread) {
-        (false, _) => Watch::Not,
-        (true, true) => Watch::EveryFrame,
-        (true, false) => Watch::Slowly,
+/// [`watch_at`], from what is seen of the seat and the pen.
+fn watch_for(seen: Seen) -> Watch {
+    if seen.unread || seen.since_stirred.is_some_and(|since| since < BUSY) {
+        Watch::EveryFrame
+    } else if seen.tablets || seen.since_attached < SETTLING {
+        Watch::Every(WATCH)
+    } else {
+        Watch::Every(SEAT_WATCH)
     }
+}
+
+/// Whether `step` is the tablet's tremor after `before`: a move by less
+/// than [`TREMOR_PX`] with nothing else about the pen changed.
+fn is_tremor(before: Option<&PenInput>, step: &PenInput) -> bool {
+    let Some(before) = before else {
+        return false;
+    };
+    let (Some(was), Some(is)) = (before.at, step.at) else {
+        return false;
+    };
+    let (old, new) = (before.state, step.state);
+    step.action == Action::Moved
+        && was.distance(is) < TREMOR_PX
+        && (old.pressure - new.pressure).abs() < TREMOR_PRESSURE
+        && old.tilt.distance(new.tilt) < TREMOR_TILT
+        && old.eraser == new.eraser
+        && old.in_proximity == new.in_proximity
 }
 
 /// Begin asking the compositor for the pen, once there is a window.
@@ -474,15 +577,17 @@ pub fn attach(window: &dyn iced::window::Window, tablet: &crate::tablet::Tablet)
             Ok(seat) => {
                 log::info!("pen: asking the compositor for the tablet");
                 port.seat = Some(seat);
+                port.attached = Some(iced::time::Instant::now());
             }
             Err(why) => log::info!("pen: not from the compositor ({why}), from the kernel"),
         }
     });
 }
 
-/// What the pen has done since this was last asked, as steps, its buttons
-/// made as `routing` says.
-fn pump(routing: Routing) -> Vec<PenInput> {
+/// What the pen has done since this was last asked, at the redraw `now`,
+/// as steps, its buttons made as `routing` says. A tremor is let go by
+/// ([`is_tremor`]), so that a pen held still in range wakes nothing.
+fn pump(routing: Routing, now: iced::time::Instant) -> Vec<PenInput> {
     PORT.with_borrow_mut(|port| {
         let Port { translator, raw, .. } = port;
         #[cfg(target_os = "linux")]
@@ -490,9 +595,24 @@ fn pump(routing: Routing) -> Vec<PenInput> {
             seat.pump(raw);
         }
         translator.route(routing);
-        let mut steps = Vec::new();
-        for said in raw.drain(..) {
-            translator.take(said, &mut steps);
+        let mut said = Vec::new();
+        for raw in raw.drain(..) {
+            translator.take(raw, &mut said);
+        }
+        #[cfg(test)]
+        let still = !port.as_before;
+        #[cfg(not(test))]
+        let still = true;
+        let mut steps = Vec::with_capacity(said.len());
+        for step in said {
+            if still && is_tremor(port.handed.as_ref(), &step) {
+                continue;
+            }
+            port.handed = Some(step);
+            steps.push(step);
+        }
+        if !steps.is_empty() {
+            port.stirred = Some(now);
         }
         // A button that is not a mouse's moves no pointer: a tablet's,
         // pressed with the pen away and the mouse in hand, must not take the
@@ -552,7 +672,7 @@ fn steps_for_base(at: iced::time::Instant, routing: Routing) -> Vec<Step> {
     if !first_pass(at) {
         return Vec::new();
     }
-    pump(routing)
+    pump(routing, at)
         .into_iter()
         .map(|input| Step { input, heard: false, captured: false, over: false })
         .collect()
@@ -1025,19 +1145,162 @@ mod tests {
         }
     }
 
-    /// The pen is read every frame in range, a few times a second away,
-    /// and not at all where the compositor has no tablet to say of: a
-    /// window drawing nothing would otherwise never hear a pen brought to
-    /// it (issue 50). A pen with no compositor behind it in this test, so
+    fn seen(tablets: bool, attached_ms: u64, stirred_ms: Option<u64>) -> Seen {
+        Seen {
+            tablets,
+            since_attached: Duration::from_millis(attached_ms),
+            since_stirred: stirred_ms.map(Duration::from_millis),
+            unread: false,
+        }
+    }
+
+    /// The pen is read every frame for a moment after it does something,
+    /// and then every tenth of a second, however long it stays in range
+    /// (issue 50, and the review of pull request 259: a pen laid on the
+    /// tablet stays in range). With no compositor behind it in this test,
     /// the whole of it is the decision; the redraws it asks for are
     /// `layer`'s and want a compositor to see.
     #[test]
-    fn the_pen_is_watched_by_how_near_it_is() {
-        assert_eq!(watch_for(false, true, true), Watch::Not);
-        assert_eq!(watch_for(true, false, false), Watch::Slowly);
-        assert_eq!(watch_for(true, true, false), Watch::EveryFrame);
-        assert_eq!(watch_for(true, false, true), Watch::EveryFrame);
-        assert_eq!(watch(), Watch::Not, "a pen with no seat is watched");
-        assert!(WATCH <= std::time::Duration::from_millis(100));
+    fn the_pen_is_read_every_frame_only_while_it_does_something() {
+        assert_eq!(watch_for(seen(true, 60_000, Some(0))), Watch::EveryFrame);
+        assert_eq!(watch_for(seen(true, 60_000, Some(499))), Watch::EveryFrame);
+        assert_eq!(watch_for(seen(true, 60_000, Some(500))), Watch::Every(WATCH));
+        assert_eq!(watch_for(seen(true, 60_000, None)), Watch::Every(WATCH));
+        let unread = Seen { unread: true, ..seen(true, 60_000, None) };
+        assert_eq!(watch_for(unread), Watch::EveryFrame);
+        PORT.with_borrow_mut(|port| *port = Port::default());
+        assert_eq!(watch_at(iced::time::Instant::now()), Watch::Not, "no seat, and watched");
+        assert!(WATCH <= Duration::from_millis(100));
+    }
+
+    /// A seat whose tablets are not listed yet is read every tenth of a
+    /// second for a while, and then once a second for as long as it is
+    /// there: the listing comes over two round trips, each read by a
+    /// redraw, and a window that had drawn its last before then would
+    /// never have heard of the tablet, nor of a pen on it.
+    #[test]
+    fn a_seat_whose_tablets_come_late_is_still_read() {
+        assert_eq!(watch_for(seen(false, 0, None)), Watch::Every(WATCH));
+        assert_eq!(watch_for(seen(false, 4_900, None)), Watch::Every(WATCH));
+        assert_eq!(watch_for(seen(false, 5_000, None)), Watch::Every(SEAT_WATCH));
+        assert_eq!(watch_for(seen(false, 3_600_000, None)), Watch::Every(SEAT_WATCH));
+        // Listed at last, seven seconds in: read as any tablet's pen is.
+        assert_eq!(watch_for(seen(true, 7_000, None)), Watch::Every(WATCH));
+        // And through the port: attached, nothing listed, not left alone.
+        let now = iced::time::Instant::now();
+        PORT.with_borrow_mut(|port| {
+            *port = Port::default();
+            port.attached = Some(now);
+            port.seat_for_tests = Some(false);
+        });
+        assert_eq!(watch_at(now), Watch::Every(WATCH));
+        assert_eq!(watch_at(now + Duration::from_secs(6)), Watch::Every(SEAT_WATCH));
+        PORT.with_borrow_mut(|port| *port = Port::default());
+    }
+
+    /// A move by less than half a pixel with nothing else changed is the
+    /// tablet's tremor and is handed on as nothing; a real move, a change
+    /// of pressure or lean, or a press, is handed on.
+    #[test]
+    fn a_tremor_is_handed_on_as_nothing() {
+        let at = |x: f32, pressure: f32, tilt: f32| PenInput {
+            state: PenState {
+                in_proximity: true,
+                pressure,
+                eraser: false,
+                tilt: Vec2::new(tilt, 0.0),
+            },
+            at: Some(Vec2::new(x, 50.0)),
+            action: Action::Moved,
+        };
+        let before = at(100.0, 0.3, 0.1);
+        assert!(!is_tremor(None, &before));
+        assert!(is_tremor(Some(&before), &at(100.1, 0.3, 0.1)));
+        assert!(is_tremor(Some(&before), &at(100.4, 0.301, 0.1)));
+        assert!(!is_tremor(Some(&before), &at(100.6, 0.3, 0.1)), "half a pixel is a move");
+        assert!(!is_tremor(Some(&before), &at(100.0, 0.31, 0.1)), "a press harder is not");
+        assert!(!is_tremor(Some(&before), &at(100.0, 0.3, 0.12)), "a lean is not");
+        let pressed = PenInput { action: Action::Pressed(mouse::Button::Left), ..before };
+        assert!(!is_tremor(Some(&before), &pressed), "a press is not");
+    }
+}
+
+/// What a pen in range costs the window, in a model of `iced_winit`'s loop:
+/// at each refresh of a 60 Hz display, a redraw drawn when one was asked
+/// for, the pen read in it (`layer`), a message for what it handed on
+/// (iced then builds the interface and asks for the next redraw), and the
+/// redraw the layer asks for. Counted over the second second, the pen having
+/// come into range at the start of the first. Needs debug assertions, as
+/// [`say`] does.
+#[cfg(all(test, debug_assertions))]
+mod costs {
+    use super::*;
+
+    fn pose(x: f32) -> Raw {
+        Raw::Pose { at: Vec2::new(x, 100.0), pressure: Some(0.0), tilt: None }
+    }
+
+    /// Views built and redraws drawn in the second second, with the pen
+    /// still (`tremor` 0) or trembling by `tremor` pixels a report, under
+    /// the rules of before or of now.
+    fn a_second_in_range(tremor: f32, as_before: bool) -> (usize, usize) {
+        forget();
+        let start = iced::time::Instant::now();
+        PORT.with_borrow_mut(|port| {
+            port.attached = Some(start);
+            port.seat_for_tests = Some(true);
+            port.as_before = as_before;
+        });
+        let frame = Duration::from_micros(16_667);
+        say(Raw::In { eraser: false });
+        say(pose(100.0));
+        say(Raw::Frame);
+        let (mut views, mut redraws) = (0, 0);
+        let mut next = Some(start);
+        for refresh in 0..120u32 {
+            let now = start + frame * refresh;
+            // The compositor says a pose a refresh while the pen trembles,
+            // and nothing while it is still.
+            if refresh > 0 && tremor > 0.0 {
+                say(pose(100.0 + tremor * (refresh % 2) as f32));
+                say(Raw::Frame);
+            }
+            if next.is_none_or(|due| due > now) {
+                continue;
+            }
+            let counted = refresh >= 60;
+            redraws += usize::from(counted);
+            let handed = !pump(Routing::default(), now).is_empty();
+            views += usize::from(counted && handed);
+            next = match watch_at(now) {
+                Watch::EveryFrame => Some(now + frame),
+                Watch::Every(wait) => Some(now + wait),
+                Watch::Not => None,
+            };
+            if handed {
+                next = Some(now + frame);
+            }
+        }
+        forget();
+        (views, redraws)
+    }
+
+    /// The review of pull request 259 found a pen resting in range redrew
+    /// the window at the display's rate for as long as it stayed there, and
+    /// a trembling one built the interface at that rate too. `--nocapture`
+    /// prints the four counts.
+    #[test]
+    fn a_pen_resting_or_trembling_in_range_costs_ten_redraws_a_second_and_no_views() {
+        for (what, tremor) in [("still", 0.0), ("trembling by a tenth of a pixel", 0.1)] {
+            let (views_before, redraws_before) = a_second_in_range(tremor, true);
+            let (views, redraws) = a_second_in_range(tremor, false);
+            println!(
+                "a pen in range, {what}, a second at 60 Hz: before {views_before} views and \
+                 {redraws_before} redraws, now {views} views and {redraws} redraws"
+            );
+            assert_eq!(views, 0, "a pen {what} built the interface");
+            assert!(redraws <= 11, "a pen {what} drew {redraws} redraws in a second");
+            assert!(redraws_before >= 59, "the rules of before were not what they were");
+        }
     }
 }

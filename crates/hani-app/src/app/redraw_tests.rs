@@ -208,6 +208,7 @@ fn a_stroke_gets_a_frame_every_refresh_and_the_readout_says_idle_after() {
     let frames = settle(&mut app);
     assert!(frames <= 2, "a stroke let go took {frames} frames to come to rest");
     assert_eq!(app.frame_rate_said(), "idle");
+    assert_eq!(app.phases.worst().interval_ms, 0.0, "the worst of the stroke is still shown");
     assert!(app.unsaved, "the stroke did nothing");
 }
 
@@ -456,18 +457,112 @@ fn the_lights_are_kept_by_the_timer_once_still() {
     assert_eq!(app.lighting_kept_at(), None, "the lights were not kept");
 }
 
-/// A row of Preferences lit by a press of the puck goes out by the timer.
+/// Rows of Preferences lit by presses of the puck go out by the timer,
+/// each when its own time comes: of two lit 400 ms apart, the first went
+/// out 400 ms late before the review of pull request 259, with the second.
 #[test]
-fn a_lit_row_goes_out_by_the_timer() {
+fn each_lit_row_goes_out_by_the_timer_when_its_time_comes() {
+    let lit = super::super::BUTTON_LIT;
     let mut app = quiet();
     update(&mut app, Message::PreferencesOpened);
     settle(&mut app);
     app.spacemouse.simulate_press(0);
     update(&mut app, Message::Frame);
-    assert!(app.puck_button_lit(0), "the press lit no row");
+    let first = Instant::now();
     settle(&mut app);
-    let due = app.next_due().expect("a lit row set no timer");
-    assert!(due > Instant::now() && due <= Instant::now() + super::super::BUTTON_LIT);
+    std::thread::sleep(Duration::from_millis(400));
+    app.spacemouse.simulate_press(1);
+    update(&mut app, Message::Frame);
+    let second = Instant::now();
+    settle(&mut app);
+    assert!(app.puck_button_lit(0) && app.puck_button_lit(1), "the presses lit no rows");
+    assert!(!asks_for_frames(&app), "lit rows asked for frames");
+    for (row, pressed) in [(0, first), (1, second)] {
+        let due = app.next_due().expect("a lit row set no timer");
+        assert!(due <= pressed + lit, "row {row} is set to go out late");
+        let mut streams = begun(&app);
+        assert!(woken_within(&mut streams, Duration::from_secs(2)), "the timer never rang");
+        drop(streams);
+        update(&mut app, Message::Wake);
+        let out = Instant::now();
+        assert!(!app.puck_button_lit(row), "row {row} is still lit");
+        assert!(
+            out.duration_since(pressed) < lit + Duration::from_millis(250),
+            "row {row} went out {:?} after it was lit",
+            out.duration_since(pressed)
+        );
+        if row == 0 {
+            assert!(app.puck_button_lit(1), "the second row went out with the first");
+        }
+        settle(&mut app);
+    }
+    assert_eq!(app.next_due(), None);
+}
+
+/// The timer is one thread for the window's life, and its subscription
+/// does not change while the pointer moves with work unsaved and frames come
+/// and go: before the review of pull request 259 each batch of messages made
+/// a thread (ten moves, ten threads). The identities are the subscription's
+/// as iced tracks them.
+#[test]
+fn moving_the_pointer_starts_no_timer_threads() {
+    use std::hash::Hasher;
+    let identities = |app: &Hani| -> std::collections::BTreeSet<u64> {
+        subscription::into_recipes(app.subscription())
+            .into_iter()
+            .map(|recipe| {
+                let mut hasher = subscription::Hasher::default();
+                recipe.hash(&mut hasher);
+                hasher.finish()
+            })
+            .collect()
+    };
+    let mut app = app_with_unsaved_work();
+    app.thumbnails = false;
+    settle(&mut app);
+    assert!(app.next_due().is_some(), "unsaved work set no timer");
+    let idle = identities(&app);
+    let mut seen = idle.clone();
+    for step in 0..10 {
+        moved(&mut app, centre_of_viewport() + Vector::new(step as f32 * 3.0, 0.0));
+        seen.extend(identities(&app));
+        let _ = asks_for_frames(&app);
+        update(&mut app, Message::Frame);
+        seen.extend(identities(&app));
+        let _ = asks_for_frames(&app);
+    }
+    assert_eq!(identities(&app), idle, "the subscription idle is not what it was");
+    assert_eq!(seen.len(), idle.len() + 1, "more came and went than the frames");
+    assert_eq!(app.timer_threads(), 1, "the timer started more than one thread");
+}
+
+/// The pen read from the kernel, with Preferences up, wakes a window that
+/// draws nothing, and its readout is drawn by frames while it is in range;
+/// with Preferences down it wakes nothing. The review of pull request 259
+/// found the readout frozen.
+#[test]
+fn the_kernel_pen_keeps_the_readout_in_preferences_live() {
+    use crate::tablet::PenState;
+    let held = PenState { in_proximity: true, pressure: 0.7, ..PenState::NONE };
+    let mut app = quiet();
+    settle(&mut app);
+    let mut streams = begun(&app);
+    app.tablet.simulate(held);
+    assert!(!woken_within(&mut streams, Duration::from_millis(100)), "woken with no readout up");
+    drop(streams);
+    app.tablet.simulate(PenState::NONE);
+    update(&mut app, Message::PreferencesOpened);
+    settle(&mut app);
+    let mut streams = begun(&app);
+    app.tablet.simulate(held);
+    assert!(woken_within(&mut streams, Duration::from_secs(2)), "the pen did not wake the window");
+    drop(streams);
+    update(&mut app, Message::Wake);
+    update(&mut app, Message::Frame);
+    assert_eq!(app.why_frames(), Some(Why::PenReadout));
+    app.tablet.simulate(PenState::NONE);
+    settle(&mut app);
+    assert!(!asks_for_frames(&app), "the pen away left the window asking");
 }
 
 /// A replayed stroke is played a frame line a frame, to its end.

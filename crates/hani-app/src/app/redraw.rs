@@ -29,14 +29,21 @@
 //!   one frame is owed after it ([`Why::Owed`]).
 //! - **A timer** set for the next thing kept for later ([`Hani::next_due`]):
 //!   the crash net, the lights kept once still, a lit row going out, a
-//!   picture of a body once its geometry has settled. A thread of its own
-//!   that sleeps until then, as iced's `time::every` does not exist under the
-//!   `thread-pool` feature this is built with.
+//!   picture of a body once its geometry has settled. One thread of the
+//!   window's own that sleeps until then (`app/clock.rs`), as iced's
+//!   `time::every` does not exist under the `thread-pool` feature this is
+//!   built with.
 //! - **The SpaceMouse**, whose reader thread is outside iced and sends the
 //!   window nothing: [`crate::spacemouse::SpaceMouse::wakes`].
+//! - **The pen read from the kernel** (X11, and where the compositor does
+//!   not give it), while Preferences shows its readout:
+//!   [`crate::tablet::Tablet::wakes`].
 //! - **The pen on Wayland**, whose news waits on the compositor's
 //!   connection until a redraw reads it: its widget asks for redraws of its
-//!   own (`crate::pen::layer`, [`crate::pen::watch`]).
+//!   own (`crate::pen::layer`, [`crate::pen::watch_at`]): every frame for
+//!   half a second after it does something, every tenth of a second while
+//!   it is still or away, and once a second where no tablet is listed. A
+//!   tremor of the pen is not something it does.
 //! - **Work on another thread that answers with a `Task`** (an import, the
 //!   worker threads measured, an update fetched, a file read): its answer
 //!   is a message. Work whose result is looked for on a frame instead is on
@@ -53,11 +60,19 @@
 //! for it to be shown, as everything on this list does. And
 //! `docs/DRIVING-THE-APP.md` says a locked session draws nothing: still so,
 //! as a locked compositor sends no redraws whatever the application asks.
+//!
+//! # What never idles
+//!
+//! A recording (`HANI_RECORD`) keeps a line for every frame, as it did when
+//! every refresh was a frame: a window recording never idles.
+
+use std::sync::Arc;
 
 use iced::Subscription;
 use web_time::Instant;
 
 use super::Hani;
+use super::clock::{self, Clock};
 use crate::message::Message;
 
 /// What this module keeps between messages.
@@ -67,6 +82,8 @@ pub(super) struct Redraw {
     owed: bool,
     /// A frame has been handled since the application started.
     framed: bool,
+    /// The timer. See `app/clock.rs`.
+    clock: Arc<Clock>,
 }
 
 /// Why the window asks for frames. Every reason there is: a thing that
@@ -104,6 +121,10 @@ pub(super) enum Why {
     /// Its reader is another thread and says nothing to the window, so it
     /// is looked at by the frame (`app/input.rs`).
     Puck,
+    /// The pen in range of a tablet read from the kernel, with Preferences
+    /// up: its readout there (pressure, lean, peak) is written by the
+    /// reader thread (`tablet.rs`), and drawn by the frame.
+    PenReadout,
     /// A picture of a body to ask for, the geometry having settled, or one
     /// asked for and not yet drawn: the viewport draws it on a frame with
     /// no uploads (`app/outliner.rs`, `SharedFrame::apply`).
@@ -122,7 +143,7 @@ pub(super) enum Why {
 
 impl Why {
     /// Every reason, cheapest to ask first.
-    pub(super) const ALL: [Why; 12] = [
+    pub(super) const ALL: [Why; 13] = [
         Why::Owed,
         Why::FirstFrame,
         Why::Gesture,
@@ -133,6 +154,7 @@ impl Why {
         Why::Replay,
         Why::Autosave,
         Why::Puck,
+        Why::PenReadout,
         Why::Thumbnail,
         Why::ShapeReading,
     ];
@@ -150,6 +172,11 @@ impl Hani {
             Why::Explode => self.explode.apart != if self.explode.on { 1.0 } else { 0.0 },
             Why::Airbrush => self.painting.airbrush.is_held(),
             Why::Puck => self.spacemouse.motion().live || self.spacemouse.presses_pending(),
+            Why::PenReadout => {
+                self.preferences
+                    && self.tablet.read_from_the_kernel()
+                    && self.tablet.state().in_proximity
+            }
             Why::Thumbnail => {
                 self.thumbnails
                     && ((self.thumbs.next_stale().is_some() && self.thumbs.settled())
@@ -182,17 +209,17 @@ impl Hani {
     /// frame looks at each of these itself.
     pub(super) fn next_due(&self) -> Option<Instant> {
         let now = Instant::now();
-        // A row lit by a press goes out by the clock. Only one still lit
-        // counts: one gone out has been drawn so already.
-        let lit = [
-            self.preferences
-                .then(|| self.puck_pressed.iter().flatten().map(|at| *at + super::BUTTON_LIT).max())
-                .flatten(),
-            self.pen_rows_lit_until(),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|at| *at > now);
+        // A row lit by a press goes out by the clock, each when its own
+        // time comes. Only one still lit counts: one gone out has been drawn
+        // so already.
+        let puck_row = self
+            .puck_pressed
+            .iter()
+            .flatten()
+            .map(|at| *at + super::BUTTON_LIT)
+            .filter(|out| self.preferences && *out > now)
+            .min();
+        let lit = [puck_row, self.next_pen_row_out(now)].into_iter().flatten();
         let settling =
             (self.thumbnails && self.thumbs.next_stale().is_some() && !self.thumbs.settled())
                 .then(|| self.thumbs.settles_at());
@@ -203,16 +230,37 @@ impl Hani {
             .min()
     }
 
-    /// Frames while they are wanted; otherwise what wakes a window that
-    /// draws nothing: the timer, and the puck.
+    /// Frames while they are wanted, and in place for the window's life
+    /// what wakes it when it draws nothing: the timer, the puck, and the pen
+    /// read from the kernel. Those three stay subscribed whether frames are
+    /// asked for or not, so that nothing about them is made again, and no
+    /// event is lost, as frames come and go.
     pub(super) fn redraw_subscription(&self) -> Subscription<Message> {
-        if self.wants_frames() {
-            return iced::window::frames().map(|_| Message::Frame);
+        // Listening first, then asking whether frames are wanted, which
+        // looks at the puck and the pen: see `SpaceMouse::listen`.
+        self.spacemouse.listen(true);
+        self.tablet.listen(self.preferences);
+        let frames = self.wants_frames();
+        if frames {
+            self.spacemouse.listen(false);
+            self.tablet.listen(false);
         }
-        let due = self.next_due().map(|due| at(due).map(|()| Message::Wake));
-        Subscription::batch(
-            due.into_iter().chain([self.spacemouse.wakes().map(|()| Message::Wake)]),
-        )
+        self.redraw.clock.set(self.next_due());
+        let mut subscriptions = vec![
+            clock::rings(&self.redraw.clock).map(|()| Message::Wake),
+            self.spacemouse.wakes().map(|()| Message::Wake),
+            self.tablet.wakes().map(|()| Message::Wake),
+        ];
+        if frames {
+            subscriptions.push(iced::window::frames().map(|_| Message::Frame));
+        }
+        Subscription::batch(subscriptions)
+    }
+
+    /// How many timer threads this window has started. See `app/clock.rs`.
+    #[cfg(test)]
+    pub(super) fn timer_threads(&self) -> usize {
+        self.redraw.clock.threads_started()
     }
 
     /// Note a message as it comes: every one but the frame is owed a frame.
@@ -231,12 +279,14 @@ impl Hani {
         self.keep_lighting_when_still();
     }
 
-    /// The frame is handled. If it is the last for now, the frame rate and
-    /// the phases' interval forget the frame before it, so that the readout
-    /// says the window is idle and the next frame, whenever it comes, is not
-    /// measured from this one.
+    /// The frame is handled, and what `update` does after every message
+    /// with it. A status line written in that is owed a frame, to be put in
+    /// the trail. If it is the last frame for now, the frame rate and the
+    /// phases forget the frames before it, so that the readout says the
+    /// window is idle and the next frame, whenever it comes, is not measured
+    /// from this one.
     pub(super) fn frame_handled(&mut self) {
-        self.redraw.owed = false;
+        self.redraw.owed = self.status != self.crumbed_status;
         self.redraw.framed = true;
         if !self.wants_frames() {
             self.perf.last_frame = None;
@@ -258,46 +308,6 @@ impl Hani {
             self.perf.worst_frame_ms()
         )
     }
-}
-
-/// One `()` at `due`, or at once if it is past.
-///
-/// A thread that sleeps until then, as iced's `time::every` is not there
-/// under the `thread-pool` feature. It wakes early and ends if the
-/// subscription is let go of first, which drops the sender it waits on, so
-/// that a timer set for a crash net two minutes away does not keep a
-/// thread for two minutes after the user came back.
-#[cfg(not(target_arch = "wasm32"))]
-fn at(due: Instant) -> Subscription<()> {
-    use iced::futures::StreamExt;
-    use std::sync::mpsc::RecvTimeoutError;
-
-    Subscription::run_with(due, |due| {
-        let due = *due;
-        let (ring, rung) = iced::futures::channel::oneshot::channel::<()>();
-        let (held, let_go) = std::sync::mpsc::channel::<()>();
-        let started = std::thread::Builder::new().name("hani-timer".to_string()).spawn(move || {
-            let wait = due.saturating_duration_since(Instant::now());
-            if let Err(RecvTimeoutError::Timeout) = let_go.recv_timeout(wait) {
-                let _ = ring.send(());
-            }
-        });
-        if let Err(why) = started {
-            log::warn!("no timer could be started, so what is due waits for a frame: {why}");
-        }
-        iced::futures::stream::once(async move {
-            let _held = held;
-            rung.await
-        })
-        .filter_map(|rung| async move { rung.ok() })
-    })
-}
-
-/// In a browser there are no threads to sleep on: iced's own clock, a
-/// quarter of a second at a time, while anything is due.
-#[cfg(target_arch = "wasm32")]
-fn at(_due: Instant) -> Subscription<()> {
-    iced::time::every(std::time::Duration::from_millis(250)).map(|_| ())
 }
 
 #[cfg(test)]

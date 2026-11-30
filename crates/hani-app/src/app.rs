@@ -128,6 +128,8 @@ mod presets;
 mod replay;
 // When the window asks for frames, and why. See `app/redraw.rs`.
 mod redraw;
+// The timer what is kept for later waits on. See `app/clock.rs`.
+mod clock;
 mod studio;
 mod swatch;
 mod workbench;
@@ -2824,6 +2826,7 @@ impl Hani {
         if self.gizmo.is_some() && !keeps_the_gizmo_armed(&message) {
             self.disarm_gizmo(true);
         }
+        let framed = matches!(message, Message::Frame);
         let task = self.dispatch(message);
         // An insert put away is done with the shape it placed. See
         // `app/placed.rs`.
@@ -2854,6 +2857,11 @@ impl Hani {
         {
             self.status = why;
             self.tool = Tool::Sculpt;
+        }
+        // Whether another frame is asked for, decided after all of the
+        // above, which can write the status line. See `app/redraw.rs`.
+        if framed {
+            self.frame_handled();
         }
         task
     }
@@ -2933,8 +2941,6 @@ impl Hani {
                     self.ask_for_the_pen(),
                     self.replay_frame(),
                 ]);
-                // Whether another is asked for. See `app/redraw.rs`.
-                self.frame_handled();
                 return tasks;
             }
             Message::BrushKindChanged(kind) => {

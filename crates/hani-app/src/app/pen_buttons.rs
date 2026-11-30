@@ -153,13 +153,20 @@ impl Hani {
         }
     }
 
-    /// When the last row lit by a press, and not held, goes out: when a
-    /// window drawing nothing must draw again (`app/redraw.rs`).
-    pub(super) fn pen_rows_lit_until(&self) -> Option<Instant> {
+    /// When the next row lit by a press, and still lit at `now`, goes out:
+    /// when a window drawing nothing must draw again (`app/redraw.rs`). The
+    /// earliest of those still to come, and not the latest: two rows lit
+    /// apart go out apart (the review of pull request 259).
+    pub(super) fn next_pen_row_out(&self, now: Instant) -> Option<Instant> {
         if !self.preferences {
             return None;
         }
-        self.pen_buttons.tried.iter().map(|(_, at)| *at + super::BUTTON_LIT).max()
+        self.pen_buttons
+            .tried
+            .iter()
+            .map(|(_, at)| *at + super::BUTTON_LIT)
+            .filter(|out| *out > now)
+            .min()
     }
 
     /// Whether a button's row in Preferences is lit: it is held there, or

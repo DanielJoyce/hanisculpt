@@ -442,8 +442,11 @@ struct Shared {
     started: Instant,
     devices: Mutex<Vec<PuckDevice>>,
     permission_denied: AtomicBool,
-    /// Where to say the puck was touched, while the window draws nothing and
-    /// so does not look. See [`SpaceMouse::wakes`].
+    /// Whether the window draws nothing, and so does not look at the puck.
+    /// See [`SpaceMouse::listen`].
+    listening: AtomicBool,
+    /// Where to say the puck was touched, while it does not look. See
+    /// [`SpaceMouse::wakes`].
     waker: Mutex<Option<iced::futures::channel::mpsc::Sender<()>>>,
 }
 
@@ -462,6 +465,7 @@ impl Shared {
             started: Instant::now(),
             devices: Mutex::new(Vec::new()),
             permission_denied: AtomicBool::new(false),
+            listening: AtomicBool::new(false),
             waker: Mutex::new(None),
         }
     }
@@ -473,6 +477,12 @@ impl Shared {
     /// from then on.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn wake(&self) {
+        // Pairs with `SpaceMouse::listen`'s: either the window, about to
+        // stop asking for frames, sees this event, or this sees it listening.
+        std::sync::atomic::fence(Ordering::SeqCst);
+        if !self.listening.load(Ordering::Relaxed) {
+            return;
+        }
         let mut waker = self.waker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(sender) = waker.as_mut()
             && let Err(refused) = sender.try_send(())
@@ -643,10 +653,22 @@ impl SpaceMouse {
         self.shared.press_counts() != self.acknowledged
     }
 
-    /// One `()` each time the puck is touched, for as long as this is
-    /// subscribed to: what wakes a window that asks for no frames, and so
-    /// does not look at the puck (issue 50). Subscribed to only while the
-    /// window draws nothing; drawing, it looks every frame.
+    /// Whether the window draws nothing, and so wants to be told of the
+    /// puck. Set before the window asks itself whether it wants frames,
+    /// which looks at the puck: the fence pairs with the reader's, so an
+    /// event in between is either seen by that question or heard as a wake.
+    /// The review of pull request 259 found the gap this closes, between a
+    /// frame deciding to stop and a new listener being put in place.
+    pub fn listen(&self, listening: bool) {
+        self.shared.listening.store(listening, Ordering::Relaxed);
+        std::sync::atomic::fence(Ordering::SeqCst);
+    }
+
+    /// One `()` each time the puck is touched while the window listens
+    /// ([`SpaceMouse::listen`]): what wakes a window that asks for no
+    /// frames, and so does not look at the puck (issue 50). In place for
+    /// the window's life, so that there is no gap between one listener and
+    /// the next.
     pub fn wakes(&self) -> iced::Subscription<()> {
         iced::Subscription::run_with(Waking(Arc::clone(&self.shared)), Waking::listen)
     }
