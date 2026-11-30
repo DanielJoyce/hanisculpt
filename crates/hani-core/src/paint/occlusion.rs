@@ -154,22 +154,14 @@ impl Volume {
     }
 
     /// What a ball of `radius_mm` finds at the point of the surface `voxel`
-    /// answers for: one step down the field's gradient from it, as every
-    /// voxel of the band through one point answers alike.
+    /// answers for: one step down the field's gradient from it
+    /// ([`crate::surface::foot`], as the stamps take it), as every voxel of
+    /// the band through one point answers alike.
     pub fn rolled_at(&self, relief: &Relief, voxel: IVec3, radius_mm: f32) -> Rolled {
-        let sample = |at: IVec3| self.sample_voxel(at);
-        let distance = sample(voxel);
-        let normal = Vec3::new(
-            sample(voxel + IVec3::X) - sample(voxel - IVec3::X),
-            sample(voxel + IVec3::Y) - sample(voxel - IVec3::Y),
-            sample(voxel + IVec3::Z) - sample(voxel - IVec3::Z),
-        )
-        .normalize_or_zero();
-        if normal == Vec3::ZERO {
+        let Some(foot) = crate::surface::foot(|at| self.sample_voxel(at), voxel) else {
             return Rolled::default();
-        }
-        let on_surface = (voxel.as_vec3() - normal * distance) * self.voxel_size();
-        relief.rolled(on_surface, radius_mm)
+        };
+        relief.rolled(foot.at * self.voxel_size(), radius_mm)
     }
 
     /// How much of a crease the surface is at `voxel`, -1 for a full edge

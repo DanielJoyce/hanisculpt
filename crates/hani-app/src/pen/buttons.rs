@@ -101,8 +101,9 @@ impl PenButton {
 /// What a button of the pen or the tablet does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PenAction {
-    /// The right mouse button: turns the view, or opens the tool's menu on
-    /// a click.
+    /// The right mouse button: turns the view. (It opened the tool's menu on a
+    /// click until issue 240: that is Space's now, and [`PenAction::Menu`]
+    /// for a button of the pen.)
     Right,
     /// The middle mouse button: turns the view.
     Middle,
@@ -114,11 +115,13 @@ pub enum PenAction {
     /// Every stroke carves, erases paint or unmasks while it is held, as with
     /// Ctrl or Alt held.
     Invert,
+    /// The tool's card, at the pen, as Space opens it at the pointer.
+    Menu,
 }
 
 impl PenAction {
     /// The list a row chooses from, in the order it is shown.
-    pub const ALL: [PenAction; 10] = [
+    pub const ALL: [PenAction; 11] = [
         PenAction::Right,
         PenAction::Middle,
         PenAction::Run(ButtonAction::None),
@@ -129,6 +132,7 @@ impl PenAction {
         PenAction::Run(ButtonAction::ToggleSymmetry),
         PenAction::Smooth,
         PenAction::Invert,
+        PenAction::Menu,
     ];
 
     /// Nothing at all.
@@ -141,6 +145,7 @@ impl PenAction {
             PenAction::Run(action) => action.key(),
             PenAction::Smooth => "smooth",
             PenAction::Invert => "invert",
+            PenAction::Menu => "menu",
         }
     }
 
@@ -151,6 +156,7 @@ impl PenAction {
             PenAction::Run(action) => action.label(),
             PenAction::Smooth => "Smooth while held",
             PenAction::Invert => "Carve or erase while held",
+            PenAction::Menu => "The tool's menu",
         }
     }
 

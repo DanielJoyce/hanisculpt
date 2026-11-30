@@ -108,8 +108,10 @@ moving to a point over the model and confirming the ring is where you aimed.
 ## Controls worth knowing before you script anything
 
 - **Left** press picks a gizmo handle, or sculpts.
-- **Middle or right drag** orbits; **shift** with them pans. Right *click*
-  opens the brush menu, so use middle for orbiting.
+- **Middle or right drag** orbits; **shift** with them pans. **Space**
+  (`key space`, with the pointer over the model) opens the brush menu at the
+  pointer; a right *click* opens nothing now (a right click on the cube opens
+  the cube's menu).
 - **Wheel** zooms about the surface under the cursor.
 - `w` arms the transform gizmo, `1`-`8` pick a brush, `x`/`y`/`z` toggle a
   mirror plane, `m` masks, `esc` cancels a live drag, `ctrl+z` undoes.

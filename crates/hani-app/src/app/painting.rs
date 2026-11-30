@@ -20,7 +20,7 @@ use hani_core::paint::field::Rgba;
 use hani_core::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment, laid};
 use hani_core::paint::touch::Coat;
 use hani_core::{Brush, BrushDirection, Stamp};
-use iced::widget::{button, checkbox, column, container, row, text};
+use iced::widget::{button, checkbox, column, row, text};
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
@@ -453,39 +453,36 @@ impl Hani {
         // On a Varnish layer a stroke lays the varnish's finish and not
         // this colour: what is in hand says so (issue 240, found in review).
         let varnish = self.lays_a_finish().then_some(painting.coats.varnish);
-        let swatch: Element<'_, Message> = match varnish {
-            Some(finish) => iced::widget::image(super::paint_preview::of_paint(
-                colour,
-                crate::paint_index::Kind::Varnish,
-                false,
-                finish,
-                18,
-                painting.pooling,
-            ))
-            .width(28)
-            .height(18)
-            .into(),
-            None => container(text(""))
-                .width(28)
-                .height(18)
-                .style(theme::swatch(swatch_colour(colour)))
-                .into(),
+        let new_paint_tip = if varnish.is_some() {
+            "Varnish in hand, on a Varnish layer; New paint from the colour"
+        } else {
+            "New paint from this colour"
         };
+        // The same component as every icon in a button; a varnish's picture
+        // is made at the pixels the screen has.
+        let swatch_button = match varnish {
+            Some(finish) => crate::ui::picture_button(
+                super::paint_preview::of_paint(
+                    colour,
+                    crate::paint_index::Kind::Varnish,
+                    false,
+                    finish,
+                    self.picture_pixels(18),
+                    painting.pooling,
+                ),
+                28.0,
+                18.0,
+                new_paint_tip,
+            ),
+            None => crate::ui::swatch_button(swatch_colour(colour), 28.0, 18.0, new_paint_tip),
+        }
+        .fitted(2.0)
+        .on_press(Message::Designer(crate::message::DesignerMessage::New));
         // The button is as wide as the row will let it be and no wider: at
         // its own width, beside three three-digit numbers, its label broke
         // onto a second line. Seen on a screen.
         let in_hand = row![
-            crate::ui::tip(
-                button(swatch)
-                    .padding(2)
-                    .style(theme::tool_button)
-                    .on_press(Message::Designer(crate::message::DesignerMessage::New)),
-                if varnish.is_some() {
-                    "Varnish in hand, on a Varnish layer; New paint from the colour"
-                } else {
-                    "New paint from this colour"
-                },
-            ),
+            swatch_button,
             reading(match varnish {
                 Some(finish) => format!("{} varnish", finish.label()),
                 None => format!("{:3} {:3} {:3}", colour[0], colour[1], colour[2]),

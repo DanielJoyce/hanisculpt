@@ -1272,66 +1272,41 @@ The charts drawn on the final tree match round two's to the pixel
 (`balls`, `flats`, `folds` and `thin`: 0 pixels differ, by ImageMagick's
 `compare -metric AE`).
 
-#### High ground: the top read beside the convexity (2026-11-30, issue 240)
+### The catch preview drawn from the mesher (2026-11-30, issue 240)
 
-A drybrush and a sponge now read how much of a top a point is as well as
-how convex it is (`far_field::top_of`, `PAINT-RACK.md`, "After use: high
-ground"). It is worked out with the convexity, at every node near the
-surface: four lines across the tangent plane, two sides, four rings, 32
-reads of the closed surface a node where the convexity takes 7; the rings
-reach the brush's radius, four times the convexity's stencil, so each
-chunk is worked out over a margin that much wider; and each node keeps one
-more number. A film's edge (`Rolled::edge`) is arithmetic on what is read
-and costs nothing measurable.
+The drybrush's and sponge's preview drew a square a voxel across for each
+voxel of a layer under the ring, found by snapshotting the box round the
+ring and walking every voxel of it. It is now the mesher's own triangles
+under the ring (`docs/PAINT-RACK.md`, "Ghosts, holes and the ring"), from
+the mesher run on only the part of each brick the ring covers
+(`Volume::brick_surface_within`, `surface_nets_within` in `mesh/nets.rs`,
+`Volume::gather_apron_within`): the samples gathered are those of the box
+and a voxel or two round it, and the mesher finds the cells the surface is
+in a line of 34 at a time with its bits, as it does for a whole brick. What
+each vertex shows is asked at the eight corners of its cell, each voxel
+once, on every core, 256 at least to a core.
 
-The instrument is round three's, `HANI_SHAPE_ROUND_THREE=1 cargo run
---release -p hani-core --example shape_costs`, the figure at 0.1 mm, with
-main's binary (built from `origin/main` into a target of its own) and
-this branch's run in turn, twice each, so that both saw the same machine:
-**a load of 35 to 43 on its 12 threads the whole time**, so the times are
-several times round three's own (taken at 4 to 8) and only the comparison
-between the two columns means anything. The cores' time is the steadier
-measure under that load.
+Measured on the machine the agents build on, twelve threads shared with
+other agents' builds (load 36 to 38), release, the least of fifteen, on the
+edge of a box (`what_the_surface_test_costs_the_preview`). Main's walk and
+the preview timed in turn in one process; the squares of the pull
+request's second round timed against main's walk the same way in their own
+build, in turn with this one; three rounds each, milliseconds:
 
-| What | Main, two runs | This branch, two runs |
-|---|---|---|
-| The whole body for a 1 mm ball, the cores' time | 4220, 4280 ms | 4720, 4760 ms |
-| The same for a 0.5 mm ball | 16760, 16900 ms | 19080, 19910 ms |
-| The same for a 2 mm ball | 1230, 1250 ms | 1300, 1350 ms |
-| Memory, 1 / 0.5 / 2 mm ball | 4.9 / 19.4 / 1.3 MB | 6.8 / 26.9 / 1.8 MB |
-| The chunks under a local sculpt stroke ready | 993, 949 ms after its end | 1803, 1975 ms |
-| A 1 mm drybrush's first stamp laid | 373, 279 ms after asking | 1014, 1034 ms |
-| A 5 mm drybrush's first stamp laid | 443, 278 ms | 850, 985 ms |
-| The end of the local stroke, on the window's thread | 1.8, 1.5 ms | 1.8, 2.1 ms |
-| The window's thread's worst frame on the relief: the whole body asked ahead | 6.77, 2.69 ms | 18.70, 6.82 ms |
-| The same: after the local stroke | 3.84, 5.51 ms | 4.81, 5.30 ms |
-| The same: the 1 mm drybrush's first stamp | 7.40, 7.88 ms | 7.87, 9.69 ms |
-| The same: the 5 mm drybrush's first stamp | 2.11, 1.50 ms | 2.85, 5.68 ms |
+| Voxel, brush | Main's walk | The squares (round two) | The mesh (now) |
+|---|---|---|---|
+| 0.25 mm, 2 mm | 0.17 to 0.24 | 0.29 to 0.31 | 0.35 to 0.40 |
+| 0.25 mm, 5 mm | 1.62 to 1.73 | 1.96 to 2.06 | 1.93 (once 3.50) |
+| 0.25 mm, 10 mm | 7.69 to 13.42 | 7.84 to 9.43 | 7.24 to 12.48 |
+| 0.1 mm, 2 mm | 1.52 to 1.71 | 1.90 to 1.98 | 1.61 to 2.19 |
+| 0.1 mm, 5 mm | 13.34 to 27.36 | 15.83 to 16.81 | 8.82 to 19.06 |
+| 0.1 mm, 10 mm | 72.70 to 137.51 | 90.62 to 107.85 | 37.82 to 44.13 |
 
-So: the whole body costs an eighth more of the cores' time for the
-pooling's 1 mm ball, a sixth more for the 0.5 mm ball of a 1 mm drybrush
-and a twentieth more for a 2 mm ball, and two fifths more memory (the
-arithmetic of one more number a node: 12 bytes a node where there were 8,
-and the centres as before). What is felt is
-the wider margin: the chunks a stamp of a new size needs are ready about
-twice to three times as late, and those under a sculpt stroke about twice
-as late, because each chunk is worked out over a margin as wide as the
-brush's radius and not a quarter of it. The window's thread does the same
-work as before (the field copied a millisecond at a time and the chunks
-filed), and its worst frames moved with the load: one run of the branch
-read 18.70 ms where the other read 6.82, and main's own two read 6.77 and
-2.69. On a machine this loaded that is not a measure; it wants taking
-again on a quiet one.
+Tried and dropped, each measured the same way: meshing every brick the
+ring touched whole, three to six times main's at 2 mm and 0.25 mm (0.48 to
+0.96 ms); the corners asked on one core, 0.37 ms at 2 mm and 1.86 at 5 mm
+at 0.25 mm, of which the asking was half (0.19 and 0.98 without it).
 
-**Not done.** Narrowing the margin. The rings read the surface closed by
-the small ball, and a node near the edge of what was flooded can find a
-different nearest centre depending on which chunks were flooded together
-(`a_stroke_lays_the_same_paint_whether_its_relief_waited_or_not` caught it
-before the margin was widened), so the margin covers the rings and the
-small ball's reach past them. Reading the rings from the surface itself,
-not closed, would need only the rings' reach, which for a lattice a
-quarter of the radius apart is no wider than before, at the price of
-reading a fine line under a ring as a fall.
 
 ### Boolean folders: the fold on every core, and the bake as main's (2026-11-30, issue 240)
 

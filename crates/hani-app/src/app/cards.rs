@@ -27,7 +27,7 @@ pub(super) const SHORTCUTS: [(&str, &str); 26] = [
     ("Middle or right drag", "Orbit"),
     ("Shift, middle or right drag", "Pan"),
     ("Wheel", "Zoom about the surface under the pointer"),
-    ("Right click", "The tool's settings at the pointer"),
+    ("Space", "The tool's settings at the pointer; again, or Escape, puts it away"),
     ("1 to 8", "Pick a brush"),
     ("P", "The mode's palette, at the pointer"),
     ("S, held and dragged", "Brush size"),

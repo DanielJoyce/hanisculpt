@@ -70,6 +70,7 @@ pub mod sever;
 pub mod shell;
 pub mod split;
 pub mod stroke;
+pub mod surface;
 #[cfg(test)]
 mod testing;
 pub mod transform;

@@ -390,7 +390,7 @@ mod tests {
         let shown = |app: &mut Hani| {
             let mut batch = hani_gpu::OverlayBatch::default();
             app.add_catch_preview(&mut batch);
-            batch.surfaces.len()
+            batch.on_surface.len()
         };
         let light = app.touch.sponge.light;
         let on_top = (0..400)

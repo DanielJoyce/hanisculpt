@@ -52,13 +52,17 @@ Rest the pointer on a button to see what it does.
 - **What the pen's buttons do** is set in **Edit, Preferences**, under PEN:
   a row for each button, and for each of the tablet's own buttons that the
   system reports. Each can be the right or the middle button, nothing, Undo,
-  Redo, Frame model, Reset view or Toggle symmetry, or *Smooth while held*
+  Redo, Frame model, Reset view or Toggle symmetry, *The tool's menu* (the
+  settings of the tool in hand, at the pen, as **Space** brings them up), or
+  *Smooth while held*
   (as **Shift**) or *Carve or erase while held* (as **Ctrl**). The tablet's
   buttons start as nothing. With Preferences open, pressing a button lights
   its row, so you can see which is which, and does nothing else. A pen with a
   third button shows its row once that button is pressed there. This works
   where the pen is read from the compositor, under Wayland; elsewhere the
-  pen's buttons are the system's.
+  pen's buttons are the system's, and a pen's lower button, a right click
+  there, no longer opens the tool's settings: press **Space** with the
+  pointer over the 3D view.
 - The **cube** in the corner shows which way you are looking. Click a face to
   look straight at it.
 - **F** frames the active body.
@@ -90,7 +94,7 @@ Rest the pointer on a button to see what it does.
   mirror plane that misses it is.
 - **M** picks the mask: masked parts are protected from brushes, and a softly
   painted mask protects softly.
-- **Right click** brings up the tool's own settings where the pointer is.
+- **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere puts them away. A right click on the 3D view does nothing now: a right drag still turns the view, a right click on the navigation cube opens the cube's own menu, and a right click on a brush in the palette offers the keys to put it on. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space. Space does nothing with Shift, Ctrl, Alt or the logo key held, while a stroke, a drag or a cut is under way, or under a card that is asking something; holding it down does not open and shut the settings.
 - A brush changed from the one on the palette says so beside its name.
   *Save* keeps the change in it, *Save as new…* keeps it under a new name,
   and *Revert* puts the brush back as it was kept.

@@ -278,8 +278,7 @@ pub(super) fn of_paint(
     if kind != Kind::Varnish {
         return handle(colour, kind, chrome, size, pooling);
     }
-    static KEPT: LazyLock<Mutex<HashMap<(u8, usize), Handle>>> = LazyLock::new(Mutex::default);
-    let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut kept = VARNISHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     kept.entry((finish.code(), size))
         .or_insert_with(|| {
             Handle::from_rgba(size as u32, size as u32, varnish_pixels(finish, size))
@@ -291,6 +290,21 @@ pub(super) fn of_paint(
 /// pooling, by its bits.
 type Made = ([u8; 3], Kind, bool, usize, u32);
 
+/// The pictures of paints made and kept, and of varnishes.
+static KEPT: LazyLock<Mutex<HashMap<Made, Handle>>> = LazyLock::new(Mutex::default);
+static VARNISHES: LazyLock<Mutex<HashMap<(u8, usize), Handle>>> = LazyLock::new(Mutex::default);
+
+/// Let every picture kept go. Called when the pixels the screen has per
+/// logical pixel change (the interface's size applied, the window moved to a
+/// screen of another density): the pictures are made at those pixels, so the
+/// ones kept are of a size nothing asks for now, and a size chosen over and
+/// over would otherwise keep a set of every paint for each. They are made
+/// again, at the new size, as they are asked for.
+pub(super) fn forget() {
+    KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    VARNISHES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+}
+
 /// The picture of a paint, `size` pixels across, as something to draw:
 /// made the first time it is asked for and kept.
 pub(super) fn handle(
@@ -300,7 +314,6 @@ pub(super) fn handle(
     size: usize,
     pooling: f32,
 ) -> Handle {
-    static KEPT: LazyLock<Mutex<HashMap<Made, Handle>>> = LazyLock::new(Mutex::default);
     // To a tenth: a drag of the slider would otherwise make a picture of
     // every paint at every step of it, and keep them all.
     let pooling = (pooling * 10.0).round() / 10.0;
