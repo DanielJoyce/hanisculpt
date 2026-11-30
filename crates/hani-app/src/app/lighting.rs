@@ -1265,6 +1265,22 @@ mod tests {
         assert_eq!(LightBlock { direction: wanted.direction, ..got }, wanted);
     }
 
+    /// View > Lighting brings the block into view: the dock's pane is sent
+    /// to its head, where the block is. Shutting it asks nothing of the
+    /// pane. The same fault as the soft joins' chip had
+    /// (`app/booleans.rs`), found in review of its fix.
+    #[test]
+    fn view_lighting_comes_up_in_view() {
+        let mut app = app();
+        let asked = |app: &mut Hani, message: LightingMessage| {
+            app.update(Message::Lighting(message)).units()
+        };
+        assert_eq!(asked(&mut app, LightingMessage::Shown(true)), 1);
+        assert!(app.lighting_shown());
+        assert_eq!(asked(&mut app, LightingMessage::Shown(false)), 0);
+        assert_eq!(asked(&mut app, LightingMessage::Global(0.5)), 0);
+    }
+
     /// View > Lighting shows the block in the dock and shuts it; every
     /// state of the block draws, and the window with it.
     #[test]
