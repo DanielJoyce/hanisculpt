@@ -26,7 +26,7 @@ kind chosen in it does; the table below has them all.
 | Stain | Glaze | the touch in hand | A thin film that tints every layer under it, deeper in a crease |
 | Primer | Normal | the touch in hand | As Paint |
 | Spray | Normal | the Airbrush | As Paint |
-| Dry | Normal | the Drybrush | As Paint; caught only by what stands up |
+| Dry | Normal | the Drybrush | As Paint; caught only by what stands up: edges, and the whole of a top smaller than the brush |
 | Effect | Normal | the touch in hand | As Paint |
 | Varnish | Varnish | the touch in hand | No colour: a finish over what is under it. See below |
 | Reference | Normal | the touch in hand | A Pantone or RAL colour, not a paint. Covers, as Paint does. Found only when the search's kind is Reference |
@@ -42,6 +42,23 @@ Flat Clear, Mr Hobby's Clear and Flat Clear, Mr Paint's Super Clears,
 Reaper's sealers, Revell's Clear) are varnishes too. A search by nearest
 colour leaves varnishes out, a varnish having no colour to be near, unless
 the kind asked for is Varnish.
+
+## What stands up, and what pools
+
+A drybrush and a sponge read the shape at the brush's size. What stands up
+into them is caught: a sharp edge most, then a crest, then the whole of a
+top smaller than the brush, middle and all, a little less than its rim. A
+top broader than the brush is caught round its rim only, as the edge of a
+table is, and a flat or a gentle form broader than the brush not at all.
+*Catches* orders them: at its least only the sharpest edges take paint, at
+its most every raised form does. A sponge's *More on edges* gives the same
+things more specks.
+
+A glaze, a wash and a contrast pool into what is deeper than *Pooling
+reach* lets a ball of that radius into, and thin a little on sharp edges.
+The reach decides which recesses pool; it does not change what the high
+ground takes, which is what a flat takes, less a little where it is
+rounded.
 
 ## Varnish
 

@@ -116,10 +116,29 @@ pub fn ball_for(voxel: f32, radius: f32) -> f32 {
 /// so a large brush finds broad forms a small one barely touches; and a
 /// form of any thickness has crests (by the ball rolled inside, until
 /// round two, a form thinner than the ball had none).
+///
+/// And the whole of a top that stands up into the brush, to
+/// [`TOP_SHARE`]: the middle of a flat top narrower than the ball's
+/// diameter is convex at no size, and a drybrush much larger than a row of
+/// round tops caught each round its rim and left its middle bare (issue
+/// 240, [`Rolled::stands`]).
+///
+/// Where the ball cannot reach, both are let go already, by how deep under
+/// it the point lies (`Relief::rolled`). Until issue 240 they were let go a
+/// second time here, by [`shut`]: so a depth the lattice misreads on a
+/// convex form (up to 0.035 mm on the top of a dome under a 10 mm brush's
+/// ball, where nought is true) took a third off what it read, and the top
+/// of a dome read from 0.39 to 0.91 raised where it read from 0.59 to 0.91
+/// convex (measured, `high_ground_tables`).
 #[debug_ensures((0.0..=1.0).contains(&ret))]
 pub fn raised(rolled: Rolled) -> f32 {
-    rolled.convex.clamp(0.0, 1.0) * (1.0 - shut(rolled))
+    rolled.convex.clamp(0.0, 1.0).max(TOP_SHARE * rolled.stands.clamp(0.0, 1.0))
 }
+
+/// How raised the middle of a whole top is, against a full edge: less, so
+/// that the lightest catch still takes the sharpest edges only and a top's
+/// rim, which is convex as well, is caught the most.
+pub const TOP_SHARE: f32 = 0.75;
 
 /// How far out of a ball's reach a point lies, 0 where the ball touches it
 /// to 1 deep under it. In millimetres of depth and not in shares of the

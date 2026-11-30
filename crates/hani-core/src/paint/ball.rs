@@ -163,7 +163,33 @@ pub struct Rolled {
     /// on a flat or in a hollow, about the ball's radius over the crest's
     /// on a crest broader than the ball, one on a sharper one.
     pub convex: f32,
+    /// How much of a top the surface is there at the ball's size, 0 to 1:
+    /// the share of the lines across it along which the surface falls away
+    /// on both sides, by a step, within the ball's radius. One on the
+    /// middle of a flat top narrower than the ball's diameter, nought on a
+    /// flat, a smooth form or a crest. See `far_field::top_of`.
+    pub stands: f32,
+    /// How convex the surface is there at the size a film runs off an
+    /// edge, 0 to 1: [`Rolled::convex`] as a ball of no more than
+    /// [`FILM_EDGE_MM`] reads it. What a glaze, a wash and a contrast thin
+    /// by (`occlusion::crease_of`), so that a larger *Pooling reach* pools
+    /// wider recesses and does not thin the high ground more.
+    pub edge: f32,
 }
+
+/// The largest ball a film's thinning on an edge is read at,
+/// millimetres: the usual *Pooling reach*, so that at it or under it
+/// nothing changes. A film runs off an edge by its own surface's pull,
+/// which does not grow with how far round a recess it pools.
+///
+/// Issue 240: "Pooling Reach, right now leaves spots it doesn't reach
+/// almost entirely unpainted ... when in fact it should use the normal
+/// contrast/wash amount for high areas." The convexity is about the
+/// ball's radius over the form's, so a ball of 4 mm read a dome of 10 mm
+/// 0.70 convex, where a ball of 1 mm read it 0.12, and a wash on its top
+/// lay at 62% of a flat's thickness, a contrast at 72%, and the wash touch
+/// at nothing (measured, `high_ground_tables`).
+pub const FILM_EDGE_MM: f32 = 1.0;
 
 /// The closings of one volume's solid by each ball in use, worked out only
 /// where they have been read, a chunk at a time.
@@ -345,9 +371,11 @@ impl Relief {
     /// See the module documentation. A relief not worked out there for a
     /// ball this size finds nothing: a flat, which a film lies on flat.
     #[debug_ensures(ret.shut_mm >= 0.0 && (0.0..=1.0).contains(&ret.convex), "a depth and a share")]
+    #[debug_ensures((0.0..=1.0).contains(&ret.stands), "a share")]
+    #[debug_ensures(ret.edge <= ret.convex, "a film's edge is read at a ball no larger")]
     #[debug_ensures(ret.shut_mm.is_finite(), "a depth is a number")]
     pub fn rolled(&self, at_mm: Vec3, radius_mm: f32) -> Rolled {
-        let Some((shut, convex)) =
+        let Some((shut, convex, stands)) =
             self.closing_for(radius_mm).and_then(|closing| closing.depths(at_mm))
         else {
             return Rolled::default();
@@ -359,7 +387,16 @@ impl Relief {
         // that rests on the lips) the stencil reads the closed solid's
         // inside, which read whole convex there.
         let touched = (-shut_mm / CONVEX_DEPTH_MM).exp();
-        Rolled { shut_mm, convex: ((convex - FLAT_CONVEX) * touched).clamp(0.0, 1.0) }
+        // The convexity is the ball's radius over the form's: as a smaller
+        // ball reads it, in proportion. The flat's slack is taken off after,
+        // so a flat stays nought.
+        let edge = convex * (FILM_EDGE_MM / radius_mm).min(1.0);
+        Rolled {
+            shut_mm,
+            convex: ((convex - FLAT_CONVEX) * touched).clamp(0.0, 1.0),
+            stands: ((stands - FLAT_TOP) * touched).clamp(0.0, 1.0),
+            edge: ((edge - FLAT_CONVEX) * touched).clamp(0.0, 1.0),
+        }
     }
 }
 
@@ -368,6 +405,12 @@ impl Relief {
 /// where the centres' tangent planes meet the lattice off its axes. A dome
 /// twelve times the ball's radius reads 0.17, and keeps half of it.
 const FLAT_CONVEX: f32 = 0.08;
+
+/// How much of a top is taken off what is read, so that what a flat's
+/// nodes carry reads as nothing: a plane at a tilt read a few millionths,
+/// the rounding of its tangent plane's arithmetic (measured,
+/// `a_flat_face_is_neither_shut_in_nor_convex`).
+const FLAT_TOP: f32 = 0.02;
 
 /// How deep under the ball, millimetres, a point's convexity is about two
 /// thirds let go.
@@ -1240,7 +1283,11 @@ mod tests {
                         for b in -2..=2 {
                             let at = point + across * (a as f32 * 0.71) + along * (b as f32 * 0.53);
                             let found = relief.rolled(at, radius);
-                            worst = worst.max(found.shut_mm).max(found.convex);
+                            worst = worst
+                                .max(found.shut_mm)
+                                .max(found.convex)
+                                .max(found.stands)
+                                .max(found.edge);
                         }
                     }
                 }

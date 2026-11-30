@@ -89,6 +89,30 @@ fn thin_forms(p: Vec3) -> f32 {
     d.min(fold.max(-p.y).max(p.x.abs() - HALF + 0.3))
 }
 
+/// High ground, issue 240: round flat-topped bosses 1, 2, 4 and 6 mm
+/// across and half a millimetre tall in a row along the far side of a
+/// slab, a cluster of three close together on the near left, as in the
+/// maintainer's picture, and a gentle dome (a cap of a ball of 6 mm,
+/// 1.2 mm tall) on the near right. What a drybrush and a sponge must catch
+/// all over, and a wash and a contrast must tint as they do a flat.
+fn bosses(p: Vec3) -> f32 {
+    let mut d = p.y.max(-p.y - 3.0).max(p.x.abs() - HALF).max(p.z.abs() - HALF);
+    for (x, z, diameter) in [
+        (-6.8_f32, -5.0_f32, 1.0_f32),
+        (-4.6, -5.0, 2.0),
+        (-1.0, -5.0, 4.0),
+        (4.6, -5.0, 6.0),
+        (-5.0, 3.0, 2.4),
+        (-2.5, 3.2, 2.2),
+        (-3.8, 5.5, 2.0),
+    ] {
+        let across = Vec2::new(p.x - x, p.z - z).length() - diameter * 0.5;
+        d = d.min(across.max(p.y - 0.5).max(-p.y - 1.0));
+    }
+    let dome = (p - Vec3::new(4.2, -4.8, 3.8)).length() - 6.0;
+    d.min(dome)
+}
+
 fn fixture(shape: fn(Vec3) -> f32) -> Volume {
     let mut volume = Volume::new(VOXEL);
     // Above the tallest form, the 3 mm rod, by half a millimetre.
@@ -215,6 +239,12 @@ fn charts_of_the_paints_on_thin_forms() {
     chart(thin_forms, "thin.png");
 }
 
+#[test]
+#[ignore = "pictures, written to a directory"]
+fn charts_of_the_paints_on_high_ground() {
+    chart(bosses, "high.png");
+}
+
 /// The films and the touches on `shape`, a sheet written as `file`.
 fn chart(shape: fn(Vec3) -> f32, file: &str) {
     let Ok(to) = std::env::var("HANI_PAINT_CHART") else {
@@ -226,15 +256,19 @@ fn chart(shape: fn(Vec3) -> f32, file: &str) {
     let dark = [42, 40, 44];
     let mut cells: Vec<(String, Vec<[u8; 3]>)> = Vec::new();
 
-    // Films over a pale undercoat, each on a layer of its own.
-    for (name, blend, colour) in [
-        ("contrast red", Blend::Contrast, [150, 20, 25]),
-        ("contrast blue", Blend::Contrast, [30, 50, 150]),
-        ("contrast hide", Blend::Contrast, [170, 110, 60]),
-        ("wash sepia", Blend::Wash, [90, 60, 35]),
-        ("glaze green", Blend::Glaze, [40, 120, 50]),
+    // Films over a pale undercoat, each on a layer of its own, at the usual
+    // pooling reach and the last two at the largest (issue 240).
+    for (name, blend, colour, reach) in [
+        ("contrast red", Blend::Contrast, [150, 20, 25], 1.0_f32),
+        ("contrast blue", Blend::Contrast, [30, 50, 150], 1.0),
+        ("contrast hide", Blend::Contrast, [170, 110, 60], 1.0),
+        ("wash sepia", Blend::Wash, [90, 60, 35], 1.0),
+        ("glaze green", Blend::Glaze, [40, 120, 50], 1.0),
+        ("contrast red, reach 4 mm", Blend::Contrast, [150, 20, 25], 4.0),
+        ("wash sepia, reach 4 mm", Blend::Wash, [90, 60, 35], 4.0),
     ] {
         let mut volume = fixture(shape);
+        volume.set_pooling_reach(reach);
         coat(&mut volume, pale);
         volume.add_layer(name, blend).expect("room");
         coat(&mut volume, colour);

@@ -1343,6 +1343,102 @@ pyramid, which was measured and does not answer the question. Section 15
 of `STUDIO-PLAN.md` has the design, the measurements and the pictures;
 `PERFORMANCE.md` the costs.
 
+### After use: high ground (2026-11-30, issue 240)
+
+The maintainer: "Drybrush and sponge can still be patchy even on high
+areas where every part should be caught", with a picture of a drybrush's
+preview over four round flat tops under a ring much larger than any of
+them, each caught round its rim and bare in the middle; and "Pooling
+Reach, right now leaves spots it doesn't reach almost entirely unpainted
+even when under the sponge/brush when in fact it should use the normal
+contrast/wash amount for high areas."
+
+**Measured first** (`paint/high_ground_tests.rs`, `high_ground_tables`):
+a plate with round flat tops 1, 2, 4 and 8 mm across and 0.5 mm tall, a
+dome (a cap of a ball of 10 mm, 2 mm tall) and grooves 0.5, 1 and 2 mm
+wide and 1 mm deep, at 0.1 and 0.25 mm a voxel. The tables are in the
+pull request.
+
+**The tops.** A drybrush and a sponge read what stands up by how convex
+the surface is at the ball's size, by a stencil of half the ball's radius
+(a quarter of the brush's). The middle of a flat top is convex at no size,
+so a top was caught only where that stencil reached its rim from: at 0.1
+mm a voxel, a 4 mm top under a 5 mm brush was caught over 78% of its rim
+and none of its middle, an 8 mm top under a 10 mm brush 40% and none. The
+sponge's *More on edges* read the same, so its specks were twice as thick
+round the rim as in the middle (64% and 35% of a top under a 2 mm sponge).
+Now the reading also asks how much of a **top** a point is
+(`far_field::top_of`, `Rolled::stands`): along four lines across the
+surface (its tangent plane), whether it steps down on both sides within
+the brush's radius, read at four rings of half the ball's radius each, by
+more than a smooth curve falls (a curve falls with the square of the
+distance; where the ground has levelled off by the last ring, a rim the
+first ring only grazed is a step too). The middle of a top smaller than
+the brush's radius reads one, and is raised three quarters as much as a
+full edge (`touch::TOP_SHARE`), so the rim is still caught most and the
+lightest catch still takes only the sharpest edges. A face beside a
+cube's edge falls on one side only and is no top; a dome or a cylinder
+falls as a curve and is no top (the convexity reads those as before); a
+round that gives way to a flat face is no top either; a top wider than
+the brush is caught round its rim as before. At 0.1 mm the 4 mm top under
+a 5 mm brush is caught all over now, rim and middle, and the 8 mm one
+under 10 mm all over its middle; a sponge's share on the middle of the
+4 mm top went from 35% to 59%, against 64% on its rim.
+
+**What a point under the ball took twice.** The convexity is let go where
+the ball cannot reach (`Relief::rolled`), and `raised` let it go again by
+the same depth. The depth the lattice reads on a convex form is up to
+0.04 mm where nought is true, so the second time took up to a third off:
+the top of the dome under a 10 mm brush read from 0.39 to 0.91 raised
+where it read 0.59 to 0.91 convex, and a drybrush caught 80% of it in a
+pattern of squares. Once now: 0.59 to 0.91, and all of it caught.
+
+**The pooling reach.** A glaze, a wash and a contrast thin on what is
+convex at the reach's ball, and the convexity is the ball's radius over
+the form's: a ball of 4 mm read the dome 0.70 convex where a ball of 1 mm
+read it 0.12, and a wash on its top lay at 62% of a flat's thickness, a
+contrast at 72%. The wash touch (a stroke that pools as it is laid,
+`Catch::Recesses`) took a ridge's relief off a flat's 30% outright and
+laid nothing there at all. Now a film thins by the convexity as a ball no
+larger than 1 mm reads it (`Rolled::edge`, `ball::FILM_EDGE_MM`), whatever
+the reach: at 4 mm the dome's top takes 94% to 96% of a flat's, as at 1
+mm, and every groove still pools. The wash touch thins a full edge to a
+quarter of a flat's and no further (`stroke::RIDGE_LOSS`), as the Wash
+layer's film does. What a flat takes is each paint's own and is not
+changed: a wash a fifth of a coat (`Film::WASH`), a contrast a whole coat,
+a glaze a third; the wash touch 30% (`WASH_FLAT`). A wash and a contrast
+differ there on purpose: a wash is hardly there on a flat and a contrast is
+its own colour. The application lays a wash and a contrast as films on
+their layers and not by the wash touch, which only the core's own strokes
+use.
+
+**Kept brushes.** *Catches* reads what stands up as before, and a top as
+well: a drybrush at a setting that caught a top's rim now catches its
+middle too. Paint already laid is not changed.
+
+**What it costs.** The top is read at every node of the lattice by the
+surface where the convexity is (32 more reads a node), and the rings
+reach four times as far as the convexity's stencil, so each chunk is
+worked out over a wider margin, and a node holds one more number.
+`PERFORMANCE.md`, "High ground", has the measures: an eighth to a sixth
+more of the cores' time for the whole body, two fifths more memory, and
+the chunks under a stamp of a new size ready twice to three times later.
+
+**Not done.** A top broader than the brush's radius is caught round its
+rim and partly in the middle (a 4 mm top under a 2 mm brush, 14% of its
+middle). The convexity on a smooth form carries the lattice's error: the
+top of the dome under a 10 mm brush reads from 0.59 to 0.91 convex at a
+quarter of a millimetre, where one number is true, so a drybrush set near
+its threshold there lays a pattern of squares (the 4 mm drybrush on the
+dome of the high ground chart). That is the reading's, issue 239's third
+item, and is not mended here. The top's own reading is quantised by its
+four lines, and on the chart a 4 mm drybrush over the 4 and 6 mm tops
+leaves blotches where it sits near the threshold. At a reach of 4 mm a
+fine crest pales less under a film than at 1 mm (the folds chart): the
+reach's ball is too coarse to see how sharp it is, and a second ball of 1
+mm for the films' edges would, at the cost of a second relief. Not seen on
+a screen: drawn offscreen only.
+
 ### After use: the paint designer, and a picture of each paint (2026-11-25)
 
 Asked for by the maintainer: a paint should be shown as a brush is, on a
