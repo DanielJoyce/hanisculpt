@@ -1148,9 +1148,9 @@ least of ten (`what_the_ring_costs`):
 | 30 mm, 10 mm | 0.62 to 0.74 | 1.11 to 1.24 |
 
 Milliseconds, two runs, release, load about 30. At most 2.1 times what it
-was (a 2 mm brush on the small ball, where every point of the inner ring is
-found by the ray down the axis and asks a gradient for its lift); 1.4 at
-2 mm on the large ball.
+was, a 2 mm brush on the small ball; 1.4 at 2 mm on the large ball. Drawn
+along each point's own gradient instead of the way its finding knew, the
+pictures were as good and the ring cost 2.2 to 2.7 times what it was.
 
 Not done: a voxel next to the surface whose step down the gradient does
 not land on it (between two near surfaces, and at sharp creases and edges)

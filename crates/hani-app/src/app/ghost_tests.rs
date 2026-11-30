@@ -247,7 +247,8 @@ fn the_preview_is_the_mesh_under_the_ring() {
     }
     // Where over each, from above along x at the given z: the first
     // place, and four more half a millimetre apart.
-    let cases: Vec<(&str, Option<Volume>, (f32, f32), f32, Fault)> = vec![
+    type Case = (&'static str, Option<Volume>, (f32, f32), f32, Fault);
+    let cases: Vec<Case> = vec![
         // On a rod's inner side, the ring over the gap.
         ("soft add", Some(soft_rods()), (1.0, 0.0), 3.0, Fault::Floating),
         // The soft cut opens the top of the skin: over the rim of the hole.

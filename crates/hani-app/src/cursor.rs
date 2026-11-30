@@ -154,7 +154,7 @@ const DASH: usize = 2;
 /// ball (`app/preview_pictures.rs`), where it could be taken for the faint
 /// stretches, which are dashed on purpose. In a browser the lines have no
 /// bias at all. Drawing only: where the point is measured is where it is.
-const LIFT: f32 = 0.5;
+pub(crate) const LIFT: f32 = 0.5;
 
 /// Where a point of the ring is drawn.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -341,7 +341,7 @@ fn push_ring(
         let (from, to) = (points[step], points[(step + 1) % RING_SEGMENTS]);
         match (from, to) {
             (RingPoint::On(_), RingPoint::On(_)) => batch.push_line(from.at(), to.at(), colour),
-            _ if step / DASH % 2 == 0 => batch.push_line(from.at(), to.at(), faint),
+            _ if (step / DASH).is_multiple_of(2) => batch.push_line(from.at(), to.at(), faint),
             _ => {}
         }
     }
