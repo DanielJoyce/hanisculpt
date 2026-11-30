@@ -391,7 +391,7 @@ impl Hani {
                 .step(0.5)
                 .shown(format!("{soft:.1} vx"))
                 .on_release(Message::Boolean(BooleanMessage::SoftDone))
-                .tip("How far the join to the rows above is rounded, in voxels"),
+                .tip("How far the join to the rows above is rounded, in voxels. Shapes nearer each other than this are drawn together, touching or not"),
             );
         }
         Some(block.into())
@@ -604,6 +604,36 @@ mod tests {
         update(&mut app, Message::Boolean(BooleanMessage::Combine(folder)));
         assert_eq!(app.joins_shown(), None);
         drop(app.view());
+    }
+
+    /// Brought up, the soft joins are brought into view: the dock's pane
+    /// is sent to its head, where they are. Put away, nothing is asked of
+    /// the pane.
+    ///
+    /// Seen on a screen on 2026-11-30: the dock's two tabs are one pane
+    /// that scrolls, so the Inspector came forward as far down as the
+    /// brushes had been scrolled, and the chip's SOFT JOINS, first in the
+    /// Inspector, was above the pane's top. No test lays the interface out,
+    /// so what is held here is that the request to scroll is made.
+    #[test]
+    fn the_soft_joins_come_up_in_view() {
+        use crate::message::Workspace;
+        let (mut app, _first, _cube) = two();
+        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Boolean(BooleanMessage::WithBelow(BoolOp::Cut)));
+        let folder = app.doc.nodes()[0].id;
+        let asked =
+            |app: &mut Hani, message: BooleanMessage| app.update(Message::Boolean(message)).units();
+        update(&mut app, Message::DockTabChosen(DockTab::Library));
+        assert_eq!(asked(&mut app, BooleanMessage::Joins(folder)), 1, "brought up out of view");
+        assert_eq!(app.joins_shown(), Some(folder));
+        assert_eq!(asked(&mut app, BooleanMessage::Joins(folder)), 0, "put away");
+        assert_eq!(app.joins_shown(), None);
+        // From the Inspector itself, scrolled wherever it is.
+        assert_eq!(asked(&mut app, BooleanMessage::Joins(folder)), 1);
+        // And nothing else of the folder's moves the pane.
+        assert_eq!(asked(&mut app, BooleanMessage::Soft(folder, 1.0)), 0);
+        assert_eq!(asked(&mut app, BooleanMessage::SoftDone), 0);
     }
 
     /// Baked: one body under the folder's name; one undo brings the folder

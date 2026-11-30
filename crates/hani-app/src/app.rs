@@ -2958,10 +2958,26 @@ impl Hani {
             Message::Help(message) => self.help_changed(message),
             Message::About(open) => return self.about_changed(open),
             // See `app/booleans.rs`.
-            Message::Boolean(message) => self.boolean_changed(message),
+            Message::Boolean(message) => {
+                let asked_for = matches!(message, BooleanMessage::Joins(_));
+                self.boolean_changed(message);
+                // Brought up, the soft joins are first in the Inspector:
+                // bring its head into view, wherever the pane was.
+                if asked_for && self.joins_shown().is_some() {
+                    return workspace::dock_to_its_head();
+                }
+            }
             Message::GraphicsNamed(name) => self.graphics = Some(name),
             Message::Kept(message) => self.kept_changed(message),
-            Message::Lighting(message) => self.lighting_changed(message),
+            Message::Lighting(message) => {
+                let asked_for = matches!(message, LightingMessage::Shown(true));
+                self.lighting_changed(message);
+                // View > Lighting brings the block up at the head of the
+                // Inspector, or under the soft joins: bring it into view.
+                if asked_for {
+                    return workspace::dock_to_its_head();
+                }
+            }
             Message::Shelf(message) => return self.shelf_changed(message),
             Message::Snip(message) => return self.snip_changed(message),
             Message::WelcomeOpened => {
@@ -4065,6 +4081,8 @@ mod cut_tests;
 mod ghost_tests;
 #[cfg(test)]
 mod import_tests;
+#[cfg(test)]
+mod join_tests;
 #[cfg(test)]
 mod preview_pictures;
 #[cfg(test)]
