@@ -570,9 +570,13 @@ use space bar like zbrush does to bring it up."
 - **Space** brings the tool's card up at the pointer, over the 3D view;
   Space again, Escape or a press elsewhere puts it away. A right click opens
   nothing: a right drag still turns the view, and a right click on the
-  navigation cube opens the cube's own menu. Space is inert with the pointer
-  off the view, under a card that is asking something, with Ctrl, Alt or the
-  logo key held, and in a text field, which takes it as a space (the field
+  navigation cube opens the cube's own menu, and a right click on a palette
+  tile still offers the keys to put it on. Space is inert with the pointer
+  off the view, under a card that is asking something, with any modifier held
+  (Shift, Ctrl, Alt or the logo key, on every platform), while a stroke, a
+  drag, a size or a cut is under way, on a repeat of a held key (a held Space
+  would otherwise open and shut it), and in a text field, which takes it as
+  a space (the field
   captures the key and a captured key never reaches the application's key
   handler). The key is not kept in a file: `keys.conf` is which brush each
   number picks and the other keys are fixed, so there is no setting to give a
@@ -590,11 +594,20 @@ use space bar like zbrush does to bring it up."
   card is inside the window and touches the pointer. The cube's card had the
   same sum with 250 and uses the widget too.
 - **Why its icons were small.** The six pattern buttons were a drawing in a
-  button with iced's own padding (10 each side), in a row of 186: 26 wide
-  each, 6 left for a drawing of 14. See `ui::icon_button` and the section on
-  icons, below. The falloff's *Smooth* ran past its button for another
+  button with iced's own padding (10 each side), in a row of 186 with five
+  gaps of 4: (186 - 20) / 6, about 27.7 wide
+  each, leaving about 7.7 for a drawing of 14. See
+  `ui::icon_button`. The falloff's *Smooth* ran past its button for another
   reason: the card was 210 wide, the falloff choice is laid for 236 on the
   bar, and the card is now that and its padding.
+- **A card taller than the view scrolls.** The mask's card is about 660
+  high, a view 620, and at interface size 2 in a 1024-wide window the view is
+  about 140 logical pixels wide. A column laid out in a bounded height squeezes
+  its last children until they cannot be pressed, so the card's content is in
+  a scroll pane held to the view's height and width (`at_pointer::card`), and
+  every control is reachable and none is crushed. A press on the card keeps
+  it up; a press in the view outside it puts it away and does nothing else; a
+  press on the dock or the bars is not the view's and leaves it up.
 
 ## One component for an icon in a button (2026-11-30, issue 240)
 

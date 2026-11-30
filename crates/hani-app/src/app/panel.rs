@@ -1742,11 +1742,10 @@ impl Hani {
         // Kept on screen by the size it comes out at. The cube lives in the
         // top right corner, so this one opens against the right edge every
         // time and is turned about the pointer.
-        super::at_pointer::at_pointer(
+        super::at_pointer::card(
             container(body).padding(theme::S4).width(Length::Fixed(WIDTH)).style(theme::menu_card),
             iced::Point::new(menu.at.x, menu.at.y),
         )
-        .into()
     }
 
     /// Offer to stand an imported model up.
@@ -1901,11 +1900,10 @@ impl Hani {
         // At the pointer, turned about it where it would run out of the
         // viewport, by the size it comes out at: `app/at_pointer.rs`, which
         // says why a guess of that size put it at the top every time.
-        super::at_pointer::at_pointer(
+        super::at_pointer::card(
             container(body).padding(theme::S4).width(Length::Fixed(WIDTH)).style(theme::menu_card),
             iced::Point::new(at.x, at.y),
         )
-        .into()
     }
 
     /// The mask's own controls, in place of the PATTERN block.
