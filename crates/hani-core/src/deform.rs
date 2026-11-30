@@ -452,10 +452,12 @@ mod tests {
                                     back.distance(p) < 1e-4,
                                     "{how:?} {p} went to {moved} and came back as {back}"
                                 );
-                                // And so slight a bend moves nothing far: the
-                                // angle times the furthest a point is from
-                                // the base, and as much again for the arc.
-                                let most = 2.0 * amount.to_radians() * 15.0 + 1e-4;
+                                // And so slight a bend moves nothing far: a
+                                // point of this box turns through at most the
+                                // angle, about a centre no further than the
+                                // box's own diagonal from it (arithmetic: under
+                                // seven times the angle; eight, for room).
+                                let most = 8.0 * amount.to_radians() + 1e-4;
                                 assert!(
                                     moved.distance(p) <= most,
                                     "{how:?} moved {p} to {moved}, more than {most}"

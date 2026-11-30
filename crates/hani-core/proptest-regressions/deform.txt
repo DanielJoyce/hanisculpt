@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 4bf825b7a76c8e257b87a31a9c7ebe505c04eda4647e4febcbf8f05c361c6e80 # shrinks to kind = Bend, axis = Y, amount = -0.067638636, p = (0.0, 0.0, 0.0)
+cc f1c4a656f3700f6f6db5afc93c79834c543ae92189f93c7980e730cdd0069d2c # the macOS run of issue 182, whose case was not kept
