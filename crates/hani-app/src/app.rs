@@ -2567,8 +2567,12 @@ impl Hani {
         self.finish_symmetry_drag();
         let shown = self.saved_nodes();
         let before = self.body_ids();
+        let layer = self.layer_in_hand();
         match self.history.undo(&mut self.doc, &shown) {
-            UndoOutcome::Applied(_) => self.after_history_step(&before),
+            UndoOutcome::Applied(_) => {
+                self.after_history_step(&before);
+                self.varnish_follows_the_layer(layer);
+            }
             UndoOutcome::Refused(node) => self.refuse_history_step("undo", node),
             UndoOutcome::Nothing => {}
         }
@@ -2579,8 +2583,12 @@ impl Hani {
         self.finish_symmetry_drag();
         let shown = self.saved_nodes();
         let before = self.body_ids();
+        let layer = self.layer_in_hand();
         match self.history.redo(&mut self.doc, &shown) {
-            UndoOutcome::Applied(_) => self.after_history_step(&before),
+            UndoOutcome::Applied(_) => {
+                self.after_history_step(&before);
+                self.varnish_follows_the_layer(layer);
+            }
             UndoOutcome::Refused(node) => self.refuse_history_step("redo", node),
             UndoOutcome::Nothing => {}
         }
@@ -4063,3 +4071,5 @@ mod saving_tests;
 mod stroke_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod varnish_tests;

@@ -34,7 +34,7 @@ use crate::theme;
 
 /// The pages, in the order of their tabs: the name a link uses, the tab's
 /// title, the line its tab shows on hover, and the Markdown.
-const PAGES: [(&str, &str, &str, &str); 4] = [
+const PAGES: [(&str, &str, &str, &str); 5] = [
     (
         "what-it-is",
         "What it is",
@@ -52,6 +52,12 @@ const PAGES: [(&str, &str, &str, &str); 4] = [
         "How it works",
         "The field, the brushes, the mesh, the paint and the files, in broad terms",
         include_str!("../../../../docs/help/how-it-works.md"),
+    ),
+    (
+        "paints",
+        "Paints",
+        "The kinds of paint and what each does, varnish, and flattening layers",
+        include_str!("../../../../docs/help/paints.md"),
     ),
     (
         "lighting",
