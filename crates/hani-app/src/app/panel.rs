@@ -3481,6 +3481,25 @@ impl Hani {
             .into()
     }
 
+    /// The pen as the readout below shows it: which end, how hard, the peak
+    /// and the lean, or that it is away. Its own function so that a test can
+    /// read what is shown (`app/redraw_tests.rs`).
+    pub(super) fn pen_readout(&self) -> String {
+        let pen = self.tablet.state();
+        if pen.in_proximity {
+            format!(
+                "{} {:.2}  peak {:.2}\ntilt {:+.2} {:+.2}",
+                if pen.eraser { "eraser" } else { "tip   " },
+                pen.pressure,
+                self.tablet.peak(),
+                pen.tilt.x,
+                pen.tilt.y
+            )
+        } else {
+            format!("pen away   peak {:.2}", self.tablet.peak())
+        }
+    }
+
     /// Pen controls, plus enough of a live readout that a user can tell whether
     /// their tablet is being seen at all.
     ///
@@ -3528,19 +3547,7 @@ impl Hani {
                 .into(),
         };
 
-        let pen = self.tablet.state();
-        let live = if pen.in_proximity {
-            format!(
-                "{} {:.2}  peak {:.2}\ntilt {:+.2} {:+.2}",
-                if pen.eraser { "eraser" } else { "tip   " },
-                pen.pressure,
-                self.tablet.peak(),
-                pen.tilt.x,
-                pen.tilt.y
-            )
-        } else {
-            format!("pen away   peak {:.2}", self.tablet.peak())
-        };
+        let live = self.pen_readout();
 
         let capabilities = devices.first().map(|device| {
             let mut parts = Vec::new();

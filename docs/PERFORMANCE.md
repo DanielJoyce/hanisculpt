@@ -1398,21 +1398,31 @@ thread for the window's life, fed each deadline as it changes
 each lit row of Preferences going out when its own time comes, and a
 body's picture once its geometry has settled. Its subscription stays in
 place whether frames are asked for or not, so the pointer moving makes no
-threads. In a browser the timer is a timeout of the page's, which sleeps
-first. The SpaceMouse's reader thread wakes the window through a
+threads. A ring counts as rung only once a listener has it: one that rang
+into a listener let go of is owed to the next. In a browser the timer is
+a timeout of the page's, which sleeps first and is cleared when its
+deadline is dropped. The SpaceMouse's reader thread wakes the window through a
 subscription (`SpaceMouse::wakes`), as does the kernel's pen reader while
 Preferences shows its readout (`Tablet::wakes`); each listens before the
 window asks whether it wants frames, so that an event in between is not
-lost.
+lost. **Preferences up with the kernel's pen in range costs full frames**
+for as long as both are so: that readout is live by frames.
 
 The pen on Wayland is read by a redraw and nothing else (a window that
 asks the compositor for the pen is sent no mouse for it), so its widget
 asks for the redraws it needs (`pen::watch_at`): every frame for half a
 second after the pen does something, every 100 ms while it is still or
 away, every 100 ms for five seconds after the compositor is asked while
-its tablets may not be listed yet, and once a second after that where
-none is. A move by less than half a pixel with nothing else changed is
-the tablet's tremor and is handed on as nothing. The frame stats readout
+its tablets may not be listed yet, and every five seconds after that
+where none is. Each read is a whole redraw, as iced updates a widget only
+in one, so by arithmetic: with a tablet listed and the pen doing nothing,
+10 redraws a second (600 a minute); with no tablet listed, which is every
+Wayland desktop that offers the tablet protocol and has no tablet, 12 a
+minute, and a tablet plugged in while nothing moves is seen within five
+seconds or at the next input. A move by less than half a pixel with
+nothing else changed, while the pen hovers, is the tablet's tremor and is
+handed on as nothing; with the tip or a button down every sample is
+handed on. The frame stats readout
 says *idle* when no frames are asked for, the worst of the last second
 is emptied, and the first frame after an idle spell is not measured from
 the last one before it.
@@ -1441,8 +1451,12 @@ for the before). Every redraw is one `prepare` of the viewport.
 | Before | 60 | 60 |
 | After | 0 | 1, the one asked for by the last message |
 
-This is the application's side counted, not a window: nothing here was
-measured on a graphics card or a screen.
+This is the application's side counted, not a window. **On a screen**,
+the lead measured it on the maintainer's machine (a GTX 1650 Ti with
+4 GB; the figures are on pull request 259): a window idle with a model
+open went from 33 to 34% of the card and 7.1 W to 1.1% and 3.8 W, and
+from 19 to 26% of a core to 0.3%; strokes after an idle spell and a
+flight to a face of the cube worked through the pointer.
 
 **A stroke costs what it did.** `what_a_stroke_costs`, the two release
 test binaries built once each and run in turn, three rounds, the machine
@@ -1481,7 +1495,8 @@ comparisons and a lock a body), which the replay's phases do not see.
    Before, the card is busy at the display's rate; after, it should be at
    its idle figure. *Frame stats* (View) should say *idle*. Under Wayland
    with a tablet plugged in there are ten redraws a second while the pen
-   is away or resting in range, and one a second with no tablet listed.
+   is away or resting in range, and one every five seconds with no tablet
+   listed.
    Lay the pen on the tablet, in range, and watch the card too: it should
    be near idle, not busy at the display's rate.
 2. Nothing that moves should freeze. By hand: a stroke held still with

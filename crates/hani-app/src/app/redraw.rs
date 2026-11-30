@@ -115,7 +115,8 @@ pub(super) enum Why {
     /// The parts on their way apart or back together (`app/explode.rs`).
     Explode,
     /// The airbrush held: it sprays by the time it is held, though the
-    /// pointer is still (`app/airbrush.rs`).
+    /// pointer is still (`app/airbrush.rs`). Gesture covers it today, as
+    /// holding the airbrush is a drag; it stays here because it is why.
     Airbrush,
     /// The SpaceMouse pushed, or a button of it pressed and not yet taken.
     /// Its reader is another thread and says nothing to the window, so it
@@ -207,6 +208,14 @@ impl Hani {
     /// When the next thing kept for later is due, if anything is: what the
     /// timer is set for while no frames are asked for. While they are, the
     /// frame looks at each of these itself.
+    ///
+    /// **Each source must move on once it has woken the window**: the crash
+    /// net begun or put off (`last_autosave`), the lights kept (`changed`
+    /// cleared), a lit row gone out (only rows still to come count), a
+    /// picture settled (then a frame's to ask for). The clock does not ring
+    /// twice for one deadline (`app/clock.rs`, `rung`), so a source that
+    /// stayed at a deadline already rung would hide every later one behind
+    /// it.
     pub(super) fn next_due(&self) -> Option<Instant> {
         let now = Instant::now();
         // A row lit by a press goes out by the clock, each when its own

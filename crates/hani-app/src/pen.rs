@@ -412,6 +412,9 @@ struct Port {
     stirred: Option<iced::time::Instant>,
     /// The last step handed on, which a move is told from a tremor by.
     handed: Option<PenInput>,
+    /// Buttons of the pen down, the tip among them, as the steps handed on
+    /// say: a tremor is let go by only while none is, and the pen hovers.
+    held: u32,
     /// A seat in a test, with a tablet listed or not.
     #[cfg(test)]
     seat_for_tests: Option<bool>,
@@ -435,7 +438,8 @@ pub const BUSY: Duration = Duration::from_millis(500);
 /// tablet is listed. What it says waits on the connection, and nothing of
 /// it is lost by waiting: a pen brought into range, or moved from rest, is
 /// a tenth of a second late at most in being seen, and its first steps are
-/// handed on in order when it is.
+/// handed on in order when it is. Ten whole redraws a second, 600 a minute,
+/// while a tablet is plugged in and the pen does nothing (arithmetic).
 pub const WATCH: Duration = Duration::from_millis(100);
 
 /// How long after the compositor is asked for the pen its tablets are
@@ -445,8 +449,12 @@ pub const WATCH: Duration = Duration::from_millis(100);
 pub const SETTLING: Duration = Duration::from_secs(5);
 
 /// How often a seat with no tablet listed is read once [`SETTLING`] is
-/// over: what sees a tablet plugged in while nothing moves.
-pub const SEAT_WATCH: Duration = Duration::from_secs(1);
+/// over: what sees a tablet plugged in while nothing moves, within this or
+/// at the next input, whichever is first. Each read is a whole redraw (iced
+/// updates a widget only in one), so it is seldom: twelve a minute, on every
+/// Wayland desktop that offers the tablet protocol, tablet or not
+/// (arithmetic). Decided in the review of pull request 259.
+pub const SEAT_WATCH: Duration = Duration::from_secs(5);
 
 /// A move of the pen by less than this, in the window's own pixels, with
 /// nothing else about it changed, is the tablet's own tremor and is handed
@@ -605,8 +613,17 @@ fn pump(routing: Routing, now: iced::time::Instant) -> Vec<PenInput> {
         let still = true;
         let mut steps = Vec::with_capacity(said.len());
         for step in said {
-            if still && is_tremor(port.handed.as_ref(), &step) {
+            // Only while the pen hovers: a stroke loses no sample, however
+            // little it moves (the review of pull request 259 found a slow
+            // stroke handed on 22 of its 40).
+            if still && port.held == 0 && is_tremor(port.handed.as_ref(), &step) {
                 continue;
+            }
+            match step.action {
+                Action::Pressed(_) => port.held += 1,
+                Action::Released(_) => port.held = port.held.saturating_sub(1),
+                Action::Left => port.held = 0,
+                Action::Moved | Action::Bound(..) => {}
             }
             port.handed = Some(step);
             steps.push(step);
@@ -1183,6 +1200,7 @@ mod tests {
         assert_eq!(watch_for(seen(false, 0, None)), Watch::Every(WATCH));
         assert_eq!(watch_for(seen(false, 4_900, None)), Watch::Every(WATCH));
         assert_eq!(watch_for(seen(false, 5_000, None)), Watch::Every(SEAT_WATCH));
+        assert_eq!(SEAT_WATCH, Duration::from_secs(5));
         assert_eq!(watch_for(seen(false, 3_600_000, None)), Watch::Every(SEAT_WATCH));
         // Listed at last, seven seconds in: read as any tablet's pen is.
         assert_eq!(watch_for(seen(true, 7_000, None)), Watch::Every(WATCH));
@@ -1283,6 +1301,66 @@ mod costs {
         }
         forget();
         (views, redraws)
+    }
+
+    /// Every step of a stroke `poses`, handed on through `pump`, with the
+    /// tremor let go by (`as_before` false) or not.
+    fn a_stroke(poses: &[(f32, f32)], as_before: bool) -> Vec<PenInput> {
+        forget();
+        PORT.with_borrow_mut(|port| port.as_before = as_before);
+        let pose = |x: f32, pressure: f32| Raw::Pose {
+            at: Vec2::new(x, 100.0),
+            pressure: Some(pressure),
+            tilt: None,
+        };
+        say(Raw::In { eraser: false });
+        say(pose(100.0, 0.0));
+        say(Raw::Frame);
+        say(Raw::Down);
+        for (x, pressure) in poses {
+            say(pose(*x, *pressure));
+            say(Raw::Frame);
+        }
+        say(Raw::Up);
+        say(Raw::Frame);
+        let steps = pump(Routing::default(), iced::time::Instant::now());
+        forget();
+        steps
+    }
+
+    /// A stroke loses no sample, however little it moves: the tremor is let
+    /// go by only while the pen hovers. The review of pull request 259
+    /// found a stroke of 40 poses 0.3 pixels apart handed on as 22, the pose
+    /// before the lift among those dropped, and a pressure that crept by
+    /// less than 1/512 a sample dropped until it added up.
+    #[test]
+    fn a_stroke_hands_on_every_sample() {
+        let slow: Vec<(f32, f32)> = (1..=40).map(|step| (100.0 + 0.3 * step as f32, 0.5)).collect();
+        let creeping: Vec<(f32, f32)> =
+            (1..=40).map(|step| (100.0, 0.5 + 0.001 * step as f32)).collect();
+        for (what, poses) in
+            [("moving 0.3 px a pose", slow), ("pressing harder by 0.001", creeping)]
+        {
+            let all = a_stroke(&poses, true);
+            let handed = a_stroke(&poses, false);
+            assert_eq!(handed, all, "a stroke {what} lost samples");
+            let moved = handed.iter().filter(|step| step.action == Action::Moved).count();
+            assert!(moved >= 40, "a stroke {what} handed on {moved} moves");
+        }
+        // And hovering, the same tremor is let go by.
+        forget();
+        say(Raw::In { eraser: false });
+        for step in 0..40 {
+            say(Raw::Pose {
+                at: Vec2::new(100.0 + 0.1 * (step % 2) as f32, 100.0),
+                pressure: Some(0.0),
+                tilt: None,
+            });
+            say(Raw::Frame);
+        }
+        let hovering = pump(Routing::default(), iced::time::Instant::now());
+        forget();
+        assert!(hovering.len() <= 2, "a hover trembling handed on {}", hovering.len());
     }
 
     /// The review of pull request 259 found a pen resting in range redrew

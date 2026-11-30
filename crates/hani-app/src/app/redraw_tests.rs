@@ -291,22 +291,47 @@ fn a_finger_held_still_becomes_a_stroke_by_frames() {
     assert!(app.unsaved, "the held finger laid nothing");
 }
 
-/// The airbrush held still sprays by the frame.
+/// The airbrush held still lays more paint as the frames it asks for go
+/// by, with no pointer event, and none once let go. The frames here come
+/// only when the subscription answers a redraw with one, as in the window.
 #[test]
-fn the_airbrush_held_still_sprays_by_frames() {
+fn the_airbrush_held_still_lays_paint_by_the_frames_it_asks_for() {
+    let coverage = |app: &Hani| -> u64 {
+        let volume = app.doc.active_volume();
+        volume
+            .brick_coords()
+            .flat_map(|coord| {
+                let origin = coord.origin();
+                (0..32 * 32 * 32).map(move |index| {
+                    origin + glam::IVec3::new(index % 32, (index / 32) % 32, index / 1024)
+                })
+            })
+            .map(|cell| u64::from(volume.paint().at(cell)[3]))
+            .sum()
+    };
     let mut app = quiet();
     update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
     update(&mut app, Message::PaintTouchChosen(PaintTouch::Airbrush));
     settle(&mut app);
     press(&mut app, centre_of_viewport());
-    update(&mut app, Message::Frame);
-    assert!(app.frames_for(Why::Airbrush), "the airbrush pressed is not held");
-    for _ in 0..5 {
-        assert!(asks_for_frames(&app));
-        update(&mut app, Message::Frame);
+    let mut laid = vec![coverage(&app)];
+    for _ in 0..3 {
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(5));
+            if asks_for_frames(&app) {
+                update(&mut app, Message::Frame);
+            }
+        }
+        laid.push(coverage(&app));
     }
+    assert!(app.frames_for(Why::Airbrush), "the airbrush pressed is not held");
+    assert!(laid.windows(2).all(|pair| pair[1] > pair[0]), "held still, it laid {laid:?}");
     release(&mut app);
     settle(&mut app);
+    let held = coverage(&app);
+    std::thread::sleep(Duration::from_millis(50));
+    settle(&mut app);
+    assert_eq!(coverage(&app), held, "it sprayed after it was let go");
     assert!(!app.frames_for(Why::Airbrush), "the airbrush let go is still held");
 }
 
@@ -553,15 +578,35 @@ fn the_kernel_pen_keeps_the_readout_in_preferences_live() {
     app.tablet.simulate(PenState::NONE);
     update(&mut app, Message::PreferencesOpened);
     settle(&mut app);
+    // What Preferences shows, built as iced builds it: after each message.
+    let mut shown = vec![app.pen_readout()];
     let mut streams = begun(&app);
     app.tablet.simulate(held);
     assert!(woken_within(&mut streams, Duration::from_secs(2)), "the pen did not wake the window");
     drop(streams);
     update(&mut app, Message::Wake);
-    update(&mut app, Message::Frame);
+    shown.push(app.pen_readout());
+    // The pen pressed harder and lighter, held still: no pointer event,
+    // only the frames the subscription asks for.
+    for pressure in [0.4, 0.9] {
+        app.tablet.simulate(PenState { pressure, ..held });
+        for _ in 0..3 {
+            if asks_for_frames(&app) {
+                update(&mut app, Message::Frame);
+                shown.push(app.pen_readout());
+            }
+        }
+    }
     assert_eq!(app.why_frames(), Some(Why::PenReadout));
+    for pressure in ["0.70", "0.40", "0.90"] {
+        assert!(
+            shown.iter().any(|line| line.contains(&format!("tip    {pressure}"))),
+            "the readout never showed {pressure}: {shown:?}"
+        );
+    }
     app.tablet.simulate(PenState::NONE);
     settle(&mut app);
+    assert!(app.pen_readout().starts_with("pen away"));
     assert!(!asks_for_frames(&app), "the pen away left the window asking");
 }
 

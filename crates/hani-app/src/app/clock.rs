@@ -86,6 +86,15 @@ impl Key {
         let (sender, receiver) = iced::futures::channel::mpsc::channel(1);
         let mut state = self.0.state();
         state.ring = Some(sender);
+        // A new listener is owed what rang into the one before it, which may
+        // not have been read: a ring is the listener's, not the clock's.
+        // The window makes its listener once; a test makes one a question
+        // (the review of pull request 259 found a test that, having rung
+        // into a listener it dropped, waited for ever on the next).
+        if let Some(rung) = state.rung.take() {
+            state.due = Some(state.due.map_or(rung, |due| due.min(rung)));
+        }
+        self.0.changed.notify_all();
         if !state.running {
             state.running = true;
             #[cfg(test)]
@@ -116,10 +125,28 @@ fn wait(clock: &std::sync::Weak<Clock>) {
         let now = Instant::now();
         match state.due {
             Some(due) if due <= now => {
-                state.due = None;
-                state.rung = Some(due);
-                if let Some(ring) = state.ring.as_mut() {
-                    let _ = ring.try_send(());
+                // Rung only if it reached a listener: one gone, or not yet
+                // there, keeps the deadline owed until one is.
+                let delivered = match state.ring.as_mut().map(|ring| ring.try_send(())) {
+                    Some(Ok(())) => true,
+                    // One unread already: this is the same news.
+                    Some(Err(refused)) if refused.is_full() => true,
+                    Some(Err(_)) => {
+                        state.ring = None;
+                        false
+                    }
+                    None => false,
+                };
+                if delivered {
+                    state.due = None;
+                    state.rung = Some(due);
+                } else {
+                    drop(
+                        clock
+                            .changed
+                            .wait_timeout(state, AT_MOST)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    );
                 }
             }
             due => {
@@ -165,17 +192,39 @@ fn epoch() -> Instant {
     *EPOCH.get_or_init(Instant::now)
 }
 
-/// Wait in a browser until `due`, by the page's `setTimeout`.
+/// Wait in a browser until `due`, by the page's `setTimeout`, cleared if
+/// the wait is let go of first (its deadline dropped or changed).
 #[cfg(target_arch = "wasm32")]
 async fn sleep_until(due: Instant) {
     use wasm_bindgen::JsCast;
     let millis = due.saturating_duration_since(Instant::now()).as_millis().min(i32::MAX as u128);
+    let mut id = None;
     let promise = js_sys::Promise::new(&mut |resolve, _reject| {
         let global = js_sys::global();
         if let Ok(timeout) = js_sys::Reflect::get(&global, &"setTimeout".into()) {
             let timeout: js_sys::Function = timeout.unchecked_into();
-            let _ = timeout.call2(&global, &resolve, &(millis as i32).into());
+            id = timeout.call2(&global, &resolve, &(millis as i32).into()).ok();
         }
     });
+    let _cleared_on_drop = Timeout(id);
     let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+}
+
+/// A page's timeout, cleared when this is dropped.
+#[cfg(target_arch = "wasm32")]
+struct Timeout(Option<wasm_bindgen::JsValue>);
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for Timeout {
+    fn drop(&mut self) {
+        use wasm_bindgen::JsCast;
+        let Some(id) = self.0.take() else {
+            return;
+        };
+        let global = js_sys::global();
+        if let Ok(clear) = js_sys::Reflect::get(&global, &"clearTimeout".into()) {
+            let clear: js_sys::Function = clear.unchecked_into();
+            let _ = clear.call1(&global, &id);
+        }
+    }
 }
