@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 name: CI
 
+# Linux on every pull request and every push to `main`. macOS and Windows
+# (the `cross` job below) only on a release branch, `release/**`, or when the
+# workflow is started by hand: see the note on that job.
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
   pull_request:
   workflow_dispatch:
 
@@ -122,8 +125,21 @@ jobs:
   # drew as spikes to the origin. The pool now uploads absolute indices and
   # draws with a base vertex of zero; `a_body_far_into_the_pool_draws_exactly_
   # as_one_at_its_start` is the test that fails on this runner without it.
+  #
+  # **Not on pull requests or on `main`, since 2026-11-30.** The maintainer:
+  # "We are probably running out of mac runner minutes. Same with windows they
+  # eat up our minutes at 10x and 5x respectively. Kill them both for now. We
+  # will switch to trunk based development with release branches where we run
+  # the full suite." That day a macOS job was twice cancelled after fifteen
+  # minutes with no step run ("The job was not acquired by Runner of type
+  # hosted even after multiple attempts"). So both platforms run on a push to
+  # `release/**` and when this workflow is started by hand, and nowhere else.
+  # A job skipped by its `if` starts no runner and costs nothing. What this
+  # gives up: a fault only macOS or Windows shows is found at the release
+  # branch and not at the pull request that made it.
   cross:
     name: Build and test (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/release/')
     strategy:
       # Both platforms every run: one failing must not cancel the other, or
       # half the answer is missing.

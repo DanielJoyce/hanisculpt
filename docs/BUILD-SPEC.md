@@ -209,6 +209,12 @@ platforms from `.github/workflows/release.yml`, rebuilt on every push to
 `main`.** Signing is the part still waiting on funding, and the notes below are
 what it will cost when it happens.
 
+**Since 2026-11-30 a push to `main` packages Linux alone.** Windows and macOS
+runners are charged at several times a Linux one and the allowance was running
+out, so those two are packaged when the workflow is started by hand with all
+platforms ticked, and tested by CI on a `release/**` branch. A copy on either
+is offered no update in between.
+
 - **Linux:** first and primary. A tarball ships today; AppImage is still wanted, matching SindriCAD's approach.
 - **Windows:** package as **MSIX for the Microsoft Store**. Store registration is now free for both individual and company accounts, and Microsoft re-signs MSIX packages server side, so Store users never see a SmartScreen warning and no certificate purchase is needed. Note that a plain EXE or MSI submitted to the Store is NOT re-signed. Direct downloads from tinkeratlas.com still need separate signing, free via SignPath Foundation if the project is open source.
 - **macOS:** ships unsigned as a `.app` in a zip, built with `ditto` to keep the bundle structure. Requires the 99 USD per year Apple Developer Program for notarization, and is the only platform with an unavoidable recurring cost. The old right-click-to-open Gatekeeper bypass was removed in macOS Sequoia, so unsigned builds force users through System Settings, Privacy and Security, "Open Anyway", and an admin password -- **and an app with no signature at all may not appear in that list to be excused**, which is why the release notes give `xattr -dr com.apple.quarantine` as the primary instruction rather than the Apple-supported route.
