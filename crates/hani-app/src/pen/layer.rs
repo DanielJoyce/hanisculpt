@@ -266,6 +266,13 @@ where
                     );
                 });
             }
+            // The next look at the pen, which only a redraw takes. See
+            // `pen::watch`.
+            match super::watch_at(at) {
+                super::Watch::EveryFrame => shell.request_redraw(),
+                super::Watch::Every(wait) => shell.request_redraw_at(at + wait),
+                super::Watch::Not => {}
+            }
         }
         self.content.as_widget_mut().update(
             tree,
@@ -404,7 +411,7 @@ where
             && super::first_pass(at)
         {
             let mut kept = Vec::new();
-            for input in super::pump(self.hands.routing) {
+            for input in super::pump(self.hands.routing, at) {
                 // Said here, and so not again under.
                 if let Some(message) = bound(&input, self.hands) {
                     shell.publish(message);
