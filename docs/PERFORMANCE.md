@@ -148,6 +148,23 @@ end of the drag, how many voxels soft the join is, how many drags, and
 field about the shape as the last move left it: the same sum before and
 after a change to the join is the same field, to the bit.
 
+### Reading the field between its voxels
+
+```bash
+cargo run --release -p hani-core --example sample_costs
+cargo test --release -p hani-app -- --ignored what_a_ring_costs_on_a_figure --nocapture
+```
+
+What reads the field between its voxels most, on the figure `shape_costs`
+builds (at 0.1 mm) and on the ball the application opens with, in a pool
+of four threads: the pick (a grid of 576 rays over the model), a body lent
+as an insert shape and set down, a vector displacement stamp and the
+heights it is draped on, a layer stroke's aim along the pointer's ray, an
+import of the figure's own surface, and one read and one gradient on their
+own. The second times the ring under the pointer at each point the pick's
+rays land on. Least and median of fifteen, and a sum of every bit of what
+each found: the same sum is the same answer.
+
 ## Where a stroke's time goes, before any change
 
 `what_a_stroke_costs` at the commit that added it. 242 pointer events, two to a
@@ -1514,6 +1531,165 @@ comparisons and a lock a body), which the replay's phases do not see.
    second later); the crash net (`autosave.hani` in the state directory
    written two minutes after a change with the window idle; minimised, it
    is begun and its pieces wait for the window to be shown).
+
+### A sampler that keeps its brick (2026-11-30, issue 54)
+
+Taken on at the maintainer's word of 2026-11-30: "Maybe we need to take
+on some of the perf tickets then."
+
+**What was wrong.** `Volume::sample_world` reads the eight voxels round a
+point and found the brick of each in the volume's map: a division on three
+axes and a hash, eight times a read, and `gradient_world` is six reads,
+forty-eight. The eight voxels round a point are all in one brick 31 places
+in 32 along each axis, 91 reads in a hundred (arithmetic: `(31/32)^3`), and
+the work that reads most (the pick's march, the ring's walk, a lent body
+or a stamp read voxel by voxel) reads one place and then the next one
+over. Its floor was also the software one that issue 52's brushes had
+already been taken off (`region.rs`, `floor_parts`).
+
+**What it does now.** `Volume::sampler` and `Volume::sampler_before` lend a
+`Sampler` (`hani-core/src/volume/sampler.rs`) that keeps the brick it last
+found. A read whose eight voxels are in that brick looks nothing up; one in
+another single brick looks that up and keeps it; one across a face, an edge
+or a corner of a brick reads the voxels in the brick it keeps and looks up
+each other brick once. An absent brick is kept as the one value it reads
+as, and a uniform one as its value, as the volume's own read has them. The
+answer is the volume's to the bit: the same eight values blended in the
+same order, and `floor_parts`, which is `floor` to the bit (its own test).
+A property test holds a sampler kept over many points, and one made for
+each, to `sample_world`, `gradient_world`, `sample_world_before` and
+`gradient_world_before` to the bit, on volumes of bricks absent, uniform
+and dense, with a stroke open over some of them, at points inside a brick,
+on its faces, edges and corners and outside every brick; its first run
+found a cell across eight bricks, none of them the one kept, which ran off
+the end of the list of bricks found (the seed is committed). A second test
+counts the lookups on a worked fixture.
+
+Who reads through one now, by the ticket's names:
+
+| The ticket's caller | Where it is now | Its sampler |
+|---|---|---|
+| The pick | `raycast.rs`: `raycast`, `first_solid_spans`, and `raycast_with` for a caller that keeps one | One a ray, which also answers the step's question whether the brick is empty |
+| The ring under the pointer | `hani-app/src/cursor.rs` | One a ring: the walks, the rays (`raycast_with`) and the gradients of its 64 points; a mirrored ring has one of its own |
+| Insert brushes, `Lent::distance` | `solid.rs` | One a read |
+| Displacement stamps, `Draped` | `solid/relief.rs`, `Draped::held` | One a read |
+| `Heights::under` | `solid/relief.rs` | One for its 625 rays |
+| Layer strokes and cables, `before_under` | `hani-app/src/app/studio.rs` | One an aim |
+| Import, `count_lost_surface` | `voxelise.rs` | One a piece of the work a thread takes (`map_init`), which is a few a thread |
+
+Every caller the ticket names is still where it was, under the crates' new
+names. `Lent` and `Draped` are asked by a join from a closure every thread
+shares (`Solid::distance` takes `&self`), where a thread has nowhere to keep
+one, so each read makes its own: one lookup where there were eight, and
+nothing kept from the read before. What keeping it would add is the
+difference between the last two rows of reads below, about 8 ns of 45.
+
+**Measured.** `sample_costs` and `what_a_ring_costs_on_a_figure` (the
+instruments above), each built from `origin/main` (`03ba4ec`) without the
+rows that read through a sampler and from this tree, the two run in turn three times on
+the maintainer's i7-10850H (12 threads) **shared with other agents' builds
+at a load of 15 to 27** the whole time. Release, four threads for the
+core's. Every sum the same before and after. The least of fifteen in each
+of the three rounds:
+
+| | Before | After |
+|---|---|---|
+| A pick, the figure at 0.1 mm, a ray | 25.1, 14.4, 25.2 us | 9.5, 6.9, 11.2 us |
+| A pick, the opening ball, a ray | 31.7, 18.6, 32.0 us | 12.1, 8.4, 13.8 us |
+| The ring, the figure, 2 mm brush | 707, 1139, 1005 us | 351, 328, 353 us |
+| The ring, the figure, 5 mm brush | 1902, 1154, 1959 us | 682, 670, 681 us |
+| The ring, the opening ball, 2 mm brush | 306, 301, 305 us | 85, 86, 86 us |
+| The ring, the opening ball, 5 mm brush | 475, 478, 476 us | 131, 132, 131 us |
+| The figure lent onto the ball, 5 mm, joined hard | 11.6, 6.8, 10.7 ms | 3.9, 3.0, 5.2 ms |
+| The same, 12 mm | 52.0, 48.6, 86.2 ms | 34.3, 20.2, 45.7 ms |
+| The same, 5 mm, three voxels soft | 54.6, 39.2, 66.0 ms | 36.7, 19.8, 45.2 ms |
+| The same, 12 mm, three voxels soft | 249, 189, 276 ms | 144, 121, 151 ms |
+| The ball lent onto the figure, 2 mm, joined hard | 10.1, 7.7, 17.9 ms | 4.8, 3.7, 5.0 ms |
+| The same, 4 mm | 42.8, 52.5, 57.2 ms | 28.1, 20.6, 26.9 ms |
+| The same, 2 mm, three voxels soft | 49.5, 54.8, 76.9 ms | 47.6, 30.8, 37.8 ms |
+| The same, 4 mm, three voxels soft | 142, 194, 234 ms | 98, 102, 162 ms |
+| `Heights::under`, the figure, 1 mm stamp | 0.75, 0.48, 0.81 ms | 0.15, 0.14, 0.16 ms |
+| The same, 3 mm | 1.73, 1.14, 2.05 ms | 0.38, 0.35, 0.56 ms |
+| A displacement stamp (Stud), the figure, 1 mm | 2.17, 1.71, 2.50 ms | 1.25, 1.02, 1.19 ms |
+| The same, 3 mm | 28.8, 13.0, 28.0 ms | 7.1, 7.4, 8.3 ms |
+| `Heights::under`, the ball, 3 mm | 0.61, 0.38, 0.65 ms | 0.08, 0.08, 0.11 ms |
+| The same, 8 mm | 0.86, 0.57, 1.02 ms | 0.11, 0.10, 0.13 ms |
+| A displacement stamp, the ball, 3 mm | 3.31, 2.49, 5.91 ms | 1.50, 1.43, 2.15 ms |
+| The same, 8 mm | 34.8, 15.0, 31.3 ms | 7.5, 7.1, 8.3 ms |
+| An import of the figure (296,352 triangles) | 1408, 1212, 1675 ms | 804, 1002, 1641 ms |
+
+And in turn in one process, the same three rounds:
+
+| | By the volume | By a sampler a read | By one sampler kept |
+|---|---|---|---|
+| A read near the surface, the figure | 179, 204, 604 ns | 46, 51, 83 ns | 38, 42, 74 ns |
+| A read, the ball | 187, 206, 546 ns | 46, 52, 82 ns | 39, 43, 70 ns |
+| A gradient, the figure | 1162, 1304, 2210 ns | | 259, 290, 499 ns |
+| A gradient, the ball | 1187, 1349, 2225 ns | | 263, 297, 483 ns |
+| A layer stroke's aim, the figure | 0.24, 0.23, 0.41 us | | 0.06, 0.06, 0.11 us |
+| A layer stroke's aim, the ball | 0.41, 0.37, 0.42 us | | 0.13, 0.08, 0.09 us |
+
+**Run again on a quiet machine.** The same two pairs of binaries, once each
+in turn, with nothing else building (a load of 2), by the lead before the
+merge. Least of fifteen, every sum the same before and after:
+
+| | Before | After |
+|---|---|---|
+| A pick, the figure, a ray | 11.4 us | 5.2 us |
+| A pick, the ball, a ray | 14.6 us | 6.4 us |
+| The ring, the figure, 5 mm brush | 783 us | 307 us |
+| The ring, the ball, 2 mm and 5 mm | 135 and 209 us | 36 and 57 us |
+| The figure lent onto the ball, 5 mm, hard and soft | 3.8 and 24.9 ms | 2.1 and 17.7 ms |
+| The same, 12 mm | 30.1 and 126.9 ms | 17.7 and 83.2 ms |
+| The ball lent onto the figure, 2 mm, hard and soft | 4.6 and 32.5 ms | 2.6 and 23.3 ms |
+| The same, 4 mm | 26.6 and 103.7 ms | 15.3 and 69.7 ms |
+| `Heights::under`, the figure, 1 and 3 mm | 0.35 and 0.84 ms | 0.12 and 0.29 ms |
+| A displacement stamp, the figure, 1 and 3 mm | 1.21 and 7.16 ms | 0.84 and 4.73 ms |
+| `Heights::under`, the ball, 3 and 8 mm | 0.28 and 0.42 ms | 0.06 and 0.09 ms |
+| A displacement stamp, the ball, 3 and 8 mm | 1.81 and 7.84 ms | 1.16 and 5.39 ms |
+| An import of the figure | 700 ms | 682 ms |
+| A read, the figure: the volume, a sampler a read, one kept | | 146, 38 and 31 ns |
+| A gradient, the figure: the volume, one sampler kept | | 887 and 203 ns |
+
+Quiet, everything is about twice as fast as under the load, before and
+after alike, and the gains are narrower and steadier than the loaded
+rounds made them look: a set-down joined hard 1.7 to 1.8 times faster and
+joined soft 1.4 to 1.5, a displacement stamp 1.4 to 1.6, the ring 2.5 to
+3.7, the pick 2.2 to 2.3, `Heights::under` 2.9 to 4.8. The figures in
+"What it says" below are from the loaded rounds; where the two differ,
+these are the ones to go by.
+
+What it says:
+
+- **A read is four times faster and a gradient four and a half.** Most of
+  it is a sampler made for the read (one lookup, and the floor); keeping
+  it from one read to the next takes a sixth more off.
+- **The ring was the dearest of them**, and is now a third of what it was:
+  on the figure at 0.1 mm a ring was 0.7 to 2 ms a pointer move, two of them
+  when the inner ring is drawn, and is 0.33 to 0.68 ms. The pick is
+  between a half and a third of what it was, and was not where a stroke's
+  time goes before either (half a part in a hundred, above).
+- **A set-down of a lent body joined hard is one and a half to three times
+  faster, and a displacement stamp one and a half to four and a half.**
+  Joined soft, a set-down gains less, from nothing to a half off: the wide
+  join (`solid/wide.rs`) works the distance out itself over much of its
+  box, and that is not reads of the lent body.
+- **The import did not move by more than the machine did.** Its reads are
+  two a triangle, about 600,000 for the figure, some 100 ms of one core
+  before and 25 after at the in-turn rates (arithmetic), a quarter of that
+  on four threads: within the spread of the runs.
+- A layer stroke's aim is a few hundred nanoseconds a pointer move either
+  way; it is four times faster and was never felt.
+
+**Not done.** A sampler kept a thread for `Lent` and `Draped`, which would
+need `Solid` asked through something a thread can keep (about 8 ns of each
+read, above). The ticket's further step, the lent body or the map's shape
+copied into a dense block for the drag so that a read needs no map at all.
+Every other caller of `sample_world` (the brushes' own reads, paint, the
+cut and the tools) reads as it did: `sample_world` itself is unchanged and
+is what the sampler is held to. Not seen on a screen: the rings, the pick
+and the stamps are the same to the bit by their sums, so there is nothing
+new to look at, only less time between a pointer move and its ring.
 
 ## The renderer: looked at, and not built
 
