@@ -152,16 +152,18 @@ struct Group {
 }
 
 /// The most kept stamps a group holds before its wider move is made: the
-/// stamp after them is the first of a frame, made whole. MEASURE.
-pub(crate) const MOST_KEPT: usize = 4;
-
-fn most_kept() -> usize {
-    // TEMP: for measuring.
-    static AT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *AT.get_or_init(|| {
-        std::env::var("HANI_MOST_KEPT").ok().and_then(|v| v.parse().ok()).unwrap_or(MOST_KEPT)
-    })
-}
+/// stamp after them is the first of a frame, made whole, so a frame is four
+/// stamps at most. With no bound, a plate two voxels thick under 99 stamps
+/// in one frame broke its band (217 neighbours more than 1.5 apart), and how
+/// far a stroke by frames came from the same stroke stamp by stamp went up
+/// and down with the frame: at Smooth's default (15 voxels at 0.4 over a
+/// 10-voxel bump) 0.025, 0.117, 0.323 and 0.150 voxels of the 2.04 it moved,
+/// by frames of 2, 4, 8 and 30 (the review of pull request 250). Measured
+/// with `frame_tests.rs`'s `frames_table`, a bound of 1, 2, 3, 4, 6 and none:
+/// 3 is the steadiest under a tenth of the move (5.7 hundredths at most, at
+/// 0.4 and 0.8, 15 and 40 voxels), where 2 came to 0.19 by frames of 4 and 4
+/// to 0.078 by frames of 8.
+pub(crate) const MOST_KEPT: usize = 3;
 
 /// The stamps of the frame so far.
 #[derive(Debug, Default)]
@@ -199,7 +201,7 @@ impl Frame {
     /// Whether a group holds as many kept stamps as one may: see
     /// [`MOST_KEPT`].
     pub(crate) fn full(&self) -> bool {
-        self.groups.iter().any(|group| group.stamps.len() >= most_kept())
+        self.groups.iter().any(|group| group.stamps.len() >= MOST_KEPT)
     }
 
     /// Forget the frame's stamps.

@@ -1649,6 +1649,7 @@ impl Volume {
         // piece is no more than `most` and no piece's is cut off: see
         // `scale_for`. A scale for each piece would meet the next piece's
         // at a seam. Each piece's copy is made twice for it, once here.
+        let t0 = std::time::Instant::now(); // TEMP
         let mut scale: f32 = 1.0;
         if degree > 0.0 {
             for piece in &pieces {
@@ -1669,11 +1670,14 @@ impl Volume {
             }
         }
 
+        let t1 = std::time::Instant::now(); // TEMP
+        let mut copies = 0.0; // TEMP
         self.begin_stroke();
         for piece in &pieces {
             let lo = *piece * side;
             let hi = lo + IVec3::splat(side - 1);
             self.snapshot_before(lo, hi, &mut region);
+            let tc = std::time::Instant::now(); // TEMP
             let further = (degree > 0.0).then(|| {
                 let anchor = lo + IVec3::splat(side / 2);
                 let shape = Shape::of(&smoothed(
@@ -1687,6 +1691,7 @@ impl Volume {
                 ));
                 Further { smoothed: shape.over(&scratch.packed), degree, most, scale }
             });
+            copies += tc.elapsed().as_secs_f64(); // TEMP
             let region = &region;
             let decide = |preview: &crate::volume::BrickPreview| {
                 if preview.mask == Some(crate::mask::PROTECTED) {
@@ -1724,10 +1729,12 @@ impl Volume {
                 },
             );
         }
+        let t2 = std::time::Instant::now(); // TEMP
         if let Some((low, high)) = self.world_bounds() {
             let (lo, hi) = self.voxel_bounds(low, high);
             self.carry_paint_onto_new_surface(lo, hi);
         }
+        eprintln!("TIMES scale {:.0} write {:.0} (copies {:.0}) carry {:.0}", (t1-t0).as_secs_f64()*1e3, (t2-t1).as_secs_f64()*1e3, copies*1e3, t2.elapsed().as_secs_f64()*1e3); // TEMP
         SmoothedAllOver { edit: self.end_stroke(), pieces: pieces.len() }
     }
 }

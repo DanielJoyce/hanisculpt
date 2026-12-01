@@ -80,9 +80,9 @@ impl Default for SmoothBodyState {
 }
 
 impl SmoothBodyState {
-    /// Whether a smoothing is being worked out.
-    #[cfg(test)]
-    fn is_running(&self) -> bool {
+    /// Whether a smoothing is being worked out: a reason for frames, as
+    /// the frame looks for it (`app/redraw.rs`).
+    pub(super) fn is_running(&self) -> bool {
         self.running.is_some()
     }
 }

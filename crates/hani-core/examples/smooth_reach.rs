@@ -557,6 +557,90 @@ fn profile() {
     }
 }
 
+/// Presses of the whole-body Smooth to halve a bump `across` voxels wide on
+/// a ball of 48 voxels at 0.25 mm, at `strength`: the count, or `None` past
+/// [`FEWEST_SHOWN`].
+fn presses_to_half(across: f32, strength: f32) -> Option<usize> {
+    let voxel = 0.25;
+    let ball = 48.0;
+    let (mut volume, centre) = fixture(voxel, ball, Some(across));
+    let (mut plain, _) = fixture(voxel, ball, None);
+    let top = |volume: &Volume| reach_along(volume, centre, Vec3::Y, voxel, ball - 4.0);
+    let height = |volume: &Volume, plain: &Volume| top(volume) - top(plain);
+    let first = height(&volume, &plain);
+    let mut presses = 0;
+    while height(&volume, &plain) > 0.5 * first {
+        if presses == FEWEST_SHOWN {
+            return None;
+        }
+        drop(volume.smooth_all_over(strength));
+        drop(plain.smooth_all_over(strength));
+        presses += 1;
+    }
+    Some(presses)
+}
+
+/// The whole-body Smooth beside the brush it is meant to match: presses to
+/// halve a 5- and a 10-voxel bump at 0.25 mm, against passes of the
+/// default Smooth brush (3 mm) at the same strength.
+fn presses() {
+    println!("| bump voxels | strength | passes of the 3 mm brush | presses |");
+    println!("|---|---|---|---|");
+    let shown = |n: Option<usize>| n.map_or(format!("more than {FEWEST_SHOWN}"), |n| n.to_string());
+    for across in [5.0_f32, 10.0] {
+        for strength in [0.25_f32, 0.5, 1.0] {
+            let brush =
+                Brush { kind: BrushKind::Smooth, radius: 3.0, strength, ..Brush::default() };
+            let passes = passes_to_half(0.25, across, &brush);
+            println!(
+                "| {across} | {strength} | {} | {} |",
+                shown(passes),
+                shown(presses_to_half(across, strength))
+            );
+        }
+    }
+}
+
+/// The opening ball, 30 mm across at 0.25 mm, with four horns 1 mm across
+/// and 4 mm long standing out of it.
+fn opening_ball() -> Volume {
+    let voxel = 0.25;
+    let mut volume = Volume::new(voxel);
+    volume.seed_sphere(Vec3::ZERO, 30.0);
+    for towards in [Vec3::Y, Vec3::X, Vec3::NEG_X, Vec3::Z] {
+        let (a, b) = (towards * 29.0, towards * 34.0);
+        let reach = Vec3::splat(1.0 + 4.0 * voxel);
+        let (lo, hi) = volume.voxel_bounds(a.min(b) - reach, a.max(b) + reach);
+        volume.edit_voxels(lo, hi, |_, position, value| {
+            value.min(capsule(position, a, b, 0.5) / voxel)
+        });
+    }
+    volume.take_dirty(&mut Vec::new());
+    volume
+}
+
+/// What a press of the whole-body Smooth costs on the opening ball, at 0.5
+/// and 1.0, the best of three, with the copy the application makes first.
+fn press_cost() {
+    let body = opening_ball();
+    println!("dense bricks {}", body.stats().dense_bricks);
+    println!("| strength | copy ms | press ms | pieces |");
+    println!("|---|---|---|---|");
+    for strength in [0.5_f32, 1.0] {
+        let (mut copy_ms, mut press_ms, mut pieces) = (f64::INFINITY, f64::INFINITY, 0);
+        for _ in 0..3 {
+            let began = Instant::now();
+            let mut copy = body.duplicated(glam::IVec3::ZERO);
+            copy_ms = copy_ms.min(began.elapsed().as_secs_f64() * 1000.0);
+            let began = Instant::now();
+            let done = copy.smooth_all_over(strength);
+            press_ms = press_ms.min(began.elapsed().as_secs_f64() * 1000.0);
+            pieces = done.pieces;
+        }
+        println!("| {strength} | {copy_ms:.0} | {press_ms:.0} | {pieces} |");
+    }
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("defaults") {
         defaults();
@@ -568,6 +652,14 @@ fn main() {
     }
     if std::env::args().nth(1).as_deref() == Some("all_over") {
         all_over();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("presses") {
+        presses();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("press_cost") {
+        press_cost();
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("cost") {

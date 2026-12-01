@@ -553,7 +553,11 @@ impl Hani {
         let Some(point) = self.surface_under(pixel) else {
             // The cursor ran off the model. The stroke stays live so coming
             // back onto it continues rather than restarting, but nothing is
-            // stamped in mid air.
+            // stamped in mid air. The frame ends here all the same, if this
+            // was its last move: see `end_the_frame`.
+            if !self.batching {
+                self.end_the_frame();
+            }
             return;
         };
 
@@ -614,10 +618,9 @@ impl Hani {
                 self.stamp_field(brush, &stamp);
             }
             // Smooth's wider move, once for all the stamps of the frame's
-            // moves, at the last of them. See `hani_core::brush::reach`'s
-            // `frame.rs`.
+            // moves, at the last of them. See `end_the_frame`.
             if !self.batching {
-                self.brush_scratch.finish_frame(self.doc.active_volume_mut());
+                self.end_the_frame();
             }
             self.perf.stamps = self.stamp_centres.len();
             self.count_stamps();
@@ -732,6 +735,22 @@ impl Hani {
         self.phases.leave(timed);
     }
 
+    /// The end of a frame of a stroke: the wider move of Smooth's stamps
+    /// laid since the last, made once (`hani_core::brush::reach`'s
+    /// `frame.rs`). Called at the last move of a frame, whether it stamped or
+    /// ran off the model; after the moves of a frame are handled, whatever
+    /// the last of them did (`Hani::handle_moves`); and at a stroke's end.
+    /// Every other way out of a stroke (Escape, the focus lost, the pen
+    /// leaving, a tool or a body chosen) comes as a message, and the moves
+    /// are handled before any message is (`update`), so a frame open is
+    /// ended before it. And a stamp of any other brush ends the frame before
+    /// it writes (`Brush::stamp`).
+    pub(super) fn end_the_frame(&mut self) {
+        if self.brush_scratch.frame_open() {
+            self.brush_scratch.finish_frame(self.doc.active_volume_mut());
+        }
+    }
+
     /// The end of a stroke itself. [`Hani::finish_stroke`] is this, timed.
     fn end_the_stroke(&mut self) {
         self.stroke.end();
@@ -745,8 +764,8 @@ impl Hani {
         // layer goes in the same entry as its dab. See `app/decal.rs`.
         self.set_the_decal_down();
         // What of Smooth's wider move waits, made before the stroke's
-        // entry is closed: the last move may have run off the model.
-        self.brush_scratch.finish_frame(self.doc.active_volume_mut());
+        // entry is closed.
+        self.end_the_frame();
         let edit = self.doc.active_volume_mut().end_stroke();
         if let Some(entry) = self.stroke_entry(body, edit) {
             let before = self.history.stats();

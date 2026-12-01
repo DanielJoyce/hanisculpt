@@ -1792,3 +1792,97 @@ fn every_brush_can_be_driven_from_the_interface_without_panicking() {
         assert_eq!(app.history_stats.undo_entries, 1, "{kind} recorded no undo entry");
     }
 }
+
+/// A stroke of `kind` from `aside` and `up` pixels off the middle, four
+/// moves long, each move a frame of its own.
+fn a_stroke_of(app: &mut Hani, kind: BrushKind, aside: f32, up: f32) {
+    update(app, Message::BrushKindChanged(kind));
+    let from = Vector::new(SIZE.x / 2.0 + aside, SIZE.y / 2.0 + up);
+    app.on_pointer(PointerEvent::Moved { position: from, size: SIZE });
+    press(app, from);
+    for step in 1..=4 {
+        let to = Vector::new(from.x + 3.0 * step as f32, from.y - 1.0 * step as f32);
+        app.on_pointer(PointerEvent::Moved { position: to, size: SIZE });
+    }
+    release(app);
+}
+
+/// A Smooth stroke, three Draw strokes beside its end, and a Smooth stroke
+/// starting where the first ended: the last with the application's own
+/// scratch is what a fresh scratch makes, to the bit. Every brush once
+/// told Smooth's copy it was current, and the last stroke moved toward a
+/// copy of the field before the Draw: 1,907 voxels came out up to 1.586
+/// voxels from a fresh scratch's (the review of pull request 250). With no
+/// Draw between, the second stroke may use the first's copy, a stamp or a
+/// few old, as a stroke's own stamps do: within 0.05 of a voxel (0.014
+/// when the review measured it).
+#[test]
+fn smooth_after_draw_strokes_is_what_a_fresh_scratch_makes() {
+    for (draw, aside) in [(false, 0.0), (true, 0.0), (true, 14.0), (true, -14.0), (true, 30.0)] {
+        let run = |fresh: bool| {
+            let mut app = app();
+            let voxel = app.doc.voxel_size();
+            update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+            update(&mut app, Message::BrushStrengthChanged(0.8));
+            update(&mut app, Message::BrushRadiusChanged(16.0 * voxel));
+            update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+            update(&mut app, Message::BrushStrengthChanged(0.8));
+            update(&mut app, Message::BrushRadiusChanged(8.0 * voxel));
+            a_stroke_of(&mut app, BrushKind::Smooth, 0.0, 0.0);
+            if draw {
+                for _ in 0..3 {
+                    a_stroke_of(&mut app, BrushKind::Draw, 12.0 + aside, 10.0);
+                }
+            }
+            if fresh {
+                let mut scratch = hani_core::BrushScratch::new();
+                scratch.smooth_by_frames(true);
+                app.brush_scratch = scratch;
+            }
+            a_stroke_of(&mut app, BrushKind::Smooth, 12.0, -4.0);
+            field_bits(&app)
+        };
+        let (shared, fresh) = (run(false), run(true));
+        assert_eq!(shared.len(), fresh.len());
+        let differ = shared.iter().zip(&fresh).filter(|(a, b)| a != b).count();
+        let most = shared
+            .iter()
+            .zip(&fresh)
+            .map(|(a, b)| (f32::from_bits(*a) - f32::from_bits(*b)).abs())
+            .fold(0.0_f32, f32::max);
+        if draw {
+            assert_eq!(differ, 0, "Draw {aside} px aside: {differ} voxels differ, by up to {most}");
+        } else {
+            assert!(most < 0.05, "with no Draw between: {differ} voxels differ, by up to {most}");
+        }
+    }
+}
+
+/// A frame whose last move runs off the model is ended all the same: the
+/// moves before it stamped, and their wider move is made with the frame,
+/// as it is when the frame's last move is on the model. Before, the frame
+/// stayed open, and a stroke along a silhouette piled its stamps into one
+/// group that grew with every frame (the review of pull request 250).
+#[test]
+fn a_frame_whose_last_move_runs_off_the_model_is_ended() {
+    let run = |off: bool| {
+        let mut app = app();
+        update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+        update(&mut app, Message::BrushStrengthChanged(0.8));
+        let from = centre_of_viewport();
+        app.on_pointer(PointerEvent::Moved { position: from, size: SIZE });
+        press(&mut app, from);
+        for step in 1..=3 {
+            let to = Vector::new(from.x + 6.0 * step as f32, from.y);
+            app.pointer_in(PointerEvent::Moved { position: to, size: SIZE });
+        }
+        if off {
+            app.pointer_in(PointerEvent::Moved { position: Vector::new(4.0, 4.0), size: SIZE });
+        }
+        app.handle_moves();
+        assert!(!app.brush_scratch.frame_open(), "the frame was left open (off the model: {off})");
+        release(&mut app);
+        field_bits(&app)
+    };
+    assert!(run(true) == run(false), "the frame ended off the model is not the frame ended on it");
+}

@@ -337,7 +337,7 @@ fn a_stroke_by_frames_is_within_a_tenth_of_its_move() {
 }
 
 /// Not a test: the table the number of kept stamps a group holds was
-/// chosen by. `HANI_MOST_KEPT=n cargo test --release -p hani-core --lib
+/// chosen by, with [`frame::MOST_KEPT`] set by hand: `cargo test --release -p hani-core --lib
 /// frames_table -- --ignored --nocapture`.
 #[test]
 #[ignore]
