@@ -86,6 +86,17 @@ README current in the same pull request as the code.
 Two `update::apply` tests in the application fail when the tests are run
 as root, which a cloud container does. They are not this work's.
 
+CI runs Linux only on a pull request and on `main`. Said by the maintainer
+on 2026-11-30: *"We are probably running out of mac runner minutes. Same
+with windows they eat up our minutes at 10x and 5x respectively. Kill them
+both for now. We will switch to trunk based development with release
+branches where we run the full suite."* So the macOS and Windows jobs of
+`.github/workflows/ci.yml` run on a push to `release/**` and when the
+workflow is started by hand, and the rolling `beta` packages Linux alone
+unless `release.yml` is started by hand with all platforms ticked. A fault
+only those two platforms show is found at the release branch: say in a
+pull request what of it was not run there.
+
 ## How it is tested
 
 Decided by the maintainer on 2026-11-23: **no mutation testing.**

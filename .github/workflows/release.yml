@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Rolling `beta` prerelease, unsigned, on all three platforms.
+# Rolling `beta` prerelease, unsigned. Linux on every code merge into `main`;
+# Windows and macOS only when the workflow is started by hand with "all
+# platforms" ticked (see the `plan` job).
 #
 # **Unsigned is a decision, not an omission.** Apple enrolment is $99/yr and
 # Microsoft's is its own process, and neither is affordable yet; SindriCAD ships
@@ -34,6 +36,11 @@ on:
       - 'LICENSE'
       - '.gitignore'
   workflow_dispatch:
+    inputs:
+      all_platforms:
+        description: Package Windows and macOS as well as Linux
+        type: boolean
+        default: false
 
 # **Two pushes to `main` in quick succession would otherwise race.** Both jobs
 # upload fixed-name assets with `--clobber`, so without this the reachable
@@ -74,43 +81,91 @@ env:
   HANI_BUILD_BASE: "1000"
 
 jobs:
+  # **Which platforms this run packages.** Linux always. Windows and macOS
+  # only when the run was started by hand with `all_platforms` ticked.
+  #
+  # Since 2026-11-30, at the maintainer's word: "We are probably running out of
+  # mac runner minutes. Same with windows they eat up our minutes at 10x and 5x
+  # respectively. Kill them both for now. We will switch to trunk based
+  # development with release branches where we run the full suite." Every code
+  # merge into `main` was packaging all three.
+  #
+  # The matrix is chosen here and not by an `if:` on the build job because a
+  # job's `if:` cannot read `matrix`, and an `if:` on its steps would still
+  # start the runner, which is the cost. The entries are the ones the matrix
+  # held literally before; the notes on the names are on the build job.
+  #
+  # **What a Windows or macOS copy sees meanwhile:** nothing. A build with no
+  # payload for a platform is signed as "no update for this platform"
+  # (`scripts/sign-release.sh`, which warns when it signs fewer than three),
+  # and the fixed-name downloads for those two stay at the last build that
+  # packaged them. `KEEP` in the sweep below keeps five ordinals of payloads;
+  # the two human archives are never swept.
+  plan:
+    name: Which platforms
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        shell: bash
+        env:
+          ALL: ${{ github.event_name == 'workflow_dispatch' && inputs.all_platforms }}
+        run: |
+          set -euo pipefail
+          linux='{"os":"ubuntu-latest","asset":"HaniSculpt-Linux-x86_64.tar.gz","slug":"linux-x86_64"}'
+          windows='{"os":"windows-latest","asset":"HaniSculpt-Windows-x86_64.zip","slug":"windows-x86_64"}'
+          macos='{"os":"macos-latest","asset":"HaniSculpt-macOS-arm64.zip","slug":"macos-arm64"}'
+          if [ "$ALL" = "true" ]; then
+            echo "matrix={\"include\":[$linux,$windows,$macos]}" >> "$GITHUB_OUTPUT"
+          else
+            echo "matrix={\"include\":[$linux]}" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
   build:
     name: Package (${{ matrix.os }})
+    needs: plan
     strategy:
       # One platform failing must not cancel the others: a two-platform release
       # is worth publishing while the third is fixed.
       fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            # **Capitalised, and deliberately NOT starting with `hanisculpt`.**
-            # GitHub lists release assets alphabetically, so while these were
-            # named `hanisculpt-linux-x86_64.tar.gz` they sorted BELOW every
-            # `hanisculpt-<ordinal>-…` payload -- 33 near-identical names in
-            # front of the three a person actually wants. No name beginning
-            # `hanisculpt` can win that sort, because the comparison reaches
-            # `1` against `l`/`w`/`m` and the digit sorts first. Hence a
-            # different first letter for the human downloads and `update-` for
-            # the payloads: `B` < `l` < `u` under both a case-sensitive and a
-            # case-insensitive sort, so the ordering holds either way.
-            #
-            # This is not cosmetic. A Windows tester on 2026-08-31 downloaded a
-            # bare payload `.exe` instead of this archive and ran it out of his
-            # Downloads folder, which is why his install directory was somewhere
-            # the updater had to reason about at all.
-            asset: HaniSculpt-Linux-x86_64.tar.gz
-            # The raw, build-stamped executable the updater downloads. Named
-            # separately from `asset` because the two have different jobs: this
-            # one is named by the signed manifest and must never be replaced in
-            # place, while `asset` is the fixed-name human download and is
-            # clobbered on every push.
-            slug: linux-x86_64
-          - os: windows-latest
-            asset: HaniSculpt-Windows-x86_64.zip
-            slug: windows-x86_64
-          - os: macos-latest
-            asset: HaniSculpt-macOS-arm64.zip
-            slug: macos-arm64
+      # The entries are written out in the `plan` job above, which is where one
+      # is added or taken away. They are kept here as they were, as the record
+      # of why each name is what it is; `fromJSON` below is what is used.
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+      # Was, literally:
+      #   include:
+      #     - os: ubuntu-latest
+      #     # **Capitalised, and deliberately NOT starting with `hanisculpt`.**
+      #     # GitHub lists release assets alphabetically, so while these were
+      #     # named `hanisculpt-linux-x86_64.tar.gz` they sorted BELOW every
+      #     # `hanisculpt-<ordinal>-…` payload -- 33 near-identical names in
+      #     # front of the three a person actually wants. No name beginning
+      #     # `hanisculpt` can win that sort, because the comparison reaches
+      #     # `1` against `l`/`w`/`m` and the digit sorts first. Hence a
+      #     # different first letter for the human downloads and `update-` for
+      #     # the payloads: `B` < `l` < `u` under both a case-sensitive and a
+      #     # case-insensitive sort, so the ordering holds either way.
+      #     #
+      #     # This is not cosmetic. A Windows tester on 2026-08-31 downloaded a
+      #     # bare payload `.exe` instead of this archive and ran it out of his
+      #     # Downloads folder, which is why his install directory was somewhere
+      #     # the updater had to reason about at all.
+      #     asset: HaniSculpt-Linux-x86_64.tar.gz
+      #     # The raw, build-stamped executable the updater downloads. Named
+      #     # separately from `asset` because the two have different jobs: this
+      #     # one is named by the signed manifest and must never be replaced in
+      #     # place, while `asset` is the fixed-name human download and is
+      #     # clobbered on every push.
+      #     slug: linux-x86_64
+      #   - os: windows-latest
+      #     asset: HaniSculpt-Windows-x86_64.zip
+      #     slug: windows-x86_64
+      #   - os: macos-latest
+      #     asset: HaniSculpt-macOS-arm64.zip
+      #     slug: macos-arm64
     runs-on: ${{ matrix.os }}
     # **This job compiles the entire dependency tree, with build scripts and
     # proc macros.** It has no business holding a token that can write to the
@@ -347,9 +402,11 @@ jobs:
           | **macOS** (Apple silicon) | [HaniSculpt-macOS-arm64.zip](https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-macOS-arm64.zip) |
           | **Linux** (64-bit) | [HaniSculpt-Linux-x86_64.tar.gz](https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-Linux-x86_64.tar.gz) |
 
-          Those three links always point at the newest build. Everything in the
-          asset list below named `update-…` is for the built-in updater to
-          fetch; you never need to download one by hand.
+          The Linux link always points at the newest build. **Windows and
+          macOS are packaged less often for now**, so their links, and the
+          built-in updater on those two, can be some builds behind Linux.
+          Everything in the asset list below named `update-…` is for the
+          built-in updater to fetch; you never need to download one by hand.
 
           **An open beta, and unsigned.** Both matter to what you are about to see.
 
