@@ -654,14 +654,18 @@ and Fill, in colour only (`crates/hani-core/src/paint/spray.rs`,
 stage: the touches are where a way of laying paint is chosen today, and
 moving them all onto the rail is one change, not six.
 
-- Each frame the button is held, and at each move of the pointer, it
-  sprays for the time since it last did, at the pointer, along the view:
-  a Gaussian spot round the line from the camera through the pointer,
-  less where the surface turns away, nothing on a surface behind the one
-  it meets. So a spot held still fills in and a quick pass barely tints.
-  Between two moves further apart than half a spot, the time is shared
-  out along the way: sprayed only at each event, a quick sweep left a row
-  of dots on the screen.
+- Each frame the button is held it sprays for the time since it last
+  did, at the pointer, along the view: a Gaussian spot round the line
+  from the camera through the pointer, less where the surface turns away,
+  nothing on a surface behind the one it meets. So a spot held still
+  fills in and a quick pass barely tints. A move that carries it half a
+  spot or more from where it last sprayed sprays along the way first, the
+  time shared out between the steps, and the frame after it then has
+  nothing to spray: sprayed only at each event, a quick sweep left a row
+  of dots on the screen. Until issue 240 every move sprayed, however
+  short, and the frame again: three sprays a frame with a mouse that
+  reports twice a frame, each remeshed (`PERFORMANCE.md`, "The airbrush
+  and One layer").
 - **Flow**, in coats a second at the middle of the spot (0.1 to 4, 1 to
   start), times the pen's pressure.
 - **Distance**: the spot is the brush's radius where the surface is as

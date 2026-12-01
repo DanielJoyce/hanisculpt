@@ -47,8 +47,9 @@
 //! - **Work on another thread that answers with a `Task`** (an import, the
 //!   worker threads measured, an update fetched, a file read): its answer
 //!   is a message. Work whose result is looked for on a frame instead is on
-//!   the list as long as it runs: the relief of `app/shape_reading.rs`, and
-//!   the crash net written in pieces.
+//!   the list as long as it runs: the relief of `app/shape_reading.rs`, what
+//!   a drybrush would catch (`app/dry_preview.rs`), and the crash net
+//!   written in pieces.
 //!
 //! # What was relied on
 //!
@@ -135,6 +136,11 @@ pub(super) enum Why {
     /// relief's workers are the core's (`hani_core::paint::ball`) and have
     /// no way to wake the window, so this is a term and not a message.
     ShapeReading,
+    /// What a drybrush or a sponge would catch under the ring, being worked
+    /// out on another thread: looked for once a frame and drawn when it
+    /// comes (`app/dry_preview.rs`). The work is rayon's and has no way to
+    /// wake the window, so this is a term and not a message.
+    Catch,
     /// The crash net being written, a piece a frame (`app/autosave.rs`).
     Autosave,
     /// A stroke being played (`HANI_REPLAY`) or recorded (`HANI_RECORD`),
@@ -144,7 +150,7 @@ pub(super) enum Why {
 
 impl Why {
     /// Every reason, cheapest to ask first.
-    pub(super) const ALL: [Why; 13] = [
+    pub(super) const ALL: [Why; 14] = [
         Why::Owed,
         Why::FirstFrame,
         Why::Gesture,
@@ -158,6 +164,7 @@ impl Why {
         Why::PenReadout,
         Why::Thumbnail,
         Why::ShapeReading,
+        Why::Catch,
     ];
 }
 
@@ -190,6 +197,7 @@ impl Hani {
                         .bodies()
                         .any(|(_, volume)| volume.relief_busy() || volume.films_wait_for_relief())
             }
+            Why::Catch => self.dry_preview.is_working(),
             Why::Autosave => self.autosave.in_flight(),
             Why::Replay => self.replay.wants_frames(),
         }

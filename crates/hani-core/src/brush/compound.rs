@@ -49,6 +49,8 @@ use contracts::{debug_ensures, debug_requires};
 use glam::Vec3;
 
 mod layer;
+// A stroke that lays one layer, four voxels at a time.
+mod layer_runs;
 
 pub use layer::{LAYER_DEPTH, LAYER_STAMPS, Layer, MOST_OFFSET_VOXELS};
 

@@ -32,6 +32,9 @@ pub(crate) const PARALLEL_MESH_THRESHOLD: usize = 4;
 // `volume/settled.rs`.
 mod settled;
 pub use settled::Settled;
+// A copy of part of a body, to be read on another thread. See
+// `volume/part.rs`.
+mod part;
 #[cfg(test)]
 pub(crate) use settled::without as without_settled;
 

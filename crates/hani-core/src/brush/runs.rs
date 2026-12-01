@@ -488,7 +488,7 @@ impl Kernel<'_> {
 /// The copy of the field a stamp reads, as its numbers: where it begins,
 /// how big it is and how far apart a row and a plane of it are.
 #[cfg(target_arch = "x86_64")]
-struct Source<'a> {
+pub(super) struct Source<'a> {
     low: [i32; 3],
     size: [i32; 3],
     row: usize,
@@ -499,7 +499,7 @@ struct Source<'a> {
 #[cfg(target_arch = "x86_64")]
 impl<'a> Source<'a> {
     #[inline(always)]
-    fn of(region: &'a FieldRegion) -> Self {
+    pub(super) fn of(region: &'a FieldRegion) -> Self {
         let (low, size, field) = region.layout();
         let (low, size) = (low.to_array(), size.to_array());
         Self { low, size, row: size[0] as usize, plane: (size[0] * size[1]) as usize, field }
@@ -513,7 +513,7 @@ impl<'a> Source<'a> {
     /// None of its own: SSE2 is part of x86-64, and every load is of a slice
     /// that was bounds checked.
     #[inline(always)]
-    unsafe fn sample(
+    pub(super) unsafe fn sample(
         &self,
         region: &FieldRegion,
         at: [std::arch::x86_64::__m128; 3],
@@ -628,7 +628,7 @@ impl<'a> Source<'a> {
     /// None of its own: SSE2 is part of x86-64, and every load is of a slice
     /// that was bounds checked.
     #[inline(always)]
-    unsafe fn neighbours(
+    pub(super) unsafe fn neighbours(
         &self,
         region: &FieldRegion,
         first: IVec3,
@@ -666,6 +666,42 @@ impl<'a> Source<'a> {
                     }
                 }
                 _mm_loadu_ps(average.as_ptr())
+            }
+        }
+    }
+
+    /// `region.get(voxel)` for the four voxels along X from `first`: a
+    /// stroke that lays one layer starts from the field as it was
+    /// (`compound/layer_runs.rs`).
+    ///
+    /// # Safety
+    ///
+    /// None of its own: SSE2 is part of x86-64, and the load is of a slice
+    /// that was bounds checked.
+    #[inline(always)]
+    pub(super) unsafe fn four(
+        &self,
+        region: &FieldRegion,
+        first: IVec3,
+    ) -> std::arch::x86_64::__m128 {
+        use std::arch::x86_64::*;
+        let local = [first.x - self.low[0], first.y - self.low[1], first.z - self.low[2]];
+        // Inside the copy, all four: `get` clamps nothing there.
+        let clear = local[0] >= 0
+            && local[0] + 4 <= self.size[0]
+            && (0..self.size[1]).contains(&local[1])
+            && (0..self.size[2]).contains(&local[2]);
+        // SAFETY: as the function's own note says.
+        unsafe {
+            if clear {
+                let index = local[0] as usize
+                    + local[1] as usize * self.row
+                    + local[2] as usize * self.plane;
+                _mm_loadu_ps(self.field[index..index + 4].as_ptr())
+            } else {
+                let held: [f32; 4] =
+                    std::array::from_fn(|lane| region.get(first + IVec3::X * lane as i32));
+                _mm_loadu_ps(held.as_ptr())
             }
         }
     }

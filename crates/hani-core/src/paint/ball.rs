@@ -584,6 +584,13 @@ impl ReliefCache {
     fn work(&self) -> std::sync::MutexGuard<'_, Work> {
         self.work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+
+    /// Keep the relief `other` keeps, shared and not copied: for a copy of
+    /// part of a body that is to read as the body does
+    /// (`Volume::part_to_read`, issue 240).
+    pub(crate) fn lend_from(&self, other: &ReliefCache) {
+        self.keep(other.take());
+    }
 }
 
 /// How many bricks a film waited in a frame marks to be put together

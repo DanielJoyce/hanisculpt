@@ -422,7 +422,13 @@ fn the_shape_read_on_other_threads_is_taken_with_no_other_reason_for_frames() {
     update(&mut app, Message::Frame);
     let mut frames = 0;
     while asks_for_frames(&app) {
-        assert_eq!(app.why_frames(), Some(Why::ShapeReading));
+        // Or the sponge's catch under the ring where the pointer rests,
+        // asked once the shape under it is read: `app/dry_preview.rs`.
+        assert!(
+            matches!(app.why_frames(), Some(Why::ShapeReading | Why::Catch)),
+            "{:?}",
+            app.why_frames()
+        );
         update(&mut app, Message::Frame);
         frames += 1;
         assert!(frames < 20_000, "the shape was never read");
@@ -431,6 +437,33 @@ fn the_shape_read_on_other_threads_is_taken_with_no_other_reason_for_frames() {
     set_relief_in_background(false);
     assert!(app.painting.waiting.is_empty(), "stamps still wait, and no frame is asked for");
     assert!(!app.doc.active_volume().relief_busy(), "the relief is still being read");
+}
+
+/// What a drybrush would catch under the ring is worked out on another
+/// thread, and the window asks for frames until it is drawn, and none
+/// after. Without the term the answer would come to a window that draws
+/// nothing and wait there for the next message.
+#[test]
+fn the_catch_worked_out_on_another_thread_is_drawn_by_frames() {
+    let mut app = quiet();
+    update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
+    settle(&mut app);
+    moved(&mut app, centre_of_viewport() + Vector::new(30.0, -20.0));
+    // The frame the move is owed, which handles it and asks.
+    update(&mut app, Message::Frame);
+    assert!(app.frames_for(Why::Catch), "the catch was not sent off");
+    assert!(asks_for_frames(&app));
+    let mut frames = 0;
+    while app.frames_for(Why::Catch) {
+        update(&mut app, Message::Frame);
+        frames += 1;
+        assert!(frames < 20_000, "the catch never came");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(app.dry_preview.shown.is_some(), "the catch came and was not kept to be drawn");
+    settle(&mut app);
+    assert!(!asks_for_frames(&app), "the window still asks once the catch is drawn");
 }
 
 /// The crash net is begun by the timer, with no frames asked for, and its

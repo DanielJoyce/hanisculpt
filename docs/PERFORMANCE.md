@@ -569,7 +569,8 @@ fields by.
 Not done:
 
 - **A brush that lays one layer a stroke** (Layer, Clay strips, Stitches) is
-  a loop of its own (`compound/layer.rs`), a voxel at a time.
+  a loop of its own (`compound/layer.rs`), a voxel at a time. Done since,
+  in "The airbrush and One layer" below (2026-11-30, issue 240).
 - **Not with a pattern, not with a picture across the tip**, and not where
   the mask varies within a brick. Each is the closure as it was.
 - **Only x86-64.** Elsewhere no run is offered and the brush is as it was.
@@ -1387,8 +1388,9 @@ finger down, a camera flight, Explode's parts travelling, the airbrush
 held, the SpaceMouse pushed or a press of it not yet taken, the pen read
 from the kernel in range with Preferences up (its readout there), a
 body's picture to ask for or not yet drawn, the shape being read for
-paint on other threads, the crash net being written, a replay or a
-recording. **A recording (`HANI_RECORD`) never idles**: it keeps a line
+paint on other threads, what a drybrush would catch being worked out on
+another (added since, in "The airbrush, One layer and the catch preview"
+below), the crash net being written, a replay or a recording. **A recording (`HANI_RECORD`) never idles**: it keeps a line
 for every frame, as it did when every refresh was one.
 
 What is kept for later is on a timer of the application's own, since

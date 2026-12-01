@@ -91,7 +91,8 @@ surface under the ring is tinted by what one dab there would leave: the
 brush's falloff, the paint's opacity and what the ball catches, so the tint
 fades to nothing at the ring as a dab does. Where a sponge's specks will
 fall is drawn afresh each stroke, so what is shown is what they leave on
-average.
+average. The tint is worked out on another thread, so on a large model or
+with a large brush it follows the ring a moment behind.
 
 A fill runs over the surface as it is drawn. It reaches what is joined to
 where it was poured by drawn surface, and stops where its lines say. Where

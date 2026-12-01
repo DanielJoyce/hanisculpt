@@ -2888,6 +2888,9 @@ impl Hani {
                 // stamps and films that waited on it laid. See
                 // `app/shape_reading.rs`.
                 self.relief_frame();
+                // What a drybrush would catch, worked out on another thread,
+                // drawn when it comes. See `app/dry_preview.rs`.
+                self.catch_frame();
                 // The lights, kept once still. See `app/lighting.rs`.
                 self.keep_lighting_when_still();
                 // **The update took.** Cleared on the first drawn frame, which
@@ -4128,6 +4131,8 @@ mod preview_pictures;
 mod prompt_tests;
 #[cfg(test)]
 mod saving_tests;
+#[cfg(test)]
+mod stroke_costs;
 #[cfg(test)]
 mod stroke_tests;
 #[cfg(test)]

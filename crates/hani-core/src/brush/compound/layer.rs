@@ -155,12 +155,12 @@ const REACH: f32 = std::f32::consts::SQRT_2;
 /// pass that gives nothing more rewrote a scatter of voxels by the last
 /// bit of their values, which is no harm to the surface and a whole
 /// undo record's worth of bricks marked changed.
-const MORE: f32 = 1.0e-4;
+pub(super) const MORE: f32 = 1.0e-4;
 
 /// How near the axis of the brush a pinch may read from, as a share of how
 /// far from it the voxel is. Less than all of it, so that a pinch gathers
 /// the surface toward the axis and never reads from across it.
-const MOST_PULL: f32 = 0.75;
+pub(super) const MOST_PULL: f32 = 0.75;
 
 /// What one stroke of a layer brush has given each voxel so far.
 ///
@@ -237,7 +237,7 @@ fn blank() -> Box<[AtomicU32]> {
 /// The bricks of coverage one stamp can reach, laid out as a box so that a
 /// voxel finds its own without a hash, and made as they are first written
 /// so that a brick the stamp gives nothing to costs nothing.
-struct Reach {
+pub(super) struct Reach {
     lo: IVec3,
     size: IVec3,
     bricks: Vec<OnceLock<Box<[AtomicU32]>>>,
@@ -302,6 +302,20 @@ impl Reach {
             voxel.z.div_euclid(BRICK_DIM as i32),
         ));
         &self.bricks[self.index(coord)].get_or_init(blank)[local_index(voxel, coord)]
+    }
+
+    /// Where the most the voxels of a run from `first` along X have been
+    /// given is kept, from `first` on: [`Reach::slot`] for the run, the
+    /// brick of it made when it is first asked, as `slot` makes it.
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(super) fn cells_of<'a>(&'a self, first: IVec3) -> impl Fn() -> &'a [AtomicU32] + 'a {
+        let coord = BrickCoord(IVec3::new(
+            first.x.div_euclid(BRICK_DIM as i32),
+            first.y.div_euclid(BRICK_DIM as i32),
+            first.z.div_euclid(BRICK_DIM as i32),
+        ));
+        let (index, from) = (self.index(coord), local_index(first, coord));
+        move || &self.bricks[index].get_or_init(blank)[from..]
     }
 }
 
@@ -532,109 +546,146 @@ impl Compound {
         };
 
         let within_squared = within * within;
-        volume.edit_voxels_where(
+        // Nothing past the brush's reach of this step of the line is
+        // changed, and every point within it is within that and half the
+        // step of the step's middle: the lines of a brick are narrowed to
+        // that ball before anything is asked (`Settled::within`). And the
+        // closure below four voxels at a time where it can be: with no
+        // pattern and no picture across the tip. See `layer_runs.rs`.
+        // Neither was given a layer until issue 240, when the maintainer
+        // found one layer slower than building up.
+        let middle = (start + centre) * 0.5;
+        let settled = crate::Settled::NONE.inside_ball(middle, within + stepped * 0.5);
+        let run = (tip.is_none() && pattern.is_off() && !crate::volume::shortcuts_off()).then_some(
+            super::layer_runs::Kernel {
+                came_from,
+                centre,
+                within_squared,
+                normal,
+                inverse_radius,
+                slope,
+                gain,
+                depth,
+                offset,
+                direction,
+                actions,
+                pull,
+                pinch_turn,
+                plane_point,
+                region,
+                covering,
+            },
+        );
+        volume.edit_voxels_by_runs(
             lo,
             hi,
             read_voxels,
             true,
-            crate::Settled::NONE,
+            settled,
             decide,
-            move |voxel, position, value, free| {
-                // The foot of the voxel on the stroke's line: the nearest
-                // point of this step of it, or for a dab, the stamp.
-                let foot = match came_from {
-                    Some(last) => nearest_on(last, centre, position),
-                    None => centre,
-                };
-                let from_foot = position - foot;
-                if from_foot.length_squared() >= within_squared {
-                    return value;
-                }
-                let from_centre = position - centre;
-                // Across the surface, and not from the centre: see the
-                // module documentation.
-                let across = from_foot - normal * from_foot.dot(normal);
-                let distance = across.length() * inverse_radius;
-                if distance >= 1.0 {
-                    return value;
-                }
-                let shaped = slope.weight(distance) * gain;
-                if shaped <= 0.0 {
-                    return value;
-                }
-                let mut patterned = shaped * pattern.weight(position);
-                if let Some(image) = tip {
-                    patterned *= frame.height(image, from_centre, inverse_radius);
-                }
-                if patterned <= 0.0 || free <= 0.0 {
-                    return value;
-                }
-                let weight = patterned * free;
-
-                // Only a stamp that gives the voxel more than any before it
-                // writes it, and what it writes is made from the field as
-                // it was before the stroke.
-                let most = covering.slot(voxel);
-                if weight <= f32::from_bits(most.load(RELAXED)) + MORE {
-                    return value;
-                }
-                most.store(weight.to_bits(), RELAXED);
-                let mut held = region.get(voxel);
-
-                if actions.push != 0.0 || actions.pinch != 0.0 || actions.gather != 0.0 {
-                    let mut from = position;
-                    if actions.push != 0.0 {
-                        from -= normal
-                            * (weight
-                                * depth
-                                * voxel_size
-                                * direction.outward_sign()
-                                * actions.push);
+            super::layer_runs::Edit {
+                run,
+                voxel: move |voxel: IVec3, position: Vec3, value: f32, free: f32| {
+                    // The foot of the voxel on the stroke's line: the nearest
+                    // point of this step of it, or for a dab, the stamp.
+                    let foot = match came_from {
+                        Some(last) => nearest_on(last, centre, position),
+                        None => centre,
+                    };
+                    let from_foot = position - foot;
+                    if from_foot.length_squared() >= within_squared {
+                        return value;
                     }
-                    if actions.pinch != 0.0 {
-                        let lateral = -across;
-                        let off_axis = lateral.length();
-                        if let Some(to_axis) = lateral.try_normalize() {
-                            let far = (weight * pull * voxel_size * actions.pinch.abs())
-                                .min(off_axis * MOST_PULL);
-                            from += to_axis * (far * pinch_turn * actions.pinch.signum());
+                    let from_centre = position - centre;
+                    // Across the surface, and not from the centre: see the
+                    // module documentation.
+                    let across = from_foot - normal * from_foot.dot(normal);
+                    let distance = across.length() * inverse_radius;
+                    if distance >= 1.0 {
+                        return value;
+                    }
+                    let shaped = slope.weight(distance) * gain;
+                    if shaped <= 0.0 {
+                        return value;
+                    }
+                    let mut patterned = shaped * pattern.weight(position);
+                    if let Some(image) = tip {
+                        patterned *= frame.height(image, from_centre, inverse_radius);
+                    }
+                    if patterned <= 0.0 || free <= 0.0 {
+                        return value;
+                    }
+                    let weight = patterned * free;
+
+                    // Only a stamp that gives the voxel more than any before it
+                    // writes it, and what it writes is made from the field as
+                    // it was before the stroke.
+                    let most = covering.slot(voxel);
+                    if weight <= f32::from_bits(most.load(RELAXED)) + MORE {
+                        return value;
+                    }
+                    most.store(weight.to_bits(), RELAXED);
+                    let mut held = region.get(voxel);
+
+                    if actions.push != 0.0 || actions.pinch != 0.0 || actions.gather != 0.0 {
+                        let mut from = position;
+                        if actions.push != 0.0 {
+                            from -= normal
+                                * (weight
+                                    * depth
+                                    * voxel_size
+                                    * direction.outward_sign()
+                                    * actions.push);
                         }
-                    }
-                    if actions.gather != 0.0 {
-                        // From further off the line by a share of how far
-                        // off it the voxel is: `super::GATHER`. A layer's
-                        // foot is on the stroke's line already, so `across`
-                        // is the way off it.
-                        let share =
-                            (super::GATHER * LAYER_STAMPS * weight * pinch_turn * actions.gather)
+                        if actions.pinch != 0.0 {
+                            let lateral = -across;
+                            let off_axis = lateral.length();
+                            if let Some(to_axis) = lateral.try_normalize() {
+                                let far = (weight * pull * voxel_size * actions.pinch.abs())
+                                    .min(off_axis * MOST_PULL);
+                                from += to_axis * (far * pinch_turn * actions.pinch.signum());
+                            }
+                        }
+                        if actions.gather != 0.0 {
+                            // From further off the line by a share of how far
+                            // off it the voxel is: `super::GATHER`. A layer's
+                            // foot is on the stroke's line already, so `across`
+                            // is the way off it.
+                            let share = (super::GATHER
+                                * LAYER_STAMPS
+                                * weight
+                                * pinch_turn
+                                * actions.gather)
                                 .clamp(-super::MOST_GATHER, super::MOST_GATHER);
-                        from += (across * share).clamp_length_max(pull * voxel_size);
+                            from += (across * share).clamp_length_max(pull * voxel_size);
+                        }
+                        held = region.sample(from / voxel_size);
                     }
-                    held = region.sample(from / voxel_size);
-                }
-                if actions.inflate != 0.0 {
-                    held += direction.field_sign() * weight * offset * actions.inflate;
-                }
-                if actions.smooth != 0.0 {
-                    let average = region.neighbour_average(voxel);
-                    held += (average - held) * (weight * actions.smooth * LAYER_STAMPS).min(1.0);
-                }
-                if levels {
-                    let plane = (position - plane_point).dot(normal) / voxel_size;
-                    let share = (patterned * actions.level * LAYER_STAMPS).min(1.0);
-                    let blended = held + (plane - held) * share;
-                    let adds = match direction {
-                        BrushDirection::Add => true,
-                        BrushDirection::Subtract => false,
-                    };
-                    let kept = match (actions.side, adds) {
-                        (Side::Both, _) => blended,
-                        (Side::Fill, true) | (Side::Cut, false) => blended.min(held),
-                        (Side::Fill, false) | (Side::Cut, true) => blended.max(held),
-                    };
-                    held = admit(held, kept.clamp(INSIDE, OUTSIDE), free);
-                }
-                held
+                    if actions.inflate != 0.0 {
+                        held += direction.field_sign() * weight * offset * actions.inflate;
+                    }
+                    if actions.smooth != 0.0 {
+                        let average = region.neighbour_average(voxel);
+                        held +=
+                            (average - held) * (weight * actions.smooth * LAYER_STAMPS).min(1.0);
+                    }
+                    if levels {
+                        let plane = (position - plane_point).dot(normal) / voxel_size;
+                        let share = (patterned * actions.level * LAYER_STAMPS).min(1.0);
+                        let blended = held + (plane - held) * share;
+                        let adds = match direction {
+                            BrushDirection::Add => true,
+                            BrushDirection::Subtract => false,
+                        };
+                        let kept = match (actions.side, adds) {
+                            (Side::Both, _) => blended,
+                            (Side::Fill, true) | (Side::Cut, false) => blended.min(held),
+                            (Side::Fill, false) | (Side::Cut, true) => blended.max(held),
+                        };
+                        held = admit(held, kept.clamp(INSIDE, OUTSIDE), free);
+                    }
+                    held
+                },
             },
         );
         taken.give_back(layer);
@@ -993,6 +1044,177 @@ mod tests {
             &mut Layer::new(),
             &mut BrushScratch::new(),
         );
+    }
+
+    /// A ball that is not on the lattice, with a brick of it under a mask
+    /// that lets half through and one beside that under a mask that lets
+    /// nothing through: `compound.rs`'s fixture for runs, here.
+    fn off_the_lattice(voxel_size: f32) -> (Volume, Vec3, f32) {
+        let middle = Vec3::new(41.3, 39.9, 44.6) * voxel_size;
+        let ball = 31.7 * voxel_size;
+        let mut volume = Volume::new(voxel_size);
+        volume.seed_sphere(middle, ball);
+        let side = BRICK_DIM as i32;
+        for (brick, level) in [(IVec3::new(2, 1, 1), 128u8), (IVec3::new(2, 2, 1), 255)] {
+            let origin = BrickCoord(brick).origin();
+            for index in 0..side * side * side {
+                let cell = IVec3::new(index % side, index / side % side, index / (side * side));
+                volume.mask_mut().write(origin + cell, level);
+            }
+        }
+        volume.mask_mut().collapse();
+        volume.take_dirty(&mut Vec::new());
+        (volume, middle, ball)
+    }
+
+    /// One stroke of a layer over that ball: a line of stamps a quarter of
+    /// the radius apart walked there and back and there again, the pen
+    /// pressed harder and softer along it, and then the same stamps set
+    /// down as dabs in another order, each with its mirror across X. By
+    /// runs of voxels and then a voxel at a time (no run offered, and no
+    /// ball to narrow the lines to), the two held to each other to the bit:
+    /// the field, the undo, the bricks to remesh and what the stroke has
+    /// given each voxel. Returns how many voxels were done by runs.
+    fn layered_by_runs_and_by_voxels(compound: &Compound, direction: BrushDirection) -> usize {
+        let voxel_size = compound.radius / 13.7;
+        let run = || {
+            let (mut volume, middle, ball) = off_the_lattice(voxel_size);
+            let (mut layer, mut scratch) = (Layer::new(), BrushScratch::new());
+            let stamps: Vec<Stamp> = (0..11)
+                .map(|index| {
+                    let angle = index as f32 * compound.radius * 0.25 / ball;
+                    let towards = Vec3::new(angle.cos(), angle.sin(), 0.35).normalize();
+                    let pressed = 0.55 + 0.45 * (index as f32 * 1.7).sin();
+                    Stamp::new(middle + towards * ball, towards, direction)
+                        .with_pressure(pressed)
+                        .with_tangent(towards.cross(Vec3::Z).normalize_or(Vec3::Y))
+                })
+                .collect();
+            let symmetry = Symmetry::OFF.with_axis(crate::brush::MirrorAxis::X, true);
+            let mut out = Vec::new();
+            volume.begin_stroke();
+            layer.begin(true);
+            for pass in 0..3 {
+                let mut there: Vec<&Stamp> = stamps.iter().collect();
+                if pass % 2 == 1 {
+                    there.reverse();
+                }
+                for stamp in there {
+                    compound.lay(&mut volume, stamp, None, &mut layer, &mut scratch);
+                }
+            }
+            let covered = layer.bricks();
+            let line = volume.end_stroke().map(|edit| (edit.len(), edit.bytes()));
+            volume.take_dirty(&mut out);
+            volume.begin_stroke();
+            layer.begin(false);
+            for index in [3, 9, 0, 5, 3, 10, 7] {
+                compound.lay_symmetric(
+                    &mut volume,
+                    &stamps[index],
+                    None,
+                    symmetry,
+                    middle,
+                    &mut layer,
+                    &mut scratch,
+                );
+            }
+            let dabs = volume.end_stroke().map(|edit| (edit.len(), edit.bytes()));
+            let mut dirty = Vec::new();
+            volume.take_dirty(&mut dirty);
+            out.sort_unstable_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
+            dirty.sort_unstable_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
+            let mut given: Vec<u32> = Vec::new();
+            for z in -6..100 {
+                for y in -6..100 {
+                    for x in -6..100 {
+                        given.push(layer.covered(IVec3::new(x, y, z)).to_bits());
+                    }
+                }
+            }
+            (volume, (covered, line, dabs, out, dirty, given))
+        };
+        let before = super::super::layer_runs::DONE_BY_RUNS.get();
+        let (by_runs, kept_by_runs) = run();
+        let taken = super::super::layer_runs::DONE_BY_RUNS.get() - before;
+        let (by_voxels, kept_by_voxels) = crate::volume::without_settled(run);
+        let what = format!("{:?} {direction:?}", compound.actions);
+        assert_eq!(
+            super::super::layer_runs::DONE_BY_RUNS.get() - before,
+            taken,
+            "{what}: the comparison took runs too"
+        );
+        crate::testing::assert_same_bits(&by_runs, &by_voxels, &what);
+        assert!(
+            kept_by_runs == kept_by_voxels,
+            "{what}: the undo, the remesh or the cover differs"
+        );
+        taken
+    }
+
+    /// A layer a run of voxels at a time (`layer_runs.rs`) is that layer a
+    /// voxel at a time, to the bit: the palette's brushes that are amounts
+    /// of their own, two that are every action at once, each shape of
+    /// profile with a plateau and without, both ways, at a voxel size that
+    /// is a power of two and at one that is not, at a strength that does
+    /// not reach the cap of a layer and at one that does.
+    #[test]
+    fn a_layer_by_runs_is_that_layer() {
+        let nothing = Actions::NOTHING;
+        let brushes = [
+            Actions::DRAW,
+            Actions::CLAY,
+            Actions::INFLATE,
+            Actions::GATHER,
+            Actions { gather: -1.0, ..nothing },
+            Actions { pinch: -1.0, ..nothing },
+            Actions { push: 0.6, gather: 1.0, ..nothing },
+            Actions { level: 1.0, plane: -0.15, side: Side::Cut, ..nothing },
+            Actions { level: 1.0, side: Side::Fill, ..nothing },
+            Actions { smooth: 0.5, level: 0.5, ..nothing },
+            Actions::CREASE,
+            Actions::PINCH,
+            Actions {
+                push: 0.6,
+                inflate: -0.4,
+                pinch: 0.5,
+                gather: 0.6,
+                smooth: 0.3,
+                level: 0.2,
+                plane: 0.1,
+                side: Side::Fill,
+            },
+            Actions {
+                push: -0.3,
+                inflate: 0.7,
+                pinch: -0.6,
+                gather: -0.9,
+                smooth: 0.7,
+                level: 0.6,
+                plane: -0.2,
+                side: Side::Cut,
+            },
+        ];
+        for (index, actions) in brushes.into_iter().enumerate() {
+            for half in 0..2 {
+                let direction = match (index + half) % 2 {
+                    0 => BrushDirection::Add,
+                    _ => BrushDirection::Subtract,
+                };
+                let shape = Shape::ALL[(index + half * 2) % Shape::ALL.len()];
+                let plateau = [0.0, 0.6, 0.25][(index + half) % 3];
+                let (voxel_size, strength) = [(1.0f32, 0.35f32), (0.3, 1.3)][half];
+                let compound = Compound {
+                    actions,
+                    radius: 13.7 * voxel_size,
+                    strength,
+                    profile: Profile { shape, plateau },
+                    pattern: Pattern::default(),
+                };
+                let taken = layered_by_runs_and_by_voxels(&compound, direction);
+                assert!(taken > 0, "{actions:?}: no voxel was done by a run");
+            }
+        }
     }
 
     mod properties {

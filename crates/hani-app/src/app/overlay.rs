@@ -62,8 +62,9 @@ impl Hani {
         self.add_insert_preview(&mut batch);
         // The decal being dragged. See `app/decal.rs`.
         self.add_decal_preview(&mut batch);
-        // What a drybrush would catch. See `app/dry_preview.rs`.
-        self.add_catch_preview(&mut batch);
+        // What a drybrush would catch, worked out off this thread. See
+        // `app/dry_preview.rs`.
+        self.add_catch_preview_as_it_comes(&mut batch);
         // The ring cut. See `app/ring_cut.rs`.
         self.add_ring_preview(&mut batch);
         // The floor. See `app/references.rs`.
