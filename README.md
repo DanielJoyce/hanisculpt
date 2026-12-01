@@ -452,6 +452,13 @@ true of it too, and what it adds is this.
   puts an upright axis on the screen; draw a line beside it, either side or
   across, and it is spun round the axis into a new body, a vase from one
   stroke.
+- **Smooth all over.** *Smooth* at the foot of DEFORM smooths the whole body
+  in hand once a click at its *Strength*, less what the mask protects, the
+  paint kept on; click again for more, and each click is one undo. A click
+  at a strength does to the whole body about what a pass of the 3 mm Smooth
+  brush at that strength does under its middle, the brush's own smoothing
+  laid everywhere at once, worked out off the window's thread
+  (`app/smooth_body.rs`, `brush/reach/press.rs`).
 - **Reference pictures and a floor.** REFERENCES in Sculpt and Transform
   puts a PNG or JPEG on the front, side or top plane, sized to the model
   and standing behind it; opacity, width, position and a mirror flip are
@@ -765,7 +772,7 @@ does the same from a terminal.
 | --- | --- |
 | Draw | translates the patch along the stroke normal |
 | Clay | blends toward a plane held just outside the surface, adding only; building up, the plane is as far out as the strength and the pen's pressure say, and never more than a voxel, so the strength sets how fast clay builds |
-| Smooth | blends toward the average of the neighbouring values |
+| Smooth | blends toward the average of the neighbouring values and, the bigger and stronger the brush, toward a copy of the surface smoothed over a reach of 0.6 of the strength times the radius, so a pass at full strength takes away a form a third of the brush's width; Shift smooths at the Smooth brush's strength whatever brush is in hand; the wider move of a frame's stamps is made once, at the frame's end (`brush/reach.rs`, `brush/reach/frame.rs`) |
 | Inflate | offsets the level set, moving every point along its own normal |
 | Pinch | squeezes the surface toward the stroke's line by a share of its distance from it: a ridge comes out narrower and as tall |
 | Flatten | blends toward the tangent plane under the cursor |

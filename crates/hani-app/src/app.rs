@@ -82,6 +82,8 @@ mod fit_test;
 mod library;
 // Twist, bend and taper. See `app/deform.rs`.
 mod deform;
+// Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
+mod smooth_body;
 // Reference pictures and the floor. See `app/references.rs`.
 mod references;
 // Save, Save as new and Revert for the brush in hand: `app/keeping.rs`.
@@ -1031,6 +1033,8 @@ pub struct Hani {
     revolve: revolve::RevolveState,
     /// The deformers' settings. See `app/deform.rs`.
     deform: deform::DeformState,
+    /// The whole-body Smooth. See `app/smooth_body.rs`.
+    smooth_body: smooth_body::SmoothBodyState,
     /// The reference pictures and the floor, the document's: saved in the
     /// file. See `app/references.rs`.
     references: hani_core::reference::References,
@@ -2330,7 +2334,12 @@ impl Hani {
             history: History::default(),
             shared,
             mesh_buffers: Vec::new(),
-            brush_scratch: BrushScratch::new(),
+            // Smooth's wider move made once a frame: see `app/strokes.rs`.
+            brush_scratch: {
+                let mut scratch = BrushScratch::new();
+                scratch.smooth_by_frames(true);
+                scratch
+            },
             mask_stroke: hani_core::mask_stroke::MaskStroke::new(),
             strengths: {
                 let mut seeded = [MAX_MASK_STRENGTH; MASK_STRENGTH_SLOT + 1];
@@ -2455,6 +2464,7 @@ impl Hani {
             form: form::FormState::default(),
             revolve: revolve::RevolveState::default(),
             deform: deform::DeformState::default(),
+            smooth_body: smooth_body::SmoothBodyState::default(),
             references: hani_core::reference::References::default(),
             reference_view: references::ReferencesState::default(),
             kept_as: keeping::KeepingState::default(),
@@ -2888,6 +2898,9 @@ impl Hani {
                 // stamps and films that waited on it laid. See
                 // `app/shape_reading.rs`.
                 self.relief_frame();
+                // A whole-body smoothing done on its own thread, put in
+                // place. See `app/smooth_body.rs`.
+                self.smooth_body_frame();
                 // The lights, kept once still. See `app/lighting.rs`.
                 self.keep_lighting_when_still();
                 // **The update took.** Cleared on the first drawn frame, which
@@ -3784,6 +3797,7 @@ impl Hani {
             Message::Hollow(message) => self.hollow_changed(message),
             // See `app/deform.rs`.
             Message::Deform(message) => self.deform_changed(message),
+            Message::SmoothBody(message) => self.smooth_body_changed(message),
             Message::Reference(message) => return self.reference_changed(message),
             Message::Keep(message) => self.keep_changed(message),
             Message::Scale(message) => self.scale_changed(message),

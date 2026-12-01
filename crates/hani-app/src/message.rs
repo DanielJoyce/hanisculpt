@@ -246,6 +246,15 @@ pub enum RevolveMessage {
     Armed(bool),
 }
 
+/// Smoothing the whole body in hand. See `app/smooth_body.rs`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SmoothBodyMessage {
+    /// How much a click smooths, `0..=1`.
+    Strength(f32),
+    /// Smooth it once.
+    Applied,
+}
+
 /// The deformers' controls. See `app/deform.rs`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DeformMessage {
@@ -1736,6 +1745,8 @@ pub enum Message {
     Hollow(HollowMessage),
     /// Twist, bend or taper. See `app/deform.rs`.
     Deform(DeformMessage),
+    /// Smooth the whole body in hand. See `app/smooth_body.rs`.
+    SmoothBody(SmoothBodyMessage),
     /// The reference pictures and the floor. See `app/references.rs`.
     Reference(ReferenceMessage),
     /// Save, Save as new or Revert the brush in hand. See `app/keeping.rs`.

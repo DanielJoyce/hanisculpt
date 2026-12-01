@@ -511,6 +511,9 @@ impl Compound {
         {
             return;
         }
+        // A frame's kept stamps of Smooth have their wider move made first.
+        scratch.finish_frame(volume);
+        scratch.reach.smoothing = false;
 
         let voxel_size = volume.voxel_size();
         let radius = self.radius;
@@ -563,8 +566,27 @@ impl Compound {
         let (lo, hi) = volume.voxel_bounds(centre - extent, centre + extent);
         let read_extent = extent + Vec3::splat(reach);
         let (read_lo, read_hi) = volume.voxel_bounds(centre - read_extent, centre + read_extent);
+        // A brush that smooths reaches further as a Smooth stamp does, by
+        // its amount of smoothing. See `brush/reach.rs`.
+        let further = if SMOOTHS {
+            super::reach::Further::of(
+                volume,
+                centre,
+                radius,
+                gain * actions.smooth,
+                displacement,
+                &mut scratch.reach,
+            )
+        } else {
+            None
+        };
+        let further = further.as_ref();
         if reads {
-            volume.snapshot(read_lo, read_hi, &mut scratch.region);
+            // Further out where the smoothing reaches further: see
+            // `reach::READS_PAST`.
+            let past =
+                glam::IVec3::splat(if further.is_some() { super::reach::READS_PAST } else { 0 });
+            volume.snapshot(read_lo - past, read_hi + past, &mut scratch.region);
         }
         let region = &scratch.region;
 
@@ -662,6 +684,7 @@ impl Compound {
                 along,
                 plane_point,
                 region,
+                further,
             },
         );
 
@@ -763,8 +786,24 @@ impl Compound {
 
                     // Toward the mean of the neighbours.
                     if SMOOTHS {
-                        let average = region.neighbour_average(voxel);
-                        held += (average - held) * (weight * actions.smooth);
+                        match &further {
+                            // Reaching further, the mask let in after the
+                            // band's clamp. See `brush/reach.rs`.
+                            Some(further) => {
+                                held = further.write(
+                                    region,
+                                    voxel,
+                                    value,
+                                    held,
+                                    patterned * actions.smooth,
+                                    free,
+                                );
+                            }
+                            None => {
+                                let average = region.neighbour_average(voxel);
+                                held += (average - held) * (weight * actions.smooth);
+                            }
+                        }
                     }
 
                     // Toward the plane. The mask is let in after the blend and
@@ -790,6 +829,8 @@ impl Compound {
                 },
             },
         );
+        // The kept copy may serve the next stamp. See `brush/reach.rs`.
+        scratch.reach.stamped(volume);
     }
 }
 
@@ -1025,6 +1066,9 @@ mod tests {
                         });
                     assert_same_field(&old, &new, &what);
                     assert_eq!(old_undo, new_undo, "{what}: the undo entry differs");
+                    // Smooth's six-neighbour blend is kept under its wider
+                    // move (round three of pull request 250), so it too
+                    // changes something, however far it reaches.
                     assert!(old_undo.is_some(), "{what}: the stroke changed nothing");
                 }
             }

@@ -687,6 +687,17 @@ fn note_touched(
         .or_insert((lo, hi));
 }
 
+/// The count of writes a new volume starts from: a span of its own, so
+/// that no two volumes made in a run share a count. What is derived from a
+/// field (a brush's smoothed copy, the paint's relief) tells it is stale by
+/// the count and by where the volume is, and a volume put in another's place
+/// must not be taken for it.
+fn first_generation() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static VOLUMES: AtomicU64 = AtomicU64::new(0);
+    VOLUMES.fetch_add(1, Ordering::Relaxed) << 40
+}
+
 impl Volume {
     /// An empty volume with the given world space voxel size.
     ///
@@ -712,7 +723,7 @@ impl Volume {
             pooling: crate::paint::occlusion::POOLING,
             pooling_reach: crate::paint::occlusion::POOLING_REACH,
             relief: crate::paint::ball::ReliefCache::default(),
-            field_generation: 0,
+            field_generation: first_generation(),
             field_touched: FxHashMap::default(),
             scratch: EditScratch::default(),
         }
@@ -1975,6 +1986,11 @@ impl Volume {
     /// The brick at `coord` as it was before the open stroke: out of the
     /// stroke's undo record if the stroke has changed it, and the brick the
     /// volume holds if it has not or no stroke is open.
+    #[inline]
+    pub(crate) fn brick_before_stroke(&self, coord: BrickCoord) -> Option<&Brick> {
+        self.brick_before(coord)
+    }
+
     #[inline]
     fn brick_before(&self, coord: BrickCoord) -> Option<&Brick> {
         match self.recorder.as_ref().and_then(|recorder| recorder.get(&coord)) {

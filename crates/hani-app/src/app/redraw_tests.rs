@@ -623,3 +623,30 @@ fn a_replay_is_played_by_frames_to_its_end() {
     assert!(!app.replay.wants_frames(), "the replay did not end");
     assert!(app.unsaved, "the replay laid nothing");
 }
+
+/// A body smoothed all over on a thread of its own is put in place by
+/// frames asked for by it alone, the status line saying how far it is
+/// meanwhile: before, its worker was looked for on a frame no one asked
+/// for, and the smoothed body came in at the next input.
+#[test]
+fn a_body_smoothed_all_over_is_taken_with_no_other_reason_for_frames() {
+    let mut app = quiet();
+    settle(&mut app);
+    let entries = app.history.stats();
+    update(&mut app, Message::SmoothBody(crate::message::SmoothBodyMessage::Applied));
+    assert!(app.smooth_body.is_running(), "no smoothing was begun: {}", app.status);
+    // The frame the click is owed.
+    update(&mut app, Message::Frame);
+    let mut frames = 0;
+    while asks_for_frames(&app) {
+        assert_eq!(app.why_frames(), Some(Why::SmoothBody));
+        // How far it is, on the status line, while it runs.
+        assert!(app.status.starts_with("smoothing"), "{}", app.status);
+        update(&mut app, Message::Frame);
+        frames += 1;
+        assert!(frames < 20_000, "the smoothing never came in");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!app.smooth_body.is_running(), "the smoothing still runs, and no frame is asked for");
+    assert_ne!(app.history.stats(), entries, "the smoothing was not put in place: {}", app.status);
+}
