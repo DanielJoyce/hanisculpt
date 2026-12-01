@@ -2037,6 +2037,169 @@ ring touched whole, three to six times main's at 2 mm and 0.25 mm (0.48 to
 0.96 ms); the corners asked on one core, 0.37 ms at 2 mm and 1.86 at 5 mm
 at 0.25 mm, of which the asking was half (0.19 and 0.98 without it).
 
+### High ground: the top read beside the convexity (2026-11-30, issue 240)
+
+A drybrush and a sponge read how much of a top a point is as well as how
+convex it is (`far_field::stands_at`, `PAINT-RACK.md`, "After use: high
+ground"). Until round four (below) it was worked out with the convexity, at every node of the
+closing's lattice within half a node of the surface: along four lines
+across the tangent plane, the distance to the surface a node apart out to
+a tenth past the brush's radius, up to about 150 reads of the distance a
+node (arithmetic: four lines, two sides, up to 18 places, and the curve's
+four), the second side of a line not read where the first has no rim. So
+the distance is worked out further round each chunk than the closing
+reads it (`far_margin`: for a 5 mm drybrush at 0.1 mm a voxel, 6.7 mm past
+the chunk against main's 4.5, arithmetic); the closing itself, its floods
+and its levels, are worked out no further than main's. A top is kept as a
+byte a node, by block as the centres and the convexity are: 9 bytes a node
+where main keeps 8.
+
+Round one (the first commit of pull request 256) read rings out to the
+brush's radius from the closed surface, so the whole closing was worked
+out over a margin four times as wide: a drybrush's first stamp was laid
+two to three times as late as main's and memory was two fifths more. The
+review asked for the first stamp no more than a quarter later than main's,
+the chunks under a local sculpt stroke as soon as main's, and memory no
+more than a fifth over.
+
+The instrument is round three's, `HANI_SHAPE_ROUND_THREE=1 cargo run
+--release -p hani-core --example shape_costs`, the figure at 0.1 mm. Main's
+binary is built from `origin/main` (05dfc5f) into a target of its own; the
+two were run in turn, four rounds a set, so that both saw the same
+machine, the maintainer's i7-10850H (12 threads) shared with other agents'
+builds, in four sets over two hours. The load is the one-minute load
+average as each run began. Under it one binary's own runs of one set
+ranged by nearly four times (main's 1 mm drybrush in set three, 191 to
+703 ms), so each
+mark is given three ways: the least of each side, the median of each, and
+the median of the sixteen ratios of a branch run to main's run of the
+same round.
+
+| Set, loads | 1 mm drybrush's first stamp | 5 mm drybrush's first stamp | Chunks under a local stroke | Whole body, 1 mm ball, cores' time | Memory, 1 / 0.5 / 2 mm ball |
+|---|---|---|---|---|---|
+| One, 7 to 14 (the tops kept for every node) | 166 / 158 | 229 / 222 | 442 / 413 | 3620 / 4735 | 1.43 / 1.71 / 1.31 |
+| Two, 14 to 42 | 331 / 321 | 367 / 408 | 814 / 1032 | 4190 / 4820 | 1.10 / 1.09 / 1.08 |
+| Three, 14 to 36 | 323 / 576 | 348 / 666 | 762 / 997 | 4175 / 4825 | 1.10 / 1.09 / 1.08 |
+| Four, 9 to 36 (the second side skipped) | 193 / 156 | 248 / 209 | 518 / 325 | 3460 / 4580 | 1.10 / 1.09 / 1.08 |
+
+(Each time cell is main's median, then the branch's, milliseconds; the
+first stamp after asking, the chunks after the stroke's end.)
+
+| All sixteen rounds | Main, least / median | Branch, least / median | Over main: least, median, paired |
+|---|---|---|---|
+| 1 mm drybrush's first stamp | 120 / 215 | 121 / 263 | 1.01, 1.23, 0.99 |
+| 5 mm drybrush's first stamp | 121 / 270 | 139 / 285 | 1.15, 1.06, 1.04 |
+| Chunks under a local stroke | 259 / 600 | 324 / 715 | 1.25, 1.19, 1.03 |
+| Whole body, 1 mm ball, cores' time | 2710 / 3990 | 4150 / 4785 | 1.53, 1.20, 1.18 |
+
+In set one memory was over the mark: a chunk kept its tops for all 4096 of
+its nodes, 4 KB, where its centres and convexity are kept only for the
+blocks near the surface, so a chunk with little surface in it held up to
+twice main's. Kept by block since set two. In set four a line's second
+side is not read where its first has no rim, which changes nothing read;
+the cores' time did not show it (1.10 to 1.57 of main's, round by round,
+as the load fell from 36 to 9).
+
+So: the first stamp of a drybrush of a new size is laid within the mark,
+as soon as main's paired and a sixth later at most by the medians; memory
+is a tenth over main's, the byte a node (arithmetic: 9 bytes where 8, an
+eighth, less where a chunk keeps its centres' points as well). Every chunk
+costs a sixth to a fifth more of the cores' time, steadily in every set,
+which is the reading of the tops; the chunks under a local stroke are
+ready as soon as main's paired and a fifth later by the medians, and on a
+quiet machine are likely a sixth later, which is over the mark of "as
+soon as main's". The window's thread does the same work as main's; its
+worst frames moved with the load and want taking again on a quiet machine.
+
+**Not done.** Taking back the sixth of the cores' time: reading the tops
+along fewer places, or only where the convexity is not already more than a
+top would give. Measuring on a quiet machine.
+
+#### Round three (2026-12-01)
+
+Round three of the review mended the reading (each node's foot and
+normal found on the fine field, the curve read two places out from both
+sides) and took the tops out of a film's closing: a closing works them out
+only once a drybrush or a sponge has asked for its ball, and a film's
+field is worked out no further than the closing reads it. Measured once,
+`HANI_SHAPE_ROUND_THREE=1 cargo run --release -p hani-core --example
+shape_costs`, main at 4fb814d and the branch built from the same sources
+otherwise, run in turn three times each on the same machine, the load
+(one minute) 4.2 to 9.0 throughout. The whole body is built with tops,
+the dearest case; the local stroke is over a wash, a film's path.
+
+| What | Main, least / median | Branch, least / median | Over main, medians |
+|---|---|---|---|
+| Whole body, 1 mm ball, at once | 340 / 343 ms | 388 / 414 ms | 1.21 |
+| the same, the cores' time | 3060 / 3230 ms | 3440 / 3640 ms | 1.13 |
+| the same, memory | 4.9 MB | 5.4 MB | 1.10 |
+| Whole body, 0.5 mm ball, the cores' time | 13480 / 13620 ms | 16390 / 16500 ms | 1.21 |
+| Whole body, 2 mm ball, the cores' time | 880 / 890 ms | 1060 / 1190 ms | 1.34 |
+| 1 mm ball in the background, ready | 429 / 446 ms | 494 / 594 ms | 1.33 |
+| the same, the window's worst frame | 2.25 / 2.57 ms | 3.24 / 4.44 ms | 1.73 |
+| Chunks under a local stroke over a wash | 275 / 275 ms | 310 / 328 ms | 1.19 |
+| the wash put together again, worst frame | 19.8 / 25.0 ms | 25.5 / 26.0 ms | 1.04 |
+| 1 mm drybrush's first stamp | 106 / 109 ms | 122 / 138 ms | 1.27 |
+| the same, the window's worst frame | 4.60 / 4.78 ms | 5.54 / 5.66 ms | 1.18 |
+| 5 mm drybrush's first stamp | 154 / 154 ms | 157 / 171 ms | 1.11 |
+| the same, the window's worst frame | 1.38 / 2.06 ms | 1.63 / 2.47 ms | 1.20 |
+
+So: every frame the window's thread spends on it is within the 15 to
+20 ms the maintainer accepts for a feature (the worst, 26 ms, is the wash
+put together again after a stroke, as on main). A drybrush of a new size
+lays its first stamp a tenth to a quarter later than main's; the whole
+body costs a fifth more of the cores' time with tops, the fine field
+read at each node's foot and four lines read two places out. The film's
+path still costs a sixth more than main's in the chunks under a stroke,
+which the tops being left out did not show at this load.
+
+**Not done** (for a ticket): the film's path's sixth, found but not
+explained; the tops read at fewer nodes (where the convexity already
+gives more than a top would), or on fewer places along each line;
+measuring on a quiet machine.
+
+Round four (2026-12-01) reads a top at each voxel on the surface and not
+at each node, and the level along a line from the steps met on it
+(`PAINT-RACK.md`, "Round four"). A top is kept a byte a voxel on the
+surface, in blocks of 512; a voxel's lines are read once for the voxels
+of a column that share a foot. Measured as round three's table was, the
+three binaries run in turn three times on the same machine (main at
+4fb814d, round three at 75bba12, round four), the load (one minute) 5.5
+to 9.9 throughout; least / median of three.
+
+| What | Main | Round three | Round four | Round four over main, medians |
+|---|---|---|---|---|
+| Whole body, 1 mm ball, the cores' time | 2710 / 2870 ms | 3570 / 3680 ms | 3810 / 4000 ms | 1.39 |
+| the same, memory | 4.9 MB | 5.4 MB | 6.0 MB | 1.22 |
+| Whole body, 0.5 mm ball, the cores' time | 13930 / 14010 ms | 16260 / 16720 ms | 13920 / 14080 ms | 1.00 |
+| the same, memory | 19.4 MB | 21.2 MB | 20.5 MB | 1.06 |
+| Whole body, 2 mm ball, the cores' time | 810 / 1010 ms | 1160 / 1190 ms | 1940 / 2020 ms | 2.00 |
+| the same, memory | 1.3 MB | 1.4 MB | 2.4 MB | 1.85 |
+| 1 mm ball in the background, ready | 478 / 516 ms | 508 / 514 ms | 601 / 614 ms | 1.19 |
+| the same, the window's worst frame | 2.32 / 2.40 ms | 2.02 / 3.02 ms | 2.30 / 2.58 ms | 1.08 |
+| Chunks under a local stroke over a wash | 278 / 324 ms | 327 / 379 ms | 309 / 333 ms | 1.03 |
+| the wash put together again, worst frame | 19.5 / 23.2 ms | 19.0 / 19.1 ms | 24.2 / 24.4 ms | 1.05 |
+| 1 mm drybrush's first stamp | 108 / 121 ms | 121 / 121 ms | 137 / 141 ms | 1.17 |
+| the same, the window's worst frame | 4.61 / 4.75 ms | 3.68 / 4.53 ms | 4.59 / 4.99 ms | 1.05 |
+| 5 mm drybrush's first stamp | 155 / 156 ms | 136 / 173 ms | 240 / 255 ms | 1.63 |
+| the same, the window's worst frame | 1.83 / 2.11 ms | 1.48 / 1.80 ms | 1.50 / 2.04 ms | 0.97 |
+
+The 1.13 in round three's table does not stand: the second review
+measured the whole body's reading at 1.21 to 1.32 times main's cores'
+time, and round three's binary here is 1.18 to 1.28 by the medians. Round
+four costs more than round three where the ball is large against the
+voxel (twice main's at a 2 mm ball, a 5 mm drybrush's first stamp 0.1 s
+later than main's), since a top is read a voxel and not a node, and as
+much as main where the ball is small. All of it is off the window's
+thread. Every frame on the window's thread is under 5 ms but two: the
+wash put together again, 24 ms, which is main's own (19.5 to 24.3 ms
+here), and one frame of 9.6 ms in one of the three runs of the 1 mm
+drybrush's first stamp (4.6 and 5.0 in the others), not explained.
+
+**Not done** (for a ticket): the tops read a voxel in two, or only
+where the convexity gives less than a top would; the 9.6 ms frame;
+measuring on a quiet machine.
+
 ### Boolean folders: the fold on every core, and the bake as main's (2026-11-30, issue 240)
 
 Timed with `cargo run --release -p hani-core --example soft_join_costs`

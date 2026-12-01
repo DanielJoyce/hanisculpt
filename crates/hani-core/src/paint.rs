@@ -79,6 +79,12 @@ pub mod file;
 pub mod fill;
 pub mod finish;
 pub mod flatten;
+#[cfg(test)]
+mod high_ground_motion_tests;
+#[cfg(test)]
+mod high_ground_shapes_tests;
+#[cfg(test)]
+mod high_ground_tests;
 pub mod layer_file;
 #[cfg(test)]
 mod layer_tests;

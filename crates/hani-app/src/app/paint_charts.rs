@@ -89,6 +89,53 @@ fn thin_forms(p: Vec3) -> f32 {
     d.min(fold.max(-p.y).max(p.x.abs() - HALF + 0.3))
 }
 
+/// The shapes round three of the review of pull request 256 found the
+/// reading of high ground wrong on (issue 240): a dish cut into the plate,
+/// an oblong 2 by 6 mm, a ridge 3 mm wide and panels between lines 0.5 mm
+/// wide.
+fn round_three(p: Vec3) -> f32 {
+    let mut d = p.y.max(-p.y - 3.0).max(p.x.abs() - HALF).max(p.z.abs() - HALF);
+    let dish = (p - Vec3::new(-4.0, 1.5, -4.0)).length() - 3.0;
+    d = d.max(-dish);
+    let oblong =
+        ((p.x - 3.5).abs() - 1.0).max((p.z + 4.5).abs() - 3.0).max(p.y - 0.5).max(-p.y - 1.0);
+    d = d.min(oblong);
+    let ridge =
+        ((p.z - 1.5).abs() - 1.5).max((p.x + 4.0).abs() - 3.0).max(p.y - 0.5).max(-p.y - 1.0);
+    d = d.min(ridge);
+    if p.x > 1.0 && p.z > 1.0 {
+        let fx = p.x - 1.0 - ((p.x - 1.0) / 3.0).round() * 3.0;
+        let fz = p.z - 1.0 - ((p.z - 1.0) / 3.0).round() * 3.0;
+        let line = |f: f32| (f.abs() - 0.25).max(-0.3 - p.y);
+        d = d.max(-line(fx)).max(-line(fz));
+    }
+    d
+}
+
+/// High ground, issue 240: round flat-topped bosses 1, 2, 4 and 6 mm
+/// across and half a millimetre tall in a row along the far side of a
+/// slab, a cluster of three close together on the near left, as in the
+/// maintainer's picture, and a gentle dome (a cap of a ball of 6 mm,
+/// 1.2 mm tall) on the near right. What a drybrush and a sponge must catch
+/// all over, and a wash and a contrast must tint as they do a flat.
+fn bosses(p: Vec3) -> f32 {
+    let mut d = p.y.max(-p.y - 3.0).max(p.x.abs() - HALF).max(p.z.abs() - HALF);
+    for (x, z, diameter) in [
+        (-6.8_f32, -5.0_f32, 1.0_f32),
+        (-4.6, -5.0, 2.0),
+        (-1.0, -5.0, 4.0),
+        (4.6, -5.0, 6.0),
+        (-5.0, 3.0, 2.4),
+        (-2.5, 3.2, 2.2),
+        (-3.8, 5.5, 2.0),
+    ] {
+        let across = Vec2::new(p.x - x, p.z - z).length() - diameter * 0.5;
+        d = d.min(across.max(p.y - 0.5).max(-p.y - 1.0));
+    }
+    let dome = (p - Vec3::new(4.2, -4.8, 3.8)).length() - 6.0;
+    d.min(dome)
+}
+
 fn fixture(shape: fn(Vec3) -> f32) -> Volume {
     let mut volume = Volume::new(VOXEL);
     // Above the tallest form, the 3 mm rod, by half a millimetre.
@@ -215,6 +262,35 @@ fn charts_of_the_paints_on_thin_forms() {
     chart(thin_forms, "thin.png");
 }
 
+#[test]
+#[ignore = "pictures, written to a directory"]
+fn charts_of_the_paints_on_high_ground() {
+    chart(bosses, "high.png");
+}
+
+#[test]
+#[ignore = "pictures, written to a directory"]
+fn charts_of_the_paints_on_round_three_shapes() {
+    chart(round_three, "shapes.png");
+}
+
+/// The same shapes off the voxel lattice: turned 22.5 degrees, tilted 8
+/// about an axis askew to the lattice's, and raised three tenths of a
+/// voxel. Round four of the review of pull request 256: every fault the
+/// second review found lay off the lattice, where no chart looked.
+fn round_three_moved(p: Vec3) -> f32 {
+    let turn =
+        glam::Mat3::from_axis_angle(Vec3::new(1.0, 0.0, 0.6).normalize(), 8.0_f32.to_radians())
+            * glam::Mat3::from_rotation_y(22.5_f32.to_radians());
+    round_three(turn.transpose() * (p - Vec3::new(0.37, 0.3, 0.23) * VOXEL))
+}
+
+#[test]
+#[ignore = "pictures, written to a directory"]
+fn charts_of_the_paints_on_round_three_shapes_off_the_lattice() {
+    chart(round_three_moved, "shapes-moved.png");
+}
+
 /// The films and the touches on `shape`, a sheet written as `file`.
 fn chart(shape: fn(Vec3) -> f32, file: &str) {
     let Ok(to) = std::env::var("HANI_PAINT_CHART") else {
@@ -226,15 +302,19 @@ fn chart(shape: fn(Vec3) -> f32, file: &str) {
     let dark = [42, 40, 44];
     let mut cells: Vec<(String, Vec<[u8; 3]>)> = Vec::new();
 
-    // Films over a pale undercoat, each on a layer of its own.
-    for (name, blend, colour) in [
-        ("contrast red", Blend::Contrast, [150, 20, 25]),
-        ("contrast blue", Blend::Contrast, [30, 50, 150]),
-        ("contrast hide", Blend::Contrast, [170, 110, 60]),
-        ("wash sepia", Blend::Wash, [90, 60, 35]),
-        ("glaze green", Blend::Glaze, [40, 120, 50]),
+    // Films over a pale undercoat, each on a layer of its own, at the usual
+    // pooling reach and the last two at the largest (issue 240).
+    for (name, blend, colour, reach) in [
+        ("contrast red", Blend::Contrast, [150, 20, 25], 1.0_f32),
+        ("contrast blue", Blend::Contrast, [30, 50, 150], 1.0),
+        ("contrast hide", Blend::Contrast, [170, 110, 60], 1.0),
+        ("wash sepia", Blend::Wash, [90, 60, 35], 1.0),
+        ("glaze green", Blend::Glaze, [40, 120, 50], 1.0),
+        ("contrast red, reach 4 mm", Blend::Contrast, [150, 20, 25], 4.0),
+        ("wash sepia, reach 4 mm", Blend::Wash, [90, 60, 35], 4.0),
     ] {
         let mut volume = fixture(shape);
+        volume.set_pooling_reach(reach);
         coat(&mut volume, pale);
         volume.add_layer(name, blend).expect("room");
         coat(&mut volume, colour);

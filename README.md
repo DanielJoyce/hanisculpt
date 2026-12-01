@@ -607,8 +607,14 @@ true of it too, and what it adds is this.
   pools into the recesses, from none to a third more than the usual, and
   *Pooling reach* the radius of the ball they pool under: a fold narrower
   than it fills, a fine line as dark as its depth, and a crest as round as
-  it stays pale. A drybrush catches what is convex at half the brush's
-  size, on forms of any thickness, and a sponge keeps out of what that
+  it stays pale; a larger reach pools wider folds and leaves the high
+  ground as a flat is, and thins a sharp edge as the usual reach does. A
+  drybrush catches what is convex at half the brush's size, on forms of
+  any thickness, and the whole of a top up to the brush's radius across
+  at its narrowest, its middle evenly as well as its rim (a wider top's
+  middle less, and nothing at twice the radius); the inside of a bowl or
+  a crater is no top, nor a panel between engraved lines; a sponge
+  favours the same by its *More on edges*, and keeps out of what that
   ball cannot reach, so a large sponge stays out of crevices a small one
   gets into. The ball is worked out beside the window, never holding it
   up: a film lies flat until it arrives, and a drybrush or a sponge

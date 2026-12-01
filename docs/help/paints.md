@@ -26,7 +26,7 @@ kind chosen in it does; the table below has them all.
 | Stain | Glaze | the touch in hand | A thin film that tints every layer under it, deeper in a crease |
 | Primer | Normal | the touch in hand | As Paint |
 | Spray | Normal | the Airbrush | As Paint |
-| Dry | Normal | the Drybrush | As Paint; caught only by what stands up |
+| Dry | Normal | the Drybrush | As Paint; caught only by what stands up: edges, and the whole of a top up to the brush's radius across |
 | Effect | Normal | the touch in hand | As Paint |
 | Varnish | Varnish | the touch in hand | No colour: a finish over what is under it. See below |
 | Reference | Normal | the touch in hand | A Pantone or RAL colour, not a paint. Covers, as Paint does. Found only when the search's kind is Reference |
@@ -42,6 +42,36 @@ Flat Clear, Mr Hobby's Clear and Flat Clear, Mr Paint's Super Clears,
 Reaper's sealers, Revell's Clear) are varnishes too. A search by nearest
 colour leaves varnishes out, a varnish having no colour to be near, unless
 the kind asked for is Varnish.
+
+## What stands up, and what pools
+
+A drybrush and a sponge read the shape at the brush's size. What stands up
+into them is caught: a sharp edge most, then a crest, then the whole of a
+top up to the brush's radius across, middle and all, evenly and a little
+less than its rim. A top is as wide as it is across its narrowest, so a
+strap, a ridge or an oblong is caught along its length as a round top as
+wide is. A wider top's middle takes less the wider it is, and a top twice
+the brush's radius across is caught round its rim only, as the edge of a
+table is; a flat or a gentle form broader than the brush is not caught at
+all. To catch the middle of a wide top, use a larger brush. Tops close
+together are each a top of their own, but a line engraved narrower than a
+quarter of the brush's radius does not make the panels either side of it
+tops: the brush bridges it and catches the line's edges. (A panel about
+as wide as the brush itself may still be caught in part.) The inside of a
+bowl, a crater, a socket or a cup is no top at any size.
+*Catches* orders them: at its least only the sharpest edges take paint, at
+its most every raised form does. A sponge's *More on edges* gives the same
+things more specks.
+
+The bands a sponge leaves along a stroke are its strokes' own: each stamp
+lays a share of a coat, and where strokes overlap more, more is laid.
+Strokes half the brush's radius apart lay it evenly.
+
+A glaze, a wash and a contrast pool into what is deeper than *Pooling
+reach* lets a ball of that radius into, and thin on sharp edges. The reach
+decides which recesses pool; it does not change what the high ground
+takes, which is what a flat takes, less a little where it is rounded, nor
+how much a sharp edge thins, which is as at the usual reach.
 
 ## Varnish
 

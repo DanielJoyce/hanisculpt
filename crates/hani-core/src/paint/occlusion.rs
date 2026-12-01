@@ -92,12 +92,19 @@ pub const EDGE_SHARE: f32 = 0.8;
 /// by half. (It thinned by how far a point stood out of the ball rolled
 /// inside until round two of the rolling ball: a flat strip between two
 /// fine lines stood out of it and read as a ridge.)
+///
+/// The convexity a film thins by is read at a ball of no more than
+/// [`crate::paint::ball::FILM_EDGE_MM`] ([`Rolled::edge`]), whatever the
+/// *Pooling reach*: a larger reach pools wider recesses and leaves the high
+/// ground as thick as it was. Until issue 240 it thinned by the convexity at
+/// the reach's own ball, which grows with the ball, and at a reach of 4 mm
+/// the top of a gentle dome kept 62% of a wash's thickness on a flat.
 #[debug_ensures((-1.0..=1.0).contains(&ret), "from a full edge to a full crease")]
-#[debug_requires(rolled.shut_mm >= 0.0 && (0.0..=1.0).contains(&rolled.convex), "a depth and a share")]
+#[debug_requires(rolled.shut_mm >= 0.0 && (0.0..=1.0).contains(&rolled.edge), "a depth and a share")]
 pub fn crease_of(rolled: Rolled, pooling: f32) -> f32 {
     let pooling = pooling.max(0.0);
     let into = 1.0 - (-pooling * rolled.shut_mm / POOL_DEPTH_MM).exp();
-    let off = EDGE_SHARE * rolled.convex * (1.0 - (-pooling).exp());
+    let off = EDGE_SHARE * rolled.edge * (1.0 - (-pooling).exp());
     (into - off).clamp(-1.0, 1.0)
 }
 
@@ -161,7 +168,12 @@ impl Volume {
     /// to 1 deep under the ball: what a glaze, a wash and a contrast pool
     /// by. See the module documentation.
     pub fn crease_at(&self, voxel: IVec3) -> f32 {
-        let relief = self.relief(self.pooling_reach());
+        let mut relief = self.relief(self.pooling_reach());
+        // Past the usual reach, a film's edges are read at a smaller ball
+        // (`Relief::rolled`).
+        if self.pooling_reach() > crate::paint::ball::FILM_EDGE_MM {
+            relief = self.relief(crate::paint::ball::FILM_EDGE_MM);
+        }
         self.crease_with(&relief, voxel)
     }
 
@@ -384,9 +396,9 @@ mod tests {
             pooling in 0.0f32..3.0,
         ) {
             prop_assert_eq!(crease_of(Rolled::default(), pooling), 0.0);
-            prop_assert_eq!(crease_of(Rolled { shut_mm: shut, convex }, 0.0), 0.0);
+            prop_assert_eq!(crease_of(Rolled { shut_mm: shut, edge: convex, ..Rolled::default() }, 0.0), 0.0);
             let at = |shut_mm: f32, convex: f32, pooling: f32| {
-                crease_of(Rolled { shut_mm, convex: convex.min(1.0) }, pooling)
+                crease_of(Rolled { shut_mm, edge: convex.min(1.0), ..Rolled::default() }, pooling)
             };
             prop_assert!(at(shut + more, convex, pooling) >= at(shut, convex, pooling));
             prop_assert!(at(shut, convex + more, pooling) <= at(shut, convex, pooling));

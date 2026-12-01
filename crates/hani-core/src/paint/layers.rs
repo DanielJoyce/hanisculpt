@@ -184,6 +184,14 @@ impl Blend {
         }
     }
 
+    /// How thick a full coat of this blend lies where the surface is
+    /// `crease`, if it is a film: one is the thickness at which the film
+    /// over white is its own colour. See `Film`.
+    #[cfg(test)]
+    pub(crate) fn film_thickness(self, crease: f32) -> Option<f32> {
+        self.film().map(|film| film.thickness(crease))
+    }
+
     /// The colour this blend moves toward, from the layer's colour and what
     /// is visible under it, both 0..=1, for a blend that is not a film.
     fn target(self, colour: [f32; 3], under: [f32; 3]) -> [f32; 3] {

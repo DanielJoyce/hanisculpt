@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc fe7f534537867d0ac288f8e528c1b1df16b3671180d3d61b044f9d0d353e5c44 # shrinks to top = Oblong, share = 0.92708075, brush = 2.7844298, (axis, tilt, turn, shift) = (Vec3(0.0, 0.0, 0.0), 0.0, 9.957064, Vec3(0.0, 0.0, 0.0)), coarse = false
+cc 813a1ff727b8770690caddf518bf22c21a653eb362668c366cefcfd424243a68 # shrinks to top = Oblong, share = 0.2581795, brush = 3.866049, (axis, tilt, turn, shift) = (Vec3(-0.24258861, 0.9226054, 0.0), 3.8425448, 183.0282, Vec3(0.0, 0.0, 0.67012006))

@@ -258,6 +258,15 @@ impl Ready {
 
 /// How much of a wash a point takes. `relief` is how far the surface
 /// stands up there: 1 on a full edge, 0 on a flat, -1 in a full crease.
+///
+/// A ridge takes its relief away from a flat's [`WASH_FLAT`]: a wash runs
+/// off a sharp edge. Round one of issue 240 thinned an edge by three
+/// quarters of a flat's instead, never to nothing, and the review of pull
+/// request 256 found every sharp edge took 46% of a flat's wash at the
+/// default reach where it had taken none, which nobody had asked for. What
+/// left the top of a gentle dome bare at a *Pooling reach* of 4 mm was the
+/// convexity read at the reach's ball, which films now read at no more than
+/// a millimetre (`Rolled::edge`).
 #[debug_ensures((0.0..=1.0).contains(&ret), "a share of the wash")]
 #[debug_requires(!relief.is_nan(), "a relief is a number")]
 pub fn pooled(relief: f32) -> f32 {
