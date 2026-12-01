@@ -643,6 +643,53 @@ fn press_cost() {
     }
 }
 
+/// What presses at 0.5 do to the opening ball's horns: how far the top
+/// horn stands out of the ball, in millimetres, after each of four.
+fn horns() {
+    let mut body = opening_ball();
+    let stands = |volume: &Volume| {
+        let at = |t: f32| volume.sample_world(Vec3::Y * t);
+        let (mut lo, mut hi) = (25.0_f32, 40.0_f32);
+        for _ in 0..40 {
+            let middle = 0.5 * (lo + hi);
+            if (0..20).all(|k| at(middle + k as f32 * 0.1) > 0.0) {
+                hi = middle
+            } else {
+                lo = middle
+            }
+        }
+        0.5 * (lo + hi) - 30.0
+    };
+    let strength: f32 =
+        std::env::var("HANI_STRENGTH").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5);
+    // Passes of the 3 mm Smooth brush across the top horn as seen from
+    // above, a stamp a quarter radius on the first surface down.
+    let mut brushed = body.duplicated(glam::IVec3::ZERO);
+    let brush = Brush { kind: BrushKind::Smooth, radius: 3.0, strength, ..Brush::default() };
+    let pass = |volume: &mut Volume| {
+        let mut scratch = BrushScratch::new();
+        let mut x = -6.0_f32;
+        while x <= 6.0 {
+            let mut y = 40.0_f32;
+            while y > 0.0 && volume.sample_world(Vec3::new(x, y, 0.1)) > 0.0 {
+                y -= 0.05;
+            }
+            let point = Vec3::new(x, y, 0.1);
+            let normal = volume.gradient_world(point);
+            brush.apply(volume, &Stamp::new(point, normal, BrushDirection::Add), &mut scratch);
+            x += brush.spacing(0.25);
+        }
+    };
+    println!("| at {strength} | presses: the top horn stands, mm | passes of the brush |");
+    println!("|---|---|---|");
+    println!("| 0 | {:.2} | {:.2} |", stands(&body), stands(&brushed));
+    for times in 1..=4 {
+        drop(body.smooth_all_over(strength));
+        pass(&mut brushed);
+        println!("| {times} | {:.2} | {:.2} |", stands(&body), stands(&brushed));
+    }
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("defaults") {
         defaults();
@@ -658,6 +705,10 @@ fn main() {
     }
     if std::env::args().nth(1).as_deref() == Some("presses") {
         presses();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("horns") {
+        horns();
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("press_cost") {

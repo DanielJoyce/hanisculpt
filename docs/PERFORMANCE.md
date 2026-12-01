@@ -1883,6 +1883,25 @@ and 3 presses where the brush took 1, 39 and 1; two took 2 at 1.0 on the
 arithmetic: a pass moves a voxel at most a stamp, and its seven stamps'
 weights add up to four.
 
+The opening ball's top horn (1 mm across, standing 4.5 mm out), after
+each of four presses, before this round (one stamp; the tree at `21abba0`
+built beside this one) and now, beside passes of the 3 mm brush across
+the horn as seen from above (`smooth_reach horns`, `HANI_STRENGTH`):
+
+| | 0.5: presses before | now | passes | 1.0: presses before | now | passes |
+|---|---|---|---|---|---|---|
+| 1 | 4.48 | 4.39 | 4.48 | 4.20 | 2.31 | 4.13 |
+| 2 | 4.45 | 4.25 | 4.46 | 3.68 | 0.36 | 3.42 |
+| 3 | 4.43 | 4.03 | 4.43 | 2.34 | 0.05 | 0.25 |
+| 4 | 4.39 | 3.59 | 4.40 | 1.04 | -0.01 | 0.13 |
+
+At 0.5 four presses now take 0.91 mm off the horn where they took 0.11;
+at 1.0 two presses take it away. A horn four voxels across is a thin
+thing to the wider smoothing, which a stamp scales down by its largest
+move: at 0.5 neither the press nor these passes make a knob of it in
+four. The pass here is laid from above; a stroke across the horn's side,
+as the coordinator's on a screen, lays many more stamps on it.
+
 What a press costs on the opening ball (30 mm across at 0.25 mm, 336 dense
 bricks, four horns 1 mm across), the least of three, wall clock
 (`smooth_reach press_cost`); the machine was loaded 12 to 22 but for the last row, and
@@ -1891,6 +1910,7 @@ the numbers moved by two or three times from run to run:
 | | 0.5 | 1.0 |
 |---|---|---|
 | One stamp (before) | 404 to 1,676 ms | 346 to 680 ms |
+| One stamp (before), load 3 | 401 ms | 241 ms |
 | A pass (now), load 14 to 16 | 785 to 1,223 ms | 570 to 876 ms |
 | A pass (now), load 3, nothing else building | 690 to 752 ms | 467 to 518 ms |
 
