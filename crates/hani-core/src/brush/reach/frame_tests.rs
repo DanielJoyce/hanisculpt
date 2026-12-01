@@ -428,8 +428,7 @@ fn light_pressure_table() {
                 + scratch.once.capacity()
                 + scratch.twice.capacity()
                 + scratch.spare_once.capacity()
-                + scratch.spare_twice.capacity()
-                + scratch.moves.capacity())
+                + scratch.spare_twice.capacity())
                 * 4
                 + scratch.packed.capacity() * 16;
         }

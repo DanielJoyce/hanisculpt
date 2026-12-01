@@ -435,7 +435,16 @@ impl Kernel<'_> {
                     held = match copy.six(here) {
                         // `held = further.write(region, voxel, value, held,
                         // patterned * actions.smooth, free)`, four at a time.
-                        Some(six) => further.write_four(six, here, old, held, share, free, moved),
+                        Some(six) => further.write_four(
+                            self.region,
+                            six,
+                            here,
+                            old,
+                            held,
+                            share,
+                            free,
+                            moved,
+                        ),
                         // At the rim of the copy, a voxel at a time.
                         None => {
                             let (mut olds, mut helds, mut shares) =

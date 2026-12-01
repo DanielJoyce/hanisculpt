@@ -44,9 +44,8 @@
 //! handing back the stroke's record as one undo entry.
 
 use glam::IVec3;
-use rayon::prelude::*;
 
-use super::{Further, ReachScratch, Shape, coming_in, reach_voxels, scale_for, smoothed, tidy};
+use super::{BEHIND, Further, ReachScratch, Shape, coming_in, reach_voxels, smoothed, tidy};
 use crate::brick::{BRICK_DIM, Brick, INSIDE, NARROW_BAND, OUTSIDE};
 use crate::region::FieldRegion;
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
@@ -111,8 +110,8 @@ impl Volume {
     }
 
     /// [`Volume::smooth_all_over`], saying how far through it is in
-    /// `progress` as it goes: the pieces' copies for the scale, then each
-    /// piece written, then each piece's voxels near nought looked at.
+    /// `progress` as it goes: each piece written, then each piece's voxels
+    /// near nought looked at.
     #[contracts::debug_requires(!self.is_recording(), "a stroke is already open on this body")]
     pub fn smooth_all_over_telling(
         &mut self,
@@ -159,12 +158,13 @@ impl Volume {
 
         let radius = PRESS_BRUSH / self.voxel_size();
         let sigma = reach_voxels(strength, radius);
-        let degree = coming_in(sigma);
+        let degree = coming_in(sigma, radius);
         let gain = press_gain(strength);
         let most =
             (radius * crate::brush::STAMP_FRACTION_OF_RADIUS).min(crate::brush::MAX_STAMP_VOXELS);
         let side = PIECE_BRICKS * BRICK_DIM as i32;
         let foot = IVec3::splat(NARROW_BAND as i32 + 2);
+        let behind = IVec3::splat((NARROW_BAND + BEHIND) as i32 + 2);
         let box_of = |piece: IVec3| {
             let lo = piece * side;
             (lo, lo + IVec3::splat(side - 1))
@@ -184,34 +184,14 @@ impl Volume {
             ))
         };
 
-        // One scale for the whole body, so that the largest move of any
-        // piece is no more than `most` and no piece's is cut off: see
-        // `scale_for`. A scale for each piece would meet the next piece's
-        // at a seam. Each piece's copy is made twice for it, once here,
-        // the pieces across the cores.
-        // Each piece counted once for the scale, twice for its writes and
-        // once for its voxels near nought: the writes are four times over.
-        let steps = pieces.len() * 4;
+        // Each piece counted twice for its writes and once for its voxels
+        // near nought: the writes are four times over.
+        let steps = pieces.len() * 3;
         let counted = std::sync::atomic::AtomicUsize::new(0);
         let count = |by: usize| {
             let done = counted.fetch_add(by, std::sync::atomic::Ordering::Relaxed) + by;
             progress.set(done, steps);
         };
-        let mut scale: f32 = 1.0;
-        if degree > 0.0 {
-            let read: &Volume = self;
-            scale = pieces
-                .par_iter()
-                .map_init(ReachScratch::default, |scratch, &piece| {
-                    let shape = copy_of(read, piece, false, scratch);
-                    let (lo, hi) = box_of(piece);
-                    let scale =
-                        scale_for(&shape.over(&scratch.packed), &scratch.moves, lo, hi, most);
-                    count(1);
-                    scale
-                })
-                .reduce(|| 1.0_f32, f32::min);
-        }
 
         let mut scratch = ReachScratch::default();
         let mut region = FieldRegion::new();
@@ -228,24 +208,23 @@ impl Volume {
                 _ => BrickVerdict::Whole,
             }
         };
-        // Past the scale, where there was none to work out.
-        counted.store(pieces.len(), std::sync::atomic::Ordering::Relaxed);
         self.begin_stroke();
         for &piece in &pieces {
             count(2);
             let (lo, hi) = box_of(piece);
             let shape = (degree > 0.0).then(|| copy_of(self, piece, true, &mut scratch));
             for sweep in 0..PRESS_SWEEPS {
+                // As far past the piece as the wider move reads behind the
+                // surface below a voxel of it (`walled`).
                 if sweep == 0 {
-                    self.snapshot_before(lo, hi, &mut region);
+                    self.snapshot_before(lo - behind, hi + behind, &mut region);
                 } else {
-                    self.snapshot(lo, hi, &mut region);
+                    self.snapshot(lo - behind, hi + behind, &mut region);
                 }
                 let further = shape.map(|shape| Further {
                     smoothed: shape.over(&scratch.packed),
                     degree,
                     most,
-                    scale,
                 });
                 let region = &region;
                 self.edit_voxels_where(

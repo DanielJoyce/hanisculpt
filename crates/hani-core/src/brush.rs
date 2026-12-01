@@ -1510,7 +1510,10 @@ impl Brush {
 
         // Only the resampling brushes need the copy. See `reads_the_field`.
         if self.reads_the_field() {
-            volume.snapshot(read_lo, read_hi, &mut scratch.region);
+            // Further out where Smooth reaches further: its wider move reads
+            // behind the surface. See `reach::READS_PAST`.
+            let past = IVec3::splat(if further.is_some() { reach::READS_PAST } else { 0 });
+            volume.snapshot(read_lo - past, read_hi + past, &mut scratch.region);
         }
         let region = &scratch.region;
 
