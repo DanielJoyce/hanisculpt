@@ -22,6 +22,9 @@ const DEPTH: f32 = 5.0;
 /// The voxel sizes every shape is read at.
 const VOXELS: [f32; 2] = [0.1, 0.25];
 
+/// A shape on the plate: its signed distance at a point, given the plate's.
+type Shape = fn(Vec3, f32) -> f32;
+
 /// A square plate whose top is y = 0, its signed distance `shape` adds to.
 fn body(voxel: f32, shape: impl Fn(Vec3, f32) -> f32 + Sync) -> Volume {
     let mut volume = Volume::new(voxel);
@@ -76,7 +79,7 @@ fn round_top(p: Vec3, diameter: f32, h: f32) -> f32 {
 /// there (the review's probe).
 #[test]
 fn a_hollow_is_no_top() {
-    let shapes: [(&str, fn(Vec3, f32) -> f32, [f32; 3]); 3] = [
+    let shapes: [(&str, Shape, [f32; 3]); 3] = [
         (
             "dish 3 mm round",
             |p, s| s.max(-((p - Vec3::new(0.0, 1.5, 0.0)).length() - 3.0)),
@@ -132,7 +135,7 @@ fn a_hollow_is_no_top() {
 #[test]
 fn a_long_top_is_as_much_a_top_as_its_width() {
     let radius = 4.0;
-    let shapes: [(&str, fn(Vec3, f32) -> f32, Vec3, f32); 3] = [
+    let shapes: [(&str, Shape, Vec3, f32); 3] = [
         ("oblong 2 by 8", |p, s| s.min(boxy(p, 1.0, 4.0, 0.5)), Vec3::new(0.0, 0.5, 1.5), 2.0),
         ("ridge 3 wide", |p, s| s.min(boxy(p, 1.5, 6.5, 0.5)), Vec3::new(0.0, 0.5, 2.0), 3.0),
         (
@@ -165,6 +168,40 @@ fn a_long_top_is_as_much_a_top_as_its_width() {
             );
             if name != "strap round a cylinder" {
                 assert!(along <= round_laid + 0.1, "{name} at {voxel} mm took {along}");
+            }
+        }
+    }
+}
+
+/// A long top lying off the lattice's axes is caught all across, as one on
+/// them is: an oblong 2 by 6 mm set 0.25, 1.5 and 3.5 mm off, under a 4 mm
+/// drybrush at the default catch, takes 0.7 of a full touch or more
+/// everywhere within 0.8 mm of its middle line. The fixtures above lie on
+/// the axes; the paint chart's oblong, 3.5 mm off, showed a bare slit down
+/// its middle after round three of the review. Its nodes a third of a
+/// millimetre inside a rim read the rim's corner a little way down on one
+/// side and the flat top on the other, took the mean of the two for the
+/// curve the top was on, and with it read no rim: 0.25 of a top, and
+/// nothing laid. A quarter of a millimetre off, the lattice's normal leaned
+/// enough to read 0.62 of a top, and a drybrush laid 0.07.
+#[test]
+fn a_long_top_off_the_lattice_is_caught_all_across() {
+    let radius = 4.0;
+    for voxel in VOXELS {
+        let ball = ball_for(voxel, radius);
+        for off in [0.25_f32, 1.5, 3.5] {
+            let volume =
+                body(voxel, move |p, s| s.min(boxy(p - Vec3::new(off, 0.0, 0.0), 1.0, 3.0, 0.5)));
+            let relief = volume.relief(ball);
+            for z in [-1.5_f32, 0.0, 1.5] {
+                for step in -8..=8 {
+                    let x = off + step as f32 * 0.1;
+                    let took = laid(&volume, &relief, ball, x, z, 0.6);
+                    assert!(
+                        took >= 0.7,
+                        "the oblong {off} mm off at {voxel} mm: {took} at ({x}, {z})"
+                    );
+                }
             }
         }
     }

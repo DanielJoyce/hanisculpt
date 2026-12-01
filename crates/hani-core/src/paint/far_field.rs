@@ -1110,11 +1110,18 @@ const TOP_FINE: f32 = 0.25;
 const TOP_GAP: f32 = 1.0;
 
 /// How many times what one side falls by the other's may be, two places
-/// out, and the two still be one curve seen from a plane that leans: three.
-/// Tuned on `high_ground_shapes_tests`' ball 6 mm round under a 4 mm brush
-/// at a quarter of a millimetre (2.3 times) and its tops, whose sides past
-/// a rim fall from nought.
-const TOP_ALIKE: f32 = 3.0;
+/// out, and the two still be one curve seen from a plane that leans:
+/// eight. Tuned on `high_ground_shapes_tests`' ball 6 mm round under a
+/// 4 mm brush at a quarter of a millimetre, read along the fine field's
+/// normal (at five it read 0.48 of a top a quarter of a millimetre off its
+/// pole); a rim is told by how its side falls ([`TOP_CURVE_SLACK`]).
+const TOP_ALIKE: f32 = 8.0;
+
+/// What a side may fall by, past four times its fall half as far out, and
+/// still fall as a curve does, in whole steps ([`TOP_HEIGHT`]): a tenth.
+/// The same from a twentieth to a fifth on `high_ground_shapes_tests` and
+/// on the oblongs of the paint chart.
+const TOP_CURVE_SLACK: f32 = 0.1;
 
 /// The least a whole step ([`TOP_HEIGHT`]) is, in voxels: a half.
 const TOP_FINEST: f32 = 0.5;
@@ -1317,15 +1324,26 @@ fn stands_at(volume: &Volume, far: &Far, foot: Vec3, normal: Vec3, radius_mm: f3
         // Of the two sides, the mean where both fall alike, and the flatter
         // where one falls far more: that one holds a rim (past a rim what
         // is read is the distance to its corner, from nought). Alike: both
-        // less than half a step, or both falling and within a factor of
-        // three, as a curve seen from a plane that leans: the lean adds to
-        // one side's fall what it takes from the other's, and a ball 6 mm
-        // round under a 4 mm brush fell 0.049 mm on one side and 0.114 on
-        // the other, where 0.080 is true; the flatter read its own fall as
-        // rims (round three of the review).
+        // less than half a step, or both falling and within a factor
+        // ([`TOP_ALIKE`]), as a curve seen from a plane that leans: the lean
+        // adds to one side's fall what it takes from the other's, and a ball
+        // 6 mm round under a 4 mm brush fell 0.049 mm on one side and 0.114
+        // on the other, where 0.080 is true; the flatter read its own fall
+        // as rims (round three of the review). And only where the side that
+        // falls more falls as a curve does: from a plane that leans, by no
+        // more than four times at `near` what it falls by half as far out
+        // (between two and four times, by how much is lean), less a tenth of
+        // a step for the distance's error. Past a rim crossed between the
+        // two it falls by far more: a node 0.3 mm inside an oblong's rim
+        // read 0.05 mm on that side and nearly nought on the other, both
+        // under half a step, and the mean took a curve that left no rim
+        // standing (the paint chart after round three, where the oblong lay
+        // off the lattice's axes).
         let (there, back) = (fall(way, near), fall(-way, near));
         let (low, high) = (there.min(back), there.max(back));
-        let alike = high < 0.5 * full || (low > 0.0 && high < TOP_ALIKE * low);
+        let steep = if there > back { way } else { -way };
+        let smooth = 4.0 * fall(steep, 0.5 * near) + TOP_CURVE_SLACK * full >= high;
+        let alike = smooth && (high < 0.5 * full || (low > 0.0 && high < TOP_ALIKE * low));
         let read = if alike { 0.5 * (there + back) } else { low };
         let curve = (read / (near * near)).max(0.0);
         let read = |way: Vec3| {
@@ -1382,24 +1400,18 @@ fn on_the_surface(volume: &Volume, near: Vec3, normal: Vec3) -> (Vec3, Vec3) {
         };
         at -= down * volume.sample_world(at) * voxel;
     }
-    let Some(fine) = volume.gradient_world(at).try_normalize() else {
-        return (near, normal);
-    };
-    // The fine field's normal is out by a degree or two at a quarter of a
-    // millimetre (central differences a voxel apart, of stored values), and
-    // a plane that leans so falls from a ball 6 mm round by 0.065 mm more on
-    // one side than the other a millimetre out, which read a rim on that
-    // side (round three of the review). The lattice's is smooth, and leans
-    // near a corner: so the lattice's where the two agree within 2 degrees,
-    // the fine field's where they part by 5 or more, and between the two in
-    // a straight line by the angle. Taken from 5 to 15 degrees, the nodes
-    // two cells in from a round top's rim leaned and read no top, and a
-    // 3 mm top under a 4 mm brush laid 0.45 of a full touch inside its rim
-    // where it laid 0.75 in its middle (the review's probe).
-    let apart = fine.dot(normal).clamp(-1.0, 1.0).acos().to_degrees();
-    let fine_share = ((apart - 2.0) / 3.0).clamp(0.0, 1.0);
-    let blended = normal.lerp(fine, fine_share).try_normalize().unwrap_or(fine);
-    (at, blended)
+    // The fine field's normal everywhere, though it is out by a degree or
+    // two on a smooth form at a quarter of a millimetre (central differences
+    // a voxel apart, of stored values): `stands_at` reads a curve from both
+    // sides of a line, which takes such a lean out. Taken from the lattice
+    // where the two agreed within 2 degrees, an oblong 2 mm wide under a
+    // 4 mm brush, set a quarter of a millimetre off the lattice's axes,
+    // read 0.62 of a top 0.3 mm from its middle, and a drybrush laid
+    // nothing there (the paint chart after round three of the review).
+    match volume.gradient_world(at).try_normalize() {
+        Some(fine) => (at, fine),
+        None => (near, normal),
+    }
 }
 
 /// The share of a ball's radius the convexity's own ball is: what it closes

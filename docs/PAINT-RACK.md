@@ -1694,11 +1694,9 @@ sponge's *More on edges* read the same, so its specks were twice as thick
 round the rim as in the middle. Now the reading also asks how much of a
 **top** a point is (`far_field::stands_at`, `Rolled::stands`): along four
 lines across the surface (its tangent plane, at the point of the surface
-the fine field puts under each node of the lattice, with the lattice's
-normal where it agrees with the fine field's and the fine field's where it
-leans, near a corner), whether it falls away on both sides within the
-brush's radius
-(and a tenth past it, over which a rim found fades), below the curve it is
+the fine field puts under each node of the lattice, with the fine field's
+normal there), whether it falls away on both sides within the brush's
+radius (and a tenth past it, over which a rim found fades), below the curve it is
 on, and how far apart the two rims are; and of the four lines, the most
 any one reads. A top up to the brush's radius across at its narrowest is a
 whole top at every point of it, so a strap, a ridge or an oblong is as
@@ -1713,8 +1711,9 @@ against the brush's radius (`far_field::TOP_FINE`, `TOP_GAP`): none under
 a quarter of it, so that the panels between engraved lines are no tops
 and the brush bridges the lines, and a whole one at the radius itself. The
 curve a point is on is read two places out, from both sides where they
-fall alike and from the flatter where one falls far more, and is never a
-hollow's; and ground rising over the point between it and a fall makes
+fall alike and as a curve does (a lean of the plane adds to one side what
+it takes from the other), and from the flatter where one falls far more or
+falls as past a rim, and is never a hollow's; and ground rising over the point between it and a fall makes
 that fall no rim of it: the inside of a bowl, a crater or a cup is no
 top. A face
 beside a cube's edge falls on one side only and is no top; a dome, a ball
@@ -1825,15 +1824,32 @@ about); a plain ball read tops round its pole once the lines were taken
 by the most (the curve, read half a place out on the flatter side, was
 within the distance's error, and the fine field's normal leans a degree
 or two at a quarter of a millimetre, so the flatter side was the leaning
-one). The review's probe, run on main and here, is in the pull request.
+one). After those, the paint chart showed what the fixtures, all on the
+lattice's axes, had not: an oblong 3.5 mm off them bare down its middle.
+Nodes a third of a millimetre inside its rim read the rim's corner a little
+way down on one side, took it for half a curve, and read no rim; a quarter
+of a millimetre off, the lattice's normal leaned enough to take a third of
+the top away. The side that falls more is now asked whether it falls as a
+curve does, and the normal is the fine field's everywhere
+(`a_long_top_off_the_lattice_is_caught_all_across`). The review's probe,
+run on main and here, is in the pull request.
 
 **Not done.** Where the small ball's convexity was read off the centres'
 tangent planes, main read some convex forms higher at one voxel size than
-at the other; read off the node's own distance it reads them alike and
-sometimes lower: a 2 mm boss on a ball under a 4 mm brush 0.80 raised
-where main read 1.00 at a tenth of a millimetre and 0.45 at a quarter, a
-ball 6 mm round 0.58 where main read 0.61 to 0.65. A panel's corner, near
-two lines, is caught by a 1 mm brush as a narrow top. Not seen on a
+at the other; read off the node's own distance it reads most of them
+alike and sometimes lower: a ball 6 mm round 0.58 raised where main read
+0.61 to 0.65, an oblong's end 0.75 where main read 1.00 at a quarter of a
+millimetre and 0.86 at a tenth. A 2 mm boss on a ball under a 4 mm brush
+is caught in its middle at a tenth of a millimetre (0.79) and not at a
+quarter (main: a full edge at a tenth, nothing at a quarter). A square
+top turned 30 degrees off the lattice's axes dips to 0.57 inside its rim
+at a tenth, where its middle takes 0.75. On the high ground chart under a
+4 mm drybrush the 4 mm top has two small notches inside its rim, and the
+three close tops ragged grey notches on the sides that face each other,
+where every one of the four lines meets a neighbour across a gap the
+brush bridges. A panel's corner, near two lines, is caught by a 1 mm
+brush as a narrow top; so is the plate between a bowl's lip and the
+slab's edge, and a slab's corner, under a 4 mm one. Not seen on a
 screen.
 
 ### After use: the paint designer, and a picture of each paint (2026-11-25)

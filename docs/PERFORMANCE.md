@@ -2115,6 +2115,49 @@ worst frames moved with the load and want taking again on a quiet machine.
 along fewer places, or only where the convexity is not already more than a
 top would give. Measuring on a quiet machine.
 
+#### Round three (2026-12-01)
+
+Round three of the review mended the reading (each node's foot and
+normal found on the fine field, the curve read two places out from both
+sides) and took the tops out of a film's closing: a closing works them out
+only once a drybrush or a sponge has asked for its ball, and a film's
+field is worked out no further than the closing reads it. Measured once,
+`HANI_SHAPE_ROUND_THREE=1 cargo run --release -p hani-core --example
+shape_costs`, main at 4fb814d and the branch built from the same sources
+otherwise, run in turn three times each on the same machine, the load
+(one minute) 4.2 to 9.0 throughout. The whole body is built with tops,
+the dearest case; the local stroke is over a wash, a film's path.
+
+| What | Main, least / median | Branch, least / median | Over main, medians |
+|---|---|---|---|
+| Whole body, 1 mm ball, at once | 340 / 343 ms | 388 / 414 ms | 1.21 |
+| the same, the cores' time | 3060 / 3230 ms | 3440 / 3640 ms | 1.13 |
+| the same, memory | 4.9 MB | 5.4 MB | 1.10 |
+| Whole body, 0.5 mm ball, the cores' time | 13480 / 13620 ms | 16390 / 16500 ms | 1.21 |
+| Whole body, 2 mm ball, the cores' time | 880 / 890 ms | 1060 / 1190 ms | 1.34 |
+| 1 mm ball in the background, ready | 429 / 446 ms | 494 / 594 ms | 1.33 |
+| the same, the window's worst frame | 2.25 / 2.57 ms | 3.24 / 4.44 ms | 1.73 |
+| Chunks under a local stroke over a wash | 275 / 275 ms | 310 / 328 ms | 1.19 |
+| the wash put together again, worst frame | 19.8 / 25.0 ms | 25.5 / 26.0 ms | 1.04 |
+| 1 mm drybrush's first stamp | 106 / 109 ms | 122 / 138 ms | 1.27 |
+| the same, the window's worst frame | 4.60 / 4.78 ms | 5.54 / 5.66 ms | 1.18 |
+| 5 mm drybrush's first stamp | 154 / 154 ms | 157 / 171 ms | 1.11 |
+| the same, the window's worst frame | 1.38 / 2.06 ms | 1.63 / 2.47 ms | 1.20 |
+
+So: every frame the window's thread spends on it is within the 15 to
+20 ms the maintainer accepts for a feature (the worst, 26 ms, is the wash
+put together again after a stroke, as on main). A drybrush of a new size
+lays its first stamp a tenth to a quarter later than main's; the whole
+body costs a fifth more of the cores' time with tops, the fine field
+read at each node's foot and four lines read two places out. The film's
+path still costs a sixth more than main's in the chunks under a stroke,
+which the tops being left out did not show at this load.
+
+**Not done** (for a ticket): the film's path's sixth, found but not
+explained; the tops read at fewer nodes (where the convexity already
+gives more than a top would), or on fewer places along each line;
+measuring on a quiet machine.
+
 ### Boolean folders: the fold on every core, and the bake as main's (2026-11-30, issue 240)
 
 Timed with `cargo run --release -p hani-core --example soft_join_costs`
