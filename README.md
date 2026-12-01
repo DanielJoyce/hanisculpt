@@ -454,9 +454,11 @@ true of it too, and what it adds is this.
   stroke.
 - **Smooth all over.** *Smooth* at the foot of DEFORM smooths the whole body
   in hand once a click at its *Strength*, less what the mask protects, the
-  paint kept on; click again for more, and each click is one undo. It is the
-  Smooth brush's own smoothing laid everywhere at once, worked out off the
-  window's thread (`app/smooth_body.rs`).
+  paint kept on; click again for more, and each click is one undo. A click
+  at a strength does to the whole body about what a pass of the 3 mm Smooth
+  brush at that strength does under its middle, the brush's own smoothing
+  laid everywhere at once, worked out off the window's thread
+  (`app/smooth_body.rs`, `brush/reach/press.rs`).
 - **Reference pictures and a floor.** REFERENCES in Sculpt and Transform
   puts a PNG or JPEG on the front, side or top plane, sized to the model
   and standing behind it; opacity, width, position and a mirror flip are

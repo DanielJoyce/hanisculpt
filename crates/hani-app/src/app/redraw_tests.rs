@@ -625,8 +625,9 @@ fn a_replay_is_played_by_frames_to_its_end() {
 }
 
 /// A body smoothed all over on a thread of its own is put in place by
-/// frames asked for by it alone: before, its worker was looked for on a
-/// frame no one asked for, and the smoothed body came in at the next input.
+/// frames asked for by it alone, the status line saying how far it is
+/// meanwhile: before, its worker was looked for on a frame no one asked
+/// for, and the smoothed body came in at the next input.
 #[test]
 fn a_body_smoothed_all_over_is_taken_with_no_other_reason_for_frames() {
     let mut app = quiet();
@@ -639,6 +640,8 @@ fn a_body_smoothed_all_over_is_taken_with_no_other_reason_for_frames() {
     let mut frames = 0;
     while asks_for_frames(&app) {
         assert_eq!(app.why_frames(), Some(Why::SmoothBody));
+        // How far it is, on the status line, while it runs.
+        assert!(app.status.starts_with("smoothing"), "{}", app.status);
         update(&mut app, Message::Frame);
         frames += 1;
         assert!(frames < 20_000, "the smoothing never came in");

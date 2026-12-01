@@ -660,12 +660,11 @@ impl<'a> Source<'a> {
     /// `neighbour_average`'s order, where all four are clear of the rim of
     /// the copy; nothing where they are not.
     ///
-    /// # Safety
-    ///
-    /// None of its own: SSE2 is part of x86-64, and every load is of a slice
-    /// that was bounds checked.
+    /// Safe: SSE2 is part of x86-64, and every load is of a slice that was
+    /// bounds checked, so the `unsafe` is inside and asks nothing of the
+    /// caller.
     #[inline(always)]
-    unsafe fn six(&self, first: IVec3) -> Option<[std::arch::x86_64::__m128; 6]> {
+    fn six(&self, first: IVec3) -> Option<[std::arch::x86_64::__m128; 6]> {
         use std::arch::x86_64::*;
         let local = [first.x - self.low[0], first.y - self.low[1], first.z - self.low[2]];
         let clear = local[0] > 0
@@ -679,7 +678,7 @@ impl<'a> Source<'a> {
         }
         let (row, plane) = (self.row, self.plane);
         let index = local[0] as usize + local[1] as usize * row + local[2] as usize * plane;
-        // SAFETY: as the function's own note says.
+        // SAFETY: SSE2 is part of x86-64, and the slice was bounds checked.
         let four = |from: usize| unsafe { _mm_loadu_ps(self.field[from..from + 4].as_ptr()) };
         Some([
             four(index + 1),

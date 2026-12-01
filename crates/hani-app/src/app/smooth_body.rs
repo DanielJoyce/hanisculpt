@@ -41,7 +41,9 @@
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use glam::IVec3;
-use hani_core::brush::reach::SmoothedAllOver;
+use std::sync::Arc;
+
+use hani_core::brush::reach::{PressProgress, SmoothedAllOver};
 use hani_core::{NodeId, Volume};
 use iced::Element;
 use web_time::Instant;
@@ -64,6 +66,8 @@ struct Running {
     generation: u64,
     history: hani_core::HistoryStats,
     done: Receiver<(Volume, SmoothedAllOver)>,
+    /// How far through it the worker is: the status line's.
+    progress: Arc<PressProgress>,
 }
 
 /// What the application holds for the button.
@@ -122,8 +126,15 @@ impl Hani {
         let generation = volume.field_generation();
         let mut copy = volume.duplicated(IVec3::ZERO);
         let (send, done) = mpsc::channel();
+        let progress = Arc::new(PressProgress::default());
+        let telling = Arc::clone(&progress);
         let work = move || {
-            let smoothed = copy.smooth_all_over(strength);
+            // A copy comes with every brick marked for the mesher; only
+            // those the smoothing writes are to be meshed again. A press
+            // writes every brick the surface is in, so that is most of
+            // what is meshed: the deep inside and the far outside are not.
+            copy.take_dirty(&mut Vec::new());
+            let smoothed = copy.smooth_all_over_telling(strength, &telling);
             // The window may have closed; nothing then waits for it.
             let _ = send.send((copy, smoothed));
         };
@@ -145,6 +156,7 @@ impl Hani {
             generation,
             history: self.history.stats(),
             done,
+            progress,
         });
     }
 
@@ -159,7 +171,13 @@ impl Hani {
         }
         let (volume, smoothed) = match running.done.try_recv() {
             Ok(done) => done,
-            Err(TryRecvError::Empty) => return,
+            // How far it is, on the status line, a frame at a time: the
+            // window asks for frames while it runs (`app/redraw.rs`).
+            Err(TryRecvError::Empty) => {
+                let percent = running.progress.thousandths() / 10;
+                self.status = format!("smoothing {} {percent}%", running.name);
+                return;
+            }
             Err(TryRecvError::Disconnected) => {
                 self.status = format!("{} not smoothed: the smoothing stopped", running.name);
                 self.smooth_body.running = None;
@@ -185,9 +203,16 @@ impl Hani {
         let Some(previous) = self.doc.replace_volume(body, volume) else {
             return;
         };
-        // The bricks the old field held, marked in the new one, as `swap_in`
-        // does, or the renderer goes on drawing what nothing overwrites.
-        let stale: Vec<hani_core::BrickCoord> = previous.brick_coords().collect();
+        // The bricks the old field held and the new one does not, marked
+        // in it, as `swap_in` does, or the renderer goes on drawing what
+        // nothing overwrites. The rest are as they were but for those the
+        // smoothing wrote, which it marked: every brick marked was the whole
+        // body meshed again on the window's thread (the review of pull
+        // request 250).
+        let held: std::collections::HashSet<hani_core::BrickCoord> =
+            self.doc.volume(body).map(|landed| landed.brick_coords().collect()).unwrap_or_default();
+        let stale: Vec<hani_core::BrickCoord> =
+            previous.brick_coords().filter(|coord| !held.contains(coord)).collect();
         if let Some(landed) = self.doc.volume_mut(body) {
             for coord in stale {
                 landed.mark_dirty(coord);

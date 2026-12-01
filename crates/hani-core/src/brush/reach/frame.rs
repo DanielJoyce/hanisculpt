@@ -57,6 +57,16 @@
 //! was of the field the frame's blends had shrunk, and a crease showed across
 //! a knob in the offscreen picture.
 //!
+//! # A few at a time, and before anything else
+//!
+//! A group holds [`MOST_KEPT`] stamps at most; the stamp after them ends the
+//! frame and is the first of the next, made whole. Any stamp of another
+//! brush ends the frame before it writes, and the application ends one on
+//! every way out of a frame and of a stroke. A voxel the frame's end leaves
+//! near nought with no crossing beside it is taken to its side's half voxel
+//! (`reach/tidy.rs`). The copy and the kept stamps outlive only Smooth's own
+//! writes: see [`super::ReachScratch::stamped`].
+//!
 //! # Stamps far apart
 //!
 //! Stamps whose boxes meet are a group, with one copy; a stamp's mirror
@@ -72,7 +82,7 @@ use glam::{IVec3, Vec3, Vec4};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use super::{ReachScratch, Smoothed, coming_in, copy_for, reach_voxels, scale_for};
+use super::{ReachScratch, Smoothed, coming_in, copy_for, reach_voxels, scale_for, tidy};
 use crate::brick::{BRICK_DIM, BrickCoord, INSIDE, OUTSIDE, brick_index};
 use crate::brush::FalloffCurve;
 use crate::pattern::Prepared;
@@ -468,11 +478,12 @@ impl ReachScratch {
             read.snapshot(from, to, region);
             wider.brick(region, stamps, from, to).map(|changes| (brick, changes))
         };
-        let changes: FxHashMap<IVec3, Vec<(u16, f32)>> = if bricks.len() > 1 {
+        let mut changes: FxHashMap<IVec3, Vec<(u16, f32)>> = if bricks.len() > 1 {
             bricks.par_iter().map_init(FieldRegion::new, work_out).flatten().collect()
         } else {
             bricks.iter().filter_map(|brick| work_out(region, brick)).collect()
         };
+        push_out_ghosts(read, (lo, hi), &mut changes);
 
         // Then written. The mask is let in here.
         let decide = |preview: &BrickPreview| {
@@ -493,6 +504,64 @@ impl ReachScratch {
             decide,
             Written { changes: &changes },
         );
+    }
+}
+
+/// Where the move leaves a voxel near nought with no crossing beside it, it
+/// holds its side's half voxel instead (`reach/tidy.rs`): looked for at each
+/// voxel the move leaves near nought, and beside each it takes across. With
+/// a group's stamps moved at once, a plate two voxels thick under 99 stamps
+/// in one frame was left with more such voxels than the same stamps left one
+/// at a time (237 against 226, `frame_tests.rs`).
+fn push_out_ghosts(
+    read: &Volume,
+    (lo, hi): (IVec3, IVec3),
+    changes: &mut FxHashMap<IVec3, Vec<(u16, f32)>>,
+) {
+    let at = |changes: &FxHashMap<IVec3, Vec<(u16, f32)>>, voxel: IVec3| {
+        let brick = BrickCoord::containing(voxel);
+        if let Some(list) = changes.get(&brick.0) {
+            let local = voxel - brick.origin();
+            let index = brick_index(local.x as usize, local.y as usize, local.z as usize) as u16;
+            if let Ok(found) = list.binary_search_by_key(&index, |&(place, _)| place) {
+                return list[found].1;
+            }
+        }
+        read.sample_voxel(voxel)
+    };
+    let dim = BRICK_DIM as i32;
+    let mut looked = Vec::new();
+    for (brick, list) in changes.iter() {
+        let origin = *brick * dim;
+        for &(index, new) in list {
+            let index = index as i32;
+            let voxel = origin + IVec3::new(index % dim, index / dim % dim, index / (dim * dim));
+            if new.abs() < tidy::NEAR {
+                looked.push(voxel);
+            }
+            if crate::surface::inside(read.sample_voxel(voxel)) != crate::surface::inside(new) {
+                looked.extend(crate::surface::SIX.map(|side| voxel + side));
+            }
+        }
+    }
+    looked.sort_unstable_by_key(|voxel| (voxel.z, voxel.y, voxel.x));
+    looked.dedup();
+    let pushed: Vec<(IVec3, f32)> = looked
+        .into_iter()
+        .filter(|voxel| voxel.cmpge(lo).all() && voxel.cmple(hi).all())
+        .filter_map(|voxel| {
+            tidy::pushed_out_at(|v| at(changes, v), voxel).map(|value| (voxel, value))
+        })
+        .collect();
+    for (voxel, value) in pushed {
+        let brick = BrickCoord::containing(voxel);
+        let local = voxel - brick.origin();
+        let index = brick_index(local.x as usize, local.y as usize, local.z as usize) as u16;
+        let list = changes.entry(brick.0).or_default();
+        match list.binary_search_by_key(&index, |&(place, _)| place) {
+            Ok(found) => list[found].1 = value,
+            Err(place) => list.insert(place, (index, value)),
+        }
     }
 }
 

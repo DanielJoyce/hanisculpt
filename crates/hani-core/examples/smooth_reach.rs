@@ -624,20 +624,22 @@ fn opening_ball() -> Volume {
 fn press_cost() {
     let body = opening_ball();
     println!("dense bricks {}", body.stats().dense_bricks);
-    println!("| strength | copy ms | press ms | pieces |");
-    println!("|---|---|---|---|");
+    println!("| strength | copy ms | press ms, least | processor ms a press | pieces |");
+    println!("|---|---|---|---|---|");
     for strength in [0.5_f32, 1.0] {
         let (mut copy_ms, mut press_ms, mut pieces) = (f64::INFINITY, f64::INFINITY, 0);
+        let mut processor = 0.0;
         for _ in 0..3 {
             let began = Instant::now();
             let mut copy = body.duplicated(glam::IVec3::ZERO);
             copy_ms = copy_ms.min(began.elapsed().as_secs_f64() * 1000.0);
-            let began = Instant::now();
+            let (began, was) = (Instant::now(), processor_ms());
             let done = copy.smooth_all_over(strength);
             press_ms = press_ms.min(began.elapsed().as_secs_f64() * 1000.0);
+            processor += (processor_ms() - was) / 3.0;
             pieces = done.pieces;
         }
-        println!("| {strength} | {copy_ms:.0} | {press_ms:.0} | {pieces} |");
+        println!("| {strength} | {copy_ms:.0} | {press_ms:.0} | {processor:.0} | {pieces} |");
     }
 }
 

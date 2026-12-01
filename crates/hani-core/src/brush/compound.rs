@@ -1062,14 +1062,10 @@ mod tests {
                         });
                     assert_same_field(&old, &new, &what);
                     assert_eq!(old_undo, new_undo, "{what}: the undo entry differs");
-                    // A Smooth this big reaches past the six neighbours
-                    // (`brush::reach`), and a smoothed ball is the ball: it
-                    // may leave every voxel as it was, in both.
-                    let reaches = op == FieldOp::Smooth
-                        && super::super::reach::coming_in(super::super::reach::reach_voxels(
-                            0.6, radius,
-                        )) >= 1.0;
-                    assert!(old_undo.is_some() || reaches, "{what}: the stroke changed nothing");
+                    // Smooth's six-neighbour blend is kept under its wider
+                    // move (round three of pull request 250), so it too
+                    // changes something, however far it reaches.
+                    assert!(old_undo.is_some(), "{what}: the stroke changed nothing");
                 }
             }
         }

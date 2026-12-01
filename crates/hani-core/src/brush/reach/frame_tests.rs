@@ -367,3 +367,239 @@ fn frames_table() {
         eprintln!("{line}");
     }
 }
+
+/// The plane under a big brush's box, gently waved, at a voxel of one.
+fn waved_plane(radius: f32) -> (Volume, Vec3) {
+    let mut volume = Volume::new(1.0);
+    let top = Vec3::new(64.3, 64.6, 64.1);
+    let reach = Vec3::new(radius + 30.0, 6.0, radius + 30.0);
+    let (lo, hi) = volume.voxel_bounds(top - reach, top + reach);
+    volume.edit_voxels(lo, hi, |_, p, _| {
+        (p.y - top.y - 2.0 * (p.x / 9.0).sin()).clamp(INSIDE, OUTSIDE)
+    });
+    volume.take_dirty(&mut Vec::new());
+    (volume, top)
+}
+
+/// The cells of the copy a stamp of a brush of `radius` voxels at `gain`
+/// makes over the plane's top.
+fn cells_of(volume: &Volume, top: Vec3, radius: f32, gain: f32) -> (i32, usize) {
+    let sigma = reach_voxels(gain, radius);
+    let foot = IVec3::splat(NARROW_BAND as i32 + 2);
+    let (lo, hi) = volume.voxel_bounds(top - Vec3::splat(radius), top + Vec3::splat(radius));
+    let plan = Plan::new(top.round().as_ivec3(), lo - foot, hi + foot, sigma, radius);
+    (plan.step, plan.count)
+}
+
+/// A light touch of a big brush makes a copy no finer than its radius
+/// wants: a brush of 100 voxels at 0.08 made 1,937,500 cells, 110 times
+/// what it makes at 0.8, and every pen's stroke ramps through such a touch
+/// at its start and its end (the review of pull request 250). Now within
+/// six times, at every pressure where it reaches.
+#[test]
+fn a_light_touch_of_a_big_brush_makes_a_coarse_copy() {
+    let (volume, top) = waved_plane(100.0);
+    let (_, full) = cells_of(&volume, top, 100.0, 0.8);
+    for gain in [0.4_f32, 0.2, 0.1, 0.08, 0.06, 0.045, 0.035] {
+        let (step, count) = cells_of(&volume, top, 100.0, gain);
+        assert!(count <= 6 * full, "at {gain}: {count} cells of {step} voxels, {full} at 0.8");
+    }
+}
+
+/// Not a test: what one copy costs a brush of 100 voxels as the pressure
+/// falls, the review's table. `cargo test --release -p hani-core --lib
+/// light_pressure_table -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn light_pressure_table() {
+    let radius = 100.0_f32;
+    let (volume, top) = waved_plane(radius);
+    eprintln!("| gain | reach voxels | cell voxels | cells | ms a copy, least of 3 | MB |");
+    for gain in [0.8_f32, 0.4, 0.2, 0.1, 0.08, 0.06, 0.045, 0.035] {
+        let sigma = reach_voxels(gain, radius);
+        let (step, count) = cells_of(&volume, top, radius, gain);
+        let (mut least, mut bytes) = (f64::INFINITY, 0);
+        for _ in 0..3 {
+            let mut scratch = ReachScratch::default();
+            let started = std::time::Instant::now();
+            let _ = Further::of(&volume, top, radius, gain, 1.0, &mut scratch);
+            least = least.min(started.elapsed().as_secs_f64() * 1000.0);
+            bytes = (scratch.means.capacity()
+                + scratch.once.capacity()
+                + scratch.twice.capacity()
+                + scratch.spare_once.capacity()
+                + scratch.spare_twice.capacity()
+                + scratch.moves.capacity())
+                * 4
+                + scratch.packed.capacity() * 16;
+        }
+        eprintln!(
+            "| {gain} | {sigma:.2} | {step} | {count} | {least:.1} | {:.1} |",
+            bytes as f64 / 1.0e6
+        );
+    }
+}
+
+/// A ball of `radius` voxels at a voxel of 0.25 mm with a bump `across`
+/// voxels wide on its top, as `examples/smooth_reach.rs` makes one.
+fn quarter_ball(radius: f32, across: Option<f32>) -> (Volume, Vec3) {
+    let voxel = 0.25;
+    let mut volume = Volume::new(voxel);
+    let centre = Vec3::splat(0.37 * voxel);
+    volume.seed_sphere(centre, radius * voxel);
+    if let Some(across) = across {
+        let top = centre + Vec3::Y * radius * voxel;
+        let half = across * 0.5 * voxel;
+        let (lo, hi) = volume.voxel_bounds(
+            top - Vec3::splat(half + 4.0 * voxel),
+            top + Vec3::splat(half + 4.0 * voxel),
+        );
+        volume.edit_voxels(lo, hi, |_, position, value| {
+            value.min((position.distance(top) - half) / voxel)
+        });
+    }
+    volume.take_dirty(&mut Vec::new());
+    (volume, centre)
+}
+
+/// How far the bump stands above the plain ball, in voxels.
+fn standing(bumped: &Volume, plain: &Volume, centre: Vec3) -> f32 {
+    let top = |volume: &Volume| out_along_scaled(volume, centre, Vec3::Y, 0.25);
+    top(bumped) - top(plain)
+}
+
+/// How far out from `centre` the surface is `towards`, in voxels of `voxel`
+/// world units: its outermost crossing.
+fn out_along_scaled(volume: &Volume, centre: Vec3, towards: Vec3, voxel: f32) -> f32 {
+    let at = |t: f32| volume.sample_world(centre + towards * t * voxel);
+    let (mut lo, mut hi) = (40.0_f32, 80.0_f32);
+    while at(hi) <= 0.0 {
+        hi += 10.0;
+    }
+    for _ in 0..40 {
+        let middle = 0.5 * (lo + hi);
+        if at(middle) > 0.0 && (1..12).all(|k| at(middle + k as f32) > 0.0) {
+            hi = middle
+        } else {
+            lo = middle
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+/// A pass of the Smooth brush as it opens (3 mm, 12 voxels) over the top of
+/// the ball, a stamp each quarter radius on the surface.
+fn pass_of_the_brush(volume: &mut Volume, centre: Vec3, strength: f32) {
+    let brush = Brush { kind: BrushKind::Smooth, radius: 3.0, strength, ..Brush::default() };
+    let mut scratch = BrushScratch::new();
+    let (ball, voxel) = (48.0_f32, 0.25_f32);
+    let spacing = brush.spacing(voxel) / voxel;
+    let half_length = 2.0 * brush.radius / voxel;
+    let steps = (2.0 * half_length / spacing).round() as i32;
+    for step in 0..=steps {
+        let angle = (-half_length + step as f32 * spacing) / ball;
+        let towards = Vec3::new(angle.sin(), angle.cos(), 0.0);
+        let point = centre + towards * out_along_scaled(volume, centre, towards, voxel) * voxel;
+        let normal = volume.gradient_world(point);
+        brush.apply(volume, &Stamp::new(point, normal, BrushDirection::Add), &mut scratch);
+    }
+}
+
+/// Passes of the brush, or presses, to halve the bump.
+fn to_halve(across: f32, strength: f32, press: bool) -> usize {
+    let (mut bumped, centre) = quarter_ball(48.0, Some(across));
+    let (mut plain, _) = quarter_ball(48.0, None);
+    let first = standing(&bumped, &plain, centre);
+    let mut count = 0;
+    while standing(&bumped, &plain, centre) > 0.5 * first && count < 20 {
+        for volume in [&mut bumped, &mut plain] {
+            if press {
+                drop(volume.smooth_all_over(strength));
+            } else {
+                pass_of_the_brush(volume, centre, strength);
+            }
+        }
+        count += 1;
+    }
+    count
+}
+
+/// A press of the whole-body Smooth at a strength halves a bump in about as
+/// many presses as a pass of the brush at that strength does in passes:
+/// within one, for bumps of 5 and 10 voxels at 0.5 and 1.0. A press was one
+/// stamp of a brush, and at 0.5 a 10-voxel bump took six presses to three
+/// passes (`examples/smooth_reach.rs presses`).
+#[test]
+fn a_press_does_what_a_pass_of_the_brush_does() {
+    for across in [5.0, 10.0] {
+        for strength in [0.5, 1.0] {
+            let (passes, presses) =
+                (to_halve(across, strength, false), to_halve(across, strength, true));
+            assert!(
+                passes.abs_diff(presses) <= 1,
+                "a {across}-voxel bump at {strength}: {passes} passes, {presses} presses"
+            );
+        }
+    }
+}
+
+/// Thin things at a voxel of one: a plate two voxels thick, a rod three
+/// across, a ball four across and a cone.
+fn thin(which: usize) -> (Volume, Vec3) {
+    let mut volume = Volume::new(1.0);
+    let c = Vec3::new(64.3, 64.2, 64.4);
+    let (lo, hi) = volume.voxel_bounds(c - Vec3::splat(30.0), c + Vec3::splat(30.0));
+    volume.edit_voxels(lo, hi, |_, p, _| {
+        let d = p - c;
+        let sd = match which {
+            0 => (d.y.abs() - 1.0).max(d.x.abs() - 20.0).max(d.z.abs() - 20.0),
+            1 => (Vec3::new(d.x, 0.0, d.z).length() - 1.5).max(d.y.abs() - 20.0),
+            2 => d.length() - 2.0,
+            _ => {
+                let q = Vec3::new(d.x, 0.0, d.z).length();
+                let y = d.y + 5.0;
+                let slope = 0.5;
+                ((q - (20.0 - y) * slope) / (1.0_f32 + slope * slope).sqrt()).max(-y).max(y - 20.0)
+            }
+        };
+        sd.clamp(INSIDE, OUTSIDE)
+    });
+    volume.take_dirty(&mut Vec::new());
+    (volume, c)
+}
+
+/// Four presses at full strength leave no more voxels near nought with no
+/// crossing beside them than three passes of a brush of 20 voxels at 0.8
+/// do, on the plate, the rod, the small ball and the cone. They left 1,175,
+/// 267, 11 and 17 where the brush left 226, 14, 0 and 304 (the review of
+/// pull request 250); now a press takes each such voxel to its side.
+#[test]
+fn presses_leave_no_more_ghosts_than_the_brush() {
+    for which in 0..4 {
+        let (start, c) = thin(which);
+        let (lo, hi) = (c.as_ivec3() - IVec3::splat(36), c.as_ivec3() + IVec3::splat(36));
+        let mut brushed = start.shape_only();
+        let mut scratch = BrushScratch::new();
+        let brush = smooth(20.0, 0.8);
+        for pass in 0..3 {
+            for step in -16..=16 {
+                let side = if pass % 2 == 0 { 1.0 } else { -1.0 };
+                let p = c + Vec3::new(step as f32 * 1.25, side, 0.3);
+                let n = brushed.gradient_world(p);
+                let n = if n.length() > 0.0 { n } else { Vec3::Y };
+                brush.apply(&mut brushed, &Stamp::new(p, n, BrushDirection::Add), &mut scratch);
+            }
+        }
+        let mut pressed = start.shape_only();
+        for _ in 0..4 {
+            drop(pressed.smooth_all_over(1.0));
+        }
+        let (by_brush, by_press) = (health(&brushed, lo, hi), health(&pressed, lo, hi));
+        assert!(
+            by_press.4 <= by_brush.4,
+            "shape {which}: {} by the presses, {} by the brush",
+            by_press.4,
+            by_brush.4
+        );
+    }
+}

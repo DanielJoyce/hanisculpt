@@ -42,7 +42,9 @@ changes the numbers in the voxels under it:
   in hand.
 - **Smooth** at the foot of DEFORM in Transform smooths the whole body in
   hand once a click, at its *Strength*, less what the mask protects; click
-  again for more. Each click is one undo. A large body takes a moment, and
+  again for more. A click does to the whole body about what one pass of the
+  Smooth brush as it opens (3 mm) does under its middle at the same
+  strength. Each click is one undo. A large body takes a moment, and
   the status line says when it is done; a click while one runs is refused.
 - **Clay**, **Flatten** and **Scrape** pull the surface toward a plane under
   the brush. With *Builds up* on, the strength and the pen's pressure set how

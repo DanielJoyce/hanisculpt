@@ -1792,6 +1792,129 @@ is not in it. Drawn again with every row read, the knob is clean. Not
 changed: every row is sixteen times the reading for such a cell
 (arithmetic), and the reading is most of a large copy's cost.
 
+**Round five (2026-11-30): what the review found.** The cost as round four
+left it was accepted; these are the review's findings mended, with what
+each did to the numbers.
+
+*A stale copy.* No cost of its own: a copy that was taken for current
+after another brush's write is now made again, as a fresh scratch would.
+Held to the bit (`frame_tests.rs`, `stroke_tests.rs`).
+
+*A frame's kept stamps, three at most.* How far a stroke by frames comes
+from the same stroke stamp by stamp, in voxels, of how far it moved the
+bump's top (and that as a share), over two strokes, with a group holding
+at most 1, 2, 3, 4, 6 kept stamps or any number (`frame_tests.rs`,
+`frames_table`, release, load 5 to 20; none of the runs left a neighbour
+more than 1.5 from the next or a voxel near nought without a crossing on
+the ball):
+
+| Bound | Frames of | 15 voxels at 0.4 (moved 2.04) | 15 at 0.8 (4.57) | 40 at 0.8 (3.71) |
+|---|---|---|---|---|
+| 1 | any | 0.025 (0.012) | 0.203 (0.045) | 0.078 (0.021) |
+| 2 | 2, 4, 8, 30 | 0.025, 0.395, 0.172, 0.065 | 0.203, 0.173, 0.280, 0.172 | 0.078, 0.032, 0.076, 0.094 |
+| **3** | 2, 4, 8, 30 | 0.025, 0.117, 0.117, 0.116 | 0.203, 0.131, 0.131, 0.143 | 0.078, 0.115, 0.115, 0.116 |
+| 4 | 2, 4, 8, 30 | 0.025, 0.117, 0.159, 0.144 | 0.203, 0.131, 0.166, 0.258 | 0.078, 0.115, 0.069, 0.231 |
+| 6 | 2, 4, 8, 30 | 0.025, 0.117, 0.213, 0.140 | 0.203, 0.131, 0.263, 0.112 | 0.078, 0.115, 0.072, 0.068 |
+| none | 2, 4, 8, 30 | 0.025, 0.117, 0.323, 0.150 | 0.203, 0.131, 0.220, 0.362 | 0.078, 0.115, 0.046, 0.323 |
+
+Three is kept: the steadiest, and under 0.057 of the move everywhere; two
+came to 0.19 of it by frames of four, and none to 0.16. A frame of eight
+events is now two groups' ends and two whole stamps where it was one of
+each.
+
+*What a stroke costs now*, with nothing else building on the machine
+(`what_a_stroke_costs`, main `16ac68d` with the replay's Smooth rows and
+this tree in turn, two rounds, load 3.7 and 11 at their starts; Draw,
+main's code on both sides, within a tenth between the halves). Edit ms a
+frame, the least of two; the median:
+
+| Stroke | Smooth median, main | this tree | Smooth 95th, main | this tree | Draw median, main | this tree |
+|---|---|---|---|---|---|---|
+| The ball, 0.25 mm, 3 mm | 0.134; 0.135 | 0.403; 0.405 | 0.22; 0.22 | 1.73; 1.74 | 0.231; 0.233 | 0.236; 0.236 |
+| 0.0625 mm, 3 mm | 1.37; 1.39 | 3.85; 3.88 | 3.65; 4.07 | 10.0; 10.6 | 2.82; 3.12 | 2.69; 2.74 |
+| 0.0625 mm, 3 mm, 8 events a frame | 5.64; 5.70 | 17.9; 23.2 | 11.1; 12.7 | 28.5; 31.7 | 8.94; 9.59 | 8.23; 9.11 |
+| 0.0625 mm, 8 mm | 0.005; 0.005 | 0.005; 0.005 | 8.87; 9.38 | 16.8; 17.9 | 0.006; 0.007 | 0.006; 0.006 |
+
+A frame is two stamps but where it says eight events, so a stamp is at
+most about 3.6 ms at the median and 17.5 at the 95th percentile: under the
+20 ms the maintainer accepted ("I'm willing to accept 15ms or even 20ms to
+land a feature"). Of round four's marks the opening ball's is met (0.40 ms
+against 0.6); the 3 mm brush is 2.8 times main's (2 asked), eight events
+17.9 ms by the least and 23.2 by the median (16 asked), the 8 mm brush's
+95th percentile 1.9 times main's (1.25 asked): issue 262.
+
+*A light touch of a big brush.* The copy's cell was the reach over two,
+and the reach is short where the pressure is light. Now never finer than a
+twelfth of the brush's radius. One copy for a brush of 100 voxels over a
+waved plane, release, the least of three (`frame_tests.rs`,
+`light_pressure_table`, load 13); before, the review's:
+
+| Strength times pressure | Cell voxels | Cells | ms a copy | MB | Before: cells | ms | MB |
+|---|---|---|---|---|---|---|---|
+| 0.8 | 24 | 17,576 | 1.1 | 0.4 | 17,576 | 2.2 | 0.4 |
+| 0.4 | 12 | 39,304 | 2.1 | 0.9 | | | |
+| 0.2 | 8 | 74,088 | 4.6 | 2.0 | | | |
+| 0.1 | 8 | 54,872 | 3.4 | 1.6 | | | |
+| 0.08 | 8 | 54,872 | 2.6 | 1.6 | 1,937,500 | 59.6 | 64 |
+| 0.035 | 8 | 46,656 | 3.5 | 1.5 | | | |
+
+The passes of `smooth_reach defaults` are as they were but one row (0.1 mm,
+the 10-voxel bump, 30 voxels at 0.2: 4 passes, 5 before).
+
+*A press of Smooth all over.* It was one stamp of a brush of 16 voxels;
+now it is what a pass of the 3 mm brush does under its middle: four writes
+at the strength that four times over is the pass's seven stamps', against
+one copy, each moving the surface a voxel at most, as a stamp does. Presses
+to halve a bump on a ball of 48 voxels at 0.25 mm, beside passes of the
+3 mm brush (`smooth_reach presses`):
+
+| Bump voxels | Strength | Passes of the brush | Presses before | Presses now |
+|---|---|---|---|---|
+| 5 | 0.25 | 8 | 7 | 8 |
+| 5 | 0.5 | 1 | 3 | 1 |
+| 5 | 1.0 | 1 | 1 | 1 |
+| 10 | 0.25 | 39 | more than 40 | 34 |
+| 10 | 0.5 | 3 | 6 | 3 |
+| 10 | 1.0 | 1 | 3 | 1 |
+
+One write and two and three were measured too: one took 2, more than 40
+and 3 presses where the brush took 1, 39 and 1; two took 2 at 1.0 on the
+10-voxel bump; three matched as four does. Four is kept for its
+arithmetic: a pass moves a voxel at most a stamp, and its seven stamps'
+weights add up to four.
+
+What a press costs on the opening ball (30 mm across at 0.25 mm, 336 dense
+bricks, four horns 1 mm across), the least of three, wall clock
+(`smooth_reach press_cost`); the machine was loaded 12 to 22 but for the last row, and
+the numbers moved by two or three times from run to run:
+
+| | 0.5 | 1.0 |
+|---|---|---|
+| One stamp (before) | 404 to 1,676 ms | 346 to 680 ms |
+| A pass (now), load 14 to 16 | 785 to 1,223 ms | 570 to 876 ms |
+| A pass (now), load 3, nothing else building | 690 to 752 ms | 467 to 518 ms |
+
+The copy of each piece made for the body's one scale is now made across
+the cores: 1,423 ms of the press at 0.5 before, 368 after, in one run at
+load 15. Tried and dropped: each write worked out a brick at a time across
+the cores and then written, as a frame's end is; it read every voxel of
+the bricks, where a write through the settled lines reads only the band,
+and a press took 1.3 to 3.8 s. A press
+runs on its own thread, the window asking for frames and its status line
+saying how far through it is; a faster press is for issue 262.
+
+*Ghosts.* Four presses at full strength on thin things, and three passes
+of a brush of 20 voxels at 0.8, voxels under half a voxel with no
+neighbour across nought (the review's count; `frame_tests.rs`,
+`presses_leave_no_more_ghosts_than_the_brush`): four presses now leave
+no more than the brush does on each (asserted), where before they left
+1,175 on a plate two voxels thick, 267 on a rod three across, 11 on a ball
+four across and 17 on a cone; the brush leaves 226, 14, 0 and 304 (the
+review's counts). A plate under 99 stamps in one frame: 237 with three
+kept stamps a group and nothing pushed out, against 226 stamp by stamp;
+with the frame's end pushing them out, no more than stamp by stamp
+(asserted, `a_plate_under_many_stamps_in_one_frame_keeps_its_band`).
+
 ### The catch preview drawn from the mesher (2026-11-30, issue 240)
 
 The drybrush's and sponge's preview drew a square a voxel across for each

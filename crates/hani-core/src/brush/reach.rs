@@ -111,8 +111,11 @@ use crate::region::FieldRegion;
 use crate::volume::Volume;
 
 mod frame;
+mod press;
+mod tidy;
 
 pub(crate) use frame::Frame;
+pub use press::{PRESS_BRUSH, PRESS_SWEEPS, PressProgress, SmoothedAllOver, press_gain};
 
 /// How far a stamp's smoothing reaches, as a share of the brush's radius at
 /// full strength and full pressure: the width `σ` of the Gaussian, in voxels,
@@ -146,6 +149,16 @@ pub const WHOLE_REACH: f32 = 2.8;
 /// voxels shrank 0.43 voxels against 0.07 at two (both measured before the
 /// hold in [`Smoothed::shift`], `examples/smooth_reach.rs`).
 const CELLS_ACROSS: f32 = 2.0;
+
+/// The cell is never finer than the brush's radius over this, whatever the
+/// reach: a light touch of a big brush has a short reach and would have a
+/// grid of two voxels over the whole of its box. A pen's pressure goes
+/// through that at the start and the end of every stroke: a brush of 100
+/// voxels at a strength times pressure of 0.08 made 1,937,500 cells, 64 MB
+/// and 59.6 ms a copy, where at 0.8 it made 17,576 (the review of pull
+/// request 250). Measured with `examples/smooth_reach.rs light`: see
+/// `docs/PERFORMANCE.md`.
+const CELLS_TO_THE_RADIUS: f32 = 12.0;
 
 /// How many widths of the Gaussian its kernel runs to each side. Two was
 /// tried first; one and a half reads a quarter fewer cells along each axis
@@ -413,13 +426,12 @@ impl Smoothed<'_> {
     /// way it faces: the shifts and those lanes, or nothing if there are
     /// none. To the bits [`Further::write`] has, a voxel at a time.
     ///
-    /// # Safety
-    ///
-    /// None of its own: SSE2 is part of x86-64, and every load is of a slice
-    /// that was bounds checked.
+    /// Safe: SSE2 is part of x86-64, and every load is of a slice that was
+    /// bounds checked, so the `unsafe` is inside and asks nothing of the
+    /// caller.
     #[cfg(target_arch = "x86_64")]
     #[inline]
-    pub(crate) unsafe fn shift_four(
+    pub(crate) fn shift_four(
         &self,
         six: [std::arch::x86_64::__m128; 6],
         first: IVec3,
@@ -428,7 +440,8 @@ impl Smoothed<'_> {
         lanes: i32,
     ) -> Option<(std::arch::x86_64::__m128, std::arch::x86_64::__m128)> {
         use std::arch::x86_64::*;
-        // SAFETY: as the function's own note says.
+        // SAFETY: SSE2 is part of x86-64, and every load is of a slice that
+        // was bounds checked.
         unsafe {
             let zero = _mm_setzero_ps();
             let choose = |mask: __m128, yes: __m128, no: __m128| {
@@ -765,14 +778,13 @@ impl Further<'_> {
     /// The same steps, four at a time, to the same bits, but for the reads
     /// of the cells, which are wherever each voxel's surface is.
     ///
-    /// # Safety
-    ///
-    /// None of its own: SSE2 is part of x86-64, and every load is of a slice
-    /// that was bounds checked.
+    /// Safe: SSE2 is part of x86-64, and every load is of a slice that was
+    /// bounds checked, so the `unsafe` is inside and asks nothing of the
+    /// caller.
     #[cfg(target_arch = "x86_64")]
     #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub(crate) unsafe fn write_four(
+    pub(crate) fn write_four(
         &self,
         six: [std::arch::x86_64::__m128; 6],
         first: IVec3,
@@ -783,7 +795,8 @@ impl Further<'_> {
         lanes: i32,
     ) -> std::arch::x86_64::__m128 {
         use std::arch::x86_64::*;
-        // SAFETY: as the function's own note says.
+        // SAFETY: SSE2 is part of x86-64, and every load is of a slice that
+        // was bounds checked.
         unsafe {
             let zero = _mm_setzero_ps();
             let choose = |mask: __m128, yes: __m128, no: __m128| {
@@ -902,7 +915,8 @@ fn copy_for(
         scratch.next = None;
         let serves = ahead_of(need_lo, need_hi, travel, extent);
         let anchor = here.round().as_ivec3();
-        let shape = Shape::of(&smoothed(volume, anchor, serves.0, serves.1, sigma, false, scratch));
+        let shape =
+            Shape::of(&smoothed(volume, anchor, serves.0, serves.1, sigma, extent, false, scratch));
         scratch.kept = Some(Kept {
             body,
             sigma: sigma.to_bits(),
@@ -967,7 +981,7 @@ fn make_next(
         let shift = (travel * stamps).round().as_ivec3();
         let serves = ahead_of(need_lo + shift, need_hi + shift, travel, extent);
         let anchor = (here + travel * stamps).round().as_ivec3();
-        let plan = Plan::new(anchor, serves.0, serves.1, sigma);
+        let plan = Plan::new(anchor, serves.0, serves.1, sigma, extent);
         scratch.means.clear();
         scratch.means.resize(plan.count, 0.0);
         scratch.next = Some(Next {
@@ -1027,15 +1041,18 @@ struct Plan {
 
 impl Plan {
     /// The copy round the voxel box `need_lo` to `need_hi`, reaching `sigma`
-    /// voxels, on a grid anchored at `anchor`: see [`smoothed`].
-    fn new(anchor: IVec3, need_lo: IVec3, need_hi: IVec3, sigma: f32) -> Plan {
+    /// voxels for a brush of `extent` voxels' radius, on a grid anchored at
+    /// `anchor`: see [`smoothed`].
+    fn new(anchor: IVec3, need_lo: IVec3, need_hi: IVec3, sigma: f32, extent: f32) -> Plan {
         // The cell, and the Gaussians' widths in cells: the second is the
         // first twice over, a Gaussian as wide again by the root of two.
         // Never a cell of one voxel: a grid as fine as the field, round a
         // brush of a dozen voxels, was 140,000 cells, forty times the stamp
         // it served (measured, `examples/smooth_reach.rs cost`), for a reach
         // so short that it is only coming in.
-        let step = ((sigma / CELLS_ACROSS).round() as i32).max(2);
+        let step = ((sigma / CELLS_ACROSS).round() as i32)
+            .max((extent / CELLS_TO_THE_RADIUS).round() as i32)
+            .max(2);
         // Every row of a cell's voxels is read for a small cell, and for a
         // large one every second or fourth along Y and Z: see `gather`.
         let every = match step {
@@ -1075,19 +1092,22 @@ impl Plan {
 /// cell's edge falls on a form moves from stamp to stamp, and nothing of the
 /// grid is left in the surface by a stroke.
 ///
-/// `before` reads the field as it was before the open stroke
-/// ([`Volume::snapshot_before`]'s sense), for smoothing a whole body a piece
-/// at a time from one starting field.
+/// `extent` is the brush's radius in voxels, which the cell is never finer
+/// than a [`CELLS_TO_THE_RADIUS`]th of. `before` reads the field as it was
+/// before the open stroke ([`Volume::snapshot_before`]'s sense), for
+/// smoothing a whole body a piece at a time from one starting field.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn smoothed<'s>(
     volume: &Volume,
     anchor: IVec3,
     need_lo: IVec3,
     need_hi: IVec3,
     sigma: f32,
+    extent: f32,
     before: bool,
     scratch: &'s mut ReachScratch,
 ) -> Smoothed<'s> {
-    let plan = Plan::new(anchor, need_lo, need_hi, sigma);
+    let plan = Plan::new(anchor, need_lo, need_hi, sigma, extent);
     scratch.means.clear();
     scratch.means.resize(plan.count, 0.0);
     gather(volume, &plan, before, &mut scratch.means, 0..plan.dims.z as usize);
@@ -1553,190 +1573,6 @@ fn blur(
         kept.chunks_mut(plane).enumerate().for_each(|(z, out)| along_z(&output[..count], z, out));
     }
     std::mem::swap(output, spare);
-}
-
-/// The brush the whole-body smoothing is, in voxels of radius: a click is a
-/// stamp of Smooth this size laid everywhere at once, at the click's
-/// strength and with no falloff, so that at full strength it reaches
-/// [`REACH`] times this, 9.6 voxels. The wider smoothing comes in from a
-/// strength of about a fifth ([`LEAST_REACH`] over the reach at full) and is
-/// whole from under a third ([`WHOLE_REACH`] over it); below a fifth a click
-/// is the six neighbours' blend alone. A click is meant to be clicked again: it takes
-/// away forms of a few voxels and leaves the larger ones, and each click
-/// after reaches as far again.
-pub const BODY_RADIUS_VOXELS: f32 = 16.0;
-
-/// The side of a piece of a body smoothed at once, in bricks. Large enough
-/// that the coarse copy's margin, which a piece pays for on every side, is a
-/// small part of it; small enough that the copy of a piece is a few
-/// megabytes and not the body's.
-const PIECE_BRICKS: i32 = 4;
-
-/// What smoothing a whole body did.
-#[derive(Debug)]
-pub struct SmoothedAllOver {
-    /// The prior contents of every brick it changed, for undo: the open
-    /// stroke's record.
-    pub edit: Option<crate::undo::StrokeEdit>,
-    /// Pieces of the body smoothed, of [`PIECE_BRICKS`] bricks a side.
-    pub pieces: usize,
-}
-
-impl Volume {
-    /// Smooth the whole of this body once at `strength` (`0..=1`): a Smooth
-    /// stamp of [`BODY_RADIUS_VOXELS`] everywhere at once, at that strength,
-    /// with no falloff, less what the mask protects. The same arithmetic as
-    /// the brush's, voxel for voxel: the blend toward the six neighbours, and
-    /// the wider smoothing of `brush/reach.rs` at the reach the strength
-    /// gives.
-    ///
-    /// Done in pieces, each read from the field as it was before any piece
-    /// was written, so it is one smoothing of one field and not each piece
-    /// smoothing the last one's work. That is the open stroke's record, so
-    /// this opens one, carries paint onto whatever came into the band
-    /// (`paint/carry.rs`, as a sculpting stroke does), and closes it, handing
-    /// back the record as one undo entry.
-    #[contracts::debug_requires(!self.is_recording(), "a stroke is already open on this body")]
-    pub fn smooth_all_over(&mut self, strength: f32) -> SmoothedAllOver {
-        let strength = if strength.is_nan() { 0.0 } else { strength.clamp(0.0, 1.0) };
-        if strength <= 0.0 {
-            return SmoothedAllOver { edit: None, pieces: 0 };
-        }
-        // The pieces with surface in them or beside them. A piece of nothing
-        // but the deep inside or the far outside has nothing to smooth.
-        let mut pieces: Vec<IVec3> = Vec::new();
-        {
-            let mut seen = rustc_hash::FxHashSet::default();
-            for coord in self.brick_coords() {
-                let carries = match self.brick(coord) {
-                    Some(Brick::Uniform(value)) => *value != INSIDE && *value != OUTSIDE,
-                    Some(Brick::Dense(_)) => true,
-                    None => false,
-                };
-                if !carries {
-                    continue;
-                }
-                for z in -1..=1 {
-                    for y in -1..=1 {
-                        for x in -1..=1 {
-                            let near = coord.0 + IVec3::new(x, y, z);
-                            let piece = IVec3::new(
-                                near.x.div_euclid(PIECE_BRICKS),
-                                near.y.div_euclid(PIECE_BRICKS),
-                                near.z.div_euclid(PIECE_BRICKS),
-                            );
-                            if seen.insert(piece) {
-                                pieces.push(piece);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // In order, so the same body smooths the same way every time.
-        pieces.sort_by_key(|piece| (piece.z, piece.y, piece.x));
-
-        let sigma = reach_voxels(strength, BODY_RADIUS_VOXELS);
-        let degree = coming_in(sigma);
-        let most =
-            (BODY_RADIUS_VOXELS * super::STAMP_FRACTION_OF_RADIUS).min(super::MAX_STAMP_VOXELS);
-        let side = PIECE_BRICKS * BRICK_DIM as i32;
-        let mut region = FieldRegion::new();
-        let mut scratch = ReachScratch::default();
-        let foot = IVec3::splat(NARROW_BAND as i32 + 2);
-
-        // One scale for the whole body, so that the largest move of any
-        // piece is no more than `most` and no piece's is cut off: see
-        // `scale_for`. A scale for each piece would meet the next piece's
-        // at a seam. Each piece's copy is made twice for it, once here.
-        let t0 = std::time::Instant::now(); // TEMP
-        let mut scale: f32 = 1.0;
-        if degree > 0.0 {
-            for piece in &pieces {
-                let lo = *piece * side;
-                let hi = lo + IVec3::splat(side - 1);
-                let anchor = lo + IVec3::splat(side / 2);
-                let shape = Shape::of(&smoothed(
-                    self,
-                    anchor,
-                    lo - foot,
-                    hi + foot,
-                    sigma,
-                    false,
-                    &mut scratch,
-                ));
-                let made = shape.over(&scratch.packed);
-                scale = scale.min(scale_for(&made, &scratch.moves, lo, hi, most));
-            }
-        }
-
-        let t1 = std::time::Instant::now(); // TEMP
-        let mut copies = 0.0; // TEMP
-        self.begin_stroke();
-        for piece in &pieces {
-            let lo = *piece * side;
-            let hi = lo + IVec3::splat(side - 1);
-            self.snapshot_before(lo, hi, &mut region);
-            let tc = std::time::Instant::now(); // TEMP
-            let further = (degree > 0.0).then(|| {
-                let anchor = lo + IVec3::splat(side / 2);
-                let shape = Shape::of(&smoothed(
-                    self,
-                    anchor,
-                    lo - foot,
-                    hi + foot,
-                    sigma,
-                    true,
-                    &mut scratch,
-                ));
-                Further { smoothed: shape.over(&scratch.packed), degree, most, scale }
-            });
-            copies += tc.elapsed().as_secs_f64(); // TEMP
-            let region = &region;
-            let decide = |preview: &crate::volume::BrickPreview| {
-                if preview.mask == Some(crate::mask::PROTECTED) {
-                    return crate::volume::BrickVerdict::Skip;
-                }
-                match preview.uniform {
-                    // The six-neighbour blend's claim, and the wider
-                    // smoothing's: see `Further::blend`.
-                    Some(value) if value == INSIDE || value == OUTSIDE => {
-                        crate::volume::BrickVerdict::OnlyNearDifferentNeighbours
-                    }
-                    _ => crate::volume::BrickVerdict::Whole,
-                }
-            };
-            self.edit_voxels_where(
-                lo,
-                hi,
-                1,
-                true,
-                crate::Settled::ends(true, true),
-                decide,
-                |voxel, _position, value, free| {
-                    let weight = strength * free;
-                    if weight <= 0.0 {
-                        return value;
-                    }
-                    // The Smooth stamp's own write: `Brush::stamp`'s arm.
-                    match &further {
-                        Some(further) => further.write(region, voxel, value, value, strength, free),
-                        None => {
-                            let average = region.neighbour_average(voxel);
-                            value + (average - value) * weight
-                        }
-                    }
-                },
-            );
-        }
-        let t2 = std::time::Instant::now(); // TEMP
-        if let Some((low, high)) = self.world_bounds() {
-            let (lo, hi) = self.voxel_bounds(low, high);
-            self.carry_paint_onto_new_surface(lo, hi);
-        }
-        eprintln!("TIMES scale {:.0} write {:.0} (copies {:.0}) carry {:.0}", (t1-t0).as_secs_f64()*1e3, (t2-t1).as_secs_f64()*1e3, copies*1e3, t2.elapsed().as_secs_f64()*1e3); // TEMP
-        SmoothedAllOver { edit: self.end_stroke(), pieces: pieces.len() }
-    }
 }
 
 #[cfg(test)]
