@@ -105,7 +105,7 @@ pub use project::{
     MAX_NAME_BYTES, MAX_VOLUME_BYTES, Outline, ProjectError, ProjectState, View, name_that_fits,
 };
 pub use pyramid::FormPyramid;
-pub use raycast::{Hit, SolidSpans, Span, first_solid_spans, raycast};
+pub use raycast::{Hit, SolidSpans, Span, first_solid_spans, raycast, raycast_with};
 pub use region::FieldRegion;
 pub use similarity::{Bake, Similarity};
 pub use split::{
@@ -119,4 +119,6 @@ pub use undo::{
     Change, DEFAULT_HISTORY_BUDGET, DEFAULT_RECLAIM_BUDGET, Entry, History, HistoryStats,
     StrokeEdit, UndoOutcome,
 };
-pub use volume::{BrickPreview, BrickVerdict, PlanStats, Settled, Volume, VolumeStats, VoxelEdit};
+pub use volume::{
+    BrickPreview, BrickVerdict, PlanStats, Sampler, Settled, Volume, VolumeStats, VoxelEdit,
+};

@@ -5,7 +5,7 @@
 use glam::Vec3;
 
 use crate::brick::BrickCoord;
-use crate::volume::Volume;
+use crate::volume::{Sampler, Volume};
 
 /// Where a ray met the surface.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,24 +41,38 @@ const REFINE_STEPS: u32 = 20;
 ///
 /// `direction` must be unit length.
 pub fn raycast(volume: &Volume, origin: Vec3, direction: Vec3, max_distance: f32) -> Option<Hit> {
-    let voxel_size = volume.voxel_size();
+    raycast_with(&mut volume.sampler(), origin, direction, max_distance)
+}
+
+/// [`raycast`] through a [`Sampler`] of the volume that the caller keeps,
+/// for a caller that casts many rays near each other (the ring under the
+/// pointer). The same hit to the bit.
+///
+/// The march and the bisection read the field a step apart, and each read
+/// was eight lookups in the volume's map and each step one more for the
+/// brick's fill; through the sampler a read in the brick of the one before
+/// it looks nothing up (`volume/sampler.rs`).
+pub fn raycast_with(
+    sampler: &mut Sampler<'_>,
+    origin: Vec3,
+    direction: Vec3,
+    max_distance: f32,
+) -> Option<Hit> {
+    let voxel_size = sampler.volume().voxel_size();
     // Never let a step stall: a grazing ray can sit at a near zero positive
     // distance for a long time otherwise.
     let min_step = 0.25 * voxel_size;
 
-    let field = |t: f32| volume.sample_world(origin + direction * t) * voxel_size;
+    let field =
+        |sampler: &mut Sampler<'_>, t: f32| sampler.sample(origin + direction * t) * voxel_size;
 
     let mut previous_t = 0.0_f32;
-    let mut previous_d = field(0.0);
+    let mut previous_d = field(sampler, 0.0);
 
     if previous_d <= 0.0 {
         // The ray starts inside the solid. Report the start point so the caller
         // still has somewhere to put the brush.
-        return Some(Hit {
-            position: origin,
-            normal: volume.gradient_world(origin),
-            distance: 0.0,
-        });
+        return Some(Hit { position: origin, normal: sampler.gradient(origin), distance: 0.0 });
     }
 
     let mut t = previous_d.max(min_step);
@@ -71,22 +85,18 @@ pub fn raycast(volume: &Volume, origin: Vec3, direction: Vec3, max_distance: f32
         // side of the jump because no crossing can lie inside it, so a hit
         // found at the far side is still bracketed by a point known to be
         // outside, and `refine` still sees a single sign change.
-        if let Some(jump) = empty_brick_span(volume, origin + direction * t, direction) {
+        if let Some(jump) = empty_brick_span(sampler, origin + direction * t, direction) {
             previous_t = t;
             t += jump;
             if t > max_distance {
                 return None;
             }
         }
-        let d = field(t);
+        let d = field(sampler, t);
         if d <= 0.0 {
-            let hit_t = refine(&field, previous_t, t);
+            let hit_t = refine(sampler, &field, previous_t, t);
             let position = origin + direction * hit_t;
-            return Some(Hit {
-                position,
-                normal: volume.gradient_world(position),
-                distance: hit_t,
-            });
+            return Some(Hit { position, normal: sampler.gradient(position), distance: hit_t });
         }
         previous_t = t;
         previous_d = d;
@@ -97,10 +107,15 @@ pub fn raycast(volume: &Volume, origin: Vec3, direction: Vec3, max_distance: f32
 
 /// Bisect a bracketed crossing, where `outside` has a positive field value and
 /// `inside` a non positive one.
-fn refine(field: &impl Fn(f32) -> f32, mut outside: f32, mut inside: f32) -> f32 {
+fn refine<'a>(
+    sampler: &mut Sampler<'a>,
+    field: &impl Fn(&mut Sampler<'a>, f32) -> f32,
+    mut outside: f32,
+    mut inside: f32,
+) -> f32 {
     for _ in 0..REFINE_STEPS {
         let mid = 0.5 * (outside + inside);
-        if field(mid) > 0.0 {
+        if field(sampler, mid) > 0.0 {
             outside = mid;
         } else {
             inside = mid;
@@ -171,10 +186,12 @@ pub fn first_solid_spans(
 ) -> SolidSpans {
     let voxel_size = volume.voxel_size();
     let min_step = 0.25 * voxel_size;
-    let field = |t: f32| volume.sample_world(origin + direction * t) * voxel_size;
+    let sampler = &mut volume.sampler();
+    let field =
+        |sampler: &mut Sampler<'_>, t: f32| sampler.sample(origin + direction * t) * voxel_size;
 
     let mut previous_t = 0.0_f32;
-    let mut previous_d = field(0.0);
+    let mut previous_d = field(sampler, 0.0);
     if previous_d <= 0.0 {
         return SolidSpans::default();
     }
@@ -188,16 +205,17 @@ pub fn first_solid_spans(
         if t > max_distance {
             break;
         }
-        if !inside && let Some(jump) = empty_brick_span(volume, origin + direction * t, direction) {
+        if !inside && let Some(jump) = empty_brick_span(sampler, origin + direction * t, direction)
+        {
             previous_t = t;
             t += jump;
             if t > max_distance {
                 break;
             }
         }
-        let d = field(t);
+        let d = field(sampler, t);
         if !inside && d <= 0.0 {
-            let crossing = refine(&field, previous_t, t);
+            let crossing = refine(sampler, &field, previous_t, t);
             match enter {
                 None => enter = Some(crossing),
                 Some(_) => {
@@ -212,7 +230,7 @@ pub fn first_solid_spans(
             // Arguments swapped: here `t` is the outside end of the bracket and
             // `previous_t` the inside one. `refine` branches only on the sign
             // it samples, so it needs no other change.
-            let crossing = refine(&field, t, previous_t);
+            let crossing = refine(sampler, &field, t, previous_t);
             if let Some(start) = enter
                 && found.first.is_none()
             {
@@ -253,12 +271,15 @@ pub fn first_solid_spans(
 /// whole way, and that neighbour may be dense. The box is what makes the
 /// distance to EVERY face part of the bound; `box_exit` takes the nearest of
 /// the six.
-fn empty_brick_span(volume: &Volume, point: Vec3, direction: Vec3) -> Option<f32> {
-    let voxel_size = volume.voxel_size();
+///
+/// The brick is asked of the sampler, which keeps it: the read at the same
+/// point that follows finds it there.
+fn empty_brick_span(sampler: &mut Sampler<'_>, point: Vec3, direction: Vec3) -> Option<f32> {
+    let voxel_size = sampler.volume().voxel_size();
     let coord = BrickCoord::containing((point / voxel_size).floor().as_ivec3());
     // An absent brick answers `OUTSIDE`, which is the common case and the one
     // worth the most: the air in front of a model is not stored at all.
-    if volume.brick_fill(coord)? <= 0.0 {
+    if sampler.fill(coord)? <= 0.0 {
         return None;
     }
     let low = coord.origin().as_vec3() * voxel_size;
@@ -492,5 +513,42 @@ mod tests {
         let spans = first_solid_spans(&volume, Vec3::new(0.0, 0.0, -200.0), Vec3::Z, 600.0);
         let first = spans.first.expect("the march did not cross a 200 mm ball");
         assert!((first.exit - first.enter - 200.0).abs() < 2.0, "span was {first:?}");
+    }
+
+    /// Rays cast through one sampler the caller keeps, as the ring casts
+    /// them, find what each finds through a sampler of its own, to the bit:
+    /// what the sampler keeps from one ray is no answer for the next. And
+    /// each finds what a march by the volume's own reads finds.
+    #[test]
+    fn rays_through_one_sampler_find_what_rays_alone_find() {
+        let (volume, centre, radius) = sphere_volume();
+        let mut kept = volume.sampler();
+        let mut hits = 0;
+        for step in 0..400 {
+            let turn = step as f32 * 0.37;
+            let towards = Vec3::new(turn.cos(), (turn * 0.61).sin(), turn.sin()).normalize();
+            // From outside, from inside, and grazing past the surface.
+            let offset = [3.0, 0.5, 1.02][step % 3];
+            let origin = centre + towards * radius * offset;
+            let direction = (-towards + Vec3::new(0.0, 0.3, 0.1) * (step % 5) as f32).normalize();
+            let alone = raycast(&volume, origin, direction, 200.0);
+            let through = raycast_with(&mut kept, origin, direction, 200.0);
+            let bits = |hit: Option<Hit>| {
+                hit.map(|hit| {
+                    (
+                        hit.position.to_array().map(f32::to_bits),
+                        hit.normal.to_array().map(f32::to_bits),
+                        hit.distance.to_bits(),
+                    )
+                })
+            };
+            assert_eq!(bits(alone), bits(through), "ray {step}");
+            hits += usize::from(alone.is_some());
+            if let Some(hit) = alone {
+                // The volume's own read at the hit agrees with the march's.
+                assert_eq!(volume.gradient_world(hit.position), hit.normal);
+            }
+        }
+        assert!(hits > 100, "only {hits} of the rays met the ball");
     }
 }

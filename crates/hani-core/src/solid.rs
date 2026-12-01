@@ -326,7 +326,12 @@ impl Solid for Lent<'_> {
         let local = self.frame.transpose() * (point - self.centre) / self.scale + self.middle;
         // The source's field is in its own voxels, and is a clamp past
         // three of them: an underestimate out there, which is allowed.
-        self.source.sample_world(local) * self.source.voxel_size() * self.scale
+        //
+        // Through a sampler made for the one read: a join asks this from
+        // a closure every thread shares, where none can be kept, and one
+        // made for a read finds its eight voxels with one lookup where
+        // they are in one brick (`volume/sampler.rs`).
+        self.source.sampler().sample(local) * self.source.voxel_size() * self.scale
     }
 
     fn steady(&self) -> bool {
