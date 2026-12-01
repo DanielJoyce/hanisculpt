@@ -80,6 +80,8 @@ pub mod fill;
 pub mod finish;
 pub mod flatten;
 #[cfg(test)]
+mod high_ground_motion_tests;
+#[cfg(test)]
 mod high_ground_shapes_tests;
 #[cfg(test)]
 mod high_ground_tests;

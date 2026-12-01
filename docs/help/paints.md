@@ -56,7 +56,8 @@ table is; a flat or a gentle form broader than the brush is not caught at
 all. To catch the middle of a wide top, use a larger brush. Tops close
 together are each a top of their own, but a line engraved narrower than a
 quarter of the brush's radius does not make the panels either side of it
-tops: the brush bridges it and catches the line's edges. The inside of a
+tops: the brush bridges it and catches the line's edges. (A panel about
+as wide as the brush itself may still be caught in part.) The inside of a
 bowl, a crater, a socket or a cup is no top at any size.
 *Catches* orders them: at its least only the sharpest edges take paint, at
 its most every raised form does. A sponge's *More on edges* gives the same

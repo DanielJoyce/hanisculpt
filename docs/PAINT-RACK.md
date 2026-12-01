@@ -1693,11 +1693,11 @@ and none of its middle, an 8 mm top under a 10 mm brush 40% and none. The
 sponge's *More on edges* read the same, so its specks were twice as thick
 round the rim as in the middle. Now the reading also asks how much of a
 **top** a point is (`far_field::stands_at`, `Rolled::stands`): along four
-lines across the surface (its tangent plane, at the point of the surface
-the fine field puts under each node of the lattice, with the fine field's
-normal there), whether it falls away on both sides within the brush's
-radius (and a tenth past it, over which a rim found fades), below the curve it is
-on, and how far apart the two rims are; and of the four lines, the most
+lines across the surface (its tangent plane at the point of the surface
+under each voxel on it, since round four below; under each node of the
+ball's lattice before), whether it steps down on both sides within the
+brush's radius (and a fifth past it, over which a rim found fades), and
+how far apart the two rims are; and of the four lines, the most
 any one reads. A top up to the brush's radius across at its narrowest is a
 whole top at every point of it, so a strap, a ridge or an oblong is as
 much a top along its length as a round top as wide; a wider one less, in
@@ -1851,6 +1851,148 @@ brush bridges. A panel's corner, near two lines, is caught by a 1 mm
 brush as a narrow top; so is the plate between a bowl's lip and the
 slab's edge, and a slab's corner, under a 4 mm one. Not seen on a
 screen.
+
+#### Round four: read where the surface is (2026-12-01)
+
+The second review of pull request 256 moved round three's fixtures by a
+fraction of a voxel and the faults came back. With the plate raised three
+tenths of a voxel and nothing turned, an oblong 2 by 8 mm at a tenth of a
+millimetre had two bare stripes down it (248 of 1125 places of its
+interior under 0.5, the least 0.00); a ridge 3 mm wide at a quarter of a
+millimetre 100 of 225; tilted or turned, squares, oblongs and ridges had
+bare notches inside their rims in 3 to 15 of 15 frames; at a sixteenth
+of a millimetre the square, the oblong and the ridge read 0.46, 0.58 and
+0.48 on the axes themselves.
+
+**The cause was in the design**, in two places, both traced on the
+oblong.
+
+- A top was read at the feet of the nodes of the ball's lattice and
+  carried over the cell between them, as the convexity is. A cell is as
+  large as a top is tall (0.4 mm under a 4 mm brush at a tenth of a
+  millimetre). With the plate on a voxel plane the node 0.2 mm inside the
+  rim has its foot 0.126 mm from the rim's corner and reads a whole top;
+  raised 0.03 mm, its foot is 0.094 mm from the corner, under a voxel,
+  the fine field's normal there leans 8.7 degrees toward the wall, it
+  reads no top, and the cell carries that 0.4 mm into the top, where the
+  convexity is a half: the stripe.
+- The level along each line was the distance less a curve: a parabola
+  through what the surface fell by two places out, carried to the end of
+  what is read, 4.4 mm against 0.8, which multiplies whatever it is
+  given by 30 (arithmetic: the square of 5.5). The lattice's interpolated
+  distance two places out on a flat top, within a cell of the far rim,
+  read 0.018 mm where nought is true; carried, 0.36 mm, nearly two whole
+  steps on a top 0.5 mm tall, and a point with an exact foot and an
+  exact normal read 0.645 of a top and took no paint.
+
+**The reading now.** A top is read at each voxel on the surface, at that
+voxel's own foot, with the normal a voxel out on the open side, and kept
+a byte a voxel in blocks of 8 by 8 by 8 beside the chunk's nodes; a point
+takes what the voxels round it hold. Along each line nothing is carried:
+the level is the sum of the steps met on the way, and a step is a bump
+in the slope from one place to the next that comes back to the ground's
+slope within six places (`far_field::steps_in`: the slope opened over
+three places either side, what stands over that, gated by how much it
+holds and, for a fall, by how sharply it begins). The rims, the gap and
+the hollow are read off that level as before. Three places are read past
+the reach so that a rim at its end is told, a top is whole to a fifth
+past the brush's radius (a tenth before), and at a sixteenth of a
+millimetre a top is let go by the depth under the ball less three times
+what the centres' planes can misread across a cell.
+
+What a default drybrush of 4 mm lays over the interior of a top, 0.3 mm
+in from its rim, the least over the places read (measured, the review's
+own probe run on both trees, the debug profile):
+
+| What | Round three | Round four |
+|---|---|---|
+| The plate raised by tenths of a voxel, ten phases, five tops, at 0.25 and 0.1 mm | oblong 2 by 8 at 0.1 mm 0.00 (248 of 1125 places under 0.5); ridge at 0.25 mm 100 of 225 under 0.5; round top 0.23 | 0.75 for every top at every phase, none under 0.5 |
+| 15 frames tilted and turned, at 0.25 and 0.1 mm | 3 to 15 frames with a place under 0.5, to 0.00 | 0.74 at the least at 0.25 mm, 0.75 at 0.1 mm |
+| The same at 0.0625 mm | 0.46 to 0.58 on the axes | 0.75 on the axes and in every frame |
+| A dish's floor | 0.00 | 0.00 |
+
+So "0.75 at their least" holds now off the lattice for these five tops
+under a 4 mm brush, and "the same at either voxel size" holds for the
+least and not for the mean, which the convexity at the rims moves (0.76
+to 0.89).
+
+**Held by tests that do not sit on the lattice**
+(`paint/high_ground_motion_tests.rs`, seeds in `proptest-regressions`):
+a round top, a square, an oblong, a ridge and a strap round a cylinder,
+from 1 mm wide to the brush's radius, under any tilt up to 40 degrees
+about any axis, any turn and any shift of a fraction of a voxel. At a
+tenth and a sixteenth of a millimetre the least laid over the interior
+is within a tenth of a whole top's 0.75 (measured over 460 motions at a
+tenth: none short but one strap as wide as the radius, by 0.05). At a
+quarter of a millimetre a tenth is not had: of 460 motions five fell
+more than 0.05 short, the worst an oblong 1.7 mm wide under a 2.1 mm
+brush at 0.58, and what is held there is 0.5, never bare. What limits
+it: under a brush near 2 mm at a quarter of a millimetre the ball's
+lattice is the voxels' own and a whole step is half a voxel. The bound is
+under a whole top's and not under the reading on the axes where that is
+more: a narrow top reads 1.00 on the axes and 0.75 turned, by the
+convexity at its rims, as on main.
+
+**The panels (the review's finding 3) are main's own reading.** The
+middle of a panel between lines 0.5 mm wide, under a 4 mm brush at a
+quarter of a millimetre, takes 0.13, 0.38, 0.51 and 0.58 with the plate
+raised 0.6 to 0.9 of a voxel; main at 4fb814d takes 0.12, 0.34, 0.55 and
+0.50 there, and up to 0.74 turned, where the branch takes 0.12 (the same
+probe run on main). How much of a top the panel reads is 0.01 to 0.06 at
+those phases, which by itself lays nothing
+(`a_panels_middle_is_no_top_at_any_height_on_the_lattice`): what it
+takes is the convexity's. It is not mended here.
+
+**A detail the reach's ball cannot touch stays in the pool** (finding
+4). A film's edge is let go by the depth under the reach's own ball as
+well as under the 1 mm ball. A rivet on the floor of a trench 3 mm wide
+and 1 mm deep at a reach of 4 mm: a crease of 0.10 to 0.15 in round
+three, 0.78 to 0.84 now, where main's formula gives 0.82 to 0.86. A
+sharp ridge 0.5 mm wide in the open still thins to -0.72 on the axes at
+reaches of 1, 2 and 4 mm; tilted, to -0.36 at the least at 2 mm (main's
+formula -0.48) and -0.64 at 4 mm.
+
+**Tried and dropped in round four**: the level as the sum of what the
+surface fell by sharply past the slope it had a place back (a rim
+crossed at 45 degrees read 0.47 of a step where 2.5 is true); the
+ground's slope allowed to lean back (the panels' rises dragged it and
+panels read tops); the opening cut short at the ends of a line (a ball
+read rims at the end of its reach); the sharpness asked of rises as of
+falls (panels read 0.32 of a top); a fall counted for good by the least
+it kept after (it bought nothing once it was right).
+
+**Not done.**
+
+- Panels about as wide as the brush. Under a 2 mm brush the middle of a
+  panel 2.5 mm wide between lines 0.5 mm wide takes up to 0.67 at a
+  quarter of a millimetre (8 of 15 frames over 0.05) and 0.40 on the
+  axes at a tenth; round three took 0.35 and 0.18, main 0.30 and 0.10.
+  The line lies where the reading ends, its far side is not seen, and it
+  reads as a rim. It is worse than round three by the top being whole to
+  a fifth past the radius, which is what holds tops nine tenths of the
+  radius wide off the axes: at a tenth past, 22 of 152 such tops laid
+  under 0.7 somewhere inside. The two pull against each other, and which
+  gives is the maintainer's to say.
+- The level along a line is still read off the ball's lattice. A line a
+  node wide, turned, reads wider than it is: lines 0.7 mm wide under a
+  4 mm brush read up to 0.87 of a top between them in 2 of 17 motions at
+  a quarter of a millimetre (main lays a full touch there by the
+  convexity).
+- The gap rule decides little. A line of the reading askew to a gap is
+  longer in it and is still in it where the reading ends, so the rule's
+  widths count along a line straight across a gap only;
+  `a_gap_counts_by_its_width_from_above_and_from_below` holds the gap's
+  width from both sides on a round top in a moat, and the fine line's
+  from above only.
+- Curved ground, the review's probe, the least laid and the places under
+  0.5, review then now: a 2 mm boss on a ball at 0.25 mm under a 4 mm
+  brush 0.00 (1 place) then 0.31 (1); a strap round a cylinder there
+  0.00 (32 of 175) then 0.29 (4); a ridge along a cylinder at 0.1 mm
+  under a 2 mm brush 0.21 (549 of 915) then 0.45 (305). Not chased.
+- Not seen on a screen. Look for: a strap or a long plate under a
+  drybrush as wide, for stripes along it; a square tile turned on the
+  model, for notches inside its rim; panel lines under a small drybrush,
+  for the panels' faces taking paint.
 
 ### After use: the paint designer, and a picture of each paint (2026-11-25)
 

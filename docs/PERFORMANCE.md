@@ -2041,7 +2041,7 @@ at 0.25 mm, of which the asking was half (0.19 and 0.98 without it).
 
 A drybrush and a sponge read how much of a top a point is as well as how
 convex it is (`far_field::stands_at`, `PAINT-RACK.md`, "After use: high
-ground"). It is worked out with the convexity, at every node of the
+ground"). Until round four (below) it was worked out with the convexity, at every node of the
 closing's lattice within half a node of the surface: along four lines
 across the tangent plane, the distance to the surface a node apart out to
 a tenth past the brush's radius, up to about 150 reads of the distance a
@@ -2156,6 +2156,48 @@ which the tops being left out did not show at this load.
 **Not done** (for a ticket): the film's path's sixth, found but not
 explained; the tops read at fewer nodes (where the convexity already
 gives more than a top would), or on fewer places along each line;
+measuring on a quiet machine.
+
+Round four (2026-12-01) reads a top at each voxel on the surface and not
+at each node, and the level along a line from the steps met on it
+(`PAINT-RACK.md`, "Round four"). A top is kept a byte a voxel on the
+surface, in blocks of 512; a voxel's lines are read once for the voxels
+of a column that share a foot. Measured as round three's table was, the
+three binaries run in turn three times on the same machine (main at
+4fb814d, round three at 75bba12, round four), the load (one minute) 5.5
+to 9.9 throughout; least / median of three.
+
+| What | Main | Round three | Round four | Round four over main, medians |
+|---|---|---|---|---|
+| Whole body, 1 mm ball, the cores' time | 2710 / 2870 ms | 3570 / 3680 ms | 3810 / 4000 ms | 1.39 |
+| the same, memory | 4.9 MB | 5.4 MB | 6.0 MB | 1.22 |
+| Whole body, 0.5 mm ball, the cores' time | 13930 / 14010 ms | 16260 / 16720 ms | 13920 / 14080 ms | 1.00 |
+| the same, memory | 19.4 MB | 21.2 MB | 20.5 MB | 1.06 |
+| Whole body, 2 mm ball, the cores' time | 810 / 1010 ms | 1160 / 1190 ms | 1940 / 2020 ms | 2.00 |
+| the same, memory | 1.3 MB | 1.4 MB | 2.4 MB | 1.85 |
+| 1 mm ball in the background, ready | 478 / 516 ms | 508 / 514 ms | 601 / 614 ms | 1.19 |
+| the same, the window's worst frame | 2.32 / 2.40 ms | 2.02 / 3.02 ms | 2.30 / 2.58 ms | 1.08 |
+| Chunks under a local stroke over a wash | 278 / 324 ms | 327 / 379 ms | 309 / 333 ms | 1.03 |
+| the wash put together again, worst frame | 19.5 / 23.2 ms | 19.0 / 19.1 ms | 24.2 / 24.4 ms | 1.05 |
+| 1 mm drybrush's first stamp | 108 / 121 ms | 121 / 121 ms | 137 / 141 ms | 1.17 |
+| the same, the window's worst frame | 4.61 / 4.75 ms | 3.68 / 4.53 ms | 4.59 / 4.99 ms | 1.05 |
+| 5 mm drybrush's first stamp | 155 / 156 ms | 136 / 173 ms | 240 / 255 ms | 1.63 |
+| the same, the window's worst frame | 1.83 / 2.11 ms | 1.48 / 1.80 ms | 1.50 / 2.04 ms | 0.97 |
+
+The 1.13 in round three's table does not stand: the second review
+measured the whole body's reading at 1.21 to 1.32 times main's cores'
+time, and round three's binary here is 1.18 to 1.28 by the medians. Round
+four costs more than round three where the ball is large against the
+voxel (twice main's at a 2 mm ball, a 5 mm drybrush's first stamp 0.1 s
+later than main's), since a top is read a voxel and not a node, and as
+much as main where the ball is small. All of it is off the window's
+thread. Every frame on the window's thread is under 5 ms but two: the
+wash put together again, 24 ms, which is main's own (19.5 to 24.3 ms
+here), and one frame of 9.6 ms in one of the three runs of the 1 mm
+drybrush's first stamp (4.6 and 5.0 in the others), not explained.
+
+**Not done** (for a ticket): the tops read a voxel in two, or only
+where the convexity gives less than a top would; the 9.6 ms frame;
 measuring on a quiet machine.
 
 ### Boolean folders: the fold on every core, and the bake as main's (2026-11-30, issue 240)

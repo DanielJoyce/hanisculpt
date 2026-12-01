@@ -274,6 +274,23 @@ fn charts_of_the_paints_on_round_three_shapes() {
     chart(round_three, "shapes.png");
 }
 
+/// The same shapes off the voxel lattice: turned 22.5 degrees, tilted 8
+/// about an axis askew to the lattice's, and raised three tenths of a
+/// voxel. Round four of the review of pull request 256: every fault the
+/// second review found lay off the lattice, where no chart looked.
+fn round_three_moved(p: Vec3) -> f32 {
+    let turn =
+        glam::Mat3::from_axis_angle(Vec3::new(1.0, 0.0, 0.6).normalize(), 8.0_f32.to_radians())
+            * glam::Mat3::from_rotation_y(22.5_f32.to_radians());
+    round_three(turn.transpose() * (p - Vec3::new(0.37, 0.3, 0.23) * VOXEL))
+}
+
+#[test]
+#[ignore = "pictures, written to a directory"]
+fn charts_of_the_paints_on_round_three_shapes_off_the_lattice() {
+    chart(round_three_moved, "shapes-moved.png");
+}
+
 /// The films and the touches on `shape`, a sheet written as `file`.
 fn chart(shape: fn(Vec3) -> f32, file: &str) {
     let Ok(to) = std::env::var("HANI_PAINT_CHART") else {

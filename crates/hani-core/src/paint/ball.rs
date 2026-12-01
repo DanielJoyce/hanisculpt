@@ -428,6 +428,17 @@ impl Relief {
         // plate (round three: 0.437 of a crease where main read 0.577).
         let misread = closing.lattice().spacing.powi(2) / (2.0 * radius_mm);
         let touched = (-(shut_mm - misread).max(0.0) / CONVEX_DEPTH_MM).exp();
+        // A top is let go by the same depth, less what the centres' planes
+        // can misread across the whole of a cell: just inside a top's rim
+        // the cell's far nodes hold centres on the round the ball turns the
+        // rim by, up to the cell's diagonal across from the point, three
+        // times as far off (arithmetic: the square of the diagonal). At a
+        // sixteenth of a millimetre a voxel the face of a square top read
+        // 0.08 mm under a 4 mm brush's ball from 0.12 to 0.37 mm inside its
+        // rim, where nought is true and the slack is 0.0625; the top was
+        // let go by a sixth there and a drybrush laid 0.46 of a full touch
+        // (the second review of pull request 256, traced in round four).
+        let top_touched = (-(shut_mm - 3.0 * misread).max(0.0) / CONVEX_DEPTH_MM).exp();
         // What a film thins by: the convexity a ball of no more than
         // FILM_EDGE_MM reads, read from that ball's own closing where this
         // relief holds it there, as one put together for a film does
@@ -442,8 +453,21 @@ impl Relief {
             .flatten();
         let edge = match fine {
             Some((fine_shut, fine_convex, _)) => {
+                // Let go where the smaller ball cannot reach, and where the
+                // reach's own cannot: a film thins on an edge that stands
+                // free, and a detail deep under the reach's ball lies in
+                // its pool, as on main. Let go by the smaller ball's depth
+                // alone, a rivet 0.3 mm round on the floor of a trench 3 mm
+                // wide and 1 deep, which the 1 mm ball reaches and a 4 mm
+                // one is held 0.44 mm off, thinned as if it stood free: a
+                // crease of 0.10 to 0.15 at a reach of 4 mm where main's
+                // formula gives 0.82 to 0.86 (the second review of pull
+                // request 256).
+                // The edge held to a full one before the reach lets it go:
+                // what is read of a rivet is seven times a full edge, and a
+                // twentieth of that was still a fifth of one.
                 let fine_touched = (-(fine_shut - slack).max(0.0) / CONVEX_DEPTH_MM).exp();
-                ((fine_convex - FLAT_CONVEX) * fine_touched).clamp(0.0, 1.0)
+                ((fine_convex - FLAT_CONVEX) * fine_touched).clamp(0.0, 1.0) * touched
             }
             None => {
                 // The flat's slack is taken off after, so a flat stays
@@ -455,7 +479,7 @@ impl Relief {
         Rolled {
             shut_mm,
             convex: ((convex - FLAT_CONVEX) * touched).clamp(0.0, 1.0),
-            stands: ((stands - FLAT_TOP) * touched).clamp(0.0, 1.0),
+            stands: ((stands - FLAT_TOP) * top_touched).clamp(0.0, 1.0),
             edge,
         }
     }
