@@ -74,6 +74,8 @@ pub mod alpha;
 mod build_up;
 pub mod compound;
 pub mod engine;
+// How far a smooth reaches. See `brush/reach.rs`.
+pub mod reach;
 // A brush's arithmetic, a run of voxels at a time. See `brush/runs.rs`.
 mod runs;
 pub mod stamp;
@@ -856,11 +858,36 @@ pub struct BrushScratch {
     /// interactive path keeps its own [`MoveStroke`] alive across the whole
     /// gesture instead, which is the entire point of the brush.
     locked: MoveStroke,
+    /// The smoothed copy a Smooth stamp moves the surface toward. See
+    /// `brush/reach.rs`.
+    reach: reach::ReachScratch,
 }
 
 impl BrushScratch {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Whether the wider move of Smooth's stamps waits for
+    /// [`BrushScratch::finish_frame`], to be made once for all of a frame's
+    /// stamps, or is made by each stamp, as it is unless this is asked for.
+    /// See `brush/reach/frame.rs`.
+    pub fn smooth_by_frames(&mut self, on: bool) {
+        self.reach.frame.on = on;
+    }
+
+    /// The end of a frame: the wider move of Smooth's stamps since the last
+    /// call, made once. Nothing if none waits, or if the field has been
+    /// written since by something other than those stamps.
+    pub fn finish_frame(&mut self, volume: &mut Volume) {
+        self.reach.finish_frame(volume, &mut self.region);
+    }
+
+    /// Whether a frame is open: a stamp of Smooth laid since the last
+    /// [`BrushScratch::finish_frame`]. A caller that ends its frames ends
+    /// one that is open on every way out of a frame and of a stroke.
+    pub fn frame_open(&self) -> bool {
+        self.reach.frame.is_open()
     }
 }
 
@@ -1396,6 +1423,16 @@ impl Brush {
         if self.radius <= 0.0 || self.strength <= 0.0 || stamp.pressure <= 0.0 {
             return;
         }
+        // A frame's kept stamps of Smooth have their wider move made before
+        // any other stamp writes the field (Shift let go of in a frame), and
+        // when a group of them is full: the stamp is then the first of a
+        // frame, made whole. See `brush/reach/frame.rs`.
+        let kept = self.kind == BrushKind::Smooth && scratch.reach.frame.on;
+        if !(kept && scratch.reach.frame.begun && !scratch.reach.frame.full()) {
+            scratch.finish_frame(volume);
+        }
+        // A stamp of Smooth, whose writes the copy outlives.
+        scratch.reach.smoothing = self.kind == BrushKind::Smooth;
 
         // Move is a gesture rather than a stamp, and is steered by the drag
         // rather than by the surface, so a stroke that has not travelled yet
@@ -1433,9 +1470,50 @@ impl Brush {
         let (read_lo, read_hi) =
             volume.voxel_bounds(stamp.centre - read_extent, stamp.centre + read_extent);
 
+        // Smooth reaches further than its six neighbours, the further the
+        // bigger and the stronger the brush. Made ready from the field before
+        // the stamp, as the snapshot is. See `brush/reach.rs`.
+        let further = match self.kind {
+            // Or, where the caller ends its frames, the old stamp, kept for
+            // its wider move at the frame's end: every stamp of a frame but
+            // its first, which is made whole. See `brush/reach/frame.rs`.
+            BrushKind::Smooth if scratch.reach.frame.on && scratch.reach.frame.begun => {
+                let pattern = if self.pattern.is_off() {
+                    Prepared::OFF
+                } else {
+                    self.pattern.prepare(voxel_size, stamp.normal, stamp.tangent)
+                };
+                scratch.reach.defer(
+                    volume,
+                    stamp.centre,
+                    self.radius,
+                    gain,
+                    displacement,
+                    self.falloff,
+                    pattern,
+                );
+                None
+            }
+            BrushKind::Smooth => {
+                scratch.reach.frame.begun = true;
+                reach::Further::of(
+                    volume,
+                    stamp.centre,
+                    self.radius,
+                    gain,
+                    displacement,
+                    &mut scratch.reach,
+                )
+            }
+            _ => None,
+        };
+
         // Only the resampling brushes need the copy. See `reads_the_field`.
         if self.reads_the_field() {
-            volume.snapshot(read_lo, read_hi, &mut scratch.region);
+            // Further out where Smooth reaches further: its wider move reads
+            // behind the surface. See `reach::READS_PAST`.
+            let past = IVec3::splat(if further.is_some() { reach::READS_PAST } else { 0 });
+            volume.snapshot(read_lo - past, read_hi + past, &mut scratch.region);
         }
         let region = &scratch.region;
 
@@ -1581,6 +1659,7 @@ impl Brush {
                 along: None,
                 plane_point,
                 region,
+                further: further.as_ref(),
             });
 
         volume.edit_voxels_by_runs(
@@ -1641,10 +1720,16 @@ impl Brush {
                             region.sample((position - shift) / voxel_size)
                         }
 
-                        BrushKind::Smooth => {
-                            let average = region.neighbour_average(voxel);
-                            value + (average - value) * weight
-                        }
+                        BrushKind::Smooth => match &further {
+                            // Reaching further. See `brush/reach.rs`.
+                            Some(further) => {
+                                further.write(region, voxel, value, value, patterned, free)
+                            }
+                            None => {
+                                let average = region.neighbour_average(voxel);
+                                value + (average - value) * weight
+                            }
+                        },
 
                         BrushKind::Pinch => {
                             // Read the field from slightly closer to the brush axis,
@@ -1738,6 +1823,8 @@ impl Brush {
                 },
             },
         );
+        // The kept copy may serve the next stamp. See `brush/reach.rs`.
+        scratch.reach.stamped(volume);
     }
 }
 
@@ -4166,6 +4253,9 @@ mod skipping_tests {
     ///
     /// Smooth is the control: it blends toward a local average, which is in
     /// band by construction, so it was always right and must stay right.
+    /// Smooth has a bump on the ball to take away: a brush this big and this
+    /// strong reaches past the six neighbours (`brush::reach`), and over the
+    /// bare ball that leaves the surface where it is.
     #[test]
     fn a_half_masked_stroke_moves_a_voxel_half_way() {
         // A byte of 127 out of 255 leaves `1.0 - 127/255` of the stroke.
@@ -4182,14 +4272,26 @@ mod skipping_tests {
         for kind in [BrushKind::Flatten, BrushKind::Clay, BrushKind::Smooth] {
             for direction in [BrushDirection::Add, BrushDirection::Subtract] {
                 let brush = Brush { kind, radius, strength: 1.0, ..Brush::default() };
-                let untouched = ball();
+                let fixture = || {
+                    let mut volume = ball();
+                    if kind == BrushKind::Smooth {
+                        let bump = Vec3::splat(9.0);
+                        let (low, high) = volume.voxel_bounds(at - bump, at + bump);
+                        volume.edit_voxels(low, high, |_, position, value| {
+                            value.min(position.distance(at) - 6.0)
+                        });
+                        volume.take_dirty(&mut Vec::new());
+                    }
+                    volume
+                };
+                let untouched = fixture();
                 let normal = untouched.gradient_world(at);
                 let stamp = stamp_at(at, normal, direction);
 
-                let mut unmasked = ball();
+                let mut unmasked = fixture();
                 brush.apply(&mut unmasked, &stamp, &mut BrushScratch::new());
 
-                let mut masked = ball();
+                let mut masked = fixture();
                 paint_bricks(&mut masked, lo, hi, |_| HELD);
                 brush.apply(&mut masked, &stamp, &mut BrushScratch::new());
 

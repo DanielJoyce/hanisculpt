@@ -1665,18 +1665,25 @@ fn point_triangle_distance_squared(point: Vec3, triangle: &[Vec3; 3]) -> f32 {
 /// and was lost. This reports what actually happened rather than estimating it
 /// from an edge length percentile, and it is sign agnostic, so it survives a
 /// mesh with inconsistent winding.
+///
+/// A sampler a thread (`volume/sampler.rs`): the two reads of a triangle
+/// are a voxel apart, and so mostly in one brick.
 fn count_lost_surface(volume: &Volume, corners: &Corners, voxel_size: f32) -> usize {
     corners
         .par_iter()
-        .filter(|[a, b, c]| {
-            let normal = (*b - *a).cross(*c - *a);
-            let Some(normal) = normal.try_normalize() else {
-                return false;
-            };
-            let centroid = (*a + *b + *c) / 3.0;
-            let step = normal * (0.5 * voxel_size);
-            volume.sample_world(centroid + step) > 0.0 && volume.sample_world(centroid - step) > 0.0
-        })
+        .map_init(
+            || volume.sampler(),
+            |sampler, [a, b, c]| {
+                let normal = (*b - *a).cross(*c - *a);
+                let Some(normal) = normal.try_normalize() else {
+                    return false;
+                };
+                let centroid = (*a + *b + *c) / 3.0;
+                let step = normal * (0.5 * voxel_size);
+                sampler.sample(centroid + step) > 0.0 && sampler.sample(centroid - step) > 0.0
+            },
+        )
+        .filter(|lost| *lost)
         .count()
 }
 

@@ -553,7 +553,11 @@ impl Hani {
         let Some(point) = self.surface_under(pixel) else {
             // The cursor ran off the model. The stroke stays live so coming
             // back onto it continues rather than restarting, but nothing is
-            // stamped in mid air.
+            // stamped in mid air. The frame ends here all the same, if this
+            // was its last move: see `end_the_frame`.
+            if !self.batching {
+                self.end_the_frame();
+            }
             return;
         };
 
@@ -613,6 +617,11 @@ impl Hani {
                 // `app/studio.rs`.
                 self.stamp_field(brush, &stamp);
             }
+            // Smooth's wider move, once for all the stamps of the frame's
+            // moves, at the last of them. See `end_the_frame`.
+            if !self.batching {
+                self.end_the_frame();
+            }
             self.perf.stamps = self.stamp_centres.len();
             self.count_stamps();
         }
@@ -636,21 +645,25 @@ impl Hani {
     /// and the tool strip does not flicker between two highlights during a
     /// stroke. The selection is never touched, so there is nothing to restore.
     ///
-    /// **Shift over the paint brush smooths at Smooth's OWN remembered
-    /// strength**, not the paint brush's. Paint's strength is a fixed 1.0 the
-    /// panel hides -- a slot has no half -- and carrying it into Smooth meant
-    /// shift-drag smoothed at 2.5x Smooth's default and above the slider's
-    /// ceiling, with no control on screen to say so. Every other brush keeps
-    /// its own strength under shift, as before.
+    /// **Shift smooths at the Smooth brush's own strength**, whatever brush
+    /// is in hand, at the radius of the brush in hand. It took the strength
+    /// of the brush in hand at first, and over Draw's 0.15 a Shift stroke was
+    /// a smooth too gentle to reach past the six neighbours; the maintainer
+    /// said of it "smooth doesn't seem strong enough", and Shift is how
+    /// Smooth is mostly used. Over Paint, whose strength is a fixed 1.0 the
+    /// panel hides, it was Smooth's strength already. The strength is set by
+    /// choosing Smooth and setting it there; Draw's own is left alone.
     pub(super) fn effective_brush(&self) -> Brush {
         // Shift, or a pen's button set to smooth. See `app/pen_buttons.rs`.
         if !self.smoothing() {
             return self.brush;
         }
-        let strength = if self.brush.kind == BrushKind::Paint {
-            self.strengths[Self::strength_slot(BrushKind::Smooth)]
-        } else {
+        let slot = Self::strength_slot(BrushKind::Smooth);
+        // The live brush's strength is held on it and not in the table.
+        let strength = if self.live_strength_slot() == slot {
             self.brush.strength
+        } else {
+            self.strengths[slot]
         };
         Brush { kind: BrushKind::Smooth, strength, ..self.brush }
     }
@@ -722,6 +735,22 @@ impl Hani {
         self.phases.leave(timed);
     }
 
+    /// The end of a frame of a stroke: the wider move of Smooth's stamps
+    /// laid since the last, made once (`hani_core::brush::reach`'s
+    /// `frame.rs`). Called at the last move of a frame, whether it stamped or
+    /// ran off the model; after the moves of a frame are handled, whatever
+    /// the last of them did (`Hani::handle_moves`); and at a stroke's end.
+    /// Every other way out of a stroke (Escape, the focus lost, the pen
+    /// leaving, a tool or a body chosen) comes as a message, and the moves
+    /// are handled before any message is (`update`), so a frame open is
+    /// ended before it. And a stamp of any other brush ends the frame before
+    /// it writes (`Brush::stamp`).
+    pub(super) fn end_the_frame(&mut self) {
+        if self.brush_scratch.frame_open() {
+            self.brush_scratch.finish_frame(self.doc.active_volume_mut());
+        }
+    }
+
     /// The end of a stroke itself. [`Hani::finish_stroke`] is this, timed.
     fn end_the_stroke(&mut self) {
         self.stroke.end();
@@ -734,6 +763,9 @@ impl Hani {
         // A decal dragged out is laid as the button comes up, and its new
         // layer goes in the same entry as its dab. See `app/decal.rs`.
         self.set_the_decal_down();
+        // What of Smooth's wider move waits, made before the stroke's
+        // entry is closed.
+        self.end_the_frame();
         let edit = self.doc.active_volume_mut().end_stroke();
         if let Some(entry) = self.stroke_entry(body, edit) {
             let before = self.history.stats();

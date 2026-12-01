@@ -506,11 +506,14 @@ impl Heights {
         let voxel = volume.voxel_size();
         let side = HEIGHT_CELLS + 1;
         let mut values = Vec::with_capacity(side * side);
+        // One sampler for every ray: each ray's reads are a step apart, and
+        // the next ray's foot is beside the last's (`volume/sampler.rs`).
+        let mut sampler = volume.sampler_before();
         for row in 0..side {
             for column in 0..side {
                 let (u, v) = (grid(column, HEIGHT_CELLS) * reach, grid(row, HEIGHT_CELLS) * reach);
                 let foot = centre + (frame.x_axis * u + frame.y_axis * v) * half;
-                let read = |along: f32| volume.sample_world_before(foot + frame.z_axis * along);
+                let mut read = |along: f32| sampler.sample(foot + frame.z_axis * along);
                 let start = read(0.0);
                 // Outside the body the surface is below, and inside it
                 // above.
@@ -642,10 +645,16 @@ impl<'a> Draped<'a> {
     /// What the level's field says at a point of the square and a
     /// height over the draped surface, in voxels of the level: the
     /// shape's own field, read upside down when the stamp is turned.
+    ///
+    /// Through a sampler made for the one read: a stamp asks this from a
+    /// closure every thread shares, where no sampler can be kept, and one
+    /// made for a read still finds its eight voxels with one lookup where
+    /// they are in one brick, which they are 91 times in a hundred
+    /// (`volume/sampler.rs`).
     fn held(&self, local: Vec3, over: f32) -> f32 {
         let voxels = self.level.across as f32 * 0.5;
         let read = if self.turned { -over } else { over };
-        self.level.body.sample_world(Vec3::new(local.x, local.y, read) * voxels)
+        self.level.body.sampler().sample(Vec3::new(local.x, local.y, read) * voxels)
     }
 
     /// How far outside the box the stamp can change anything in a point
@@ -1092,6 +1101,32 @@ mod tests {
         assert!(top_at(&again, 0.0, 0.0) > 5.0, "the horn does not stand on the ball");
         again.begin_stroke();
         drop(again.end_stroke());
+    }
+
+    /// The surface a stamp is draped on is the surface as it was before
+    /// the open stroke, whatever the stroke has set down since: measured
+    /// again with a horn standing on the ball, the heights are the bare
+    /// ball's to the bit. The adversarial review of pull request 264 read
+    /// the field as it is here in place of the field as it was, and no
+    /// test noticed.
+    #[test]
+    fn the_heights_are_of_the_surface_before_the_stroke() {
+        let relief = Relief::of(&BuiltInMap::Horn.map()).expect("a shape");
+        let mut volume = ball();
+        let top = CENTRE + Vec3::Y * RADIUS;
+        let bits =
+            |heights: &Heights| heights.values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        let bare = Heights::under(&volume, &relief, top, frame(), HALF);
+        let mut join = Join::new();
+        volume.begin_stroke();
+        let stamp = Draped::on(&relief, &bare, top, frame(), HALF, 1.0, false).expect("a stamp");
+        join.stamp(&mut volume, &stamp);
+        assert!(volume.sample_world(top + Vec3::Y * 3.0) < 0.0, "the horn stands on the ball");
+        let during = Heights::under(&volume, &relief, top, frame(), HALF);
+        assert_eq!(bits(&during), bits(&bare), "the heights took in the stroke's own horn");
+        drop(volume.end_stroke());
+        let after = Heights::under(&volume, &relief, top, frame(), HALF);
+        assert_ne!(bits(&after), bits(&bare), "with the stroke ended the horn is surface");
     }
 
     /// What it costs to make a map a shape and to set one down, printed.

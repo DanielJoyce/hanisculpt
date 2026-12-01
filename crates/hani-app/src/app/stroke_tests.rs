@@ -295,6 +295,156 @@ fn holding_shift_sculpts_with_smooth_without_changing_the_selection() {
     assert_eq!(app.effective_brush().kind, BrushKind::Draw, "releasing shift should restore");
 }
 
+/// Shift held, a pen's button set to Smooth held, and the Smooth brush in
+/// hand are one smoothing: the same strokes leave the same field to the bit.
+/// At a strength and a size where the Smooth stamp reaches further than its
+/// six neighbours (`hani_core::brush::reach`), so that the wider smoothing
+/// is what is compared and not only the blend it always had.
+#[test]
+fn shift_a_pen_button_and_the_smooth_brush_are_the_same_smoothing() {
+    use crate::pen::{PenAction, PenButton};
+    let strength = 0.8;
+    // Sixteen voxels across the radius: at 0.8 a reach of 6.4, past where
+    // the wider smoothing is whole.
+    let radius = 16.0 * app().doc.voxel_size();
+    let strokes = |app: &mut Hani| {
+        app.on_pointer(PointerEvent::Moved { position: centre_of_viewport(), size: SIZE });
+        for step in 0..3 {
+            press(app, centre_of_viewport());
+            let to = Vector::new(SIZE.x / 2.0 + 6.0 * step as f32, SIZE.y / 2.0 - 4.0);
+            app.on_pointer(PointerEvent::Moved { position: to, size: SIZE });
+            release(app);
+        }
+    };
+    let field = |app: &Hani| -> Vec<u32> {
+        let volume = app.doc.active_volume();
+        let (low, high) = volume.world_bounds().expect("a field");
+        let (lo, hi) = volume.voxel_bounds(low, high);
+        let mut bits = Vec::new();
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    bits.push(volume.sample_voxel(glam::IVec3::new(x, y, z)).to_bits());
+                }
+            }
+        }
+        bits
+    };
+    let untouched = field(&app());
+
+    let mut brush = app();
+    update(&mut brush, Message::BrushKindChanged(BrushKind::Smooth));
+    update(&mut brush, Message::BrushStrengthChanged(strength));
+    update(&mut brush, Message::BrushRadiusChanged(radius));
+    let reach = hani_core::brush::reach::reach_voxels(
+        strength,
+        brush.brush.radius / brush.doc.voxel_size(),
+    );
+    assert!(
+        hani_core::brush::reach::coming_in(reach, brush.brush.radius / brush.doc.voxel_size())
+            >= 1.0,
+        "a reach of {reach} voxels does not test the wider smoothing"
+    );
+    strokes(&mut brush);
+
+    // Shift and the pen's button smooth at the Smooth brush's strength, set
+    // by choosing Smooth; Draw keeps its own.
+    let smooth_at = |app: &mut Hani| {
+        update(app, Message::BrushKindChanged(BrushKind::Smooth));
+        update(app, Message::BrushStrengthChanged(strength));
+        update(app, Message::BrushKindChanged(BrushKind::Draw));
+        update(app, Message::BrushRadiusChanged(radius));
+    };
+    let mut shift = app();
+    smooth_at(&mut shift);
+    let draws_at = shift.brush.strength;
+    assert!(draws_at != strength, "Draw's own strength is {draws_at}, the same as Smooth's");
+    update(
+        &mut shift,
+        Message::Pointer(PointerEvent::Modifiers { shift: true, control: false, alt: false }),
+    );
+    strokes(&mut shift);
+    assert_eq!(shift.brush.strength, draws_at, "Draw's own strength moved");
+
+    let mut pen = app();
+    smooth_at(&mut pen);
+    update(&mut pen, Message::PenButtonSet(PenButton::Upper, PenAction::Smooth));
+    update(&mut pen, Message::PenButton(PenButton::Upper, true));
+    strokes(&mut pen);
+
+    let smoothed = field(&brush);
+    assert!(smoothed != untouched, "the strokes smoothed nothing");
+    assert!(field(&shift) == smoothed, "shift smoothed otherwise than the Smooth brush");
+    assert!(field(&pen) == smoothed, "the pen's button smoothed otherwise than the Smooth brush");
+}
+
+/// The field of the active body, bit for bit.
+fn field_bits(app: &Hani) -> Vec<u32> {
+    let volume = app.doc.active_volume();
+    let (low, high) = volume.world_bounds().expect("a field");
+    let (lo, hi) = volume.voxel_bounds(low, high);
+    let mut bits = Vec::new();
+    for z in lo.z..=hi.z {
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                bits.push(volume.sample_voxel(glam::IVec3::new(x, y, z)).to_bits());
+            }
+        }
+    }
+    bits
+}
+
+/// Shift over Draw smooths at the Smooth brush's strength, not Draw's:
+/// changed on the Smooth brush, what Shift does changes with it, and Draw's
+/// own strength is what it was.
+#[test]
+fn shift_over_draw_smooths_at_the_smooth_brushs_strength() {
+    // One stroke, from the middle of the view a little to the right.
+    let stroke = |app: &mut Hani| {
+        update(app, Message::BrushRadiusChanged(12.0 * app.doc.voxel_size()));
+        app.on_pointer(PointerEvent::Moved { position: centre_of_viewport(), size: SIZE });
+        press(app, centre_of_viewport());
+        let to = Vector::new(SIZE.x / 2.0 + 12.0, SIZE.y / 2.0 - 4.0);
+        app.on_pointer(PointerEvent::Moved { position: to, size: SIZE });
+        release(app);
+    };
+    // Shift held over Draw, the Smooth brush's strength first set to
+    // `smooth`, or left as it opens.
+    let by_shift = |smooth: Option<f32>| -> (Vec<u32>, f32) {
+        let mut app = app();
+        if let Some(strength) = smooth {
+            update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+            update(&mut app, Message::BrushStrengthChanged(strength));
+        }
+        update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+        let draws_at = app.brush.strength;
+        update(
+            &mut app,
+            Message::Pointer(PointerEvent::Modifiers { shift: true, control: false, alt: false }),
+        );
+        assert_eq!(app.effective_brush().kind, BrushKind::Smooth);
+        stroke(&mut app);
+        assert_eq!(app.brush.strength, draws_at, "Draw's own strength moved");
+        (field_bits(&app), draws_at)
+    };
+    // The Smooth brush in hand, at `strength` or as it opens.
+    let by_brush = |strength: Option<f32>| -> Vec<u32> {
+        let mut app = app();
+        update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+        if let Some(strength) = strength {
+            update(&mut app, Message::BrushStrengthChanged(strength));
+        }
+        stroke(&mut app);
+        field_bits(&app)
+    };
+    let (as_opened, draws_at) = by_shift(None);
+    assert!(as_opened == by_brush(None), "Shift over Draw is not the Smooth brush at its own");
+    let (stronger, _) = by_shift(Some(0.8));
+    assert!(stronger == by_brush(Some(0.8)), "Shift did not follow the Smooth brush's strength");
+    assert!(stronger != as_opened, "the Smooth brush's strength changed nothing Shift does");
+    assert!(as_opened != by_brush(Some(draws_at)), "Shift smoothed at Draw's strength");
+}
+
 #[test]
 fn holding_shift_actually_smooths_the_model_rather_than_drawing_on_it() {
     let mut app = app();
@@ -1642,4 +1792,98 @@ fn every_brush_can_be_driven_from_the_interface_without_panicking() {
         release(&mut app);
         assert_eq!(app.history_stats.undo_entries, 1, "{kind} recorded no undo entry");
     }
+}
+
+/// A stroke of `kind` from `aside` and `up` pixels off the middle, four
+/// moves long, each move a frame of its own.
+fn a_stroke_of(app: &mut Hani, kind: BrushKind, aside: f32, up: f32) {
+    update(app, Message::BrushKindChanged(kind));
+    let from = Vector::new(SIZE.x / 2.0 + aside, SIZE.y / 2.0 + up);
+    app.on_pointer(PointerEvent::Moved { position: from, size: SIZE });
+    press(app, from);
+    for step in 1..=4 {
+        let to = Vector::new(from.x + 3.0 * step as f32, from.y - 1.0 * step as f32);
+        app.on_pointer(PointerEvent::Moved { position: to, size: SIZE });
+    }
+    release(app);
+}
+
+/// A Smooth stroke, three Draw strokes beside its end, and a Smooth stroke
+/// starting where the first ended: the last with the application's own
+/// scratch is what a fresh scratch makes, to the bit. Every brush once
+/// told Smooth's copy it was current, and the last stroke moved toward a
+/// copy of the field before the Draw: 1,907 voxels came out up to 1.586
+/// voxels from a fresh scratch's (the review of pull request 250). With no
+/// Draw between, the second stroke may use the first's copy, a stamp or a
+/// few old, as a stroke's own stamps do: within 0.05 of a voxel (0.014
+/// when the review measured it).
+#[test]
+fn smooth_after_draw_strokes_is_what_a_fresh_scratch_makes() {
+    for (draw, aside) in [(false, 0.0), (true, 0.0), (true, 14.0), (true, -14.0), (true, 30.0)] {
+        let run = |fresh: bool| {
+            let mut app = app();
+            let voxel = app.doc.voxel_size();
+            update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+            update(&mut app, Message::BrushStrengthChanged(0.8));
+            update(&mut app, Message::BrushRadiusChanged(16.0 * voxel));
+            update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
+            update(&mut app, Message::BrushStrengthChanged(0.8));
+            update(&mut app, Message::BrushRadiusChanged(8.0 * voxel));
+            a_stroke_of(&mut app, BrushKind::Smooth, 0.0, 0.0);
+            if draw {
+                for _ in 0..3 {
+                    a_stroke_of(&mut app, BrushKind::Draw, 12.0 + aside, 10.0);
+                }
+            }
+            if fresh {
+                let mut scratch = hani_core::BrushScratch::new();
+                scratch.smooth_by_frames(true);
+                app.brush_scratch = scratch;
+            }
+            a_stroke_of(&mut app, BrushKind::Smooth, 12.0, -4.0);
+            field_bits(&app)
+        };
+        let (shared, fresh) = (run(false), run(true));
+        assert_eq!(shared.len(), fresh.len());
+        let differ = shared.iter().zip(&fresh).filter(|(a, b)| a != b).count();
+        let most = shared
+            .iter()
+            .zip(&fresh)
+            .map(|(a, b)| (f32::from_bits(*a) - f32::from_bits(*b)).abs())
+            .fold(0.0_f32, f32::max);
+        if draw {
+            assert_eq!(differ, 0, "Draw {aside} px aside: {differ} voxels differ, by up to {most}");
+        } else {
+            assert!(most < 0.05, "with no Draw between: {differ} voxels differ, by up to {most}");
+        }
+    }
+}
+
+/// A frame whose last move runs off the model is ended all the same: the
+/// moves before it stamped, and their wider move is made with the frame,
+/// as it is when the frame's last move is on the model. Before, the frame
+/// stayed open, and a stroke along a silhouette piled its stamps into one
+/// group that grew with every frame (the review of pull request 250).
+#[test]
+fn a_frame_whose_last_move_runs_off_the_model_is_ended() {
+    let run = |off: bool| {
+        let mut app = app();
+        update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
+        update(&mut app, Message::BrushStrengthChanged(0.8));
+        let from = centre_of_viewport();
+        app.on_pointer(PointerEvent::Moved { position: from, size: SIZE });
+        press(&mut app, from);
+        for step in 1..=3 {
+            let to = Vector::new(from.x + 6.0 * step as f32, from.y);
+            app.pointer_in(PointerEvent::Moved { position: to, size: SIZE });
+        }
+        if off {
+            app.pointer_in(PointerEvent::Moved { position: Vector::new(4.0, 4.0), size: SIZE });
+        }
+        app.handle_moves();
+        assert!(!app.brush_scratch.frame_open(), "the frame was left open (off the model: {off})");
+        release(&mut app);
+        field_bits(&app)
+    };
+    assert!(run(true) == run(false), "the frame ended off the model is not the frame ended on it");
 }

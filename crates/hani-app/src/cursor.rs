@@ -26,7 +26,9 @@
 //! floating; see [`SURFACE_STEPS`].
 
 use glam::Vec3;
-use hani_core::{Brush, BrushDirection, FalloffCurve, MaskOp, MirrorAxis, Symmetry, Volume};
+use hani_core::{
+    Brush, BrushDirection, FalloffCurve, MaskOp, MirrorAxis, Sampler, Symmetry, Volume,
+};
 use hani_gpu::OverlayBatch;
 
 use crate::theme::{self, linear};
@@ -196,10 +198,10 @@ enum Found {
 /// it, between two shapes set down near each other with a soft join (issue
 /// 240), it does not, and the walk's point is not on the surface however
 /// near nought it reads.
-fn settled(volume: &Volume, at: Vec3, way: Vec3) -> bool {
-    let half = way * (volume.voxel_size() * 0.5);
-    let inside = |point: Vec3| volume.sample_world(point) < 0.0;
-    inside(at - half) != inside(at + half)
+fn settled(sampler: &mut Sampler<'_>, at: Vec3, way: Vec3) -> bool {
+    let half = way * (sampler.volume().voxel_size() * 0.5);
+    let below = sampler.sample(at - half) < 0.0;
+    below != (sampler.sample(at + half) < 0.0)
 }
 
 /// Put a point of the ring onto the surface, or onto the ring's flat circle
@@ -238,12 +240,22 @@ fn settled(volume: &Volume, at: Vec3, way: Vec3) -> bool {
 /// With the point, which way is out of the surface there as near as the
 /// finding knows it (the walk's last gradient, or the ray's way back), or
 /// the gradient where the ray down the axis landed, for drawing it out from the facets ([`LIFT`]).
-fn onto_surface(volume: &Volume, at: Vec3, across: Vec3, reach: f32) -> (RingPoint, Found, Vec3) {
-    let voxel_size = volume.voxel_size();
+///
+/// Every read through `sampler`, which the ring's points share: a point's
+/// walk, its rays and the next point's are near each other, mostly in one
+/// brick, and a read in the brick the sampler keeps looks nothing up
+/// (issue 54, `hani_core::Sampler`).
+fn onto_surface(
+    sampler: &mut Sampler<'_>,
+    at: Vec3,
+    across: Vec3,
+    reach: f32,
+) -> (RingPoint, Found, Vec3) {
+    let voxel_size = sampler.volume().voxel_size();
     let mut walked = at;
     let mut way = across;
     for step in 0..SURFACE_STEPS {
-        let value = volume.sample_world(walked);
+        let value = sampler.sample(walked);
         if !value.is_finite() {
             break;
         }
@@ -251,40 +263,52 @@ fn onto_surface(volume: &Volume, at: Vec3, across: Vec3, reach: f32) -> (RingPoi
         // the walk would go up `+Y`. The ray down the axis finds the
         // surface, or that there is none.
         if step == 0 && value.abs() >= hani_core::NARROW_BAND {
-            return down_the_axis(volume, at, across, reach);
+            return down_the_axis_by(sampler, at, across, reach);
         }
         if value.abs() < ON_SURFACE {
-            if settled(volume, walked, way) {
+            if settled(sampler, walked, way) {
                 return (RingPoint::On(walked), Found::Walked, way);
             }
             break;
         }
-        way = volume.gradient_world(walked);
+        way = sampler.gradient(walked);
         walked -= way * (value * voxel_size);
     }
-    let value = volume.sample_world(walked);
+    let value = sampler.sample(walked);
     if value.is_finite() && value.abs() < hani_core::NARROW_BAND {
-        let out = volume.gradient_world(walked);
+        let out = sampler.gradient(walked);
         let band = hani_core::NARROW_BAND * voxel_size;
         let from = walked + out * (band + value.max(0.0) * voxel_size).min(band * 2.0);
-        if let Some(hit) = hani_core::raycast(volume, from, -out, band * 3.0)
+        if let Some(hit) = hani_core::raycast_with(sampler, from, -out, band * 3.0)
             && hit.distance > 0.0
         {
             return (RingPoint::On(hit.position), Found::AlongTheGradient, out);
         }
     }
-    down_the_axis(volume, at, across, reach)
+    down_the_axis_by(sampler, at, across, reach)
+}
+
+/// [`down_the_axis_by`] with a sampler of its own.
+#[cfg(test)]
+fn down_the_axis(volume: &Volume, at: Vec3, across: Vec3, reach: f32) -> (RingPoint, Found, Vec3) {
+    down_the_axis_by(&mut volume.sampler(), at, across, reach)
 }
 
 /// The surface under `at` along the ring's axis, from `reach` above it to
 /// `reach` below, as the pick finds it; or `at` itself, off the model.
-fn down_the_axis(volume: &Volume, at: Vec3, across: Vec3, reach: f32) -> (RingPoint, Found, Vec3) {
+/// Read through the ring's sampler.
+fn down_the_axis_by(
+    sampler: &mut Sampler<'_>,
+    at: Vec3,
+    across: Vec3,
+    reach: f32,
+) -> (RingPoint, Found, Vec3) {
     let from = at + across * reach;
-    match hani_core::raycast(volume, from, -across, reach * 2.0) {
+    match hani_core::raycast_with(sampler, from, -across, reach * 2.0) {
         // A ray that starts inside the model reports where it starts.
         // The axis is no way out of a surface that slopes from it.
         Some(hit) if hit.distance > 0.0 => {
-            (RingPoint::On(hit.position), Found::DownTheAxis, volume.gradient_world(hit.position))
+            (RingPoint::On(hit.position), Found::DownTheAxis, sampler.gradient(hit.position))
         }
         _ => (RingPoint::Off(at), Found::Nowhere, across),
     }
@@ -303,10 +327,11 @@ fn ring_points(
     // As far as the rim of a ball of the ring's radius falls away from its
     // tangent plane, and a few voxels more.
     let reach = radius + volume.voxel_size() * 4.0;
+    let mut sampler = volume.sampler();
     (0..RING_SEGMENTS).map(move |step| {
         let angle = step as f32 / RING_SEGMENTS as f32 * std::f32::consts::TAU;
         let (sin, cos) = angle.sin_cos();
-        onto_surface(volume, centre + (u * cos + v * sin) * radius, across, reach)
+        onto_surface(&mut sampler, centre + (u * cos + v * sin) * radius, across, reach)
     })
 }
 
@@ -931,6 +956,112 @@ mod tests {
                     now = now.min(started.elapsed().as_secs_f64() * 1000.0);
                 }
                 eprintln!("{what}, {radius} mm: before {before:.3} ms, now {now:.3} ms");
+            }
+        }
+    }
+
+    /// A figure 30 mm tall at `voxel` mm, as `shape_costs` and
+    /// `sample_costs` in the core build it: legs, a body ringed with folds,
+    /// arms, and a head with fine grooves.
+    fn figure(voxel: f32) -> Volume {
+        fn capsule(p: Vec3, a: Vec3, b: Vec3, r: f32) -> f32 {
+            let ab = b - a;
+            let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
+            (p - (a + ab * t)).length() - r
+        }
+        let mut volume = Volume::new(voxel);
+        let (lo, hi) = (Vec3::new(-11.0, -1.5, -6.5), Vec3::new(11.0, 31.0, 6.5));
+        volume.edit_box(lo, hi, move |p, _| {
+            let legs = capsule(p, Vec3::new(-2.5, 1.5, 0.0), Vec3::new(-2.0, 11.0, 0.0), 2.0)
+                .min(capsule(p, Vec3::new(2.5, 1.5, 0.0), Vec3::new(2.0, 11.0, 0.0), 2.0));
+            let body = capsule(p, Vec3::new(0.0, 11.0, 0.0), Vec3::new(0.0, 19.0, 0.0), 4.5);
+            let arms = capsule(p, Vec3::new(-4.0, 19.0, 0.0), Vec3::new(-9.0, 12.0, 1.5), 1.4)
+                .min(capsule(p, Vec3::new(4.0, 19.0, 0.0), Vec3::new(9.0, 12.0, 1.5), 1.4));
+            let head = (p - Vec3::new(0.0, 25.0, 0.0)).length() - 4.0;
+            let mut d = legs.min(body).min(arms).min(head);
+            for ring in 0..5 {
+                let q = Vec3::new(p.x, p.y - (12.0 + ring as f32 * 1.6), p.z);
+                d = d.max(-((Vec3::new(q.x, 0.0, q.z).length() - 4.6).hypot(q.y) - 0.45));
+            }
+            for groove in 0..4 {
+                let turn = groove as f32 * 0.8;
+                let n = Vec3::new(turn.cos(), 0.3, turn.sin()).normalize();
+                let q = p - Vec3::new(0.0, 25.0, 0.0);
+                d = d.max(-(((q - n * q.dot(n)).length() - 4.0).hypot(q.dot(n)) - 0.15));
+            }
+            (d / voxel).clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
+        });
+        volume.take_dirty(&mut Vec::new());
+        volume
+    }
+
+    /// What the ring costs a pointer move on the figure at 0.1 mm and on
+    /// the ball the application opens with (issue 54): the ring built at
+    /// each of the points a grid of rays over the model lands on, both
+    /// rings, 2 and 5 mm. Release, least and median of fifteen, and a sum
+    /// of every bit of every ring: the same sum is the same rings. A
+    /// measurement, run by hand:
+    /// `cargo test --release -p hani-app -- --ignored what_a_ring_costs_on_a_figure --nocapture`.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn what_a_ring_costs_on_a_figure() {
+        let fine = figure(0.1);
+        let mut ball = Volume::new(0.25);
+        ball.seed_sphere(Vec3::ZERO, crate::app::MODEL_RADIUS_MM);
+        for (what, volume) in [("the figure at 0.1 mm", &fine), ("the opening ball", &ball)] {
+            let (low, high) = volume.surface_bounds().expect("a surface");
+            let middle = (low + high) * 0.5;
+            let size = (high - low).length();
+            let back = Vec3::new(0.35, 0.25, 1.0).normalize();
+            let eye = middle + back * size * 1.5;
+            let right = Vec3::Y.cross(back).normalize();
+            let up = back.cross(right);
+            let hovers: Vec<Vec3> = (0..24 * 24)
+                .filter_map(|index| {
+                    let (u, v) =
+                        ((index % 24) as f32 / 23.0 - 0.5, (index / 24) as f32 / 23.0 - 0.5);
+                    let aim = middle + (right * u + up * v) * size * 0.9;
+                    hani_core::raycast(volume, eye, (aim - eye).normalize(), size * 3.0)
+                        .map(|hit| hit.position)
+                })
+                .collect();
+            for radius in [2.0_f32, 5.0] {
+                let brush = brush(radius, FalloffCurve::Smooth);
+                let mut batch = OverlayBatch::default();
+                let mut sum = 0xcbf2_9ce4_8422_2325_u64;
+                let mut times = Vec::new();
+                for run in 0..15 {
+                    let started = web_time::Instant::now();
+                    for hover in &hovers {
+                        build(
+                            &mut batch,
+                            volume,
+                            &brush,
+                            Symmetry::OFF,
+                            Vec3::ZERO,
+                            Some(*hover),
+                            CursorMood::Add,
+                            20.0,
+                        );
+                        if run == 0 {
+                            for vertex in &batch.lines {
+                                for value in vertex.position {
+                                    sum = (sum ^ u64::from(value.to_bits()))
+                                        .wrapping_mul(0x0000_0100_0000_01b3);
+                                }
+                            }
+                        }
+                    }
+                    times.push(started.elapsed().as_secs_f64() * 1.0e6 / hovers.len() as f64);
+                }
+                times.sort_by(f64::total_cmp);
+                eprintln!(
+                    "ring, {what}, {radius} mm: {:.1} us a ring least, {:.1} median ({} rings), \
+                     sum {sum:016x}",
+                    times[0],
+                    times[7],
+                    hovers.len()
+                );
             }
         }
     }

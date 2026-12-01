@@ -12,8 +12,8 @@ last one.
 - **Sculpt** is for shaping: the brushes, masking, cutting, the form tools
   Bulk, Detail and Shell, and Extract.
 - **Transform** is for parts: adding shapes as bodies of their own, the move,
-  turn and scale gizmo, Deform and Revolve. A part follows the gizmo while you
-  drag it, and is rebuilt where you let go.
+  turn and scale gizmo, Deform, Smooth and Revolve. A part follows the gizmo
+  while you drag it, and is rebuilt where you let go.
 - **Paint** is for colour: the rack of paints, the ways of putting paint on,
   the one-press coats, and layers. Sculpting over paint afterwards keeps it on
   the surface the brush makes.
@@ -72,7 +72,9 @@ Rest the pointer on a button to see what it does.
 - **Left drag** on the model makes a stroke with the brush in hand.
 - **1** to **8** pick the first eight brushes of the palette, and **P** brings
   the whole palette up under the pointer.
-- **Shift** held smooths. **Ctrl** or **Alt** held carves instead of adding.
+- **Shift** held smooths, at the Smooth brush's strength and the radius of
+  the brush in hand: choose Smooth and set its strength to change how hard
+  Shift smooths. **Ctrl** or **Alt** held carves instead of adding.
 - **[** and **]** change the brush size, and dragging with **S** or **U** held
   changes the size or the strength.
 - **X**, **Y** and **Z** mirror strokes across a plane. Symmetry is each

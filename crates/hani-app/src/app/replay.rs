@@ -907,20 +907,25 @@ mod tests {
             ),
             ("four times the voxels across, 8 mm brush", super::super::VOXEL_SIZE_MM / 4.0, 8.0, 2),
         ] {
-            let mut app = app();
-            if voxel != super::super::VOXEL_SIZE_MM {
-                drop(app.update(Message::Resample(voxel)));
+            // Draw, which this has always measured, and Smooth, which
+            // reaches further than its neighbours (`hani_core::brush::reach`).
+            for kind in [hani_core::BrushKind::Draw, hani_core::BrushKind::Smooth] {
+                let mut app = app();
+                if voxel != super::super::VOXEL_SIZE_MM {
+                    drop(app.update(Message::Resample(voxel)));
+                }
+                drop(app.update(Message::BrushKindChanged(kind)));
+                drop(app.update(Message::BrushRadiusChanged(radius)));
+                drop(app.update(Message::BrushStrengthChanged(0.5)));
+                drop(app.update(Message::Frame));
+                let stats = app.doc.totals();
+                let frames = app.replay_now(Recording::drag(&ring(240, 120.0), SIZE, per_frame));
+                println!(
+                    "\n== {kind}, {label}: {} dense bricks, voxel {voxel} mm ==\n{}",
+                    stats.dense_bricks,
+                    phases::table(&frames)
+                );
             }
-            drop(app.update(Message::BrushRadiusChanged(radius)));
-            drop(app.update(Message::BrushStrengthChanged(0.5)));
-            drop(app.update(Message::Frame));
-            let stats = app.doc.totals();
-            let frames = app.replay_now(Recording::drag(&ring(240, 120.0), SIZE, per_frame));
-            println!(
-                "\n== {label}: {} dense bricks, voxel {voxel} mm ==\n{}",
-                stats.dense_bricks,
-                phases::table(&frames)
-            );
         }
     }
 }

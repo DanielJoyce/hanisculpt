@@ -47,8 +47,8 @@
 //! - **Work on another thread that answers with a `Task`** (an import, the
 //!   worker threads measured, an update fetched, a file read): its answer
 //!   is a message. Work whose result is looked for on a frame instead is on
-//!   the list as long as it runs: the relief of `app/shape_reading.rs`, and
-//!   the crash net written in pieces.
+//!   the list as long as it runs: the relief of `app/shape_reading.rs`, the
+//!   crash net written in pieces, and a body smoothed all over.
 //!
 //! # What was relied on
 //!
@@ -137,6 +137,10 @@ pub(super) enum Why {
     ShapeReading,
     /// The crash net being written, a piece a frame (`app/autosave.rs`).
     Autosave,
+    /// A body being smoothed all over on a thread of its own, looked for
+    /// once a frame and put in place by the frame it is found
+    /// (`app/smooth_body.rs`).
+    SmoothBody,
     /// A stroke being played (`HANI_REPLAY`) or recorded (`HANI_RECORD`),
     /// a frame line a frame (`app/replay.rs`).
     Replay,
@@ -144,7 +148,7 @@ pub(super) enum Why {
 
 impl Why {
     /// Every reason, cheapest to ask first.
-    pub(super) const ALL: [Why; 13] = [
+    pub(super) const ALL: [Why; 14] = [
         Why::Owed,
         Why::FirstFrame,
         Why::Gesture,
@@ -154,6 +158,7 @@ impl Why {
         Why::Airbrush,
         Why::Replay,
         Why::Autosave,
+        Why::SmoothBody,
         Why::Puck,
         Why::PenReadout,
         Why::Thumbnail,
@@ -191,6 +196,7 @@ impl Hani {
                         .any(|(_, volume)| volume.relief_busy() || volume.films_wait_for_relief())
             }
             Why::Autosave => self.autosave.in_flight(),
+            Why::SmoothBody => self.smooth_body.is_running(),
             Why::Replay => self.replay.wants_frames(),
         }
     }

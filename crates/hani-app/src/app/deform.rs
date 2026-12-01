@@ -156,6 +156,8 @@ impl Hani {
                 crate::ui::button_secondary("Apply", Some(Message::Deform(DeformMessage::Applied))),
                 "Deform the active body",
             )),
+            // Smooth all over. See `app/smooth_body.rs`.
+            self.smooth_body_row(),
         ]
         .spacing(theme::S2)
         .into()
