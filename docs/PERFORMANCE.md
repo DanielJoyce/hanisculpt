@@ -1570,12 +1570,12 @@ Who reads through one now, by the ticket's names:
 | The ticket's caller | Where it is now | Its sampler |
 |---|---|---|
 | The pick | `raycast.rs`: `raycast`, `first_solid_spans`, and `raycast_with` for a caller that keeps one | One a ray, which also answers the step's question whether the brick is empty |
-| The ring under the pointer | `hani-app/src/cursor.rs` | One a ring: the walks, the rays (`raycast_with`) and the gradients of its 128 points |
+| The ring under the pointer | `hani-app/src/cursor.rs` | One a ring: the walks, the rays (`raycast_with`) and the gradients of its 64 points; a mirrored ring has one of its own |
 | Insert brushes, `Lent::distance` | `solid.rs` | One a read |
 | Displacement stamps, `Draped` | `solid/relief.rs`, `Draped::held` | One a read |
 | `Heights::under` | `solid/relief.rs` | One for its 625 rays |
 | Layer strokes and cables, `before_under` | `hani-app/src/app/studio.rs` | One an aim |
-| Import, `count_lost_surface` | `voxelise.rs` | One a thread (`map_init`) |
+| Import, `count_lost_surface` | `voxelise.rs` | One a piece of the work a thread takes (`map_init`), which is a few a thread |
 
 Every caller the ticket names is still where it was, under the crates' new
 names. `Lent` and `Draped` are asked by a join from a closure every thread
@@ -1585,8 +1585,8 @@ nothing kept from the read before. What keeping it would add is the
 difference between the last two rows of reads below, about 8 ns of 45.
 
 **Measured.** `sample_costs` and `what_a_ring_costs_on_a_figure` (the
-instruments above), each built from `origin/main` (`03ba4ec`) without its
-rows marked "in turn" and from this tree, the two run in turn three times on
+instruments above), each built from `origin/main` (`03ba4ec`) without the
+rows that read through a sampler and from this tree, the two run in turn three times on
 the maintainer's i7-10850H (12 threads) **shared with other agents' builds
 at a load of 15 to 27** the whole time. Release, four threads for the
 core's. Every sum the same before and after. The least of fifteen in each
@@ -1628,6 +1628,36 @@ And in turn in one process, the same three rounds:
 | A gradient, the ball | 1187, 1349, 2225 ns | | 263, 297, 483 ns |
 | A layer stroke's aim, the figure | 0.24, 0.23, 0.41 us | | 0.06, 0.06, 0.11 us |
 | A layer stroke's aim, the ball | 0.41, 0.37, 0.42 us | | 0.13, 0.08, 0.09 us |
+
+**Run again on a quiet machine.** The same two pairs of binaries, once each
+in turn, with nothing else building (a load of 2), by the lead before the
+merge. Least of fifteen, every sum the same before and after:
+
+| | Before | After |
+|---|---|---|
+| A pick, the figure, a ray | 11.4 us | 5.2 us |
+| A pick, the ball, a ray | 14.6 us | 6.4 us |
+| The ring, the figure, 5 mm brush | 783 us | 307 us |
+| The ring, the ball, 2 mm and 5 mm | 135 and 209 us | 36 and 57 us |
+| The figure lent onto the ball, 5 mm, hard and soft | 3.8 and 24.9 ms | 2.1 and 17.7 ms |
+| The same, 12 mm | 30.1 and 126.9 ms | 17.7 and 83.2 ms |
+| The ball lent onto the figure, 2 mm, hard and soft | 4.6 and 32.5 ms | 2.6 and 23.3 ms |
+| The same, 4 mm | 26.6 and 103.7 ms | 15.3 and 69.7 ms |
+| `Heights::under`, the figure, 1 and 3 mm | 0.35 and 0.84 ms | 0.12 and 0.29 ms |
+| A displacement stamp, the figure, 1 and 3 mm | 1.21 and 7.16 ms | 0.84 and 4.73 ms |
+| `Heights::under`, the ball, 3 and 8 mm | 0.28 and 0.42 ms | 0.06 and 0.09 ms |
+| A displacement stamp, the ball, 3 and 8 mm | 1.81 and 7.84 ms | 1.16 and 5.39 ms |
+| An import of the figure | 700 ms | 682 ms |
+| A read, the figure: the volume, a sampler a read, one kept | | 146, 38 and 31 ns |
+| A gradient, the figure: the volume, one sampler kept | | 887 and 203 ns |
+
+Quiet, everything is about twice as fast as under the load, before and
+after alike, and the gains are narrower and steadier than the loaded
+rounds made them look: a set-down joined hard 1.7 to 1.8 times faster and
+joined soft 1.4 to 1.5, a displacement stamp 1.4 to 1.6, the ring 2.5 to
+3.7, the pick 2.2 to 2.3, `Heights::under` 2.9 to 4.8. The figures in
+"What it says" below are from the loaded rounds; where the two differ,
+these are the ones to go by.
 
 What it says:
 

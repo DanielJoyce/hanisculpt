@@ -149,9 +149,14 @@ fn case() -> impl Strategy<Value = Case> {
     })
 }
 
-/// The same bits, or both not numbers.
+/// The same bits, or both not numbers: which of the many values that
+/// are not numbers comes of a point that is not one (its sign among them)
+/// is the compiler's choice of the order of two operands, and differs
+/// between the two reads in places (the review of pull request 264: about
+/// one read in five hundred of those it made at such points). No caller
+/// can tell them apart.
 fn same(a: f32, b: f32) -> bool {
-    a.to_bits() == b.to_bits()
+    a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
 }
 
 fn same_way(a: Vec3, b: Vec3) -> bool {
@@ -231,6 +236,11 @@ fn a_read_in_the_brick_kept_looks_nothing_up() {
     let mut sampler = volume.sampler();
     sampler.sample(middle);
     assert_eq!(read(&mut sampler, corner), 7);
+    // A sampler whose first read is across a corner keeps the brick of the
+    // cell's first voxel, so the next read in that brick looks nothing up.
+    let mut sampler = volume.sampler();
+    assert_eq!(read(&mut sampler, corner), 8);
+    assert_eq!(read(&mut sampler, middle), 0, "the first read across a corner kept no brick");
 }
 
 /// A sampler of the field as it was reads a brick the stroke wrote as it

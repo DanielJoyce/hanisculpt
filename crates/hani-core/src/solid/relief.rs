@@ -1103,6 +1103,32 @@ mod tests {
         drop(again.end_stroke());
     }
 
+    /// The surface a stamp is draped on is the surface as it was before
+    /// the open stroke, whatever the stroke has set down since: measured
+    /// again with a horn standing on the ball, the heights are the bare
+    /// ball's to the bit. The adversarial review of pull request 264 read
+    /// the field as it is here in place of the field as it was, and no
+    /// test noticed.
+    #[test]
+    fn the_heights_are_of_the_surface_before_the_stroke() {
+        let relief = Relief::of(&BuiltInMap::Horn.map()).expect("a shape");
+        let mut volume = ball();
+        let top = CENTRE + Vec3::Y * RADIUS;
+        let bits =
+            |heights: &Heights| heights.values.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        let bare = Heights::under(&volume, &relief, top, frame(), HALF);
+        let mut join = Join::new();
+        volume.begin_stroke();
+        let stamp = Draped::on(&relief, &bare, top, frame(), HALF, 1.0, false).expect("a stamp");
+        join.stamp(&mut volume, &stamp);
+        assert!(volume.sample_world(top + Vec3::Y * 3.0) < 0.0, "the horn stands on the ball");
+        let during = Heights::under(&volume, &relief, top, frame(), HALF);
+        assert_eq!(bits(&during), bits(&bare), "the heights took in the stroke's own horn");
+        drop(volume.end_stroke());
+        let after = Heights::under(&volume, &relief, top, frame(), HALF);
+        assert_ne!(bits(&after), bits(&bare), "with the stroke ended the horn is surface");
+    }
+
     /// What it costs to make a map a shape and to set one down, printed.
     #[test]
     #[ignore = "a measurement, not a test"]

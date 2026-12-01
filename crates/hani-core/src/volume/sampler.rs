@@ -19,7 +19,10 @@
 //! face, it reads the ones in the brick it keeps and looks the others up,
 //! a brick once. What it answers is the same to the bit as the volume's
 //! own: the same eight values, blended in the same order, and the floor
-//! taken by [`crate::region`]'s, which is `floor` to the bit.
+//! taken by [`crate::region`]'s, which is `floor` to the bit. One
+//! exception, which no caller can see: at a point that is not a number
+//! both answer something that is not a number, and not always the same
+//! one.
 //!
 //! It borrows the volume, so the borrow checker sees that no edit comes
 //! between two reads. It is not shared between threads: work on many
