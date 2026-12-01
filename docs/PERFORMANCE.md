@@ -1952,6 +1952,56 @@ kept stamps a group and nothing pushed out, against 226 stamp by stamp;
 with the frame's end pushing them out, no more than stamp by stamp
 (asserted, `a_plate_under_many_stamps_in_one_frame_keeps_its_band`).
 
+#### Round six (2026-11-30): what the mended law costs
+
+`docs/STUDIO-PLAN.md` 19.8 says what changed. The scale's pass over the
+cells is gone, and a press no longer makes every piece's copy twice. What
+is new costs: a stamp's snapshot is ten voxels larger each way (the wider
+move reads six voxels behind the surface, for a wall's other side); each
+voxel that moves inward reads the field at the voxel nearest its point
+of the surface, three voxels to each side of that, and the lattice cell
+behind it; a frame's end reads the same of the brick map where a brick's
+own snapshot does not hold it; and a copy reads the field at each cell
+near the surface, for the body's rounding.
+
+`cargo test --release -p hani-app what_a_stroke_costs -- --ignored
+--nocapture`, the test binary of main at 16ac68d with the replay's Smooth
+rows (the author's build of round five) and this tree's as it is
+committed, in turn, four rounds (main first in three, this tree first in
+the fourth), load 4 to 24 at their starts with nothing else building (the
+runs themselves are the load). Draw, which this round does not touch,
+read alike on both within a half, but for the opening ball in two rounds
+(0.59 and 0.65 ms on this tree, 0.24 in its other two; main's 0.23 to
+0.25) and eight events a frame in one (11.0 against 7.1): that is how far
+one of these rounds can be out. Edit ms a frame, the least and the most
+of the four medians, and of the four 95th percentiles:
+
+| Smooth stroke | median, main | this tree | round five | 95th, main | this tree | round five |
+|---|---|---|---|---|---|---|
+| The ball, 0.25 mm, 3 mm | 0.133 to 0.253 | 0.658 to 0.666 | 0.40 | 0.19 to 0.52 | 4.59 to 4.62 | 1.73 |
+| 0.0625 mm, 3 mm | 1.41 to 1.70 | 3.97 to 5.97 | 3.85 | 3.83 to 4.80 | 14.9 to 25.2 | 10.0 |
+| 0.0625 mm, 3 mm, 8 events a frame | 5.02 to 7.36 | 30.9 to 44.4 | 17.9 to 23.2 | 12.1 to 13.6 | 49.1 to 69.6 | 28.5 to 31.7 |
+| 0.0625 mm, 8 mm | 0.005 | 0.007 | 0.005 | 8.85 to 11.5 | 24.9 to 30.7 | 16.8 |
+
+A frame of the replay is two stamps but where it says eight events. So a
+stamp is about 2.0 to 3.0 ms at the median (the frame's halved) and, for
+the 8 mm brush, whose frames of one or two stamps are the 95th
+percentile, 25 to 31 ms: over the 20 ms the maintainer accepted, at that
+percentile, for that brush. A frame of eight events is 31 to 44 ms. Round five's column is its own
+measurement, on a quieter machine (load 3.7 and 11).
+
+Tried and dropped: one snapshot of a frame's whole box, in place of one a
+brick with the rest read of the brick map: no number moved (two rounds
+of an earlier four with it in, load 12 to 25; the table above is of the
+tree without it). Kept without a number of its own: the copy's reads of the
+field ask the brick map once a brick. Not looked for: which of the four
+new readings is most of it. For issue 262.
+
+`smooth_reach`'s own ms a stamp, one run each, load about 5: 0.83, 3.04,
+1.61, 3.15 and 3.05 for the rows of 7.5 voxels at 0.8, 15 at 0.4 and 0.8,
+and 30 at 0.4 and 0.8, where round five's binary beside it gave 0.44,
+1.40, 1.00, 1.44 and 1.27.
+
 ### The catch preview drawn from the mesher (2026-11-30, issue 240)
 
 The drybrush's and sponge's preview drew a square a voxel across for each

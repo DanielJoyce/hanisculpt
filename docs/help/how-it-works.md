@@ -37,6 +37,11 @@ changes the numbers in the voxels under it:
   than its neighbours: at full strength a pass or two takes away a form about
   a third of the brush's width, and a gentle or a small brush is as gentle as
   it was. It rounds a ball off far less than it takes away a bump on it.
+  More strength, or a harder press of the pen, never smooths less. What
+  reaches further does not thin a flat wall under about nine voxels through
+  (a cloak), and does take away a horn, a rod or an edge that thin, as it
+  takes a ridge. A big brush pressed very lightly (a strength times pressure
+  under about a tenth) only blends.
   Shift, and a pen's button set to *Smooth while held*, smooth just as the
   brush does, at the Smooth brush's strength and the radius of the brush
   in hand.
@@ -44,7 +49,8 @@ changes the numbers in the voxels under it:
   hand once a click, at its *Strength*, less what the mask protects; click
   again for more. A click does to the whole body about what one pass of the
   Smooth brush as it opens (3 mm) does under its middle at the same
-  strength. Each click is one undo. A large body takes a moment, and
+  strength: a thin horn or rod goes in a click or two at half strength.
+  Each click is one undo. A large body takes a moment, and
   the status line says when it is done; a click while one runs is refused.
 - **Clay**, **Flatten** and **Scrape** pull the surface toward a plane under
   the brush. With *Builds up* on, the strength and the pen's pressure set how

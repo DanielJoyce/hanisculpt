@@ -1298,9 +1298,10 @@ fn make_next(
         next.gathered = to;
     }
     if used >= KEPT_FOR {
+        let near = FieldNear::of(volume, false);
         let made = finish(
             &next.plan,
-            |voxel| volume.sample_voxel(voxel),
+            |voxel| near.at(voxel),
             &scratch.means,
             (&mut scratch.once, &mut scratch.twice),
             (&mut scratch.spare_once, &mut scratch.spare_twice),
@@ -1395,15 +1396,54 @@ pub(crate) fn smoothed<'s>(
     scratch.means.clear();
     scratch.means.resize(plan.count, 0.0);
     gather(volume, &plan, before, &mut scratch.means, 0..plan.dims.z as usize);
+    let near = FieldNear::of(volume, before);
     let shape = finish(
         &plan,
-        |voxel| if before { volume.sample_voxel_before(voxel) } else { volume.sample_voxel(voxel) },
+        |voxel| near.at(voxel),
         &scratch.means,
         (&mut scratch.once, &mut scratch.twice),
         (&mut scratch.spare_once, &mut scratch.spare_twice),
         &mut scratch.packed,
     );
     shape.over(&scratch.packed)
+}
+
+/// The field a voxel at a time for reads that lie together: the brick map is
+/// asked again only when a read leaves the brick the last was in.
+struct FieldNear<'a> {
+    volume: &'a Volume,
+    before: bool,
+    last: std::cell::Cell<Option<(BrickCoord, Option<&'a Brick>)>>,
+}
+
+impl<'a> FieldNear<'a> {
+    /// `volume`'s field, as it was before the open stroke if `before`.
+    fn of(volume: &'a Volume, before: bool) -> Self {
+        FieldNear { volume, before, last: std::cell::Cell::new(None) }
+    }
+
+    fn at(&self, voxel: IVec3) -> f32 {
+        let coord = BrickCoord::containing(voxel);
+        let brick = match self.last.get() {
+            Some((held, brick)) if held == coord => brick,
+            _ => {
+                let brick = if self.before {
+                    self.volume.brick_before_stroke(coord)
+                } else {
+                    self.volume.brick(coord)
+                };
+                self.last.set(Some((coord, brick)));
+                brick
+            }
+        };
+        match brick {
+            None => OUTSIDE,
+            Some(brick) => {
+                let local = voxel - coord.origin();
+                brick.get(local.x as usize, local.y as usize, local.z as usize)
+            }
+        }
+    }
 }
 
 /// Blur the cells' means of `plan` twice, into `once` and `twice`, and pack
