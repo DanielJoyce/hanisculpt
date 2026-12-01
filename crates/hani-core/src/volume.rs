@@ -32,6 +32,11 @@ pub(crate) const PARALLEL_MESH_THRESHOLD: usize = 4;
 // `volume/settled.rs`.
 mod settled;
 pub use settled::Settled;
+
+// Reading the field between its voxels with the brick it is in kept. See
+// `volume/sampler.rs`.
+mod sampler;
+pub use sampler::Sampler;
 #[cfg(test)]
 pub(crate) use settled::without as without_settled;
 

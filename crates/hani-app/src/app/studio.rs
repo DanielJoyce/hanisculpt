@@ -1020,10 +1020,13 @@ impl Hani {
         let voxel_size = volume.voxel_size();
         let (_, ray) = self.ray_through(pixel);
         let mut at = landed;
+        // Each step reads beside the last, mostly in the brick the sampler
+        // keeps (issue 54, `hani_core::Sampler`).
+        let mut sampler = volume.sampler_before();
         // Steps of up to three voxels: enough of them for the furthest it
         // may go and for the last short ones of a ray that grazes.
         for _ in 0..AIM_STEPS {
-            let off = volume.sample_world_before(at);
+            let off = sampler.sample(at);
             if off.abs() < 0.01 {
                 return Some(at);
             }

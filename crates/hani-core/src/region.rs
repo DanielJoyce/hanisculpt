@@ -272,7 +272,7 @@ impl FieldRegion {
 /// of `0.0`. Past what an `i32` holds, and for what is not a number, it is
 /// `floor` itself.
 #[inline(always)]
-fn floor_parts(value: f32) -> (i32, f32) {
+pub(crate) fn floor_parts(value: f32) -> (i32, f32) {
     // Asked this way round so that a NaN is not in range.
     let in_range = value.abs() < 2_147_483_648.0;
     if !in_range {
