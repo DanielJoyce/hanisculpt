@@ -89,6 +89,29 @@ fn thin_forms(p: Vec3) -> f32 {
     d.min(fold.max(-p.y).max(p.x.abs() - HALF + 0.3))
 }
 
+/// The shapes round three of the review of pull request 256 found the
+/// reading of high ground wrong on (issue 240): a dish cut into the plate,
+/// an oblong 2 by 6 mm, a ridge 3 mm wide and panels between lines 0.5 mm
+/// wide.
+fn round_three(p: Vec3) -> f32 {
+    let mut d = p.y.max(-p.y - 3.0).max(p.x.abs() - HALF).max(p.z.abs() - HALF);
+    let dish = (p - Vec3::new(-4.0, 1.5, -4.0)).length() - 3.0;
+    d = d.max(-dish);
+    let oblong =
+        ((p.x - 3.5).abs() - 1.0).max((p.z + 4.5).abs() - 3.0).max(p.y - 0.5).max(-p.y - 1.0);
+    d = d.min(oblong);
+    let ridge =
+        ((p.z - 1.5).abs() - 1.5).max((p.x + 4.0).abs() - 3.0).max(p.y - 0.5).max(-p.y - 1.0);
+    d = d.min(ridge);
+    if p.x > 1.0 && p.z > 1.0 {
+        let fx = p.x - 1.0 - ((p.x - 1.0) / 3.0).round() * 3.0;
+        let fz = p.z - 1.0 - ((p.z - 1.0) / 3.0).round() * 3.0;
+        let line = |f: f32| (f.abs() - 0.25).max(-0.3 - p.y);
+        d = d.max(-line(fx)).max(-line(fz));
+    }
+    d
+}
+
 /// High ground, issue 240: round flat-topped bosses 1, 2, 4 and 6 mm
 /// across and half a millimetre tall in a row along the far side of a
 /// slab, a cluster of three close together on the near left, as in the
@@ -243,6 +266,12 @@ fn charts_of_the_paints_on_thin_forms() {
 #[ignore = "pictures, written to a directory"]
 fn charts_of_the_paints_on_high_ground() {
     chart(bosses, "high.png");
+}
+
+#[test]
+#[ignore = "pictures, written to a directory"]
+fn charts_of_the_paints_on_round_three_shapes() {
+    chart(round_three, "shapes.png");
 }
 
 /// The films and the touches on `shape`, a sheet written as `file`.

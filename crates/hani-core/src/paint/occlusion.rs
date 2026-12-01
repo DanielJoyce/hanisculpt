@@ -168,7 +168,12 @@ impl Volume {
     /// to 1 deep under the ball: what a glaze, a wash and a contrast pool
     /// by. See the module documentation.
     pub fn crease_at(&self, voxel: IVec3) -> f32 {
-        let relief = self.relief(self.pooling_reach());
+        let mut relief = self.relief(self.pooling_reach());
+        // Past the usual reach, a film's edges are read at a smaller ball
+        // (`Relief::rolled`).
+        if self.pooling_reach() > crate::paint::ball::FILM_EDGE_MM {
+            relief = self.relief(crate::paint::ball::FILM_EDGE_MM);
+        }
         self.crease_with(&relief, voxel)
     }
 

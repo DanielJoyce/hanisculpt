@@ -630,18 +630,19 @@ fn a_drybrush_much_larger_than_a_top_catches_all_of_it() {
 /// blotches a node across. More than the convexity's stencil in from the
 /// rim, no two neighbouring voxels differ by more than a tenth of a full
 /// touch, at a light catch, the default and a heavy one, on a top up to
-/// the brush's radius across. On the 6 mm top under the 4 mm brush, whose
-/// middle is no whole top, at the light and default catches, which leave
-/// it bare: at a heavy one main steps as much there as this does (0.36 of
-/// a full touch at a tenth of a millimetre, `high_ground_tables`), from
-/// the convexity falling off inside the rim.
+/// the brush's radius across. Not on a top wider than that: one is caught
+/// more towards its rim, where it is narrower across a line through a
+/// point, and at the drybrush's threshold that rise steps by up to a third
+/// of a full touch between voxels at a quarter of a millimetre (the 6 mm
+/// top under a 4 mm brush; main steps by 0.36 there at a heavy catch, from
+/// the convexity's fall inside the rim). That it does not dip is
+/// `high_ground_shapes_tests`' to hold.
 #[test]
 fn a_top_is_caught_evenly_across_itself() {
     for (diameter, radius, catches) in [
         (3.0_f32, 4.0_f32, &[0.4_f32, 0.6, 0.8][..]),
         (4.0, 4.0, &[0.4, 0.6, 0.8]),
         (4.0, 5.0, &[0.4, 0.6, 0.8]),
-        (6.0, 4.0, &[0.4, 0.6]),
     ] {
         let volume = one_boss(diameter);
         let ball = ball_for(volume.voxel_size(), radius);
@@ -656,6 +657,15 @@ fn a_top_is_caught_evenly_across_itself() {
                 "the {diameter} mm top under {radius} mm, catch {catch}: steps of {rough}, \
                  {mean} laid"
             );
+            // Even, and caught: nothing laid is even too (round three of the
+            // review). At the default catch and over, a top up to the
+            // brush's radius across takes three quarters of a full touch.
+            if catch >= 0.6 && diameter <= radius {
+                assert!(
+                    mean >= 0.7,
+                    "the {diameter} mm top under {radius} mm, catch {catch}: {mean}"
+                );
+            }
         }
     }
 }
@@ -683,10 +693,11 @@ fn a_tops_middle_runs_on_to_its_rim_without_a_dip() {
         dry_amount(dry, raised(volume.rolled_at(&relief, at, ball)))
     };
     let middle = laid(0.0);
+    assert!(middle > 0.7, "{middle} in the middle");
     for step in 1..=19 {
         let r = step as f32 * 0.1;
         let here = laid(r);
-        assert!(here >= middle - 0.2, "{here} at {r} mm from the axis, {middle} in the middle");
+        assert!(here >= middle - 0.1, "{here} at {r} mm from the axis, {middle} in the middle");
     }
 }
 
@@ -695,8 +706,10 @@ fn a_tops_middle_runs_on_to_its_rim_without_a_dip() {
 /// other. Read as one high ground with them along the line through all
 /// three, too wide for a 4 mm brush, its middle read three quarters of a
 /// top and a drybrush left a bare patch either side of it (the chart after
-/// the review of pull request 256). A gap that wide is a rim: the top's
-/// middle is a whole top, and the top is caught evenly.
+/// the review of pull request 256). Along the lines across it that miss its
+/// neighbours it is a whole top, and a top is as much a top as its most
+/// such line reads: its middle is a whole top, and the top is caught
+/// evenly.
 #[test]
 fn close_tops_are_each_caught_whole() {
     let volume = small(|p, slab| {
@@ -718,6 +731,9 @@ fn close_tops_are_each_caught_whole() {
         let dry = Drybrush { catch, streak: 0.0, ..Drybrush::default() };
         let (rough, mean) = roughness(&volume, &relief, ball, dry, &patch);
         assert!(rough <= EVEN, "catch {catch}: steps of {rough}, {mean} laid");
+        if catch >= 0.6 {
+            assert!(mean >= 0.7, "catch {catch}: {mean} laid");
+        }
     }
 }
 
@@ -748,6 +764,11 @@ fn a_gentle_dome_is_caught_evenly() {
                 "the dome of {ball_radius} mm under {radius} mm, catch {catch}: steps of \
                  {rough}, {mean} laid"
             );
+            // Even, and caught where the brush is large enough to find the
+            // dome raised: the 10 mm brush's ball reads it 0.9 convex.
+            if radius >= 10.0 && catch >= 0.6 {
+                assert!(mean >= 0.9, "the dome under {radius} mm, catch {catch}: {mean} laid");
+            }
         }
     }
 }
@@ -837,7 +858,16 @@ fn a_larger_pooling_reach_pools_wider_and_thins_the_high_ground_no_more() {
             / blend.film_thickness(0.0).expect("a film");
         assert!(share > 0.9, "{blend:?} keeps {share} of a flat's on the dome at 4 mm");
     }
-    assert!(pooled(-largest) > WASH_FLAT * 0.9, "the wash touch keeps {}", pooled(-largest));
+    // The wash touch takes a ridge's relief off a flat's share, as on main
+    // (round three of the review): at the largest reach what it takes at the
+    // usual one.
+    assert!(
+        (pooled(-largest) - pooled(-usual)).abs() < 0.03,
+        "the wash touch keeps {} at 4 mm and {} at 1",
+        pooled(-largest),
+        pooled(-usual)
+    );
+    assert!(pooled(-largest) > WASH_FLAT * 0.6, "the wash touch keeps {}", pooled(-largest));
 
     let grooved = small(|p, slab| slab.max(-(p.x.abs() - 1.0).max(-GROOVE_DEPTH - p.y)));
     let floor = on_face(&grooved, Vec3::new(0.0, -GROOVE_DEPTH, 0.0));

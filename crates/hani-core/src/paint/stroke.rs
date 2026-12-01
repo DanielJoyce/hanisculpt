@@ -259,24 +259,21 @@ impl Ready {
 /// How much of a wash a point takes. `relief` is how far the surface
 /// stands up there: 1 on a full edge, 0 on a flat, -1 in a full crease.
 ///
-/// An edge thins it by [`RIDGE_LOSS`] of what a flat takes, as the Wash
-/// layer's film thins, and never to nothing: until issue 240 a ridge took
-/// away its relief from a flat's [`WASH_FLAT`] outright, so anything a
-/// third convex or more was left bare, and at a *Pooling reach* of 4 mm the
-/// top of a gentle dome took nothing (measured, `high_ground_tables`).
+/// A ridge takes its relief away from a flat's [`WASH_FLAT`]: a wash runs
+/// off a sharp edge. Round one of issue 240 thinned an edge by three
+/// quarters of a flat's instead, never to nothing, and the review of pull
+/// request 256 found every sharp edge took 46% of a flat's wash at the
+/// default reach where it had taken none, which nobody had asked for. What
+/// left the top of a gentle dome bare at a *Pooling reach* of 4 mm was the
+/// convexity read at the reach's ball, which films now read at no more than
+/// a millimetre (`Rolled::edge`).
 #[debug_ensures((0.0..=1.0).contains(&ret), "a share of the wash")]
-#[debug_ensures(ret >= WASH_FLAT * (1.0 - RIDGE_LOSS) - 1e-6, "no place left bare")]
 #[debug_requires(!relief.is_nan(), "a relief is a number")]
 pub fn pooled(relief: f32) -> f32 {
     let recess = (-relief).clamp(0.0, 1.0);
     let ridge = relief.clamp(0.0, 1.0);
-    (WASH_FLAT * (1.0 - RIDGE_LOSS * ridge) + (1.0 - WASH_FLAT) * recess).clamp(0.0, 1.0)
+    (WASH_FLAT + (1.0 - WASH_FLAT) * recess - ridge).clamp(0.0, 1.0)
 }
-
-/// How much of a flat's wash a full edge loses: three quarters, as the
-/// Wash layer's film does (a fifth of a coat on a flat, a twentieth on a
-/// full edge).
-pub const RIDGE_LOSS: f32 = 0.75;
 
 /// A stroke in progress: the coverage it has given so far, and the scratch
 /// its stamps work in.
@@ -1273,12 +1270,12 @@ mod tests {
     }
 
     /// A wash runs into the recesses: all of it into a crease, some of it
-    /// on a flat, a quarter of that on a full edge and nowhere nothing.
+    /// on a flat, none of it on an edge.
     #[test]
     fn a_wash_pools_in_the_creases_and_runs_off_the_edges() {
         assert_eq!(pooled(-1.0), 1.0);
         assert_eq!(pooled(0.0), WASH_FLAT);
-        assert!((pooled(1.0) - WASH_FLAT * (1.0 - RIDGE_LOSS)).abs() < 1e-6);
+        assert_eq!(pooled(1.0), 0.0);
         assert!(pooled(-0.5) > pooled(0.0) && pooled(0.3) < pooled(0.0));
 
         // Over the slot: wide and flat-topped, so that what differs from
@@ -1317,8 +1314,7 @@ mod tests {
         let edge = share(&|at| lip(at) < VOXEL);
         assert!(crease > 0.8, "a crease kept {crease} of the wash");
         assert!((floor - WASH_FLAT).abs() < 0.05, "a flat kept {floor} of the wash");
-        assert!(edge < WASH_FLAT * 0.6, "an edge kept {edge} of the wash");
-        assert!(edge >= WASH_FLAT * (1.0 - RIDGE_LOSS) - 0.02, "an edge kept only {edge}");
+        assert!(edge < 0.1, "an edge kept {edge} of the wash");
 
         // Through the band, a voxel takes what the surface under it takes
         // and not what the field happens to be like where it is: over the
