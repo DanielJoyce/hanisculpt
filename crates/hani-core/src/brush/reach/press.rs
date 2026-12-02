@@ -45,7 +45,7 @@
 
 use glam::IVec3;
 
-use super::{BEHIND, Further, ReachScratch, Shape, coming_in, reach_voxels, smoothed, tidy};
+use super::{Further, ReachScratch, Shape, coming_in, reach_voxels, smoothed, tidy};
 use crate::brick::{BRICK_DIM, Brick, INSIDE, NARROW_BAND, OUTSIDE};
 use crate::region::FieldRegion;
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
@@ -157,14 +157,15 @@ impl Volume {
         pieces.sort_by_key(|piece| (piece.z, piece.y, piece.x));
 
         let radius = PRESS_BRUSH / self.voxel_size();
-        let sigma = reach_voxels(strength, radius);
-        let degree = coming_in(sigma, radius);
+        // The brush's reach, whatever the strength: the strength is how much
+        // of the way each write goes.
+        let sigma = reach_voxels(radius);
+        let degree = coming_in(sigma);
         let gain = press_gain(strength);
         let most =
             (radius * crate::brush::STAMP_FRACTION_OF_RADIUS).min(crate::brush::MAX_STAMP_VOXELS);
         let side = PIECE_BRICKS * BRICK_DIM as i32;
         let foot = IVec3::splat(NARROW_BAND as i32 + 2);
-        let behind = IVec3::splat((NARROW_BAND + BEHIND) as i32 + 2);
         let box_of = |piece: IVec3| {
             let lo = piece * side;
             (lo, lo + IVec3::splat(side - 1))
@@ -172,16 +173,7 @@ impl Volume {
         let copy_of = |volume: &Volume, piece: IVec3, before: bool, scratch: &mut ReachScratch| {
             let (lo, hi) = box_of(piece);
             let anchor = lo + IVec3::splat(side / 2);
-            Shape::of(&smoothed(
-                volume,
-                anchor,
-                lo - foot,
-                hi + foot,
-                sigma,
-                radius,
-                before,
-                scratch,
-            ))
+            Shape::of(&smoothed(volume, anchor, lo - foot, hi + foot, sigma, before, scratch))
         };
 
         // Each piece counted twice for its writes and once for its voxels
@@ -214,12 +206,10 @@ impl Volume {
             let (lo, hi) = box_of(piece);
             let shape = (degree > 0.0).then(|| copy_of(self, piece, true, &mut scratch));
             for sweep in 0..PRESS_SWEEPS {
-                // As far past the piece as the wider move reads behind the
-                // surface below a voxel of it (`walled`).
                 if sweep == 0 {
-                    self.snapshot_before(lo - behind, hi + behind, &mut region);
+                    self.snapshot_before(lo, hi, &mut region);
                 } else {
-                    self.snapshot(lo - behind, hi + behind, &mut region);
+                    self.snapshot(lo, hi, &mut region);
                 }
                 let further = shape.map(|shape| Further {
                     smoothed: shape.over(&scratch.packed),

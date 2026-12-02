@@ -464,7 +464,7 @@ fn defaults() {
                 let brush =
                     Brush { kind: BrushKind::Smooth, radius: 3.0, strength, ..Brush::default() };
                 let radius_voxels = brush.radius / voxel;
-                let reach = hani_core::brush::reach::reach_voxels(strength, radius_voxels);
+                let reach = hani_core::brush::reach::reach_voxels(radius_voxels);
                 let passes = passes_to_half(voxel, across, &brush)
                     .map_or(format!("more than {FEWEST_SHOWN}"), |passes| passes.to_string());
                 println!(

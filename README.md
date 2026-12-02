@@ -772,7 +772,7 @@ does the same from a terminal.
 | --- | --- |
 | Draw | translates the patch along the stroke normal |
 | Clay | blends toward a plane held just outside the surface, adding only; building up, the plane is as far out as the strength and the pen's pressure say, and never more than a voxel, so the strength sets how fast clay builds |
-| Smooth | blends toward the average of the neighbouring values and, the bigger and stronger the brush, toward a copy of the surface smoothed over a reach of 0.6 of the strength times the radius, so a pass at full strength takes away a form a third of the brush's width; Shift smooths at the Smooth brush's strength whatever brush is in hand; the wider move of a frame's stamps is made once, at the frame's end (`brush/reach.rs`, `brush/reach/frame.rs`) |
+| Smooth | blends toward the average of the neighbouring values and, for a brush of about eight voxels' radius or more, toward a copy of the surface blurred over a quarter of the brush's radius, so a pass or two at full strength takes away a form a third of the brush's width; the size sets how far it looks and the strength how much it lays; Shift smooths at the Smooth brush's strength whatever brush is in hand; the wider move of a frame's stamps is made once, at the frame's end (`brush/reach.rs`, `brush/reach/frame.rs`) |
 | Inflate | offsets the level set, moving every point along its own normal |
 | Pinch | squeezes the surface toward the stroke's line by a share of its distance from it: a ridge comes out narrower and as tall |
 | Flatten | blends toward the tangent plane under the cursor |

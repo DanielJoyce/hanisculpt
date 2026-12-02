@@ -660,6 +660,9 @@ pub struct Volume {
     /// Counts every write to the field, so that what is derived from the
     /// field can tell it is stale.
     field_generation: u64,
+    /// Counts the strokes opened on this body, so that what is kept for a
+    /// stroke's stamps can tell the stroke is another. Never saved.
+    strokes_begun: u64,
     /// The field's bricks written since the kept relief was built, noted
     /// only while one is kept: what a refresh puts the stack together
     /// again near.
@@ -724,6 +727,7 @@ impl Volume {
             pooling_reach: crate::paint::occlusion::POOLING_REACH,
             relief: crate::paint::ball::ReliefCache::default(),
             field_generation: first_generation(),
+            strokes_begun: 0,
             field_touched: FxHashMap::default(),
             scratch: EditScratch::default(),
         }
@@ -956,6 +960,13 @@ impl Volume {
     /// How many writes the field has had: what derived data is stale by.
     pub fn field_generation(&self) -> u64 {
         self.field_generation
+    }
+
+    /// How many strokes have been opened on this body
+    /// ([`Volume::begin_stroke`]): what tells one stroke from the next to
+    /// whatever is kept across a stroke's stamps.
+    pub fn strokes_begun(&self) -> u64 {
+        self.strokes_begun
     }
 
     /// A brick of the field was written.
@@ -2791,6 +2802,7 @@ impl Volume {
         // A stroke reads the relief as it stands however stale, so it has
         // to stand fresh when the stroke opens. See `paint/ball.rs`.
         self.refresh_relief();
+        self.strokes_begun = self.strokes_begun.wrapping_add(1);
         self.recorder = Some(FxHashMap::default());
         self.mask_recorder = Some(FxHashMap::default());
         self.colour_recorder = Some(FxHashMap::default());

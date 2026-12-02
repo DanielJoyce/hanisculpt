@@ -36,7 +36,19 @@
 //! stamp's write visits only the band through the volume's settled lines.
 //! What it gains is that it goes across the cores (`docs/PERFORMANCE.md`).
 //!
-//! # Why it is the same move
+//! # Why it is near enough the same move
+//!
+//! Not the same law to the letter. A stamp made whole (`Further::write`)
+//! is one blend toward one target, the copy's surface read below the voxel
+//! as the mean of its neighbours leaves it. A kept stamp is the six
+//! neighbours' blend by itself, and the frame's end then moves the field
+//! those blends left toward the copy's surface, read below each voxel as
+//! it then is: the blend first and the move after, where the stamp makes
+//! both at once. Both settle (a plane under 60 stamps by frames moves
+//! 0.007 to 0.013 voxels at strengths up to 1), and they leave a rough
+//! surface differently rough: on a noisy plane four stamps of a brush of
+//! 16 at 0.5 left roughness of 0.030 stamp by stamp and 0.0068 as one
+//! frame (the review of pull request 273).
 //!
 //! A stamp moves the surface at a voxel `f d` toward the copy's, where `f`
 //! is its weight there and `d` how far the copy's surface is from it. A
@@ -51,9 +63,9 @@
 //!
 //! What differs: the copy is made at a group's first kept stamp, from the
 //! field before its blend, as a stamp's own is made; and the group has one
-//! reach, where a pen's pressure changed
-//! along it: the mean of its stamps', each by how much it moves (its
-//! strength, pressure and degree). Made at the frame's end instead, the copy
+//! reach, where the brush's size changed along it: the mean of its stamps',
+//! each by how much it moves (its strength, pressure and degree). Made at
+//! the frame's end instead, the copy
 //! was of the field the frame's blends had shrunk, and a crease showed across
 //! a knob in the offscreen picture.
 //!
@@ -82,10 +94,7 @@ use glam::{IVec3, Vec3, Vec4};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use super::{
-    BEHIND, ReachScratch, SPAN, Smoothed, cell_of, coming_in, copy_for, nearest, reach_voxels,
-    tidy, walled,
-};
+use super::{ReachScratch, Smoothed, coming_in, copy_for, reach_voxels, tidy};
 use crate::brick::{BRICK_DIM, BrickCoord, INSIDE, OUTSIDE, brick_index};
 use crate::brush::FalloffCurve;
 use crate::pattern::Prepared;
@@ -217,6 +226,13 @@ impl Frame {
     fn forget(&mut self) {
         self.groups.clear();
     }
+
+    /// Another stroke: where the last one's frames ended says nothing of
+    /// which way this one goes.
+    pub(super) fn begins_a_stroke(&mut self) {
+        self.last.clear();
+        self.last_stamps = 0;
+    }
 }
 
 impl ReachScratch {
@@ -224,7 +240,8 @@ impl ReachScratch {
     /// strength times its pressure), `falloff` and `pattern`, for its wider
     /// move at the frame's end. `displacement` is the most it may move the
     /// surface, in voxels. Nothing where its reach is under
-    /// [`super::LEAST_REACH`], where it is the old stamp whole.
+    /// [`super::LEAST_REACH`], where it is the old stamp whole, or where it
+    /// has no strength and moves nothing.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn defer(
         &mut self,
@@ -239,10 +256,11 @@ impl ReachScratch {
         // A stamp of the frame, whose blend the copy and the kept stamps
         // outlive, whether it reaches or not.
         self.smoothing = true;
+        self.of_this_stroke(volume);
         let voxel_size = volume.voxel_size();
-        let sigma = reach_voxels(gain, radius / voxel_size);
-        let degree = coming_in(sigma, radius / voxel_size);
-        if degree <= 0.0 {
+        let sigma = reach_voxels(radius / voxel_size);
+        let degree = coming_in(sigma);
+        if degree <= 0.0 || gain <= 0.0 || gain.is_nan() {
             return;
         }
         let body = volume as *const Volume as usize;
@@ -385,7 +403,7 @@ impl ReachScratch {
     ) {
         let stamps = group.stamps.len() as u32;
         // One reach: the stamps', where they had one, so that the copy made
-        // at the first may serve; where a pen's pressure changed, their mean.
+        // at the first may serve; where the brush's size changed, their mean.
         let first = group.stamps[0].sigma;
         let sigma = if group.stamps.iter().all(|kept| kept.sigma == first) {
             first
@@ -419,7 +437,7 @@ impl ReachScratch {
         let stamps = &group.stamps[..];
         let smoothed = &smoothed;
         let voxel_size = volume.voxel_size();
-        let wider = Wider { smoothed, voxel_size, field: volume };
+        let wider = Wider { smoothed, voxel_size };
         let (lo, hi) = (group.lo, group.hi);
 
         // The bricks the stamps reach that can move: holding detail, or one
@@ -556,34 +574,11 @@ fn push_out_ghosts(
     }
 }
 
-/// The field at each of `voxels`, which lie together: the brick map is asked
-/// once for those in the brick the first is in, and again only for one that
-/// is not.
-#[inline]
-fn read_field<const N: usize>(field: &Volume, voxels: [IVec3; N]) -> [f32; N] {
-    let first = BrickCoord::containing(voxels[0]);
-    let held = field.brick(first);
-    voxels.map(|voxel| {
-        let coord = BrickCoord::containing(voxel);
-        let brick = if coord == first { held } else { field.brick(coord) };
-        match brick {
-            None => OUTSIDE,
-            Some(brick) => {
-                let local = voxel - coord.origin();
-                brick.get(local.x as usize, local.y as usize, local.z as usize)
-            }
-        }
-    })
-}
-
 /// The wider move at the frame's end, worked out.
 #[derive(Clone, Copy)]
 struct Wider<'a> {
     smoothed: &'a Smoothed<'a>,
     voxel_size: f32,
-    /// The field as the frame's blends left it, for the bend of the surface
-    /// where a brick's own snapshot does not reach.
-    field: &'a Volume,
 }
 
 impl Wider<'_> {
@@ -615,55 +610,7 @@ impl Wider<'_> {
             voxel.y as f32 - y * inverse * value,
             voxel.z as f32 - z * inverse * value,
         );
-        let behind = Vec3::new(
-            foot.x - x * inverse * BEHIND,
-            foot.y - y * inverse * BEHIND,
-            foot.z - z * inverse * BEHIND,
-        );
-        self.moved(value, weights, self.kept(region, foot, behind, self.smoothed.shift(foot)))
-    }
-
-    /// `shift`, the wider move of the surface at `foot`, less what would
-    /// thin a wall ([`walled`]): `behind` is the point [`BEHIND`] voxels
-    /// behind the surface there. Read from the brick's snapshot where that
-    /// holds what is read, and from the field where it does not.
-    #[inline]
-    fn kept(&self, region: &FieldRegion, foot: Vec3, behind: Vec3, shift: f32) -> f32 {
-        if shift <= 0.0 || shift.is_nan() {
-            return shift;
-        }
-        let at = nearest(foot);
-        let (cell, along) = cell_of(behind);
-        let (lo, hi) = region.bounds();
-        let span = IVec3::splat(SPAN);
-        let round = [
-            at,
-            at + IVec3::X * SPAN,
-            at - IVec3::X * SPAN,
-            at + IVec3::Y * SPAN,
-            at - IVec3::Y * SPAN,
-            at + IVec3::Z * SPAN,
-            at - IVec3::Z * SPAN,
-        ];
-        let [here, up_x, down_x, up_y, down_y, up_z, down_z] =
-            if (at - span).cmplt(lo).any() || (at + span).cmpgt(hi).any() {
-                read_field(self.field, round)
-            } else {
-                round.map(|voxel| region.get(voxel))
-            };
-        let six = [up_x, down_x, up_y, down_y, up_z, down_z];
-        let corners = if cell.cmplt(lo).any() || cell.cmpge(hi).any() {
-            read_field(
-                self.field,
-                std::array::from_fn(|corner| {
-                    let corner = corner as i32;
-                    cell + IVec3::new(corner & 1, corner >> 1 & 1, corner >> 2 & 1)
-                }),
-            )
-        } else {
-            region.cell(cell)
-        };
-        walled(shift, here, six, corners, along)
+        self.moved(value, weights, self.smoothed.shift(foot))
     }
 
     /// Four voxels along X from `here`, those whose bit is set in `lanes`,
@@ -719,7 +666,7 @@ impl Wider<'_> {
             for next in six {
                 settled = _mm_and_ps(settled, _mm_cmpeq_ps(next, value));
             }
-            if let Some((shift, reaching, feet)) =
+            if let Some((shift, reaching)) =
                 self.smoothed.shift_four(six, here, value, settled, lanes)
             {
                 let mut shifts = [0.0_f32; 4];
@@ -727,10 +674,7 @@ impl Wider<'_> {
                 let moving = _mm_movemask_ps(reaching) & lanes;
                 for lane in 0..4 {
                     if moving >> lane & 1 != 0 {
-                        let [foot, behind] =
-                            feet.map(|at| Vec3::new(at[0][lane], at[1][lane], at[2][lane]));
-                        let shift = self.kept(region, foot, behind, shifts[lane]);
-                        values[lane] = self.moved(values[lane], at(lane), shift);
+                        values[lane] = self.moved(values[lane], at(lane), shifts[lane]);
                     }
                 }
             }

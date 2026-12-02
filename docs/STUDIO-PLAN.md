@@ -80,7 +80,7 @@ was built and what was measured.
 | The rolling ball: pooling, drybrush and sponge | **Done**, 2026-11-28 (section 15.9, "Built, 2026-11-28: the rolling ball"). Found by the maintainer: "The pooling / wash effect still doesn't work well. Maybe AO is not a good proxy and we need something else? The dry brush barely works at all. And the larger the sponge the less it should get into crevices" | A glaze, a wash and a contrast pool by how deep a point lies under a ball of the *Pooling reach* (now a radius in millimetres) rolled over the surface, and thin where it is convex at the ball's size: folds fill, a fine line goes dark by its depth, a crest stays pale, a flat between fine lines stays a flat. A drybrush catches what is convex at the size of a ball half its own, so a large brush finds broad crests a small one does not, on forms of any thickness. A sponge is that ball: a large one stays out of a crevice a small one paints. The previews and the paint pictures read the same. A wash put together is about three times faster and a sculpt stamp under one twice as fast; the first read of a ball and the end of a stroke that changed the shape pay for it (`PERFORMANCE.md`). Round two (convexity for what stands up, a depth that runs on across cells, built only where read) and round three (one flood a read, worked out off the window's thread: a first stamp laid about 0.1 s after asking, the whole body ready in about 0.45 s, the end of a sculpt stroke 1 ms): see the section. Not done: a frame that puts a waiting wash together again takes up to 20 ms, against 5; in a browser the relief is worked out on the window's thread; the tangent planes' error on tight curves |
 | The library, stage one | **Done**, 2026-11-28, stage one of issue 215: [`LIBRARY.md`](LIBRARY.md). Asked for by the maintainer: "We need a bitmap/vector displacement/insert brush librar(ies) that is shared by all sorts of brushes ( where it makes sense ). The current bitmaps become part of the library. We could store hashes for easy de-duping." | Pictures and maps of your own are kept in one library (`app/library.rs`), each a file named by the SHA-256 of its bytes, with a plain text index of names, kinds and tags. The same picture or map taken in twice is one item, listed once, and every name it was taken in under finds it. What was in `brush-pictures` and `maps` is taken in at the start, those folders left as they are, and every name a brush file used goes on finding its picture or map. Not done: decals (stage 2), the one picker (stage 3), brush files naming an item by hash (stage 4), shapes (stage 5), the sponge and drybrush taking a height (stage 6); renaming and removing are not reached from the interface; the old folders are not removed |
 | Insert brushes hold several models | **Done**, 2026-11-28, issue 218, with stage five of the library ([`LIBRARY.md`](LIBRARY.md), "Stage 5"). Asked for by the maintainer: "Insert brushes should support multiple models per brush with the user able to select which model is the current item being inserted. All the current insertable models then go into a 'simple shapes' insert brush. Users can create a new insert brush group and then add models to it and supply a nane such as 'Gears' or 'bolts' or whatever." | `app/insert_brushes.rs`, `app/models.rs`. An insert brush is a brush on the palette holding a named group of models, one in hand, chosen from a row of their pictures in ADD and in the palette under the pointer; choosing another is not a change of the brush. *Simple shapes* holds the five shapes, which stopped being five buttons (Knob, a ball held off, went with them; a key a user put on one of the six picks Simple shapes with that shape in hand, and a brush file naming one takes up the five with it in hand). *New insert brush* under *+ Add a brush*, then *Add body* (the active body's shape, no paint, no mask), *Add file…* (OBJ, STL, 3MF, HaniSculpt), *Remove*, and the name of the one in hand. Its file: `add:Models, model:<name>, …, hand:<name>`. A model is kept as its exemplar, byte for byte, in the library, made ready from it on first use and, for a mesh, made again from it at the size it is set down at, so it does not wear; what was made is a cache in memory. Refused over 64 MiB a mesh, 256 MiB a body, from measurements. Found on the way and fixed in the core: a body lent smaller than it was kept lowered the body's outer band over its whole box (`Join::join_slab` now leaves the body where the solid's distance is only "at least"). Not done: a model is made ready on the thread that draws; a group handed to somebody does not take its models; nothing removes a model from the library; stepping through models from the keyboard |
-| Smooth that reaches, and Smooth all over | **Done**, 2026-11-29, section 19. Asked for by the maintainer: "Also smooth doesn't seem strong enough. And there should be a 'smooth' transformation that is a button you can click to apply smoothing to the current object at some strength, repeatedly." | `brush/reach.rs`, `app/smooth_body.rs`. A big or strong Smooth stamp also moves the surface toward a copy of it smoothed over 0.6 of the strength times the radius (half until round three): at 0.8 a bump a third of the brush's width is halved in one or two passes where it took 3 to 47, and a ball rounds off less for the detail taken. *Smooth* and *Strength* at the foot of DEFORM smooth the whole body a click at a time, off the window's thread, one undo a click. Round two (2026-11-30) brought the cost down (runs of four, a copy kept for three stamps, a blur of only the cells read) and, from an offscreen picture, scales a stamp's moves where they were cut off, which had sunk knobs whole into a ball. Round three (19.5): the six-neighbour blend kept under the wider move, so knobs round off rather than sinking as pucks (the sharpest bend along a knob falls every pass); the reach 0.6 of strength times radius from 1.9 voxels, so the default 3 mm Smooth at 0.4 on 0.25 mm halves a 10-voxel bump in 5 passes (main 24) and 0.1 is main's brush; Shift at the Smooth brush's strength; the next copy made a part a stamp. Round four (19.6): in the application the wider move of a frame's stamps after its first is made once at the frame's end, across the cores (`brush/reach/frame.rs`); the 3 mm brush at 0.0625 mm is 1.8 times main's by the least of three and 8 events a frame 17.8 ms; the "quiet" skip was dropped for the look. The cost as round four left it was accepted on 2026-11-30, and what is left of it is a ticket. Round five (19.7), from the review: the smoothed copy outlives only Smooth's own writes (a Draw between two strokes of Smooth had left it taken for current); a frame ends on every way out and its kept stamps are three at most; a light touch of a big brush makes a copy no finer than a twelfth of its radius; a click of *Smooth* is a pass of the 3 mm brush, not one stamp, and leaves no voxel near nought without a crossing. Round six (19.8), from the second review: no scale for the whole stamp, a form the second blur takes and the first does not goes, the body's rounding is taken out of the copy, a flat wall is kept, and a big brush pressed lightly only blends; more strength never leaves a ridge, a horn, a bump or a step on thick ground standing taller, within a tenth of a voxel on the table and a twentieth in the property test. Not done: forms on a wall thinner than the reach are still only blended at a greater strength; the press's residue; a stamp costs about half as much again; a ball shrinks more by frames; seen on a screen by the coordinator (Shift) but not the button since round five; the strength of the button is not kept |
+| Smooth that reaches, and Smooth all over | **Done**, 2026-11-29, section 19. Asked for by the maintainer: "Also smooth doesn't seem strong enough. And there should be a 'smooth' transformation that is a button you can click to apply smoothing to the current object at some strength, repeatedly." | `brush/reach.rs`, `app/smooth_body.rs`. A big or strong Smooth stamp also moves the surface toward a copy of it smoothed over 0.6 of the strength times the radius (half until round three): at 0.8 a bump a third of the brush's width is halved in one or two passes where it took 3 to 47, and a ball rounds off less for the detail taken. *Smooth* and *Strength* at the foot of DEFORM smooth the whole body a click at a time, off the window's thread, one undo a click. Round two (2026-11-30) brought the cost down (runs of four, a copy kept for three stamps, a blur of only the cells read) and, from an offscreen picture, scales a stamp's moves where they were cut off, which had sunk knobs whole into a ball. Round three (19.5): the six-neighbour blend kept under the wider move, so knobs round off rather than sinking as pucks (the sharpest bend along a knob falls every pass); the reach 0.6 of strength times radius from 1.9 voxels, so the default 3 mm Smooth at 0.4 on 0.25 mm halves a 10-voxel bump in 5 passes (main 24) and 0.1 is main's brush; Shift at the Smooth brush's strength; the next copy made a part a stamp. Round four (19.6): in the application the wider move of a frame's stamps after its first is made once at the frame's end, across the cores (`brush/reach/frame.rs`); the 3 mm brush at 0.0625 mm is 1.8 times main's by the least of three and 8 events a frame 17.8 ms; the "quiet" skip was dropped for the look. The cost as round four left it was accepted on 2026-11-30, and what is left of it is a ticket. Round five (19.7), from the review: the smoothed copy outlives only Smooth's own writes (a Draw between two strokes of Smooth had left it taken for current); a frame ends on every way out and its kept stamps are three at most; a light touch of a big brush makes a copy no finer than a twelfth of its radius; a click of *Smooth* is a pass of the 3 mm brush, not one stamp, and leaves no voxel near nought without a crossing. Round six (19.8), from the second review: no scale for the whole stamp, a form the second blur takes and the first does not goes, the body's rounding is taken out of the copy, a flat wall is kept, and a big brush pressed lightly only blends; more strength never leaves a ridge, a horn, a bump or a step on thick ground standing taller, within a tenth of a voxel on the table and a twentieth in the property test. Round seven (19.9, 2026-12-01), after the maintainer tried round six on a screen ("Smooth is smooth. Sharp edges and fine details go away. Strength should not affect area."): the reach is a quarter of the brush's radius whatever the strength, which now says only how much a stamp lays; one blur, and the second blur and every rule that came with it are gone (the hold, a form past the hold, a form small beside the first blur, the body's rounding taken out, a body left to the blend, a flat wall kept, the cut-over for a big brush pressed lightly); the copy's surface is read below the voxel as the blend leaves it, which stopped a crust the removed rules had hidden. A stamp costs about half of round six's. Not done: a ball comes in by a blur's worth a pass and a wall under about half the brush's radius wears through, both by design now; the two sides of a mirrored stroke come out 0.084 voxels apart by frames; how much a stroke takes varies with the events to a frame by up to an eighth; the press's residue; the strength of the button is not kept; not seen on a screen since round six |
 | The tool menu is Space's, at the pointer | **Done**, 2026-11-30, issue 240, the menu's part. Found by the maintainer: "Right clicking brings up menu, icons inside don't respond to ui scale size. popup window always appears towards top of screen, not under mouse pointer. Lets swap right click for context menu and use space bar like zbrush does to bring it up" | `app/at_pointer.rs`, `ui.rs` (`icon_button`). Space brings the tool's card up at the pointer over the 3D view; Space again, Escape or a press elsewhere puts it away; a right click opens nothing, a right drag still orbits and a right click on the navigation cube still opens the cube's menu. A pen button can be set to *The tool's menu*. It came up at the top because the card was kept in the view by a guessed height of 660 (`y.min((view_height - 660).max(0))`: a view of about 620 makes that 0); a widget now places it by the size it lays out at, the corner at the pointer and turned about it at the right and bottom edges. Its six pattern buttons were bare drawings in a button with iced's padding, about 7.7 pixels of room for a drawing of 14 (arithmetic: (186 - 5 x 4) / 6, about 27.7 wide, less 10 each side), and are the one icon button component now; the card is 260 wide, as the falloff's five choices are, where "Smooth" ran past its button at 210. Tested: for any pointer, window and card that fit, the card is inside the window and touches the pointer (property test); the widget's own layout; Space opens it at the pointer, is inert with any modifier, under a gesture and on a repeat, and Space again, Escape and a press away close it; a right click opens nothing and a right drag orbits; Space is inert off the view, under a card, with a modifier; a real `text_input` through iced's loop takes Space as a space and the key handler never hears it; the pen button. Not seen on a screen. Not done: Space is a fixed key, in no file (there are no bound keys to add it to); the pen's lower button, which was a right click, no longer opens the menu: under Wayland it can be set to *The tool's menu*, and under X11, Windows and macOS (issue 236: the system makes the pen a mouse before the application sees it) a pen user must press Space; the audit of every icon button (the second pull request) |
 | One component for an icon in a button | **Done**, 2026-11-30, issue 240, the maintainer's second ask: "Since we keep having icon buttons with icon scaling issues we likely need our own components that will listen to our prefs or investigate what ice does" | `ui.rs` (`icon_button`, `picture_button`, and the notes at its head), `docs/WORKSPACES.md` (the audit). iced multiplies the whole interface by one factor, so a size in logical pixels follows it and the component does not apply it; what went wrong three times (the hierarchy's buttons, the Preferences preview, the tool card) was a drawing given too little room by a button that kept iced's default padding. Every icon in a button (about thirty sites in the title bar, the bodies list, the rail, layers, the rack, joins, the keys card and the tool card) now goes through the one component, and a test reads the source and fails an icon or a picture put in a button any other way. The rack's and the colour in hand's swatches are made at the interface's factor times the system's (heard from the window), and the pictures kept are let go when that changes, so they are sharp as well as the right size and a size chosen over and over keeps no old ones. Tested: the scans, which read the whole of every file but the bodies of test modules (they had stopped at the first `#[cfg(test)]` declaration, in `app.rs` at line 65, and missed about 4,000 lines), and find a `Button::new`, a picture in a container and a hand-made icon; the builder in any order; every measure of every shape taking the factor (`measures`, which the button is built from, not the built button); the picture pixels and the pictures let go. Seen changes, said: the lit Explode, Solo and See-through buttons, the Preferences preview and Add a body while adding draw dark ink on the accent where they drew the dim one (it reads better); the tool card's pattern buttons are 26 high where they were 24. Not seen on a screen: the sizes of the title bar, the bodies list and the rail were kept as they were (fitted shapes keep their padding), but nothing was looked at. Not done: the palette's tiles, the insert brushes' models and the designer's picture are tiles and not icon buttons, and their textures are still made at a fixed pixel count (soft, not small, above a factor of 1); the scan cannot see a picture handed to `button` from a variable |
 | The insert brush joins by one voxel unless asked | **Done**, 2026-11-29, issue 240. Found by the maintainer: "When using the insert brush to insert something next to something else ( the regular brush that modifies an existing object ), the inserted mesh will become distorted by any already inserted meshes near them, like the other meshes have a force field. Doesn't even have to touch." | The design is under *Soft joins* in [`BOOLEANS.md`](BOOLEANS.md). The cause: a shape placed in Sculpt was joined with a soft join of 3 voxels unless asked otherwise, and a soft join is the smooth minimum of the two values at each voxel, which draws together shapes nearer than its width whether they touch or not: measured through the pointer, two balls a voxel apart were bridged (18 voxels at 1 mm, 56 at 4 mm). It was made nought; a hard crease is drawn with a dark fringe (issue 251), and the maintainer: "One voxel is fine for smooth". So `DEFAULT_BLEND` is one voxel, for the brush, the insert brushes that come with the application and a new insert brush (written with `join:1`); a brush file that names no join reads as none, as it always has; a brush or group kept with `join:3` keeps it. A join of one voxel leaves a surface a voxel or more from the other shape where it is and bridges only gaps under half a voxel (arithmetic). Measured through the pointer against each ball as if set down alone (`app/join_tests.rs`), balls of 1 to 4 mm: a crossing on an edge between voxels moved by up to 0.117 of a voxel a voxel apart, 0.006 two apart, none four and eight apart, nothing bridged, the mesher reading voxels up to a voxel off the surface; 0.25 and 0.4 of a voxel apart, bridged. The old three voxels bridged 18 to 56 voxels a voxel apart and 3 to 4 two apart. The two *Soft join* numbers share one tooltip and one range, to three voxels. A folder is baked as it is shown, to the bit, at every width, as on main: a soft join's values beside the crease are the smooth minimum's and not distances (on two balls at seven gaps, 30 values within half a voxel of nought with no surface beside them hard, 33 by one voxel, 62 by three, the same shown and baked); pull request 248 has the paint and the ring read the surface from the mesher's crossings instead. A nested folder is baked by its own row: it was baked as an add whatever its chip said (1563 voxels apart, 387 in sign, for a soft cut; the same on main). A plain folder in a combining one is drawn as the hard union the bake makes of it. A folder's bricks are refolded on every core (`examples/soft_join_costs.rs`). Tried and not shipped, in the history of pull request 246, each with its numbers under *Soft joins* in BOOLEANS.md: a join weighted by where two shapes meet (a dab near a crease 59.3 ms against 2.1); the same licensed by the faces a meeting sees (still bridged balls of 1 to 1.5 mm a voxel apart, their own crease with the body 1.6 voxels from the neighbour; a dab 13 times dearer); a soft join solved for its distances at the bake, holding the voxels beside the surface (normals turned by up to 36 degrees on a thin wall) or the corners of every cell it crosses (the values left as they were), three to eight times main's bake on the cores either way. The bake runs main's code; on the cores the balls bake in main's time (least of 27, 9.5 against 9.2 ms for the 4 mm ball, 49.8 against 48.7 for the 10 mm), and the plate set flush dearer after the parallel fold (23.4 against 14.8), its bake main's when the fold is made sequential; a move is two to four times cheaper (`docs/PERFORMANCE.md`). Not done: a soft join wider than a voxel that rounds its crease and leaves a neighbour alone, and a field that is a distance again after one without the shading changing (a ticket); brushes and groups kept with `join:3` are not changed and still draw their neighbours together, since nothing tells a chosen 3 from the old default, and are the user's to set by hand; not seen on a screen |
@@ -4788,3 +4788,162 @@ horns set it.
 - A plane stamped sixty times at one place moves 0.14 voxels (0.057).
 - What a stamp costs: `docs/PERFORMANCE.md`.
 - Not seen on a screen.
+
+### 19.9 Round seven: smooth is smooth
+
+The maintainer tried round six on a screen on 2026-12-01: "Okay so the
+smooth tool works great. Just has some weird artifacts probably related to
+the special cases you mentioned. Smooth is smooth. Sharp edges and fine
+details go away. Strength should not affect area. Take what's there,
+remove special cases the sub agents were trying to do and commit that."
+
+**What a stamp does now** (`brush/reach.rs`).
+
+- **The brush's size says how far the smoothing looks**: the blur's width
+  is a quarter of the radius (`REACH`), which is what the opening brush
+  had at its own strength while the reach went with the strength (0.6 of
+  0.4). The strength and the pen's pressure are the stamp's weight and
+  nothing else, so a stamp's target is the same at any strength and the
+  stamp goes a share of the way to it. A brush under 7.6 voxels' radius is
+  the six neighbours' blend, and one of 11.2 or more has the whole of the
+  wider smoothing (arithmetic: `LEAST_REACH` and `WHOLE_REACH` over a
+  quarter).
+- **One blur.** The surface moves toward where a Gaussian blur of the
+  field puts it, a voxel at most a stamp. The second blur, weighed against
+  the first to keep a large form from rounding, is gone, and with it every
+  rule made for where that weighing came out wrong: the hold between
+  nothing and the first blur's move, a form past the hold taken to be
+  going, a form small beside the first blur moved whatever the second
+  said, the large form's rounding read from the copy and taken out of it,
+  and a body with nothing large under the brush left to the blend.
+- **Nothing tells a wall from a ridge.** `walled`, which read behind the
+  surface and across it, is gone, and the stamp's snapshot is its own box
+  again.
+- **No cut-over for a big brush pressed lightly.** The copy's cell went
+  with the reach and the reach with the pressure, so a light touch made a
+  fine grid over a big box, and the cell was held to a twelfth of the
+  radius and the wider smoothing cut off below it. The cell is an eighth
+  of the radius at every pressure now.
+- **One target.** The copy's surface is read at the point below the voxel
+  as the mean of its six neighbours leaves it, and not as it is. Read as
+  it is, the blend and the wider move each took the same voxel-high
+  roughness away, and above a weight of two thirds the two together
+  overshot by more than they took: a plane stamped sixty times on one
+  place at 0.8 grew a crust 0.74 voxels high (0.007 at 0.4). The rules now removed had hidden
+  that. It is 0.008 now, where round six left 0.14.
+
+`brush/reach.rs` is about 2,050 lines where it was 2,704.
+
+**Measured** (dev profile, 2026-12-01, a voxel of one; round six run on
+its own tree with the same probe).
+
+| What | Round six | Now |
+|---|---|---|
+| A bump 10 across on a ball of 60, two passes of a brush of 15 at 0.8: the top comes down | 4.66 | 4.49 |
+| The same at 0.4 | 2.43 | 3.53 |
+| The same, a brush of 30 at 0.4 | 4.05 | 5.31 |
+| The plain ball under those passes comes in, brush 15 at 0.8 | 0.06 | 0.48 |
+| at 0.4 | 0.04 | 0.36 |
+| brush 30 at 0.4 | 0.05 | 1.78 |
+| A stroke by frames of 3 from the same stroke stamp by stamp, brush 15 at 0.8, the bump | 0.09 | 0.18 |
+| A plane under 60 stamps at 0.8 on one place moves | 0.14 | 0.008 |
+
+A ball of 120 with a bump 20 across under four passes of a brush of 30:
+the ball comes in 1.39 voxels at 0.4 and 1.96 at 0.8, and the bump loses
+7.73 and 8.72 of its 9.98. One blur of that brush takes 0.47 from that
+ball (arithmetic, `σ² / R`), so a pass takes about one blur's worth.
+
+`standing_table` (a ridge, a horn, a bump and a step on thick ground, two
+passes, fifteen gains from 0.1 to 1): no form stands taller for more gain
+by a thousandth of a voxel stamp by stamp at brushes of 6, 12, 20 and 30,
+and by 0.003 by frames at 12 and 30. Round six: 0.073 and 0.057.
+
+What strokes leave of a flat wall, by frames, stamps a quarter of the
+radius apart (`what_is_left_of_a_wall`), in voxels:
+
+| Wall | Brush | Strength | After 1 pass | 2 | 4 | 8 |
+|---|---|---|---|---|---|---|
+| 4 | 8 | 0.4 | 3.8 | 3.5 | 2.8 | 0.0 |
+| 4 | 8 | 0.8 | 3.5 | 2.8 | 0.0 | 0.0 |
+| 8 | 8 | 0.4, 0.8 | 7.9 | 7.9 | 7.9 | 7.9 |
+| 8 | 12 | 0.4 | 7.8 | 7.7 | 7.5 | 7.1 |
+| 8 | 12 | 0.8 | 7.8 | 7.5 | 7.2 | 6.4 |
+| 8 | 30 | 0.4 | 5.1 | 0.0 | 0.0 | 0.0 |
+| 8 | 30 | 0.8 | 0.0 | 0.0 | 0.0 | 0.0 |
+| 12 | 12 | 0.4, 0.8 | 11.9 | 11.9 | 11.9 | 11.9 |
+| 12 | 30 | 0.4 | 9.4 | 6.3 | 0.0 | 0.0 |
+| 12 | 30 | 0.8 | 7.0 | 0.0 | 0.0 | 0.0 |
+| 24 | 30 | 0.4, 0.8 | 24.0 | 24.0 | 24.0 | 24.0 |
+
+So a cloak of 2 mm at a voxel of 0.25 mm keeps 7.2 of its 8 voxels under
+four passes of the opening brush at 0.8, and is gone under one pass of a
+brush of 7.5 mm. Round six kept it at any size.
+
+What a stamp costs: `docs/PERFORMANCE.md`. About half of round six's.
+
+**Tests.** Gone with their rules: `a_flat_wall_is_not_worn_thin` (a table
+now), `a_body_small_beside_the_brush_is_not_worn_away`,
+`a_light_touch_of_a_big_brush_makes_a_coarse_copy`. New:
+`a_stamps_strength_is_how_far_it_goes_and_not_where` (one stamp at two
+strengths moves every voxel by the strengths' shares of one move, to a
+ten-thousandth of a voxel). Changed to what the one blur does:
+`a_smoothed_ball_comes_in_as_a_blur_takes_it` (under a blur and a quarter
+a pass, and no dent), the plane's bound from 0.2 to 0.05, a plain ball by
+frames from 0.1 to 0.25, the mirror twins from 0.06 to 0.12.
+
+**Not done.**
+
+- A ball comes in by about a blur's worth a pass, and a thin wall wears
+  through under a brush more than about twice as wide as it is thick. By
+  design now; `REACH` is the one number that says how much.
+- The two sides of a mirrored stroke by frames come out 0.084 voxels
+  apart after a pass at 0.8 (0.033 in round six, 0.0008 stamp by stamp):
+  the one side's copy is made at the frame's first kept stamp and the
+  twin's at the frame's end. Making the first stamp's twin whole did not
+  mend it (0.092). Issue 271.
+- How much a stroke takes depends on how many pointer events come to a
+  frame: a bump under a brush of 30 at 0.4 came down 5.39 by frames of
+  two stamps and 4.68 by frames of four or more. A copy serves several
+  stamps, and with one blur its age shows. Issue 271.
+- A studio brush with an amount of smoothing in it (Polish, half) takes
+  the whole of the wider smoothing at that share of its weight, where its
+  reach went with the amount before and was mostly under the least. Not
+  measured.
+- The residue a press leaves, and the button's strength not kept: as
+  they were.
+- Not seen on a screen.
+
+**From the review of pull request 273** (one reviewer, its probes in
+`hani-core` alone). Held: `write_four` against `write` on 325,868 voxels
+of rough fields, none differing to the bit; 96 stamps on one place at 0.7
+and 1.0 on a plane, a ball, an edge, a corner and plates, roughness
+falling or holding; a change of radius and another body between, to the
+bit a fresh scratch's; nothing outside a ball or under the mask by
+frames; every read inside its snapshot. Mended:
+
+- **A copy outlived its stroke.** Clicks of a brush of 15 on one place of
+  a ball of 40 at full strength took 0.292, 0.001, 0, 0, 0 and 0.280
+  voxels: a click served by the last click's copy found the surface where
+  that copy put it. A copy is of the stroke the body has open now
+  (`Volume::strokes_begun`, `ReachScratch::of_this_stroke`): 0.292, 0.217,
+  0.177, 0.151, 0.145, 0.136 (`every_click_on_one_place_smooths`).
+- Four comments that said what the code no longer does.
+
+Not mended, and said here:
+
+- **The band at a sharp edge or corner under a stroke at 0.4.** A cube's
+  corner under three passes of a brush of 24 by frames: 291 of 2,807
+  voxels near the surface with a gradient off one by more than 0.3, the
+  flattest 0.36, where round six left none; a cube's edge after six
+  passes 189 of 2,724 and growing. At full strength it is the other way
+  (none, round six 360), and a ball is clean. The stroke at 0.4 takes the
+  corner down 7.4 voxels where round six took 3.2, about what round six
+  took at full strength, so some of this is how much is moved; the cause
+  is not found. The surface is where it should be; the distances beside
+  it are short, which is what a later Inflate or Draw reads. Issue 271,
+  whose redistance after a stroke would mend it whatever the cause.
+- **A kept stamp is not the one blend toward one target.** It is the six
+  neighbours' blend, and the frame's end moves what the blends left. Both
+  settle; they leave a rough surface differently rough (0.030 stamp by
+  stamp and 0.0068 as one frame on a noisy plane). `reach/frame.rs` says
+  so now.

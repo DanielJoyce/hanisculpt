@@ -336,13 +336,9 @@ fn shift_a_pen_button_and_the_smooth_brush_are_the_same_smoothing() {
     update(&mut brush, Message::BrushKindChanged(BrushKind::Smooth));
     update(&mut brush, Message::BrushStrengthChanged(strength));
     update(&mut brush, Message::BrushRadiusChanged(radius));
-    let reach = hani_core::brush::reach::reach_voxels(
-        strength,
-        brush.brush.radius / brush.doc.voxel_size(),
-    );
+    let reach = hani_core::brush::reach::reach_voxels(brush.brush.radius / brush.doc.voxel_size());
     assert!(
-        hani_core::brush::reach::coming_in(reach, brush.brush.radius / brush.doc.voxel_size())
-            >= 1.0,
+        hani_core::brush::reach::coming_in(reach) >= 1.0,
         "a reach of {reach} voxels does not test the wider smoothing"
     );
     strokes(&mut brush);

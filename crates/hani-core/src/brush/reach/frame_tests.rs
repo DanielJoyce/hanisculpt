@@ -368,74 +368,41 @@ fn frames_table() {
     }
 }
 
-/// The plane under a big brush's box, gently waved, at a voxel of one.
-fn waved_plane(radius: f32) -> (Volume, Vec3) {
-    let mut volume = Volume::new(1.0);
-    let top = Vec3::new(64.3, 64.6, 64.1);
-    let reach = Vec3::new(radius + 30.0, 6.0, radius + 30.0);
-    let (lo, hi) = volume.voxel_bounds(top - reach, top + reach);
-    volume.edit_voxels(lo, hi, |_, p, _| {
-        (p.y - top.y - 2.0 * (p.x / 9.0).sin()).clamp(INSIDE, OUTSIDE)
-    });
-    volume.take_dirty(&mut Vec::new());
-    (volume, top)
-}
-
-/// The cells of the copy a stamp of a brush of `radius` voxels at `gain`
-/// makes over the plane's top.
-fn cells_of(volume: &Volume, top: Vec3, radius: f32, gain: f32) -> (i32, usize) {
-    let sigma = reach_voxels(gain, radius);
-    let foot = IVec3::splat(NARROW_BAND as i32 + 2);
-    let (lo, hi) = volume.voxel_bounds(top - Vec3::splat(radius), top + Vec3::splat(radius));
-    let plan = Plan::new(top.round().as_ivec3(), lo - foot, hi + foot, sigma, radius);
-    (plan.step, plan.count)
-}
-
-/// A light touch of a big brush makes a copy no finer than its radius
-/// wants: a brush of 100 voxels at 0.08 made 1,937,500 cells, 110 times
-/// what it makes at 0.8, and every pen's stroke ramps through such a touch
-/// at its start and its end (the review of pull request 250). Now within
-/// six times, at every pressure where it reaches.
+/// A copy does not outlive its stroke: every click of Smooth on one place
+/// takes something. Served by the last click's copy, a click found the
+/// surface where that copy put it and moved nothing, four clicks in five
+/// (0.292, 0.001, 0, 0, 0, 0.280 voxels: the review of pull request 273).
+/// Now 0.292, 0.217, 0.177, 0.151, 0.145 and 0.136 (measured): less each
+/// time, as the place flattens.
 #[test]
-fn a_light_touch_of_a_big_brush_makes_a_coarse_copy() {
-    let (volume, top) = waved_plane(100.0);
-    let (_, full) = cells_of(&volume, top, 100.0, 0.8);
-    for gain in [0.4_f32, 0.2, 0.1, 0.08, 0.06, 0.045, 0.035] {
-        let (step, count) = cells_of(&volume, top, 100.0, gain);
-        assert!(count <= 6 * full, "at {gain}: {count} cells of {step} voxels, {full} at 0.8");
-    }
-}
-
-/// Not a test: what one copy costs a brush of 100 voxels as the pressure
-/// falls, the review's table. `cargo test --release -p hani-core --lib
-/// light_pressure_table -- --ignored --nocapture`.
-#[test]
-#[ignore]
-fn light_pressure_table() {
-    let radius = 100.0_f32;
-    let (volume, top) = waved_plane(radius);
-    eprintln!("| gain | reach voxels | cell voxels | cells | ms a copy, least of 3 | MB |");
-    for gain in [0.8_f32, 0.4, 0.2, 0.1, 0.08, 0.06, 0.045, 0.035] {
-        let sigma = reach_voxels(gain, radius);
-        let (step, count) = cells_of(&volume, top, radius, gain);
-        let (mut least, mut bytes) = (f64::INFINITY, 0);
-        for _ in 0..3 {
-            let mut scratch = ReachScratch::default();
-            let started = std::time::Instant::now();
-            let _ = Further::of(&volume, top, radius, gain, 1.0, &mut scratch);
-            least = least.min(started.elapsed().as_secs_f64() * 1000.0);
-            bytes = (scratch.means.capacity()
-                + scratch.once.capacity()
-                + scratch.twice.capacity()
-                + scratch.spare_once.capacity()
-                + scratch.spare_twice.capacity())
-                * 4
-                + scratch.packed.capacity() * 16;
+fn every_click_on_one_place_smooths() {
+    for frames in [false, true] {
+        let (mut volume, centre) = ball(40.0, None);
+        let brush = smooth(15.0, 1.0);
+        let mut scratch = BrushScratch::new();
+        scratch.smooth_by_frames(frames);
+        let mut was = out_along(&volume, centre, Vec3::Y);
+        let mut takes = Vec::new();
+        for _ in 0..6 {
+            volume.begin_stroke();
+            let point = centre + Vec3::Y * was;
+            brush.apply(
+                &mut volume,
+                &Stamp::new(point, Vec3::Y, BrushDirection::Add),
+                &mut scratch,
+            );
+            scratch.finish_frame(&mut volume);
+            drop(volume.end_stroke());
+            let now = out_along(&volume, centre, Vec3::Y);
+            takes.push(was - now);
+            was = now;
         }
-        eprintln!(
-            "| {gain} | {sigma:.2} | {step} | {count} | {least:.1} | {:.1} |",
-            bytes as f64 / 1.0e6
-        );
+        for (click, take) in takes.iter().enumerate() {
+            assert!(
+                *take > 0.25 * takes[0] && takes[0] > 0.1,
+                "frames {frames}: click {click} took {take}, of {takes:?}"
+            );
+        }
     }
 }
 

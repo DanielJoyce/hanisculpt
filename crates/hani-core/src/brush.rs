@@ -1471,8 +1471,8 @@ impl Brush {
             volume.voxel_bounds(stamp.centre - read_extent, stamp.centre + read_extent);
 
         // Smooth reaches further than its six neighbours, the further the
-        // bigger and the stronger the brush. Made ready from the field before
-        // the stamp, as the snapshot is. See `brush/reach.rs`.
+        // bigger the brush, whatever its strength. Made ready from the field
+        // before the stamp, as the snapshot is. See `brush/reach.rs`.
         let further = match self.kind {
             // Or, where the caller ends its frames, the old stamp, kept for
             // its wider move at the frame's end: every stamp of a frame but
@@ -1510,10 +1510,7 @@ impl Brush {
 
         // Only the resampling brushes need the copy. See `reads_the_field`.
         if self.reads_the_field() {
-            // Further out where Smooth reaches further: its wider move reads
-            // behind the surface. See `reach::READS_PAST`.
-            let past = IVec3::splat(if further.is_some() { reach::READS_PAST } else { 0 });
-            volume.snapshot(read_lo - past, read_hi + past, &mut scratch.region);
+            volume.snapshot(read_lo, read_hi, &mut scratch.region);
         }
         let region = &scratch.region;
 
