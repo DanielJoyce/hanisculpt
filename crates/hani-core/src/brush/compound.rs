@@ -582,11 +582,7 @@ impl Compound {
         };
         let further = further.as_ref();
         if reads {
-            // Further out where the smoothing reaches further: see
-            // `reach::READS_PAST`.
-            let past =
-                glam::IVec3::splat(if further.is_some() { super::reach::READS_PAST } else { 0 });
-            volume.snapshot(read_lo - past, read_hi + past, &mut scratch.region);
+            volume.snapshot(read_lo, read_hi, &mut scratch.region);
         }
         let region = &scratch.region;
 

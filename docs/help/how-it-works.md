@@ -32,16 +32,18 @@ changes the numbers in the voxels under it:
   value from a little further in.
 - **Inflate** and **Deflate** shift every value up or down, so the surface
   swells or shrinks along its own normals.
-- **Smooth** blends each value toward its neighbours, and, the bigger and
-  stronger the brush, toward a smoothed copy of the surface reaching further
-  than its neighbours: at full strength a pass or two takes away a form about
-  a third of the brush's width, and a gentle or a small brush is as gentle as
-  it was. It rounds a ball off far less than it takes away a bump on it.
-  More strength, or a harder press of the pen, never smooths less. What
-  reaches further does not thin a flat wall under about nine voxels through
-  (a cloak), and does take away a horn, a rod or an edge that thin, as it
-  takes a ridge. A big brush pressed very lightly (a strength times pressure
-  under about a tenth) only blends.
+- **Smooth** blends each value toward its neighbours, and, for a brush of
+  about eight voxels' radius or more (2 mm on a voxel of 0.25 mm), toward a
+  blurred copy of the surface that reaches a quarter of the brush's radius.
+  Sharp edges and fine details under it go, the smallest first: at full
+  strength a pass or two takes away a form about a third of the brush's
+  width. The brush's size says how far the smoothing looks. The strength,
+  and how hard the pen is pressed, say how much of it each stamp lays, and
+  never how far. It is a blur, and it rounds whatever is under it: a ball
+  comes in a little with every pass, and a wall thinner than about half the
+  brush's radius wears through in a pass or a few, as a ridge goes, where
+  one two thirds of the radius thick hardly moves: thin things want a small
+  brush. A brush under about eight voxels only blends.
   Shift, and a pen's button set to *Smooth while held*, smooth just as the
   brush does, at the Smooth brush's strength and the radius of the brush
   in hand.

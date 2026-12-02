@@ -2002,6 +2002,44 @@ new readings is most of it. For issue 262.
 and 30 at 0.4 and 0.8, where round five's binary beside it gave 0.44,
 1.40, 1.00, 1.44 and 1.27.
 
+#### Round seven (2026-12-01): one blur, and a reach that does not go with the strength
+
+Asked for by the maintainer after trying round six: "Smooth is smooth.
+Sharp edges and fine details go away. Strength should not affect area.
+Take what's there, remove special cases the sub agents were trying to do
+and commit that." `docs/STUDIO-PLAN.md` 19.9 says what went. For the cost:
+one blur where there were two; no reading of the large form's rounding
+out of the copy; no reads behind the surface and across it for a wall, a
+voxel at a time, and no larger snapshot for them; and a copy's reach is
+the brush's whatever the pen's pressure, so one copy serves the stamps
+after it where a pen pressing harder and softer had wanted another.
+
+`what_a_stroke_costs`, round six (`8093a1b`, in its own tree) and this
+tree run in turn, twice each, release, the edit phase, ms a frame. Load 4
+to 11 at the runs' starts. Draw, whose code did not change, is there to
+show how far the machine's load moved the runs.
+
+| Stroke | kind | median, round six | now | 95th, round six | now |
+|---|---|---|---|---|---|
+| The ball, 0.25 mm, 3 mm brush | Smooth | 0.661, 0.675 | 0.378, 0.382 | 4.54, 4.60 | 1.21, 1.22 |
+| | Draw | 0.237, 0.255 | 0.248, 0.235 | 0.40, 0.39 | 0.61, 0.34 |
+| 0.0625 mm, 3 mm brush | Smooth | 6.13, 5.69 | 2.95, 3.07 | 24.14, 18.57 | 5.85, 8.82 |
+| | Draw | 2.08, 2.63 | 1.95, 2.44 | 6.65, 5.32 | 6.38, 6.54 |
+| 0.0625 mm, 3 mm, 8 events a frame | Smooth | 40.08, 40.30 | 20.55, 20.89 | 64.03, 51.96 | 38.26, 38.44 |
+| | Draw | 6.49, 6.83 | 6.68, 7.78 | 14.32, 17.47 | 17.58, 16.52 |
+| 0.0625 mm, 8 mm brush | Smooth | 0.006, 0.007 | 0.006, 0.007 | 30.71, 32.07 | 15.20, 17.02 |
+| | Draw | 0.007, 0.006 | 0.007, 0.007 | 19.50, 18.53 | 19.74, 20.48 |
+
+The whole of the Smooth stroke's edits, ms: the ball 160.7 and 168.5
+against 52.2 and 56.9; 0.0625 mm with the 3 mm brush 963 and 823 against
+303 and 378; 8 events a frame 1278 and 1100 against 729 and 698; the 8 mm
+brush 948 and 929 against 529 and 541.
+
+Not measured: the whole-body press, and a studio brush with smoothing in
+it, which now makes a copy where its reach was mostly under the least.
+Eight events a frame is still over the 20 ms the maintainer accepts at
+its 95th percentile (38 ms): issue 262.
+
 ### The catch preview drawn from the mesher (2026-11-30, issue 240)
 
 The drybrush's and sponge's preview drew a square a voxel across for each
