@@ -368,6 +368,44 @@ fn frames_table() {
     }
 }
 
+/// A copy does not outlive its stroke: every click of Smooth on one place
+/// takes something. Served by the last click's copy, a click found the
+/// surface where that copy put it and moved nothing, four clicks in five
+/// (0.292, 0.001, 0, 0, 0, 0.280 voxels: the review of pull request 273).
+/// Now 0.292, 0.217, 0.177, 0.151, 0.145 and 0.136 (measured): less each
+/// time, as the place flattens.
+#[test]
+fn every_click_on_one_place_smooths() {
+    for frames in [false, true] {
+        let (mut volume, centre) = ball(40.0, None);
+        let brush = smooth(15.0, 1.0);
+        let mut scratch = BrushScratch::new();
+        scratch.smooth_by_frames(frames);
+        let mut was = out_along(&volume, centre, Vec3::Y);
+        let mut takes = Vec::new();
+        for _ in 0..6 {
+            volume.begin_stroke();
+            let point = centre + Vec3::Y * was;
+            brush.apply(
+                &mut volume,
+                &Stamp::new(point, Vec3::Y, BrushDirection::Add),
+                &mut scratch,
+            );
+            scratch.finish_frame(&mut volume);
+            drop(volume.end_stroke());
+            let now = out_along(&volume, centre, Vec3::Y);
+            takes.push(was - now);
+            was = now;
+        }
+        for (click, take) in takes.iter().enumerate() {
+            assert!(
+                *take > 0.25 * takes[0] && takes[0] > 0.1,
+                "frames {frames}: click {click} took {take}, of {takes:?}"
+            );
+        }
+    }
+}
+
 /// A ball of `radius` voxels at a voxel of 0.25 mm with a bump `across`
 /// voxels wide on its top, as `examples/smooth_reach.rs` makes one.
 fn quarter_ball(radius: f32, across: Option<f32>) -> (Volume, Vec3) {

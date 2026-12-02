@@ -4912,3 +4912,38 @@ frames from 0.1 to 0.25, the mirror twins from 0.06 to 0.12.
 - The residue a press leaves, and the button's strength not kept: as
   they were.
 - Not seen on a screen.
+
+**From the review of pull request 273** (one reviewer, its probes in
+`hani-core` alone). Held: `write_four` against `write` on 325,868 voxels
+of rough fields, none differing to the bit; 96 stamps on one place at 0.7
+and 1.0 on a plane, a ball, an edge, a corner and plates, roughness
+falling or holding; a change of radius and another body between, to the
+bit a fresh scratch's; nothing outside a ball or under the mask by
+frames; every read inside its snapshot. Mended:
+
+- **A copy outlived its stroke.** Clicks of a brush of 15 on one place of
+  a ball of 40 at full strength took 0.292, 0.001, 0, 0, 0 and 0.280
+  voxels: a click served by the last click's copy found the surface where
+  that copy put it. A copy is of the stroke the body has open now
+  (`Volume::strokes_begun`, `ReachScratch::of_this_stroke`): 0.292, 0.217,
+  0.177, 0.151, 0.145, 0.136 (`every_click_on_one_place_smooths`).
+- Four comments that said what the code no longer does.
+
+Not mended, and said here:
+
+- **The band at a sharp edge or corner under a stroke at 0.4.** A cube's
+  corner under three passes of a brush of 24 by frames: 291 of 2,807
+  voxels near the surface with a gradient off one by more than 0.3, the
+  flattest 0.36, where round six left none; a cube's edge after six
+  passes 189 of 2,724 and growing. At full strength it is the other way
+  (none, round six 360), and a ball is clean. The stroke at 0.4 takes the
+  corner down 7.4 voxels where round six took 3.2, about what round six
+  took at full strength, so some of this is how much is moved; the cause
+  is not found. The surface is where it should be; the distances beside
+  it are short, which is what a later Inflate or Draw reads. Issue 271,
+  whose redistance after a stroke would mend it whatever the cause.
+- **A kept stamp is not the one blend toward one target.** It is the six
+  neighbours' blend, and the frame's end moves what the blends left. Both
+  settle; they leave a rough surface differently rough (0.030 stamp by
+  stamp and 0.0068 as one frame on a noisy plane). `reach/frame.rs` says
+  so now.

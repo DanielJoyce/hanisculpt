@@ -36,7 +36,19 @@
 //! stamp's write visits only the band through the volume's settled lines.
 //! What it gains is that it goes across the cores (`docs/PERFORMANCE.md`).
 //!
-//! # Why it is the same move
+//! # Why it is near enough the same move
+//!
+//! Not the same law to the letter. A stamp made whole (`Further::write`)
+//! is one blend toward one target, the copy's surface read below the voxel
+//! as the mean of its neighbours leaves it. A kept stamp is the six
+//! neighbours' blend by itself, and the frame's end then moves the field
+//! those blends left toward the copy's surface, read below each voxel as
+//! it then is: the blend first and the move after, where the stamp makes
+//! both at once. Both settle (a plane under 60 stamps by frames moves
+//! 0.007 to 0.013 voxels at strengths up to 1), and they leave a rough
+//! surface differently rough: on a noisy plane four stamps of a brush of
+//! 16 at 0.5 left roughness of 0.030 stamp by stamp and 0.0068 as one
+//! frame (the review of pull request 273).
 //!
 //! A stamp moves the surface at a voxel `f d` toward the copy's, where `f`
 //! is its weight there and `d` how far the copy's surface is from it. A
@@ -214,6 +226,13 @@ impl Frame {
     fn forget(&mut self) {
         self.groups.clear();
     }
+
+    /// Another stroke: where the last one's frames ended says nothing of
+    /// which way this one goes.
+    pub(super) fn begins_a_stroke(&mut self) {
+        self.last.clear();
+        self.last_stamps = 0;
+    }
 }
 
 impl ReachScratch {
@@ -237,6 +256,7 @@ impl ReachScratch {
         // A stamp of the frame, whose blend the copy and the kept stamps
         // outlive, whether it reaches or not.
         self.smoothing = true;
+        self.of_this_stroke(volume);
         let voxel_size = volume.voxel_size();
         let sigma = reach_voxels(radius / voxel_size);
         let degree = coming_in(sigma);

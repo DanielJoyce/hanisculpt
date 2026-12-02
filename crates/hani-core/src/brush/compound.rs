@@ -566,8 +566,9 @@ impl Compound {
         let (lo, hi) = volume.voxel_bounds(centre - extent, centre + extent);
         let read_extent = extent + Vec3::splat(reach);
         let (read_lo, read_hi) = volume.voxel_bounds(centre - read_extent, centre + read_extent);
-        // A brush that smooths reaches further as a Smooth stamp does, by
-        // its amount of smoothing. See `brush/reach.rs`.
+        // A brush that smooths reaches further as a Smooth stamp does, as
+        // far as its size says, and lays its amount of smoothing of it. See
+        // `brush/reach.rs`.
         let further = if SMOOTHS {
             super::reach::Further::of(
                 volume,

@@ -89,10 +89,14 @@
 //! would leave the surface in the right place and a band that no longer
 //! holds distances. So the blurred copy is read only at the surface. For
 //! each voxel, the point of the surface below it is the voxel moved along
-//! the field's normal by its own distance, and there the blur's value over
-//! its gradient is how far the blurred surface lies from the one there now.
-//! Every voxel along one normal moves by the same amount, as an inflate
-//! moves them, and the band stays a distance field.
+//! the field's normal by the distance it holds once blended (the mean of
+//! its six neighbours, in a stamp's own write; its own, at a frame's end,
+//! where the blends have been made), and there the blur's value over its
+//! gradient is how far the blurred surface lies from the one there now.
+//! Voxels along one normal of a smooth surface move by the same amount, as
+//! an inflate moves them, and the band stays a distance field there. Not
+//! where the surface has a sharp edge or a corner under the stroke: see
+//! what is not done in `docs/STUDIO-PLAN.md` 19.9.
 //!
 //! The move is at most what a stamp may move the surface
 //! ([`super::MAX_STAMP_VOXELS`], less for a small brush), weighted by the
@@ -215,6 +219,9 @@ pub(crate) struct ReachScratch {
     kept: Option<Kept>,
     /// Where the last stamp was, in voxels, and of which body.
     last: Option<(usize, Vec3)>,
+    /// The body and the stroke on it the copies and the last stamp are of:
+    /// see [`ReachScratch::of_this_stroke`].
+    stroke: (usize, u64),
     /// The body and its count of writes after the last stamp of Smooth: where
     /// the field is still that, the stamps since are one run, and the way the
     /// last went is the way the next goes.
@@ -311,6 +318,25 @@ impl ReachScratch {
             next.written = generation;
         }
         self.frame.stamped(volume);
+    }
+
+    /// Forget what was kept for another stroke. A copy serves the stamps
+    /// after the one it was made for, and a stamp moves the surface toward
+    /// the copy's: so the next stroke over the same place, served by the
+    /// last stroke's copy, found the surface already there and moved
+    /// nothing. Clicks of a brush of 15 voxels on a ball of 40 at full
+    /// strength took 0.292, 0.001, 0, 0, 0 and 0.280 voxels (the review of
+    /// pull request 273). A stroke is one the body has opened
+    /// ([`Volume::begin_stroke`]); stamps laid with none open are one run.
+    pub(crate) fn of_this_stroke(&mut self, volume: &Volume) {
+        let stroke = (volume as *const Volume as usize, volume.strokes_begun());
+        if self.stroke != stroke {
+            self.stroke = stroke;
+            self.kept = None;
+            self.next = None;
+            self.last = None;
+            self.frame.begins_a_stroke();
+        }
     }
 
     /// Whether nothing but Smooth's stamps has written `volume` since the
@@ -605,6 +631,7 @@ impl Further<'_> {
         if degree <= 0.0 || gain <= 0.0 || gain.is_nan() {
             return None;
         }
+        scratch.of_this_stroke(volume);
         let extent = Vec3::splat(radius);
         let (lo, hi) = volume.voxel_bounds(centre - extent, centre + extent);
         let body = volume as *const Volume as usize;

@@ -1471,8 +1471,8 @@ impl Brush {
             volume.voxel_bounds(stamp.centre - read_extent, stamp.centre + read_extent);
 
         // Smooth reaches further than its six neighbours, the further the
-        // bigger and the stronger the brush. Made ready from the field before
-        // the stamp, as the snapshot is. See `brush/reach.rs`.
+        // bigger the brush, whatever its strength. Made ready from the field
+        // before the stamp, as the snapshot is. See `brush/reach.rs`.
         let further = match self.kind {
             // Or, where the caller ends its frames, the old stamp, kept for
             // its wider move at the frame's end: every stamp of a frame but
