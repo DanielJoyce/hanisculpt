@@ -237,8 +237,10 @@ fn stroked(preset: &Preset) -> Volume {
             1.0,
             false,
         );
+        // A picture's stamp is far under the largest a stamp may be, and
+        // one that were not would leave the bare ground.
         if let Some(stamp) = stamp {
-            join.stamp(&mut volume, &stamp);
+            let _ = join.stamp(&mut volume, &stamp);
         }
         drop(volume.end_stroke());
         return volume;

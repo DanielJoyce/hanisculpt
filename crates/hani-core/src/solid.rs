@@ -18,6 +18,9 @@
 //!   so that a shape being dragged out can be set again and again without
 //!   the tries piling up, and the runs of a cable meet without a bulge.
 //! * [`body`] builds solids into a body of their own.
+//! * [`lifted`] is what a stroke added to a body, as a body of its own:
+//!   what a map stamped becomes when it is not left in the body it was
+//!   stamped on (`solid/lifted.rs`).
 //!
 //! # Joined to the body as it was, and to each other plainly
 //!
@@ -49,10 +52,12 @@ use crate::mask::PROTECTED;
 use crate::region::FieldRegion;
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
+mod lifted;
 mod relief;
 mod wide;
 
-pub use relief::{BuiltInMap, Draped, Heights, MAX_MAP_SIZE, MapError, Relief, VectorMap};
+pub use lifted::{Lift, lifted};
+pub use relief::{BuiltInMap, Draped, Heights, MAX_MAP_SIZE, MapError, Relief, TooBig, VectorMap};
 
 /// The widest a soft join may be, in voxels. See the module documentation.
 pub const MOST_BLEND: f32 = 8.0;

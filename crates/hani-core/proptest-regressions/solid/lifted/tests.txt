@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f60d9da72e017e4f9ad245a47498dd6693c60a1d2d09590f06efa12ad9417a82 # shrinks to bumps = [Bump { at: (0.0, 0.0), wide: 0.12, high: 0.06, lean: (0.0, 0.0) }], rim = -0.15479329, out = (0.0, 0.25, 0.0), toward = (0.0, 0.0, 0.0), half = 12.0, twin = false, turned = false, taken = true
+cc c7153ba477481516fa9dbbe1199039529c8824afe9b8551ca98da37750fe0619 # shrinks to bumps = [Bump { at: (0.0, 0.14244318), wide: 0.23257145, high: -0.31899694, lean: (0.24868634, 0.0) }], rim = 0.1342303, out = (0.0, 0.69382197, -0.2649837), toward = (0.0, 0.0, 0.97381574), half = 12.0, twin = false, turned = true, taken = false

@@ -23,6 +23,20 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: displacement brushes dragged large, and the square base under one set down as a part
+
+A Stud, a Horn or any other displacement brush dragged out very large closed
+the application. It now stays at the largest size it can be set down at as
+you go on dragging, and the status line says *At its largest*. A picture
+stamp, such as a rivet, dragged out too large used to vanish; it stays at
+its largest too.
+
+In Transform, where a displacement brush sets down a part of its own, the
+part came with a square base under it. It is now what the brush adds to the
+surface you dragged it on and nothing else, with that surface's curve for
+its underside. Held with Ctrl or Alt it is what the brush takes away, as a
+part to cut with. What a brush lowers is not in the part it adds.
+
 ### Changed: varnish, metallics and chrome look like what they are
 
 The viewport is now lit by lights, and a finish is a surface rather than one

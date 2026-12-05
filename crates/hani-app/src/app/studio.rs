@@ -182,6 +182,9 @@ pub(super) struct StudioState {
     /// the point on the surface and the surface's normal there.
     gesture: StampGesture,
     press: Option<(Vec3, Vec3)>,
+    /// Whether the stamp being dragged out is held at the largest it can
+    /// be pressed at, the drag having gone on past it. See `stamp_to`.
+    held: bool,
     /// How far apart stamps are laid along a drag, in stamp widths, or
     /// nothing for one stamp sized by the drag.
     pub stamp_along: f32,
@@ -222,6 +225,7 @@ impl Default for StudioState {
             stamp_height: 0.35,
             gesture: StampGesture::new(),
             press: None,
+            held: false,
             stamp_along: 0.0,
             trail: None,
             presets: Presets::default(),
@@ -809,6 +813,10 @@ impl Hani {
     /// a face seen at a slant is not squashed. The top of the image points
     /// along the drag. The inverted direction engraves.
     pub(super) fn stamp_to(&mut self, pixel: Vec2, direction: BrushDirection, start: bool) {
+        // A new gesture is held at nothing yet, a row's as well.
+        if start {
+            self.studio.held = false;
+        }
         if self.studio.stamp_along > 0.0 {
             self.stamp_along(pixel, direction, start);
             return;
@@ -845,7 +853,19 @@ impl Hani {
             return;
         }
         let drag = origin + ray * ((centre - origin).dot(normal) / facing) - centre;
-        let radius = drag.length();
+        // **Held at the largest a stamp may be**, as the drag goes on past
+        // it, and the status line says so. Past that the core refuses the
+        // stamp whole and puts the field back, so the stamp was taken away
+        // and nothing said why: the refusal's own words went to a status
+        // line the stamp's prompt covers. The maintainer, issue 277: "if I
+        // draw out the rivet too large ... it doesn't crash but disappears
+        // instead."
+        let largest = hani_core::brush::stamp::largest_radius(
+            self.doc.voxel_size(),
+            self.studio.stamp_height,
+        );
+        self.studio.held = drag.length() > largest;
+        let radius = drag.length().min(largest);
         let placement = Placement {
             centre,
             normal,
@@ -1755,6 +1775,13 @@ impl Hani {
     /// What a drag does with the stamp in hand, for the status bar. See
     /// `app/cards.rs`.
     pub(super) fn stamp_prompt(&self) -> Option<&'static str> {
+        // A stamp dragged out past the largest it can be pressed at, while
+        // the drag that holds it there is on: not after it, and not under
+        // a drag that turns the view. See `stamp_to`.
+        let stamping = matches!(self.drag.map(|drag| drag.kind), Some(super::DragKind::Sculpt(_)));
+        if self.studio.stamp_on && self.studio.held && stamping {
+            return Some(super::adding::AT_ITS_LARGEST);
+        }
         self.studio.stamp_on.then_some(if self.studio.stamp_along > 0.0 {
             "Drag to lay a row, each the brush's size"
         } else {
@@ -2277,6 +2304,50 @@ mod tests {
         let pressed_only = stamped(&[], |_| {});
         assert_eq!(moved_voxels(&pressed_only), 0);
         assert!(!pressed_only.unsaved, "a press that stamped nothing dirtied the document");
+    }
+
+    /// A picture stamp dragged out past the largest it can be pressed at
+    /// stays at its largest as the drag goes on, at any height, and the
+    /// status line says so (issue 277). The maintainer: "if I draw out the
+    /// rivet too large on the sculpt insert brush it doesn't crash but
+    /// disappears instead." It was refused whole and the field put back.
+    #[test]
+    fn a_stamp_dragged_past_its_largest_stays_at_its_largest() {
+        for height in [*HEIGHT_RANGE.start(), 0.35, *HEIGHT_RANGE.end()] {
+            let tall = |app: &mut Hani| {
+                update(app, Message::Studio(StudioMessage::StampHeightChanged(height)))
+            };
+            let mut app = app();
+            update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
+            tall(&mut app);
+            press(&mut app);
+            drag_by(&mut app, 40.0);
+            assert_ne!(app.stamp_prompt(), Some(super::super::adding::AT_ITS_LARGEST));
+            let small = moved_voxels(&app);
+            assert!(small > 200, "height {height}: a stamp moved only {small} voxels");
+            drag_by(&mut app, 3000.0);
+            let far = moved_voxels(&app);
+            eprintln!("height {height}: {small} voxels moved at 40 pixels, {far} at 3000");
+            assert!(far > small * 4, "height {height}: dragged far, {far} voxels moved");
+            assert_eq!(
+                app.stamp_prompt(),
+                Some(super::super::adding::AT_ITS_LARGEST),
+                "height {height}: nothing says it is at its largest"
+            );
+            // Further still it is the same stamp, but for the pointer's own
+            // reading (a stamp this size moves the view a little, as
+            // `a_stamp_drag_presses_the_image_in_at_the_size_of_the_drag`
+            // says), and let go it stays.
+            drag_by(&mut app, 6000.0);
+            let further = moved_voxels(&app);
+            assert!(
+                further.abs_diff(far) * 50 < far,
+                "height {height}: {far} voxels moved, and {further} as the drag went on"
+            );
+            release(&mut app);
+            assert_eq!(moved_voxels(&app), further, "height {height}: the release lost it");
+            assert_ne!(app.stamp_prompt(), Some(super::super::adding::AT_ITS_LARGEST));
+        }
     }
 
     /// Each built-in is its own shape on the model, and a picture is a
