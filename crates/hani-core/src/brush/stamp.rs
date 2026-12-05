@@ -86,7 +86,9 @@ use crate::volume::{BrickVerdict, Volume};
 ///
 /// A copy is a cube of this side, four bytes a voxel, and there is one for
 /// each mirror: 320 is 131 MB at worst for one. A stamp wanting more than
-/// that is a mistake in the drag, and is refused with the field put back.
+/// that is refused with the field put back, which takes the stamp away:
+/// what sizes a stamp by a drag holds it at [`largest_radius`], so that it
+/// is not.
 pub const MAX_STAMP_SIDE: i32 = 320;
 
 /// How much bigger than it needs a copy is taken, so that a drag growing a
@@ -235,13 +237,9 @@ impl StampGesture {
             .chain(flips[..mirrors].iter().map(|flip| frame.flipped(*flip)))
             .collect();
 
-        // How far the stamp reaches from its centre. Across, to the corner
-        // of its square. Along the normal, up to the top of the stamp and
-        // its band, and down to where `near` reaches nothing: a band, an
-        // engraving's depth, and the fade.
         let lift = placement.height.abs();
         let band = (NARROW_BAND + 1.0) * voxel_size;
-        let reach = placement.radius * std::f32::consts::SQRT_2 + band + 3.0 * lift + voxel_size;
+        let reach = reach_of(placement.radius, lift, voxel_size);
         let boxes: Vec<(IVec3, IVec3)> = frames
             .iter()
             .map(|frame| {
@@ -264,41 +262,16 @@ impl StampGesture {
             // Back to the surface as it was, and copy it again, larger.
             self.put_back(volume);
             self.count = 0;
-            let grown = reach * GROWTH;
-            let grown_boxes: Vec<(IVec3, IVec3)> = frames
-                .iter()
-                .map(|frame| {
-                    volume.voxel_bounds(
-                        frame.centre - Vec3::splat(grown),
-                        frame.centre + Vec3::splat(grown),
-                    )
-                })
-                .collect();
-            // The whole stamp is refused if any copy is, and the smallest
-            // box that would do is the one judged: the growth is a
-            // convenience and must not be what makes a stamp too big.
-            if boxes.iter().any(|(lo, hi)| (*hi - *lo + IVec3::ONE).max_element() > MAX_STAMP_SIDE)
-            {
-                return Err(StampError::TooBig);
-            }
+            let centres: Vec<Vec3> = frames.iter().map(|frame| frame.centre).collect();
+            let locks = Locks::of(volume, &centres, &boxes, reach, lift)?;
             while self.twins.len() < frames.len() {
                 self.twins.push(Twin::default());
             }
-            // A read lands up to the height away along the normal, and the
-            // trilinear tap one voxel past that. Padded for a taller stamp
-            // than this one, for the reason the box is grown.
-            self.lift_covered = lift * GROWTH;
-            let pad = IVec3::splat((self.lift_covered / voxel_size).ceil() as i32 + 2);
-            for ((twin, (needed_lo, needed_hi)), (grown_lo, grown_hi)) in
-                self.twins.iter_mut().zip(&boxes).zip(&grown_boxes)
-            {
-                // The grown box where it fits, the needed one where the
-                // growth would take it past the limit.
-                let fits = (*grown_hi - *grown_lo + IVec3::ONE).max_element() <= MAX_STAMP_SIDE;
-                let (lo, hi) = if fits { (*grown_lo, *grown_hi) } else { (*needed_lo, *needed_hi) };
-                twin.lo = lo;
-                twin.hi = hi;
-                volume.snapshot(lo - pad, hi + pad, &mut twin.locked);
+            self.lift_covered = locks.lift_covered;
+            for (twin, (lo, hi)) in self.twins.iter_mut().zip(&locks.boxes) {
+                twin.lo = *lo;
+                twin.hi = *hi;
+                volume.snapshot(*lo - locks.pad, *hi + locks.pad, &mut twin.locked);
             }
             self.count = frames.len();
         }
@@ -356,6 +329,117 @@ impl StampGesture {
     }
 }
 
+/// How far a stamp `radius` from its middle to its edge and `lift` high
+/// reaches from its centre, in world units. Across, to the corner of its
+/// square. Along the normal, up to the top of the stamp and its band, and
+/// down to where [`near`] reaches nothing: a band, an engraving's depth,
+/// and the fade.
+fn reach_of(radius: f32, lift: f32, voxel_size: f32) -> f32 {
+    let band = (NARROW_BAND + 1.0) * voxel_size;
+    radius * std::f32::consts::SQRT_2 + band + 3.0 * lift + voxel_size
+}
+
+/// What a stamp's copies of the field are to cover: a box for each twin,
+/// how far past its box each copy goes, and the tallest stamp those copies
+/// serve.
+struct Locks {
+    boxes: Vec<(IVec3, IVec3)>,
+    pad: IVec3,
+    lift_covered: f32,
+}
+
+impl Locks {
+    /// The copies for a stamp that reaches `reach` from each of `centres`
+    /// and is `lift` high, `needed` being the least box each wants, or
+    /// [`StampError::TooBig`].
+    ///
+    /// **The whole stamp is refused if any copy is, and the smallest that
+    /// would do is the one judged**: the box no wider than the stamp needs
+    /// and the copy padded for this height and no taller. The room to grow
+    /// is a convenience, taken where there is room for it, and must not be
+    /// what makes a stamp too big.
+    ///
+    /// A copy is judged whole, its padding with it. The box alone was
+    /// judged, against [`MAX_STAMP_SIDE`], and the padding is a stamp's
+    /// height and a quarter more each side: a box of 317 voxels padded by
+    /// 46 is 411 a side, 69 million samples where a copy holds 67 million
+    /// ([`crate::region::MAX_SAMPLES`]), and asked for that the copy
+    /// panics. A stamp as high as it is wide, dragged out through 34.1 to
+    /// 34.9 voxels from its middle, was that stamp (arithmetic, and
+    /// `a_tall_stamp_under_the_limit_is_pressed`): found reading the
+    /// refusal for issue 277.
+    fn of(
+        volume: &Volume,
+        centres: &[Vec3],
+        needed: &[(IVec3, IVec3)],
+        reach: f32,
+        lift: f32,
+    ) -> Result<Self, StampError> {
+        let voxel_size = volume.voxel_size();
+        // A read lands up to the height away along the normal, and the
+        // trilinear tap one voxel past that.
+        let pad_for = |covered: f32| IVec3::splat((covered / voxel_size).ceil() as i32 + 2);
+        let holds = |(lo, hi): (IVec3, IVec3), pad: IVec3| {
+            let side = (hi.as_i64vec3() - lo.as_i64vec3()).max_element() + 1;
+            side <= i64::from(MAX_STAMP_SIDE)
+                && FieldRegion::holds(lo.saturating_sub(pad), hi.saturating_add(pad))
+        };
+        if !needed.iter().all(|needed| holds(*needed, pad_for(lift))) {
+            return Err(StampError::TooBig);
+        }
+        // Padded for a taller stamp than this one where that fits, for the
+        // reason the box is grown: a drag growing a pixel at a time.
+        let taller = lift * GROWTH;
+        let lift_covered =
+            if needed.iter().all(|needed| holds(*needed, pad_for(taller))) { taller } else { lift };
+        let pad = pad_for(lift_covered);
+        let grown = Vec3::splat(reach * GROWTH);
+        let boxes = centres
+            .iter()
+            .zip(needed)
+            .map(|(centre, needed)| {
+                // The grown box where it fits, the needed one where the
+                // growth would take it past a limit.
+                let wider = volume.voxel_bounds(*centre - grown, *centre + grown);
+                if holds(wider, pad) { wider } else { *needed }
+            })
+            .collect();
+        Ok(Self { boxes, pad, lift_covered })
+    }
+}
+
+/// The largest a stamp may be dragged out to: the greatest
+/// [`Placement::radius`], in world units, at which a stamp whose height is
+/// `height_share` of its radius is pressed into a body of `voxel_size`
+/// and not refused as [`StampError::TooBig`], wherever it is and whichever
+/// way it faces, in every mirror.
+///
+/// For what sizes a stamp by a drag, to hold it there as the drag goes on
+/// past it: refused, the stamp is taken away, and the maintainer saw that
+/// (issue 277): "if I draw out the rivet too large ... it doesn't crash
+/// but disappears instead."
+///
+/// Arithmetic, from what [`StampGesture::apply`] asks for, and a little
+/// under the true largest. A stamp reaches `radius * (sqrt 2 + 3 * share)`
+/// and five voxels from its middle (the corner of its square, three
+/// heights, the band and a voxel), its box is twice that and at most three
+/// voxels more for the rounding to whole voxels, and the box is to be no
+/// more than [`MAX_STAMP_SIDE`]. Its copy is the box and, each side, a
+/// height and at most four voxels more, and is to be no more than 406
+/// voxels a side, the cube of which is what a copy holds. For a share up
+/// to one and a half the box is what binds.
+pub fn largest_radius(voxel_size: f32, height_share: f32) -> f32 {
+    let share = height_share.abs();
+    let band = NARROW_BAND + 2.0;
+    let across = std::f32::consts::SQRT_2 + 3.0 * share;
+    let by_box = ((MAX_STAMP_SIDE as f32 - 3.0) * 0.5 - band) / across;
+    // The side of the largest cube a copy holds, in voxels.
+    let cube = (crate::region::MAX_SAMPLES as f64).cbrt().floor() as f32;
+    let by_copy = (cube - 3.0 - 8.0 - 2.0 * band) / (2.0 * across + 2.0 * share);
+    // A thousandth under, for the arithmetic of the placement itself.
+    by_box.min(by_copy) * voxel_size * 0.999
+}
+
 /// A stamp's own axes.
 #[derive(Debug, Clone, Copy)]
 struct Frame {
@@ -405,6 +489,7 @@ mod tests {
     use crate::brush::alpha::BuiltIn;
     use crate::mask::PROTECTED;
     use crate::testing::assert_same_field;
+    use proptest::prelude::*;
 
     const VOXEL: f32 = 0.5;
     const HALF: f32 = 12.0;
@@ -904,6 +989,110 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// A stamp as high as it is wide, a little under the largest a stamp
+    /// may be, is pressed. It took the gesture down: its box was under the
+    /// limit on a box and its copy, padded by the stamp's height and a
+    /// quarter more each side, was over what a copy holds. See
+    /// [`Locks::of`].
+    #[test]
+    fn a_tall_stamp_under_the_limit_is_pressed() {
+        let dome = Alpha::built_in(BuiltIn::Dome);
+        // 34.6 voxels from its middle to its edge, and as high.
+        let radius = 34.6 * VOXEL;
+        assert!(radius < largest_radius(VOXEL, 1.0), "the fixture is past the largest");
+        let mut volume = block();
+        let mut gesture = StampGesture::new();
+        gesture.begin();
+        let pressed = gesture.apply(
+            &mut volume,
+            &dome,
+            &on_top(0.0, 0.0, radius, radius),
+            Symmetry::OFF,
+            Vec3::ZERO,
+        );
+        gesture.end();
+        assert_eq!(pressed, Ok(()));
+        assert!(rise(&volume, 0.0, 0.0) > 5.0, "nothing was pressed");
+    }
+
+    /// The stamp as it is dragged out in the application, at each height
+    /// it can be set to and each way up: at the largest radius it is
+    /// pressed, the copy it needs is one a copy may be, and a twentieth
+    /// larger and two voxels it is refused, so the largest is the largest
+    /// to within that.
+    #[test]
+    fn the_largest_stamp_is_pressed_and_one_a_little_larger_is_not() {
+        let dome = Alpha::built_in(BuiltIn::Dome);
+        for share in [0.02, 0.35, -1.0, 1.0] {
+            let largest = largest_radius(VOXEL, share);
+            let mut volume = block();
+            let mut gesture = StampGesture::new();
+            gesture.begin();
+            let at = |radius: f32| on_top(0.3, -0.2, radius, radius * share);
+            assert_eq!(
+                gesture.apply(&mut volume, &dome, &at(largest), Symmetry::OFF, Vec3::ZERO),
+                Ok(()),
+                "a share of {share}: the largest, {largest} mm, was refused"
+            );
+            assert_eq!(
+                gesture.apply(
+                    &mut volume,
+                    &dome,
+                    &at(largest * 1.05 + 2.0 * VOXEL),
+                    Symmetry::OFF,
+                    Vec3::ZERO
+                ),
+                Err(StampError::TooBig),
+                "a share of {share}: more than the largest was pressed"
+            );
+            gesture.end();
+        }
+    }
+
+    proptest! {
+        /// Wherever a stamp is, however fine the body, however high the
+        /// stamp for its width and whichever way it is pressed, with a
+        /// mirror or without: at the largest radius its copies are ones
+        /// that can be taken, and a twentieth larger and two voxels they
+        /// are not.
+        #[test]
+        fn the_largest_radius_is_lockable_anywhere(
+            voxel_size in 0.05_f32..1.0,
+            share in -2.0_f32..2.0,
+            centre in (-80.0_f32..80.0, -80.0_f32..80.0, -80.0_f32..80.0),
+            mirrored in any::<bool>(),
+        ) {
+            let volume = Volume::new(voxel_size);
+            let centre = Vec3::from(centre);
+            let centres = if mirrored {
+                vec![centre, centre * Vec3::new(-1.0, 1.0, 1.0)]
+            } else {
+                vec![centre]
+            };
+            let locks = |radius: f32| {
+                let lift = (radius * share).abs();
+                let reach = reach_of(radius, lift, voxel_size);
+                let needed: Vec<(IVec3, IVec3)> = centres
+                    .iter()
+                    .map(|centre| {
+                        volume.voxel_bounds(*centre - Vec3::splat(reach), *centre + Vec3::splat(reach))
+                    })
+                    .collect();
+                Locks::of(&volume, &centres, &needed, reach, lift).map(|locks| {
+                    locks.boxes.iter().all(|(lo, hi)| {
+                        FieldRegion::holds(*lo - locks.pad, *hi + locks.pad)
+                    })
+                })
+            };
+            let largest = largest_radius(voxel_size, share);
+            prop_assert_eq!(locks(largest).ok(), Some(true), "the largest is {}", largest);
+            prop_assert!(
+                locks(largest * 1.05 + 2.0 * voxel_size).is_err(),
+                "past the largest, {}, a stamp is still pressed", largest
+            );
         }
     }
 }

@@ -679,7 +679,11 @@ true of it too, and what it adds is this.
   keeps them in the library with your pictures.
   Press where it goes and drag to size and turn it. It is draped on the
   surface under it, raises and digs, and leaves the model exactly as it
-  was wherever the map does nothing. Ctrl turns it inside out.
+  was wherever the map does nothing. Ctrl turns it inside out. Dragged
+  out past the largest it can be set down at, it stays at its largest
+  and the status line says so. In Transform it is a body of its own:
+  what the map adds to the surface it was dragged on, with no plate
+  under it, or with Ctrl what it takes out, as a body to cut with.
 - **A workbench.** *Try on a ball* sets your model aside and gives you a
   ball that does not matter, or a copy of the body in hand, to try a
   brush on while you change its settings. *Back to the model* puts
@@ -687,7 +691,8 @@ true of it too, and what it adds is this.
 - **Stamps and strokes.** A *Stamp* that presses one of six images or any
   picture into the surface with one drag, or lays a row of them along a
   stroke (rivets, stitches, scales), a *Lazy* stroke for long clean
-  lines, and *Size from pressure*.
+  lines, and *Size from pressure*. A stamp dragged out past the largest
+  it can be pressed at stays at its largest.
 - **Sizes on the screen.** A scale bar in the corner of the viewport, in
   round millimetres, that follows the zoom as a map's does, and
   *Measure*: click two points on the model and read the distance between

@@ -87,6 +87,7 @@ was built and what was measured.
 | Redraw on change | **Done**, 2026-11-30, issue 50 (part of #62). Taken on at the maintainer's word: "Maybe we need to take on some of the perf tickets then." Not seen on a screen: what to look for is in [`PERFORMANCE.md`](PERFORMANCE.md), "Redraw on change" | A window with nothing moving draws nothing: no frame, no interface built, no model drawn. Frames are asked for only while something moves or is owed one, and every reason is one list in the code (`app/redraw.rs`, `Hani::why_frames`): a message just handled, the first frame, a stroke or any drag, a finger down, a camera flight, Explode's parts travelling, the airbrush held, the SpaceMouse pushed or a press of it not taken, a body's picture to ask for or draw, the shape being read for paint, the crash net being written, a replay or a recording. What is kept for later (the crash net begun, the lights kept, a lit row going out, a body's picture once its geometry settles) is on a timer of the application's own; the SpaceMouse wakes the window from its reader thread; the pen on Wayland, whose news only a redraw reads, has its widget ask for a redraw every frame for half a second after the pen does something, every tenth of a second while it is still or away, and every five seconds where no tablet is listed; a tremor of the pen while it hovers is not something it does, and a stroke loses no sample. The pen read from the kernel wakes the window while Preferences shows its readout, and costs full frames while it is in range there. Measured by the coordinator on the maintainer's card: an idle window from 33 to 34% of the card and 7.1 W to 1.1% and 3.8 W, and from 19 to 26% of a core to 0.3%. A recording (`HANI_RECORD`) never idles. The frame stats readout says *idle*. Not done: the redraws the pen asks for while it is still or away, ten a second where a tablet is plugged in and one every five seconds where none is; the devices listed in Preferences are brought up to date at the next input |
 | A sampler that keeps its brick | **Done**, 2026-11-30, issue 54 (part of #62). Taken on at the maintainer's word: "Maybe we need to take on some of the perf tickets then." Measured in [`PERFORMANCE.md`](PERFORMANCE.md), "A sampler that keeps its brick" | The ring under the pointer, the pick, a body lent as an insert shape, a displacement stamp and the heights it is draped on read the field through a `Sampler` (`hani_core` `volume/sampler.rs`) that keeps the brick it last found: a read in it looks nothing up, where `sample_world` looked up eight bricks a read and `gradient_world` forty-eight. The same answers to the bit (a property test against `sample_world`, `gradient_world` and their `_before` forms, and every instrument's sum unchanged). A read is four times faster and a gradient four and a half; the ring a third of what it was (0.7 to 2 ms a ring on a 30 mm figure at 0.1 mm to 0.33 to 0.68); a pick a half to a third; a lent body set down hard one and a half to three times faster, a displacement stamp one and a half to four and a half. The import did not move by more than the machine did. Not done: a sampler kept a thread for `Lent` and `Draped` (they make one a read), the lent body copied dense for a drag, the other callers of `sample_world`; not seen on a screen, nothing looks different |
 | Ghost cells and the brush ring | **Done**, 2026-11-30, part of issue 240. Found by the maintainer: the sponge's preview "finding "ghost" cells in the octree that are apparently occupied for sampling, but produce no geometry", "missing squares which should be hit", and "the brush cursor doesn't always project to the surface"; and by the lead on a screen, the squares overlapping in zigzag rows with gaps between them on the untouched ball and standing off the horns like scales | The drybrush's and sponge's catch preview is the drawn surface itself: the mesher's own triangles under the ring, from the mesher a brick at a time, tinted by what one dab at the pointer would leave the mesh showing at each corner, falloff and opacity in. No ghost, no hole and no gap by construction, on any field and at any tilt. A fill reaches what is joined to where it was poured by drawn surface, and no longer walks across a soft join's gap (a voxel that is a corner of a cell the mesher draws through is never taken for a ghost), and on a true distance paints what is drawn exactly as it did (plates half a voxel thick, small balls, wedges and cone tips included), leaving bare only ghosts, which are drawn nowhere; on a sheet thinner than a voxel, drawn with holes, it stops at a hole wider than a voxel or so, where main's ran on. The ring is always the brush's size: on the surface where there is surface under it, and fainter and dashed on its own flat circle where there is none, with no spikes. Measured against the mesh the viewport is sent, in [`PAINT-RACK.md`](PAINT-RACK.md) ("Ghosts, holes and the ring"), with which operations leave ghosts (the soft join, Inflate) and holes (Draw, Clay, Inflate, Move, Flatten at small brushes), what the old drawing got wrong case by case, and what each reader of the surface does with them. Not done: the operations themselves are not changed (the soft join is another piece of issue 240, and the engine's redistance is for the whole body and not a stroke's region); the stamps still ask a voxel beside the surface at its step down the gradient where that step lands off it; at 0.25 mm a voxel and a 2 mm brush the preview costs 0.06 to 0.11 ms more than the squares did (0.35 to 0.40 ms, measured); the preview meshes the active body and not a folder's drawn result or a mirror's twin (as the squares did); a large brush on a fine model still costs about a tenth of a second a move on the window's thread (49 ms against main's 104 at 0.1 mm and 10 mm, the reviewer's measure), less than main's; judged on pictures rendered offscreen and not in the running application |
+| Maps held at their largest, and a map's own body without its plate | **Done**, 2026-12-04, issue 278 and the first two parts of issue 277 (its foot, mesh models dragged large, is open). Found by the maintainer: "If I do it with the stud or horn it crashes", "if I draw out the rivet too large on the sculpt insert brush it doesn't crash but disappears instead", and "Displacement brushes look nice until released, then the brush and some kind of square base is inserted as well." Section 18, "Mended, 2026-12-04". Not seen on a screen | A displacement map dragged out past what its stamp can copy stays at the largest that can be set down, in every mirror, found from the map in hand on the surface under it, and the status line says *At its largest*; it took the application down. A picture stamp does the same; it was taken away. In Transform, where an insert is a body of its own, a map released is what it added to the body it was dragged on, with a root of a voxel and a half and no plate, and with Ctrl or Alt what it took out, as the cutter (`hani_core`, `solid/lifted.rs`). Not done: what a map lowers is not in an added body, and what it raises is not in a cutter; a move of a map at its largest is a third of a second ([`PERFORMANCE.md`](PERFORMANCE.md)); a map is still stamped in Sculpt and not placed as the other inserts are |
 | Performance | **Under way**, since 2026-11-24. Not a milestone of this plan: its tickets, its measurements and what each change did are in [`PERFORMANCE.md`](PERFORMANCE.md) | Two lines of phase timings behind the Info toggle, and a stroke that can be recorded and replayed for a table of what it cost |
 
 On numbers: every figure is either **sourced** (a `file:line` in this
@@ -4307,6 +4308,168 @@ as a body of its own leaves the body in hand as it was.
 * A map cannot be made here, from a sculpt on the workbench.
 * A map's shape is built when it is first taken up, which is a pause
   of a fifth of a second.
+
+#### Mended, 2026-12-04: a map held at its largest, and a body of its own without its plate
+
+Issues 277 and 278, reported by the maintainer on the build with pull
+request 273 in it. `hani-core/src/solid/relief.rs`, `solid/lifted.rs`,
+`brush/stamp.rs`, `region.rs`; `hani-app/src/app/adding.rs`,
+`app/studio.rs`.
+
+**Three faults, each reproduced first** by the application's messages
+and pointer events, on `origin/main` (`103476f`):
+
+| | Before | After |
+|---|---|---|
+| Stud, Horn and Shingle dragged far off the model with the mirror on, in Sculpt and in Transform | Each of the six took the application down: "a field region of IVec3(886, 763, 890) would hold 601656020 samples, past the 67108864 limit" (Stud; 597 million for Horn, 494 million for Shingle) | Held at 128.8, 129.2 and 138.5 voxels from the middle, of 255.2 asked for, and the status line says so. (The tests as committed press further from the mirror plane, so that a stamp and its twin can be told apart; there they are held at 137.4, 137.8 and 147.4, and stamped on both sides) |
+| A Rivet dragged out 3000 pixels, at a height of 0.02, 0.35 and 1 | 0 voxels of the body moved: it was taken away | 67,419, 203,931 and 88,668 voxels moved: it is at its largest |
+| A map 40 voxels across released in Transform: voxels of its body further than three voxels from anywhere the map changed the surface by half a voxel | 12,289 of 14,980 (Stud), 11,996 of 13,895 (Horn), 10,675 of 14,214 (Shingle): the plate | 0 of 2,107, 0 of 1,090, 0 of 1,732 |
+
+**Why a map took the application down.** A stamp reads the body as it
+was before the stroke from a copy of the WHOLE of its box
+(`Join::stamp`), and a copy holds 64 << 20 samples and panics past it,
+on purpose (`region.rs`). The box is the map's square, wider by as much
+as the map leans, by its height, and its height takes in how far the
+surface under the square is from the square's plane, which is as much
+as half the square wherever the square runs off the edge of the model:
+it grows as the cube of the drag. The bound on a drag
+(`largest_insert_mm`, `app/placed.rs`) counts the shell of a box
+against the memory there is, 255 voxels from the middle on the opening
+ball, and knows nothing of what a copy holds.
+
+**What it does now.** In the core a stamp cannot panic on its size:
+`Join::stamp` returns a result, `TooBig` where the copy would be more
+than one holds, with the body as it was, and `Draped::fits` is the same
+question asked beforehand. In the application a map's seat is the
+largest that fits (`Hani::held`, `app/adding.rs`): the size the drag
+asks for where every mirror's stamp fits, and otherwise the size found
+by halving twelve times between nothing and that, each try a real
+measurement of the surface under the map in each mirror. Nothing in it
+is a number for a map. The maintainer, of a mend that named the three
+maps that come with the application: "But that doesn't help if a new
+map is added." So what fits turns on the map in hand, on where it is,
+on which way the drag turns it and on each mirror, and going on
+dragging the same way leaves it where it is, to a part in four
+thousand of the drag (under a quarter of a voxel, by the test). The
+status line says *At its largest: drag back in to make it smaller*
+while it is held. The stamp's box is also what a stamp can change and
+no more: it went down to the floor of the plate a body of its own was
+built on, a third of a half-width further.
+
+**A picture stamp.** Past 320 voxels a side its box is refused whole
+by the core and the field put back, which took the stamp away, and the
+refusal's words went to a status line the stamp's own prompt covers.
+The drag's radius is now held at `brush::stamp::largest_radius`, which
+is arithmetic from what `StampGesture::apply` asks for (a property test
+holds it to the refusal itself, wherever the stamp is and however fine
+the body). **And a panic the reading found**: the box was judged
+against 320 and the copy is the box padded by the stamp's height and a
+quarter more each side, so a stamp as high as it is wide, dragged
+through 34.1 to 34.9 voxels from its middle, asked for a copy of 411
+voxels a side, 69 million samples, which a copy panics on (arithmetic,
+then `a_tall_stamp_under_the_limit_is_pressed` in the core, which
+panics with exactly that count with the mend taken out; not tried in
+the application as it was). The copy is
+judged whole now, and padded for a taller stamp only where that fits.
+
+**A body of its own.** In Transform an insert is always a body of its
+own, and a map released there was `solid::body` of the map's shape as
+a solid: what is under its displaced surface down to the floor of the
+plate it was voxelised on, kept to the square. That slab is the square
+base. A map has no underside of its own: its shape is a surface moved,
+and what is under it is the body it was moved on. So a body of its own
+is now made from the two things there are while the stroke is open,
+the body as it was and the body as the drag shows it (`solid::lifted`),
+reading the bricks the stroke wrote and nothing else:
+
+* With `b` the field before and `d` the field now, in voxels, a voxel
+  is part of it only where the two DIFFER there by more than half a
+  voxel, the way round that adds; everywhere else it is empty.
+* There it holds `max(d, -b - 1.5)`: the displaced surface on top, and
+  underneath a **root** a voxel and a half under the surface as it
+  was. Without the root the underside is the body's own surface said
+  twice, and the union of the two comes to nought along the whole
+  join. With a root and no test of where the fields differ, the root is
+  a skin a voxel and a half thick over the whole of the body: the plate
+  come back thinner (counted, with the test taken out: 2,516 of 4,908
+  voxels for a Stud 40 voxels across).
+* Its side is a step, where the difference passes half a voxel, so it
+  is two voxels thick at its thinnest. A wedge thinning to nothing was
+  worked through on paper and dropped: under a voxel thick it is a
+  fringe of specks.
+* **No speck.** A piece is kept only if somewhere it stands a voxel
+  proud: it holds a voxel that was outside the body and is more than a
+  voxel inside it now. With that taken out the Shingle, 64 voxels
+  across on the tests' ball, is five pieces, four of them specks.
+* With the invert key (the map turned inside out, digging what it
+  raised) the body is what the map TOOK, the same construction with
+  both fields read inside out: the cutter that makes the change when
+  it is taken from the body.
+
+**What a map lowers is not in an added body, and what it raises is not
+in a cutter.** A body set beside another can add to it and cannot dig
+it. A map that does both, released as a body of its own, leaves its
+raised parts; the same map with the invert key leaves the cutter for
+what it then digs.
+
+**Held by.** In the core (`solid/lifted/tests.rs`), counted voxel by
+voxel for Stud, Horn and Shingle at two sizes, added and taken, and by
+a property test for maps of one to three bumps drawn at random (raised
+and dug, leaning, with a square that is or is not nought at its edge),
+anywhere on a ball, any size, with a twin in the mirror or without,
+either way out and either lift: no voxel of the body is outside what
+the drag showed; every voxel of it is one where the two bodies differ
+by more than half a voxel, so there is no voxel of a plate; every voxel
+the map raised by more than a voxel is in it, so united with the body
+it was draped on it is the body the drag showed, within a voxel,
+wherever the map raised the surface; no piece of it fails to stand a
+voxel proud; and its mesh has no open edge. For the three maps it is
+one piece. A relief nowhere a voxel high leaves a body with no brick
+in it. **For a map that is not nought at the edge of its square all of
+these hold**: its edge is a cliff the shape of the square in the body
+the drag shows (the outermost ring of a map is read as nothing), and
+the body of its own has that cliff for a side. In the application: the
+three reproductions above, a test a map and a workspace so that each
+says what it found, and a stud released in Transform with the invert
+key held, which is its socket as a body, a voxel or two proud of the
+surface it was dug from and nothing out at the rim of its square. Each
+new test was run with its mend taken out and fails; the seeds the
+property tests found then are committed.
+
+**What it costs** is in [`PERFORMANCE.md`](PERFORMANCE.md), "A map held
+at its largest": a move 64 voxels across as before, 7 to 16 ms; a move
+held at its largest 275 to 362 ms; the release in Transform a quarter
+of what it was.
+
+**Not done:**
+
+* **Not seen on a screen.** The desktop was the maintainer's while this
+  was built. What to look for: a Stud, a Horn and a Shingle dragged far
+  off the edge of the model in Sculpt, with a mirror on and off, stay
+  the size they reached and the status line says *At its largest*; a
+  Rivet the same; and in Transform, a map released and then moved away
+  with the gizmo has the body's curve for an underside and no square
+  anywhere, with a lip of two voxels round its foot.
+* **A move at the largest is a third of a second**, a mirror twice
+  that. The largest was not lowered for it. What is wanted is a coarse
+  preview while a map that size is dragged, or a stamp that reads the
+  body a slab at a time and has no box to outgrow.
+* **A map is still stamped in Sculpt**, into the body in hand, on every
+  move, and not placed as a shape is and united when done. The
+  maintainer asked whether that had been so and was reverted; it never
+  was (the first map commit dropped it), and it cannot simply be made
+  so: a map lowers as well as raises, and a union only adds.
+* Held at its largest and turned by the drag, a map's size changes a
+  little as it turns: what fits turns on how its box lies across the
+  grid. A test turns one and finds it still held and still there; how
+  it looks as it turns was not seen.
+* The lip round the foot of a body of its own, two voxels high where
+  the map's rise passes half a voxel, is a step and not a slope.
+* A map's own body reads the whole stroke, which for a map is its
+  stamps and nothing else. `solid::lifted` would lift whatever else a
+  stroke had done with them.
+* Mesh models dragged large (the foot of issue 277), and a soft join
+  or a lift for a map (issue 44).
 
 ## 19. Smooth that reaches, and Smooth all over
 

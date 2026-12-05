@@ -205,6 +205,34 @@ where the shape meets the body, one voxel unless you set it, and draws
 together shapes nearer each other than its width, touching or not: at one
 voxel, only shapes under half a voxel apart.
 
+## Displacement maps and stamps
+
+A displacement map is a brush that sets down a shape which can lean over
+itself: *Stud*, *Horn* and *Shingle* come with HaniSculpt, and *Take in a
+map…* reads an OpenEXR file. Press where it goes and drag to size and turn
+it. It is draped on the surface under it, and where the map does nothing
+the model is left exactly as it was. Ctrl or Alt turns it inside out, so
+that what it raised is dug.
+
+- **How big.** A map can be dragged out only so far: how far turns on the
+  map, on the surface under it and on the mirrors that are on. Past that it
+  stays at its largest as you go on dragging, and the status line says *At
+  its largest*. Drag back in to make it smaller. A picture pressed as a
+  stamp (a rivet, a star) is held at its largest the same way.
+- **In Sculpt** the map is part of the body it is dragged on, in one undo.
+- **In Transform** it is a body of its own: what the map *adds* to the
+  surface it was dragged on, with that surface's own curve for its
+  underside, and nothing where the map does nothing. Move it away and the
+  model under it is as it was; put it back, or join the two, and it is
+  what the drag showed. What a map *lowers* is not in that body, since a
+  body beside another can add to it and cannot dig it.
+- **In Transform with Ctrl or Alt held** it is the other half: what the
+  map takes away, as a body to cut with. What it raises is not in it. Put
+  it in a folder that combines with the model and set it to cut (see
+  Boolean groups above).
+- A relief that is nowhere a voxel high at the size you dragged leaves no
+  body: drag it out further.
+
 ## Interface size
 
 Edit, *Preferences…*, *Interface size*. *Auto* makes everything larger on a

@@ -2442,6 +2442,78 @@ is what the sampler is held to. Not seen on a screen: the rings, the pick
 and the stamps are the same to the bit by their sums, so there is nothing
 new to look at, only less time between a pointer move and its ring.
 
+### A map held at its largest, and lifted off the body (2026-12-04, issues 277 and 278)
+
+Not a change made for speed. Two faults were mended, and each changes what
+a move or a release of a displacement map costs, so both are written down:
+a map dragged out past what its stamp can copy is held at the largest that
+can be set down, where it took the application down, and a map released as
+a body of its own is what the stamp added to the body, where it was the
+map's shape built again on a square plate (`docs/STUDIO-PLAN.md`, section
+18, "Mended, 2026-12-04").
+
+**The instrument.** `what_a_move_of_a_map_costs` (`hani-app`,
+`app/adding.rs`, beside `what_a_move_of_an_insert_costs`), run by hand:
+
+```bash
+cargo test --release -p hani-app -- --ignored what_a_move_of_a_map_costs --nocapture
+```
+
+Each of the three maps that come with the application, pressed in the
+middle of the opening ball (30 mm, 0.25 mm voxels) with no mirror, dragged
+to 64 voxels across and dragged far off the model, in Sculpt and in
+Transform: the mean of six moves by the application's own messages
+(the stamp, the surface under it, the remesh), how much of a move is
+measuring the surface under the map and finding the largest that fits, and
+the release.
+
+**Measured** in release on the maintainer's i7-10850H (12 threads), the
+build of this branch twice and `origin/main` (`103476f`) with the same
+test twice, in turn, **with a load average of 3 to 4.5 as each run began**
+(`uptime`; some of it the build that had just made the test), so each
+figure is the range of the runs and is for comparing with the one beside
+it:
+
+| | Before | After |
+|---|---|---|
+| A move, 64 voxels across, the three maps, Sculpt and Transform | 6.4 to 19.1 ms | 6.8 to 16.1 ms |
+| Of it, the surface under the map and whether it fits | not timed apart | 0.2 to 0.5 ms |
+| The release in Sculpt, 64 voxels across | 0.2 to 0.8 ms | 0.3 to 0.8 ms |
+| The release in Transform, 64 voxels across | 16.8 to 39.1 ms | 4.0 to 9.4 ms |
+| A move dragged far off the model | the application went down | 275 to 362 ms, held at 280 (Stud), 281 (Horn) and 301 (Shingle) voxels across |
+| Of it, finding the largest that fits | | 25 to 45 ms |
+| The release in Sculpt, held at its largest | | 0.4 to 2.7 ms |
+| The release in Transform, held at its largest | | 28 to 64 ms |
+
+What it says:
+
+- **A move at an ordinary size costs what it did.** The stamp's box is a
+  little smaller than it was (it went down to the floor of the plate a
+  body of its own used to be built on, a third of a half-width further
+  than a stamp can change anything), and the question whether it fits is
+  a count; neither shows through the spread of the runs.
+- **A move held at its largest is a third of a second**, seventeen times
+  the 20 ms a move is meant to cost, for one stamp; a mirror doubles it.
+  Nine parts in ten of it are the stamp itself: a copy of up to 64 million
+  samples of the body as it was (256 MB), the map read at every voxel of
+  its box, and the remesh. The search for the largest size is twelve
+  measurements of the surface under the map in each mirror, a tenth of
+  the move. **The largest was not lowered for this**, by the lead's
+  ruling in the brief: it is what a copy holds, and what is wanted is a
+  coarse preview while a map this size is dragged, as a shape has
+  (`app/insert_preview.rs`), or a stamp that reads the body a slab at a
+  time as `Join::add` does and has no box to outgrow. Neither is built.
+- **The release in Transform is a quarter of what it was** at 64 voxels
+  across. It reads the bricks the stroke wrote, once, where it built the
+  map's shape and its plate again as a solid, voxel by voxel over the
+  whole of its box.
+
+**Not done.** The picture stamp (a Rivet) is not in the table: it is held
+at a radius worked out by arithmetic, which costs nothing to find, and a
+press of it at its largest (a box of up to 320 voxels a side) was not
+timed. A map at its largest with symmetry on was not timed either: each
+mirror is a stamp, so read the table's row once for each.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine

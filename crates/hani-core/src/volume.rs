@@ -2863,6 +2863,19 @@ impl Volume {
         self.recorder.is_some()
     }
 
+    /// The bricks of the field the open stroke has written, in a fixed
+    /// order, and none with no stroke open. What each was before is
+    /// [`Volume::brick_before_stroke`] of it. For what reads the whole of a
+    /// stroke's change and nothing else of the body: `solid/lifted.rs`.
+    pub(crate) fn stroke_bricks(&self) -> Vec<BrickCoord> {
+        let mut coords: Vec<BrickCoord> = self
+            .recorder
+            .as_ref()
+            .map_or_else(Vec::new, |recorder| recorder.keys().copied().collect());
+        coords.sort_unstable();
+        coords
+    }
+
     /// Heap bytes the open stroke recorder is holding, or zero when none is.
     ///
     /// **This is the transient peak, and it is not the number history budgets

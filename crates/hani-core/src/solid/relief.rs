@@ -43,15 +43,35 @@
 //! to the body's own field ([`Join::stamp`]). Where the map does nothing
 //! that difference is nothing.
 //!
-//! The shape is a [`Solid`] too, what is under its displaced surface,
-//! for a stamp that is left as a body of its own.
+//! # A body of its own
+//!
+//! A stamp left as a body of its own is not the shape on its plate. It was,
+//! and the plate came with it: "the brush and some kind of square base is
+//! inserted as well" (the maintainer, issue 278). It is what the stamp
+//! ADDED to the body, lifted off it, which is read from the stroke the
+//! stamp is part of and not from the map: `solid/lifted.rs`.
+//!
+//! # How big a stamp may be
+//!
+//! A stamp reads the body as it was before the stroke from a copy of the
+//! whole of its box, and a copy holds only so much
+//! ([`crate::region::MAX_SAMPLES`]). The box is the map's square by its
+//! height, and its height takes in how far the surface under the square is
+//! from the square's plane, which is as much as half the square wherever
+//! the square runs off the edge of the model: it grows as the cube of the
+//! drag that sizes it. So a stamp can be too big, and [`Join::stamp`] says
+//! so ([`TooBig`]) and leaves the body as it was, where it used to take
+//! the application down (issue 277). [`Draped::fits`] is the same question
+//! asked beforehand, for whatever sizes a stamp to hold it at the largest
+//! that does.
 
-use glam::{Mat3, Vec2, Vec3};
+use glam::{IVec3, Mat3, Vec2, Vec3};
 
-use super::{Join, Solid};
+use super::Join;
 use crate::brick::{BRICK_DIM, INSIDE, OUTSIDE};
 use crate::export::ExportMesh;
 use crate::mask::PROTECTED;
+use crate::region::FieldRegion;
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
 use crate::voxelise::{VoxeliseOptions, voxelise};
 
@@ -402,13 +422,6 @@ fn floor_of(low: f32) -> f32 {
     2.0 * low - 2.0 * MARGIN - 0.25
 }
 
-/// The height, under the square, above which the shape's field says
-/// whether a point is over or under the displaced surface, and below
-/// which it may be saying that the point is under the floor.
-fn waist_of(low: f32) -> f32 {
-    low - MARGIN
-}
-
 /// How far past the square the plate a shape stands on goes, in voxels
 /// of the level. The plate has a side, and within the band of it the
 /// shape's field is the distance to that side and not to the plate's
@@ -563,12 +576,24 @@ impl Heights {
     }
 }
 
-/// A map's shape set down on a surface.
+/// A stamp that was not set down: its box is more than a copy of the body
+/// may hold ([`crate::region::MAX_SAMPLES`]). The body is as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooBig;
+
+impl std::fmt::Display for TooBig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the map is too big to stamp at that size")
+    }
+}
+
+/// A map's shape set down on a surface: to [`Join::stamp`], a DISPLACEMENT
+/// of the body it is set down on, up and down ([`Draped::displaced`]).
 ///
-/// It is two things. To [`Join::stamp`] it is a DISPLACEMENT of the body
-/// it is set down on, up and down ([`Draped::displaced`]). And it is a
-/// [`Solid`], what is under its displaced surface, which is what a stamp
-/// left as a body of its own is built from.
+/// It was a [`super::Solid`] as well, what is under its displaced surface
+/// down to the plate's floor, and a stamp left as a body of its own was
+/// built from that: the map's shape on a square slab (issue 278). A body
+/// of its own is now what the stamp added, `solid/lifted.rs`.
 pub struct Draped<'a> {
     relief: &'a Relief,
     level: &'a Level,
@@ -748,44 +773,15 @@ impl<'a> Draped<'a> {
     }
 }
 
-impl Solid for Draped<'_> {
-    /// What is under the displaced surface, down to the plate's floor:
-    /// the shape itself, or turned inside out the air over it, kept to
-    /// the square.
-    fn distance(&self, point: Vec3) -> f32 {
-        let local = self.local(point);
-        let (surface, steep) = self.heights.at(local.x, local.y);
-        let over = local.z - surface;
-        let held = self.held(local, over);
-        // A clamp is passed on as what it means, which is far, and not
-        // as a distance: measured down a slope it is a little under
-        // three voxels, and a join writes anything under three.
-        let far = (OUTSIDE + 1.0) * self.voxel_size.max(self.scale());
-        let shape = if held.abs() >= OUTSIDE - 1.0e-3 {
-            far.copysign(held)
-        } else {
-            held * self.scale() / steep
-        };
-        let (low, high) = (self.relief.low, self.relief.high);
-        let (own, wide, floor, top) = if self.turned {
-            (-shape, 1.0, -(2.0 * high + 2.0 * MARGIN), -waist_of(low))
-        } else {
-            (shape, self.wide(), floor_of(low), high)
-        };
-        let outside =
-            Vec3::new(local.x.abs() - wide, local.y.abs() - wide, (floor - over).max(over - top));
-        let boxed =
-            (outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0)) * self.half / steep;
-        own.max(boxed)
-    }
-
+impl Draped<'_> {
+    /// A box that holds every point the stamp can change
+    /// ([`Draped::displaced`] is `None` outside it): the square and as far
+    /// past it as the shape leans, from [`MARGIN`] under the deepest the
+    /// map digs below the lowest of the surface under it, to as much over
+    /// the highest it rises above the highest.
     fn bounds(&self) -> (Vec3, Vec3) {
-        let (low, high) = (self.relief.low, self.relief.high);
-        let (floor, top) = if self.turned {
-            (-(2.0 * high + 2.0 * MARGIN), -waist_of(low))
-        } else {
-            (floor_of(low), high + MARGIN)
-        };
+        let (low, high) = self.span();
+        let (floor, top) = (low - MARGIN, high + MARGIN);
         let (least, most) =
             self.heights.values.iter().fold((0.0_f32, 0.0_f32), |(least, most), value| {
                 (least.min(*value), most.max(*value))
@@ -805,9 +801,22 @@ impl Solid for Draped<'_> {
         found
     }
 
-    /// As far as the level read keeps its own field.
-    fn sure(&self) -> f32 {
-        (OUTSIDE - 0.5) * self.scale()
+    /// The voxels of `volume` the stamp reads and writes: its box and two
+    /// voxels more each way. Nothing for a stamp whose frame is no frame.
+    fn reach(&self, volume: &Volume) -> Option<(IVec3, IVec3)> {
+        let (low, high) = self.bounds();
+        if !(low.is_finite() && high.is_finite()) {
+            return None;
+        }
+        let pad = Vec3::splat(2.0 * volume.voxel_size());
+        Some(volume.voxel_bounds(low - pad, high + pad))
+    }
+
+    /// Whether [`Join::stamp`] would set this down in `volume`: its box is
+    /// no more than a copy of the body may hold. See the module
+    /// documentation.
+    pub fn fits(&self, volume: &Volume) -> bool {
+        self.reach(volume).is_none_or(|(lo, hi)| FieldRegion::holds(lo, hi))
     }
 }
 
@@ -816,15 +825,20 @@ impl Join {
     /// surface as it was before the stroke. Part of the stroke as a
     /// solid joined is: [`Join::clear`] takes it away, and one undo.
     /// Under a mask, by as much as the mask lets through.
+    ///
+    /// A stamp whose box is more than a copy may hold is not set down, and
+    /// the body is as it was before the call: [`TooBig`], which
+    /// [`Draped::fits`] says beforehand.
     #[contracts::debug_requires(volume.is_recording(), "a stamp displaces the body as it was before the stroke, which is the open stroke's undo record")]
-    pub fn stamp(&mut self, volume: &mut Volume, stamp: &Draped<'_>) {
+    #[contracts::debug_ensures(ret.is_ok() || !old(stamp.fits(volume)), "a stamp is refused only for its size")]
+    pub fn stamp(&mut self, volume: &mut Volume, stamp: &Draped<'_>) -> Result<(), TooBig> {
         let voxel_size = volume.voxel_size();
-        let (low, high) = stamp.bounds();
-        if !(low.is_finite() && high.is_finite()) {
-            return;
+        let Some((lo, hi)) = stamp.reach(volume) else {
+            return Ok(());
+        };
+        if !FieldRegion::holds(lo, hi) {
+            return Err(TooBig);
         }
-        let pad = Vec3::splat(2.0 * voxel_size);
-        let (lo, hi) = volume.voxel_bounds(low - pad, high + pad);
         volume.snapshot_before(lo, hi, &mut self.region);
         let region = &self.region;
         let decide = |preview: &BrickPreview| {
@@ -860,6 +874,7 @@ impl Join {
             },
         );
         self.boxes.push((lo, hi));
+        Ok(())
     }
 }
 
@@ -896,7 +911,7 @@ mod tests {
         volume.begin_stroke();
         let heights = Heights::under(&volume, relief, top, frame(), HALF);
         let stamp = Draped::on(relief, &heights, top, frame(), HALF, 1.0, turned).expect("a stamp");
-        join.stamp(&mut volume, &stamp);
+        join.stamp(&mut volume, &stamp).expect("a stamp this size fits");
         drop(volume.end_stroke());
         volume
     }
@@ -1092,7 +1107,7 @@ mod tests {
         volume.begin_stroke();
         let heights = Heights::under(&volume, &relief, top, frame(), HALF);
         let stamp = Draped::on(&relief, &heights, top, frame(), HALF, 1.0, false).expect("a stamp");
-        join.stamp(&mut volume, &stamp);
+        join.stamp(&mut volume, &stamp).expect("a stamp this size fits");
         assert!(!same(&volume, &untouched));
         join.clear(&mut volume);
         assert!(same(&volume, &untouched), "a cleared stamp left something");
@@ -1101,6 +1116,42 @@ mod tests {
         assert!(top_at(&again, 0.0, 0.0) > 5.0, "the horn does not stand on the ball");
         again.begin_stroke();
         drop(again.end_stroke());
+    }
+
+    /// A stamp whose box is more than a copy of the body holds is not set
+    /// down: it says so, beforehand and when it is tried, and the body is
+    /// as it was. It took the application down, from the copy itself
+    /// (issue 277: "a field region of IVec3(417, 392, 448) would hold
+    /// 73231872 samples, past the 67108864 limit"). A stamp that fits is
+    /// set down by the same join afterwards.
+    #[test]
+    fn a_stamp_too_big_to_copy_is_refused_and_the_body_left() {
+        let top = CENTRE + Vec3::Y * RADIUS;
+        for kind in BuiltInMap::ALL {
+            let relief = Relief::of(&kind.map()).expect("a shape");
+            let untouched = ball();
+            let mut volume = ball();
+            let mut join = Join::new();
+            volume.begin_stroke();
+            // 260 voxels from its middle to its edge, on a ball of 40: the
+            // square alone is 520 voxels a side, and the surface under
+            // most of it is as far below its plane as a stamp looks.
+            let heights = Heights::under(&volume, &relief, top, frame(), 260.0);
+            let stamp =
+                Draped::on(&relief, &heights, top, frame(), 260.0, 1.0, false).expect("a stamp");
+            assert!(!stamp.fits(&volume), "{kind:?}: a stamp 520 voxels across is said to fit");
+            assert_eq!(join.stamp(&mut volume, &stamp), Err(TooBig), "{kind:?}");
+            assert!(join.is_empty(), "{kind:?}: a stamp refused left something to put back");
+            crate::testing::assert_same_field(&volume, &untouched, "a stamp refused");
+
+            let heights = Heights::under(&volume, &relief, top, frame(), HALF);
+            let stamp =
+                Draped::on(&relief, &heights, top, frame(), HALF, 1.0, false).expect("a stamp");
+            assert!(stamp.fits(&volume));
+            assert_eq!(join.stamp(&mut volume, &stamp), Ok(()), "{kind:?}");
+            assert!(top_at(&volume, 0.0, 0.0) > 2.0, "{kind:?}: nothing was set down after");
+            drop(volume.end_stroke());
+        }
     }
 
     /// The surface a stamp is draped on is the surface as it was before
@@ -1120,7 +1171,7 @@ mod tests {
         let mut join = Join::new();
         volume.begin_stroke();
         let stamp = Draped::on(&relief, &bare, top, frame(), HALF, 1.0, false).expect("a stamp");
-        join.stamp(&mut volume, &stamp);
+        join.stamp(&mut volume, &stamp).expect("a stamp this size fits");
         assert!(volume.sample_world(top + Vec3::Y * 3.0) < 0.0, "the horn stands on the ball");
         let during = Heights::under(&volume, &relief, top, frame(), HALF);
         assert_eq!(bits(&during), bits(&bare), "the heights took in the stroke's own horn");
