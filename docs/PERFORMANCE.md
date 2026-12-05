@@ -2442,6 +2442,135 @@ is what the sampler is held to. Not seen on a screen: the rings, the pick
 and the stamps are the same to the bit by their sums, so there is nothing
 new to look at, only less time between a pointer move and its ring.
 
+### A map held at its largest, and lifted off the body (2026-12-04, issues 277 and 278)
+
+Not a change made for speed. Two faults were mended, and each changes what
+a move or a release of a displacement map costs, so both are written down:
+a map dragged out past what its stamp can copy is held at the largest that
+can be set down, where it took the application down, and a map released as
+a body of its own is what the stamp added to the body, where it was the
+map's shape built again on a square plate (`docs/STUDIO-PLAN.md`, section
+18, "Mended, 2026-12-04").
+
+**The instrument.** `what_a_move_of_a_map_costs` (`hani-app`,
+`app/adding.rs`, beside `what_a_move_of_an_insert_costs`), run by hand:
+
+```bash
+cargo test --release -p hani-app -- --ignored what_a_move_of_a_map_costs --nocapture
+```
+
+Each of the three maps that come with the application, pressed in the
+middle of the opening ball (30 mm, 0.25 mm voxels) with no mirror, dragged
+to 64 voxels across and dragged far off the model, in Sculpt and in
+Transform: the mean of six moves by the application's own messages
+(the stamp, the surface under it, the remesh), how much of a move is
+measuring the surface under the map and finding the largest that fits, and
+the release.
+
+**Measured** in release on the maintainer's i7-10850H (12 threads), the
+build of this branch twice and `origin/main` (`103476f`) with the same
+test twice, in turn, **with a load average of 3 to 4.5 as each run began**
+(`uptime`; some of it the build that had just made the test), so each
+figure is the range of the runs and is for comparing with the one beside
+it:
+
+| | Before | After |
+|---|---|---|
+| A move, 64 voxels across, the three maps, Sculpt and Transform | 6.4 to 19.1 ms | 6.8 to 16.1 ms |
+| Of it, the surface under the map and whether it fits | not timed apart | 0.2 to 0.5 ms |
+| The release in Sculpt, 64 voxels across | 0.2 to 0.8 ms | 0.3 to 0.8 ms |
+| The release in Transform, 64 voxels across | 16.8 to 39.1 ms | 4.0 to 9.4 ms |
+| A move dragged far off the model | the application went down | 275 to 362 ms, held at 280 (Stud), 281 (Horn) and 301 (Shingle) voxels across |
+| Of it, finding the largest that fits | | 25 to 45 ms |
+| The release in Sculpt, held at its largest | | 0.4 to 2.7 ms |
+| The release in Transform, held at its largest | | 28 to 64 ms |
+
+What it says:
+
+- **A move at an ordinary size costs what it did.** The stamp's box is a
+  little smaller than it was (it went down to the floor of the plate a
+  body of its own used to be built on, a third of a half-width further
+  than a stamp can change anything), and the question whether it fits is
+  a count; neither shows through the spread of the runs.
+- **A move held at its largest is a third of a second**, seventeen times
+  the 20 ms a move is meant to cost, for one stamp. With symmetry on it
+  was that for every mirror, which is seconds, and is not now: the table
+  after this one.
+  Nine parts in ten of it are the stamp itself: a copy of up to 64 million
+  samples of the body as it was (256 MB), the map read at every voxel of
+  its box, and the remesh. The search for the largest size is twelve
+  measurements of the surface under the map in each mirror, a tenth of
+  the move. **For one stamp the largest was not lowered for this**, by
+  the lead's ruling in the brief: it is what a copy holds, and what is wanted is a
+  coarse preview while a map this size is dragged, as a shape has
+  (`app/insert_preview.rs`), or a stamp that reads the body a slab at a
+  time as `Join::add` does and has no box to outgrow. Neither is built.
+- **The release in Transform is a quarter of what it was** at 64 voxels
+  across. It reads the bricks the stroke wrote, once, where it built the
+  map's shape and its plate again as a solid, voxel by voxel over the
+  whole of its box.
+
+**With symmetry on (2026-12-05, the review of pull request 280).** Each
+mirror's stamp was held to a copy of its own, since that is what can be
+set down, so a move held at its largest was a third of a second for every
+stamp. The reviewer measured it in release, and it is seconds. Now the
+stamps of all the mirrors **together** are held to what one copy holds
+(`Hani::drapes`, `app/adding.rs`: each stamp's copy counted in samples,
+`Draped::samples`, and summed against `region::MAX_SAMPLES`). With no
+symmetry that is one stamp against one copy, and nothing changes.
+
+The instrument is `what_a_held_map_costs_with_symmetry`, beside the other:
+
+```bash
+cargo test --release -p hani-app -- --ignored what_a_held_map_costs_with_symmetry --nocapture --test-threads=1
+```
+
+A map pressed to the right of the middle of the opening ball and dragged
+far off it, the mean of three moves by the application's messages.
+"Before" is the reviewer's run of the same drag on `c4de06a`; "after" is
+three runs on this machine, the range of them, **with a load average of
+5.5, 6.4 and 7.1 as each began** (`uptime`: the release build that had
+just made the test), so the figures are high if anything. Milliseconds a
+move, Stud / Horn / Shingle:
+
+| | Stamps | Before | After | Held at, voxels across |
+|---|---|---|---|---|
+| No mirror | 1 | 366 / 351 / 288 | 357 to 361 / 342 to 349 / 279 to 280 | 283 / 283 / 303, as before |
+| Mirror X | 2 | 712 / 691 / 545 | 403 to 422 / 400 to 408 / 334 to 345 | 223 / 224 / 239 |
+| Mirrors X, Y and Z | 8 | 2,807 / 2,689 / 2,156 | 527 to 536 / 514 to 529 / 424 | 144 / 144 / 153 |
+| Eight copies round an axis | 8 | 2,787 / 2,723 / 2,148 | 563 to 571 / 541 to 560 / 437 to 445 | 148 / 148 / 155 |
+| Sixteen copies round an axis | 16 | 5,527 / 5,297 / 4,230 | 641 to 653 / 638 to 653 / 550 to 558 | 122 / 123 / 130 |
+| Sixteen copies and three mirrors | 128 | not run: 35 to 45 s by the reviewer's arithmetic | 1,385 / 1,052 / 1,117, one run | 62 / 62 / 68 |
+
+Of each move, finding the size is 25 to 39 ms with no mirror, 31 to 45
+with one, 55 to 71 with eight stamps, 63 to 81 with sixteen and 172 to 193
+with 128: thirteen measurements of the surface under the map in each
+mirror, less the mirrors after the one at which a size goes past.
+
+What it says: **a move held at its largest is no longer a third of a
+second a stamp.** It is a third of a second and as much again with sixteen
+stamps, and not five and a half seconds. It is not flat, though the
+samples copied are the same 67 million in every row: eight maps half the
+size have twice the surface of one (arithmetic: eight times a quarter), and
+what a stamp writes and the mesher then draws goes by surface. At 128
+stamps a move is over a second, and that is no longer the copy: 128 maps
+62 voxels across are 128 stamps of the size the first table has at 7 to
+16 ms each (arithmetic: 0.9 to 2 seconds), held or not, and were on
+`origin/main`.
+
+The first table, retaken once on this branch with a load average of 6.4:
+a move 64 voxels across 6.9 to 16.3 ms, held at its largest 277 to 346
+ms, the release in Transform 4.0 to 8.4 ms and 29 to 66 ms held. As it
+was, to within the runs.
+
+**Not done.** The picture stamp (a Rivet) is not in the table: it is held
+at a radius worked out by arithmetic, which costs nothing to find, and a
+press of it at its largest (a box of up to 320 voxels a side) was not
+timed, nor a row of them (issue 279). A picture stamp with symmetry on is
+not held together as a map now is, its largest being one number for any
+symmetry: what it costs there was not measured. What many stamps cost
+beyond their copies, the surface they write and the remesh, is as it was.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine

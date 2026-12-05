@@ -119,6 +119,12 @@ const HALVINGS: usize = 12;
 /// longer than this.
 const MOST_A_MOVE: usize = 64;
 
+/// What the status line says while a row of stamps is laid with a brush
+/// larger than a stamp may be, and each is held at the largest. The words
+/// of one stamp dragged out (`adding::AT_ITS_LARGEST`) tell the user to
+/// drag back in, which does nothing to a row.
+const ROW_AT_ITS_LARGEST: &str = "At its largest: a smaller brush lays smaller stamps";
+
 /// How much of the brush's size pressure decides, 0 for none of it.
 pub(super) const SIZE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
 
@@ -182,6 +188,9 @@ pub(super) struct StudioState {
     /// the point on the surface and the surface's normal there.
     gesture: StampGesture,
     press: Option<(Vec3, Vec3)>,
+    /// Whether the stamp being dragged out is held at the largest it can
+    /// be pressed at, the drag having gone on past it. See `stamp_to`.
+    held: bool,
     /// How far apart stamps are laid along a drag, in stamp widths, or
     /// nothing for one stamp sized by the drag.
     pub stamp_along: f32,
@@ -222,6 +231,7 @@ impl Default for StudioState {
             stamp_height: 0.35,
             gesture: StampGesture::new(),
             press: None,
+            held: false,
             stamp_along: 0.0,
             trail: None,
             presets: Presets::default(),
@@ -809,6 +819,10 @@ impl Hani {
     /// a face seen at a slant is not squashed. The top of the image points
     /// along the drag. The inverted direction engraves.
     pub(super) fn stamp_to(&mut self, pixel: Vec2, direction: BrushDirection, start: bool) {
+        // A new gesture is held at nothing yet, a row's as well.
+        if start {
+            self.studio.held = false;
+        }
         if self.studio.stamp_along > 0.0 {
             self.stamp_along(pixel, direction, start);
             return;
@@ -845,7 +859,19 @@ impl Hani {
             return;
         }
         let drag = origin + ray * ((centre - origin).dot(normal) / facing) - centre;
-        let radius = drag.length();
+        // **Held at the largest a stamp may be**, as the drag goes on past
+        // it, and the status line says so. Past that the core refuses the
+        // stamp whole and puts the field back, so the stamp was taken away
+        // and nothing said why: the refusal's own words went to a status
+        // line the stamp's prompt covers. The maintainer, issue 277: "if I
+        // draw out the rivet too large ... it doesn't crash but disappears
+        // instead."
+        let largest = hani_core::brush::stamp::largest_radius(
+            self.doc.voxel_size(),
+            self.studio.stamp_height,
+        );
+        self.studio.held = drag.length() > largest;
+        let radius = drag.length().min(largest);
         let placement = Placement {
             centre,
             normal,
@@ -912,7 +938,20 @@ impl Hani {
         else {
             return;
         };
-        let radius = self.brush.radius;
+        // **Held at the largest a stamp may be**, as one stamp dragged out
+        // is (`stamp_to`), and the status line says so. With a brush past
+        // that the core refused every stamp of the row, so the row laid
+        // nothing, and the refusal's words went to a status line the row's
+        // prompt covers: the review of pull request 280 laid a row with a
+        // brush of 72 voxels at a height of 0.35, where the largest is 62,
+        // and moved no voxel. A row with a brush past the largest is the
+        // row a brush at the largest lays, its steps with it.
+        let largest = hani_core::brush::stamp::largest_radius(
+            self.doc.voxel_size(),
+            self.studio.stamp_height,
+        );
+        self.studio.held = self.brush.radius > largest;
+        let radius = self.brush.radius.min(largest);
         let step = radius * 2.0 * self.studio.stamp_along;
         let height = radius * self.studio.stamp_height * direction.outward_sign();
         let mut laid = false;
@@ -1755,6 +1794,19 @@ impl Hani {
     /// What a drag does with the stamp in hand, for the status bar. See
     /// `app/cards.rs`.
     pub(super) fn stamp_prompt(&self) -> Option<&'static str> {
+        // A stamp dragged out past the largest it can be pressed at, while
+        // the drag that holds it there is on: not after it, and not under
+        // a drag that turns the view. See `stamp_to`.
+        let stamping = matches!(self.drag.map(|drag| drag.kind), Some(super::DragKind::Sculpt(_)));
+        if self.studio.stamp_on && self.studio.held && stamping {
+            // A row's stamps are the brush's size, and no drag makes them
+            // smaller.
+            return Some(if self.studio.stamp_along > 0.0 {
+                ROW_AT_ITS_LARGEST
+            } else {
+                super::adding::AT_ITS_LARGEST
+            });
+        }
         self.studio.stamp_on.then_some(if self.studio.stamp_along > 0.0 {
             "Drag to lay a row, each the brush's size"
         } else {
@@ -2277,6 +2329,113 @@ mod tests {
         let pressed_only = stamped(&[], |_| {});
         assert_eq!(moved_voxels(&pressed_only), 0);
         assert!(!pressed_only.unsaved, "a press that stamped nothing dirtied the document");
+    }
+
+    /// A picture stamp dragged out past the largest it can be pressed at
+    /// stays at its largest as the drag goes on, at any height, and the
+    /// status line says so (issue 277). The maintainer: "if I draw out the
+    /// rivet too large on the sculpt insert brush it doesn't crash but
+    /// disappears instead." It was refused whole and the field put back.
+    #[test]
+    fn a_stamp_dragged_past_its_largest_stays_at_its_largest() {
+        for height in [*HEIGHT_RANGE.start(), 0.35, *HEIGHT_RANGE.end()] {
+            let tall = |app: &mut Hani| {
+                update(app, Message::Studio(StudioMessage::StampHeightChanged(height)))
+            };
+            let mut app = app();
+            update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
+            tall(&mut app);
+            press(&mut app);
+            drag_by(&mut app, 40.0);
+            assert_ne!(app.stamp_prompt(), Some(super::super::adding::AT_ITS_LARGEST));
+            let small = moved_voxels(&app);
+            assert!(small > 200, "height {height}: a stamp moved only {small} voxels");
+            drag_by(&mut app, 3000.0);
+            let far = moved_voxels(&app);
+            eprintln!("height {height}: {small} voxels moved at 40 pixels, {far} at 3000");
+            assert!(far > small * 4, "height {height}: dragged far, {far} voxels moved");
+            assert_eq!(
+                app.stamp_prompt(),
+                Some(super::super::adding::AT_ITS_LARGEST),
+                "height {height}: nothing says it is at its largest"
+            );
+            // Further still it is the same stamp, but for the pointer's own
+            // reading (a stamp this size moves the view a little, as
+            // `a_stamp_drag_presses_the_image_in_at_the_size_of_the_drag`
+            // says), and let go it stays.
+            drag_by(&mut app, 6000.0);
+            let further = moved_voxels(&app);
+            assert!(
+                further.abs_diff(far) * 50 < far,
+                "height {height}: {far} voxels moved, and {further} as the drag went on"
+            );
+            release(&mut app);
+            assert_eq!(moved_voxels(&app), further, "height {height}: the release lost it");
+            assert_ne!(app.stamp_prompt(), Some(super::super::adding::AT_ITS_LARGEST));
+        }
+    }
+
+    /// A row of stamps laid with a brush larger than a stamp may be is the
+    /// row a brush at the largest lays, and the status line says it is at
+    /// its largest while it is laid. It laid nothing and said nothing: the
+    /// core refused every stamp, and the refusal's words went to a status
+    /// line the row's prompt covers. Found by the review of pull request
+    /// 280, at these two heights.
+    #[test]
+    fn a_row_with_a_brush_past_the_largest_stamp_is_laid_at_the_largest() {
+        let voxel = app().doc.voxel_size();
+        // A row across the middle of the ball, in twenty moves, and what
+        // the status bar said while the last of them was being laid.
+        let row = |height: f32, voxels: f32| {
+            let mut app = app();
+            set(&mut app, StudioMessage::StampToggled(true));
+            set(&mut app, StudioMessage::StampHeightChanged(height));
+            set(&mut app, StudioMessage::StampAlongChanged(0.25));
+            update(&mut app, Message::BrushRadiusChanged(voxels * voxel));
+            assert!(
+                (app.brush.radius / voxel - voxels).abs() < 0.5,
+                "the fixture's brush is {} voxels and not {voxels}",
+                app.brush.radius / voxel
+            );
+            press(&mut app);
+            for step in 1..=20 {
+                drag_by(&mut app, 10.0 * step as f32);
+            }
+            let said = app.stamp_prompt();
+            release(&mut app);
+            assert_ne!(app.stamp_prompt(), Some(ROW_AT_ITS_LARGEST), "said after the release");
+            (app, said)
+        };
+        for (height, under, over, further) in [(0.35, 56.0, 72.0, 80.0), (1.0, 30.0, 40.0, 60.0)] {
+            let largest = hani_core::brush::stamp::largest_radius(voxel, height) / voxel;
+            assert!(
+                under < largest && largest < over,
+                "height {height}: the largest is {largest} voxels, and the fixture's brushes \
+                 are not either side of it"
+            );
+            let (small, said_small) = row(height, under);
+            let (held, said_held) = row(height, over);
+            let (moved_small, moved_held) = (moved_voxels(&small), moved_voxels(&held));
+            eprintln!(
+                "height {height}, the largest {largest:.1} voxels: a brush of {under} voxels \
+                 moved {moved_small} voxels, one of {over} moved {moved_held}"
+            );
+            assert!(moved_small > 10_000, "height {height}: a row moved {moved_small} voxels");
+            assert_ne!(said_small, Some(ROW_AT_ITS_LARGEST), "height {height}: said under it");
+            assert!(
+                moved_held > moved_small,
+                "height {height}: a brush of {over} voxels laid a row of {moved_held} voxels, \
+                 and one of {under} a row of {moved_small}"
+            );
+            assert_eq!(
+                said_held,
+                Some(ROW_AT_ITS_LARGEST),
+                "height {height}: nothing says the row is at its largest"
+            );
+            // A larger brush still lays the same row, to the bit.
+            let (same, _) = row(height, further);
+            assert!(same_field(&held, &same), "height {height}: a larger brush, another row");
+        }
     }
 
     /// Each built-in is its own shape on the model, and a picture is a

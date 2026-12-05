@@ -238,7 +238,7 @@ fn run() {
             let mut join = Join::new();
             let (least, median) = timed(|| {
                 join.clear(&mut volume);
-                join.stamp(&mut volume, &stamp);
+                join.stamp(&mut volume, &stamp).expect("a stamp this size fits");
             });
             let mut sum = 0xcbf2_9ce4_8422_2325_u64;
             let reach = Vec3::splat(half * 2.5);

@@ -39,6 +39,35 @@ impl FieldRegion {
         Self::default()
     }
 
+    /// Whether a copy of the field over the inclusive voxel box from `lo`
+    /// to `hi` is one a region may hold: [`crate::Volume::snapshot`] and
+    /// [`crate::Volume::snapshot_before`] of that box, which copy it and a
+    /// voxel more on every side, and panic past [`MAX_SAMPLES`].
+    ///
+    /// For a caller whose box is a user's to size: a drag. It asks first,
+    /// and says the thing is too big, where the copy would have taken the
+    /// application down (issue 277).
+    pub fn holds(lo: IVec3, hi: IVec3) -> bool {
+        Self::samples(lo, hi).is_some_and(|count| count <= MAX_SAMPLES)
+    }
+
+    /// How many samples a copy of the field over the inclusive voxel box
+    /// from `lo` to `hi` is, the voxel more on every side counted: what
+    /// [`FieldRegion::holds`] holds to [`MAX_SAMPLES`]. Nothing for a box
+    /// that is no box. A box past counting counts as the most there is.
+    ///
+    /// For a caller that sets several copies' worth of work against one
+    /// limit: a stamp in each of a symmetry's mirrors.
+    pub fn samples(lo: IVec3, hi: IVec3) -> Option<i64> {
+        if lo.cmpgt(hi).any() {
+            return None;
+        }
+        // A side is at most the whole range of an `i32` and two more, and
+        // three of those multiplied do not fit in 64 bits.
+        let size = (hi.as_i64vec3() - lo.as_i64vec3() + glam::I64Vec3::splat(3)).to_array();
+        Some(size.iter().fold(1_i64, |count, side| count.saturating_mul(*side)))
+    }
+
     /// Resize to cover an inclusive voxel box, keeping the allocation when it
     /// is already big enough. Called once per stamp, so it must not allocate in
     /// the steady state of a stroke.
@@ -292,6 +321,57 @@ pub(crate) fn floor_parts(value: f32) -> (i32, f32) {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    /// A copy of a box is one a region may hold exactly when the box, a
+    /// voxel bigger on every side, is no more than [`MAX_SAMPLES`]: the
+    /// very count [`FieldRegion::resize`] stops on. The box of the
+    /// maintainer's crash (issue 277) is not held, and the largest cube is.
+    #[test]
+    fn a_region_says_what_it_holds_before_it_is_asked_to() {
+        let from = IVec3::new(-200, 7, 31);
+        let boxed = |size: IVec3| (from, from + size - IVec3::splat(3));
+        // 406 cubed is under the limit and 407 cubed is over it.
+        let (lo, hi) = boxed(IVec3::splat(406));
+        assert!(FieldRegion::holds(lo, hi));
+        let (lo, hi) = boxed(IVec3::splat(407));
+        assert!(!FieldRegion::holds(lo, hi));
+        let (lo, hi) = boxed(IVec3::new(417, 392, 448));
+        assert!(!FieldRegion::holds(lo, hi), "the box that took the application down is held");
+        // To the last sample: 4096 by 4096 by 4 is the limit itself.
+        let (lo, hi) = boxed(IVec3::new(1 << 12, 1 << 12, 4));
+        assert!(FieldRegion::holds(lo, hi));
+        let (lo, hi) = boxed(IVec3::new((1 << 12) + 1, 1 << 12, 4));
+        assert!(!FieldRegion::holds(lo, hi));
+        // A box that is no box, and one the whole lattice wide.
+        assert!(!FieldRegion::holds(IVec3::ONE, IVec3::ZERO));
+        assert!(!FieldRegion::holds(IVec3::MIN, IVec3::MAX));
+        // And the count itself, which is what is summed over mirrors: a
+        // box that is no box has none, and one past counting has the most
+        // there is.
+        let (lo, hi) = boxed(IVec3::new(417, 392, 448));
+        assert_eq!(FieldRegion::samples(lo, hi), Some(417 * 392 * 448));
+        assert_eq!(FieldRegion::samples(IVec3::ONE, IVec3::ZERO), None);
+        assert_eq!(FieldRegion::samples(IVec3::MIN, IVec3::MAX), Some(i64::MAX));
+    }
+
+    proptest! {
+        /// Whatever the box, what a region says it holds is what its own
+        /// count of samples says, counted here in 128 bits.
+        #[test]
+        fn what_a_region_holds_is_its_count(
+            lo in (-5000_i32..5000, -5000_i32..5000, -5000_i32..5000),
+            size in (1_i32..3000, 1_i32..3000, 1_i32..3000),
+        ) {
+            let lo = IVec3::from(lo);
+            let hi = lo + IVec3::from(size) - IVec3::ONE;
+            let count = [size.0, size.1, size.2]
+                .iter()
+                .map(|side| i128::from(*side) + 2)
+                .product::<i128>();
+            prop_assert_eq!(FieldRegion::holds(lo, hi), count <= i128::from(MAX_SAMPLES));
+            prop_assert_eq!(FieldRegion::samples(lo, hi).map(i128::from), Some(count));
+        }
+    }
 
     /// Every case worth naming, and then any bits at all.
     #[test]
