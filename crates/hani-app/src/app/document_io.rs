@@ -124,6 +124,9 @@ impl Hani {
             // written.
             || self.stroke.is_active()
             || self.drag.is_some()
+            // Nor while a row of stamps let go is still being laid, which
+            // is a stroke not yet ended. See `app/rows.rs`.
+            || self.rows_owed()
         {
             return None;
         }

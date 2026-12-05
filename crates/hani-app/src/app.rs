@@ -130,6 +130,8 @@ mod presets;
 mod replay;
 // When the window asks for frames, and why. See `app/redraw.rs`.
 mod redraw;
+// A row of stamps, a frame's worth to a frame. See `app/rows.rs`.
+mod rows;
 // The timer what is kept for later waits on. See `app/clock.rs`.
 mod clock;
 mod studio;
@@ -2133,6 +2135,10 @@ impl Hani {
         app.palette = crate::palette::Palette::load();
         // And the brush presets, for it a third time.
         app.studio.presets = presets::Presets::load();
+        // A row of stamps is laid a frame's worth to a frame where there
+        // is a window to draw the frames in, and whole where there is not:
+        // a test, a picture. See `app/rows.rs`.
+        app.studio.rows.budget = Some(rows::A_FRAMES_WORTH);
         // And the interface's size: `app/ui_scale.rs`.
         app.ui_scale = ui_scale::UiScale::kept();
         // And what the pen's buttons do: `app/pen_buttons.rs`.
@@ -2803,6 +2809,13 @@ impl Hani {
         if !matches!(message, Message::Pointer(PointerEvent::Moved { .. })) {
             self.handle_moves();
         }
+        // What a row of stamps still owes is laid, and its stroke ended if
+        // it was let go, before anything but the frame and the pointer: an
+        // undo, a save, a key, another press each see a finished row. After
+        // the moves, which the row has to take in first. See `app/rows.rs`.
+        if self.rows_owed() && !rows::lets_rows_wait(&message) {
+            self.finish_owed_rows();
+        }
         // **The same pattern as the rename above, and it is here for a
         // stronger reason than tidiness.** While the gizmo is armed the
         // DOCUMENT already holds the baked field and the HISTORY does not yet
@@ -2890,6 +2903,9 @@ impl Hani {
             Message::Wake => {}
             Message::Frame => {
                 let elapsed_ms = self.perf.record_frame();
+                // What a row of stamps had no time for in the frames
+                // before, as far as this one has. See `app/rows.rs`.
+                self.rows_frame();
                 // A finger held still on the model. See `app/touch.rs`.
                 self.touch_held();
                 // A body made since is given the pooling. See `app/pooling.rs`.
@@ -4140,6 +4156,9 @@ mod join_tests;
 mod preview_pictures;
 #[cfg(test)]
 mod prompt_tests;
+// A row of stamps as a hand lays one. See `app/row_tests.rs`.
+#[cfg(test)]
+mod row_tests;
 #[cfg(test)]
 mod saving_tests;
 #[cfg(test)]

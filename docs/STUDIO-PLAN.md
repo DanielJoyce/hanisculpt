@@ -636,6 +636,61 @@ the bumps: as many as the drag is steps long, a step apart, the brush's
 size, and for a bar (which is longer one way than the other) the same
 length along a row dragged up the view as along one dragged across it.
 
+#### Mended, 2026-12-05 (issue 279): a row that keeps up
+
+The maintainer, of *Rivet row*: "The stitch repeat brush is pretty quick
+but the bolt/boss repeat brush is slow and nothing is shown for several
+seconds." Two faults, each measured first (`what_a_row_of_stamps_costs`;
+the tables are in `docs/PERFORMANCE.md`):
+
+- **A stamp was laid and not drawn.** The moves of the pointer that arrive
+  between two frames are handled together and meshed once, by the last of
+  them. A row asked for the remesh only at a move that laid a stamp, and
+  the remesh passes over every move but the last, so a stamp laid by any
+  other move waited, changed and not drawn, for a later stamp laid by the
+  last move of a frame. With three moves to a frame 18 frames of 32 left a
+  stamp unmeshed; with twenty-four, a row of 21 stamps meshed none while
+  the button was down. Every test of a row drove one move to a frame,
+  where every move is the last. Now whichever move lays a stamp, the last
+  move of the frame meshes it.
+- **Every brick of a stamp's box was made dense and visited**, and 94 to
+  97 in a hundred of them came out as they went in: 10 to 21 ms a stamp
+  for a brush 16 voxels in radius, 210 to 300 ms for one at the largest a
+  stamp may be. The core's stamp (`hani_core::brush::stamp`) now passes
+  over a brick under no stamp, or deeper than the stamp reaches, or
+  holding one value with nothing else in reach of a read; within a brick
+  it visits, over the voxels under no stamp; and with no mirror it copies
+  what the stamp can reach and not the whole box. The same field and the
+  same undo entry, to the bit.
+
+And **what a frame has no time for waits for the next**
+(`app/rows.rs`). One move of the pointer can owe many stamps. A move is
+kept and laid from, in order, while the frame has time (8 ms of stamps;
+a frame lays at least one); the rest is laid from in the frames after,
+each drawn, before any later move is. A stroke let go with stamps owed
+ends when the last is laid, one undo entry as ever, and anything that is
+not the frame or the pointer (an undo, a save, a key, another press)
+first has everything owed laid. Nothing owed is dropped, and the row is
+the row it was: each move is kept with the camera it was made under, and
+its stamps are placed on the surface the stamps before them left.
+
+Held by: each stamp meshed in the frame it is laid in, at 1, 3, 8 and 24
+moves a frame; a long fast move laid one stamp a frame over the frames
+after it, the release waiting, the field to the bit the field of the
+same move laid at once, and one undo; an undo, a press and a number set
+each finishing the row first; twelve rows laid with all the time there
+is and with none, each to the bit the field the loop of `fb60a0f`
+leaves; and in the core, a press that passes over bricks against one
+that visits them all, on fixtures and as a property. Twelve rows and two
+single stamps hashed at `fb60a0f` and after: the same fourteen numbers.
+
+Not done: the thirteen picks a stamp are as they were (0.1 to 0.4 ms a
+frame, not a cause). A stamp at the largest it may be (62 voxels in
+radius) is still 38 to 45 ms a frame on a body of 4610 dense bricks, and
+100 to 117 ms for the first of a row: the copy of the field, and the two
+million voxels under it. With a mirror the copies are still of the whole
+boxes. Not seen on a screen.
+
 #### Built, 2026-11-23 (S3.3): presets
 
 *Superseded the same day by the palette of section 16 (stage B3): the

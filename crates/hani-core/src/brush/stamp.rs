@@ -73,14 +73,62 @@
 //! twins' boxes overlap, near a mirror plane, both ask every twin how high
 //! its stamp is at the voxel and both take the highest, so they agree and
 //! the order they are written in does not show.
+//!
+//! # What a press passes over
+//!
+//! The box is a cube round the stamp, big enough for it whichever way it
+//! faces, and a press used to make every brick of it dense and visit every
+//! voxel. Almost none of them can change (issue 279: of the 1331 bricks in
+//! the box of a stamp 62 voxels in radius on a ball, 34 did, and the press
+//! took 210 ms). A brick is passed over, neither read, made dense, kept for
+//! undo nor written, when every voxel of it would be written with the value
+//! it holds:
+//!
+//! - **It is under no twin's stamp**, or deeper than any reaches: off the
+//!   square the image is nothing, and below the fade so is the shift. Asked
+//!   of the brick's own corners against each twin's square and depth, a
+//!   voxel wider than it is.
+//! - **Or it held one value throughout when the copy was taken, and so did
+//!   every brick a read from it can land in.** A voxel is written with the
+//!   copy read at most a stamp's height away, and between samples that are
+//!   all one value that is the value. (The read has to land inside the
+//!   copy it is made of for this to be so: where a twin's stamp passes over
+//!   a brick out past that twin's own copy, the brick is visited.)
+//!
+//! Above the stamp there is no such limit as below it: everything over the
+//! image is carried up with it, so a brick there is passed over only by
+//! the second rule.
+//!
+//! **And a brick the last press of the same gesture could change is
+//! visited by this one**, whatever this one makes of it: that is what puts
+//! it back as the drag shrinks or turns away from it. So every brick not
+//! visited holds what the copy holds, press after press, which is what
+//! passing over it relies on.
+//!
+//! **Within a brick that is visited, the voxels under no stamp are passed
+//! over too**, a line of the brick at a time ([`Prism::along_line`]): the
+//! ones under neither this press's stamps nor the last's. A brick with the
+//! surface in it is mostly beside the stamp, not under it.
+//!
+//! **And with no mirror the copy is of what the stamp can reach and not of
+//! the box**: round the square however it is turned about its normal, from
+//! where the shift ends below it to the top of the box ([`swept`]). Nothing
+//! outside that is read, since nothing outside it is visited. With a mirror
+//! the copies are of the boxes, as they were: one twin's stamp can pass
+//! over another's box, and what is read there was never looked into.
+//!
+//! The same field and the same undo entry as visiting every voxel of every
+//! brick from copies of the whole boxes, to the bit:
+//! `a_press_that_passes_over_bricks_is_the_press_that_visits_them_all` and
+//! the property test beside it.
 
 use glam::{IVec3, Vec3};
 
 use super::alpha::Alpha;
-use super::{Flip, Symmetry};
-use crate::brick::NARROW_BAND;
+use super::{Flip, Skipping, Symmetry};
+use crate::brick::{BRICK_DIM, BrickCoord, NARROW_BAND};
 use crate::region::FieldRegion;
-use crate::volume::{BrickVerdict, Volume};
+use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
 /// The most voxels along one side of the box a stamp may lock.
 ///
@@ -135,6 +183,316 @@ struct Twin {
     lo: IVec3,
     hi: IVec3,
     locked: FieldRegion,
+    /// Which bricks the copy covers held one value throughout when it was
+    /// taken.
+    fills: Fills,
+    /// For each brick of the box (see [`Twin::slot`]), whether the last
+    /// press of this gesture could change it, so that it may not hold what
+    /// the copy does; and the same of the press being made.
+    reached: Vec<bool>,
+    reaching: Vec<bool>,
+}
+
+impl Twin {
+    /// The lowest brick of the box, and how many bricks it is each way.
+    fn bricks(&self) -> (IVec3, IVec3) {
+        let min = BrickCoord::containing(self.lo).0;
+        (min, BrickCoord::containing(self.hi).0 - min + IVec3::ONE)
+    }
+
+    /// Where a brick of the box is in `reached` and `reaching`: X fastest
+    /// from the lowest.
+    fn slot(&self, coord: BrickCoord) -> usize {
+        let (min, size) = self.bricks();
+        let local = coord.0 - min;
+        debug_assert!(
+            local.cmpge(IVec3::ZERO).all() && local.cmplt(size).all(),
+            "a brick outside the stamp's box"
+        );
+        (local.x + local.y * size.x + local.z * size.x * size.y) as usize
+    }
+
+    /// The part of a brick that is inside the box, as an edit of the box
+    /// is shown it ([`BrickPreview`]).
+    fn part_of(&self, coord: BrickCoord) -> (IVec3, IVec3) {
+        (self.lo.max(coord.origin()), self.hi.min(coord.max_voxel()))
+    }
+
+    /// Whether a press could change a voxel of the inclusive range `lo` to
+    /// `hi`, a brick's part of this twin's box. `false` is a promise that
+    /// every voxel of it would be written with the value the copy holds
+    /// for it. See the module documentation.
+    fn reaches(&self, twins: &[Twin], lo: IVec3, hi: IVec3, press: &Press) -> bool {
+        // Where a read from the range can land, for every stamp over any
+        // of it: from a voxel under the stamp, a height away, and the
+        // voxels either side of that.
+        let mut reads: Option<(IVec3, IVec3)> = None;
+        let mut reads_are_of_the_field = true;
+        for twin in twins {
+            let prism = twin.prism(press);
+            if !prism.over(lo, hi, press.voxel_size) {
+                continue;
+            }
+            let (least, most) = swept(&prism, lo, hi, press.voxel_size);
+            let (least, most) =
+                (least - IVec3::splat(press.reads), most + IVec3::splat(press.reads));
+            // A read past the edge of a copy is answered by its rim, which
+            // is not what the field held there.
+            let (stored_lo, stored_hi) = twin.locked.bounds();
+            reads_are_of_the_field &= least.cmpge(stored_lo).all() && most.cmple(stored_hi).all();
+            reads = Some(match reads {
+                Some((lo, hi)) => (lo.min(least), hi.max(most)),
+                None => (least, most),
+            });
+        }
+        let Some((read_lo, read_hi)) = reads else {
+            return false;
+        };
+        if !reads_are_of_the_field {
+            return true;
+        }
+        match self.fills.at(BrickCoord::containing(lo).0) {
+            Some(value) => !self.fills.all_hold(read_lo, read_hi, value),
+            None => true,
+        }
+    }
+
+    /// Where this twin's stamp is, for `press`.
+    fn prism(&self, press: &Press) -> Prism {
+        Prism {
+            centre: self.centre,
+            right: self.right,
+            up: self.up,
+            normal: self.normal,
+            radius: press.radius,
+            depth: press.depth,
+        }
+    }
+
+    /// Work out, for each brick of the box, whether `press` could change
+    /// it, into `out`.
+    fn reaching_into(&self, twins: &[Twin], press: &Press, out: &mut Vec<bool>) {
+        let (min, size) = self.bricks();
+        out.clear();
+        for z in 0..size.z {
+            for y in 0..size.y {
+                for x in 0..size.x {
+                    let (lo, hi) = self.part_of(BrickCoord(min + IVec3::new(x, y, z)));
+                    out.push(self.reaches(twins, lo, hi, press));
+                }
+            }
+        }
+    }
+}
+
+/// What of a press says which bricks it can change.
+#[derive(Debug, Clone, Copy)]
+struct Press {
+    /// Half the side of the stamp's square, in world units.
+    radius: f32,
+    /// How far below the surface it was pressed on a stamp shifts anything,
+    /// in world units: where [`near`] comes to nothing.
+    depth: f32,
+    /// How many voxels from the one it writes a press reads: its height,
+    /// and the voxels either side of where that lands.
+    reads: i32,
+    voxel_size: f32,
+}
+
+/// Everything under one stamp: the square of its image, carried up along
+/// its normal without end and down to where its shift comes to nothing.
+/// Outside it a press writes a voxel with what the copy holds for it.
+#[derive(Debug, Clone, Copy)]
+struct Prism {
+    centre: Vec3,
+    right: Vec3,
+    up: Vec3,
+    normal: Vec3,
+    radius: f32,
+    depth: f32,
+}
+
+impl Prism {
+    /// Whether any voxel of the inclusive range `lo` to `hi` may be under
+    /// the stamp. `false` is a promise that none is.
+    fn over(&self, lo: IVec3, hi: IVec3, voxel_size: f32) -> bool {
+        let middle = (lo + hi).as_vec3() * (0.5 * voxel_size);
+        // A voxel more each way than the range is, so that this bounds what
+        // is asked of each voxel and does not race the last bit of its
+        // rounding.
+        let half = (hi - lo).as_vec3() * (0.5 * voxel_size) + Vec3::splat(voxel_size);
+        let offset = middle - self.centre;
+        let spread = |axis: Vec3| half.dot(axis.abs());
+        offset.dot(self.right).abs() - spread(self.right) < self.radius
+            && offset.dot(self.up).abs() - spread(self.up) < self.radius
+            && offset.dot(self.normal) + spread(self.normal) > -self.depth
+    }
+
+    /// Which of the 32 voxels along X from `first` may be under the stamp,
+    /// a bit each from the lowest. A bit clear is a promise that the voxel
+    /// is not, and the stamp is taken a voxel wider and deeper than it is
+    /// so that the promise does not hang on the last bit of a rounding.
+    fn along_line(&self, first: IVec3, voxel_size: f32) -> u32 {
+        let offset = first.as_vec3() * voxel_size - self.centre;
+        // The voxels `x` of the line, as numbers, between which the stamp
+        // lies: each of its three bounds is a straight line in `x`.
+        let (mut from, mut to) = (0.0_f32, (BRICK_DIM - 1) as f32);
+        let mut between = |at: f32, rate: f32, least: f32, most: f32| {
+            if rate == 0.0 {
+                if at <= least || at >= most {
+                    to = -1.0;
+                }
+                return;
+            }
+            let (one, other) = ((least - at) / rate, (most - at) / rate);
+            from = from.max(one.min(other));
+            to = to.min(one.max(other));
+        };
+        let wide = self.radius + voxel_size;
+        between(offset.dot(self.right), self.right.x * voxel_size, -wide, wide);
+        between(offset.dot(self.up), self.up.x * voxel_size, -wide, wide);
+        between(
+            offset.dot(self.normal),
+            self.normal.x * voxel_size,
+            -self.depth - voxel_size,
+            f32::INFINITY,
+        );
+        // Outward to whole voxels. Not a number is no bound at all.
+        if from.is_nan() || to.is_nan() {
+            return u32::MAX;
+        }
+        let (from, to) = (from.floor().max(0.0), to.ceil().min((BRICK_DIM - 1) as f32));
+        if from > to {
+            return 0;
+        }
+        let (from, to) = (from as u32, to as u32);
+        (u32::MAX >> (31 - (to - from))) << from
+    }
+}
+
+/// Mark, in the lines of bits an edit is asked which voxels of a brick it
+/// would leave as they are ([`Volume::edit_voxels_leaving`]), every voxel
+/// of the brick at `coord` under none of `stamps`.
+fn leave_what_no_stamp_is_over(
+    stamps: &[Prism],
+    coord: BrickCoord,
+    lines: &mut [u32; BRICK_DIM * BRICK_DIM],
+    voxel_size: f32,
+) {
+    // The stamps that come near this brick at all: mostly one.
+    const MOST: usize = 16;
+    let mut near = [0_usize; MOST];
+    let mut count = 0;
+    let (lo, hi) = (coord.origin(), coord.max_voxel());
+    for (index, stamp) in stamps.iter().enumerate() {
+        if stamp.over(lo, hi, voxel_size) {
+            if count == MOST {
+                // More than are worth a line each: every voxel is visited.
+                return;
+            }
+            near[count] = index;
+            count += 1;
+        }
+    }
+    for z in 0..BRICK_DIM {
+        for y in 0..BRICK_DIM {
+            let first = lo + IVec3::new(0, y as i32, z as i32);
+            let mut under = 0_u32;
+            for index in &near[..count] {
+                under |= stamps[*index].along_line(first, voxel_size);
+            }
+            lines[y + z * BRICK_DIM] = !under;
+        }
+    }
+}
+
+/// The voxel box round everything a stamp can be over inside the inclusive
+/// box `lo` to `hi`, however it is turned about its normal: the corners of
+/// its square swept round, from `depth` below its middle up to where the
+/// box ends, and a voxel more ([`Prism::along_line`] takes the stamp a
+/// voxel wider and deeper than it is). Clipped to the box.
+///
+/// A point under the stamp is its middle and so much along each of its
+/// three axes, and across the normal that is at most the square's corner
+/// away, of which the share along a world axis is what of that axis is not
+/// the normal's.
+fn swept(prism: &Prism, lo: IVec3, hi: IVec3, voxel_size: f32) -> (IVec3, IVec3) {
+    let corner = (prism.radius + voxel_size) * std::f32::consts::SQRT_2;
+    let (box_lo, box_hi) = (lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size);
+    // How far up the normal the box goes from the stamp's middle.
+    let top = ((box_lo + box_hi) * 0.5 - prism.centre).dot(prism.normal)
+        + ((box_hi - box_lo) * 0.5).dot(prism.normal.abs());
+    let down = -prism.depth - voxel_size;
+    let up = top.max(down);
+    let across = (Vec3::ONE - prism.normal * prism.normal).max(Vec3::ZERO).map(f32::sqrt) * corner;
+    let (one, other) = (prism.normal * down, prism.normal * up);
+    let least = prism.centre + one.min(other) - across - Vec3::splat(voxel_size);
+    let most = prism.centre + one.max(other) + across + Vec3::splat(voxel_size);
+    let least = (least / voxel_size).floor().as_ivec3().max(lo);
+    let most = (most / voxel_size).ceil().as_ivec3().min(hi);
+    // A stamp that misses its own box is no stamp: the middle of it then.
+    if least.cmpgt(most).any() { (lo, lo) } else { (least, most) }
+}
+
+/// Which bricks of a copy of the field held one value throughout when it
+/// was taken.
+///
+/// A press reads the copy and not the volume, so whether a brick can
+/// change is a question about the copy, asked the way
+/// [`Volume::edit_voxels_where`] asks it of the volume. Asked once a copy,
+/// not once a press.
+#[derive(Debug, Default)]
+struct Fills {
+    /// The lowest brick of the grid, and how many bricks it is each way.
+    min: IVec3,
+    size: IVec3,
+    /// `Some(v)` for a brick that held `v` throughout, X fastest from
+    /// `min`.
+    fills: Vec<Option<f32>>,
+}
+
+impl Fills {
+    /// Ask of every brick the inclusive voxel box `lo` to `hi` touches.
+    /// Reuses the last copy's storage.
+    fn build(&mut self, volume: &Volume, lo: IVec3, hi: IVec3) {
+        self.min = BrickCoord::containing(lo).0;
+        self.size = BrickCoord::containing(hi).0 - self.min + IVec3::ONE;
+        self.fills.clear();
+        for z in 0..self.size.z {
+            for y in 0..self.size.y {
+                for x in 0..self.size.x {
+                    let coord = BrickCoord(self.min + IVec3::new(x, y, z));
+                    self.fills.push(volume.brick_fill(coord));
+                }
+            }
+        }
+    }
+
+    /// The one value a brick held, or nothing for one with detail in it or
+    /// one the grid does not cover.
+    fn at(&self, brick: IVec3) -> Option<f32> {
+        let local = brick - self.min;
+        if local.cmplt(IVec3::ZERO).any() || local.cmpge(self.size).any() {
+            return None;
+        }
+        self.fills[(local.x + local.y * self.size.x + local.z * self.size.x * self.size.y) as usize]
+    }
+
+    /// Whether every brick the inclusive voxel box `lo` to `hi` touches
+    /// held `value` throughout.
+    fn all_hold(&self, lo: IVec3, hi: IVec3, value: f32) -> bool {
+        let (from, to) = (BrickCoord::containing(lo).0, BrickCoord::containing(hi).0);
+        for z in from.z..=to.z {
+            for y in from.y..=to.y {
+                for x in from.x..=to.x {
+                    if self.at(IVec3::new(x, y, z)) != Some(value) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
 }
 
 /// How much of a stamp's shift a point takes, by how far along the normal
@@ -150,6 +508,20 @@ fn near(along: f32, height: f32, band: f32, voxel_size: f32) -> f32 {
     ((along - whole_down_to) / fade + 1.0).clamp(0.0, 1.0)
 }
 
+/// What a gesture's copies of the field cost, for a measurement that asked
+/// for it: see [`StampGesture::measure`]. Added up since it was last taken.
+/// The writing is the volume's to time ([`Volume::time_edits`]).
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct StampCost {
+    /// Stamps pressed.
+    pub pressed: u32,
+    /// Copies of the field taken, one for each mirror of each stamp that
+    /// needed one, the samples in them, and the time taking them.
+    pub copies: u32,
+    pub copied_samples: i64,
+    pub copy: std::time::Duration,
+}
+
 /// A stamp being placed.
 #[derive(Debug, Default)]
 pub struct StampGesture {
@@ -161,6 +533,20 @@ pub struct StampGesture {
     /// stamp's height from the voxel it is for, so a copy padded for one
     /// height is not good for a taller stamp even inside the same box.
     lift_covered: f32,
+    /// Working space for which bricks a press reaches, kept between
+    /// presses.
+    reaching: Vec<bool>,
+    /// Where every twin's stamp is for the press being made, and after
+    /// those where each was for the last press of this gesture: outside all
+    /// of them the field holds what the copies hold.
+    stamps: Vec<Prism>,
+    /// How many of `stamps` are the last press's.
+    last: usize,
+    /// Whether the copies in hand are of what the stamp can reach and not
+    /// of the whole box. See the module documentation.
+    narrow: bool,
+    /// What the copies cost, while that is asked for.
+    cost: Option<StampCost>,
 }
 
 impl StampGesture {
@@ -171,6 +557,18 @@ impl StampGesture {
     /// True from [`StampGesture::begin`] to [`StampGesture::end`].
     pub fn is_active(&self) -> bool {
         self.active
+    }
+
+    /// Keep what this gesture's copies of the field cost, or stop keeping
+    /// it. Off, no clock is read.
+    pub fn measure(&mut self, on: bool) {
+        self.cost = on.then(StampCost::default);
+    }
+
+    /// What the copies cost since this was last asked, and the count begun
+    /// again. Nothing unless [`StampGesture::measure`] is on.
+    pub fn take_cost(&mut self) -> StampCost {
+        self.cost.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// Start a gesture. Nothing is copied until there is a stamp to press.
@@ -189,24 +587,50 @@ impl StampGesture {
     /// Give the gesture up: the field is put back as it was, and the
     /// gesture is over.
     pub fn cancel(&mut self, volume: &mut Volume) {
-        self.put_back(volume);
+        self.put_back(volume, Skipping::On);
         self.end();
     }
 
-    /// Write every twin's copy back over its box.
-    fn put_back(&mut self, volume: &mut Volume) {
-        for twin in &self.twins[..self.count] {
-            let locked = &twin.locked;
-            volume.edit_voxels_where(
-                twin.lo,
-                twin.hi,
-                0,
-                false,
-                crate::Settled::NONE,
-                |_| BrickVerdict::Whole,
-                |voxel, _, _, _| locked.get(voxel),
-            );
+    /// Write every twin's copy back over its box: over the bricks of it
+    /// the last press could change, which are the ones that may not hold
+    /// the copy already.
+    fn put_back(&mut self, volume: &mut Volume, skipping: Skipping) {
+        let voxel_size = volume.voxel_size();
+        // The stamps of the last press are the last of `stamps` between
+        // presses: see `apply_where`.
+        let last = &self.stamps[self.stamps.len() - self.last..];
+        for twin in &mut self.twins[..self.count] {
+            let (locked, own) = (&twin.locked, &*twin);
+            if skipping == Skipping::Off {
+                volume.edit_voxels_where(
+                    twin.lo,
+                    twin.hi,
+                    0,
+                    false,
+                    crate::Settled::NONE,
+                    |_| BrickVerdict::Whole,
+                    |voxel, _, _, _| locked.get(voxel),
+                );
+            } else {
+                volume.edit_voxels_leaving(
+                    twin.lo,
+                    twin.hi,
+                    false,
+                    |preview: &BrickPreview| {
+                        if own.reached[own.slot(preview.coord)] {
+                            BrickVerdict::Whole
+                        } else {
+                            BrickVerdict::Skip
+                        }
+                    },
+                    |coord, lines| leave_what_no_stamp_is_over(last, coord, lines, voxel_size),
+                    |voxel, _, _, _| locked.get(voxel),
+                );
+            }
+            twin.reached.fill(false);
         }
+        self.stamps.clear();
+        self.last = 0;
     }
 
     /// Press `alpha` into the field at `placement`, and at its mirrors,
@@ -222,10 +646,27 @@ impl StampGesture {
         symmetry: Symmetry,
         mirror_centre: Vec3,
     ) -> Result<(), StampError> {
+        self.apply_where(volume, alpha, placement, symmetry, mirror_centre, Skipping::On)
+    }
+
+    /// [`StampGesture::apply`], with the option of visiting every brick of
+    /// the box whether the press can change it or not.
+    ///
+    /// The two are the same field and the same undo entry, and a test holds
+    /// them to it. Nothing outside the tests asks for [`Skipping::Off`].
+    fn apply_where(
+        &mut self,
+        volume: &mut Volume,
+        alpha: &Alpha,
+        placement: &Placement,
+        symmetry: Symmetry,
+        mirror_centre: Vec3,
+        skipping: Skipping,
+    ) -> Result<(), StampError> {
         debug_assert!(self.active, "a stamp applied outside a gesture");
         let voxel_size = volume.voxel_size();
         let Some(frame) = Frame::of(placement) else {
-            self.put_back(volume);
+            self.put_back(volume, skipping);
             self.count = 0;
             return Err(StampError::Degenerate);
         };
@@ -250,17 +691,40 @@ impl StampGesture {
             })
             .collect();
 
+        let press = Press {
+            radius: placement.radius,
+            depth: depth_of(placement.height, voxel_size),
+            reads: reads_of(lift, voxel_size),
+            voxel_size,
+        };
+        let prism_of = |frame: &Frame, grown: f32| Prism {
+            centre: frame.centre,
+            right: frame.right,
+            up: frame.up,
+            normal: frame.normal,
+            radius: press.radius * grown,
+            depth: press.depth * grown,
+        };
         // The copies in hand are good while there are as many as there are
-        // twins and each still covers what its twin needs.
+        // twins and each still covers what its twin needs: its box, and
+        // where a copy is only of what the stamp can reach, that.
         let covered = self.count == frames.len()
             && lift <= self.lift_covered
-            && self.twins[..self.count]
-                .iter()
-                .zip(&boxes)
-                .all(|(twin, (lo, hi))| twin.lo.cmple(*lo).all() && twin.hi.cmpge(*hi).all());
+            && self.twins[..self.count].iter().zip(&boxes).zip(&frames).all(
+                |((twin, (lo, hi)), frame)| {
+                    let boxed = twin.lo.cmple(*lo).all() && twin.hi.cmpge(*hi).all();
+                    if !boxed || !self.narrow {
+                        return boxed;
+                    }
+                    let (least, most) = swept(&prism_of(frame, 1.0), twin.lo, twin.hi, voxel_size);
+                    let (stored_lo, stored_hi) = twin.locked.bounds();
+                    (least - IVec3::splat(press.reads)).cmpge(stored_lo).all()
+                        && (most + IVec3::splat(press.reads)).cmple(stored_hi).all()
+                },
+            );
         if !covered {
             // Back to the surface as it was, and copy it again, larger.
-            self.put_back(volume);
+            self.put_back(volume, skipping);
             self.count = 0;
             let centres: Vec<Vec3> = frames.iter().map(|frame| frame.centre).collect();
             let locks = Locks::of(volume, &centres, &boxes, reach, lift)?;
@@ -268,10 +732,34 @@ impl StampGesture {
                 self.twins.push(Twin::default());
             }
             self.lift_covered = locks.lift_covered;
-            for (twin, (lo, hi)) in self.twins.iter_mut().zip(&locks.boxes) {
+            // With no mirror, a copy of what the stamp can reach, grown as
+            // the box is for a drag that grows. See the module
+            // documentation.
+            self.narrow = skipping == Skipping::On && frames.len() == 1;
+            let began = self.cost.is_some().then(web_time::Instant::now);
+            let mut copied = 0;
+            for ((twin, (lo, hi)), frame) in self.twins.iter_mut().zip(&locks.boxes).zip(&frames) {
                 twin.lo = *lo;
                 twin.hi = *hi;
-                volume.snapshot(*lo - locks.pad, *hi + locks.pad, &mut twin.locked);
+                let (least, most) = if self.narrow {
+                    swept(&prism_of(frame, GROWTH), *lo, *hi, voxel_size)
+                } else {
+                    (*lo, *hi)
+                };
+                let (least, most) = (least - locks.pad, most + locks.pad);
+                volume.snapshot(least, most, &mut twin.locked);
+                copied += FieldRegion::samples(least, most).unwrap_or(0);
+                // What the copy holds, brick by brick, and nothing of the
+                // box changed yet: the volume is the copy.
+                twin.fills.build(volume, least, most);
+                let (_, size) = twin.bricks();
+                twin.reached.clear();
+                twin.reached.resize(size.element_product() as usize, false);
+            }
+            if let (Some(cost), Some(began)) = (self.cost.as_mut(), began) {
+                cost.copy += began.elapsed();
+                cost.copies += locks.boxes.len() as u32;
+                cost.copied_samples += copied;
             }
             self.count = frames.len();
         }
@@ -282,48 +770,96 @@ impl StampGesture {
             twin.up = frame.up;
         }
 
+        // Where the stamps are, before those of the last press. See the
+        // module documentation.
+        let last = self.stamps.len() - self.last..self.stamps.len();
+        self.stamps.drain(..last.start);
+        debug_assert_eq!(self.stamps.len(), self.last);
+        let now = frames.len();
+        self.stamps.splice(0..0, frames.iter().map(|frame| prism_of(frame, 1.0)));
+
+        // Which bricks of each twin's box this press can change.
+        let mut reaching = std::mem::take(&mut self.reaching);
+        for index in 0..self.count {
+            let twins = &self.twins[..self.count];
+            twins[index].reaching_into(twins, &press, &mut reaching);
+            std::mem::swap(&mut self.twins[index].reaching, &mut reaching);
+        }
+        self.reaching = reaching;
+
         let twins = &self.twins[..self.count];
+        let stamps = self.stamps.as_slice();
         let (radius, height) = (placement.radius, placement.height);
         for twin in twins {
             let own = &twin.locked;
-            volume.edit_voxels_where(
+            let edit = |voxel: IVec3, position: Vec3, _: f32, free: f32| {
+                let was = own.get(voxel);
+                // The highest stamp over this voxel, of every twin's.
+                let mut highest = 0.0_f32;
+                let mut by = twin;
+                for other in twins {
+                    let offset = position - other.centre;
+                    let level = alpha
+                        .sample(offset.dot(other.right) / radius, offset.dot(other.up) / radius);
+                    if level > highest {
+                        highest = level;
+                        by = other;
+                    }
+                }
+                if highest <= 0.0 || free <= 0.0 {
+                    return was;
+                }
+                // A voxel under a twin's stamp is inside that twin's
+                // box, so that twin's copy covers the read.
+                let along = (position - by.centre).dot(by.normal);
+                let shift = height * highest * near(along, height, band, voxel_size);
+                if shift == 0.0 {
+                    return was;
+                }
+                let from = position - by.normal * shift;
+                let target = by.locked.sample(from / voxel_size);
+                if free >= 1.0 { target } else { was + (target - was) * free }
+            };
+            if skipping == Skipping::Off {
+                volume.edit_voxels_where(
+                    twin.lo,
+                    twin.hi,
+                    0,
+                    true,
+                    crate::Settled::NONE,
+                    |_| BrickVerdict::Whole,
+                    edit,
+                );
+                continue;
+            }
+            volume.edit_voxels_leaving(
                 twin.lo,
                 twin.hi,
-                0,
                 true,
-                crate::Settled::NONE,
-                |_| BrickVerdict::Whole,
-                |voxel, position, _, free| {
-                    let was = own.get(voxel);
-                    // The highest stamp over this voxel, of every twin's.
-                    let mut highest = 0.0_f32;
-                    let mut by = twin;
-                    for other in twins {
-                        let offset = position - other.centre;
-                        let level = alpha.sample(
-                            offset.dot(other.right) / radius,
-                            offset.dot(other.up) / radius,
-                        );
-                        if level > highest {
-                            highest = level;
-                            by = other;
-                        }
+                |preview: &BrickPreview| {
+                    // What this press can change, and what the last one
+                    // could: that brick is to be put back.
+                    let slot = twin.slot(preview.coord);
+                    if twin.reaching[slot] || twin.reached[slot] {
+                        BrickVerdict::Whole
+                    } else {
+                        BrickVerdict::Skip
                     }
-                    if highest <= 0.0 || free <= 0.0 {
-                        return was;
-                    }
-                    // A voxel under a twin's stamp is inside that twin's
-                    // box, so that twin's copy covers the read.
-                    let along = (position - by.centre).dot(by.normal);
-                    let shift = height * highest * near(along, height, band, voxel_size);
-                    if shift == 0.0 {
-                        return was;
-                    }
-                    let from = position - by.normal * shift;
-                    let target = by.locked.sample(from / voxel_size);
-                    if free >= 1.0 { target } else { was + (target - was) * free }
                 },
+                // And of those bricks, the voxels under this press's stamps
+                // or the last's.
+                |coord, lines| leave_what_no_stamp_is_over(stamps, coord, lines, voxel_size),
+                edit,
             );
+        }
+        // What this press could change is what the next has to put back.
+        for twin in &mut self.twins[..self.count] {
+            std::mem::swap(&mut twin.reached, &mut twin.reaching);
+        }
+        self.stamps.truncate(now);
+        self.last = now;
+        if let Some(cost) = self.cost.as_mut() {
+            cost.pressed += 1;
         }
         Ok(())
     }
@@ -337,6 +873,22 @@ impl StampGesture {
 fn reach_of(radius: f32, lift: f32, voxel_size: f32) -> f32 {
     let band = (NARROW_BAND + 1.0) * voxel_size;
     radius * std::f32::consts::SQRT_2 + band + 3.0 * lift + voxel_size
+}
+
+/// How far below the surface it is pressed on a stamp of `height` shifts
+/// anything, in world units: [`near`] is nothing from there down. A band,
+/// an engraving's depth, and the fade.
+fn depth_of(height: f32, voxel_size: f32) -> f32 {
+    let band = (NARROW_BAND + 1.0) * voxel_size;
+    band + (-height).max(0.0) + 2.0 * height.abs() + voxel_size
+}
+
+/// How many voxels from the one it writes a press `lift` high reads: a
+/// read lands up to the height away along the normal, the trilinear tap
+/// one voxel past that, and one more for the rounding of an image's level.
+/// What a copy is padded by for that height ([`Locks::of`]).
+fn reads_of(lift: f32, voxel_size: f32) -> i32 {
+    (lift / voxel_size).ceil() as i32 + 2
 }
 
 /// What a stamp's copies of the field are to cover: a box for each twin,
@@ -378,7 +930,7 @@ impl Locks {
         let voxel_size = volume.voxel_size();
         // A read lands up to the height away along the normal, and the
         // trilinear tap one voxel past that.
-        let pad_for = |covered: f32| IVec3::splat((covered / voxel_size).ceil() as i32 + 2);
+        let pad_for = |covered: f32| IVec3::splat(reads_of(covered, voxel_size));
         let holds = |(lo, hi): (IVec3, IVec3), pad: IVec3| {
             let side = (hi.as_i64vec3() - lo.as_i64vec3()).max_element() + 1;
             side <= i64::from(MAX_STAMP_SIDE)
@@ -486,6 +1038,7 @@ impl Frame {
 mod tests {
     use super::*;
     use crate::brick::{INSIDE, OUTSIDE};
+    use crate::brush::MirrorAxis;
     use crate::brush::alpha::BuiltIn;
     use crate::mask::PROTECTED;
     use crate::testing::assert_same_field;
@@ -1049,6 +1602,322 @@ mod tests {
                 "a share of {share}: more than the largest was pressed"
             );
             gesture.end();
+        }
+    }
+
+    /// A ball about the origin, `radius` millimetres at a voxel of
+    /// `voxel`: a surface that faces every way, with whole bricks of one
+    /// value inside it and round it.
+    fn ball(voxel: f32, radius: f32) -> Volume {
+        let mut volume = Volume::new(voxel);
+        volume.seed_sphere(Vec3::ZERO, radius);
+        volume.take_dirty(&mut Vec::new());
+        volume
+    }
+
+    /// Two walls facing each other across the plane `x = 0`, their near
+    /// faces at `x = 4` and `x = -4`: a stamp on one, mirrored, passes
+    /// over the other's.
+    fn two_walls() -> Volume {
+        let mut volume = Volume::new(VOXEL);
+        let reach = Vec3::splat(HALF + NARROW_BAND * VOXEL * 2.0);
+        volume.edit_box(-reach, reach, move |position, _| {
+            let wall = |middle: f32| {
+                let outside = (position - Vec3::new(middle, 0.0, 0.0)).abs()
+                    - Vec3::new(4.0, HALF - 2.0, HALF - 2.0);
+                outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0)
+            };
+            (wall(8.0).min(wall(-8.0)) / VOXEL).clamp(INSIDE, OUTSIDE)
+        });
+        volume.take_dirty(&mut Vec::new());
+        volume
+    }
+
+    /// A stamp on a ball of `radius` about the origin, where the direction
+    /// `out` leaves it, facing out.
+    fn on_a_ball(radius: f32, out: Vec3, up: Vec3, size: f32, height: f32) -> Placement {
+        let out = out.normalize();
+        Placement { centre: out * radius, normal: out, up, radius: size, height }
+    }
+
+    /// One thing done to a gesture.
+    #[derive(Debug, Clone, Copy)]
+    enum Do {
+        Press(Placement),
+        /// The gesture ended as it stands and another begun.
+        Next,
+        /// The gesture given up and another begun.
+        Cancel,
+    }
+
+    /// The same things done twice from the same start, once passing over
+    /// the bricks a press cannot change and once visiting every brick of
+    /// its box, and compared after each: the same field to the bit and
+    /// stored the same way, the same bricks marked for the remesh, and at
+    /// the end the same undo entry. Returns how many bricks each visited.
+    fn both_ways(
+        make: &dyn Fn() -> Volume,
+        alpha: &Alpha,
+        steps: &[Do],
+        symmetry: Symmetry,
+        what: &str,
+    ) -> (u64, u64) {
+        let (mut passing, mut visiting) = (make(), make());
+        let (mut one, mut other) = (StampGesture::new(), StampGesture::new());
+        for (volume, gesture) in [(&mut passing, &mut one), (&mut visiting, &mut other)] {
+            volume.begin_stroke();
+            volume.time_edits(true);
+            gesture.begin();
+        }
+        for (index, step) in steps.iter().enumerate() {
+            match step {
+                Do::Press(placement) => {
+                    let centre = Vec3::ZERO;
+                    let came = one.apply_where(
+                        &mut passing,
+                        alpha,
+                        placement,
+                        symmetry,
+                        centre,
+                        Skipping::On,
+                    );
+                    let and = other.apply_where(
+                        &mut visiting,
+                        alpha,
+                        placement,
+                        symmetry,
+                        centre,
+                        Skipping::Off,
+                    );
+                    assert_eq!(
+                        came, and,
+                        "{what}, step {index}: pressed one way and not the other"
+                    );
+                }
+                Do::Next => {
+                    for gesture in [&mut one, &mut other] {
+                        gesture.end();
+                        gesture.begin();
+                    }
+                }
+                Do::Cancel => {
+                    one.put_back(&mut passing, Skipping::On);
+                    other.put_back(&mut visiting, Skipping::Off);
+                    for gesture in [&mut one, &mut other] {
+                        gesture.end();
+                        gesture.begin();
+                    }
+                }
+            }
+            crate::testing::assert_same_bits(
+                &passing,
+                &visiting,
+                &format!("{what}, after step {index}"),
+            );
+            let (mut marked, mut marked_whole) = (Vec::new(), Vec::new());
+            passing.take_dirty(&mut marked);
+            visiting.take_dirty(&mut marked_whole);
+            marked.sort();
+            marked_whole.sort();
+            assert_eq!(marked, marked_whole, "{what}, step {index}: marked for the remesh");
+        }
+        let visited =
+            (passing.take_edit_cost().bricks_visited, visiting.take_edit_cost().bricks_visited);
+        match (passing.end_stroke(), visiting.end_stroke()) {
+            (Some(a), Some(b)) => {
+                assert_eq!(a.len(), b.len(), "{what}: a different undo entry");
+                assert_eq!(a.bytes(), b.bytes(), "{what}: the undo entries differ");
+            }
+            (None, None) => {}
+            (a, b) => panic!(
+                "{what}: an undo entry one way and not the other: {} against {}",
+                a.is_some(),
+                b.is_some()
+            ),
+        }
+        visited
+    }
+
+    /// A press that passes over the bricks it cannot change is the press
+    /// that visits every brick of its box: the same field to the bit after
+    /// every press of a drag that grows, turns, shrinks, is refused and
+    /// given up, with mirrors and without, raised and engraved, under a
+    /// mask, and where one twin's stamp passes over another's. And it
+    /// visits a small part of them.
+    #[test]
+    fn a_press_that_passes_over_bricks_is_the_press_that_visits_them_all() {
+        let rivet = Alpha::built_in(BuiltIn::Rivet);
+        let blob = off_centre();
+        const BALL: f32 = 20.0;
+        let fine = || ball(0.25, BALL);
+        // A drag as the application makes one: the middle and the facing
+        // fixed at the press, the size and the turn the pointer's.
+        let dragged = |out: Vec3, sign: f32| {
+            let press =
+                |size: f32, up: Vec3| Do::Press(on_a_ball(BALL, out, up, size, size * 0.35 * sign));
+            vec![
+                press(1.0, Vec3::Y),
+                press(2.0, Vec3::Y),
+                // Past what the first copy covers: put back, copied again.
+                press(5.0, Vec3::new(0.3, 1.0, 0.2)),
+                press(5.2, Vec3::new(1.0, 0.2, -0.4)),
+                // Wider than a brick, so that it changes bricks the next,
+                // back in, comes nowhere near: they are put back all the
+                // same.
+                press(9.0, Vec3::Y),
+                press(1.5, Vec3::Z),
+                // The pointer back on the press: refused, the field put back.
+                press(0.0, Vec3::Z),
+                press(3.0, Vec3::X),
+                Do::Next,
+                // Another, over the edge of the one before: bricks it left
+                // dense, as each stamp of a row finds the last.
+                Do::Press(on_a_ball(
+                    BALL,
+                    out + Vec3::new(0.05, 0.12, -0.08),
+                    Vec3::Y,
+                    3.0,
+                    1.2 * sign,
+                )),
+                Do::Cancel,
+                press(2.5, Vec3::new(0.0, 1.0, 1.0)),
+            ]
+        };
+        let mut passed_over = 0;
+        let mut of = 0;
+        let mut count = |(passing, visiting): (u64, u64)| {
+            passed_over += visiting - passing;
+            of += visiting;
+        };
+        for out in [Vec3::Z, Vec3::new(1.0, 1.0, 1.0), Vec3::new(-0.3, 0.9, 0.45), Vec3::X] {
+            for sign in [1.0, -1.0] {
+                for (symmetry, named) in [
+                    (Symmetry::OFF, "no mirror"),
+                    (Symmetry::X, "mirrored in x"),
+                    (Symmetry::X.with_axis(MirrorAxis::Z, true), "mirrored in x and z"),
+                ] {
+                    let what = format!("a drag at {out}, sign {sign}, {named}");
+                    count(both_ways(&fine, &blob, &dragged(out, sign), symmetry, &what));
+                }
+            }
+        }
+        // Twins whose squares overlap across the plane.
+        let near_the_plane: Vec<Do> = [1.0, 3.0, 4.5, 2.0]
+            .iter()
+            .map(|size| {
+                Do::Press(on_a_ball(BALL, Vec3::new(0.06, 0.2, 1.0), Vec3::Y, *size, size * 0.5))
+            })
+            .collect();
+        count(both_ways(&fine, &rivet, &near_the_plane, Symmetry::X, "twins that overlap"));
+
+        // Under a mask over half of it.
+        let masked = || {
+            let mut volume = ball(0.25, BALL);
+            volume.edit_mask(IVec3::splat(-100), IVec3::splat(100), |_, at, _| {
+                if at.y < 0.5 { PROTECTED } else { 0 }
+            });
+            volume
+        };
+        count(both_ways(&masked, &rivet, &dragged(Vec3::Z, 1.0), Symmetry::X, "under a mask"));
+
+        // One twin's stamp over the other's, each on a wall facing the
+        // other across the plane.
+        let facing: Vec<Do> = [1.0, 2.0, 3.0, 1.2]
+            .iter()
+            .map(|size| {
+                Do::Press(Placement {
+                    centre: Vec3::new(4.0, 0.5, -0.5),
+                    normal: -Vec3::X,
+                    up: Vec3::Y,
+                    radius: *size,
+                    height: size * 0.35,
+                })
+            })
+            .collect();
+        count(both_ways(&two_walls, &rivet, &facing, Symmetry::X, "walls that face each other"));
+
+        assert!(
+            passed_over * 4 > of * 3,
+            "{passed_over} bricks of {of} were passed over: under three in four"
+        );
+    }
+
+    /// What issue 279 was: a stamp at the largest it may be visits a small
+    /// part of the bricks of its box, where it visited them all.
+    #[test]
+    fn the_largest_stamp_visits_few_of_the_bricks_of_its_box() {
+        let rivet = Alpha::built_in(BuiltIn::Rivet);
+        let voxel = 0.125;
+        let radius = largest_radius(voxel, 0.35);
+        let mut volume = ball(voxel, 30.0);
+        volume.time_edits(true);
+        let mut gesture = StampGesture::new();
+        gesture.begin();
+        let placement = on_a_ball(30.0, Vec3::new(0.2, 0.3, 1.0), Vec3::Y, radius, radius * 0.35);
+        gesture.apply(&mut volume, &rivet, &placement, Symmetry::OFF, Vec3::ZERO).expect("a stamp");
+        gesture.end();
+        let cost = volume.take_edit_cost();
+        eprintln!(
+            "{} bricks in the box, {} visited, {} of those unchanged",
+            cost.bricks_in_box, cost.bricks_visited, cost.bricks_unchanged
+        );
+        assert!(cost.bricks_in_box >= 1000, "the fixture's box is {} bricks", cost.bricks_in_box);
+        assert!(
+            cost.bricks_visited * 8 < cost.bricks_in_box,
+            "{} of {} bricks visited",
+            cost.bricks_visited,
+            cost.bricks_in_box
+        );
+        assert!(cost.bricks_visited > cost.bricks_unchanged, "nothing was pressed");
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        /// Wherever on a ball a stamp is pressed, whichever way it faces
+        /// and is turned, however large and tall, raised or engraved, with
+        /// mirrors or without, pressed once or dragged to another size and
+        /// turn and then pressed again somewhere else: passing over the
+        /// bricks it cannot change leaves the field visiting every brick
+        /// leaves, to the bit, and the same undo entry.
+        #[test]
+        fn passing_over_bricks_changes_nothing_of_a_press(
+            out in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
+            lean in (-0.3_f32..0.3, -0.3_f32..0.3, -0.3_f32..0.3),
+            turns in prop::collection::vec((-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0), 3),
+            sizes in prop::collection::vec(0.3_f32..5.0, 3),
+            share in -1.5_f32..1.5,
+            presses in 1_usize..=3,
+            mirrors in 0_u8..8,
+            elsewhere in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
+        ) {
+            const BALL: f32 = 14.0;
+            let out = Vec3::from(out);
+            prop_assume!(out.length() > 0.2);
+            let out = out.normalize();
+            let facing = (out + Vec3::from(lean)).normalize();
+            let mut symmetry = Symmetry::OFF;
+            for (bit, axis) in MirrorAxis::ALL.into_iter().enumerate() {
+                symmetry = symmetry.with_axis(axis, mirrors & (1 << bit) != 0);
+            }
+            let mut steps: Vec<Do> = (0..presses)
+                .map(|index| {
+                    Do::Press(Placement {
+                        centre: out * BALL,
+                        normal: facing,
+                        up: Vec3::from(turns[index]),
+                        radius: sizes[index],
+                        height: sizes[index] * share,
+                    })
+                })
+                .collect();
+            let elsewhere = Vec3::from(elsewhere);
+            if elsewhere.length() > 0.2 {
+                steps.push(Do::Next);
+                steps.push(Do::Press(on_a_ball(BALL, elsewhere, Vec3::Y, sizes[0], sizes[0] * share)));
+            }
+            let rivet = Alpha::built_in(BuiltIn::Rivet);
+            both_ways(&|| ball(0.25, BALL), &rivet, &steps, symmetry, "a press on a ball");
         }
     }
 

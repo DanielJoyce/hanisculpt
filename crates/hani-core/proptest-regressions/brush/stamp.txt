@@ -5,3 +5,5 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 879a406c54d3b9bf3b1fac1bd027b35ac357858490463ba2bab1d119aa3b255d # shrinks to voxel_size = 0.05, share = -1.3665589, centre = (0.0, 0.0, 0.0), mirrored = false
+cc 545109acd9d2827c619a179760ccdea898088c08f4f08dd6db47ed5a3eecf5e4 # shrinks to out = (-0.59087616, 0.538314, 0.3321947), lean = (0.0, 0.0, 0.0), turns = [(0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)], sizes = [4.3656793, 0.3, 0.3], share = -0.4624076, presses = 2, mirrors = 0, elsewhere = (0.0, 0.0, 0.0)
+cc e01f4503fc8e9d4a97bcc216fc9ab2e02e8d3e953ba363883f8986c7fa9f25c2 # shrinks to out = (0.9101324, 0.0, 0.0), lean = (0.0, 0.0, 0.0), turns = [(0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)], sizes = [0.3, 3.2608793, 0.3], share = 1.311287, presses = 2, mirrors = 0, elsewhere = (0.0, 0.0, 0.0)

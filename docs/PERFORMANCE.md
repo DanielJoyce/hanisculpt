@@ -2571,6 +2571,129 @@ not held together as a map now is, its largest being one number for any
 symmetry: what it costs there was not measured. What many stamps cost
 beyond their copies, the surface they write and the remesh, is as it was.
 
+### A row of stamps that keeps up (2026-12-05, issue 279)
+
+The maintainer, of the brush *Rivet row*: "The stitch repeat brush is
+pretty quick but the bolt/boss repeat brush is slow and nothing is shown
+for several seconds." The ticket's causes were read from the code and not
+timed, so the timing came first.
+
+**The instrument.** `what_a_row_of_stamps_costs` (`hani-app`,
+`app/replay.rs`, beside `what_a_stroke_costs`), run by hand:
+
+```bash
+cargo test --release -p hani-app -- --ignored --nocapture --test-threads=1 what_a_row_of_stamps_costs
+```
+
+*Rivet row* round the ball the application opens with (the ring of
+`what_a_stroke_costs`, 240 moves), by the application's own messages a
+frame at a time: at 0.25 mm and at 0.0625 mm (4610 dense bricks), at the
+brush's own size (1 mm) and at four times it, two moves to a frame and
+twenty-four; and *Stitches* beside it. For the frames that laid a stamp it
+prints the time in the picks, the copy of the field, the plan, the undo
+record, the writing, the remesh and the frame whole, how many stamps the
+busiest frame laid, the longest frame, how many frames laid a stamp and
+meshed none, and what the edits visited. Two clocks it reads are new and
+are off unless asked for, when no clock is read at all:
+`Volume::time_edits` (an edit's time by its parts, and its bricks) and
+`StampGesture::measure` (the copies).
+
+**Measured** in release on the maintainer's i7-10850H (12 threads).
+"Before" is `fb60a0f` with the instrument added and nothing else, one run,
+**a load average of 4.1 as it began** (`uptime`; the build that had just
+made the test). "After" is two runs, **load averages of 4.6 and 8.1 as
+they began**, the second straight after the first; where they differ both
+are given. Milliseconds a frame that laid a stamp, the median and the
+worst:
+
+| *Rivet row* | Before | After |
+|---|---|---|
+| 0.25 mm, brush 1 mm (4 voxels), 2 moves a frame | 1.8 / 3.0 | 1.2 to 1.5 / 2.2 to 5.6 |
+| 0.25 mm, brush 4 mm (16 voxels), 2 moves | 15.4 / 20.9 | 4.0 / 8.6 |
+| 0.25 mm, 1 mm, 24 moves (up to 3 stamps a frame) | 3.2 / 5.0, **no stamp meshed** | 1.8 to 2.2 / 2.4 to 3.3, all meshed |
+| 0.25 mm, 4 mm, 24 moves | 15.4 / 18.2 | 4.0 / 7.4 to 8.9 |
+| 0.0625 mm, 1 mm (16 voxels), 2 moves | 10.0 / 21.5 | 7.7 to 11.1 / 13.8 to 14.7 |
+| 0.0625 mm, 4 mm (held at the largest, 62 voxels), 2 moves | 212.8 / 296.4 | 38.0 to 41.3 / 113 to 117 |
+| 0.0625 mm, 1 mm, 24 moves (up to 3 stamps a frame) | 23.1 / 30.0, **no stamp meshed** | 8.0 to 12.7 / 18.4 to 21.3, all meshed |
+| 0.0625 mm, 4 mm, 24 moves | 208.4 / 296.3 | 42.0 to 44.9 / 101 to 115 |
+
+And of a frame, the median of each part, for the two rows at 0.0625 mm
+and two moves a frame:
+
+| | 16 voxels, before | after | 62 voxels, before | after |
+|---|---|---|---|---|
+| The picks (thirteen a stamp, and the ring's) | 0.10 | 0.13 to 0.19 | 0.08 | 0.09 to 0.10 |
+| The copy of the field | 0.77 | 0.58 to 0.69 | 15.2 (96 the first) | 11.5 to 13.2 (72 the first) |
+| The undo record | 0.46 | 0.16 to 0.23 | 2.9 | 0.7 |
+| The writing | 8.1 | 4.5 to 6.4 | 188.8 | 22.1 to 23.4 |
+| The remesh | 1.1 | 2.0 to 2.8 | 0.0 | 3.2 to 3.4 |
+| Bricks in a stamp's box, visited, unchanged | 90, 90, 85 | 90, 23, 18 | 1331, 1331, 1297 | 1331, 135, 101 |
+| Samples copied a stamp | 2.4 million | 1.3 million | 55 million | 39 million |
+
+*Stitches*, which the maintainer set it against and which this does not
+touch: 1.0 / 1.8 ms at 0.25 mm and 4.0 / 5.7 at 0.0625 mm at its own
+size; 91.5 / 158.5 at 0.0625 mm at four times it (96 voxels), which is
+not quick either and is not this ticket's.
+
+What it says:
+
+- **"Nothing is shown" was a remesh not asked for.** A row asked for the
+  remesh at a move that laid a stamp, and of the moves handled together
+  between two frames only the last may mesh (issue 48, above). The
+  remesh's median "before" is nothing at all at twenty-four moves a
+  frame, and half what it should be at two: the stamps were laid and not
+  drawn until a later one happened to be laid by the last move of a
+  frame. `every_stamp_of_a_row_is_meshed_in_the_frame_it_is_laid_in`
+  fails on `fb60a0f` with "3 moves a frame: 18 frames of 32 left a stamp
+  laid and not meshed". So the remesh's median went up: it is now paid in
+  the frame the stamp is laid in.
+- **The time was every brick of the box visited**: 94 in a hundred came
+  out as they went in at 16 voxels and 97 at 62. A press now passes over
+  a brick under no stamp, deeper than the stamp reaches, or holding one
+  value with nothing else in reach of a read
+  (`hani_core::brush::stamp`, its heading), and within a brick it visits,
+  over the voxels under no stamp. The largest stamp's writing is an
+  eighth of what it was.
+- **The picks were never it**: a tenth of a millisecond a frame.
+- **A stamp 16 voxels in radius is still 5 to 7 ms**, most of it the
+  voxels under the stamp in the bricks it visits: the image read, the
+  shift worked out and the copy read between eight samples, for every
+  voxel of the column over the stamp in a brick that has the surface in
+  it or beside it, changed or not.
+
+**A frame's worth to a frame** (`app/rows.rs`): a move of the pointer
+that owes more stamps than a frame has time for (8 ms of them; a frame
+lays at least one) has the rest laid in the frames after, each drawn,
+and the release waits for the last. The ring above never owed any: its
+busiest frame laid three. What holds it is a test, with a frame's time
+set to nothing so that every frame lays one stamp
+(`a_long_fast_move_is_laid_over_the_frames_after_it_and_none_of_it_is_dropped`).
+
+**The row is the row it was.** Twelve rows and two single stamps, hashed
+whole (`what_the_rows_come_to`, printed and compared between commits):
+the same fourteen numbers at `fb60a0f` and after. And tests on any
+machine: the core's press against one that visits every voxel of every
+brick, and the application's row against the loop of `fb60a0f` kept in
+the test.
+
+**Not done.**
+
+- A stamp at the largest it may be (62 voxels in radius, 124 across) is
+  38 to 45 ms a frame and 100 to 117 ms for the first, over the 15 to 20
+  a feature is landed at. The first is the copy's memory being touched
+  for the first time; the rest is the copy and the two million voxels
+  under the stamp. The copy is still of the whole column over the stamp
+  to the top of its box, most of it empty air: a copy of only the bricks
+  a press visits would be about a quarter of it (arithmetic, from the
+  bricks counted above, not built).
+- With a mirror the copies are of the whole boxes as before, one for each
+  twin. Not timed.
+- A brick that holds one value beside one that does not is visited whole
+  under the stamp, where only the part within reach of the other can
+  change.
+- Nothing here was seen on a screen, and the frame of a real window (the
+  upload, the draw) is not in these figures.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine

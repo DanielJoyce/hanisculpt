@@ -308,11 +308,25 @@ impl Hani {
     /// picker: two marches that disagree about where the surface is would put
     /// the ring in one place and the stroke in another.
     pub(super) fn surface_under(&self, pixel: Vec2) -> Option<Vec3> {
-        let (origin, ray) = self.ray_through(pixel);
+        self.surface_under_from(&self.camera, self.viewport_size, pixel)
+    }
+
+    /// [`Hani::surface_under`], looked at from `camera` in a viewport of
+    /// `size` and not from the view in hand: for a move of the pointer
+    /// laid from in a later frame than it was made in, by when the view
+    /// may have turned. See `app/rows.rs`.
+    pub(super) fn surface_under_from(
+        &self,
+        camera: &OrbitCamera,
+        size: Vec2,
+        pixel: Vec2,
+    ) -> Option<Vec3> {
+        let aspect = size.x / size.y.max(1.0);
+        let (origin, ray) = camera.ray(OrbitCamera::ndc_from_pixels(pixel, size), aspect);
         let timed = self.phases.enter(phases::Phase::Pick);
         let hit = self
             .doc
-            .pick_body(self.doc.active(), origin, ray, self.camera.far())
+            .pick_body(self.doc.active(), origin, ray, camera.far())
             .map(|hit| hit.position);
         self.phases.leave(timed);
         hit
