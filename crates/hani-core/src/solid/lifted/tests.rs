@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What a map lifted off a body is held to: the rules of the module's
-//! documentation, counted voxel by voxel, for the three maps that come
-//! with the application and for maps drawn at random.
+//! documentation, counted voxel by voxel, and how far the surface of the
+//! union is from the surface the drag showed, measured along lines
+//! (`apart`), for the three maps that come with the application, for a
+//! low plateau on a flat face along the grid, and for maps drawn at
+//! random.
 
 use glam::{IVec3, Mat3, Vec3};
 use proptest::prelude::*;
@@ -60,12 +63,38 @@ impl Seat {
     }
 }
 
+/// A block from 8 to 120 voxels across and along, with its top face at
+/// `top`: a flat face that lies along the grid, wherever between two
+/// planes of voxels `top` puts it.
+fn block(top: f32) -> Volume {
+    let (lo, hi) = (Vec3::new(8.0, 8.0, 8.0), Vec3::new(120.0, top, 120.0));
+    let mut volume = Volume::new(1.0);
+    volume.edit_box(lo - Vec3::splat(6.0), hi + Vec3::splat(6.0), move |position, _| {
+        let outside = (position - (lo + hi) * 0.5).abs() - (hi - lo) * 0.5;
+        let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
+        distance.clamp(INSIDE, OUTSIDE)
+    });
+    volume.take_dirty(&mut Vec::new());
+    volume
+}
+
 /// The fixture ball as it was, the ball with `relief` stamped at each of
 /// `seats`, which is what a drag shows, and what [`lifted`] makes of that
 /// stroke.
 fn lift_of(relief: &Relief, seats: &[Seat], turned: bool, lift: Lift) -> (Volume, Volume, Volume) {
-    let before = ball();
-    let mut shown = ball();
+    lift_on(&ball, relief, seats, turned, lift)
+}
+
+/// [`lift_of`] on a body of the caller's making.
+fn lift_on(
+    body: &dyn Fn() -> Volume,
+    relief: &Relief,
+    seats: &[Seat],
+    turned: bool,
+    lift: Lift,
+) -> (Volume, Volume, Volume) {
+    let before = body();
+    let mut shown = body();
     let mut join = Join::new();
     shown.begin_stroke();
     for seat in seats {
@@ -79,8 +108,8 @@ fn lift_of(relief: &Relief, seats: &[Seat], turned: bool, lift: Lift) -> (Volume
     (before, shown, made)
 }
 
-/// What a lifted body is judged by. Each count is of voxels, and each but
-/// the first two is to be nought.
+/// What a lifted body is judged by. Each count is of voxels but the last
+/// two, and each but the first two and the last two is to be nought.
 #[derive(Debug, Default)]
 struct Judged {
     /// Voxels inside the lifted body.
@@ -96,25 +125,150 @@ struct Judged {
     /// more.
     outside: usize,
     /// Voxels the stroke raised, outside the body before and more than a
-    /// voxel inside the body shown, that are not inside it.
+    /// voxel inside the body shown, that are not inside it. Nought by the
+    /// body's own rule, which keeps any piece with such a voxel in it (the
+    /// review of pull request 280 said so of the rule before this one, and
+    /// it is so of this one): it holds the bookkeeping across bricks, and
+    /// what can fail is `apart`.
     missing: usize,
-    /// Pieces of it with no voxel that stands a voxel proud.
+    /// Pieces of it with no voxel the stroke raised by more than a voxel:
+    /// the body's own rule ([`PROUD`]), read back from the bodies.
     specks: usize,
     /// Edges of its mesh that only one triangle uses.
     open_edges: usize,
+    /// **The measure that can fail**, where every count above is of
+    /// voxels the body's own rules pick out: the furthest, in voxels, that
+    /// any point of the surface the drag showed is from the body before
+    /// united with what was lifted (or with the cutter taken out of it),
+    /// at the points where lines out of each seat's square meet that
+    /// surface, wherever the stamp raised it (or lowered it). See
+    /// [`apart`].
+    apart: f32,
+    /// How many lines that was measured on.
+    lines: usize,
+}
+
+/// Where a field first goes negative along a line from `foot`, going from
+/// `from` to `to` along `out`: found an eighth of a voxel at a time and
+/// then by halving. Nothing where it never does, or is negative already
+/// at `from`.
+fn crossing(field: &dyn Fn(Vec3) -> f32, foot: Vec3, out: Vec3, from: f32, to: f32) -> Option<f32> {
+    if field(foot + out * from) < 0.0 {
+        return None;
+    }
+    let steps = ((to - from).abs() / 0.125).ceil().max(1.0) as usize;
+    let mut last = from;
+    for step in 1..=steps {
+        let along = from + (to - from) * step as f32 / steps as f32;
+        if field(foot + out * along) < 0.0 {
+            let (mut outside, mut inside) = (last, along);
+            for _ in 0..10 {
+                let middle = (outside + inside) * 0.5;
+                if field(foot + out * middle) < 0.0 {
+                    inside = middle;
+                } else {
+                    outside = middle;
+                }
+            }
+            return Some((outside + inside) * 0.5);
+        }
+        last = along;
+    }
+    None
+}
+
+/// How far a point may be from the union and still be measured, in voxels:
+/// past this it is counted as far as can be.
+const FAR_APART: f32 = 4.0;
+
+/// The furthest that the surface the drag showed is from the body before
+/// united with `made`, in voxels, and at how many points that was
+/// measured: where each of 33 by 33 lines along a seat's normal, over its
+/// square and a fifth past it each way, first meets the surface shown,
+/// coming from well over the stamp's highest down into the body (or, for a
+/// cutter, from well inside the body out, with every field read inside
+/// out).
+///
+/// **How far a point is from the union is the least over twenty-nine ways
+/// of going to it**: the twenty-six to a voxel's neighbours, on down the
+/// line, and into the surface shown and into the body before along their
+/// own normals. Not how far down the line alone, which is what the review
+/// of pull request 280 measured and what was measured here first. At the
+/// foot of a steep side that measures the side's height: a side half a
+/// voxel out of place across is half a voxel off, and the line beside it
+/// finds the top of the side in one body and the ground in the other.
+/// Down the line a Shingle set aslant was 1.97 voxels off and a Horn 1.45,
+/// where this finds them 0.53 and 0.47. The least over a set of ways is
+/// never less than how far the point really is, so what is asserted of it
+/// holds of the true distance.
+///
+/// Only where the stamp raised the surface by a third of a voxel or more
+/// along the line: what a stamp lowers is not in what it added, and a line
+/// on which nothing moved says nothing.
+fn apart(
+    before: &Volume,
+    shown: &Volume,
+    made: &Volume,
+    seats: &[Seat],
+    lift: Lift,
+) -> (f32, usize) {
+    let sign = lift.sign();
+    let now = |at: Vec3| sign * shown.sample_world(at);
+    let was = |at: Vec3| sign * before.sample_world(at);
+    let united = |at: Vec3| (sign * before.sample_world(at)).min(made.sample_world(at));
+    let mut ways: Vec<Vec3> = (0..27)
+        .filter(|index| *index != 13)
+        .map(|index| (IVec3::new(index % 3, index / 3 % 3, index / 9) - IVec3::ONE).as_vec3())
+        .map(Vec3::normalize)
+        .collect();
+    let (mut worst, mut lines) = (0.0_f32, 0);
+    for seat in seats {
+        let reach = seat.half * 1.3 + 8.0;
+        let (from, to) = (sign * reach, -sign * reach);
+        let out = seat.frame.z_axis;
+        for index in 0..33 * 33 {
+            let (u, v) =
+                ((index % 33) as f32 / 16.0 * 1.2 - 1.2, (index / 33) as f32 / 16.0 * 1.2 - 1.2);
+            let foot = seat.centre + (seat.frame.x_axis * u + seat.frame.y_axis * v) * seat.half;
+            let Some(met) = crossing(&now, foot, out, from, to) else {
+                continue;
+            };
+            let ground = crossing(&was, foot, out, from, to);
+            if ground.is_some_and(|ground| (ground - from).abs() < (met - from).abs() + 0.33) {
+                continue;
+            }
+            let point = foot + out * met;
+            ways.truncate(26);
+            ways.push(-out * sign);
+            ways.extend((-shown.gradient_world(point) * sign).try_normalize());
+            ways.extend((-before.gradient_world(point) * sign).try_normalize());
+            // A point of the union already is no way off it.
+            let nearest = if united(point) < 0.0 {
+                0.0
+            } else {
+                ways.iter()
+                    .filter_map(|way| crossing(&united, point, *way, 0.0, FAR_APART))
+                    .fold(f32::INFINITY, f32::min)
+            };
+            lines += 1;
+            worst = worst.max(nearest);
+        }
+    }
+    (worst, lines)
 }
 
 /// Judge `made` against the body `before` and the body `shown`, over the
-/// whole of the fixture and of `made`. For [`Lift::Taken`] the two bodies
-/// are read inside out, where taking is adding.
-fn judge(before: &Volume, shown: &Volume, made: &Volume, lift: Lift) -> Judged {
+/// whole of the three, and along lines out of each of `seats`. For
+/// [`Lift::Taken`] the two bodies are read inside out, where taking is
+/// adding.
+fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: Lift) -> Judged {
     let sign = lift.sign();
-    let reach = (RADIUS * 2.2) as i32;
-    let (mut lo, mut hi) =
-        (CENTRE.as_ivec3() - IVec3::splat(reach), CENTRE.as_ivec3() + IVec3::splat(reach));
-    if let Some((low, high)) = made.world_bounds() {
-        let (low, high) = made.voxel_bounds(low, high);
-        (lo, hi) = (lo.min(low), hi.max(high));
+    let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
+    for volume in [before, shown, made] {
+        if let Some((low, high)) = volume.world_bounds() {
+            let (low, high) = volume.voxel_bounds(low, high);
+            (lo, hi) = (lo.min(low - IVec3::splat(4)), hi.max(high + IVec3::splat(4)));
+        }
     }
     let size = hi - lo + IVec3::ONE;
     let cells = (size.x * size.y * size.z) as usize;
@@ -139,8 +293,8 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, lift: Lift) -> Judged {
         );
         differs[index] = (is - was).abs() > 0.5;
         inside[index] = own < 0.0;
-        proud[index] = was > 0.0 && is < -1.0;
-        if proud[index] && own >= 0.0 {
+        proud[index] = own < 0.0 && was - is > PROUD;
+        if was >= 0.0 && is < -1.0 && own >= 0.0 {
             judged.missing += 1;
         }
         if own < 0.0 {
@@ -193,8 +347,13 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, lift: Lift) -> Judged {
         }
     }
     judged.open_edges = made.export_mesh().1.boundary_edges;
+    (judged.apart, judged.lines) = apart(before, shown, made, seats, lift);
     judged
 }
+
+/// The most the surface the drag showed and the surface of the union may
+/// be apart along a line, in voxels. See [`sound`].
+const MOST_APART: f32 = 1.0;
 
 /// The rules every lifted body keeps, whatever was stamped.
 fn sound(judged: &Judged) -> Result<(), String> {
@@ -202,35 +361,124 @@ fn sound(judged: &Judged) -> Result<(), String> {
         (judged.plate, "voxels of a plate where the map did nothing"),
         (judged.outside, "voxels outside the body the drag showed"),
         (judged.missing, "voxels the map raised by more than a voxel are missing"),
-        (judged.specks, "pieces that nowhere stand a voxel proud"),
+        (judged.specks, "pieces the map nowhere raised by more than a voxel"),
         (judged.open_edges, "open edges in its mesh"),
     ];
-    match faults.iter().find(|(count, _)| *count > 0) {
-        Some((count, what)) => Err(format!("{count} {what}: {judged:?}")),
-        None => Ok(()),
+    if let Some((count, what)) = faults.iter().find(|(count, _)| *count > 0) {
+        return Err(format!("{count} {what}: {judged:?}"));
     }
+    if judged.apart > MOST_APART {
+        return Err(format!(
+            "the union's surface is {} voxels from the surface the drag showed: {judged:?}",
+            judged.apart
+        ));
+    }
+    Ok(())
 }
 
 /// Each of the three maps that come with the application, set down on top
-/// of the ball at two sizes and lifted: what it added is one piece, with
-/// no plate under it, nowhere outside what the drag showed, with all of
-/// what the map raised in it, and a mesh with no open edge. Turned inside
-/// out with the invert key, what it took is the cutter, held to the same.
+/// of the ball at two sizes, aslant on it, and with a twin that overlaps
+/// it, and lifted: what it added is one piece (two with a twin apart from
+/// it), with no plate under it, nowhere outside what the drag showed, with
+/// all of what the map raised in it, a mesh with no open edge, and united
+/// with the ball a surface nowhere more than [`MOST_APART`] from the one
+/// the drag showed. Turned inside out with the invert key, what it took is
+/// the cutter, held to the same.
 #[test]
 fn a_map_lifted_is_what_it_added_and_no_plate() {
+    let aslant = Seat::on(Vec3::new(0.3, 0.8, -0.5), Vec3::new(1.0, 0.2, 0.4), 27.3);
+    let beside = Seat::on(Vec3::new(0.12, 0.9, 0.2), Vec3::X, 30.0);
+    let cases: [(&str, Vec<Seat>, bool); 4] = [
+        ("on top, 20 voxels", vec![Seat::on_top(20.0)], true),
+        ("on top, 32 voxels", vec![Seat::on_top(32.0)], true),
+        ("aslant, 27.3 voxels", vec![aslant], true),
+        ("with a twin over it, 30 voxels", vec![beside, beside.mirrored()], false),
+    ];
+    let mut found = Vec::new();
     for kind in BuiltInMap::ALL {
         let relief = Relief::of(&kind.map()).expect("a shape");
-        for half in [20.0, 32.0] {
+        for (name, seats, one_piece) in &cases {
             for (turned, lift) in [(false, Lift::Added), (true, Lift::Taken)] {
-                let (before, shown, made) = lift_of(&relief, &[Seat::on_top(half)], turned, lift);
-                let judged = judge(&before, &shown, &made, lift);
-                let said = format!("{kind:?}, {half} voxels, {lift:?}");
-                assert!(judged.inside > 400, "{said}: a body of {} voxels", judged.inside);
-                assert_eq!(judged.pieces, 1, "{said}: {judged:?}");
-                if let Err(fault) = sound(&judged) {
-                    panic!("{said}: {fault}");
-                }
+                let (before, shown, made) = lift_of(&relief, seats, turned, lift);
+                let judged = judge(&before, &shown, &made, seats, lift);
+                let said = format!("{kind:?}, {name}, {lift:?}");
+                eprintln!(
+                    "{said}: {} voxels in {} pieces, {:.2} voxels apart at worst on {} lines",
+                    judged.inside, judged.pieces, judged.apart, judged.lines
+                );
+                found.push((said, judged, *one_piece));
             }
+        }
+    }
+    // Each is measured before any is judged, so that a run says what all
+    // of them came to.
+    for (said, judged, one_piece) in found {
+        assert!(judged.inside > 400, "{said}: a body of {} voxels", judged.inside);
+        assert!(judged.lines > 30, "{said}: measured on only {} lines", judged.lines);
+        assert!(!one_piece || judged.pieces == 1, "{said}: {judged:?}");
+        if let Err(fault) = sound(&judged) {
+            panic!("{said}: {fault}");
+        }
+    }
+}
+
+/// A plateau flat out to half the square's half-width and down to nothing
+/// at seven tenths of it, `high` half-widths high: the review's fixture.
+fn plateau(high: f32) -> Relief {
+    let map = VectorMap::from_fn(65, move |u, v| {
+        let share = ((0.7 - (u * u + v * v).sqrt()) / 0.2).clamp(0.0, 1.0);
+        Vec3::new(0.0, 0.0, high * share * share * (3.0 - 2.0 * share))
+    });
+    Relief::of(&map).expect("a shape")
+}
+
+/// A low relief is kept or not by how high it is, and not by where the
+/// surface under it lies between two planes of voxels. A plateau from 1.2
+/// to 2.6 voxels high on a flat face along the grid, the face at five
+/// places between two planes: each is one piece, and united with the block
+/// its surface is within [`MOST_APART`] of the one the drag showed. One of
+/// 0.8 of a voxel leaves nothing, at each of the five.
+///
+/// Found by the review of pull request 280. A piece was kept if it held a
+/// voxel that had been outside the body and was more than a voxel inside
+/// it, which asks for a rise of a voxel and as much again as the lowest
+/// voxels outside the face are over it: a plateau 1.8 voxels high with
+/// those 0.9 over the face was 441 voxels raised and a body with no brick,
+/// and so were eight of the fifteen here that are 1.2, 1.5 and 1.8 high.
+#[test]
+fn a_low_relief_on_a_flat_face_is_kept_wherever_the_face_lies() {
+    let half = 20.0;
+    let mut found = Vec::new();
+    for high in [0.8_f32, 1.2, 1.5, 1.8, 1.95, 2.2, 2.6] {
+        let relief = plateau(high / half);
+        for offset in [0.1_f32, 0.3, 0.5, 0.7, 0.9] {
+            let top = 40.0 + offset;
+            let seat = Seat {
+                centre: Vec3::new(64.0, top, 64.0),
+                frame: Mat3::from_cols(Vec3::X, -Vec3::Z, Vec3::Y),
+                half,
+            };
+            let (before, shown, made) =
+                lift_on(&move || block(top), &relief, &[seat], false, Lift::Added);
+            let judged = judge(&before, &shown, &made, &[seat], Lift::Added);
+            eprintln!(
+                "a plateau {high} voxels high, the face {offset} over a plane of voxels: {} \
+                 voxels in {} pieces, {:.2} voxels apart at worst on {} lines",
+                judged.inside, judged.pieces, judged.apart, judged.lines
+            );
+            found.push((high, offset, judged, made.brick_count()));
+        }
+    }
+    for (high, offset, judged, bricks) in found {
+        let said = format!("a plateau {high} voxels high, the face {offset} over a plane");
+        if high < PROUD {
+            assert_eq!(bricks, 0, "{said}: a relief under a voxel high left a body: {judged:?}");
+            continue;
+        }
+        assert_eq!(judged.pieces, 1, "{said}: {judged:?}");
+        assert!(judged.lines > 200, "{said}: measured on only {} lines", judged.lines);
+        if let Err(fault) = sound(&judged) {
+            panic!("{said}: {fault}");
         }
     }
 }
@@ -264,13 +512,13 @@ fn what_was_added_has_a_root_and_what_was_not_is_nothing() {
     let (_, _, nothing) = lift_of(&pit, &[seat], false, Lift::Added);
     assert_eq!(nothing.brick_count(), 0, "a pit added something to the ball");
     let (before, shown, cutter) = lift_of(&pit, &[seat], false, Lift::Taken);
-    let judged = judge(&before, &shown, &cutter, Lift::Taken);
-    assert!(judged.inside > 400 && judged.pieces == 1, "{judged:?}");
+    let judged = judge(&before, &shown, &cutter, &[seat], Lift::Taken);
+    assert!(judged.inside > 400 && judged.pieces == 1 && judged.lines > 30, "{judged:?}");
     sound(&judged).expect("a pit's cutter");
 }
 
-/// A relief that is nowhere a voxel high leaves nothing: no film over the
-/// square, and no crumbs.
+/// A relief that nowhere raises the surface by a voxel leaves nothing: no
+/// film over the square, and no crumbs.
 #[test]
 fn a_relief_under_a_voxel_high_leaves_nothing() {
     // Three quarters of a voxel at 20 voxels from the middle to the edge.
@@ -327,9 +575,10 @@ proptest! {
     /// Whatever the map, wherever on the ball it is set down, however big,
     /// with a twin in the mirror or without, the right way out or turned
     /// inside out, and whichever of what it added and what it took is
-    /// lifted: no plate, nothing outside what the drag showed, all of what
-    /// was raised by more than a voxel, no piece that nowhere stands a
-    /// voxel proud, and a mesh with no open edge.
+    /// lifted: no plate, nothing outside what the drag showed, no piece
+    /// that the map nowhere raised by more than a voxel, a mesh with no
+    /// open edge, and united with the ball a surface nowhere more than
+    /// [`MOST_APART`] from the one the drag showed.
     #[test]
     fn whatever_the_map_what_is_lifted_is_what_it_added(
         bumps in proptest::collection::vec(bump(), 1..4),
@@ -348,7 +597,7 @@ proptest! {
         let seats = if twin { vec![seat, seat.mirrored()] } else { vec![seat] };
         let lift = if taken { Lift::Taken } else { Lift::Added };
         let (before, shown, made) = lift_of(&relief, &seats, turned, lift);
-        let judged = judge(&before, &shown, &made, lift);
+        let judged = judge(&before, &shown, &made, &seats, lift);
         if let Err(fault) = sound(&judged) {
             return Err(TestCaseError::fail(fault));
         }

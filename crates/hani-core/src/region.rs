@@ -48,18 +48,24 @@ impl FieldRegion {
     /// and says the thing is too big, where the copy would have taken the
     /// application down (issue 277).
     pub fn holds(lo: IVec3, hi: IVec3) -> bool {
+        Self::samples(lo, hi).is_some_and(|count| count <= MAX_SAMPLES)
+    }
+
+    /// How many samples a copy of the field over the inclusive voxel box
+    /// from `lo` to `hi` is, the voxel more on every side counted: what
+    /// [`FieldRegion::holds`] holds to [`MAX_SAMPLES`]. Nothing for a box
+    /// that is no box. A box past counting counts as the most there is.
+    ///
+    /// For a caller that sets several copies' worth of work against one
+    /// limit: a stamp in each of a symmetry's mirrors.
+    pub fn samples(lo: IVec3, hi: IVec3) -> Option<i64> {
         if lo.cmpgt(hi).any() {
-            return false;
+            return None;
         }
-        // Counted in 64 bits, as `resize` counts it: a side is at most the
-        // whole range of an `i32` and two more, and three of those
-        // multiplied do not fit, so each side is held to what a copy could
-        // hold if the other two were one voxel.
+        // A side is at most the whole range of an `i32` and two more, and
+        // three of those multiplied do not fit in 64 bits.
         let size = (hi.as_i64vec3() - lo.as_i64vec3() + glam::I64Vec3::splat(3)).to_array();
-        size.iter().all(|side| *side <= MAX_SAMPLES) && {
-            let layer = size[0] * size[1];
-            layer <= MAX_SAMPLES && layer * size[2] <= MAX_SAMPLES
-        }
+        Some(size.iter().fold(1_i64, |count, side| count.saturating_mul(*side)))
     }
 
     /// Resize to cover an inclusive voxel box, keeping the allocation when it
@@ -339,6 +345,13 @@ mod tests {
         // A box that is no box, and one the whole lattice wide.
         assert!(!FieldRegion::holds(IVec3::ONE, IVec3::ZERO));
         assert!(!FieldRegion::holds(IVec3::MIN, IVec3::MAX));
+        // And the count itself, which is what is summed over mirrors: a
+        // box that is no box has none, and one past counting has the most
+        // there is.
+        let (lo, hi) = boxed(IVec3::new(417, 392, 448));
+        assert_eq!(FieldRegion::samples(lo, hi), Some(417 * 392 * 448));
+        assert_eq!(FieldRegion::samples(IVec3::ONE, IVec3::ZERO), None);
+        assert_eq!(FieldRegion::samples(IVec3::MIN, IVec3::MAX), Some(i64::MAX));
     }
 
     proptest! {
@@ -356,6 +369,7 @@ mod tests {
                 .map(|side| i128::from(*side) + 2)
                 .product::<i128>();
             prop_assert_eq!(FieldRegion::holds(lo, hi), count <= i128::from(MAX_SAMPLES));
+            prop_assert_eq!(FieldRegion::samples(lo, hi).map(i128::from), Some(count));
         }
     }
 

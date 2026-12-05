@@ -63,12 +63,24 @@
 //!
 //! A map with a grain to it raises a great many places by a fraction of a
 //! voxel, each of which would be a crumb of its own. A piece is kept only
-//! if somewhere it **stands a voxel proud**: it holds a voxel that was
-//! outside the body and is now more than a voxel inside it. The pieces are
-//! found by going from each such voxel through its neighbours that are
-//! inside ([`keep_what_stands_proud`]). So every piece of the result is one
-//! the map raised by more than a voxel somewhere, and a relief that is
-//! nowhere a voxel high leaves nothing at all: a body with no brick in it.
+//! if somewhere it **stands proud**: it holds a voxel at which the stroke
+//! raised the surface by more than a voxel, which is to say the two fields
+//! differ there by more than [`PROUD`]. The pieces are found by going from
+//! each such voxel through its neighbours that are inside
+//! ([`keep_what_stands_proud`]). So every piece of the result is one the
+//! map raised by more than a voxel somewhere, and a relief that nowhere
+//! raises the surface by a voxel leaves nothing at all: a body with no
+//! brick in it.
+//!
+//! **By how far the surface rose, and not by how deep a voxel came to
+//! be.** The rule was at first a voxel that had been outside the body and
+//! was more than a voxel inside it, and that is kept or not by where the
+//! surface lies between two planes of voxels: see [`PROUD`], and
+//! `a_low_relief_on_a_flat_face_is_kept_wherever_the_face_lies`, which
+//! lifts a plateau from 1.2 to 2.6 voxels high off a flat face at five
+//! places across the grid and has it every time, where the first rule
+//! dropped eight of the fifteen that are 1.2, 1.5 and 1.8 voxels high.
+//!
 //! It is not a nicety. With the rule taken out, the Shingle that comes
 //! with the application, 64 voxels across on the tests' ball, is five
 //! pieces, four of them specks at the foot of its overhang (counted by
@@ -81,18 +93,28 @@
 //!
 //! # What is held, and by what
 //!
-//! Each of these is a rule for every voxel, and the tests
-//! (`lifted/tests.rs`) hold it for the three maps that come with the
-//! application and for maps drawn at random, both ways round:
+//! The tests (`lifted/tests.rs`) hold each of these for the three maps
+//! that come with the application, for a low plateau on a flat face along
+//! the grid, and for maps drawn at random, both ways round:
 //!
 //! * no voxel inside the result is outside the body the stroke left;
 //! * every voxel inside the result is one where the two bodies differ by
 //!   more than [`DIFFERS`]: where the stroke did nothing there is nothing;
-//! * every voxel the stroke raised by more than a voxel is inside the
-//!   result, so the result united with the body before is the body now,
-//!   within a voxel, wherever the stroke raised it;
 //! * the result has a mesh with no open edge, and no piece that does not
-//!   stand a voxel proud.
+//!   stand proud;
+//! * **the result united with the body before is the body the stroke
+//!   left**: wherever the stroke raised the surface, no point of the
+//!   surface it left is more than a voxel from that union. Measured, and
+//!   not counted in voxels the rules above pick out: along 33 by 33 lines
+//!   through each stamp's square, 0.61 of a voxel at the worst over the
+//!   three maps at four seats and the plateaus, and held to a voxel for
+//!   the maps drawn at random. Half a voxel of it is the construction's
+//!   own: the side of the body is where the two fields differ by
+//!   [`DIFFERS`], so a skirt that rises by less than that is left off.
+//!
+//! What is NOT in the result is a relief that nowhere rises by a voxel:
+//! there the union is the body before, and as far from what the stroke
+//! left as the relief is high.
 //!
 //! For a map whose displacement is not nought at the edge of its square
 //! the same hold. Its edge is a cliff the shape of the square in the body
@@ -121,9 +143,21 @@ pub const ROOT: f32 = 1.5;
 /// surface, and it is what leaves [`ROOT`] its voxel of band.
 pub const DIFFERS: f32 = 0.5;
 
-/// How far inside the body now a voxel that was outside it is, in voxels,
-/// for the piece it is in to be kept: a piece stands this proud somewhere,
-/// or it is a speck.
+/// By how much the field now and the field before differ, in voxels, at a
+/// voxel inside a piece for the piece to be kept: somewhere the stroke
+/// raised the surface by more than this, or the piece is a speck.
+///
+/// **By how far the surface rose, and not by how deep a voxel is.** The
+/// rule was a voxel that had been outside the body and was more than a
+/// voxel inside it. Where the lowest voxels outside the old surface are
+/// `o` voxels over it, that asks for a rise of more than `1 + o`, and `o`
+/// is wherever the surface happens to lie between two planes of voxels: on
+/// a flat face along the grid it is one number for the whole face. The
+/// review of pull request 280 raised a plateau 1.8 voxels on such a face
+/// with `o` at 0.9, 441 voxels of it, and was handed a body with no brick
+/// in it. The difference of the two fields at a voxel is how far the
+/// surface moved there, wherever the voxel lies; the review tried this
+/// rule and it kept every one of its thirty flat faces.
 pub const PROUD: f32 = 1.0;
 
 /// Which part of a stroke's change is lifted off the body.
@@ -147,14 +181,18 @@ impl Lift {
 }
 
 /// What one voxel of the lifted body holds, from what the body held there
-/// before the stroke and holds now, and whether the voxel stands proud.
+/// before the stroke and holds now, and whether the voxel stands proud: it
+/// is inside the lifted body, and the stroke raised the surface there by
+/// more than [`PROUD`].
 #[inline]
 fn lifted_voxel(before: f32, now: f32, sign: f32) -> (f32, bool) {
     let (was, is) = (sign * before, sign * now);
-    if was - is <= DIFFERS {
+    let rose = was - is;
+    if rose <= DIFFERS {
         return (OUTSIDE, false);
     }
-    (is.max(-was - ROOT).clamp(INSIDE, OUTSIDE), was > 0.0 && is < -PROUD)
+    let value = is.max(-was - ROOT).clamp(INSIDE, OUTSIDE);
+    (value, value < 0.0 && rose > PROUD)
 }
 
 /// How many 64-bit words hold a bit for each voxel of a brick.
@@ -251,8 +289,8 @@ fn lift_brick(volume: &Volume, coord: BrickCoord, sign: f32) -> Option<Built> {
     Some(Built { coord, brick, proud })
 }
 
-/// For each voxel of each brick, whether it is in a piece that stands a
-/// voxel proud somewhere: reached from a voxel that does, through
+/// For each voxel of each brick, whether it is in a piece that stands
+/// proud somewhere ([`PROUD`]): reached from a voxel that does, through
 /// neighbours across a face that are inside.
 fn keep_what_stands_proud(built: &[Built], slot_of: &FxHashMap<BrickCoord, usize>) -> Vec<Bits> {
     const DIM: usize = BRICK_DIM;

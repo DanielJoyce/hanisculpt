@@ -681,7 +681,9 @@ true of it too, and what it adds is this.
   surface under it, raises and digs, and leaves the model exactly as it
   was wherever the map does nothing. Ctrl turns it inside out. Dragged
   out past the largest it can be set down at, it stays at its largest
-  and the status line says so. In Transform it is a body of its own:
+  and the status line says so; with mirrors or copies round an axis
+  that is smaller, all of them together being held to what one may be.
+  In Transform it is a body of its own:
   what the map adds to the surface it was dragged on, with no plate
   under it, or with Ctrl what it takes out, as a body to cut with.
 - **A workbench.** *Try on a ball* sets your model aside and gives you a
@@ -692,7 +694,8 @@ true of it too, and what it adds is this.
   picture into the surface with one drag, or lays a row of them along a
   stroke (rivets, stitches, scales), a *Lazy* stroke for long clean
   lines, and *Size from pressure*. A stamp dragged out past the largest
-  it can be pressed at stays at its largest.
+  it can be pressed at stays at its largest, and so does each stamp of
+  a row laid with a brush larger than that.
 - **Sizes on the screen.** A scale bar in the corner of the viewport, in
   round millimetres, that follows the zoom as a map's does, and
   *Measure*: click two points on the model and read the distance between

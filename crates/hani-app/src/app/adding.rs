@@ -128,6 +128,17 @@ struct Drape {
     heights: Heights,
 }
 
+impl Drape {
+    /// How many samples of `volume` this stamp's copy of it is: what a
+    /// stamp costs goes by, and what [`Hani::drapes`] sums over the
+    /// mirrors. Nought for a stamp that is none.
+    fn samples(&self, relief: &solid::Relief, volume: &hani_core::Volume, turned: bool) -> i64 {
+        let size = volume.voxel_size();
+        Draped::on(relief, &self.heights, self.centre, self.frame, self.half, size, turned)
+            .map_or(0, |stamp| stamp.samples(volume))
+    }
+}
+
 /// What is being added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Insert {
@@ -840,31 +851,46 @@ impl Hani {
     /// with its axes the other way round, and is draped on the surface
     /// that is THERE, which need not be the mirror of the surface here.
     ///
-    /// Nothing when the stamp of any of them is more than can be set down
-    /// (`Draped::fits`): the map is in every mirror or in none, and the
-    /// surface under a mirror that does not fit is not measured.
+    /// Nothing when the stamps of all of them **together** are more than
+    /// one stamp may be: their copies of the body, counted in samples and
+    /// summed, against what one copy holds (`Draped::samples`,
+    /// `hani_core::region::MAX_SAMPLES`). The map is in every mirror or in
+    /// none, and the surface under the mirrors after the one that went
+    /// past is not measured.
+    ///
+    /// With no symmetry that is one stamp against what one copy holds,
+    /// which is whether it can be set down at all (`Draped::fits`). With
+    /// symmetry each stamp could be that large and be set down, and was at
+    /// first: a move of a map held at its largest was then a third of a
+    /// second for every mirror, 2.8 seconds with three mirrors on and 5.5
+    /// with sixteen copies round an axis (measured by the review of pull
+    /// request 280, in release). Most of what a stamp that size costs goes
+    /// by the samples it copies, so held to one copy's worth together a
+    /// move is a third to two thirds of a second up to sixteen stamps, and
+    /// not seconds (`docs/PERFORMANCE.md`, "A map held at its largest").
     fn drapes(&self, relief: &solid::Relief, seat: Placed) -> Option<Vec<Drape>> {
         let volume = self.doc.active_volume();
-        let voxel_size = self.doc.voxel_size();
         let turned = self.inserts.cut;
         let mut sides = vec![hani_core::Flip::IDENTITY];
         sides.extend(flips(self.framed_symmetry()));
-        sides
-            .iter()
-            .map(|flip| {
-                let centre = flip.point(seat.centre);
-                let frame = glam::Mat3::from_cols(
-                    flip.direction(seat.frame.x_axis),
-                    flip.direction(seat.frame.y_axis),
-                    flip.direction(seat.frame.z_axis),
-                );
-                let heights = Heights::under(volume, relief, centre, frame, seat.half);
-                let fits =
-                    Draped::on(relief, &heights, centre, frame, seat.half, voxel_size, turned)
-                        .is_none_or(|stamp| stamp.fits(volume));
-                fits.then_some(Drape { centre, frame, half: seat.half, heights })
-            })
-            .collect()
+        let mut samples = 0_i64;
+        let mut drapes = Vec::with_capacity(sides.len());
+        for flip in &sides {
+            let centre = flip.point(seat.centre);
+            let frame = glam::Mat3::from_cols(
+                flip.direction(seat.frame.x_axis),
+                flip.direction(seat.frame.y_axis),
+                flip.direction(seat.frame.z_axis),
+            );
+            let heights = Heights::under(volume, relief, centre, frame, seat.half);
+            let drape = Drape { centre, frame, half: seat.half, heights };
+            samples = samples.saturating_add(drape.samples(relief, volume, turned));
+            if samples > hani_core::region::MAX_SAMPLES {
+                return None;
+            }
+            drapes.push(drape);
+        }
+        Some(drapes)
     }
 
     /// The seat a map is set down with, and its drapes: the seat the drag
@@ -882,7 +908,8 @@ impl Hani {
     /// bound on a drag ([`Hani::largest_insert_mm`]) knows none of that. A
     /// mend that named the three maps that come with the application was
     /// turned down by the maintainer: "But that doesn't help if a new map
-    /// is added."
+    /// is added." With symmetry on, what fits is what the stamps of every
+    /// mirror come to together ([`Hani::drapes`]).
     ///
     /// The size is halved toward, [`HOLD_STEPS`] times between nothing and
     /// what the drag asks for, each try measured as a stamp of that size
@@ -1831,11 +1858,75 @@ mod tests {
         }
     }
 
+    /// The seat of the map being dragged out.
+    fn map_seat(app: &Hani) -> Placed {
+        match app.inserts.pieces.first() {
+            Some(Piece::Map(seat)) => *seat,
+            _ => panic!("a map is being dragged out"),
+        }
+    }
+
+    /// How many samples of the body each stamp of the map being dragged
+    /// out would copy, its own and each mirror's, at `scale` times the size
+    /// it has: or nothing where that size is more than is set down.
+    fn stamps_at(app: &Hani, kind: BuiltInMap, scale: f32) -> Option<Vec<i64>> {
+        let relief = maps::relief(MapOf::BuiltIn(kind)).expect("a shape");
+        let seat = map_seat(app);
+        let (volume, turned) = (app.doc.active_volume(), app.inserts.cut);
+        app.drapes(&relief, Placed { half: seat.half * scale, ..seat }).map(|drapes| {
+            drapes.iter().map(|drape| drape.samples(&relief, volume, turned)).collect()
+        })
+    }
+
+    /// What is held of a map held at its largest, whatever the body and
+    /// the symmetry: its stamps together are no more than one copy holds,
+    /// and a hundredth larger they are more. The second is what says the
+    /// size is the LARGEST that fits and not just one that does: with the
+    /// search for it cut from twelve halvings to one, the size held is
+    /// half of what the drag asks for, and a hundredth more fits.
+    fn it_is_the_largest_that_fits(app: &Hani, kind: BuiltInMap, said: &str) -> Vec<i64> {
+        assert_eq!(app.insert_prompt(), Some(AT_ITS_LARGEST), "{said}: it is not held");
+        let stamps = stamps_at(app, kind, 1.0).expect("what was set down fits");
+        let together: i64 = stamps.iter().sum();
+        assert!(
+            together <= hani_core::region::MAX_SAMPLES,
+            "{said}: its stamps copy {together} samples together: {stamps:?}"
+        );
+        let larger = stamps_at(app, kind, 1.01);
+        assert!(
+            larger.is_none(),
+            "{said}: held at {} voxels, and a hundredth larger fits too: {larger:?}",
+            map_half(app)
+        );
+        stamps
+    }
+
+    /// How far from the press the pointer at `pixel` asks for, in voxels,
+    /// measured as `add_to` measures it: in the plane of the surface at
+    /// the press.
+    fn asked_at(app: &Hani, pixel: Vec2) -> f32 {
+        let (centre, normal) = app.inserts.press.expect("a press");
+        let (origin, ray) = app.ray_through(pixel);
+        let drag = origin + ray * ((centre - origin).dot(normal) / ray.dot(normal)) - centre;
+        drag.length() / app.doc.voxel_size()
+    }
+
+    /// The pixel along the row through `from`, going left, at which the
+    /// drag first asks for `voxels` from the press.
+    fn pixel_asking(app: &Hani, from: Vec2, voxels: f32) -> Vec2 {
+        (1..40_000)
+            .map(|step| from - Vec2::new(step as f32 * 0.1, 0.0))
+            .find(|pixel| asked_at(app, *pixel) >= voxels)
+            .unwrap_or_else(|| panic!("no pixel of the row asks for {voxels} voxels"))
+    }
+
     /// A map dragged far off the edge of the model, with the mirror on, is
     /// held at the largest size whose stamp can be set down, in Sculpt and
     /// in Transform, and the status line says so. It does not take the
     /// application down, it does not vanish, and going on dragging does not
-    /// move it (issue 277).
+    /// move it (issue 277). **The largest**: a hundredth larger does not
+    /// fit, and two drags that ask for different sizes past it are held at
+    /// the same one.
     ///
     /// It took the application down: the stamp copied the whole of its box
     /// as the body was before the stroke, the box grows as the cube of the
@@ -1878,6 +1969,7 @@ mod tests {
         assert!(!solid_at(&self::app(), over), "{said}: the fixture's point is in the ball");
         assert!(solid_at(&app, over), "{said}: nothing was stamped");
         assert!(solid_at(&app, twin), "{said}: nothing was stamped in the mirror");
+        it_is_the_largest_that_fits(&app, kind, &said);
         // Further still, the same way: the same map.
         move_to(&mut app, Vec2::new(-6000.0, 300.0));
         let further = map_half(&app);
@@ -1885,6 +1977,29 @@ mod tests {
             (further - held).abs() < 0.25,
             "{said}: it went from {held} to {further} voxels as the drag went on"
         );
+        // And two drags that ask for less than the bound and more than
+        // fits, a different size each: the same map again, to within what
+        // the search for it leaves (a part in four thousand of what is
+        // asked, which is a twentieth of a voxel here). The two moves above
+        // are both past the bound on a drag, so both ask for the same size
+        // and say nothing of that.
+        let mut found = Vec::new();
+        for voxels in [held + 0.25 * (asked - held), held + 0.75 * (asked - held)] {
+            let pixel = pixel_asking(&app, from, voxels);
+            let asks = asked_at(&app, pixel);
+            assert!(asks < asked, "{said}: the pixel that asks for {voxels} asks for {asks}");
+            move_to(&mut app, pixel);
+            assert_eq!(app.insert_prompt(), Some(AT_ITS_LARGEST), "{said}: at {asks} voxels");
+            found.push((asks, map_half(&app)));
+        }
+        eprintln!("{said}: asked for and held at, in voxels: {found:?}");
+        for (asks, half) in &found {
+            assert!(
+                (half - held).abs() < 0.25,
+                "{said}: asked for {asks} voxels it is held at {half}, and at {held} asked for \
+                 {asked}"
+            );
+        }
         // Turned as it is held, it is still held, and still there.
         move_to(&mut app, Vec2::new(-3000.0, 2400.0));
         assert_eq!(app.insert_prompt(), Some(AT_ITS_LARGEST), "{said}: turned");
@@ -1946,6 +2061,253 @@ mod tests {
         dragged_far_it_is_held_at_its_largest(BuiltInMap::Shingle, Workspace::Transform);
     }
 
+    /// A map of `kind` pressed to the right of the middle of `app`'s body
+    /// and dragged far off its edge to the left.
+    fn dragged_far(app: Hani, kind: BuiltInMap) -> Hani {
+        dragged_far_from(app, kind, Vec2::new(550.0, 330.0))
+    }
+
+    /// A map of `kind` pressed at `from` and dragged far off the edge of
+    /// `app`'s body to the left.
+    fn dragged_far_from(mut app: Hani, kind: BuiltInMap, from: Vec2) -> Hani {
+        choose(&mut app, Insert::Map(MapOf::BuiltIn(kind)));
+        press(&mut app, from);
+        move_to(&mut app, Vec2::new(-3000.0, from.y));
+        app
+    }
+
+    /// With symmetry on, a map dragged far is held where its stamps
+    /// TOGETHER are one copy's worth, and not each of them: smaller than
+    /// with no symmetry, with three mirrors on and with eight copies round
+    /// an axis, and still the largest that fits.
+    ///
+    /// Each was held to a copy of its own at first, since that is what can
+    /// be set down, and a move was then a third of a second for every
+    /// stamp: 2.8 seconds with three mirrors and 5.5 with sixteen copies
+    /// (the review of pull request 280, in release).
+    #[test]
+    fn with_symmetry_a_map_is_held_where_its_stamps_together_are_one_copy() {
+        use crate::app::RadialMessage;
+        use hani_core::MirrorAxis;
+        let limit = hani_core::region::MAX_SAMPLES;
+        let setups: [(&str, &[MirrorAxis], f32, usize); 2] = [
+            ("three mirrors", &[MirrorAxis::X, MirrorAxis::Y, MirrorAxis::Z], 1.0, 8),
+            ("eight copies round an axis", &[], 8.0, 8),
+        ];
+        for kind in BuiltInMap::ALL {
+            let alone = dragged_far(app(), kind);
+            let alone_half = map_half(&alone);
+            let stamps = it_is_the_largest_that_fits(&alone, kind, &format!("{kind:?} alone"));
+            assert_eq!(stamps.len(), 1, "{kind:?}: {stamps:?}");
+            eprintln!(
+                "{kind:?} with no symmetry: held at {alone_half:.1} voxels from its middle, \
+                 {} samples of {limit}",
+                stamps[0]
+            );
+            for (name, axes, copies, count) in setups {
+                let said = format!("{kind:?} with {name}");
+                let mut with = app();
+                for axis in axes {
+                    update(&mut with, Message::SymmetryAxisToggled(*axis));
+                }
+                if copies > 1.0 {
+                    update(&mut with, Message::Radial(RadialMessage::Copies(copies)));
+                    update(&mut with, Message::Radial(RadialMessage::CopiesDone));
+                }
+                let mut with = dragged_far(with, kind);
+                let half = map_half(&with);
+                let stamps = it_is_the_largest_that_fits(&with, kind, &said);
+                eprintln!(
+                    "{said}: held at {half:.1} voxels from its middle, {} samples together \
+                     in {} stamps",
+                    stamps.iter().sum::<i64>(),
+                    stamps.len()
+                );
+                assert_eq!(stamps.len(), count, "{said}: {stamps:?}");
+                // Eight boxes for one: half the size, were a box the cube
+                // of the size (arithmetic), and it is nearly that.
+                assert!(
+                    half < alone_half * 0.7 && half > alone_half * 0.3,
+                    "{said}: held at {half} voxels, and at {alone_half} with no symmetry"
+                );
+                // And it is there, and stays when let go.
+                let (point, normal) = with.inserts.press.expect("the press found the ball");
+                let over = point + normal * (0.1 * half * with.doc.voxel_size());
+                assert!(!solid_at(&app(), over), "{said}: the fixture's point is in the ball");
+                assert!(solid_at(&with, over), "{said}: nothing was stamped");
+                release(&mut with);
+                assert!(solid_at(&with, over), "{said}: the release lost it");
+            }
+        }
+    }
+
+    /// On a body that is not its own mirror image, a map with a twin in
+    /// the mirror is held by what both stamps come to, and the twin's is
+    /// the larger where the body under it stands higher: a lump to the
+    /// left of the mirror, a map pressed to the right of it. Held smaller
+    /// than on the ball alone, and still the largest that fits.
+    ///
+    /// The ball every other test of this presses on is its own mirror
+    /// image, so that none of them tells "fits in every mirror" from "fits
+    /// in the first" (the review of pull request 280).
+    #[test]
+    fn a_map_is_held_by_what_fits_in_the_mirror_too() {
+        use hani_core::MirrorAxis;
+        let mirrored = |mut app: Hani| {
+            update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
+            app
+        };
+        // Where the block goes: the pixel of the middle row under which the
+        // ball's surface is 40 voxels to the far side of the mirror. And
+        // where the map is pressed: the pixel over that point's image in
+        // the mirror, so that the map's twin is on the block.
+        let voxel = app().doc.voxel_size();
+        let looking = {
+            let mut looking = app();
+            move_to(&mut looking, MIDDLE);
+            looking
+        };
+        let nearest = |pixels: &mut dyn Iterator<Item = Vec2>, to: &dyn Fn(Vec3) -> f32| {
+            pixels
+                .filter_map(|pixel| looking.surface_under(pixel).map(|at| (pixel, at)))
+                .min_by(|one, other| to(one.1).total_cmp(&to(other.1)))
+                .expect("the ball is on the screen")
+        };
+        let (block_pixel, block_at) =
+            nearest(&mut (100..700).map(|x| Vec2::new(x as f32, 300.0)), &|at: Vec3| {
+                (at.x + 40.0 * voxel).abs()
+            });
+        let image = block_at * Vec3::new(-1.0, 1.0, 1.0);
+        let (coarse, _) = nearest(
+            &mut (0..100 * 75)
+                .map(|index| Vec2::new((index % 100) as f32, (index / 100) as f32) * 8.0),
+            &|at: Vec3| (at - image).length(),
+        );
+        let (press_pixel, press_at) = nearest(
+            &mut (0..17 * 17).map(|index| {
+                coarse + Vec2::new((index % 17) as f32 - 8.0, (index / 17) as f32 - 8.0)
+            }),
+            &|at: Vec3| (at - image).length(),
+        );
+        assert!(
+            (press_at - image).length() < 2.0 * voxel,
+            "the fixture's mirror image is not on the screen: {press_at} for {image}"
+        );
+        // A block set down by a drag: it stands out of the ball there, and
+        // nothing does in its mirror image.
+        let lumped = || {
+            let mut lumped = app();
+            choose(&mut lumped, Insert::Shape(Form::Box));
+            drag(&mut lumped, block_pixel, block_pixel - Vec2::new(0.0, 90.0));
+            lumped
+        };
+        {
+            let over = block_at + block_at.normalize() * (8.0 * voxel);
+            let twin = over * Vec3::new(-1.0, 1.0, 1.0);
+            let block = lumped();
+            eprintln!(
+                "the block, pressed at {block_pixel} which is {block_at}: {:?} bricks each \
+                 side of the mirror, {:?} on the ball alone; the map pressed at {press_pixel}",
+                bricks_each_side(&block),
+                bricks_each_side(&app())
+            );
+            assert!(!solid_at(&app(), over), "the fixture's point is in the ball");
+            assert!(solid_at(&block, over), "the fixture's block is not where it was set down");
+            assert!(!solid_at(&block, twin), "the fixture's block is on both sides of the mirror");
+        }
+        let mut found = Vec::new();
+        for kind in BuiltInMap::ALL {
+            let plain = dragged_far_from(mirrored(app()), kind, press_pixel);
+            let lump = dragged_far_from(mirrored(lumped()), kind, press_pixel);
+            let said = format!("{kind:?} with its twin on a block");
+            it_is_the_largest_that_fits(&plain, kind, &format!("{kind:?} on the ball"));
+            let stamps = it_is_the_largest_that_fits(&lump, kind, &said);
+            eprintln!(
+                "{said}: held at {:.1} voxels from its middle, {:.1} on the ball alone; its \
+                 stamp copies {} samples and its twin's {}",
+                map_half(&lump),
+                map_half(&plain),
+                stamps[0],
+                stamps[1]
+            );
+            found.push((said, map_half(&lump), map_half(&plain), stamps));
+        }
+        for (said, half, plain, stamps) in found {
+            assert_eq!(stamps.len(), 2, "{said}: {stamps:?}");
+            assert!(
+                stamps[1] as f64 > stamps[0] as f64 * 1.03,
+                "{said}: the fixture's twin is not the larger stamp: {stamps:?}"
+            );
+            assert!(half < plain - 1.0, "{said}: held at {half} voxels, {plain} on the ball");
+        }
+    }
+
+    /// What a move of a map held at its largest costs with symmetry on,
+    /// and how much of it is finding the size. A measurement, run by hand
+    /// in release: `cargo test --release -p hani-app -- --ignored
+    /// what_a_held_map_costs_with_symmetry --nocapture --test-threads=1`.
+    #[test]
+    #[ignore = "a measurement, not a claim: run by hand, in release"]
+    fn what_a_held_map_costs_with_symmetry() {
+        use crate::app::RadialMessage;
+        use hani_core::MirrorAxis;
+        let setups: [(&str, &[MirrorAxis], f32); 6] = [
+            ("no mirror", &[], 1.0),
+            ("mirror X", &[MirrorAxis::X], 1.0),
+            ("mirrors X Y Z", &[MirrorAxis::X, MirrorAxis::Y, MirrorAxis::Z], 1.0),
+            ("radial 8", &[], 8.0),
+            ("radial 16", &[], 16.0),
+            ("radial 16 and mirrors X Y Z", &[MirrorAxis::X, MirrorAxis::Y, MirrorAxis::Z], 16.0),
+        ];
+        for kind in BuiltInMap::ALL {
+            for (name, axes, copies) in setups {
+                let mut app = app();
+                for axis in axes {
+                    update(&mut app, Message::SymmetryAxisToggled(*axis));
+                }
+                if copies > 1.0 {
+                    update(&mut app, Message::Radial(RadialMessage::Copies(copies)));
+                    update(&mut app, Message::Radial(RadialMessage::CopiesDone));
+                }
+                choose(&mut app, Insert::Map(MapOf::BuiltIn(kind)));
+                press(&mut app, Vec2::new(550.0, 330.0));
+                let started = web_time::Instant::now();
+                move_to(&mut app, Vec2::new(-3000.0, 330.0));
+                let first = started.elapsed().as_secs_f64() * 1000.0;
+                let started = web_time::Instant::now();
+                let moves = 3;
+                for step in 0..moves {
+                    move_to(&mut app, Vec2::new(-3000.0 - step as f32, 330.0));
+                }
+                let each = started.elapsed().as_secs_f64() * 1000.0 / f64::from(moves);
+                let half = map_half(&app);
+                let held = app.insert_prompt() == Some(AT_ITS_LARGEST);
+                let stamps = stamps_at(&app, kind, 1.0).expect("what was set down fits");
+                let search = {
+                    let relief = maps::relief(MapOf::BuiltIn(kind)).expect("a shape");
+                    let asked = Placed { half: app.largest_insert_mm(), ..map_seat(&app) };
+                    let started = web_time::Instant::now();
+                    std::hint::black_box(app.held(&relief, asked));
+                    started.elapsed().as_secs_f64() * 1000.0
+                };
+                let started = web_time::Instant::now();
+                update(
+                    &mut app,
+                    Message::Pointer(PointerEvent::Released { button: PointerButton::Left }),
+                );
+                let released = started.elapsed().as_secs_f64() * 1000.0;
+                eprintln!(
+                    "{kind:?}, {name} ({} stamps, {} samples together): held {held} at {:.0} \
+                     voxels across: the first move {first:.0} ms, then {each:.0} ms a move, \
+                     {search:.0} ms of it finding the size, {released:.0} ms the release",
+                    stamps.len(),
+                    stamps.iter().sum::<i64>(),
+                    half * 2.0
+                );
+            }
+        }
+    }
+
     /// What a map set down as a body of its own is held to, counted in
     /// voxels over a box of `reach` voxels about `about` and over the whole
     /// of `made`: `before` is the body it was draped on and `shown` that
@@ -1958,7 +2320,9 @@ mod tests {
     ///   by a voxel or more.
     /// * `missing`: voxels the map raised, inside what the drag showed by
     ///   more than a voxel and outside the body before, that `made` united
-    ///   with the body does not hold.
+    ///   with the body does not hold. Nought by the lifted body's own rule,
+    ///   which keeps any piece with such a voxel in it: it holds the
+    ///   bookkeeping, and what can fail is [`apart`].
     struct Judged {
         inside: usize,
         plate: usize,
@@ -2028,9 +2392,83 @@ mod tests {
         judged
     }
 
+    /// How far along `way` from `from` a field first says inside, in
+    /// voxels, looked for an eighth of a voxel at a time out to `reach`.
+    fn first_inside(
+        field: &dyn Fn(Vec3) -> f32,
+        from: Vec3,
+        way: Vec3,
+        reach: f32,
+        voxel: f32,
+    ) -> Option<f32> {
+        (0..=(reach * 8.0) as usize)
+            .map(|step| step as f32 / 8.0)
+            .find(|along| field(from + way * (along * voxel)) < 0.0)
+    }
+
+    /// **The measure of a map's own body that can fail**: the furthest, in
+    /// voxels, that the surface the drag showed is from the body before
+    /// united with the body made, and at how many points that was
+    /// measured. The points are where 33 by 33 lines along `out`, over the
+    /// map's square about `about` and a fifth past it, first meet the body
+    /// shown, wherever the map raised the surface by a third of a voxel or
+    /// more; and how far each is from the union is the least over the
+    /// twenty-six ways to a voxel's neighbours, the line itself and the two
+    /// bodies' own normals. The core's tests say why not down the line
+    /// alone (`solid/lifted/tests.rs`, `apart`); this is that measure, to
+    /// an eighth of a voxel.
+    fn apart(
+        made: &Volume,
+        before: &Volume,
+        shown: &Volume,
+        about: Vec3,
+        out: Vec3,
+        half: f32,
+    ) -> (f32, usize) {
+        let voxel = made.voxel_size();
+        let now = |at: Vec3| shown.sample_world(at);
+        let was = |at: Vec3| before.sample_world(at);
+        let united = |at: Vec3| before.sample_world(at).min(made.sample_world(at));
+        let across = out.any_orthonormal_vector();
+        let up = out.cross(across);
+        let top = 1.3 * half / voxel + 8.0;
+        let mut ways: Vec<Vec3> = (0..27)
+            .filter(|index| *index != 13)
+            .map(|index| glam::IVec3::new(index % 3, index / 3 % 3, index / 9) - glam::IVec3::ONE)
+            .map(|step| step.as_vec3().normalize())
+            .collect();
+        let (mut worst, mut lines) = (0.0_f32, 0);
+        for index in 0..33 * 33 {
+            let (u, v) =
+                ((index % 33) as f32 / 16.0 * 1.2 - 1.2, (index / 33) as f32 / 16.0 * 1.2 - 1.2);
+            let start = about + (across * u + up * v) * half + out * (top * voxel);
+            let Some(met) = first_inside(&now, start, -out, 2.0 * top, voxel) else {
+                continue;
+            };
+            let ground = first_inside(&was, start, -out, 2.0 * top, voxel);
+            if met == 0.0 || ground.is_some_and(|ground| ground < met + 0.33) {
+                continue;
+            }
+            let point = start - out * (met * voxel);
+            ways.truncate(26);
+            ways.push(-out);
+            ways.extend((-shown.gradient_world(point)).try_normalize());
+            ways.extend((-before.gradient_world(point)).try_normalize());
+            let nearest = ways
+                .iter()
+                .filter_map(|way| first_inside(&united, point, *way, 4.0, voxel))
+                .fold(f32::INFINITY, f32::min);
+            lines += 1;
+            worst = worst.max(nearest);
+        }
+        (worst, lines)
+    }
+
     /// A map released in Transform, where an insert is a body of its own,
     /// is what the map added to the body it was draped on and nothing where
-    /// the map did nothing: no square plate under it (issue 278). The
+    /// the map did nothing: no square plate under it (issue 278). United
+    /// with the body it was draped on it is what the drag showed, its
+    /// surface nowhere more than a voxel from that one. The
     /// maintainer: "Displacement brushes look nice until released, then the
     /// brush and some kind of square base is inserted as well."
     ///
@@ -2065,24 +2503,39 @@ mod tests {
             let reach = 2.5 * half / made.voxel_size();
             let judged =
                 judge(made, fresh.doc.active_volume(), shown.doc.active_volume(), point, reach);
+            let (worst, lines) = self::apart(
+                made,
+                fresh.doc.active_volume(),
+                shown.doc.active_volume(),
+                point,
+                point.normalize(),
+                half,
+            );
             eprintln!(
                 "{kind:?}, {:.0} voxels from its middle: {} voxels inside, {} of a plate, \
-                 {} proud of what the drag showed, {} of what it raised missing",
+                 {} proud of what the drag showed, {} of what it raised missing; united with \
+                 the ball, {worst:.2} voxels from what the drag showed at worst, on {lines} lines",
                 half / made.voxel_size(),
                 judged.inside,
                 judged.plate,
                 judged.proud,
                 judged.missing
             );
-            found.push((kind, judged));
+            found.push((kind, judged, worst, lines));
         }
         // Each map is measured before any is judged, so that a run says
         // what all three came to.
-        for (kind, judged) in found {
+        for (kind, judged, worst, lines) in found {
             assert!(judged.inside > 500, "{kind:?}: a body of {} voxels", judged.inside);
             assert_eq!(judged.plate, 0, "{kind:?}: voxels of a plate where the map does nothing");
             assert_eq!(judged.proud, 0, "{kind:?}: voxels outside what the drag showed");
             assert_eq!(judged.missing, 0, "{kind:?}: voxels of what the map raised are missing");
+            assert!(lines > 30, "{kind:?}: measured on only {lines} lines");
+            assert!(
+                worst <= 1.0,
+                "{kind:?}: united with the ball its surface is {worst} voxels from the one the \
+                 drag showed"
+            );
         }
     }
 

@@ -818,6 +818,19 @@ impl Draped<'_> {
     pub fn fits(&self, volume: &Volume) -> bool {
         self.reach(volume).is_none_or(|(lo, hi)| FieldRegion::holds(lo, hi))
     }
+
+    /// How many samples of `volume` the stamp's copy is: what
+    /// [`Draped::fits`] holds to [`crate::region::MAX_SAMPLES`], and what a
+    /// stamp costs goes by. Nought for a stamp whose frame is no frame.
+    ///
+    /// For what sets several stamps down in one move, a map in each of a
+    /// symmetry's mirrors, and holds them together to what one stamp may
+    /// be: each a copy of its own is seconds a move (the review of pull
+    /// request 280 measured 2.8 seconds with three mirrors on and 5.5 with
+    /// sixteen copies round an axis).
+    pub fn samples(&self, volume: &Volume) -> i64 {
+        self.reach(volume).map_or(0, |(lo, hi)| FieldRegion::samples(lo, hi).unwrap_or(i64::MAX))
+    }
 }
 
 impl Join {

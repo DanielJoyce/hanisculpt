@@ -215,10 +215,14 @@ the model is left exactly as it was. Ctrl or Alt turns it inside out, so
 that what it raised is dug.
 
 - **How big.** A map can be dragged out only so far: how far turns on the
-  map, on the surface under it and on the mirrors that are on. Past that it
+  map, on the surface under it and on the symmetry that is on. Past that it
   stays at its largest as you go on dragging, and the status line says *At
-  its largest*. Drag back in to make it smaller. A picture pressed as a
-  stamp (a rivet, a star) is held at its largest the same way.
+  its largest*. Drag back in to make it smaller. With mirrors or copies
+  round an axis the largest is smaller, since all of them together are held
+  to what one may be: half the size with three mirrors or eight copies. A
+  picture pressed as a stamp (a rivet, a star) is held at its largest the
+  same way, and so is each stamp of a row laid with a brush larger than a
+  stamp may be: a smaller brush lays smaller stamps.
 - **In Sculpt** the map is part of the body it is dragged on, in one undo.
 - **In Transform** it is a body of its own: what the map *adds* to the
   surface it was dragged on, with that surface's own curve for its
@@ -230,8 +234,9 @@ that what it raised is dug.
   map takes away, as a body to cut with. What it raises is not in it. Put
   it in a folder that combines with the model and set it to cut (see
   Boolean groups above).
-- A relief that is nowhere a voxel high at the size you dragged leaves no
-  body: drag it out further.
+- A relief that nowhere raises the surface by a voxel at the size you
+  dragged leaves no body: drag it out further. A part of a map that does,
+  however low, is in the body wherever the surface under it lies.
 
 ## Interface size
 
