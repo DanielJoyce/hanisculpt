@@ -5,10 +5,14 @@
 //! anything else finishing it first, and the row the row it was.
 
 use super::super::redraw::Why;
+use super::super::replay::Recording;
 use super::super::row_tests::{
-    CENTRE, app, digest, drag, fixtures, moved, pressed, released, row_brush, update,
+    CENTRE, SIZE, app, digest, drag, fixtures, moved, pressed, released, ring, row_brush, set,
+    update,
 };
 use super::*;
+use crate::message::{PointerButton, StudioMessage};
+use crate::spacemouse::ButtonAction;
 
 /// No time at all: a frame lays the one stamp every frame lays, which is
 /// what a test can count on whatever the machine is doing.
@@ -272,4 +276,203 @@ fn a_row_is_the_row_it_was() {
             );
         }
     }
+}
+
+/// Where the long move of these fixtures ends: across the ball from the
+/// middle of the view.
+const FAR: [f32; 2] = [CENTRE[0] + 220.0, CENTRE[1]];
+
+/// A row begun with one long move and a frame's time of nothing, a frame
+/// on: one stamp laid and the rest owed, the button still down or let go.
+fn owing(let_go: bool) -> Hani {
+    let mut app = app();
+    row_brush(&mut app, 1.0, 1.5);
+    app.studio.rows.budget = NO_TIME;
+    update(&mut app, moved(CENTRE));
+    update(&mut app, pressed(CENTRE));
+    update(&mut app, moved(FAR));
+    update(&mut app, Message::Frame);
+    if let_go {
+        update(&mut app, released());
+    }
+    assert!(app.rows_owed(), "the fixture owes nothing");
+    app
+}
+
+/// The fields of that row not begun and laid whole.
+fn fresh_and_whole() -> (u64, u64) {
+    let mut whole = app();
+    row_brush(&mut whole, 1.0, 1.5);
+    let fresh = digest(&whole);
+    drag(&mut whole, &[CENTRE, FAR], 1);
+    (fresh, digest(&whole))
+}
+
+/// With Dynamic on, the brush is not resized to the model under the
+/// stamps a row still owes: the row laid a stamp a frame is as many stamps
+/// as the row laid at once, the brush is the size it was until the last
+/// is laid, and is resized then, once, as after any stroke.
+///
+/// The remesh asked whether a stroke was under way of the button, which
+/// is up while a row let go is still laid, so the first frame after the
+/// release measured the document and resized the brush: the review of
+/// pull request 289 laid this row as eight stamps at once and seven over
+/// frames, the brush gone from 2.5 mm to 2.61 between them.
+#[test]
+fn a_dynamic_brush_is_not_resized_under_the_stamps_a_row_still_owes() {
+    let (pole, far) = ([216.0, 390.0], [584.0, 210.0]);
+    let lay = |budget: Option<Duration>| {
+        let mut app = app();
+        row_brush(&mut app, 2.5, 1.0);
+        set(&mut app, StudioMessage::StampHeightChanged(1.0));
+        update(&mut app, Message::DynamicRadiusToggled(true));
+        app.studio.rows.budget = budget;
+        update(&mut app, moved(pole));
+        update(&mut app, Message::Frame);
+        update(&mut app, pressed(pole));
+        update(&mut app, moved(far));
+        update(&mut app, Message::Frame);
+        let mut stamps = app.phases.last().stamps;
+        update(&mut app, released());
+        let mut frames = 0;
+        while app.rows_owed() {
+            assert_eq!(app.brush.radius, 2.5, "the brush was resized with stamps owed");
+            update(&mut app, Message::Frame);
+            stamps += app.phases.last().stamps;
+            frames += 1;
+            assert!(frames < 500, "a row's owed stamps were never laid");
+        }
+        (app, stamps)
+    };
+    let (once, all) = lay(None);
+    let (over, laid) = lay(NO_TIME);
+    assert!(all >= 6, "the fixture's row is {all} stamps");
+    assert_eq!(laid, all, "laid a stamp a frame, another row");
+    assert!(
+        once.brush.radius > 2.5 && (once.brush.radius - over.brush.radius).abs() < 1.0e-3,
+        "the brush after the row: {} mm laid at once, {} laid over frames",
+        once.brush.radius,
+        over.brush.radius
+    );
+    assert_eq!(over.history_stats.undo_entries, 1);
+}
+
+/// A move is laid from under the view it was made in. The view turned and
+/// the window resized while stamps are owed, as the puck and a window's
+/// edge do on a frame: the row is the row laid at once.
+#[test]
+fn a_move_is_laid_from_under_the_view_it_was_made_in() {
+    let (_, whole) = fresh_and_whole();
+    let mut app = owing(true);
+    app.camera.orbit(Vec2::new(140.0, 60.0));
+    app.viewport_size = Vec2::new(1024.0, 300.0);
+    frames_until_laid(&mut app, &mut Vec::new());
+    assert_eq!(app.history_stats.undo_entries, 1);
+    assert_eq!(digest(&app), whole, "the view turned with stamps owed, and the row with it");
+}
+
+/// A button of the puck is taken on a frame and passes the guard every
+/// message meets: it has what a row owes laid first all the same. An undo
+/// from the puck takes the whole row off, and not nothing while the rest
+/// of the row goes on being laid.
+#[test]
+fn a_button_of_the_puck_finishes_a_row_first() {
+    let (fresh, whole) = fresh_and_whole();
+    let mut app = owing(true);
+    app.run_puck_button(ButtonAction::Undo);
+    assert!(!app.rows_owed(), "an undo from the puck left stamps owed");
+    assert_eq!(digest(&app), fresh, "an undo from the puck did not take the row off");
+    app.run_puck_button(ButtonAction::Redo);
+    assert_eq!(digest(&app), whole, "what the puck's undo took off was not the whole row");
+}
+
+/// No crash net is begun of a row half laid: with work unsaved and a row
+/// let go with stamps owed, none is due until the last is laid.
+#[test]
+fn no_crash_net_is_begun_while_a_row_is_owed() {
+    let mut app = app();
+    row_brush(&mut app, 1.0, 1.5);
+    // A row laid and ended: unsaved work, and a crash net due some time.
+    drag(&mut app, &[[CENTRE[0], CENTRE[1] - 60.0], [CENTRE[0] + 60.0, CENTRE[1] - 60.0]], 1);
+    assert!(app.unsaved && app.autosave_due().is_some(), "the fixture has nothing to save");
+    app.studio.rows.budget = NO_TIME;
+    update(&mut app, pressed(CENTRE));
+    update(&mut app, moved(FAR));
+    update(&mut app, Message::Frame);
+    update(&mut app, released());
+    assert!(app.rows_owed() && app.drag.is_none(), "the fixture owes nothing");
+    assert!(app.autosave_due().is_none(), "a crash net is due of a row half laid");
+    frames_until_laid(&mut app, &mut Vec::new());
+    assert!(app.autosave_due().is_some(), "no crash net is due once the row is laid");
+}
+
+/// A replay is not over while a row is owed stamps: they are laid a frame
+/// at a time before it ends, so that its document holds the whole row and
+/// its table every stamp of it, none in a frame of more than its time
+/// allows.
+#[test]
+fn a_replay_ends_with_the_whole_row_laid() {
+    let (_, whole) = fresh_and_whole();
+    let mut app = app();
+    row_brush(&mut app, 1.0, 1.5);
+    app.studio.rows.budget = NO_TIME;
+    let frames = app.replay_now(Recording::drag(&[CENTRE, FAR], [SIZE.x, SIZE.y], 1));
+    assert!(!app.rows_owed(), "the replay ended with stamps owed");
+    assert_eq!(app.history_stats.undo_entries, 1, "the replay's stroke was not ended");
+    assert_eq!(digest(&app), whole, "the replay's row is not the whole row");
+    let stamps: u32 = frames.iter().map(|frame| frame.stamps).sum();
+    assert!(stamps >= 5, "the replay's table has {stamps} stamps: not the row's");
+    assert!(
+        frames.iter().all(|frame| frame.stamps <= 1),
+        "a frame of the replay laid more than its time allows"
+    );
+}
+
+/// A press that does not come as a message, as a finger held still makes
+/// one on a frame (`app/touch.rs`), has the row before laid and ended
+/// before its own begins.
+#[test]
+fn a_press_made_on_a_frame_finishes_the_row_before() {
+    let (_, whole) = fresh_and_whole();
+    let mut app = owing(true);
+    app.on_pointer(PointerEvent::Pressed {
+        button: PointerButton::Left,
+        position: iced::Vector::new(CENTRE[0], CENTRE[1] + 60.0),
+        size: SIZE,
+    });
+    assert!(!app.rows_owed(), "a press left the row before owed");
+    assert_eq!(app.history_stats.undo_entries, 1, "the row before was not ended");
+    assert_eq!(digest(&app), whole, "the row before was cut short, or carried on from the press");
+    update(&mut app, released());
+}
+
+/// Moves are not kept owed without limit where no frame comes to lay them
+/// in, as none comes to a window nothing is shown of: past the most kept,
+/// everything owed is laid. And the row is the row all the same.
+#[test]
+fn moves_are_not_kept_owed_without_limit() {
+    let points = ring(600, 100.0);
+    let mut whole = app();
+    row_brush(&mut whole, 1.0, 1.0);
+    drag(&mut whole, &points, 64);
+    let whole = digest(&whole);
+
+    let mut app = app();
+    row_brush(&mut app, 1.0, 1.0);
+    app.studio.rows.budget = NO_TIME;
+    update(&mut app, moved(points[0]));
+    update(&mut app, Message::Frame);
+    update(&mut app, pressed(points[0]));
+    update(&mut app, Message::Frame);
+    let mut most = 0;
+    for to in &points[1..] {
+        // And no frame.
+        update(&mut app, moved(*to));
+        most = most.max(app.studio.rows.owed.len());
+    }
+    assert!(most > MOST_OWED / 2, "the fixture kept {most} moves owed at the most: no test");
+    assert!(most <= MOST_OWED, "{most} moves were kept owed");
+    update(&mut app, released());
+    frames_until_laid(&mut app, &mut Vec::new());
+    assert_eq!(digest(&app), whole, "laid past the limit, another row");
 }

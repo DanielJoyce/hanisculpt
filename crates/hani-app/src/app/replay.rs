@@ -528,17 +528,24 @@ impl Hani {
         if !over {
             return Task::none();
         }
-        let Some(player) = self.replay.player.take() else {
-            return Task::none();
-        };
         // A stroke left down by a recording that was cut short is ended, so
         // that its undo entry is in the table and the document is whole.
         if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Sculpt(_))) {
             self.pointer_in(PointerEvent::Released { button: PointerButton::Left });
         }
-        // And what a row of stamps still owes is laid, for the same
-        // reason. See `app/rows.rs`.
-        self.finish_owed_rows();
+        // And the replay is not over while a row of stamps is owed any: it
+        // is laid a frame's worth to a frame, as it is under a hand, so
+        // that each of those frames is in the table and the row is whole
+        // before the table is made or the application closed. (Laid all at
+        // once here, as it was at first, the row was whole and its last
+        // stamps in no frame of the table: a test of the table found it.)
+        // See `app/rows.rs`.
+        if self.rows_owed() {
+            return Task::none();
+        }
+        let Some(player) = self.replay.player.take() else {
+            return Task::none();
+        };
         let frames = self.phases.end_run();
         let seconds = player.began.map_or(0.0, |began| began.elapsed().as_secs_f32());
         let report = format!(

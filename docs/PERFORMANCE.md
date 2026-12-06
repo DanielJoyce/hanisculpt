@@ -2674,7 +2674,13 @@ whole (`what_the_rows_come_to`, printed and compared between commits):
 the same fourteen numbers at `fb60a0f` and after. And tests on any
 machine: the core's press against one that visits every voxel of every
 brick, and the application's row against the loop of `fb60a0f` kept in
-the test.
+the test. Two things it is not, both found by the review of pull request
+289: a press whose top points along its normal (not one the application
+makes) is a stamp turned any way across the surface, where on `fb60a0f`
+its axes were skewed; and a row laid over several frames is not to the
+bit the row laid in one where a stamp puts the body into a brick it was
+not in (up to 0.00018 of a voxel, the pick being clipped to a box kept
+only at the remesh).
 
 **Not done.**
 
@@ -2691,6 +2697,9 @@ the test.
 - A brick that holds one value beside one that does not is visited whole
   under the stamp, where only the part within reach of the other can
   change.
+- A press or a key while stamps are owed lays them all at once (about
+  half a second on the ball in the dev profile, the reviewer's figure),
+  and a finger or a Windows pen in Ink mode does so at every move.
 - Nothing here was seen on a screen, and the frame of a real window (the
   upload, the draw) is not in these figures.
 

@@ -54,11 +54,18 @@
 //!   row. That is the one place a row can still hold the window.
 //! - **Frames are asked for while anything is owed** (`app/redraw.rs`,
 //!   `Why::Rows`).
+//! - **A row owed is a stroke under way** to what waits for a stroke's
+//!   end (`Hani::stroke_under_way`, `app/meshing.rs`): the document is not
+//!   measured, and so a Dynamic brush not resized, under the stamps still
+//!   to come. Asked of the button alone, which is up by then, a row of
+//!   eight came out seven (the review of pull request 289).
+//! - **A replay is not over while anything is owed** (`app/replay.rs`), and
+//!   no crash net is begun (`autosave_due`).
 //!
 //! Off unless set ([`Rows::budget`]): the application sets it for its
-//! window, and a test, a picture and a replay with no window lay a move
-//! whole, as the relief is read at once where nothing asked for it in the
-//! background (`hani_core::paint::ball`).
+//! window, and a test and a picture lay a move whole, as the relief is
+//! read at once where nothing asked for it in the background
+//! (`hani_core::paint::ball`).
 
 use std::collections::VecDeque;
 use std::time::Duration;

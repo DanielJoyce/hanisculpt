@@ -122,6 +122,7 @@
 //! `a_press_that_passes_over_bricks_is_the_press_that_visits_them_all` and
 //! the property test beside it.
 
+use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
 
 use super::alpha::Alpha;
@@ -1001,7 +1002,44 @@ struct Frame {
     up: Vec3,
 }
 
+/// The least of `up` that has to lie across the surface, as a share of its
+/// length, for the stamp's top to be pointed by it. Under that the top
+/// points any way across the surface, as it does with no `up` at all.
+///
+/// `up` less its part along the normal is worked out to about six
+/// roundings of `up`'s length (three in the subtraction, and the normal
+/// being a unit to a rounding or two), each 1.2 parts in ten million. Kept
+/// when it is over a thousandth, it is across the surface to 7 parts in ten
+/// thousand; under that it is mostly rounding, and made a unit it pointed
+/// anywhere, the normal's own way among them, which left the stamp's three
+/// axes far from square (`right` 0.05 long, found by the review of pull
+/// request 289). What passes over bricks takes the axes for square
+/// ([`swept`]): 7 parts in ten thousand over the 554 voxels of the longest
+/// diagonal of the largest box is 0.4 of a voxel, inside the voxel it
+/// allows.
+const LEAST_ACROSS: f32 = 1.0e-3;
+
+/// How far from square and from unit length a stamp's axes may be.
+const SQUARE_TO: f32 = 2.0e-3;
+
 impl Frame {
+    /// Whether the three axes are of unit length and square to each other,
+    /// to [`SQUARE_TO`].
+    fn is_square(&self) -> bool {
+        let unit = |axis: Vec3| (axis.length() - 1.0).abs() < SQUARE_TO;
+        let square = |one: Vec3, other: Vec3| one.dot(other).abs() < SQUARE_TO;
+        unit(self.normal)
+            && unit(self.right)
+            && unit(self.up)
+            && square(self.normal, self.right)
+            && square(self.normal, self.up)
+            && square(self.right, self.up)
+    }
+
+    #[debug_ensures(
+        ret.as_ref().is_none_or(Frame::is_square),
+        "a stamp's axes are of unit length and square to each other"
+    )]
     fn of(placement: &Placement) -> Option<Self> {
         let finite = placement.centre.is_finite()
             && placement.normal.is_finite()
@@ -1014,7 +1052,14 @@ impl Frame {
         let normal = placement.normal.try_normalize()?;
         // The top of the image, laid into the surface.
         let lying = placement.up - normal * placement.up.dot(normal);
-        let up = lying.try_normalize().unwrap_or_else(|| normal.any_orthonormal_vector());
+        // Where enough of it lies across the surface to say which way: see
+        // `LEAST_ACROSS`. Asked this way round so that a length that is not
+        // a number points nowhere.
+        let pointed = lying.length() > placement.up.length() * LEAST_ACROSS;
+        let up = pointed
+            .then(|| lying.try_normalize())
+            .flatten()
+            .unwrap_or_else(|| normal.any_orthonormal_vector());
         // Seen from outside with `up` up the screen, this is to the right.
         let right = up.cross(normal);
         Some(Self { centre: placement.centre, normal, right, up })
@@ -1037,7 +1082,7 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::brick::{INSIDE, OUTSIDE};
+    use crate::brick::{Brick, INSIDE, OUTSIDE};
     use crate::brush::MirrorAxis;
     use crate::brush::alpha::BuiltIn;
     use crate::mask::PROTECTED;
@@ -1633,11 +1678,72 @@ mod tests {
         volume
     }
 
+    /// A plate at a voxel of `voxel`, 28 mm square about the origin's
+    /// axis, its top at `top` and `thick` millimetres through: a body with
+    /// a far face, which a ball has not.
+    fn plate_of(voxel: f32, top: f32, thick: f32) -> Volume {
+        let mut volume = Volume::new(voxel);
+        let half = Vec3::new(14.0, 14.0, thick * 0.5);
+        let middle = Vec3::new(0.0, 0.0, top - thick * 0.5);
+        let reach = half + Vec3::splat(NARROW_BAND * voxel * 2.0);
+        volume.edit_box(middle - reach, middle + reach, move |position, _| {
+            let outside = (position - middle).abs() - half;
+            let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
+            (distance / voxel).clamp(INSIDE, OUTSIDE)
+        });
+        volume.take_dirty(&mut Vec::new());
+        volume
+    }
+
+    /// Every brick of `volume` that holds one value at the end of the band
+    /// stored as the tile it is, as a body that was voxelised or seeded
+    /// has its inside and a body built a voxel at a time has not.
+    fn tiled(mut volume: Volume) -> Volume {
+        let coords: Vec<BrickCoord> = volume.brick_coords().collect();
+        for coord in coords {
+            if let Some(value) = volume.brick(coord).and_then(Brick::is_collapsible) {
+                volume.insert_brick(coord, Brick::Uniform(value));
+            }
+        }
+        volume.take_dirty(&mut Vec::new());
+        volume
+    }
+
+    /// Two thick walls at a voxel of a quarter millimetre, facing each
+    /// other across the plane `x = 0` from further apart than a stamp's
+    /// box is wide: near faces at 12 mm and far faces at 40, 40 mm square,
+    /// so that each has whole bricks of its inside, one value throughout,
+    /// under a stamp on the other.
+    fn far_walls() -> Volume {
+        const FINE: f32 = 0.25;
+        let mut volume = Volume::new(FINE);
+        let reach = Vec3::new(40.0, 20.0, 20.0) + Vec3::splat(NARROW_BAND * FINE * 2.0);
+        volume.edit_box(-reach, reach, move |position, _| {
+            let wall = |middle: f32| {
+                let outside =
+                    (position - Vec3::new(middle, 0.0, 0.0)).abs() - Vec3::new(14.0, 20.0, 20.0);
+                outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0)
+            };
+            (wall(26.0).min(wall(-26.0)) / FINE).clamp(INSIDE, OUTSIDE)
+        });
+        tiled(volume)
+    }
+
     /// A stamp on a ball of `radius` about the origin, where the direction
     /// `out` leaves it, facing out.
     fn on_a_ball(radius: f32, out: Vec3, up: Vec3, size: f32, height: f32) -> Placement {
         let out = out.normalize();
         Placement { centre: out * radius, normal: out, up, radius: size, height }
+    }
+
+    /// One gesture of one stamp on a body, start to finish.
+    fn pressed_on(make: &dyn Fn() -> Volume, alpha: &Alpha, placement: Placement) -> Volume {
+        let mut volume = make();
+        let mut gesture = StampGesture::new();
+        gesture.begin();
+        gesture.apply(&mut volume, alpha, &placement, Symmetry::OFF, Vec3::ZERO).expect("a stamp");
+        gesture.end();
+        volume
     }
 
     /// One thing done to a gesture.
@@ -1842,6 +1948,145 @@ mod tests {
         );
     }
 
+    /// A press whose top points along its normal, or as near as rounding
+    /// tells, has axes that are square, and is the press with no top at
+    /// all: any direction across the surface, the same each time. Its axes
+    /// came out skewed, made of the rounding left when `up` had its part
+    /// along the normal taken off, and a press that passes over what the
+    /// stamp cannot reach was then another field from one that visits
+    /// everything (up to 165,460 voxels, the review of pull request 289).
+    #[test]
+    fn a_press_with_its_top_along_its_normal_points_any_way_across_the_surface() {
+        let rivet = Alpha::built_in(BuiltIn::Rivet);
+        const BALL: f32 = 14.0;
+        let fine = || ball(0.25, BALL);
+        for out in [
+            Vec3::new(0.8120007, -0.5831871, -0.023400255),
+            Vec3::new(0.3, 0.5, 0.81).normalize(),
+            Vec3::new(-0.2, 0.1, 0.97).normalize(),
+            Vec3::Z,
+        ] {
+            let across = out.any_orthonormal_vector();
+            let press = |up: Vec3| Placement {
+                centre: out * BALL,
+                normal: out,
+                up,
+                radius: 1.0,
+                height: 0.35,
+            };
+            let none = pressed_on(&fine, &rivet, press(Vec3::ZERO));
+            for tilt in [0.0_f32, 1.0e-8, 1.0e-7, 1.0e-5, 5.0e-4, 2.0e-3, 0.1] {
+                let up = (out + across * tilt) * 3.0;
+                let frame = Frame::of(&press(up)).expect("a stamp");
+                assert!(frame.is_square(), "{out}, tilted {tilt}: {frame:?}");
+                let what = format!("a top tilted {tilt} from the normal {out}");
+                both_ways(&fine, &rivet, &[Do::Press(press(up))], Symmetry::OFF, &what);
+                both_ways(&fine, &rivet, &[Do::Press(press(up))], Symmetry::X, &what);
+                if tilt < LEAST_ACROSS * 0.5 {
+                    let turned = pressed_on(&fine, &rivet, press(up));
+                    assert_same_field(
+                        &turned,
+                        &none,
+                        &format!("{what}: not the press with no top"),
+                    );
+                }
+            }
+            // A top that does lie across the surface is where the image's
+            // top goes: the thousandth is not a turn anyone makes.
+            let pointed = Frame::of(&press(across)).expect("a stamp");
+            assert!(pointed.up.dot(across) > 0.999, "{pointed:?}");
+        }
+    }
+
+    /// One twin's stamp over a brick of another's box that holds one value,
+    /// out past the first twin's own copy: the brick is visited, since
+    /// what is read for it is the copy's rim and not the field. Two walls
+    /// further apart than a box is wide, a stamp on one mirrored onto the
+    /// other, each over whole bricks of the other's inside.
+    ///
+    /// (What is written there is the rim of the wrong copy, on `main` as
+    /// here: a fault of the mirrored stamp, not of passing over bricks,
+    /// and kept to the bit until it is mended.)
+    #[test]
+    fn a_brick_a_far_twins_stamp_is_over_is_visited_where_the_read_is_past_its_copy() {
+        let rivet = Alpha::built_in(BuiltIn::Rivet);
+        // The fixture: a brick of one wall's inside, under the column of
+        // the stamp on the other, is a tile.
+        let inside = BrickCoord::containing(IVec3::new(-112, -8, -8));
+        assert_eq!(far_walls().brick_fill(inside), Some(INSIDE), "the fixture's wall has no tiles");
+        let press = |size: f32| {
+            Do::Press(Placement {
+                centre: Vec3::new(12.0, 0.5, -0.5),
+                normal: -Vec3::X,
+                up: Vec3::Y,
+                radius: size,
+                height: size * 0.35,
+            })
+        };
+        both_ways(&far_walls, &rivet, &[press(4.0), press(3.0)], Symmetry::X, "walls far apart");
+    }
+
+    /// A press that fits the box the last one's copy was taken for, and
+    /// reaches where that copy does not, gets a copy that covers it: wider
+    /// and lower in the same box, and turned so that its corners are where
+    /// its sides were.
+    ///
+    /// Not a press the application makes, whose drag keeps a stamp's
+    /// height the same share of its size, so that it outgrows its box
+    /// before it outgrows its copy. One the core is free to be asked for.
+    #[test]
+    fn a_wider_press_in_the_same_box_gets_a_copy_that_covers_it() {
+        let rivet = Alpha::built_in(BuiltIn::Rivet);
+        const BALL: f32 = 20.0;
+        let fine = || ball(0.25, BALL);
+        let at = |up: Vec3, radius: f32, height: f32| {
+            Do::Press(Placement { centre: Vec3::Z * BALL, normal: Vec3::Z, up, radius, height })
+        };
+        // 2 mm and as high: a box of 12.6 mm each way, and a copy of 7 mm
+        // round its axis. Then 6 mm and a twelfth as high, which reaches
+        // 11.2 mm, inside the box, with its corners 8.8 mm from the axis.
+        let wider = [at(Vec3::Y, 2.0, 2.0), at(Vec3::new(1.0, 1.0, 0.0), 6.0, 0.5)];
+        both_ways(&fine, &rivet, &wider, Symmetry::OFF, "wider and lower in the same box");
+    }
+
+    /// A far face that the stamp's fade reaches, in a brick of its own, is
+    /// moved: the brick is under the stamp to the depth its shift comes to
+    /// nothing at and not a part of it. A slab 18 voxels through with its
+    /// top 0.4 mm under a brick's, so that the far face is in the brick
+    /// below, and a stamp whose shift goes 19 voxels down.
+    #[test]
+    fn a_far_face_in_the_fade_is_moved_though_it_is_in_a_brick_of_its_own() {
+        let dome = Alpha::built_in(BuiltIn::Dome);
+        let slab = || plate_of(0.25, 4.4, 4.5);
+        let before = slab();
+        let press = Placement {
+            centre: Vec3::new(0.5, -0.5, 4.4),
+            normal: Vec3::Z,
+            up: Vec3::Y,
+            radius: 5.0,
+            height: 1.75,
+        };
+        assert!(
+            depth_of(press.height, 0.25) > 4.5,
+            "the fixture's stamp stops short of the far face"
+        );
+        both_ways(
+            &slab,
+            &dome,
+            &[Do::Press(press)],
+            Symmetry::OFF,
+            "a slab, its far face in the fade",
+        );
+        // And it is moved, in the brick below: no test of it otherwise.
+        let after = pressed_on(&slab, &dome, press);
+        let under = IVec3::new(2, -2, -1);
+        assert_ne!(
+            before.sample_voxel(under).to_bits(),
+            after.sample_voxel(under).to_bits(),
+            "the far face under the stamp did not move"
+        );
+    }
+
     /// What issue 279 was: a stamp at the largest it may be visits a small
     /// part of the bricks of its box, where it visited them all.
     #[test]
@@ -1874,19 +2119,24 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(32))]
 
-        /// Wherever on a ball a stamp is pressed, whichever way it faces
-        /// and is turned, however large and tall, raised or engraved, with
-        /// mirrors or without, pressed once or dragged to another size and
-        /// turn and then pressed again somewhere else: passing over the
-        /// bricks it cannot change leaves the field visiting every brick
-        /// leaves, to the bit, and the same undo entry.
+        /// Wherever a stamp is pressed on a ball, a plate or a slab,
+        /// whichever way it faces and is turned (its top along its facing
+        /// among the ways), however large and tall, raised or engraved,
+        /// with mirrors or without, pressed once or dragged to another
+        /// size, height, facing and turn and then pressed again somewhere
+        /// else: passing over what it cannot change leaves the field
+        /// visiting everything leaves, to the bit, and the same undo
+        /// entry.
         #[test]
         fn passing_over_bricks_changes_nothing_of_a_press(
+            body in 0_usize..3,
             out in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
-            lean in (-0.3_f32..0.3, -0.3_f32..0.3, -0.3_f32..0.3),
+            leans in prop::collection::vec((-0.3_f32..0.3, -0.3_f32..0.3, -0.3_f32..0.3), 3),
             turns in prop::collection::vec((-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0), 3),
+            along in prop::collection::vec(0_u8..5, 3),
             sizes in prop::collection::vec(0.3_f32..5.0, 3),
-            share in -1.5_f32..1.5,
+            shares in prop::collection::vec(-1.5_f32..1.5, 3),
+            one_facing in any::<bool>(),
             presses in 1_usize..=3,
             mirrors in 0_u8..8,
             elsewhere in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
@@ -1894,30 +2144,64 @@ mod tests {
             const BALL: f32 = 14.0;
             let out = Vec3::from(out);
             prop_assume!(out.length() > 0.2);
-            let out = out.normalize();
-            let facing = (out + Vec3::from(lean)).normalize();
+            // A ball; a plate 3 mm through, which most stamps' fades go
+            // through; and a slab whose far face is in a brick of its own.
+            let (make, top): (&dyn Fn() -> Volume, f32) = match body {
+                0 => (&|| ball(0.25, BALL), 0.0),
+                1 => (&|| plate_of(0.25, 1.5, 3.0), 1.5),
+                _ => (&|| plate_of(0.25, 4.4, 4.5), 4.4),
+            };
+            // Where a stamp goes on the body, and which way the body faces
+            // there.
+            let on = |toward: Vec3| {
+                if body == 0 {
+                    let toward = toward.normalize();
+                    (toward * BALL, toward)
+                } else {
+                    (Vec3::new(toward.x * 9.0, toward.y * 9.0, top), Vec3::Z)
+                }
+            };
+            let (centre, outward) = on(out);
             let mut symmetry = Symmetry::OFF;
             for (bit, axis) in MirrorAxis::ALL.into_iter().enumerate() {
                 symmetry = symmetry.with_axis(axis, mirrors & (1 << bit) != 0);
             }
             let mut steps: Vec<Do> = (0..presses)
                 .map(|index| {
+                    // As the application drags one: the facing and the
+                    // share of the press. Or each press its own.
+                    let own = if one_facing { 0 } else { index };
+                    let facing = (outward + Vec3::from(leans[own])).normalize();
+                    // Two turns in five are along the facing, or a rounding
+                    // off it.
+                    let up = match along[index] {
+                        0 => facing * 2.0,
+                        1 => facing + Vec3::from(turns[index]) * 1.0e-8,
+                        _ => Vec3::from(turns[index]),
+                    };
                     Do::Press(Placement {
-                        centre: out * BALL,
+                        centre,
                         normal: facing,
-                        up: Vec3::from(turns[index]),
+                        up,
                         radius: sizes[index],
-                        height: sizes[index] * share,
+                        height: sizes[index] * shares[own],
                     })
                 })
                 .collect();
             let elsewhere = Vec3::from(elsewhere);
             if elsewhere.length() > 0.2 {
+                let (centre, normal) = on(elsewhere);
                 steps.push(Do::Next);
-                steps.push(Do::Press(on_a_ball(BALL, elsewhere, Vec3::Y, sizes[0], sizes[0] * share)));
+                steps.push(Do::Press(Placement {
+                    centre,
+                    normal,
+                    up: Vec3::Y,
+                    radius: sizes[0],
+                    height: sizes[0] * shares[0],
+                }));
             }
             let rivet = Alpha::built_in(BuiltIn::Rivet);
-            both_ways(&|| ball(0.25, BALL), &rivet, &steps, symmetry, "a press on a ball");
+            both_ways(make, &rivet, &steps, symmetry, "a press on a body");
         }
     }
 
