@@ -10,5 +10,14 @@ handoff.md
 # write endpoint, which a public repository is the wrong place for.
 plan.md
 
-# Editor and tooling directories, kept local.
-.claude/
+# Editor and tooling directories, kept local, but for what the agents'
+# workflow is made of (docs/AGENT-WORKFLOW.md), which is shared: the
+# worktrees, the scratch folders and anyone's own settings stay out.
+.claude/*
+!.claude/agents/
+!.claude/skills/
+!.claude/hooks/
+!.claude/settings.json
+
+# The build directory that worktrees share (scripts/cargo-serial.sh).
+/target-agents

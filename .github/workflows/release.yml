@@ -35,6 +35,12 @@ on:
       - 'docs/**'
       - 'LICENSE'
       - '.gitignore'
+      # What the agents' workflow is made of (docs/AGENT-WORKFLOW.md): none
+      # of it is in a build.
+      - '.claude/**'
+      - 'scripts/cargo-serial.sh'
+      - 'scripts/gate.sh'
+      - 'scripts/trees.sh'
   workflow_dispatch:
     inputs:
       all_platforms:

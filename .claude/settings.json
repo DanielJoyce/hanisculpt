@@ -1,0 +1,39 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-bash.py\" ] && \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-bash.py\" || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x \"$CLAUDE_PROJECT_DIR/.claude/hooks/session-report.sh\" ] && \"$CLAUDE_PROJECT_DIR/.claude/hooks/session-report.sh\" || true",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x \"$CLAUDE_PROJECT_DIR/.claude/hooks/agent-stop.py\" ] && \"$CLAUDE_PROJECT_DIR/.claude/hooks/agent-stop.py\" || true",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}
