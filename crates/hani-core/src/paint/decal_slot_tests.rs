@@ -7,7 +7,9 @@ use glam::{IVec3, Vec3};
 use proptest::prelude::*;
 
 use super::decal::{BuiltInPicture, Dab, Picture};
-use super::decal_slots::{MAX_SLOTS, MOST_OFF, OFF, SlotInk, Slots, oklab};
+use super::decal_slots::{
+    FLAT, FLAT_OFF, MAX_SLOTS, MOST_OFF, OFF, SlotInk, Slots, candidates_of, oklab, steady_weights,
+};
 use super::field::BARE;
 use super::finish::FinishAmounts;
 use super::layers::{Blend, LayerMeta};
@@ -337,6 +339,247 @@ fn a_metallic_slot_lays_metal_there_and_not_elsewhere() {
     assert_eq!(volume.display_paint().at(right), BARE);
 }
 
+/// The palette's colours `chosen`, each channel moved by its own three of
+/// `jitter`: what `flat_colours_come_back_as_their_slots` draws its
+/// pictures in.
+fn jittered(chosen: &[[u8; 3]], jitter: &[i16]) -> Vec<[u8; 3]> {
+    chosen
+        .iter()
+        .enumerate()
+        .map(|(at, colour)| {
+            std::array::from_fn(|c| (i16::from(colour[c]) + jitter[at * 3 + c]).clamp(0, 255) as u8)
+        })
+        .collect()
+}
+
+/// What `flat_colours_come_back_as_their_slots` draws: up to eight of the
+/// palette in any order, each channel moved by up to six levels, in bands
+/// at any angle with an edge up to three pixels soft, in a disc or filling
+/// the square.
+fn bands_of_any_kind() -> impl Strategy<Value = (Vec<[u8; 3]>, Vec<i16>, f32, f32, bool)> {
+    (
+        prop::sample::subsequence(PALETTE.to_vec(), 1..=MAX_SLOTS).prop_shuffle(),
+        prop::collection::vec(-6i16..=6, 24),
+        0.0f32..std::f32::consts::PI,
+        0.0f32..3.0,
+        any::<bool>(),
+    )
+}
+
+/// What `flat_colours_come_back_as_their_slots` asks of one picture of
+/// bands: exactly its colours as its slots, itself to two levels when laid
+/// in them, and its alpha as each pixel's coverage.
+fn flat_colours_come_back(
+    colours: &[[u8; 3]],
+    angle: f32,
+    soft: f32,
+    rim: bool,
+) -> Result<(), String> {
+    let picture = bands(colours, angle, soft, rim);
+    let slots = Slots::read(&picture).map_err(|fit| format!("not slotted: {fit:?}"))?;
+    let mut found = slots.colours.clone();
+    let mut wanted = colours.to_vec();
+    found.sort_unstable();
+    wanted.sort_unstable();
+    if found != wanted {
+        return Err(format!("the slots are {found:?} and the colours {wanted:?}"));
+    }
+    within(&slots.as_picture(&slots.colours), &picture, 2)?;
+    for (at, (pixel, original)) in slots.pixels.iter().zip(&picture.rgba).enumerate() {
+        if pixel.alpha != original[3] {
+            return Err(format!("pixel {at}: coverage {} and alpha {}", pixel.alpha, original[3]));
+        }
+    }
+    Ok(())
+}
+
+/// How many pixels of `picture` are exactly `colour`, with something there.
+fn pixels_of(picture: &Picture, colour: [u8; 3]) -> usize {
+    picture.rgba.iter().filter(|pixel| pixel[3] > 0 && pixel[..3] == colour).count()
+}
+
+/// Issue 301, the first of the two cases CI found on `main` (run
+/// 47615386890, 2026-12-06): seven bands with edges 2.98 pixels soft. The
+/// red, `[200, 30, 32]`, is 154 pixels of the picture and came back as
+/// `[200, 32, 34]`, a colour of the soft edge between it and the white
+/// that one pixel has.
+#[test]
+fn a_red_between_soft_edges_comes_back_as_it_is() {
+    let chosen = [
+        [0, 255, 0],
+        [85, 68, 0],
+        [255, 85, 255],
+        [200, 30, 35],
+        [245, 245, 240],
+        [85, 0, 85],
+        [140, 60, 160],
+    ];
+    let jitter = [0, 0, 0, -3, 0, 0, 0, 0, 0, 0, 0, -3, 0, 0, 0, -1, 0, 2, 0, 0, 0, 0, 0, 0];
+    let colours = jittered(&chosen, &jitter);
+    assert_eq!(colours[3], [200, 30, 32]);
+    let picture = bands(&colours, 1.605_719_2, 2.980_303_3, false);
+    assert_eq!(pixels_of(&picture, [200, 30, 32]), 154, "the picture is not the one CI drew");
+    assert_eq!(pixels_of(&picture, [200, 32, 34]), 1, "the picture is not the one CI drew");
+    flat_colours_come_back(&colours, 1.605_719_2, 2.980_303_3, false).unwrap();
+}
+
+/// Issue 301, the second (run 47607313756, 2026-12-06): seven bands with
+/// edges 1.15 pixels soft and no jitter. The green, `[0, 255, 0]`, is 258
+/// pixels of the picture and came back as `[9, 255, 9]`, a colour of the
+/// soft edge between it and the white that one pixel has.
+#[test]
+fn a_green_between_soft_edges_comes_back_as_it_is() {
+    let colours = [
+        [85, 0, 85],
+        [40, 150, 60],
+        [85, 68, 0],
+        [0, 221, 187],
+        [240, 130, 30],
+        [0, 255, 0],
+        [245, 245, 240],
+    ];
+    let picture = bands(&colours, 1.261_502_5, 1.150_829_9, false);
+    assert_eq!(pixels_of(&picture, [0, 255, 0]), 258, "the picture is not the one CI drew");
+    assert_eq!(pixels_of(&picture, [9, 255, 9]), 1, "the picture is not the one CI drew");
+    flat_colours_come_back(&colours, 1.261_502_5, 1.150_829_9, false).unwrap();
+}
+
+/// What the slots are chosen from, on the colours of the second case of
+/// issue 301: the green's box, the boxes of two colours of its soft edge
+/// towards the white, and a colour halfway along that edge. The two beside
+/// the green (0.0014 and 0.0041 from it in Oklab, by arithmetic) are the
+/// green, once; the one halfway is beside no flat colour and stays.
+#[test]
+fn a_colour_beside_a_flat_colour_is_not_chosen_from() {
+    let (green, white) = ([0, 255, 0], [245, 245, 240]);
+    let modes = [green, [9, 255, 9], white, [18, 254, 17], [123, 250, 120]];
+    let mut flats = vec![green, white];
+    flats.sort_unstable();
+    assert_eq!(candidates_of(&modes, &flats), [green, white, [123, 250, 120]]);
+    // With no flat colour every one stays. (A photograph can still have
+    // flat colours, where a channel clips.)
+    assert_eq!(candidates_of(&modes, &[]), modes);
+}
+
+/// How far apart two colours are in Oklab.
+fn apart(a: [u8; 3], b: [u8; 3]) -> f32 {
+    let (la, lb) = (oklab(a.map(|c| f32::from(c) / 255.0)), oklab(b.map(|c| f32::from(c) / 255.0)));
+    (0..3).map(|c| (la[c] - lb[c]).powi(2)).sum::<f32>().sqrt()
+}
+
+/// Three browns a few levels apart, as in
+/// [`close_flat_colours_in_one_box_are_slotted`]: the most common colour
+/// of their box, `[80, 71, 13]`, is within [`FLAT_OFF`] of all three, and
+/// all three are candidates in its place, nearest first.
+#[test]
+fn a_colour_beside_several_flat_colours_is_each_of_them() {
+    let browns = [[85, 68, 0], [86, 71, 0], [83, 65, 6]];
+    let mode = [80, 71, 13];
+    for brown in browns {
+        assert!(
+            apart(mode, brown) <= FLAT_OFF,
+            "{brown:?} is {} from the mode",
+            apart(mode, brown)
+        );
+    }
+    assert!(apart(browns[1], browns[2]) > FLAT_OFF);
+    let mut flats = browns.to_vec();
+    flats.sort_unstable();
+    assert_eq!(candidates_of(&[mode], &flats), [browns[1], browns[0], browns[2]]);
+}
+
+/// Ticket A of the review of pull request 303: three browns a few levels
+/// apart, in bands with a teal between. The most common colour of the
+/// browns' box is `[80, 71, 13]`, of their soft edges, within [`FLAT_OFF`]
+/// of all three; `main` took it as the one slot of the three. Made the
+/// nearest brown alone, `[86, 71, 0]`, it was 0.0205 from `[83, 65, 6]`,
+/// which then had no candidate within [`FLAT_OFF`], and the picture was
+/// refused with 0.229 of it off. With every brown a candidate, one of them,
+/// `[85, 68, 0]`, stands for all three.
+#[test]
+fn close_flat_colours_in_one_box_are_slotted() {
+    let colours = [[85, 68, 0], [86, 71, 0], [0, 221, 187], [83, 65, 6]];
+    let picture = bands(&colours, 0.5, 1.0, false);
+    let slots = Slots::read(&picture).unwrap_or_else(|fit| panic!("not slotted: {fit:?}"));
+    for colour in colours {
+        let nearest =
+            slots.colours.iter().map(|slot| apart(*slot, colour)).fold(f32::INFINITY, f32::min);
+        assert!(nearest <= FLAT_OFF, "{colour:?} is {nearest} from the slots {:?}", slots.colours);
+    }
+    // One brown stands for all three, and it is one of them exactly.
+    assert!(slots.colours.iter().all(|slot| colours.contains(slot)), "{:?}", slots.colours);
+}
+
+/// How often `flat_colours_come_back_as_their_slots` fails, counted over
+/// `HANI_CASES` pictures (4800, a hundred runs of the test, if not set)
+/// drawn from seeds of the moment; and then where it stops holding: the
+/// same count over a twelfth as many pictures of seven bands and of eight,
+/// by how soft their edges are, to past the three pixels the test draws,
+/// with the least any band's colour has in steady pixels as a multiple of
+/// what makes it a flat colour ([`FLAT`]). Run by hand:
+/// `cargo test -p hani-core -- --ignored how_often_flat_colours_come_back --nocapture`.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn how_often_flat_colours_come_back() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let cases: usize =
+        std::env::var("HANI_CASES").ok().and_then(|cases| cases.parse().ok()).unwrap_or(4800);
+    let mut runner = TestRunner::default();
+    let strategy = bands_of_any_kind();
+    let mut failed = 0;
+    for _ in 0..cases {
+        let (chosen, jitter, angle, soft, rim) =
+            strategy.new_tree(&mut runner).expect("a picture").current();
+        let colours = jittered(&chosen, &jitter);
+        if let Err(why) = flat_colours_come_back(&colours, angle, soft, rim) {
+            failed += 1;
+            if failed <= 8 {
+                eprintln!(
+                    "{} colours, angle {angle}, soft {soft}, rim {rim}: {why}",
+                    colours.len()
+                );
+            }
+        }
+    }
+    eprintln!("{failed} of {cases} pictures did not come back as their colours");
+
+    let softness =
+        [(0.0, 2.0), (2.0, 2.5), (2.5, 2.9), (2.9, 3.0), (3.0, 3.1), (3.1, 3.3), (3.3, 3.5)];
+    for (least_soft, most_soft) in softness {
+        for bands_wanted in [7, 8] {
+            let (mut drawn, mut failed, mut short) = (0, 0, 0);
+            let mut least_steady = f32::INFINITY;
+            while drawn < cases / 12 {
+                let (chosen, jitter, angle, soft, rim) =
+                    strategy.new_tree(&mut runner).expect("a picture").current();
+                if chosen.len() != bands_wanted {
+                    continue;
+                }
+                drawn += 1;
+                let soft = least_soft + (most_soft - least_soft) * soft / 3.0;
+                let colours = jittered(&chosen, &jitter);
+                let picture = bands(&colours, angle, soft, rim);
+                let whole: u64 = picture.rgba.iter().map(|pixel| u64::from(pixel[3])).sum();
+                let asked = (FLAT * whole as f32).ceil();
+                let steady = steady_weights(&picture);
+                let least = colours
+                    .iter()
+                    .map(|colour| steady.get(colour).copied().unwrap_or(0) as f32 / asked)
+                    .fold(f32::INFINITY, f32::min);
+                least_steady = least_steady.min(least);
+                short += usize::from(least < 1.0);
+                failed += usize::from(flat_colours_come_back(&colours, angle, soft, rim).is_err());
+            }
+            eprintln!(
+                "{bands_wanted} bands, edges {least_soft} to {most_soft} pixels soft: {failed} of \
+                 {drawn} did not come back; {short} had a colour that is not flat; the least \
+                 steady a colour was is {least_steady:.2} of what flat asks"
+            );
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
 
@@ -346,28 +589,10 @@ proptest! {
     /// coverage is the picture's alpha.
     #[test]
     fn flat_colours_come_back_as_their_slots(
-        chosen in prop::sample::subsequence(PALETTE.to_vec(), 1..=MAX_SLOTS).prop_shuffle(),
-        jitter in prop::collection::vec(-6i16..=6, 24),
-        angle in 0.0f32..std::f32::consts::PI,
-        soft in 0.0f32..3.0,
-        rim in any::<bool>(),
+        (chosen, jitter, angle, soft, rim) in bands_of_any_kind(),
     ) {
-        let colours: Vec<[u8; 3]> = chosen
-            .iter()
-            .enumerate()
-            .map(|(at, colour)| std::array::from_fn(|c| (i16::from(colour[c]) + jitter[at * 3 + c]).clamp(0, 255) as u8))
-            .collect();
-        let picture = bands(&colours, angle, soft, rim);
-        let slots = Slots::read(&picture).map_err(|fit| TestCaseError::fail(format!("not slotted: {fit:?}")))?;
-        let mut found = slots.colours.clone();
-        let mut wanted = colours.clone();
-        found.sort_unstable();
-        wanted.sort_unstable();
-        prop_assert_eq!(found, wanted);
-        within(&slots.as_picture(&slots.colours), &picture, 2).map_err(TestCaseError::fail)?;
-        for (pixel, original) in slots.pixels.iter().zip(&picture.rgba) {
-            prop_assert_eq!(pixel.alpha, original[3]);
-        }
+        let colours = jittered(&chosen, &jitter);
+        flat_colours_come_back(&colours, angle, soft, rim).map_err(TestCaseError::fail)?;
     }
 
     /// The slots are the same whatever order the pixels are visited in:

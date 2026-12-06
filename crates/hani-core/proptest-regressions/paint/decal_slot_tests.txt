@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 45d749a03a42a1d7fe1d932ba875fe4204d6a995b6204bf07c06f33ea182d7c7 # shrinks to chosen = [[0, 255, 0], [85, 68, 0], [255, 85, 255], [200, 30, 35], [245, 245, 240], [85, 0, 85], [140, 60, 160]], jitter = [0, 0, 0, -3, 0, 0, 0, 0, 0, 0, 0, -3, 0, 0, 0, -1, 0, 2, 0, 0, 0, 0, 0, 0], angle = 1.6057192, soft = 2.9803033, rim = false
+cc f462580ecdbb104a5ed2bac6b4f72fac6fad870f43310cd7a47c31a29d04d0ed # shrinks to chosen = [[85, 0, 85], [40, 150, 60], [85, 68, 0], [0, 221, 187], [240, 130, 30], [0, 255, 0], [245, 245, 240]], jitter = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], angle = 1.2615025, soft = 1.1508299, rim = false
