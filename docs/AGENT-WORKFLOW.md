@@ -17,7 +17,7 @@ that went wrong.
 | `fixer` | `.claude/agents/` | one ticket, from a reproduction to a gated pull request it does not merge |
 | `reviewer` | `.claude/agents/` | tries to break one pull request, and posts what it finds on it |
 | `scout` | `.claude/agents/` | answers a question by reading; builds nothing |
-| `guard-bash.py` | `.claude/hooks/` | before a shell command: refuses a waiting loop, cargo outside the serial script, a bare `git stash`, a capture of the whole screen; puts a forced push or a push to `main` to the person |
+| `guard-bash.py` | `.claude/hooks/` | before a shell command: refuses a waiting loop, cargo outside the serial script, a bare `git stash`, a capture of the whole screen; puts a forced push, a push to `main`, or a merge whose checks are not green to the person |
 | `session-report.sh` | `.claude/hooks/` | at the start of a session: says so if finished worktrees are on disk, work has gone stale or the disk is filling |
 | `agent-stop.py` | `.claude/hooks/` | when an agent stops: sends it back once if it is leaving uncommitted files in its worktree |
 | `/fix-queue` | `.claude/skills/` | the lead's loop over a list of tickets |
@@ -95,6 +95,13 @@ standing as a comment on either. A new session can pick up from there.
   read and delete the maintainer's real crash report and rename a real
   autosave (issue 194). `cargo-serial.sh` points the three XDG directories
   at a temporary folder for `cargo test`.
+- **A merge is asked of the checks themselves.** On 2026-12-05 the lead
+  merged pull request 300 while its "Format, lint and test" was red: it had
+  watched the run through a pipe that ended in `tail` and read `tail`'s exit
+  status as the run's. The failure was a property test of `main`'s own
+  (issue 301) and the pull request changed no code, but that was luck. The
+  hook now runs `gh pr checks` before every `gh pr merge` and puts the merge
+  to the person when they are not green.
 - **One list of what has not been seen on a screen.** Agents do not launch
   the application: the desktop is the maintainer's. Each pull request said
   what to look for, in its own description, and after three merges there

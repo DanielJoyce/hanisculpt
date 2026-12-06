@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "[ -x \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-bash.py\" ] && \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-bash.py\" || true",
-            "timeout": 10
+            "timeout": 40
           }
         ]
       }

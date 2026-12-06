@@ -20,7 +20,11 @@ Refused:
 * `spectacle` taking the whole screen: the screen is the maintainer's.
 
 Put to the person: a forced push, a push to `main`, and deleting a branch
-on origin, which CLAUDE.md says still want asking.
+on origin, which CLAUDE.md says still want asking; and merging a pull
+request whose checks are not green. On 2026-12-05 pull request 300 was
+merged on a red check, because the lead read the exit status of a pipeline
+that ended in `tail` and took it for the checks'. The merge is asked of
+`gh pr checks` itself now, by this hook, every time.
 
 What is looked at is the command with its quoted text and its here
 documents taken out, so that a commit message or a ticket that speaks of
@@ -76,9 +80,53 @@ def serial_script() -> str:
 BUILDS = r"build|b|check|c|clippy|test|t|run|r|bench|doc|d|rustc|nextest|miri|install"
 
 
-def verdict(command: str):
+def checks_of(number: str, cwd: str):
+    """Whether a pull request's checks are green, and what `gh` said if not.
+
+    `gh pr checks` ends with 0 when every check has passed, 8 while one is
+    still running and 1 when one has failed. None when it could not be
+    asked (no network, no `gh`): the merge is then not held by this.
+    """
+    try:
+        asked = subprocess.run(
+            ["gh", "pr", "checks", *([number] if number else [])],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            cwd=cwd or None,
+        )
+    except Exception:
+        return None
+    if asked.returncode == 0:
+        return (True, "")
+    if asked.returncode not in (1, 8):
+        return None
+    lines = [line.split("\t") for line in asked.stdout.splitlines()]
+    not_green = [f"{line[0]}: {line[1]}" for line in lines if len(line) > 1 and line[1] not in ("pass", "skipping")]
+    return (False, "; ".join(not_green) or asked.stdout.strip()[:200])
+
+
+def verdict(command: str, cwd: str = ""):
     """("deny" | "ask", reason), or None to let the command through."""
     text = bare(command)
+
+    merge = re.search(r"\bgh\s+pr\s+merge\b([^\n;&|]*)", text)
+    if merge:
+        numbers = [word for word in merge.group(1).split() if word.isdigit()]
+        number = numbers[0] if numbers else ""
+        checks = checks_of(number, cwd)
+        if checks is not None and not checks[0]:
+            return (
+                "ask",
+                "The checks of pull request "
+                + (number or "(this branch's)")
+                + " are not green ("
+                + checks[1]
+                + "). A merge wants the gate passed (CLAUDE.md). If a check failed, "
+                "read why (gh run view <id> --log-failed) before anything else; a "
+                "failure in a test the pull request does not touch may be run once "
+                "more. Say yes here only if the maintainer has said to merge over it.",
+            )
 
     for loop in re.finditer(r"\b(?:until|while)\b.*?\bdo\b.*?\bdone\b", text, flags=re.S):
         if re.search(r"\b(?:sleep|pgrep)\b", loop.group(0)):
@@ -139,7 +187,7 @@ def main() -> None:
         command = call.get("tool_input", {}).get("command", "")
         if not isinstance(command, str) or not command:
             return
-        found = verdict(command)
+        found = verdict(command, call.get("cwd") or "")
     except Exception:
         return
     if found is None:

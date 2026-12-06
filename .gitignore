@@ -21,3 +21,6 @@ plan.md
 
 # The build directory that worktrees share (scripts/cargo-serial.sh).
 /target-agents
+
+# Python leaves these beside the hooks when one is compiled by hand.
+__pycache__/
