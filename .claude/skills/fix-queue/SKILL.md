@@ -1,0 +1,47 @@
+---
+name: fix-queue
+description: Work a list of HaniSculpt tickets through to merged, one at a time - a fixer agent, an adversarial reviewer, a second round, then the land skill. Use when the maintainer asks for several tickets or faults to be fixed.
+argument-hint: <issue numbers, in the order to take them>
+---
+
+# Fix a queue of tickets, one at a time
+
+The tickets: $ARGUMENTS
+
+You are the lead. You do not write the fix. You decide what is in scope, brief a `fixer`, have its pull request attacked by a `reviewer`, send what holds the merge back, land it with the `land` skill, and start the next. `docs/AGENT-WORKFLOW.md` says why each rule is there.
+
+## Before the first one
+
+1. `scripts/trees.sh` and `gh pr list`. Something left from an earlier queue (an open pull request, a parked worktree, an idle agent) is finished or parked first, not worked round.
+2. Read every ticket, with its comments: `gh issue view <n> --comments`. Put tickets with one cause in one pull request. Say the order and the grouping to the maintainer in a few lines and start; do not wait for an answer unless a ticket cannot be done without one.
+
+## For each ticket (or group), in order
+
+**Only one thing builds on this machine.** A fixer and a reviewer never run at the same time, and the next fixer starts when the pull request before it has merged. Up to four `scout` agents may read beside a build.
+
+1. **Brief the fixer.** Start an agent of type `fixer` (its definition pins the model and the worktree; do not pass a model). Its standing rules are its own, so the brief is only what is particular:
+   - the ticket numbers, and the maintainer's own words on them, quoted;
+   - the branch name (`claude/<two or three words>`);
+   - your decisions: what is in scope, what is not and why, which way to go where the ticket leaves a choice;
+   - what a reviewer would attack first, if you can see it;
+   - the attribution lines of this session for its commits and pull request.
+   Post the brief as a comment on the first ticket before you start the agent, so that it outlives this session.
+2. **When it reports**, read its pull request's description and skim the diff. Then start an agent of type `reviewer` with the pull request's number, the places you would push, and the attribution lines. Tell the maintainer in a few lines what the fixer says it did, marked as not yet verified.
+3. **When the review is posted**, sort it:
+   - what holds the merge goes back to the same fixer (SendMessage to it by name) as a second commit: the findings, the reviewer's probes, and what is NOT for this round;
+   - what is a ticket, file now: `gh issue create`, with how it was shown and whether it was on `main` already;
+   - a wording fault in something a user reads, you may mend yourself in a commit of words only.
+4. **Second round:** send the new commit to the same reviewer (SendMessage) for a re-check limited to what changed.
+5. **A third round that still fails review** goes to a Fable agent, not back to the same fixer: start a `fixer` with `model: fable` on the same branch with the whole history of findings. (The maintainer, 2026-11-30: "If an opus agent seems stuck then feel free to hand off to a fable instance. Especially after 3 tries.")
+6. **When the verdict is merge and CI is green,** run the `land` skill on the pull request. Then the next ticket.
+
+## When something stops
+
+- **A usage limit cut an agent off:** its worktree and its transcript are kept. Look at what it left (`git status`, `git log -1` in its worktree), then SendMessage to it to carry on from there. Do not start a second agent on the same branch.
+- **An agent is waiting on its own background command** for more than a few minutes after that command ended: SendMessage to it to carry on.
+- **A fix turns out not to be small** (it would add a rule the maintainer ruled out, or needs a design decision): the fixer builds nothing, writes what it measured and what it would propose on the ticket, and you put the decision to the maintainer at the end. That is a good outcome, not a failed one.
+- **You are at the end of your context or the session is ending:** everything in flight is already on GitHub (the brief on the ticket, the review on the pull request). Park what is not finished with the `park` skill.
+
+## At the end
+
+One report: what merged, what was measured, what was ticketed, what is not done and needs the maintainer's decision, and that the list of things to look at on a screen is in issue 299. Then `scripts/trees.sh` once more: nothing finished is left on disk, and no agent is left idle.

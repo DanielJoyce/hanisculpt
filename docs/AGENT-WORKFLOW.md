@@ -1,0 +1,111 @@
+# How work is handed to agents here
+
+Much of HaniSculpt is now built by a lead Claude session that hands tickets
+to agents, has their pull requests attacked by other agents, and merges
+what survives. `CLAUDE.md` says what the maintainer permits and what the
+gate is. This says what the lead's workflow is made of, where each part
+lives, and why it is there. Every rule below is here because of something
+that went wrong.
+
+## The parts
+
+| What | Where | What it is for |
+|---|---|---|
+| `scripts/cargo-serial.sh` | script | cargo, one build at a time on the machine, with the build directory worktrees share and state folders of their own for tests |
+| `scripts/gate.sh` | script | the whole gate of `CLAUDE.md`, in order, with the counts |
+| `scripts/trees.sh` | script | what each worktree is, and removing the finished ones |
+| `fixer` | `.claude/agents/` | one ticket, from a reproduction to a gated pull request it does not merge |
+| `reviewer` | `.claude/agents/` | tries to break one pull request, and posts what it finds on it |
+| `scout` | `.claude/agents/` | answers a question by reading; builds nothing |
+| `guard-bash.py` | `.claude/hooks/` | before a shell command: refuses a waiting loop, cargo outside the serial script, a bare `git stash`, a capture of the whole screen; puts a forced push or a push to `main` to the person |
+| `session-report.sh` | `.claude/hooks/` | at the start of a session: says so if finished worktrees are on disk, work has gone stale or the disk is filling |
+| `agent-stop.py` | `.claude/hooks/` | when an agent stops: sends it back once if it is leaving uncommitted files in its worktree |
+| `/fix-queue` | `.claude/skills/` | the lead's loop over a list of tickets |
+| `/land` | `.claude/skills/` | the merge and everything after it |
+| `/tidy` | `.claude/skills/` | clears what finished work left, and lists what is stale |
+| `/park` | `.claude/skills/` | sets unfinished work aside so that another session can read it |
+| issue 299 | GitHub | the one list of what was merged without being seen on a screen |
+
+The hooks are named in `.claude/settings.json`. A session that was open
+before that file existed does not see them until `/hooks` is opened once
+or the session is started again.
+
+## The loop
+
+1. The maintainer names tickets. The lead reads them, groups the ones with
+   one cause, and says the order.
+2. A `fixer` takes the first: a test that fails as the maintainer saw, the
+   cause, the mend, the gate, a pull request.
+3. A `reviewer` attacks the pull request with probes of its own and posts a
+   report: what holds the merge, what is a ticket, what it could not break.
+4. What holds the merge goes back to the same fixer as a second commit, and
+   the same reviewer re-checks it. A third failed round goes to a Fable
+   agent.
+5. `/land`: CI green, a merge commit, the session's branch and `pages`
+   brought forward, the on-screen checks added to issue 299, the agents
+   shut down, the worktrees removed.
+6. The next ticket.
+
+State is kept on GitHub and nowhere else: the brief as a comment on the
+ticket, the review as a comment on the pull request, a parked branch's
+standing as a comment on either. A new session can pick up from there.
+
+## Why each rule
+
+- **One build at a time.** On 2026-11-30 four agents and the lead compiled
+  at once and took the maintainer's laptop to a load average of 57 on 12
+  threads: "serial 1 at a time for anything implementing/compiling ... My
+  poor laptop." It was held by a sentence in each brief, and agents still
+  started builds beside one another. `cargo-serial.sh` takes a lock that
+  every worktree shares, and the hook refuses cargo that does not go
+  through it. Up to four agents may run at once if they only read.
+- **No waiting loops.** `pgrep -f "cargo test"` matches the shell that runs
+  the loop, so `while pgrep ...; do sleep` never ends. On 2026-11-30 over
+  twenty were found, some eleven hours old.
+- **One build directory for all worktrees** (`target-agents/`, beside the
+  main checkout's own `target/`). Each worktree used to have its own, 10 to
+  24 GB apiece: on 2026-12-05 thirty-one worktrees held about 390 GB and the
+  disk was 96 in a hundred full. Measured that day on the maintainer's
+  i7-10850H with `cargo test --workspace --no-run`: a second fresh worktree
+  built in 171 s at a load average of 5, compiling the four crates of the
+  workspace and nothing else, and took 18 MB of disk; the shared directory
+  grew by about 2 GB. The crates of the workspace are still built once for
+  each worktree's path, and `trees.sh --prune` sweeps those when they are a
+  week old. The main checkout keeps `target/`, so an editor's own checks
+  there are not disturbed.
+- **A reviewer has a worktree of its own.** While a worktree cost 20 GB and
+  twenty minutes, reviewers borrowed the author's and had to leave it as
+  they found it.
+- **A worktree lives until its pull request merges or closes,** and `/land`
+  removes it. Work that is set aside keeps its branch on origin and loses
+  its folder (`/park`). Nothing removes a worktree with uncommitted files or
+  with commits that are not on origin.
+- **The model is in the agent's definition.** An agent started with no
+  model named runs on the lead's. On 2026-12-05 six agents meant for Opus
+  ran on Fable that way, and the five-hour usage limit was hit three times.
+- **The rules are in the agent's definition, and the brief on the ticket.**
+  Both used to be files in a temporary folder that a reboot takes. A branch
+  parked on 2026-12-01 lost its brief that way.
+- **The reviewer posts its own report.** Relayed through the lead it was cut
+  short, and the pull request held only the lead's summary of it.
+- **Take each mend out and see its test fail.** In each of the three pull
+  requests of 2026-12-05 the first review found tests that passed with the
+  mend removed.
+- **Tests get state folders of their own.** The application's tests could
+  read and delete the maintainer's real crash report and rename a real
+  autosave (issue 194). `cargo-serial.sh` points the three XDG directories
+  at a temporary folder for `cargo test`.
+- **One list of what has not been seen on a screen.** Agents do not launch
+  the application: the desktop is the maintainer's. Each pull request said
+  what to look for, in its own description, and after three merges there
+  were a dozen things to look at in three places.
+
+## What it does not do
+
+- It does not judge how a thing looks or feels. That is seen on a screen, by
+  the maintainer.
+- The hook is a guard against habit, not against intent: `bash -c "cargo
+  test"` goes through it.
+- A usage limit still cuts an agent off in the middle. Its worktree and its
+  transcript are kept, and the lead sends it on when the limit has reset.
+- macOS and Windows are not built by any of it (see `CLAUDE.md`).

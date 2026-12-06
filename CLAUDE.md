@@ -83,6 +83,13 @@ README current in the same pull request as the code.
 - `cargo test -p hani-gpu`
 - `cargo test -p hani-app`
 
+`scripts/gate.sh` runs all of it in order, with a release check of the
+tests besides, and prints the counts. In a Claude session cargo builds and
+tests go through `scripts/cargo-serial.sh` (the same arguments), which keeps
+the machine to one build at a time; a hook refuses them otherwise. How work
+is handed to agents, reviewed, landed and tidied away is in
+[`docs/AGENT-WORKFLOW.md`](docs/AGENT-WORKFLOW.md).
+
 Two `update::apply` tests in the application fail when the tests are run
 as root, which a cloud container does. They are not this work's.
 
