@@ -1487,7 +1487,11 @@ as. A flat colour that is not the most common of its box, or whose box is
 not among the 48 heaviest, is a candidate only when the most common colour
 of one of those boxes is not flat and is within 0.02 of it. Otherwise it is
 stood for only by a slot chosen for other colours that lies within 0.02 of
-it, and where none does the picture is refused (45 of the 20,000 above).
+it, and where none does its pixels count as off. A picture is refused only
+when what is off comes to more than 2.5 in a hundred of it (`MOST_OFF`), and
+one flat colour can be as little as 0.2 in a hundred, so such a colour is
+more often laid as the nearest mix of other slots than it is the cause of a
+refusal (45 of the 20,000 above were refused).
 
 ## 7. One-click coats
 
