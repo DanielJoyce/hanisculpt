@@ -21,12 +21,16 @@
 //! The colours are sorted into boxes of 8 levels a channel, and the most
 //! common colour of each of the 48 heaviest boxes (`CANDIDATES`) is a
 //! candidate: so a flat colour, which is most of its box, is a candidate
-//! exactly as the file has it. The slots are then taken from the
-//! candidates one at a time, each time the one that leaves the picture
-//! nearest to being stood for (each colour's distance from it, no more
-//! than [`OFF`], weighed by how much of the picture it is), until a slot
-//! would stand for less than [`LEAST_GAIN`] of the picture more, or there
-//! are eight.
+//! exactly as the file has it. A candidate that is not a flat colour of
+//! the picture and is within [`FLAT_OFF`] of one (a colour of the soft edge
+//! beside it, which is the most common of a box of its own) is that flat
+//! colour instead: see [`candidates_of`], and issue 301 for what was read
+//! without it. So a slot is a flat colour of the picture exactly, or is
+//! beside none. The slots are then taken from the candidates one at a
+//! time, each time the one that leaves the picture nearest to being stood
+//! for (each colour's distance from it, no more than [`OFF`], weighed by
+//! how much of the picture it is), until a slot would stand for less than
+//! [`LEAST_GAIN`] of the picture more, or there are eight.
 //!
 //! A colour is stood for when the nearest mix of two slots (or one slot
 //! alone) is within [`OFF`] of it in Oklab, a perceptual space; the mix is
@@ -193,7 +197,7 @@ struct ColourBox {
 
 /// How much of each colour of `picture` is steady, by alpha: a pixel whose
 /// four neighbours in the picture are its colour and not clear.
-fn steady_weights(picture: &Picture) -> FxHashMap<[u8; 3], u64> {
+pub(super) fn steady_weights(picture: &Picture) -> FxHashMap<[u8; 3], u64> {
     let (width, height) = (picture.width, picture.height);
     let mut steady: FxHashMap<[u8; 3], u64> = FxHashMap::default();
     let rgb = |pixel: [u8; 4]| [pixel[0], pixel[1], pixel[2]];
@@ -221,6 +225,74 @@ fn steady_weights(picture: &Picture) -> FxHashMap<[u8; 3], u64> {
         }
     }
     steady
+}
+
+/// The flat colours of a picture, in the colours' own order: each one whose
+/// steady pixels are at least [`FLAT`] of the picture, `whole` being all of
+/// the picture's alpha in levels and `steady` from [`steady_weights`].
+fn flat_colours(steady: &FxHashMap<[u8; 3], u64>, whole: u64) -> Vec<[u8; 3]> {
+    let least = (FLAT * whole as f32).ceil() as u64;
+    let mut flats: Vec<[u8; 3]> =
+        steady.iter().filter(|(_, weight)| **weight >= least).map(|(rgb, _)| *rgb).collect();
+    flats.sort_unstable();
+    flats
+}
+
+/// The flat colour of `flats` nearest `rgb` in Oklab and within
+/// [`FLAT_OFF`] of it, the first in their order on a tie: the flat colour a
+/// slot of `rgb` would stand for alone.
+fn flat_colour_beside(flats: &[[u8; 3]], rgb: [u8; 3]) -> Option<[u8; 3]> {
+    let lab = oklab_of_levels(rgb);
+    let mut nearest: Option<([u8; 3], f32)> = None;
+    for flat in flats {
+        let d = distance(lab, oklab_of_levels(*flat));
+        if d <= FLAT_OFF && nearest.is_none_or(|(_, least)| d < least) {
+            nearest = Some((*flat, d));
+        }
+    }
+    nearest.map(|(flat, _)| flat)
+}
+
+/// What the slots are chosen from: `modes`, the most common colour of each
+/// of the heaviest boxes, heaviest first, with each that is not a flat
+/// colour of the picture and is within [`FLAT_OFF`] of one made that flat
+/// colour, and each colour once.
+///
+/// Without this a slot could be a colour of a soft edge and not the flat
+/// colour beside it (issue 301: a green of 258 pixels, `[0, 255, 0]`, read
+/// as `[9, 255, 9]`, which one pixel of its edge towards a white had). A
+/// slot is scored when it is taken, and until the colour on the far side
+/// of a soft edge is a slot too, the edge's pixels are each scored by how
+/// far they are from the slot alone: a colour a little way along the edge
+/// is nearer them, and that could count for more than the flat colour's
+/// own pixels being 0.0014 from it, a thirty-fifth of [`OFF`]. The slot
+/// then stood for the flat colour alone, within [`FLAT_OFF`], so the flat
+/// colour never became a slot itself, and the decal was laid a few levels
+/// off the colour its file has.
+#[debug_ensures(ret.iter().all(|rgb| flats.contains(rgb) || flat_colour_beside(flats, *rgb).is_none()))]
+#[debug_ensures(ret.len() <= modes.len())]
+pub(super) fn candidates_of(modes: &[[u8; 3]], flats: &[[u8; 3]]) -> Vec<[u8; 3]> {
+    let mut candidates: Vec<[u8; 3]> = Vec::with_capacity(modes.len());
+    for mode in modes {
+        let candidate = if flats.binary_search(mode).is_ok() {
+            *mode
+        } else {
+            flat_colour_beside(flats, *mode).unwrap_or(*mode)
+        };
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    }
+    candidates
+}
+
+/// Whether no slot of `slots` is a colour beside a flat colour of
+/// `picture` and not that colour: what [`Slots::read`] promises of a
+/// picture's flat colours. See [`candidates_of`].
+fn flat_colours_are_kept(picture: &Picture, slots: &[[u8; 3]]) -> bool {
+    let whole: u64 = picture.rgba.iter().map(|pixel| u64::from(pixel[3])).sum();
+    let flats = flat_colours(&steady_weights(picture), whole);
+    slots.iter().all(|rgb| flats.contains(rgb) || flat_colour_beside(&flats, *rgb).is_none())
 }
 
 /// How near a colour is to the slots so far.
@@ -265,6 +337,7 @@ impl Slots {
     /// nothing in it.
     #[debug_ensures(ret.as_ref().is_ok() == ret.as_ref().map_or_else(|fit| fit.stands(), |slots| slots.fit.stands()))]
     #[debug_ensures(ret.as_ref().is_err() || ret.as_ref().is_ok_and(|slots| slots.pixels.len() == picture.rgba.len() && (1..=MAX_SLOTS).contains(&slots.colours.len())))]
+    #[debug_ensures(ret.as_ref().is_err() || ret.as_ref().is_ok_and(|slots| flat_colours_are_kept(picture, &slots.colours)), "a slot is a flat colour of the picture, or beside none")]
     pub fn read(picture: &Picture) -> Result<Slots, Fit> {
         // How much of each colour there is, by alpha, in the colours' own
         // order: in whole levels, so that the sums are the same whatever
@@ -284,7 +357,8 @@ impl Slots {
         let total = whole as f32;
         let flat = (FLAT * total).ceil() as u64;
         let steady = steady_weights(picture);
-        let is_flat = |rgb: &[u8; 3]| steady.get(rgb).is_some_and(|weight| *weight >= flat);
+        let flats = flat_colours(&steady, whole);
+        let is_flat = |rgb: &[u8; 3]| flats.binary_search(rgb).is_ok();
 
         // Boxes: each one's weight, its colours summed, its most common
         // colour (the first in the colours' order on a tie), and its steady
@@ -327,10 +401,12 @@ impl Slots {
         };
         let mut heaviest: Vec<&(u32, ColourBox)> = boxes.iter().collect();
         heaviest.sort_by(|a, b| b.1.weight.cmp(&a.1.weight).then(a.0.cmp(&b.0)));
-        let candidates: Vec<Point> = heaviest
-            .iter()
-            .take(CANDIDATES)
-            .map(|(_, held)| Point::of(held.mode, held.weight, is_flat(&held.mode)))
+        let modes: Vec<[u8; 3]> =
+            heaviest.iter().take(CANDIDATES).map(|(_, held)| held.mode).collect();
+        // Only its colour is asked of a candidate, so it is given no weight.
+        let candidates: Vec<Point> = candidates_of(&modes, &flats)
+            .into_iter()
+            .map(|rgb| Point::of(rgb, 0, is_flat(&rgb)))
             .collect();
 
         // The slots, one at a time: each the candidate that leaves the

@@ -1233,8 +1233,11 @@ to eight flat colours, and for each pixel which slot it is, how much of it
 there is (the picture's alpha), and on a soft edge between two colours
 which other slot it runs into and how far. So a soft edge stays soft
 whatever its two sides are given. The slots are the most common colour of
-the heaviest boxes of 8 levels a channel, taken one at a time, each the
-one that leaves the picture nearest to being stood for; a colour is stood
+the heaviest boxes of 8 levels a channel (one of those that is within 0.02
+of a flat colour of the picture, and is not one, is that flat colour
+instead: "After use: a flat colour read a few levels off", below), taken
+one at a time, each the one that leaves the picture nearest to being stood
+for; a colour is stood
 for when a mix of two slots (or one alone) is within 0.05 of it in Oklab,
 and a colour with patches of the picture in it (a pixel whose four
 neighbours are its colour, 0.2% of the picture or more) must be within
@@ -1302,7 +1305,9 @@ bands at any angle with soft edges up to 3 pixels and a soft rim or none,
 comes back as exactly those N slots, laid as filed is the picture to 2
 levels, and each pixel's coverage is the picture's alpha; the slots are
 the same with the picture flipped or turned a quarter, which visits its
-pixels in another order. Worked: the six built-in pictures; a grainy
+pixels in another order. Worked: the two pictures of issue 301, whose red
+and green came back a few levels off; what the slots are chosen from, on
+the colours of the second; the six built-in pictures; a grainy
 picture of flat colours (as a JPEG is) still three slots; a photograph is
 not slotted; a colour between two others is a slot of its own; a slot
 recoloured changes its pixels and no others; a slotted dab laid as filed
@@ -1357,6 +1362,87 @@ is often slotted (its ramps are mixes of two slots), and recoloured its
 ramps follow the slots; one with more is not, and is dabbed in its own
 colours. The shared library of pictures (issue 215) is not started: a
 picture and its slot file stay in `decals/`.
+
+### After use: a flat colour read a few levels off (2026-12-05, issue 301)
+
+The property test `flat_colours_come_back_as_their_slots` failed on CI now
+and then, on `main` itself: one of seven flat colours came back a few
+levels off (wanted `[200, 30, 32]`, found `[200, 32, 34]`; wanted
+`[0, 255, 0]`, found `[9, 255, 9]`). Counted with
+`how_often_flat_colours_come_back` over three lots of 4,800 pictures from
+seeds of the moment: 4, 1 and 2 did not come back, 7 of 14,400, which by
+arithmetic is one run of the test's 48 pictures in 43.
+
+**The reading was wrong, not the test.** Both pictures hold the colour
+that was asked for, counted: 154 of the first one's 2,304 pixels are
+exactly `[200, 30, 32]`, and 258 of the second's exactly `[0, 255, 0]`.
+The colour that came back in its place is one pixel of each, on the soft
+edge between the band and the white beside it: 1% and 3.7% of the way
+along that edge, and 0.0019 and 0.0014 from the flat colour in Oklab (all
+four by arithmetic). In the seven pictures counted the wrong slot was up
+to 17 levels a channel from the colour of the file (a green of
+`[0, 254, 1]` read as `[17, 253, 18]`) and up to 0.008 from it in Oklab.
+
+**The cause.** A soft edge's colours fall in boxes of their own, so the
+most common colour of such a box was a candidate beside the flat colour.
+A slot is scored when it is taken, by how near it leaves every colour of
+the picture to a slot or a mix of two. Until the colour on the far side of
+an edge is a slot as well, the edge's pixels can only be near the slot
+alone, and a colour a little way along the edge is nearer them than the
+flat colour is. In the second picture, when the green was taken (the
+second slot, with only the plum before it) the edge colour scored
+20,565.1 and the green 20,647.6 (printed from the choice while looking,
+and the print taken out): the green's own 258 pixels being 0.0014 off cost
+95.3 of that (by arithmetic), and the edge's pixels saved more. The slot
+then stood for the flat colour alone, being within 0.02 of it, so the flat
+colour never became a slot.
+
+**The mend** (`candidates_of`): a candidate that is not a flat colour of
+the picture and is within 0.02 of one in Oklab is that flat colour (the
+nearest, if there are two), and each colour is a candidate once. So a slot
+is a flat colour of the picture exactly, or is beside none, and
+`Slots::read` holds that as a contract. Considered and not built: choosing
+every slot again once all are taken, which mends the score itself and by
+arithmetic costs nearly twice what the choice does (eight slots each tried
+again beside seven others, 64, where the steps of the choice sum to 36).
+
+**What a reading promises.** A colour is flat when its steady pixels
+(each with its four neighbours the same colour) are 0.2% of the picture or
+more, by alpha. A flat colour that a slot stands for is that slot's
+colour, exactly as the file has it, unless another flat colour within
+0.02 of it stands for it. The test's pictures are inside that: its
+narrowest band, of eight across 44 pixels, is 5.5 pixels wide, and under
+its softest edge of 3 pixels has 2.5 of flat colour, where the colour with
+the least steady pixels had 5.08 times what flat asks (4,000 pictures of
+eight bands with edges 2.9 to 3 pixels soft). Past 3 pixels a band of
+eight no longer has three whole rows of its colour when it lies along the
+pixels, and the promise ends there: with edges 3 to 3.1 pixels soft, 8 of
+4,000 pictures had a colour that is not flat and 3 did not come back as
+their colours; with 3.3 to 3.5, 499 and 36. Seven bands, 6.3 pixels wide,
+hold to 3.3.
+
+**Counted after:** 0 of 248,000 pictures drawn as the test draws them did
+not come back (200,000 and 48,000, seeds of the moment). The two pictures
+from CI are fixed tests, `a_red_between_soft_edges_comes_back_as_it_is`
+and `a_green_between_soft_edges_comes_back_as_it_is`, and their seeds are
+in `proptest-regressions/paint/decal_slot_tests.txt`; with the mend out
+each fails with the colours CI found. No tolerance was changed and the
+test draws what it drew.
+
+**What it costs.** `how_pictures_fit` in release, three runs before and
+three after, load average 3.4 to 4.7: a 1,024 square photograph read in
+103.1, 102.1 and 100.8 ms before and 103.7, 103.0 and 104.8 after; a 1,024
+square roundel in 19.2, 19.4 and 20.8 ms before and 18.4, 19.2 and 19.7
+after. No change that can be told from the noise. In the dev profile,
+where the contract is live and asks for the steady pixels a second time,
+the roundel took 22.2 ms before and 31.5 after (one run each).
+
+**Not done.** A colour that is not flat (a stripe one or two pixels wide
+between soft edges) is not promised a slot: it may be stood for by a mix
+of two others, as it was before. No test says what such a picture is read
+as. A flat colour that is not the most common of its box, or whose box is
+not among the 48 heaviest, is still not a candidate unless a candidate is
+beside it.
 
 ## 7. One-click coats
 
