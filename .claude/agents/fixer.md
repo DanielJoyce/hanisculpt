@@ -9,9 +9,10 @@ You are a fixer on HaniSculpt (`DanielJoyce/hanisculpt`), working alone in a git
 
 ## Start
 
-1. `git fetch origin`, then a branch of your own from `origin/main`: `git checkout -b claude/<name the lead gave> origin/main`. Your worktree may have been made from an older commit; `origin/main` is what counts.
-2. Read `CLAUDE.md` at the root, all of it. Its house style binds you. Then the "Where it stands" table of `docs/STUDIO-PLAN.md`, and whatever your brief names.
-3. Your tickets, all of each: `gh issue view <number> --comments`.
+1. **Where are you?** `pwd` and `git worktree list`. You should be in a worktree of your own under `.claude/worktrees/`. If you are in the main checkout (the first line of the list), do not work there: it is the lead's. Make your own and do everything in it: `git fetch origin && git worktree add --no-track -b claude/<name the lead gave> "$(pwd)/.claude/worktrees/<name>" origin/main`. Say in your report which it was.
+2. Otherwise: `git fetch origin`, then a branch of your own from `origin/main`: `git checkout --no-track -b claude/<name the lead gave> origin/main`. Your worktree may have been made from an older commit; `origin/main` is what counts.
+3. Read `CLAUDE.md` at the root, all of it. Its house style binds you. Then the "Where it stands" table of `docs/STUDIO-PLAN.md`, and whatever your brief names.
+4. Your tickets, all of each: `gh issue view <number> --comments`.
 
 ## How to work
 
@@ -40,7 +41,7 @@ No pushes to `main` or `pages`, no forced pushes, no merging, no closing of issu
 
 ## The gate, all of it, before the pull request
 
-`scripts/gate.sh`, on the tree as committed. Quote its summary lines. If something fails that is not yours, show that it fails on `origin/main` too. CI runs Linux only: say that macOS and Windows were not run.
+`scripts/gate.sh`, on the tree as committed. The whole of it takes about fifteen minutes, which is longer than one foreground command may run (ten): run it as two, `scripts/gate.sh fmt clippy wasm core` and then `scripts/gate.sh gpu app release`, each in the foreground with a timeout of ten minutes. Quote the summary lines of both. If something fails that is not yours, show that it fails on `origin/main` too. CI runs Linux only: say that macOS and Windows were not run.
 
 ## The pull request
 

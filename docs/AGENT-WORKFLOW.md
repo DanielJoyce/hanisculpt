@@ -80,9 +80,19 @@ standing as a comment on either. A new session can pick up from there.
   removes it. Work that is set aside keeps its branch on origin and loses
   its folder (`/park`). Nothing removes a worktree with uncommitted files or
   with commits that are not on origin.
-- **The model is in the agent's definition.** An agent started with no
-  model named runs on the lead's. On 2026-12-05 six agents meant for Opus
+- **The model and the worktree are passed on the call that starts the
+  agent**, as well as named in its definition. An agent started with no
+  model named runs on the lead's: on 2026-12-05 six agents meant for Opus
   ran on Fable that way, and the five-hour usage limit was hit three times.
+  The definitions were written to end that, and the first fixer started
+  under them still ran on Fable, in no worktree of the harness's making:
+  it had been given a name, was started as a teammate of the session, and
+  a teammate takes neither its model nor its isolation from the
+  definition (found from its transcript, and by its own report that it
+  had begun in the main checkout and made a worktree for itself). With
+  `model` and `isolation` on the call it is so. A session that was open
+  before `.claude/agents/` existed does not know the types at all, and
+  starts a `general-purpose` agent told to read the definition.
 - **The rules are in the agent's definition, and the brief on the ticket.**
   Both used to be files in a temporary folder that a reboot takes. A branch
   parked on 2026-12-01 lost its brief that way.

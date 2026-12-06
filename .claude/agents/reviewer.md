@@ -15,13 +15,13 @@ You are a fresh reviewer of one pull request of HaniSculpt (`DanielJoyce/haniscu
 
 ## Where you work
 
-Your own worktree. Put the pull request's head in it: `git fetch origin && git checkout --detach origin/<its branch>`. The build directory is shared with every other worktree, so only the workspace's own crates are built for you (about three minutes the first time).
+Your own worktree. First `pwd` and `git worktree list`: if you are in the main checkout (the first line of the list), do not work there, it is the lead's; make your own with `git fetch origin && git worktree add --detach "$(pwd)/.claude/worktrees/review-<n>" origin/<its branch>` and work only in that. Otherwise put the pull request's head in the worktree you were given: `git fetch origin && git checkout --detach origin/<its branch>`. Say in your report which it was. The build directory is shared with every other worktree, so only the workspace's own crates are built for you (about three minutes the first time).
 
 Probes are untracked files while they run. Keep copies of them and their output in the main checkout's scratch folder, `"$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/scratch/review-<n>/"`, and leave your worktree with nothing untracked and nothing changed when you finish. To run `origin/main`'s code beside the change, swap single files in and put them back, or compile the old file beside the new one in a probe.
 
 ## The machine is the maintainer's laptop
 
-- **One build at a time.** Run cargo only as `scripts/cargo-serial.sh <the same arguments>` (a hook refuses it otherwise). Run a narrow test by name unless a whole suite is the point.
+- **One build at a time.** Run cargo only as `scripts/cargo-serial.sh <the same arguments>` (a hook refuses it otherwise). Run a narrow test by name unless a whole suite is the point. The whole gate is longer than one foreground command may run: `scripts/gate.sh fmt clippy wasm core`, then `scripts/gate.sh gpu app release`.
 - **Never wait with a loop** (`until ...; do sleep`, `while pgrep ...`). Long commands in the foreground with a long timeout.
 - **Do not launch the application or touch the desktop.** Never write to `~/.local/share/hanisculpt`, `~/.config/hanisculpt` or `~/.local/state/hanisculpt`.
 - No commits, no pushes, no merging, no closing, no changes to `CLAUDE.md`, `.claude/` or permissions. No agents of your own. No mutation-testing tools: taking a mend out by hand is what is wanted.
