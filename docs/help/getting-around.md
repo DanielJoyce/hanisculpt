@@ -107,8 +107,8 @@ Rest the pointer on a button to see what it does.
   the sculpting brushes': Sculpt and Transform share it, Paint has one of
   its own, and picking one in either leaves the other's as it was.
   The picture, and whether it is across the tip, are as you left them when
-  you come back from Paint; the brush is the last one you picked from the
-  palette. *Stamp* is in Sculpt only: the paint brush never presses one,
+  you come back from Paint; the brush itself can be an earlier one from
+  the palette, without your changes. *Stamp* is in Sculpt only: the paint brush never presses one,
   and STROKE in Paint has *Lazy* and *Size from pressure*.
 
 ## Bodies

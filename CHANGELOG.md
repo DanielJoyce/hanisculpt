@@ -41,8 +41,9 @@ The picture picked for a sculpting brush, to stamp or to lay across its
 tip, is now Sculpt's own, and nothing done in Paint changes it. Coming back
 from Paint, by whichever workspaces, the picture you picked is still in
 hand, and still across the tip if it was; the tip used to come back off.
-The brush you come back to is, as before, the last one you picked from the
-palette, without the other changes you had made to it.
+As before, the brush you come back to is not always the one you left with:
+it can be an earlier one from the palette, and it comes back without the
+other changes you had made to it (issue 296).
 
 ### Fixed: displacement brushes dragged large, and the square base under one set down as a part
 
