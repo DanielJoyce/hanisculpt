@@ -157,6 +157,14 @@ impl Hani {
         let rail = self.rail_lit();
         let expanded = self.expanded;
         let insert = self.inserts.what;
+        // The picture in hand and whether it is across the tip are the
+        // brushes' of the workspace being left: kept now, before the rail
+        // takes its tool up, and after it has, changed over where the
+        // workspace being opened has brushes of another kind, and put back
+        // as they were where it has the same. See `app/picture_in_hand.rs`.
+        let entered = super::picture_in_hand::Bench::of(to);
+        let crossed = super::picture_in_hand::Bench::of(from) != entered;
+        let in_hand = self.studio.in_hand();
         let leaving = &mut self.desk.memory[from as usize];
         leaving.rail = Some(rail);
         leaving.expanded = expanded;
@@ -182,6 +190,7 @@ impl Hani {
             .filter(|rail| to.tools().contains(rail))
             .unwrap_or(to.first_tool());
         tasks.push(self.rail_chosen_in(tool));
+        self.studio.workspace_changed(in_hand, crossed, entered);
         self.status = format!("{} workspace", to.label());
         // The shape read ahead of the first stamp. See
         // `app/shape_reading.rs`.
@@ -211,6 +220,16 @@ impl Hani {
     ///   tool of theirs puts itself down (a cut is one shot, the gizmo can
     ///   be refused) and the brush would be what is left, the mode's own
     ///   first tool is taken up, or measuring if that is refused.
+    /// - In Paint a drag never strokes the field either, but with Shift,
+    ///   which smooths under any brush: Paint's tools are painting, the
+    ///   mask and measuring (`Workspace::tools`), and nothing in it offers
+    ///   a brush of the palette. One could be left in hand all the same.
+    ///   Paint remembers the mask as its tool, and come back to with the
+    ///   mask up, the brush under the mask was Sculpt's: the mask put down
+    ///   left it in hand, and a drag sculpted (issue 265; *Rivets*, Paint,
+    ///   Mask, Sculpt, Paint, Mask, by the messages on `e3a8520`). Whatever
+    ///   leaves a tool in hand that is not Paint's, the paint brush is
+    ///   taken up.
     pub(super) fn keep_to_the_mode(&mut self) -> iced::Task<Message> {
         if self.keeping {
             return iced::Task::none();
@@ -223,7 +242,7 @@ impl Hani {
         if now == Workspace::Transform && self.inserting() && self.tool != Tool::Sculpt {
             task = self.update(Message::ToolChanged(Tool::Sculpt));
         }
-        if matches!(now, Workspace::Transform | Workspace::Print)
+        if matches!(now, Workspace::Transform | Workspace::Print | Workspace::Paint)
             && !now.tools().contains(&self.rail_lit())
         {
             task = iced::Task::batch([task, self.rail_chosen_in(now.first_tool())]);

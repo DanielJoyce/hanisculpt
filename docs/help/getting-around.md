@@ -103,7 +103,13 @@ Rest the pointer on a button to see what it does.
 - A brush can lay a picture across its tip, or press one as a stamp. *Add a
   picture…* takes in a PNG or JPEG of your own: bright is high. It is kept
   and listed with the others from then on, and a brush you keep with it in
-  hand takes it up again when you choose the brush.
+  hand takes it up again when you choose the brush. The picture in hand is
+  the sculpting brushes': Sculpt and Transform share it, Paint has one of
+  its own, and picking one in either leaves the other's as it was.
+  The picture, and whether it is across the tip, are as you left them when
+  you come back from Paint; the brush itself can be an earlier one from
+  the palette, without your changes. *Stamp* is in Sculpt only: the paint brush never presses one,
+  and STROKE in Paint has *Lazy* and *Size from pressure*.
 
 ## Bodies
 

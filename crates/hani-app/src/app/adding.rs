@@ -2944,7 +2944,7 @@ mod tests {
         }
         update(&mut app, Message::Studio(crate::message::StudioMessage::StampToggled(true)));
         choose(&mut app, Insert::Shape(Form::Torus));
-        assert!(app.inserting() && !app.studio.stamping(), "the stamp stayed up");
+        assert!(app.inserting() && !app.stamping(), "the stamp stayed up");
         {
             drop(app.adding_library());
             drop(app.adding_settings());

@@ -406,7 +406,8 @@ puts the gizmo down so the drag sets it down; the gizmo puts the part
 down and Place takes the same one up again. In Transform and Print a
 drag never strokes the field: when their tool puts itself down (a cut is
 one shot, the gizmo can be refused) the mode's first tool is taken up,
-or measuring.
+or measuring. Since 2026-12-05 Paint is held the same way, to the paint
+brush (below, "The picture in hand is a workspace's own").
 
 Tests: `transform_holds_its_part_and_only_there`,
 `the_mode_says_baked_in_or_its_own_body`, `keys_and_the_cut_follow_the_mode`,
@@ -417,6 +418,28 @@ whatever it was kept as, and its test says so.
 
 Not done in R1: the paint rack (to be designed); dragging rows of the
 bodies list is not limited to Transform, only its verb row is.
+
+**The picture in hand is a workspace's own, and Stamp is not Paint's**
+(2026-12-05, issues 275 and 265; `app/picture_in_hand.rs`). The picture
+a brush presses as a stamp or lays across its tip, its name, and whether
+it is across the tip are held once for the brushes that shape the model
+(Sculpt, Transform and Print) and once for Paint's, each starting with
+the rivet and not across the tip. A change of workspace changes
+neither: what is in hand is kept before the rail takes its tool up, and
+after it has, changed over where the workspace opened has the other
+kind of brush and put back where it has the same, so that a picture
+picked and a tip turned on in Sculpt are found there after a visit to
+Paint by whichever workspaces the way back goes. Stamp is the shaping
+brushes': Paint's STROKE does not offer it, a message for it there is
+passed over, and no drag in Paint is a stamp. **Paint is held to its
+tools** (painting, the mask, measuring) as Transform and Print are to
+theirs: the mask put down in Paint left Sculpt's brush in hand there,
+and a drag sculpted. Shift over the paint brush still smooths, as over
+any brush. Lazy, size from pressure and the falloff are the one setting
+in every workspace, as they were. None of it is kept in a file. Not
+done: the brush itself comes back as the palette's brush last lit, and
+Sculpt is not held to its tools. `STUDIO-PLAN.md`, section 6.3,
+"Mended, 2026-12-05 (issues 275 and 265)".
 
 ## R2: the keys 1 to 8 are the user's (2026-11-25)
 
