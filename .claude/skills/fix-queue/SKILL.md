@@ -19,21 +19,30 @@ You are the lead. You do not write the fix. You decide what is in scope, brief a
 
 **Only one thing builds on this machine.** A fixer and a reviewer never run at the same time, and the next fixer starts when the pull request before it has merged. Up to four `scout` agents may read beside a build.
 
-1. **Brief the fixer.** Start an agent of type `fixer`, with `isolation: "worktree"` on the call as well as in its definition (its definition pins the model; do not pass one. An agent given a name can be started as a teammate of the session, and the Claude Code documents say the definition's own isolation does not decide that: passing it on the call does). Check with `git worktree list` that it is working in a worktree of its own and not in the main checkout. Its standing rules are its own, so the brief is only what is particular:
+1. **Brief the fixer.** Start an agent of type `fixer` with `model: "opus"` and `isolation: "worktree"` **on the call itself**, and a name to send messages to. The definition names both too, and that is not enough: the first fixer started under it (2026-12-05, issue 301) was given a name and neither of the two on the call, was started as a teammate of the session, ran on the lead's model and was given no worktree. If the type is not found (a session that was open before `.claude/agents/` existed does not know it), start a `general-purpose` agent the same way whose prompt begins by telling it to read `.claude/agents/fixer.md` and take it as its instructions. Then look: `git worktree list` shows a worktree of its own, and the main checkout is still on your branch. Its standing rules are its own, so the brief is only what is particular:
    - the ticket numbers, and the maintainer's own words on them, quoted;
    - the branch name (`claude/<two or three words>`);
    - your decisions: what is in scope, what is not and why, which way to go where the ticket leaves a choice;
    - what a reviewer would attack first, if you can see it;
    - the attribution lines of this session for its commits and pull request.
    Post the brief as a comment on the first ticket before you start the agent, so that it outlives this session.
-2. **When it reports**, read its pull request's description and skim the diff. Then start an agent of type `reviewer` (again with `isolation: "worktree"` on the call) with the pull request's number, the places you would push, and the attribution lines. Tell the maintainer in a few lines what the fixer says it did, marked as not yet verified.
+2. **When it reports**, read its pull request's description and skim the diff. Then start an agent of type `reviewer` (again with `model: "opus"` and `isolation: "worktree"` on the call, and by `general-purpose` reading `.claude/agents/reviewer.md` if the type is not found) with the pull request's number, the places you would push, and the attribution lines. Tell the maintainer in a few lines what the fixer says it did, marked as not yet verified.
 3. **When the review is posted**, sort it:
    - what holds the merge goes back to the same fixer (SendMessage to it by name) as a second commit: the findings, the reviewer's probes, and what is NOT for this round;
    - what is a ticket, file now: `gh issue create`, with how it was shown and whether it was on `main` already;
    - a wording fault in something a user reads, you may mend yourself in a commit of words only.
 4. **Second round:** send the new commit to the same reviewer (SendMessage) for a re-check limited to what changed.
-5. **A third round that still fails review** goes to a Fable agent, not back to the same fixer: start a `fixer` with `model: fable` on the same branch with the whole history of findings. (The maintainer, 2026-11-30: "If an opus agent seems stuck then feel free to hand off to a fable instance. Especially after 3 tries.")
+5. **A third round that still fails review** goes to a Fable agent, not back to the same fixer: start a `fixer` with `model: "fable"` on the call, on the same branch, with the whole history of findings. (The maintainer, 2026-11-30: "If an opus agent seems stuck then feel free to hand off to a fable instance. Especially after 3 tries.")
 6. **When the verdict is merge and CI is green,** run the `land` skill on the pull request. Then the next ticket.
+
+## What it costs
+
+Nearly all of the tokens this loop uses are context read again: every turn of an agent reads the whole of what it has gathered so far. Measured over 2026-12-04 and 05 from the transcripts: the lead read 60 million tokens of its own context in 238 turns (about 250 thousand a turn), eleven agents read 382 million between them, and all of them together wrote under 2 million. Three fixers that ran on the lead's model by mistake, at 310 to 390 thousand a turn, were 263 million of it. So:
+
+- The model and the size of the context are what count, not how much is written. Agents on Opus, with the window their definitions set.
+- A second round goes back to the same fixer when the mend is small. When the review asks for a different design, start a fresh fixer with the findings: it reads what it needs and no more.
+- Do not answer a notification that repeats one you have acted on, and do not stop to say that nothing has changed: each turn of yours reads your whole context.
+- One queue, one lead session. Everything in flight is on GitHub, so the next queue starts in a new session with an empty context.
 
 ## When something stops
 
