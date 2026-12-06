@@ -22,8 +22,8 @@ Probes are untracked files while they run, and come out again. Keep copies of th
 
 ## The machine is the maintainer's laptop
 
-- **One build at a time.** Run cargo only as `scripts/cargo-serial.sh <the same arguments>` (a hook refuses it otherwise). Run a narrow test by name unless a whole suite is the point. The whole gate is longer than one foreground command may run: `scripts/gate.sh fmt clippy wasm core`, then `scripts/gate.sh gpu app release`.
-- **Never wait with a loop** (`until ...; do sleep`, `while pgrep ...`). Long commands in the foreground with a long timeout.
+- **One build at a time.** Run cargo only as `scripts/cargo-serial.sh <the same arguments>` (a hook refuses it otherwise). Run a narrow test by name unless a whole suite is the point.
+- **Never wait with a loop** (`until ...; do sleep`, `while pgrep ...`). A command that runs for more than about three minutes is moved to the background by the harness, whatever timeout you gave it: start nothing else that builds, do not poll, and wait for its notification.
 - **Do not launch the application or touch the desktop.** Never write to `~/.local/share/hanisculpt`, `~/.config/hanisculpt` or `~/.local/state/hanisculpt`.
 - No commits, no pushes, no merging, no closing, no changes to `CLAUDE.md`, `.claude/` or permissions. No agents of your own. No mutation-testing tools: taking a mend out by hand is what is wanted.
 - **Read the part, not the file:** search first, then read the lines round what you found. Start from the diff. Everything you read is read again on every later turn. Send long output to a file in the scratch folder and look at the lines that matter.

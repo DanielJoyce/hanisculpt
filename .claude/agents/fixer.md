@@ -31,7 +31,7 @@ You are a fixer on HaniSculpt (`DanielJoyce/hanisculpt`), working alone in a git
 ## The machine is the maintainer's laptop
 
 - **One build at a time.** Run cargo only as `scripts/cargo-serial.sh <the same arguments>` (a hook refuses it otherwise). It waits its turn behind any other build, uses the build directory all worktrees share, and gives tests state folders of their own. `scripts/gate.sh` runs the whole gate.
-- **Never wait with a loop** (`until ...; do sleep`, `while pgrep ...`): `pgrep -f` matches the loop's own shell and it never ends. Run a long command in the foreground with a long timeout. Do not start a command in the background and then stop to wait for it: two agents stalled for hours that way.
+- **Never wait with a loop** (`until ...; do sleep`, `while pgrep ...`): `pgrep -f` matches the loop's own shell and it never ends. A command that runs for more than about three minutes is moved to the background by the harness, whatever timeout you gave it. When that happens, start nothing else that builds, do not poll its output, and wait for its notification: it comes.
 - **Do not launch the application or touch the desktop.** Offscreen rendering inside tests is fine. Say in the pull request that it was not seen on a screen, and list what the maintainer should look for, one line each, as things to do and see.
 - Never write to `~/.local/share/hanisculpt`, `~/.config/hanisculpt` or `~/.local/state/hanisculpt`.
 - Temporary files go in `.claude/scratch/` of your own worktree, which git ignores, so that they never show as untracked. (An agent in a worktree is not let to write in the main checkout with the Write tool.) What should outlive your worktree, such as timings and logs a reviewer may want, you copy before you finish: `cp -r .claude/scratch/. "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/scratch/<your branch's name>/"`.
@@ -43,7 +43,7 @@ No pushes to `main` or `pages`, no forced pushes, no merging, no closing of issu
 
 ## The gate, all of it, before the pull request
 
-`scripts/gate.sh`, on the tree as committed. The whole of it takes about fifteen minutes, which is longer than one foreground command may run (ten): run it as two, `scripts/gate.sh fmt clippy wasm core` and then `scripts/gate.sh gpu app release`, each in the foreground with a timeout of ten minutes. Quote the summary lines of both. If something fails that is not yours, show that it fails on `origin/main` too. CI runs Linux only: say that macOS and Windows were not run.
+`scripts/gate.sh`, on the tree as committed. The whole of it takes about fifteen minutes; it will be moved to the background, and you wait for its notification. Quote its summary lines. If something fails that is not yours, show that it fails on `origin/main` too. CI runs Linux only: say that macOS and Windows were not run.
 
 ## The pull request
 

@@ -13,9 +13,7 @@
 # nothing else that builds through it starts until the gate is done. Each
 # step's output is kept in a folder printed at the start, which is removed
 # when every step has passed. The whole gate takes about fifteen minutes on
-# the maintainer's laptop: an agent, whose foreground commands may run for
-# ten, runs it as `gate.sh fmt clippy wasm core` and then `gate.sh gpu app
-# release`. A step that fails
+# the maintainer's laptop. A step that fails
 # does not stop the ones after it: the summary says which failed, and the
 # exit status is the number of steps that did.
 #
