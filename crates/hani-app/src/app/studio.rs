@@ -109,22 +109,6 @@ const POPUP_GROUP: f32 = 18.0;
 /// was before a stroke. See [`Hani::layer_aim`].
 const AIM_STEPS: usize = 48;
 
-/// How many times the pointer's line is halved to find where a step ends.
-/// Twelve is a four thousandth of the line: under a hundredth of a
-/// millimetre for any drag a viewport has room for.
-const HALVINGS: usize = 12;
-
-/// The most stamps one pointer event lays along a stroke. A pointer that
-/// jumps the width of the model in one event is a row that long, and no
-/// longer than this.
-const MOST_A_MOVE: usize = 64;
-
-/// What the status line says while a row of stamps is laid with a brush
-/// larger than a stamp may be, and each is held at the largest. The words
-/// of one stamp dragged out (`adding::AT_ITS_LARGEST`) tell the user to
-/// drag back in, which does nothing to a row.
-const ROW_AT_ITS_LARGEST: &str = "At its largest: a smaller brush lays smaller stamps";
-
 /// How much of the brush's size pressure decides, 0 for none of it.
 pub(super) const SIZE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
 
@@ -186,17 +170,17 @@ pub(super) struct StudioState {
     pub stamp_height: f32,
     /// The stamp being placed, and where the press that began it landed:
     /// the point on the surface and the surface's normal there.
-    gesture: StampGesture,
+    pub(super) gesture: StampGesture,
     press: Option<(Vec3, Vec3)>,
     /// Whether the stamp being dragged out is held at the largest it can
     /// be pressed at, the drag having gone on past it. See `stamp_to`.
-    held: bool,
+    pub(super) held: bool,
     /// How far apart stamps are laid along a drag, in stamp widths, or
     /// nothing for one stamp sized by the drag.
     pub stamp_along: f32,
-    /// Where the next stamp of a row is owed: a point on the surface, and
-    /// the pixel it was under.
-    trail: Option<(Vec3, Vec2)>,
+    /// A row of stamps in progress: where its next is owed, and the moves
+    /// it has not caught up with. See `app/rows.rs`.
+    pub(super) rows: super::rows::Rows,
     /// The brushes the user kept, and the name being typed for the next.
     /// See [`super::presets`].
     pub presets: Presets,
@@ -233,7 +217,7 @@ impl Default for StudioState {
             press: None,
             held: false,
             stamp_along: 0.0,
-            trail: None,
+            rows: super::rows::Rows::default(),
             presets: Presets::default(),
             preset_name: String::new(),
             adding: false,
@@ -279,6 +263,19 @@ impl StudioState {
     /// Whether a drag on the model is a stamp and not a stroke.
     pub(super) fn stamping(&self) -> bool {
         self.stamp_on
+    }
+
+    /// Keep what the stamps' copies of the field cost, for a timing. See
+    /// `what_a_row_of_stamps_costs` in `app/replay.rs`.
+    #[cfg(test)]
+    pub(super) fn measure_stamps(&mut self) {
+        self.gesture.measure(true);
+    }
+
+    /// What the stamps' copies cost since this was last asked.
+    #[cfg(test)]
+    pub(super) fn take_stamp_cost(&mut self) -> hani_core::brush::stamp::StampCost {
+        self.gesture.take_cost()
     }
 
     /// Back to the classic brush: no amounts of its own, no profile a
@@ -895,118 +892,6 @@ impl Hani {
             self.status = "that stamp is too big to press: drag back in".to_string();
         }
         self.remesh_dirty();
-    }
-
-    /// One pointer event of a row of stamps: the image pressed in again and
-    /// again along the drag, each at the brush's size, with its top
-    /// pointing the way the row is going.
-    ///
-    /// A stamp is laid where the last one's step ended, once the pointer
-    /// has gone a step on from there, because until then there is no
-    /// telling which way it should face. So the first is at the press, the
-    /// row follows the pointer a step behind, and a press with no drag
-    /// lays nothing.
-    ///
-    /// **Where a step ends is looked for on the screen and not in space.**
-    /// The straight line from a stamp toward the pointer cuts under a
-    /// curved surface, by 3 mm for a 12 mm step on the starting ball, and
-    /// the field cannot bring a point back from there: three voxels under
-    /// the surface it is flat and has no gradient to follow. (That was
-    /// built first, and a test of a long step found it.) What is always on
-    /// the surface is whatever is under a pixel. So the next stamp's place
-    /// is the point under the line the pointer drew, from the last stamp's
-    /// pixel to where the pointer is now, that is one step from the last
-    /// stamp, found by halving.
-    ///
-    /// Each stamp is a whole gesture of the core's, begun and ended here,
-    /// so a row is as many stamps as it looks like and none is pressed
-    /// twice. The undo entry is the drag's: one for the row.
-    fn stamp_along(&mut self, pixel: Vec2, direction: BrushDirection, start: bool) {
-        // A row is a stroke, and can be led like one.
-        let pixel = self.studio.follow(pixel, start);
-        if start {
-            self.studio.trail = None;
-            let Some(point) = self.surface_under(pixel) else {
-                return;
-            };
-            self.arm_recorder();
-            self.studio.trail = Some((point, pixel));
-            return;
-        }
-        let (Some((mut anchor, mut under)), Some(pointer)) =
-            (self.studio.trail, self.surface_under(pixel))
-        else {
-            return;
-        };
-        // **Held at the largest a stamp may be**, as one stamp dragged out
-        // is (`stamp_to`), and the status line says so. With a brush past
-        // that the core refused every stamp of the row, so the row laid
-        // nothing, and the refusal's words went to a status line the row's
-        // prompt covers: the review of pull request 280 laid a row with a
-        // brush of 72 voxels at a height of 0.35, where the largest is 62,
-        // and moved no voxel. A row with a brush past the largest is the
-        // row a brush at the largest lays, its steps with it.
-        let largest = hani_core::brush::stamp::largest_radius(
-            self.doc.voxel_size(),
-            self.studio.stamp_height,
-        );
-        self.studio.held = self.brush.radius > largest;
-        let radius = self.brush.radius.min(largest);
-        let step = radius * 2.0 * self.studio.stamp_along;
-        let height = radius * self.studio.stamp_height * direction.outward_sign();
-        let mut laid = false;
-        for _ in 0..MOST_A_MOVE {
-            if (pointer - anchor).length() < step {
-                break;
-            }
-            // The furthest point along the pointer's line that is still
-            // within a step of this stamp.
-            let (mut near, mut far) = (0.0_f32, 1.0_f32);
-            for _ in 0..HALVINGS {
-                let middle = (near + far) / 2.0;
-                match self.surface_under(under.lerp(pixel, middle)) {
-                    Some(at) if (at - anchor).length() < step => near = middle,
-                    _ => far = middle,
-                }
-            }
-            let next_under = under.lerp(pixel, near);
-            let next = self.surface_under(next_under).filter(|_| near > 0.0);
-            let Some(next) = next else {
-                // Nothing within a step along that line: a gap in the
-                // model, or a drop behind an edge. The row takes up again
-                // from under the pointer. NOT UNDER TEST: it wants a model
-                // with a gap in it, and the fixtures here are a ball.
-                (anchor, under) = (pointer, pixel);
-                break;
-            };
-            let normal = self.doc.active_volume().gradient_world(anchor).try_normalize();
-            if let Some(normal) = normal {
-                let placement =
-                    Placement { centre: anchor, normal, up: next - anchor, radius, height };
-                let symmetry = self.framed_symmetry();
-                let studio = &mut self.studio;
-                studio.gesture.begin();
-                let pressed = studio.gesture.apply(
-                    self.doc.active_volume_mut(),
-                    &studio.alpha,
-                    &placement,
-                    symmetry,
-                    super::MIRROR_CENTRE,
-                );
-                studio.gesture.end();
-                if pressed == Err(StampError::TooBig) {
-                    self.status =
-                        "that stamp is too big to press: make the brush smaller".to_string();
-                    break;
-                }
-                laid |= pressed.is_ok();
-            }
-            (anchor, under) = (next, next_under);
-        }
-        self.studio.trail = Some((anchor, under));
-        if laid {
-            self.remesh_dirty();
-        }
     }
 
     /// Whether the stroke the brush in hand makes lays one layer: a brush
@@ -1802,7 +1687,7 @@ impl Hani {
             // A row's stamps are the brush's size, and no drag makes them
             // smaller.
             return Some(if self.studio.stamp_along > 0.0 {
-                ROW_AT_ITS_LARGEST
+                super::rows::ROW_AT_ITS_LARGEST
             } else {
                 super::adding::AT_ITS_LARGEST
             });
@@ -1899,6 +1784,7 @@ impl Hani {
 
 #[cfg(test)]
 mod tests {
+    use super::super::rows::ROW_AT_ITS_LARGEST;
     use super::*;
     use crate::message::{PointerButton, PointerEvent};
     use glam::Vec3;

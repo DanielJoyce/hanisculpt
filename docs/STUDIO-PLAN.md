@@ -636,6 +636,110 @@ the bumps: as many as the drag is steps long, a step apart, the brush's
 size, and for a bar (which is longer one way than the other) the same
 length along a row dragged up the view as along one dragged across it.
 
+#### Mended, 2026-12-05 (issue 279): a row that keeps up
+
+The maintainer, of *Rivet row*: "The stitch repeat brush is pretty quick
+but the bolt/boss repeat brush is slow and nothing is shown for several
+seconds." Two faults, each measured first (`what_a_row_of_stamps_costs`;
+the tables are in `docs/PERFORMANCE.md`):
+
+- **A stamp was laid and not drawn.** The moves of the pointer that arrive
+  between two frames are handled together and meshed once, by the last of
+  them. A row asked for the remesh only at a move that laid a stamp, and
+  the remesh passes over every move but the last, so a stamp laid by any
+  other move waited, changed and not drawn, for a later stamp laid by the
+  last move of a frame. With three moves to a frame 18 frames of 32 left a
+  stamp unmeshed; with twenty-four, a row of 21 stamps meshed none while
+  the button was down. Every test of a row drove one move to a frame,
+  where every move is the last. Now whichever move lays a stamp, the last
+  move of the frame meshes it.
+- **Every brick of a stamp's box was made dense and visited**, and 94 to
+  97 in a hundred of them came out as they went in: 10 to 21 ms a stamp
+  for a brush 16 voxels in radius, 210 to 300 ms for one at the largest a
+  stamp may be. The core's stamp (`hani_core::brush::stamp`) now passes
+  over a brick under no stamp, or deeper than the stamp reaches, or
+  holding one value with nothing else in reach of a read; within a brick
+  it visits, over the voxels under no stamp; and with no mirror it copies
+  what the stamp can reach and not the whole box. The same field and the
+  same undo entry, to the bit.
+
+And **what a frame has no time for waits for the next**
+(`app/rows.rs`). One move of the pointer can owe many stamps. A move is
+kept and laid from, in order, while the frame has time (8 ms of stamps;
+a frame lays at least one); the rest is laid from in the frames after,
+each drawn, before any later move is. A stroke let go with stamps owed
+ends when the last is laid, one undo entry as ever, and anything that is
+not the frame or the pointer (an undo, a save, a key, another press)
+first has everything owed laid. Nothing owed is dropped, and the row is
+the row it was: each move is kept with the camera it was made under, and
+its stamps are placed on the surface the stamps before them left.
+
+Held by: each stamp meshed in the frame it is laid in, at 1, 3, 8 and 24
+moves a frame; a long fast move laid one stamp a frame over the frames
+after it, the release waiting, the field to the bit the field of the
+same move laid at once (see "to the bit" under what is not done), and
+one undo; an undo, a press and a number set
+each finishing the row first; twelve rows laid with all the time there
+is and with none, each to the bit the field the loop of `fb60a0f`
+leaves; and in the core, a press that passes over bricks against one
+that visits them all, on fixtures and as a property. Twelve rows and two
+single stamps hashed at `fb60a0f` and after: the same fourteen numbers.
+
+**What the review of pull request 289 found** (the same day, a second
+commit):
+
+- **With Dynamic on, a row's tail was laid with a resized brush.** The
+  remesh asked whether a stroke was under way of the button, which is up
+  while a row let go is still being laid, so the first frame after the
+  release measured the document and Dynamic resized the brush under the
+  stamps still owed: a row of eight laid at once was seven laid over
+  frames. A row with stamps owed is now a stroke under way to that
+  question (`Hani::stroke_under_way`); the brush is resized when the last
+  stamp is laid, as after any stroke.
+- **A press with its top along its normal had skewed axes** (the core,
+  `Frame::of`): what was left of `up` across the surface was rounding,
+  and made a unit it pointed anywhere. `fb60a0f` has the same axes and
+  visits every voxel, so there it is only a stamp turned at random; what
+  passes over what a stamp cannot reach takes the axes for square, and
+  wrote another field. Not a press the application makes. Under a
+  thousandth of its length across the surface, `up` now points any way
+  across it, as none does, and a contract holds the axes square.
+- **Nine mends no test held** each have one that fails with the mend out:
+  a move laid from the view it was made in, the puck's button, the crash
+  net, the replay, a press made on a frame, the most moves kept owed, and
+  in the core a read past a copy's rim, the narrow copy's cover, and the
+  depth a brick is under a stamp to. The replay's test found a fault of
+  its own: what was owed at a replay's end was laid all at once after the
+  last frame of its table. A replay now goes on a frame at a time until
+  nothing is owed.
+
+Not done:
+
+- The thirteen picks a stamp are as they were (0.1 to 0.4 ms a frame, not
+  a cause).
+- A stamp at the largest it may be (62 voxels in radius) is still 38 to
+  45 ms a frame on a body of 4610 dense bricks, and 100 to 117 ms for the
+  first of a row: the copy of the field, and the two million voxels
+  under it. With a mirror the copies are still of the whole boxes.
+- A press or a key while stamps are owed lays them all at once: about
+  half a second on the ball in the dev profile (the reviewer's figure).
+- **To the bit, where the body stays in the bricks it was in.** A row
+  laid over frames and the same row laid at once differ by up to 0.00018
+  of a voxel where a stamp puts the body into a brick it was not in
+  (7,219 voxels in the reviewer's fixture): the pick is clipped to a box
+  kept only at the remesh, on `main` too, and a row laid over frames is
+  remeshed between its stamps.
+- A finger, and a Windows pen in Ink mode, have everything owed laid at
+  every move, and so does every key pressed, repeats among them: only
+  the mouse's move, release and modifiers let a row wait.
+- A mirrored stamp across the plane it faces along is pressed on one side
+  only, and where the two faces look at each other from further apart
+  than a stamp's box, the far one is written with the rim of the near
+  one's copy. On `main` to the bit, and kept so here.
+- A right press, or a body added, with a stroke's button down leaves the
+  stroke open with no undo entry: on `main`, for Draw as for a row.
+- Not seen on a screen.
+
 #### Built, 2026-11-23 (S3.3): presets
 
 *Superseded the same day by the palette of section 16 (stage B3): the

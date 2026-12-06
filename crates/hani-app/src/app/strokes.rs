@@ -730,6 +730,11 @@ impl Hani {
         if !self.end_stroke_unless_waiting() {
             return;
         }
+        // A row of stamps let go with stamps owed ends when they are laid.
+        // See `app/rows.rs`.
+        if !self.end_stroke_unless_rows_owed() {
+            return;
+        }
         let timed = self.phases.enter(phases::Phase::Finish);
         self.end_the_stroke();
         self.phases.leave(timed);

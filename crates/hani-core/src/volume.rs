@@ -227,6 +227,39 @@ pub struct PlanStats {
     pub bricks_settled: usize,
 }
 
+/// Where the time of a volume's edits went, part by part, for a measurement
+/// that asked for it: see [`Volume::time_edits`]. Added up over every edit
+/// since it was last taken.
+///
+/// The parts are the ones an edit is made of
+/// ([`Volume::edit_voxels_where`]): the plan, each visited brick kept as it
+/// was for the stroke's undo entry, the bricks made dense and written, and
+/// the bricks put back with what did not change rolled back. The counts
+/// are [`PlanStats`]' own, summed.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct EditCost {
+    /// Edits made.
+    pub edits: u32,
+    /// Working out which bricks to visit, and how much of each.
+    pub plan: std::time::Duration,
+    /// Copying each visited brick, as it was, into the stroke's undo record.
+    pub record: std::time::Duration,
+    /// Making the visited bricks dense and writing their voxels.
+    pub write: std::time::Duration,
+    /// Putting the bricks back: what changed marked for the remesh, and a
+    /// brick that did not change put back as it was stored and taken out
+    /// of the undo record again.
+    pub settle: std::time::Duration,
+    /// Bricks the edits' boxes covered, and the bricks they visited.
+    pub bricks_in_box: u64,
+    pub bricks_visited: u64,
+    /// Bricks visited that came out as they went in.
+    pub bricks_unchanged: u64,
+    /// Voxels the edits' boxes covered, and the voxels they visited.
+    pub voxels_in_box: i64,
+    pub voxels_visited: i64,
+}
+
 /// What an edit does to a voxel, and where it can, to a run of them at once.
 ///
 /// Every closure of the shape `edit_voxels_where` takes is one, a voxel at a
@@ -365,6 +398,9 @@ struct EditScratch {
     /// What the last planning pass decided. Counters only, never read by the
     /// edit itself.
     plan: PlanStats,
+    /// Where the edits' time went, while it is asked for. See
+    /// [`Volume::time_edits`].
+    cost: Option<EditCost>,
 }
 
 /// One brick's protection, resolved once per brick and applied per voxel.
@@ -2295,6 +2331,10 @@ impl Volume {
         let mut scratch = std::mem::take(&mut self.scratch);
         let mask = std::mem::take(&mut self.mask);
         let masking = use_mask.then_some(&mask);
+        // The clock is read only for a measurement that asked. See
+        // `Volume::time_edits`.
+        let mut cost = scratch.cost.take();
+        let began = cost.is_some().then(web_time::Instant::now);
         self.plan_visits(v_min, v_max, reach, masking, &decide, &mut scratch);
 
         let voxels: i64 = scratch
@@ -2324,6 +2364,15 @@ impl Volume {
             (None, None) => Skips::None,
         };
 
+        if let (Some(cost), Some(began)) = (cost.as_mut(), began) {
+            cost.edits += 1;
+            cost.plan += began.elapsed();
+            cost.bricks_in_box += scratch.plan.bricks_in_box as u64;
+            cost.bricks_visited += scratch.visits.len() as u64;
+            cost.voxels_in_box += scratch.plan.voxels_in_box;
+            cost.voxels_visited += scratch.plan.voxels_visited;
+        }
+
         let ball = ball.as_ref();
         if parallel {
             self.edit_planned_across_cores(
@@ -2333,10 +2382,19 @@ impl Volume {
                 skips,
                 ball,
                 &edit,
+                cost.as_mut(),
             );
         } else {
-            self.edit_planned_on_one_core(&scratch.visits, masking, skips, ball, &edit);
+            self.edit_planned_on_one_core(
+                &scratch.visits,
+                masking,
+                skips,
+                ball,
+                &edit,
+                cost.as_mut(),
+            );
         }
+        scratch.cost = cost;
 
         // The bricks that changed were marked dirty as they were found, each
         // with whichever neighbours' aprons read what it changed. It used to
@@ -2584,6 +2642,7 @@ impl Volume {
         skips: Skips<'_>,
         ball: Option<&Ball>,
         edit: &F,
+        mut cost: Option<&mut EditCost>,
     ) where
         F: VoxelEdit,
     {
@@ -2598,7 +2657,9 @@ impl Volume {
 
             // The prior contents have to be captured before the brick is
             // promoted to dense, because that is what destroys them.
+            let began = cost.is_some().then(web_time::Instant::now);
             let recorded_now = self.record_for_undo(coord);
+            let recorded = began.map(|began| began.elapsed());
             let existed = self.bricks.contains_key(&coord);
             let brick = self.bricks.entry(coord).or_insert(Brick::Uniform(OUTSIDE));
             let was_uniform = matches!(brick, Brick::Uniform(_));
@@ -2607,11 +2668,20 @@ impl Volume {
             let changed = write_voxels(
                 data, origin, visit.lo, visit.hi, voxel_size, freedom, settled, ball, edit,
             );
+            let written = began.map(|began| began.elapsed());
             if changed {
                 self.mark_dirty_voxel_range(visit.lo, visit.hi);
                 self.field_written_in(coord, visit.lo, visit.hi);
             } else {
                 self.undo_promotion(coord, existed, was_uniform, recorded_now);
+            }
+            if let (Some(cost), Some(began), Some(recorded), Some(written)) =
+                (cost.as_deref_mut(), began, recorded, written)
+            {
+                cost.record += recorded;
+                cost.write += written - recorded;
+                cost.settle += began.elapsed() - written;
+                cost.bricks_unchanged += u64::from(!changed);
             }
         }
     }
@@ -2639,6 +2709,7 @@ impl Volume {
     /// silently and only sometimes. `plan_visits` walks a brick range and emits
     /// one visit per brick, so it holds; the assertion below is what keeps it
     /// holding if that ever stops being how visits are produced.
+    #[allow(clippy::too_many_arguments)]
     fn edit_planned_across_cores<F>(
         &mut self,
         visits: &[Visit],
@@ -2647,6 +2718,7 @@ impl Volume {
         skips: Skips<'_>,
         ball: Option<&Ball>,
         edit: &F,
+        cost: Option<&mut EditCost>,
     ) where
         F: VoxelEdit,
     {
@@ -2662,9 +2734,16 @@ impl Volume {
 
         taken.clear();
         taken.reserve(visits.len());
+        let timing = cost.is_some();
+        let mut recording = std::time::Duration::ZERO;
+        let began = timing.then(web_time::Instant::now);
         for visit in visits {
             let coord = visit.coord;
+            let record_began = timing.then(web_time::Instant::now);
             let recorded_now = self.record_for_undo(coord);
+            if let Some(record_began) = record_began {
+                recording += record_began.elapsed();
+            }
             let removed = self.bricks.remove(&coord);
             let existed = removed.is_some();
             let brick = removed.unwrap_or(Brick::Uniform(OUTSIDE));
@@ -2681,6 +2760,8 @@ impl Volume {
                 changed: false,
             });
         }
+
+        let lifted = began.map(|began| began.elapsed());
 
         // Every brick is now a disjoint piece of memory that this thread owns,
         // and `edit` only reads, so there is nothing to synchronise. The mask
@@ -2700,13 +2781,16 @@ impl Volume {
                 data, origin, entry.lo, entry.hi, voxel_size, freedom, settled, ball, edit,
             );
         });
+        let written = began.map(|began| began.elapsed());
 
+        let mut unchanged = 0;
         for entry in taken.drain(..) {
             self.bricks.insert(entry.coord, entry.brick);
             if entry.changed {
                 self.mark_dirty_voxel_range(entry.lo, entry.hi);
                 self.field_written_in(entry.coord, entry.lo, entry.hi);
             } else {
+                unchanged += 1;
                 self.undo_promotion(
                     entry.coord,
                     entry.existed,
@@ -2714,6 +2798,16 @@ impl Volume {
                     entry.recorded_now,
                 );
             }
+        }
+        if let (Some(cost), Some(began), Some(lifted), Some(written)) =
+            (cost, began, lifted, written)
+        {
+            // Lifting a brick out of the map is a pointer moved, and goes
+            // with putting it back.
+            cost.record += recording;
+            cost.write += written - lifted;
+            cost.settle += began.elapsed() - written + (lifted - recording);
+            cost.bricks_unchanged += unchanged;
         }
     }
 
@@ -2732,6 +2826,27 @@ impl Volume {
     /// [`PlanStats`] for why the brick counts alone mislead.
     pub fn last_plan(&self) -> PlanStats {
         self.scratch.plan
+    }
+
+    /// Keep where the time of this volume's edits goes, or stop keeping it.
+    ///
+    /// **Off unless asked for, and off it reads no clock**: an edit asks
+    /// whether it is on, once, and that is all a stroke pays. On, the clock
+    /// is read a few times an edit and twice a brick, which is nothing
+    /// beside a brick written. For the timings `docs/PERFORMANCE.md` is
+    /// made of, which want a stamp's time by its parts and not as one
+    /// number.
+    pub fn time_edits(&mut self, on: bool) {
+        self.scratch.cost = on.then(EditCost::default);
+    }
+
+    /// What the edits since this was last asked cost, part by part, and the
+    /// count begun again. Nothing unless [`Volume::time_edits`] is on.
+    pub fn take_edit_cost(&mut self) -> EditCost {
+        match self.scratch.cost.as_mut() {
+            Some(cost) => std::mem::take(cost),
+            None => EditCost::default(),
+        }
     }
 
     /// Roll back a brick that an edit's box clipped but never actually reached.
@@ -3856,7 +3971,7 @@ mod tests {
             &mut scratch,
         );
         let visits = std::mem::take(&mut scratch.visits);
-        one_core.edit_planned_on_one_core(&visits, mask, Skips::None, None, &edit);
+        one_core.edit_planned_on_one_core(&visits, mask, Skips::None, None, &edit, None);
 
         let mut many_cores = build();
         many_cores.plan_visits(
@@ -3869,7 +3984,15 @@ mod tests {
         );
         let visits = std::mem::take(&mut scratch.visits);
         let mut taken = Vec::new();
-        many_cores.edit_planned_across_cores(&visits, &mut taken, mask, Skips::None, None, &edit);
+        many_cores.edit_planned_across_cores(
+            &visits,
+            &mut taken,
+            mask,
+            Skips::None,
+            None,
+            &edit,
+            None,
+        );
 
         (one_core, many_cores)
     }

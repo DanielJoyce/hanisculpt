@@ -139,10 +139,7 @@ impl Hani {
         // A MASK drag is a stroke by the same argument and is excepted with it:
         // it calls this per event too, and once the mask is a vertex attribute
         // every one of those events dirties the footprint for real.
-        if !matches!(
-            self.drag.map(|drag| drag.kind),
-            Some(DragKind::Sculpt(_)) | Some(DragKind::Masking)
-        ) {
+        if !self.stroke_under_way() {
             // One `Instant::now()` and one hash insert per BODY, never per
             // brick: a whole-document rebuild hands this tens of thousands of
             // coordinates and they arrive grouped by body. Destructured so the
@@ -189,14 +186,28 @@ impl Hani {
         // reads until the stroke is over (`docs/PERFORMANCE.md`). The readout
         // behind the Info toggle shows a stroke's bricks when the stroke ends.
         // `finish_stroke` is the other half.
-        if matches!(
-            self.drag.map(|drag| drag.kind),
-            Some(DragKind::Sculpt(_)) | Some(DragKind::Masking)
-        ) {
+        if self.stroke_under_way() {
             self.measures_stale = true;
         } else {
             self.measure_document();
         }
+    }
+
+    /// Whether a stroke is under way, for what waits for a stroke's end:
+    /// the pictures of the bodies, and what is measured of the document.
+    ///
+    /// A drag that sculpts or masks, **or a row of stamps let go and still
+    /// being laid** (`app/rows.rs`), whose button is up and whose stroke is
+    /// not over. Asked of the drag alone, the first remesh after the
+    /// release measured the document, and with Dynamic on that resizes the
+    /// brush to the model (`rescale_radius`): the stamps still owed were
+    /// laid at another size and another step, and a row of eight came out
+    /// seven. Found by the review of pull request 289.
+    pub(super) fn stroke_under_way(&self) -> bool {
+        matches!(
+            self.drag.map(|drag| drag.kind),
+            Some(DragKind::Sculpt(_)) | Some(DragKind::Masking)
+        ) || self.rows_owed()
     }
 
     /// Take the document's totals and the active body's radius again, after

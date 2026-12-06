@@ -528,14 +528,24 @@ impl Hani {
         if !over {
             return Task::none();
         }
-        let Some(player) = self.replay.player.take() else {
-            return Task::none();
-        };
         // A stroke left down by a recording that was cut short is ended, so
         // that its undo entry is in the table and the document is whole.
         if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Sculpt(_))) {
             self.pointer_in(PointerEvent::Released { button: PointerButton::Left });
         }
+        // And the replay is not over while a row of stamps is owed any: it
+        // is laid a frame's worth to a frame, as it is under a hand, so
+        // that each of those frames is in the table and the row is whole
+        // before the table is made or the application closed. (Laid all at
+        // once here, as it was at first, the row was whole and its last
+        // stamps in no frame of the table: a test of the table found it.)
+        // See `app/rows.rs`.
+        if self.rows_owed() {
+            return Task::none();
+        }
+        let Some(player) = self.replay.player.take() else {
+            return Task::none();
+        };
         let frames = self.phases.end_run();
         let seconds = player.began.map_or(0.0, |began| began.elapsed().as_secs_f32());
         let report = format!(
@@ -924,6 +934,204 @@ mod tests {
                     "\n== {kind}, {label}: {} dense bricks, voxel {voxel} mm ==\n{}",
                     stats.dense_bricks,
                     phases::table(&frames)
+                );
+            }
+        }
+    }
+
+    /// One frame of a stroke played a step at a time, with what the volume
+    /// and the stamp's gesture said of the edits in it.
+    struct Costed {
+        frame: Frame,
+        /// From the frame before to the end of this one's tick: its moves
+        /// and the tick, whole.
+        whole_ms: f32,
+        edit: hani_core::EditCost,
+        stamp: hani_core::brush::stamp::StampCost,
+    }
+
+    /// Play `recording` as the application takes it, a message a step, and
+    /// keep what each frame cost by its parts. `replay_now`, with the
+    /// volume's and the gesture's own clocks read at every frame.
+    fn costed(app: &mut Hani, recording: &Recording) -> Vec<Costed> {
+        app.doc.active_volume_mut().time_edits(true);
+        app.studio.measure_stamps();
+        // As the application has it for its window: a row is laid a
+        // frame's worth to a frame. See `app/rows.rs`.
+        app.studio.rows.budget = Some(super::super::rows::A_FRAMES_WORTH);
+        let mut frames = Vec::new();
+        let mut began = Instant::now();
+        let mut frame = |app: &mut Hani| {
+            drop(app.update(Message::Frame));
+            frames.push(Costed {
+                frame: app.phases.last(),
+                whole_ms: began.elapsed().as_secs_f32() * 1000.0,
+                edit: app.doc.active_volume_mut().take_edit_cost(),
+                stamp: app.studio.take_stamp_cost(),
+            });
+            began = Instant::now();
+        };
+        for step in &recording.steps {
+            match step {
+                Step::Pointer(pointed) => drop(app.update(Message::Pointer((*pointed).into()))),
+                Step::Frame => frame(app),
+                _ => unreachable!("a drag is pointer events and frames"),
+            }
+        }
+        // And the frames after the release that lay what a row still owes.
+        while app.rows_owed() {
+            frame(app);
+        }
+        app.doc.active_volume_mut().time_edits(false);
+        frames
+    }
+
+    /// A table of a costed stroke: by part, over the frames that laid a
+    /// stamp, the total, the middle, the ninety-fifth in a hundred and the
+    /// worst; then the longest frame of all, and what the edits visited.
+    fn costed_table(frames: &[Costed]) -> String {
+        fn ms(time: std::time::Duration) -> f32 {
+            time.as_secs_f32() * 1000.0
+        }
+        fn parts(costed: &Costed) -> f32 {
+            ms(costed.stamp.copy)
+                + ms(costed.edit.plan)
+                + ms(costed.edit.record)
+                + ms(costed.edit.write)
+                + ms(costed.edit.settle)
+        }
+        type Part = fn(&Costed) -> f32;
+        let rows: [(&str, Part); 10] = [
+            ("pick", |costed| costed.frame.of(Phase::Pick)),
+            ("copy", |costed| ms(costed.stamp.copy)),
+            ("plan", |costed| ms(costed.edit.plan)),
+            ("undo record", |costed| ms(costed.edit.record)),
+            ("write", |costed| ms(costed.edit.write)),
+            ("put back", |costed| ms(costed.edit.settle)),
+            ("edit, the rest", |costed| (costed.frame.of(Phase::Edit) - parts(costed)).max(0.0)),
+            ("remesh", |costed| costed.frame.of(Phase::Remesh)),
+            ("finish", |costed| costed.frame.of(Phase::Finish)),
+            ("frame, whole", |costed| costed.whole_ms),
+        ];
+        let down = frames.iter().filter(|costed| costed.frame.stroke).count();
+        let laid: Vec<&Costed> = frames.iter().filter(|costed| costed.frame.stamps > 0).collect();
+        let stamps: u32 = laid.iter().map(|costed| costed.frame.stamps).sum();
+        let most = laid.iter().map(|costed| costed.frame.stamps).max().unwrap_or(0);
+        let mut text = format!(
+            "{down} frames with the stroke down, {} of them laid stamps: {stamps} stamps, the \
+             most in a frame {most}\n",
+            laid.len()
+        );
+        text.push_str(&format!(
+            "{:<16}{:>11}{:>10}{:>10}{:>10}\n",
+            "part", "total ms", "median", "95th", "worst"
+        ));
+        for (label, of) in rows {
+            let mut values: Vec<f32> = laid.iter().map(|costed| of(costed)).collect();
+            if values.is_empty() {
+                continue;
+            }
+            values.sort_by(f32::total_cmp);
+            let at = |part: f32| values[((values.len() - 1) as f32 * part).round() as usize];
+            text.push_str(&format!(
+                "{label:<16}{:>11.1}{:>10.3}{:>10.3}{:>10.3}\n",
+                values.iter().sum::<f32>(),
+                at(0.5),
+                at(0.95),
+                values[values.len() - 1]
+            ));
+        }
+        if let Some(longest) =
+            frames.iter().max_by(|one, other| one.whole_ms.total_cmp(&other.whole_ms))
+        {
+            text.push_str(&format!(
+                "the longest frame: {:.1} ms, with {} stamps laid in it\n",
+                longest.whole_ms, longest.frame.stamps
+            ));
+        }
+        let finish = frames.iter().map(|costed| costed.frame.of(Phase::Finish)).sum::<f32>();
+        text.push_str(&format!("the stroke's end, its undo entry: {finish:.1} ms\n"));
+        // What "nothing is shown" is: a stamp laid in a frame that meshed
+        // nothing is not on the screen after it.
+        let unmeshed = laid.iter().filter(|costed| costed.frame.meshed == 0).count();
+        let after = frames
+            .iter()
+            .rev()
+            .take_while(|costed| costed.frame.events == 0)
+            .filter(|costed| costed.frame.stamps > 0)
+            .count();
+        text.push_str(&format!(
+            "frames that laid stamps and meshed none of them: {unmeshed}; frames that laid \
+             stamps after the release: {after}\n"
+        ));
+        let sum = |of: fn(&Costed) -> i64| frames.iter().map(of).sum::<i64>();
+        text.push_str(&format!(
+            "{} edits: {} bricks in their boxes, {} visited, {} of those unchanged; {:.2} \
+             million voxels visited; {} copies of {:.2} million samples\n",
+            sum(|costed| i64::from(costed.edit.edits)),
+            sum(|costed| costed.edit.bricks_in_box as i64),
+            sum(|costed| costed.edit.bricks_visited as i64),
+            sum(|costed| costed.edit.bricks_unchanged as i64),
+            sum(|costed| costed.edit.voxels_visited) as f64 / 1.0e6,
+            sum(|costed| i64::from(costed.stamp.copies)),
+            sum(|costed| costed.stamp.copied_samples) as f64 / 1.0e6,
+        ));
+        text
+    }
+
+    /// Take a brush of the palette up by its name, at `times` its own size.
+    fn take_up(app: &mut Hani, name: &str, times: f32) {
+        let index = app
+            .studio
+            .presets
+            .palette()
+            .iter()
+            .position(|(preset, _)| preset.name == name)
+            .expect("a brush of that name on the palette");
+        drop(app.update(Message::Studio(StudioMessage::PresetChosen(index))));
+        let radius = app.brush.radius * times;
+        drop(app.update(Message::BrushRadiusChanged(radius)));
+    }
+
+    /// What a row of stamps costs (issue 279): "Rivet row" round the ball,
+    /// by pointer events a frame at a time as the application takes them,
+    /// at the voxel the application opens with and at a quarter of it, at
+    /// the brush's own size and at four times it, two moves to a frame and
+    /// twenty-four; and "Stitches" beside it, which also repeats along a
+    /// stroke and keeps up. Printed, not asserted: run it before and after
+    /// a change.
+    ///
+    /// ```text
+    /// cargo test --release -p hani-app -- --ignored --nocapture what_a_row_of_stamps_costs
+    /// ```
+    #[test]
+    #[ignore = "a measurement, not a test"]
+    fn what_a_row_of_stamps_costs() {
+        let own = super::super::VOXEL_SIZE_MM;
+        for voxel in [own, own / 4.0] {
+            for (name, times, per_frame) in [
+                ("Rivet row", 1.0, 2),
+                ("Rivet row", 4.0, 2),
+                ("Rivet row", 1.0, 24),
+                ("Rivet row", 4.0, 24),
+                ("Stitches", 1.0, 2),
+                ("Stitches", 4.0, 2),
+            ] {
+                let mut app = app();
+                if voxel != own {
+                    drop(app.update(Message::Resample(voxel)));
+                }
+                take_up(&mut app, name, times);
+                drop(app.update(Message::Frame));
+                let stats = app.doc.totals();
+                let radius = app.brush.radius;
+                let frames = costed(&mut app, &Recording::drag(&ring(240, 120.0), SIZE, per_frame));
+                println!(
+                    "\n== {name}, a brush of {radius} mm ({:.0} voxels), voxel {voxel} mm, \
+                     {per_frame} moves a frame: {} dense bricks ==\n{}",
+                    radius / voxel,
+                    stats.dense_bricks,
+                    costed_table(&frames)
                 );
             }
         }

@@ -90,6 +90,13 @@ impl Hani {
     /// reader thread, and the two camera arms below are exactly the kind of
     /// code that goes wrong unobserved because nothing in CI can reach it.
     pub(super) fn run_puck_button(&mut self, action: ButtonAction) {
+        // A button of the puck is taken on the frame and not as a message,
+        // so it passes the guard every message meets (`update`): what a
+        // row of stamps still owes is laid before an undo sees it. See
+        // `app/rows.rs`.
+        if action != ButtonAction::None {
+            self.finish_owed_rows();
+        }
         match action {
             ButtonAction::None => {}
             ButtonAction::Undo => self.undo(),

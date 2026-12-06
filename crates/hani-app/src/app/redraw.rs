@@ -144,14 +144,20 @@ pub(super) enum Why {
     /// A stroke being played (`HANI_REPLAY`) or recorded (`HANI_RECORD`),
     /// a frame line a frame (`app/replay.rs`).
     Replay,
+    /// A row of stamps with moves it has not caught up with: laid from a
+    /// frame's worth to a frame, and its stroke, if it was let go, ended
+    /// by the frame that lays the last (`app/rows.rs`). The button may be
+    /// up by then, so the gesture is no reason any more.
+    Rows,
 }
 
 impl Why {
     /// Every reason, cheapest to ask first.
-    pub(super) const ALL: [Why; 14] = [
+    pub(super) const ALL: [Why; 15] = [
         Why::Owed,
         Why::FirstFrame,
         Why::Gesture,
+        Why::Rows,
         Why::Touch,
         Why::Flight,
         Why::Explode,
@@ -173,6 +179,7 @@ impl Hani {
             Why::Owed => self.redraw.owed,
             Why::FirstFrame => !self.redraw.framed,
             Why::Gesture => self.drag.is_some() || self.sizing.is_some(),
+            Why::Rows => self.rows_owed(),
             Why::Touch => self.touches.any(),
             Why::Flight => self.flight.is_some(),
             Why::Explode => self.explode.apart != if self.explode.on { 1.0 } else { 0.0 },
