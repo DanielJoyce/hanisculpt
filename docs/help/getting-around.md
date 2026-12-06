@@ -106,8 +106,10 @@ Rest the pointer on a button to see what it does.
   hand takes it up again when you choose the brush. The picture in hand is
   the sculpting brushes': Sculpt and Transform share it, Paint has one of
   its own, and picking one in either leaves the other's as it was.
-  *Stamp* is in Sculpt only: the paint brush never presses one, and STROKE
-  in Paint has *Lazy* and *Size from pressure*.
+  The picture, and whether it is across the tip, are as you left them when
+  you come back from Paint; the brush is the last one you picked from the
+  palette. *Stamp* is in Sculpt only: the paint brush never presses one,
+  and STROKE in Paint has *Lazy* and *Size from pressure*.
 
 ## Bodies
 

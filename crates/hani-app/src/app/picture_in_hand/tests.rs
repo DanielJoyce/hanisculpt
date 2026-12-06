@@ -15,7 +15,9 @@ use super::super::row_tests::{
     CENTRE, app, digest, drag, line, moved, pressed, released, row_brush, set, update,
 };
 use super::super::{Hani, brush_pictures};
-use crate::message::{LoadedStamp, Message, PaintTouch, StudioMessage, Workspace};
+use crate::message::{
+    LoadedStamp, Message, PaintTouch, PointerEvent, Rail, StudioMessage, Workspace,
+};
 
 fn enter(app: &mut Hani, workspace: Workspace) {
     update(app, Message::WorkspaceChosen(workspace));
@@ -58,6 +60,11 @@ fn brush_that(app: &Hani, has: impl Fn(&super::super::presets::Preset) -> bool) 
 /// Sculpt is not the paint brush's, and one picked in Paint is not the
 /// sculpting brush's. Each has the rivet to start, and finds its own as it
 /// was left, by its name and by what it is.
+///
+/// **The picture, and not the brush.** Stamp is on here so that there is a
+/// picker to pick from, and it is not on when Sculpt is come back to: the
+/// rail brings back a brush of the palette, which a stamp with the star
+/// picked for it is not, and nothing here says otherwise.
 #[test]
 fn a_picture_picked_in_one_workspace_is_not_the_others() {
     let mut app = app();
@@ -96,32 +103,99 @@ fn a_picture_picked_in_one_workspace_is_not_the_others() {
     assert_eq!(app.studio.built_in, Some(BuiltIn::Star));
 }
 
-/// Whether the picture is across the tip is a workspace's own too. A brush
-/// with a picture across its tip, left for Paint and come back to, has the
-/// picture across its tip and makes the stroke it made: the rail's way
-/// back takes the palette's brush up again, which has no picture, and the
-/// tip was off (a probe on `e3a8520`).
+/// The ways back to Sculpt from Paint: straight, and with Print or
+/// Transform, or both in either order, between. The rail takes the
+/// palette's brush up again on whichever change comes into Sculpt, which
+/// by the longer ways is a change within the one bench.
+const WAYS_BACK: [&[Workspace]; 5] = [
+    &[],
+    &[Workspace::Print],
+    &[Workspace::Transform],
+    &[Workspace::Print, Workspace::Transform],
+    &[Workspace::Transform, Workspace::Print],
+];
+
+/// The picture a hand picked over a kept brush's own is in hand after a
+/// visit to Paint, by every way back, where the rail takes that kept
+/// brush up again and the brush names another: *Rivets* with the star.
+///
+/// The picture, and not the brush: see the test above.
+#[test]
+fn a_picture_picked_over_a_kept_brushs_is_in_hand_by_every_way_back() {
+    for way in WAYS_BACK {
+        let mut app = app();
+        let rivets = brush_that(&app, |preset| preset.stamp.is_some() && preset.along == 0.0);
+        update(&mut app, Message::Studio(StudioMessage::PresetChosen(rivets)));
+        // Once there and back, so that *Rivets* is the brush the rail comes
+        // back to.
+        enter(&mut app, Workspace::Paint);
+        enter(&mut app, Workspace::Sculpt);
+        assert_eq!(app.studio.built_in, Some(BuiltIn::Rivet));
+        set(&mut app, StudioMessage::StampChosen(BuiltIn::Star));
+        enter(&mut app, Workspace::Paint);
+        for between in way {
+            enter(&mut app, *between);
+            assert_eq!(app.studio.built_in, Some(BuiltIn::Star), "{between:?} of {way:?}");
+        }
+        enter(&mut app, Workspace::Sculpt);
+        assert_eq!(app.studio.built_in, Some(BuiltIn::Star), "by {way:?}: the brush's picture");
+        assert_eq!(app.studio.alpha_name, "Star");
+    }
+}
+
+/// Whether the picture is across the tip is a workspace's own too: a tip
+/// turned on in Sculpt is on there after a visit to Paint, by every way
+/// back, and with the same brush the stroke is the stroke it was.
+///
+/// The rail's way back takes a brush of the palette up again, which has
+/// no picture across its tip, and the tip was off (a probe on `e3a8520`);
+/// and by Print or Transform it was still off when the picture was first
+/// made a workspace's own (the review of pull request 295).
+///
+/// **The tip, and not the brush.** The brush here is Draw with nothing but
+/// the tip changed, and Draw is what the rail brings back where no brush
+/// of the palette was lit on a way out. Another brush with its tip turned
+/// on comes back as whichever brush the rail has, with the tip on.
 #[test]
 fn the_tip_toggle_is_a_workspaces_own_and_is_found_as_it_was_left() {
-    let tipped = |visit: bool| {
+    // `place`: Transform has a part in hand when it is left, so that the
+    // rail takes the part up on the way into Transform, which puts a
+    // brush's settings away.
+    let tipped = |way: Option<&[Workspace]>, place: bool| {
         let mut app = app();
+        if place {
+            enter(&mut app, Workspace::Transform);
+            update(&mut app, Message::RailChosen(Rail::Place));
+            assert!(app.inserting());
+            enter(&mut app, Workspace::Sculpt);
+        }
         set(&mut app, StudioMessage::TipToggled(true));
         set(&mut app, StudioMessage::StampChosen(BuiltIn::Scale));
-        if visit {
+        if let Some(way) = way {
             enter(&mut app, Workspace::Paint);
             assert!(!app.studio.tip_on, "Sculpt's tip is Paint's");
             assert_eq!(app.studio.built_in, Some(BuiltIn::Rivet));
+            for between in way {
+                enter(&mut app, *between);
+            }
             enter(&mut app, Workspace::Sculpt);
         }
-        assert!(app.studio.tip_on, "the picture is no longer across the tip");
-        assert_eq!(app.studio.built_in, Some(BuiltIn::Scale));
+        let by = format!("by {way:?}, a part in Transform {place}");
+        assert!(app.studio.tip_on, "{by}: the picture is no longer across the tip");
+        assert_eq!(app.studio.built_in, Some(BuiltIn::Scale), "{by}");
         let name = app.live_brush_name();
         drag(&mut app, &across(), 1);
         (digest(&app), name)
     };
-    let (stayed, visited) = (tipped(false), tipped(true));
-    assert_eq!(visited.1, stayed.1, "the brush in hand has another name after Paint");
-    assert_eq!(visited.0, stayed.0, "the stroke after a visit to Paint is another stroke");
+    let stayed = tipped(None, false);
+    for place in [false, true] {
+        for way in WAYS_BACK {
+            let visited = tipped(Some(way), place);
+            let by = format!("by {way:?}, a part in Transform {place}");
+            assert_eq!(visited.1, stayed.1, "{by}: the brush in hand has another name");
+            assert_eq!(visited.0, stayed.0, "{by}: the stroke after Paint is another stroke");
+        }
+    }
 
     // A plain stroke is not that stroke: the tip shapes it.
     let mut plain = app();
@@ -185,19 +259,20 @@ fn a_kept_brush_takes_its_picture_up_where_it_is_chosen() {
     assert_eq!(app.studio.built_in, Some(BuiltIn::Rivet), "a sculpt brush's picture is Paint's");
 
     // One with a picture across its tip, by its message in Paint, where no
-    // control sends it: it is Paint's.
+    // control sends it: the picture is Paint's. The brush is not: Paint
+    // keeps to the paint brush, which has no tip.
     let tip = brush_that(&app, |preset| preset.tip == Some(StampOf::BuiltIn(BuiltIn::Bar)));
     assert_ne!(picture, BuiltIn::Bar);
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(tip)));
     assert_eq!(app.studio.built_in, Some(BuiltIn::Bar));
-    assert!(app.studio.tip_on);
+    assert_eq!(app.brush.kind, BrushKind::Paint, "a brush of the palette is in hand in Paint");
+    assert!(!app.studio.tip_on);
 
     enter(&mut app, Workspace::Sculpt);
     assert_eq!(app.studio.built_in, Some(picture), "a brush chosen in Paint changed Sculpt's");
     assert!(!app.studio.tip_on);
     enter(&mut app, Workspace::Paint);
     assert_eq!(app.studio.built_in, Some(BuiltIn::Bar));
-    assert!(app.studio.tip_on);
 
     // And the kept brush chosen in Sculpt is the brush in hand there after
     // a visit to Paint, with its picture.
@@ -410,4 +485,106 @@ fn the_lead_and_the_falloff_are_every_workspaces() {
     enter(&mut app, Workspace::Paint);
     assert_eq!(app.studio.lazy_px, 8.0);
     drop(app.stroke_panel());
+}
+
+/// Issue 265, by the way the stamp was not on it: the mask. Paint
+/// remembers the mask as its tool, and come back to with the mask up, the
+/// brush under the mask was Sculpt's; the mask put down left it in hand,
+/// and a drag in Paint pressed *Rivets* into the model (by the messages on
+/// `e3a8520`, and again by the reviewer of pull request 295). Paint is
+/// held to its tools: the paint brush is in hand, the drag lays paint and
+/// leaves the field as it was, and Sculpt finds *Rivets* again.
+#[test]
+fn the_mask_put_down_in_paint_leaves_the_paint_brush_in_hand() {
+    let mut app = app();
+    let rivets = brush_that(&app, |preset| preset.stamp.is_some() && preset.along == 0.0);
+    update(&mut app, Message::Studio(StudioMessage::PresetChosen(rivets)));
+    let name = app.live_brush_name();
+    enter(&mut app, Workspace::Paint);
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    enter(&mut app, Workspace::Sculpt);
+    assert_eq!(app.live_brush_name(), name);
+    enter(&mut app, Workspace::Paint);
+    assert_eq!(app.rail_lit(), Rail::Mask, "Paint did not remember the mask");
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    assert_eq!(app.rail_lit(), Rail::Paint, "the mask put down left another tool in hand");
+    assert_eq!(app.brush.kind, BrushKind::Paint);
+    let (field, paint) = (digest(&app), paint_laid(&app));
+    drag(&mut app, &across(), 1);
+    assert_eq!(digest(&app), field, "a drag in Paint moved the surface");
+    assert_ne!(paint_laid(&app), paint, "a drag in Paint laid no paint");
+    enter(&mut app, Workspace::Sculpt);
+    assert_eq!(app.live_brush_name(), name, "Sculpt did not find its brush again");
+    assert!(app.studio.stamp_on);
+}
+
+/// What `Fixes #265` says: whatever tool Sculpt was left with, with Stamp
+/// on or off, and whether Paint is come into straight or comes back to
+/// its mask over Sculpt's brush, a drag in Paint leaves the field as it
+/// was, with the mask up and with it down; and with it down the paint
+/// brush is in hand and the drag lays paint.
+#[test]
+fn a_drag_in_paint_leaves_the_field_as_it_was_whatever_sculpt_left_in_hand() {
+    for tool in Workspace::Sculpt.rail() {
+        for (stamp, by_the_mask, mask_up) in [
+            (false, false, false),
+            (false, false, true),
+            (false, true, false),
+            (false, true, true),
+            (true, false, false),
+            (true, false, true),
+            (true, true, false),
+            (true, true, true),
+        ] {
+            let case = format!("{tool:?}, stamp {stamp}, by the mask {by_the_mask}, up {mask_up}");
+            let mut app = app();
+            if app.rail_lit() != *tool {
+                update(&mut app, Message::RailChosen(*tool));
+            }
+            assert_eq!(app.rail_lit(), *tool, "{case}: the fixture's tool");
+            set(&mut app, StudioMessage::StampToggled(stamp));
+            enter(&mut app, Workspace::Paint);
+            if by_the_mask {
+                // Paint left with the mask up, and come back to from
+                // Sculpt, which has its own tool in hand again by then.
+                update(&mut app, Message::RailChosen(Rail::Mask));
+                enter(&mut app, Workspace::Sculpt);
+                enter(&mut app, Workspace::Paint);
+                assert_eq!(app.rail_lit(), Rail::Mask, "{case}");
+            }
+            if mask_up != (app.rail_lit() == Rail::Mask) {
+                update(&mut app, Message::RailChosen(Rail::Mask));
+            }
+            let (lit, field, paint) = (app.rail_lit(), digest(&app), paint_laid(&app));
+            drag(&mut app, &across(), 1);
+            assert_eq!(digest(&app), field, "{case}: a drag in Paint moved the surface");
+            assert!(Workspace::Paint.tools().contains(&lit), "{case}: {lit:?} was lit in Paint");
+            if !mask_up {
+                assert_eq!(app.rail_lit(), Rail::Paint, "{case}");
+                assert_eq!(app.brush.kind, BrushKind::Paint, "{case}");
+                assert_ne!(paint_laid(&app), paint, "{case}: a drag in Paint laid no paint");
+            }
+        }
+    }
+}
+
+/// Paint held to its tools still smooths under Shift, as every brush
+/// does (`Hani::effective_brush`): the one drag in Paint that is meant to
+/// change the field. It is the paint brush with a key held, and not a
+/// brush of the palette left in hand.
+#[test]
+fn shift_over_the_paint_brush_still_smooths_in_paint() {
+    let mut app = app();
+    // Something to smooth: a stroke of Draw across the middle.
+    drag(&mut app, &across(), 1);
+    enter(&mut app, Workspace::Paint);
+    assert_eq!(app.rail_lit(), Rail::Paint);
+    let (field, paint) = (digest(&app), paint_laid(&app));
+    update(
+        &mut app,
+        Message::Pointer(PointerEvent::Modifiers { shift: true, control: false, alt: false }),
+    );
+    drag(&mut app, &across(), 1);
+    assert_ne!(digest(&app), field, "Shift over the paint brush smoothed nothing");
+    assert_eq!(paint_laid(&app), paint, "a smoothing stroke laid paint");
 }

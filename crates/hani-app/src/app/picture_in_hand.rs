@@ -38,7 +38,9 @@
 //!   to the bench that asked.
 //! - **Stamp is the shaping bench's.** In Paint it is not offered, a
 //!   message for it is passed over, and a drag never asks about it
-//!   ([`Hani::stamping`]), whatever it was left at in Sculpt.
+//!   ([`Hani::stamping`]), whatever it was left at in Sculpt. And Paint
+//!   is held to its own tools, so that no brush of the palette is left in
+//!   hand there (`Hani::keep_to_the_mode`).
 //! - **Lazy, size from pressure and the falloff are the one setting they
 //!   were**, in every workspace.
 //!
@@ -47,11 +49,15 @@
 //!
 //! # A change of workspace
 //!
-//! [`Hani::enter_workspace`] keeps what the bench being left has before the
-//! rail takes its tool up, and gives the bench being entered its own back
-//! after. After, for two reasons, both of `Hani::rail_chosen`:
+//! **A change of workspace changes no bench's picture and no bench's
+//! tip.** [`Hani::enter_workspace`] keeps what is in hand before the rail
+//! takes its tool up. After it has, a change from one bench to the other
+//! keeps that for the bench left and gives the bench entered its own back,
+//! and a change within a bench puts it back in hand
+//! ([`StudioState::workspace_changed`]). After, and kept before, for two
+//! reasons, both of `Hani::rail_chosen`:
 //!
-//! - The rail's way back to Sculpt takes the palette's brush up again,
+//! - The rail's way back to Sculpt takes a brush of the palette up again,
 //!   which sets the picture and the tip as that brush has them: a picture
 //!   picked over a kept brush's, or a tip turned on over a brush that has
 //!   none, would be put back to the brush's. Seen in a probe before the
@@ -60,12 +66,26 @@
 //! - On the way out of Sculpt the rail asks which of the palette's brushes
 //!   is in hand, to come back to, and the picture in hand is part of the
 //!   answer. With the order turned round, to see, it was asked of Paint's
-//!   picture: a stamp with the star picked came back with the rivet, and
-//!   the test of it failed.
+//!   picture, and the star picked in Sculpt came back the rivet.
+//!
+//! Within a bench too, because the rail takes that brush up on whichever
+//! change comes into Sculpt with the paint brush still in hand, and that
+//! is not always the change out of Paint: from Paint to Print, or to
+//! Transform, and only then to Sculpt, the paint brush is under Print's cut
+//! or Transform's gizmo on the way. The first version changed over only
+//! between benches, and by those routes the tip came back off (the review
+//! of pull request 295).
 //!
 //! Stamp is put away where the tip comes back on: a brush has a picture
 //! across its tip or is the stamp, and the palette's brush the rail took up
 //! may be a stamp.
+//!
+//! **What comes back is the picture and the tip, and not the brush.** The
+//! rail brings back the brush of the palette that was last lit on a way
+//! out of Sculpt, or Draw if none was: not the brush that was in hand. A
+//! stamp with the star picked over it is no brush of the palette, and comes
+//! back as Draw with Stamp off and the star in hand. So on `e3a8520`, and
+//! not mended here.
 //!
 //! A row of stamps with stamps still owed (`app/rows.rs`) reads the
 //! picture when each is laid. A change of workspace is a message, and
@@ -148,11 +168,19 @@ impl StudioState {
         }
     }
 
-    /// The bench was changed to `entered`: `left` is what the one left had
-    /// in hand, kept for when it is come back to, and the one entered has
-    /// its own back.
-    pub(super) fn bench_changed(&mut self, left: InHand, entered: Bench) {
-        let own = std::mem::replace(&mut self.other, left);
+    /// A workspace was changed for one of the bench `entered`, and the rail
+    /// has taken its tool up. `was` is what was in hand before any of
+    /// that.
+    ///
+    /// - `crossed`, from one bench to the other: `was` is kept for when the
+    ///   bench left is come back to, and the one entered has its own back.
+    /// - Within a bench: `was` is in hand again. What the rail does on the
+    ///   way in is not a hand picking a picture, and it would otherwise be
+    ///   the rail's: come to Sculpt from Print with the paint brush still
+    ///   under Print's cut, as after a visit to Paint, the rail takes the
+    ///   palette's brush up again, with its picture and its tip.
+    pub(super) fn workspace_changed(&mut self, was: InHand, crossed: bool, entered: Bench) {
+        let own = if crossed { std::mem::replace(&mut self.other, was) } else { was };
         self.alpha = own.alpha;
         self.alpha_name = own.name;
         self.built_in = own.built_in;
