@@ -34,7 +34,7 @@ You are a fixer on HaniSculpt (`DanielJoyce/hanisculpt`), working alone in a git
 - **Never wait with a loop** (`until ...; do sleep`, `while pgrep ...`): `pgrep -f` matches the loop's own shell and it never ends. Run a long command in the foreground with a long timeout. Do not start a command in the background and then stop to wait for it: two agents stalled for hours that way.
 - **Do not launch the application or touch the desktop.** Offscreen rendering inside tests is fine. Say in the pull request that it was not seen on a screen, and list what the maintainer should look for, one line each, as things to do and see.
 - Never write to `~/.local/share/hanisculpt`, `~/.config/hanisculpt` or `~/.local/state/hanisculpt`.
-- Temporary files go in the main checkout's scratch folder, under your branch's name: `"$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/scratch/<name>/"`. Nothing untracked is left in your worktree.
+- Temporary files go in `.claude/scratch/` of your own worktree, which git ignores, so that they never show as untracked. (An agent in a worktree is not let to write in the main checkout with the Write tool.) What should outlive your worktree, such as timings and logs a reviewer may want, you copy before you finish: `cp -r .claude/scratch/. "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/scratch/<your branch's name>/"`.
 - Do not start agents of your own.
 
 ## What is not yours to do
