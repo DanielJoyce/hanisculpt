@@ -93,6 +93,16 @@ standing as a comment on either. A new session can pick up from there.
   `model` and `isolation` on the call it is so. A session that was open
   before `.claude/agents/` existed does not know the types at all, and
   starts a `general-purpose` agent told to read the definition.
+- **An agent's context is kept small.** Measured from the transcripts of
+  2026-12-04 and 05: the lead and eleven agents read 442 million tokens of
+  their own context again, turn by turn, and wrote under 2 million. Two
+  thirds of what filled a fixer's context was whole source files read once
+  (715 thousand of 1.31 million characters of tool results in one, 864
+  thousand of 1.29 million in another); cargo's output was a tenth or
+  less. The definitions set a window of 200 thousand tokens before an
+  agent's context is summed up (the maintainer's own setting is 700
+  thousand, and those fixers averaged 310 to 390 thousand a turn), and
+  say to read the part of a file and not the file.
 - **The rules are in the agent's definition, and the brief on the ticket.**
   Both used to be files in a temporary folder that a reboot takes. A branch
   parked on 2026-12-01 lost its brief that way.

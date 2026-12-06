@@ -35,6 +35,15 @@ You are the lead. You do not write the fix. You decide what is in scope, brief a
 5. **A third round that still fails review** goes to a Fable agent, not back to the same fixer: start a `fixer` with `model: "fable"` on the call, on the same branch, with the whole history of findings. (The maintainer, 2026-11-30: "If an opus agent seems stuck then feel free to hand off to a fable instance. Especially after 3 tries.")
 6. **When the verdict is merge and CI is green,** run the `land` skill on the pull request. Then the next ticket.
 
+## What it costs
+
+Nearly all of the tokens this loop uses are context read again: every turn of an agent reads the whole of what it has gathered so far. Measured over 2026-12-04 and 05 from the transcripts: the lead read 60 million tokens of its own context in 238 turns (about 250 thousand a turn), eleven agents read 382 million between them, and all of them together wrote under 2 million. Three fixers that ran on the lead's model by mistake, at 310 to 390 thousand a turn, were 263 million of it. So:
+
+- The model and the size of the context are what count, not how much is written. Agents on Opus, with the window their definitions set.
+- A second round goes back to the same fixer when the mend is small. When the review asks for a different design, start a fresh fixer with the findings: it reads what it needs and no more.
+- Do not answer a notification that repeats one you have acted on, and do not stop to say that nothing has changed: each turn of yours reads your whole context.
+- One queue, one lead session. Everything in flight is on GitHub, so the next queue starts in a new session with an empty context.
+
 ## When something stops
 
 - **A usage limit cut an agent off:** its worktree and its transcript are kept. Look at what it left (`git status`, `git log -1` in its worktree), then SendMessage to it to carry on from there. Do not start a second agent on the same branch.
