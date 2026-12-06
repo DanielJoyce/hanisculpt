@@ -23,14 +23,15 @@
 //! candidate: so a flat colour, which is most of its box, is a candidate
 //! exactly as the file has it. A candidate that is not a flat colour of
 //! the picture and is within [`FLAT_OFF`] of one (a colour of the soft edge
-//! beside it, which is the most common of a box of its own) is that flat
-//! colour instead: see [`candidates_of`], and issue 301 for what was read
-//! without it. So a slot is a flat colour of the picture exactly, or is
-//! beside none. The slots are then taken from the candidates one at a
-//! time, each time the one that leaves the picture nearest to being stood
-//! for (each colour's distance from it, no more than [`OFF`], weighed by
-//! how much of the picture it is), until a slot would stand for less than
-//! [`LEAST_GAIN`] of the picture more, or there are eight.
+//! beside it, which is the most common of a box of its own) is every flat
+//! colour within [`FLAT_OFF`] of it instead: see [`candidates_of`], and
+//! issue 301 for what was read without it. So a slot is a flat colour of
+//! the picture exactly, or is beside none. The slots are then taken from
+//! the candidates one at a time, each time the one that leaves the picture
+//! nearest to being stood for (each colour's distance from it, no more
+//! than [`OFF`], weighed by how much of the picture it is), until a slot
+//! would stand for less than [`LEAST_GAIN`] of the picture more, or there
+//! are eight.
 //!
 //! A colour is stood for when the nearest mix of two slots (or one slot
 //! alone) is within [`OFF`] of it in Oklab, a perceptual space; the mix is
@@ -242,21 +243,14 @@ fn flat_colours(steady: &FxHashMap<[u8; 3], u64>, whole: u64) -> Vec<[u8; 3]> {
 /// [`FLAT_OFF`] of it, the first in their order on a tie: the flat colour a
 /// slot of `rgb` would stand for alone.
 fn flat_colour_beside(flats: &[[u8; 3]], rgb: [u8; 3]) -> Option<[u8; 3]> {
-    let lab = oklab_of_levels(rgb);
-    let mut nearest: Option<([u8; 3], f32)> = None;
-    for flat in flats {
-        let d = distance(lab, oklab_of_levels(*flat));
-        if d <= FLAT_OFF && nearest.is_none_or(|(_, least)| d < least) {
-            nearest = Some((*flat, d));
-        }
-    }
-    nearest.map(|(flat, _)| flat)
+    flats_beside(flats, rgb).first().copied()
 }
 
 /// What the slots are chosen from: `modes`, the most common colour of each
 /// of the heaviest boxes, heaviest first, with each that is not a flat
-/// colour of the picture and is within [`FLAT_OFF`] of one made that flat
-/// colour, and each colour once.
+/// colour of the picture and is within [`FLAT_OFF`] of one or more made
+/// every flat colour within [`FLAT_OFF`] of it, nearest first, and each
+/// colour once.
 ///
 /// Without this a slot could be a colour of a soft edge and not the flat
 /// colour beside it (issue 301: a green of 258 pixels, `[0, 255, 0]`, read
@@ -269,21 +263,59 @@ fn flat_colour_beside(flats: &[[u8; 3]], rgb: [u8; 3]) -> Option<[u8; 3]> {
 /// then stood for the flat colour alone, within [`FLAT_OFF`], so the flat
 /// colour never became a slot itself, and the decal was laid a few levels
 /// off the colour its file has.
-#[debug_ensures(ret.iter().all(|rgb| flats.contains(rgb) || flat_colour_beside(flats, *rgb).is_none()))]
-#[debug_ensures(ret.len() <= modes.len())]
+///
+/// Every flat colour within [`FLAT_OFF`] of the mode, and not only the
+/// nearest, because the mode of a box can be the candidate that stood for
+/// more than one flat colour of that box. Three browns of a picture,
+/// `[85, 68, 0]`, `[86, 71, 0]` and `[83, 65, 6]`, have as their box's most
+/// common colour `[80, 71, 13]`, of their soft edges, within 0.0176 of all
+/// three. Made the nearest brown alone, `[86, 71, 0]`, it is 0.0205 from
+/// `[83, 65, 6]`, which then has no candidate within [`FLAT_OFF`], and the
+/// picture was refused where `[80, 71, 13]` had been taken as a slot.
+#[debug_ensures(ret.iter().all(|rgb| flats.contains(rgb) || flat_colour_beside(flats, *rgb).is_none()), "a candidate is a flat colour, or beside none")]
+#[debug_ensures(ret.iter().all(|rgb| modes.contains(rgb) || modes.iter().any(|mode| flats_beside(flats, *mode).contains(rgb))), "a candidate is a mode, or a flat colour beside one")]
+#[debug_ensures(modes.iter().all(|mode| {
+    let beside = flats_beside(flats, *mode);
+    if flats.contains(mode) || beside.is_empty() {
+        ret.contains(mode)
+    } else {
+        beside.iter().all(|flat| ret.contains(flat))
+    }
+}), "a mode is a candidate, or every flat colour beside it is")]
+#[debug_ensures(ret.iter().enumerate().all(|(at, rgb)| !ret[..at].contains(rgb)), "each colour once")]
+#[debug_ensures(ret.len() <= modes.len() + flats.len())]
 pub(super) fn candidates_of(modes: &[[u8; 3]], flats: &[[u8; 3]]) -> Vec<[u8; 3]> {
     let mut candidates: Vec<[u8; 3]> = Vec::with_capacity(modes.len());
-    for mode in modes {
-        let candidate = if flats.binary_search(mode).is_ok() {
-            *mode
-        } else {
-            flat_colour_beside(flats, *mode).unwrap_or(*mode)
-        };
+    let mut take = |candidate: [u8; 3]| {
         if !candidates.contains(&candidate) {
             candidates.push(candidate);
         }
+    };
+    for mode in modes {
+        if flats.binary_search(mode).is_ok() {
+            take(*mode);
+            continue;
+        }
+        let beside = flats_beside(flats, *mode);
+        if beside.is_empty() {
+            take(*mode);
+        }
+        beside.into_iter().for_each(&mut take);
     }
     candidates
+}
+
+/// Every flat colour of `flats` within [`FLAT_OFF`] of `rgb` in Oklab,
+/// nearest first, and in their order on a tie.
+fn flats_beside(flats: &[[u8; 3]], rgb: [u8; 3]) -> Vec<[u8; 3]> {
+    let lab = oklab_of_levels(rgb);
+    let mut beside: Vec<([u8; 3], f32)> = flats
+        .iter()
+        .map(|flat| (*flat, distance(lab, oklab_of_levels(*flat))))
+        .filter(|(_, d)| *d <= FLAT_OFF)
+        .collect();
+    beside.sort_by(|a, b| a.1.total_cmp(&b.1));
+    beside.into_iter().map(|(flat, _)| flat).collect()
 }
 
 /// Whether no slot of `slots` is a colour beside a flat colour of

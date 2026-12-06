@@ -8,7 +8,7 @@ use proptest::prelude::*;
 
 use super::decal::{BuiltInPicture, Dab, Picture};
 use super::decal_slots::{
-    FLAT, MAX_SLOTS, MOST_OFF, OFF, SlotInk, Slots, candidates_of, oklab, steady_weights,
+    FLAT, FLAT_OFF, MAX_SLOTS, MOST_OFF, OFF, SlotInk, Slots, candidates_of, oklab, steady_weights,
 };
 use super::field::BARE;
 use super::finish::FinishAmounts;
@@ -456,8 +456,58 @@ fn a_colour_beside_a_flat_colour_is_not_chosen_from() {
     let mut flats = vec![green, white];
     flats.sort_unstable();
     assert_eq!(candidates_of(&modes, &flats), [green, white, [123, 250, 120]]);
-    // With no flat colour, as a photograph has none, every one stays.
+    // With no flat colour every one stays. (A photograph can still have
+    // flat colours, where a channel clips.)
     assert_eq!(candidates_of(&modes, &[]), modes);
+}
+
+/// How far apart two colours are in Oklab.
+fn apart(a: [u8; 3], b: [u8; 3]) -> f32 {
+    let (la, lb) = (oklab(a.map(|c| f32::from(c) / 255.0)), oklab(b.map(|c| f32::from(c) / 255.0)));
+    (0..3).map(|c| (la[c] - lb[c]).powi(2)).sum::<f32>().sqrt()
+}
+
+/// Three browns a few levels apart, as in
+/// [`close_flat_colours_in_one_box_are_slotted`]: the most common colour
+/// of their box, `[80, 71, 13]`, is within [`FLAT_OFF`] of all three, and
+/// all three are candidates in its place, nearest first.
+#[test]
+fn a_colour_beside_several_flat_colours_is_each_of_them() {
+    let browns = [[85, 68, 0], [86, 71, 0], [83, 65, 6]];
+    let mode = [80, 71, 13];
+    for brown in browns {
+        assert!(
+            apart(mode, brown) <= FLAT_OFF,
+            "{brown:?} is {} from the mode",
+            apart(mode, brown)
+        );
+    }
+    assert!(apart(browns[1], browns[2]) > FLAT_OFF);
+    let mut flats = browns.to_vec();
+    flats.sort_unstable();
+    assert_eq!(candidates_of(&[mode], &flats), [browns[1], browns[0], browns[2]]);
+}
+
+/// Ticket A of the review of pull request 303: three browns a few levels
+/// apart, in bands with a teal between. The most common colour of the
+/// browns' box is `[80, 71, 13]`, of their soft edges, within [`FLAT_OFF`]
+/// of all three; `main` took it as the one slot of the three. Made the
+/// nearest brown alone, `[86, 71, 0]`, it was 0.0205 from `[83, 65, 6]`,
+/// which then had no candidate within [`FLAT_OFF`], and the picture was
+/// refused with 0.229 of it off. With every brown a candidate, one of them,
+/// `[85, 68, 0]`, stands for all three.
+#[test]
+fn close_flat_colours_in_one_box_are_slotted() {
+    let colours = [[85, 68, 0], [86, 71, 0], [0, 221, 187], [83, 65, 6]];
+    let picture = bands(&colours, 0.5, 1.0, false);
+    let slots = Slots::read(&picture).unwrap_or_else(|fit| panic!("not slotted: {fit:?}"));
+    for colour in colours {
+        let nearest =
+            slots.colours.iter().map(|slot| apart(*slot, colour)).fold(f32::INFINITY, f32::min);
+        assert!(nearest <= FLAT_OFF, "{colour:?} is {nearest} from the slots {:?}", slots.colours);
+    }
+    // One brown stands for all three, and it is one of them exactly.
+    assert!(slots.colours.iter().all(|slot| colours.contains(slot)), "{:?}", slots.colours);
 }
 
 /// How often `flat_colours_come_back_as_their_slots` fails, counted over

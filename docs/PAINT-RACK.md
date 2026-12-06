@@ -1398,8 +1398,8 @@ then stood for the flat colour alone, being within 0.02 of it, so the flat
 colour never became a slot.
 
 **The mend** (`candidates_of`): a candidate that is not a flat colour of
-the picture and is within 0.02 of one in Oklab is that flat colour (the
-nearest, if there are two), and each colour is a candidate once. So a slot
+the picture and is within 0.02 of one or more in Oklab is every flat colour
+within 0.02 of it, nearest first, and each colour is a candidate once. So a slot
 is a flat colour of the picture exactly, or is beside none, and
 `Slots::read` holds that as a contract. Considered and not built: choosing
 every slot again once all are taken, which mends the score itself and by
@@ -1437,12 +1437,57 @@ after. No change that can be told from the noise. In the dev profile,
 where the contract is live and asks for the steady pixels a second time,
 the roundel took 22.2 ms before and 31.5 after (one run each).
 
+**Every flat colour beside, not the nearest alone** (the second round,
+from the review of pull request 303). The first form of the mend made such
+a candidate only the nearest flat colour, and that refused pictures `main`
+had slotted. Three browns, `[85, 68, 0]`, `[86, 71, 0]` and `[83, 65, 6]`,
+in bands with a teal between, share a box whose most common colour is
+`[80, 71, 13]`, of their soft edges, within 0.0176 of all three; `main`
+took it as the one slot of the three. Made `[86, 71, 0]` alone, the nearest,
+it was 0.0205 from `[83, 65, 6]`, which then had no candidate within 0.02,
+and the picture was refused with 0.229 of it off. Now all three are
+candidates, and `[85, 68, 0]` is the slot that stands for them.
+`close_flat_colours_in_one_box_are_slotted` is that picture and
+`a_colour_beside_several_flat_colours_is_each_of_them` its candidates;
+with the nearest alone taken back, the first is refused and the second
+finds one brown. Counted on the review's 20,000 band pictures of 2 to 5
+colours drawn 1 to 14 levels from one another (a fixed seed, contracts
+live), `main`, the first form and this one:
+
+| | `main` | Nearest alone | Every one beside |
+|---|---|---|---|
+| Refused | 50 | 54 | 45 |
+| Refused where `main` slotted | | 5 | 0 |
+| Flat colours with no slot within 0.02 | 235 | 254 | 210 |
+| Flat colours exactly a slot | 28,514 | 35,163 | 35,072 |
+
+In 64 of the 20,000 fewer flat colours are exactly a slot than on `main`,
+and in none of them is one further than 0.02 from a slot: flat colours
+within 0.02 of one another (four pinks, say) are stood for by fewer slots,
+each one of them exactly. Of the review's 752 other pictures (photographs,
+gradients, lettering, shading, grain and random bands) 4 are read
+otherwise than on `main`, as with the first form, and none is refused
+where it was slotted or slotted where it was refused. Over the 20,000 the
+candidates are 11.89 a picture against 11.73, and at most 2 more than the
+boxes they come from. Tried and dropped:
+offering the flat colours beside a box's most common colour when it is
+flat itself as well. It refused 37 of the 20,000, but in 4 of the review's
+60 pictures of a flat colour with cell shading it read the near-black
+`[15, 15, 18]` as `[11, 11, 13]`, one slot of its shading, where `main`
+and this form have it exactly. `how_often_flat_colours_come_back`: 0 of
+9,600. The roundel of 1,024 square, in the dev profile with contracts
+live, took 41.9 to 42.9 ms over three runs against `main`'s 31.5 to 33.8
+in the same runs (the review's `probe_cost`, load average 4.8), as the
+first form did when the review timed it. Release was not retaken.
+
 **Not done.** A colour that is not flat (a stripe one or two pixels wide
 between soft edges) is not promised a slot: it may be stood for by a mix
 of two others, as it was before. No test says what such a picture is read
 as. A flat colour that is not the most common of its box, or whose box is
-not among the 48 heaviest, is still not a candidate unless a candidate is
-beside it.
+not among the 48 heaviest, is a candidate only when the most common colour
+of one of those boxes is not flat and is within 0.02 of it. Otherwise it is
+stood for only by a slot chosen for other colours that lies within 0.02 of
+it, and where none does the picture is refused (45 of the 20,000 above).
 
 ## 7. One-click coats
 
