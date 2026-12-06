@@ -157,6 +157,14 @@ impl Hani {
         let rail = self.rail_lit();
         let expanded = self.expanded;
         let insert = self.inserts.what;
+        // The picture in hand and whether it is across the tip are the
+        // brushes' of the workspace being left, where the one being opened
+        // has brushes of another kind: kept now, before the rail takes its
+        // tool up, and changed over after it has. See
+        // `app/picture_in_hand.rs`.
+        let entered = super::picture_in_hand::Bench::of(to);
+        let in_hand =
+            (super::picture_in_hand::Bench::of(from) != entered).then(|| self.studio.in_hand());
         let leaving = &mut self.desk.memory[from as usize];
         leaving.rail = Some(rail);
         leaving.expanded = expanded;
@@ -182,6 +190,9 @@ impl Hani {
             .filter(|rail| to.tools().contains(rail))
             .unwrap_or(to.first_tool());
         tasks.push(self.rail_chosen_in(tool));
+        if let Some(left) = in_hand {
+            self.studio.bench_changed(left, entered);
+        }
         self.status = format!("{} workspace", to.label());
         // The shape read ahead of the first stamp. See
         // `app/shape_reading.rs`.

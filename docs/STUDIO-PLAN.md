@@ -88,6 +88,7 @@ was built and what was measured.
 | A sampler that keeps its brick | **Done**, 2026-11-30, issue 54 (part of #62). Taken on at the maintainer's word: "Maybe we need to take on some of the perf tickets then." Measured in [`PERFORMANCE.md`](PERFORMANCE.md), "A sampler that keeps its brick" | The ring under the pointer, the pick, a body lent as an insert shape, a displacement stamp and the heights it is draped on read the field through a `Sampler` (`hani_core` `volume/sampler.rs`) that keeps the brick it last found: a read in it looks nothing up, where `sample_world` looked up eight bricks a read and `gradient_world` forty-eight. The same answers to the bit (a property test against `sample_world`, `gradient_world` and their `_before` forms, and every instrument's sum unchanged). A read is four times faster and a gradient four and a half; the ring a third of what it was (0.7 to 2 ms a ring on a 30 mm figure at 0.1 mm to 0.33 to 0.68); a pick a half to a third; a lent body set down hard one and a half to three times faster, a displacement stamp one and a half to four and a half. The import did not move by more than the machine did. Not done: a sampler kept a thread for `Lent` and `Draped` (they make one a read), the lent body copied dense for a drag, the other callers of `sample_world`; not seen on a screen, nothing looks different |
 | Ghost cells and the brush ring | **Done**, 2026-11-30, part of issue 240. Found by the maintainer: the sponge's preview "finding "ghost" cells in the octree that are apparently occupied for sampling, but produce no geometry", "missing squares which should be hit", and "the brush cursor doesn't always project to the surface"; and by the lead on a screen, the squares overlapping in zigzag rows with gaps between them on the untouched ball and standing off the horns like scales | The drybrush's and sponge's catch preview is the drawn surface itself: the mesher's own triangles under the ring, from the mesher a brick at a time, tinted by what one dab at the pointer would leave the mesh showing at each corner, falloff and opacity in. No ghost, no hole and no gap by construction, on any field and at any tilt. A fill reaches what is joined to where it was poured by drawn surface, and no longer walks across a soft join's gap (a voxel that is a corner of a cell the mesher draws through is never taken for a ghost), and on a true distance paints what is drawn exactly as it did (plates half a voxel thick, small balls, wedges and cone tips included), leaving bare only ghosts, which are drawn nowhere; on a sheet thinner than a voxel, drawn with holes, it stops at a hole wider than a voxel or so, where main's ran on. The ring is always the brush's size: on the surface where there is surface under it, and fainter and dashed on its own flat circle where there is none, with no spikes. Measured against the mesh the viewport is sent, in [`PAINT-RACK.md`](PAINT-RACK.md) ("Ghosts, holes and the ring"), with which operations leave ghosts (the soft join, Inflate) and holes (Draw, Clay, Inflate, Move, Flatten at small brushes), what the old drawing got wrong case by case, and what each reader of the surface does with them. Not done: the operations themselves are not changed (the soft join is another piece of issue 240, and the engine's redistance is for the whole body and not a stroke's region); the stamps still ask a voxel beside the surface at its step down the gradient where that step lands off it; at 0.25 mm a voxel and a 2 mm brush the preview costs 0.06 to 0.11 ms more than the squares did (0.35 to 0.40 ms, measured); the preview meshes the active body and not a folder's drawn result or a mirror's twin (as the squares did); a large brush on a fine model still costs about a tenth of a second a move on the window's thread (49 ms against main's 104 at 0.1 mm and 10 mm, the reviewer's measure), less than main's; judged on pictures rendered offscreen and not in the running application |
 | Maps held at their largest, and a map's own body without its plate | **Done**, 2026-12-04, issue 278 and the first two parts of issue 277 (its foot, mesh models dragged large, is open). Found by the maintainer: "If I do it with the stud or horn it crashes", "if I draw out the rivet too large on the sculpt insert brush it doesn't crash but disappears instead", and "Displacement brushes look nice until released, then the brush and some kind of square base is inserted as well." Section 18, "Mended, 2026-12-04". Not seen on a screen | A displacement map dragged out past what its stamp can copy stays at the largest that can be set down, in every mirror, found from the map in hand on the surface under it, and the status line says *At its largest*; it took the application down. With symmetry on, the stamps of every mirror together are held to what one may be (half the size across with three mirrors or eight copies), so that a move is not seconds. A picture stamp does the same, and each stamp of a row of them; it was taken away. In Transform, where an insert is a body of its own, a map released is what it added to the body it was dragged on, with a root of a voxel and a half and no plate, and with Ctrl or Alt what it took out, as the cutter (`hani_core`, `solid/lifted.rs`). Not done: what a map lowers is not in an added body, and what it raises is not in a cutter; a move of a map at its largest is a third of a second, and up to twice that with sixteen stamps ([`PERFORMANCE.md`](PERFORMANCE.md)); what fits is read at 25 by 25 points, so over a narrow hole the size held can jump; a map is still stamped in Sculpt and not placed as the other inserts are |
+| A picture each, and no stamp in Paint | **Done**, 2026-12-05, issues 275 and 265. Found by the maintainer: "a bitmap picked for a sculpt brush is kept for a paint brush. They should be separate". Section 6.3, "Mended, 2026-12-05 (issues 275 and 265)". Not seen on a screen | The picture a brush presses as a stamp or lays across its tip, and whether it is across the tip, are Sculpt's own and Paint's own (`app/picture_in_hand.rs`): picking one in either leaves the other's as it was, and a brush with a picture across its tip is found so after a visit to Paint. *Stamp* is Sculpt's: Paint's STROKE does not offer it, and the paint brush never presses one, where with Stamp on a drag pressed the picture into the model under every paint tool. Not done: the mask put down in Paint can leave Sculpt's brush in hand, which sculpts there |
 | Performance | **Under way**, since 2026-11-24. Not a milestone of this plan: its tickets, its measurements and what each change did are in [`PERFORMANCE.md`](PERFORMANCE.md) | Two lines of phase timings behind the Info toggle, and a stroke that can be recorded and replayed for a table of what it cost |
 
 On numbers: every figure is either **sourced** (a `file:line` in this
@@ -739,6 +740,103 @@ Not done:
 - A right press, or a body added, with a stroke's button down leaves the
   stroke open with no undo entry: on `main`, for Draw as for a row.
 - Not seen on a screen.
+
+#### Mended, 2026-12-05 (issues 275 and 265): a picture each, and no stamp in Paint
+
+The maintainer, on 2026-12-04: "a bitmap picked for a sculpt brush is kept
+for a paint brush. They should be separate". And issue 265, read from the
+code on 2026-11-30 and not seen: in Paint, a stroke with Stamp on would
+sculpt the model.
+
+**What was wrong**, traced and then driven by the application's messages
+on `e3a8520` before anything was changed:
+
+- There was one picture in hand for the whole application, one toggle for
+  laying it across the tip and one for Stamp, whichever workspace was
+  open. Paint's STROKE section showed *Stamp* and, under it, the picker
+  with Sculpt's picture lit. A picture picked there was Sculpt's after.
+- **No paint tool has a use for any of it.** Every touch of the paint
+  brush is reached through `Hani::sculpt_to`, which asked whether Stamp
+  was on before it asked which brush was in hand. With Stamp on in Paint,
+  a drag under each of the eight touches (Loaded, Wash, Contrast,
+  Drybrush, Sponge, Fill, Airbrush, Decal) changed the field and laid no
+  paint. None of them reads the picture or the tip toggle otherwise: a
+  decal's picture is its own.
+- The rail turns Stamp off on the way into Paint (the paint brush is
+  taken up as a classic brush is), so Stamp was on in Paint when it was
+  turned on there, or when the rail had nothing to take up.
+
+**What is whose now** (`app/picture_in_hand.rs`):
+
+- **The picture in hand, its name, and whether it is across the tip** are
+  held once for the brushes that shape the model and once for the ones
+  that paint it. Sculpt, Transform and Print are the one (Transform's
+  palette is Sculpt's, and Print shows none of this); Paint is the other.
+  Each starts as the application does: the rivet, and not across the tip.
+- **Whatever picks a picture picks it for the workspace that is open**:
+  the picker, a brush kept with one (`stamp:<name>`, `tip:<name>`), a
+  file taken in. A file is asked for through a dialog, and the window may
+  be in the other workspace by the time it is read: it goes to the one
+  that asked.
+- **They change over after the rail has taken its tool up**, and are
+  kept before it has. The rail's way back to Sculpt takes the palette's
+  brush up again, which sets the picture and the tip as that brush has
+  them, and on the way out it asks which of the palette's brushes is in
+  hand, of the picture in hand among the rest. With the order turned
+  round, to see what the tests held, a stamp with the star picked came
+  back with the rivet, and a brush with a picture across its tip came
+  back with none.
+- **Stamp is the shaping brushes'.** Paint's STROKE does not offer it (it
+  has *Lazy* and *Size from pressure*), a message for it there is passed
+  over, and no drag in Paint asks about it, whatever it was left at in
+  Sculpt. The status line's prompt for a stamp is not shown in Paint.
+- **Lazy, size from pressure and the falloff** are the one setting in
+  every workspace, as they were.
+- **A row with stamps owed** reads the picture as each stamp is laid. A
+  change of workspace, or another picture picked, is a message, and every
+  message but the frame and the pointer has everything owed laid first
+  (`app/rows.rs`): the row is whole, from the picture it was begun with.
+
+Nothing of this was kept in a file between runs and nothing is now: no
+new setting, so no new control. A brush's own picture is in the brush's
+file, as before.
+
+Held by tests through the messages and the pointer
+(`app/picture_in_hand/tests.rs`), each run with its mend out and
+failing: a picture picked in either workspace against the other's, by
+name and by what it is; the tip toggle and the stroke it makes after a
+visit to Paint; Transform and Print with Sculpt's; a kept brush chosen
+in each; a file read in the workspace that did not ask; Stamp's message
+in Paint; a drag under each of the eight touches with Stamp on; and a
+change of workspace with stamps owed.
+
+Not done:
+
+- **In Paint, the mask put down can leave Sculpt's brush in hand.** Paint
+  remembers the mask as its tool; come back to with the mask up, the
+  brush under it is still Sculpt's, and the Mask button puts the mask
+  down onto it: a drag then sculpts, in Paint. On `e3a8520`, by a probe
+  through the messages (*Rivets* in Sculpt; Paint; Mask; Sculpt; Paint;
+  Mask: the rail's Brush lit, *Rivets* in hand, and a drag changed the
+  field). Here that drag is a stroke of the brush and not a stamp, which
+  is no better. Read from the code and not driven: the same the other
+  way round leaves the paint brush in hand in Sculpt. Paint and Sculpt
+  are not held to their own tools the way Transform and Print are
+  (`Hani::keep_to_the_mode`).
+- **A brush changed from the palette's and left for Paint comes back as
+  the palette's brush** in everything but its picture and its tip. So
+  *Stamp* turned on by its toggle, and not by a kept brush that is a
+  stamp, is off after a visit to Paint (a probe on `e3a8520`; by the code
+  the same here, with the picture picked for it still in hand). Read from
+  the code: amounts of its own, one layer, dabs and the lead go the same
+  way.
+- Paint's own picture has no control in Paint, since no paint tool takes
+  one: it is what a paint brush with a picture across its tip would use.
+- Not seen on a screen. To look for: STROKE in Paint with no *Stamp* and
+  no gap where it was; a brush with a picture of your choosing across its
+  tip still so, with that picture lit, after a visit to Paint; *Scales*
+  still *Scales* after one; and a drag in Paint laying paint with
+  *Rivets* left in hand in Sculpt.
 
 #### Built, 2026-11-23 (S3.3): presets
 

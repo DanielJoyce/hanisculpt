@@ -695,7 +695,9 @@ true of it too, and what it adds is this.
   stroke (rivets, stitches, scales), a *Lazy* stroke for long clean
   lines, and *Size from pressure*. A stamp dragged out past the largest
   it can be pressed at stays at its largest, and so does each stamp of
-  a row laid with a brush larger than that.
+  a row laid with a brush larger than that. *Stamp* is Sculpt's: the
+  paint brush never presses one. The picture in hand, for the stamp or
+  across a brush's tip, is Sculpt's own, and Paint has its own.
 - **Sizes on the screen.** A scale bar in the corner of the viewport, in
   round millimetres, that follows the zoom as a map's does, and
   *Measure*: click two points on the model and read the distance between

@@ -527,8 +527,11 @@ impl Hani {
             return;
         }
         // A stamp is a gesture of its own and not a stroke of any brush.
-        // See `app/studio.rs`.
-        if self.studio.stamping() {
+        // See `app/studio.rs`. Never in Paint, whatever Stamp was left at
+        // in Sculpt: every touch of the paint brush is reached from here,
+        // and with Stamp on each of them pressed the picture into the model
+        // (issue 265). See `app/picture_in_hand.rs`.
+        if self.stamping() {
             self.stamp_to(pixel, direction, start);
             return;
         }

@@ -67,6 +67,7 @@ use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Element, Length, Task};
 
 use super::Hani;
+use super::picture_in_hand::{Bench, InHand};
 use super::presets::{Place, Preset, Presets, StampOf};
 use crate::message::{LoadedStamp, Message, ModelsMessage, StudioMessage};
 use crate::theme;
@@ -135,7 +136,8 @@ pub(super) struct StudioState {
     pub plateau: f32,
     /// Whether the panel shows what the brush is made of.
     pub open: bool,
-    /// The picture in hand is laid across the tip of the brush.
+    /// The picture in hand is laid across the tip of the brush. The open
+    /// workspace's own, as the picture is: see `app/picture_in_hand.rs`.
     pub tip_on: bool,
     /// Where the palette is up at the pointer, in pixels of the viewport,
     /// or nothing when it is put away.
@@ -157,7 +159,9 @@ pub(super) struct StudioState {
     anchor: Vec2,
     /// Whether a drag on the model presses the stamp in.
     pub stamp_on: bool,
-    /// The stamp image, and what to call it.
+    /// The stamp image, and what to call it: the picture in hand of the
+    /// open workspace's brushes. Paint has its own and Sculpt its own. See
+    /// `app/picture_in_hand.rs`.
     pub alpha: Arc<Alpha>,
     pub alpha_name: String,
     /// The built-in the image is, or `None` for one read from a file.
@@ -166,6 +170,11 @@ pub(super) struct StudioState {
     /// See `app/brush_pictures.rs`.
     pub own: Vec<super::MapName>,
     pub own_in_hand: Option<super::MapName>,
+    /// What the brushes of the bench that is not open have in hand, kept
+    /// for when it is. See `app/picture_in_hand.rs`.
+    pub(super) other: InHand,
+    /// Which bench asked for the picture file a dialog is up for.
+    pub(super) asked: Option<Bench>,
     /// How tall the stamp is, as a share of half its width.
     pub stamp_height: f32,
     /// The stamp being placed, and where the press that began it landed:
@@ -212,6 +221,8 @@ impl Default for StudioState {
             built_in: Some(BuiltIn::Rivet),
             own: Vec::new(),
             own_in_hand: None,
+            other: InHand::default(),
+            asked: None,
             stamp_height: 0.35,
             gesture: StampGesture::new(),
             press: None,
@@ -260,11 +271,6 @@ impl StudioState {
         Brush { radius: brush.radius * share, ..brush }
     }
 
-    /// Whether a drag on the model is a stamp and not a stroke.
-    pub(super) fn stamping(&self) -> bool {
-        self.stamp_on
-    }
-
     /// Keep what the stamps' copies of the field cost, for a timing. See
     /// `what_a_row_of_stamps_costs` in `app/replay.rs`.
     #[cfg(test)]
@@ -301,6 +307,14 @@ impl StudioState {
     pub(super) fn profile(&self, falloff: FalloffCurve) -> Profile {
         let shape = if self.round { Shape::Round } else { Shape::of(falloff) };
         Profile { shape, plateau: self.plateau }
+    }
+
+    /// List `name` with the user's own pictures, if it is not listed.
+    pub(super) fn list_own(&mut self, name: super::MapName) {
+        if !self.own.contains(&name) {
+            self.own.push(name);
+            self.own.sort_by_key(|name| name.as_str().to_lowercase());
+        }
     }
 
     /// Apply a change, and say what the status line should, if anything.
@@ -370,11 +384,8 @@ impl StudioState {
                 // Kept, and so listed with the user's own. See
                 // `app/brush_pictures.rs`.
                 self.own_in_hand = loaded.own;
-                if let Some(name) = loaded.own
-                    && !self.own.contains(&name)
-                {
-                    self.own.push(name);
-                    self.own.sort_by_key(|name| name.as_str().to_lowercase());
+                if let Some(name) = loaded.own {
+                    self.list_own(name);
                 }
                 return Some(format!("stamp image: {}", self.alpha_name));
             }
@@ -456,6 +467,11 @@ fn clamped(value: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
 
 impl Hani {
     pub(super) fn studio_changed(&mut self, message: StudioMessage) -> Task<Message> {
+        // What of it is a workspace's own: Stamp, which Paint has none of,
+        // and whose a picture file is. See `app/picture_in_hand.rs`.
+        if self.bench_takes(&message) {
+            return Task::none();
+        }
         if message == StudioMessage::StampImageRequested {
             // Read and kept among the user's own. See
             // `app/brush_pictures.rs`.
@@ -899,7 +915,7 @@ impl Hani {
     fn lays_a_layer(&self) -> bool {
         let brush = self.effective_brush();
         !self.studio.build_up
-            && !self.studio.stamping()
+            && !self.stamping()
             && brush.kind == self.brush.kind
             && (self.studio.custom.is_some() || Actions::of(brush.kind).is_some())
     }
@@ -979,7 +995,7 @@ impl Hani {
     /// which is a line whatever is in hand.
     pub(super) fn stroke_spacing(&self) -> f32 {
         let brush = self.effective_brush();
-        if brush.kind == self.brush.kind && self.studio.dabs > 0.0 && !self.studio.stamping() {
+        if brush.kind == self.brush.kind && self.studio.dabs > 0.0 && !self.stamping() {
             brush.radius * 2.0 * self.studio.dabs
         } else {
             brush.spacing(self.doc.voxel_size())
@@ -1001,7 +1017,7 @@ impl Hani {
         if let Some(adding) = self.adding_name() {
             return adding;
         }
-        if self.studio.stamping() {
+        if self.stamping() {
             return "STAMP".to_string();
         }
         // A brush on the field that is none of the palette's is not the
@@ -1621,7 +1637,7 @@ impl Hani {
         // brush as it came.
         let made_of = self.studio.custom.or_else(|| Actions::of(self.brush.kind));
         let mut settings = column![].spacing(theme::S2);
-        if let Some(actions) = made_of.filter(|_| !self.studio.stamp_on) {
+        if let Some(actions) = made_of.filter(|_| !self.stamping()) {
             // A picture across the tip: the one in hand, which is the one
             // the stamp presses.
             let tipped = self.studio.tip_on;
@@ -1677,13 +1693,14 @@ impl Hani {
     }
 
     /// What a drag does with the stamp in hand, for the status bar. See
-    /// `app/cards.rs`.
+    /// `app/cards.rs`. Nothing in Paint, where no drag is a stamp
+    /// (`Hani::stamping`).
     pub(super) fn stamp_prompt(&self) -> Option<&'static str> {
         // A stamp dragged out past the largest it can be pressed at, while
         // the drag that holds it there is on: not after it, and not under
         // a drag that turns the view. See `stamp_to`.
         let stamping = matches!(self.drag.map(|drag| drag.kind), Some(super::DragKind::Sculpt(_)));
-        if self.studio.stamp_on && self.studio.held && stamping {
+        if self.stamping() && self.studio.held && stamping {
             // A row's stamps are the brush's size, and no drag makes them
             // smaller.
             return Some(if self.studio.stamp_along > 0.0 {
@@ -1692,7 +1709,7 @@ impl Hani {
                 super::adding::AT_ITS_LARGEST
             });
         }
-        self.studio.stamp_on.then_some(if self.studio.stamp_along > 0.0 {
+        self.stamping().then_some(if self.studio.stamp_along > 0.0 {
             "Drag to lay a row, each the brush's size"
         } else {
             "Press where it goes, drag to size and turn it"
@@ -1700,9 +1717,13 @@ impl Hani {
     }
 
     /// How the brush is led: the STROKE section.
+    ///
+    /// Stamp, and all that is under it, where the brushes shape the model:
+    /// in Paint the section is the lead and the size from pressure, which
+    /// the paint brush has too. See `app/picture_in_hand.rs`.
     pub(super) fn stroke_panel(&self) -> Element<'_, Message> {
         let changed = |message: StudioMessage| Message::Studio(message);
-        let stamping = self.studio.stamp_on;
+        let stamping = self.stamping();
         let mut stamp = column![crate::ui::tip(
             crate::ui::toggle("Stamp", stamping, changed(StudioMessage::StampToggled(!stamping)),),
             "Press the brush in once, sized and turned by the drag"
@@ -1752,33 +1773,36 @@ impl Hani {
                 );
             }
         }
-        column![
-            stamp,
-            crate::ui::number(
-                &self.drafts,
-                "studio.lazy",
-                "Lazy",
-                self.studio.lazy_px,
-                LAZY_RANGE,
-                move |pixels| changed(StudioMessage::LazyChanged(pixels)),
+        let mut panel = column![].spacing(theme::S2);
+        if self.offers_stamp() {
+            panel = panel.push(stamp);
+        }
+        panel
+            .push(
+                crate::ui::number(
+                    &self.drafts,
+                    "studio.lazy",
+                    "Lazy",
+                    self.studio.lazy_px,
+                    LAZY_RANGE,
+                    move |pixels| changed(StudioMessage::LazyChanged(pixels)),
+                )
+                .step(1.0)
+                .shown(if self.studio.lazy_px > 0.0 {
+                    format!("{:.0} px", self.studio.lazy_px)
+                } else {
+                    "off".to_string()
+                }),
             )
-            .step(1.0)
-            .shown(if self.studio.lazy_px > 0.0 {
-                format!("{:.0} px", self.studio.lazy_px)
-            } else {
-                "off".to_string()
-            }),
-            crate::ui::number(
+            .push(crate::ui::number(
                 &self.drafts,
                 "studio.size_from_pressure",
                 "Size from pressure",
                 self.studio.size_from_pressure,
                 SIZE_RANGE,
                 move |share| changed(StudioMessage::SizeFromPressureChanged(share)),
-            ),
-        ]
-        .spacing(theme::S2)
-        .into()
+            ))
+            .into()
     }
 }
 
@@ -2399,13 +2423,13 @@ mod tests {
         let set = |app: &mut Hani, message| update(app, Message::Studio(message));
         set(&mut app, StudioMessage::ActionsChosen(Actions::CREASE));
         set(&mut app, StudioMessage::StampToggled(true));
-        assert!(app.studio.stamping() && app.studio.custom.is_none(), "the stamp kept the crease");
+        assert!(app.stamping() && app.studio.custom.is_none(), "the stamp kept the crease");
         assert!(app.status.contains("stamp"), "{}", app.status);
         set(&mut app, StudioMessage::ActionsChosen(Actions::CREASE));
-        assert!(!app.studio.stamping() && app.studio.custom == Some(Actions::CREASE));
+        assert!(!app.stamping() && app.studio.custom == Some(Actions::CREASE));
         set(&mut app, StudioMessage::StampToggled(true));
         update(&mut app, Message::BrushKindChanged(BrushKind::Smooth));
-        assert!(!app.studio.stamping(), "choosing a classic brush left the stamp up");
+        assert!(!app.stamping(), "choosing a classic brush left the stamp up");
         assert_eq!(app.live_brush_name(), "SMOOTH");
         // Toggled off by its own button, a stroke is a stroke again.
         set(&mut app, StudioMessage::StampToggled(true));

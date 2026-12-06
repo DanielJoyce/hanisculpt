@@ -134,6 +134,8 @@ mod redraw;
 mod rows;
 // The timer what is kept for later waits on. See `app/clock.rs`.
 mod clock;
+// The picture in hand, a workspace's own. See `app/picture_in_hand.rs`.
+mod picture_in_hand;
 mod studio;
 mod swatch;
 mod workbench;

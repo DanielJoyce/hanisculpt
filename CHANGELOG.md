@@ -23,6 +23,19 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: a drag in Paint with Stamp on changed the model, and a sculpting brush's picture showed in Paint
+
+In Paint, the STROKE section offered *Stamp*, with the picture picked for a
+sculpting brush under it, and with Stamp on a drag pressed that picture into
+the model and laid no paint, with every paint tool. Stamp is now in Sculpt
+only: the paint brush never presses a stamp, and STROKE in Paint has *Lazy*
+and *Size from pressure*.
+
+The picture picked for a sculpting brush, to stamp or to lay across its
+tip, is now Sculpt's own, and nothing done in Paint changes it. A brush
+with a picture across its tip, left for Paint and come back to, still has it
+across its tip; the tip used to come back off.
+
 ### Fixed: displacement brushes dragged large, and the square base under one set down as a part
 
 A Stud, a Horn or any other displacement brush dragged out very large closed

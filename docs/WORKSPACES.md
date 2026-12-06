@@ -418,6 +418,19 @@ whatever it was kept as, and its test says so.
 Not done in R1: the paint rack (to be designed); dragging rows of the
 bodies list is not limited to Transform, only its verb row is.
 
+**The picture in hand is a workspace's own, and Stamp is not Paint's**
+(2026-12-05, issues 275 and 265; `app/picture_in_hand.rs`). The picture
+a brush presses as a stamp or lays across its tip, its name, and whether
+it is across the tip are held once for the brushes that shape the model
+(Sculpt, Transform and Print) and once for Paint's, each starting with
+the rivet and not across the tip. They change over as the workspace
+does, after the rail has taken its tool up. Stamp is the shaping
+brushes': Paint's STROKE does not offer it, a message for it there is
+passed over, and no drag in Paint is a stamp. Lazy, size from pressure
+and the falloff are the one setting in every workspace, as they were.
+None of it is kept in a file. `STUDIO-PLAN.md`, section 6.3, "Mended,
+2026-12-05 (issues 275 and 265)".
+
 ## R2: the keys 1 to 8 are the user's (2026-11-25)
 
 `app/keys.rs`. Right click a tile of Sculpt's or Transform's palette and
