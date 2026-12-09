@@ -483,43 +483,57 @@ fn the_lights_are_kept_by_the_timer_once_still() {
 }
 
 /// Rows of Preferences lit by presses of the puck go out by the timer,
-/// each when its own time comes: of two lit 400 ms apart, the first went
-/// out 400 ms late before the review of pull request 259, with the second.
+/// each when its own time comes and not with the other: of two lit 400 ms
+/// apart, the first went out 400 ms late before the review of pull request
+/// 259, with the second.
+///
+/// The presses' times are set here, as the crash net's test sets its own:
+/// the row to go out next a moment off, the other ten minutes off. Before,
+/// they were 400 ms apart by the wall clock, and the test asked that each
+/// row went out within 250 ms of its time (issue 288).
 #[test]
 fn each_lit_row_goes_out_by_the_timer_when_its_time_comes() {
     let lit = super::super::BUTTON_LIT;
+    // How far off the next row's time is set: what the few lines between
+    // setting it and the timer taking it up may take, and the least the
+    // test waits for each ring.
+    let moment = Duration::from_millis(300);
+    // A bound on liveness only: how long a ring may take once due.
+    let liveness = Duration::from_secs(2);
     let mut app = quiet();
     update(&mut app, Message::PreferencesOpened);
     settle(&mut app);
     app.spacemouse.simulate_press(0);
-    update(&mut app, Message::Frame);
-    let first = Instant::now();
-    settle(&mut app);
-    std::thread::sleep(Duration::from_millis(400));
     app.spacemouse.simulate_press(1);
     update(&mut app, Message::Frame);
-    let second = Instant::now();
     settle(&mut app);
     assert!(app.puck_button_lit(0) && app.puck_button_lit(1), "the presses lit no rows");
     assert!(!asks_for_frames(&app), "lit rows asked for frames");
-    for (row, pressed) in [(0, first), (1, second)] {
-        let due = app.next_due().expect("a lit row set no timer");
-        assert!(due <= pressed + lit, "row {row} is set to go out late");
+    // Row 0 goes out a moment from now; row 1, as if pressed ten minutes
+    // on, in ten minutes.
+    let now = Instant::now();
+    app.puck_pressed[0] = Some(now + moment - lit);
+    app.puck_pressed[1] = Some(now + Duration::from_secs(600) - lit);
+    for row in [0, 1] {
+        let out = app.puck_pressed[row].expect("a row pressed") + lit;
+        assert_eq!(app.next_due(), Some(out), "row {row} is not set to go out at its time");
         let mut streams = begun(&app);
-        assert!(woken_within(&mut streams, Duration::from_secs(2)), "the timer never rang");
+        assert!(woken_within(&mut streams, moment + liveness), "the timer never rang");
         drop(streams);
         update(&mut app, Message::Wake);
-        let out = Instant::now();
         assert!(!app.puck_button_lit(row), "row {row} is still lit");
-        assert!(
-            out.duration_since(pressed) < lit + Duration::from_millis(250),
-            "row {row} went out {:?} after it was lit",
-            out.duration_since(pressed)
-        );
+        settle(&mut app);
         if row == 0 {
             assert!(app.puck_button_lit(1), "the second row went out with the first");
+            let later = app.puck_pressed[1].expect("a row pressed") + lit;
+            assert_eq!(
+                app.next_due(),
+                Some(later),
+                "the second row is not set to go out at its time"
+            );
+            // Its ten minutes gone by: a moment off.
+            app.puck_pressed[1] = Some(Instant::now() + moment - lit);
         }
-        settle(&mut app);
     }
     assert_eq!(app.next_due(), None);
 }
