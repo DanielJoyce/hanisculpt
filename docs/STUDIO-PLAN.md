@@ -4630,11 +4630,14 @@ reading the bricks the stroke wrote and nothing else:
   fringe of specks.
 * **No speck.** A piece is kept only if somewhere the map raised the
   surface by more than a voxel: it holds a voxel where the two fields
-  differ by more than one. With that taken out the Shingle, 64 voxels
+  differ by more than one, or one beside the surface where the surface
+  now crosses an edge out of it more than a voxel off the surface
+  before. With that taken out the Shingle, 64 voxels
   across on the tests' ball, is five pieces, four of them specks. (The
   rule was at first a voxel that had been outside the body and was more
   than a voxel inside it, which the review of pull request 280 found
-  dropping whole reliefs under two voxels high: "Round two" below.)
+  dropping whole reliefs under two voxels high: "Round two" below. The
+  reading at the surface is issue 306, after "Round two".)
 * With the invert key (the map turned inside out, digging what it
   raised) the body is what the map TOOK, the same construction with
   both fields read inside out: the cutter that makes the change when
@@ -4752,6 +4755,28 @@ not right, and each is mended with a test that fails without it.
    with it, and the status line says *At its largest: a smaller brush
    lays smaller stamps* while it is laid. How a row is paced and what
    it costs are untouched (issue 279).
+
+**Issue 306, 2026-12-09: a bump a voxel high, dropped.** The property
+test failed once in CI: one low bump leaning far over, 1.05 voxels from
+the union where one is allowed. The measure was right (the nearest point
+of the union from the worst point, by 20,000 ways and by a grid a
+fiftieth of a voxel fine, is 1.0546 and at most 1.0560 away, where
+`apart` said 1.0546), and the point is the bump's top: the body lifted
+was empty. Under a stamp the field now is not a distance, and under that
+top it fell 0.76 over the first voxel down, so the two fields differed
+by 1.05 at the surface and by 0.98 at the most at any voxel under it,
+and nothing stood proud. A voxel now stands proud also where the surface
+crosses an edge out of it more than a voxel off the surface before, the
+field before read at the crossing: 1.06 there, 0.75 for a film three
+quarters of a voxel high, and the plateau's own height on a flat face
+wherever it lies. The bump is then one piece of 99 voxels, 0.52 of a
+voxel from what the drag showed
+(`a_relief_that_rises_a_voxel_between_voxels_is_kept`). The surface
+alone was tried first and dropped: in its first hundred draws the
+property test found a map turned inside out whose field is steeper than
+a distance, and a piece it then dropped held a voxel more than a voxel
+inside the body shown that had been outside it. Both readings are kept,
+and both seeds are committed. `MOST_APART` is still one voxel.
 
 **Not done:**
 

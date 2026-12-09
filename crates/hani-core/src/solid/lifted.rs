@@ -64,13 +64,12 @@
 //! A map with a grain to it raises a great many places by a fraction of a
 //! voxel, each of which would be a crumb of its own. A piece is kept only
 //! if somewhere it **stands proud**: it holds a voxel at which the stroke
-//! raised the surface by more than a voxel, which is to say the two fields
-//! differ there by more than [`PROUD`]. The pieces are found by going from
-//! each such voxel through its neighbours that are inside
-//! ([`keep_what_stands_proud`]). So every piece of the result is one the
-//! map raised by more than a voxel somewhere, and a relief that nowhere
-//! raises the surface by a voxel leaves nothing at all: a body with no
-//! brick in it.
+//! raised the surface by more than a voxel, read either of the two ways
+//! [`PROUD`] says. The pieces are found by going from each such voxel
+//! through its neighbours that are inside ([`keep_what_stands_proud`]). So
+//! every piece of the result is one the map raised by more than a voxel
+//! somewhere, and a relief that nowhere raises the surface by a voxel
+//! leaves nothing at all: a body with no brick in it.
 //!
 //! **By how far the surface rose, and not by how deep a voxel came to
 //! be.** The rule was at first a voxel that had been outside the body and
@@ -158,6 +157,24 @@ pub const DIFFERS: f32 = 0.5;
 /// in it. The difference of the two fields at a voxel is how far the
 /// surface moved there, wherever the voxel lies; the review tried this
 /// rule and it kept every one of its thirty flat faces.
+///
+/// **And read at the surface as well as under it** (issue 306). The
+/// difference of the two fields is how far the surface moved only where
+/// both are distances, and under a stamp the field now is not: under the
+/// top of a low bump leaning far over, 1.05 voxels off a ball, it fell by
+/// 0.76 over the first voxel down, so the two differed by 1.05 at the
+/// surface and by no more than 0.98 at any voxel under it, and the bump
+/// was dropped (measured by hand on the draw that
+/// `a_relief_that_rises_a_voxel_between_voxels_is_kept` lifts).
+/// Where the surface now crosses the edge between a voxel inside it and a
+/// neighbour across a face, the field now is nought and the field before
+/// is a distance from the surface before: that is how far the surface
+/// rose, and it read 1.06 there, and for a film 0.75 of a voxel high, 0.75.
+/// So a voxel stands proud if the fields differ by more than this at it,
+/// or at a crossing on an edge out of it. Neither alone will do: the
+/// property test found a map turned inside out where the field now is
+/// steeper than a distance, and a voxel more than a voxel inside the body
+/// now that had been outside it, whose piece the surface alone dropped.
 pub const PROUD: f32 = 1.0;
 
 /// Which part of a stroke's change is lifted off the body.
@@ -181,18 +198,69 @@ impl Lift {
 }
 
 /// What one voxel of the lifted body holds, from what the body held there
-/// before the stroke and holds now, and whether the voxel stands proud: it
-/// is inside the lifted body, and the stroke raised the surface there by
-/// more than [`PROUD`].
+/// before the stroke and holds now.
 #[inline]
-fn lifted_voxel(before: f32, now: f32, sign: f32) -> (f32, bool) {
+fn lifted_voxel(before: f32, now: f32, sign: f32) -> f32 {
     let (was, is) = (sign * before, sign * now);
-    let rose = was - is;
-    if rose <= DIFFERS {
-        return (OUTSIDE, false);
+    if was - is <= DIFFERS {
+        return OUTSIDE;
     }
-    let value = is.max(-was - ROOT).clamp(INSIDE, OUTSIDE);
-    (value, value < 0.0 && rose > PROUD)
+    is.max(-was - ROOT).clamp(INSIDE, OUTSIDE)
+}
+
+/// How far the surface now is outside the surface before, where it
+/// crosses the edge from a voxel inside the body now to a neighbour that is
+/// not: the field before at the crossing, which is a distance from the
+/// surface before. Each is `(was, is)`, read the way round that adds.
+/// Nothing where the edge does not cross the surface now that way.
+#[inline]
+fn rose_at_surface((was, is): (f32, f32), (was_beside, is_beside): (f32, f32)) -> Option<f32> {
+    (is < 0.0 && is_beside >= 0.0).then(|| was + (was_beside - was) * (is / (is - is_beside)))
+}
+
+/// Which voxels of a lifted brick stand proud: inside the lifted body, and
+/// where the stroke raised the surface by more than [`PROUD`], read either
+/// way that [`PROUD`] says: the two fields at the voxel, or the field
+/// before where the surface now crosses an edge from the voxel to a
+/// neighbour across a face ([`rose_at_surface`]). A voxel at the inner end
+/// of the band is a band from the surface, and is read only the first way.
+fn proud_of(volume: &Volume, built: &Built, sign: f32) -> Bits {
+    const DIM: usize = BRICK_DIM;
+    let coord = built.coord;
+    let (was, is) = (volume.brick_before_stroke(coord), volume.brick(coord));
+    let read = |index: usize| (sign * value_at(was, index), sign * value_at(is, index));
+    let stride = [1, DIM, DIM * DIM];
+    let mut proud = Bits::default();
+    for index in (0..BRICK_VOXELS).filter(|index| built.inside(*index)) {
+        let here = read(index);
+        if here.0 - here.1 > PROUD {
+            proud.set(index);
+            continue;
+        }
+        if here.1 <= INSIDE {
+            continue;
+        }
+        let local = [index % DIM, index / DIM % DIM, index / (DIM * DIM)];
+        let stands = (0..3).any(|axis| {
+            [false, true].into_iter().any(|up| {
+                let edge = if up { DIM - 1 } else { 0 };
+                let beside = if local[axis] != edge {
+                    read(if up { index + stride[axis] } else { index - stride[axis] })
+                } else {
+                    // Across the brick's face, in whatever brick is there.
+                    let mut voxel = coord.origin()
+                        + IVec3::new(local[0] as i32, local[1] as i32, local[2] as i32);
+                    voxel[axis] += if up { 1 } else { -1 };
+                    (sign * volume.sample_voxel_before(voxel), sign * volume.sample_voxel(voxel))
+                };
+                rose_at_surface(here, beside).is_some_and(|rose| rose > PROUD)
+            })
+        });
+        if stands {
+            proud.set(index);
+        }
+    }
+    proud
 }
 
 /// How many 64-bit words hold a bit for each voxel of a brick.
@@ -262,31 +330,31 @@ fn value_at(brick: Option<&Brick>, index: usize) -> f32 {
 /// of what the stroke added.
 fn lift_brick(volume: &Volume, coord: BrickCoord, sign: f32) -> Option<Built> {
     let (was, is) = (volume.brick_before_stroke(coord), volume.brick(coord));
-    if let (Some(before), Some(now)) = (one_value(was), one_value(is)) {
-        let (value, proud) = lifted_voxel(before, now, sign);
-        return (value < OUTSIDE).then(|| Built {
-            coord,
-            brick: Brick::Uniform(value),
-            proud: if proud { Bits::all() } else { Bits::default() },
-        });
-    }
-    // Nothing is made for a brick until a voxel of it is found to be part
-    // of what was added: most bricks a stamp writes are of the body's own
-    // surface round about, where it changed nothing.
-    let first = (0..BRICK_VOXELS).find(|index| {
-        lifted_voxel(value_at(was, *index), value_at(is, *index), sign).0 < OUTSIDE
-    })?;
-    let mut brick = Brick::dense_filled(OUTSIDE);
-    let values = brick.make_dense();
-    let mut proud = Bits::default();
-    for (index, value) in values.iter_mut().enumerate().skip(first) {
-        let (lifted, stands) = lifted_voxel(value_at(was, index), value_at(is, index), sign);
-        *value = lifted;
-        if stands {
-            proud.set(index);
+    let mut built = if let (Some(before), Some(now)) = (one_value(was), one_value(is)) {
+        let value = lifted_voxel(before, now, sign);
+        if value >= OUTSIDE {
+            return None;
         }
-    }
-    Some(Built { coord, brick, proud })
+        if value < 0.0 && sign * (before - now) > PROUD {
+            return Some(Built { coord, brick: Brick::Uniform(value), proud: Bits::all() });
+        }
+        Built { coord, brick: Brick::Uniform(value), proud: Bits::default() }
+    } else {
+        // Nothing is made for a brick until a voxel of it is found to be
+        // part of what was added: most bricks a stamp writes are of the
+        // body's own surface round about, where it changed nothing.
+        let first = (0..BRICK_VOXELS).find(|index| {
+            lifted_voxel(value_at(was, *index), value_at(is, *index), sign) < OUTSIDE
+        })?;
+        let mut brick = Brick::dense_filled(OUTSIDE);
+        let values = brick.make_dense();
+        for (index, value) in values.iter_mut().enumerate().skip(first) {
+            *value = lifted_voxel(value_at(was, index), value_at(is, index), sign);
+        }
+        Built { coord, brick, proud: Bits::default() }
+    };
+    built.proud = proud_of(volume, &built, sign);
+    Some(built)
 }
 
 /// For each voxel of each brick, whether it is in a piece that stands

@@ -131,8 +131,9 @@ struct Judged {
     /// it is so of this one): it holds the bookkeeping across bricks, and
     /// what can fail is `apart`.
     missing: usize,
-    /// Pieces of it with no voxel the stroke raised by more than a voxel:
-    /// the body's own rule ([`PROUD`]), read back from the bodies.
+    /// Pieces of it with no voxel where the stroke raised the surface by
+    /// more than a voxel, read either way [`PROUD`] says: the body's own
+    /// rule, read back from the bodies.
     specks: usize,
     /// Edges of its mesh that only one triangle uses.
     open_edges: usize,
@@ -284,16 +285,26 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
     let mut judged = Judged::default();
     let (mut differs, mut inside, mut proud) =
         (vec![false; cells], vec![false; cells], vec![false; cells]);
+    let fields =
+        |voxel: IVec3| (sign * before.sample_voxel(voxel), sign * shown.sample_voxel(voxel));
     for index in 0..cells {
         let voxel = at(index);
-        let (was, is, own) = (
-            sign * before.sample_voxel(voxel),
-            sign * shown.sample_voxel(voxel),
-            made.sample_voxel(voxel),
-        );
+        let ((was, is), own) = (fields(voxel), made.sample_voxel(voxel));
         differs[index] = (is - was).abs() > 0.5;
         inside[index] = own < 0.0;
-        proud[index] = own < 0.0 && was - is > PROUD;
+        // How far the surface rose, read at the voxel, or where the surface
+        // shown crosses the edge to a neighbour outside it, as the field
+        // before there.
+        proud[index] = own < 0.0
+            && (was - is > PROUD
+                || is > INSIDE
+                    && [IVec3::X, -IVec3::X, IVec3::Y, -IVec3::Y, IVec3::Z, -IVec3::Z].iter().any(
+                        |step| {
+                            let (was_beside, is_beside) = fields(voxel + *step);
+                            is_beside >= 0.0
+                                && was + (was_beside - was) * is / (is - is_beside) > PROUD
+                        },
+                    ));
         if was >= 0.0 && is < -1.0 && own >= 0.0 {
             judged.missing += 1;
         }
@@ -535,6 +546,37 @@ fn a_relief_under_a_voxel_high_leaves_nothing() {
         .count();
     assert!(raised > 50, "the fixture's film raised only {raised} voxels");
     assert_eq!(made.brick_count(), 0, "a film under a voxel high left a body");
+}
+
+/// A relief is kept by how far its surface rose read at the surface, and
+/// not at the voxels under it alone. Issue 306: one low bump leaning far over,
+/// the draw the property test below failed on in CI. Its top rose 1.05
+/// voxels off the ball (the nearest point of the ball, by 20,000 ways and
+/// by a grid a fiftieth of a voxel fine, from the worst of the lines).
+/// Under that top the field the stamp left is not a distance: it falls
+/// 0.76 over the first voxel down, so the two fields differ by 1.05 at
+/// the surface and 0.82 a voxel under it, and the most they differ by at
+/// a voxel inside the body shown was 0.98. Kept by that, the bump left an
+/// empty body, 1.05 voxels from what the drag showed.
+#[test]
+fn a_relief_that_rises_a_voxel_between_voxels_is_kept() {
+    let bump = Bump {
+        at: (-0.240_970_25, 0.0),
+        wide: 0.379_551_2,
+        high: 0.070_363,
+        lean: (-0.311_152_9, -0.341_104_9),
+    };
+    let relief = Relief::of(&map_of(&[bump], 0.0)).expect("a shape");
+    let seat = Seat::on(
+        Vec3::new(0.174_201_98, 0.787_380_9, -0.462_736_52),
+        Vec3::new(0.0, 0.072_465_93, -0.464_330_8),
+        18.259_497,
+    );
+    let (before, shown, made) = lift_of(&relief, &[seat], false, Lift::Added);
+    let judged = judge(&before, &shown, &made, &[seat], Lift::Added);
+    eprintln!("{judged:?}");
+    assert_eq!(judged.pieces, 1, "{judged:?}");
+    sound(&judged).expect("a bump a voxel high");
 }
 
 /// A bump of a map: where its middle is on the square, how far it reaches,
