@@ -2729,6 +2729,30 @@ What it says: the two overlap in every row, and no difference could be
 told apart at that load. The moves themselves do not run the lift and
 are not in the table.
 
+**Over how steep the field before is** (the review of pull request 311).
+The reading at the surface is now divided by the gradient of the field
+before, six more reads of the undo record at each voxel where the surface
+crosses an edge. Timed the same way, from three test binaries built once
+each and run in turn twelve times: `origin/main`'s `lifted.rs`, the first
+round (`d3cd765`) and this one, **with a load average of 4.6 to 12.5**
+(`uptime`, before each run; the release itself runs on every core).
+Milliseconds the release, least and median of twelve:
+
+| | `origin/main` | First round | Divided |
+|---|---|---|---|
+| Stud, 64 across | 3.7, 4.7 | 3.5, 5.0 | 3.8, 5.9 |
+| Horn, 64 across | 3.0, 4.8 | 3.2, 3.9 | 2.8, 8.8 |
+| Shingle, 64 across | 3.6, 4.2 | 3.7, 5.3 | 4.1, 9.7 |
+| Stud, at its largest | 48.2, 65.8 | 59.9, 64.8 | 48.8, 63.8 |
+| Horn, at its largest | 22.7, 28.8 | 27.5, 30.8 | 23.0, 35.5 |
+| Shingle, at its largest | 49.4, 63.0 | 59.8, 64.5 | 59.4, 62.4 |
+
+At 64 voxels across every tree's runs fall in two groups, near 4 ms and
+near 10 ms; the divided one fell in the second 12 times in 24 where
+`origin/main` did 6 and the first round 8. The least times agree, and at
+the largest size so do the medians. Whether the divided reading costs a
+millisecond at the small size could not be told at this load.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine
