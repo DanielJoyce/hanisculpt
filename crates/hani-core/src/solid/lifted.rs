@@ -121,7 +121,7 @@
 //! cliff for a side.
 
 use contracts::debug_requires;
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -167,14 +167,25 @@ pub const DIFFERS: f32 = 0.5;
 /// was dropped (measured by hand on the draw that
 /// `a_relief_that_rises_a_voxel_between_voxels_is_kept` lifts).
 /// Where the surface now crosses the edge between a voxel inside it and a
-/// neighbour across a face, the field now is nought and the field before
-/// is a distance from the surface before: that is how far the surface
-/// rose, and it read 1.06 there, and for a film 0.75 of a voxel high, 0.75.
-/// So a voxel stands proud if the fields differ by more than this at it,
-/// or at a crossing on an edge out of it. Neither alone will do: the
-/// property test found a map turned inside out where the field now is
-/// steeper than a distance, and a voxel more than a voxel inside the body
-/// now that had been outside it, whose piece the surface alone dropped.
+/// neighbour across a face, the field now is nought, and the field before
+/// there, over how steep the field before is, is how far that point is
+/// from the surface before: how far the surface rose. It read 1.06 there,
+/// and for a film 0.75 of a voxel high, 0.75. So a voxel stands proud if
+/// the fields differ by more than this at it, or at a crossing on an edge
+/// out of it. Neither alone will do: the property test found a map turned
+/// inside out where the field now is steeper than a distance, and a voxel
+/// more than a voxel inside the body now that had been outside it, whose
+/// piece the surface alone dropped.
+///
+/// **Over how steep the field before is** (the review of pull request 311).
+/// The field before is a distance only on a body no stamp has been through:
+/// on a ball with a map released on it 1.5 voxels high, it rose 1.12 to 1.2
+/// over a voxel under the top of that map, so the field before at the
+/// crossing read a plateau 0.9 of a voxel high laid on it as 1.008, and
+/// kept it. Divided by the length of the gradient of the field before at
+/// the voxel ([`steepness`]), it is near enough a distance again, and
+/// `a_relief_under_a_voxel_high_on_a_stamped_body_leaves_nothing` holds
+/// it. The reading at the voxel is not divided: see issue 312.
 pub const PROUD: f32 = 1.0;
 
 /// Which part of a stroke's change is lifted off the body.
@@ -210,20 +221,35 @@ fn lifted_voxel(before: f32, now: f32, sign: f32) -> f32 {
 
 /// How far the surface now is outside the surface before, where it
 /// crosses the edge from a voxel inside the body now to a neighbour that is
-/// not: the field before at the crossing, which is a distance from the
-/// surface before. Each is `(was, is)`, read the way round that adds.
-/// Nothing where the edge does not cross the surface now that way.
+/// not, in units of the field before: the field before at the crossing.
+/// Divided by [`steepness`] it is a distance. Each is `(was, is)`, read the
+/// way round that adds. Nothing where the edge does not cross the surface
+/// now that way.
 #[inline]
 fn rose_at_surface((was, is): (f32, f32), (was_beside, is_beside): (f32, f32)) -> Option<f32> {
     (is < 0.0 && is_beside >= 0.0).then(|| was + (was_beside - was) * (is / (is - is_beside)))
+}
+
+/// How steep the field before the stroke is at `voxel`: the length of its
+/// gradient, by central differences, in field per voxel. One where the
+/// field is a distance; 1.12 to 1.2 under the top of a map stamped 1.5
+/// voxels high. One where it is too flat to read, as it is where the band
+/// ends on both sides.
+fn steepness(volume: &Volume, voxel: IVec3) -> f32 {
+    let across =
+        |step: IVec3| volume.sample_voxel_before(voxel + step) - volume.sample_voxel_before(voxel - step);
+    let steep = Vec3::new(across(IVec3::X), across(IVec3::Y), across(IVec3::Z)).length() * 0.5;
+    if steep > 1e-3 { steep } else { 1.0 }
 }
 
 /// Which voxels of a lifted brick stand proud: inside the lifted body, and
 /// where the stroke raised the surface by more than [`PROUD`], read either
 /// way that [`PROUD`] says: the two fields at the voxel, or the field
 /// before where the surface now crosses an edge from the voxel to a
-/// neighbour across a face ([`rose_at_surface`]). A voxel at the inner end
-/// of the band is a band from the surface, and is read only the first way.
+/// neighbour across a face ([`rose_at_surface`]), over how steep the field
+/// before is at the voxel ([`steepness`]), which is read only where there
+/// is a crossing. A voxel at the inner end of the band is a band from the
+/// surface, and is read only the first way.
 fn proud_of(volume: &Volume, built: &Built, sign: f32) -> Bits {
     const DIM: usize = BRICK_DIM;
     let coord = built.coord;
@@ -241,6 +267,8 @@ fn proud_of(volume: &Volume, built: &Built, sign: f32) -> Bits {
             continue;
         }
         let local = [index % DIM, index / DIM % DIM, index / (DIM * DIM)];
+        let at = coord.origin() + IVec3::new(local[0] as i32, local[1] as i32, local[2] as i32);
+        let mut steep = None;
         let stands = (0..3).any(|axis| {
             [false, true].into_iter().any(|up| {
                 let edge = if up { DIM - 1 } else { 0 };
@@ -248,12 +276,13 @@ fn proud_of(volume: &Volume, built: &Built, sign: f32) -> Bits {
                     read(if up { index + stride[axis] } else { index - stride[axis] })
                 } else {
                     // Across the brick's face, in whatever brick is there.
-                    let mut voxel = coord.origin()
-                        + IVec3::new(local[0] as i32, local[1] as i32, local[2] as i32);
+                    let mut voxel = at;
                     voxel[axis] += if up { 1 } else { -1 };
                     (sign * volume.sample_voxel_before(voxel), sign * volume.sample_voxel(voxel))
                 };
-                rose_at_surface(here, beside).is_some_and(|rose| rose > PROUD)
+                rose_at_surface(here, beside).is_some_and(|rose| {
+                    rose / *steep.get_or_insert_with(|| steepness(volume, at)) > PROUD
+                })
             })
         });
         if stands {
