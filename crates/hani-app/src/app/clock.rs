@@ -38,6 +38,10 @@ struct State {
     /// The deadline last rung, which is not set again: what came due and was
     /// not cleared by being done would otherwise ring for ever.
     rung: Option<Instant>,
+    /// The deadline the application last asked for, before `rung` is taken
+    /// from it: whether it still waits for the one rung.
+    #[cfg(not(target_arch = "wasm32"))]
+    asked: Option<Instant>,
     #[cfg(not(target_arch = "wasm32"))]
     ring: Option<iced::futures::channel::mpsc::Sender<()>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -49,10 +53,20 @@ impl Clock {
         self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// The deadline the clock will ring at, for the tests of what sets it.
+    #[cfg(test)]
+    pub(super) fn due(&self) -> Option<Instant> {
+        self.state().due
+    }
+
     /// Ring at `due`, or not at all. A deadline the same as the one in hand
     /// changes nothing.
     pub(super) fn set(&self, due: Option<Instant>) {
         let mut state = self.state();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            state.asked = due;
+        }
         let due = due.filter(|due| Some(*due) != state.rung);
         if state.due != due {
             state.due = due;
@@ -86,12 +100,25 @@ impl Key {
         let (sender, receiver) = iced::futures::channel::mpsc::channel(1);
         let mut state = self.0.state();
         state.ring = Some(sender);
-        // A new listener is owed what rang into the one before it, which may
-        // not have been read: a ring is the listener's, not the clock's.
-        // The window makes its listener once; a test makes one a question
-        // (the review of pull request 259 found a test that, having rung
-        // into a listener it dropped, waited for ever on the next).
-        if let Some(rung) = state.rung.take() {
+        // A new listener is owed what rang into the one before it while the
+        // application still asks for that deadline: the ring may have gone
+        // with a listener dropped, read or not, and the application has not
+        // heard it. The window makes its listener once; a test makes one a
+        // question (the review of pull request 259 found a test that, having
+        // rung into a listener it dropped, waited for ever on the next).
+        // Once the application asks for another deadline it has heard, and
+        // moved on: ringing the old one again would wake it before the new
+        // one is due (issue 288). What decides is what is asked when the
+        // listener is made: one made while another deadline is asked for is
+        // not owed the ring lost, and if the old deadline is asked for again
+        // after that, it is not rung, for `set` takes it as rung. Nothing in the application goes back
+        // to an `Instant` it has left: a row past its time does not come
+        // back, and the other sources stay at their deadline until it is
+        // done.
+        if let Some(rung) = state.rung
+            && state.asked == Some(rung)
+        {
+            state.rung = None;
             state.due = Some(state.due.map_or(rung, |due| due.min(rung)));
         }
         self.0.changed.notify_all();
@@ -225,6 +252,109 @@ impl Drop for Timeout {
         if let Ok(clear) = js_sys::Reflect::get(&global, &"clearTimeout".into()) {
             let clear: js_sys::Function = clear.unchecked_into();
             let _ = clear.call1(&global, &id);
+        }
+    }
+}
+
+/// The rule of [`Key::listen`], each order of events forced: what the clock's
+/// thread does is waited for, and nothing sleeps.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use std::time::Duration;
+
+    use iced::futures::channel::mpsc::Receiver;
+
+    use super::*;
+
+    /// How long the clock's thread may take to ring a deadline already
+    /// past: a bound on liveness only.
+    const LIVENESS: Duration = Duration::from_secs(10);
+
+    /// Whether `listener` hears a ring within [`LIVENESS`].
+    fn rung_within(listener: &mut Receiver<()>) -> bool {
+        let until = std::time::Instant::now() + LIVENESS;
+        while std::time::Instant::now() < until {
+            if listener.try_recv().is_ok() {
+                return true;
+            }
+            std::thread::yield_now();
+        }
+        false
+    }
+
+    /// Wait for the clock's thread to ring `due` into its listener, which is
+    /// not read.
+    fn rung_unread(clock: &Clock, due: Instant) {
+        let until = std::time::Instant::now() + LIVENESS;
+        while clock.state().rung != Some(due) {
+            assert!(std::time::Instant::now() < until, "the clock never rang");
+            std::thread::yield_now();
+        }
+    }
+
+    /// Issue 288. A ring heard is not owed to the next listener once the
+    /// application asks for another deadline. Before, a new listener was
+    /// owed the deadline last rung whatever was asked, and rang with it at
+    /// once: the test of the lit rows, whose questions each make a listener,
+    /// was woken for the second row by the first row's time, now and then.
+    #[test]
+    fn a_ring_heard_is_not_rung_again_into_the_next_listener() {
+        let clock = Arc::new(Clock::default());
+        let key = Key(Arc::clone(&clock));
+        let first = Instant::now() - Duration::from_secs(1);
+        clock.set(Some(first));
+        let mut listener = key.listen();
+        assert!(rung_within(&mut listener), "the clock never rang");
+        // Heard and done: the application asks for its next deadline, an
+        // hour off, and a new listener is made.
+        let next = Instant::now() + Duration::from_secs(3600);
+        clock.set(Some(next));
+        drop(listener);
+        let mut listener = key.listen();
+        assert_eq!(clock.state().due, Some(next), "the deadline heard is due again");
+        assert!(listener.try_recv().is_err(), "the new listener was rung");
+    }
+
+    /// A deadline a little ahead is not rung before it comes: an early ring
+    /// was what issue 288 saw. How late a ring may come is not held here,
+    /// past the bound on liveness, nor anywhere: that would be a test by the
+    /// wall clock, which load breaks.
+    #[test]
+    fn a_deadline_ahead_is_never_rung_early() {
+        let clock = Arc::new(Clock::default());
+        let key = Key(Arc::clone(&clock));
+        let due = Instant::now() + Duration::from_millis(50);
+        clock.set(Some(due));
+        let mut listener = key.listen();
+        assert!(rung_within(&mut listener), "the clock never rang");
+        let heard = Instant::now();
+        assert!(heard >= due, "rung {:?} early", due - heard);
+    }
+
+    /// The review of pull request 259. A ring that went into a listener
+    /// since dropped, whether it was read there or not, is owed to the next
+    /// while the application still asks for that deadline: it has not heard
+    /// it.
+    #[test]
+    fn a_ring_lost_with_a_listener_is_owed_to_the_next() {
+        for read in [true, false] {
+            let clock = Arc::new(Clock::default());
+            let key = Key(Arc::clone(&clock));
+            let due = Instant::now() - Duration::from_secs(1);
+            clock.set(Some(due));
+            let mut question = key.listen();
+            if read {
+                assert!(rung_within(&mut question), "the clock never rang");
+            } else {
+                rung_unread(&clock, due);
+            }
+            drop(question);
+            clock.set(Some(due));
+            let mut listener = key.listen();
+            assert!(
+                rung_within(&mut listener),
+                "a ring lost with a listener (read there: {read}) was not owed to the next"
+            );
         }
     }
 }

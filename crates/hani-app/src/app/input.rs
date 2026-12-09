@@ -141,8 +141,18 @@ impl Hani {
     /// Whether a button's row in Preferences is lit: the button was pressed
     /// there a moment ago.
     pub(super) fn puck_button_lit(&self, button: usize) -> bool {
+        self.puck_button_lit_at(button, Instant::now())
+    }
+
+    /// Whether a button's row in Preferences is lit at `now`.
+    pub(super) fn puck_button_lit_at(&self, button: usize, now: Instant) -> bool {
         self.preferences
-            && self.puck_pressed.get(button).copied().flatten().is_some_and(super::lit_since)
+            && self
+                .puck_pressed
+                .get(button)
+                .copied()
+                .flatten()
+                .is_some_and(|at| super::lit_at(at, now))
     }
 
     /// Apply one frame of puck motion, and whatever its buttons asked for.

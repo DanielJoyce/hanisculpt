@@ -1254,7 +1254,12 @@ const BUTTON_LIT: std::time::Duration = std::time::Duration::from_millis(900);
 
 /// Whether a row for a button pressed at `at` is still lit by that press.
 fn lit_since(at: Instant) -> bool {
-    at.elapsed() < BUTTON_LIT
+    lit_at(at, Instant::now())
+}
+
+/// Whether a row for a button pressed at `at` is lit by that press at `now`.
+fn lit_at(at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(at) < BUTTON_LIT
 }
 
 /// How far the pointer travels from where it was first heard after a press

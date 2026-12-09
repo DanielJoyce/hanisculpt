@@ -2167,9 +2167,14 @@ each lit row of Preferences going out when its own time comes, and a
 body's picture once its geometry has settled. Its subscription stays in
 place whether frames are asked for or not, so the pointer moving makes no
 threads. A ring counts as rung only once a listener has it: one that rang
-into a listener let go of is owed to the next. In a browser the timer is
-a timeout of the page's, which sleeps first and is cleared when its
-deadline is dropped. The SpaceMouse's reader thread wakes the window through a
+into a listener let go of is owed to the next if, when the next is made,
+the application still asks for that deadline, and not if it asks for
+another by then. The tests hold which deadline is due at each instant,
+that it reaches the clock, that the clock does not ring early, and that a
+deadline past rings; how late a ring may come is not held, for that
+would be a test by the wall clock, which load breaks (issue 288). In a
+browser the timer is a timeout of the page's, which sleeps first and is
+cleared when its deadline is dropped. The SpaceMouse's reader thread wakes the window through a
 subscription (`SpaceMouse::wakes`), as does the kernel's pen reader while
 Preferences shows its readout (`Tablet::wakes`); each listens before the
 window asks whether it wants frames, so that an event in between is not
