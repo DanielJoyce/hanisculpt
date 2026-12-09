@@ -2748,10 +2748,27 @@ Milliseconds the release, least and median of twelve:
 | Shingle, at its largest | 49.4, 63.0 | 59.8, 64.5 | 59.4, 62.4 |
 
 At 64 voxels across every tree's runs fall in two groups, near 4 ms and
-near 10 ms; the divided one fell in the second 12 times in 24 where
-`origin/main` did 6 and the first round 8. The least times agree, and at
-the largest size so do the medians. Whether the divided reading costs a
-millisecond at the small size could not be told at this load.
+near 10 ms; the divided one fell in the second (over 7 ms) 20 times in
+36 where `origin/main` and the first round each did 8. The least times
+agree, and at the largest size so do the medians. So the same binaries
+were run on one thread (`RAYON_NUM_THREADS=1`), which takes the waking
+of the pool out, six times each in turn, **at a load of 1.0 to 3.9**.
+Milliseconds the release, least and median of six:
+
+| | `origin/main` | First round | Divided |
+|---|---|---|---|
+| Stud, 64 across | 9.0, 9.1 | 8.8, 9.2 | 9.0, 9.3 |
+| Horn, 64 across | 7.7, 8.1 | 8.0, 8.1 | 8.0, 8.1 |
+| Shingle, 64 across | 9.3, 9.6 | 9.2, 9.5 | 9.5, 9.5 |
+| Stud, at its largest | 64.1, 64.5 | 64.6, 65.4 | 64.0, 64.4 |
+| Horn, at its largest | 38.4, 38.8 | 38.5, 38.8 | 38.0, 38.8 |
+| Shingle, at its largest | 73.0, 75.1 | 72.3, 73.8 | 73.0, 74.1 |
+
+On one thread the medians are within 0.2 ms of each other at 64 across,
+and within 1.3 ms at the largest, where the divided one is never the
+slowest. The work the division adds is under what this can tell apart. Why the
+divided binary fell more often into the slower group on all threads was
+not found; on a machine this loaded it may be chance.
 
 ## The renderer: looked at, and not built
 
