@@ -4790,6 +4790,35 @@ passes now with the reading at the surface taken out (0.99), so it is
 the named test that holds the mend, and the seed the measure's.
 `MOST_APART` is still one voxel.
 
+The review then laid films under a voxel on eleven bodies, and on a ball
+with a map already released 1.5 voxels high one 0.9 of a voxel high was
+kept, 1,015 voxels: the field before is not a distance there either. It
+is 1.0 to 1.62 as steep as one within three voxels of that bump's middle
+and surface (central differences), and the reading at the crossing said
+1.008. That reading is now divided by how steep the field before is at
+the voxel, which makes it a distance again to first order. Films 0.9 and
+0.95 high on that body leave nothing, on top and aslant, and 1.15 is one
+piece (`a_relief_under_a_voxel_high_on_a_stamped_body_leaves_nothing`).
+It reads the other way too: films 0.95 high laid over a pit released 3
+deep rose 1.009 to 1.021 and were dropped, and are kept now. Over the
+review's 528 films, three that rise 0.998 to 1.000 (over a Smooth laid
+on a Draw) are now kept: the division reads them a few thousandths over
+a voxel. A rise read across a brick face is read the way round that adds
+(`a_rise_read_across_a_brick_face_is_read_the_way_round_that_adds`).
+
+**Not mended, and measured** (issue 306). The review's 2,000 draws 1.0
+to 1.3 voxels high found one: a cutter of two bumps, 1.0063 off by the
+test's ways, by 20,000 ways and (1.0068) by a grid a fiftieth of a voxel
+fine, and the body before alone is as far, so nothing lifted is near. The
+first bump's piece, 10 voxels, was dropped: at its voxels the fields
+differ by 0.988 at the most and the crossing reads 0.995 at the most, and
+the surface between those edges stands 0.006 of a voxel past the bound.
+The rule reads the rise at voxels and on edges, and a top inside a cell
+falls between them. Rerun with the mends in: the same 2,000 draws, that
+one fault (885 s); 4,000 draws of the property test in release, none
+(2,076 s). The two stamped draws of issue 312 are still kept by the
+voxel reading.
+
 **Not done:**
 
 * **Not seen on a screen.** The desktop was the maintainer's while this
