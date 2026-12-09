@@ -4782,7 +4782,13 @@ the measure's: a map turned inside out and lifted as a cutter, read
 same point found the union 0.3376 away. Its twenty-nine ways had all
 missed. Where they put a point past the bound, the test now looks again
 over 4,096 ways spread evenly, which is still never less than the true
-distance. `MOST_APART` is still one voxel.
+distance. And so was the draw CI first failed on, before proptest
+shrank it: two bumps and a twin, 1.0076 by the twenty-nine ways at a
+point the 4,096 find 0.13 off. Shrinking walked from it to the one bump
+whose top truly is 1.05 out, which is the fault mended above. That draw
+passes now with the reading at the surface taken out (0.99), so it is
+the named test that holds the mend, and the seed the measure's.
+`MOST_APART` is still one voxel.
 
 **Not done:**
 

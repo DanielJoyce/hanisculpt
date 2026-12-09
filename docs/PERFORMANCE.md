@@ -2708,6 +2708,27 @@ only at the remesh).
 - Nothing here was seen on a screen, and the frame of a real window (the
   upload, the draw) is not in these figures.
 
+### A map's own body, read at its surface too (2026-12-09, issue 306)
+
+A voxel of the body a map leaves in Transform now stands proud also where
+the surface crosses an edge out of it more than a voxel off the surface
+before. That reads the voxel's six neighbours, for each voxel inside the
+lifted body that the old reading did not already mark. It runs only at the
+release, so the release is what was timed: `what_a_move_of_a_map_costs`
+(above), twice on this branch and twice with `origin/main`'s
+`solid/lifted.rs` put in its place, in turn, **with a load average of 3.8
+to 8.3** (`uptime`, the release builds between the runs). Milliseconds the
+release, Stud / Horn / Shingle, the two runs:
+
+| | Before | After |
+|---|---|---|
+| 64 voxels across | 4.4, 10.1 / 3.8, 4.2 / 4.8, 4.9 | 4.8, 10.1 / 3.1, 8.2 / 4.0, 4.0 |
+| Held at its largest | 63.7, 47.6 / 40.4, 29.6 / 69.7, 61.1 | 60.1, 47.4 / 29.5, 42.7 / 89.1, 61.2 |
+
+What it says: the two overlap in every row, and no difference could be
+told apart at that load. The moves themselves do not run the lift and
+are not in the table.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine
