@@ -4788,7 +4788,6 @@ point the 4,096 find 0.13 off. Shrinking walked from it to the one bump
 whose top truly is 1.05 out, which is the fault mended above. That draw
 passes now with the reading at the surface taken out (0.99), so it is
 the named test that holds the mend, and the seed the measure's.
-`MOST_APART` is still one voxel.
 
 The review then laid films under a voxel on eleven bodies, and on a ball
 with a map already released 1.5 voxels high one 0.9 of a voxel high was
@@ -4806,18 +4805,28 @@ on a Draw) are now kept: the division reads them a few thousandths over
 a voxel. A rise read across a brick face is read the way round that adds
 (`a_rise_read_across_a_brick_face_is_read_the_way_round_that_adds`).
 
-**Not mended, and measured** (issue 306). The review's 2,000 draws 1.0
-to 1.3 voxels high found one: a cutter of two bumps, 1.0063 off by the
-test's ways, by 20,000 ways and (1.0068) by a grid a fiftieth of a voxel
-fine, and the body before alone is as far, so nothing lifted is near. The
-first bump's piece, 10 voxels, was dropped: at its voxels the fields
-differ by 0.988 at the most and the crossing reads 0.995 at the most, and
-the surface between those edges stands 0.006 of a voxel past the bound.
-The rule reads the rise at voxels and on edges, and a top inside a cell
-falls between them. Rerun with the mends in: the same 2,000 draws, that
-one fault (885 s); 4,000 draws of the property test in release, none
-(2,076 s). The two stamped draws of issue 312 are still kept by the
-voxel reading.
+**The bound is now two voxels.** The review's 2,000 draws 1.0 to 1.3
+voxels high found one more past one voxel: a cutter of two bumps, 1.0063
+off by the test's ways, by 20,000 ways and (1.0068) by a grid a fiftieth
+of a voxel fine, and the body before alone is as far, so nothing lifted
+is near. The first bump's piece, 10 voxels, was dropped: at its voxels
+the fields differ by 0.988 at the most and the crossing reads 0.995 at
+the most, and the surface between those edges stands 0.006 of a voxel
+further. The lift reads the rise at voxels and on edges, and a top
+inside a cell falls between them. The maintainer, of that: *"Okay that
+seems rather stringent for what is a prop test fed random inputs. I
+ain't gonna be mad if you set the delta to 2 voxels or something"*. So
+`MOST_APART` is 2.0: the property test holds that the surface is nowhere
+two voxels out, and what is kept or dropped near one voxel is held by
+the named tests. A surface between one and two voxels out is no longer
+seen by it: the review moved the made surface 1.1 in and the maps that
+come with the application read 1.13 to 1.62 apart, which failed the old
+bound and pass this one. Moved 2.5 out or in, it fails. Rerun with the mends in, at the
+old bound of one voxel: the same 2,000 draws, that one past it (885 s);
+4,000 draws of the property test in release, none (2,076 s). The two
+stamped draws of issue 312 are still kept, by the reading at the voxel:
+with that reading taken out none of the 81 draws under a voxel leaves a
+body.
 
 **Not done:**
 

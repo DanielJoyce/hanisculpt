@@ -400,7 +400,21 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
 
 /// The most the surface the drag showed and the surface of the union may
 /// be apart along a line, in voxels. See [`sound`].
-const MOST_APART: f32 = 1.0;
+///
+/// Two voxels, from 2026-12-09. It was one, and the property test then
+/// failed on draws whose surface stood a hundredth of a voxel past it, at a
+/// top that falls between the voxels and the edges the lift reads (issue
+/// 306). The maintainer, of that: *"Okay that seems rather stringent for
+/// what is a prop test fed random inputs. I ain't gonna be mad if you set
+/// the delta to 2 voxels or something"*. So what this bound holds is that
+/// the surface is nowhere two voxels out: a body lifted in the wrong place,
+/// or a piece of a voxel and more dropped. A surface between one and two
+/// voxels out is not seen here. What is kept or dropped near one voxel is
+/// held by the named tests: `a_relief_that_rises_a_voxel_between_voxels_is_kept`,
+/// `a_relief_under_a_voxel_high_leaves_nothing`,
+/// `a_relief_under_a_voxel_high_on_a_stamped_body_leaves_nothing` and
+/// `a_low_relief_on_a_flat_face_is_kept_wherever_the_face_lies`.
+const MOST_APART: f32 = 2.0;
 
 /// The rules every lifted body keeps, whatever was stamped.
 fn sound(judged: &Judged) -> Result<(), String> {
