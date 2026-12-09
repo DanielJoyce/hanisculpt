@@ -178,14 +178,15 @@ pub const DIFFERS: f32 = 0.5;
 /// piece the surface alone dropped.
 ///
 /// **Over how steep the field before is** (the review of pull request 311).
-/// The field before is a distance only on a body no stamp has been through:
-/// on a ball with a map released on it 1.5 voxels high, it rose 1.12 to 1.2
-/// over a voxel under the top of that map, so the field before at the
-/// crossing read a plateau 0.9 of a voxel high laid on it as 1.008, and
-/// kept it. Divided by the length of the gradient of the field before at
-/// the voxel ([`steepness`]), it is near enough a distance again, and
-/// `a_relief_under_a_voxel_high_on_a_stamped_body_leaves_nothing` holds
-/// it. The reading at the voxel is not divided: see issue 312.
+/// The field before is a distance only on a body no stamp has been through.
+/// On a ball with a round bump released on it 1.5 voxels high, the field
+/// within three voxels of the bump's middle and of its surface is 1.0 to
+/// 1.62 as steep as a distance (measured by central differences), so the
+/// field before at the crossing read a plateau 0.9 of a voxel high laid on
+/// it as 1.008, and kept it, 1,015 voxels. Divided by how steep the field
+/// before is at the voxel ([`steepness`]) it reads the plateau's height
+/// again, and `a_relief_under_a_voxel_high_on_a_stamped_body_leaves_nothing`
+/// holds it. The reading at the voxel is not divided: see issue 312.
 pub const PROUD: f32 = 1.0;
 
 /// Which part of a stroke's change is lifted off the body.
@@ -232,9 +233,9 @@ fn rose_at_surface((was, is): (f32, f32), (was_beside, is_beside): (f32, f32)) -
 
 /// How steep the field before the stroke is at `voxel`: the length of its
 /// gradient, by central differences, in field per voxel. One where the
-/// field is a distance; 1.12 to 1.2 under the top of a map stamped 1.5
-/// voxels high. One where it is too flat to read, as it is where the band
-/// ends on both sides.
+/// field is a distance; up to 1.62 under the top of a bump stamped 1.5
+/// voxels high (see [`PROUD`]). One where it is too flat to read, as it is
+/// where the band ends on both sides.
 fn steepness(volume: &Volume, voxel: IVec3) -> f32 {
     let across =
         |step: IVec3| volume.sample_voxel_before(voxel + step) - volume.sample_voxel_before(voxel - step);
