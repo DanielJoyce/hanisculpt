@@ -4821,7 +4821,10 @@ two voxels out, and what is kept or dropped near one voxel is held by
 the named tests. A surface between one and two voxels out is no longer
 seen by it: the review moved the made surface 1.1 in and the maps that
 come with the application read 1.13 to 1.62 apart, which failed the old
-bound and pass this one. Moved 2.5 out or in, it fails. Rerun with the mends in, at the
+bound and pass this one. Moved 2.5 out or in, seven of the eight
+lifted tests fail, the property test with them, by the voxels outside
+the body shown or missing from it; the bound itself read no more than
+1.93 in those runs. Rerun with the mends in, at the
 old bound of one voxel: the same 2,000 draws, that one past it (885 s);
 4,000 draws of the property test in release, none (2,076 s). The two
 stamped draws of issue 312 are still kept, by the reading at the voxel:
