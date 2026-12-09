@@ -246,7 +246,7 @@ impl Hani {
             .map(|at| *at + super::BUTTON_LIT)
             .filter(|out| self.preferences && *out > now)
             .min();
-        let lit =[puck_row, self.next_pen_row_out(now)].into_iter().flatten();
+        let lit = [puck_row, self.next_pen_row_out(now)].into_iter().flatten();
         let settling =
             (self.thumbnails && self.thumbs.next_stale().is_some() && !self.thumbs.settled())
                 .then(|| self.thumbs.settles_at());
