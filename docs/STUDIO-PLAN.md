@@ -4776,7 +4776,13 @@ alone was tried first and dropped: in its first hundred draws the
 property test found a map turned inside out whose field is steeper than
 a distance, and a piece it then dropped held a voxel more than a voxel
 inside the body shown that had been outside it. Both readings are kept,
-and both seeds are committed. `MOST_APART` is still one voxel.
+and both seeds are committed. Then 4,000 draws found a third that was
+the measure's: a map turned inside out and lifted as a cutter, read
+1.0067 voxels off at the cliff of its rim where 20,000 ways from the
+same point found the union 0.3376 away. Its twenty-nine ways had all
+missed. Where they put a point past the bound, the test now looks again
+over 4,096 ways spread evenly, which is still never less than the true
+distance. `MOST_APART` is still one voxel.
 
 **Not done:**
 

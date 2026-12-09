@@ -203,6 +203,13 @@ const FAR_APART: f32 = 4.0;
 /// never less than how far the point really is, so what is asserted of it
 /// holds of the true distance.
 ///
+/// **And where those put a point past [`MOST_APART`], over 4,096 more**
+/// ([`nearer`]). Twenty-nine ways can all miss the near side of a body:
+/// on a map turned inside out and lifted as a cutter, at the cliff of its
+/// rim, they put a point 1.0067 voxels from the union where 20,000 ways
+/// found it 0.3376 away (issue 306, the third seed). Only those points
+/// are looked at again, so the figures under the bound are as they were.
+///
 /// Only where the stamp raised the surface by a third of a voxel or more
 /// along the line: what a stamp lowers is not in what it added, and a line
 /// on which nothing moved says nothing.
@@ -251,12 +258,33 @@ fn apart(
                     .filter_map(|way| crossing(&united, point, *way, 0.0, FAR_APART))
                     .fold(f32::INFINITY, f32::min)
             };
+            let nearest =
+                if nearest > MOST_APART { nearer(&united, point, nearest) } else { nearest };
             lines += 1;
             worst = worst.max(nearest);
         }
     }
     (worst, lines)
 }
+
+/// How far `point` is from the union, as the least of `nearest` and of
+/// where each of [`SPREAD`] ways spread evenly over the sphere (a
+/// Fibonacci sphere) first meets it. Like the twenty-nine ways of
+/// [`apart`], never less than how far it really is.
+fn nearer(united: &dyn Fn(Vec3) -> f32, point: Vec3, nearest: f32) -> f32 {
+    // The golden angle, in radians: pi times (3 less the root of 5).
+    const TURN: f32 = 2.399_963;
+    (0..SPREAD).fold(nearest, |nearest, index| {
+        let z = 1.0 - 2.0 * (index as f32 + 0.5) / SPREAD as f32;
+        let (across, turn) = ((1.0 - z * z).sqrt(), index as f32 * TURN);
+        let way = Vec3::new(across * turn.cos(), across * turn.sin(), z);
+        crossing(united, point, way, 0.0, nearest.min(FAR_APART))
+            .map_or(nearest, |found| found.min(nearest))
+    })
+}
+
+/// How many ways [`nearer`] looks.
+const SPREAD: usize = 4096;
 
 /// Judge `made` against the body `before` and the body `shown`, over the
 /// whole of the three, and along lines out of each of `seats`. For
