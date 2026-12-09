@@ -230,7 +230,12 @@ impl Hani {
     /// stayed at a deadline already rung would hide every later one behind
     /// it.
     pub(super) fn next_due(&self) -> Option<Instant> {
-        let now = Instant::now();
+        self.next_due_at(Instant::now())
+    }
+
+    /// [`Self::next_due`] as it is at `now`: which lit rows are still to go
+    /// out is a matter of when it is asked.
+    pub(super) fn next_due_at(&self, now: Instant) -> Option<Instant> {
         // A row lit by a press goes out by the clock, each when its own
         // time comes. Only one still lit counts: one gone out has been drawn
         // so already.
@@ -241,7 +246,7 @@ impl Hani {
             .map(|at| *at + super::BUTTON_LIT)
             .filter(|out| self.preferences && *out > now)
             .min();
-        let lit = [puck_row, self.next_pen_row_out(now)].into_iter().flatten();
+        let lit =[puck_row, self.next_pen_row_out(now)].into_iter().flatten();
         let settling =
             (self.thumbnails && self.thumbs.next_stale().is_some() && !self.thumbs.settled())
                 .then(|| self.thumbs.settles_at());

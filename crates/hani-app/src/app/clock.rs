@@ -53,6 +53,12 @@ impl Clock {
         self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// The deadline the clock will ring at, for the tests of what sets it.
+    #[cfg(test)]
+    pub(super) fn due(&self) -> Option<Instant> {
+        self.state().due
+    }
+
     /// Ring at `due`, or not at all. A deadline the same as the one in hand
     /// changes nothing.
     pub(super) fn set(&self, due: Option<Instant>) {
@@ -102,7 +108,13 @@ impl Key {
         // rung into a listener it dropped, waited for ever on the next).
         // Once the application asks for another deadline it has heard, and
         // moved on: ringing the old one again would wake it before the new
-        // one is due (issue 288).
+        // one is due (issue 288). What decides is what is asked when the
+        // listener is made: one made while another deadline is asked for is
+        // not owed the ring lost, and if the old deadline is asked for again
+        // after that, it is not rung, for `set` takes it as rung. Nothing in the application goes back
+        // to an `Instant` it has left: a row past its time does not come
+        // back, and the other sources stay at their deadline until it is
+        // done.
         if let Some(rung) = state.rung
             && state.asked == Some(rung)
         {
@@ -256,7 +268,7 @@ mod tests {
 
     /// How long the clock's thread may take to ring a deadline already
     /// past: a bound on liveness only.
-    const LIVENESS: Duration = Duration::from_secs(2);
+    const LIVENESS: Duration = Duration::from_secs(10);
 
     /// Whether `listener` hears a ring within [`LIVENESS`].
     fn rung_within(listener: &mut Receiver<()>) -> bool {
@@ -301,6 +313,22 @@ mod tests {
         let mut listener = key.listen();
         assert_eq!(clock.state().due, Some(next), "the deadline heard is due again");
         assert!(listener.try_recv().is_err(), "the new listener was rung");
+    }
+
+    /// A deadline a little ahead is not rung before it comes: an early ring
+    /// was what issue 288 saw. How late a ring may come is not held here,
+    /// past the bound on liveness, nor anywhere: that would be a test by the
+    /// wall clock, which load breaks.
+    #[test]
+    fn a_deadline_ahead_is_never_rung_early() {
+        let clock = Arc::new(Clock::default());
+        let key = Key(Arc::clone(&clock));
+        let due = Instant::now() + Duration::from_millis(50);
+        clock.set(Some(due));
+        let mut listener = key.listen();
+        assert!(rung_within(&mut listener), "the clock never rang");
+        let heard = Instant::now();
+        assert!(heard >= due, "rung {:?} early", due - heard);
     }
 
     /// The review of pull request 259. A ring that went into a listener

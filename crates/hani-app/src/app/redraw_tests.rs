@@ -482,24 +482,21 @@ fn the_lights_are_kept_by_the_timer_once_still() {
     assert_eq!(app.lighting_kept_at(), None, "the lights were not kept");
 }
 
-/// Rows of Preferences lit by presses of the puck go out by the timer,
-/// each when its own time comes and not with the other: of two lit 400 ms
-/// apart, the first went out 400 ms late before the review of pull request
-/// 259, with the second.
+/// Rows of Preferences lit by presses of the puck go out each at its own
+/// time and not with the other: of two lit 400 ms apart, the first went out
+/// 400 ms late before the review of pull request 259, with the second.
 ///
-/// The presses' times are set here, as the crash net's test sets its own:
-/// the row to go out next a moment off, the other ten minutes off. Before,
-/// they were 400 ms apart by the wall clock, and the test asked that each
-/// row went out within 250 ms of its time (issue 288).
+/// The rule is asked at instants the test chooses, with no clock and no
+/// waiting (issue 288: the test this replaces pressed the rows 400 ms apart
+/// by the wall clock and waited for each ring). What is held: which rows are
+/// lit and which is due next at each instant, here; that the next row's
+/// time reaches the clock, by the test after this; that the clock does not
+/// ring early and that a deadline past rings, by the tests of `Clock`. What
+/// is not held anywhere: how late a ring may come, which would be a test by
+/// the wall clock.
 #[test]
 fn each_lit_row_goes_out_by_the_timer_when_its_time_comes() {
     let lit = super::super::BUTTON_LIT;
-    // How far off the next row's time is set: what the few lines between
-    // setting it and the timer taking it up may take, and the least the
-    // test waits for each ring.
-    let moment = Duration::from_millis(300);
-    // A bound on liveness only: how long a ring may take once due.
-    let liveness = Duration::from_secs(2);
     let mut app = quiet();
     update(&mut app, Message::PreferencesOpened);
     settle(&mut app);
@@ -507,35 +504,60 @@ fn each_lit_row_goes_out_by_the_timer_when_its_time_comes() {
     app.spacemouse.simulate_press(1);
     update(&mut app, Message::Frame);
     settle(&mut app);
-    assert!(app.puck_button_lit(0) && app.puck_button_lit(1), "the presses lit no rows");
-    assert!(!asks_for_frames(&app), "lit rows asked for frames");
-    // Row 0 goes out a moment from now; row 1, as if pressed ten minutes
-    // on, in ten minutes.
-    let now = Instant::now();
-    app.puck_pressed[0] = Some(now + moment - lit);
-    app.puck_pressed[1] = Some(now + Duration::from_secs(600) - lit);
     for row in [0, 1] {
-        let out = app.puck_pressed[row].expect("a row pressed") + lit;
-        assert_eq!(app.next_due(), Some(out), "row {row} is not set to go out at its time");
-        let mut streams = begun(&app);
-        assert!(woken_within(&mut streams, moment + liveness), "the timer never rang");
-        drop(streams);
-        update(&mut app, Message::Wake);
-        assert!(!app.puck_button_lit(row), "row {row} is still lit");
-        settle(&mut app);
-        if row == 0 {
-            assert!(app.puck_button_lit(1), "the second row went out with the first");
-            let later = app.puck_pressed[1].expect("a row pressed") + lit;
-            assert_eq!(
-                app.next_due(),
-                Some(later),
-                "the second row is not set to go out at its time"
-            );
-            // Its ten minutes gone by: a moment off.
-            app.puck_pressed[1] = Some(Instant::now() + moment - lit);
-        }
+        let pressed = app.puck_pressed[row].expect("a press lit no row");
+        assert!(app.puck_button_lit_at(row, pressed), "row {row} was not lit by its press");
     }
-    assert_eq!(app.next_due(), None);
+    assert!(!asks_for_frames(&app), "lit rows asked for frames");
+    // The presses 400 ms apart, at instants of the test's.
+    let first = app.puck_pressed[0].expect("a row pressed");
+    let second = first + Duration::from_millis(400);
+    app.puck_pressed[1] = Some(second);
+    let (out_first, out_second) = (first + lit, second + lit);
+    let before = first + Duration::from_millis(100);
+    assert!(app.puck_button_lit_at(0, before) && app.puck_button_lit_at(1, before));
+    assert_eq!(app.next_due_at(before), Some(out_first), "row 0 is not set to go out at its time");
+    // At the first row's time it is out, and the second is lit and next.
+    assert!(!app.puck_button_lit_at(0, out_first), "row 0 is still lit");
+    assert!(app.puck_button_lit_at(1, out_first), "the second row went out with the first");
+    assert_eq!(
+        app.next_due_at(out_first),
+        Some(out_second),
+        "the second row is not set to go out at its time"
+    );
+    // At the second's, both are out and nothing is due.
+    assert!(!app.puck_button_lit_at(0, out_second) && !app.puck_button_lit_at(1, out_second));
+    assert_eq!(app.next_due_at(out_second), None);
+}
+
+/// The time of the next lit row to go out is what the subscription sets
+/// the clock to, and once that row is out, the next one's. The rows are set
+/// minutes off, so that nothing short of a stall of minutes changes what
+/// is due; the clock is read, not waited for.
+#[test]
+fn the_next_lit_row_s_time_is_set_on_the_clock() {
+    let lit = super::super::BUTTON_LIT;
+    let mut app = quiet();
+    update(&mut app, Message::PreferencesOpened);
+    settle(&mut app);
+    let now = Instant::now();
+    let out_first = now + Duration::from_secs(300);
+    let out_second = now + Duration::from_secs(600);
+    app.puck_pressed[0] = Some(out_first - lit);
+    app.puck_pressed[1] = Some(out_second - lit);
+    drop(app.subscription());
+    assert_eq!(app.redraw.clock.due(), Some(out_first), "the first row's time is not on the clock");
+    // The first row gone out long ago: the second's time is next.
+    app.puck_pressed[0] = Some(now - lit * 2);
+    drop(app.subscription());
+    assert_eq!(
+        app.redraw.clock.due(),
+        Some(out_second),
+        "the second row's time is not on the clock"
+    );
+    app.puck_pressed[1] = None;
+    drop(app.subscription());
+    assert_eq!(app.redraw.clock.due(), None, "a time is on the clock with no row lit");
 }
 
 /// The timer is one thread for the window's life, and its subscription
