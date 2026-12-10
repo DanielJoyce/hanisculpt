@@ -23,6 +23,18 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: Save in Transform could turn Draw into a ball
+
+With a part in hand in Transform, *Save* was offered and wrote it over
+Draw, or over whichever brush was taken up last, and that brush set down
+balls from then on, in every session after. *Save* no longer changes what
+a kept brush does: a part in hand, or a sculpting brush where an insert
+brush was taken up, greys *Save* and *Revert*, and *Save as new…* keeps it
+under a name of its own. An insert brush changed and saved is written over
+as before. A brush that came with the application and was already saved
+over comes back with *Restore the one that came with it*, under the
+palette.
+
 ### Fixed: a map a little over a voxel high could leave no body in Transform
 
 A displacement map released in Transform is a body of its own, and one

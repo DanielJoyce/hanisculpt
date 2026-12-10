@@ -99,7 +99,13 @@ Rest the pointer on a button to see what it does.
 - **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere puts them away. A right click on the 3D view does nothing now: a right drag still turns the view, a right click on the navigation cube opens the cube's own menu, and a right click on a brush in the palette offers the keys to put it on. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space. Space does nothing with Shift, Ctrl, Alt or the logo key held, while a stroke, a drag or a cut is under way, or under a card that is asking something; holding it down does not open and shut the settings.
 - A brush changed from the one on the palette says so beside its name.
   *Save* keeps the change in it, *Save as new…* keeps it under a new name,
-  and *Revert* puts the brush back as it was kept.
+  and *Revert* puts the brush back as it was kept. *Save* keeps settings
+  and never changes what a brush does (shape the surface, set down a part,
+  lay a cable, press a map): a part taken up by *Place* in Transform is
+  not Draw changed, so *Save* and *Revert* are greyed for it and *Save as
+  new…* keeps it.
+  A brush that came with the application and was saved over comes back
+  as it came with *Restore the one that came with it*, under the palette.
 - A brush can lay a picture across its tip, or press one as a stamp. *Add a
   picture…* takes in a PNG or JPEG of your own: bright is high. It is kept
   and listed with the others from then on, and a brush you keep with it in

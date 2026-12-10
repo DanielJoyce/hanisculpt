@@ -28,11 +28,23 @@
 //! same three buttons stand at the top of ADD. The tools that are not
 //! brushes on the palette (the mask, the cut, the deformers) have no kept
 //! versions to differ from, and are not covered.
+//!
+//! **Save keeps a brush's settings and not what it does** (issue 297).
+//! Place in Transform takes a ball up without the palette, and the brush
+//! in hand went on being reckoned as the one last taken up, or, with none,
+//! as Draw: Save wrote Draw over as a ball, and Draw added balls from
+//! then on. A brush in hand of another sort than the one it was taken up
+//! as ([`Sort`]) has changed from nothing, so Save and Revert are greyed and
+//! Save as new is what keeps it; and Save itself refuses to write a kept
+//! brush over with one of another sort, however it was sent.
 
 use iced::widget::{row, text_input};
 use iced::{Element, Length};
 
+use hani_core::BrushKind;
+
 use super::Hani;
+use super::adding::Kind;
 use super::presets::{Place, Preset};
 use crate::message::{KeepMessage, Message, StudioMessage};
 use crate::theme;
@@ -46,6 +58,48 @@ pub(super) struct KeepingState {
     pub naming: Option<String>,
 }
 
+/// What a drag with a brush does. Save changes a kept brush's settings
+/// and never this (issue 297).
+///
+/// A brush on the field is one sort whatever it does: what it does is
+/// among its settings (*What it does*), and a change there may change its
+/// family (`Actions::family`). A brush that adds is a sort by what
+/// a drag with it adds, since ADD offers every one of them to whatever
+/// is in hand: a part set down, a cable, a map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sort {
+    /// Shapes the field.
+    Strokes,
+    /// Drags the surface along: [`BrushKind::Move`].
+    Moves,
+    /// Lays paint: [`BrushKind::Paint`].
+    Paints,
+    /// Sets down a shape, or one of an insert brush's models.
+    SetsDown,
+    /// Lays a cable, along the model or hung.
+    Cable,
+    /// Presses a vector displacement map.
+    Map,
+    /// Adds a copy of a body, which a brush never keeps.
+    Body,
+}
+
+impl Sort {
+    pub(super) fn of(preset: &Preset) -> Sort {
+        match preset.add.map(|setup| setup.what) {
+            None => match preset.kind {
+                BrushKind::Move => Sort::Moves,
+                BrushKind::Paint => Sort::Paints,
+                _ => Sort::Strokes,
+            },
+            Some(Kind::Shape(_) | Kind::Model(_) | Kind::Nothing) => Sort::SetsDown,
+            Some(Kind::Laid | Kind::Hung) => Sort::Cable,
+            Some(Kind::Map(_)) => Sort::Map,
+            Some(Kind::Body) => Sort::Body,
+        }
+    }
+}
+
 impl Hani {
     /// The palette brush the brush in hand was taken up as, if it has
     /// changed since: its place on the palette, and it.
@@ -53,13 +107,22 @@ impl Hani {
     /// The one last taken up, if it is still there, and otherwise the
     /// classic brush of the family in hand, which is what a brush chosen by
     /// its family's own button is.
+    ///
+    /// None when that brush is of another [`Sort`] than the one in hand: a
+    /// part in hand in Transform is not a changed Draw (issue 297).
     pub(super) fn changed_from(&self) -> Option<(usize, Preset, Place)> {
+        let now = self.preset_now(String::new());
+        self.taken_up_as(&now).filter(|(_, from, _)| Sort::of(from) == Sort::of(&now))
+    }
+
+    /// The palette brush that `now`, the brush in hand, was taken up as,
+    /// if it has changed since, whatever sort of brush either is.
+    fn taken_up_as(&self, now: &Preset) -> Option<(usize, Preset, Place)> {
         if self.tool == super::Tool::Mask {
             return None;
         }
-        let now = self.preset_now(String::new());
         let palette = self.studio.presets.palette();
-        if Self::lit(&palette, &now).is_some() {
+        if Self::lit(&palette, now).is_some() {
             return None;
         }
         let named = |name: &str| palette.iter().position(|(preset, _)| preset.name == name);
@@ -76,10 +139,13 @@ impl Hani {
     pub(super) fn keep_changed(&mut self, message: KeepMessage) {
         match message {
             KeepMessage::Save => {
-                let Some((_, from, _)) = self.changed_from() else {
+                // Asked without the sort, which is asked below whatever
+                // sent the message.
+                let now = self.preset_now(String::new());
+                let Some((_, from, _)) = self.taken_up_as(&now) else {
                     return;
                 };
-                let mut preset = self.preset_now(from.name.clone());
+                let mut preset = Preset { name: from.name.clone(), ..now };
                 // What the kept brush left to the hand, it leaves still.
                 if from.size_mm.is_none() {
                     preset.size_mm = None;
@@ -91,6 +157,11 @@ impl Hani {
                     self.status = "a copy of a body cannot be kept as a brush: the body is this \
                                    document's"
                         .to_string();
+                    return;
+                }
+                // A kept brush keeps what it does. See [`Sort`].
+                if Sort::of(&preset) != Sort::of(&from) {
+                    self.status = format!("not saved: {} is another kind of brush", from.name);
                     return;
                 }
                 if !self.studio.presets.put(preset.clone()) {
@@ -212,6 +283,9 @@ impl Hani {
         )
     }
 }
+
+#[cfg(test)]
+mod sort_tests;
 
 #[cfg(test)]
 mod tests {
