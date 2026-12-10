@@ -164,6 +164,122 @@ fn an_insert_brush_changed_is_saved_over_itself() {
     }
 }
 
+/// The map Stud presses.
+fn stud(app: &Hani) -> Insert {
+    let (stud, _) = kept(app, "Stud");
+    let Some(super::super::adding::Kind::Map(map)) = stud.add.map(|setup| setup.what) else {
+        panic!("Stud is not a map");
+    };
+    Insert::Map(map)
+}
+
+/// A brush that adds, with a part of another sort chosen in ADD: not
+/// saved over, by the bar or by the message. Each sort of part against
+/// each sort of brush that adds, so that two sorts made one are seen
+/// here, and not only by `Sort::of` read back (the review of pull
+/// request 324 folded cables, and then maps, in with shapes, and nothing
+/// failed).
+///
+/// A map that comes with the application, chosen in ADD, is its own
+/// palette brush unchanged (Stud's map in hand is Stud, lit), and nothing
+/// in ADD changes it, so a map stands only as the brush taken up here.
+#[test]
+fn a_brush_that_adds_is_not_saved_over_with_a_part_of_another_sort() {
+    let pairs: [(&str, Insert); 6] = [
+        ("Simple shapes", Insert::Laid),
+        ("Simple shapes", Insert::Hung),
+        ("Stud", Insert::Shape(Form::Ball)),
+        ("Stud", Insert::Laid),
+        ("Cable", Insert::Shape(Form::Ball)),
+        ("Hung cable", Insert::Shape(Form::Box)),
+    ];
+    for (name, part) in pairs {
+        let part = Some(part);
+        let mut app = app();
+        let before = kept(&app, name);
+        choose(&mut app, name);
+        update(&mut app, Message::Add(AddMessage::Chosen(part)));
+        assert_eq!(app.inserts.what, part, "{name}: {part:?} not in hand");
+        assert!(app.changed_from().is_none(), "{name}: Save offered with {part:?}");
+        update(&mut app, Message::Keep(KeepMessage::Save));
+        assert_eq!(
+            app.status,
+            format!("not saved: {name} is another kind of brush"),
+            "{name} with {part:?}"
+        );
+        assert_eq!(kept(&app, name), before, "{name} with {part:?} is not what it was");
+        assert!(!written(&app, name), "{name} with {part:?} was written over");
+    }
+}
+
+/// Revert writes nothing, and takes up the brush a part was taken up over,
+/// of whatever sort, as it did before Save was mended.
+#[test]
+fn revert_takes_up_the_brush_a_part_was_taken_up_over() {
+    let mut app = app();
+    choose(&mut app, "Clay");
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Shape(Form::Ball)))));
+    assert!(app.inserting());
+    update(&mut app, Message::Keep(KeepMessage::Revert));
+    assert_eq!(app.status, "brush back as it was kept: Clay");
+    assert!(!app.inserting(), "the ball is still in hand");
+    assert_eq!(app.lit_name().as_deref(), Some("Clay"));
+
+    let mut app = self::app();
+    choose(&mut app, "Simple shapes");
+    let shapes = app.inserts.what;
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Laid))));
+    update(&mut app, Message::Keep(KeepMessage::Revert));
+    assert_eq!(app.status, "brush back as it was kept: Simple shapes");
+    assert_eq!(app.inserts.what, shapes);
+    assert_eq!(app.lit_name().as_deref(), Some("Simple shapes"));
+}
+
+/// Save as new names a part taken up over a brush of another sort for
+/// itself, with the first number no brush has.
+#[test]
+fn save_as_new_names_a_part_for_itself() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::RailChosen(Rail::Place));
+    assert_eq!(app.inserts.what, Some(Insert::Shape(Form::Ball)));
+    update(&mut app, Message::Keep(KeepMessage::SaveAsOpened));
+    assert_eq!(app.kept_as.naming.as_deref(), Some("Ball 2"));
+    update(&mut app, Message::Keep(KeepMessage::SaveAsKept));
+    assert_eq!(app.status, "brush kept: Ball 2");
+    // Ball 2 is taken: the next is 3. Draw taken up and Place again, and
+    // changed, so that it is not Ball 2 in hand.
+    choose(&mut app, "Draw");
+    update(&mut app, Message::RailChosen(Rail::Place));
+    let lift = app.inserts.lift;
+    update(&mut app, Message::Add(AddMessage::LiftChanged(lift + 0.25)));
+    assert_eq!(app.lit_name(), None);
+    update(&mut app, Message::Keep(KeepMessage::SaveAsOpened));
+    assert_eq!(app.kept_as.naming.as_deref(), Some("Ball 3"));
+
+    let mut app = self::app();
+    choose(&mut app, "Stud");
+    update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Hung))));
+    update(&mut app, Message::Keep(KeepMessage::SaveAsOpened));
+    assert_eq!(app.kept_as.naming.as_deref(), Some("Hung cable 2"));
+}
+
+/// What a brush does, written out here and not read from `Sort::of`, so
+/// that two sorts made one there are still told apart by the property
+/// test below.
+fn does(preset: &Preset) -> &'static str {
+    use super::super::adding::Kind;
+    match preset.add.map(|setup| setup.what) {
+        None if preset.kind == BrushKind::Move => "moves",
+        None if preset.kind == BrushKind::Paint => "paints",
+        None => "strokes",
+        Some(Kind::Shape(_) | Kind::Model(_) | Kind::Nothing) => "sets down",
+        Some(Kind::Laid | Kind::Hung) => "lays a cable",
+        Some(Kind::Map(_)) => "presses a map",
+        Some(Kind::Body) => "copies a body",
+    }
+}
+
 /// A step of the property test below.
 #[derive(Debug, Clone)]
 enum Step {
@@ -181,17 +297,13 @@ enum Step {
 
 /// The parts ADD can take up, and none.
 fn parts(app: &Hani) -> Vec<Option<Insert>> {
-    let (stud, _) = kept(app, "Stud");
-    let Some(super::super::adding::Kind::Map(map)) = stud.add.map(|setup| setup.what) else {
-        panic!("Stud is not a map");
-    };
     vec![
         None,
         Some(Insert::Shape(Form::Ball)),
         Some(Insert::Shape(Form::Box)),
         Some(Insert::Laid),
         Some(Insert::Hung),
-        Some(Insert::Map(map)),
+        Some(stud(app)),
     ]
 }
 
@@ -233,12 +345,12 @@ proptest! {
     ) {
         let mut app = app();
         let parts = parts(&app);
-        let sorts: Vec<(String, Sort)> = app
+        let sorts: Vec<(String, &str)> = app
             .studio
             .presets
             .palette()
             .iter()
-            .map(|(preset, _)| (preset.name.clone(), Sort::of(preset)))
+            .map(|(preset, _)| (preset.name.clone(), does(preset)))
             .collect();
         for step in steps {
             let message = match step.clone() {
@@ -259,8 +371,8 @@ proptest! {
             let now = app.preset_now(String::new());
             if let Some((_, from, _)) = app.changed_from() {
                 prop_assert_eq!(
-                    Sort::of(&from),
-                    Sort::of(&now),
+                    does(&from),
+                    does(&now),
                     "after {:?}, Save offered over {}",
                     step,
                     from.name
@@ -268,7 +380,7 @@ proptest! {
             }
             for (name, sort) in &sorts {
                 let (preset, _) = kept(&app, name);
-                prop_assert_eq!(Sort::of(&preset), *sort, "after {:?}, {} changed sort", step, name);
+                prop_assert_eq!(does(&preset), *sort, "after {:?}, {} changed sort", step, name);
             }
         }
     }

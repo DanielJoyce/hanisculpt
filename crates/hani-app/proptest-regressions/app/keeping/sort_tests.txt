@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc ace921af3502256f44d48d1a1d309a85f66121ca8f551d3a8a50b6744435594c # shrinks to steps = [Part(1)]
 cc f33fd318676418cc18c17288b2f481a4f3216aaab0ba2e0588a04f57247184f6 # shrinks to steps = [Part(1), Save]
+cc db5a2cfb748cafa6bacbd9d6704d4ac8668018bbfdaab4fb86e0326563e9c8f2 # shrinks to steps = [Choose(28), Part(1)]
