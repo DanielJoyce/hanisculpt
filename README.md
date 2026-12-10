@@ -661,7 +661,8 @@ true of it too, and what it adds is this.
   nearer each other than its width are drawn together, touching or not:
   at one voxel, only those under half a voxel apart.
   They are brushes on the palette like the rest, and one you set up
-  yourself can be kept under a name.
+  yourself can be kept under a name. Transform's palette offers your own
+  that add under *Yours*.
 - **Insert brushes.** An insert brush is a set of models with one in
   hand, chosen from a row of their pictures in ADD and in the palette under
   the pointer. *Simple shapes* holds the five that come with it. *New

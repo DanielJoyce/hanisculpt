@@ -103,8 +103,8 @@ const POPUP_WIDTH: f32 = 450.0;
 /// come with the application were taller than a small window.
 const POPUP_ACROSS: usize = 5;
 const POPUP_HEAD: f32 = 44.0;
-const POPUP_ROW: f32 = 25.0 + SWATCH_HEIGHT;
-const POPUP_GROUP: f32 = 18.0;
+pub(super) const POPUP_ROW: f32 = 25.0 + SWATCH_HEIGHT;
+pub(super) const POPUP_GROUP: f32 = 18.0;
 
 /// The most steps taken along the pointer's ray to find the surface as it
 /// was before a stroke. See [`Hani::layer_aim`].
@@ -1390,7 +1390,6 @@ impl Hani {
         let now = self.preset_now(String::new());
         let palette = self.studio.presets.palette();
         let lit = Self::lit(&palette, &now);
-        let came = super::presets::core().len();
         let brush = |index: usize| {
             let (preset, place) = palette[index];
             // One kept under the name of one that came with the
@@ -1445,8 +1444,7 @@ impl Hani {
         let brush = |index: usize| {
             iced::widget::mouse_area(brush(index)).on_right_press(Message::KeyMenuOpened(index))
         };
-        let rows = |from: usize, to: usize, across: usize| {
-            let indices: Vec<usize> = (from..to).collect();
+        let rows = |indices: &[usize], across: usize| {
             indices.chunks(across).fold(column![].spacing(theme::S1), |rows, held| {
                 let mut assembled = row![].spacing(theme::S1);
                 for index in held {
@@ -1461,48 +1459,31 @@ impl Hani {
         };
         let heading =
             |words: &'static str| text(words).size(theme::LABEL_SIZE).color(theme::TEXT_DIM);
-        // The ones that come with the application under a heading for
-        // each kind of work, and then the user's own.
-        // The open workspace's groups: Kitbash's library is the brushes that
-        // add, Sculpt's the rest. See `app/workspace.rs`.
-        // The open mode's groups: Transform's are the parts, which are the
-        // shapes that add, set down as bodies of their own; Sculpt's are
-        // every group, the shapes among them baked in. See
-        // `app/workspace.rs`.
-        let parts = self.desk.now == crate::message::Workspace::Transform;
+        // The open workspace's groups, each under its heading. See
+        // `app/offered.rs`.
         let mut grid = column![].spacing(theme::S1);
-        for (group, places) in super::presets::groups() {
-            if parts && group != "Add" {
-                continue;
-            }
-            let heading_words = if group == "Add" && !parts { "Add, baked in" } else { group };
-            grid = grid.push(heading(heading_words)).push(rows(places.start, places.end, across));
-        }
-        if palette.len() > came && !parts {
-            grid = grid.push(heading("Yours")).push(rows(came, palette.len(), own_across));
+        for group in super::offered::offered(&palette, self.desk.now) {
+            let across = if group.own { own_across } else { across };
+            grid = grid.push(heading(group.heading)).push(rows(&group.places, across));
         }
         grid.into()
     }
 
-    /// How many rows the palette at the pointer has: each group of the
-    /// brushes that come with the application in rows of its own, and
-    /// then the user's.
-    fn popup_rows(&self) -> usize {
-        let came = super::presets::core().len();
-        let own = self.studio.presets.palette().len().saturating_sub(came);
-        let grouped: usize =
-            super::presets::groups().map(|(_, places)| places.len().div_ceil(POPUP_ACROSS)).sum();
-        grouped + own.div_ceil(POPUP_ACROSS)
+    /// How many rows the palette at the pointer has, and how many headings
+    /// over them: each group offered in the open workspace in rows of its
+    /// own. See `app/offered.rs`.
+    pub(super) fn popup_rows(&self) -> (usize, usize) {
+        let groups = self.offered();
+        let rows = groups.iter().map(|group| group.places.len().div_ceil(POPUP_ACROSS)).sum();
+        (rows, groups.len())
     }
 
     /// Roughly how tall the palette at the pointer comes out: its heading,
     /// its rows, and a heading for each group of them.
     pub(super) fn popup_height(&self) -> f32 {
-        let came = super::presets::core().len();
-        let headings =
-            super::presets::GROUPS.len() + usize::from(self.studio.presets.palette().len() > came);
+        let (rows, headings) = self.popup_rows();
         POPUP_HEAD
-            + self.popup_rows() as f32 * POPUP_ROW
+            + rows as f32 * POPUP_ROW
             + headings as f32 * POPUP_GROUP
             + self.popup_models_height(POPUP_WIDTH)
     }

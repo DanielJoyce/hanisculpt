@@ -125,6 +125,8 @@ mod pen_buttons;
 mod pen_strokes;
 // Where a frame's time goes. See `app/phases.rs`.
 mod phases;
+// What the brush grid offers in each workspace. See `app/offered.rs`.
+mod offered;
 mod presets;
 // A stroke kept in a file and played back. See `app/replay.rs`.
 mod replay;
