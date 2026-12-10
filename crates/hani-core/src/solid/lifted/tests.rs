@@ -131,8 +131,9 @@ struct Judged {
     /// it is so of this one): it holds the bookkeeping across bricks, and
     /// what can fail is `apart`.
     missing: usize,
-    /// Pieces of it with no voxel the stroke raised by more than a voxel:
-    /// the body's own rule ([`PROUD`]), read back from the bodies.
+    /// Pieces of it with no voxel where the stroke raised the surface by
+    /// more than a voxel, read either way [`PROUD`] says: the body's own
+    /// rule, read back from the bodies.
     specks: usize,
     /// Edges of its mesh that only one triangle uses.
     open_edges: usize,
@@ -202,6 +203,13 @@ const FAR_APART: f32 = 4.0;
 /// never less than how far the point really is, so what is asserted of it
 /// holds of the true distance.
 ///
+/// **And where those put a point past [`MOST_APART`], over 4,096 more**
+/// ([`nearer`]). Twenty-nine ways can all miss the near side of a body:
+/// on a map turned inside out and lifted as a cutter, at the cliff of its
+/// rim, they put a point 1.0067 voxels from the union where 20,000 ways
+/// found it 0.3376 away (issue 306, the third seed). Only those points
+/// are looked at again, so the figures under the bound are as they were.
+///
 /// Only where the stamp raised the surface by a third of a voxel or more
 /// along the line: what a stamp lowers is not in what it added, and a line
 /// on which nothing moved says nothing.
@@ -250,12 +258,33 @@ fn apart(
                     .filter_map(|way| crossing(&united, point, *way, 0.0, FAR_APART))
                     .fold(f32::INFINITY, f32::min)
             };
+            let nearest =
+                if nearest > MOST_APART { nearer(&united, point, nearest) } else { nearest };
             lines += 1;
             worst = worst.max(nearest);
         }
     }
     (worst, lines)
 }
+
+/// How far `point` is from the union, as the least of `nearest` and of
+/// where each of [`SPREAD`] ways spread evenly over the sphere (a
+/// Fibonacci sphere) first meets it. Like the twenty-nine ways of
+/// [`apart`], never less than how far it really is.
+fn nearer(united: &dyn Fn(Vec3) -> f32, point: Vec3, nearest: f32) -> f32 {
+    // The golden angle, in radians: pi times (3 less the root of 5).
+    const TURN: f32 = 2.399_963;
+    (0..SPREAD).fold(nearest, |nearest, index| {
+        let z = 1.0 - 2.0 * (index as f32 + 0.5) / SPREAD as f32;
+        let (across, turn) = ((1.0 - z * z).sqrt(), index as f32 * TURN);
+        let way = Vec3::new(across * turn.cos(), across * turn.sin(), z);
+        crossing(united, point, way, 0.0, nearest.min(FAR_APART))
+            .map_or(nearest, |found| found.min(nearest))
+    })
+}
+
+/// How many ways [`nearer`] looks.
+const SPREAD: usize = 4096;
 
 /// Judge `made` against the body `before` and the body `shown`, over the
 /// whole of the three, and along lines out of each of `seats`. For
@@ -284,16 +313,34 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
     let mut judged = Judged::default();
     let (mut differs, mut inside, mut proud) =
         (vec![false; cells], vec![false; cells], vec![false; cells]);
+    let fields =
+        |voxel: IVec3| (sign * before.sample_voxel(voxel), sign * shown.sample_voxel(voxel));
     for index in 0..cells {
         let voxel = at(index);
-        let (was, is, own) = (
-            sign * before.sample_voxel(voxel),
-            sign * shown.sample_voxel(voxel),
-            made.sample_voxel(voxel),
-        );
+        let ((was, is), own) = (fields(voxel), made.sample_voxel(voxel));
         differs[index] = (is - was).abs() > 0.5;
         inside[index] = own < 0.0;
-        proud[index] = own < 0.0 && was - is > PROUD;
+        // How far the surface rose, read at the voxel, or where the surface
+        // shown crosses the edge to a neighbour outside it, as the field
+        // before there over how steep it is at the voxel, never less than
+        // one.
+        let steep = || {
+            let across =
+                |step: IVec3| before.sample_voxel(voxel + step) - before.sample_voxel(voxel - step);
+            let steep = Vec3::new(across(IVec3::X), across(IVec3::Y), across(IVec3::Z)).length();
+            (steep * 0.5).max(1.0)
+        };
+        proud[index] = own < 0.0
+            && (was - is > PROUD
+                || is > INSIDE
+                    && [IVec3::X, -IVec3::X, IVec3::Y, -IVec3::Y, IVec3::Z, -IVec3::Z].iter().any(
+                        |step| {
+                            let (was_beside, is_beside) = fields(voxel + *step);
+                            is_beside >= 0.0
+                                && (was + (was_beside - was) * is / (is - is_beside)) / steep()
+                                    > PROUD
+                        },
+                    ));
         if was >= 0.0 && is < -1.0 && own >= 0.0 {
             judged.missing += 1;
         }
@@ -353,7 +400,23 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
 
 /// The most the surface the drag showed and the surface of the union may
 /// be apart along a line, in voxels. See [`sound`].
-const MOST_APART: f32 = 1.0;
+///
+/// Two voxels, from 2026-12-09. It was one, and the property test then
+/// failed on a draw whose surface stood a hundredth of a voxel past it, at
+/// a top that falls between the voxels and the edges the lift reads (issue
+/// 306). The maintainer, of that: *"Okay that seems rather stringent for
+/// what is a prop test fed random inputs. I ain't gonna be mad if you set
+/// the delta to 2 voxels or something"*. So what this bound holds is that
+/// the surface is nowhere two voxels out, and a surface between one and
+/// two voxels out is not seen by it. The made surface moved 2.5 voxels out
+/// or in still fails seven of the eight tests here, the property test with
+/// them, by the voxels outside the body shown or missing from it. What is
+/// kept or dropped near one voxel is held by the named tests:
+/// `a_relief_that_rises_a_voxel_between_voxels_is_kept`,
+/// `a_relief_under_a_voxel_high_leaves_nothing`,
+/// `a_relief_under_a_voxel_high_on_a_stamped_body_leaves_nothing` and
+/// `a_low_relief_on_a_flat_face_is_kept_wherever_the_face_lies`.
+const MOST_APART: f32 = 2.0;
 
 /// The rules every lifted body keeps, whatever was stamped.
 fn sound(judged: &Judged) -> Result<(), String> {
@@ -535,6 +598,184 @@ fn a_relief_under_a_voxel_high_leaves_nothing() {
         .count();
     assert!(raised > 50, "the fixture's film raised only {raised} voxels");
     assert_eq!(made.brick_count(), 0, "a film under a voxel high left a body");
+}
+
+/// A relief is kept by how far its surface rose read at the surface, and
+/// not at the voxels under it alone. Issue 306: one low bump leaning far over,
+/// the draw the property test below failed on in CI. Its top rose 1.05
+/// voxels off the ball (the nearest point of the ball, by 20,000 ways and
+/// by a grid a fiftieth of a voxel fine, from the worst of the lines).
+/// Under that top the field the stamp left is not a distance: it falls
+/// 0.76 over the first voxel down, so the two fields differ by 1.05 at
+/// the surface and 0.82 a voxel under it, and the most they differ by at
+/// a voxel inside the body shown was 0.98. Kept by that, the bump left an
+/// empty body, 1.05 voxels from what the drag showed.
+#[test]
+fn a_relief_that_rises_a_voxel_between_voxels_is_kept() {
+    let bump = Bump {
+        at: (-0.240_970_25, 0.0),
+        wide: 0.379_551_2,
+        high: 0.070_363,
+        lean: (-0.311_152_9, -0.341_104_9),
+    };
+    let relief = Relief::of(&map_of(&[bump], 0.0)).expect("a shape");
+    let seat = Seat::on(
+        Vec3::new(0.174_201_98, 0.787_380_9, -0.462_736_52),
+        Vec3::new(0.0, 0.072_465_93, -0.464_330_8),
+        18.259_497,
+    );
+    let (before, shown, made) = lift_of(&relief, &[seat], false, Lift::Added);
+    let judged = judge(&before, &shown, &made, &[seat], Lift::Added);
+    eprintln!("{judged:?}");
+    assert_eq!(judged.pieces, 1, "{judged:?}");
+    sound(&judged).expect("a bump a voxel high");
+}
+
+/// The fixture ball with a round bump stamped on its top, `high` voxels
+/// high at 20 voxels from the middle of the square to its edge, and the
+/// stroke ended: under that bump the field is steeper than a distance.
+fn stamped(high: f32) -> Volume {
+    stamped_as(high, 0.6, false)
+}
+
+/// The fixture ball with a round bump `high` voxels high and `wide` of the
+/// square across stamped on its top, or turned inside out (a pit), and the
+/// stroke ended.
+fn stamped_as(high: f32, wide: f32, turned: bool) -> Volume {
+    let mut volume = ball();
+    let bump = Bump { at: (0.0, 0.0), wide, high: high / 20.0, lean: (0.0, 0.0) };
+    let relief = Relief::of(&map_of(&[bump], 0.0)).expect("a shape");
+    let seat = Seat::on_top(20.0);
+    volume.begin_stroke();
+    let heights = Heights::under(&volume, &relief, seat.centre, seat.frame, seat.half);
+    let stamp = Draped::on(&relief, &heights, seat.centre, seat.frame, seat.half, 1.0, turned)
+        .expect("a stamp");
+    Join::new().stamp(&mut volume, &stamp).expect("a stamp this size fits");
+    drop(volume.end_stroke());
+    volume.take_dirty(&mut Vec::new());
+    volume
+}
+
+/// A relief that nowhere raises the surface by a voxel leaves nothing on a
+/// body a map was stamped on before, and one that does is kept. The review
+/// of pull request 311: on a bump 1.5 voxels high a plateau 0.9 of a voxel
+/// high was kept, 1,015 voxels in one piece, because the field before is
+/// steeper than a distance there and its reading at the crossing was 1.008.
+/// How high each plateau truly stands is the test's own measure with
+/// nothing lifted: how far the surface the drag showed is from the body
+/// before.
+#[test]
+fn a_relief_under_a_voxel_high_on_a_stamped_body_leaves_nothing() {
+    let seats = [
+        ("on top", Seat::on_top(20.0)),
+        ("aslant", Seat::on(Vec3::new(0.05, 1.0, 0.03), Vec3::new(1.0, 0.2, 0.4), 20.0)),
+    ];
+    let mut found = Vec::new();
+    for (name, seat) in seats {
+        for high in [0.9_f32, 0.95, 1.15] {
+            let (before, shown, made) =
+                lift_on(&|| stamped(1.5), &plateau(high / 20.0), &[seat], false, Lift::Added);
+            let rise = apart(&before, &shown, &Volume::new(1.0), &[seat], Lift::Added).0;
+            let judged = judge(&before, &shown, &made, &[seat], Lift::Added);
+            eprintln!(
+                "a plateau {high} voxels high {name}, {rise:.3} off the stamped body: {} voxels \
+                 in {} pieces in {} bricks",
+                judged.inside,
+                judged.pieces,
+                made.brick_count()
+            );
+            found.push((format!("a plateau {high} voxels high {name}"), high, rise, made, judged));
+        }
+    }
+    for (said, high, rise, made, judged) in found {
+        assert!((rise - high).abs() < 0.05, "{said} stands {rise} off the body");
+        if high < PROUD {
+            assert_eq!(made.brick_count(), 0, "{said} left a body: {judged:?}");
+            continue;
+        }
+        assert_eq!(judged.pieces, 1, "{said}: {judged:?}");
+        if let Err(fault) = sound(&judged) {
+            panic!("{said}: {fault}");
+        }
+    }
+}
+
+/// A relief that nowhere raises the surface by a voxel leaves nothing over
+/// a narrow pit or a narrow bump, where the field before is flatter than a
+/// distance, and one that does is kept. The review of pull request 311 at
+/// 2285aa6: divided by a steepness under one, the reading at the crossing of a
+/// plateau 0.75 of a voxel high, taken out of the ball aslant over a pit 6
+/// voxels deep, was 1.013, and 904 voxels were kept where the surface rose
+/// 0.923 at the most. How high each stands is the test's own measure with
+/// nothing lifted.
+#[test]
+fn a_relief_under_a_voxel_high_over_a_narrow_pit_leaves_nothing() {
+    let aslant = Seat::on(Vec3::new(0.05, 1.0, 0.03), Vec3::new(1.0, 0.2, 0.4), 20.0);
+    let cases = [
+        ("over a pit 6 deep", 6.0, 0.12, true, 0.75_f32, Lift::Taken),
+        ("over a pit 6 deep", 6.0, 0.12, true, 1.15, Lift::Taken),
+        ("on a bump 3 high", 3.0, 0.15, false, 0.9, Lift::Taken),
+    ];
+    for (body, deep, wide, turned, high, lift) in cases {
+        let said = format!("a plateau {high} voxels high {body}, {lift:?}");
+        let (before, shown, made) = lift_on(
+            &|| stamped_as(deep, wide, turned),
+            &plateau(high / 20.0),
+            &[aslant],
+            true,
+            lift,
+        );
+        let rise = apart(&before, &shown, &Volume::new(1.0), &[aslant], lift).0;
+        let judged = judge(&before, &shown, &made, &[aslant], lift);
+        eprintln!("{said} stands {rise:.3} off the body: {judged:?}");
+        if high < PROUD {
+            assert!(rise < PROUD, "{said} stands {rise} off the body");
+            assert_eq!(made.brick_count(), 0, "{said} left a body: {judged:?}");
+            continue;
+        }
+        assert!(rise > PROUD, "{said} stands {rise} off the body");
+        assert_eq!(judged.pieces, 1, "{said}: {judged:?}");
+        if let Err(fault) = sound(&judged) {
+            panic!("{said}: {fault}");
+        }
+    }
+}
+
+/// A field before that is a distance from a plane, and a field now a
+/// quarter as steep (0.24) with its nought `rise` voxels out from that
+/// plane, between the planes of voxels at 31 and 32 along Y, which are in
+/// two bricks: written the way round that `lift` reads as an adding, the
+/// stroke still open. Where the surface now crosses, the field before is
+/// `rise`; at the voxels under it the fields differ by `rise - 0.38` at
+/// most.
+fn planes(rise: f32, lift: Lift) -> Volume {
+    let (top, slope, sign) = (31.5, 0.24, lift.sign());
+    let (lo, hi) = (IVec3::new(8, 24, 8), IVec3::new(24, 40, 24));
+    let mut volume = Volume::new(1.0);
+    volume.edit_voxels(lo, hi, |voxel, _, _| {
+        sign * (voxel.y as f32 - (top - rise)).clamp(INSIDE, OUTSIDE)
+    });
+    volume.take_dirty(&mut Vec::new());
+    volume.begin_stroke();
+    volume.edit_voxels(lo, hi, |voxel, _, _| sign * slope * (voxel.y as f32 - top));
+    volume
+}
+
+/// The reading at the surface is read the way round that adds where the
+/// crossing is across the face of a brick, and for what was taken as well
+/// as what was added: a rise of 1.05 voxels that only a crossing between
+/// two bricks shows is kept, and one of 0.95 leaves nothing. The review of
+/// pull request 311 read across a brick face without turning the fields
+/// round and every other test passed.
+#[test]
+fn a_rise_read_across_a_brick_face_is_read_the_way_round_that_adds() {
+    for lift in [Lift::Added, Lift::Taken] {
+        let kept = lifted(&planes(1.05, lift), lift);
+        assert!(kept.brick_count() > 0, "{lift:?}: a rise of 1.05 voxels left nothing");
+        assert!(kept.sample_voxel(IVec3::new(16, 31, 16)) < 0.0, "{lift:?}: not under the rise");
+        let dropped = lifted(&planes(0.95, lift), lift);
+        assert_eq!(dropped.brick_count(), 0, "{lift:?}: a rise of 0.95 voxels left a body");
+    }
 }
 
 /// A bump of a map: where its middle is on the square, how far it reaches,

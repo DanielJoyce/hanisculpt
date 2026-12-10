@@ -2708,6 +2708,93 @@ only at the remesh).
 - Nothing here was seen on a screen, and the frame of a real window (the
   upload, the draw) is not in these figures.
 
+### A map's own body, read at its surface too (2026-12-09, issue 306)
+
+A voxel of the body a map leaves in Transform now stands proud also where
+the surface crosses an edge out of it more than a voxel off the surface
+before. That reads the voxel's six neighbours, for each voxel inside the
+lifted body that the old reading did not already mark. It runs only at the
+release, so the release is what was timed: `what_a_move_of_a_map_costs`
+(above), twice on this branch and twice with `origin/main`'s
+`solid/lifted.rs` put in its place, in turn, **with a load average of 3.8
+to 8.3** (`uptime`, the release builds between the runs). Milliseconds the
+release, Stud / Horn / Shingle, the two runs:
+
+| | Before | After |
+|---|---|---|
+| 64 voxels across | 4.4, 10.1 / 3.8, 4.2 / 4.8, 4.9 | 4.8, 10.1 / 3.1, 8.2 / 4.0, 4.0 |
+| Held at its largest | 63.7, 47.6 / 40.4, 29.6 / 69.7, 61.1 | 60.1, 47.4 / 29.5, 42.7 / 89.1, 61.2 |
+
+What it says: the two overlap in every row, and no difference could be
+told apart at that load. Eight runs of each, below, found one, for the
+Horn at its largest. The moves themselves do not run the lift and
+are not in the table.
+
+**Over how steep the field before is** (the review of pull request 311).
+The reading at the surface is now divided by the gradient of the field
+before, six more reads of the undo record at each voxel where the surface
+crosses an edge. Timed the same way, from three test binaries of
+`hani-app` built once each from copies of the workspace that differ only
+in `crates/hani-core/src/solid/lifted.rs`: `origin/main`'s, the first
+round's (`d3cd765`) and this one. Each build's log was checked for
+`Compiling hani-core` from its own copy. They were run in turn, eight
+rounds on all threads **at a load average of 4.4 to 12.9**, then six on
+one thread (`RAYON_NUM_THREADS=1`) **at 1.1 to 3.7** (11.0 before the
+first of the six, the runs before it falling away), `uptime` before each
+run. Milliseconds the release, least and median:
+
+| All threads, of eight | `origin/main` | First round | Divided |
+|---|---|---|---|
+| Stud, 64 across | 3.8, 5.3 | 3.8, 4.4 | 3.6, 7.1 |
+| Horn, 64 across | 3.4, 5.4 | 3.3, 6.2 | 3.1, 3.9 |
+| Shingle, 64 across | 3.9, 5.2 | 3.5, 5.2 | 3.9, 4.8 |
+| Stud, at its largest | 61.9, 64.5 | 61.2, 65.1 | 60.9, 63.0 |
+| Horn, at its largest | 27.4, 29.2 | 40.0, 44.2 | 42.5, 44.3 |
+| Shingle, at its largest | 59.6, 60.2 | 50.3, 62.2 | 60.6, 62.0 |
+
+| One thread, of six | `origin/main` | First round | Divided |
+|---|---|---|---|
+| Stud, 64 across | 9.1, 9.2 | 8.7, 9.2 | 9.3, 9.5 |
+| Horn, 64 across | 8.1, 8.1 | 7.7, 8.1 | 7.7, 8.2 |
+| Shingle, 64 across | 9.4, 9.5 | 9.5, 9.6 | 9.5, 9.6 |
+| Stud, at its largest | 64.0, 64.5 | 65.9, 66.3 | 66.8, 67.0 |
+| Horn, at its largest | 37.5, 39.0 | 39.1, 40.2 | 40.3, 40.5 |
+| Shingle, at its largest | 73.1, 73.7 | 74.6, 75.4 | 75.9, 76.5 |
+
+What it says:
+
+- The division costs little beside the first round: on one thread 0.3
+  to 1.1 ms by the medians at the largest size, and under 0.4 at 64
+  across. On all threads the two agree in the least times and the
+  medians but one, Stud at 64 across, where the runs of every tree fall
+  near 4 ms or near 10 and a median of eight moves with how many fell
+  high.
+- The reading at the surface as a whole, both rounds against
+  `origin/main`, costs on one thread at the largest size 2.8 ms by the
+  least for all three, and 1.5 to 2.8 by the median (the Horn's 39.0 to
+  40.5, the least of the three). As a share that is 3.8 to 3.9 percent
+  by the median, and by the least 3.8 for Shingle, 4.4 for Stud and 7.5
+  for the Horn (2.8 of 37.5) (arithmetic, from the table).
+- On all threads the Horn held at its largest releases in 27 to 30 ms on
+  `origin/main` (seven runs of eight) and in 40 to 45 ms on both rounds
+  (six of eight each); the rest were 58 to 68 on every tree. That is 15 ms,
+  where on one thread it is 1.5. Why the work of the reading costs ten
+  times as much spread over the cores as on one was not found: it takes
+  no lock, and reads only. At 64 across and for Stud and Shingle there is
+  no such difference. A release of 44 ms is once a move, not once a
+  frame. This is issue 314.
+- The table for these runs first committed on this branch was wrong:
+  cargo did not rebuild copies whose files were older than its last
+  build, and all three binaries held `origin/main`'s `lifted.rs`. The
+  copies' sources are now touched before each build, and the log checked.
+- The third round made the steepness never less than one. That was not
+  timed: where it was a comparison and a choice it is now a `max` of the
+  same two numbers, once for each voxel that reads a crossing, and the
+  steepness is read where it was read before, no more often. A check at
+  the steeper end of the edge, which would have read the steepness a
+  second time, was tried and taken out without being timed, since it
+  changed no count the review's films gave.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine

@@ -4630,11 +4630,14 @@ reading the bricks the stroke wrote and nothing else:
   fringe of specks.
 * **No speck.** A piece is kept only if somewhere the map raised the
   surface by more than a voxel: it holds a voxel where the two fields
-  differ by more than one. With that taken out the Shingle, 64 voxels
+  differ by more than one, or one beside the surface where the surface
+  now crosses an edge out of it more than a voxel off the surface
+  before. With that taken out the Shingle, 64 voxels
   across on the tests' ball, is five pieces, four of them specks. (The
   rule was at first a voxel that had been outside the body and was more
   than a voxel inside it, which the review of pull request 280 found
-  dropping whole reliefs under two voxels high: "Round two" below.)
+  dropping whole reliefs under two voxels high: "Round two" below. The
+  reading at the surface is issue 306, after "Round two".)
 * With the invert key (the map turned inside out, digging what it
   raised) the body is what the map TOOK, the same construction with
   both fields read inside out: the cutter that makes the change when
@@ -4753,6 +4756,112 @@ not right, and each is mended with a test that fails without it.
    lays smaller stamps* while it is laid. How a row is paced and what
    it costs are untouched (issue 279).
 
+**Issue 306, 2026-12-09: a bump a voxel high, dropped.** The property
+test failed once in CI: one low bump leaning far over, 1.05 voxels from
+the union where one is allowed. The measure was right (the nearest point
+of the union from the worst point, by 20,000 ways and by a grid a
+fiftieth of a voxel fine, is 1.0546 and at most 1.0560 away, where
+`apart` said 1.0546), and the point is the bump's top: the body lifted
+was empty. Under a stamp the field now is not a distance, and under that
+top it fell 0.76 over the first voxel down, so the two fields differed
+by 1.05 at the surface and by 0.98 at the most at any voxel under it,
+and nothing stood proud. A voxel now stands proud also where the surface
+crosses an edge out of it more than a voxel off the surface before, the
+field before read at the crossing: 1.06 there, 0.75 for a film three
+quarters of a voxel high, and the plateau's own height on a flat face
+wherever it lies. The bump is then one piece of 99 voxels, 0.52 of a
+voxel from what the drag showed
+(`a_relief_that_rises_a_voxel_between_voxels_is_kept`). The surface
+alone was tried first and dropped: in its first hundred draws the
+property test found a map turned inside out whose field is steeper than
+a distance, and a piece it then dropped held a voxel more than a voxel
+inside the body shown that had been outside it. Both readings are kept,
+and both seeds are committed. Then 4,000 draws found a third that was
+the measure's: a map turned inside out and lifted as a cutter, read
+1.0067 voxels off at the cliff of its rim where 20,000 ways from the
+same point found the union 0.3376 away. Its twenty-nine ways had all
+missed. Where they put a point past the bound, the test now looks again
+over 4,096 ways spread evenly, which is still never less than the true
+distance. And so was the draw CI first failed on, before proptest
+shrank it: two bumps and a twin, 1.0076 by the twenty-nine ways at a
+point the 4,096 find 0.13 off. Shrinking walked from it to the one bump
+whose top truly is 1.05 out, which is the fault mended above. That draw
+passes now with the reading at the surface taken out (0.99), so it is
+the named test that holds the mend, and the seed the measure's.
+
+The review then laid films under a voxel on eleven bodies, and on a ball
+with a map already released 1.5 voxels high one 0.9 of a voxel high was
+kept, 1,015 voxels: the field before is not a distance there either. It
+is 1.0 to 1.62 as steep as one within three voxels of that bump's middle
+and surface (central differences), and the reading at the crossing said
+1.008. That reading is now divided by how steep the field before is at
+the voxel, which makes it a distance again to first order. Films 0.9 and
+0.95 high on that body leave nothing, on top and aslant, and 1.15 is one
+piece (`a_relief_under_a_voxel_high_on_a_stamped_body_leaves_nothing`).
+Where the field before is flatter than a distance, as over a narrow pit
+or a narrow bump, a steepness under one made the reading longer, and the
+review of 2285aa6 found 27 of 768 films under a voxel kept, up to 1,082
+voxels each: a plateau 0.75 high taken out aslant over a pit 6 deep
+rose 0.923 at the most, read 1.013 at the crossing, and kept 904
+voxels. The steepness is now never less than one, so the division only
+ever shortens a reading
+(`a_relief_under_a_voxel_high_over_a_narrow_pit_leaves_nothing`; with
+that bound taken out by hand it alone of the lifted tests fails, 904
+voxels kept). Of the 768, 2 under a voxel are kept, where `origin/main`
+keeps none: a plateau and a dome 0.95 high taken out over a groove
+carved with a Draw (rising 0.945 and 0.869; 1,005 and 727 voxels),
+whose crossing reads 1.035. Taking the steepness at the steeper end of
+the edge was tried for those two and changed no count on either set of
+films, so it is not in. Of 576 films 1.05 to 1.3 high, 569 are kept,
+and none that `origin/main` keeps is dropped. The third round's review
+found a third film on that groove among the 576, kept here and dropped
+by `origin/main`: a dome 1.05 high, taken out, that rises 0.960 (859
+voxels; its crossing reads 1.112). The three are issue 316. That review
+also counted, of the 576, 24 kept although they rise under a voxel, 23
+of them kept by `origin/main` too: domes on bodies worked with Draw
+three times, Draw as a row and Inflate three times, added as well as
+taken out, rising 0.771 to 0.999, by the reading at the voxel (issue
+312). The help and the changelog say so in a parenthesis. The films that a
+steepness under one had kept and that rise over a voxel (21 of the 768
+at 0.9 and 0.95 high, rising 1.001 to 1.182, among them those over a
+pit released 3 deep, 1.009 to 1.021, and 3 of the 576) are dropped
+again, as on `origin/main`. A rise read across a brick face is read the way round that adds
+(`a_rise_read_across_a_brick_face_is_read_the_way_round_that_adds`).
+Timed on one thread (`what_a_move_of_a_map_costs`, in
+[`PERFORMANCE.md`](PERFORMANCE.md)), the reading at the surface adds 2.8
+ms by the least and 1.5 to 2.8 by the median to the release of a map at
+its largest, and the division 0.3 to 1.1 ms of that. On all threads the Horn at its largest releases in
+about 44 ms where `origin/main` takes about 29, in both rounds, and why
+spreading it over the cores costs ten times what it costs on one was not
+found (issue 314).
+
+**The bound is now two voxels.** The review's 2,000 draws 1.0 to 1.3
+voxels high found one more past one voxel: a cutter of two bumps, 1.0063
+off by the test's ways, by 20,000 ways and (1.0068) by a grid a fiftieth
+of a voxel fine, and the body before alone is as far, so nothing lifted
+is near. The first bump's piece, 10 voxels, was dropped: at its voxels
+the fields differ by 0.988 at the most and the crossing reads 0.995 at
+the most, and the surface between those edges stands 0.006 of a voxel
+further. The lift reads the rise at voxels and on edges, and a top
+inside a cell falls between them. The maintainer, of that: *"Okay that
+seems rather stringent for what is a prop test fed random inputs. I
+ain't gonna be mad if you set the delta to 2 voxels or something"*. So
+`MOST_APART` is 2.0: the property test holds that the surface is nowhere
+two voxels out, and what is kept or dropped near one voxel is held by
+the named tests. A surface between one and two voxels out is no longer
+seen by it: the review moved the made surface 1.1 in and the maps that
+come with the application read 1.13 to 1.62 apart, which failed the old
+bound and pass this one. Moved 2.5 out or in, seven of the eight
+lifted tests fail, the property test with them, by the voxels outside
+the body shown or missing from it; the bound itself read no more than
+1.93 in those runs. Rerun with the mends in, at the
+old bound of one voxel: the same 2,000 draws, that one past it (885 s);
+4,000 draws of the property test in release, none (2,076 s). At the
+bound of two, 4,000 draws in release all pass (2,054 s). The two
+stamped draws of issue 312 are still kept, by the reading at the voxel:
+with that reading taken out none of the 81 draws under a voxel leaves a
+body.
+
 **Not done:**
 
 * **Not seen on a screen.** The desktop was the maintainer's while this
@@ -4796,6 +4905,19 @@ not right, and each is mended with a test that fails without it.
 * A map's own body reads the whole stroke, which for a map is its
   stamps and nothing else. `solid::lifted` would lift whatever else a
   stroke had done with them.
+* Of issue 306: a top that stands inside a cell, between the voxels and
+  edges the lift reads, is not read, and a piece may be dropped whose
+  surface stands a hundredth of a voxel past one (issue 313); the
+  reading at the voxel is not divided by how steep the field before is,
+  which keeps some films under a voxel on a stamped body (issue 312);
+  three films taken out over a groove carved with a Draw are kept (two
+  0.95 high and a dome 1.05 high, rising 0.869 to 0.960, 727 to 1,005
+  voxels; issue 316); films that rise just over a
+  voxel on some stamped or brushed bodies (a narrow pit or bump, a pit
+  released 3 deep, a Smooth laid on a Draw) are dropped (rising 1.001 to
+  1.182, 24 of the review's 1,344, all dropped on `origin/main` too); and
+  the Horn at its largest
+  releases 15 ms slower on all threads, not explained (issue 314).
 * Mesh models dragged large (the foot of issue 277), and a soft join
   or a lift for a map (issue 44).
 
