@@ -9,8 +9,8 @@ use proptest::prelude::*;
 use super::*;
 use crate::app::Hani;
 use crate::app::presets::Presets;
-use crate::message::{KeepMessage, Message, ModelsMessage, Rail, StudioMessage};
 use crate::app::studio::{POPUP_GROUP, POPUP_ROW};
+use crate::message::{KeepMessage, Message, ModelsMessage, Rail, StudioMessage};
 
 fn update(app: &mut Hani, message: Message) {
     drop(app.update(message));
