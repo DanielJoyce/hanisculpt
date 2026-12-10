@@ -237,8 +237,9 @@ fn rose_at_surface((was, is): (f32, f32), (was_beside, is_beside): (f32, f32)) -
 /// voxels high (see [`PROUD`]). One where it is too flat to read, as it is
 /// where the band ends on both sides.
 fn steepness(volume: &Volume, voxel: IVec3) -> f32 {
-    let across =
-        |step: IVec3| volume.sample_voxel_before(voxel + step) - volume.sample_voxel_before(voxel - step);
+    let across = |step: IVec3| {
+        volume.sample_voxel_before(voxel + step) - volume.sample_voxel_before(voxel - step)
+    };
     let steep = Vec3::new(across(IVec3::X), across(IVec3::Y), across(IVec3::Z)).length() * 0.5;
     if steep > 1e-3 { steep } else { 1.0 }
 }

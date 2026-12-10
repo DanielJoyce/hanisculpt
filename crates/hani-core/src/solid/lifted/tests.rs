@@ -324,9 +324,8 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
         // shown crosses the edge to a neighbour outside it, as the field
         // before there over how steep it is at the voxel.
         let steep = || {
-            let across = |step: IVec3| {
-                before.sample_voxel(voxel + step) - before.sample_voxel(voxel - step)
-            };
+            let across =
+                |step: IVec3| before.sample_voxel(voxel + step) - before.sample_voxel(voxel - step);
             let steep = Vec3::new(across(IVec3::X), across(IVec3::Y), across(IVec3::Z)).length();
             if steep * 0.5 > 1e-3 { steep * 0.5 } else { 1.0 }
         };
