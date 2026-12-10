@@ -4798,11 +4798,26 @@ and surface (central differences), and the reading at the crossing said
 the voxel, which makes it a distance again to first order. Films 0.9 and
 0.95 high on that body leave nothing, on top and aslant, and 1.15 is one
 piece (`a_relief_under_a_voxel_high_on_a_stamped_body_leaves_nothing`).
-It reads the other way too: films 0.95 high laid over a pit released 3
-deep rose 1.009 to 1.021 and were dropped, and are kept now. Over the
-review's 528 films, three that rise 0.998 to 1.000 (over a Smooth laid
-on a Draw) are now kept: the division reads them a few thousandths over
-a voxel. A rise read across a brick face is read the way round that adds
+Where the field before is flatter than a distance, as over a narrow pit
+or a narrow bump, a steepness under one made the reading longer, and the
+review of 2285aa6 found 27 of 768 films under a voxel kept, up to 1,082
+voxels each: a plateau 0.75 high taken out aslant over a pit 6 deep
+rose 0.923 at the most, read 1.013 at the crossing, and kept 904
+voxels. The steepness is now never less than one, so the division only
+ever shortens a reading
+(`a_relief_under_a_voxel_high_over_a_narrow_pit_leaves_nothing`; with
+that bound taken out by hand it alone of the lifted tests fails, 904
+voxels kept). Of the 768, 2 under a voxel are kept, where `origin/main`
+keeps none: a plateau and a dome 0.95 high taken out over a groove
+carved with a Draw (rising 0.945 and 0.869; 1,005 and 727 voxels),
+whose crossing reads 1.035. Taking the steepness at the steeper end of
+the edge was tried for those two and changed no count on either set of
+films, so it is not in. Of 576 films 1.05 to 1.3 high, 569 are kept,
+and none that `origin/main` keeps is dropped. The films that a
+steepness under one had kept and that rise over a voxel (21 of the 768
+at 0.9 and 0.95 high, rising 1.001 to 1.182, among them those over a
+pit released 3 deep, 1.009 to 1.021, and 3 of the 576) are dropped
+again, as on `origin/main`. A rise read across a brick face is read the way round that adds
 (`a_rise_read_across_a_brick_face_is_read_the_way_round_that_adds`).
 Timed on one thread (`what_a_move_of_a_map_costs`, in
 [`PERFORMANCE.md`](PERFORMANCE.md)), the reading at the surface adds 2.8
@@ -4810,7 +4825,7 @@ ms by the least and 1.5 to 2.8 by the median to the release of a map at
 its largest, and the division 0.3 to 1.1 ms of that. On all threads the Horn at its largest releases in
 about 44 ms where `origin/main` takes about 29, in both rounds, and why
 spreading it over the cores costs ten times what it costs on one was not
-found.
+found (issue 314).
 
 **The bound is now two voxels.** The review's 2,000 draws 1.0 to 1.3
 voxels high found one more past one voxel: a cutter of two bumps, 1.0063
@@ -4884,10 +4899,16 @@ body.
   stroke had done with them.
 * Of issue 306: a top that stands inside a cell, between the voxels and
   edges the lift reads, is not read, and a piece may be dropped whose
-  surface stands a hundredth of a voxel past one; the reading at the
-  voxel is not divided by how steep the field before is, which keeps
-  some films under a voxel on a stamped body (issue 312); and the Horn
-  at its largest releases 15 ms slower on all threads, not explained.
+  surface stands a hundredth of a voxel past one (issue 313); the
+  reading at the voxel is not divided by how steep the field before is,
+  which keeps some films under a voxel on a stamped body (issue 312);
+  two films 0.95 of a voxel high taken out over a groove carved with a
+  Draw are kept (rising 0.945 and 0.869); films that rise just over a
+  voxel on some stamped or brushed bodies (a narrow pit or bump, a pit
+  released 3 deep, a Smooth laid on a Draw) are dropped (rising 1.001 to
+  1.182, 24 of the review's 1,344, all dropped on `origin/main` too); and
+  the Horn at its largest
+  releases 15 ms slower on all threads, not explained (issue 314).
 * Mesh models dragged large (the foot of issue 277), and a soft join
   or a lift for a map (issue 44).
 

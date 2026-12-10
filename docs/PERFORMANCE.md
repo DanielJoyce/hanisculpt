@@ -2781,11 +2781,18 @@ What it says:
   times as much spread over the cores as on one was not found: it takes
   no lock, and reads only. At 64 across and for Stud and Shingle there is
   no such difference. A release of 44 ms is once a move, not once a
-  frame. This is a line for a ticket.
+  frame. This is issue 314.
 - The table for these runs first committed on this branch was wrong:
   cargo did not rebuild copies whose files were older than its last
   build, and all three binaries held `origin/main`'s `lifted.rs`. The
   copies' sources are now touched before each build, and the log checked.
+- The third round made the steepness never less than one. That was not
+  timed: where it was a comparison and a choice it is now a `max` of the
+  same two numbers, once for each voxel that reads a crossing, and the
+  steepness is read where it was read before, no more often. A check at
+  the steeper end of the edge, which would have read the steepness a
+  second time, was tried and taken out without being timed, since it
+  changed no count the review's films gave.
 
 ## The renderer: looked at, and not built
 
