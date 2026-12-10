@@ -989,9 +989,11 @@ The tests worth knowing about:
   (`cargo test` in place of `scripts/cargo-serial.sh test` outside a Claude
   session.) They also need write access to `/dev/uinput`, usually through the
   `input` group.
-- **No test reads or writes your own settings, autosave, crash report or
-  recent list.** An application a test builds keeps its files in a folder of
-  its own under the temporary directory (issue 194).
+- **No test reads or writes HaniSculpt's own settings, autosave, crash report
+  or recent list in your folders.** An application a test builds keeps its
+  files in a folder of its own under the temporary directory (issue 194). Some
+  tests still look through your folders for an installed OrcaSlicer, reading
+  and never writing, as the application does.
 - **`export.rs`** asserts that seeded, sculpted, carved and patterned models all
   export watertight and manifold, and ships the counterparts that prove the
   check can fail.
