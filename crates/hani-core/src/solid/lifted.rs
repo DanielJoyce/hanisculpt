@@ -186,7 +186,10 @@ pub const DIFFERS: f32 = 0.5;
 /// it as 1.008, and kept it, 1,015 voxels. Divided by how steep the field
 /// before is at the voxel ([`steepness`]) it reads the plateau's height
 /// again, and `a_relief_under_a_voxel_high_on_a_stamped_body_leaves_nothing`
-/// holds it. The reading at the voxel is not divided: see issue 312.
+/// holds it. Where the field before is flatter than a distance (over a
+/// narrow pit or a narrow bump) it is divided by one, not by less, so the
+/// division only ever shortens a reading: see [`steepness`]. The reading at
+/// the voxel is not divided: see issue 312.
 pub const PROUD: f32 = 1.0;
 
 /// Which part of a stroke's change is lifted off the body.
@@ -238,11 +241,13 @@ fn rose_at_surface((was, is): (f32, f32), (was_beside, is_beside): (f32, f32)) -
 ///
 /// Never less than one because the division is there to shorten a reading
 /// taken on a field steeper than a distance. On one flatter than a
-/// distance (over a narrow pit, a narrow bump or a groove, near the ridge
-/// between two sides and where the band is clamped) the reading undivided
+/// distance (over a narrow pit or a narrow bump, near the ridge between
+/// two sides and where the band is clamped) the reading undivided
 /// is already what the rule asked before the division, and dividing by
 /// less than one made films under a voxel read proud: the review of pull
-/// request 311 found 27 of 768 films kept, up to 1,082 voxels each, and
+/// request 311 found 27 of 768 films under a voxel kept, up to 1,082
+/// voxels each. Never less than one, 2 are (two films on a carved groove,
+/// which this does not reach), and
 /// `a_relief_under_a_voxel_high_over_a_narrow_pit_leaves_nothing` holds it.
 /// It also stands for the field where it is too flat to read at all.
 fn steepness(volume: &Volume, voxel: IVec3) -> f32 {
@@ -283,20 +288,16 @@ fn proud_of(volume: &Volume, built: &Built, sign: f32) -> Bits {
         let stands = (0..3).any(|axis| {
             [false, true].into_iter().any(|up| {
                 let edge = if up { DIM - 1 } else { 0 };
-                let mut next = at;
-                next[axis] += if up { 1 } else { -1 };
                 let beside = if local[axis] != edge {
                     read(if up { index + stride[axis] } else { index - stride[axis] })
                 } else {
                     // Across the brick's face, in whatever brick is there.
-                    (sign * volume.sample_voxel_before(next), sign * volume.sample_voxel(next))
+                    let mut voxel = at;
+                    voxel[axis] += if up { 1 } else { -1 };
+                    (sign * volume.sample_voxel_before(voxel), sign * volume.sample_voxel(voxel))
                 };
-                // Over the steeper of the edge's two ends: the voxel's own
-                // is read once, and the neighbour's only where that alone
-                // reads the voxel proud.
                 rose_at_surface(here, beside).is_some_and(|rose| {
                     rose / *steep.get_or_insert_with(|| steepness(volume, at)) > PROUD
-                        && rose / steepness(volume, next) > PROUD
                 })
             })
         });

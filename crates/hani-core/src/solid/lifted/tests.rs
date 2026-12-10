@@ -322,9 +322,9 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
         inside[index] = own < 0.0;
         // How far the surface rose, read at the voxel, or where the surface
         // shown crosses the edge to a neighbour outside it, as the field
-        // before there over how steep it is at the steeper end of the edge,
-        // never less than one.
-        let steep = |voxel: IVec3| {
+        // before there over how steep it is at the voxel, never less than
+        // one.
+        let steep = || {
             let across =
                 |step: IVec3| before.sample_voxel(voxel + step) - before.sample_voxel(voxel - step);
             let steep = Vec3::new(across(IVec3::X), across(IVec3::Y), across(IVec3::Z)).length();
@@ -337,8 +337,7 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
                         |step| {
                             let (was_beside, is_beside) = fields(voxel + *step);
                             is_beside >= 0.0
-                                && (was + (was_beside - was) * is / (is - is_beside))
-                                    / steep(voxel).max(steep(voxel + *step))
+                                && (was + (was_beside - was) * is / (is - is_beside)) / steep()
                                     > PROUD
                         },
                     ));
@@ -703,8 +702,8 @@ fn a_relief_under_a_voxel_high_on_a_stamped_body_leaves_nothing() {
 
 /// A relief that nowhere raises the surface by a voxel leaves nothing over
 /// a narrow pit or a narrow bump, where the field before is flatter than a
-/// distance, and one that does is kept. The third review of pull request
-/// 311: divided by a steepness under one, the reading at the crossing of a
+/// distance, and one that does is kept. The review of pull request 311 at
+/// 2285aa6: divided by a steepness under one, the reading at the crossing of a
 /// plateau 0.75 of a voxel high, taken out of the ball aslant over a pit 6
 /// voxels deep, was 1.013, and 904 voxels were kept where the surface rose
 /// 0.923 at the most. How high each stands is the test's own measure with
