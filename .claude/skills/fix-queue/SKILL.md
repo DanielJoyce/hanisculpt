@@ -15,6 +15,8 @@ You are the lead. You do not write the fix. You decide what is in scope, brief a
 1. `scripts/trees.sh` and `gh pr list`. Something left from an earlier queue (an open pull request, a parked worktree, an idle agent) is finished or parked first, not worked round.
 2. Read every ticket, with its comments: `gh issue view <n> --comments`. Put tickets with one cause in one pull request. Say the order and the grouping to the maintainer in a few lines and start; do not wait for an answer unless a ticket cannot be done without one.
 
+If the queue came from the `pick` skill in this session, both steps are done: the tickets were read there, and the maintainer said yes to the order and the grouping. Do not read them again or say the order again. Take the maintainer's answers to its questions as decisions for the briefs, and begin at the first brief.
+
 ## For each ticket (or group), in order
 
 **Only one thing builds on this machine.** A fixer and a reviewer never run at the same time, and the next fixer starts when the pull request before it has merged. Up to four `scout` agents may read beside a build.
