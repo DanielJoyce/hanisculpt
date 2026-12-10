@@ -74,7 +74,7 @@ fn write_report(info: &std::panic::PanicHookInfo<'_>) {
         .unwrap_or("(a panic payload that was neither &str nor String)");
     let where_ = info.location().map(|at| (at.file().to_string(), at.line()));
     let text = compose(payload, where_.as_ref().map(|(f, l)| (f.as_str(), *l)));
-    if let Some(path) = crate::paths::state_file(CRASH_FILE) {
+    if let Some(path) = report_path(&crate::paths::Places::of_user()) {
         let _ = put(&path, &text);
     }
 }
@@ -132,19 +132,24 @@ fn take_from(path: &std::path::Path) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-/// The report a previous run left, if there is one, removing it as it goes.
+/// The report a previous run left in `places`, if there is one, removing it
+/// as it goes.
 ///
 /// **Taken and not merely read**, so a crash is announced once. Left in place
 /// it would greet the user on every launch for ever, and a notice that is
 /// always there is one nobody reads -- which is the state the autosave notice
 /// was deliberately designed out of.
-pub fn take_pending() -> Option<String> {
-    take_from(&crate::paths::state_file(CRASH_FILE)?)
+///
+/// The places are a parameter for the reason [`take_from`]'s path is: the
+/// application the tests build is given a scratch folder's (issue 194).
+pub fn take_pending(places: &crate::paths::Places) -> Option<String> {
+    take_from(&report_path(places)?)
 }
 
-/// Where a crash report would be written, for the message that mentions it.
-pub fn report_path() -> Option<std::path::PathBuf> {
-    crate::paths::state_file(CRASH_FILE)
+/// Where a crash report would be written in `places`, for the message that
+/// mentions it.
+pub fn report_path(places: &crate::paths::Places) -> Option<std::path::PathBuf> {
+    places.state_file(CRASH_FILE)
 }
 
 #[cfg(test)]

@@ -922,6 +922,9 @@ pub struct Hani {
     /// A mode rather than a modifier, and one enum rather than a bool per mode.
     /// See [`Tool`] for both arguments; neither is a preference.
     pub(crate) tool: Tool,
+    /// Where this application keeps its files: the user's in [`Hani::new`],
+    /// a scratch folder's in a test (issue 194). See [`crate::paths::Places`].
+    places: crate::paths::Places,
     /// Sculpts opened or saved recently, for the File menu.
     recent: crate::recent::Recent,
     /// Where the crash net is written.
@@ -2119,7 +2122,11 @@ impl Hani {
     /// every message passes through -- so every other guard in it had to be
     /// safe against running twice, to serve one request at startup.
     pub fn new() -> (Self, Task<Message>) {
-        let mut app = Self::with_devices(Tablet::start(), SpaceMouse::start());
+        let mut app = Self::with_devices(
+            Tablet::start(),
+            SpaceMouse::start(),
+            crate::paths::Places::of_user(),
+        );
         // The keys a user set, from the settings directory. Not in
         // `with_devices`, which the tests build through.
         app.keys = keys::Keys::load();
@@ -2285,33 +2292,24 @@ impl Hani {
     /// Build with a given pressure source and an inert puck, which is what
     /// almost every test wants.
     ///
-    /// Points the recent list and the crash net at a per-test temporary
-    /// directory. This is not tidiness: the defaults are the real
-    /// `~/.config/hanisculpt/recent` and the real autosave, and `save_project`
-    /// both records into one and deletes the other -- so a plain `cargo test`
-    /// would rewrite someone's recent list and destroy a crash net belonging to
-    /// a live session.
+    /// Given a per-test temporary directory for its files, before anything
+    /// is read. This is not tidiness: the user's are the real recent list,
+    /// the real autosave and the real crash report, and building one used to
+    /// take the crash report and set aside an autosave this build could not
+    /// read, and `save_project` both records into the recent list and
+    /// deletes the autosave -- so a plain `cargo test` would swallow a crash
+    /// the user had not seen, rewrite their recent list and destroy a crash
+    /// net belonging to a live session (issue 194). See
+    /// [`crate::paths::Places::of_this_test`].
     #[cfg(test)]
     fn with_tablet(tablet: Tablet) -> Self {
-        let mut app = Self::with_devices(tablet, SpaceMouse::inert());
-        let scratch = std::env::temp_dir().join(format!(
-            "hani-test-state-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        app.recent = crate::recent::Recent::load_from(Some(scratch.join("recent")));
-        app.autosave_file = Some(scratch.join("autosave.hani"));
-        // `with_devices` has already looked for a crash net, and at that point
-        // it was still looking at the real one -- so on a machine that has an
-        // autosave the status line would arrive pre-filled and every test
-        // asserting on it would fail for a reason outside its own scope.
-        app.status = String::new();
-        app
+        Self::with_devices(tablet, SpaceMouse::inert(), crate::paths::Places::of_this_test())
     }
 
     /// Build with given input devices, so tests do not go looking through
-    /// `/dev/input` and spawn reader threads.
-    fn with_devices(tablet: Tablet, spacemouse: SpaceMouse) -> Self {
+    /// `/dev/input` and spawn reader threads, and given the places its files
+    /// are kept in, so tests do not read or write the user's.
+    fn with_devices(tablet: Tablet, spacemouse: SpaceMouse, places: crate::paths::Places) -> Self {
         let shared = SharedFrame::new();
         let mut volume = Volume::new(VOXEL_SIZE_MM);
         volume.seed_sphere(Vec3::ZERO, MODEL_RADIUS_MM);
@@ -2439,8 +2437,9 @@ impl Hani {
             unsaved: false,
             confirm: None,
             tool: Tool::Sculpt,
-            recent: crate::recent::Recent::load(),
-            autosave_file: Self::default_autosave_path(),
+            recent: crate::recent::Recent::load(&places),
+            autosave_file: Self::default_autosave_path(&places),
+            places,
             last_autosave: Instant::now(),
             autosave: autosave::Autosave::default(),
             last_activity: Instant::now(),
@@ -2543,7 +2542,7 @@ impl Hani {
         // **And a crash outranks it**, because it is the rarer message and the
         // one with something to do about it. Taken rather than read, so it is
         // said once; see `crash::take_pending`.
-        if let Some(report) = crate::crash::take_pending() {
+        if let Some(report) = crate::crash::take_pending(&app.places) {
             app.status =
                 "the last session crashed — Help > Report a bug opens an issue for it".to_string();
             // The path goes to the log rather than the status line: it is long
@@ -2560,7 +2559,7 @@ impl Hani {
                 .nth(1)
                 .unwrap_or("(no message)")
                 .trim();
-            match crate::crash::report_path() {
+            match crate::crash::report_path(&app.places) {
                 Some(path) => {
                     log::warn!(
                         "the previous session crashed: {summary} (report in {})",
@@ -4159,6 +4158,8 @@ mod ghost_tests;
 mod import_tests;
 #[cfg(test)]
 mod join_tests;
+#[cfg(test)]
+mod places_tests;
 #[cfg(test)]
 mod preview_pictures;
 #[cfg(test)]

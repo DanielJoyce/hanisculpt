@@ -644,11 +644,36 @@ mod tests {
         assert_eq!(reported.iter().collect::<Vec<_>>(), vec![KeyCode(10)]);
     }
 
-    /// A real device, if this machine lets one be made: a pen through
-    /// uinput, found again by its node, its name, keys and pressure range
-    /// read back through `Device::open`, and an event read from it.
+    /// Whether the test called `test` may make a virtual device: only when
+    /// `HANI_TEST_UINPUT` is `1` (issue 194). A pen made here is a real one,
+    /// on the desktop the tests run from. When it may not, says so on the
+    /// test binary's standard error, written to the stream itself because
+    /// the test harness keeps `eprintln!` back from a test that passes.
+    ///
+    /// The same few lines as `hani-app`'s `uinput_opt_in`, which this crate
+    /// cannot reach: `hani-app` depends on it, not the other way.
+    fn asked_for(test: &str) -> bool {
+        if std::env::var_os("HANI_TEST_UINPUT").is_some_and(|value| value == "1") {
+            return true;
+        }
+        use std::io::Write as _;
+        let _ = writeln!(
+            std::io::stderr(),
+            "skipping {test}: it makes a virtual input device on this machine. \
+             To run it: env HANI_TEST_UINPUT=1 scripts/cargo-serial.sh test --workspace a_virtual_"
+        );
+        false
+    }
+
+    /// A real device, if this machine lets one be made and the test is
+    /// asked for: a pen through uinput, found again by its node, its name,
+    /// keys and pressure range read back through `Device::open`, and an
+    /// event read from it.
     #[test]
     fn a_virtual_pen_is_read_back_as_it_was_described() {
+        if !asked_for("a_virtual_pen_is_read_back_as_it_was_described") {
+            return;
+        }
         use uinput::{UinputAbsSetup, VirtualDevice};
         let mut keys = AttributeSet::<KeyCode>::new();
         keys.insert(KeyCode::BTN_TOOL_PEN);

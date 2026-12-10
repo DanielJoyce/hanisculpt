@@ -1857,6 +1857,10 @@ mod tests {
     }
 }
 
+/// End to end tests against a synthetic puck, made with `uinput` and found by
+/// the ordinary scanner. Run only when `HANI_TEST_UINPUT=1` is set, because
+/// on a desktop where `/dev/uinput` is writable the puck is made on that
+/// desktop (issue 194); see `crate::uinput_opt_in`.
 #[cfg(all(test, target_os = "linux"))]
 mod uinput_tests {
     use super::*;
@@ -1952,6 +1956,9 @@ mod uinput_tests {
 
     #[test]
     fn a_virtual_puck_is_found_and_drives_the_camera() {
+        if !crate::uinput_opt_in::asked_for("a_virtual_puck_is_found_and_drives_the_camera") {
+            return;
+        }
         let Some(mut device) = build("HaniSculpt test puck", &puck_axes(), 2) else {
             eprintln!(
                 "skipping: cannot create a uinput device. Needs write access to /dev/uinput, \

@@ -978,7 +978,24 @@ The tests worth knowing about:
   silently. They found a brick-coordinate overflow the targeted tests missed.
 - **`tablet.rs` and `spacemouse.rs`** each build a **synthetic device with
   uinput** and let the ordinary scanner find it through `/dev/input`, so the same
-  code path runs as for real hardware. Nothing in them is a mock.
+  code path runs as for real hardware. Nothing in them is a mock. With
+  `hani-evdev`'s pen test they are the three that make a real device on the
+  desktop the tests run from, and **no test makes a device unless asked**:
+  without `HANI_TEST_UINPUT=1` the three print that they skipped, and still
+  count as passed. CI sets it. To run them:
+
+  ```fish
+  env HANI_TEST_UINPUT=1 scripts/cargo-serial.sh test --workspace a_virtual_
+  ```
+
+  (`cargo test` in place of `scripts/cargo-serial.sh test` outside a Claude
+  session.) They also need write access to `/dev/uinput`, usually through the
+  `input` group.
+- **No test reads or writes HaniSculpt's own settings, autosave, crash report
+  or recent list in your folders.** An application a test builds keeps its
+  files in a folder of its own under the temporary directory (issue 194). Some
+  tests still look through your folders for an installed OrcaSlicer, reading
+  and never writing, as the application does.
 - **`export.rs`** asserts that seeded, sculpted, carved and patterned models all
   export watertight and manifold, and ships the counterparts that prove the
   check can fail.

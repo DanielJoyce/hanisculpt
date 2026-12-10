@@ -132,7 +132,7 @@ fn data_directory() -> Option<PathBuf> {
 ///
 /// For things the user chose and would expect to survive a reinstall.
 pub fn config_file(name: &str) -> Option<PathBuf> {
-    Some(config_directory()?.join(name))
+    Places::of_user().config_file(name)
 }
 
 /// A file or a directory of the user's own making under
@@ -141,7 +141,7 @@ pub fn config_file(name: &str) -> Option<PathBuf> {
 /// For things worth copying to another machine or handing to someone else:
 /// a brush is the first of them.
 pub fn data_file(name: &str) -> Option<PathBuf> {
-    Some(data_directory()?.join(name))
+    Places::of_user().data_file(name)
 }
 
 /// A state file under [`state_directory`].
@@ -150,7 +150,102 @@ pub fn data_file(name: &str) -> Option<PathBuf> {
 /// The autosave lives here and not in the config directory precisely so it is
 /// never mistaken for a document.
 pub fn state_file(name: &str) -> Option<PathBuf> {
-    Some(state_directory()?.join(name))
+    Places::of_user().state_file(name)
+}
+
+/// The three directories as one value, handed to what reads and writes the
+/// application's files when it is built.
+///
+/// **So that a test's application never looks at the user's.** The
+/// constructor the tests build through used to read the real crash report
+/// (and delete it), the real autosave (and rename one it could not read)
+/// and the real recent list, and only then be pointed at a scratch folder
+/// (issue 194). The tests run on threads of one process, so the
+/// environment variables above cannot be set for one test and not for the
+/// one beside it: the places are a value instead, the user's in
+/// [`Places::of_user`] and a scratch folder's in a test.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Places {
+    config: Option<PathBuf>,
+    data: Option<PathBuf>,
+    state: Option<PathBuf>,
+}
+
+impl Places {
+    /// The user's own: the table at the top of this module.
+    #[cfg(not(test))]
+    pub fn of_user() -> Self {
+        Self::resolved()
+    }
+
+    /// In a test build, three folders in [`test_root`] in place of the
+    /// user's. A test hands what it builds a folder of its own; this is for
+    /// what still asks for the user's by name, through the free functions
+    /// above, which a first run of the tests against a scratch copy of the
+    /// three directories found writing `update.conf`, `update.state` and
+    /// `update.lock` and reading `slicer.conf` and `printer.conf` (issue
+    /// 194). A test of how the user's directories are worked out asks
+    /// [`Places::resolved`].
+    #[cfg(test)]
+    pub fn of_user() -> Self {
+        Self::under(&test_root().join("user"))
+    }
+
+    /// The user's own, worked out from the environment as the table at the
+    /// top of this module says.
+    fn resolved() -> Self {
+        Self { config: config_directory(), data: data_directory(), state: state_directory() }
+    }
+
+    /// Three folders inside `root`, for a test.
+    #[cfg(test)]
+    pub(crate) fn under(root: &std::path::Path) -> Self {
+        Self {
+            config: Some(root.join("config")),
+            data: Some(root.join("data")),
+            state: Some(root.join("state")),
+        }
+    }
+
+    /// What [`Places::of_user`] would be if the environment named `config`,
+    /// `data` and `state` as the user's three folders, as `XDG_CONFIG_HOME`
+    /// and the others do: a folder named for the application in each.
+    #[cfg(test)]
+    pub(crate) fn in_bases(
+        config: &std::path::Path,
+        data: &std::path::Path,
+        state: &std::path::Path,
+    ) -> Self {
+        Self {
+            config: Some(config.join(APPLICATION)),
+            data: Some(data.join(APPLICATION)),
+            state: Some(state.join(APPLICATION)),
+        }
+    }
+
+    /// A folder of the test's own, for an application built by one: one a
+    /// thread, so tests running side by side never share a file, and a test
+    /// that builds a second application on its thread finds what the first
+    /// one left, as a relaunch would.
+    #[cfg(test)]
+    pub(crate) fn of_this_test() -> Self {
+        Self::under(&test_root().join(format!("{:?}", std::thread::current().id())))
+    }
+
+    /// A settings file. See [`config_file`].
+    pub fn config_file(&self, name: &str) -> Option<PathBuf> {
+        Some(self.config.as_ref()?.join(name))
+    }
+
+    /// A file of the user's own making. See [`data_file`].
+    pub fn data_file(&self, name: &str) -> Option<PathBuf> {
+        Some(self.data.as_ref()?.join(name))
+    }
+
+    /// A state file. See [`state_file`].
+    pub fn state_file(&self, name: &str) -> Option<PathBuf> {
+        Some(self.state.as_ref()?.join(name))
+    }
 }
 
 /// The `key = value` pairs in one of this application's flat config files.
@@ -175,6 +270,22 @@ pub fn entries(text: &str) -> impl Iterator<Item = (&str, &str)> {
         }
         let (key, value) = line.split_once('=')?;
         Some((key.trim(), value.trim()))
+    })
+}
+
+/// The folder a test binary keeps its files in, in the temporary directory,
+/// named for the process.
+///
+/// Emptied the first time it is asked for, because a process id comes round
+/// again, and a folder an earlier run left under the same one would hand
+/// this run its autosave and its settings.
+#[cfg(test)]
+pub(crate) fn test_root() -> &'static std::path::Path {
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let root = std::env::temp_dir().join(format!("hani-test-places-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        root
     })
 }
 
@@ -220,7 +331,9 @@ mod tests {
 
     #[test]
     fn every_kind_lands_under_the_application_directory() {
-        for built in [config_file("thing"), data_file("thing"), state_file("thing")] {
+        let user = Places::resolved();
+        for built in [user.config_file("thing"), user.data_file("thing"), user.state_file("thing")]
+        {
             let Some(path) = built else {
                 continue;
             };
@@ -239,7 +352,9 @@ mod tests {
     /// and a brush beside them as a setting.
     #[test]
     fn the_three_kinds_are_three_places() {
-        let (config, data, state) = (config_file("x"), data_file("x"), state_file("x"));
+        let user = Places::resolved();
+        let (config, data, state) =
+            (user.config_file("x"), user.data_file("x"), user.state_file("x"));
         if let (Some(config), Some(state)) = (&config, &state) {
             assert_ne!(config, state);
         }
@@ -280,14 +395,15 @@ mod tests {
         let Some(home) = dir_spec::home() else {
             return;
         };
+        let user = Places::resolved();
         if unset("XDG_CONFIG_HOME") {
-            assert_eq!(config_file("x"), Some(home.join(".config/hanisculpt/x")));
+            assert_eq!(user.config_file("x"), Some(home.join(".config/hanisculpt/x")));
         }
         if unset("XDG_DATA_HOME") {
-            assert_eq!(data_file("x"), Some(home.join(".local/share/hanisculpt/x")));
+            assert_eq!(user.data_file("x"), Some(home.join(".local/share/hanisculpt/x")));
         }
         if unset("XDG_STATE_HOME") {
-            assert_eq!(state_file("x"), Some(home.join(".local/state/hanisculpt/x")));
+            assert_eq!(user.state_file("x"), Some(home.join(".local/state/hanisculpt/x")));
         }
     }
 
