@@ -322,12 +322,13 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
         inside[index] = own < 0.0;
         // How far the surface rose, read at the voxel, or where the surface
         // shown crosses the edge to a neighbour outside it, as the field
-        // before there over how steep it is at the voxel.
-        let steep = || {
+        // before there over how steep it is at the steeper end of the edge,
+        // never less than one.
+        let steep = |voxel: IVec3| {
             let across =
                 |step: IVec3| before.sample_voxel(voxel + step) - before.sample_voxel(voxel - step);
             let steep = Vec3::new(across(IVec3::X), across(IVec3::Y), across(IVec3::Z)).length();
-            if steep * 0.5 > 1e-3 { steep * 0.5 } else { 1.0 }
+            (steep * 0.5).max(1.0)
         };
         proud[index] = own < 0.0
             && (was - is > PROUD
@@ -336,7 +337,8 @@ fn judge(before: &Volume, shown: &Volume, made: &Volume, seats: &[Seat], lift: L
                         |step| {
                             let (was_beside, is_beside) = fields(voxel + *step);
                             is_beside >= 0.0
-                                && (was + (was_beside - was) * is / (is - is_beside)) / steep()
+                                && (was + (was_beside - was) * is / (is - is_beside))
+                                    / steep(voxel).max(steep(voxel + *step))
                                     > PROUD
                         },
                     ));
@@ -634,13 +636,20 @@ fn a_relief_that_rises_a_voxel_between_voxels_is_kept() {
 /// high at 20 voxels from the middle of the square to its edge, and the
 /// stroke ended: under that bump the field is steeper than a distance.
 fn stamped(high: f32) -> Volume {
+    stamped_as(high, 0.6, false)
+}
+
+/// The fixture ball with a round bump `high` voxels high and `wide` of the
+/// square across stamped on its top, or turned inside out (a pit), and the
+/// stroke ended.
+fn stamped_as(high: f32, wide: f32, turned: bool) -> Volume {
     let mut volume = ball();
-    let bump = Bump { at: (0.0, 0.0), wide: 0.6, high: high / 20.0, lean: (0.0, 0.0) };
+    let bump = Bump { at: (0.0, 0.0), wide, high: high / 20.0, lean: (0.0, 0.0) };
     let relief = Relief::of(&map_of(&[bump], 0.0)).expect("a shape");
     let seat = Seat::on_top(20.0);
     volume.begin_stroke();
     let heights = Heights::under(&volume, &relief, seat.centre, seat.frame, seat.half);
-    let stamp = Draped::on(&relief, &heights, seat.centre, seat.frame, seat.half, 1.0, false)
+    let stamp = Draped::on(&relief, &heights, seat.centre, seat.frame, seat.half, 1.0, turned)
         .expect("a stamp");
     Join::new().stamp(&mut volume, &stamp).expect("a stamp this size fits");
     drop(volume.end_stroke());
@@ -685,6 +694,47 @@ fn a_relief_under_a_voxel_high_on_a_stamped_body_leaves_nothing() {
             assert_eq!(made.brick_count(), 0, "{said} left a body: {judged:?}");
             continue;
         }
+        assert_eq!(judged.pieces, 1, "{said}: {judged:?}");
+        if let Err(fault) = sound(&judged) {
+            panic!("{said}: {fault}");
+        }
+    }
+}
+
+/// A relief that nowhere raises the surface by a voxel leaves nothing over
+/// a narrow pit or a narrow bump, where the field before is flatter than a
+/// distance, and one that does is kept. The third review of pull request
+/// 311: divided by a steepness under one, the reading at the crossing of a
+/// plateau 0.75 of a voxel high, taken out of the ball aslant over a pit 6
+/// voxels deep, was 1.013, and 904 voxels were kept where the surface rose
+/// 0.923 at the most. How high each stands is the test's own measure with
+/// nothing lifted.
+#[test]
+fn a_relief_under_a_voxel_high_over_a_narrow_pit_leaves_nothing() {
+    let aslant = Seat::on(Vec3::new(0.05, 1.0, 0.03), Vec3::new(1.0, 0.2, 0.4), 20.0);
+    let cases = [
+        ("over a pit 6 deep", 6.0, 0.12, true, 0.75_f32, Lift::Taken),
+        ("over a pit 6 deep", 6.0, 0.12, true, 1.15, Lift::Taken),
+        ("on a bump 3 high", 3.0, 0.15, false, 0.9, Lift::Taken),
+    ];
+    for (body, deep, wide, turned, high, lift) in cases {
+        let said = format!("a plateau {high} voxels high {body}, {lift:?}");
+        let (before, shown, made) = lift_on(
+            &|| stamped_as(deep, wide, turned),
+            &plateau(high / 20.0),
+            &[aslant],
+            true,
+            lift,
+        );
+        let rise = apart(&before, &shown, &Volume::new(1.0), &[aslant], lift).0;
+        let judged = judge(&before, &shown, &made, &[aslant], lift);
+        eprintln!("{said} stands {rise:.3} off the body: {judged:?}");
+        if high < PROUD {
+            assert!(rise < PROUD, "{said} stands {rise} off the body");
+            assert_eq!(made.brick_count(), 0, "{said} left a body: {judged:?}");
+            continue;
+        }
+        assert!(rise > PROUD, "{said} stands {rise} off the body");
         assert_eq!(judged.pieces, 1, "{said}: {judged:?}");
         if let Err(fault) = sound(&judged) {
             panic!("{said}: {fault}");
