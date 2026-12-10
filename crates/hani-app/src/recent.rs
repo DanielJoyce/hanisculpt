@@ -29,15 +29,15 @@ pub struct Recent {
 }
 
 impl Recent {
-    /// Where the list lives, beside the puck's settings.
-    pub fn path() -> Option<PathBuf> {
-        crate::paths::config_file("recent")
+    /// Where the list lives in `places`, beside the puck's settings.
+    pub fn path(places: &crate::paths::Places) -> Option<PathBuf> {
+        places.config_file("recent")
     }
 
-    /// Read the list from the standard location. A missing or unreadable file
-    /// is an empty list, never an error.
-    pub fn load() -> Recent {
-        Recent::load_from(Self::path())
+    /// Read the list from where it lives in `places`. A missing or
+    /// unreadable file is an empty list, never an error.
+    pub fn load(places: &crate::paths::Places) -> Recent {
+        Recent::load_from(Self::path(places))
     }
 
     /// Read the list from a given file, for tests and for anything that must

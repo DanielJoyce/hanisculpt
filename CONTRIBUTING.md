@@ -58,6 +58,9 @@ Before opening a PR:
 - `cargo clippy --workspace --all-targets` — **zero** warnings. CI adds
   `-D warnings`, so a warning is a failed build there.
 - `cargo test --workspace` — all green.
+- `env HANI_TEST_UINPUT=1 cargo test -p hani-app -- uinput_tests` if you
+  touched the pen or the puck. These two make a virtual pen and puck on your
+  desktop through `/dev/uinput`, so `cargo test` skips them unless asked.
 - `cargo bench -p hani-core` if you touched the sculpt loop. It is a **gate,
   not a report**: it exits non-zero when a frame-time budget is blown. Close
   HaniSculpt and any other GPU or CPU hog first — the fast-drag case sits at

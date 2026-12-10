@@ -1707,9 +1707,12 @@ mod tests {
 /// out the far end. Nothing here is a mock: the same code path runs for a Huion
 /// Kamvas, and the only thing the test supplies is the hardware.
 ///
-/// They skip when `/dev/uinput` is not writable, which is the case on most
-/// build machines. A skip is printed rather than passing quietly, because a
-/// green tick from a test that never ran is worse than no test.
+/// They run only when `HANI_TEST_UINPUT=1` is set, because on a desktop
+/// where `/dev/uinput` is writable the device is made on that desktop (issue
+/// 194); see `crate::uinput_opt_in`. Asked for, they still skip when
+/// `/dev/uinput` is not writable, which is the case on most build machines.
+/// A skip is printed rather than passing quietly, because a green tick from a
+/// test that never ran is worse than no test.
 #[cfg(all(test, target_os = "linux"))]
 mod uinput_tests {
     use super::*;
@@ -1822,6 +1825,11 @@ mod uinput_tests {
 
     #[test]
     fn a_virtual_tablet_is_found_and_its_pressure_reaches_the_brush() {
+        if !crate::uinput_opt_in::asked_for(
+            "a_virtual_tablet_is_found_and_its_pressure_reaches_the_brush",
+        ) {
+            return;
+        }
         let Some(mut stylus) = build("HaniSculpt test stylus", true) else {
             eprintln!(
                 "skipping: cannot create a uinput device. Needs write access to /dev/uinput, \

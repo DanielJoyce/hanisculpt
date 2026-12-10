@@ -75,6 +75,9 @@ mod tablet;
 mod theme;
 mod thumbnails;
 mod ui;
+// Whether the tests that make virtual pens and pucks may run (issue 194).
+#[cfg(all(test, target_os = "linux"))]
+mod uinput_opt_in;
 mod update;
 mod viewport;
 mod web;

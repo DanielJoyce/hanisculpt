@@ -67,8 +67,10 @@ impl Hani {
     /// `$XDG_STATE_HOME`, not the config directory: this is recoverable state
     /// rather than settings, and it must never sit next to the user's own
     /// files where it could be mistaken for one.
-    pub(crate) fn default_autosave_path() -> Option<std::path::PathBuf> {
-        crate::paths::state_file("autosave.hani")
+    pub(crate) fn default_autosave_path(
+        places: &crate::paths::Places,
+    ) -> Option<std::path::PathBuf> {
+        places.state_file("autosave.hani")
     }
 
     /// Write the crash net if it is due.
@@ -795,7 +797,7 @@ impl Hani {
             self.status = "could not find OrcaSlicer — install it and try again".to_string();
             return;
         };
-        let Some(staged) = crate::paths::state_file("handoff.3mf") else {
+        let Some(staged) = self.places.state_file("handoff.3mf") else {
             self.status = "could not work out where to put the file".to_string();
             return;
         };

@@ -978,7 +978,20 @@ The tests worth knowing about:
   silently. They found a brick-coordinate overflow the targeted tests missed.
 - **`tablet.rs` and `spacemouse.rs`** each build a **synthetic device with
   uinput** and let the ordinary scanner find it through `/dev/input`, so the same
-  code path runs as for real hardware. Nothing in them is a mock.
+  code path runs as for real hardware. Nothing in them is a mock. They make
+  a real pen and a real puck on the desktop the tests run from, so they run
+  only when asked for, and otherwise print that they skipped:
+
+  ```fish
+  env HANI_TEST_UINPUT=1 scripts/cargo-serial.sh test -p hani-app -- uinput_tests
+  ```
+
+  (`cargo test` in place of `scripts/cargo-serial.sh test` outside a Claude
+  session.) They also need write access to `/dev/uinput`, usually through the
+  `input` group.
+- **No test reads or writes your own settings, autosave, crash report or
+  recent list.** An application a test builds keeps its files in a folder of
+  its own under the temporary directory (issue 194).
 - **`export.rs`** asserts that seeded, sculpted, carved and patterned models all
   export watertight and manifold, and ships the counterparts that prove the
   check can fail.
