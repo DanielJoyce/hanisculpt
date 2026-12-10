@@ -2122,8 +2122,11 @@ impl Hani {
     /// every message passes through -- so every other guard in it had to be
     /// safe against running twice, to serve one request at startup.
     pub fn new() -> (Self, Task<Message>) {
-        let mut app =
-            Self::with_devices(Tablet::start(), SpaceMouse::start(), crate::paths::Places::of_user());
+        let mut app = Self::with_devices(
+            Tablet::start(),
+            SpaceMouse::start(),
+            crate::paths::Places::of_user(),
+        );
         // The keys a user set, from the settings directory. Not in
         // `with_devices`, which the tests build through.
         app.keys = keys::Keys::load();

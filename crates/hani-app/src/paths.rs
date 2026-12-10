@@ -332,7 +332,8 @@ mod tests {
     #[test]
     fn every_kind_lands_under_the_application_directory() {
         let user = Places::resolved();
-        for built in [user.config_file("thing"), user.data_file("thing"), user.state_file("thing")] {
+        for built in [user.config_file("thing"), user.data_file("thing"), user.state_file("thing")]
+        {
             let Some(path) = built else {
                 continue;
             };
@@ -352,7 +353,8 @@ mod tests {
     #[test]
     fn the_three_kinds_are_three_places() {
         let user = Places::resolved();
-        let (config, data, state) = (user.config_file("x"), user.data_file("x"), user.state_file("x"));
+        let (config, data, state) =
+            (user.config_file("x"), user.data_file("x"), user.state_file("x"));
         if let (Some(config), Some(state)) = (&config, &state) {
             assert_ne!(config, state);
         }
