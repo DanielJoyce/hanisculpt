@@ -241,10 +241,10 @@ that what it raised is dug.
   it in a folder that combines with the model and set it to cut (see
   Boolean groups above).
 - A relief that nowhere raises the surface by a voxel at the size you
-  dragged leaves no body: drag it out further. (With Ctrl or Alt held,
-  over a groove carved with a brush, one just under a voxel can leave a
-  thin body.) A part of a map that does, however low, is in the body
-  wherever the surface under it lies.
+  dragged leaves no body: drag it out further. (Over a surface already
+  shaped with a brush, one under a voxel can still leave a thin body.) A
+  part of a map that does, however low, is in the body wherever the
+  surface under it lies.
 
 ## Interface size
 

@@ -4813,7 +4813,15 @@ carved with a Draw (rising 0.945 and 0.869; 1,005 and 727 voxels),
 whose crossing reads 1.035. Taking the steepness at the steeper end of
 the edge was tried for those two and changed no count on either set of
 films, so it is not in. Of 576 films 1.05 to 1.3 high, 569 are kept,
-and none that `origin/main` keeps is dropped. The films that a
+and none that `origin/main` keeps is dropped. The third round's review
+found a third film on that groove among the 576, kept here and dropped
+by `origin/main`: a dome 1.05 high, taken out, that rises 0.960 (859
+voxels; its crossing reads 1.112). The three are issue 316. That review
+also counted, of the 576, 24 kept although they rise under a voxel, 23
+of them kept by `origin/main` too: domes on bodies worked with Draw
+three times, Draw as a row and Inflate three times, added as well as
+taken out, rising 0.771 to 0.999, by the reading at the voxel (issue
+312). The help and the changelog say so in a parenthesis. The films that a
 steepness under one had kept and that rise over a voxel (21 of the 768
 at 0.9 and 0.95 high, rising 1.001 to 1.182, among them those over a
 pit released 3 deep, 1.009 to 1.021, and 3 of the 576) are dropped
@@ -4902,8 +4910,9 @@ body.
   surface stands a hundredth of a voxel past one (issue 313); the
   reading at the voxel is not divided by how steep the field before is,
   which keeps some films under a voxel on a stamped body (issue 312);
-  two films 0.95 of a voxel high taken out over a groove carved with a
-  Draw are kept (rising 0.945 and 0.869); films that rise just over a
+  three films taken out over a groove carved with a Draw are kept (two
+  0.95 high and a dome 1.05 high, rising 0.869 to 0.960, 727 to 1,005
+  voxels; issue 316); films that rise just over a
   voxel on some stamped or brushed bodies (a narrow pit or bump, a pit
   released 3 deep, a Smooth laid on a Draw) are dropped (rising 1.001 to
   1.182, 24 of the review's 1,344, all dropped on `origin/main` too); and

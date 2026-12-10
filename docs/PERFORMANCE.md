@@ -2772,8 +2772,9 @@ What it says:
 - The reading at the surface as a whole, both rounds against
   `origin/main`, costs on one thread at the largest size 2.8 ms by the
   least for all three, and 1.5 to 2.8 by the median (the Horn's 39.0 to
-  40.5, the least of the three), about 4 percent each (arithmetic, from
-  the table).
+  40.5, the least of the three). As a share that is 3.8 to 3.9 percent
+  by the median, and by the least 3.8 for Shingle, 4.4 for Stud and 7.5
+  for the Horn (2.8 of 37.5) (arithmetic, from the table).
 - On all threads the Horn held at its largest releases in 27 to 30 ms on
   `origin/main` (seven runs of eight) and in 40 to 45 ms on both rounds
   (six of eight each); the rest were 58 to 68 on every tree. That is 15 ms,
