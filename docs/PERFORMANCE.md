@@ -2726,49 +2726,64 @@ release, Stud / Horn / Shingle, the two runs:
 | Held at its largest | 63.7, 47.6 / 40.4, 29.6 / 69.7, 61.1 | 60.1, 47.4 / 29.5, 42.7 / 89.1, 61.2 |
 
 What it says: the two overlap in every row, and no difference could be
-told apart at that load. The moves themselves do not run the lift and
+told apart at that load. Eight runs of each, below, found one, for the
+Horn at its largest. The moves themselves do not run the lift and
 are not in the table.
 
 **Over how steep the field before is** (the review of pull request 311).
 The reading at the surface is now divided by the gradient of the field
 before, six more reads of the undo record at each voxel where the surface
-crosses an edge. Timed the same way, from three test binaries built once
-each and run in turn twelve times: `origin/main`'s `lifted.rs`, the first
-round (`d3cd765`) and this one, **with a load average of 4.6 to 12.5**
-(`uptime`, before each run; the release itself runs on every core).
-Milliseconds the release, least and median of twelve:
+crosses an edge. Timed the same way, from three test binaries of
+`hani-app` built once each from copies of the workspace that differ only
+in `crates/hani-core/src/solid/lifted.rs`: `origin/main`'s, the first
+round's (`d3cd765`) and this one. Each build's log was checked for
+`Compiling hani-core` from its own copy. They were run in turn, eight
+rounds on all threads **at a load average of 4.4 to 12.9**, then six on
+one thread (`RAYON_NUM_THREADS=1`) **at 1.1 to 3.7** (11.0 before the
+first of the six, the runs before it falling away), `uptime` before each
+run. Milliseconds the release, least and median:
 
-| | `origin/main` | First round | Divided |
+| All threads, of eight | `origin/main` | First round | Divided |
 |---|---|---|---|
-| Stud, 64 across | 3.7, 4.7 | 3.5, 5.0 | 3.8, 5.9 |
-| Horn, 64 across | 3.0, 4.8 | 3.2, 3.9 | 2.8, 8.8 |
-| Shingle, 64 across | 3.6, 4.2 | 3.7, 5.3 | 4.1, 9.7 |
-| Stud, at its largest | 48.2, 65.8 | 59.9, 64.8 | 48.8, 63.8 |
-| Horn, at its largest | 22.7, 28.8 | 27.5, 30.8 | 23.0, 35.5 |
-| Shingle, at its largest | 49.4, 63.0 | 59.8, 64.5 | 59.4, 62.4 |
+| Stud, 64 across | 3.8, 5.3 | 3.8, 4.4 | 3.6, 7.1 |
+| Horn, 64 across | 3.4, 5.4 | 3.3, 6.2 | 3.1, 3.9 |
+| Shingle, 64 across | 3.9, 5.2 | 3.5, 5.2 | 3.9, 4.8 |
+| Stud, at its largest | 61.9, 64.5 | 61.2, 65.1 | 60.9, 63.0 |
+| Horn, at its largest | 27.4, 29.2 | 40.0, 44.2 | 42.5, 44.3 |
+| Shingle, at its largest | 59.6, 60.2 | 50.3, 62.2 | 60.6, 62.0 |
 
-At 64 voxels across every tree's runs fall in two groups, near 4 ms and
-near 10 ms; the divided one fell in the second (over 7 ms) 20 times in
-36 where `origin/main` and the first round each did 8. The least times
-agree, and at the largest size so do the medians. So the same binaries
-were run on one thread (`RAYON_NUM_THREADS=1`), which takes the waking
-of the pool out, six times each in turn, **at a load of 1.0 to 3.9**.
-Milliseconds the release, least and median of six:
-
-| | `origin/main` | First round | Divided |
+| One thread, of six | `origin/main` | First round | Divided |
 |---|---|---|---|
-| Stud, 64 across | 9.0, 9.1 | 8.8, 9.2 | 9.0, 9.3 |
-| Horn, 64 across | 7.7, 8.1 | 8.0, 8.1 | 8.0, 8.1 |
-| Shingle, 64 across | 9.3, 9.6 | 9.2, 9.5 | 9.5, 9.5 |
-| Stud, at its largest | 64.1, 64.5 | 64.6, 65.4 | 64.0, 64.4 |
-| Horn, at its largest | 38.4, 38.8 | 38.5, 38.8 | 38.0, 38.8 |
-| Shingle, at its largest | 73.0, 75.1 | 72.3, 73.8 | 73.0, 74.1 |
+| Stud, 64 across | 9.1, 9.2 | 8.7, 9.2 | 9.3, 9.5 |
+| Horn, 64 across | 8.1, 8.1 | 7.7, 8.1 | 7.7, 8.2 |
+| Shingle, 64 across | 9.4, 9.5 | 9.5, 9.6 | 9.5, 9.6 |
+| Stud, at its largest | 64.0, 64.5 | 65.9, 66.3 | 66.8, 67.0 |
+| Horn, at its largest | 37.5, 39.0 | 39.1, 40.2 | 40.3, 40.5 |
+| Shingle, at its largest | 73.1, 73.7 | 74.6, 75.4 | 75.9, 76.5 |
 
-On one thread the medians are within 0.2 ms of each other at 64 across,
-and within 1.3 ms at the largest, where the divided one is never the
-slowest. The work the division adds is under what this can tell apart. Why the
-divided binary fell more often into the slower group on all threads was
-not found; on a machine this loaded it may be chance.
+What it says:
+
+- The division costs little beside the first round: on one thread 0.3
+  to 1.1 ms by the medians at the largest size, and under 0.4 at 64
+  across. On all threads the two agree in the least times and the
+  medians but one, Stud at 64 across, where the runs of every tree fall
+  near 4 ms or near 10 and a median of eight moves with how many fell
+  high.
+- The reading at the surface as a whole, both rounds against
+  `origin/main`, costs 2.5 to 2.8 ms on one thread at the largest size
+  (by the least and by the median alike), about 4 percent.
+- On all threads the Horn held at its largest releases in 27 to 30 ms on
+  `origin/main` (seven runs of eight) and in 40 to 45 ms on both rounds
+  (six of eight each); the rest were 58 to 68 on every tree. That is 15 ms,
+  where on one thread it is 1.5. Why the work of the reading costs ten
+  times as much spread over the cores as on one was not found: it takes
+  no lock, and reads only. At 64 across and for Stud and Shingle there is
+  no such difference. A release of 44 ms is once a move, not once a
+  frame. This is a line for a ticket.
+- The table for these runs first committed on this branch was wrong:
+  cargo did not rebuild copies whose files were older than its last
+  build, and all three binaries held `origin/main`'s `lifted.rs`. The
+  copies' sources are now touched before each build, and the log checked.
 
 ## The renderer: looked at, and not built
 

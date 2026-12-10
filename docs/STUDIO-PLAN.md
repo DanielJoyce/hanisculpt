@@ -4804,6 +4804,13 @@ review's 528 films, three that rise 0.998 to 1.000 (over a Smooth laid
 on a Draw) are now kept: the division reads them a few thousandths over
 a voxel. A rise read across a brick face is read the way round that adds
 (`a_rise_read_across_a_brick_face_is_read_the_way_round_that_adds`).
+Timed on one thread (`what_a_move_of_a_map_costs`, in
+[`PERFORMANCE.md`](PERFORMANCE.md)), the reading at the surface adds 2.5
+to 2.8 ms to the release of a map at its largest, and the division 0.3
+to 1.1 ms of that. On all threads the Horn at its largest releases in
+about 44 ms where `origin/main` takes about 29, in both rounds, and why
+spreading it over the cores costs ten times what it costs on one was not
+found.
 
 **The bound is now two voxels.** The review's 2,000 draws 1.0 to 1.3
 voxels high found one more past one voxel: a cutter of two bumps, 1.0063
@@ -4874,6 +4881,12 @@ body.
 * A map's own body reads the whole stroke, which for a map is its
   stamps and nothing else. `solid::lifted` would lift whatever else a
   stroke had done with them.
+* Of issue 306: a top that stands inside a cell, between the voxels and
+  edges the lift reads, is not read, and a piece may be dropped whose
+  surface stands a hundredth of a voxel past one; the reading at the
+  voxel is not divided by how steep the field before is, which keeps
+  some films under a voxel on a stamped body (issue 312); and the Horn
+  at its largest releases 15 ms slower on all threads, not explained.
 * Mesh models dragged large (the foot of issue 277), and a soft join
   or a lift for a map (issue 44).
 
