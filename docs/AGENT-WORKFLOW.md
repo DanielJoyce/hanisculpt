@@ -20,6 +20,7 @@ that went wrong.
 | `guard-bash.py` | `.claude/hooks/` | before a shell command: refuses a waiting loop, cargo outside the serial script, a bare `git stash`, a capture of the whole screen; puts a forced push, a push to `main`, or a merge whose checks are not green to the person |
 | `session-report.sh` | `.claude/hooks/` | at the start of a session: says so if finished worktrees are on disk, work has gone stale or the disk is filling |
 | `agent-stop.py` | `.claude/hooks/` | when an agent stops: sends it back once if it is leaving uncommitted files in its worktree |
+| `/pick` | `.claude/skills/` | finds tickets by number, title or subject, reports what each is and whether it is ready, suggests a queue, and starts `/fix-queue` on the maintainer's yes |
 | `/fix-queue` | `.claude/skills/` | the lead's loop over a list of tickets |
 | `/land` | `.claude/skills/` | the merge and everything after it |
 | `/tidy` | `.claude/skills/` | clears what finished work left, and lists what is stale |
@@ -33,7 +34,11 @@ or the session is started again.
 ## The loop
 
 1. The maintainer names tickets. The lead reads them, groups the ones with
-   one cause, and says the order.
+   one cause, and says the order. Or the maintainer asks which to take
+   (`/pick`, with numbers, words of a title, a subject or nothing): the lead
+   finds and reads them, reports what each is, whether it is still so and
+   whether a fixer could start on it, and suggests a queue. That is the one
+   place the lead waits for an answer, and the queue starts on a yes.
 2. A `fixer` takes the first: a test that fails as the maintainer saw, the
    cause, the mend, the gate, a pull request.
 3. A `reviewer` attacks the pull request with probes of its own and posts a
@@ -122,6 +127,15 @@ standing as a comment on either. A new session can pick up from there.
   (issue 301) and the pull request changed no code, but that was luck. The
   hook now runs `gh pr checks` before every `gh pr merge` and puts the merge
   to the person when they are not green.
+- **A ticket is read against `main` before it is picked.** A ticket here
+  is often left open after the fault in its title was mended (277 stayed
+  open after pull request 280 merged), and many were read from the code as
+  it stood weeks before. Nearly none carries a label: of 108 open on
+  2026-12-10, 19 did. So `/pick` reads what a ticket is from its title and
+  body, and looks in the history and the code for whether it is still so.
+  Past six tickets the reading goes to scouts, and their lines come back in
+  place of the tickets: the lead's context is read again on every turn of
+  the queue that follows.
 - **One list of what has not been seen on a screen.** Agents do not launch
   the application: the desktop is the maintainer's. Each pull request said
   what to look for, in its own description, and after three merges there
