@@ -4833,7 +4833,8 @@ lifted tests fail, the property test with them, by the voxels outside
 the body shown or missing from it; the bound itself read no more than
 1.93 in those runs. Rerun with the mends in, at the
 old bound of one voxel: the same 2,000 draws, that one past it (885 s);
-4,000 draws of the property test in release, none (2,076 s). The two
+4,000 draws of the property test in release, none (2,076 s). At the
+bound of two, 4,000 draws in release all pass (2,054 s). The two
 stamped draws of issue 312 are still kept, by the reading at the voxel:
 with that reading taken out none of the 81 draws under a voxel leaves a
 body.
