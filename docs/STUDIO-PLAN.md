@@ -4805,9 +4805,9 @@ on a Draw) are now kept: the division reads them a few thousandths over
 a voxel. A rise read across a brick face is read the way round that adds
 (`a_rise_read_across_a_brick_face_is_read_the_way_round_that_adds`).
 Timed on one thread (`what_a_move_of_a_map_costs`, in
-[`PERFORMANCE.md`](PERFORMANCE.md)), the reading at the surface adds 2.5
-to 2.8 ms to the release of a map at its largest, and the division 0.3
-to 1.1 ms of that. On all threads the Horn at its largest releases in
+[`PERFORMANCE.md`](PERFORMANCE.md)), the reading at the surface adds 2.8
+ms by the least and 1.5 to 2.8 by the median to the release of a map at
+its largest, and the division 0.3 to 1.1 ms of that. On all threads the Horn at its largest releases in
 about 44 ms where `origin/main` takes about 29, in both rounds, and why
 spreading it over the cores costs ten times what it costs on one was not
 found.
