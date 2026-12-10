@@ -61,6 +61,20 @@ fn everything_under(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     found
 }
 
+/// Every file in the folders the application keeps under the three bases,
+/// by its name now and by the name it had before (which a launch adopts).
+/// Only these: what a library or the system writes elsewhere under a home
+/// (a font cache, a shader cache) is not the application's.
+fn users_files(bases: [&Path; 3]) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found: Vec<_> = bases
+        .iter()
+        .flat_map(|base| ["hanisculpt", "brokkrsculpt"].map(|name| base.join(name)))
+        .flat_map(|folder| everything_under(&folder))
+        .collect();
+    found.sort();
+    found
+}
+
 /// The files that are in one of `before` and `after` and not the same in
 /// the other: taken, moved, rewritten or added.
 fn differences(before: &[(PathBuf, Vec<u8>)], after: &[(PathBuf, Vec<u8>)]) -> Vec<String> {
@@ -109,14 +123,22 @@ fn a_test_build_leaves_the_users_files_alone() {
         };
         let users = Places::in_bases(&config, &data, &state);
         plant(&users);
-        let before = everything_under(&root);
+        let bases = [config.as_path(), data.as_path(), state.as_path()];
+        let before = users_files(bases);
         assert_eq!(before.len(), 3, "the canaries were not all planted");
+        // The child's temporary directory, and so its own test folder and
+        // the sculpt it saves there, inside `root`, which is removed below.
+        let tmp = root.join("tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
 
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command
             .args([child.as_str(), "--exact", "--ignored", "--test-threads=1"])
             .env(CHILD, "1")
-            .env("HOME", &home);
+            .env("HOME", &home)
+            .env("TMPDIR", &tmp)
+            .env("TMP", &tmp)
+            .env("TEMP", &tmp);
         if with_xdg {
             command
                 .env("XDG_CONFIG_HOME", &config)
@@ -136,7 +158,7 @@ fn a_test_build_leaves_the_users_files_alone() {
             String::from_utf8_lossy(&output.stderr)
         );
 
-        let changed = differences(&before, &everything_under(&root));
+        let changed = differences(&before, &users_files(bases));
         assert!(
             changed.is_empty(),
             "a test build took, moved, rewrote or added these in the user's folders \

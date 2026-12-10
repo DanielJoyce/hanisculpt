@@ -978,12 +978,14 @@ The tests worth knowing about:
   silently. They found a brick-coordinate overflow the targeted tests missed.
 - **`tablet.rs` and `spacemouse.rs`** each build a **synthetic device with
   uinput** and let the ordinary scanner find it through `/dev/input`, so the same
-  code path runs as for real hardware. Nothing in them is a mock. They make
-  a real pen and a real puck on the desktop the tests run from, so they run
-  only when asked for, and otherwise print that they skipped:
+  code path runs as for real hardware. Nothing in them is a mock. With
+  `hani-evdev`'s pen test they are the three that make a real device on the
+  desktop the tests run from, and **no test makes a device unless asked**:
+  without `HANI_TEST_UINPUT=1` the three print that they skipped, and still
+  count as passed. CI sets it. To run them:
 
   ```fish
-  env HANI_TEST_UINPUT=1 scripts/cargo-serial.sh test -p hani-app -- uinput_tests
+  env HANI_TEST_UINPUT=1 scripts/cargo-serial.sh test --workspace a_virtual_
   ```
 
   (`cargo test` in place of `scripts/cargo-serial.sh test` outside a Claude

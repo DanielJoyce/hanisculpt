@@ -11,8 +11,12 @@
 //! [`VARIABLE`] to `1`:
 //!
 //! ```sh
-//! HANI_TEST_UINPUT=1 scripts/cargo-serial.sh test -p hani-app -- uinput_tests
+//! env HANI_TEST_UINPUT=1 scripts/cargo-serial.sh test --workspace a_virtual_
 //! ```
+//!
+//! `hani-evdev`'s pen test asks the same variable, with a copy of these few
+//! lines of its own: it cannot reach this crate. CI sets it, on a runner
+//! that is thrown away after.
 
 /// The variable that asks for them.
 pub const VARIABLE: &str = "HANI_TEST_UINPUT";
@@ -31,7 +35,7 @@ pub fn asked_for(test: &str) -> bool {
     let _ = writeln!(
         std::io::stderr(),
         "skipping {test}: it makes a virtual input device on this machine. \
-         To run it: {VARIABLE}=1 scripts/cargo-serial.sh test -p hani-app -- uinput_tests"
+         To run it: env {VARIABLE}=1 scripts/cargo-serial.sh test --workspace a_virtual_"
     );
     false
 }

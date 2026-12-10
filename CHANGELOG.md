@@ -23,17 +23,6 @@ before it, see the
 
 ## Unreleased
 
-### Fixed: running the tests from source could take your crash report
-
-For those who build HaniSculpt themselves. `cargo test` built the
-application against your own folders before it moved to a test's: it took
-the report of a crash you had not yet seen, set aside an autosave it could
-not read, and read your recent list, and a few tests wrote your update
-settings. A test's application now keeps its files in a folder of its own.
-And the two tests that make a virtual pen and puck through `/dev/uinput`
-now run only when `HANI_TEST_UINPUT=1` is set, because they made them on
-your desktop.
-
 ### Fixed: a map a little over a voxel high could leave no body in Transform
 
 A displacement map released in Transform is a body of its own, and one

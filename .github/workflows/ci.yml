@@ -18,6 +18,11 @@ jobs:
   check:
     name: Format, lint and test
     runs-on: ubuntu-latest
+    # The tests that make a virtual pen and puck through uinput run only when
+    # asked for, so that a desktop's `cargo test` does not make them there
+    # (issue 194). A runner is thrown away after, so here they are asked for.
+    env:
+      HANI_TEST_UINPUT: "1"
     steps:
       - uses: actions/checkout@v5
 
