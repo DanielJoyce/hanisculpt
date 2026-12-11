@@ -17,7 +17,7 @@ use iced::{Alignment, Element, Length};
 
 use super::Hani;
 use crate::icon;
-use crate::message::{LayersMessage, Message};
+use crate::message::{LayersMessage, Message, PanelSection};
 use crate::theme;
 
 /// A gesture on one layer that is one undo entry however many messages it
@@ -457,19 +457,10 @@ impl Hani {
         true
     }
 
-    /// LAYERS, with a heading that does not fold: which layer a stroke
-    /// goes to is chosen here, as which body is in the bodies block.
-    pub(super) fn layers_block(&self) -> Element<'_, Message> {
-        column![
-            // The hover line is in `app/help.rs`.
-            crate::ui::tip(
-                text("LAYERS").size(theme::HEADING_SIZE).color(theme::TEXT_MUTE),
-                super::help::LAYERS_TIP,
-            ),
-            self.layers_panel()
-        ]
-        .spacing(theme::S2)
-        .into()
+    /// LAYERS: which layer a stroke goes to is chosen here, as which body
+    /// is in the bodies block. Its heading folds (issue 270).
+    pub(super) fn layers_block(&self) -> super::folds::Panel<'_> {
+        self.section(PanelSection::Layers, || self.layers_panel())
     }
 
     /// The LAYERS block: the stack top first, each with its eye and its

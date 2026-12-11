@@ -16,7 +16,7 @@ use iced::widget::{button, checkbox, column, container, row, text};
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
-use crate::message::{CoatColour, CoatsMessage, Message};
+use crate::message::{CoatColour, CoatsMessage, Message, PanelSection};
 use crate::theme;
 
 /// How wide a zenithal's cone may be, in degrees.
@@ -25,7 +25,6 @@ const CONE_RANGE: std::ops::RangeInclusive<f32> = 5.0..=90.0;
 /// The coats' settings.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct CoatsState {
-    pub open: bool,
     /// Where the light is: degrees round from the front, and up from level.
     pub azimuth: f32,
     pub height: f32,
@@ -42,7 +41,6 @@ pub(super) struct CoatsState {
 impl Default for CoatsState {
     fn default() -> Self {
         Self {
-            open: true,
             azimuth: ABOVE.0,
             height: ABOVE.1,
             zenithal: Zenithal::default(),
@@ -84,7 +82,6 @@ impl Hani {
     pub(super) fn coats_changed(&mut self, message: CoatsMessage) {
         let coats = &mut self.painting.coats;
         match message {
-            CoatsMessage::Opened => coats.open = !coats.open,
             CoatsMessage::Above => (coats.azimuth, coats.height) = ABOVE,
             CoatsMessage::FromView => {
                 let toward = (self.camera.eye() - self.camera.target).normalize_or(glam::Vec3::Y);
@@ -182,19 +179,9 @@ impl Hani {
         )
     }
 
-    /// The COATS block.
-    pub(super) fn coats_block(&self) -> Element<'_, Message> {
-        let coats = &self.painting.coats;
-        // The heading's hover line is in `app/help.rs`.
-        let heading = crate::ui::tip(
-            crate::ui::heading("COATS", coats.open, Message::Coats(CoatsMessage::Opened), None),
-            super::help::COATS_TIP,
-        );
-        if coats.open {
-            column![heading, self.coats_panel()].spacing(theme::S2).into()
-        } else {
-            heading
-        }
+    /// The COATS block, shut to begin with (issue 270).
+    pub(super) fn coats_block(&self) -> super::folds::Panel<'_> {
+        self.section(PanelSection::Coats, || self.coats_panel())
     }
 
     fn coats_panel(&self) -> Element<'_, Message> {

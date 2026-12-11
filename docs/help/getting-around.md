@@ -30,7 +30,15 @@ Rest the pointer on a button to see what it does.
 - **The context bar**, along the top of the viewport, holds the settings you
   change most for the tool in hand: radius, strength, falloff, mirroring.
 - **The panel**, on the right, has the palette or library of the workspace,
-  its settings in blocks that fold, and the list of bodies at the foot.
+  its settings, and the list of bodies at the foot, each in blocks that
+  fold: press a block's heading to shut it to one line or open it again.
+  Each workspace remembers which of its blocks you left open until the
+  application closes. A block shut only hides what it holds: a brush in a
+  shut group is still picked by its key and on the palette at the pointer.
+  Adding something opens the block it lands in: a body opens BODIES, a
+  layer LAYERS, a brush of your own YOURS, a map DISPLACEMENT MAPS, a
+  paint put on the rack RACK. A shape set down in Sculpt, a file opened
+  and a new sculpt open nothing.
 - **The status bar**, along the bottom, says what the last action did.
   With an insert, a stamp or measuring in hand it shows what a press will
   do, but for what an action has just said: that stays until the next
@@ -145,9 +153,9 @@ Rest the pointer on a button to see what it does.
 
 The list at the foot of the panel holds every body in the document. Click a
 row to make it the active body, which is the one tools work on. The eye hides
-and shows a row, and rows can be dragged into folders. Above the list,
+and shows a row, and rows can be dragged into folders. On the BODIES heading,
 *Explode* spreads the parts apart so a small one can be picked, and the button
-beside it shows only the active body.
+beside it shows only the active body; they are there with the list shut.
 
 ### Boolean groups
 
@@ -161,10 +169,10 @@ for its own result. Hover the **∪** chip to see the whole fold written out,
 as `((Body 1 − Hole) + Boss)`.
 
 The chip beside it, a rounded corner, brings up **Soft joins** at the top of
-the Inspector: a number for each row that joins, which rounds where it
-meets the rows above, from none to three voxels. Rows nearer each other
-than that are drawn together whether they touch or not. Press the chip
-again to put them away.
+the Inspector, opened if you had shut it: a number for each row that
+joins, which rounds where it meets the rows above, from none to three
+voxels. Rows nearer each other than that are drawn together whether they
+touch or not. Press the chip again to put them away.
 
 With the Transform tool up, press a folder's row to move, turn or scale
 everything in it at once with the gizmo; press a body's row to go back to

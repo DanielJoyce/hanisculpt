@@ -309,7 +309,7 @@ fn a_colour_chosen_by_any_road_leaves_the_varnish() {
     update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
     assert_eq!(active_layer(&app).0, Blend::Varnish);
     assert!(app.lays_a_finish());
-    drop(app.painting_picker(true));
+    drop(app.library(crate::message::Workspace::Paint));
 }
 
 /// A second varnish taken up over the first goes on the same layer, which

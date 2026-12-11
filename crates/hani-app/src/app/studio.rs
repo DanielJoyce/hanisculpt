@@ -68,6 +68,7 @@ use iced::{Element, Length, Task};
 
 use super::Hani;
 use super::brush_in_hand::Held;
+use super::folds::Block;
 use super::picture_in_hand::Bench;
 use super::presets::{Place, Preset, Presets, StampOf};
 use crate::message::{LoadedStamp, Message, ModelsMessage, StudioMessage};
@@ -1283,10 +1284,9 @@ impl Hani {
         )
     }
 
-    /// The palette: the brushes there are, and keeping the one in hand.
-    /// Over the brush's own block, because choosing a brush is what comes
-    /// first.
-    pub(super) fn palette_panel(&self) -> Element<'_, Message> {
+    /// The palette on the dock's Library: adding a brush, then each group
+    /// of brushes in a block that folds, then forgetting the one lit.
+    pub(super) fn palette_blocks(&self) -> Vec<Block<'_>> {
         let changed = |message: StudioMessage| Message::Studio(message);
         let now = self.preset_now(String::new());
         let palette = self.studio.presets.palette();
@@ -1376,13 +1376,17 @@ impl Hani {
         if self.studio.adding {
             panel = panel.push(add);
         }
-        panel = panel.push(self.brush_grid(3, 2));
+        // Each group of brushes a block whose heading folds (issue 270).
+        let mut blocks = vec![Block::Control(panel.into())];
+        for (group, rows) in self.brush_groups(3, 2) {
+            blocks.push(self.section(group.panel, move || rows).into());
+        }
         // Under the palette, what is done to the brush that is lit.
         // Pressable only with a brush of the user's lit: that is the one it
         // means. With one that stands in for a brush that came with the
         // application, forgetting it puts that one back.
         if let Some(index) = forgettable {
-            panel = panel.push(crate::ui::tip(
+            blocks.push(Block::Control(crate::ui::tip(
                 button(
                     text(match palette[index].1 {
                         Place::Changed => "Restore the one that came with it",
@@ -1396,18 +1400,35 @@ impl Hani {
                 .style(theme::tool_button)
                 .on_press(changed(StudioMessage::PresetRemoved(index))),
                 "Take your brush off the palette, or put back the one it changed",
-            ));
+            )));
         }
-        panel.into()
+        blocks
     }
 
-    /// The brushes there are, a button each, the one in hand lit: the ones
-    /// that come with the application `across` to a row under a heading
-    /// for each group, and the user's own `own_across` to a row under them.
+    /// The brushes there are at the pointer, which do not fold: a heading
+    /// for each group as a line of text over its rows.
+    fn brush_grid(&self, across: usize, own_across: usize) -> Element<'_, Message> {
+        let heading =
+            |words: &'static str| text(words).size(theme::LABEL_SIZE).color(theme::TEXT_DIM);
+        let mut grid = column![].spacing(theme::S1);
+        for (group, rows) in self.brush_groups(across, own_across) {
+            grid = grid.push(heading(group.heading)).push(rows);
+        }
+        grid.into()
+    }
+
+    /// The brushes there are, a button each, the one in hand lit, in the
+    /// open workspace's groups (see `app/offered.rs`): the ones that come
+    /// with the application `across` to a row, and the user's own
+    /// `own_across` to a row.
     ///
     /// A button to forget beside each was tried first, and seen on a
     /// screen it left the names 74 pixels to wrap in.
-    fn brush_grid(&self, across: usize, own_across: usize) -> Element<'_, Message> {
+    fn brush_groups(
+        &self,
+        across: usize,
+        own_across: usize,
+    ) -> Vec<(super::offered::Group, Element<'_, Message>)> {
         let now = self.preset_now(String::new());
         let palette = self.studio.presets.palette();
         let lit = Self::lit(&palette, &now);
@@ -1478,16 +1499,14 @@ impl Hani {
                 rows.push(assembled)
             })
         };
-        let heading =
-            |words: &'static str| text(words).size(theme::LABEL_SIZE).color(theme::TEXT_DIM);
-        // The open workspace's groups, each under its heading. See
-        // `app/offered.rs`.
-        let mut grid = column![].spacing(theme::S1);
-        for group in super::offered::offered(&palette, self.desk.now) {
-            let across = if group.own { own_across } else { across };
-            grid = grid.push(heading(group.heading)).push(rows(&group.places, across));
-        }
-        grid.into()
+        super::offered::offered(&palette, self.desk.now)
+            .into_iter()
+            .map(|group| {
+                let across = if group.own { own_across } else { across };
+                let grid = rows(&group.places, across).into();
+                (group, grid)
+            })
+            .collect()
     }
 
     /// How many rows the palette at the pointer has, and how many headings
@@ -2166,9 +2185,9 @@ mod tests {
         assert_eq!(app.live_brush_name(), "MY OWN");
         // And the interface builds with the block open and with it shut.
         set(&mut app, StudioMessage::AddToggled);
-        drop(app.palette_panel());
+        drop(app.palette_blocks());
         set(&mut app, StudioMessage::AddToggled);
-        drop(app.palette_panel());
+        drop(app.palette_blocks());
     }
 
     /// The stamp through the whole application: a drag presses the image
@@ -2472,7 +2491,7 @@ mod tests {
         // brushes on the field.
         let panels = |app: &Hani| {
             drop(app.studio_panel());
-            drop(app.palette_panel());
+            drop(app.palette_blocks());
             drop(app.profile_row());
         };
         panels(&app);
@@ -2897,7 +2916,7 @@ mod tests {
             assert!(preset.is(&app.preset_now(String::new())), "{}", preset.name);
             assert_eq!(lit(&app).as_deref(), Some(preset.name.as_str()));
             assert_eq!(app.live_brush_name(), preset.name.to_uppercase());
-            drop(app.palette_panel());
+            drop(app.palette_blocks());
             drop(app.studio_panel());
             drop(app.profile_row());
         }
@@ -3155,7 +3174,7 @@ mod tests {
         set(&mut app, StudioMessage::PresetNamed("x".repeat(1000)));
         assert_eq!(app.studio.preset_name.len(), 4 * super::super::presets::LONGEST_NAME);
         set(&mut app, StudioMessage::PresetNamed("  Puff = up \n".to_string()));
-        drop(app.palette_panel());
+        drop(app.palette_blocks());
         set(&mut app, StudioMessage::PresetSaved);
         assert_eq!(app.studio.presets.list.len(), 1);
         assert_eq!(app.status, "brush kept: Puff up");
@@ -3199,7 +3218,7 @@ mod tests {
         }
         assert_eq!(app.studio.presets.list.len(), super::super::presets::MAX_PRESETS);
         assert_eq!(app.status, "no room for another brush: forget one first");
-        drop(app.palette_panel());
+        drop(app.palette_blocks());
     }
 
     /// A brush that came with the application cannot be forgotten. One
@@ -3235,7 +3254,7 @@ mod tests {
         update(&mut app, Message::BrushKindChanged(BrushKind::Draw));
         update(&mut app, Message::BrushKindChanged(BrushKind::Clay));
         assert_eq!(app.brush.kind, BrushKind::Clay);
-        drop(app.palette_panel());
+        drop(app.palette_blocks());
 
         choose(&mut app, "Clay");
         set(&mut app, StudioMessage::PresetRemoved(clay));
@@ -3779,7 +3798,7 @@ mod tests {
         choose(&mut app, "Gouge");
         assert_eq!(app.studio.custom.map(|actions| actions.push), Some(-1.0));
         assert_eq!(app.brush.radius, 2.0);
-        drop(app.palette_panel());
+        drop(app.palette_blocks());
 
         // The same name again is the same brush, changed, and not a second.
         let again = vec![Ok(("one.brush".to_string(), "Gouge = push:-0.5\n".to_string()))];

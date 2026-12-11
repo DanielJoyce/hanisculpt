@@ -3855,12 +3855,8 @@ mod body_panel_tests {
         }
     }
 
-    /// BODIES is FIRST and open; DETAIL and FILAMENT start closed.
-    ///
-    /// The count is pinned so that adding a section is a deliberate act: the
-    /// budget is a 1080 high window with every heading reachable without a
-    /// scroll, and a section added without thinking about that budget is how
-    /// the one below it goes under the fold.
+    /// BODIES is FIRST and open; DETAIL and FILAMENT start closed. Where
+    /// each block is drawn is the walk of the dock in `app/folds/tests.rs`.
     #[test]
     fn the_bodies_section_is_first_and_open_and_the_long_ones_start_closed() {
         assert_eq!(PanelSection::ALL[0], PanelSection::Bodies);
@@ -3870,12 +3866,6 @@ mod body_panel_tests {
         // FORM works on the whole body, now and then, and starts closed since
         // every heading folds. See `docs/WORKSPACES.md`.
         assert!(!PanelSection::Form.open_by_default());
-        // FILAMENT sits directly above EXPORT: it says what the sculpt's slot
-        // numbers mean, and it is read when somebody exports.
-        let position = |which: PanelSection| {
-            PanelSection::ALL.iter().position(|section| *section == which).expect("in ALL")
-        };
-        assert_eq!(position(PanelSection::Filament) + 1, position(PanelSection::Export));
 
         let app = app();
         assert!(app.expanded[PanelSection::Bodies as usize], "BODIES did not start open");

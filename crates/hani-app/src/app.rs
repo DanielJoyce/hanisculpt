@@ -127,6 +127,8 @@ mod pen_strokes;
 mod phases;
 // What the brush grid offers in each workspace. See `app/offered.rs`.
 mod offered;
+// Every block of the dock folds. See `app/folds.rs`.
+mod folds;
 mod presets;
 // A stroke kept in a file and played back. See `app/replay.rs`.
 mod replay;
@@ -710,9 +712,14 @@ pub struct Hani {
     history_stats: HistoryStats,
     /// What the last export or resample did, for the interface to show.
     status: String,
-    /// Which blocks of the properties panel are open, in `PanelSection::ALL`
-    /// order.
+    /// Which blocks of the dock are open in the open workspace, in
+    /// `PanelSection::ALL` order. Each workspace keeps its own
+    /// (`app/workspace.rs`); none is kept in a file. See `app/folds.rs`.
     expanded: [bool; PanelSection::ALL.len()],
+    /// How many times the whole document has been put in place of another:
+    /// a new sculpt, a file opened, a model imported, the workbench up or
+    /// put away. A message that does it opens no panel. See `app/folds.rs`.
+    documents: u64,
     /// Whether the stats readout over the viewport is showing.
     ///
     /// Closed to begin with: it is seven lines of monospace across the corner
@@ -2398,6 +2405,7 @@ impl Hani {
             history_stats: HistoryStats::default(),
             status: String::new(),
             expanded: PanelSection::ALL.map(PanelSection::open_by_default),
+            documents: 0,
             stats_open: false,
             overlay: hani_gpu::OverlayBatch::default(),
             hover: None,
@@ -2881,7 +2889,12 @@ impl Hani {
             self.disarm_gizmo(true);
         }
         let framed = matches!(message, Message::Frame);
+        // A row added opens the panel that holds it. See `app/folds.rs`.
+        let rows = folds::may_add_rows(&message).then(|| self.rows());
         let task = self.dispatch(message);
+        if let Some(rows) = rows {
+            self.open_where_rows_were_added(rows);
+        }
         // An insert put away is done with the shape it placed. See
         // `app/placed.rs`.
         self.finish_placed_when_put_away();

@@ -779,7 +779,7 @@ impl Hani {
     }
 
     /// LIGHTING, the dock's section.
-    pub(super) fn lighting_section(&self) -> Element<'_, Message> {
+    pub(super) fn lighting_section(&self) -> super::folds::Panel<'_> {
         self.section(PanelSection::Lighting, || self.lighting_block())
     }
 

@@ -16,6 +16,7 @@ impl Hani {
         volume.seed_sphere(Vec3::ZERO, MODEL_RADIUS_MM);
         volume.mark_everything_dirty();
         self.doc = Document::from_volume(volume);
+        self.document_replaced();
         // History refers to bricks of the volume that just went away, so keeping
         // it would let undo splice pieces of the discarded model into this one.
         self.history.clear();
@@ -409,6 +410,7 @@ impl Hani {
         };
 
         self.doc = doc;
+        self.document_replaced();
         // The mask card is keyed on `(body, mask revision)`, and a mask read
         // from a file has the revision the READER left on it -- which counts
         // the bricks it inserted. Two projects whose active body shares an id
@@ -465,6 +467,7 @@ impl Hani {
     /// plus padding and the camera sits visibly too far back.
     pub(super) fn adopt_import(&mut self, imported: crate::message::Imported) {
         self.doc = Document::from_volume(imported.volume);
+        self.document_replaced();
         self.camera = OrbitCamera::framing(Vec3::ZERO, MODEL_RADIUS_MM);
         // `framing` leaves the default lattice behind, and the floor is a
         // number of voxels, so it has to be told the real one.

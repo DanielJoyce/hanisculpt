@@ -412,7 +412,7 @@ true of it too, and what it adds is this.
   an arm no longer takes the torso beside it. *Line* on the bar is the
   cut that goes straight through everything. See
   [`docs/CUT-RING.md`](docs/CUT-RING.md).
-- **Explode.** A button over the bodies list draws every part apart, each
+- **Explode.** A button on the bodies list's heading draws every part apart, each
   pushed out from the largest along the line between them, so a small
   part tucked among others can be seen; the parts travel apart, and the
   view with them. Click one and it is chosen and everything travels back
@@ -489,6 +489,13 @@ true of it too, and what it adds is this.
   a search across them. They are Markdown files in
   [`docs/help/`](docs/help/), so they read the same here. Each heading of
   the panel says what it is for when the pointer rests on it.
+- **Every block of the panel folds.** The groups of brushes and parts, the
+  rack, the export blocks, LAYERS, COATS and the bodies list each have a
+  heading that shuts them to one line, as the settings do, and each
+  workspace remembers which are open for the session. Adding a body, a
+  layer, a brush of your own, a map or a paint opens the block it goes
+  into. See
+  [`docs/WORKSPACES.md`](docs/WORKSPACES.md).
 - **Parting with keys.** The plane cut with **alt** held makes two bodies
   with pegs and sockets that fit, for a model bigger than the bed or one
   that prints better in halves. *Print a fit test…* writes a plate of

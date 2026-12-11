@@ -53,7 +53,7 @@ use super::Hani;
 use super::insert_brushes::Group;
 use super::maps::{self, MapName, MapOf};
 use super::models::{Fineness, Model, Ready};
-use crate::message::{AddMessage, MapsMessage, Message};
+use crate::message::{AddMessage, MapsMessage, Message, PanelSection};
 use crate::theme;
 
 /// How far off the surface a shape's middle may be held, in halves of its
@@ -1196,10 +1196,10 @@ impl Hani {
     /// The brushes that add, and the settings of the one in hand.
     /// Kitbash's library, beyond the palette's brushes that add: a copy
     /// of a body, the maps taken in, and taking one in. See
-    /// `app/workspace.rs`.
-    pub(super) fn adding_library(&self) -> Element<'_, Message> {
+    /// `app/workspace.rs`. Two blocks that fold (issue 270): A COPY OF A
+    /// BODY, while the document has a body, and DISPLACEMENT MAPS.
+    pub(super) fn adding_library(&self) -> Vec<super::folds::Panel<'_>> {
         let changed = |message: AddMessage| Message::Add(message);
-        let reading = |label: String| text(label).size(theme::LABEL_SIZE).color(theme::TEXT_DIM);
         let state = &self.inserts;
         // Pressed again, the one in hand is put away.
         let choice = |label: String, what: Insert| {
@@ -1217,7 +1217,7 @@ impl Hani {
                 "Take it in hand and drag it out on the model; pressed again, put it away",
             )
         };
-        let mut panel = column![].spacing(theme::S1);
+        let mut panels = Vec::new();
         // The bodies of the document, each to be lent as a shape: two to
         // a row, their names being a user's.
         let bodies: Vec<(NodeId, String)> = self
@@ -1228,25 +1228,40 @@ impl Hani {
             .map(|node| (node.id, node.name.clone()))
             .collect();
         if !bodies.is_empty() {
-            panel = panel.push(reading("A copy of a body".to_string()));
-            for pair in bodies.chunks(2) {
-                let mut assembled = row![].spacing(theme::S1);
-                for (id, name) in pair {
-                    assembled = assembled.push(choice(name.clone(), Insert::Body(*id)));
+            panels.push(self.section(PanelSection::BodyCopies, || {
+                let mut panel = column![].spacing(theme::S1);
+                for pair in bodies.chunks(2) {
+                    let mut assembled = row![].spacing(theme::S1);
+                    for (id, name) in pair {
+                        assembled = assembled.push(choice(name.clone(), Insert::Body(*id)));
+                    }
+                    if pair.len() < 2 {
+                        assembled = assembled.push(iced::widget::Space::new().width(Length::Fill));
+                    }
+                    panel = panel.push(assembled);
                 }
-                if pair.len() < 2 {
-                    assembled = assembled.push(iced::widget::Space::new().width(Length::Fill));
-                }
-                panel = panel.push(assembled);
-            }
+                panel.into()
+            }));
         }
-        // The maps: the ones that come with it, three to a row, then the
-        // ones taken in, two to a row, their names being a user's.
-        panel = panel.push(reading("A displacement map".to_string())).push(
-            BuiltInMap::ALL.into_iter().fold(row![].spacing(theme::S1), |assembled, kind| {
+        panels.push(self.section(PanelSection::Maps, || self.maps_block(choice)));
+        panels
+    }
+
+    /// The maps: the ones that come with it, three to a row, then the ones
+    /// taken in, two to a row, their names being a user's, and taking one
+    /// in.
+    fn maps_block<'a, C>(&'a self, choice: C) -> Element<'a, Message>
+    where
+        C: Fn(String, Insert) -> Element<'a, Message>,
+    {
+        let state = &self.inserts;
+        let mut panel = column![BuiltInMap::ALL.into_iter().fold(
+            row![].spacing(theme::S1),
+            |assembled, kind| {
                 assembled.push(choice(kind.label().to_string(), Insert::Map(MapOf::BuiltIn(kind))))
-            }),
-        );
+            }
+        )]
+        .spacing(theme::S1);
         for pair in state.maps.chunks(2) {
             let mut assembled = row![].spacing(theme::S1);
             for name in pair {
@@ -3103,7 +3118,7 @@ mod tests {
             drop(app.adding_library());
             drop(app.adding_settings());
         }
-        drop(app.palette_panel());
+        drop(app.palette_blocks());
 
         // A copy of a body is this document's, and no brush can say which.
         let body = app.doc.active();
