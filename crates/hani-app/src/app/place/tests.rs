@@ -49,8 +49,17 @@ fn every_part(now: Workspace) -> Vec<(&'static str, Vec<Message>, bool)> {
             Message::Models(ModelsMessage::NewBrush),
         ]
     };
+    // Taken in from a file and not by *Add body*: the library is the
+    // process's, and bytes it already has keep the name they came under,
+    // so the new window's ball kept here as "Body 1" was what
+    // `a_body_added_to_a_new_insert_brush_is_set_down_in_a_new_document`
+    // got back, by that name, whenever this ran first. A gear of its own
+    // size is bytes no other test keeps.
+    let gear = super::super::models::tests::gear_obj(17, 7.0, 11.0, 3.5);
+    let model = super::super::models::keep("Gear of PLACE's tests", gear.as_bytes(), "obj")
+        .expect("the gear kept");
     let mut taken_in = own("A model taken in of PLACE");
-    taken_in.push(Message::Models(ModelsMessage::BodyAdded));
+    taken_in.push(Message::Models(ModelsMessage::FileTaken(Some(Ok(model)))));
     vec![
         ("a shape", opened(vec![chosen("Simple shapes")]), true),
         ("a cable", opened(vec![chosen("Cable")]), false),

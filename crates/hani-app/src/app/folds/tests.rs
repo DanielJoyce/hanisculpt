@@ -452,15 +452,22 @@ fn every_thing_in_hand() -> Vec<(&'static str, Workspace, Vec<Message>, Vec<Pane
             vec![Place, Models, Symmetry, Bodies],
             0,
         ),
+        // From a file and not by *Add body*: the library is the process's,
+        // and the new window's ball kept by *Add body* would come back to
+        // another test under the name it was kept by here. A gear of its
+        // own size is bytes no other test keeps.
         (
-            "a model taken in from a body",
+            "a model taken in",
             Workspace::Transform,
             transform(vec![
-                Message::Studio(StudioMessage::PresetNamed(
-                    "Body taken in, of the tab".to_string(),
-                )),
+                Message::Studio(StudioMessage::PresetNamed("Taken in, of the tab".to_string())),
                 Message::Models(ModelsMessage::NewBrush),
-                Message::Models(ModelsMessage::BodyAdded),
+                Message::Models(ModelsMessage::FileTaken(Some(Ok(super::super::models::keep(
+                    "Gear of the tab's tests",
+                    super::super::models::tests::gear_obj(19, 7.0, 11.0, 3.5).as_bytes(),
+                    "obj",
+                )
+                .expect("the gear kept"))))),
             ]),
             vec![Place, Models, Symmetry, Bodies],
             0,
