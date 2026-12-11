@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The dock's Tool tab (issue 270, piece 3a): the settings of what is in
+//! hand, in Sculpt, Transform and Paint. Print has no Tool tab.
+//!
+//! BRUSH held the controls of five jobs. It is split here, and each
+//! of its controls has one home on the tab:
+//!
+//! - **The head row**, loose over the panels and not one of them: Save,
+//!   Save as new and Revert (`app/keeping.rs`), shown by the rule they were
+//!   shown by inside BRUSH (`Hani::keeping_bar`): for any tool but the mask.
+//! - **SIZE**: the radius; the airbrush's sizes, in Paint with the paint
+//!   brush; Strength, or Opacity while painting; *scale with model*. Its
+//!   heading carries what was BRUSH's: the name of the brush in hand, or
+//!   *Mask*.
+//! - **FALLOFF**: the edge drawn; for a brush on the field its profile and
+//!   *Flat middle*, for any other the falloff's shapes.
+//! - **EFFECT**: what was *What it does*, the brush's amounts. It is a
+//!   panel now, where it was a disclosure inside BRUSH.
+//! - **TIP**: *Picture across the tip*, and while it is across, which
+//!   picture.
+//! - **STROKE** takes *Builds up* or *One layer*, and *Set down every*,
+//!   under the stamp and over the lead.
+//!
+//! EFFECT, TIP and STROKE's half from BRUSH are drawn for the brushes they
+//! were drawn for there: a brush on the field (`Hani::field_brush`) whose
+//! make-up is in hand and that is not pressing a stamp
+//! (`Hani::made_of_in_hand`). While a stamp is pressed the picture is
+//! chosen in STROKE, with the stamp, so the picker is never in two panels.
+//!
+//! Beside them, while the tool is in hand:
+//!
+//! - **MASK** (Sculpt and Paint): the Space card's mask controls, built by
+//!   the card's own function (`Hani::mask_controls`), less *Show mask*,
+//!   whose home in the dock is DISPLAY on the Scene tab.
+//! - **CUT** (Sculpt): what the bar over the view offers for the cut, built
+//!   by the bar's own function (`Hani::ring_cut_controls`). The pegs' kind,
+//!   depth and clearance stay in PARTING KEYS, in Print.
+//!
+//! And last in Sculpt, **WORKBENCH**, from the Model tab.
+
+use hani_core::BrushKind;
+use iced::widget::{Column, column, text};
+
+use super::folds::{Block, Panel};
+use super::{Hani, Tool};
+use crate::message::{Message, PanelSection, Workspace};
+use crate::theme;
+
+impl Hani {
+    /// The Tool tab: the head row, when there is one, and then the panels,
+    /// in order. Print has no Tool tab (`DockTab::of`), and nothing here.
+    pub(super) fn tool_tab(&self, now: Workspace) -> Vec<Block<'_>> {
+        let mut blocks: Vec<Block<'_>> = Vec::new();
+        let panels = match now {
+            // A shape baked into the body is a Sculpt brush, and how it
+            // meets the surface is its setting there.
+            Workspace::Sculpt if self.inserting() => vec![
+                self.section(PanelSection::Add, || self.adding_settings()),
+                self.section(PanelSection::Workbench, || self.workbench_panel()),
+            ],
+            Workspace::Sculpt => {
+                blocks.extend(self.head_row());
+                let mut panels = self.brush_panels();
+                panels.extend([
+                    self.section(PanelSection::Stroke, || self.stroke_panel()),
+                    // See `app/radial.rs`.
+                    self.section(PanelSection::Symmetry, || self.symmetry_panel()),
+                    self.section(PanelSection::Pattern, || self.pattern_panel()),
+                ]);
+                panels.extend(self.mask_section());
+                panels.extend(self.cut_section());
+                // Tries the brush in hand. See `app/workbench.rs`.
+                panels.push(self.section(PanelSection::Workbench, || self.workbench_panel()));
+                panels
+            }
+            Workspace::Transform => vec![
+                self.section(PanelSection::Add, || self.adding_settings()),
+                // See `revolve.rs`.
+                self.section(PanelSection::Revolve, || self.revolve_panel()),
+            ],
+            Workspace::Paint => {
+                blocks.extend(self.head_row());
+                let mut panels = self.brush_panels();
+                panels.extend([
+                    self.section(PanelSection::Stroke, || self.stroke_panel()),
+                    // See `app/radial.rs`.
+                    self.section(PanelSection::Symmetry, || self.symmetry_panel()),
+                    // The pattern stencils what the paint brush lays
+                    // (`paint/stroke.rs`, `paint/touch.rs`); the airbrush,
+                    // a Fill and a decal pass it by, as Move does.
+                    self.section(PanelSection::Pattern, || self.pattern_panel()),
+                ]);
+                panels.extend(self.mask_section());
+                panels
+            }
+            Workspace::Print => Vec::new(),
+        };
+        blocks.extend(panels.into_iter().map(Block::Panel));
+        blocks
+    }
+
+    /// Whether the brush in hand is one on the field, whose profile, amounts
+    /// and tip are its own: Sculpt's tool, and neither the paint brush nor
+    /// Move.
+    pub(super) fn field_brush(&self) -> bool {
+        self.tool == Tool::Sculpt && !matches!(self.brush.kind, BrushKind::Paint | BrushKind::Move)
+    }
+
+    /// Save, Save as new and Revert, or the name to keep a new brush under:
+    /// the one block of the tab that does not fold. See `app/keeping.rs`.
+    fn head_row(&self) -> Option<Block<'_>> {
+        self.keeping_bar().map(Block::Control)
+    }
+
+    /// What BRUSH was, in the panels it was split into: SIZE and FALLOFF
+    /// always, EFFECT and TIP for a brush whose make-up is in hand.
+    fn brush_panels(&self) -> Vec<Panel<'_>> {
+        let mut panels = vec![self.size_section(), self.falloff_section()];
+        if let Some(actions) = self.made_of_in_hand() {
+            panels.push(self.section(PanelSection::Effect, move || self.amounts_panel(actions)));
+            panels.push(self.section(PanelSection::Tip, || self.tip_controls()));
+        }
+        panels
+    }
+
+    /// SIZE: how big the tool in hand is and how strongly it works, under
+    /// a heading that names it.
+    fn size_section(&self) -> Panel<'_> {
+        let in_hand = text(match self.tool {
+            Tool::Mask => "Mask".to_string(),
+            _ => self.live_brush_name(),
+        })
+        .size(theme::LABEL_SIZE)
+        .color(theme::TEXT_DIM);
+        // The heading's hover line is in `app/help.rs`.
+        self.section_with(PanelSection::Size, Some(in_hand.into()), move || {
+            let mut block = column![self.radius_number(false)].spacing(theme::S3);
+            // A painter's brush sizes. See `app/airbrush.rs`.
+            if self.desk.now == Workspace::Paint && self.brush.kind == BrushKind::Paint {
+                block = block.push(self.paint_sizes());
+            }
+            if let Some(weight) = self.weight_number(false) {
+                block = block.push(weight);
+            }
+            block
+                .push(
+                    iced::widget::checkbox(self.dynamic_radius)
+                        .label("scale with model")
+                        .on_toggle(Message::DynamicRadiusToggled)
+                        .text_size(theme::LABEL_SIZE),
+                )
+                .into()
+        })
+    }
+
+    /// FALLOFF: the edge drawn, as a cross-section from rim to rim (the
+    /// weight a stamp gives at each distance from its middle; see
+    /// `curve.rs` and issue 78), and what shapes it.
+    fn falloff_section(&self) -> Panel<'_> {
+        self.section(PanelSection::Falloff, move || {
+            let field_brush = self.field_brush();
+            let profile = if field_brush {
+                self.studio.profile(self.brush.falloff)
+            } else {
+                hani_core::brush::compound::Profile::of(self.brush.falloff)
+            };
+            let edge = crate::curve::curve(crate::curve::cross_section(move |distance| {
+                profile.weight(distance)
+            }));
+            let mut block = column![edge].spacing(theme::S3);
+            if field_brush {
+                block = block.push(self.profile_row());
+            } else if let Some(falloff) = self.falloff_choice() {
+                block = block.push(falloff);
+            }
+            block.into()
+        })
+    }
+
+    /// MASK, while the mask is in hand.
+    fn mask_section(&self) -> Option<Panel<'_>> {
+        (self.tool == Tool::Mask).then(|| {
+            self.section(PanelSection::Mask, || {
+                Column::with_children(self.mask_controls(false)).spacing(theme::S1).into()
+            })
+        })
+    }
+
+    /// CUT, while the cut is in hand.
+    fn cut_section(&self) -> Option<Panel<'_>> {
+        (self.tool == Tool::Cut).then(|| {
+            self.section(PanelSection::Cut, || {
+                Column::with_children(self.ring_cut_controls(false)).spacing(theme::S2).into()
+            })
+        })
+    }
+}

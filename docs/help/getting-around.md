@@ -38,13 +38,19 @@ Rest the pointer on a button to see what it does.
   - the first is named for what the workspace offers to pick from:
     **Brushes** in Sculpt, **Parts** in Transform, **Paints** in Paint,
     **Export** in Print;
-  - **Tool** holds the settings of what is in hand: the brush, the stroke,
-    symmetry and pattern in Sculpt, the shape to add and Revolve in
-    Transform, the brush, the stroke and symmetry in Paint. Print has no
-    Tool tab;
+  - **Tool** holds the settings of what is in hand. In Sculpt and Paint:
+    *Save*, *Save as new...* and *Revert* over the panels while the brush
+    has changed, then SIZE, FALLOFF, EFFECT and TIP (the brush's amounts
+    and its picture, for a brush that shapes the surface and is not
+    pressing a stamp), STROKE,
+    SYMMETRY and PATTERN; MASK while the mask is in hand, with what the
+    Space card has for it but *Show mask*, which is in DISPLAY; in
+    Sculpt, CUT while the cut is in hand, with what the bar over the view
+    has for it, and WORKBENCH last. In Transform, the shape to add and
+    Revolve. Print has no Tool tab;
   - **Model** holds what is done to the bodies themselves:
-    COMBINE, RESHAPE, HOLLOW AND EXTRACT, RESOLUTION, SIZE AND FACING and
-    WORKBENCH in Sculpt; STRUCTURE, COMBINE, RESHAPE, HOLLOW AND EXTRACT,
+    COMBINE, RESHAPE, HOLLOW AND EXTRACT, RESOLUTION and SIZE AND FACING
+    in Sculpt; STRUCTURE, COMBINE, RESHAPE, HOLLOW AND EXTRACT,
     RESOLUTION and SIZE AND FACING in Transform; STRUCTURE, COMBINE,
     HOLLOW AND EXTRACT, RESOLUTION and SIZE AND FACING in Print. STRUCTURE
     adds, deletes, duplicates, merges, splits and groups bodies and shows

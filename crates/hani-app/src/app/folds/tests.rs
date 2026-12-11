@@ -11,7 +11,7 @@ use super::super::maps::MapName;
 use super::{Block, Hani};
 use crate::message::{
     DockTab, LayersMessage, MapsMessage, Message, PanelSection, PointerButton, PointerEvent,
-    RackMessage, StudioMessage, Workspace,
+    RackMessage, Rail, StudioMessage, Workspace,
 };
 
 fn app() -> Hani {
@@ -78,9 +78,11 @@ fn keep_a_brush(app: &mut Hani) {
 }
 
 /// The panels each tab of each workspace has, in order, BODIES last, with
-/// a brush of the user's kept and a body in the document; with SOFT JOINS
-/// first on the Model tab (Layers in Paint) while a folder's chip has asked
-/// for them.
+/// a brush of the user's kept and a body in the document, and in hand
+/// Sculpt's first brush, which is on the field, and Paint's brush; with SOFT
+/// JOINS first on the Model tab (Layers in Paint) while a folder's chip has
+/// asked for them. What the Tool tab has with something else in hand is in
+/// `every_thing_in_hand`.
 fn expected(now: Workspace, tab: DockTab, joins: bool) -> Vec<PanelSection> {
     use PanelSection::*;
     let mut panels = match tab {
@@ -91,16 +93,18 @@ fn expected(now: Workspace, tab: DockTab, joins: bool) -> Vec<PanelSection> {
             Workspace::Print => vec![Files, WithThePaint, PartingKeys, Filament],
         },
         DockTab::Tool => match now {
-            Workspace::Sculpt => vec![Brush, Stroke, Symmetry, Pattern],
+            Workspace::Sculpt => {
+                vec![Size, Falloff, Effect, Tip, Stroke, Symmetry, Pattern, Workbench]
+            }
             Workspace::Transform => vec![Add, Revolve],
-            Workspace::Paint => vec![Brush, Stroke, Symmetry],
+            Workspace::Paint => vec![Size, Falloff, Stroke, Symmetry, Pattern],
             Workspace::Print => panic!("Print has no Tool tab"),
         },
         DockTab::Model => {
             let mut sections = joins.then_some(Joins).into_iter().collect::<Vec<_>>();
             sections.extend(match now {
                 Workspace::Sculpt => {
-                    vec![Combine, Reshape, HollowAndExtract, Resolution, SizeAndFacing, Workbench]
+                    vec![Combine, Reshape, HollowAndExtract, Resolution, SizeAndFacing]
                 }
                 Workspace::Transform => {
                     vec![Structure, Combine, Reshape, HollowAndExtract, Resolution, SizeAndFacing]
@@ -154,7 +158,9 @@ fn every_section_is_its_own_place_and_heading() {
 
 /// Walking every tab of every workspace: every block of the dock is a
 /// panel with a heading that folds, but for the controls over and under
-/// the brushes on Sculpt's and Transform's Pick tab; each is drawn as it
+/// the brushes on Sculpt's and Transform's Pick tab, and the head row (Save,
+/// Save as new, Revert) over the panels on Sculpt's and Paint's Tool tab
+/// with a brush in hand; each is drawn as it
 /// starts in that workspace; no heading is drawn twice on one tab; the tab
 /// is the one chosen, and Print refuses a Tool tab it has not got; and
 /// every section there is is drawn somewhere.
@@ -191,9 +197,11 @@ fn every_block_of_the_dock_folds_in_every_workspace_and_tab() {
                     seen[which as usize] = true;
                 }
                 // "+ Add a brush" over the brushes, and forgetting the one
-                // lit under them, there only.
+                // lit under them, there only; and the head row over the
+                // brush's panels.
                 let loose = match (now, tab) {
                     (Workspace::Sculpt | Workspace::Transform, DockTab::Pick) => 1..=2,
+                    (Workspace::Sculpt | Workspace::Paint, DockTab::Tool) => 1..=1,
                     _ => 0..=0,
                 };
                 assert!(loose.contains(&controls), "{controls} loose controls in {now:?}, {tab:?}");
@@ -221,7 +229,7 @@ fn every_block_of_the_dock_folds_in_every_workspace_and_tab() {
     assert!(app.inserting(), "no shape in hand");
     let sections: Vec<PanelSection> =
         drawn(&app, DockTab::Tool).0.into_iter().map(|(which, _)| which).collect();
-    assert_eq!(sections, [PanelSection::Add, PanelSection::Bodies]);
+    assert_eq!(sections, [PanelSection::Add, PanelSection::Workbench, PanelSection::Bodies]);
     // The Model tab is the same with a shape in hand: RESOLUTION, which was
     // beside ADD on the Inspector, is there.
     let model: Vec<PanelSection> =
@@ -230,9 +238,155 @@ fn every_block_of_the_dock_folds_in_every_workspace_and_tab() {
     for now in Workspace::ALL {
         assert!(!PanelSection::Coats.open_by_default(now), "COATS starts shut");
     }
+    // MASK and CUT, drawn with the mask and the cut in hand.
+    for (_, _, messages, _, _) in every_thing_in_hand() {
+        let mut holding = self::app();
+        for message in messages {
+            update(&mut holding, message);
+        }
+        for (which, _) in drawn(&holding, DockTab::Tool).0 {
+            seen[which as usize] = true;
+        }
+    }
     for which in PanelSection::ALL {
         assert!(seen[which as usize], "{which:?} is not drawn anywhere");
     }
+}
+
+/// Where a preset that came with the application stands on the palette.
+fn palette_place(name: &str) -> usize {
+    super::super::presets::core()
+        .iter()
+        .position(|preset| preset.name == name)
+        .unwrap_or_else(|| panic!("no {name} came with the application"))
+}
+
+/// Each thing that can be in hand in Sculpt and Paint, how it is taken up
+/// from a new window, and the Tool tab's panels with it in hand, in order,
+/// BODIES last, and how many loose blocks are over them (the head row).
+#[allow(clippy::type_complexity)]
+fn every_thing_in_hand() -> Vec<(&'static str, Workspace, Vec<Message>, Vec<PanelSection>, usize)> {
+    use PanelSection::*;
+    let sculpt = |also: Vec<Message>| {
+        let mut messages =
+            vec![Message::WorkspaceChosen(Workspace::Sculpt), Message::LibraryKey(0)];
+        messages.extend(also);
+        messages
+    };
+    let chosen = |name: &str| Message::Studio(StudioMessage::PresetChosen(palette_place(name)));
+    let shapes = Workspace::Transform.palette_places().expect("the Add group").start;
+    vec![
+        (
+            "a brush on the field",
+            Workspace::Sculpt,
+            sculpt(vec![]),
+            vec![Size, Falloff, Effect, Tip, Stroke, Symmetry, Pattern, Workbench, Bodies],
+            1,
+        ),
+        (
+            "a line",
+            Workspace::Sculpt,
+            sculpt(vec![chosen("Long line")]),
+            vec![Size, Falloff, Effect, Tip, Stroke, Symmetry, Pattern, Workbench, Bodies],
+            1,
+        ),
+        (
+            "a stamp",
+            Workspace::Sculpt,
+            sculpt(vec![chosen("Rivets")]),
+            vec![Size, Falloff, Stroke, Symmetry, Pattern, Workbench, Bodies],
+            1,
+        ),
+        (
+            "the stamp switched on",
+            Workspace::Sculpt,
+            sculpt(vec![Message::Studio(StudioMessage::StampToggled(true))]),
+            vec![Size, Falloff, Stroke, Symmetry, Pattern, Workbench, Bodies],
+            1,
+        ),
+        (
+            "Move",
+            Workspace::Sculpt,
+            sculpt(vec![Message::RailChosen(Rail::Move)]),
+            vec![Size, Falloff, Stroke, Symmetry, Pattern, Workbench, Bodies],
+            1,
+        ),
+        (
+            "the mask",
+            Workspace::Sculpt,
+            sculpt(vec![Message::RailChosen(Rail::Mask)]),
+            vec![Size, Falloff, Stroke, Symmetry, Pattern, Mask, Workbench, Bodies],
+            0,
+        ),
+        (
+            "the cut",
+            Workspace::Sculpt,
+            sculpt(vec![Message::RailChosen(Rail::Cut)]),
+            vec![Size, Falloff, Stroke, Symmetry, Pattern, Cut, Workbench, Bodies],
+            1,
+        ),
+        (
+            "a shape to bake in",
+            Workspace::Sculpt,
+            sculpt(vec![Message::Studio(StudioMessage::PresetChosen(shapes))]),
+            vec![Add, Workbench, Bodies],
+            0,
+        ),
+        (
+            "the paint brush",
+            Workspace::Paint,
+            vec![Message::WorkspaceChosen(Workspace::Paint)],
+            vec![Size, Falloff, Stroke, Symmetry, Pattern, Bodies],
+            1,
+        ),
+        (
+            "the mask in Paint",
+            Workspace::Paint,
+            vec![Message::WorkspaceChosen(Workspace::Paint), Message::RailChosen(Rail::Mask)],
+            vec![Size, Falloff, Stroke, Symmetry, Pattern, Mask, Bodies],
+            0,
+        ),
+    ]
+}
+
+/// With each thing in hand, the Tool tab draws the panels it has, each as
+/// it starts, and the head row exactly when the brush's panel drew it: for
+/// any tool but the mask, and not while a shape to bake in is in hand, when
+/// there was no brush's panel (issue 270, piece 3a).
+#[test]
+fn the_tool_tab_follows_what_is_in_hand() {
+    for (what, now, messages, want, loose) in every_thing_in_hand() {
+        let mut app = app();
+        for message in messages {
+            update(&mut app, message);
+        }
+        assert_eq!(app.desk.now, now, "{what}");
+        update(&mut app, Message::DockTabChosen(DockTab::Tool));
+        let (panels, controls) = drawn(&app, DockTab::Tool);
+        let sections: Vec<PanelSection> = panels.iter().map(|(which, _)| *which).collect();
+        assert_eq!(sections, want, "with {what} in hand");
+        for (which, open) in panels {
+            assert_eq!(open, which.open_by_default(now), "{which:?} with {what} began so");
+        }
+        assert_eq!(controls, loose, "loose blocks with {what} in hand");
+        assert_eq!(
+            controls == 1,
+            app.keeping_bar().is_some() && !app.inserting(),
+            "the head row with {what} in hand is not the keeping bar's"
+        );
+    }
+}
+
+/// The dock's MASK is built by the Space card's own function, and has all
+/// of the card's controls but *Show mask*, whose home in the dock is
+/// DISPLAY on the Scene tab; and that switch is there.
+#[test]
+fn the_dock_s_mask_is_the_card_s_but_show_mask() {
+    let mut app = app();
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    assert_eq!(app.mask_controls(true).len(), app.mask_controls(false).len() + 1);
+    update(&mut app, Message::DockTabChosen(DockTab::Scene));
+    assert!(drawn(&app, DockTab::Scene).0.contains(&(PanelSection::Display, false)));
 }
 
 /// A shut panel's heading is drawn alone: what it holds is not built.
@@ -254,13 +408,16 @@ fn a_shut_panel_draws_its_heading_alone() {
 }
 
 /// One step a user takes in the dock: a workspace chosen, one of the four
-/// tabs chosen (Print has three, and refuses the fourth), or a heading
-/// pressed, the `at`th of those drawn on the tab forward.
+/// tabs chosen (Print has three, and refuses the fourth), a heading
+/// pressed, the `at`th of those drawn on the tab forward, or the `at`th
+/// button of the workspace's rail pressed, which changes what is in hand
+/// and so which panels the Tool tab has.
 #[derive(Debug, Clone)]
 enum Step {
     Workspace(usize),
     Tab(usize),
     Heading(usize),
+    Rail(usize),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -268,6 +425,7 @@ fn step() -> impl Strategy<Value = Step> {
         (0..Workspace::ALL.len()).prop_map(Step::Workspace),
         (0..DockTab::ALL.len()).prop_map(Step::Tab),
         (0..64usize).prop_map(Step::Heading),
+        (0..8usize).prop_map(Step::Rail),
     ]
 }
 
@@ -304,6 +462,10 @@ proptest! {
                     update(&mut app, Message::SectionToggled(which));
                     let now = app.desk.now as usize;
                     model[now][which as usize] = !model[now][which as usize];
+                }
+                Step::Rail(at) => {
+                    let rail = app.desk.now.rail();
+                    update(&mut app, Message::RailChosen(rail[at % rail.len()]));
                 }
             }
             let now = app.desk.now;

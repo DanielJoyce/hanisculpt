@@ -321,7 +321,10 @@ pub(super) fn section_tip(which: PanelSection) -> &'static str {
         PanelSection::Bodies => "Every body in the document: pick, hide, group and arrange them",
         PanelSection::Workbench => "Try a brush on a ball or a copy, away from the model",
         PanelSection::Add => "Shapes set down by a drag, joined in or a body of their own",
-        PanelSection::Brush => "The brush in hand: size, strength, profile and what it does",
+        PanelSection::Size => "How big the tool in hand is, and how strongly it works",
+        PanelSection::Falloff => "How the tool's edge falls away from its middle",
+        PanelSection::Effect => "What the brush does to the surface, amount by amount",
+        PanelSection::Tip => "A picture across the tip: where it is bright the brush works",
         PanelSection::Stroke => "How a stroke is laid down",
         PanelSection::Reshape => "Thicken, thin or sharpen the whole body; twist, bend or taper it",
         PanelSection::HollowAndExtract => {
@@ -356,6 +359,8 @@ pub(super) fn section_tip(which: PanelSection) -> &'static str {
         PanelSection::Files => "How fine the mesh is, the overhangs, and a file in each format",
         PanelSection::WithThePaint => "Files that carry the paint as a picture",
         PanelSection::PartingKeys => "The keys a parting cut makes, with the Cut tool and Alt held",
+        PanelSection::Mask => "Clear, invert, blur, grow and make the mask, and split it off",
+        PanelSection::Cut => "Ring or line, and what is done with the cut proposed",
     }
 }
 

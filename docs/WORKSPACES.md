@@ -867,6 +867,9 @@ buttons on its heading.
 | Paint | **Paints**: RACK, PAINT IN HAND | BRUSH, STROKE, SYMMETRY | **Layers**: LAYERS, COATS | the same |
 | Print | **Export**: FILES, WITH THE PAINT, PARTING KEYS, FILAMENT | none | STRUCTURE, COMBINE, HOLLOW AND EXTRACT, RESOLUTION, SIZE AND FACING | the same |
 
+(As piece 2 left it. Piece 3a split BRUSH and moved WORKBENCH to the
+Tool tab: see "The Tool tab in Sculpt and Paint" below.)
+
 SOFT JOINS stands first on the Model tab (Layers in Paint) while a
 folder's chip has asked for it.
 
@@ -904,6 +907,7 @@ every tab of every workspace and hold each to its list.
   (`Workspace::allows`); the buttons work in Print.
 - **WORKBENCH belongs on the Tool tab**, beside the brush it tries; it is
   left on Model, last, as the brief says, for a later piece to move.
+  (Piece 3a moved it.)
 - **What starts open.** STRUCTURE and COMBINE are open in Transform, where
   they were drawn open under the list, and shut in Sculpt and Print. SIZE
   AND FACING is open in Print and shut elsewhere. A panel made from one
@@ -954,3 +958,88 @@ its own defaults; `each_workspace_has_its_model_panels_in_order`,
 `the_dock_turns_the_model_as_the_cube_does`,
 `a_turn_is_spent_until_the_choice_changes` and
 `a_face_to_itself_turns_nothing` (`app/facing.rs`).
+
+## The Tool tab in Sculpt and Paint (2026-12-11, issue 270, piece 3a)
+
+`app/tool_tab.rs`, with the mask's controls in `app/panel.rs`
+(`Hani::mask_controls`), the cut's in `app/ring_cut.rs`
+(`Hani::ring_cut_controls`), and EFFECT, TIP and STROKE's half from BRUSH
+in `app/studio.rs`. BRUSH did five jobs in one panel. It is split, and
+each of its controls has one home:
+
+| In BRUSH | Now |
+|---|---|
+| *Save*, *Save as new...*, *Revert*, or the name to keep a new brush under | The head row, loose over the panels, by the same rule (`Hani::keeping_bar`: any tool but the mask) |
+| The brush's name, or *Mask*, on the heading | SIZE's heading |
+| Radius | SIZE |
+| The airbrush's sizes (Paint, the paint brush) | SIZE |
+| Strength, or Opacity while painting | SIZE |
+| *scale with model* | SIZE |
+| The edge drawn | FALLOFF |
+| *Profile*'s shapes and *Flat middle* (a brush on the field) | FALLOFF |
+| The falloff's shapes and their label *Falloff* (any other) | FALLOFF, without the label, which the heading says |
+| *What it does* and its amounts | EFFECT, a panel where it was a disclosure |
+| *Picture across the tip*, and its picture | TIP |
+| *Builds up* or *One layer*, *Set down every* | STROKE, under the stamp and over the lead |
+
+EFFECT, TIP and STROKE's half are drawn for what they were drawn for in
+BRUSH: a brush on the field, whose make-up is in hand, not pressing a
+stamp (`Hani::made_of_in_hand`). While a stamp is pressed its picture is
+chosen in STROKE with the stamp, so no control is in two panels.
+
+| Workspace | Tool tab |
+|---|---|
+| Sculpt | the head row; SIZE, FALLOFF, EFFECT, TIP, STROKE, SYMMETRY, PATTERN; MASK while the mask is in hand; CUT while the cut is; WORKBENCH. With a shape to bake in: ADD, WORKBENCH |
+| Paint | the head row; SIZE, FALLOFF, STROKE, SYMMETRY, PATTERN; MASK while the mask is in hand |
+| Transform | ADD, REVOLVE, as before |
+| Print | none |
+
+- **MASK** has what the Space card has for the mask, built by the card's
+  own function, so the two cannot differ in a message, a value or a
+  greying: *Clear*, *Invert*, *Mask all*, *Blur*, *Sharpen*, *Grow*,
+  *Shrink*, *Amount*, *Split off*, *Tint*, and *Cavity*, *Smooth*, *Thin*,
+  *Feature* and *Thinner than* under *Make one from the shape*. Not *Show
+  mask*, whose home in the dock is DISPLAY on the Scene tab, which is
+  there whatever is in hand. The card is as it was.
+- **CUT** has what the bar over the view offers for the cut, built by the
+  bar's own function: *Ring* or *Line*; with a cut proposed *See-through*,
+  *Split in two*, the key's shapes, *Peg*, *Part with pegs* and *Drop*;
+  *Flat* while the cut is lifted. The bar is as it was. The pegs' kind,
+  depth and clearance stay in Print's PARTING KEYS.
+- **PATTERN is in Paint**: it stencils what the paint brush lays
+  (`paint/stroke.rs`, and the drybrush and the sponge in `paint/touch.rs`).
+  The Airbrush, a Fill and a decal pass it by, as Move does in Sculpt, and
+  the panel stays, as it does for Move.
+- **CUT is not in Paint or Print.** Paint's rail has no cut. Print's cut
+  is the cut, but Print has no Tool tab, and its keys are in PARTING KEYS.
+- **WORKBENCH** is last on Sculpt's Tool tab, and there with a shape to
+  bake in too, as it was on the Model tab whatever was in hand.
+- **What starts open.** SIZE, FALLOFF, EFFECT and TIP start open, as
+  BRUSH did; EFFECT was a disclosure that started shut, and the
+  disclosure's flag (`studio.open`, never kept in a file) is gone. MASK
+  and CUT start open. The others start as before.
+- **The head row** was inside BRUSH and went with it when BRUSH was shut.
+  It is not a panel and does not fold, so a brush changed says so with
+  every panel shut. It is shown exactly when it was.
+- SIZE and FALLOFF stay with the cut in hand, as BRUSH did.
+
+Not done: the key and *Try it* in the head row. The key row is on the
+Pick tab, and *Try it* was never a control (WORKBENCH's *Try on a ball*
+is the nearest). No test looks inside a panel's body: there is no
+renderer for an `Element` in the tests (issue 345), so that the dock's
+MASK and CUT are the card's and the bar's rests on their being built by
+the same function, and the counts below. The dock's tabs and open panels
+are still not kept in a file.
+
+Tests: `the_tool_tab_follows_what_is_in_hand` takes up each kind of thing
+that can be in hand in Sculpt and Paint (a brush on the field, a line, a
+row of rivets, a stamp, Move, the mask, the cut, a shape to bake in, the
+paint brush, Paint's mask) and holds the tab to its panels, in order, each
+open as it starts, and to one head row exactly when `keeping_bar` gives
+one; `every_block_of_the_dock_folds_in_every_workspace_and_tab` walks the
+tab with each of them in hand, so MASK and CUT are walked too; the
+proptest of `each_workspace_keeps_its_own_open_panels` picks tools off the
+rail as well as tabs and workspaces; `the_dock_s_mask_is_the_card_s_but_show_mask`
+holds MASK to the card's controls less one, and *Show mask* to DISPLAY;
+the ring cut's tests build the dock's CUT beside the bar with a cut
+proposed.

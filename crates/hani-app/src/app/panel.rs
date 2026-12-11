@@ -1940,6 +1940,27 @@ impl Hani {
     /// to the document; leaving it at 1.0 would re-blur an already-blurred mask
     /// the instant the next grab touched it.
     fn mask_block(&self) -> Element<'_, Message> {
+        let mut block = column![text("Mask").size(theme::LABEL_SIZE).color(theme::TEXT_DIM)]
+            .spacing(theme::S1)
+            .extend(self.mask_controls(true));
+
+        if self.brush.pattern.kind != PatternKind::None {
+            block = block.push(
+                text(format!("Pattern: {}", self.brush.pattern.kind.label()))
+                    .size(theme::LABEL_SIZE)
+                    .color(theme::TEXT_MUTE),
+            );
+        }
+
+        block.into()
+    }
+
+    /// The mask's controls, one wiring for both places they are drawn: the
+    /// Space card's mask block above, and the dock's MASK on the Tool tab
+    /// (issue 270, piece 3a). The card has *Show mask* among them
+    /// (`with_shown`); the dock leaves it to DISPLAY on the Scene tab, which
+    /// is there whatever is in hand, so that it has one home in the dock.
+    pub(super) fn mask_controls(&self, with_shown: bool) -> Vec<Element<'_, Message>> {
         let verb = |label: &'static str, what: &'static str, message: Message| {
             crate::ui::tip(
                 button(text(label).size(theme::LABEL_SIZE))
@@ -1978,8 +1999,7 @@ impl Hani {
             )
         };
 
-        let mut block = column![
-            text("Mask").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
+        let mut controls: Vec<Element<'_, Message>> = vec![
             row![
                 verb("Clear", "Unmask everything", Message::MaskCleared),
                 verb(
@@ -1988,10 +2008,11 @@ impl Hani {
                     Message::MaskInverted
                 )
             ]
-            .spacing(theme::S1),
+            .spacing(theme::S1)
+            .into(),
             verb("Mask all", "Protect the whole body", Message::MaskAllApplied),
-            row![filter(MaskFilter::Blur), filter(MaskFilter::Sharpen)].spacing(theme::S1),
-            row![filter(MaskFilter::Grow), filter(MaskFilter::Shrink)].spacing(theme::S1),
+            row![filter(MaskFilter::Blur), filter(MaskFilter::Sharpen)].spacing(theme::S1).into(),
+            row![filter(MaskFilter::Grow), filter(MaskFilter::Shrink)].spacing(theme::S1).into(),
             // `on_release` is what makes the whole drag ONE undo entry: every
             // step of it re-applies from the same snapshot, and the release is
             // where that snapshot goes into history.
@@ -2001,11 +2022,12 @@ impl Hani {
                 "Amount",
                 self.mask_amount,
                 0.0..=1.0,
-                Message::MaskAmountChanged
+                Message::MaskAmountChanged,
             )
             .step(0.05)
             .shown(format!("{:.2}", self.mask_amount))
-            .on_release(Message::MaskAmountReleased),
+            .on_release(Message::MaskAmountReleased)
+            .into(),
             // Not disabled when the tint is off: the slider is where a user who
             // turned it off finds out what they turned off, and moving it is
             // the obvious way to ask for it back.
@@ -2015,18 +2037,29 @@ impl Hani {
                 "Tint",
                 self.mask_tint,
                 0.0..=1.0,
-                Message::MaskTintChanged
+                Message::MaskTintChanged,
             )
             .step(0.05)
-            .shown(format!("{:.2}", self.mask_tint)),
-            checkbox(self.show_mask)
-                .label("Show mask")
-                .on_toggle(|_| Message::ShowMaskToggled)
-                .text_size(theme::LABEL_SIZE),
-            text("Make one from the shape").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
-            MaskGenerator::ALL.into_iter().fold(row![].spacing(theme::S1), |assembled, which| {
-                assembled.push(generator(which))
-            }),
+            .shown(format!("{:.2}", self.mask_tint))
+            .into(),
+        ];
+        if with_shown {
+            controls.push(
+                checkbox(self.show_mask)
+                    .label("Show mask")
+                    .on_toggle(|_| Message::ShowMaskToggled)
+                    .text_size(theme::LABEL_SIZE)
+                    .into(),
+            );
+        }
+        controls.extend([
+            text("Make one from the shape").size(theme::LABEL_SIZE).color(theme::TEXT_DIM).into(),
+            MaskGenerator::ALL
+                .into_iter()
+                .fold(row![].spacing(theme::S1), |assembled, which| {
+                    assembled.push(generator(which))
+                })
+                .into(),
             // In MILLIMETRES, which is the whole of what makes this better than
             // ZBrush's: its cavity masking is resolution-relative and this is
             // not, so the number means the same thing after a resample.
@@ -2036,10 +2069,11 @@ impl Hani {
                 "Feature",
                 self.mask_feature_mm,
                 super::MASK_FEATURE_RANGE_MM,
-                Message::MaskFeatureChanged
+                Message::MaskFeatureChanged,
             )
             .step(0.05)
-            .shown(format!("{:.2} mm", self.mask_feature_mm)),
+            .shown(format!("{:.2} mm", self.mask_feature_mm))
+            .into(),
             // In VOXELS with the millimetres beside it, and the other way round
             // would be wrong: the ceiling is twice the narrow band, which is a
             // property of the field and not of the model, so a millimetre
@@ -2053,38 +2087,29 @@ impl Hani {
                 ),
                 self.mask_thickness_voxels as f32,
                 1.0..=hani_core::MAX_THICKNESS_VOXELS as f32,
-                Message::MaskThicknessChanged
+                Message::MaskThicknessChanged,
             )
             .step(1.0)
-            .shown(format!("{} vx", self.mask_thickness_voxels)),
+            .shown(format!("{} vx", self.mask_thickness_voxels))
+            .into(),
             // Here rather than in the bodies panel's verb row, which is icons:
             // this is a mask operation, it reads with the verbs it belongs to,
             // and it costs no new icon and no new icon test.
             //
             // **This is not the copy a status line may name.** It is behind
-            // `self.tool == Tool::Mask` above AND an open tool menu, and a ctrl
-            // cut drag disarms to `Tool::Sculpt`, so both gates are shut by the
-            // time its status is read. The reachable surface after any masking
+            // `self.tool == Tool::Mask`, on the card AND in the dock's MASK,
+            // and a ctrl cut drag disarms to `Tool::Sculpt`, so the gate is
+            // shut by the time its status is read. The reachable surface after any masking
             // gesture is the mask card's `split off` -- see `mask_card`. Two
             // labels for one message is deliberate: this one sits among full
             // sentences, the card's among lower-case verbs.
             verb(
                 "Split off the mask",
                 "Make the masked part a body of its own",
-                Message::BodySplitMasked
+                Message::BodySplitMasked,
             ),
-        ]
-        .spacing(theme::S1);
-
-        if self.brush.pattern.kind != PatternKind::None {
-            block = block.push(
-                text(format!("Pattern: {}", self.brush.pattern.kind.label()))
-                    .size(theme::LABEL_SIZE)
-                    .color(theme::TEXT_MUTE),
-            );
-        }
-
-        block.into()
+        ]);
+        controls
     }
 
     /// SpaceMouse settings, plus the live readout.

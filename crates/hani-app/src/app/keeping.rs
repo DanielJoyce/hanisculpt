@@ -75,7 +75,7 @@ impl KeepingState {
 /// changes it (issue 297).
 ///
 /// A brush on the field is one sort whatever it does: what it does is
-/// among its settings (*What it does*), and a change there may change its
+/// among its settings (EFFECT, on the Tool tab), and a change there may change its
 /// family (`Actions::family`). A brush that adds is a sort by what
 /// a drag with it adds, since ADD offers every one of them to whatever
 /// is in hand: a part set down, a cable, a map.

@@ -4,7 +4,7 @@
 //! themselves, in Sculpt, Transform and Print. Paint has its Layers tab in
 //! the same place, LAYERS and COATS.
 //!
-//! The seven panels, in this order, and what each was made from:
+//! The six panels, in this order, and what each was made from:
 //!
 //! 1. STRUCTURE: BODIES' foot's verbs (add a body with its menu of shapes,
 //!    delete, duplicate, merge down, split), and Group, Ungroup and Show
@@ -15,7 +15,9 @@
 //! 5. RESOLUTION: DETAIL's voxel.
 //! 6. SIZE AND FACING: DETAIL's print size, and the facing
 //!    (`app/facing.rs`), which was only on the cube's right click.
-//! 7. WORKBENCH, as it was.
+//!
+//! WORKBENCH stood seventh, in Sculpt, until piece 3a took it to Sculpt's
+//! Tool tab, beside the brush it tries (`app/tool_tab.rs`).
 //!
 //! A panel is on the tab in a workspace only where everything in it does
 //! there what it does elsewhere (the lead's fifth decision); where not, it
@@ -26,8 +28,6 @@
 //!   `app.rs`), and Sculpt's rail has no Transform. Until this piece the
 //!   verbs were Transform's alone, so Sculpt loses nothing.
 //! - RESHAPE is not in Print, where neither FORM nor DEFORM was.
-//! - WORKBENCH is in Sculpt alone, as it was: it tries the brush in hand,
-//!   and Transform and Print have no brush.
 //!
 //! While a combining folder's chip asks for them, SOFT JOINS stands first,
 //! on this tab in every workspace (Layers in Paint).
@@ -58,7 +58,6 @@ impl Hani {
                 self.hollow_and_extract_section(),
                 self.resolution_section(),
                 self.size_and_facing_section(),
-                self.section(PanelSection::Workbench, || self.workbench_panel()),
             ],
             Workspace::Transform => vec![
                 self.structure_section(),
@@ -190,10 +189,7 @@ mod tests {
     fn each_workspace_has_its_model_panels_in_order() {
         use PanelSection::*;
         let wanted: [(Workspace, &[PanelSection]); 4] = [
-            (
-                Workspace::Sculpt,
-                &[Combine, Reshape, HollowAndExtract, Resolution, SizeAndFacing, Workbench],
-            ),
+            (Workspace::Sculpt, &[Combine, Reshape, HollowAndExtract, Resolution, SizeAndFacing]),
             (
                 Workspace::Transform,
                 &[Structure, Combine, Reshape, HollowAndExtract, Resolution, SizeAndFacing],

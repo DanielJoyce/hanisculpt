@@ -503,7 +503,8 @@ impl Hani {
     pub(super) fn dock_blocks(&self, now: Workspace, tab: DockTab) -> Vec<Block<'_>> {
         let panels = match tab {
             DockTab::Pick => return self.library(now),
-            DockTab::Tool => self.tool_tab(now),
+            // See `app/tool_tab.rs`.
+            DockTab::Tool => return self.tool_tab(now),
             // See `app/model_tab.rs`.
             DockTab::Model => self.model_tab(now),
             // See `app/scene_tab.rs`.
@@ -529,90 +530,6 @@ impl Hani {
             ],
             Workspace::Print => self.export_panels().into_iter().map(Block::Panel).collect(),
         }
-    }
-
-    /// The Tool tab: the settings of what is in hand, in sections that
-    /// fold. Print has no Tool tab (`DockTab::of`), and nothing here.
-    fn tool_tab(&self, now: Workspace) -> Vec<Panel<'_>> {
-        match now {
-            // A shape baked into the body is a Sculpt brush, and how it
-            // meets the surface is its setting there.
-            Workspace::Sculpt if self.inserting() => {
-                vec![self.section(PanelSection::Add, || self.adding_settings())]
-            }
-            Workspace::Sculpt => vec![
-                self.brush_section(),
-                self.section(PanelSection::Stroke, || self.stroke_panel()),
-                // See `app/radial.rs`.
-                self.section(PanelSection::Symmetry, || self.symmetry_panel()),
-                self.section(PanelSection::Pattern, || self.pattern_panel()),
-            ],
-            Workspace::Transform => vec![
-                self.section(PanelSection::Add, || self.adding_settings()),
-                // See `revolve.rs`.
-                self.section(PanelSection::Revolve, || self.revolve_panel()),
-            ],
-            Workspace::Paint => vec![
-                self.brush_section(),
-                self.section(PanelSection::Stroke, || self.stroke_panel()),
-                // See `app/radial.rs`.
-                self.section(PanelSection::Symmetry, || self.symmetry_panel()),
-            ],
-            Workspace::Print => Vec::new(),
-        }
-    }
-
-    /// The BRUSH section: the brush in hand's size, weight and edge, and
-    /// for a brush on the field what it is made of.
-    fn brush_section(&self) -> Panel<'_> {
-        let in_hand = text(match self.tool {
-            Tool::Mask => "Mask".to_string(),
-            _ => self.live_brush_name(),
-        })
-        .size(theme::LABEL_SIZE)
-        .color(theme::TEXT_DIM);
-        let field_brush = self.tool == Tool::Sculpt
-            && !matches!(self.brush.kind, BrushKind::Paint | BrushKind::Move);
-        // The heading's hover line is in `app/help.rs`.
-        self.section_with(PanelSection::Brush, Some(in_hand.into()), move || {
-            let mut block = column![].spacing(theme::S3);
-            // Save, Save as new and Revert, while it has changed. See
-            // `app/keeping.rs`.
-            if let Some(bar) = self.keeping_bar() {
-                block = block.push(bar);
-            }
-            block = block.push(self.radius_number(false));
-            // A painter's brush sizes. See `app/airbrush.rs`.
-            if self.desk.now == Workspace::Paint && self.brush.kind == BrushKind::Paint {
-                block = block.push(self.paint_sizes());
-            }
-            if let Some(weight) = self.weight_number(false) {
-                block = block.push(weight);
-            }
-            block = block.push(
-                iced::widget::checkbox(self.dynamic_radius)
-                    .label("scale with model")
-                    .on_toggle(Message::DynamicRadiusToggled)
-                    .text_size(theme::LABEL_SIZE),
-            );
-            // The edge drawn, as a cross-section from rim to rim: the
-            // weight a stamp gives at each distance from its middle.
-            // See `curve.rs` and issue 78.
-            let profile = if field_brush {
-                self.studio.profile(self.brush.falloff)
-            } else {
-                hani_core::brush::compound::Profile::of(self.brush.falloff)
-            };
-            let edge = crate::curve::curve(crate::curve::cross_section(move |distance| {
-                profile.weight(distance)
-            }));
-            if field_brush {
-                block = block.push(edge).push(self.profile_row()).push(self.studio_panel());
-            } else if let Some(falloff) = self.falloff_choice() {
-                block = block.push(crate::ui::sub_label("Falloff")).push(edge).push(falloff);
-            }
-            block.into()
-        })
     }
 }
 
