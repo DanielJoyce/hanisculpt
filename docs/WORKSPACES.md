@@ -391,8 +391,10 @@ mode. Decided in conversation on 2026-11-25:
   the same shape in Transform is a part, a body of its own. The mode
   says which, whichever way it was chosen, and the Baked in / Its own
   body toggle is gone.
-- **The cut splits**: a cut in Sculpt cuts material away, and never
-  parts; Print's cut parts the body in two with keys, Alt or not.
+- **The cut splits**: the Line cut in Sculpt cuts material away, and
+  never parts; in Print it parts the body in two with keys, Alt or not.
+  The Ring cut, where the Cut tool opens, does the same in both: the body
+  in two at the ring, split or parted with pegs.
 - **The bodies list always shows**, at the foot of every mode's dock,
   with no fold, so which part a stroke, a coat, a move or a cut goes to
   is chosen in any mode. Adding, deleting, duplicating, merging and

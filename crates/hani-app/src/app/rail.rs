@@ -134,14 +134,24 @@ impl Hani {
         iced::Task::batch([measuring, task])
     }
 
-    /// The Cut button's tip: what a cut released does here. It parts the
-    /// body in Print and cuts away in Sculpt, the two rails that have it;
-    /// Alt is no matter in either (`Hani::parting_cut`, issue 269 item 2).
-    fn cut_tip(&self) -> &'static str {
-        if self.parting_cut() {
-            "Cut: part the body in two, with keys  C"
+    /// The Cut button's tip: what the cut does in the way it is set to
+    /// (issue 269 item 2, and review of pull request 337).
+    ///
+    /// - The ring, as it opens, in either workspace: a ring round a part,
+    ///   and then *Split in two* or *Part with pegs* on the bar
+    ///   (`app/ring_cut.rs`). Nothing is taken away.
+    /// - The line where a cut parts, which is Print (`Hani::parting_cut`):
+    ///   one straight line, and the body is two, keyed (`Hani::part_along`).
+    /// - The line anywhere else, which is Sculpt: what it cuts off goes,
+    ///   and with Ctrl it is masked instead (`Hani::finish_cut`).
+    pub(super) fn cut_tip(&self) -> &'static str {
+        if self.ring_cut.way == super::ring_cut::CutWay::Ring {
+            "Cut: drag a ring round a part, then Split in two or Part with pegs  C"
+        } else if self.parting_cut() {
+            "Cut: drag a straight line across the body to part it in two, with keys  C"
         } else {
-            "Cut: drag a line or draw a loop, and what is cut off goes  C"
+            "Cut: drag a line or draw a loop, and what it cuts off goes; with Ctrl it is \
+             masked  C"
         }
     }
 
@@ -280,41 +290,39 @@ mod tests {
         assert_eq!(back, Some(3), "Brush did not bring back the brush in hand");
     }
 
-    /// The Cut button's tip says what a cut released does in the workspace
-    /// it is in, with Alt held and without: it parts in Print and cuts
-    /// away in Sculpt, where Alt changes nothing (issue 269, item 2). It
-    /// said "with Alt, part it" in both.
+    /// The Cut button's tip names the way the cut is set to, Ring or Line,
+    /// in each workspace whose rail has Cut, with Alt held and without, and
+    /// never Alt, which changes nothing there (issue 269, item 2). What
+    /// each tip claims of a cut is held to what the cut then does by
+    /// `ring_cut::tests::the_cut_tip_says_what_the_cut_then_does`.
     #[test]
-    fn the_cut_tip_says_what_a_cut_does_here() {
-        use crate::message::Workspace;
+    fn the_cut_tip_names_the_way_in_hand() {
+        use super::super::ring_cut::CutWay;
+        use crate::message::{RingMessage, Workspace};
         let mut seen = 0;
         for workspace in
             [Workspace::Sculpt, Workspace::Transform, Workspace::Paint, Workspace::Print]
         {
-            for alt in [false, true] {
-                let mut app = app();
-                app.welcome = false;
-                drop(app.update(Message::WorkspaceChosen(workspace)));
-                app.alt = alt;
-                let parts = app.parting_cut();
-                let tip = app.cut_tip();
-                // Parting is named where a cut parts and nowhere else, and
-                // Alt in none: no rail with Cut on it gives Alt a say.
-                assert_eq!(
-                    tip.contains("part"),
-                    parts,
-                    "in {workspace:?} with alt {alt} the tip is {tip:?}"
-                );
-                assert!(!tip.contains("Alt"), "in {workspace:?} the tip is {tip:?}");
-                assert!(tip.ends_with("  C"), "{tip:?}");
-                if workspace.rail().contains(&Rail::Cut) {
-                    let parts_here = workspace == Workspace::Print;
-                    assert_eq!(parts, parts_here, "{workspace:?} with alt {alt}");
+            if !workspace.rail().contains(&Rail::Cut) {
+                continue;
+            }
+            for way in [CutWay::Ring, CutWay::Line] {
+                for alt in [false, true] {
+                    let mut app = app();
+                    app.welcome = false;
+                    drop(app.update(Message::WorkspaceChosen(workspace)));
+                    drop(app.update(Message::Ring(RingMessage::Way(way))));
+                    app.alt = alt;
+                    let tip = app.cut_tip();
+                    let names = if way == CutWay::Ring { "ring" } else { "line" };
+                    assert!(tip.contains(names), "{workspace:?}, {way:?}: {tip:?}");
+                    assert!(!tip.contains("Alt"), "{workspace:?}, {way:?}: {tip:?}");
+                    assert!(tip.ends_with("  C"), "{tip:?}");
                     seen += 1;
                 }
             }
         }
-        assert_eq!(seen, 4, "Cut is on the rails of Sculpt and Print, with Alt and without");
+        assert_eq!(seen, 8, "Cut is on the rails of Sculpt and Print");
     }
 
     /// What arming a tool writes to the status line has no em-dash in it:

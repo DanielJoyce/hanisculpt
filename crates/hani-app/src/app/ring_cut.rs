@@ -1551,4 +1551,102 @@ mod tests {
             );
         }
     }
+
+    /// The Cut button's tip, read before a cut, against what the cut then
+    /// does to a body with an arm, in Sculpt and in Print: the ring split
+    /// at the arm, the line dragged across the middle, and the line with
+    /// Ctrl held. A tip says something "goes" exactly when a point that was
+    /// solid is solid in no body after, "two" exactly when the body is two,
+    /// "keys" exactly when the status line names keys, and "Ctrl" with Ctrl
+    /// held exactly when the drag masked. The tip said "what is cut off
+    /// goes" in Sculpt on the ring, which takes nothing away, and "with
+    /// keys" in Print on the ring, whose Split in two keys nothing (found
+    /// in review of pull request 337).
+    #[test]
+    fn the_cut_tip_says_what_the_cut_then_does() {
+        use super::super::test_support::{press, release};
+        use crate::message::Workspace;
+        // Above and below the line, the arm beyond the ring and the torso
+        // below, none of them on the line, where a parting's kerf is.
+        let points = [
+            Vec3::new(0.0, 5.0, 0.0),
+            Vec3::new(0.0, -5.0, 0.0),
+            Vec3::new(21.0, -1.5, 0.0),
+            Vec3::new(-4.0, -6.0, 0.0),
+        ];
+        for workspace in [Workspace::Sculpt, Workspace::Print] {
+            for (way, control) in
+                [(CutWay::Ring, false), (CutWay::Line, false), (CutWay::Line, true)]
+            {
+                let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+                app.welcome = false;
+                update(&mut app, Message::WorkspaceChosen(workspace));
+                let voxel = app.doc.voxel_size();
+                let mut figure = hani_core::Volume::new(voxel);
+                figure.edit_box(
+                    Vec3::splat(-11.0),
+                    Vec3::new(26.0, 11.0, 11.0),
+                    move |position, _| {
+                        let ball = position.length() - 8.0;
+                        let along = (position.x - 14.0).abs() - 9.0;
+                        let round = Vec3::new(0.0, position.y, position.z).length() - 2.0;
+                        (ball.min(along.max(round)) / voxel)
+                            .clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
+                    },
+                );
+                app.doc.replace_active_volume(figure);
+                let solid =
+                    |app: &Hani, at: Vec3| app.doc.bodies().any(|(_, v)| v.sample_world(at) < 0.0);
+                assert!(points.iter().all(|at| solid(&app, *at)), "the figure is not whole");
+
+                update(&mut app, Message::ToolChanged(super::super::Tool::Cut));
+                update(&mut app, Message::Ring(RingMessage::Way(way)));
+                let tip = app.cut_tip();
+                if way == CutWay::Ring {
+                    let body = app.doc.active();
+                    let disc = app
+                        .doc
+                        .active_volume()
+                        .propose_cut(Vec3::new(16.0, 0.0, 2.0), -Vec3::Z, Vec3::Z, 4.0)
+                        .expect("a cut round the arm");
+                    set_proposal(&mut app, body, &disc);
+                    update(&mut app, Message::Ring(RingMessage::Split));
+                } else {
+                    // Looking straight down -Z at the figure's middle, a
+                    // drag from left to right across the screen's middle.
+                    app.camera.target = Vec3::ZERO;
+                    app.camera.yaw = 0.0;
+                    app.camera.pitch = 0.0;
+                    app.publish_camera();
+                    // By `on_pointer`, as the line's other tests drive it:
+                    // through `update`, Print's way back to its cut writes
+                    // "cut armed" over the status the part wrote.
+                    let middle = SIZE.y / 2.0;
+                    press(&mut app, Vector { x: SIZE.x * 0.1, y: middle });
+                    app.on_pointer(PointerEvent::Moved {
+                        position: Vector { x: SIZE.x * 0.9, y: middle },
+                        size: SIZE,
+                    });
+                    app.control = control;
+                    release(&mut app);
+                    app.control = false;
+                }
+
+                let case =
+                    format!("{workspace:?}, {way:?}, ctrl {control}: {tip:?}, {:?}", app.status);
+                let took_away = points.iter().any(|at| !solid(&app, *at));
+                let two = app.doc.bodies().count() == 2;
+                assert!(
+                    took_away || two || app.status.starts_with("masked"),
+                    "nothing done: {case}"
+                );
+                assert_eq!(tip.contains("goes") && !control, took_away, "{case}");
+                assert_eq!(tip.contains("two"), two, "{case}");
+                assert_eq!(tip.contains("keys"), app.status.contains("key"), "{case}");
+                if control {
+                    assert_eq!(tip.contains("Ctrl"), app.status.starts_with("masked"), "{case}");
+                }
+            }
+        }
+    }
 }

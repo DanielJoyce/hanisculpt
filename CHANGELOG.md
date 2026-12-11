@@ -34,17 +34,23 @@ rack paint mixed in.
 ### Fixed: bristle marks ticked again keep their streak
 
 Unticking *bristle marks* under the Drybrush touch and ticking it again
-set the streak to 0.5, whatever it had been. It now comes back as it was
-before the box was unticked, or before the Streaks slider was taken down
-to nothing. The streak is kept while the application runs, across a
-change of paint, of touch or of workspace, and not in a file (issue 269).
+set the streak to 0.5, whatever it had been. It now comes back at the
+streak it had when the box was unticked. Taken to nothing by the Streaks
+slider and ticked again, it comes back at the streak the box was last
+unticked at, or at the Drybrush's own if it never was. The streak is kept
+while the application runs, across a change of paint, of touch or of
+workspace, and not in a file (issue 269).
 
 ### Fixed: tips and the shortcuts card that said what the application does not do
 
 *Coat the body* said it lays the touch; it lays the colour, the mode and
-the opacity where the mask leaves the body free, and no touch. The Cut
-button said Alt parts the body; in Sculpt a cut cuts away and in Print
-it parts, Alt or not, and the tip now says which. The shortcuts card
+the opacity where the mask leaves the body free, and no touch, and on a
+Varnish layer it lays the varnish's finish at full strength, which its
+tip now says there. The Cut button said Alt parts the body; its tip now
+follows the way in hand. The Ring places a ring and then Split in two or
+Part with pegs. The Line in Sculpt cuts away what it cuts off, or masks
+it with Ctrl; in Print it parts the body in two with keys, Alt or not.
+The shortcuts card
 said 1 to 8 pick a brush; it now says a brush in Sculpt, a shape to add
 in Transform, and a rack's paint in Paint. The Transform tool's hint
 lost an em-dash (issue 269).

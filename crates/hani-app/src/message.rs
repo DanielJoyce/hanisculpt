@@ -835,8 +835,8 @@ pub enum TouchSetting {
     DryCatch(f32),
     /// How broken into bristle lines its marks are.
     DryStreak(f32),
-    /// The bristle marks' box: off is no streak, and on again is the last
-    /// streak it had above nothing (issue 269, item 8).
+    /// The bristle marks' box: off is no streak, and on again is the
+    /// streak it was unticked at (issue 269, item 8).
     DryMarks(bool),
     /// How wide one bristle's mark is, in millimetres.
     DryBristle(f32),

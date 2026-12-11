@@ -392,7 +392,8 @@ impl Hani {
 
     /// Lay the colour in hand over the whole of the active body, by the
     /// brush's opacity and in its mode, wherever the mask leaves it free
-    /// and by as much as it does. One undo entry.
+    /// and by as much as it does; on a Varnish layer, the varnish's finish
+    /// at full strength (`Hani::pigment`). One undo entry.
     fn coat_the_body_in_colour(&mut self) {
         let Some((low, high)) = self.doc.active_volume().world_bounds() else {
             return;
@@ -411,6 +412,21 @@ impl Hani {
         self.finish_stroke();
         self.remesh_dirty();
         self.status = "coated the body".to_string();
+    }
+
+    /// *Coat the body*'s tip: what the coat lays. On a Varnish layer it is
+    /// the varnish's finish at full strength, whatever the colour, the
+    /// opacity or the touch (`Hani::pigment`), so the question is the
+    /// layer's and not [`Hani::lays_a_finish`]'s, which asks the touch and
+    /// the mode besides (found in review of pull request 337).
+    fn coat_tip(&self) -> &'static str {
+        if self.on_a_varnish_layer() {
+            "Lays the varnish's finish, at full strength and in this mode, over the whole \
+             body where the mask leaves it free"
+        } else {
+            "Lays this colour, mode and opacity over the whole body where the mask leaves \
+             it free"
+        }
     }
 
     /// What the paint brush is offered: the two ways of painting, and the
@@ -534,8 +550,7 @@ impl Hani {
                 button(text("Coat the body").size(theme::LABEL_SIZE))
                     .style(theme::tool_button)
                     .on_press(Message::Painting(PaintingMessage::Coated)),
-                "Lays this colour, mode and opacity over the whole body where the mask \
-                 leaves it free",
+                self.coat_tip(),
             ));
         picker.into()
     }
@@ -788,6 +803,48 @@ mod tests {
         for touch in [PaintTouch::Drybrush, PaintTouch::Sponge] {
             assert_eq!(coated_with(touch), loaded, "a coat under {touch:?} was not a full coat");
         }
+    }
+
+    /// *Coat the body*'s tip says what the coat then lays, read from the
+    /// active layer: the colour by the opacity on a layer of paint, the
+    /// finish at full strength on a Varnish layer, under the Loaded touch
+    /// and the Decal. It said the colour and the opacity on a Varnish layer
+    /// (found in review of pull request 337).
+    #[test]
+    fn the_coat_tip_says_what_the_coat_lays() {
+        use crate::message::LayersMessage;
+        use hani_core::paint::layers::Blend;
+        let colour = [120, 40, 200];
+        let mut seen = Vec::new();
+        for (varnish, touch) in
+            [(false, PaintTouch::Loaded), (true, PaintTouch::Loaded), (true, PaintTouch::Decal)]
+        {
+            let mut app = app();
+            set(&mut app, PaintingMessage::Colour(colour));
+            set(&mut app, PaintingMessage::Opacity(0.3));
+            update(&mut app, Message::PaintTouchChosen(touch));
+            if varnish {
+                update(&mut app, Message::Layers(LayersMessage::Added));
+                update(&mut app, Message::Layers(LayersMessage::Blended(1, Blend::Varnish)));
+            }
+            assert_eq!(app.on_a_varnish_layer(), varnish, "{touch:?}");
+            let tip = app.coat_tip();
+            set(&mut app, PaintingMessage::Coated);
+            let active = app.doc.active_volume().layers().active();
+            let kinds: std::collections::BTreeSet<Rgba> =
+                held(&app, active).into_iter().map(|(_, rgba)| rgba).collect();
+            let finish = app.painting.coats.varnish.code();
+            let as_colour = [colour[0], colour[1], colour[2], (0.3_f32 * 255.0).round() as u8];
+            let lays_the_colour = kinds == std::collections::BTreeSet::from([as_colour]);
+            let lays_the_finish = kinds == std::collections::BTreeSet::from([[finish, 0, 0, 255]]);
+            assert!(lays_the_colour != lays_the_finish, "{touch:?}, varnish {varnish}: {kinds:?}");
+            assert_eq!(tip.contains("colour"), lays_the_colour, "{touch:?}: {tip:?} {kinds:?}");
+            assert_eq!(tip.contains("opacity"), lays_the_colour, "{touch:?}: {tip:?}");
+            assert_eq!(tip.contains("finish"), lays_the_finish, "{touch:?}: {tip:?} {kinds:?}");
+            assert!(tip.contains("where the mask leaves it free"), "{tip:?}");
+            seen.push(lays_the_finish);
+        }
+        assert_eq!(seen, [false, true, true]);
     }
 
     /// How the brush touches reaches the stroke: a sponge leaves gaps a
