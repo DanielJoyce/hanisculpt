@@ -265,6 +265,15 @@ pub enum DeformMessage {
     Applied,
 }
 
+/// SIZE AND FACING's turn of the model: a face, where it is to look, and
+/// the press. See `app/facing.rs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FacingMessage {
+    From(hani_core::Facing),
+    To(hani_core::Facing),
+    Turned,
+}
+
 /// How big the interface is drawn. See `app/ui_scale.rs`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScaleMessage {
@@ -1026,26 +1035,46 @@ impl Workspace {
     }
 }
 
-/// The two tabs of the dock.
+/// The tabs of the dock (issue 270, piece 2): what the workspace offers to
+/// pick from, the tool in hand, the model (in Paint its layers), and the
+/// scene it is seen in. See `docs/WORKSPACES.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DockTab {
-    /// What the workspace offers to pick from.
+    /// What the workspace offers to pick from, named for what is in it.
     #[default]
-    Library,
-    /// The settings of what is in hand.
-    Inspector,
+    Pick,
+    /// The settings of the brush or the part in hand.
+    Tool,
+    /// The bodies as a whole. In Paint, the layers and the coats.
+    Model,
+    /// What the model is seen in.
+    Scene,
 }
 
 impl DockTab {
-    /// The tab's name in a workspace: its library is named for what is in
-    /// it.
+    pub const ALL: [DockTab; 4] = [DockTab::Pick, DockTab::Tool, DockTab::Model, DockTab::Scene];
+
+    /// The tabs a workspace has, in order. Print has no Tool tab: nothing
+    /// in hand there has settings of its own.
+    pub fn of(workspace: Workspace) -> &'static [DockTab] {
+        match workspace {
+            Workspace::Print => &[DockTab::Pick, DockTab::Model, DockTab::Scene],
+            _ => &Self::ALL,
+        }
+    }
+
+    /// The tab's name in a workspace: the Pick tab is named for what is in
+    /// it, and Paint's Model tab is its layers.
     pub fn label(self, workspace: Workspace) -> &'static str {
         match (self, workspace) {
-            (DockTab::Inspector, _) => "Settings",
-            (DockTab::Library, Workspace::Sculpt) => "Brushes",
-            (DockTab::Library, Workspace::Transform) => "Parts",
-            (DockTab::Library, Workspace::Paint) => "Paints",
-            (DockTab::Library, Workspace::Print) => "Export",
+            (DockTab::Pick, Workspace::Sculpt) => "Brushes",
+            (DockTab::Pick, Workspace::Transform) => "Parts",
+            (DockTab::Pick, Workspace::Paint) => "Paints",
+            (DockTab::Pick, Workspace::Print) => "Export",
+            (DockTab::Tool, _) => "Tool",
+            (DockTab::Model, Workspace::Paint) => "Layers",
+            (DockTab::Model, _) => "Model",
+            (DockTab::Scene, _) => "Scene",
         }
     }
 }
@@ -1133,15 +1162,18 @@ pub enum PanelSection {
     Stroke,
     /// The mirror planes and the radial copies. See `app/radial.rs`.
     Symmetry,
-    Form,
-    Extract,
-    Deform,
+    /// FORM's bulk and detail gain, and DEFORM. See `app/form.rs` and
+    /// `app/deform.rs`.
+    Reshape,
+    /// FORM's shell, and EXTRACT. See `app/hollow.rs`.
+    HollowAndExtract,
     Revolve,
     References,
     Pattern,
-    Detail,
+    /// DETAIL's voxel size.
+    Resolution,
     Filament,
-    /// The lights and the unpainted material. See `app/lighting.rs`.
+    /// The lights. See `app/lighting.rs`.
     Lighting,
     /// The paint layers of the active body. See `app/layers.rs`.
     Layers,
@@ -1169,25 +1201,34 @@ pub enum PanelSection {
     Files,
     WithThePaint,
     PartingKeys,
+    /// The Model tab's (issue 270, piece 2): BODIES' verbs, its booleans,
+    /// and DETAIL's print size with the model's facing. See
+    /// `app/model_tab.rs`.
+    Structure,
+    Combine,
+    SizeAndFacing,
+    /// The Scene tab's: the unpainted material, out of LIGHTING, and the
+    /// View menu's switches. See `app/scene_tab.rs`.
+    UnpaintedMaterial,
+    Display,
 }
 
 impl PanelSection {
     /// Every one, in the order they are declared: each one's place here is
     /// its index into what is open.
-    pub const ALL: [PanelSection; 30] = [
+    pub const ALL: [PanelSection; 34] = [
         PanelSection::Bodies,
         PanelSection::Workbench,
         PanelSection::Add,
         PanelSection::Brush,
         PanelSection::Stroke,
         PanelSection::Symmetry,
-        PanelSection::Form,
-        PanelSection::Extract,
-        PanelSection::Deform,
+        PanelSection::Reshape,
+        PanelSection::HollowAndExtract,
         PanelSection::Revolve,
         PanelSection::References,
         PanelSection::Pattern,
-        PanelSection::Detail,
+        PanelSection::Resolution,
         PanelSection::Filament,
         PanelSection::Lighting,
         PanelSection::Layers,
@@ -1205,6 +1246,11 @@ impl PanelSection {
         PanelSection::Files,
         PanelSection::WithThePaint,
         PanelSection::PartingKeys,
+        PanelSection::Structure,
+        PanelSection::Combine,
+        PanelSection::SizeAndFacing,
+        PanelSection::UnpaintedMaterial,
+        PanelSection::Display,
     ];
 
     pub fn title(self) -> &'static str {
@@ -1215,13 +1261,12 @@ impl PanelSection {
             PanelSection::Brush => "BRUSH",
             PanelSection::Stroke => "STROKE",
             PanelSection::Symmetry => "SYMMETRY",
-            PanelSection::Form => "FORM",
-            PanelSection::Extract => "EXTRACT",
-            PanelSection::Deform => "DEFORM",
+            PanelSection::Reshape => "RESHAPE",
+            PanelSection::HollowAndExtract => "HOLLOW AND EXTRACT",
             PanelSection::Revolve => "REVOLVE",
             PanelSection::References => "REFERENCES",
             PanelSection::Pattern => "PATTERN",
-            PanelSection::Detail => "DETAIL",
+            PanelSection::Resolution => "RESOLUTION",
             PanelSection::Filament => "FILAMENT",
             PanelSection::Lighting => "LIGHTING",
             PanelSection::Layers => "LAYERS",
@@ -1239,39 +1284,46 @@ impl PanelSection {
             PanelSection::Files => "FILES",
             PanelSection::WithThePaint => "WITH THE PAINT",
             PanelSection::PartingKeys => "PARTING KEYS",
+            PanelSection::Structure => "STRUCTURE",
+            PanelSection::Combine => "COMBINE",
+            PanelSection::SizeAndFacing => "SIZE AND FACING",
+            PanelSection::UnpaintedMaterial => "UNPAINTED MATERIAL",
+            PanelSection::Display => "DISPLAY",
         }
     }
 
-    /// Whether it starts open. The long ones start closed so every heading is
-    /// visible without scrolling.
+    /// Whether it starts open in `workspace`. The long ones start closed so
+    /// every heading is visible without scrolling: the old DETAIL, whose
+    /// advice line fell below the fold of a 1080 high window, FILAMENT, read
+    /// at the moment somebody exports, and FORM, which works on the whole
+    /// body now and then and not stroke by stroke. COATS starts closed since
+    /// every block of the dock folds (issue 270). The other blocks that had
+    /// no heading that folds start open, so that a first launch looks as it
+    /// did.
     ///
-    /// **DETAIL joined that list when BODIES arrived, and it is the sixth
-    /// section that pays for it.** The budget is a 1080 high window with every
-    /// heading reachable, and the handoff already reports DETAIL's advice line
-    /// clipped below the fold at that height -- so it was the block already
-    /// costing more than it showed.
-    ///
-    /// FILAMENT is the seventh, and starts closed for the same reason: it is
-    /// four rows plus a button, and it is read at the moment somebody
-    /// exports rather than while they sculpt.
-    ///
-    /// FORM starts closed since every heading folds (`ui.rs`): it works on
-    /// the whole body, which is done now and then and not stroke by stroke.
-    ///
-    /// COATS starts closed since every block of the dock folds (issue 270).
-    /// The other blocks that had no heading that folds start open, so that
-    /// a first launch looks as it did.
-    pub fn open_by_default(self) -> bool {
-        !matches!(
-            self,
-            PanelSection::Detail
-                | PanelSection::Filament
-                | PanelSection::Form
-                | PanelSection::Extract
-                | PanelSection::References
-                | PanelSection::Lighting
-                | PanelSection::Coats
-        )
+    /// Since the tabs Model and Scene (issue 270, piece 2) it is a
+    /// workspace's, and a panel made from one that started shut starts
+    /// shut: RESHAPE (FORM, DEFORM), HOLLOW AND EXTRACT (FORM, EXTRACT),
+    /// RESOLUTION (DETAIL), and SIZE AND FACING (DETAIL) but in Print, where
+    /// the size is what is read. STRUCTURE and COMBINE, BODIES' verbs, are
+    /// open in Transform, where they were drawn open under the list, and
+    /// shut elsewhere. UNPAINTED MATERIAL (out of LIGHTING) and DISPLAY (the
+    /// View menu's switches) start shut.
+    pub fn open_by_default(self, workspace: Workspace) -> bool {
+        match self {
+            PanelSection::Structure | PanelSection::Combine => workspace == Workspace::Transform,
+            PanelSection::SizeAndFacing => workspace == Workspace::Print,
+            PanelSection::Resolution
+            | PanelSection::Filament
+            | PanelSection::Reshape
+            | PanelSection::HollowAndExtract
+            | PanelSection::References
+            | PanelSection::Lighting
+            | PanelSection::UnpaintedMaterial
+            | PanelSection::Display
+            | PanelSection::Coats => false,
+            _ => true,
+        }
     }
 }
 
@@ -1413,6 +1465,8 @@ pub enum Message {
     /// Turn the model so the face the cube menu was opened on becomes this
     /// direction.
     OrientFace(hani_core::Facing),
+    /// SIZE AND FACING's turn of the model. See `app/facing.rs`.
+    Facing(FacingMessage),
     /// Answer the "this looks like it came in lying down" prompt. `false`
     /// leaves the model exactly as imported.
     OrientPromptAnswered(bool),

@@ -115,8 +115,10 @@ pub(super) fn reference_plane(plane: hani_core::reference::Plane) -> &'static st
 
 pub(super) fn dock_tab(tab: crate::message::DockTab) -> &'static str {
     match tab {
-        crate::message::DockTab::Library => "What this workspace offers to pick from",
-        crate::message::DockTab::Inspector => "The settings of what is in hand",
+        crate::message::DockTab::Pick => "What this workspace offers to pick from",
+        crate::message::DockTab::Tool => "The settings of what is in hand",
+        crate::message::DockTab::Model => "What is done to the bodies; in Paint, the layers",
+        crate::message::DockTab::Scene => "The lights, the references and what is shown",
     }
 }
 
@@ -229,9 +231,7 @@ mod tests {
         all.extend(hani_core::part::KeyShape::ALL.map(key_shape));
         all.extend(hani_core::brush::compound::Side::ALL.map(side));
         all.extend(hani_core::reference::Plane::ALL.map(reference_plane));
-        all.extend(
-            [crate::message::DockTab::Library, crate::message::DockTab::Inspector].map(dock_tab),
-        );
+        all.extend(crate::message::DockTab::ALL.map(dock_tab));
         all.extend(hani_core::solid::End::ALL.map(cable_end));
         all.extend(TopMenu::ALL.map(top_menu));
         all.extend(ExportFormat::ALL.map(export));

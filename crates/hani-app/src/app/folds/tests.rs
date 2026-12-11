@@ -24,7 +24,10 @@ fn update(app: &mut Hani, message: Message) {
     drop(app.update(message));
 }
 
-const TABS: [DockTab; 2] = [DockTab::Library, DockTab::Inspector];
+/// The tabs of the open workspace: four, or three in Print.
+fn tabs(app: &Hani) -> &'static [DockTab] {
+    DockTab::of(app.desk.now)
+}
 
 /// What the dock draws on `tab` in the open workspace, as it is drawn: each
 /// panel's section and whether it is open, BODIES under them last, and how
@@ -46,8 +49,9 @@ fn drawn(app: &Hani, tab: DockTab) -> (Vec<(PanelSection, bool)>, usize) {
 /// Whether `which` is drawn open on whichever tab of the open workspace
 /// has it.
 fn open(app: &Hani, which: PanelSection) -> bool {
-    TABS.into_iter()
-        .flat_map(|tab| drawn(app, tab).0)
+    tabs(app)
+        .iter()
+        .flat_map(|tab| drawn(app, *tab).0)
         .find(|(drawn, _)| *drawn == which)
         .unwrap_or_else(|| panic!("{which:?} is not drawn in {:?}", app.desk.now))
         .1
@@ -75,29 +79,40 @@ fn keep_a_brush(app: &mut Hani) {
 
 /// The panels each tab of each workspace has, in order, BODIES last, with
 /// a brush of the user's kept and a body in the document; with SOFT JOINS
-/// first in the Inspector while a folder's chip has asked for them.
+/// first on the Model tab (Layers in Paint) while a folder's chip has asked
+/// for them.
 fn expected(now: Workspace, tab: DockTab, joins: bool) -> Vec<PanelSection> {
     use PanelSection::*;
     let mut panels = match tab {
-        DockTab::Library => match now {
+        DockTab::Pick => match now {
             Workspace::Sculpt => vec![SculptBrushes, LinesAndStamps, AddBakedIn, Yours],
             Workspace::Transform => vec![ShapesAndCables, Yours, BodyCopies, Maps],
             Workspace::Paint => vec![Rack, PaintInHand],
-            Workspace::Print => vec![Files, WithThePaint, PartingKeys],
+            Workspace::Print => vec![Files, WithThePaint, PartingKeys, Filament],
         },
-        DockTab::Inspector => {
+        DockTab::Tool => match now {
+            Workspace::Sculpt => vec![Brush, Stroke, Symmetry, Pattern],
+            Workspace::Transform => vec![Add, Revolve],
+            Workspace::Paint => vec![Brush, Stroke, Symmetry],
+            Workspace::Print => panic!("Print has no Tool tab"),
+        },
+        DockTab::Model => {
             let mut sections = joins.then_some(Joins).into_iter().collect::<Vec<_>>();
-            sections.push(Lighting);
             sections.extend(match now {
-                Workspace::Sculpt => vec![
-                    Brush, Stroke, Symmetry, Pattern, Form, Extract, Workbench, References, Detail,
-                ],
-                Workspace::Transform => vec![Add, Deform, Revolve, References, Detail],
-                Workspace::Paint => vec![Layers, Coats, Brush, Stroke, Symmetry],
-                Workspace::Print => vec![Detail, Filament],
+                Workspace::Sculpt => {
+                    vec![Combine, Reshape, HollowAndExtract, Resolution, SizeAndFacing, Workbench]
+                }
+                Workspace::Transform => {
+                    vec![Structure, Combine, Reshape, HollowAndExtract, Resolution, SizeAndFacing]
+                }
+                Workspace::Paint => vec![Layers, Coats],
+                Workspace::Print => {
+                    vec![Structure, Combine, HollowAndExtract, Resolution, SizeAndFacing]
+                }
             });
             sections
         }
+        DockTab::Scene => vec![Lighting, UnpaintedMaterial, References, Display],
     };
     panels.push(Bodies);
     panels
@@ -139,9 +154,10 @@ fn every_section_is_its_own_place_and_heading() {
 
 /// Walking every tab of every workspace: every block of the dock is a
 /// panel with a heading that folds, but for the controls over and under
-/// the brushes on Sculpt's and Transform's Library; each is drawn as it
-/// starts, open but for the long ones and COATS; no heading is drawn
-/// twice on one tab; and every section there is is drawn somewhere.
+/// the brushes on Sculpt's and Transform's Pick tab; each is drawn as it
+/// starts in that workspace; no heading is drawn twice on one tab; the tab
+/// is the one chosen, and Print refuses a Tool tab it has not got; and
+/// every section there is is drawn somewhere.
 #[test]
 fn every_block_of_the_dock_folds_in_every_workspace_and_tab() {
     let (mut app, folder) = furnished();
@@ -149,19 +165,35 @@ fn every_block_of_the_dock_folds_in_every_workspace_and_tab() {
     let mut walk = |app: &mut Hani, joins: bool| {
         for now in Workspace::ALL {
             update(app, Message::WorkspaceChosen(now));
-            for tab in TABS {
+            assert_eq!(
+                tabs(app).len(),
+                if now == Workspace::Print { 3 } else { 4 },
+                "{now:?}'s tabs"
+            );
+            for tab in DockTab::ALL {
                 update(app, Message::DockTabChosen(tab));
+                let forward = app.desk.memory[now as usize].tab;
+                if !tabs(app).contains(&tab) {
+                    assert_ne!(forward, tab, "{now:?} brought forward a {tab:?} tab it has not");
+                    continue;
+                }
+                assert_eq!(forward, tab, "{now:?} did not bring {tab:?} forward");
                 let (panels, controls) = drawn(app, tab);
                 let sections: Vec<PanelSection> = panels.iter().map(|(which, _)| *which).collect();
                 assert_eq!(sections, expected(now, tab, joins), "{now:?}, {tab:?}");
+                let mut headings = std::collections::HashSet::new();
                 for (which, open) in panels {
-                    assert_eq!(open, which.open_by_default(), "{which:?} in {now:?} began so");
+                    assert!(
+                        headings.insert(which as usize),
+                        "{which:?} twice on {now:?}'s {tab:?}"
+                    );
+                    assert_eq!(open, which.open_by_default(now), "{which:?} in {now:?} began so");
                     seen[which as usize] = true;
                 }
                 // "+ Add a brush" over the brushes, and forgetting the one
                 // lit under them, there only.
                 let loose = match (now, tab) {
-                    (Workspace::Sculpt | Workspace::Transform, DockTab::Library) => 1..=2,
+                    (Workspace::Sculpt | Workspace::Transform, DockTab::Pick) => 1..=2,
                     _ => 0..=0,
                 };
                 assert!(loose.contains(&controls), "{controls} loose controls in {now:?}, {tab:?}");
@@ -169,13 +201,18 @@ fn every_block_of_the_dock_folds_in_every_workspace_and_tab() {
         }
     };
     walk(&mut app, false);
-    // The chip of the folder that combines brings SOFT JOINS up, first in
-    // the Inspector of whichever workspace is open.
+    // The chip of the folder that combines brings SOFT JOINS up, first on
+    // the Model tab (Layers in Paint) of whichever workspace is open.
     update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
     walk(&mut app, true);
     // Sculpt with a shape to bake in in hand has its settings instead of
     // the brush's.
     update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    // The walk left Sculpt on its Scene tab, where the joins are out of
+    // view: the chip brings the Model tab forward and leaves them up.
+    update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
+    assert_eq!(app.joins_shown(), Some(folder));
+    assert_eq!(app.desk.memory[Workspace::Sculpt as usize].tab, DockTab::Model);
     // In view, open: the chip puts them away.
     update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
     assert_eq!(app.joins_shown(), None);
@@ -183,12 +220,16 @@ fn every_block_of_the_dock_folds_in_every_workspace_and_tab() {
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(shapes)));
     assert!(app.inserting(), "no shape in hand");
     let sections: Vec<PanelSection> =
-        drawn(&app, DockTab::Inspector).0.into_iter().map(|(which, _)| which).collect();
-    assert_eq!(
-        sections,
-        [PanelSection::Lighting, PanelSection::Add, PanelSection::Detail, PanelSection::Bodies]
-    );
-    assert!(!PanelSection::Coats.open_by_default(), "COATS starts shut");
+        drawn(&app, DockTab::Tool).0.into_iter().map(|(which, _)| which).collect();
+    assert_eq!(sections, [PanelSection::Add, PanelSection::Bodies]);
+    // The Model tab is the same with a shape in hand: RESOLUTION, which was
+    // beside ADD on the Inspector, is there.
+    let model: Vec<PanelSection> =
+        drawn(&app, DockTab::Model).0.into_iter().map(|(which, _)| which).collect();
+    assert_eq!(model, expected(Workspace::Sculpt, DockTab::Model, false));
+    for now in Workspace::ALL {
+        assert!(!PanelSection::Coats.open_by_default(now), "COATS starts shut");
+    }
     for which in PanelSection::ALL {
         assert!(seen[which as usize], "{which:?} is not drawn anywhere");
     }
@@ -212,19 +253,20 @@ fn a_shut_panel_draws_its_heading_alone() {
     }
 }
 
-/// One step a user takes in the dock: a workspace chosen, a tab chosen,
-/// or a heading pressed, the `at`th of those drawn on the tab forward.
+/// One step a user takes in the dock: a workspace chosen, one of the four
+/// tabs chosen (Print has three, and refuses the fourth), or a heading
+/// pressed, the `at`th of those drawn on the tab forward.
 #[derive(Debug, Clone)]
 enum Step {
     Workspace(usize),
-    Tab(bool),
+    Tab(usize),
     Heading(usize),
 }
 
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         (0..Workspace::ALL.len()).prop_map(Step::Workspace),
-        any::<bool>().prop_map(Step::Tab),
+        (0..DockTab::ALL.len()).prop_map(Step::Tab),
         (0..64usize).prop_map(Step::Heading),
     ]
 }
@@ -234,24 +276,30 @@ proptest! {
 
     /// Whatever headings are pressed, in whatever workspaces and on
     /// whichever tab, every workspace draws each of its panels open or
-    /// shut as its own presses left it, and as no other workspace's did.
+    /// shut as its own presses left it, from its own defaults, and as no
+    /// other workspace's did; and each keeps its own tab forward, starting
+    /// on its Pick tab.
     #[test]
     fn each_workspace_keeps_its_own_open_panels(steps in prop::collection::vec(step(), 1..40)) {
         let mut app = app();
-        let mut model: [Vec<bool>; Workspace::ALL.len()] =
-            std::array::from_fn(|_| PanelSection::ALL.map(PanelSection::open_by_default).to_vec());
-        let mut tab = DockTab::Library;
+        let mut model: [Vec<bool>; Workspace::ALL.len()] = std::array::from_fn(|at| {
+            PanelSection::ALL.map(|which| which.open_by_default(Workspace::ALL[at])).to_vec()
+        });
+        let mut forward = [DockTab::Pick; Workspace::ALL.len()];
         for step in steps {
             match step {
                 Step::Workspace(at) => {
                     update(&mut app, Message::WorkspaceChosen(Workspace::ALL[at]));
                 }
-                Step::Tab(library) => {
-                    tab = if library { DockTab::Library } else { DockTab::Inspector };
+                Step::Tab(at) => {
+                    let tab = DockTab::ALL[at];
                     update(&mut app, Message::DockTabChosen(tab));
+                    if tabs(&app).contains(&tab) {
+                        forward[app.desk.now as usize] = tab;
+                    }
                 }
                 Step::Heading(at) => {
-                    let panels = drawn(&app, tab).0;
+                    let panels = drawn(&app, forward[app.desk.now as usize]).0;
                     let (which, _) = panels[at % panels.len()];
                     update(&mut app, Message::SectionToggled(which));
                     let now = app.desk.now as usize;
@@ -259,8 +307,10 @@ proptest! {
                 }
             }
             let now = app.desk.now;
-            for tab in TABS {
-                for (which, open) in drawn(&app, tab).0 {
+            prop_assert_eq!(app.desk.memory[now as usize].tab, forward[now as usize],
+                "{:?}'s tab forward", now);
+            for tab in tabs(&app) {
+                for (which, open) in drawn(&app, *tab).0 {
                     prop_assert_eq!(open, model[now as usize][which as usize],
                         "{:?} in {:?}", which, now);
                 }
@@ -268,8 +318,10 @@ proptest! {
         }
         for now in Workspace::ALL {
             update(&mut app, Message::WorkspaceChosen(now));
-            for tab in TABS {
-                for (which, open) in drawn(&app, tab).0 {
+            prop_assert_eq!(app.desk.memory[now as usize].tab, forward[now as usize],
+                "{:?}'s tab forward, at the end", now);
+            for tab in tabs(&app) {
+                for (which, open) in drawn(&app, *tab).0 {
                     prop_assert_eq!(open, model[now as usize][which as usize],
                         "{:?} in {:?}, at the end", which, now);
                 }
@@ -295,16 +347,23 @@ fn a_body_added_opens_bodies_where_it_was_added() {
     assert!(!open(&app, PanelSection::Bodies), "BODIES opened in another workspace");
 }
 
-/// A layer added opens LAYERS.
+/// A layer added opens LAYERS, and leaves the tab as it was: from the
+/// Paints tab, the Layers tab is not brought forward (issue 270, piece 2).
 #[test]
 fn a_layer_added_opens_layers() {
     let mut app = app();
     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
     shut(&mut app, PanelSection::Layers);
+    update(&mut app, Message::DockTabChosen(DockTab::Pick));
     let layers = app.doc.active_volume().layers().len();
     update(&mut app, Message::Layers(LayersMessage::Added));
     assert_eq!(app.doc.active_volume().layers().len(), layers + 1, "no layer was added");
     assert!(open(&app, PanelSection::Layers), "a layer added left LAYERS shut");
+    assert_eq!(
+        app.desk.memory[Workspace::Paint as usize].tab,
+        DockTab::Pick,
+        "a layer added changed the tab"
+    );
 }
 
 /// A brush kept opens YOURS; a brush picked by its key from a shut group
@@ -508,7 +567,7 @@ fn the_joins_chip_opens_a_shut_soft_joins() {
     let (mut app, folder) = furnished();
     update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
     let chip = |app: &mut Hani| update(app, Message::Boolean(BooleanMessage::Joins(folder)));
-    update(&mut app, Message::DockTabChosen(DockTab::Library));
+    update(&mut app, Message::DockTabChosen(DockTab::Pick));
     shut(&mut app, PanelSection::Joins);
     chip(&mut app);
     assert_eq!(app.joins_shown(), Some(folder));

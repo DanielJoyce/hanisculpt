@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The dock's Scene tab, in every workspace (issue 270, piece 2): how the
+//! model is lit and shown, none of which is the model.
+//!
+//! - LIGHTING, which was first in the Inspector of every workspace
+//!   (`app/lighting.rs`);
+//! - UNPAINTED MATERIAL, taken out of LIGHTING's foot;
+//! - REFERENCES, which was in Sculpt's and Transform's Inspector and is in
+//!   Paint and Print now too (`app/references.rs`);
+//! - DISPLAY, the View menu's switches as controls. The menu keeps them:
+//!   each control here sends the message its switch there sends, and reads
+//!   the same state, so the two cannot disagree.
+//!
+//! The View menu's *Lighting* switch is not in DISPLAY: it shows a panel,
+//! LIGHTING above it, rather than setting how the model is drawn.
+
+use iced::Element;
+use iced::widget::{checkbox, column};
+
+use super::Hani;
+use super::folds::Panel;
+use crate::message::{Message, OverhangMessage, PanelSection};
+use crate::theme;
+
+impl Hani {
+    /// What is on the Scene tab, in order, BODIES under it aside.
+    pub(super) fn scene_tab(&self) -> Vec<Panel<'_>> {
+        vec![
+            self.lighting_section(),
+            self.unpainted_material_section(),
+            // See `references.rs`.
+            self.section(PanelSection::References, || self.references_panel()),
+            self.section(PanelSection::Display, || self.display_panel()),
+        ]
+    }
+
+    /// DISPLAY: what the View menu switches, as controls.
+    fn display_panel(&self) -> Element<'_, Message> {
+        let switch = |label: &'static str, on: bool, message: Message, tip: &'static str| {
+            crate::ui::tip(
+                checkbox(on)
+                    .label(label)
+                    .on_toggle(move |_| message.clone())
+                    .text_size(theme::LABEL_SIZE),
+                tip,
+            )
+        };
+        column![
+            switch(
+                "Paint",
+                self.show_paint,
+                Message::ShowPaintToggled,
+                "Draw the paint, or the bare material"
+            ),
+            switch(
+                "Creases",
+                self.show_cavity,
+                Message::ShowCavityToggled,
+                "Darken the creases and hollows"
+            ),
+            switch(
+                "Overhangs",
+                self.overhang.shown,
+                Message::Overhang(OverhangMessage::Shown(!self.overhang.shown)),
+                "Mark what would print over air"
+            ),
+            switch("Mask", self.show_mask, Message::ShowMaskToggled, "Draw the mask on the model"),
+            switch(
+                "Pictures in the bodies list",
+                self.thumbnails,
+                Message::ThumbnailsToggled,
+                "A small picture of each body in BODIES"
+            ),
+            switch(
+                "Frame stats",
+                self.stats_open,
+                Message::StatsToggled,
+                "How long each frame takes to draw"
+            ),
+        ]
+        .spacing(theme::S2)
+        .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::message::{DockTab, Workspace};
+
+    fn update(app: &mut Hani, message: Message) {
+        drop(app.update(message));
+    }
+
+    fn app() -> Hani {
+        Hani::with_tablet(crate::tablet::Tablet::inert())
+    }
+
+    /// The Scene tab is in every workspace, with the same four panels in
+    /// the same order.
+    #[test]
+    fn every_workspace_has_the_same_scene() {
+        for now in Workspace::ALL {
+            let mut app = app();
+            update(&mut app, Message::WorkspaceChosen(now));
+            assert!(DockTab::of(now).contains(&DockTab::Scene), "{now:?} has no Scene tab");
+            let panels: Vec<_> = app.scene_tab().iter().map(|panel| panel.which).collect();
+            assert_eq!(
+                panels,
+                [
+                    PanelSection::Lighting,
+                    PanelSection::UnpaintedMaterial,
+                    PanelSection::References,
+                    PanelSection::Display
+                ],
+                "{now:?}"
+            );
+        }
+    }
+}

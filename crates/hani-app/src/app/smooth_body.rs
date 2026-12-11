@@ -5,8 +5,9 @@
 //! Asked for by the maintainer on 2026-11-29: "there should be a 'smooth'
 //! transformation that is a button you can click to apply smoothing to the
 //! current object at some strength, repeatedly." A *Smooth* button and a
-//! *Strength* beside it, at the foot of DEFORM in Transform, where the verbs
-//! that change the whole body in hand are.
+//! *Strength* beside it, at the foot of RESHAPE (DEFORM in Transform until
+//! issue 270's piece 2), where the verbs that change the whole body in
+//! hand are.
 //!
 //! The smoothing is the Smooth brush's own, `Volume::smooth_all_over` in
 //! `hani_core::brush::reach`: one stamp of it laid over the whole body at

@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! SIZE AND FACING's turn of the model: a face, the way it is to look, and
+//! a press (issue 270, piece 2).
+//!
+//! The model's facing had one control, the navigation cube's right click
+//! (`Message::OrientFace`, `Hani::cube_menu_card`), which a user who does
+//! not know to right click the cube never finds. This is the same turn as a
+//! control in the dock: the face the cube was right clicked on is chosen
+//! here from a list, and where it is to look from another, and *Turn* does
+//! what a choice on the cube's card does, `Hani::orient` with
+//! `AxisRotation::taking(from, to)`. The cube keeps its right click.
+//!
+//! The two choices are held for the session and **not kept in a file**.
+//! They start the same, Top to Top, so that *Turn* starts greyed: a turn
+//! clears the undo history (turning back is its undo), and a press that
+//! had not been chosen should not do that.
+
+use hani_core::Facing;
+use iced::widget::{pick_list, row, space, text};
+use iced::{Alignment, Element, Length};
+
+use super::Hani;
+use crate::message::{FacingMessage, Message};
+use crate::theme;
+
+/// The face chosen, and the way it is to look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct FacingChoice {
+    pub from: Facing,
+    pub to: Facing,
+}
+
+impl Default for FacingChoice {
+    fn default() -> Self {
+        Self { from: Facing::Up, to: Facing::Up }
+    }
+}
+
+/// A facing as a list shows it, by the cube's names for its faces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Face(Facing);
+
+impl std::fmt::Display for Face {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(crate::navcube::facing_label(self.0))
+    }
+}
+
+impl Hani {
+    pub(super) fn facing_changed(&mut self, message: FacingMessage) {
+        match message {
+            FacingMessage::From(face) => self.facing.from = face,
+            FacingMessage::To(face) => self.facing.to = face,
+            FacingMessage::Turned => {
+                let FacingChoice { from, to } = self.facing;
+                self.orient(hani_core::AxisRotation::taking(from, to));
+            }
+        }
+    }
+
+    /// The facing's line: the face, where it is to look, and *Turn*,
+    /// greyed while they are the same.
+    pub(super) fn facing_row(&self) -> Element<'_, Message> {
+        let FacingChoice { from, to } = self.facing;
+        let faces = Facing::ALL.map(Face);
+        row![
+            text("Face").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
+            crate::ui::tip(
+                pick_list(faces, Some(Face(from)), |Face(face)| {
+                    Message::Facing(FacingMessage::From(face))
+                })
+                .text_size(theme::LABEL_SIZE),
+                "The face of the model to turn",
+            ),
+            text("to").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
+            crate::ui::tip(
+                pick_list(faces, Some(Face(to)), |Face(face)| {
+                    Message::Facing(FacingMessage::To(face))
+                })
+                .text_size(theme::LABEL_SIZE),
+                "Where that face is to look",
+            ),
+            space().width(Length::Fill),
+            crate::ui::tip(
+                crate::ui::button_secondary(
+                    "Turn",
+                    (from != to).then_some(Message::Facing(FacingMessage::Turned)),
+                ),
+                "Turn the whole model; turning it back is the undo",
+            ),
+        ]
+        .spacing(theme::S1)
+        .align_y(Alignment::Center)
+        .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn update(app: &mut Hani, message: Message) {
+        drop(app.update(message));
+    }
+
+    use glam::Vec3;
+
+    /// A ball above the origin, so that a turn shows: the fixture of
+    /// `camera_tests::lopsided`.
+    fn lopsided() -> Hani {
+        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        let mut volume = hani_core::Volume::new(app.doc.voxel_size());
+        volume.seed_sphere(Vec3::new(0.0, 30.0, 0.0), 8.0);
+        volume.mark_everything_dirty();
+        app.doc.replace_active_volume(volume);
+        app.remesh_dirty();
+        app
+    }
+
+    const ABOVE: Vec3 = Vec3::new(0.0, 30.0, 0.0);
+    const IN_FRONT: Vec3 = Vec3::new(0.0, 0.0, 30.0);
+
+    fn face(app: &mut Hani, from: Facing, to: Facing) {
+        update(app, Message::Facing(FacingMessage::From(from)));
+        update(app, Message::Facing(FacingMessage::To(to)));
+        update(app, Message::Facing(FacingMessage::Turned));
+    }
+
+    /// What the cube's card does for a face, the dock's line does, from any
+    /// workspace: Top to Front brings the ball above the origin in front of
+    /// it, as `OrientFace` from a card opened on Top does, and Front to Top
+    /// brings it back.
+    #[test]
+    fn the_dock_turns_the_model_as_the_cube_does() {
+        let mut by_cube = lopsided();
+        by_cube.cube_menu =
+            Some(super::super::CubeMenu { at: glam::Vec2::ZERO, facing: Facing::Up });
+        update(&mut by_cube, Message::OrientFace(Facing::Front));
+        let cube_in_front = by_cube.doc.active_volume().sample_world(IN_FRONT);
+        assert!(cube_in_front < 0.0, "the cube's turn is not the fixture's");
+
+        for now in crate::message::Workspace::ALL {
+            let mut app = lopsided();
+            update(&mut app, Message::WorkspaceChosen(now));
+            let before = app.doc.active_volume().sample_world(ABOVE);
+            face(&mut app, Facing::Up, Facing::Front);
+            assert_eq!(
+                app.doc.active_volume().sample_world(IN_FRONT),
+                cube_in_front,
+                "the dock's turn in {now:?} is not the cube's"
+            );
+            assert!(app.doc.active_volume().sample_world(ABOVE) >= 0.0, "{now:?}: still above");
+            assert!(!app.history.can_undo(), "{now:?}: history outlived the turn");
+            face(&mut app, Facing::Front, Facing::Up);
+            assert_eq!(
+                app.doc.active_volume().sample_world(ABOVE),
+                before,
+                "{now:?}: turning back did not return the model"
+            );
+        }
+    }
+
+    /// The choices start the same, so *Turn* starts greyed; and pressed
+    /// anyway, it turns nothing and dirties nothing.
+    #[test]
+    fn a_face_to_itself_turns_nothing() {
+        let mut app = lopsided();
+        app.unsaved = false;
+        let before = app.doc.active_volume().sample_world(ABOVE);
+        assert_eq!(app.facing.from, app.facing.to, "the choices do not start the same");
+        update(&mut app, Message::Facing(FacingMessage::Turned));
+        assert_eq!(app.doc.active_volume().sample_world(ABOVE), before);
+        assert!(!app.unsaved, "a turn of nothing marked the document dirty");
+    }
+}

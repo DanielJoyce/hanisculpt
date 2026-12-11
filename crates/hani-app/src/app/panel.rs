@@ -2541,7 +2541,20 @@ impl Hani {
         let row_h = self.row_height();
         let visible_rows = if self.thumbnails { VISIBLE_ROWS } else { VISIBLE_ROWS_BARE };
 
-        let verbs = row![
+        // Explode and Solo active are on the heading, so that they are there
+        // with BODIES shut: `Hani::bodies_block`. The pictures' switch is in
+        // the View menu and on the Scene tab's DISPLAY. Choosing a body, its
+        // eye and solo work in every mode; adding, deleting, duplicating,
+        // merging, splitting and combining bodies are the Model tab's
+        // STRUCTURE and COMBINE (`app/model_tab.rs`, issue 270).
+        scrollable(rows).height(Length::Fixed(row_h * visible_rows)).into()
+    }
+
+    /// STRUCTURE's verbs on the active body: add one, delete, duplicate,
+    /// merge down and split, as BODIES' foot had them until issue 270's
+    /// piece 2. See `app/model_tab.rs`.
+    pub(super) fn body_verbs(&self) -> Element<'_, Message> {
+        row![
             crate::ui::icon_button(icon::IconName::Plus, "Add a body")
                 .drawing(crate::ui::Drawing::Inline)
                 .fitted(theme::PAD_BUTTON)
@@ -2598,45 +2611,27 @@ impl Hani {
                 .fitted(theme::PAD_BUTTON)
                 .on_press(Message::BodySplit),
         ]
-        .spacing(theme::S2);
+        .spacing(theme::S2)
+        .into()
+    }
 
-        // Explode and Solo active are on the heading, so that they are there
-        // with BODIES shut: `Hani::bodies_block`. The pictures' switch is in
-        // the View menu, with the other view settings. They are session
-        // state and do not dirty the document.
-        let mut stacked = column![scrollable(rows).height(Length::Fixed(row_h * visible_rows)),]
-            .spacing(theme::S2);
-        // Choosing a body, its eye and solo work in every mode; adding,
-        // deleting, duplicating, merging and splitting bodies are
-        // Transform's, which is where the hierarchy is managed. See
-        // `docs/WORKSPACES.md`.
-        let managing = self.desk.now == crate::message::Workspace::Transform;
-        if managing {
-            stacked = stacked.push(verbs);
-            // See `app/booleans.rs`.
-            stacked = stacked.push(self.boolean_verbs());
-        }
-
-        if self.adding && managing {
-            // As TEXT and not icons. Three glyphs that are not drawn, and a cube
-            // at 11 px is a smudge -- the words are shorter to read than the
-            // pictures would be to learn.
-            let choices = hani_core::PrimitiveKind::ALL.into_iter().fold(
-                row![].spacing(theme::S1),
-                |assembled, kind| {
-                    assembled.push(crate::ui::tip(
-                        button(text(kind.label()).size(theme::LABEL_SIZE))
-                            .width(Length::Fill)
-                            .style(theme::tool_button)
-                            .on_press(Message::PrimitiveAdded(kind)),
-                        super::tips::primitive(kind),
-                    ))
-                },
-            );
-            stacked = stacked.push(choices);
-        }
-
-        stacked.into()
+    /// The shapes `+` offers while its menu is open.
+    pub(super) fn primitive_choices(&self) -> Element<'_, Message> {
+        // As TEXT and not icons. Three glyphs that are not drawn, and a cube
+        // at 11 px is a smudge -- the words are shorter to read than the
+        // pictures would be to learn.
+        hani_core::PrimitiveKind::ALL
+            .into_iter()
+            .fold(row![].spacing(theme::S1), |assembled, kind| {
+                assembled.push(crate::ui::tip(
+                    button(text(kind.label()).size(theme::LABEL_SIZE))
+                        .width(Length::Fill)
+                        .style(theme::tool_button)
+                        .on_press(Message::PrimitiveAdded(kind)),
+                    super::tips::primitive(kind),
+                ))
+            })
+            .into()
     }
 
     /// One row of the body list, body or folder.
@@ -3273,13 +3268,15 @@ impl Hani {
         column![kinds, settings].spacing(theme::S2).into()
     }
 
-    /// Resolution controls.
+    /// RESOLUTION: the voxel, halved or doubled. The first half of what
+    /// DETAIL was until issue 270's piece 2; the print size is the other,
+    /// in SIZE AND FACING (`app/model_tab.rs`).
     ///
     /// Halving and doubling rather than a free slider: the voxel size sets
     /// memory by its inverse cube, so a dragged slider would walk a model
     /// straight past what the mesh pool holds. Two steps make the cost of each
     /// one obvious.
-    pub(super) fn detail_panel(&self) -> Element<'_, Message> {
+    pub(super) fn resolution_panel(&self) -> Element<'_, Message> {
         let finer = self.doc.voxel_size() / 2.0;
         let coarser = self.doc.voxel_size() * 2.0;
 
@@ -3306,6 +3303,15 @@ impl Hani {
                 ),
             ]
             .spacing(theme::S2),
+        ]
+        .spacing(theme::S2)
+        .into()
+    }
+
+    /// The print size, and what the voxel means at it: the second half of
+    /// DETAIL, now the head of SIZE AND FACING.
+    pub(super) fn print_size_panel(&self) -> Element<'_, Message> {
+        column![
             text("Print size").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
             row![
                 text_input("longest mm", &self.working_size_field)
@@ -3331,9 +3337,9 @@ impl Hani {
 
     /// The filament loaded in each slot, and a way to ask the printer.
     ///
-    /// **This is what the sculpt's slot numbers MEAN**, which is why it sits
-    /// directly above EXPORT: it is read at the moment somebody sends a model
-    /// to a printer, not while they sculpt.
+    /// **This is what the sculpt's slot numbers MEAN**, which is why it is
+    /// on Print's Export tab, last: it is read at the moment somebody sends
+    /// a model to a printer, not while they sculpt.
     ///
     /// Each slot's name, colour and material are fields, Enter keeping them
     /// in `filaments.conf` (`app/kept_settings.rs`), as the settings rule of
@@ -3408,13 +3414,15 @@ impl Hani {
         .into()
     }
 
-    /// Print's library: the files, the files with the paint in them, and
-    /// the keys a parting uses, each a block that folds (issue 270).
+    /// Print's library: the files, the files with the paint in them, the
+    /// keys a parting uses, and the filament in each slot, last, each a
+    /// block that folds (issue 270).
     pub(super) fn export_panels(&self) -> Vec<super::folds::Panel<'_>> {
         vec![
             self.section(PanelSection::Files, || self.export_files()),
             self.section(PanelSection::WithThePaint, || self.textured_exports()),
             self.section(PanelSection::PartingKeys, || self.parting_keys()),
+            self.section(PanelSection::Filament, || self.filament_panel()),
         ]
     }
 

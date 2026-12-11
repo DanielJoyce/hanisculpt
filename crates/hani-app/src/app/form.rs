@@ -161,7 +161,7 @@ impl Hani {
         self.record_history(before);
     }
 
-    /// The form controls, under the studio block.
+    /// The form controls, the head of RESHAPE: bulk and detail gain.
     pub(super) fn form_panel(&self) -> Element<'_, Message> {
         let changed = |message: FormMessage| Message::Form(message);
         let form = self.form;
@@ -204,8 +204,8 @@ impl Hani {
             .step(0.05)
             .shown(format!("x {:.2}", form.gain))
             .trailing(apply(FormMessage::DetailGainApplied)),
-            // Hollowing. See `hollow.rs`.
-            self.shell_row(),
+            // The shell, which was the last row here, heads HOLLOW AND
+            // EXTRACT now (issue 270): `app/model_tab.rs`.
         ]
         .spacing(theme::S2)
         .into()

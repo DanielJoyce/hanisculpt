@@ -41,24 +41,37 @@ pub(super) struct Memory {
     pub expanded: [bool; PanelSection::ALL.len()],
 }
 
-impl Default for Memory {
-    fn default() -> Self {
+impl Memory {
+    /// What a workspace starts with: its Pick tab, and each panel open or
+    /// shut as `PanelSection::open_by_default` says for it. Held in memory
+    /// only; nothing of the dock is kept in a file.
+    pub fn new(workspace: Workspace) -> Self {
         Self {
             rail: None,
             insert: None,
-            tab: DockTab::Library,
-            expanded: PanelSection::ALL.map(PanelSection::open_by_default),
+            tab: DockTab::Pick,
+            expanded: PanelSection::ALL.map(|which| which.open_by_default(workspace)),
         }
     }
 }
 
 /// Where the window is: the open workspace, the one before it, and what
 /// each remembers.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub(super) struct Desk {
     pub now: Workspace,
     pub last: Workspace,
     pub memory: [Memory; Workspace::ALL.len()],
+}
+
+impl Default for Desk {
+    fn default() -> Self {
+        Self {
+            now: Workspace::default(),
+            last: Workspace::default(),
+            memory: Workspace::ALL.map(Memory::new),
+        }
+    }
 }
 
 impl Workspace {
@@ -132,21 +145,21 @@ impl Workspace {
     }
 }
 
-/// The pane of the dock that scrolls: the Library or the Inspector,
-/// whichever tab is forward. One pane, so its place is kept from one tab to
-/// the other.
+/// The pane of the dock that scrolls: whichever tab is forward. One pane,
+/// so its place is kept from one tab to the next.
 const DOCK_PANE: &str = "dock-pane";
 
 /// Bring the head of the dock's pane into view.
 ///
-/// For a control that puts something first in the Inspector and brings the
-/// Inspector forward: the pane keeps the place it was scrolled to, on
-/// either tab and in whichever mode (it is one pane for all of them), and
-/// what was asked for would come up out of sight above it. Seen on a
-/// screen on 2026-11-30: with the brushes scrolled down in Sculpt, the
-/// chip for a folder's soft joins brought the Inspector forward part way
-/// down, and SOFT JOINS was above the pane's top. The two such controls
-/// are that chip and View > Lighting.
+/// For a control that puts something first on a tab and brings the tab
+/// forward: the pane keeps the place it was scrolled to, on every tab and
+/// in whichever mode (it is one pane for all of them), and what was asked
+/// for would come up out of sight above it. Seen on a screen on
+/// 2026-11-30: with the brushes scrolled down in Sculpt, the chip for a
+/// folder's soft joins brought the Inspector forward part way down, and
+/// SOFT JOINS was above the pane's top. The two such controls are that
+/// chip, to the Model tab (Layers in Paint), and View > Lighting, to the
+/// Scene tab.
 pub(super) fn dock_to_its_head() -> iced::Task<Message> {
     iced::widget::operation::snap_to(DOCK_PANE, scrollable::RelativeOffset::START)
 }
@@ -425,14 +438,13 @@ impl Hani {
         container(choices).padding(2).style(theme::groove).into()
     }
 
-    /// The dock down the right: the workspace's library and its inspector,
-    /// on two tabs, and the bodies under both.
+    /// The dock down the right: the workspace's tabs (Pick, Tool, Model or
+    /// Layers, and Scene; Print has no Tool), and the bodies under them.
     pub(super) fn dock(&self) -> Element<'_, Message> {
         let now = self.desk.now;
         let tab = self.desk.memory[now as usize].tab;
-        let tabs = [DockTab::Library, DockTab::Inspector].into_iter().fold(
-            row![].spacing(theme::S1),
-            |assembled, which| {
+        let tabs =
+            DockTab::of(now).iter().copied().fold(row![].spacing(theme::S1), |assembled, which| {
                 let on = which == tab;
                 assembled.push(crate::ui::tip(
                     button(text(which.label(now)).size(theme::LABEL_SIZE).color(if on {
@@ -445,8 +457,7 @@ impl Hani {
                     .on_press(Message::DockTabChosen(which)),
                     super::tips::dock_tab(which),
                 ))
-            },
-        );
+            });
         let body =
             column(self.dock_blocks(now, tab).into_iter().map(Element::from)).spacing(theme::S4);
         container(
@@ -458,7 +469,7 @@ impl Hani {
                 )
                 .id(DOCK_PANE)
                 .height(Length::Fill),
-                // The bodies, under both tabs: which part a stroke, a coat,
+                // The bodies, under every tab: which part a stroke, a coat,
                 // a move or a cut goes to is chosen here in every mode.
                 // Shut, it is its heading, with its view buttons on it. See
                 // `docs/WORKSPACES.md`.
@@ -490,10 +501,15 @@ impl Hani {
     /// What is on a tab of the dock in a workspace, in order, BODIES under
     /// them aside.
     pub(super) fn dock_blocks(&self, now: Workspace, tab: DockTab) -> Vec<Block<'_>> {
-        match tab {
-            DockTab::Library => self.library(now),
-            DockTab::Inspector => self.inspector(now).into_iter().map(Block::Panel).collect(),
-        }
+        let panels = match tab {
+            DockTab::Pick => return self.library(now),
+            DockTab::Tool => self.tool_tab(now),
+            // See `app/model_tab.rs`.
+            DockTab::Model => self.model_tab(now),
+            // See `app/scene_tab.rs`.
+            DockTab::Scene => self.scene_tab(),
+        };
+        panels.into_iter().map(Block::Panel).collect()
     }
 
     /// What a workspace offers to pick from.
@@ -515,63 +531,35 @@ impl Hani {
         }
     }
 
-    /// The settings of what is in hand, in sections that fold.
-    fn inspector(&self, now: Workspace) -> Vec<Panel<'_>> {
-        let mut sections: Vec<Panel<'_>> = match now {
+    /// The Tool tab: the settings of what is in hand, in sections that
+    /// fold. Print has no Tool tab (`DockTab::of`), and nothing here.
+    fn tool_tab(&self, now: Workspace) -> Vec<Panel<'_>> {
+        match now {
             // A shape baked into the body is a Sculpt brush, and how it
             // meets the surface is its setting there.
-            Workspace::Sculpt if self.inserting() => vec![
-                self.section(PanelSection::Add, || self.adding_settings()),
-                self.section(PanelSection::Detail, || self.detail_panel()),
-            ],
+            Workspace::Sculpt if self.inserting() => {
+                vec![self.section(PanelSection::Add, || self.adding_settings())]
+            }
             Workspace::Sculpt => vec![
                 self.brush_section(),
                 self.section(PanelSection::Stroke, || self.stroke_panel()),
                 // See `app/radial.rs`.
                 self.section(PanelSection::Symmetry, || self.symmetry_panel()),
                 self.section(PanelSection::Pattern, || self.pattern_panel()),
-                self.section(PanelSection::Form, || self.form_panel()),
-                // See `hollow.rs`.
-                self.section(PanelSection::Extract, || self.extract_panel()),
-                self.section(PanelSection::Workbench, || self.workbench_panel()),
-                // See `references.rs`.
-                self.section(PanelSection::References, || self.references_panel()),
-                self.section(PanelSection::Detail, || self.detail_panel()),
             ],
             Workspace::Transform => vec![
                 self.section(PanelSection::Add, || self.adding_settings()),
-                // See `deform.rs`.
-                self.section(PanelSection::Deform, || self.deform_panel()),
                 // See `revolve.rs`.
                 self.section(PanelSection::Revolve, || self.revolve_panel()),
-                // See `references.rs`.
-                self.section(PanelSection::References, || self.references_panel()),
-                self.section(PanelSection::Detail, || self.detail_panel()),
             ],
             Workspace::Paint => vec![
-                // Which layer a stroke goes to is chosen here. See
-                // `app/layers.rs`.
-                self.layers_block(),
-                // The one-click coats. See `app/coats.rs`.
-                self.coats_block(),
                 self.brush_section(),
                 self.section(PanelSection::Stroke, || self.stroke_panel()),
                 // See `app/radial.rs`.
                 self.section(PanelSection::Symmetry, || self.symmetry_panel()),
             ],
-            Workspace::Print => vec![
-                self.section(PanelSection::Detail, || self.detail_panel()),
-                self.section(PanelSection::Filament, || self.filament_panel()),
-            ],
-        };
-        // The lights, first in every workspace. See `app/lighting.rs`.
-        sections.insert(0, self.lighting_section());
-        // Over them, while a combining folder's chip has asked: the soft
-        // joins of its rows. See `app/booleans.rs`.
-        if let Some(joins) = self.joins_block() {
-            sections.insert(0, joins);
+            Workspace::Print => Vec::new(),
         }
-        sections
     }
 
     /// The BRUSH section: the brush in hand's size, weight and edge, and
@@ -630,7 +618,9 @@ impl Hani {
 
 /// How wide the dock is. The panel it replaced was 258; the inspector's
 /// numbers and the five shapes of a profile were tight in that, seen on
-/// the screen.
+/// the screen. The four tabs fit it with 53.6 to spare: the widest row,
+/// Sculpt's, is 190.4 of the 244 inside the padding, by Inter's advances
+/// at 11 (the arithmetic is in `docs/WORKSPACES.md`, "The tabs").
 pub(super) const DOCK_WIDTH: f32 = 276.0;
 
 #[cfg(test)]
@@ -715,21 +705,21 @@ mod tests {
     fn a_workspace_is_found_as_it_was_left() {
         let mut app = app();
         update(&mut app, Message::Studio(StudioMessage::PresetChosen(4)));
-        update(&mut app, Message::DockTabChosen(DockTab::Inspector));
-        let form = app.expanded[PanelSection::Form as usize];
-        update(&mut app, Message::SectionToggled(PanelSection::Form));
+        update(&mut app, Message::DockTabChosen(DockTab::Model));
+        let form = app.expanded[PanelSection::Reshape as usize];
+        update(&mut app, Message::SectionToggled(PanelSection::Reshape));
         update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
         assert_eq!(app.rail_lit(), Rail::Paint);
         assert_eq!(app.brush.kind, BrushKind::Paint);
-        assert_eq!(app.desk.memory[Workspace::Paint as usize].tab, DockTab::Library);
+        assert_eq!(app.desk.memory[Workspace::Paint as usize].tab, DockTab::Pick);
         update(&mut app, Message::WorkspaceBack);
         assert_eq!(app.desk.now, Workspace::Sculpt);
         assert_eq!(app.rail_lit(), Rail::Brush);
         let now = app.preset_now(String::new());
         let palette = app.studio.presets.palette();
         assert_eq!(Hani::lit(&palette, &now), Some(4), "the brush in hand did not come back");
-        assert_eq!(app.desk.memory[Workspace::Sculpt as usize].tab, DockTab::Inspector);
-        assert_eq!(app.expanded[PanelSection::Form as usize], !form);
+        assert_eq!(app.desk.memory[Workspace::Sculpt as usize].tab, DockTab::Model);
+        assert_eq!(app.expanded[PanelSection::Reshape as usize], !form);
     }
 
     /// Kitbash takes something to add up on the way in and puts it away

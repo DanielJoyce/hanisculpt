@@ -14,9 +14,11 @@
 //! - each row inside a combining folder has a chip with its operation, the
 //!   first one "Base", pressed in turn through add, cut and keep;
 //! - a folder that combines has a second chip, for the soft joins of its
-//!   rows: a number a row, first in the Inspector while it is up;
-//! - in Transform, beside merge, three buttons make the body in hand and
-//!   the one below it a combining folder, the body in hand added, cut or
+//!   rows: a number a row, first on the Model tab (Layers in Paint) while
+//!   it is up;
+//! - in COMBINE, on the Model tab of Sculpt, Transform and Print, three
+//!   buttons make the body in hand and the one below it a combining
+//!   folder, the body in hand added, cut or
 //!   kept, and Bake collapses the folder the body in hand is in.
 //!
 //! On the model the folder's result is drawn in place of its operands, and
@@ -40,7 +42,7 @@ pub enum BooleanMessage {
     /// The slider let go: one undo entry for the whole drag.
     SoftDone,
     /// The soft joins of a combining folder's rows, brought into view in
-    /// the Inspector, or put away.
+    /// the Model tab (Layers in Paint), or put away.
     Joins(NodeId),
     /// A folder combines its children, or stops.
     Combine(NodeId),
@@ -118,16 +120,17 @@ impl Hani {
                 // Pressed with them in view, they are put away. Pressed
                 // with the dock on its other tab, they are brought into
                 // view, which is what a press on the chip is for, and so is
-                // their block when it was left shut (issue 270).
+                // their block when it was left shut (issue 270). They stand
+                // first on the Model tab, which is Layers in Paint.
                 let now = self.desk.now as usize;
                 let joins = PanelSection::Joins as usize;
                 let memory = &mut self.desk.memory[now];
                 let in_view = self.soft_drag.shown == Some(folder)
-                    && memory.tab == DockTab::Inspector
+                    && memory.tab == DockTab::Model
                     && self.expanded[joins];
                 self.soft_drag.shown = (!in_view).then_some(folder);
                 if !in_view {
-                    memory.tab = DockTab::Inspector;
+                    memory.tab = DockTab::Model;
                     self.expanded[joins] = true;
                 }
                 Vec::new()
@@ -363,8 +366,8 @@ impl Hani {
     }
 
     /// The soft joins of the rows of the folder whose chip asked for them:
-    /// a number a row that joins, under the row's name. First in the
-    /// Inspector of every mode while it is up (`app/workspace.rs`), which
+    /// a number a row that joins, under the row's name. First on the Model
+    /// tab of every mode while it is up (`app/model_tab.rs`), which
     /// scrolls and is over the list, so that nothing it does moves the
     /// list. The maintainer, of the line it replaces: "I think it needs a
     /// scrollpane and some other way to handle that setting, maybe a icon
@@ -571,19 +574,19 @@ mod tests {
 
         // Nothing is up, whichever row is in hand: the base, the row that
         // cuts, the folder's own.
-        update(&mut app, Message::DockTabChosen(DockTab::Library));
+        update(&mut app, Message::DockTabChosen(DockTab::Pick));
         for row in [cube, first, cube, first] {
             update(&mut app, Message::BodySelected(row));
             assert!(app.joins_block().is_none(), "choosing a row brought the soft joins up");
-            assert_eq!(tab(&app), DockTab::Library, "choosing a row changed the dock's tab");
+            assert_eq!(tab(&app), DockTab::Pick, "choosing a row changed the dock's tab");
             drop(app.view());
         }
 
-        // The chip brings them up, in the Inspector, and choosing a row
+        // The chip brings them up, on the Model tab, and choosing a row
         // leaves them up.
         update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
         assert_eq!(app.joins_shown(), Some(folder));
-        assert_eq!(tab(&app), DockTab::Inspector);
+        assert_eq!(tab(&app), DockTab::Model);
         for row in [cube, first, cube] {
             update(&mut app, Message::BodySelected(row));
             assert!(app.joins_block().is_some(), "choosing a row put the soft joins away");
@@ -600,9 +603,9 @@ mod tests {
 
         // With the dock on its other tab the chip brings them back into
         // view; pressed with them in view it puts them away.
-        update(&mut app, Message::DockTabChosen(DockTab::Library));
+        update(&mut app, Message::DockTabChosen(DockTab::Pick));
         update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
-        assert_eq!((app.joins_shown(), tab(&app)), (Some(folder), DockTab::Inspector));
+        assert_eq!((app.joins_shown(), tab(&app)), (Some(folder), DockTab::Model));
         update(&mut app, Message::Boolean(BooleanMessage::Joins(folder)));
         assert_eq!(app.joins_shown(), None);
         assert!(app.joins_block().is_none());
@@ -618,10 +621,10 @@ mod tests {
     /// is sent to its head, where they are. Put away, nothing is asked of
     /// the pane.
     ///
-    /// Seen on a screen on 2026-11-30: the dock's two tabs are one pane
-    /// that scrolls, so the Inspector came forward as far down as the
-    /// brushes had been scrolled, and the chip's SOFT JOINS, first in the
-    /// Inspector, was above the pane's top. No test lays the interface out,
+    /// Seen on a screen on 2026-11-30: the dock's tabs are one pane that
+    /// scrolls, so the Inspector (now the Model tab) came forward as far
+    /// down as the brushes had been scrolled, and the chip's SOFT JOINS,
+    /// first on it, was above the pane's top. No test lays the interface out,
     /// so what is held here is that the request to scroll is made.
     #[test]
     fn the_soft_joins_come_up_in_view() {
@@ -632,12 +635,12 @@ mod tests {
         let folder = app.doc.nodes()[0].id;
         let asked =
             |app: &mut Hani, message: BooleanMessage| app.update(Message::Boolean(message)).units();
-        update(&mut app, Message::DockTabChosen(DockTab::Library));
+        update(&mut app, Message::DockTabChosen(DockTab::Pick));
         assert_eq!(asked(&mut app, BooleanMessage::Joins(folder)), 1, "brought up out of view");
         assert_eq!(app.joins_shown(), Some(folder));
         assert_eq!(asked(&mut app, BooleanMessage::Joins(folder)), 0, "put away");
         assert_eq!(app.joins_shown(), None);
-        // From the Inspector itself, scrolled wherever it is.
+        // From the Model tab itself, scrolled wherever it is.
         assert_eq!(asked(&mut app, BooleanMessage::Joins(folder)), 1);
         // And nothing else of the folder's moves the pane.
         assert_eq!(asked(&mut app, BooleanMessage::Soft(folder, 1.0)), 0);

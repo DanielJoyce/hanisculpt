@@ -47,7 +47,7 @@ changes the numbers in the voxels under it:
   Shift, and a pen's button set to *Smooth while held*, smooth just as the
   brush does, at the Smooth brush's strength and the radius of the brush
   in hand.
-- **Smooth** at the foot of DEFORM in Transform smooths the whole body in
+- **Smooth** at the foot of RESHAPE, on the Model tab, smooths the whole body in
   hand once a click, at its *Strength*, less what the mask protects; click
   again for more. A click does to the whole body about what one pass of the
   Smooth brush as it opens (3 mm) does under its middle at the same

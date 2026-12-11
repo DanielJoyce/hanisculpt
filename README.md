@@ -438,21 +438,21 @@ true of it too, and what it adds is this.
   a chip on the folder brings up the soft join of each of its rows, and
   *Bake* collapses the folder into one body, exactly as it was drawn. See
   [`docs/BOOLEANS.md`](docs/BOOLEANS.md).
-- **Shell and extract.** *Shell* in FORM hollows a body to a wall of the
+- **Shell and extract.** *Shell* in HOLLOW AND EXTRACT hollows a body to a wall of the
   thickness asked, its surface the outside of the wall, for a print that
-  uses a fraction of the material. EXTRACT takes the masked part of the
+  uses a fraction of the material. *Extract* takes the masked part of the
   surface and thickens it into a body of its own, a breastplate or a
   pauldron: a thickness, how much of it goes into the body, and an offset
   that lifts it off, as a new part over the body or peeled off it. With
   *Feather by mask* the plate is as thick as the mask is full, tapering to
   nothing where a soft mask fades. See
   [`docs/MODELLING-TOOLS.md`](docs/MODELLING-TOOLS.md).
-- **Deform and revolve.** DEFORM in Transform twists, bends or tapers the
+- **Deform and revolve.** *Deform*, in RESHAPE, twists, bends or tapers the
   active body along X, Y or Z, the surface detail riding along. REVOLVE
   puts an upright axis on the screen; draw a line beside it, either side or
   across, and it is spun round the axis into a new body, a vase from one
   stroke.
-- **Smooth all over.** *Smooth* at the foot of DEFORM smooths the whole body
+- **Smooth all over.** *Smooth* at the foot of RESHAPE smooths the whole body
   in hand once a click at its *Strength*, less what the mask protects, the
   paint kept on; click again for more, and each click is one undo. A click
   at a strength does to the whole body about what a pass of the 3 mm Smooth
@@ -496,6 +496,15 @@ true of it too, and what it adds is this.
   layer, a brush of your own, a map or a paint opens the block it goes
   into. See
   [`docs/WORKSPACES.md`](docs/WORKSPACES.md).
+- **Four tabs in the panel.** The first is what the workspace offers to
+  pick from (Brushes, Parts, Paints or Export); **Tool** the settings of
+  what is in hand; **Model** what is done to the bodies (STRUCTURE,
+  COMBINE, RESHAPE, HOLLOW AND EXTRACT, RESOLUTION, SIZE AND FACING), or
+  **Layers** in Paint; **Scene** the lights, the unpainted material, the
+  reference pictures and what the view draws. Print has no Tool tab. Each
+  workspace goes back to the tab it was left on. SIZE AND FACING turns the
+  model so a chosen face looks another way, as the cube's right click
+  does.
 - **Parting with keys.** The plane cut with **alt** held makes two bodies
   with pegs and sockets that fit, for a model bigger than the bed or one
   that prints better in halves. *Print a fit test…* writes a plate of
@@ -542,7 +551,7 @@ true of it too, and what it adds is this.
   a metal, chrome or a varnish is feathered into other paint, its shine
   fades out with the colour.
 - **Lighting and materials.** *View > Lighting* opens the LIGHTING
-  section at the top of the dock's second tab, in every workspace.
+  section at the top of the dock's Scene tab, in every workspace.
   Presets, one press each: *Studio* (the light the viewport always had,
   with the camera), *Lightbox* (a key, a fill and a rim fixed round the
   model, so turning the view moves the highlights over it), *Overhead*
