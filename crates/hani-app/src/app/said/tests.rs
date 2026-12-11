@@ -6,9 +6,7 @@
 use super::*;
 use crate::app::adding::{AT_ITS_LARGEST, DRAG_FURTHER, ONLY_LOWERS, PLACED, TURNED_ONLY_RAISES};
 use crate::app::maps::{self, MapOf};
-use crate::message::{
-    AddMessage, MeasureMessage, PointerButton, SmoothBodyMessage, StudioMessage,
-};
+use crate::message::{AddMessage, MeasureMessage, PointerButton, SmoothBodyMessage, StudioMessage};
 use hani_core::solid::{BuiltInMap, Form};
 use iced::Vector;
 use proptest::prelude::*;

@@ -98,7 +98,9 @@ fn is_a_press_or_release(message: &Message) -> bool {
     matches!(
         message,
         Message::Pointer(
-            PointerEvent::Pressed { .. } | PointerEvent::Released { .. } | PointerEvent::Touch { .. }
+            PointerEvent::Pressed { .. }
+                | PointerEvent::Released { .. }
+                | PointerEvent::Touch { .. }
         )
     )
 }
