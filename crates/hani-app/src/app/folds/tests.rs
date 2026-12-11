@@ -10,8 +10,8 @@ use super::super::BooleanMessage;
 use super::super::maps::MapName;
 use super::{Block, Hani};
 use crate::message::{
-    DockTab, LayersMessage, MapsMessage, Message, PanelSection, RackMessage, StudioMessage,
-    Workspace,
+    DockTab, LayersMessage, MapsMessage, Message, PanelSection, PointerButton, PointerEvent,
+    RackMessage, StudioMessage, Workspace,
 };
 
 fn app() -> Hani {
@@ -317,6 +317,19 @@ fn a_brush_kept_opens_yours_and_a_key_picks_from_a_shut_group() {
     keep_a_brush(&mut app);
     assert!(open(&app, PanelSection::Yours), "a brush kept left YOURS shut");
 
+    // Kept under the name of one that came with the application, it stays
+    // in that one's group, and YOURS has no row more.
+    shut(&mut app, PanelSection::Yours);
+    let came = super::super::presets::core()[0].name.clone();
+    update(&mut app, Message::Studio(StudioMessage::PresetNamed(came.clone())));
+    update(&mut app, Message::Studio(StudioMessage::PresetSaved));
+    assert!(
+        app.studio.presets.list.iter().any(|kept| kept.name == came),
+        "{came} was not kept: {}",
+        app.status
+    );
+    assert!(!open(&app, PanelSection::Yours), "a brush kept as {came} opened YOURS");
+
     shut(&mut app, PanelSection::SculptBrushes);
     update(&mut app, Message::LibraryKey(2));
     let now = app.preset_now(String::new());
@@ -354,6 +367,137 @@ fn a_paint_put_on_the_rack_opens_the_rack() {
         assert!(!open(&app, PanelSection::Rack), "a paint already on the rack opened RACK");
     }
     assert!(open(&app, PanelSection::Rack), "a paint put on the rack left RACK shut");
+}
+
+/// Choosing another body, or another rack, with more rows than the one in
+/// hand adds no row: LAYERS and RACK stay shut.
+#[test]
+fn choosing_a_longer_list_opens_nothing() {
+    let mut app = app();
+    let first = app.doc.active();
+    update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    let second = app.doc.nodes().iter().map(|node| node.id).find(|id| *id != first).expect("two");
+    update(&mut app, Message::BodySelected(second));
+    update(&mut app, Message::Layers(LayersMessage::Added));
+    update(&mut app, Message::Layers(LayersMessage::Added));
+    update(&mut app, Message::BodySelected(first));
+    let fewer = app.doc.active_volume().layers().len();
+    shut(&mut app, PanelSection::Layers);
+    update(&mut app, Message::BodySelected(second));
+    assert!(app.doc.active_volume().layers().len() > fewer, "the second body has no more layers");
+    assert!(!open(&app, PanelSection::Layers), "choosing a body with more layers opened LAYERS");
+
+    update(&mut app, Message::Rack(RackMessage::New));
+    let one = app.painting.rack.in_hand;
+    update(&mut app, Message::Rack(RackMessage::New));
+    let other = app.painting.rack.in_hand;
+    for at in 0..3 {
+        update(&mut app, Message::Rack(RackMessage::Added(at)));
+    }
+    update(&mut app, Message::Rack(RackMessage::Chosen(one)));
+    let fewer = app.painting.rack.rack().paints.len();
+    shut(&mut app, PanelSection::Rack);
+    update(&mut app, Message::Rack(RackMessage::Chosen(other)));
+    assert_eq!(app.painting.rack.in_hand, other);
+    assert!(app.painting.rack.rack().paints.len() > fewer, "the other rack has no more paints");
+    assert!(!open(&app, PanelSection::Rack), "choosing a rack with more paints opened RACK");
+}
+
+/// The pointer pressed at `from`, moved to `to` and let go, on a view of
+/// 800 by 600.
+fn drag(app: &mut Hani, from: (f32, f32), to: (f32, f32)) {
+    let size = iced::Vector::new(800.0, 600.0);
+    let mut send = |message: Message| {
+        update(app, message);
+        app.handle_moves();
+    };
+    send(Message::Pointer(PointerEvent::Pressed {
+        button: PointerButton::Left,
+        position: iced::Vector::new(from.0, from.1),
+        size,
+    }));
+    for step in 1..=12 {
+        let along = step as f32 / 12.0;
+        let position =
+            iced::Vector::new(from.0 + (to.0 - from.0) * along, from.1 + (to.1 - from.1) * along);
+        send(Message::Pointer(PointerEvent::Moved { position, size }));
+    }
+    send(Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
+}
+
+/// A shape set down in Transform is a body of its own, a row added, and
+/// opens BODIES. In Sculpt it is placed, a folder round the body with the
+/// shape in it until it is joined, and opens nothing, the first shape or
+/// the next, which joins the first as it goes down.
+#[test]
+fn a_shape_set_down_opens_bodies_in_transform_and_not_in_sculpt() {
+    for (now, opens) in [(Workspace::Sculpt, false), (Workspace::Transform, true)] {
+        let mut app = app();
+        update(&mut app, Message::WorkspaceChosen(now));
+        let shapes = Workspace::Transform.palette_places().expect("the Add group").start;
+        update(&mut app, Message::Studio(StudioMessage::PresetChosen(shapes)));
+        assert!(app.inserting(), "no shape in hand in {now:?}");
+        for (from, to) in [((380.0, 290.0), (420.0, 310.0)), ((330.0, 280.0), (360.0, 300.0))] {
+            shut(&mut app, PanelSection::Bodies);
+            let (rows, placed) = (app.doc.node_count(), app.inserts.placed);
+            drag(&mut app, from, to);
+            match now {
+                Workspace::Sculpt => assert!(
+                    app.inserts.placed.is_some() && app.inserts.placed != placed,
+                    "nothing was placed in Sculpt: {}",
+                    app.status
+                ),
+                _ => assert!(app.doc.node_count() > rows, "nothing was set down: {}", app.status),
+            }
+            assert_eq!(open(&app, PanelSection::Bodies), opens, "a shape set down in {now:?}");
+        }
+    }
+}
+
+/// A document put in place of another opens and shuts nothing, whatever
+/// it holds: here a file with more bodies than the document it replaces,
+/// and whose body in hand has the same id as the one before and more
+/// layers.
+#[test]
+fn a_document_put_in_place_of_another_opens_and_shuts_nothing() {
+    let directory = std::env::temp_dir().join(format!("hani-folds-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("three-bodies.hani");
+    let mut saver = app();
+    let first = saver.doc.active();
+    for _ in 0..2 {
+        update(&mut saver, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+    }
+    update(&mut saver, Message::BodySelected(first));
+    update(&mut saver, Message::Layers(LayersMessage::Added));
+    update(&mut saver, Message::Layers(LayersMessage::Added));
+    saver.save_project(&path);
+    assert!(saver.status.starts_with("saved"), "{}", saver.status);
+
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    shut(&mut app, PanelSection::Bodies);
+    shut(&mut app, PanelSection::Layers);
+    let (rows, active, layers) =
+        (app.doc.node_count(), app.doc.active(), app.doc.active_volume().layers().len());
+    update(&mut app, Message::OpenChosen(Some(path.clone())));
+    assert!(app.status.starts_with("opened"), "{}", app.status);
+    assert!(app.doc.node_count() > rows, "the file has no more bodies");
+    assert_eq!(app.doc.active(), active, "the body in hand is not the same id");
+    assert!(app.doc.active_volume().layers().len() > layers, "the file has no more layers");
+    assert_eq!(
+        (open(&app, PanelSection::Bodies), open(&app, PanelSection::Layers)),
+        (false, false),
+        "BODIES and LAYERS after a file opened over a smaller document"
+    );
+
+    // And open, they stay open over a new sculpt with fewer.
+    update(&mut app, Message::SectionToggled(PanelSection::Bodies));
+    update(&mut app, Message::ResetSphere);
+    assert!(app.doc.node_count() < rows + 2, "{}", app.status);
+    assert!(open(&app, PanelSection::Bodies), "a new sculpt shut BODIES");
+    std::fs::remove_dir_all(&directory).ok();
 }
 
 /// The chip of a folder that combines brings its soft joins into view,

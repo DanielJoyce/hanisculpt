@@ -2334,16 +2334,30 @@ impl Hani {
         extra: Option<Element<'a, Message>>,
         body: impl FnOnce() -> Element<'a, Message>,
     ) -> super::folds::Panel<'a> {
-        // The heading says what the section is for on hover. See
-        // `app/help.rs`. The hover line is on the heading alone, so that
-        // what is beside it, BODIES' view buttons for one, says its own.
+        self.fold(which, extra, None, body)
+    }
+
+    /// [`Self::section_with`] with buttons of their own after what is
+    /// beside the heading, outside its hover line, so that each says what
+    /// it does on hover and not what the section is for: BODIES' view
+    /// buttons.
+    pub(super) fn fold<'a>(
+        &'a self,
+        which: PanelSection,
+        extra: Option<Element<'a, Message>>,
+        buttons: Option<Element<'a, Message>>,
+        body: impl FnOnce() -> Element<'a, Message>,
+    ) -> super::folds::Panel<'a> {
+        // The heading says what the section is for on hover, over the
+        // heading and what is beside it, the brush's name or the folder's.
+        // See `app/help.rs`.
         let open = self.expanded[which as usize];
         let mut heading: Element<'a, Message> = crate::ui::tip(
-            crate::ui::heading(which.title(), open, Message::SectionToggled(which), None),
+            crate::ui::heading(which.title(), open, Message::SectionToggled(which), extra),
             super::help::section_tip(which),
         );
-        if let Some(extra) = extra {
-            heading = row![heading, extra].align_y(Alignment::Center).spacing(theme::S2).into();
+        if let Some(buttons) = buttons {
+            heading = row![heading, buttons].align_y(Alignment::Center).spacing(theme::S2).into();
         }
         let element =
             if open { column![heading, body()].spacing(theme::S2).into() } else { heading };

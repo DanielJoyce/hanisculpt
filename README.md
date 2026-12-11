@@ -493,7 +493,8 @@ true of it too, and what it adds is this.
   rack, the export blocks, LAYERS, COATS and the bodies list each have a
   heading that shuts them to one line, as the settings do, and each
   workspace remembers which are open for the session. Adding a body, a
-  layer, a brush, a map or a paint opens the block it goes into. See
+  layer, a brush of your own, a map or a paint opens the block it goes
+  into. See
   [`docs/WORKSPACES.md`](docs/WORKSPACES.md).
 - **Parting with keys.** The plane cut with **alt** held makes two bodies
   with pegs and sockets that fit, for a model bigger than the bed or one

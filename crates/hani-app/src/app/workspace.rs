@@ -477,13 +477,14 @@ impl Hani {
     /// folds, beside it the SOLO badge and the view buttons, and the list.
     /// The badge and the buttons are there with the list shut.
     pub(super) fn bodies_block(&self) -> Panel<'_> {
-        let mut beside = row![].spacing(theme::S2).align_y(iced::Alignment::Center);
-        if let Some(badge) = self.solo_badge(PanelSection::Bodies) {
-            beside = beside.push(badge);
-        }
-        // Explode and Solo active, in every mode. See `app/explode.rs`.
-        beside = beside.push(self.hierarchy_view_buttons());
-        self.section_with(PanelSection::Bodies, Some(beside.into()), || self.bodies_panel())
+        // Explode and Solo active, in every mode, on the heading so that
+        // they are there with the list shut. See `app/explode.rs`.
+        self.fold(
+            PanelSection::Bodies,
+            self.solo_badge(PanelSection::Bodies),
+            Some(self.hierarchy_view_buttons()),
+            || self.bodies_panel(),
+        )
     }
 
     /// What is on a tab of the dock in a workspace, in order, BODIES under

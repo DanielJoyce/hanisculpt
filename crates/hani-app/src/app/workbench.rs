@@ -193,6 +193,7 @@ impl Hani {
 
     /// What every swap of the document owes the rest of the application.
     fn swapped(&mut self) {
+        self.document_replaced();
         // What was in hand that names a body or a point of the other
         // document.
         self.inserts.put_away();

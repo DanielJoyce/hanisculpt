@@ -716,6 +716,10 @@ pub struct Hani {
     /// `PanelSection::ALL` order. Each workspace keeps its own
     /// (`app/workspace.rs`); none is kept in a file. See `app/folds.rs`.
     expanded: [bool; PanelSection::ALL.len()],
+    /// How many times the whole document has been put in place of another:
+    /// a new sculpt, a file opened, a model imported, the workbench up or
+    /// put away. A message that does it opens no panel. See `app/folds.rs`.
+    documents: u64,
     /// Whether the stats readout over the viewport is showing.
     ///
     /// Closed to begin with: it is seven lines of monospace across the corner
@@ -2401,6 +2405,7 @@ impl Hani {
             history_stats: HistoryStats::default(),
             status: String::new(),
             expanded: PanelSection::ALL.map(PanelSection::open_by_default),
+            documents: 0,
             stats_open: false,
             overlay: hani_gpu::OverlayBatch::default(),
             hover: None,

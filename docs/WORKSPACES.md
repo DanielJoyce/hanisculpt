@@ -746,9 +746,19 @@ what road it asks for its size, and whether it follows the interface's):
 `app/folds.rs`. The first rule of the proposal on issue 270: every block
 of the dock is a panel with a heading that folds, drawn by
 `Hani::section_with` as the Inspector's sections were, and each workspace
-remembers which are open. Nothing moved: each control is on the tab, in
-the panel and in the order it was, and the headings keep the names the
-blocks had; the later pieces of the issue move and rename them.
+remembers which are open. No control changed its tab or its panel, and
+each is in the order it was, but for BODIES' three view buttons, which
+were above the list and are on its heading. Some headings are new or
+changed; the later pieces of the issue move and rename more:
+
+- RACK, PAINT IN HAND, FILES and WITH THE PAINT had no heading.
+- Sculpt's group *Add, baked in* is ADD BAKED IN, and Transform's *Add*
+  is SHAPES AND CABLES.
+- *A displacement map*, a label over the maps, is DISPLACEMENT MAPS.
+- *Sculpt*, *Lines and stamps*, *Yours*, *A copy of a body* and *Parting
+  keys* were small labels and are headings in capitals.
+- LAYERS and SOFT JOINS were headings that did not fold, and COATS had a
+  fold of its own.
 
 | Workspace | Library | Inspector |
 |---|---|---|
@@ -763,7 +773,7 @@ while there is a brush of the user's to put in it (in Transform, one that
 adds), and A COPY OF A BODY while the document has a body. The two in
 italics are controls no panel holds yet; MANAGE takes them in a later
 piece. The palette at the pointer does not fold, and its groups keep
-their headings there ("Add" where the dock says SHAPES AND CABLES).
+their old names there ("Add" where the dock says SHAPES AND CABLES).
 
 - **What starts open.** Everything that was drawn open before is open
   the first time; FORM, EXTRACT, REFERENCES, DETAIL, FILAMENT and LIGHTING
@@ -789,7 +799,20 @@ their headings there ("Add" where the dock says SHAPES AND CABLES).
   counted, not wired into each control: the rows of those five lists are
   counted before a message and after it (`Hani::rows`), and a list that
   grew, the same list (the same body's layers, the same rack), opens its
-  panel. The frame and the pointer's moves are not counted.
+  panel. The frame and the pointer's moves are not counted. A brush kept
+  under the name of one that came with the application goes into that
+  one's group and opens nothing. A shape set down in Sculpt is placed, a
+  folder round the body with the shape in it until it is joined
+  (`app/placed.rs`): those rows are left out of the count, or every press
+  with such a brush would open BODIES. A document put in place of another
+  (a new sculpt, a file opened or recovered, an import, the workbench up
+  or put away) opens and shuts nothing: what it holds was not added, and
+  its ids start again, so its rows cannot be set against the last one's
+  (`Hani::documents`).
+- **The joins chip does more than it did.** Pressed, it opens SOFT JOINS
+  if it was shut, and counts the joins as in view only while that panel
+  is open: the chip's point is to put the joins in front of you. It is the
+  one control that changed what it does.
 - **Where the rack's find is.** The one search in the dock, the rack's
   index of paints, is inside RACK, so what it finds is under the field it
   was typed in. The proposal's FIND PAINTS panel is a later piece.
@@ -812,4 +835,7 @@ somewhere; the property `each_workspace_keeps_its_own_open_panels` presses
 headings drawn on whatever tab of whatever workspace and holds what every
 workspace draws to a model of each workspace's own; `a_shut_panel_draws_its_heading_alone`
 holds that a shut panel does not build what it holds; and one test a list
-for the rule above, with choosing a body and a key on a shut SCULPT.
+for the rule above, with choosing a body and a key on a shut SCULPT;
+`choosing_a_longer_list_opens_nothing`, `a_shape_set_down_opens_bodies_in_transform_and_not_in_sculpt`
+and `a_document_put_in_place_of_another_opens_and_shuts_nothing` for
+what it leaves out.

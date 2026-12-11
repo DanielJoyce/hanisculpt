@@ -19,7 +19,13 @@
 //! paint put on the rack: each opens BODIES, LAYERS, YOURS, DISPLACEMENT
 //! MAPS or RACK, whichever control or key it came from. Choosing a row
 //! does not: a body is chosen by every press on the model, and BODIES
-//! would never stay shut. The folder's joins chip, whose point is to put
+//! would never stay shut. For the same reason a shape set down in Sculpt,
+//! which is a folder and the shape until it is joined into the body, opens
+//! nothing: every press with such a brush would open BODIES again. A
+//! document put in place of another (a new sculpt, a file opened, an
+//! import, the workbench) opens nothing and shuts nothing: what it holds
+//! was not added by the user, and its ids start again, so its rows cannot
+//! be set against the old one's. The folder's joins chip, whose point is to put
 //! SOFT JOINS in front of the user, opens it if it was shut
 //! (`booleans.rs`). The one find in the dock, the rack's, is inside
 //! RACK, so its matches are under the field that was typed in.
@@ -75,6 +81,11 @@ impl<'a> From<Block<'a>> for Element<'a, Message> {
 /// before a message and after it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Rows {
+    /// Which document the rows are of (`Hani::documents`): a message that
+    /// puts another in its place opens nothing.
+    document: u64,
+    /// The document's rows, but for those a shape placed in Sculpt is
+    /// holding until it is joined.
     bodies: usize,
     /// The active body's layers, with which body that is: a layer count
     /// that changes with the body chosen is not a layer added.
@@ -99,8 +110,18 @@ impl Hani {
             .filter(|held| !came.iter().any(|core| core.name == held.name))
             .count();
         let rack = &self.painting.rack;
+        // A shape set down in Sculpt is a folder round the body it was set
+        // down on, with the shape in it, until it is joined (`app/placed.rs`):
+        // two rows that are the shape on its way into the body, not rows the
+        // user added to the list. The folder and all in it but the one body.
+        let placed = self
+            .inserts
+            .placed
+            .and_then(|folder| self.doc.subtree_of(folder))
+            .map_or(0, |rows| rows.len().saturating_sub(1));
         Rows {
-            bodies: self.doc.node_count(),
+            document: self.documents,
+            bodies: self.doc.node_count().saturating_sub(placed),
             layers: (self.doc.active(), self.doc.active_volume().layers().len()),
             own,
             maps: self.inserts.maps.len(),
@@ -112,6 +133,11 @@ impl Hani {
     /// `before`.
     pub(super) fn open_where_rows_were_added(&mut self, before: Rows) {
         let now = self.rows();
+        // Another document is not rows added to this one: the panels stay
+        // as they were left, whatever it holds.
+        if now.document != before.document {
+            return;
+        }
         for (added, which) in [
             (now.bodies > before.bodies, PanelSection::Bodies),
             (grew(before.layers, now.layers), PanelSection::Layers),
@@ -123,6 +149,13 @@ impl Hani {
                 self.expanded[which as usize] = true;
             }
         }
+    }
+}
+
+impl Hani {
+    /// The whole document has just been put in place of another.
+    pub(super) fn document_replaced(&mut self) {
+        self.documents = self.documents.wrapping_add(1);
     }
 }
 
