@@ -32,7 +32,7 @@ use hani_core::solid::End;
 use super::adding::{Insert, LIFT_RANGE, MOST_BLEND, SAG_RANGE, SOFT_JOIN_TIP};
 use super::folds::Panel;
 use super::{Hani, Tool};
-use crate::message::{AddMessage, Message, PanelSection};
+use crate::message::{AddMessage, Message, PanelSection, Workspace};
 use crate::theme;
 
 impl Hani {
@@ -43,6 +43,14 @@ impl Hani {
     /// held and is not this.
     pub(super) fn holding_a_part(&self) -> bool {
         self.inserting() && self.tool == Tool::Sculpt
+    }
+
+    /// Whether nothing in hand reads the brush's strength, so that the U
+    /// drag has nothing to move and the Space card nothing to offer: a part
+    /// in hand, or anything in Transform, whose Place, gizmo and Measure
+    /// read none (issue 333). The S drag is not this: a part has a size.
+    pub(super) fn weightless(&self) -> bool {
+        self.holding_a_part() || self.desk.now == Workspace::Transform
     }
 
     /// PLACE, and MODELS while the part is an insert brush's: on the Tool

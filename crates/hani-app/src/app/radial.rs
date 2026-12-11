@@ -66,6 +66,20 @@ impl Hani {
         let settings = self.symmetry_settings();
         let copies = settings.radial();
         let axis = settings.radial_axis();
+        // In Transform there is no stroke: what the mirrors and the copies
+        // repeat is a part set down.
+        let transforming = self.desk.now == crate::message::Workspace::Transform;
+        let (mirror_tip, copies_tip) = if transforming {
+            (
+                "Mirror every part set down across this plane",
+                "Copies of every part set down turned evenly round the axis; 1 is off",
+            )
+        } else {
+            (
+                "Mirror every stroke across this plane",
+                "Copies of every stroke turned evenly round the axis; 1 is off",
+            )
+        };
         let planes = MirrorAxis::ALL.into_iter().fold(
             row![text("Mirror").size(theme::LABEL_SIZE).color(theme::TEXT_DIM)]
                 .spacing(theme::S1)
@@ -77,7 +91,7 @@ impl Hani {
                         .padding(theme::PAD_BUTTON)
                         .style(style)
                         .on_press(Message::SymmetryAxisToggled(plane)),
-                    "Mirror every stroke across this plane",
+                    mirror_tip,
                 ))
             },
         );
@@ -94,7 +108,7 @@ impl Hani {
             .step(1.0)
             .shown(if copies == 1 { "off".to_string() } else { copies.to_string() })
             .on_release(Message::Radial(RadialMessage::CopiesDone))
-            .tip("Copies of every stroke turned evenly round the axis; 1 is off"),
+            .tip(copies_tip),
             row![
                 text("Round").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
                 crate::ui::segmented_tips(

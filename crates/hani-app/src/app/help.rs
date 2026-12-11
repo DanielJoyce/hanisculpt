@@ -320,7 +320,7 @@ pub(super) fn section_tip(which: PanelSection) -> &'static str {
     match which {
         PanelSection::Bodies => "Every body in the document: pick, hide, group and arrange them",
         PanelSection::Workbench => "Try a brush on a ball or a copy, away from the model",
-        PanelSection::Place => "How the part in hand goes on: its turn, its join, how far off",
+        PanelSection::Place => "The part in hand: keep or revert its changes, and how it goes on",
         PanelSection::Models => "The models of the brush in hand, to set down one of",
         PanelSection::Size => "How big the tool in hand is, and how strongly it works",
         PanelSection::Falloff => "How the tool's edge falls away from its middle",

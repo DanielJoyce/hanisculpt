@@ -186,7 +186,8 @@ Rest the pointer on a button to see what it does.
   away and the brush you had comes back as it was. The size is shared
   with the part. A part goes on whole, with no strength and no falloff:
   in Sculpt the two are greyed while it is in hand, and dragging with
-  **U** held does nothing; in Transform they are not shown.
+  **U** held does nothing. In Transform nothing reads a strength: the two
+  are not shown, whatever is in hand, and **U** does nothing there.
 
 ## Bodies
 

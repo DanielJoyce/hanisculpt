@@ -3313,9 +3313,10 @@ impl Hani {
                 // Nothing to anchor the gesture to until the pointer has been
                 // seen; and a gesture already running must not restart, or
                 // holding the key through a drag would reset it every event.
-                // A part in hand has no strength, and U does nothing over it
-                // (issue 333); S still sizes it.
-                let weightless = matches!(what, SizingTarget::Strength) && self.holding_a_part();
+                // A part in hand has no strength, nor has anything in
+                // Transform, and U does nothing there (issue 333); S still
+                // sizes. See `Hani::weightless`.
+                let weightless = matches!(what, SizingTarget::Strength) && self.weightless();
                 if self.sizing.is_none()
                     && !weightless
                     && let Some(from_pixel) = self.cursor

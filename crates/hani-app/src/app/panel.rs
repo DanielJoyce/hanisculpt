@@ -1802,11 +1802,14 @@ impl Hani {
     }
 
     /// Whether the Space card offers a strength (or opacity) and a falloff:
-    /// not with Place in hand in Transform, as the bar has neither then
-    /// (issue 333). In Sculpt with a part in hand they are offered greyed,
-    /// as on the bar (`Hani::weight_greyed`).
+    /// not in Transform, whatever is lit there, as Place, the gizmo and
+    /// Measure read neither (issue 333, and the card under the gizmo of
+    /// issue 350). It was keyed on Place being lit, and Measure taken up
+    /// over a part lights Measure and leaves the part in hand, which put
+    /// both back. In Sculpt with a part in hand they are offered greyed, as
+    /// on the bar (`Hani::weight_greyed`).
     pub(super) fn card_weighs(&self) -> bool {
-        self.rail_lit() != crate::message::Rail::Place
+        self.desk.now != crate::message::Workspace::Transform
     }
 
     /// The current tool's own controls, at the cursor.
@@ -1852,9 +1855,9 @@ impl Hani {
         // opacity. A menu that listed a strength under PAINT contradicted
         // the panel beside it.
         //
-        // With Place in hand in Transform the bar has no strength and no
-        // falloff, and neither has this card; in Sculpt, with a part in
-        // hand, both are greyed here as there (issue 333).
+        // In Transform this card has no strength and no falloff, whatever
+        // is lit; in Sculpt, with a part in hand, both are greyed here as on
+        // the bar (issue 333).
         let weighs = self.card_weighs();
         if self.brush.kind == BrushKind::Paint && self.tool != Tool::Mask {
             body = body.push(self.colour_picker(false));

@@ -1095,7 +1095,8 @@ with one in hand.
   is **A REVOLVED PROFILE**, the last group of Transform's Parts tab.
 - **SYMMETRY** is on Transform's Tool tab whatever is in hand, last. The
   mirror planes and the radial copies are a body's own, and Transform
-  moves bodies.
+  moves bodies. In Transform their tooltips say they repeat a part set
+  down, which is what they repeat there, and not a stroke.
 - **What starts open.** PLACE, MODELS and A REVOLVED PROFILE start open,
   as ADD and REVOLVE did.
 
@@ -1104,11 +1105,30 @@ with one in hand.
 A part is set down whole, and reads neither the brush's strength nor its
 falloff. In Sculpt with a part in hand, Strength and the falloff's five
 shapes are drawn greyed on the bar over the view and on the Space card,
-and take no press; dragging with **U** held moves nothing, and **U** held
-as a part is taken up goes on moving nothing (`Hani::holding_a_part` in
-`app.rs` and `app/input.rs`). The size stays live: it is the part's
-size. In Transform with Place in hand neither is on the bar or on the
-Space card. A greyed number is its label in the muted colour, its value
+and take no press. The size stays live: it is the part's size.
+
+In Transform nothing reads a strength: not Place, not the gizmo, not
+Measure. Neither the strength nor the falloff is on the bar or on the
+Space card there, whatever is lit (`Hani::card_weighs`, keyed on the
+workspace). It was keyed on Place being lit, and Measure taken up over a
+part lights Measure and leaves the part in hand, so the card had both
+back, greyed (the review of pull request 349). Keyed on the workspace it
+also takes them off the card under the gizmo and under Measure with
+nothing in hand, where they were live: half of the second item of issue
+350.
+
+**U** moves no strength with a part in hand or in Transform
+(`Hani::weightless`). It does not start there (the guard on
+`SizingStarted` in `app.rs`), and a U drag already under way moves
+nothing while either holds (the guard in `apply_sizing`, `app/input.rs`):
+a part taken up with U held, or Transform chosen with it held. Under the
+gizmo and under Measure it changed the Sculpt brush's strength out of
+sight, as it did on main. While it moves nothing the drag is anchored
+afresh at each move, so that with the part put away it goes on from
+where the pointer is: counted from where U went down, the first move
+after the part moved the strength by all the travel made with the part
+in hand, 0.144 in one move in the review's probe. **S** is not this: a
+part has a size. A greyed number is its label in the muted colour, its value
 with no field to type in, and a rail in place of the slider
 (`crate::ui::Number::greyed`); greyed shapes are buttons with no press,
 the chosen one a dimmed accent (`crate::ui::segmented_greyed`,
@@ -1116,7 +1136,8 @@ the chosen one a dimmed accent (`crate::ui::segmented_greyed`,
 press looks live. The pattern stays live, as it did.
 
 Not done: the gizmo's snap has no control of its own. The Space card in Transform with the gizmo in
-hand still offers a radius and a pattern that the gizmo does not read.
+hand still offers a radius and a pattern that the gizmo does not read,
+and **S** under the gizmo still sizes the brush (issue 350).
 `BrushStrengthChanged` and `FalloffChanged` are still taken with a part
 in hand: no control sends them, and the tests of pull request 331 that
 send them say so. No test presses a greyed control: there is no
@@ -1135,8 +1156,11 @@ of an insert brush; `soft_join_and_held_off_are_place_s_alone` holds the
 two numbers to any part but a map and the bar to the name and the mirror
 planes; `strength_and_falloff_are_greyed_over_a_part_in_sculpt`,
 `the_u_drag_does_nothing_over_a_part` (by the key's message and the
-pointer's moves) and `a_part_taken_up_under_the_u_drag_is_not_weighed`
-are issue 333's. `the_tool_tab_follows_what_is_in_hand` has Transform's
+pointer's moves), `a_part_taken_up_under_the_u_drag_is_not_weighed`,
+`a_part_put_away_under_the_u_drag_goes_on_from_where_it_was`,
+`the_space_card_has_no_strength_in_transform` and
+`the_u_drag_moves_no_strength_in_transform` (Place, Measure over a part,
+Measure, the gizmo, and Transform chosen with U held) are issue 333's. `the_tool_tab_follows_what_is_in_hand` has Transform's
 rows (the gizmo, the revolve's axis, each sort of part) and the
 proptest of `each_workspace_keeps_its_own_open_panels` takes up brushes
 and parts by the library's keys as well as tools off the rail.
