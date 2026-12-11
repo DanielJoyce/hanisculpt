@@ -14,7 +14,10 @@
 //! The two choices are held for the session and **not kept in a file**.
 //! They start the same, Top to Top, so that *Turn* starts greyed: a turn
 //! clears the undo history (turning back is its undo), and a press that
-//! had not been chosen should not do that.
+//! had not been chosen should not do that. A choice once turned is spent,
+//! and *Turn* is greyed again until either list changes: the cube's card
+//! is gone once a face is chosen on it, and a second press would turn the
+//! model on from where the first left it and clear the undo again.
 
 use hani_core::Facing;
 use iced::widget::{pick_list, row, space, text};
@@ -24,16 +27,29 @@ use super::Hani;
 use crate::message::{FacingMessage, Message};
 use crate::theme;
 
-/// The face chosen, and the way it is to look.
+/// The face chosen, the way it is to look, and whether that choice has
+/// been turned already.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FacingChoice {
     pub from: Facing,
     pub to: Facing,
+    /// The choice was turned, and neither list has changed since: *Turn*
+    /// is greyed and refused, as the cube's card is gone once a face is
+    /// chosen on it. A second press would turn the model again, from where
+    /// the first left it, and clear the undo again.
+    pub spent: bool,
+}
+
+impl FacingChoice {
+    /// Whether *Turn* would turn anything.
+    fn turns(self) -> bool {
+        self.from != self.to && !self.spent
+    }
 }
 
 impl Default for FacingChoice {
     fn default() -> Self {
-        Self { from: Facing::Up, to: Facing::Up }
+        Self { from: Facing::Up, to: Facing::Up, spent: false }
     }
 }
 
@@ -49,20 +65,32 @@ impl std::fmt::Display for Face {
 
 impl Hani {
     pub(super) fn facing_changed(&mut self, message: FacingMessage) {
+        let choice = &mut self.facing;
         match message {
-            FacingMessage::From(face) => self.facing.from = face,
-            FacingMessage::To(face) => self.facing.to = face,
+            FacingMessage::From(face) if face != choice.from => {
+                choice.from = face;
+                choice.spent = false;
+            }
+            FacingMessage::To(face) if face != choice.to => {
+                choice.to = face;
+                choice.spent = false;
+            }
+            FacingMessage::From(_) | FacingMessage::To(_) => {}
             FacingMessage::Turned => {
-                let FacingChoice { from, to } = self.facing;
+                if !choice.turns() {
+                    return;
+                }
+                choice.spent = true;
+                let FacingChoice { from, to, .. } = *choice;
                 self.orient(hani_core::AxisRotation::taking(from, to));
             }
         }
     }
 
     /// The facing's line: the face, where it is to look, and *Turn*,
-    /// greyed while they are the same.
+    /// greyed while they are the same or that choice has been turned.
     pub(super) fn facing_row(&self) -> Element<'_, Message> {
-        let FacingChoice { from, to } = self.facing;
+        let FacingChoice { from, to, .. } = self.facing;
         let faces = Facing::ALL.map(Face);
         row![
             text("Face").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
@@ -85,7 +113,7 @@ impl Hani {
             crate::ui::tip(
                 crate::ui::button_secondary(
                     "Turn",
-                    (from != to).then_some(Message::Facing(FacingMessage::Turned)),
+                    self.facing.turns().then_some(Message::Facing(FacingMessage::Turned)),
                 ),
                 "Turn the whole model; turning it back is the undo",
             ),
@@ -159,6 +187,46 @@ mod tests {
                 "{now:?}: turning back did not return the model"
             );
         }
+    }
+
+    /// A choice turned once is spent, as the cube's card is gone once a
+    /// face is chosen on it: Turn pressed again leaves the model, the undo
+    /// history and the saved mark as they were. A list changed makes it
+    /// live again, and it turns.
+    #[test]
+    fn a_turn_is_spent_until_the_choice_changes() {
+        let mut app = lopsided();
+        update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Transform));
+        let ball = app.doc.nodes()[0].id;
+        face(&mut app, Facing::Up, Facing::Front);
+        assert!(app.doc.active_volume().sample_world(IN_FRONT) < 0.0, "the first turn missed");
+        // Something to undo after the turn, which a second turn would clear.
+        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        update(&mut app, Message::BodySelected(ball));
+        assert!(app.history.can_undo(), "the fixture left nothing to undo");
+        app.unsaved = false;
+        let in_front = app.doc.active_volume().sample_world(IN_FRONT);
+        let above = app.doc.active_volume().sample_world(ABOVE);
+
+        assert!(!app.facing.turns(), "Turn is live after its turn");
+        update(&mut app, Message::Facing(FacingMessage::Turned));
+        assert_eq!(app.doc.active_volume().sample_world(IN_FRONT), in_front, "turned twice");
+        assert_eq!(app.doc.active_volume().sample_world(ABOVE), above, "turned twice");
+        assert!(app.history.can_undo(), "a spent Turn cleared the history");
+        assert!(!app.unsaved, "a spent Turn marked the document dirty");
+
+        // The same face chosen again changes nothing, and Turn stays spent.
+        update(&mut app, Message::Facing(FacingMessage::To(Facing::Front)));
+        assert!(!app.facing.turns(), "choosing the same face made Turn live");
+
+        update(&mut app, Message::Facing(FacingMessage::To(Facing::Back)));
+        assert!(app.facing.turns(), "a new choice left Turn greyed");
+        update(&mut app, Message::Facing(FacingMessage::Turned));
+        assert!(
+            app.doc.active_volume().sample_world(IN_FRONT) >= 0.0,
+            "a new choice did not turn the model"
+        );
+        assert!(!app.history.can_undo(), "the new turn left the history");
     }
 
     /// The choices start the same, so *Turn* starts greyed; and pressed

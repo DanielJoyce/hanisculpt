@@ -119,12 +119,13 @@ automatically is not built yet.
 ## See it in action
 
 <p align="center">
-  <img alt="Transform: a vase drawn as one line beside the revolve axis and spun round it, then bent 45 degrees with the DEFORM block's Bend, the DEFORM and REVOLVE blocks open on the right" src="docs/images/hani-modelling.jpg" width="820">
+  <img alt="Transform: a vase drawn as one line beside the revolve axis and spun round it, then bent 45 degrees with Deform's Bend, in a picture taken before the panel had its four tabs" src="docs/images/hani-modelling.jpg" width="820">
 </p>
 
 A line drawn beside an axis, spun into a vase with *Revolve*, then bent 45
-degrees with *Deform*. Both are in Transform, with *Shell* and *Extract* in
-Sculpt; see [`docs/MODELLING-TOOLS.md`](docs/MODELLING-TOOLS.md).
+degrees with *Deform*. Revolve is on the Tool tab of Transform; Deform is in
+RESHAPE, and *Shell* and *Extract* in HOLLOW AND EXTRACT, on the Model tab;
+see [`docs/MODELLING-TOOLS.md`](docs/MODELLING-TOOLS.md).
 
 <p align="center">
   <img alt="Paint: the vase given a brown base coat in one press, then three yellow bands painted round it with the loaded brush, the rack of paints on the right" src="docs/images/hani-paint.jpg" width="820">
@@ -438,8 +439,8 @@ true of it too, and what it adds is this.
   a chip on the folder brings up the soft join of each of its rows, and
   *Bake* collapses the folder into one body, exactly as it was drawn. See
   [`docs/BOOLEANS.md`](docs/BOOLEANS.md).
-- **Shell and extract.** *Shell* in HOLLOW AND EXTRACT hollows a body to a wall of the
-  thickness asked, its surface the outside of the wall, for a print that
+- **Shell and extract.** *Shell* in HOLLOW AND EXTRACT hollows a body to a
+  wall of the thickness asked, its surface the outside of the wall, for a print that
   uses a fraction of the material. *Extract* takes the masked part of the
   surface and thickens it into a body of its own, a breastplate or a
   pauldron: a thickness, how much of it goes into the body, and an offset
@@ -459,8 +460,8 @@ true of it too, and what it adds is this.
   brush at that strength does under its middle, the brush's own smoothing
   laid everywhere at once, worked out off the window's thread
   (`app/smooth_body.rs`, `brush/reach/press.rs`).
-- **Reference pictures and a floor.** REFERENCES in Sculpt and Transform
-  puts a PNG or JPEG on the front, side or top plane, sized to the model
+- **Reference pictures and a floor.** REFERENCES, on the Scene tab of
+  every workspace, puts a PNG or JPEG on the front, side or top plane, sized to the model
   and standing behind it; opacity, width, position and a mirror flip are
   set there. The model is always drawn over the pictures. *Floor* draws a
   grid under the model. Both are saved in the `.hani` file, the pictures as
@@ -559,7 +560,7 @@ true of it too, and what it adds is this.
   alone). Up to four lights, each on or off, with the camera or fixed,
   its direction as degrees round and up, its strength, colour and shape;
   the global light's sky, ground and strength. The unpainted surface of
-  every body is *Clay* (the default), *Polystyrene* or *Resin* in a colour
+  every body, chosen in UNPAINTED MATERIAL beside it, is *Clay* (the default), *Polystyrene* or *Resin* in a colour
   you set, *Green stuff* or *Pewter*. *Reset* puts back Studio and the
   clay. Kept in `lighting.conf`; the help page *Lighting* says what each
   is for.
@@ -878,7 +879,7 @@ Resolution is uniform and fixed, which is what keeps the sculpt loop's cost
 predictable. Getting finer detail means resampling the whole field onto a finer
 lattice — a deliberate button rather than something a brush does.
 
-The **finer** and **coarser** buttons halve and double the voxel size, down to
+The **finer** and **coarser** buttons, in RESOLUTION on the Model tab, halve and double the voxel size, down to
 0.03 mm. The GPU mesh pool holds 11 million vertices and grows across up to
 eight buffer pairs as needed, because `wgpu`'s default `max_buffer_size` caps a
 single buffer at 256 MiB; the binding limit is now system RAM rather than the

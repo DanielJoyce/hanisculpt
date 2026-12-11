@@ -41,8 +41,9 @@ Settings):
   now in Sculpt and Print as well), RESHAPE (FORM's bulk and gain, and
   Deform), HOLLOW AND EXTRACT (Shell and Extract), RESOLUTION (the voxel)
   and SIZE AND FACING (the print size, and a new *Face ... to ... Turn*
-  that turns the model as the cube's right click does). WORKBENCH is on
-  Sculpt's. In Paint this tab is **Layers**, with LAYERS and COATS.
+  that turns the model as the cube's right click does). STRUCTURE is in
+  Transform and Print, RESHAPE in Sculpt and Transform, and WORKBENCH in
+  Sculpt alone. In Paint this tab is **Layers**, with LAYERS and COATS.
 - **Scene**, the same in every workspace: LIGHTING, UNPAINTED MATERIAL
   (the material, out of LIGHTING), REFERENCES (now in Paint and Print
   too) and DISPLAY, which has the View menu's switches for paint,

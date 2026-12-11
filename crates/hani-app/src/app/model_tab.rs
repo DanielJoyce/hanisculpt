@@ -209,13 +209,13 @@ mod tests {
         }
     }
 
-    /// STRUCTURE's new buttons send what their keys send, and do what the
-    /// keys do: Group then Ungroup leaves the bodies as they were, and
-    /// Show all turns every eye on. Driven in Print, where the keys for
-    /// grouping are not let through (`Workspace::allows`) and the buttons
-    /// are the only way.
+    /// The messages STRUCTURE's Group, Ungroup and Show all send act in
+    /// Print, where the keys for grouping are not let through
+    /// (`Workspace::allows`): Group then Ungroup leaves the bodies as they
+    /// were, and Show all turns every eye on. The messages are sent
+    /// directly; that the buttons send them is not pressed here.
     #[test]
-    fn structures_buttons_group_ungroup_and_show_in_print() {
+    fn group_ungroup_and_show_all_act_in_print() {
         let mut app = app();
         update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
         update(&mut app, Message::WorkspaceChosen(Workspace::Print));
@@ -233,9 +233,12 @@ mod tests {
         assert!(app.doc.nodes().iter().all(|node| node.visible), "Show all left one hidden");
     }
 
-    /// A body added from STRUCTURE in Print stays in Print's tools: the
-    /// gizmo is armed only from Sculpt's tool, which Print never has in
-    /// hand, so nothing lights a rail button Print lacks.
+    /// A body added from STRUCTURE in Print stays in Print's tools. What
+    /// holds Print's rail is `Hani::keep_to_the_mode` (`app/workspace.rs`,
+    /// on `main` before this piece), which after every message takes up
+    /// the mode's own first tool when the one lit is not the mode's; and
+    /// the gizmo is armed only from Sculpt's tool. Nothing here is new: the
+    /// test pins that rule for the new road to adding a body in Print.
     #[test]
     fn a_body_added_in_print_keeps_prints_rail() {
         let mut app = app();

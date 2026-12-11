@@ -54,6 +54,9 @@ changes:
 | Paint | Brush, Pick colour, Mask, Fill, Measure | Touches, colours, the machine's filaments | Colour, the touch's settings, Falloff, Stroke, Pressure |
 | Print | Inspect, Cut, Parting keys, Measure | Export formats, texture size, open in the slicer | Size, Overhangs, Parting keys and a fit test, Filament slots |
 
+That was the first design. The dock as it is now, with four tabs, is in
+"The tabs: Scene and Model" below.
+
 A workspace changes what the panels offer and what a drag on the model
 does. It does not change the document: the camera, the bodies, which is
 chosen, the mask, the mirror planes and the one undo history carry over
@@ -830,6 +833,8 @@ Inspector); FIND PAINTS is inside RACK; PAINT IN HAND is still on Paint's
 Library; CHECK, SLICER AND PRINTER and FILAMENTS are not Print's Library
 panels (the overhang check is in FILES, beside the formats, and FILAMENT
 is in the Inspector); SOFT JOINS folds, which the proposal does not name.
+Piece 2 has since put REVOLVE on the Tool tab and FILAMENT last on
+Print's Export tab.
 
 The three sections that were never drawn, BRUSHES, HISTORY and EXPORT,
 are gone with their titles and tips.
@@ -920,7 +925,9 @@ every tab of every workspace and hold each to its list.
   the two are the same, does what the cube's card does for that face
   (`Hani::orient`): the same turn, the undo history cleared, turning back
   the undo. The two choices are held for the session and **not kept in a
-  file**, and start Top to Top so that *Turn* starts greyed.
+  file**, and start Top to Top so that *Turn* starts greyed. A choice
+  once turned is spent: *Turn* is greyed again until either list changes,
+  as the cube's card is gone once a face is chosen on it.
 - **DISPLAY** has the View menu's switches but *Lighting*, which opens
   LIGHTING on the tab beside it.
 - **The four tabs fit the dock.** Arithmetic, with the advances of Inter
@@ -941,8 +948,9 @@ all four tabs of every workspace, and holds Print to refusing a Tool tab;
 `each_workspace_keeps_its_own_open_panels` chooses any of the four tabs
 and holds each workspace to its own tab forward and its own panels, from
 its own defaults; `each_workspace_has_its_model_panels_in_order`,
-`structures_buttons_group_ungroup_and_show_in_print`,
+`group_ungroup_and_show_all_act_in_print`,
 `a_body_added_in_print_keeps_prints_rail` (`app/model_tab.rs`);
 `every_workspace_has_the_same_scene` (`app/scene_tab.rs`);
-`the_dock_turns_the_model_as_the_cube_does` and
+`the_dock_turns_the_model_as_the_cube_does`,
+`a_turn_is_spent_until_the_choice_changes` and
 `a_face_to_itself_turns_nothing` (`app/facing.rs`).

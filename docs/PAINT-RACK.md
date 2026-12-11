@@ -122,7 +122,7 @@ field today.
 
 ### The layers panel
 
-In Paint's settings tab, always open: the stack, top first, each with its
+On Paint's Layers tab (its settings tab when this was written): the stack, top first, each with its
 eye, its name (double click to rename), its blend and opacity, and a lock.
 Drag to reorder. Under it: new layer, duplicate, delete, merge down,
 flatten. Pressing a layer makes it active.
@@ -171,7 +171,7 @@ it did, as one layer. An older file opens as one layer, "Paint".
 texture bake, the 3MF filament choice) and Pick from model read what is
 seen. A Fill runs by the likeness of the active layer's paint.
 
-**The panel.** LAYERS, at the top of Paint's Settings tab, with a
+**The panel.** LAYERS, at the top of Paint's Settings tab (its Layers tab since issue 270, piece 2), with a
 heading that does not fold. The stack top first: an eye, the name (the
 active layer's is a field to type in; another's is a button that makes
 it active), its blend, and a lock. Under it: new, duplicate, up, down,
@@ -2417,7 +2417,7 @@ found these, each put right on the same branch:
 
 ## 9. Where it goes in the window
 
-- **Paint's library tab** is the rack: the rack's name and a list to swap
+- **Paint's Paints tab** (its Pick tab) is the rack: the rack's name and a list to swap
   racks, its swatches (each a picture of the paint on a slapchopped
   ball, with the keys 1 to 8 on them), Add paints (which opens the index
   search), and New paint, which opens the paint designer.
@@ -2428,18 +2428,21 @@ found these, each put right on the same branch:
   A paint's kind and finish are set in the paint designer.
 - **P** brings up, at the pointer, the rack in hand's swatches, the
   touches and the brush sizes.
-- **Paint's settings tab**: LIGHTING, as in every mode; the layers panel
-  (section 1), always open; COATS; BRUSH, with the size presets; STROKE;
-  SYMMETRY.
+- **Paint's Tool tab**: BRUSH, with the size presets; STROKE; SYMMETRY.
+- **Paint's Layers tab**, where the other modes have Model: the layers
+  panel of section 1, LAYERS, and COATS.
+- **The Scene tab**, as in every mode: LIGHTING, UNPAINTED MATERIAL,
+  REFERENCES and DISPLAY.
 - **The one-click coats** are buttons in the COATS section and nowhere
   else: Base coat, Zenithal, Spongechop, Varnish. There is no Paint
   menu; the menus are File, Edit, View and Help.
 - **The rail**: Mask and Measure. Painting has no button: it is what
   Paint does when neither is up. The airbrush, the sponge, the decal and
-  the fill are touches in the library tab and not buttons on the rail.
+  the fill are touches on the Paints tab and not buttons on the rail.
 
 Put right against the code on 2026-12-10 (issue 269, item 12): this
-section had a Paint menu and the rail of section 5's plan.
+section had a Paint menu and the rail of section 5's plan. Put right
+again for the four tabs on 2026-12-11 (issue 270, piece 2).
 
 ## 10. Stages
 
