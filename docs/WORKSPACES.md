@@ -285,10 +285,12 @@ part, Paint, or Measure, which is what Print opens with, so that a drag
 in Print does not sculpt.
 
 Since issue 296 (2026-12-10) the brush comes back whole, as it was left,
-and not as the palette has it: Sculpt, Kitbash (Transform now) and Print have one brush
-between them and Paint has its own, Sculpt keeps its part in hand as
-Kitbash does, and the brush is back before the tool is taken up over it.
-Revolve's axis is put away on the way out of Kitbash. See
+and not as the palette has it. Sculpt, Transform (Kitbash renamed) and
+Print have one brush between them and Paint has its own. Sculpt keeps
+its part in hand as Transform does, and the brush is back before the
+tool is taken up over it. A part in hand is over the brush and does not
+change it: put away, the brush under it comes back as it was. Revolve's
+axis is put away on the way out of Transform. See
 [`STUDIO-PLAN.md`](STUDIO-PLAN.md), section 6.3.
 
 The keys 1 to 8 pick the open workspace's library: the Sculpt group's

@@ -125,11 +125,16 @@ Rest the pointer on a button to see what it does.
   brush it was taken up as, so it still says *changed* and *Save* and
   *Revert* mean what they did. Sculpt, Transform and Print share one
   brush: a brush taken up or changed in Transform is Sculpt's when you go
-  back. Paint has its own, which starts as the plain paint brush. The tool
-  comes back too, over the brush: Sculpt left with the mask up comes back
-  to the mask, and putting it down leaves the brush you had. A stroke
+  back. Paint has its own, which the first time is the Sculpt brush made
+  the paint brush: its size and falloff, the paint brush's strength. The
+  tool comes back too, over the brush: Sculpt left with the mask up comes
+  back to the mask, and putting it down leaves the brush you had. A stroke
   still under way when you switch ends there. None of this is kept when
   the application closes.
+- **A part in hand does not change the brush under it.** Put the part
+  away, or take up Stamp, and the brush you had comes back as it was. The
+  size is shared with the part; anything else you change while the part
+  is in hand goes with the part.
 
 ## Bodies
 

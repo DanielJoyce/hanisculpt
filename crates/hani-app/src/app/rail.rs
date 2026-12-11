@@ -111,7 +111,7 @@ impl Hani {
                 if !matches!(self.brush.kind, BrushKind::Move | BrushKind::Paint)
                     && self.bench() == super::picture_in_hand::Bench::Shaping
                 {
-                    self.rail_last_brush = Some((self.brush_held(), self.inserts.what));
+                    self.rail_last_brush = Some((self.brush_under(), self.inserts.what));
                 }
                 let task = to_sculpt(self);
                 let kind = if chosen == Rail::Move { BrushKind::Move } else { BrushKind::Paint };

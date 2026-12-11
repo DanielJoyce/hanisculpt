@@ -38,8 +38,12 @@ did. Sculpt, Transform and Print share one brush; Paint has its own. The
 lead, size from pressure and falloff are now each brush's own rather than
 one setting for all. A stroke still under way when you switch ends there.
 Changing the working size, or importing a mesh, resizes the brush kept for
-the other workspace as it does the one in hand. Kept for the session, not
-when the application closes.
+the other workspace as it does the one in hand. A part in hand, in
+Transform or in Sculpt, no longer changes the brush under it: put away,
+the brush comes back as it was, where before a stamp came back as Draw
+with Stamp off. Paint's first brush is the Sculpt brush made the paint
+brush, its size and falloff, as before. Kept for the session, not when
+the application closes.
 
 ### Fixed: Revolve stayed armed in another workspace
 

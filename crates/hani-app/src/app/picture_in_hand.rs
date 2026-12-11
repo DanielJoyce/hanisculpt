@@ -146,7 +146,10 @@ impl StudioState {
         if let Some(name) = loaded.own {
             self.list_own(name);
         }
-        self.other.picture.take(loaded);
+        // The other bench has a brush: it asked, so it has been open.
+        if let Some(other) = &mut self.other {
+            other.picture.take(loaded);
+        }
         status
     }
 }

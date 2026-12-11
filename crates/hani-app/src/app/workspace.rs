@@ -20,6 +20,7 @@ use hani_core::BrushKind;
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Element, Length};
 
+use super::brush_in_hand::Held;
 use super::picture_in_hand::Bench;
 use super::{Hani, Tool};
 use crate::message::{
@@ -162,10 +163,10 @@ impl Hani {
         let rail = self.rail_lit();
         let expanded = self.expanded;
         let insert = self.inserts.what;
-        // The brush in hand is the bench's being left, whole: read now,
-        // before anything of the change touches it. See
-        // `app/brush_in_hand.rs`.
-        let was = self.brush_held();
+        // The brush in hand is the bench's being left, whole, or the one
+        // under the part in hand: read now, before anything of the change
+        // touches it. See `app/brush_in_hand.rs`.
+        let was = self.brush_under();
         let crossed = Bench::of(from) != Bench::of(to);
         let leaving = &mut self.desk.memory[from as usize];
         leaving.rail = Some(rail);
@@ -196,7 +197,18 @@ impl Hani {
         // The bench entered has its own brush back, before the rail takes
         // its tool up, so that the tool is taken up over it; and again
         // after, over whatever the tool's way in did to it.
-        let entering = if crossed { std::mem::replace(&mut self.studio.other, was) } else { was };
+        let entering = if crossed {
+            // The first time Paint is opened its brush is made from the
+            // shaping brush, at the strength the paint brush was last at.
+            let strength = match was.kind {
+                BrushKind::Paint => was.strength,
+                _ => self.strengths[Self::strength_slot(BrushKind::Paint)],
+            };
+            let first = Held::paint_from(&was, strength);
+            std::mem::replace(&mut self.studio.other, Some(was)).unwrap_or(first)
+        } else {
+            was
+        };
         self.take_back(&entering);
         let tool = self.desk.memory[to as usize]
             .rail

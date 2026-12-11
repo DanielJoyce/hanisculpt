@@ -172,8 +172,13 @@ pub(super) struct StudioState {
     pub own: Vec<super::MapName>,
     pub own_in_hand: Option<super::MapName>,
     /// The brush of the bench that is not open, whole, kept for when it
-    /// is. See `app/brush_in_hand.rs`.
-    pub(super) other: Held,
+    /// is; `None` until Paint is first opened, when the paint brush is
+    /// made from the shaping brush. See `app/brush_in_hand.rs`.
+    pub(super) other: Option<Held>,
+    /// The brush under the part in hand, whole, held while the part is
+    /// over it. Meant only while a part is in hand. See
+    /// `app/brush_in_hand.rs`.
+    pub(super) under_part: Option<Held>,
     /// Which bench asked for the picture file a dialog is up for.
     pub(super) asked: Option<Bench>,
     /// How tall the stamp is, as a share of half its width.
@@ -222,7 +227,8 @@ impl Default for StudioState {
             built_in: Some(BuiltIn::Rivet),
             own: Vec::new(),
             own_in_hand: None,
-            other: Held::paint(),
+            other: None,
+            under_part: None,
             asked: None,
             stamp_height: 0.35,
             gesture: StampGesture::new(),
@@ -491,8 +497,10 @@ impl Hani {
         // in hand to add is put away. See `app/adding.rs`. (A brush taken
         // up from the palette does the same, once it is known to be
         // there: `Hani::preset_changed`.)
+        // The brush under the part comes back first, and the change is
+        // made to it. See `app/brush_in_hand.rs`.
         if matches!(message, StudioMessage::ActionsChosen(_) | StudioMessage::StampToggled(true)) {
-            self.inserts.put_away();
+            self.add_changed(crate::message::AddMessage::Chosen(None));
         }
         match message {
             StudioMessage::ActionsChosen(actions) => {

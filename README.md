@@ -704,7 +704,7 @@ true of it too, and what it adds is this.
 - **Each workspace keeps its brush.** Back from Paint, Sculpt has the
   brush you left it with, whole and as you changed it, under the tool you
   left it with; Sculpt, Transform and Print share it, Paint has its own.
-  For the session only.
+  A part in hand does not change the brush under it. For the session only.
 - **Sizes on the screen.** A scale bar in the corner of the viewport, in
   round millimetres, that follows the zoom as a map's does, and
   *Measure*: click two points on the model and read the distance between

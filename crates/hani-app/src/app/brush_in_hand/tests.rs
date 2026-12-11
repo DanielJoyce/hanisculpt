@@ -12,6 +12,7 @@
 //! issue 315).
 
 use hani_core::brush::alpha::{Alpha, BuiltIn};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use hani_core::brush::compound::Actions;
 use hani_core::{BrushKind, FalloffCurve};
 use proptest::prelude::*;
@@ -20,8 +21,10 @@ use super::super::row_tests::{
     CENTRE, app, digest, drag, line, moved, pressed, released, set, update,
 };
 use super::super::{Hani, Insert, MapName, Tool};
-use super::Held;
-use crate::message::{KeepMessage, Message, Rail, RevolveMessage, StudioMessage, Workspace};
+use super::super::picture_in_hand::Bench;
+use crate::message::{
+    AddMessage, KeepMessage, Message, Rail, RevolveMessage, StudioMessage, Workspace,
+};
 
 /// Everything of the brush in hand, as the application holds it.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,7 +47,9 @@ struct Whole {
     picture: String,
     built_in: Option<BuiltIn>,
     own: Option<MapName>,
-    alpha: Alpha,
+    /// The picture's heights, by a hash of them, so that a failure prints
+    /// in a line.
+    alpha: u64,
     tip_on: bool,
     from: Option<String>,
 }
@@ -74,37 +79,17 @@ fn whole(app: &Hani) -> Whole {
         picture: studio.alpha_name.clone(),
         built_in: studio.built_in,
         own: studio.own_in_hand,
-        alpha: (*studio.alpha).clone(),
+        alpha: heights(&studio.alpha),
         tip_on: studio.tip_on,
         from: app.kept_as.from.clone(),
     }
 }
 
-/// The same, of a brush kept whole: for the paint brush the application
-/// starts with.
-fn whole_of(held: &Held) -> Whole {
-    Whole {
-        kind: held.kind,
-        radius: held.radius,
-        strength: held.strength,
-        falloff: held.falloff,
-        custom: held.custom,
-        round: held.round,
-        plateau: held.plateau,
-        build_up: held.build_up,
-        dabs: held.dabs,
-        lazy_px: held.lazy_px,
-        size_from_pressure: held.size_from_pressure,
-        stamp_on: held.stamp_on,
-        stamp_height: held.stamp_height,
-        stamp_along: held.stamp_along,
-        picture: held.picture.name.clone(),
-        built_in: held.picture.built_in,
-        own: held.picture.own,
-        alpha: (*held.picture.alpha).clone(),
-        tip_on: held.picture.tip_on,
-        from: held.from.clone(),
-    }
+/// A hash of a picture's heights.
+fn heights(alpha: &Alpha) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    format!("{alpha:?}").hash(&mut hasher);
+    hasher.finish()
 }
 
 fn enter(app: &mut Hani, workspace: Workspace) {
@@ -222,9 +207,14 @@ fn every_change_of_a_brush_comes_back_and_paint_has_its_own() {
     let mut app = app();
     clay_changed(&mut app);
     let left = whole(&app);
+    let strength = app.strengths[Hani::strength_slot(BrushKind::Paint)];
     enter(&mut app, Workspace::Paint);
     let paint = whole(&app);
-    assert_eq!(paint, whole_of(&Held::paint()), "Paint's brush is not the one it starts with");
+    assert_eq!(
+        paint,
+        first_paint(&left, strength, &whole(&self::app())),
+        "Paint's brush is not the one it starts with"
+    );
     enter(&mut app, Workspace::Sculpt);
     assert_eq!(whole(&app), left);
 }
@@ -250,14 +240,48 @@ fn the_paint_brush_changed_is_found_as_it_was_left() {
     assert_eq!(app.rail_lit(), Rail::Paint);
 }
 
-/// The paint brush the application starts with is the application's
-/// brush of the paint brush's kind: what a fresh application has in hand
-/// with the paint brush taken up and nothing else changed.
+/// Review of pull request 331, its third ticket: Paint's first brush was
+/// 3 mm whatever the model's size. On `main` the paint brush the first
+/// time Paint is opened is the brush in hand with the paint brush's kind
+/// taken up (`BrushKindChanged`), and so of the size of the shaping brush,
+/// which is the model's. It is again: here against that road itself, on a
+/// second application changed the same way.
 #[test]
-fn the_paint_brush_to_start_is_the_applications() {
+fn paints_first_brush_is_the_shaping_brush_made_the_paint_brush() {
+    let changed = |app: &mut Hani| {
+        update(app, Message::BrushRadiusChanged(7.25));
+        update(app, Message::FalloffChanged(FalloffCurve::Wide));
+        set(app, StudioMessage::LazyChanged(11.0));
+    };
     let mut app = app();
-    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
-    assert_eq!(whole(&app), whole_of(&Held::paint()));
+    changed(&mut app);
+    enter(&mut app, Workspace::Paint);
+    let mut main = self::app();
+    changed(&mut main);
+    update(&mut main, Message::BrushKindChanged(BrushKind::Paint));
+    assert_eq!(app.brush.radius, 7.25, "Paint's first brush is not the shaping brush's size");
+    assert_eq!(whole(&app), whole(&main));
+}
+
+/// And a mesh taken in before Paint is first opened sets the size of
+/// Paint's first brush, as it sets the shaping brush's.
+#[test]
+fn a_mesh_taken_in_before_paint_is_opened_sizes_its_first_brush() {
+    let mut app = app();
+    let mut volume = hani_core::Volume::new(0.5);
+    volume.seed_sphere(glam::Vec3::ZERO, 6.0);
+    volume.mark_everything_dirty();
+    app.adopt_import(crate::message::Imported {
+        volume,
+        report: hani_core::voxelise::VoxeliseReport { longest_mm: 100.0, ..Default::default() },
+        source: std::path::PathBuf::from("taken-in.stl"),
+        elapsed_ms: 0.0,
+        resting_up: None,
+    });
+    assert_eq!(app.brush.radius, 5.0);
+    enter(&mut app, Workspace::Paint);
+    assert_eq!(app.brush.kind, BrushKind::Paint);
+    assert_eq!(app.brush.radius, 5.0, "Paint's first brush is not the model's size");
 }
 
 /// Issue 298: Sculpt left with the mask up comes back to the mask over its
@@ -717,6 +741,137 @@ fn the_revolve_is_put_away_on_the_way_out_of_transform() {
     }
 }
 
+/// Review of pull request 331, its first hold: the Place road lost the
+/// brush. In Transform the rail's Place takes a part up over the brush the
+/// three shaping workspaces share, and taking one up put the amounts of
+/// that brush away for good: by Sculpt, Transform, Place, the gizmo and
+/// Sculpt, Rivets came back as Draw with Stamp off, Crease without its
+/// amounts, and Clay without the picture across its tip. A part is over
+/// the brush and does not change it: each comes back whole.
+#[test]
+fn the_place_road_leaves_the_brush_whole() {
+    let brushes: [(&str, fn(&mut Hani)); 3] = [
+        ("Rivets", |app| choose(app, "Rivets")),
+        ("Crease", |app| choose(app, "Crease")),
+        ("Clay with the tip", |app| {
+            choose(app, "Clay");
+            set(app, StudioMessage::TipToggled(true));
+            set(app, StudioMessage::StampChosen(BuiltIn::Scale));
+        }),
+    ];
+    for (name, taken_up) in brushes {
+        let mut app = app();
+        taken_up(&mut app);
+        let left = whole(&app);
+        let shown = app.live_brush_name();
+        enter(&mut app, Workspace::Transform);
+        update(&mut app, Message::RailChosen(Rail::Place));
+        assert!(app.inserting(), "{name}: Place took no part up");
+        assert!(!app.stamping(), "{name}: a part and a stamp in hand at once");
+        update(&mut app, Message::RailChosen(Rail::Transform));
+        assert!(!app.inserting(), "{name}: the gizmo left the part in hand");
+        assert_eq!(whole(&app), left, "{name}: the gizmo taken up");
+        enter(&mut app, Workspace::Sculpt);
+        assert_eq!(whole(&app), left, "{name}: back in Sculpt");
+        assert_eq!(app.live_brush_name(), shown, "{name}");
+    }
+}
+
+/// And left with the part in hand: Sculpt finds the brush under it.
+#[test]
+fn sculpt_finds_the_brush_under_transforms_part() {
+    let mut app = app();
+    choose(&mut app, "Crease");
+    let left = whole(&app);
+    enter(&mut app, Workspace::Transform);
+    update(&mut app, Message::RailChosen(Rail::Place));
+    enter(&mut app, Workspace::Sculpt);
+    assert!(!app.inserting());
+    assert_eq!(whole(&app), left);
+}
+
+/// Review of pull request 331, its second hold: Transform left with Place
+/// in hand, and Rivets taken up in Sculpt, came back with the part taken up
+/// again and Rivets' stamp taken back over it, a part and a stamp in hand
+/// at once (`inserting=true stamp_on=true stamping=true`, by these
+/// messages on `d728df6`). The part is over the brush: Stamp is off under
+/// it, and the gizmo taken up leaves Rivets as it was.
+#[test]
+fn transform_left_with_place_takes_the_part_up_over_the_brush() {
+    let mut app = app();
+    enter(&mut app, Workspace::Transform);
+    update(&mut app, Message::RailChosen(Rail::Place));
+    enter(&mut app, Workspace::Sculpt);
+    choose(&mut app, "Rivets");
+    let rivets = whole(&app);
+    assert!(rivets.stamp_on);
+    enter(&mut app, Workspace::Transform);
+    assert_eq!(app.rail_lit(), Rail::Place);
+    assert!(app.inserting());
+    assert!(!app.studio.stamp_on, "Rivets' stamp was taken back over the part");
+    assert!(!app.stamping());
+    update(&mut app, Message::RailChosen(Rail::Transform));
+    assert_eq!(whole(&app), rivets);
+    enter(&mut app, Workspace::Sculpt);
+    assert_eq!(whole(&app), rivets);
+}
+
+/// The part put away by the stamp taken up: the brush under it comes back
+/// and the stamp is taken up on it, and not on a brush with its amounts
+/// put away. Crease is Draw with amounts of its own, which the stamp puts
+/// away as it would with no part between; its falloff, lead and the rest
+/// come back.
+#[test]
+fn the_stamp_taken_up_over_a_part_is_the_brush_unders() {
+    let mut app = app();
+    choose(&mut app, "Crease");
+    enter(&mut app, Workspace::Transform);
+    update(&mut app, Message::RailChosen(Rail::Place));
+    set(&mut app, StudioMessage::StampToggled(true));
+    assert!(!app.inserting());
+    // As the stamp taken up on Crease with no part between.
+    let mut none = self::app();
+    choose(&mut none, "Crease");
+    enter(&mut none, Workspace::Transform);
+    set(&mut none, StudioMessage::StampToggled(true));
+    assert_eq!(whole(&app), whole(&none));
+    assert_eq!(app.brush.kind, BrushKind::Draw);
+    assert_eq!(app.live_brush_name(), none.live_brush_name());
+}
+
+/// The round cross-section, the stamp's height and a strength under the
+/// mask, each by itself: changed, Paint and back, and the Place road.
+/// Each of the three had no test of its own (review of pull request 331).
+#[test]
+fn the_round_the_stamps_height_and_the_strength_under_the_mask_come_back() {
+    let changes: [(&str, fn(&mut Hani)); 3] = [
+        ("round", |app| set(app, StudioMessage::RoundChosen)),
+        ("stamp height", |app| set(app, StudioMessage::StampHeightChanged(0.8))),
+        ("strength under the mask", |app| {
+            update(app, Message::BrushStrengthChanged(0.27));
+            update(app, Message::RailChosen(Rail::Mask));
+            update(app, Message::BrushStrengthChanged(0.9));
+        }),
+    ];
+    for (name, change) in changes {
+        for by in [Workspace::Paint, Workspace::Transform, Workspace::Print] {
+            let mut app = app();
+            choose(&mut app, "Clay");
+            let clay = whole(&app);
+            change(&mut app);
+            let left = whole(&app);
+            assert_ne!(left, clay, "{name}: nothing changed");
+            enter(&mut app, by);
+            enter(&mut app, Workspace::Sculpt);
+            assert_eq!(whole(&app), left, "{name}, by {by:?}");
+            if app.tool == Tool::Mask {
+                update(&mut app, Message::RailChosen(Rail::Mask));
+                assert_eq!(app.brush.strength, 0.27, "{name}, by {by:?}");
+            }
+        }
+    }
+}
+
 /// One step of a run of the proptest below.
 #[derive(Debug, Clone)]
 enum Step {
@@ -730,6 +885,17 @@ enum Step {
     Tip(bool),
     Stamp(bool),
     Picture(BuiltIn),
+    /// Amounts of its own: a push and a smooth.
+    Actions(f32, f32),
+    Round,
+    Plateau(f32),
+    BuildUp(bool),
+    Dabs(f32),
+    SizeFromPressure(f32),
+    StampHeight(f32),
+    StampAlong(f32),
+    /// The part in hand put away, as its tile lit again does.
+    PartDown,
     Rail(Rail),
 }
 
@@ -755,7 +921,16 @@ fn a_step() -> impl Strategy<Value = Step> {
         1 => any::<bool>().prop_map(Step::Tip),
         1 => any::<bool>().prop_map(Step::Stamp),
         1 => prop::sample::select(BuiltIn::ALL.to_vec()).prop_map(Step::Picture),
-        2 => prop::sample::select(vec![
+        1 => (-1.0f32..1.0, 0.0f32..1.0).prop_map(|(push, smooth)| Step::Actions(push, smooth)),
+        1 => Just(Step::Round),
+        1 => (0.0f32..1.0).prop_map(Step::Plateau),
+        1 => any::<bool>().prop_map(Step::BuildUp),
+        1 => (0.0f32..2.0).prop_map(Step::Dabs),
+        1 => (0.0f32..1.0).prop_map(Step::SizeFromPressure),
+        1 => (0.05f32..1.0).prop_map(Step::StampHeight),
+        1 => (0.0f32..2.0).prop_map(Step::StampAlong),
+        1 => Just(Step::PartDown),
+        3 => prop::sample::select(vec![
             Rail::Brush,
             Rail::Move,
             Rail::Mask,
@@ -769,42 +944,114 @@ fn a_step() -> impl Strategy<Value = Step> {
     ]
 }
 
+/// The brush of the open bench as this test has seen it: the one in hand,
+/// or with a part in hand the one this test saw in hand before the part
+/// was taken up over it, with the size and the kept brush it is in hand as,
+/// which are the hand's. `None` where the test cannot say: under the part
+/// of a brush of the palette that adds, which is that brush.
+fn seen(app: &Hani, under: &Option<Whole>) -> Option<Whole> {
+    if app.inserting() {
+        under.clone().map(|under| Whole {
+            radius: app.brush.radius,
+            from: app.kept_as.from.clone(),
+            ..under
+        })
+    } else {
+        Some(whole(app))
+    }
+}
+
+/// The paint brush the first time Paint is opened, as the paint brush
+/// taken up on `main` was: the shaping brush of the paint brush's kind, at
+/// the strength that kind was last used at, with no amounts of its own,
+/// Stamp off, and the picture a fresh application has.
+fn first_paint(shaping: &Whole, strength: f32, fresh: &Whole) -> Whole {
+    Whole {
+        kind: BrushKind::Paint,
+        strength,
+        custom: None,
+        round: false,
+        plateau: 0.0,
+        build_up: true,
+        dabs: 0.0,
+        stamp_on: false,
+        picture: fresh.picture.clone(),
+        built_in: fresh.built_in,
+        own: fresh.own,
+        alpha: fresh.alpha,
+        tip_on: fresh.tip_on,
+        from: None,
+        ..shaping.clone()
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
-    /// Over any run of changes of workspace, brushes taken up and brushes
-    /// changed: each bench finds its brush whole as it was last left, the
-    /// tool its workspace was left with, and Sculpt the part it had in
-    /// hand. Paint's, never left, is the one it starts with.
+    /// Over any run of changes of workspace, brushes taken up, every
+    /// setting of a brush changed, parts taken up and put away: each
+    /// bench finds its brush whole as it was last left, the tool its
+    /// workspace was left with, and Sculpt the part it had in hand; a part
+    /// put away leaves the brush that was under it; the rail's Brush takes
+    /// up the brush it kept under Move and Paint; and never are a part and
+    /// a stamp in hand at once.
+    ///
+    /// What each bench was left with is this test's own record of what it
+    /// saw in hand ([`seen`]), and not the application's reading of it.
     #[test]
-    fn each_bench_finds_its_brush_as_it_was_left(steps in prop::collection::vec(a_step(), 1..24)) {
+    fn each_bench_finds_its_brush_as_it_was_left(steps in prop::collection::vec(a_step(), 1..32)) {
         let mut app = app();
+        let fresh = whole(&app);
         // The brush each bench was last left with: shaping, painting.
-        let mut left: [Option<Whole>; 2] = [None, Some(whole_of(&Held::paint()))];
+        // Painting's is made on the way in the first time.
+        let mut left: [Option<Whole>; 2] = [None, None];
+        let mut painted = false;
+        let mut under: Option<Whole> = None;
+        // What the rail kept under Move and Paint, if it has kept one.
+        let mut kept: Option<Option<Whole>> = None;
         let mut part: Option<Option<Insert>> = None;
         let mut tools: [Option<Rail>; 4] = [None; 4];
         let bench = |workspace: Workspace| usize::from(workspace == Workspace::Paint);
         for step in steps {
-            match step {
+            // A brush of the palette or amounts of its own make a brush
+            // that shapes of the paint brush, which Paint turns back into
+            // the paint brush when a tool is next put down: Paint's rule
+            // (`Hani::keep_to_the_mode`), and not this test's case.
+            if app.desk.now == Workspace::Paint && matches!(step, Step::Choose(_) | Step::Actions(..)) {
+                continue;
+            }
+            let had = app.inserting();
+            let before = seen(&app, &under);
+            // What the brush of the open bench is after a step that is not
+            // a hand changing it: `None` for a step that is, `Some(None)`
+            // where the test cannot say.
+            let mut expected: Option<Option<Whole>> = None;
+            match step.clone() {
                 Step::Enter(to) => {
                     let from = app.desk.now;
                     if to == from {
                         continue;
                     }
-                    left[bench(from)] = Some(whole(&app));
+                    left[bench(from)] = before.clone();
                     tools[from as usize] = Some(app.rail_lit());
                     if from == Workspace::Sculpt {
                         part = Some(app.inserts.what);
                     }
-                    enter(&mut app, to);
-                    if let Some(expected) = &left[bench(to)] {
-                        prop_assert_eq!(&whole(&app), expected, "into {:?} from {:?}", to, from);
+                    if to == Workspace::Paint && !painted {
+                        painted = true;
+                        left[1] = left[0].as_ref().map(|shaping| {
+                            let strength = match shaping.kind {
+                                BrushKind::Paint => shaping.strength,
+                                _ => app.strengths[Hani::strength_slot(BrushKind::Paint)],
+                            };
+                            first_paint(shaping, strength, &fresh)
+                        });
                     }
+                    enter(&mut app, to);
+                    expected = Some(left[bench(to)].clone());
                     // The tools of the workspace that are not the brush
                     // (a message may put up one it has not): the rail's Brush,
-                    // Move, Paint and Place are what the brush in hand is,
-                    // and the brush is held above, whole, which a brush
-                    // taken up in Transform for Sculpt has changed.
+                    // Move, Paint and Place are what the brush in hand is.
                     if let Some(tool) = tools[to as usize]
                         && matches!(tool, Rail::Mask | Rail::Cut | Rail::Measure | Rail::Transform)
                         && to.tools().contains(&tool)
@@ -832,7 +1079,84 @@ proptest! {
                 Step::Tip(on) => set(&mut app, StudioMessage::TipToggled(on)),
                 Step::Stamp(on) => set(&mut app, StudioMessage::StampToggled(on)),
                 Step::Picture(picture) => set(&mut app, StudioMessage::StampChosen(picture)),
-                Step::Rail(rail) => update(&mut app, Message::RailChosen(rail)),
+                Step::Actions(push, smooth) => {
+                    set(
+                        &mut app,
+                        StudioMessage::ActionsChosen(Actions {
+                            push,
+                            smooth,
+                            ..Actions::default()
+                        }),
+                    );
+                }
+                Step::Round => set(&mut app, StudioMessage::RoundChosen),
+                Step::Plateau(share) => set(&mut app, StudioMessage::PlateauChanged(share)),
+                Step::BuildUp(on) => set(&mut app, StudioMessage::BuildUpToggled(on)),
+                Step::Dabs(widths) => set(&mut app, StudioMessage::DabsChanged(widths)),
+                Step::SizeFromPressure(share) => {
+                    set(&mut app, StudioMessage::SizeFromPressureChanged(share));
+                }
+                Step::StampHeight(share) => set(&mut app, StudioMessage::StampHeightChanged(share)),
+                Step::StampAlong(widths) => set(&mut app, StudioMessage::StampAlongChanged(widths)),
+                Step::PartDown => {
+                    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+                    // The brush under comes back. Paint, which offers no
+                    // brush of the palette, then takes up its painting
+                    // over it, which is the paint brush
+                    // (`Hani::keep_to_the_mode`); Transform's and Print's
+                    // first tools leave the brush as it is.
+                    if app.desk.now != Workspace::Paint {
+                        expected = Some(before.clone());
+                    }
+                }
+                Step::Rail(rail) => {
+                    let away = matches!(app.brush.kind, BrushKind::Move | BrushKind::Paint);
+                    let shaping = app.bench() == Bench::Shaping;
+                    if matches!(rail, Rail::Move | Rail::Paint) && !away && shaping {
+                        kept = Some(before.clone());
+                    }
+                    // A tool the workspace has not (by a message alone)
+                    // falls back to its first; Paint's is its painting,
+                    // which takes up the paint brush. Transform's and
+                    // Print's leave the brush as it is.
+                    let stays =
+                        app.desk.now.tools().contains(&rail) || app.desk.now != Workspace::Paint;
+                    update(&mut app, Message::RailChosen(rail));
+                    match rail {
+                        // Back from Move or Paint to the brush kept, or
+                        // the palette's first if none was.
+                        Rail::Brush if away && stays => expected = Some(kept.clone().flatten()),
+                        // Not a hand changing the brush.
+                        Rail::Mask | Rail::Cut | Rail::Measure | Rail::Transform | Rail::Place
+                            if stays =>
+                        {
+                            expected = Some(before.clone());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            // What is under a part in hand, as far as this test has seen.
+            if !app.inserting() || matches!(step, Step::Choose(_)) {
+                // Under the part of a brush of the palette that adds is
+                // that brush, which the test does not follow.
+                under = None;
+            } else if let Some(expected) = &expected {
+                // A brush taken back with a part in hand goes under it.
+                under = expected.clone();
+            } else if !had {
+                under = before.clone();
+            }
+            prop_assert!(
+                !(app.inserting() && app.stamping()),
+                "a part and a stamp in hand at once after {:?}",
+                step
+            );
+            if let Some(Some(expected)) = expected {
+                prop_assert_eq!(&seen(&app, &under).expect("seen"), &expected, "after {:?}", step);
+                if !app.inserting() {
+                    prop_assert_eq!(&whole(&app), &expected, "after {:?}", step);
+                }
             }
         }
     }
