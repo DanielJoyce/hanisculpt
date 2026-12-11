@@ -520,6 +520,10 @@ impl Hani {
             Workspace::Transform => {
                 let mut blocks = self.palette_blocks();
                 blocks.extend(self.adding_library().into_iter().map(Block::Panel));
+                // A body made by drawing, beside the bodies taken up whole,
+                // and last, so that nothing above it moves when it opens
+                // (issue 270, piece 3b). See `app/revolve.rs`.
+                blocks.push(self.section(PanelSection::Revolve, || self.revolve_panel()).into());
                 blocks
             }
             Workspace::Paint => vec![

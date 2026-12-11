@@ -23,6 +23,33 @@ before it, see the
 
 ## Unreleased
 
+### Changed: PLACE and MODELS in Transform and Sculpt, and Revolve on the Parts tab
+
+ADD is now two panels, shown only while a part is in hand, in Transform
+and as Sculpt's shape to bake in:
+
+- **PLACE**, how the part goes on: *Save*, *Save as new...* and *Revert*,
+  which way up it goes, *Soft join*, *Held off*, a cable's ends and a
+  hung cable's sag.
+- **MODELS**, for a model of an insert brush: the row of its models, and
+  for one of your own *Add body*, *Add file…*, *Remove* and the model's
+  name.
+
+*Soft join* and *Held off* are no longer on the bar over the view in
+Transform: PLACE is their one place. Transform's Tool tab ends with
+SYMMETRY. The revolve has moved to the Parts tab, as **A REVOLVED
+PROFILE**, last.
+
+### Fixed: no strength or falloff for a part in hand
+
+A part goes on whole and reads neither. In Sculpt, with a part in hand,
+Strength and the falloff's shapes are shown greyed on the bar and the
+Space card and take no press, and dragging with **U** held does nothing;
+the size is still the part's size. In Transform, where nothing reads a
+strength, they are not shown on the bar or the Space card, with a part in
+hand or not, and dragging with **U** held does nothing; it changed the
+Sculpt brush's strength out of sight under the gizmo and under Measure.
+
 ### Changed: BRUSH split on the Tool tab, and the mask and the cut there
 
 On the Tool tab of Sculpt and Paint, BRUSH is now several panels, each
@@ -35,7 +62,7 @@ folding on its own:
   profile.
 - **EFFECT**: what was *What it does*, the brush's amounts. It starts
   shut, as *What it does* did.
-- **TIP**: *Picture across the tip* and its picture. It starts shut.
+- **TIP**: *Picture across the tip* and its picture. It starts open.
 
 EFFECT and TIP are in Sculpt alone, for a brush on the field that is not
 pressing a stamp, as what they were made from was.

@@ -1138,8 +1138,6 @@ mod tests {
         assert_eq!(app.doc.bodies().count(), 1);
     }
 
-    /// A body with an arm along X, as one shape, in an application with
-    /// the cut tool in hand and a cut proposed square across the arm.
     /// The Tool tab's CUT lays out each control the bar over the view
     /// does, as it stands (issue 270, piece 3a): in a column, and not one
     /// of them left out.
@@ -1160,6 +1158,8 @@ mod tests {
         assert_eq!(cut.listed, Some(app.ring_cut_controls(true).len()), "CUT is not the bar");
     }
 
+    /// A body with an arm along X, as one shape, in an application with
+    /// the cut tool in hand and a cut proposed square across the arm.
     fn armed_with_a_cut() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         let voxel = app.doc.voxel_size();

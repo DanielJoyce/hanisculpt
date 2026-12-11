@@ -1801,6 +1801,17 @@ impl Hani {
         modal_layer(card)
     }
 
+    /// Whether the Space card offers a strength (or opacity) and a falloff:
+    /// not in Transform, whatever is lit there, as Place, the gizmo and
+    /// Measure read neither (issue 333, and the card under the gizmo of
+    /// issue 350). It was keyed on Place being lit, and Measure taken up
+    /// over a part lights Measure and leaves the part in hand, which put
+    /// both back. In Sculpt with a part in hand they are offered greyed, as
+    /// on the bar (`Hani::weight_greyed`).
+    pub(super) fn card_weighs(&self) -> bool {
+        self.desk.now != crate::message::Workspace::Transform
+    }
+
     /// The current tool's own controls, at the cursor.
     ///
     /// This is ZBrush's QuickMenu: the documented point of it there is reaching
@@ -1843,12 +1854,17 @@ impl Hani {
         // offer beside the size is what is laid, which carries its own
         // opacity. A menu that listed a strength under PAINT contradicted
         // the panel beside it.
+        //
+        // In Transform this card has no strength and no falloff, whatever
+        // is lit; in Sculpt, with a part in hand, both are greyed here as on
+        // the bar (issue 333).
+        let weighs = self.card_weighs();
         if self.brush.kind == BrushKind::Paint && self.tool != Tool::Mask {
             body = body.push(self.colour_picker(false));
-        } else if let Some(weight) = self.weight_number(false) {
+        } else if weighs && let Some(weight) = self.weight_number(false) {
             body = body.push(weight);
         }
-        if let Some(falloff) = self.falloff_choice() {
+        if weighs && let Some(falloff) = self.falloff_choice() {
             body = body.push(crate::ui::sub_label("Falloff")).push(falloff);
         }
 

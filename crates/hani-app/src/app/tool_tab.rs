@@ -19,7 +19,7 @@
 //!   panel now, where it was a disclosure inside BRUSH, and starts shut,
 //!   as the disclosure did.
 //! - **TIP**: *Picture across the tip*, and while it is across, which
-//!   picture. It starts shut.
+//!   picture. It starts open, as BRUSH, which held the toggle, did.
 //! - **STROKE** takes *Builds up* or *One layer*, and *Set down every*,
 //!   under the stamp and over the lead.
 //!
@@ -39,6 +39,10 @@
 //!   depth and clearance stay in PARTING KEYS, in Print.
 //!
 //! And last in Sculpt, **WORKBENCH**, from the Model tab.
+//!
+//! With a part in hand, in Sculpt and in Transform, the tab is **PLACE**
+//! and **MODELS**, what was ADD (piece 3b, `app/place.rs`); in Sculpt
+//! WORKBENCH after them, in Transform **SYMMETRY**, which is there always.
 
 use hani_core::BrushKind;
 use iced::widget::{column, text};
@@ -57,11 +61,12 @@ impl Hani {
             // A shape baked into the body is a Sculpt brush, and how it
             // meets the surface is its setting there. Taking up the mask
             // or the cut leaves it held, and the tab is then the mask's or
-            // the cut's, as the rail is (`rail_lit`).
-            Workspace::Sculpt if self.inserting() && self.tool == Tool::Sculpt => vec![
-                self.section(PanelSection::Add, || self.adding_settings()),
-                self.section(PanelSection::Workbench, || self.workbench_panel()),
-            ],
+            // the cut's, as the rail is (`rail_lit`). See `app/place.rs`.
+            Workspace::Sculpt if self.holding_a_part() => {
+                let mut panels = self.place_panels();
+                panels.push(self.section(PanelSection::Workbench, || self.workbench_panel()));
+                panels
+            }
             Workspace::Sculpt => {
                 blocks.extend(self.head_row());
                 let mut panels = self.brush_panels();
@@ -77,11 +82,18 @@ impl Hani {
                 panels.push(self.section(PanelSection::Workbench, || self.workbench_panel()));
                 panels
             }
-            Workspace::Transform => vec![
-                self.section(PanelSection::Add, || self.adding_settings()),
-                // See `revolve.rs`.
-                self.section(PanelSection::Revolve, || self.revolve_panel()),
-            ],
+            // PLACE and MODELS while a part is in hand, and SYMMETRY last
+            // always, which mirrors a part set down (`flips` in
+            // `app/adding.rs`) and is the frame the gizmo carries. The
+            // gizmo keeps no settings to show, and the revolve none but
+            // the button that puts its axis up, which is on the Pick tab
+            // (`Hani::library`): neither has a panel here.
+            Workspace::Transform => {
+                let mut panels = self.place_panels();
+                // See `app/radial.rs`.
+                panels.push(self.section(PanelSection::Symmetry, || self.symmetry_panel()));
+                panels
+            }
             Workspace::Paint => {
                 blocks.extend(self.head_row());
                 let mut panels = self.brush_panels();

@@ -29,7 +29,7 @@
 //!   with that one in hand. Neither it nor any brush that came with the
 //!   application can have models added or taken out, or be renamed.
 //! * **With one in hand**, its models are a row of pictures, wrapping, in
-//!   ADD and in the palette at the pointer ([`Hani::models_block`],
+//!   MODELS and in the palette at the pointer ([`Hani::models_block`],
 //!   [`Hani::popup_models`]); the one in hand is lit, and a press on it
 //!   takes it in hand. The pictures are traced on the processor against
 //!   the model's own field, as the picture of which way up it goes on is
@@ -186,7 +186,7 @@ impl AddState {
     }
 
     /// The insert brush in hand, while what is in hand is one of its.
-    fn group_in_hand(&self) -> Option<&Group> {
+    pub(super) fn group_in_hand(&self) -> Option<&Group> {
         let what = self.what?;
         if model_of(what).is_some() || what == Insert::Nothing { self.group.as_ref() } else { None }
     }
@@ -518,7 +518,7 @@ impl Hani {
         Some(row(tiles).spacing(theme::S1).wrap().vertical_spacing(theme::S1).into())
     }
 
-    /// ADD's block for an insert brush: its models to choose from, and for
+    /// MODELS, for an insert brush: its models to choose from, and for
     /// one of the user's own, adding and taking out, and the name of the
     /// one in hand.
     pub(super) fn models_block(&self) -> Option<Element<'_, Message>> {

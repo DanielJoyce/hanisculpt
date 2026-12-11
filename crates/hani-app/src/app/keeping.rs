@@ -25,7 +25,7 @@
 //! change of size, and saving it over itself does not start saying one.
 //!
 //! The brushes that add are brushes on the palette like the rest, so the
-//! same three buttons stand at the top of ADD. The tools that are not
+//! same three buttons stand at the top of PLACE. The tools that are not
 //! brushes on the palette (the mask, the cut, the deformers) have no kept
 //! versions to differ from, and are not covered.
 //!
@@ -77,7 +77,7 @@ impl KeepingState {
 /// A brush on the field is one sort whatever it does: what it does is
 /// among its settings (EFFECT, on the Tool tab), and a change there may change its
 /// family (`Actions::family`). A brush that adds is a sort by what
-/// a drag with it adds, since ADD offers every one of them to whatever
+/// a drag with it adds, since PLACE offers every one of them to whatever
 /// is in hand: a part set down, a cable, a map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Sort {
@@ -244,7 +244,7 @@ impl Hani {
         Self::lit(&palette, &now).map(|at| palette[at].0.name.clone())
     }
 
-    /// The name of the part in hand, as ADD names it.
+    /// The name of the part in hand, as PLACE and the bar name it.
     fn part_name(&self) -> Option<String> {
         let what = self.preset_now(String::new()).add?.what;
         Some(match what {

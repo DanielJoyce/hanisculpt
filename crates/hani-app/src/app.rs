@@ -89,6 +89,9 @@ mod model_tab;
 mod scene_tab;
 // The dock's Tool tab in Sculpt, Transform and Paint (issue 270, piece 3a).
 mod tool_tab;
+// PLACE and MODELS, what was ADD, on the Tool tab while a part is in hand
+// (issue 270, piece 3b).
+mod place;
 // Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
 mod smooth_body;
 // Reference pictures and the floor. See `app/references.rs`.
@@ -3310,7 +3313,12 @@ impl Hani {
                 // Nothing to anchor the gesture to until the pointer has been
                 // seen; and a gesture already running must not restart, or
                 // holding the key through a drag would reset it every event.
+                // A part in hand has no strength, nor has anything in
+                // Transform, and U does nothing there (issue 333); S still
+                // sizes. See `Hani::weightless`.
+                let weightless = matches!(what, SizingTarget::Strength) && self.weightless();
                 if self.sizing.is_none()
+                    && !weightless
                     && let Some(from_pixel) = self.cursor
                 {
                     self.sizing = Some(Sizing {

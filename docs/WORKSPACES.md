@@ -1017,9 +1017,9 @@ chosen in STROKE with the stamp, so no control is in two panels.
 - **What starts open.** SIZE and FALLOFF start open, as BRUSH did.
   EFFECT starts shut, as *What it does*, the disclosure it was, did; the
   disclosure's flag (`studio.open`, never kept in a file) is gone. TIP
-  starts shut: BRUSH showed its picture only once *Picture across the
-  tip* was switched on, and it comes off. Decided by the lead in the
-  second round of pull request 347, where the first had all four open.
+  starts open: *Picture across the tip* sat in the open BRUSH, and TIP
+  shut put it a press further away. The second round of pull request 347
+  started TIP shut, and its review sent that back (mended in piece 3b).
   MASK and CUT start open. The others start as before.
 - **The head row** was inside BRUSH and went with it when BRUSH was shut.
   It is not a panel and does not fold, so a brush changed says so with
@@ -1051,7 +1051,116 @@ rail as well as tabs and workspaces, and `mask_shut_stays_shut_over_another_tool
 says it of one sequence (MASK shut, Draw, the mask again): with MASK
 made to open afresh on taking up the mask it failed, and the proptest,
 in the one run of its 24 cases tried, did not; `what_brush_was_starts_as_it_was` holds SIZE and
-FALLOFF open and EFFECT and TIP shut; `the_dock_s_mask_is_the_card_s_but_show_mask`
+FALLOFF open, EFFECT shut and TIP open; `the_dock_s_mask_is_the_card_s_but_show_mask`
 holds the count MASK lays out to the card's less one, and *Show mask* to
 DISPLAY; and the ring cut's tests hold the count CUT lays out to the
 bar's with a cut proposed (`the_dock_s_cut_is_the_bar_s`).
+
+## The Tool tab in Transform (2026-12-11, issue 270, piece 3b, and issue 333)
+
+`app/place.rs`. ADD did two jobs in one panel, in Transform and as
+Sculpt's shape to bake in. It is split, drawn only while a part is in
+hand, and each of its controls has one home:
+
+| In ADD | Now |
+|---|---|
+| *Save*, *Save as new...*, *Revert*, or the name to keep a new brush under | PLACE, first, as it was first in ADD |
+| The models' row; for one of the user's own *Add body*, *Add file…*, *Remove* and the model's name | MODELS, while the part is a model of an insert brush (`InsertState::group_in_hand`), as that block was drawn inside ADD |
+| The turn's picture, *+X* to *-Z*, *Reset* | PLACE |
+| *Soft join*, *Held off* (not for a map) | PLACE, built by `Hani::placing_numbers`, the function that built them on the bar over the view |
+| *Where it starts*, *Where it ends* (a cable) | PLACE |
+| *Sag* (a hung cable) | PLACE |
+
+For a map PLACE has the keeping row alone, as ADD had. The keeping row is
+always there for a part (`Hani::keeping_bar`), so PLACE is always drawn
+with one in hand.
+
+| Workspace | Tool tab |
+|---|---|
+| Sculpt | as in piece 3a; with a shape to bake in as the brush, PLACE, MODELS for a model of an insert brush, WORKBENCH |
+| Transform | PLACE and MODELS while a part is in hand, by the same rule; SYMMETRY, always, last |
+| Paint | as in piece 3a |
+| Print | none |
+
+- **The bar over the view in Transform** has the part's name and the
+  mirror planes with Place in hand. *Soft join* and *Held off* were on it
+  as well as in ADD, so each was drawn twice; PLACE is their one place.
+- **No GIZMO panel.** The gizmo keeps nothing in state: its snap is the
+  default, a quarter turn for a rotation and steps of 0.05 for a scale
+  (`gizmo::ROTATION_SNAP`, `gizmo::SCALE_SNAP`), and **Shift** held
+  frees it, since the snapped gesture is the lossless one
+  (`Hani::transform_to`). A panel with nothing in it is not drawn.
+- **No REVOLVE on the Tool tab.** The revolve has no settings: the state
+  it keeps is whether its axis is up (`RevolveState::armed`). Its button
+  is **A REVOLVED PROFILE**, the last group of Transform's Parts tab.
+- **SYMMETRY** is on Transform's Tool tab whatever is in hand, last. The
+  mirror planes and the radial copies are a body's own, and Transform
+  moves bodies. In Transform their tooltips say they repeat a part set
+  down, which is what they repeat there, and not a stroke.
+- **What starts open.** PLACE, MODELS and A REVOLVED PROFILE start open,
+  as ADD and REVOLVE did.
+
+### A part has no strength or falloff (issue 333)
+
+A part is set down whole, and reads neither the brush's strength nor its
+falloff. In Sculpt with a part in hand, Strength and the falloff's five
+shapes are drawn greyed on the bar over the view and on the Space card,
+and take no press. The size stays live: it is the part's size.
+
+In Transform nothing reads a strength: not Place, not the gizmo, not
+Measure. Neither the strength nor the falloff is on the bar or on the
+Space card there, whatever is lit (`Hani::card_weighs`, keyed on the
+workspace). It was keyed on Place being lit, and Measure taken up over a
+part lights Measure and leaves the part in hand, so the card had both
+back, greyed (the review of pull request 349). Keyed on the workspace it
+also takes them off the card under the gizmo and under Measure with
+nothing in hand, where they were live: half of the second item of issue
+350.
+
+**U** moves no strength with a part in hand or in Transform
+(`Hani::weightless`). It does not start there (the guard on
+`SizingStarted` in `app.rs`), and a U drag already under way moves
+nothing while either holds (the guard in `apply_sizing`, `app/input.rs`):
+a part taken up with U held, or Transform chosen with it held. Under the
+gizmo and under Measure it changed the Sculpt brush's strength out of
+sight, as it did on main. While it moves nothing the drag is anchored
+afresh at each move, so that with the part put away it goes on from
+where the pointer is: counted from where U went down, the first move
+after the part moved the strength by all the travel made with the part
+in hand, 0.144 in one move in the review's probe. **S** is not this: a
+part has a size. A greyed number is its label in the muted colour, its value
+with no field to type in, and a rail in place of the slider
+(`crate::ui::Number::greyed`); greyed shapes are buttons with no press,
+the chosen one a dimmed accent (`crate::ui::segmented_greyed`,
+`theme::tool_button_lit_greyed`), since the lit style drawn without a
+press looks live. The pattern stays live, as it did.
+
+Not done: the gizmo's snap has no control of its own. The Space card in Transform with the gizmo in
+hand still offers a radius and a pattern that the gizmo does not read,
+and **S** under the gizmo still sizes the brush (issue 350).
+`BrushStrengthChanged` and `FalloffChanged` are still taken with a part
+in hand: no control sends them, and the tests of pull request 331 that
+send them say so. No test presses a greyed control: there is no
+renderer for an `Element` in the tests (issue 345), so the tests hold
+Strength's flag (`Number::is_greyed`), what the bar lays out
+(`Hani::context_bar_items`), and the two predicates the falloff's shapes
+and the Space card follow (`Hani::weight_greyed`, `Hani::card_weighs`).
+That the shapes and the card follow them rests on reading the code: with
+either use taken out, no test fails.
+
+Tests: `each_of_add_s_controls_has_one_home` takes up each sort of part
+(a shape, a cable, a hung cable, a map, a map changed, a copy of a body,
+a brush of the user's own, a model taken in) in Transform and in Sculpt
+and holds PLACE to what `place_controls` lays out and MODELS to a part
+of an insert brush; `soft_join_and_held_off_are_place_s_alone` holds the
+two numbers to any part but a map and the bar to the name and the mirror
+planes; `strength_and_falloff_are_greyed_over_a_part_in_sculpt`,
+`the_u_drag_does_nothing_over_a_part` (by the key's message and the
+pointer's moves), `a_part_taken_up_under_the_u_drag_is_not_weighed`,
+`a_part_put_away_under_the_u_drag_goes_on_from_where_it_was`,
+`the_space_card_has_no_strength_in_transform` and
+`the_u_drag_moves_no_strength_in_transform` (Place, Measure over a part,
+Measure, the gizmo, and Transform chosen with U held) are issue 333's. `the_tool_tab_follows_what_is_in_hand` has Transform's
+rows (the gizmo, the revolve's axis, each sort of part) and the
+proptest of `each_workspace_keeps_its_own_open_panels` takes up brushes
+and parts by the library's keys as well as tools off the rail.

@@ -84,8 +84,8 @@ pub(super) const SAG_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
 /// (`join:3`) and keeps it.
 pub(super) const DEFAULT_BLEND: f32 = 1.0;
 
-/// What the Soft join number says when it is hovered, in ADD and on the
-/// context bar.
+/// What the Soft join number says when it is hovered, in PLACE. It was on the
+/// context bar too until issue 270, piece 3b.
 pub(super) const SOFT_JOIN_TIP: &str = "How far the shape is rounded where it meets the body. \
      Shapes nearer each other than this are drawn together, touching or not";
 
@@ -177,7 +177,7 @@ pub enum Insert {
 }
 
 impl Insert {
-    fn is_cable(self) -> bool {
+    pub(super) fn is_cable(self) -> bool {
         matches!(self, Insert::Laid | Insert::Hung)
     }
 }
@@ -1280,119 +1280,6 @@ impl Hani {
                 .on_press(Message::Maps(MapsMessage::Requested)),
             "Read a picture whose brightness is height, to press into the surface",
         ));
-        panel.into()
-    }
-
-    /// The settings of what is in hand to add: Kitbash's inspector.
-    pub(super) fn adding_settings(&self) -> Element<'_, Message> {
-        let changed = |message: AddMessage| Message::Add(message);
-        let reading = |label: String| text(label).size(theme::LABEL_SIZE).color(theme::TEXT_DIM);
-        let state = &self.inserts;
-        let mut panel = column![].spacing(theme::S1);
-        let Some(what) = state.what else {
-            return panel.into();
-        };
-        // Save, Save as new and Revert, while it has changed. See
-        // `app/keeping.rs`.
-        if let Some(bar) = self.keeping_bar() {
-            panel = panel.push(bar);
-        }
-        let voxel_size = self.doc.voxel_size();
-        // Baked in or a body of its own is the mode's to say, not a toggle:
-        // a shape added in Sculpt is baked in, a part added in Transform is
-        // its own body. See `app/workspace.rs`.
-        // A map has no join to soften and nothing to be held off by: it
-        // meets the surface where its displacement comes to nothing.
-        if matches!(what, Insert::Map(_)) {
-            return panel.into();
-        }
-        // The insert brush's models to choose from, and adding and taking
-        // them out. See `app/insert_brushes.rs`.
-        if let Some(models) = self.models_block() {
-            panel = panel.push(models);
-        }
-        // Which way up it goes on, and the surface it goes into. See
-        // `app/insert_turn.rs`.
-        if let Some(turn) = self.turn_block() {
-            panel = panel.push(turn);
-        }
-        panel = panel
-            .push(
-                crate::ui::number(
-                    &self.drafts,
-                    "add.blend",
-                    "Soft join",
-                    state.blend,
-                    0.0..=MOST_BLEND,
-                    move |voxels| changed(AddMessage::BlendChanged(voxels)),
-                )
-                .step(0.25)
-                .shown(if state.separate || state.blend <= 0.0 {
-                    "none".to_string()
-                } else {
-                    format!("{:.2} mm", state.blend * voxel_size)
-                })
-                .tip(SOFT_JOIN_TIP),
-            )
-            .push(
-                crate::ui::number(
-                    &self.drafts,
-                    "add.lift",
-                    if what.is_cable() {
-                        "Held off, of its radius"
-                    } else {
-                        "Held off, of its size"
-                    },
-                    state.lift,
-                    LIFT_RANGE,
-                    move |lift| changed(AddMessage::LiftChanged(lift)),
-                )
-                .step(0.05)
-                .shown(format!("{:+.2}", state.lift)),
-            );
-        if what.is_cable() {
-            let ends = |live: End, chosen: fn(End) -> AddMessage| {
-                End::ALL.into_iter().fold(row![].spacing(theme::S1), |assembled, end| {
-                    assembled.push(crate::ui::tip(
-                        button(
-                            text(end.label()).size(theme::LABEL_SIZE).width(Length::Fill).center(),
-                        )
-                        .width(Length::Fill)
-                        .padding(theme::PAD_CHOICE)
-                        .style(if end == live {
-                            theme::tool_button_active
-                        } else {
-                            theme::tool_button
-                        })
-                        .on_press(changed(chosen(end))),
-                        super::tips::cable_end(end),
-                    ))
-                })
-            };
-            panel = panel
-                .push(reading("Where it starts".to_string()))
-                .push(ends(state.start, AddMessage::StartChosen))
-                .push(reading("Where it ends".to_string()))
-                .push(ends(state.end, AddMessage::EndChosen));
-        }
-        if what == Insert::Hung {
-            panel = panel.push(
-                crate::ui::number(
-                    &self.drafts,
-                    "add.sag",
-                    "Sag, of its span",
-                    state.sag,
-                    SAG_RANGE,
-                    move |sag| changed(AddMessage::SagChanged(sag)),
-                )
-                .step(0.02)
-                .shown(if state.sag > 0.0 {
-                    format!("{:.2}", state.sag)
-                } else {
-                    "none".to_string()
-                }),
-            );
-        }
         panel.into()
     }
 
@@ -3002,14 +2889,14 @@ mod tests {
         let mut app = app();
         {
             drop(app.adding_library());
-            drop(app.adding_settings());
+            drop(app.place_controls());
         }
         update(&mut app, Message::Studio(crate::message::StudioMessage::StampToggled(true)));
         choose(&mut app, Insert::Shape(Form::Torus));
         assert!(app.inserting() && !app.stamping(), "the stamp stayed up");
         {
             drop(app.adding_library());
-            drop(app.adding_settings());
+            drop(app.place_controls());
         }
         // Pressed again it is put away.
         set(&mut app, AddMessage::Chosen(None));
@@ -3019,7 +2906,7 @@ mod tests {
             choose(&mut app, what);
             {
                 drop(app.adding_library());
-                drop(app.adding_settings());
+                drop(app.place_controls());
             }
             drop(app.view());
         }
@@ -3047,7 +2934,7 @@ mod tests {
 
     /// The brushes that add are brushes on the palette: taken up from it
     /// they are set up as it says, the one in hand is lit, one made on the
-    /// ADD block can be kept under a name and comes back, and a copy of a
+    /// PLACE can be kept under a name and comes back, and a copy of a
     /// body, which is a document's, cannot be kept.
     #[test]
     fn a_brush_that_adds_is_a_brush_on_the_palette() {
@@ -3082,7 +2969,7 @@ mod tests {
         take(&mut app, "Clay");
         assert!(!app.inserting());
 
-        // Chosen on the ADD block and set up by hand: none of the
+        // Chosen in MODELS and set up by hand: none of the
         // palette's until it is one of them.
         choose(&mut app, Insert::Shape(Form::Ball));
         set(&mut app, AddMessage::LiftChanged(0.35));
@@ -3116,7 +3003,7 @@ mod tests {
         assert_eq!(app.live_brush_name(), "WASHING LINE");
         {
             drop(app.adding_library());
-            drop(app.adding_settings());
+            drop(app.place_controls());
         }
         drop(app.palette_blocks());
 

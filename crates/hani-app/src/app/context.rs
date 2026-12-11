@@ -17,7 +17,7 @@ use iced::widget::{button, container, row, text};
 use iced::{Alignment, Element, Length};
 
 use super::{Hani, Tool};
-use crate::message::{AddMessage, Message, Rail, StudioMessage};
+use crate::message::{Message, Rail, StudioMessage};
 use crate::theme;
 
 impl Hani {
@@ -28,7 +28,7 @@ impl Hani {
 
     /// Whether the tool in hand is sized and weighted at all: the cut and
     /// the transform gizmo are neither.
-    fn sized_now(&self) -> bool {
+    pub(super) fn sized_now(&self) -> bool {
         matches!(self.rail_lit(), Rail::Brush | Rail::Move | Rail::Paint | Rail::Mask)
     }
 
@@ -48,11 +48,25 @@ impl Hani {
         if inline { number.inline().into() } else { number.into() }
     }
 
+    /// Whether the brush's strength and falloff are shown greyed and take
+    /// nothing: with a part in hand in Sculpt, which is set down whole and
+    /// reads neither (issue 333). Its size is still the part's size.
+    pub(super) fn weight_greyed(&self) -> bool {
+        self.holding_a_part() && !self.painting_now()
+    }
+
     /// The tool's weight: strength, or the paint's opacity. Always `Some`
     /// since painting by filament slot, which had no half, was taken out.
+    /// Greyed with a part in hand (`weight_greyed`).
     pub(super) fn weight_number(&self, inline: bool) -> Option<Element<'_, Message>> {
-        let number = if self.painting_now() {
-            crate::ui::number(
+        let number = self.weight();
+        Some(if inline { number.inline().into() } else { number.into() })
+    }
+
+    /// What [`Hani::weight_number`] lays out, before it is laid out.
+    pub(super) fn weight(&self) -> crate::ui::Number<'_> {
+        if self.painting_now() {
+            return crate::ui::number(
                 &self.drafts,
                 "paint.opacity",
                 "Opacity",
@@ -60,27 +74,32 @@ impl Hani {
                 super::painting::OPACITY_RANGE,
                 |opacity| Message::Painting(crate::message::PaintingMessage::Opacity(opacity)),
             )
-            .shown(format!("{:.2}", self.painting.opacity))
+            .shown(format!("{:.2}", self.painting.opacity));
+        }
+        let greyed = self.weight_greyed();
+        crate::ui::number(
+            &self.drafts,
+            "brush.strength",
+            "Strength",
+            self.brush.strength,
+            super::MIN_STRENGTH..=self.max_strength(),
+            Message::BrushStrengthChanged,
+        )
+        .step(0.01)
+        .shown(format!("{:.2}", self.brush.strength))
+        .tip(if greyed {
+            "A part in hand goes on whole: it has no strength"
         } else {
-            crate::ui::number(
-                &self.drafts,
-                "brush.strength",
-                "Strength",
-                self.brush.strength,
-                super::MIN_STRENGTH..=self.max_strength(),
-                Message::BrushStrengthChanged,
-            )
-            .step(0.01)
-            .shown(format!("{:.2}", self.brush.strength))
-            .tip("Or hold U and drag in the view")
-        };
-        Some(if inline { number.inline().into() } else { number.into() })
+            "Or hold U and drag in the view"
+        })
+        .greyed(greyed)
     }
 
     /// How the tool's edge falls away: the five shapes of a profile for a
     /// brush on the field, upstream's four curves for the mask and for the
     /// paint brush. Always `Some` since painting by filament slot, which
-    /// had no edge, was taken out.
+    /// had no edge, was taken out. The five shapes are greyed with a part
+    /// in hand (`weight_greyed`).
     pub(super) fn falloff_choice(&self) -> Option<Element<'_, Message>> {
         if self.painting_now() || self.tool == Tool::Mask {
             return Some(crate::ui::segmented_tips(
@@ -91,18 +110,35 @@ impl Hani {
         }
         use hani_core::brush::compound::Shape;
         let live = self.studio.profile(self.brush.falloff).shape;
-        Some(crate::ui::segmented_tips(
-            Shape::ALL.map(|shape| (shape, shape.label(), super::tips::profile(shape))),
-            live,
-            |shape| match shape.curve() {
-                Some(curve) => Message::FalloffChanged(curve),
-                None => Message::Studio(StudioMessage::RoundChosen),
-            },
-        ))
+        let shapes = Shape::ALL.map(|shape| (shape, shape.label(), super::tips::profile(shape)));
+        if self.weight_greyed() {
+            return Some(crate::ui::segmented_greyed(shapes, live));
+        }
+        Some(crate::ui::segmented_tips(shapes, live, |shape| match shape.curve() {
+            Some(curve) => Message::FalloffChanged(curve),
+            None => Message::Studio(StudioMessage::RoundChosen),
+        }))
     }
 
     /// The bar over the viewport.
     pub(super) fn context_bar(&self) -> Element<'_, Message> {
+        let line = self
+            .context_bar_items()
+            .into_iter()
+            .fold(row![].spacing(theme::S3).align_y(Alignment::Center), |line, item| {
+                line.push(item)
+            });
+        container(line.wrap().vertical_spacing(theme::S1))
+            .padding(iced::Padding { top: 3.0, bottom: 3.0, left: theme::S3, right: theme::S3 })
+            .width(Length::Fill)
+            .style(theme::panel)
+            .into()
+    }
+
+    /// What the bar lays out, in order: the name of what is in hand; its
+    /// size, weight and falloff while it is sized; the cut's own; and the
+    /// mirror planes.
+    pub(super) fn context_bar_items(&self) -> Vec<Element<'_, Message>> {
         let lit = self.rail_lit();
         let name = text(match lit {
             Rail::Measure => "MEASURE".to_string(),
@@ -111,74 +147,23 @@ impl Hani {
         })
         .size(theme::LABEL_SIZE)
         .color(theme::TEXT);
-        let mut line = row![container(name).width(Length::Fixed(NAME_WIDTH))]
-            .spacing(theme::S3)
-            .align_y(Alignment::Center);
+        let mut items = vec![container(name).width(Length::Fixed(NAME_WIDTH)).into()];
         if self.sized_now() {
-            line = line.push(self.radius_number(true));
-            if let Some(weight) = self.weight_number(true) {
-                line = line.push(weight);
-            }
+            items.push(self.radius_number(true));
+            items.extend(self.weight_number(true));
             if let Some(falloff) = self.falloff_choice() {
-                line = line.push(container(falloff).width(Length::Fixed(FALLOFF_WIDTH)));
-            }
-        } else if lit == Rail::Place {
-            for number in self.placing_numbers() {
-                line = line.push(number);
+                items.push(container(falloff).width(Length::Fixed(FALLOFF_WIDTH)).into());
             }
         }
+        // With Place in hand the bar has the part's name and the mirror
+        // planes: *Soft join* and *Held off* are PLACE's, on the Tool tab
+        // (issue 270, piece 3b, `app/place.rs`).
         // Ring or Line, and Split in two. See `app/ring_cut.rs`.
         if self.tool == Tool::Cut {
-            line = line.push(self.ring_cut_bar());
+            items.push(self.ring_cut_bar());
         }
-        line = line.push(self.mirror_toggles());
-        container(line.wrap().vertical_spacing(theme::S1))
-            .padding(iced::Padding { top: 3.0, bottom: 3.0, left: theme::S3, right: theme::S3 })
-            .width(Length::Fill)
-            .style(theme::panel)
-            .into()
-    }
-
-    /// How what is being added meets the surface, on the bar: the soft
-    /// join and how far it is held off. The same numbers, under the same
-    /// keys, as Kitbash's settings. A map has neither.
-    fn placing_numbers(&self) -> Vec<Element<'_, Message>> {
-        let state = &self.inserts;
-        if matches!(state.what, None | Some(super::Insert::Map(_))) {
-            return Vec::new();
-        }
-        let voxel_size = self.doc.voxel_size();
-        vec![
-            crate::ui::number(
-                &self.drafts,
-                "add.blend",
-                "Soft join",
-                state.blend,
-                0.0..=super::adding::MOST_BLEND,
-                |voxels| Message::Add(AddMessage::BlendChanged(voxels)),
-            )
-            .step(0.25)
-            .shown(if state.separate || state.blend <= 0.0 {
-                "none".to_string()
-            } else {
-                format!("{:.2} mm", state.blend * voxel_size)
-            })
-            .tip(super::adding::SOFT_JOIN_TIP)
-            .inline()
-            .into(),
-            crate::ui::number(
-                &self.drafts,
-                "add.lift",
-                "Held off",
-                state.lift,
-                super::adding::LIFT_RANGE,
-                |lift| Message::Add(AddMessage::LiftChanged(lift)),
-            )
-            .step(0.05)
-            .shown(format!("{:+.2}", state.lift))
-            .inline()
-            .into(),
-        ]
+        items.push(self.mirror_toggles());
+        items
     }
 
     /// The three mirror planes, as letters that light. They were on the
@@ -246,8 +231,10 @@ mod tests {
         assert!(!app.sized_now());
         drop(app.update(Message::ToolChanged(Tool::Cut)));
         assert!(app.sized_now());
-        // Measuring has no size either, and a part to add has its own two
-        // numbers in place of a brush's.
+        // Measuring has no size either, and a part to add has none of a
+        // brush's. Its own two numbers were on the bar until issue 270,
+        // piece 3b: they are PLACE's now, and the bar is the part's name
+        // and the mirror planes.
         drop(app.update(Message::RailChosen(Rail::Measure)));
         assert!(!app.sized_now());
         drop(app.update(Message::RailChosen(Rail::Measure)));
@@ -255,6 +242,7 @@ mod tests {
         drop(app.update(Message::RailChosen(Rail::Place)));
         assert!(!app.sized_now());
         assert_eq!(app.placing_numbers().len(), 2);
+        assert_eq!(app.context_bar_items().len(), 2, "the bar has more than the name and mirror");
         drop(app.update(Message::WorkspaceChosen(crate::message::Workspace::Sculpt)));
         // Paint, by colour: an opacity and a falloff.
         drop(app.update(Message::BrushKindChanged(BrushKind::Paint)));

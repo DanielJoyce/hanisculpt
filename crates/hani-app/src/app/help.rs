@@ -320,7 +320,8 @@ pub(super) fn section_tip(which: PanelSection) -> &'static str {
     match which {
         PanelSection::Bodies => "Every body in the document: pick, hide, group and arrange them",
         PanelSection::Workbench => "Try a brush on a ball or a copy, away from the model",
-        PanelSection::Add => "Shapes set down by a drag, joined in or a body of their own",
+        PanelSection::Place => "The part in hand: keep or revert its changes, and how it goes on",
+        PanelSection::Models => "The models of the brush in hand, to set down one of",
         PanelSection::Size => "How big the tool in hand is, and how strongly it works",
         PanelSection::Falloff => "How the tool's edge falls away from its middle",
         PanelSection::Effect => "What the brush does to the surface, amount by amount",
@@ -331,7 +332,7 @@ pub(super) fn section_tip(which: PanelSection) -> &'static str {
             "Hollow the body to a wall, or the masked area as a plate of its own"
         }
         PanelSection::Symmetry => "Every stroke mirrored across planes and copied round an axis",
-        PanelSection::Revolve => "Draw a line beside an axis and spin it into a body",
+        PanelSection::Revolve => "Draw a line beside an axis and spin it into a new body",
         PanelSection::References => "Pictures to model against, and a floor, kept in the file",
         PanelSection::Pattern => "A texture pressed in by whatever brush is in hand",
         PanelSection::Resolution => "How fine the voxels are, and what that costs",

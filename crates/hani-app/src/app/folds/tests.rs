@@ -7,11 +7,12 @@ use hani_core::combine::BoolOp;
 use proptest::prelude::*;
 
 use super::super::BooleanMessage;
+use super::super::Insert;
 use super::super::maps::MapName;
 use super::{Block, Hani};
 use crate::message::{
-    DockTab, LayersMessage, MapsMessage, Message, PanelSection, PointerButton, PointerEvent,
-    RackMessage, Rail, StudioMessage, Workspace,
+    AddMessage, DockTab, LayersMessage, MapsMessage, Message, ModelsMessage, PanelSection,
+    PointerButton, PointerEvent, RackMessage, Rail, RevolveMessage, StudioMessage, Workspace,
 };
 
 fn app() -> Hani {
@@ -79,7 +80,9 @@ fn keep_a_brush(app: &mut Hani) {
 
 /// The panels each tab of each workspace has, in order, BODIES last, with
 /// a brush of the user's kept and a body in the document, and in hand
-/// Sculpt's first brush, which is on the field, and Paint's brush; with SOFT
+/// Sculpt's first brush, which is on the field, Paint's brush, and in
+/// Transform the brush kept, a shape of Simple shapes', whose PLACE and
+/// MODELS are up (issue 270, piece 3b); with SOFT
 /// JOINS first on the Model tab (Layers in Paint) while a folder's chip has
 /// asked for them. What the Tool tab has with something else in hand is in
 /// `every_thing_in_hand`.
@@ -88,7 +91,7 @@ fn expected(now: Workspace, tab: DockTab, joins: bool) -> Vec<PanelSection> {
     let mut panels = match tab {
         DockTab::Pick => match now {
             Workspace::Sculpt => vec![SculptBrushes, LinesAndStamps, AddBakedIn, Yours],
-            Workspace::Transform => vec![ShapesAndCables, Yours, BodyCopies, Maps],
+            Workspace::Transform => vec![ShapesAndCables, Yours, BodyCopies, Maps, Revolve],
             Workspace::Paint => vec![Rack, PaintInHand],
             Workspace::Print => vec![Files, WithThePaint, PartingKeys, Filament],
         },
@@ -96,7 +99,7 @@ fn expected(now: Workspace, tab: DockTab, joins: bool) -> Vec<PanelSection> {
             Workspace::Sculpt => {
                 vec![Size, Falloff, Effect, Tip, Stroke, Symmetry, Pattern, Workbench]
             }
-            Workspace::Transform => vec![Add, Revolve],
+            Workspace::Transform => vec![Place, Models, Symmetry],
             Workspace::Paint => vec![Size, Falloff, Stroke, Symmetry, Pattern],
             Workspace::Print => panic!("Print has no Tool tab"),
         },
@@ -229,7 +232,10 @@ fn every_block_of_the_dock_folds_in_every_workspace_and_tab() {
     assert!(app.inserting(), "no shape in hand");
     let sections: Vec<PanelSection> =
         drawn(&app, DockTab::Tool).0.into_iter().map(|(which, _)| which).collect();
-    assert_eq!(sections, [PanelSection::Add, PanelSection::Workbench, PanelSection::Bodies]);
+    assert_eq!(
+        sections,
+        [PanelSection::Place, PanelSection::Models, PanelSection::Workbench, PanelSection::Bodies]
+    );
     // The Model tab is the same with a shape in hand: RESOLUTION, which was
     // beside ADD on the Inspector, is there.
     let model: Vec<PanelSection> =
@@ -261,7 +267,7 @@ fn palette_place(name: &str) -> usize {
         .unwrap_or_else(|| panic!("no {name} came with the application"))
 }
 
-/// Each thing that can be in hand in Sculpt and Paint, how it is taken up
+/// Each thing that can be in hand in Sculpt, Transform and Paint, how it is taken up
 /// from a new window, and the Tool tab's panels with it in hand, in order,
 /// BODIES last, and how many loose blocks are over them (the head row).
 #[allow(clippy::type_complexity)]
@@ -273,8 +279,15 @@ fn every_thing_in_hand() -> Vec<(&'static str, Workspace, Vec<Message>, Vec<Pane
         messages.extend(also);
         messages
     };
+    let transform = |also: Vec<Message>| {
+        let mut messages = vec![Message::WorkspaceChosen(Workspace::Transform)];
+        messages.extend(also);
+        messages
+    };
     let chosen = |name: &str| Message::Studio(StudioMessage::PresetChosen(palette_place(name)));
     let shapes = Workspace::Transform.palette_places().expect("the Add group").start;
+    // The body of a new window, which each row starts from.
+    let body = app().doc.active();
     vec![
         (
             "a brush on the field",
@@ -325,11 +338,25 @@ fn every_thing_in_hand() -> Vec<(&'static str, Workspace, Vec<Message>, Vec<Pane
             vec![Size, Falloff, Stroke, Symmetry, Pattern, Cut, Workbench, Bodies],
             1,
         ),
+        // Simple shapes is an insert brush: its five shapes are MODELS's
+        // row, as they were a row of ADD's (issue 270, piece 3b).
         (
             "a shape to bake in",
             Workspace::Sculpt,
             sculpt(vec![Message::Studio(StudioMessage::PresetChosen(shapes))]),
-            vec![Add, Workbench, Bodies],
+            vec![Place, Models, Workbench, Bodies],
+            0,
+        ),
+        // One of the user's insert brushes, new and with no model yet: its
+        // models are MODELS (issue 270, piece 3b).
+        (
+            "a brush of the user's own to bake in",
+            Workspace::Sculpt,
+            sculpt(vec![
+                Message::Studio(StudioMessage::PresetNamed("Bake in, of the tab".to_string())),
+                Message::Models(ModelsMessage::NewBrush),
+            ]),
+            vec![Place, Models, Workbench, Bodies],
             0,
         ),
         // The shape stays held, and the tab is the mask's or the cut's, as
@@ -368,13 +395,92 @@ fn every_thing_in_hand() -> Vec<(&'static str, Workspace, Vec<Message>, Vec<Pane
             vec![Size, Falloff, Stroke, Symmetry, Pattern, Mask, Bodies],
             0,
         ),
+        // Transform (issue 270, piece 3b): PLACE and MODELS while a part
+        // is in hand, SYMMETRY last always, and nothing for the gizmo or
+        // the revolve's axis, which keep no settings of their own.
+        ("the gizmo", Workspace::Transform, transform(vec![]), vec![Symmetry, Bodies], 0),
+        (
+            "the revolve's axis",
+            Workspace::Transform,
+            transform(vec![Message::Revolve(RevolveMessage::Armed(true))]),
+            vec![Symmetry, Bodies],
+            0,
+        ),
+        (
+            "a shape in Transform",
+            Workspace::Transform,
+            transform(vec![Message::Studio(StudioMessage::PresetChosen(shapes))]),
+            vec![Place, Models, Symmetry, Bodies],
+            0,
+        ),
+        (
+            "a cable",
+            Workspace::Transform,
+            transform(vec![chosen("Cable")]),
+            vec![Place, Symmetry, Bodies],
+            0,
+        ),
+        (
+            "a hung cable",
+            Workspace::Transform,
+            transform(vec![chosen("Hung cable")]),
+            vec![Place, Symmetry, Bodies],
+            0,
+        ),
+        // A map has PLACE with the keeping row alone, as ADD had.
+        (
+            "a map",
+            Workspace::Transform,
+            transform(vec![chosen("Stud")]),
+            vec![Place, Symmetry, Bodies],
+            0,
+        ),
+        (
+            "a copy of a body",
+            Workspace::Transform,
+            transform(vec![Message::Add(AddMessage::Chosen(Some(Insert::Body(body))))]),
+            vec![Place, Symmetry, Bodies],
+            0,
+        ),
+        (
+            "a brush of the user's own",
+            Workspace::Transform,
+            transform(vec![
+                Message::Studio(StudioMessage::PresetNamed("Set down, of the tab".to_string())),
+                Message::Models(ModelsMessage::NewBrush),
+            ]),
+            vec![Place, Models, Symmetry, Bodies],
+            0,
+        ),
+        // From a file and not by *Add body*: the library is the process's,
+        // and the new window's ball kept by *Add body* would come back to
+        // another test under the name it was kept by here. A gear of its
+        // own size is bytes no other test keeps.
+        (
+            "a model taken in",
+            Workspace::Transform,
+            transform(vec![
+                Message::Studio(StudioMessage::PresetNamed("Taken in, of the tab".to_string())),
+                Message::Models(ModelsMessage::NewBrush),
+                Message::Models(ModelsMessage::FileTaken(Some(Ok(super::super::models::keep(
+                    "Gear of the tab's tests",
+                    super::super::models::tests::gear_obj(19, 7.0, 11.0, 3.5).as_bytes(),
+                    "obj",
+                )
+                .expect("the gear kept"))))),
+            ]),
+            vec![Place, Models, Symmetry, Bodies],
+            0,
+        ),
     ]
 }
 
 /// With each thing in hand, the Tool tab draws the panels it has, each as
 /// it starts, and the head row exactly when the brush's panel drew it: for
-/// any tool but the mask, and not while a shape to bake in is the brush in
-/// hand, when there was no brush's panel (issue 270, piece 3a).
+/// any tool but the mask, and not while a part is the brush in hand, when
+/// there was no brush's panel (issue 270, piece 3a). Transform has no head
+/// row: with a part in hand the keeping row is PLACE's, first, as it was
+/// ADD's (piece 3b).
 #[test]
 fn the_tool_tab_follows_what_is_in_hand() {
     for (what, now, messages, want, loose) in every_thing_in_hand() {
@@ -391,10 +497,10 @@ fn the_tool_tab_follows_what_is_in_hand() {
             assert_eq!(open, which.open_by_default(now), "{which:?} with {what} began so");
         }
         assert_eq!(controls, loose, "loose blocks with {what} in hand");
-        let baking = app.inserting() && app.tool == super::super::Tool::Sculpt;
+        let headed = now != Workspace::Transform && !app.holding_a_part();
         assert_eq!(
             controls == 1,
-            app.keeping_bar().is_some() && !baking,
+            app.keeping_bar().is_some() && headed,
             "the head row with {what} in hand is not the keeping bar's"
         );
     }
@@ -422,10 +528,11 @@ fn the_dock_s_mask_is_the_card_s_but_show_mask() {
     assert!(drawn(&app, DockTab::Scene).0.contains(&(PanelSection::Display, false)));
 }
 
-/// What BRUSH was starts as it was: SIZE and FALLOFF open, as BRUSH was;
-/// EFFECT shut, as *What it does* was; and TIP shut, its picture having
-/// shown only once switched on (issue 270, piece 3a, the lead's second
-/// round).
+/// What BRUSH was starts as it was: SIZE and FALLOFF open, as BRUSH was,
+/// and EFFECT shut, as *What it does* was (issue 270, piece 3a, the lead's
+/// second round). TIP starts open: before piece 3a *Picture across the
+/// tip* sat in the open BRUSH, and TIP shut put it a press further away
+/// (pull request 347's review, mended in piece 3b).
 #[test]
 fn what_brush_was_starts_as_it_was() {
     let mut app = app();
@@ -437,7 +544,7 @@ fn what_brush_was_starts_as_it_was() {
         (PanelSection::Size, true),
         (PanelSection::Falloff, true),
         (PanelSection::Effect, false),
-        (PanelSection::Tip, false),
+        (PanelSection::Tip, true),
     ] {
         assert!(panels.contains(&want), "{want:?} in {panels:?}");
     }
@@ -483,13 +590,17 @@ fn a_shut_panel_draws_its_heading_alone() {
 /// tabs chosen (Print has three, and refuses the fourth), a heading
 /// pressed, the `at`th of those drawn on the tab forward, or the `at`th
 /// button of the workspace's rail pressed, which changes what is in hand
-/// and so which panels the Tool tab has.
+/// and so which panels the Tool tab has; or the `at`th of the library's
+/// keys, which takes up a brush in Sculpt and a part in Transform (a
+/// shape, a cable, a map), and so brings PLACE and MODELS up and down
+/// (issue 270, piece 3b).
 #[derive(Debug, Clone)]
 enum Step {
     Workspace(usize),
     Tab(usize),
     Heading(usize),
     Rail(usize),
+    Key(usize),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -498,6 +609,7 @@ fn step() -> impl Strategy<Value = Step> {
         (0..DockTab::ALL.len()).prop_map(Step::Tab),
         (0..64usize).prop_map(Step::Heading),
         (0..8usize).prop_map(Step::Rail),
+        (0..crate::viewport::KEYED_BRUSHES).prop_map(Step::Key),
     ]
 }
 
@@ -539,6 +651,7 @@ proptest! {
                     let rail = app.desk.now.rail();
                     update(&mut app, Message::RailChosen(rail[at % rail.len()]));
                 }
+                Step::Key(at) => update(&mut app, Message::LibraryKey(at)),
             }
             let now = app.desk.now;
             prop_assert_eq!(app.desk.memory[now as usize].tab, forward[now as usize],

@@ -258,7 +258,19 @@ impl Hani {
                 self.brush.radius =
                     (sizing.original * factor).clamp(MIN_RADIUS_MM, self.max_radius());
             }
-            // Additive: strength is already a small linear range.
+            // Additive: strength is already a small linear range. Not over
+            // a part taken up while U was held, nor in Transform: neither
+            // reads one (issue 333). The drag is anchored afresh at each
+            // such move, so that when the part is put away it goes on from
+            // where the pointer is and not by all the way travelled with
+            // the part in hand, which moved it by that in one step.
+            SizingTarget::Strength if self.weightless() => {
+                let strength = self.brush.strength;
+                if let Some(sizing) = self.sizing.as_mut() {
+                    sizing.from_pixel = to;
+                    sizing.original = strength;
+                }
+            }
             SizingTarget::Strength => {
                 self.brush.strength = (sizing.original + travel * STRENGTH_PER_PIXEL)
                     .clamp(MIN_STRENGTH, self.max_strength());

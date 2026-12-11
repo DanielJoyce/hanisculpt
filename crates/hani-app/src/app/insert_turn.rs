@@ -23,7 +23,7 @@
 //!
 //! # The picture
 //!
-//! At the top of ADD, for a shape or a body: the insert as it will go on,
+//! In PLACE, under its keeping row, for a shape or a body: the insert as it will go on,
 //! traced on the processor ([`picture`]) against its own distance field,
 //! the one the join reads, so the picture is the insert and not a drawing
 //! of it. Up the picture is out of the surface. The surface is the
