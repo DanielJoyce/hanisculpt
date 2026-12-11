@@ -78,6 +78,23 @@
 //! which over the mask is how Paint comes back from it. The rail on the way
 //! in is not a hand changing the brush.
 //!
+//! Sculpt left with no part in hand has none again. Its rail does not offer
+//! the paint brush, which a message can put in hand there; left with it,
+//! Sculpt falls back to Brush on the way in, which takes up the brush the
+//! rail kept under it, and that brush's part with it. The property test
+//! found this: the paint brush came back with a ball in hand under it.
+//!
+//! # The model changed size while a brush was kept
+//!
+//! A brush's size is in millimetres. A change of the working size scales
+//! the brush in hand with the model (`app/working_size.rs`), and a mesh
+//! taken in sets it to a twentieth of the mesh (`Hani::adopt_import`): the
+//! brushes kept, the other bench's and the one the rail keeps under Move,
+//! are scaled and set the same way ([`Hani::sizes_kept`]), or they would
+//! come back the size they were against a model that is not. A file opened
+//! sets the brush in hand from the file and leaves the kept ones, which
+//! are held to what the file's lattice allows when taken back.
+//!
 //! A stroke open on the way out is ended there, as letting go would end it,
 //! and the drag is let go: it does not go on in the workspace entered with
 //! the other bench's brush (`Hani::end_an_open_stroke`).
@@ -216,6 +233,19 @@ impl Hani {
         }
         self.take_back(held);
         task
+    }
+
+    /// The size of every brush kept and not in hand, the other bench's and
+    /// the one the rail keeps under Move and Paint, made `size` of what it
+    /// was and held to what the lattice allows: for a change to the model
+    /// that changes the brush in hand's size too.
+    pub(super) fn sizes_kept(&mut self, size: impl Fn(f32) -> f32) {
+        let most = self.max_radius();
+        let kept = std::iter::once(&mut self.studio.other)
+            .chain(self.rail_last_brush.as_mut().map(|(held, _)| held));
+        for held in kept {
+            held.radius = size(held.radius).clamp(MIN_RADIUS_MM, most);
+        }
     }
 
     /// A brush taken up from the palette in Transform is the shaping

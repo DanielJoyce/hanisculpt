@@ -479,6 +479,9 @@ impl Hani {
         let longest = imported.report.longest_mm;
         if longest.is_finite() && longest > 0.0 {
             self.brush.radius = (longest / 20.0).clamp(MIN_RADIUS_MM, self.max_radius());
+            // The brushes kept for the other bench and under the rail's Move
+            // too (`app/brush_in_hand.rs`).
+            self.sizes_kept(|_| longest / 20.0);
         }
         self.history.clear();
         self.history_stats = self.history.stats();

@@ -37,7 +37,9 @@ up as, so it still says *changed* and *Save* and *Revert* do what they
 did. Sculpt, Transform and Print share one brush; Paint has its own. The
 lead, size from pressure and falloff are now each brush's own rather than
 one setting for all. A stroke still under way when you switch ends there.
-Kept for the session, not when the application closes.
+Changing the working size, or importing a mesh, resizes the brush kept for
+the other workspace as it does the one in hand. Kept for the session, not
+when the application closes.
 
 ### Fixed: Revolve stayed armed in another workspace
 

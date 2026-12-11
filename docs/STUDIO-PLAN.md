@@ -88,7 +88,8 @@ was built and what was measured.
 | A sampler that keeps its brick | **Done**, 2026-11-30, issue 54 (part of #62). Taken on at the maintainer's word: "Maybe we need to take on some of the perf tickets then." Measured in [`PERFORMANCE.md`](PERFORMANCE.md), "A sampler that keeps its brick" | The ring under the pointer, the pick, a body lent as an insert shape, a displacement stamp and the heights it is draped on read the field through a `Sampler` (`hani_core` `volume/sampler.rs`) that keeps the brick it last found: a read in it looks nothing up, where `sample_world` looked up eight bricks a read and `gradient_world` forty-eight. The same answers to the bit (a property test against `sample_world`, `gradient_world` and their `_before` forms, and every instrument's sum unchanged). A read is four times faster and a gradient four and a half; the ring a third of what it was (0.7 to 2 ms a ring on a 30 mm figure at 0.1 mm to 0.33 to 0.68); a pick a half to a third; a lent body set down hard one and a half to three times faster, a displacement stamp one and a half to four and a half. The import did not move by more than the machine did. Not done: a sampler kept a thread for `Lent` and `Draped` (they make one a read), the lent body copied dense for a drag, the other callers of `sample_world`; not seen on a screen, nothing looks different |
 | Ghost cells and the brush ring | **Done**, 2026-11-30, part of issue 240. Found by the maintainer: the sponge's preview "finding "ghost" cells in the octree that are apparently occupied for sampling, but produce no geometry", "missing squares which should be hit", and "the brush cursor doesn't always project to the surface"; and by the lead on a screen, the squares overlapping in zigzag rows with gaps between them on the untouched ball and standing off the horns like scales | The drybrush's and sponge's catch preview is the drawn surface itself: the mesher's own triangles under the ring, from the mesher a brick at a time, tinted by what one dab at the pointer would leave the mesh showing at each corner, falloff and opacity in. No ghost, no hole and no gap by construction, on any field and at any tilt. A fill reaches what is joined to where it was poured by drawn surface, and no longer walks across a soft join's gap (a voxel that is a corner of a cell the mesher draws through is never taken for a ghost), and on a true distance paints what is drawn exactly as it did (plates half a voxel thick, small balls, wedges and cone tips included), leaving bare only ghosts, which are drawn nowhere; on a sheet thinner than a voxel, drawn with holes, it stops at a hole wider than a voxel or so, where main's ran on. The ring is always the brush's size: on the surface where there is surface under it, and fainter and dashed on its own flat circle where there is none, with no spikes. Measured against the mesh the viewport is sent, in [`PAINT-RACK.md`](PAINT-RACK.md) ("Ghosts, holes and the ring"), with which operations leave ghosts (the soft join, Inflate) and holes (Draw, Clay, Inflate, Move, Flatten at small brushes), what the old drawing got wrong case by case, and what each reader of the surface does with them. Not done: the operations themselves are not changed (the soft join is another piece of issue 240, and the engine's redistance is for the whole body and not a stroke's region); the stamps still ask a voxel beside the surface at its step down the gradient where that step lands off it; at 0.25 mm a voxel and a 2 mm brush the preview costs 0.06 to 0.11 ms more than the squares did (0.35 to 0.40 ms, measured); the preview meshes the active body and not a folder's drawn result or a mirror's twin (as the squares did); a large brush on a fine model still costs about a tenth of a second a move on the window's thread (49 ms against main's 104 at 0.1 mm and 10 mm, the reviewer's measure), less than main's; judged on pictures rendered offscreen and not in the running application |
 | Maps held at their largest, and a map's own body without its plate | **Done**, 2026-12-04, issue 278 and the first two parts of issue 277 (its foot, mesh models dragged large, is open). Found by the maintainer: "If I do it with the stud or horn it crashes", "if I draw out the rivet too large on the sculpt insert brush it doesn't crash but disappears instead", and "Displacement brushes look nice until released, then the brush and some kind of square base is inserted as well." Section 18, "Mended, 2026-12-04". Not seen on a screen | A displacement map dragged out past what its stamp can copy stays at the largest that can be set down, in every mirror, found from the map in hand on the surface under it, and the status line says *At its largest*; it took the application down. With symmetry on, the stamps of every mirror together are held to what one may be (half the size across with three mirrors or eight copies), so that a move is not seconds. A picture stamp does the same, and each stamp of a row of them; it was taken away. In Transform, where an insert is a body of its own, a map released is what it added to the body it was dragged on, with a root of a voxel and a half and no plate, and with Ctrl or Alt what it took out, as the cutter (`hani_core`, `solid/lifted.rs`). Not done: what a map lowers is not in an added body, and what it raises is not in a cutter; a move of a map at its largest is a third of a second, and up to twice that with sixteen stamps ([`PERFORMANCE.md`](PERFORMANCE.md)); what fits is read at 25 by 25 points, so over a narrow hole the size held can jump; a map is still stamped in Sculpt and not placed as the other inserts are |
-| A picture each, and no stamp in Paint | **Done**, 2026-12-05, issues 275 and 265. Found by the maintainer: "a bitmap picked for a sculpt brush is kept for a paint brush. They should be separate". Section 6.3, "Mended, 2026-12-05 (issues 275 and 265)". Not seen on a screen | The picture a brush presses as a stamp or lays across its tip, and whether it is across the tip, are Sculpt's own and Paint's own (`app/picture_in_hand.rs`): picking one in either leaves the other's as it was, and a change of workspace changes neither: the picture picked and a tip turned on are found so after a visit to Paint, by whichever workspaces the way back goes. *Stamp* is Sculpt's: Paint's STROKE does not offer it, and the paint brush never presses one, where with Stamp on a drag pressed the picture into the model under every paint tool. Paint is held to its tools, so the mask put down there no longer leaves Sculpt's brush in hand to sculpt with. Not done: the brush itself comes back from Paint as the palette's brush last lit, not the brush that was in hand; and the paint brush can be left in hand in Sculpt |
+| A picture each, and no stamp in Paint | **Done**, 2026-12-05, issues 275 and 265. Found by the maintainer: "a bitmap picked for a sculpt brush is kept for a paint brush. They should be separate". Section 6.3, "Mended, 2026-12-05 (issues 275 and 265)". Not seen on a screen | The picture a brush presses as a stamp or lays across its tip, and whether it is across the tip, are Sculpt's own and Paint's own (`app/picture_in_hand.rs`): picking one in either leaves the other's as it was, and a change of workspace changes neither: the picture picked and a tip turned on are found so after a visit to Paint, by whichever workspaces the way back goes. *Stamp* is Sculpt's: Paint's STROKE does not offer it, and the paint brush never presses one, where with Stamp on a drag pressed the picture into the model under every paint tool. Paint is held to its tools, so the mask put down there no longer leaves Sculpt's brush in hand to sculpt with. Not done then, and mended on 2026-12-10 (the row below): the brush itself came back from Paint as the palette's brush last lit, not the brush that was in hand; and the paint brush could be left in hand in Sculpt |
+| A workspace's brush, whole | **Done**, 2026-12-10, issues 296, 298 and 266. Found in the review of pull request 295; the maintainer: "A workspace has the brush it was left with: kind, size, strength, Stamp, the picture and tip, whatever had been changed on it", and, of Transform and Print, "Share Sculpt's". Section 6.3, "Mended, 2026-12-10 (issues 296, 298 and 266)". Not seen on a screen | Sculpt, Transform and Print have one brush and Paint has its own (`app/brush_in_hand.rs`), each kept whole while the other is in hand: kind, size, strength, falloff, what was changed of it, Stamp, the picture and tip, and the kept brush it was taken up as. Sculpt keeps its part in hand as Transform does. The brush is back before the rail takes the tool up over it, so the mask put down in Sculpt after Paint leaves Sculpt's brush. Revolve is put away on the way out of Transform. For the session only |
 | Performance | **Under way**, since 2026-11-24. Not a milestone of this plan: its tickets, its measurements and what each change did are in [`PERFORMANCE.md`](PERFORMANCE.md) | Two lines of phase timings behind the Info toggle, and a stroke that can be recorded and replayed for a table of what it cost |
 
 On numbers: every figure is either **sourced** (a `file:line` in this
@@ -779,6 +780,8 @@ on `e3a8520` before anything was changed:
   be in the other workspace by the time it is read: it goes to the one
   that asked.
 - **A change of workspace changes neither's picture and neither's tip.**
+  (Since 2026-12-10 the picture and the tip are a part of the whole
+  brush each bench keeps: "Mended, 2026-12-10" below.)
   What is in hand is kept before the rail takes its tool up, and after it
   has, changed over where the workspace opened has brushes of the other
   kind and put back as it was where it has the same. The rail's way back
@@ -813,7 +816,8 @@ on `e3a8520` before anything was changed:
   as anywhere (`Hani::effective_brush`): that is meant, is the one drag
   in Paint that changes the field, and has a test of its own.
 - **Lazy, size from pressure and the falloff** are the one setting in
-  every workspace, as they were.
+  every workspace, as they were. (Each brush's own since 2026-12-10:
+  "Mended, 2026-12-10" below.)
 - **A row with stamps owed** reads the picture as each stamp is laid. A
   change of workspace, or another picture picked, is a message, and every
   message but the frame and the pointer has everything owed laid first
@@ -838,7 +842,8 @@ and a change of workspace with stamps owed.
 
 Not done:
 
-- **The rail does not bring back the brush that was in hand.** It brings
+- **The rail does not bring back the brush that was in hand.** (Mended
+  on 2026-12-10, issue 296: "Mended, 2026-12-10" below.) It brings
   back the brush of the palette that was last lit on some way out of
   Sculpt, or Draw if none ever was, and then the picture and the tip are
   put back over it. So a stamp with the star picked for it (which is no
@@ -850,7 +855,7 @@ Not done:
   and the lead go the same way (read from the code). All of it so on
   `e3a8520`, but the tip. A line for a ticket.
 - **The other way round, the paint brush can be left in hand in
-  Sculpt**, by the messages here: Sculpt left with the mask up; Paint;
+  Sculpt** (mended on 2026-12-10, issue 298, below), by the messages here: Sculpt left with the mask up; Paint;
   Sculpt, where the mask is up over the paint brush; the mask put down,
   and the rail's Paint is lit in Sculpt and a drag lays paint (the field
   as it was). Not mended: Sculpt is not held to its tools, and holding it
@@ -865,6 +870,110 @@ Not done:
   Print; *Scales* still *Scales* after one; and *Rivets* in Sculpt, then
   Paint, the mask, Sculpt, Paint, the mask put down: the paint brush in
   hand, and a drag laying paint.
+
+#### Mended, 2026-12-10 (issues 296, 298 and 266)
+
+Found in the review of pull request 295, by its reviewer's probes:
+*Rivets*; Paint; Sculpt; then Clay with the scale across its tip; Paint;
+Sculpt gave "RIVETS, CHANGED" and Clay was lost; and a kept stamp with
+the star picked over it came back from Paint as Draw with Stamp off. The
+maintainer: "A workspace has the brush it was left with: kind, size,
+strength, Stamp, the picture and tip, whatever had been changed on it."
+Asked on 2026-12-10 whether Transform and Print keep a brush of their
+own, the maintainer said "Share Sculpt's".
+
+**The cause.** Nothing kept the brush. On the way out of Sculpt the rail
+noted which brush of the palette was lit (`rail_last_brush`, a place on
+the palette), and on the way back its Brush took that place up again,
+from the palette: whatever had been changed on the brush, and any brush
+that was no brush of the palette, was gone. Pull request 295 kept the
+picture and the tip over that and nothing else. And Sculpt left with the
+mask came back to the mask with the paint brush still under it, since
+`Rail::Mask` never touches the brush: the mask put down left the paint
+brush in hand (298). Revolve was never put away on a change of
+workspace (266): its toggle is in Transform alone, and Escape was the
+only way out of it elsewhere.
+
+**What is whose now** (`app/brush_in_hand.rs`):
+
+- **Two brushes, one a bench**: the one that shapes the model (Sculpt,
+  Transform and Print) and the one that paints it (Paint). The one not
+  open is kept whole (`Held`): its kind, size, own strength and falloff,
+  the amounts of its own, the round cross-section and the plateau,
+  building up, the dabs, the lead and the size from pressure, Stamp with
+  its height and spacing, the picture and whether it is across the tip
+  (pull request 295's set, now a part of this one), and which kept brush
+  it was taken up as. A brush that comes back changed still says "Clay,
+  changed", and Save, Save as new and Revert mean what they meant.
+- **The lead, the size from pressure and the falloff are each brush's
+  own.** They were one setting in every workspace, as pull request 295
+  had them; a brush file keeps them, so they are a part of the brush, and
+  Paint's brush has its own. Paint's starts as the application's brush
+  does: of the paint brush's kind and strength, 3 mm, Smooth, no lead.
+- **Not the brush's**: the pattern, which multiplies every brush's
+  weight; the strength each kind was last used at; and a part in hand,
+  which is the workspace's. Transform keeps its own for Place, and Sculpt
+  now keeps its own, a shape baked in. A brush of the palette taken up in
+  Transform or Print is the shaping bench's, and its part goes to Sculpt
+  with it.
+- **The order of a change of workspace.** A stroke open is ended, as
+  letting go ends it. The brush in hand is read before anything else of
+  the change touches it. What was being added, measuring and Revolve are
+  put away. The bench entered has its brush back, then the rail takes up
+  the tool the workspace was left with over it, then the brush is taken
+  back once more over whatever the tool's way in did to it, with Sculpt's
+  part. So the mask put down in Sculpt after Paint leaves Sculpt's brush,
+  and a drag sculpts. Sculpt is not held to its tools.
+- **The rail's Brush, after Move or Paint**, takes up the brush that was
+  in hand when the rail left it, whole, with its part, and no longer a
+  place on the palette.
+
+- **The model made another size while a brush is kept.** A brush's size
+  is in millimetres. The working size changed scales the brush in hand
+  with the model, and a mesh taken in sets it to a twentieth of the mesh;
+  the brushes kept, the other bench's and the one the rail keeps under
+  Move, are scaled and set the same way (`Hani::sizes_kept`). A file
+  opened sets the brush in hand from the file, as before, and leaves the
+  kept ones, which are held to what the file's lattice allows when taken
+  back.
+
+Nothing of this is kept in a file: a restart begins with the
+application's brush in both, so there is no new setting and no new
+control. Said in Help (`docs/help/getting-around.md`).
+
+Held by tests through the messages and the pointer
+(`app/brush_in_hand/tests.rs`), each comparing the whole brush: the two
+probes of the review of pull request 295 (Clay with the scale across its
+tip; a kept stamp with the star picked over it); every change a brush
+can have, back from Paint, Transform and Print, with Paint's own changed
+the other way; the mask put down in Sculpt after Paint; each of Sculpt's
+tools left in hand, and a part, and the paint brush over a part; a brush
+taken up in Transform; a stroke open on the way out, in Sculpt and in
+Paint; a kept brush forgotten, restored or saved over while away; a new
+sculpt and a file opened while away, a file with a finer lattice, the
+working size changed and a mesh taken in; the strength a kind was last
+used at; Revolve; and a property test that walks any of the four
+workspaces with any change of the brush between, and holds each bench to
+the brush it was left with as the application's own `Held` reads it and
+as the test reads it field by field (its seeds are committed).
+
+Each mend was taken out by hand and the tests run again; each took at
+least one test down: the brush taken back before the rail (the strength
+a kind was last used at, lost to the palette's first brush); taken back
+after it (three, the property test among them); the change-over between
+the benches (twenty-four); Revolve; the open stroke (both); Sculpt's part
+(two); the part that follows a brush taken up in Transform (two); the
+rail's kept brush whole (three); the size held to the lattice (the file
+with the finer lattice); no part under the paint brush (two); the falloff
+and the lead (four); the kept brush it was taken up as (six); the
+picture and the tip (twelve); Stamp (two); the strength (the property
+test); and the kept sizes scaled on a resize and set on an import (one
+each).
+
+Not done:
+
+- Not seen on a screen. The checks are on issue 299.
+- macOS and Windows were not run (CI runs Linux on a pull request).
 
 #### Built, 2026-11-23 (S3.3): presets
 

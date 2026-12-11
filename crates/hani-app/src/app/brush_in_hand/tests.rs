@@ -574,6 +574,110 @@ fn a_new_sculpt_or_a_file_opened_while_away() {
     std::fs::remove_dir_all(&directory).ok();
 }
 
+/// Sculpt's brush is back in hand before the rail takes Brush up over it.
+/// With the paint brush still in hand there, Brush would take up the
+/// palette's first brush, and with it the strength that brush was kept
+/// with, into its kind's slot: the strength the kind was last used at,
+/// which is not the brush's, would be lost.
+#[test]
+fn the_rail_takes_nothing_up_from_the_palette_on_the_way_back() {
+    let mut app = app();
+    let first = app.studio.presets.palette()[0].0.name.clone();
+    choose(&mut app, &first);
+    let kind = app.brush.kind;
+    assert_ne!(kind, BrushKind::Clay);
+    update(&mut app, Message::BrushStrengthChanged(0.31));
+    set(&mut app, StudioMessage::PresetNamed(first.clone()));
+    set(&mut app, StudioMessage::PresetSaved);
+    assert_eq!(app.studio.presets.palette()[0].0.strength, Some(0.31), "{}", app.status);
+    update(&mut app, Message::BrushStrengthChanged(0.93));
+    choose(&mut app, "Clay");
+    enter(&mut app, Workspace::Paint);
+    enter(&mut app, Workspace::Sculpt);
+    assert_eq!(app.live_brush_name(), "CLAY");
+    update(&mut app, Message::BrushKindChanged(kind));
+    assert_eq!(app.brush.strength, 0.93);
+}
+
+/// The longest side of the model, as the working size field takes it.
+fn longest(app: &Hani) -> f32 {
+    let (lo, hi) = app.doc.active_volume().surface_bounds().expect("a model");
+    (hi - lo).max_element()
+}
+
+/// The model made another size while a brush is kept: the kept brushes are
+/// scaled with it as the brush in hand is, the other bench's and the one
+/// the rail keeps under Move.
+#[test]
+fn the_model_resized_while_away_resizes_the_brush_kept() {
+    let mut app = app();
+    choose(&mut app, "Clay");
+    update(&mut app, Message::BrushRadiusChanged(8.0));
+    update(&mut app, Message::RailChosen(Rail::Move));
+    update(&mut app, Message::BrushRadiusChanged(6.0));
+    enter(&mut app, Workspace::Paint);
+    update(&mut app, Message::BrushRadiusChanged(4.0));
+    app.working_size_field = format!("{}", longest(&app) * 0.5);
+    update(&mut app, Message::WorkingSizeCommitted);
+    assert!((app.brush.radius - 2.0).abs() < 1.0e-3, "{}", app.status);
+    enter(&mut app, Workspace::Sculpt);
+    assert_eq!(app.rail_lit(), Rail::Move);
+    assert!((app.brush.radius - 3.0).abs() < 1.0e-3, "Move: {}", app.brush.radius);
+    update(&mut app, Message::RailChosen(Rail::Brush));
+    assert_eq!(app.brush.kind, BrushKind::Clay);
+    assert!((app.brush.radius - 4.0).abs() < 1.0e-3, "under Move: {}", app.brush.radius);
+}
+
+/// A file opened while away whose lattice is finer than the brush kept is
+/// large: the brush comes back held to what that lattice allows.
+#[test]
+fn a_file_with_a_finer_lattice_opened_while_away_holds_the_brush_kept_to_it() {
+    let directory =
+        std::env::temp_dir().join(format!("hani-brush-kept-fine-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("fine.hani");
+    let mut fine = app();
+    fine.doc.rescale(0.125);
+    fine.save_project(&path);
+    let most = fine.max_radius();
+    assert!(most < 4.0, "{most}");
+
+    let mut app = app();
+    update(&mut app, Message::BrushRadiusChanged(20.0));
+    assert_eq!(app.brush.radius, 20.0);
+    enter(&mut app, Workspace::Paint);
+    update(&mut app, Message::OpenRecent(path.clone()));
+    assert!(app.status.starts_with("opened"), "{}", app.status);
+    assert_eq!(app.max_radius(), most);
+    enter(&mut app, Workspace::Sculpt);
+    assert_eq!(app.brush.radius, most);
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+/// A mesh taken in sets the brush in hand to a twentieth of it, and the
+/// brush kept for the other bench too.
+#[test]
+fn a_mesh_taken_in_sets_the_brush_kept_too() {
+    let mut app = app();
+    enter(&mut app, Workspace::Paint);
+    update(&mut app, Message::BrushRadiusChanged(1.5));
+    enter(&mut app, Workspace::Transform);
+    let mut volume = hani_core::Volume::new(0.5);
+    volume.seed_sphere(glam::Vec3::ZERO, 6.0);
+    volume.mark_everything_dirty();
+    app.adopt_import(crate::message::Imported {
+        volume,
+        report: hani_core::voxelise::VoxeliseReport { longest_mm: 100.0, ..Default::default() },
+        source: std::path::PathBuf::from("taken-in.stl"),
+        elapsed_ms: 0.0,
+        resting_up: None,
+    });
+    assert_eq!(app.brush.radius, 5.0);
+    enter(&mut app, Workspace::Paint);
+    assert_eq!(app.brush.kind, BrushKind::Paint);
+    assert_eq!(app.brush.radius, 5.0);
+}
+
 /// Issue 266: the revolve's axis is put away on the way out of Transform,
 /// armed or with a line half drawn, and the line is not spun into a body
 /// by the release that comes after.
