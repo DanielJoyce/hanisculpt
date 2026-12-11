@@ -34,8 +34,9 @@ Rest the pointer on a button to see what it does.
 - **The status bar**, along the bottom, says what the last action did.
   With an insert, a stamp or measuring in hand it shows what a press will
   do, but for what an action has just said: that stays until the next
-  press on the view, or until the tool, the part, the brush or the
-  workspace changes.
+  press on the model or the view with the left button, an undo or a redo,
+  or a change of the tool, the part, the brush or the workspace. Turning
+  or sliding the view leaves it.
 - **Help, About HaniSculpt** says which version and build this is, where it
   runs, which graphics adapter it draws with and what it was built with:
   what to give in a bug report.
@@ -269,8 +270,9 @@ that what it raised is dug.
   it in a folder that combines with the model and set it to cut (see
   Boolean groups above).
 - A relief that nowhere raises the surface by a voxel at the size you
-  dragged leaves no body: drag it out further. A map that only lowers the
-  surface leaves none however far it is dragged, nor with Ctrl or Alt
+  dragged leaves no body: drag it out further. A map none of whose
+  heights is above zero only lowers the surface, and leaves none however
+  far it is dragged, nor with Ctrl or Alt
   held, which turns it inside out to raise it. (Over a surface already
   shaped with a brush, one under a voxel can still leave a thin body.) A
   part of a map that does, however low, is in the body wherever the
