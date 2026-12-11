@@ -499,9 +499,10 @@ true of it too, and what it adds is this.
   [`docs/WORKSPACES.md`](docs/WORKSPACES.md).
 - **Four tabs in the panel.** The first is what the workspace offers to
   pick from (Brushes, Parts, Paints or Export); **Tool** the settings of
-  what is in hand (in Sculpt and Paint SIZE, FALLOFF, EFFECT, TIP, STROKE,
-  SYMMETRY, PATTERN, and MASK or CUT while the mask or the cut is in
-  hand); **Model** what is done to the bodies (STRUCTURE,
+  what is in hand (in Sculpt and Paint SIZE, FALLOFF, STROKE, SYMMETRY,
+  PATTERN, and MASK while the mask is in hand; in Sculpt also EFFECT and
+  TIP for a brush on the field, CUT while the cut is in hand, and
+  WORKBENCH); **Model** what is done to the bodies (STRUCTURE,
   COMBINE, RESHAPE, HOLLOW AND EXTRACT, RESOLUTION, SIZE AND FACING), or
   **Layers** in Paint; **Scene** the lights, the unpainted material, the
   reference pictures and what the view draws. Print has no Tool tab. Each
@@ -652,7 +653,7 @@ true of it too, and what it adds is this.
   Change them, choose the *Profile* of the stroke (five shapes, and a flat
   middle), lay a *Picture across the tip*, have it *Build up* or lay *One
   layer* however long you scrub, set it down as a line or in separate
-  dabs. The top of the Tool tab then offers *Save* (over the brush
+  dabs. The row at the top of the Tool tab offers *Save* (over the brush
   it was taken up as; one that came with the application becomes your
   version of it), *Save as new…* under a name, and *Revert*. *Save* never
   turns a brush into another kind: a part taken up over a sculpting brush

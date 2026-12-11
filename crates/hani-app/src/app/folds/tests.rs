@@ -332,6 +332,28 @@ fn every_thing_in_hand() -> Vec<(&'static str, Workspace, Vec<Message>, Vec<Pane
             vec![Add, Workbench, Bodies],
             0,
         ),
+        // The shape stays held, and the tab is the mask's or the cut's, as
+        // the rail is: issue 270, piece 3a, the review's first finding.
+        (
+            "a shape held, then the mask",
+            Workspace::Sculpt,
+            sculpt(vec![
+                Message::Studio(StudioMessage::PresetChosen(shapes)),
+                Message::RailChosen(Rail::Mask),
+            ]),
+            vec![Size, Falloff, Stroke, Symmetry, Pattern, Mask, Workbench, Bodies],
+            0,
+        ),
+        (
+            "a shape held, then the cut",
+            Workspace::Sculpt,
+            sculpt(vec![
+                Message::Studio(StudioMessage::PresetChosen(shapes)),
+                Message::RailChosen(Rail::Cut),
+            ]),
+            vec![Size, Falloff, Stroke, Symmetry, Pattern, Cut, Workbench, Bodies],
+            1,
+        ),
         (
             "the paint brush",
             Workspace::Paint,
@@ -351,8 +373,8 @@ fn every_thing_in_hand() -> Vec<(&'static str, Workspace, Vec<Message>, Vec<Pane
 
 /// With each thing in hand, the Tool tab draws the panels it has, each as
 /// it starts, and the head row exactly when the brush's panel drew it: for
-/// any tool but the mask, and not while a shape to bake in is in hand, when
-/// there was no brush's panel (issue 270, piece 3a).
+/// any tool but the mask, and not while a shape to bake in is the brush in
+/// hand, when there was no brush's panel (issue 270, piece 3a).
 #[test]
 fn the_tool_tab_follows_what_is_in_hand() {
     for (what, now, messages, want, loose) in every_thing_in_hand() {
@@ -369,24 +391,74 @@ fn the_tool_tab_follows_what_is_in_hand() {
             assert_eq!(open, which.open_by_default(now), "{which:?} with {what} began so");
         }
         assert_eq!(controls, loose, "loose blocks with {what} in hand");
+        let baking = app.inserting() && app.tool == super::super::Tool::Sculpt;
         assert_eq!(
             controls == 1,
-            app.keeping_bar().is_some() && !app.inserting(),
+            app.keeping_bar().is_some() && !baking,
             "the head row with {what} in hand is not the keeping bar's"
         );
     }
 }
 
-/// The dock's MASK is built by the Space card's own function, and has all
-/// of the card's controls but *Show mask*, whose home in the dock is
-/// DISPLAY on the Scene tab; and that switch is there.
+/// The Tool tab's MASK lays out each of the Space card's controls but
+/// *Show mask*, whose home in the dock is DISPLAY on the Scene tab; and
+/// that switch is there.
 #[test]
 fn the_dock_s_mask_is_the_card_s_but_show_mask() {
     let mut app = app();
     update(&mut app, Message::RailChosen(Rail::Mask));
-    assert_eq!(app.mask_controls(true).len(), app.mask_controls(false).len() + 1);
+    let mask = app
+        .tool_tab(app.desk.now)
+        .into_iter()
+        .find_map(|block| match block {
+            Block::Panel(panel) if panel.which == PanelSection::Mask => Some(panel),
+            _ => None,
+        })
+        .expect("MASK on the Tool tab with the mask in hand");
+    assert!(mask.open, "MASK starts open");
+    assert_eq!(mask.listed, Some(app.mask_controls(true).len() - 1), "MASK is not the card's");
+    drop(mask);
     update(&mut app, Message::DockTabChosen(DockTab::Scene));
     assert!(drawn(&app, DockTab::Scene).0.contains(&(PanelSection::Display, false)));
+}
+
+/// What BRUSH was starts as it was: SIZE and FALLOFF open, as BRUSH was;
+/// EFFECT shut, as *What it does* was; and TIP shut, its picture having
+/// shown only once switched on (issue 270, piece 3a, the lead's second
+/// round).
+#[test]
+fn what_brush_was_starts_as_it_was() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::LibraryKey(0));
+    update(&mut app, Message::DockTabChosen(DockTab::Tool));
+    let panels = drawn(&app, DockTab::Tool).0;
+    for want in [
+        (PanelSection::Size, true),
+        (PanelSection::Falloff, true),
+        (PanelSection::Effect, false),
+        (PanelSection::Tip, false),
+    ] {
+        assert!(panels.contains(&want), "{want:?} in {panels:?}");
+    }
+}
+
+/// MASK shut stays shut while another tool is taken up and the mask taken
+/// up again: the panel is left as it was, not opened afresh (issue 270,
+/// piece 3a). The walk below says it of any steps; this says it of these.
+#[test]
+fn mask_shut_stays_shut_over_another_tool() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    update(&mut app, Message::DockTabChosen(DockTab::Tool));
+    assert!(open(&app, PanelSection::Mask), "MASK starts open");
+    shut(&mut app, PanelSection::Mask);
+    update(&mut app, Message::RailChosen(Rail::Brush));
+    assert_eq!(app.tool, super::super::Tool::Sculpt);
+    assert!(!drawn(&app, DockTab::Tool).0.iter().any(|(which, _)| *which == PanelSection::Mask));
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    assert!(!open(&app, PanelSection::Mask), "MASK opened again");
 }
 
 /// A shut panel's heading is drawn alone: what it holds is not built.

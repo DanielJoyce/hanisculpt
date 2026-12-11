@@ -2386,7 +2386,25 @@ impl Hani {
         }
         let element =
             if open { column![heading, body()].spacing(theme::S2).into() } else { heading };
-        super::folds::Panel { which, open, element }
+        super::folds::Panel { which, open, listed: None, element }
+    }
+
+    /// [`Self::section`] whose body is a column of `controls`, which says
+    /// how many it laid out (`Panel::listed`).
+    pub(super) fn section_of<'a>(
+        &'a self,
+        which: PanelSection,
+        spacing: f32,
+        controls: impl FnOnce() -> Vec<Element<'a, Message>>,
+    ) -> super::folds::Panel<'a> {
+        let mut listed = None;
+        let mut panel = self.section(which, || {
+            let controls = controls();
+            listed = Some(controls.len());
+            iced::widget::Column::with_children(controls).spacing(spacing).into()
+        });
+        panel.listed = listed;
+        panel
     }
 
     /// `SOLO: <name>  [exit]`, drawn beside the Bodies heading while the mode is

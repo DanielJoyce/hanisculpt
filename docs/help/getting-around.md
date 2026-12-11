@@ -39,15 +39,16 @@ Rest the pointer on a button to see what it does.
     **Brushes** in Sculpt, **Parts** in Transform, **Paints** in Paint,
     **Export** in Print;
   - **Tool** holds the settings of what is in hand. In Sculpt and Paint:
-    *Save*, *Save as new...* and *Revert* over the panels while the brush
-    has changed, then SIZE, FALLOFF, EFFECT and TIP (the brush's amounts
+    *Save*, *Save as new...* and *Revert* over the panels for any tool but
+    the mask, *Save* and *Revert* pressable once the brush has changed;
+    then SIZE and FALLOFF; in Sculpt, EFFECT and TIP (the brush's amounts
     and its picture, for a brush that shapes the surface and is not
-    pressing a stamp), STROKE,
-    SYMMETRY and PATTERN; MASK while the mask is in hand, with what the
-    Space card has for it but *Show mask*, which is in DISPLAY; in
-    Sculpt, CUT while the cut is in hand, with what the bar over the view
-    has for it, and WORKBENCH last. In Transform, the shape to add and
-    Revolve. Print has no Tool tab;
+    pressing a stamp); STROKE, SYMMETRY and PATTERN; MASK while the mask
+    is in hand, with what the Space card has for it but *Show mask*, which
+    is in DISPLAY; in Sculpt, CUT while the cut is in hand, with what the
+    bar over the view has for it, and WORKBENCH last. With a shape to bake
+    in as Sculpt's brush, ADD and WORKBENCH. In Transform, the shape to
+    add and Revolve. Print has no Tool tab;
   - **Model** holds what is done to the bodies themselves:
     COMBINE, RESHAPE, HOLLOW AND EXTRACT, RESOLUTION and SIZE AND FACING
     in Sculpt; STRUCTURE, COMBINE, RESHAPE, HOLLOW AND EXTRACT,

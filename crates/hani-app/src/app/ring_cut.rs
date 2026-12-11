@@ -1127,10 +1127,7 @@ mod tests {
         app.add_ring_preview(&mut batch);
         assert!(!batch.surfaces.is_empty(), "the band was not drawn");
         drop(app.ring_cut_bar());
-        // The dock's CUT, from the bar's own function: all of it, with the
-        // cut proposed (issue 270, piece 3a).
-        assert_eq!(app.ring_cut_controls(false).len(), app.ring_cut_controls(true).len());
-        drop(app.tool_tab(app.desk.now));
+        the_dock_s_cut_is_the_bar_s(&app);
         update(&mut app, Message::Ring(RingMessage::Split));
         assert_eq!(app.doc.bodies().count(), 2, "{}", app.status);
         assert!(
@@ -1143,6 +1140,26 @@ mod tests {
 
     /// A body with an arm along X, as one shape, in an application with
     /// the cut tool in hand and a cut proposed square across the arm.
+    /// The Tool tab's CUT lays out each control the bar over the view
+    /// does, as it stands (issue 270, piece 3a): in a column, and not one
+    /// of them left out.
+    fn the_dock_s_cut_is_the_bar_s(app: &Hani) {
+        let cut = app
+            .tool_tab(crate::message::Workspace::Sculpt)
+            .into_iter()
+            .find_map(|block| match block {
+                super::super::folds::Block::Panel(panel)
+                    if panel.which == crate::message::PanelSection::Cut =>
+                {
+                    Some(panel)
+                }
+                _ => None,
+            })
+            .expect("CUT on the Tool tab with the cut in hand");
+        assert!(cut.open, "CUT starts open");
+        assert_eq!(cut.listed, Some(app.ring_cut_controls(true).len()), "CUT is not the bar");
+    }
+
     fn armed_with_a_cut() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         let voxel = app.doc.voxel_size();
@@ -1358,10 +1375,7 @@ mod tests {
         app.fit_the_ring();
         assert!(app.ring_cut.proposal.as_ref().is_some_and(|proposal| proposal.disc.is_none()));
         drop(app.ring_cut_bar());
-        // The dock's CUT, from the bar's own function: all of it, with the
-        // cut proposed (issue 270, piece 3a).
-        assert_eq!(app.ring_cut_controls(false).len(), app.ring_cut_controls(true).len());
-        drop(app.tool_tab(app.desk.now));
+        the_dock_s_cut_is_the_bar_s(&app);
         update(&mut app, Message::Ring(RingMessage::Split));
         assert_eq!(app.doc.bodies().count(), 1);
         assert!(app.status.contains("not round a part"), "{}", app.status);
@@ -1464,10 +1478,7 @@ mod tests {
         app.fit_the_ring();
         let small = app.ring_cut.proposal.as_ref().expect("a cut").keys[0];
         drop(app.ring_cut_bar());
-        // The dock's CUT, from the bar's own function: all of it, with the
-        // cut proposed (issue 270, piece 3a).
-        assert_eq!(app.ring_cut_controls(false).len(), app.ring_cut_controls(true).len());
-        drop(app.tool_tab(app.desk.now));
+        the_dock_s_cut_is_the_bar_s(&app);
         update(&mut app, Message::KeySettingChanged(KeySetting::Radius(0.7)));
         let bigger = app.ring_cut.proposal.as_ref().expect("a cut").keys[0];
         assert!(

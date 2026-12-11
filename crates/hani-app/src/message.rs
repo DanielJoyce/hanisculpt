@@ -1328,14 +1328,18 @@ impl PanelSection {
     /// shut elsewhere. UNPAINTED MATERIAL (out of LIGHTING) and DISPLAY (the
     /// View menu's switches) start shut.
     ///
-    /// Since the Tool tab (issue 270, piece 3a) the four panels made from
-    /// BRUSH (SIZE, FALLOFF, EFFECT, TIP) start open, as BRUSH did, and so
-    /// do MASK and CUT.
+    /// Since the Tool tab (issue 270, piece 3a) SIZE and FALLOFF, made from
+    /// what BRUSH showed, start open, as BRUSH did, and so do MASK and CUT.
+    /// EFFECT, made from *What it does*, starts shut as that did; so does
+    /// TIP, whose picture BRUSH showed only once *Picture across the tip*
+    /// was switched on, and it came off.
     pub fn open_by_default(self, workspace: Workspace) -> bool {
         match self {
             PanelSection::Structure | PanelSection::Combine => workspace == Workspace::Transform,
             PanelSection::SizeAndFacing => workspace == Workspace::Print,
-            PanelSection::Resolution
+            PanelSection::Effect
+            | PanelSection::Tip
+            | PanelSection::Resolution
             | PanelSection::Filament
             | PanelSection::Reshape
             | PanelSection::HollowAndExtract

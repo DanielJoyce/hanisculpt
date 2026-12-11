@@ -972,7 +972,7 @@ each of its controls has one home:
 | *Save*, *Save as new...*, *Revert*, or the name to keep a new brush under | The head row, loose over the panels, by the same rule (`Hani::keeping_bar`: any tool but the mask) |
 | The brush's name, or *Mask*, on the heading | SIZE's heading |
 | Radius | SIZE |
-| The airbrush's sizes (Paint, the paint brush) | SIZE |
+| The brush sizes (Paint, the paint brush) | SIZE |
 | Strength, or Opacity while painting | SIZE |
 | *scale with model* | SIZE |
 | The edge drawn | FALLOFF |
@@ -989,7 +989,7 @@ chosen in STROKE with the stamp, so no control is in two panels.
 
 | Workspace | Tool tab |
 |---|---|
-| Sculpt | the head row; SIZE, FALLOFF, EFFECT, TIP, STROKE, SYMMETRY, PATTERN; MASK while the mask is in hand; CUT while the cut is; WORKBENCH. With a shape to bake in: ADD, WORKBENCH |
+| Sculpt | the head row; SIZE, FALLOFF, EFFECT, TIP, STROKE, SYMMETRY, PATTERN; MASK while the mask is in hand; CUT while the cut is; WORKBENCH. With a shape to bake in as the brush: ADD, WORKBENCH. A shape held and then the mask or the cut taken up stays held, and the tab is the mask's or the cut's |
 | Paint | the head row; SIZE, FALLOFF, STROKE, SYMMETRY, PATTERN; MASK while the mask is in hand |
 | Transform | ADD, REVOLVE, as before |
 | Print | none |
@@ -1014,32 +1014,44 @@ chosen in STROKE with the stamp, so no control is in two panels.
   is the cut, but Print has no Tool tab, and its keys are in PARTING KEYS.
 - **WORKBENCH** is last on Sculpt's Tool tab, and there with a shape to
   bake in too, as it was on the Model tab whatever was in hand.
-- **What starts open.** SIZE, FALLOFF, EFFECT and TIP start open, as
-  BRUSH did; EFFECT was a disclosure that started shut, and the
-  disclosure's flag (`studio.open`, never kept in a file) is gone. MASK
-  and CUT start open. The others start as before.
+- **What starts open.** SIZE and FALLOFF start open, as BRUSH did.
+  EFFECT starts shut, as *What it does*, the disclosure it was, did; the
+  disclosure's flag (`studio.open`, never kept in a file) is gone. TIP
+  starts shut: BRUSH showed its picture only once *Picture across the
+  tip* was switched on, and it comes off. Decided by the lead in the
+  second round of pull request 347, where the first had all four open.
+  MASK and CUT start open. The others start as before.
 - **The head row** was inside BRUSH and went with it when BRUSH was shut.
   It is not a panel and does not fold, so a brush changed says so with
-  every panel shut. It is shown exactly when it was.
+  every panel shut. It is there for any tool but the mask, as it was in
+  BRUSH, *Save* and *Revert* greyed until the brush has changed; with a
+  shape to bake in as the brush it is inside ADD, as before.
 - SIZE and FALLOFF stay with the cut in hand, as BRUSH did.
 
 Not done: the key and *Try it* in the head row. The key row is on the
 Pick tab, and *Try it* was never a control (WORKBENCH's *Try on a ball*
 is the nearest). No test looks inside a panel's body: there is no
-renderer for an `Element` in the tests (issue 345), so that the dock's
-MASK and CUT are the card's and the bar's rests on their being built by
-the same function, and the counts below. The dock's tabs and open panels
-are still not kept in a file.
+renderer for an `Element` in the tests (issue 345). MASK and CUT are
+built by `Hani::section_of`, which lays out a list of controls and says
+how many (`Panel::listed`), and the tests hold that count to the card's
+and the bar's; what each control is, and that the two lists hold the
+same ones, rests on their being one function. The dock's tabs and open
+panels are still not kept in a file.
 
 Tests: `the_tool_tab_follows_what_is_in_hand` takes up each kind of thing
 that can be in hand in Sculpt and Paint (a brush on the field, a line, a
-row of rivets, a stamp, Move, the mask, the cut, a shape to bake in, the
-paint brush, Paint's mask) and holds the tab to its panels, in order, each
-open as it starts, and to one head row exactly when `keeping_bar` gives
-one; `every_block_of_the_dock_folds_in_every_workspace_and_tab` walks the
+row of rivets, a stamp, Move, the mask, the cut, a shape to bake in, a
+shape held and then the mask, a shape held and then the cut, the paint
+brush, Paint's mask) and holds the tab to its panels, in order, each open
+as it starts, and to one head row exactly when `keeping_bar` gives one
+and no shape to bake in is the brush; `every_block_of_the_dock_folds_in_every_workspace_and_tab` walks the
 tab with each of them in hand, so MASK and CUT are walked too; the
 proptest of `each_workspace_keeps_its_own_open_panels` picks tools off the
-rail as well as tabs and workspaces; `the_dock_s_mask_is_the_card_s_but_show_mask`
-holds MASK to the card's controls less one, and *Show mask* to DISPLAY;
-the ring cut's tests build the dock's CUT beside the bar with a cut
-proposed.
+rail as well as tabs and workspaces, and `mask_shut_stays_shut_over_another_tool`
+says it of one sequence (MASK shut, Draw, the mask again): with MASK
+made to open afresh on taking up the mask it failed, and the proptest,
+in the one run of its 24 cases tried, did not; `what_brush_was_starts_as_it_was` holds SIZE and
+FALLOFF open and EFFECT and TIP shut; `the_dock_s_mask_is_the_card_s_but_show_mask`
+holds the count MASK lays out to the card's less one, and *Show mask* to
+DISPLAY; and the ring cut's tests hold the count CUT lays out to the
+bar's with a cut proposed (`the_dock_s_cut_is_the_bar_s`).

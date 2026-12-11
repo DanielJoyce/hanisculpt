@@ -9,16 +9,17 @@
 //! - **The head row**, loose over the panels and not one of them: Save,
 //!   Save as new and Revert (`app/keeping.rs`), shown by the rule they were
 //!   shown by inside BRUSH (`Hani::keeping_bar`): for any tool but the mask.
-//! - **SIZE**: the radius; the airbrush's sizes, in Paint with the paint
+//! - **SIZE**: the radius; the brush sizes, in Paint with the paint
 //!   brush; Strength, or Opacity while painting; *scale with model*. Its
 //!   heading carries what was BRUSH's: the name of the brush in hand, or
 //!   *Mask*.
 //! - **FALLOFF**: the edge drawn; for a brush on the field its profile and
 //!   *Flat middle*, for any other the falloff's shapes.
 //! - **EFFECT**: what was *What it does*, the brush's amounts. It is a
-//!   panel now, where it was a disclosure inside BRUSH.
+//!   panel now, where it was a disclosure inside BRUSH, and starts shut,
+//!   as the disclosure did.
 //! - **TIP**: *Picture across the tip*, and while it is across, which
-//!   picture.
+//!   picture. It starts shut.
 //! - **STROKE** takes *Builds up* or *One layer*, and *Set down every*,
 //!   under the stamp and over the lead.
 //!
@@ -40,7 +41,7 @@
 //! And last in Sculpt, **WORKBENCH**, from the Model tab.
 
 use hani_core::BrushKind;
-use iced::widget::{Column, column, text};
+use iced::widget::{column, text};
 
 use super::folds::{Block, Panel};
 use super::{Hani, Tool};
@@ -54,8 +55,10 @@ impl Hani {
         let mut blocks: Vec<Block<'_>> = Vec::new();
         let panels = match now {
             // A shape baked into the body is a Sculpt brush, and how it
-            // meets the surface is its setting there.
-            Workspace::Sculpt if self.inserting() => vec![
+            // meets the surface is its setting there. Taking up the mask
+            // or the cut leaves it held, and the tab is then the mask's or
+            // the cut's, as the rail is (`rail_lit`).
+            Workspace::Sculpt if self.inserting() && self.tool == Tool::Sculpt => vec![
                 self.section(PanelSection::Add, || self.adding_settings()),
                 self.section(PanelSection::Workbench, || self.workbench_panel()),
             ],
@@ -178,21 +181,16 @@ impl Hani {
         })
     }
 
-    /// MASK, while the mask is in hand.
+    /// MASK, while the mask is in hand: the card's controls but SHOW MASK.
     fn mask_section(&self) -> Option<Panel<'_>> {
-        (self.tool == Tool::Mask).then(|| {
-            self.section(PanelSection::Mask, || {
-                Column::with_children(self.mask_controls(false)).spacing(theme::S1).into()
-            })
-        })
+        (self.tool == Tool::Mask)
+            .then(|| self.section_of(PanelSection::Mask, theme::S1, || self.mask_controls(false)))
     }
 
-    /// CUT, while the cut is in hand.
+    /// CUT, while the cut is in hand: the bar's controls.
     fn cut_section(&self) -> Option<Panel<'_>> {
         (self.tool == Tool::Cut).then(|| {
-            self.section(PanelSection::Cut, || {
-                Column::with_children(self.ring_cut_controls(false)).spacing(theme::S2).into()
-            })
+            self.section_of(PanelSection::Cut, theme::S2, || self.ring_cut_controls(false))
         })
     }
 }
