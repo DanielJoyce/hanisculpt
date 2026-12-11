@@ -21,6 +21,7 @@ use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Element, Length};
 
 use super::brush_in_hand::Held;
+use super::folds::{Block, Panel};
 use super::picture_in_hand::Bench;
 use super::{Hani, Tool};
 use crate::message::{
@@ -446,10 +447,8 @@ impl Hani {
                 ))
             },
         );
-        let body = match tab {
-            DockTab::Library => self.library(now),
-            DockTab::Inspector => self.inspector(now),
-        };
+        let body =
+            column(self.dock_blocks(now, tab).into_iter().map(Element::from)).spacing(theme::S4);
         container(
             column![
                 tabs,
@@ -459,10 +458,11 @@ impl Hani {
                 )
                 .id(DOCK_PANE)
                 .height(Length::Fill),
-                // The bodies, always: which part a stroke, a coat, a move
-                // or a cut goes to is chosen here in every mode, so it does
-                // not fold away. See `docs/WORKSPACES.md`.
-                self.bodies_block(),
+                // The bodies, under both tabs: which part a stroke, a coat,
+                // a move or a cut goes to is chosen here in every mode.
+                // Shut, it is its heading, with its view buttons on it. See
+                // `docs/WORKSPACES.md`.
+                Element::from(self.bodies_block()),
             ]
             .spacing(theme::S3),
         )
@@ -474,34 +474,49 @@ impl Hani {
     }
 
     /// The bodies list at the foot of every mode's dock: a heading that
-    /// does not fold, the SOLO badge beside it, and the list.
-    fn bodies_block(&self) -> Element<'_, Message> {
-        let mut heading = row![
-            text(PanelSection::Bodies.title()).size(theme::HEADING_SIZE).color(theme::TEXT_MUTE)
-        ]
-        .spacing(theme::S2)
-        .align_y(iced::Alignment::Center);
+    /// folds, beside it the SOLO badge and the view buttons, and the list.
+    /// The badge and the buttons are there with the list shut.
+    pub(super) fn bodies_block(&self) -> Panel<'_> {
+        let mut beside = row![].spacing(theme::S2).align_y(iced::Alignment::Center);
         if let Some(badge) = self.solo_badge(PanelSection::Bodies) {
-            heading = heading.push(badge);
+            beside = beside.push(badge);
         }
-        column![heading, self.bodies_panel()].spacing(theme::S2).into()
+        // Explode and Solo active, in every mode. See `app/explode.rs`.
+        beside = beside.push(self.hierarchy_view_buttons());
+        self.section_with(PanelSection::Bodies, Some(beside.into()), || self.bodies_panel())
+    }
+
+    /// What is on a tab of the dock in a workspace, in order, BODIES under
+    /// them aside.
+    pub(super) fn dock_blocks(&self, now: Workspace, tab: DockTab) -> Vec<Block<'_>> {
+        match tab {
+            DockTab::Library => self.library(now),
+            DockTab::Inspector => self.inspector(now).into_iter().map(Block::Panel).collect(),
+        }
     }
 
     /// What a workspace offers to pick from.
-    fn library(&self, now: Workspace) -> Element<'_, Message> {
+    pub(super) fn library(&self, now: Workspace) -> Vec<Block<'_>> {
         match now {
-            Workspace::Sculpt => self.palette_panel(),
+            Workspace::Sculpt => self.palette_blocks(),
             Workspace::Transform => {
-                column![self.palette_panel(), self.adding_library(),].spacing(theme::S3).into()
+                let mut blocks = self.palette_blocks();
+                blocks.extend(self.adding_library().into_iter().map(Block::Panel));
+                blocks
             }
-            Workspace::Paint => self.painting_picker(true),
-            Workspace::Print => self.export_panel(),
+            Workspace::Paint => vec![
+                // The rack in hand first: the library is the rack. See
+                // `app/rack.rs`.
+                self.section(PanelSection::Rack, || self.rack_panel()).into(),
+                self.section(PanelSection::PaintInHand, || self.colour_picker(true)).into(),
+            ],
+            Workspace::Print => self.export_panels().into_iter().map(Block::Panel).collect(),
         }
     }
 
     /// The settings of what is in hand, in sections that fold.
-    fn inspector(&self, now: Workspace) -> Element<'_, Message> {
-        let mut sections: Vec<Element<'_, Message>> = match now {
+    fn inspector(&self, now: Workspace) -> Vec<Panel<'_>> {
+        let mut sections: Vec<Panel<'_>> = match now {
             // A shape baked into the body is a Sculpt brush, and how it
             // meets the surface is its setting there.
             Workspace::Sculpt if self.inserting() => vec![
@@ -533,8 +548,8 @@ impl Hani {
                 self.section(PanelSection::Detail, || self.detail_panel()),
             ],
             Workspace::Paint => vec![
-                // Always open, as the bodies are: which layer a stroke
-                // goes to is chosen here. See `app/layers.rs`.
+                // Which layer a stroke goes to is chosen here. See
+                // `app/layers.rs`.
                 self.layers_block(),
                 // The one-click coats. See `app/coats.rs`.
                 self.coats_block(),
@@ -555,12 +570,12 @@ impl Hani {
         if let Some(joins) = self.joins_block() {
             sections.insert(0, joins);
         }
-        column(sections).spacing(theme::S4).into()
+        sections
     }
 
     /// The BRUSH section: the brush in hand's size, weight and edge, and
     /// for a brush on the field what it is made of.
-    fn brush_section(&self) -> Element<'_, Message> {
+    fn brush_section(&self) -> Panel<'_> {
         let in_hand = text(match self.tool {
             Tool::Mask => "Mask".to_string(),
             _ => self.live_brush_name(),

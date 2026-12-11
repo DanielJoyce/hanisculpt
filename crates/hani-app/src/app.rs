@@ -127,6 +127,8 @@ mod pen_strokes;
 mod phases;
 // What the brush grid offers in each workspace. See `app/offered.rs`.
 mod offered;
+// Every block of the dock folds. See `app/folds.rs`.
+mod folds;
 mod presets;
 // A stroke kept in a file and played back. See `app/replay.rs`.
 mod replay;
@@ -710,8 +712,9 @@ pub struct Hani {
     history_stats: HistoryStats,
     /// What the last export or resample did, for the interface to show.
     status: String,
-    /// Which blocks of the properties panel are open, in `PanelSection::ALL`
-    /// order.
+    /// Which blocks of the dock are open in the open workspace, in
+    /// `PanelSection::ALL` order. Each workspace keeps its own
+    /// (`app/workspace.rs`); none is kept in a file. See `app/folds.rs`.
     expanded: [bool; PanelSection::ALL.len()],
     /// Whether the stats readout over the viewport is showing.
     ///
@@ -2881,7 +2884,12 @@ impl Hani {
             self.disarm_gizmo(true);
         }
         let framed = matches!(message, Message::Frame);
+        // A row added opens the panel that holds it. See `app/folds.rs`.
+        let rows = folds::may_add_rows(&message).then(|| self.rows());
         let task = self.dispatch(message);
+        if let Some(rows) = rows {
+            self.open_where_rows_were_added(rows);
+        }
         // An insert put away is done with the shape it placed. See
         // `app/placed.rs`.
         self.finish_placed_when_put_away();

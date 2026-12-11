@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Every block of the dock folds (issue 270, piece 1).
+//!
+//! Each block of the dock, on both tabs and in every workspace, is a
+//! [`Panel`]: a heading that folds, drawn by `Hani::section_with`, and
+//! under it what the block holds while it is open. Which are open is
+//! `Hani::expanded`, a flag a [`PanelSection`], and each workspace keeps
+//! its own (`workspace::Memory`). It is held for the session and not kept
+//! in a file.
+//!
+//! A shut panel hides only what is drawn in the dock. What it holds is
+//! still in hand if it was, still answers its key, and is still in the
+//! palette at the pointer, the Space card and the bar, which do not fold.
+//!
+//! **One rule opens a shut panel from elsewhere: an action that adds a
+//! row opens the panel that holds it, in the open workspace.** A body
+//! added, a layer added, a brush of the user's kept, a map taken in, a
+//! paint put on the rack: each opens BODIES, LAYERS, YOURS, DISPLACEMENT
+//! MAPS or RACK, whichever control or key it came from. Choosing a row
+//! does not: a body is chosen by every press on the model, and BODIES
+//! would never stay shut. The folder's joins chip, whose point is to put
+//! SOFT JOINS in front of the user, opens it if it was shut
+//! (`booleans.rs`). The one find in the dock, the rack's, is inside
+//! RACK, so its matches are under the field that was typed in.
+
+use iced::Element;
+
+use super::Hani;
+use crate::message::{Message, PanelSection};
+
+/// A block of the dock: which it is, whether it is open, and what is
+/// drawn, its heading and, open, what it holds. Which it is and whether it
+/// is open are read by the walk of the dock in the tests, since a drawn
+/// element cannot be looked into.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) struct Panel<'a> {
+    pub which: PanelSection,
+    pub open: bool,
+    pub element: Element<'a, Message>,
+}
+
+impl<'a> From<Panel<'a>> for Element<'a, Message> {
+    fn from(panel: Panel<'a>) -> Self {
+        panel.element
+    }
+}
+
+/// What a tab of the dock is made of: panels, and on the Library of
+/// Sculpt and Transform the controls over and under the brushes that no
+/// panel holds yet ("+ Add a brush" and what it opens, the row of keys,
+/// and forgetting the brush that is lit). They are one panel, MANAGE, when
+/// they move, which is a later piece of issue 270.
+pub(super) enum Block<'a> {
+    Panel(Panel<'a>),
+    Control(Element<'a, Message>),
+}
+
+impl<'a> From<Panel<'a>> for Block<'a> {
+    fn from(panel: Panel<'a>) -> Self {
+        Block::Panel(panel)
+    }
+}
+
+impl<'a> From<Block<'a>> for Element<'a, Message> {
+    fn from(block: Block<'a>) -> Self {
+        match block {
+            Block::Panel(panel) => panel.element,
+            Block::Control(element) => element,
+        }
+    }
+}
+
+/// How many rows each list that opens when one is added has: counted
+/// before a message and after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Rows {
+    bodies: usize,
+    /// The active body's layers, with which body that is: a layer count
+    /// that changes with the body chosen is not a layer added.
+    layers: (hani_core::NodeId, usize),
+    /// The user's own brushes: not those kept under the name of one that
+    /// came with the application, which stay in that one's group.
+    own: usize,
+    maps: usize,
+    /// The rack in hand's paints, with which rack that is.
+    paints: (usize, usize),
+}
+
+impl Hani {
+    /// The rows of the lists that open when one is added, as they are now.
+    pub(super) fn rows(&self) -> Rows {
+        let came = super::presets::core();
+        let own = self
+            .studio
+            .presets
+            .list
+            .iter()
+            .filter(|held| !came.iter().any(|core| core.name == held.name))
+            .count();
+        let rack = &self.painting.rack;
+        Rows {
+            bodies: self.doc.node_count(),
+            layers: (self.doc.active(), self.doc.active_volume().layers().len()),
+            own,
+            maps: self.inserts.maps.len(),
+            paints: (rack.in_hand, rack.rack().paints.len()),
+        }
+    }
+
+    /// Open, in the open workspace, each panel a row was added to since
+    /// `before`.
+    pub(super) fn open_where_rows_were_added(&mut self, before: Rows) {
+        let now = self.rows();
+        for (added, which) in [
+            (now.bodies > before.bodies, PanelSection::Bodies),
+            (grew(before.layers, now.layers), PanelSection::Layers),
+            (now.own > before.own, PanelSection::Yours),
+            (now.maps > before.maps, PanelSection::Maps),
+            (grew(before.paints, now.paints), PanelSection::Rack),
+        ] {
+            if added {
+                self.expanded[which as usize] = true;
+            }
+        }
+    }
+}
+
+/// Whether a list of whose rows `was` and `is` are the counts grew, the
+/// same list: the first of each pair says which list it is.
+fn grew<T: PartialEq>(was: (T, usize), is: (T, usize)) -> bool {
+    was.0 == is.0 && is.1 > was.1
+}
+
+/// Whether a message can add a row: neither the frame nor the pointer
+/// moving does, and they are most of the messages there are.
+pub(super) fn may_add_rows(message: &Message) -> bool {
+    !matches!(
+        message,
+        Message::Frame | Message::Pointer(crate::message::PointerEvent::Moved { .. })
+    )
+}
+
+#[cfg(test)]
+mod tests;

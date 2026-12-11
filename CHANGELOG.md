@@ -23,6 +23,19 @@ before it, see the
 
 ## Unreleased
 
+### Changed: every block of the panel folds
+
+Every block on the right-hand panel now has a heading that folds, as the
+settings had: the groups of brushes, YOURS, the parts, the maps, the
+rack, the paint in hand, the export blocks, LAYERS and the bodies list.
+Press a heading to shut a block to one line. Each workspace remembers
+which blocks you left open until the application closes; COATS starts
+shut. The bodies list shut keeps Explode, Solo and See-through on its
+heading. A shut block hides only what it holds on the panel: its brushes
+still answer their keys and are still on the palette at the pointer.
+Adding a body, a layer, a brush, a map or a paint to the rack opens the
+block it goes into. Nothing has moved.
+
 ### Changed: no Filaments row on the Change paint card
 
 The paint designer had a row headed *Filaments* with the machine's

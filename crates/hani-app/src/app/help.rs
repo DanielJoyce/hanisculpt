@@ -314,20 +314,11 @@ impl Hani {
     }
 }
 
-/// The hover line of the COATS block, which folds as a section does but is
-/// not one of [`PanelSection`].
-pub(super) const COATS_TIP: &str =
-    "Whole coats in one press: base coat, zenithal, sponging, varnish";
-
-/// The hover line of the LAYERS heading.
-pub(super) const LAYERS_TIP: &str = "The paint layers: where a stroke goes, and how each blends";
-
-/// What a section of the panel is for, shown when the pointer rests on its
+/// What a block of the dock is for, shown when the pointer rests on its
 /// heading. A few words each, as the names of the icon buttons are.
 pub(super) fn section_tip(which: PanelSection) -> &'static str {
     match which {
         PanelSection::Bodies => "Every body in the document: pick, hide, group and arrange them",
-        PanelSection::Brushes => "The brushes, each with a picture of a stroke",
         PanelSection::Workbench => "Try a brush on a ball or a copy, away from the model",
         PanelSection::Add => "Shapes set down by a drag, joined in or a body of their own",
         PanelSection::Brush => "The brush in hand: size, strength, profile and what it does",
@@ -339,11 +330,24 @@ pub(super) fn section_tip(which: PanelSection) -> &'static str {
         PanelSection::Revolve => "Draw a line beside an axis and spin it into a body",
         PanelSection::References => "Pictures to model against, and a floor, kept in the file",
         PanelSection::Pattern => "A texture pressed in by whatever brush is in hand",
-        PanelSection::History => "The steps that can be undone",
         PanelSection::Detail => "How fine the voxels are, and what that costs",
         PanelSection::Filament => "The filaments loaded in the printer, for a 3MF in colour",
-        PanelSection::Export => "Formats, detail and the checks before a print",
         PanelSection::Lighting => "The lights on the model, and what it is made of unpainted",
+        PanelSection::Layers => "The paint layers: where a stroke goes, and how each blends",
+        PanelSection::Coats => "Whole coats in one press: base coat, zenithal, sponging, varnish",
+        PanelSection::Joins => "How softly each row of the folder joins the rows above it",
+        PanelSection::SculptBrushes => "The brushes that push, pull and smooth the surface",
+        PanelSection::LinesAndStamps => "Brushes that draw a line or press a stamp",
+        PanelSection::AddBakedIn => "Shapes and cables set down by a drag, joined into the body",
+        PanelSection::Yours => "The brushes you have kept",
+        PanelSection::ShapesAndCables => "Shapes and cables set down by a drag, a body each",
+        PanelSection::BodyCopies => "A body of the document, set down again as a new one",
+        PanelSection::Maps => "A picture whose brightness is height, pressed into the surface",
+        PanelSection::Rack => "The paints in hand to choose from, and the index to add more",
+        PanelSection::PaintInHand => "The paint the brush lays, and how it touches the surface",
+        PanelSection::Files => "How fine the mesh is, the overhangs, and a file in each format",
+        PanelSection::WithThePaint => "Files that carry the paint as a picture",
+        PanelSection::PartingKeys => "The keys a parting cut makes, with the Cut tool and Alt held",
     }
 }
 

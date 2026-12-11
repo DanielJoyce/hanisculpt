@@ -399,7 +399,8 @@ mode. Decided in conversation on 2026-11-25:
 - **The bodies list always shows**, at the foot of every mode's dock,
   with no fold, so which part a stroke, a coat, a move or a cut goes to
   is chosen in any mode. Adding, deleting, duplicating, merging and
-  splitting bodies are Transform's.
+  splitting bodies are Transform's. (Since 2026-12-11 BODIES folds to its
+  heading, with its view buttons on it: see "Everything folds" below.)
 - **Move stays on Sculpt's rail. Paint has no Paint button**: painting
   is what Paint does when neither the mask nor a measurement is up.
 - **Keys by mode**: M masks in Sculpt and Paint; C cuts in Sculpt and
@@ -739,3 +740,76 @@ what road it asks for its size, and whether it follows the interface's):
 | designer: the paint's picture (not in a button) | a picture | 160 square | `image`, made at 160 | size yes, texture no |
 | headings, disclosure (`ui.rs`) | a caret beside a title | 11 | `icon::icon` in `ui.rs` | yes |
 | curve, revolve, measure, snip | canvases, none in a button | logical | `canvas` | yes |
+
+## Everything folds (2026-12-11, issue 270, piece 1)
+
+`app/folds.rs`. The first rule of the proposal on issue 270: every block
+of the dock is a panel with a heading that folds, drawn by
+`Hani::section_with` as the Inspector's sections were, and each workspace
+remembers which are open. Nothing moved: each control is on the tab, in
+the panel and in the order it was, and the headings keep the names the
+blocks had; the later pieces of the issue move and rename them.
+
+| Workspace | Library | Inspector |
+|---|---|---|
+| Sculpt | *+ Add a brush*, SCULPT, LINES AND STAMPS, ADD BAKED IN, YOURS, *Forget this brush* | LIGHTING, BRUSH, STROKE, SYMMETRY, PATTERN, FORM, EXTRACT, WORKBENCH, REFERENCES, DETAIL |
+| Transform | *+ Add a brush*, SHAPES AND CABLES, YOURS, *Forget this brush*, A COPY OF A BODY, DISPLACEMENT MAPS | LIGHTING, ADD, DEFORM, REVOLVE, REFERENCES, DETAIL |
+| Paint | RACK, PAINT IN HAND | LIGHTING, LAYERS, COATS, BRUSH, STROKE, SYMMETRY |
+| Print | FILES, WITH THE PAINT, PARTING KEYS | LIGHTING, DETAIL, FILAMENT |
+
+SOFT JOINS stands first in the Inspector while a folder's chip has asked
+for it, and BODIES is under both tabs in every workspace. YOURS is drawn
+while there is a brush of the user's to put in it (in Transform, one that
+adds), and A COPY OF A BODY while the document has a body. The two in
+italics are controls no panel holds yet; MANAGE takes them in a later
+piece. The palette at the pointer does not fold, and its groups keep
+their headings there ("Add" where the dock says SHAPES AND CABLES).
+
+- **What starts open.** Everything that was drawn open before is open
+  the first time; FORM, EXTRACT, REFERENCES, DETAIL, FILAMENT and LIGHTING
+  start shut as they did; COATS, which had its own fold, starts shut.
+- **Each workspace its own.** `Hani::expanded`, a flag a section, is
+  saved into the workspace left and the one entered is read back
+  (`workspace::Memory`). DETAIL shut in Sculpt is open in Transform if it
+  was left so there. It is held for the session and **not kept in a
+  file**: a new start has every workspace as above.
+- **A shut panel hides only what the dock draws.** What it holds is still
+  in hand, still answers its key (1 to 8 pick from a shut SCULPT), and is
+  still on the palette at the pointer, the Space card and the bar, none of
+  which fold. BODIES shut is its heading with the SOLO badge and the view
+  buttons (Explode, Solo, See-through) on it, so they are at hand shut.
+- **One rule opens a shut panel from elsewhere: an action whose point is
+  to put a row in front of you opens the panel that holds it, in the open
+  workspace.** That is a row added: a body or a folder (BODIES, by a
+  verb, a part set down, a split, a group or an undo), a layer (LAYERS), a brush of yours
+  kept or taken in (YOURS), a map taken in (DISPLACEMENT MAPS), a paint
+  put on the rack (RACK); and the folder chip, which asks for SOFT JOINS
+  and opens it shut. Choosing a row opens nothing: every press on the
+  model chooses a body, and BODIES would never stay shut. The rule is
+  counted, not wired into each control: the rows of those five lists are
+  counted before a message and after it (`Hani::rows`), and a list that
+  grew, the same list (the same body's layers, the same rack), opens its
+  panel. The frame and the pointer's moves are not counted.
+- **Where the rack's find is.** The one search in the dock, the rack's
+  index of paints, is inside RACK, so what it finds is under the field it
+  was typed in. The proposal's FIND PAINTS panel is a later piece.
+
+Not like the proposal yet, and left to its later pieces: MANAGE is not a
+panel; there is no A REVOLVED PROFILE (the revolve is REVOLVE, in the
+Inspector); FIND PAINTS is inside RACK; PAINT IN HAND is still on Paint's
+Library; CHECK, SLICER AND PRINTER and FILAMENTS are not Print's Library
+panels (the overhang check is in FILES, beside the formats, and FILAMENT
+is in the Inspector); SOFT JOINS folds, which the proposal does not name.
+
+The three sections that were never drawn, BRUSHES, HISTORY and EXPORT,
+are gone with their titles and tips.
+
+Tests, in `app/folds/tests.rs`: `every_block_of_the_dock_folds_in_every_workspace_and_tab`
+walks the eight tabs, with a body cut from another and a brush of the
+user's kept, and holds each to its list of panels in order, each as it
+starts, with no loose control but the two named, and every section drawn
+somewhere; the property `each_workspace_keeps_its_own_open_panels` presses
+headings drawn on whatever tab of whatever workspace and holds what every
+workspace draws to a model of each workspace's own; `a_shut_panel_draws_its_heading_alone`
+holds that a shut panel does not build what it holds; and one test a list
+for the rule above, with choosing a body and a key on a shut SCULPT.

@@ -29,7 +29,7 @@ use iced::Element;
 use iced::widget::{button, row, text};
 
 use super::Hani;
-use crate::message::{DockTab, Message};
+use crate::message::{DockTab, Message, PanelSection};
 use crate::{icon, theme};
 
 /// What the boolean controls ask for.
@@ -117,14 +117,18 @@ impl Hani {
             BooleanMessage::Joins(folder) => {
                 // Pressed with them in view, they are put away. Pressed
                 // with the dock on its other tab, they are brought into
-                // view, which is what a press on the chip is for.
+                // view, which is what a press on the chip is for, and so is
+                // their block when it was left shut (issue 270).
                 let now = self.desk.now as usize;
+                let joins = PanelSection::Joins as usize;
                 let memory = &mut self.desk.memory[now];
-                let in_view =
-                    self.soft_drag.shown == Some(folder) && memory.tab == DockTab::Inspector;
+                let in_view = self.soft_drag.shown == Some(folder)
+                    && memory.tab == DockTab::Inspector
+                    && self.expanded[joins];
                 self.soft_drag.shown = (!in_view).then_some(folder);
                 if !in_view {
                     memory.tab = DockTab::Inspector;
+                    self.expanded[joins] = true;
                 }
                 Vec::new()
             }
@@ -365,17 +369,21 @@ impl Hani {
     /// list. The maintainer, of the line it replaces: "I think it needs a
     /// scrollpane and some other way to handle that setting, maybe a icon
     /// on the group?"
-    pub(super) fn joins_block(&self) -> Option<Element<'_, Message>> {
+    ///
+    /// Its heading folds (issue 270), with the folder's name beside it.
+    pub(super) fn joins_block(&self) -> Option<super::folds::Panel<'_>> {
         let folder = self.joins_shown()?;
-        let mut block = iced::widget::column![
-            row![
-                text("SOFT JOINS").size(theme::HEADING_SIZE).color(theme::TEXT_MUTE),
-                text(self.name_of(folder)).size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
-            ]
-            .spacing(theme::S2)
-            .align_y(iced::Alignment::Center)
-        ]
-        .spacing(theme::S2);
+        let name = text(self.name_of(folder)).size(theme::LABEL_SIZE).color(theme::TEXT_DIM);
+        Some(
+            self.section_with(PanelSection::Joins, Some(name.into()), move || {
+                self.soft_joins(folder)
+            }),
+        )
+    }
+
+    /// A number for each row of `folder` that joins: how soft.
+    fn soft_joins(&self, folder: NodeId) -> Element<'_, Message> {
+        let mut block = iced::widget::column![].spacing(theme::S2);
         // Every row but the base, which joins nothing.
         for (place, (id, _)) in self.doc.operands(folder).into_iter().enumerate().skip(1) {
             let soft = self.doc.bool_state(id).blend_voxels();
@@ -394,7 +402,7 @@ impl Hani {
                 .tip("How far the join to the rows above is rounded, in voxels. Shapes nearer each other than this are drawn together, touching or not"),
             );
         }
-        Some(block.into())
+        block.into()
     }
 
     /// The rows the renderer must not draw because a combining folder's

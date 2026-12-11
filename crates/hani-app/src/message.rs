@@ -616,7 +616,6 @@ pub enum CoatColour {
 /// A change to the one-click coats. See `app/coats.rs`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CoatsMessage {
-    Opened,
     /// The light from above, or from where the camera is.
     Above,
     FromView,
@@ -1110,16 +1109,24 @@ pub struct Imported {
     pub resting_up: Option<hani_core::Facing>,
 }
 
-/// A collapsible block of the properties panel.
+/// A block of the dock, with a heading that folds.
 ///
 /// The panel has more in it than fits a 1080 high window, and a scrollable
 /// alone left every settings section below the fold — including the SpaceMouse
 /// bindings, which made a deliberately rebindable puck practically
 /// unrebindable. Collapsing keeps every heading reachable without a scroll.
+///
+/// Every block of the dock is one of these, on both tabs and in every
+/// workspace (issue 270), and each workspace has its own open and shut
+/// (`app/workspace.rs`), held for the session and not kept in a file. See
+/// `app/folds.rs`.
+///
+/// **A variant's place in `ALL` is its index** into what is open, by
+/// `as usize`: `ALL` is in the order they are declared, which
+/// `app/folds.rs` tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelSection {
     Bodies,
-    Brushes,
     Workbench,
     Add,
     Brush,
@@ -1132,19 +1139,43 @@ pub enum PanelSection {
     Revolve,
     References,
     Pattern,
-    History,
     Detail,
     Filament,
-    Export,
     /// The lights and the unpainted material. See `app/lighting.rs`.
     Lighting,
+    /// The paint layers of the active body. See `app/layers.rs`.
+    Layers,
+    /// The one-press coats. See `app/coats.rs`.
+    Coats,
+    /// The soft joins of a combining folder's rows, while its chip has
+    /// asked for them. See `app/booleans.rs`.
+    Joins,
+    /// The groups of the brush grid on the Library tab, as
+    /// `app/offered.rs` gives them.
+    SculptBrushes,
+    LinesAndStamps,
+    AddBakedIn,
+    /// The user's own brushes, in Sculpt and in Transform.
+    Yours,
+    /// Transform's group of the palette: the shapes that add.
+    ShapesAndCables,
+    /// Transform's library beyond the palette. See `app/adding.rs`.
+    BodyCopies,
+    Maps,
+    /// Paint's library. See `app/rack.rs` and `app/painting.rs`.
+    Rack,
+    PaintInHand,
+    /// Print's library. See `app/panel.rs`.
+    Files,
+    WithThePaint,
+    PartingKeys,
 }
 
 impl PanelSection {
-    /// In the order the panel draws them.
-    pub const ALL: [PanelSection; 18] = [
+    /// Every one, in the order they are declared: each one's place here is
+    /// its index into what is open.
+    pub const ALL: [PanelSection; 30] = [
         PanelSection::Bodies,
-        PanelSection::Brushes,
         PanelSection::Workbench,
         PanelSection::Add,
         PanelSection::Brush,
@@ -1156,19 +1187,29 @@ impl PanelSection {
         PanelSection::Revolve,
         PanelSection::References,
         PanelSection::Pattern,
-        PanelSection::History,
         PanelSection::Detail,
         PanelSection::Filament,
-        PanelSection::Export,
-        // Drawn first in the second tab, but last here so that no other
-        // section's place moves. See `app/lighting.rs`.
         PanelSection::Lighting,
+        PanelSection::Layers,
+        PanelSection::Coats,
+        PanelSection::Joins,
+        PanelSection::SculptBrushes,
+        PanelSection::LinesAndStamps,
+        PanelSection::AddBakedIn,
+        PanelSection::Yours,
+        PanelSection::ShapesAndCables,
+        PanelSection::BodyCopies,
+        PanelSection::Maps,
+        PanelSection::Rack,
+        PanelSection::PaintInHand,
+        PanelSection::Files,
+        PanelSection::WithThePaint,
+        PanelSection::PartingKeys,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
             PanelSection::Bodies => "BODIES",
-            PanelSection::Brushes => "BRUSHES",
             PanelSection::Workbench => "WORKBENCH",
             PanelSection::Add => "ADD",
             PanelSection::Brush => "BRUSH",
@@ -1180,11 +1221,24 @@ impl PanelSection {
             PanelSection::Revolve => "REVOLVE",
             PanelSection::References => "REFERENCES",
             PanelSection::Pattern => "PATTERN",
-            PanelSection::History => "HISTORY",
             PanelSection::Detail => "DETAIL",
             PanelSection::Filament => "FILAMENT",
-            PanelSection::Export => "EXPORT",
             PanelSection::Lighting => "LIGHTING",
+            PanelSection::Layers => "LAYERS",
+            PanelSection::Coats => "COATS",
+            PanelSection::Joins => "SOFT JOINS",
+            PanelSection::SculptBrushes => "SCULPT",
+            PanelSection::LinesAndStamps => "LINES AND STAMPS",
+            PanelSection::AddBakedIn => "ADD BAKED IN",
+            PanelSection::Yours => "YOURS",
+            PanelSection::ShapesAndCables => "SHAPES AND CABLES",
+            PanelSection::BodyCopies => "A COPY OF A BODY",
+            PanelSection::Maps => "DISPLACEMENT MAPS",
+            PanelSection::Rack => "RACK",
+            PanelSection::PaintInHand => "PAINT IN HAND",
+            PanelSection::Files => "FILES",
+            PanelSection::WithThePaint => "WITH THE PAINT",
+            PanelSection::PartingKeys => "PARTING KEYS",
         }
     }
 
@@ -1198,12 +1252,15 @@ impl PanelSection {
     /// costing more than it showed.
     ///
     /// FILAMENT is the seventh, and starts closed for the same reason: it is
-    /// four rows plus a button, it sits directly above EXPORT which must stay
-    /// reachable, and it is read at the moment somebody exports rather than
-    /// while they sculpt.
+    /// four rows plus a button, and it is read at the moment somebody
+    /// exports rather than while they sculpt.
     ///
     /// FORM starts closed since every heading folds (`ui.rs`): it works on
     /// the whole body, which is done now and then and not stroke by stroke.
+    ///
+    /// COATS starts closed since every block of the dock folds (issue 270).
+    /// The other blocks that had no heading that folds start open, so that
+    /// a first launch looks as it did.
     pub fn open_by_default(self) -> bool {
         !matches!(
             self,
@@ -1213,6 +1270,7 @@ impl PanelSection {
                 | PanelSection::Extract
                 | PanelSection::References
                 | PanelSection::Lighting
+                | PanelSection::Coats
         )
     }
 }

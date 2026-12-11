@@ -445,24 +445,13 @@ impl Hani {
         }
     }
 
-    /// What the paint brush is offered: the two ways of painting, and the
-    /// one chosen.
-    ///
-    /// `editing` is whether there is room for everything. The panel has it
-    /// and the pop-up menu does not.
-    pub(super) fn painting_picker(&self, editing: bool) -> Element<'_, Message> {
-        let chosen = self.colour_picker(editing);
-        // The rack in hand first, with room: the library is the rack. See
-        // `app/rack.rs`.
-        if editing {
-            return column![self.rack_panel(), chosen].spacing(theme::S3).into();
-        }
-        chosen
-    }
-
     /// The colour brush: what it does, how it touches, the colour, and how
-    /// much of it.
-    fn colour_picker(&self, editing: bool) -> Element<'_, Message> {
+    /// much of it. PAINT IN HAND on Paint's Library, under RACK (see
+    /// `Hani::library`), and in the pop-up menu.
+    ///
+    /// `editing` is whether there is room for everything. The dock has it
+    /// and the pop-up menu does not.
+    pub(super) fn colour_picker(&self, editing: bool) -> Element<'_, Message> {
         let reading = |label: String| text(label).size(theme::LABEL_SIZE).color(theme::TEXT_DIM);
         let painting = &self.painting;
         let colour = painting.colour;
@@ -1233,8 +1222,8 @@ mod tests {
             set(&mut app, PaintingMessage::Mode(mode));
             for touch in PaintTouch::ALL {
                 update(&mut app, Message::PaintTouchChosen(touch));
-                drop(app.painting_picker(true));
-                drop(app.painting_picker(false));
+                drop(app.library(crate::message::Workspace::Paint));
+                drop(app.colour_picker(false));
             }
         }
         // The whole window, with the colour brush up.

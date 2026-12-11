@@ -1844,7 +1844,7 @@ impl Hani {
         // opacity. A menu that listed a strength under PAINT contradicted
         // the panel beside it.
         if self.brush.kind == BrushKind::Paint && self.tool != Tool::Mask {
-            body = body.push(self.painting_picker(false));
+            body = body.push(self.colour_picker(false));
         } else if let Some(weight) = self.weight_number(false) {
             body = body.push(weight);
         }
@@ -2316,7 +2316,7 @@ impl Hani {
         &'a self,
         which: PanelSection,
         body: impl FnOnce() -> Element<'a, Message>,
-    ) -> Element<'a, Message> {
+    ) -> super::folds::Panel<'a> {
         // The SOLO badge goes beside the heading and not inside it: inside,
         // a press on the word would fold the section away, which is not
         // what a status indicator should do. See `ui::heading`.
@@ -2325,20 +2325,29 @@ impl Hani {
 
     /// [`Self::section`] with something of the caller's beside the heading,
     /// such as the name of the brush in hand.
+    ///
+    /// Every block of the dock is made here, which is how one of them is
+    /// told from another (`app/folds.rs`).
     pub(super) fn section_with<'a>(
         &'a self,
         which: PanelSection,
         extra: Option<Element<'a, Message>>,
         body: impl FnOnce() -> Element<'a, Message>,
-    ) -> Element<'a, Message> {
+    ) -> super::folds::Panel<'a> {
         // The heading says what the section is for on hover. See
-        // `app/help.rs`.
+        // `app/help.rs`. The hover line is on the heading alone, so that
+        // what is beside it, BODIES' view buttons for one, says its own.
         let open = self.expanded[which as usize];
-        let heading = crate::ui::tip(
-            crate::ui::heading(which.title(), open, Message::SectionToggled(which), extra),
+        let mut heading: Element<'a, Message> = crate::ui::tip(
+            crate::ui::heading(which.title(), open, Message::SectionToggled(which), None),
             super::help::section_tip(which),
         );
-        if open { column![heading, body()].spacing(theme::S2).into() } else { heading }
+        if let Some(extra) = extra {
+            heading = row![heading, extra].align_y(Alignment::Center).spacing(theme::S2).into();
+        }
+        let element =
+            if open { column![heading, body()].spacing(theme::S2).into() } else { heading };
+        super::folds::Panel { which, open, element }
     }
 
     /// `SOLO: <name>  [exit]`, drawn beside the Bodies heading while the mode is
@@ -2577,15 +2586,12 @@ impl Hani {
         ]
         .spacing(theme::S2);
 
-        let mut stacked = column![
-            // Explode and Solo active, in every mode. See `app/explode.rs`.
-            self.hierarchy_view_buttons(),
-            // The pictures' switch is in the View menu, with the other view
-            // settings. They are session state and do not dirty the
-            // document.
-            scrollable(rows).height(Length::Fixed(row_h * visible_rows)),
-        ]
-        .spacing(theme::S2);
+        // Explode and Solo active are on the heading, so that they are there
+        // with BODIES shut: `Hani::bodies_block`. The pictures' switch is in
+        // the View menu, with the other view settings. They are session
+        // state and do not dirty the document.
+        let mut stacked = column![scrollable(rows).height(Length::Fixed(row_h * visible_rows)),]
+            .spacing(theme::S2);
         // Choosing a body, its eye and solo work in every mode; adding,
         // deleting, duplicating, merging and splitting bodies are
         // Transform's, which is where the hierarchy is managed. See
@@ -3388,8 +3394,19 @@ impl Hani {
         .into()
     }
 
-    /// Export controls, plus what the last attempt did.
-    pub(super) fn export_panel(&self) -> Element<'_, Message> {
+    /// Print's library: the files, the files with the paint in them, and
+    /// the keys a parting uses, each a block that folds (issue 270).
+    pub(super) fn export_panels(&self) -> Vec<super::folds::Panel<'_>> {
+        vec![
+            self.section(PanelSection::Files, || self.export_files()),
+            self.section(PanelSection::WithThePaint, || self.textured_exports()),
+            self.section(PanelSection::PartingKeys, || self.parting_keys()),
+        ]
+    }
+
+    /// The detail a file is meshed at, the overhangs shown, and a button a
+    /// format.
+    fn export_files(&self) -> Element<'_, Message> {
         // The formats with a picture in them are a row of their own, under
         // the size of that picture: see `textured_exports`.
         let buttons = ExportFormat::ALL.into_iter().filter(|format| !format.has_texture()).fold(
@@ -3415,15 +3432,16 @@ impl Hani {
         .spacing(theme::S2)
         .align_y(iced::Alignment::Center);
 
-        // The key a parting uses. Here because it is a property of the
-        // print: the clearance is the printer's, and a pin or a magnet is a
-        // decision about how the printed parts go together.
+        column![detail, self.overhang_panel(), buttons].spacing(theme::S2).into()
+    }
+
+    /// The key a parting uses. Here because it is a property of the
+    /// print: the clearance is the printer's, and a pin or a magnet is a
+    /// decision about how the printed parts go together. Its heading's
+    /// hover line says how a parting is made (`app/help.rs`).
+    fn parting_keys(&self) -> Element<'_, Message> {
         let key = self.key_spec;
-        let keys = column![
-            crate::ui::tip(
-                crate::ui::sub_label("Parting keys"),
-                "Made with the Cut tool, Alt held"
-            ),
+        column![
             pick_list(hani_core::part::KeyKind::ALL, Some(key.kind), |kind| {
                 Message::KeySettingChanged(KeySetting::Kind(kind))
             })
@@ -3474,11 +3492,8 @@ impl Hani {
                 "Export a plate of sockets at six clearances and a peg to try them",
             ),
         ]
-        .spacing(theme::S1);
-
-        column![detail, self.overhang_panel(), buttons, self.textured_exports(), keys]
-            .spacing(theme::S2)
-            .into()
+        .spacing(theme::S1)
+        .into()
     }
 
     /// The pen as the readout below shows it: which end, how hard, the peak

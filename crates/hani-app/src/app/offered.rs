@@ -8,7 +8,7 @@
 //! but its height is still worked out from this (`popup_height`).
 
 use super::presets::{Place, Preset};
-use crate::message::Workspace;
+use crate::message::{PanelSection, Workspace};
 
 /// The heading of the user's own brushes.
 pub(super) const YOURS: &str = "Yours";
@@ -17,6 +17,10 @@ pub(super) const YOURS: &str = "Yours";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Group {
     pub heading: &'static str,
+    /// The block of the dock's Library it is drawn in, whose heading
+    /// folds. The palette at the pointer does not fold, and says
+    /// `heading`. See `app/folds.rs`.
+    pub panel: PanelSection,
     /// Their places on the whole palette, which is what a press on a tile
     /// carries: not their places in the group.
     pub places: Vec<usize>,
@@ -37,6 +41,7 @@ pub(super) fn offered(palette: &[(&Preset, Place)], workspace: Workspace) -> Vec
         .filter(|(group, _)| !parts || *group == "Add")
         .map(|(group, places)| Group {
             heading: if group == "Add" && !parts { "Add, baked in" } else { group },
+            panel: panel_of(group, parts),
             places: places.collect(),
             own: false,
         })
@@ -48,9 +53,23 @@ pub(super) fn offered(palette: &[(&Preset, Place)], workspace: Workspace) -> Vec
     let yours: Vec<usize> =
         (came..palette.len()).filter(|at| !parts || palette[*at].0.add.is_some()).collect();
     if !yours.is_empty() {
-        groups.push(Group { heading: YOURS, places: yours, own: true });
+        groups.push(Group { heading: YOURS, panel: PanelSection::Yours, places: yours, own: true });
     }
     groups
+}
+
+/// The panel of the dock a group of `presets::GROUPS` is drawn in: in
+/// Transform, `parts`, the Add group is the shapes and cables set down as
+/// bodies of their own. A group added to the palette without a panel of
+/// its own here shares SCULPT's, which the walk of the dock in
+/// `app/folds.rs` refuses.
+fn panel_of(group: &str, parts: bool) -> PanelSection {
+    match group {
+        "Lines and stamps" => PanelSection::LinesAndStamps,
+        "Add" if parts => PanelSection::ShapesAndCables,
+        "Add" => PanelSection::AddBakedIn,
+        _ => PanelSection::SculptBrushes,
+    }
 }
 
 impl super::Hani {

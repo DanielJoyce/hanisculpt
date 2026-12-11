@@ -414,7 +414,7 @@ fn the_panel_and_the_palette_build_with_an_insert_brush_in_hand() {
     update(&mut app, Message::Studio(StudioMessage::PaletteToggled));
     drop(app.view());
     drop(app.adding_settings());
-    drop(app.palette_panel());
+    drop(app.palette_blocks());
     take(&mut app, SIMPLE_SHAPES);
     update(&mut app, Message::Studio(StudioMessage::PaletteToggled));
     drop(app.view());
