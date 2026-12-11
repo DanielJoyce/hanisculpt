@@ -392,7 +392,8 @@ mode. Decided in conversation on 2026-11-25:
   says which, whichever way it was chosen, and the Baked in / Its own
   body toggle is gone.
 - **The cut splits**: the Line cut in Sculpt cuts material away, and
-  never parts; in Print it parts the body in two with keys, Alt or not.
+  never parts; in Print it parts the body in two, Alt or not, with keys
+  where the cut is wide enough for one.
   The Ring cut, where the Cut tool opens, does the same in both: the body
   in two at the ring, split or parted with pegs.
 - **The bodies list always shows**, at the foot of every mode's dock,

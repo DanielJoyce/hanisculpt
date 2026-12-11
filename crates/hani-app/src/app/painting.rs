@@ -414,18 +414,34 @@ impl Hani {
         self.status = "coated the body".to_string();
     }
 
-    /// *Coat the body*'s tip: what the coat lays. On a Varnish layer it is
-    /// the varnish's finish at full strength, whatever the colour, the
-    /// opacity or the touch (`Hani::pigment`), so the question is the
-    /// layer's and not [`Hani::lays_a_finish`]'s, which asks the touch and
-    /// the mode besides (found in review of pull request 337).
+    /// *Coat the body*'s tip: what the coat does, which two things decide
+    /// (`Hani::pigment`, found in review of pull request 337).
+    ///
+    /// - The mode: Erase takes paint off, and Paint and Glaze both lay it
+    ///   (a glaze is laid as paint is, on a Glaze layer). The touch, the
+    ///   paint in hand (a metal, a varnish) and the Decal play no part.
+    /// - The layer: on a Varnish layer the opacity is full, and what is
+    ///   laid is the varnish's finish, not the colour. So the question is
+    ///   the layer's and not [`Hani::lays_a_finish`]'s, which asks the touch
+    ///   and the mode besides.
     fn coat_tip(&self) -> &'static str {
-        if self.on_a_varnish_layer() {
-            "Lays the varnish's finish, at full strength and in this mode, over the whole \
-             body where the mask leaves it free"
-        } else {
-            "Lays this colour, mode and opacity over the whole body where the mask leaves \
-             it free"
+        let erase = self.painting.mode == PaintMode::Erase;
+        match (self.on_a_varnish_layer(), erase) {
+            (false, false) => {
+                "Lays this colour, mode and opacity over the whole body where the mask \
+                 leaves it free"
+            }
+            (false, true) => {
+                "Takes paint off the whole body by this opacity, where the mask leaves it free"
+            }
+            (true, false) => {
+                "Lays the varnish's finish at full strength over the whole body where the \
+                 mask leaves it free"
+            }
+            (true, true) => {
+                "Takes the varnish off the whole body at full strength, where the mask leaves \
+                 it free"
+            }
         }
     }
 
@@ -805,46 +821,195 @@ mod tests {
         }
     }
 
-    /// *Coat the body*'s tip says what the coat then lays, read from the
-    /// active layer: the colour by the opacity on a layer of paint, the
-    /// finish at full strength on a Varnish layer, under the Loaded touch
-    /// and the Decal. It said the colour and the opacity on a Varnish layer
-    /// (found in review of pull request 337).
+    /// *Coat the body*'s tip says what the coat then does, read from the
+    /// active layer's texels before and after it, in every case the button
+    /// can be pressed in that changes what it does or might be thought to:
+    /// each mode (Paint, Glaze, Erase), each kind of layer (paint, Varnish)
+    /// and each kind of paint in hand (a colour, a metal, a varnish on a
+    /// paint layer, the Decal touch). The tip names the colour and the
+    /// opacity exactly when the colour is laid by the opacity, the finish
+    /// exactly when the varnish's is laid at full strength, and taking
+    /// paint off exactly when it does, by the opacity on a paint layer and
+    /// all of it on a Varnish layer. It said the colour and the opacity on
+    /// a Varnish layer, and that it lays, in Erase (found in review of pull
+    /// request 337).
     #[test]
     fn the_coat_tip_says_what_the_coat_lays() {
-        use crate::message::LayersMessage;
+        use crate::message::{LayersMessage, PaintMode, RackMessage};
+        use crate::paint_index::{Kind, index};
         use hani_core::paint::layers::Blend;
-        let colour = [120, 40, 200];
-        let mut seen = Vec::new();
-        for (varnish, touch) in
-            [(false, PaintTouch::Loaded), (true, PaintTouch::Loaded), (true, PaintTouch::Decal)]
-        {
+        use std::collections::BTreeSet;
+        let take_up = |app: &mut Hani, kind: Kind| {
+            let at = index().iter().position(|paint| paint.kind == kind).expect("in the index");
+            update(app, Message::Rack(RackMessage::Tried(at)));
+        };
+        let varnish_layer = |app: &mut Hani| {
+            update(app, Message::Layers(LayersMessage::Added));
+            let top = app.doc.active_volume().layers().active();
+            update(app, Message::Layers(LayersMessage::Blended(top, Blend::Varnish)));
+        };
+        let mode = |app: &mut Hani, mode: PaintMode| set(app, PaintingMessage::Mode(mode));
+        let coat = |app: &mut Hani| set(app, PaintingMessage::Coated);
+        // Each case's road to the press, and whether it ends on a Varnish
+        // layer and in Erase. An Erase case coats in Paint first, so that
+        // there is something to take off.
+        // A varnish in hand on a paint layer is had only while erasing:
+        // another layer chosen or added puts it down, and Paint with it in
+        // hand suits the layer to it (`Hani::varnish_follows_the_layer`).
+        let cases: [(&str, bool, bool, Box<dyn Fn(&mut Hani)>); 13] = [
+            ("a colour", false, false, Box::new(|_: &mut Hani| {})),
+            ("a glaze", false, false, Box::new(move |app: &mut Hani| mode(app, PaintMode::Glaze))),
+            (
+                "the Decal",
+                false,
+                false,
+                Box::new(|app: &mut Hani| {
+                    update(app, Message::PaintTouchChosen(PaintTouch::Decal));
+                }),
+            ),
+            ("a metal", false, false, Box::new(move |app: &mut Hani| take_up(app, Kind::Metallic))),
+            (
+                "Erase",
+                false,
+                true,
+                Box::new(move |app: &mut Hani| {
+                    coat(app);
+                    mode(app, PaintMode::Erase);
+                }),
+            ),
+            (
+                "Erase, a metal",
+                false,
+                true,
+                Box::new(move |app: &mut Hani| {
+                    take_up(app, Kind::Metallic);
+                    coat(app);
+                    mode(app, PaintMode::Erase);
+                }),
+            ),
+            (
+                "Erase, a varnish in hand",
+                false,
+                true,
+                Box::new(move |app: &mut Hani| {
+                    coat(app);
+                    mode(app, PaintMode::Erase);
+                    take_up(app, Kind::Varnish);
+                }),
+            ),
+            ("a Varnish layer", true, false, Box::new(varnish_layer)),
+            (
+                "a Varnish layer, the Decal",
+                true,
+                false,
+                Box::new(move |app: &mut Hani| {
+                    update(app, Message::PaintTouchChosen(PaintTouch::Decal));
+                    varnish_layer(app);
+                }),
+            ),
+            (
+                "a varnish taken up",
+                true,
+                false,
+                Box::new(move |app: &mut Hani| {
+                    take_up(app, Kind::Varnish);
+                }),
+            ),
+            (
+                "a Varnish layer, a glaze",
+                true,
+                false,
+                Box::new(move |app: &mut Hani| {
+                    mode(app, PaintMode::Glaze);
+                    varnish_layer(app);
+                }),
+            ),
+            (
+                "a Varnish layer, Erase",
+                true,
+                true,
+                Box::new(move |app: &mut Hani| {
+                    varnish_layer(app);
+                    coat(app);
+                    mode(app, PaintMode::Erase);
+                }),
+            ),
+            (
+                "a Varnish layer, the Decal, Erase",
+                true,
+                true,
+                Box::new(move |app: &mut Hani| {
+                    update(app, Message::PaintTouchChosen(PaintTouch::Decal));
+                    varnish_layer(app);
+                    coat(app);
+                    mode(app, PaintMode::Erase);
+                }),
+            ),
+        ];
+        let mut arms = BTreeSet::new();
+        for (name, on_varnish, erasing, setup) in cases {
             let mut app = app();
-            set(&mut app, PaintingMessage::Colour(colour));
+            set(&mut app, PaintingMessage::Colour([120, 40, 200]));
             set(&mut app, PaintingMessage::Opacity(0.3));
-            update(&mut app, Message::PaintTouchChosen(touch));
-            if varnish {
-                update(&mut app, Message::Layers(LayersMessage::Added));
-                update(&mut app, Message::Layers(LayersMessage::Blended(1, Blend::Varnish)));
+            setup(&mut app);
+            // A paint taken up may have changed the opacity; the coat is
+            // read at 0.3 whatever the road.
+            assert!((app.painting.opacity - 0.3).abs() < 1e-6, "{name}");
+            assert_eq!(app.on_a_varnish_layer(), on_varnish, "{name}");
+            assert_eq!(app.painting.mode == PaintMode::Erase, erasing, "{name}");
+            // The paint in hand is what the case says it is.
+            // (A Varnish layer puts its varnish in hand, by whatever road.)
+            if name.contains("a varnish") {
+                assert!(app.painting.varnish, "{name}");
             }
-            assert_eq!(app.on_a_varnish_layer(), varnish, "{touch:?}");
-            let tip = app.coat_tip();
-            set(&mut app, PaintingMessage::Coated);
-            let active = app.doc.active_volume().layers().active();
-            let kinds: std::collections::BTreeSet<Rgba> =
-                held(&app, active).into_iter().map(|(_, rgba)| rgba).collect();
+            let metal = app.painting.metal != super::super::layers::Metal::No;
+            assert_eq!(metal, name.contains("metal"), "{name}");
+            let decal = app.touch.kind == PaintTouch::Decal;
+            assert_eq!(decal, name.contains("Decal"), "{name}");
+            let held_now = |app: &Hani| -> BTreeSet<Rgba> {
+                let active = app.doc.active_volume().layers().active();
+                held(app, active).into_iter().map(|(_, rgba)| rgba).collect()
+            };
+            let before = held_now(&app);
+            let colour = app.painting.colour;
             let finish = app.painting.coats.varnish.code();
-            let as_colour = [colour[0], colour[1], colour[2], (0.3_f32 * 255.0).round() as u8];
-            let lays_the_colour = kinds == std::collections::BTreeSet::from([as_colour]);
-            let lays_the_finish = kinds == std::collections::BTreeSet::from([[finish, 0, 0, 255]]);
-            assert!(lays_the_colour != lays_the_finish, "{touch:?}, varnish {varnish}: {kinds:?}");
-            assert_eq!(tip.contains("colour"), lays_the_colour, "{touch:?}: {tip:?} {kinds:?}");
-            assert_eq!(tip.contains("opacity"), lays_the_colour, "{touch:?}: {tip:?}");
-            assert_eq!(tip.contains("finish"), lays_the_finish, "{touch:?}: {tip:?} {kinds:?}");
-            assert!(tip.contains("where the mask leaves it free"), "{tip:?}");
-            seen.push(lays_the_finish);
+            let tip = app.coat_tip();
+            coat(&mut app);
+            let after = held_now(&app);
+
+            let by_opacity = (0.3_f32 * 255.0).round() as u8;
+            let laid_the_colour = before.is_empty()
+                && after == BTreeSet::from([[colour[0], colour[1], colour[2], by_opacity]]);
+            let laid_the_finish =
+                before.is_empty() && after == BTreeSet::from([[finish, 0, 0, 255]]);
+            // Erased by the opacity: the same texels, each left at 0.7 of
+            // its alpha, to the byte's rounding.
+            let off_by_opacity = !before.is_empty()
+                && after.len() == before.len()
+                && before.iter().zip(&after).all(|(was, now)| {
+                    was[..3] == now[..3]
+                        && (f32::from(was[3]) * 0.7 - f32::from(now[3])).abs() <= 1.0
+                });
+            let all_off = !before.is_empty() && after.is_empty();
+            let case = format!("{name}: {tip:?}, {before:?} to {after:?}");
+            assert_eq!(
+                [laid_the_colour, laid_the_finish, off_by_opacity, all_off]
+                    .iter()
+                    .filter(|done| **done)
+                    .count(),
+                1,
+                "the coat did none of the four, or two: {case}"
+            );
+            assert_eq!(tip.starts_with("Lays"), laid_the_colour || laid_the_finish, "{case}");
+            assert_eq!(tip.contains("off"), off_by_opacity || all_off, "{case}");
+            assert_eq!(tip.contains("colour"), laid_the_colour, "{case}");
+            assert_eq!(tip.contains("finish"), laid_the_finish, "{case}");
+            assert_eq!(tip.contains("opacity"), laid_the_colour || off_by_opacity, "{case}");
+            assert_eq!(tip.contains("full strength"), laid_the_finish || all_off, "{case}");
+            assert!(tip.contains("where the mask leaves it free"), "{case}");
+            arms.insert(tip);
         }
-        assert_eq!(seen, [false, true, true]);
+        assert_eq!(arms.len(), 4, "a case for each of the tip's four arms");
     }
 
     /// How the brush touches reaches the stroke: a sponge leaves gaps a

@@ -1554,18 +1554,34 @@ mod tests {
 
     /// The Cut button's tip, read before a cut, against what the cut then
     /// does to a body with an arm, in Sculpt and in Print: the ring split
-    /// at the arm, the line dragged across the middle, and the line with
-    /// Ctrl held. A tip says something "goes" exactly when a point that was
-    /// solid is solid in no body after, "two" exactly when the body is two,
-    /// "keys" exactly when the status line names keys, and "Ctrl" with Ctrl
-    /// held exactly when the drag masked. The tip said "what is cut off
-    /// goes" in Sculpt on the ring, which takes nothing away, and "with
-    /// keys" in Print on the ring, whose Split in two keys nothing (found
-    /// in review of pull request 337).
+    /// at the arm, the line dragged across the middle, the same with Ctrl
+    /// held, and the line dragged across the thin arm. A tip says something
+    /// "goes" exactly when a point that was solid is solid in no body
+    /// after, "two" exactly when the body is two, and "Ctrl" with Ctrl held
+    /// exactly when the drag masked. Keys are counted from the status line:
+    /// a cut that keys is one whose tip names keys, and a tip that names
+    /// keys of a cut that laid none says where they go. The tip said "what
+    /// is cut off goes" in Sculpt on the ring, which takes nothing away,
+    /// and "with keys" in Print on the ring, whose Split in two keys
+    /// nothing, and of a line across the arm, whose face is too small to
+    /// key (found in review of pull request 337).
     #[test]
     fn the_cut_tip_says_what_the_cut_then_does() {
         use super::super::test_support::{press, release};
         use crate::message::Workspace;
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum Across {
+            Middle,
+            Arm,
+        }
+        // The keys the status line counts: "1 cut face, 0 keys; ..." from
+        // a line's parting (`Hani::part_along`), none from a split.
+        let keys_in = |status: &str| -> usize {
+            status.find(" key").map_or(0, |at| {
+                let count = status[..at].rsplit(' ').next().unwrap_or("");
+                count.parse().unwrap_or_else(|_| panic!("no count of keys in {status:?}"))
+            })
+        };
         // Above and below the line, the arm beyond the ring and the torso
         // below, none of them on the line, where a parting's kerf is.
         let points = [
@@ -1574,10 +1590,14 @@ mod tests {
             Vec3::new(21.0, -1.5, 0.0),
             Vec3::new(-4.0, -6.0, 0.0),
         ];
+        let (mut keyed, mut unkeyed_parts) = (0, 0);
         for workspace in [Workspace::Sculpt, Workspace::Print] {
-            for (way, control) in
-                [(CutWay::Ring, false), (CutWay::Line, false), (CutWay::Line, true)]
-            {
+            for (way, control, across) in [
+                (CutWay::Ring, false, Across::Middle),
+                (CutWay::Line, false, Across::Middle),
+                (CutWay::Line, true, Across::Middle),
+                (CutWay::Line, false, Across::Arm),
+            ] {
                 let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
                 app.welcome = false;
                 update(&mut app, Message::WorkspaceChosen(workspace));
@@ -1612,41 +1632,66 @@ mod tests {
                     set_proposal(&mut app, body, &disc);
                     update(&mut app, Message::Ring(RingMessage::Split));
                 } else {
-                    // Looking straight down -Z at the figure's middle, a
-                    // drag from left to right across the screen's middle.
+                    // Looking straight down -Z at the figure's middle: a
+                    // drag from left to right across the screen's middle,
+                    // or from top to bottom across the arm at x 19, which
+                    // is 4 mm across.
                     app.camera.target = Vec3::ZERO;
                     app.camera.yaw = 0.0;
                     app.camera.pitch = 0.0;
                     app.publish_camera();
+                    let on_screen = |app: &Hani, at: Vec3| {
+                        let clip = app.camera.view_projection(SIZE.x / SIZE.y) * at.extend(1.0);
+                        Vector {
+                            x: (clip.x / clip.w + 1.0) * 0.5 * SIZE.x,
+                            y: (1.0 - clip.y / clip.w) * 0.5 * SIZE.y,
+                        }
+                    };
+                    let (from, to) = match across {
+                        Across::Middle => (Vec3::new(-10.5, 0.0, 0.0), Vec3::new(25.5, 0.0, 0.0)),
+                        Across::Arm => (Vec3::new(19.0, 10.5, 0.0), Vec3::new(19.0, -10.5, 0.0)),
+                    };
                     // By `on_pointer`, as the line's other tests drive it:
                     // through `update`, Print's way back to its cut writes
-                    // "cut armed" over the status the part wrote.
-                    let middle = SIZE.y / 2.0;
-                    press(&mut app, Vector { x: SIZE.x * 0.1, y: middle });
-                    app.on_pointer(PointerEvent::Moved {
-                        position: Vector { x: SIZE.x * 0.9, y: middle },
-                        size: SIZE,
-                    });
+                    // "cut armed" over the status the part wrote (issue 327).
+                    let (from, to) = (on_screen(&app, from), on_screen(&app, to));
+                    press(&mut app, from);
+                    app.on_pointer(PointerEvent::Moved { position: to, size: SIZE });
                     app.control = control;
                     release(&mut app);
                     app.control = false;
                 }
 
-                let case =
-                    format!("{workspace:?}, {way:?}, ctrl {control}: {tip:?}, {:?}", app.status);
+                let case = format!(
+                    "{workspace:?}, {way:?}, ctrl {control}, {across:?}: {tip:?}, {:?}",
+                    app.status
+                );
                 let took_away = points.iter().any(|at| !solid(&app, *at));
                 let two = app.doc.bodies().count() == 2;
+                let keys = keys_in(&app.status);
                 assert!(
                     took_away || two || app.status.starts_with("masked"),
                     "nothing done: {case}"
                 );
                 assert_eq!(tip.contains("goes") && !control, took_away, "{case}");
                 assert_eq!(tip.contains("two"), two, "{case}");
-                assert_eq!(tip.contains("keys"), app.status.contains("key"), "{case}");
+                if keys > 0 {
+                    assert!(tip.contains("keys"), "keys laid that the tip does not name: {case}");
+                    keyed += 1;
+                } else if tip.contains("keys") {
+                    assert!(
+                        tip.contains("wide enough"),
+                        "the tip names keys and none were laid: {case}"
+                    );
+                    unkeyed_parts += 1;
+                }
                 if control {
                     assert_eq!(tip.contains("Ctrl"), app.status.starts_with("masked"), "{case}");
                 }
             }
         }
+        // Print's line across the ball keys, with Ctrl and without; across
+        // the arm it parts with none.
+        assert_eq!((keyed, unkeyed_parts), (2, 1));
     }
 }

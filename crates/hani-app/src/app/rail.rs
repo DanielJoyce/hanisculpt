@@ -141,14 +141,17 @@ impl Hani {
     ///   and then *Split in two* or *Part with pegs* on the bar
     ///   (`app/ring_cut.rs`). Nothing is taken away.
     /// - The line where a cut parts, which is Print (`Hani::parting_cut`):
-    ///   one straight line, and the body is two, keyed (`Hani::part_along`).
+    ///   one straight line, and the body is two, with keys on a cut face
+    ///   wide enough for one (`Hani::part_along`, `PartPlan`); a thin
+    ///   one is left to glue.
     /// - The line anywhere else, which is Sculpt: what it cuts off goes,
     ///   and with Ctrl it is masked instead (`Hani::finish_cut`).
     pub(super) fn cut_tip(&self) -> &'static str {
         if self.ring_cut.way == super::ring_cut::CutWay::Ring {
             "Cut: drag a ring round a part, then Split in two or Part with pegs  C"
         } else if self.parting_cut() {
-            "Cut: drag a straight line across the body to part it in two, with keys  C"
+            "Cut: drag a straight line across the body to part it in two, with keys where \
+             the cut is wide enough  C"
         } else {
             "Cut: drag a line or draw a loop, and what it cuts off goes; with Ctrl it is \
              masked  C"
