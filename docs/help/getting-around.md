@@ -104,11 +104,13 @@ Rest the pointer on a button to see what it does.
   lays a cable or presses a map): a part taken up by *Place* in Transform
   is not Draw changed, so *Save* is greyed for it and *Save as new…* keeps
   it under the part's own name. *Revert* takes Draw back up.
-- Brushes you keep are under *Yours* on the palette. In Transform that
-  shows your brushes that add, a part kept there among them; your
-  sculpting brushes are under it in Sculpt.
   A brush that came with the application and was saved over comes back
   as it came with *Restore the one that came with it*, under the palette.
+- Brushes you keep under names of their own are under *Yours* on the
+  palette. One saved over a brush that came with the application stays
+  in that brush's place, its name marked `*`. In Transform *Yours* shows
+  your brushes that add, a part kept there among them; your sculpting
+  brushes are under it in Sculpt.
 - A brush can lay a picture across its tip, or press one as a stamp. *Add a
   picture…* takes in a PNG or JPEG of your own: bright is high. It is kept
   and listed with the others from then on, and a brush you keep with it in

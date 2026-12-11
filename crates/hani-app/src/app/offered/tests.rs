@@ -8,7 +8,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::app::Hani;
-use crate::app::presets::Presets;
+use crate::app::presets::{GROUPS, Presets, core};
 use crate::app::studio::{POPUP_GROUP, POPUP_ROW};
 use crate::message::{KeepMessage, Message, ModelsMessage, Rail, StudioMessage};
 
@@ -124,7 +124,7 @@ fn a_sculpting_brush_of_your_own_stays_in_sculpt() {
 fn a_press_on_a_tile_takes_the_brush_it_shows() {
     let mut app = app();
     with_own(&mut app, &["Aardvark"], &["Bolts"]);
-    let came = super::super::presets::core().len();
+    let came = core().len();
     assert_eq!((at(&app, "Aardvark"), at(&app, "Bolts")), (came, came + 1));
     update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
     let places = yours(&app).expect("Bolts is offered");
@@ -167,61 +167,148 @@ fn the_popup_is_as_tall_as_what_is_drawn() {
     assert_eq!(app.popup_rows(), (10, 4), "Sculpt, seven of the user's");
 }
 
-/// A palette of the user's own brushes, each a sculpting brush or one that
-/// adds, under names no brush that came with the application has.
-fn palettes() -> impl Strategy<Value = Presets> {
-    prop::collection::vec(("[a-z]{1,6}", any::<bool>()), 0..14).prop_map(|own| {
+/// The ticket names parts of every kind, and the Add group holds cables,
+/// a hung cable and maps besides shapes. Each is kept in Transform under a
+/// name of its own, as the ticket's road keeps Ball 2: Save as new, Keep.
+/// All three are offered under "Yours", by name, and a press on each
+/// leaves a part in hand in Transform.
+#[test]
+fn a_cable_and_a_map_of_your_own_are_offered_in_transform() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    for (came, kept) in [("Cable", "Cable 2"), ("Hung cable", "Hung cable 2"), ("Stud", "Stud 2")] {
+        let place = at(&app, came);
+        update(&mut app, Message::Studio(StudioMessage::PresetChosen(place)));
+        update(&mut app, Message::Keep(KeepMessage::SaveAsOpened));
+        assert_eq!(app.kept_as.naming.as_deref(), Some(kept));
+        update(&mut app, Message::Keep(KeepMessage::SaveAsKept));
+        assert_eq!(app.status, format!("brush kept: {kept}"));
+    }
+    let palette = app.studio.presets.palette();
+    let shown: Vec<String> = yours(&app)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|place| palette[place].0.name.clone())
+        .collect();
+    assert_eq!(shown, ["Cable 2", "Hung cable 2", "Stud 2"]);
+    for kept in &shown {
+        let place = at(&app, kept);
+        update(&mut app, Message::Studio(StudioMessage::PresetChosen(place)));
+        assert_eq!(app.desk.now, Workspace::Transform, "a press on {kept}");
+        assert!(app.inserting(), "no part in hand after a press on {kept}");
+    }
+}
+
+/// A palette of the user's own brushes, of every kind: a sculpting brush
+/// (`Preset::plain`), an empty insert brush, or a copy of any brush that
+/// came with the application (a sculpting brush, a stamp, Simple shapes, a
+/// cable, a hung cable, a map), kept under a name of its own or under the
+/// name of one that came (saved over it). Lifted from the review of pull
+/// request 328. Beside the palette, by name, whether the user's brush
+/// adds, worked out from how it was drawn and not from its settings: an
+/// insert brush adds, and a copy adds when what it copies is in the Add
+/// group.
+fn palettes() -> impl Strategy<Value = (Presets, Vec<(String, bool)>)> {
+    let came = core();
+    let brush = (0usize..4, 0..came.len(), 0..came.len(), "[a-zA-Z0-9 ]{1,8}");
+    prop::collection::vec(brush, 0..20).prop_map(move |drawn| {
         let mut presets = Presets::default();
-        for (name, adds) in own {
-            let name = format!("mine {name}");
-            let preset = if adds { Preset::insert_brush(&name) } else { Preset::plain(&name) };
+        let mut adds: Vec<(String, bool)> = Vec::new();
+        for (how, of, over, name) in drawn {
+            let name = format!("Z{name}");
+            let (preset, add) = match how {
+                0 => (Preset::plain(&name), false),
+                1 => (Preset::insert_brush(&name), true),
+                2 => (Preset { name, ..came[of].clone() }, in_add(&came[of].name)),
+                _ => {
+                    let name = came[over].name.clone();
+                    (Preset { name, ..came[of].clone() }, in_add(&came[of].name))
+                }
+            };
+            adds.retain(|(held, _)| *held != preset.name);
+            adds.push((preset.name.clone(), add));
             presets.put(preset);
         }
-        presets
+        (presets, adds)
     })
+}
+
+/// The names of a group that came with the application.
+fn names_in(heading: &str) -> Vec<String> {
+    let (_, names) = GROUPS.iter().find(|(group, _)| *group == heading).expect("a group");
+    names.iter().map(|name| (*name).to_string()).collect()
+}
+
+fn in_add(name: &str) -> bool {
+    names_in("Add").iter().any(|held| held == name)
 }
 
 fn workspaces() -> impl Strategy<Value = Workspace> {
     prop::sample::select(Workspace::ALL.to_vec())
 }
 
+/// What the property test's oracle rests on: the brushes that came with
+/// the application and add are the Add group's, all of it.
+#[test]
+fn the_brushes_that_came_and_add_are_the_add_group() {
+    let adding: Vec<String> = core()
+        .iter()
+        .filter(|preset| preset.add.is_some())
+        .map(|preset| preset.name.clone())
+        .collect();
+    assert_eq!(adding, names_in("Add"));
+}
+
 proptest! {
-    /// Whatever the user has kept and whichever workspace is open: no
-    /// heading over nothing; every place offered once and on the palette;
-    /// in Transform the Add group and exactly the user's own that add, in
-    /// the palette's order; elsewhere every brush of the palette.
+    /// Whatever the user has kept and whichever workspace is open, read
+    /// back by name: in Transform the Add group, and under "Yours" exactly
+    /// the user's own that add (a brush saved over one that came stays in
+    /// its group), in the order of their names; elsewhere every group and
+    /// every brush of the user's. No heading over nothing, and no place
+    /// offered twice.
     #[test]
-    fn what_is_offered_is_what_belongs(presets in palettes(), workspace in workspaces()) {
+    fn what_is_offered_is_what_belongs(
+        (presets, adds) in palettes(),
+        workspace in workspaces(),
+    ) {
         let palette = presets.palette();
         let groups = offered(&palette, workspace);
-        let places: Vec<usize> = groups.iter().flat_map(|group| group.places.clone()).collect();
+        let mut places: Vec<usize> = groups.iter().flat_map(|group| group.places.clone()).collect();
+        prop_assert!(places.iter().all(|at| *at < palette.len()));
+        let count = places.len();
+        places.sort_unstable();
+        places.dedup();
+        prop_assert_eq!(places.len(), count, "a brush offered twice");
         for group in &groups {
             prop_assert!(!group.places.is_empty(), "{} over nothing", group.heading);
-            prop_assert!(group.places.windows(2).all(|two| two[0] < two[1]));
             prop_assert_eq!(group.own, group.heading == YOURS);
         }
-        prop_assert!(places.iter().all(|at| *at < palette.len()));
-        let mut once = places.clone();
-        once.dedup();
-        prop_assert_eq!(once.len(), places.len(), "a brush offered twice");
+        let got: Vec<(bool, Vec<String>)> = groups
+            .iter()
+            .map(|group| {
+                let names = group.places.iter().map(|at| palette[*at].0.name.clone()).collect();
+                (group.own, names)
+            })
+            .collect();
 
-        let came = super::super::presets::core().len();
-        let own = |adds: bool| -> Vec<usize> {
-            (came..palette.len())
-                .filter(|at| !adds || palette[*at].0.add.is_some())
-                .collect()
-        };
-        let yours = groups.iter().find(|group| group.own).map(|group| group.places.clone());
-        if workspace == Workspace::Transform {
-            let add = super::super::presets::groups()
-                .find(|(group, _)| *group == "Add")
-                .map(|(_, at)| at.collect::<Vec<usize>>());
-            prop_assert_eq!(groups.first().map(|group| group.places.clone()), add);
-            prop_assert_eq!(yours.unwrap_or_default(), own(true));
-            prop_assert!(places.iter().all(|at| palette[*at].0.add.is_some()));
+        let came: Vec<&str> = GROUPS.iter().flat_map(|(_, names)| names.iter().copied()).collect();
+        let parts = workspace == Workspace::Transform;
+        let adding = |name: &str| adds.iter().any(|(held, add)| held == name && *add);
+        let own: Vec<String> = presets
+            .list
+            .iter()
+            .map(|preset| preset.name.clone())
+            .filter(|name| !came.contains(&name.as_str()))
+            .filter(|name| !parts || adding(name))
+            .collect();
+        let mut want: Vec<(bool, Vec<String>)> = if parts {
+            vec![(false, names_in("Add"))]
         } else {
-            prop_assert_eq!(yours.unwrap_or_default(), own(false));
-            prop_assert_eq!(places, (0..palette.len()).collect::<Vec<usize>>());
+            GROUPS.iter().map(|(heading, _)| (false, names_in(heading))).collect()
+        };
+        if !own.is_empty() {
+            want.push((true, own));
         }
+        prop_assert_eq!(got, want);
     }
 }

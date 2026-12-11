@@ -25,7 +25,7 @@ before it, see the
 
 ### Fixed: brushes you made were not offered in Transform
 
-Transform's palette, in the Library and under the pointer (**P**), left
+Transform's palette, on the *Parts* tab and under the pointer (**P**), left
 out every brush of your own, so a part kept there with *Save as new…* or
 *Keep* was saved and then not shown where it was made. Your brushes that
 add are now offered there under *Yours*; your sculpting brushes stay in
