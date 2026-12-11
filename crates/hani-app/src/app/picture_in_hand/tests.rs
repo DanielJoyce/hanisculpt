@@ -470,10 +470,13 @@ fn a_change_of_workspace_with_stamps_owed_finds_the_row_whole() {
 /// since issue 296, as a brush file keeps them: set in Sculpt they are not
 /// Paint's, and each is found as it was left after a visit to the other.
 /// They were the one setting in every workspace until then, and this test
-/// held that.
+/// held that. (Paint's brush is made from Sculpt's the first time Paint is
+/// opened, so Paint is opened once first.)
 #[test]
 fn the_lead_and_the_falloff_are_each_brushs_own() {
     let mut app = app();
+    enter(&mut app, Workspace::Paint);
+    enter(&mut app, Workspace::Sculpt);
     set(&mut app, StudioMessage::LazyChanged(24.0));
     set(&mut app, StudioMessage::SizeFromPressureChanged(0.5));
     update(&mut app, Message::FalloffChanged(FalloffCurve::Sharp));

@@ -817,21 +817,28 @@ fn transform_left_with_place_takes_the_part_up_over_the_brush() {
 }
 
 /// The part put away by the stamp taken up: the brush under it comes back
-/// and the stamp is taken up on it, and not on a brush with its amounts
-/// put away. Crease is Draw with amounts of its own, which the stamp puts
-/// away as it would with no part between; its falloff, lead and the rest
-/// come back.
+/// and the stamp is taken up on it, and not on a brush with what a part
+/// puts away put away. Crease is Draw with amounts of its own, which the
+/// stamp puts away as it would with no part between; the round and the
+/// plateau, which only a part puts away, come back, and its falloff, lead
+/// and the rest.
 #[test]
 fn the_stamp_taken_up_over_a_part_is_the_brush_unders() {
+    let crease = |app: &mut Hani| {
+        choose(app, "Crease");
+        set(app, StudioMessage::RoundChosen);
+        set(app, StudioMessage::PlateauChanged(0.4));
+    };
     let mut app = app();
-    choose(&mut app, "Crease");
+    crease(&mut app);
     enter(&mut app, Workspace::Transform);
     update(&mut app, Message::RailChosen(Rail::Place));
     set(&mut app, StudioMessage::StampToggled(true));
     assert!(!app.inserting());
+    assert!(app.studio.round);
     // As the stamp taken up on Crease with no part between.
     let mut none = self::app();
-    choose(&mut none, "Crease");
+    crease(&mut none);
     enter(&mut none, Workspace::Transform);
     set(&mut none, StudioMessage::StampToggled(true));
     assert_eq!(whole(&app), whole(&none));
@@ -840,8 +847,10 @@ fn the_stamp_taken_up_over_a_part_is_the_brush_unders() {
 }
 
 /// The round cross-section, the stamp's height and a strength under the
-/// mask, each by itself: changed, Paint and back, and the Place road.
-/// Each of the three had no test of its own (review of pull request 331).
+/// mask, each by itself and each by the road it could be lost on (review
+/// of pull request 331): changed in Sculpt, it is not Paint's, and changed
+/// in Paint, not Sculpt's; Transform and Print are Sculpt's; and changed
+/// over a part, it goes with the part and the brush under comes back.
 #[test]
 fn the_round_the_stamps_height_and_the_strength_under_the_mask_come_back() {
     let changes: [(&str, fn(&mut Hani)); 3] = [
@@ -854,21 +863,56 @@ fn the_round_the_stamps_height_and_the_strength_under_the_mask_come_back() {
         }),
     ];
     for (name, change) in changes {
-        for by in [Workspace::Paint, Workspace::Transform, Workspace::Print] {
+        // Each bench's own: changed on one, the other's is as it was left.
+        for (on, other) in [(Workspace::Sculpt, Workspace::Paint), (Workspace::Paint, Workspace::Sculpt)]
+        {
             let mut app = app();
             choose(&mut app, "Clay");
-            let clay = whole(&app);
+            enter(&mut app, Workspace::Paint);
+            enter(&mut app, other);
+            let theirs = whole(&app);
+            enter(&mut app, on);
+            let before = whole(&app);
             change(&mut app);
             let left = whole(&app);
-            assert_ne!(left, clay, "{name}: nothing changed");
+            assert_ne!(left, before, "{name} in {on:?}: nothing changed");
+            enter(&mut app, other);
+            assert_eq!(whole(&app), theirs, "{name} in {on:?} reached {other:?}");
+            enter(&mut app, on);
+            assert_eq!(whole(&app), left, "{name} in {on:?}, back from {other:?}");
+            if app.tool == Tool::Mask {
+                update(&mut app, Message::RailChosen(Rail::Mask));
+                assert_eq!(app.brush.strength, 0.27, "{name} in {on:?}");
+            }
+        }
+        // The shaping bench's own, by Transform and Print.
+        for by in [Workspace::Transform, Workspace::Print] {
+            let mut app = app();
+            choose(&mut app, "Clay");
+            change(&mut app);
+            let left = whole(&app);
             enter(&mut app, by);
             enter(&mut app, Workspace::Sculpt);
             assert_eq!(whole(&app), left, "{name}, by {by:?}");
-            if app.tool == Tool::Mask {
-                update(&mut app, Message::RailChosen(Rail::Mask));
-                assert_eq!(app.brush.strength, 0.27, "{name}, by {by:?}");
-            }
         }
+    }
+    // Over a part in Transform the change is the part's: put away, the
+    // brush under comes back as it was.
+    let over: [(&str, fn(&mut Hani)); 3] = [
+        ("round", |app| set(app, StudioMessage::RoundChosen)),
+        ("stamp height", |app| set(app, StudioMessage::StampHeightChanged(0.8))),
+        ("strength", |app| update(app, Message::BrushStrengthChanged(0.27))),
+    ];
+    for (name, change) in over {
+        let mut app = app();
+        choose(&mut app, "Clay");
+        let clay = whole(&app);
+        enter(&mut app, Workspace::Transform);
+        update(&mut app, Message::RailChosen(Rail::Place));
+        assert!(app.inserting());
+        change(&mut app);
+        update(&mut app, Message::Add(AddMessage::Chosen(None)));
+        assert_eq!(whole(&app), clay, "{name} over a part");
     }
 }
 
