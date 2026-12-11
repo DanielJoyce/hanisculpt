@@ -744,8 +744,6 @@ pub enum DesignerMessage {
     Chrome(bool),
     /// The finish a varnish lays: matte, satin or gloss.
     Finish(hani_core::paint::Finish),
-    /// Start from this colour, with nothing mixed in.
-    Colour([u8; 3]),
     /// One channel of the colour, red 0, green 1, blue 2.
     Channel(usize, u8),
     Hex(String),
@@ -837,6 +835,9 @@ pub enum TouchSetting {
     DryCatch(f32),
     /// How broken into bristle lines its marks are.
     DryStreak(f32),
+    /// The bristle marks' box: off is no streak, and on again is the last
+    /// streak it had above nothing (issue 269, item 8).
+    DryMarks(bool),
     /// How wide one bristle's mark is, in millimetres.
     DryBristle(f32),
     /// How far the drybrush goes before it runs out, in millimetres. Zero is

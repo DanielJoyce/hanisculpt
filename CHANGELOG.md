@@ -23,6 +23,32 @@ before it, see the
 
 ## Unreleased
 
+### Changed: no Filaments row on the Change paint card
+
+The paint designer had a row headed *Filaments* with the machine's
+filament colours, to start a colour from. Painting by filament was taken
+out on 2026-11-25, and the maintainer said on 2026-12-10 to drop the row
+(issue 244). The colour is set by hex, by its three channels, or by a
+rack paint mixed in.
+
+### Fixed: bristle marks ticked again keep their streak
+
+Unticking *bristle marks* under the Drybrush touch and ticking it again
+set the streak to 0.5, whatever it had been. It now comes back as it was
+before the box was unticked, or before the Streaks slider was taken down
+to nothing. The streak is kept while the application runs, across a
+change of paint, of touch or of workspace, and not in a file (issue 269).
+
+### Fixed: tips and the shortcuts card that said what the application does not do
+
+*Coat the body* said it lays the touch; it lays the colour, the mode and
+the opacity where the mask leaves the body free, and no touch. The Cut
+button said Alt parts the body; in Sculpt a cut cuts away and in Print
+it parts, Alt or not, and the tip now says which. The shortcuts card
+said 1 to 8 pick a brush; it now says a brush in Sculpt, a shape to add
+in Transform, and a rack's paint in Paint. The Transform tool's hint
+lost an em-dash (issue 269).
+
 ### Fixed: what a drag said was hidden under the prompt
 
 With a part, a stamp or measuring in hand, the status bar showed what a

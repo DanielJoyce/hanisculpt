@@ -614,7 +614,9 @@ so the undercoat's light and dark, and its hue, show through.
 
 The Paint mode's rail becomes: **Brush, Airbrush, Sponge, Decal, Fill,
 Mask, Measure**, with Brush the default (painting is still what Paint
-does when nothing else is chosen).
+does when nothing else is chosen). As built, the rail is Mask and
+Measure, and the airbrush, the sponge, the decal and the fill are
+touches of the paint brush: see section 9.
 
 ### Brush sizes
 
@@ -1832,15 +1834,17 @@ recess and less on an edge.
 *New paint* under the rack (from the colour in hand), by *Edit* on the
 chosen paint, or by pressing the colour in hand's swatch. It holds the
 picture and the touch the kind puts it on with; the paint's name and
-kind; its colour as a swatch, a hex field and three channels; the
-machine's filament colours to start from; and a mixer: one of the rack's
-paints mixed in, in linear light, by as much as is set. *Save* puts the
+kind; its colour as a swatch, a hex field and three channels; and a
+mixer: one of the rack's paints mixed in, in linear light, by as much as
+is set. *Save* puts the
 paint on the rack, in place of the one it was opened on or at the end,
 and takes it up, which chooses its touch and suits the layer. The panel
 keeps what is used while painting: the rack, the touches, the colour in
-hand with *Pick from model*, the opacity. The three channels and the
-filaments that were on it are in the designer, and *New colour* under the
-rack is gone into it.
+hand with *Pick from model*, the opacity. The three channels that were
+on it are in the designer, and *New colour* under the rack is gone into
+it. The machine's filament colours went to the designer with them, as a
+row headed *Filaments*, and were taken out on 2026-12-10 at the
+maintainer's word, "Drop the row" (issue 244).
 
 Tests: a paint designed from the colour in hand goes on the rack by its
 name, kind and colour and is taken up (a contrast with the Contrast
@@ -2417,13 +2421,25 @@ found these, each put right on the same branch:
   racks, its swatches (each a picture of the paint on a slapchopped
   ball, with the keys 1 to 8 on them), Add paints (which opens the index
   search), and New paint, which opens the paint designer.
-- **P** brings the rack in hand up at the pointer.
-- **Paint's settings tab**: the layers panel (section 1), always open at
-  the top; then the tool in hand's settings (size preset, flow, sponge
-  pattern, airbrush spray) and the paint in hand (kind, finish).
-- **The one-click coats** are buttons in a COATS section of the settings
-  tab, and in a Paint menu: Base coat, Zenithal, Spongechop, Varnish.
-- **The rail**: Brush, Airbrush, Sponge, Decal, Fill, Mask, Measure.
+  Under the rack, the paint in hand: the modes Paint, Glaze and Erase;
+  the touches (Loaded, Wash, Contrast, Drybrush, Sponge, Fill, Airbrush,
+  Decal), each but Loaded with its settings under it; the colour, with *Pick
+  from model*; the opacity; *flat colour, no light*; and *Coat the body*.
+  A paint's kind and finish are set in the paint designer.
+- **P** brings up, at the pointer, the rack in hand's swatches, the
+  touches and the brush sizes.
+- **Paint's settings tab**: LIGHTING, as in every mode; the layers panel
+  (section 1), always open; COATS; BRUSH, with the size presets; STROKE;
+  SYMMETRY.
+- **The one-click coats** are buttons in the COATS section and nowhere
+  else: Base coat, Zenithal, Spongechop, Varnish. There is no Paint
+  menu; the menus are File, Edit, View and Help.
+- **The rail**: Mask and Measure. Painting has no button: it is what
+  Paint does when neither is up. The airbrush, the sponge, the decal and
+  the fill are touches in the library tab and not buttons on the rail.
+
+Put right against the code on 2026-12-10 (issue 269, item 12): this
+section had a Paint menu and the rail of section 5's plan.
 
 ## 10. Stages
 

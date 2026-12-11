@@ -48,8 +48,8 @@ impl Hani {
         if inline { number.inline().into() } else { number.into() }
     }
 
-    /// The tool's weight: strength, or the paint's opacity. `None` while
-    /// painting by filament slot, where a stroke has no half.
+    /// The tool's weight: strength, or the paint's opacity. Always `Some`
+    /// since painting by filament slot, which had no half, was taken out.
     pub(super) fn weight_number(&self, inline: bool) -> Option<Element<'_, Message>> {
         let number = if self.painting_now() {
             crate::ui::number(
@@ -78,8 +78,9 @@ impl Hani {
     }
 
     /// How the tool's edge falls away: the five shapes of a profile for a
-    /// brush on the field, upstream's four curves for the mask and for a
-    /// colour, and nothing for a filament slot, which has no edge.
+    /// brush on the field, upstream's four curves for the mask and for the
+    /// paint brush. Always `Some` since painting by filament slot, which
+    /// had no edge, was taken out.
     pub(super) fn falloff_choice(&self) -> Option<Element<'_, Message>> {
         if self.painting_now() || self.tool == Tool::Mask {
             return Some(crate::ui::segmented_tips(

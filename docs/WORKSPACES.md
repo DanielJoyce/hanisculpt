@@ -405,10 +405,14 @@ mode. Decided in conversation on 2026-11-25:
 
 | Mode | Rail | Palette and library | Settings |
 |---|---|---|---|
-| Sculpt | Brush, Move, Mask, Cut, Measure | Sculpt, Lines and stamps, Add (baked in), the user's own | BRUSH, STROKE, PATTERN, FORM, WORKBENCH, DETAIL; with a shape in hand, ADD and DETAIL |
-| Transform | Gizmo, Place, Measure | Parts: the Add group, a copy of a body, maps taken in, and the user's own that add (since 2026-12-10, issue 267) | ADD, DETAIL |
-| Paint | Mask, Measure | The paint: modes, touches, colour, filaments | BRUSH, STROKE, FILAMENT |
-| Print | Cut, Measure | Export, parting keys, fit test | DETAIL, FILAMENT |
+| Sculpt | Brush, Move, Mask, Cut, Measure | Sculpt, Lines and stamps, Add (baked in), the user's own | LIGHTING, BRUSH, STROKE, SYMMETRY, PATTERN, FORM, EXTRACT, WORKBENCH, REFERENCES, DETAIL; with a shape in hand, LIGHTING, ADD and DETAIL |
+| Transform | Gizmo, Place, Measure | Parts: the Add group, a copy of a body, maps taken in, and the user's own that add (since 2026-12-10, issue 267) | LIGHTING, ADD, DEFORM, REVOLVE, REFERENCES, DETAIL |
+| Paint | Mask, Measure | The rack in hand, then the paint: modes, touches, colour, opacity, *Coat the body* | LIGHTING, LAYERS, COATS, BRUSH, STROKE, SYMMETRY |
+| Print | Cut, Measure | Export, parting keys, fit test | LIGHTING, DETAIL, FILAMENT |
+
+In every mode SOFT JOINS stands over the settings while a combining
+folder's chip has asked for it (`app/booleans.rs`). The table was put
+right against `Hani::inspector` on 2026-12-10 (issue 269, item 11).
 
 Transform opens on the gizmo, and Place takes up the part last in hand
 (a ball the first time). A part taken up from the palette or by a key

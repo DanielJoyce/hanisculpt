@@ -521,8 +521,8 @@ impl Hani {
             return picker.into();
         }
 
-        // The colour's sliders, the filaments and the mixer are in the
-        // paint designer (`app/designer.rs`), opened from the rack.
+        // The colour's sliders and the mixer are in the paint designer
+        // (`app/designer.rs`), opened from the rack.
         picker = picker
             .push(
                 checkbox(self.flat_paint)
@@ -534,7 +534,8 @@ impl Hani {
                 button(text("Coat the body").size(theme::LABEL_SIZE))
                     .style(theme::tool_button)
                     .on_press(Message::Painting(PaintingMessage::Coated)),
-                "Paints the whole body in this colour, in this mode and touch",
+                "Lays this colour, mode and opacity over the whole body where the mask \
+                 leaves it free",
             ));
         picker.into()
     }
@@ -767,6 +768,26 @@ mod tests {
         assert!(free > 10_000 && held > 10_000, "{free} free and {held} protected");
         update(&mut app, Message::Undo);
         assert!(painted(&app).is_empty(), "the coat was more than one step");
+    }
+
+    /// Coat the body takes the colour, the mode and the opacity and no
+    /// touch: under a drybrush or a sponge it lays what a loaded brush
+    /// lays, all of it, where a stroke with either would leave gaps. Its
+    /// tip said "in this mode and touch" (issue 269, item 1).
+    #[test]
+    fn coat_the_body_lays_no_touch() {
+        let coated_with = |touch: PaintTouch| {
+            let mut app = app();
+            set(&mut app, PaintingMessage::Colour([120, 40, 200]));
+            update(&mut app, Message::PaintTouchChosen(touch));
+            set(&mut app, PaintingMessage::Coated);
+            painted(&app)
+        };
+        let loaded = coated_with(PaintTouch::Loaded);
+        assert!(loaded.len() > 10_000 && loaded.iter().all(|rgba| *rgba == [120, 40, 200, 255]));
+        for touch in [PaintTouch::Drybrush, PaintTouch::Sponge] {
+            assert_eq!(coated_with(touch), loaded, "a coat under {touch:?} was not a full coat");
+        }
     }
 
     /// How the brush touches reaches the stroke: a sponge leaves gaps a

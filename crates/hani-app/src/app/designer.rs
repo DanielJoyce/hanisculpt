@@ -6,10 +6,12 @@
 //! Asked for by the maintainer on 2026-11-25: "Color sliders, mixer, paint
 //! effects, we should have some kind of paint designer popup for designing
 //! paints just like we have for brushes. Everything related to color
-//! should move to that." So the colour's sliders, a hex field, the
-//! machine's filament colours and a mixer are here and not in the panel;
-//! the panel keeps what is used while painting (the rack, the way of
-//! putting paint on, the opacity, the eyedropper).
+//! should move to that." So the colour's sliders, a hex field and a mixer
+//! are here and not in the panel; the panel keeps what is used while
+//! painting (the rack, the way of putting paint on, the opacity, the
+//! eyedropper). The machine's filament colours were a row here too, until
+//! the maintainer said on 2026-12-10 to drop it (issue 244): a paint is not
+//! a filament.
 //!
 //! A paint is a name, a colour and a kind. The kind decides how it goes on
 //! by default (its touch) and the layer it goes on (its blend, and metal),
@@ -138,11 +140,6 @@ impl Hani {
                     }
                     DesignerMessage::Chrome(chrome) => designer.chrome = chrome,
                     DesignerMessage::Finish(finish) => designer.finish = finish,
-                    DesignerMessage::Colour(rgb) => {
-                        designer.base = rgb;
-                        designer.mix_with = None;
-                        designer.hex = hex_of(rgb);
-                    }
                     DesignerMessage::Channel(channel, level) => {
                         if let Some(slot) = designer.base.get_mut(channel) {
                             *slot = level;
@@ -250,20 +247,6 @@ impl Hani {
             |channel, level| Message::Designer(DesignerMessage::Channel(channel, level)),
         );
 
-        // Quick colours: the machine's filaments.
-        let mut quick = row![].spacing(theme::S1);
-        for slot in &self.palette.slots {
-            let rgba = slot.swatch().into_rgba8();
-            let rgb = [rgba[0], rgba[1], rgba[2]];
-            quick = quick.push(crate::ui::tip(
-                button(container(text("")).width(14).height(14).style(theme::swatch(swatch(rgb))))
-                    .padding(2)
-                    .style(theme::tool_button)
-                    .on_press(send(DesignerMessage::Colour(rgb))),
-                "Take this filament's colour",
-            ));
-        }
-
         // The mixer: a rack paint to mix in, and how much.
         let mut with = row![crate::ui::tip(
             button(text("None").size(theme::LABEL_SIZE))
@@ -354,7 +337,6 @@ impl Hani {
                     None,
                 ))
                 .push(channels)
-                .push(column![label("Filaments"), quick].spacing(theme::S1))
                 .push(mixer)
         };
 

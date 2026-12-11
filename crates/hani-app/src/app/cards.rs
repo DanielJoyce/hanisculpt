@@ -28,7 +28,7 @@ pub(super) const SHORTCUTS: [(&str, &str); 26] = [
     ("Shift, middle or right drag", "Pan"),
     ("Wheel", "Zoom about the surface under the pointer"),
     ("Space", "The tool's settings at the pointer; again, or Escape, puts it away"),
-    ("1 to 8", "Pick a brush"),
+    ("1 to 8", "A brush in Sculpt, a shape to add in Transform, a rack's paint in Paint"),
     ("P", "The mode's palette, at the pointer"),
     ("S, held and dragged", "Brush size"),
     ("U, held and dragged", "Brush strength"),
@@ -274,6 +274,32 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// The card's line for the number keys names the workspaces where a
+    /// number key takes something up, and only those: it said "Pick a
+    /// brush" in all four (issue 269, item 4).
+    #[test]
+    fn the_number_keys_line_names_where_they_take_something_up() {
+        use crate::message::Workspace;
+        let (_, says) = SHORTCUTS.iter().find(|(key, _)| *key == "1 to 8").expect("the line");
+        for workspace in Workspace::ALL {
+            let mut app = app();
+            app.welcome = false;
+            update(&mut app, Message::WorkspaceChosen(workspace));
+            let in_hand = |app: &Hani| {
+                let now = app.preset_now(String::new());
+                (Hani::lit(&app.studio.presets.palette(), &now), app.painting.colour)
+            };
+            let before = in_hand(&app);
+            update(&mut app, Message::LibraryKey(2));
+            let took = in_hand(&app) != before;
+            assert_eq!(
+                says.contains(workspace.label()),
+                took,
+                "{workspace:?}: the card says {says:?}, and the key took something up: {took}"
+            );
         }
     }
 

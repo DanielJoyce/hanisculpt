@@ -442,13 +442,13 @@ impl Hani {
         self.remesh_dirty();
     }
 
-    /// Paint the chosen filament slot along the stroke path up to the point
-    /// under the cursor.
+    /// Paint the colour in hand along the stroke path up to the point under
+    /// the cursor.
     ///
     /// `mask_to`'s twin, and the same shape for the same reasons: the same
     /// stroke walker at the same spacing, the same lazy recorder, and the
-    /// active body only. The inverted direction is the eraser, which writes
-    /// [`hani_core::colour::UNPAINTED`]; there is no third operation.
+    /// active body only. The inverted direction is the eraser, which thins
+    /// the paint that is there (`hani_core::paint::stroke`, `Mode::Erase`).
     fn paint_to(&mut self, pixel: Vec2, direction: BrushDirection, start: bool) {
         let Some(point) = self.surface_under(pixel) else {
             return;
@@ -493,9 +493,8 @@ impl Hani {
         }
         let lean = self.pen_lean();
         let tangent = self.stroke.direction().unwrap_or(Vec3::ZERO);
-        // Pressure is sampled so the readout stays honest; the brush does not
-        // read it for strength, because a slot has no half. See
-        // `BrushKind::Paint`. It can size the brush: see `app/studio.rs`.
+        // Pressure scales what a stamp lays (`hani_core::paint::stroke`),
+        // and it can size the brush: see `app/studio.rs`.
         let pressure = self.tablet.stamp_pressure(self.pressure_enabled, self.pressure_curve);
         let brush = self.studio.sized(self.brush, pressure);
 

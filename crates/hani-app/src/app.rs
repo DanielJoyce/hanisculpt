@@ -3674,8 +3674,8 @@ impl Hani {
                     Tool::Mask => "mask: drag to protect, ctrl or alt to unprotect, \
                                    shift to soften"
                         .to_string(),
-                    Tool::Transform => "move: drag an arrow, a square or a ring — snapped to \
-                                        the voxel and to quarter turns, hold shift for free"
+                    Tool::Transform => "move: drag an arrow, a square or a ring, snapped to \
+                                        the voxel and to quarter turns; hold shift for free"
                         .to_string(),
                     Tool::Sculpt => String::new(),
                 };
