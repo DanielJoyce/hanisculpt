@@ -1154,7 +1154,11 @@ pub struct Imported {
 pub enum PanelSection {
     Bodies,
     Workbench,
-    Add,
+    /// What was ADD, split in two by issue 270, piece 3b: how the part in
+    /// hand goes on, and the models of the insert brush it is one of. See
+    /// `app/place.rs`.
+    Place,
+    Models,
     /// BRUSH, split in five by issue 270, piece 3a: the brush's size and
     /// weight; its edge; what it does; the picture across its tip. Save,
     /// Save as new and Revert over them are a row of their own, not a
@@ -1171,6 +1175,8 @@ pub enum PanelSection {
     Reshape,
     /// FORM's shell, and EXTRACT. See `app/hollow.rs`.
     HollowAndExtract,
+    /// The button that puts the revolve's axis up, on Transform's Pick tab
+    /// since issue 270, piece 3b. See `app/revolve.rs`.
     Revolve,
     References,
     Pattern,
@@ -1224,10 +1230,11 @@ pub enum PanelSection {
 impl PanelSection {
     /// Every one, in the order they are declared: each one's place here is
     /// its index into what is open.
-    pub const ALL: [PanelSection; 39] = [
+    pub const ALL: [PanelSection; 40] = [
         PanelSection::Bodies,
         PanelSection::Workbench,
-        PanelSection::Add,
+        PanelSection::Place,
+        PanelSection::Models,
         PanelSection::Size,
         PanelSection::Falloff,
         PanelSection::Effect,
@@ -1270,7 +1277,8 @@ impl PanelSection {
         match self {
             PanelSection::Bodies => "BODIES",
             PanelSection::Workbench => "WORKBENCH",
-            PanelSection::Add => "ADD",
+            PanelSection::Place => "PLACE",
+            PanelSection::Models => "MODELS",
             PanelSection::Size => "SIZE",
             PanelSection::Falloff => "FALLOFF",
             PanelSection::Effect => "EFFECT",
@@ -1279,7 +1287,7 @@ impl PanelSection {
             PanelSection::Symmetry => "SYMMETRY",
             PanelSection::Reshape => "RESHAPE",
             PanelSection::HollowAndExtract => "HOLLOW AND EXTRACT",
-            PanelSection::Revolve => "REVOLVE",
+            PanelSection::Revolve => "A REVOLVED PROFILE",
             PanelSection::References => "REFERENCES",
             PanelSection::Pattern => "PATTERN",
             PanelSection::Resolution => "RESOLUTION",
@@ -1332,6 +1340,9 @@ impl PanelSection {
     /// what BRUSH showed, start open, as BRUSH did, and so do MASK and CUT.
     /// EFFECT, made from *What it does*, starts shut as that did. TIP
     /// starts open: *Picture across the tip* was in the open BRUSH.
+    ///
+    /// Since piece 3b PLACE and MODELS, made from the open ADD, start open,
+    /// and so does A REVOLVED PROFILE, which was the open REVOLVE.
     pub fn open_by_default(self, workspace: Workspace) -> bool {
         match self {
             PanelSection::Structure | PanelSection::Combine => workspace == Workspace::Transform,

@@ -358,6 +358,29 @@ pub fn tool_button_active(
     }
 }
 
+/// The chosen one of a choice that is greyed (issue 333): [`tool_button`]
+/// disabled, its hairline and its text as dim, over the accent at a quarter,
+/// so that which one is chosen still shows and nothing reads as pressable.
+/// [`tool_button_active`] disabled is drawn as live, which is right for a
+/// choice that is lit and waiting, and wrong for one that takes nothing.
+pub fn tool_button_lit_greyed(
+    theme: &iced::Theme,
+    _status: iced::widget::button::Status,
+) -> iced::widget::button::Style {
+    let greyed = tool_button(theme, iced::widget::button::Status::Disabled);
+    iced::widget::button::Style { background: Some(Color { a: 0.25, ..ACCENT }.into()), ..greyed }
+}
+
+/// A greyed number's bar, in place of its slider (issue 333): the rail in
+/// the hairline, filled to the value in the dim text's grey.
+pub fn greyed_rail(_theme: &iced::Theme) -> iced::widget::progress_bar::Style {
+    iced::widget::progress_bar::Style {
+        background: LINE.into(),
+        bar: TEXT_MUTE.into(),
+        border: iced::Border { radius: 2.0.into(), ..Default::default() },
+    }
+}
+
 /// The destructive answer in a prompt: throwing work away.
 ///
 /// Outlined rather than filled, so the accent-filled safe answer stays the one

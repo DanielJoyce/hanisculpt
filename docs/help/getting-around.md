@@ -47,8 +47,12 @@ Rest the pointer on a button to see what it does.
     is in hand, with what the Space card has for it but *Show mask*, which
     is in DISPLAY; in Sculpt, CUT while the cut is in hand, with what the
     bar over the view has for it, and WORKBENCH last. With a shape to bake
-    in as Sculpt's brush, ADD and WORKBENCH. In Transform, the shape to
-    add and Revolve. Print has no Tool tab;
+    in as Sculpt's brush, PLACE, MODELS and WORKBENCH. In Transform,
+    PLACE and MODELS while a part is in hand, and SYMMETRY. PLACE is how
+    the part goes on: *Save*, *Save as new...* and *Revert*, which way up
+    it goes, *Soft join*, *Held off*, a cable's ends and a hung cable's
+    sag. MODELS, for a model of an insert brush, is the row of its models
+    (see Insert brushes below). Print has no Tool tab;
   - **Model** holds what is done to the bodies themselves:
     COMBINE, RESHAPE, HOLLOW AND EXTRACT, RESOLUTION and SIZE AND FACING
     in Sculpt; STRUCTURE, COMBINE, RESHAPE, HOLLOW AND EXTRACT,
@@ -179,9 +183,10 @@ Rest the pointer on a button to see what it does.
   still under way when you switch ends there. None of this is kept when
   the application closes.
 - **A part in hand does not change the brush under it.** Put the part
-  away, or take up Stamp, and the brush you had comes back as it was. The
-  size is shared with the part; anything else you change while the part
-  is in hand goes with the part.
+  away and the brush you had comes back as it was. The size is shared
+  with the part. A part goes on whole, with no strength and no falloff:
+  in Sculpt the two are greyed while it is in hand, and dragging with
+  **U** held does nothing; in Transform they are not shown.
 
 ## Bodies
 
@@ -235,7 +240,7 @@ lowest point of the model, a line every round number of millimetres.
 
 An insert brush is a set of models with one of them in hand. *Simple
 shapes* comes with HaniSculpt and holds the ball, box, cylinder, cone and
-ring. With an insert brush in hand, ADD shows its models as a row of
+ring. With an insert brush in hand, MODELS shows its models as a row of
 pictures, and so does the palette under the pointer (**b**): press one to
 have it in hand, and drag on the model to set it down.
 
@@ -267,7 +272,7 @@ until the page is closed.
 
 ## Inserts: which way up, and how deep
 
-With a shape or a body in hand to add, ADD shows it on the surface it will
+With a shape or a body in hand to add, PLACE shows it on the surface it will
 go into: up the picture is out of the surface, and the orange plane is the
 surface. Drag the picture to turn it, right drag to look round it. *+X* to
 *-Z* stand that axis of it straight out of the surface, and *Reset* puts it

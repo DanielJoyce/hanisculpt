@@ -258,7 +258,9 @@ impl Hani {
                 self.brush.radius =
                     (sizing.original * factor).clamp(MIN_RADIUS_MM, self.max_radius());
             }
-            // Additive: strength is already a small linear range.
+            // Additive: strength is already a small linear range. Not over
+            // a part taken up while U was held: it has none (issue 333).
+            SizingTarget::Strength if self.holding_a_part() => {}
             SizingTarget::Strength => {
                 self.brush.strength = (sizing.original + travel * STRENGTH_PER_PIXEL)
                     .clamp(MIN_STRENGTH, self.max_strength());

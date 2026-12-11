@@ -123,7 +123,7 @@ automatically is not built yet.
 </p>
 
 A line drawn beside an axis, spun into a vase with *Revolve*, then bent 45
-degrees with *Deform*. Revolve is on the Tool tab of Transform; Deform is in
+degrees with *Deform*. Revolve is on the Parts tab of Transform; Deform is in
 RESHAPE, and *Shell* and *Extract* in HOLLOW AND EXTRACT, on the Model tab;
 see [`docs/MODELLING-TOOLS.md`](docs/MODELLING-TOOLS.md).
 
@@ -449,10 +449,10 @@ true of it too, and what it adds is this.
   nothing where a soft mask fades. See
   [`docs/MODELLING-TOOLS.md`](docs/MODELLING-TOOLS.md).
 - **Deform and revolve.** *Deform*, in RESHAPE, twists, bends or tapers the
-  active body along X, Y or Z, the surface detail riding along. REVOLVE
-  puts an upright axis on the screen; draw a line beside it, either side or
-  across, and it is spun round the axis into a new body, a vase from one
-  stroke.
+  active body along X, Y or Z, the surface detail riding along. A REVOLVED
+  PROFILE, on Transform's Parts tab, puts an upright axis on the screen;
+  draw a line beside it, either side or across, and it is spun round the
+  axis into a new body, a vase from one stroke.
 - **Smooth all over.** *Smooth* at the foot of RESHAPE smooths the whole body
   in hand once a click at its *Strength*, less what the mask protects, the
   paint kept on; click again for more, and each click is one undo. A click
@@ -474,7 +474,7 @@ true of it too, and what it adds is this.
   token and takes no pictures, so the page is GitHub's own. Not in the
   browser version.
 - **Which way up an insert goes on.** For a shape or a body set down as
-  a shape, ADD shows it standing on the surface, the surface a translucent
+  a shape, PLACE shows it standing on the surface, the surface a translucent
   plane and up the picture out of it. Drag the picture to turn it, right
   drag to look round it, *+X* to *-Z* to stand one of its axes out of the
   surface, and *Held off* to sink it or raise it through the plane. It goes
@@ -502,7 +502,10 @@ true of it too, and what it adds is this.
   what is in hand (in Sculpt and Paint SIZE, FALLOFF, STROKE, SYMMETRY,
   PATTERN, and MASK while the mask is in hand; in Sculpt also EFFECT and
   TIP for a brush on the field, CUT while the cut is in hand, and
-  WORKBENCH); **Model** what is done to the bodies (STRUCTURE,
+  WORKBENCH; in Transform SYMMETRY; and with a part in hand, PLACE, how
+  it goes on, and MODELS for a model of an insert brush, over SYMMETRY in
+  Transform and in place of the brush's panels in Sculpt);
+  **Model** what is done to the bodies (STRUCTURE,
   COMBINE, RESHAPE, HOLLOW AND EXTRACT, RESOLUTION, SIZE AND FACING), or
   **Layers** in Paint; **Scene** the lights, the unpainted material, the
   reference pictures and what the view draws. Print has no Tool tab. Each
@@ -684,7 +687,7 @@ true of it too, and what it adds is this.
   yourself can be kept under a name. Transform's palette offers your own
   that add under *Yours*.
 - **Insert brushes.** An insert brush is a set of models with one in
-  hand, chosen from a row of their pictures in ADD and in the palette under
+  hand, chosen from a row of their pictures in MODELS and in the palette under
   the pointer. *Simple shapes* holds the five that come with it. *New
   insert brush* (under *+ Add a brush*) makes one of your own, "Gears" or
   "Bolts", and *Add body* puts the shape of the active body in it (not its

@@ -1055,3 +1055,87 @@ FALLOFF open, EFFECT shut and TIP open; `the_dock_s_mask_is_the_card_s_but_show_
 holds the count MASK lays out to the card's less one, and *Show mask* to
 DISPLAY; and the ring cut's tests hold the count CUT lays out to the
 bar's with a cut proposed (`the_dock_s_cut_is_the_bar_s`).
+
+## The Tool tab in Transform (2026-12-11, issue 270, piece 3b, and issue 333)
+
+`app/place.rs`. ADD did two jobs in one panel, in Transform and as
+Sculpt's shape to bake in. It is split, drawn only while a part is in
+hand, and each of its controls has one home:
+
+| In ADD | Now |
+|---|---|
+| *Save*, *Save as new...*, *Revert*, or the name to keep a new brush under | PLACE, first, as it was first in ADD |
+| The models' row; for one of the user's own *Add body*, *Add file…*, *Remove* and the model's name | MODELS, while the part is a model of an insert brush (`InsertState::group_in_hand`), as that block was drawn inside ADD |
+| The turn's picture, *+X* to *-Z*, *Reset* | PLACE |
+| *Soft join*, *Held off* (not for a map) | PLACE, built by `Hani::placing_numbers`, the function that built them on the bar over the view |
+| *Where it starts*, *Where it ends* (a cable) | PLACE |
+| *Sag* (a hung cable) | PLACE |
+
+For a map PLACE has the keeping row alone, as ADD had. The keeping row is
+always there for a part (`Hani::keeping_bar`), so PLACE is always drawn
+with one in hand.
+
+| Workspace | Tool tab |
+|---|---|
+| Sculpt | as in piece 3a; with a shape to bake in as the brush, PLACE, MODELS for a model of an insert brush, WORKBENCH |
+| Transform | PLACE and MODELS while a part is in hand, by the same rule; SYMMETRY, always, last |
+| Paint | as in piece 3a |
+| Print | none |
+
+- **The bar over the view in Transform** has the part's name and the
+  mirror planes with Place in hand. *Soft join* and *Held off* were on it
+  as well as in ADD, so each was drawn twice; PLACE is their one place.
+- **No GIZMO panel.** The gizmo keeps nothing in state: its snap is the
+  default, a quarter turn for a rotation and steps of 0.05 for a scale
+  (`gizmo::ROTATION_SNAP`, `gizmo::SCALE_SNAP`), and **Shift** held
+  frees it, since the snapped gesture is the lossless one
+  (`Hani::transform_to`). A panel with nothing in it is not drawn.
+- **No REVOLVE on the Tool tab.** The revolve has no settings: the state
+  it keeps is whether its axis is up (`RevolveState::armed`). Its button
+  is **A REVOLVED PROFILE**, the last group of Transform's Parts tab.
+- **SYMMETRY** is on Transform's Tool tab whatever is in hand, last. The
+  mirror planes and the radial copies are a body's own, and Transform
+  moves bodies.
+- **What starts open.** PLACE, MODELS and A REVOLVED PROFILE start open,
+  as ADD and REVOLVE did.
+
+### A part has no strength or falloff (issue 333)
+
+A part is set down whole, and reads neither the brush's strength nor its
+falloff. In Sculpt with a part in hand, Strength and the falloff's five
+shapes are drawn greyed on the bar over the view and on the Space card,
+and take no press; dragging with **U** held moves nothing, and **U** held
+as a part is taken up goes on moving nothing (`Hani::holding_a_part` in
+`app.rs` and `app/input.rs`). The size stays live: it is the part's
+size. In Transform with Place in hand neither is on the bar or on the
+Space card. A greyed number is its label in the muted colour, its value
+with no field to type in, and a rail in place of the slider
+(`crate::ui::Number::greyed`); greyed shapes are buttons with no press,
+the chosen one a dimmed accent (`crate::ui::segmented_greyed`,
+`theme::tool_button_lit_greyed`), since the lit style drawn without a
+press looks live. The pattern stays live, as it did.
+
+Not done: the gizmo's snap has no control of its own (a ticket for the
+lead, if one is wanted). The Space card in Transform with the gizmo in
+hand still offers a radius and a pattern that the gizmo does not read.
+`BrushStrengthChanged` and `FalloffChanged` are still taken with a part
+in hand: no control sends them, and the tests of pull request 331 that
+send them say so. No test presses a greyed control: there is no
+renderer for an `Element` in the tests (issue 345), so the tests hold
+the builder's flag (`Number::is_greyed`), the predicate that chooses the
+greyed shapes (`Hani::weight_greyed`) and the bar's and the card's
+contents (`Hani::context_bar_items`, `Hani::card_weighs`).
+
+Tests: `each_of_add_s_controls_has_one_home` takes up each sort of part
+(a shape, a cable, a hung cable, a map, a map changed, a copy of a body,
+a brush of the user's own, a model taken in) in Transform and in Sculpt
+and holds PLACE to what `place_controls` lays out and MODELS to a part
+of an insert brush; `soft_join_and_held_off_are_place_s_alone` holds the
+two numbers to any part but a map and the bar to the name and the mirror
+planes; `strength_and_falloff_are_greyed_over_a_part_in_sculpt`,
+`the_u_drag_does_nothing_over_a_part` (by the key's message and the
+pointer's moves) and `a_part_taken_up_under_the_u_drag_is_not_weighed`
+are issue 333's. `the_tool_tab_follows_what_is_in_hand` has Transform's
+rows (the gizmo, the revolve's axis, each sort of part) and the
+proptest of `each_workspace_keeps_its_own_open_panels` takes up brushes
+and parts by the library's keys as well as tools off the rail.

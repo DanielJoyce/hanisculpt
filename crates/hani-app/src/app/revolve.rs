@@ -4,10 +4,11 @@
 //! about, a line drawn beside it with the left button, and the solid that
 //! line makes spun round it, added as a body of its own.
 //!
-//! `hani_core::revolve` has the geometry. Here are the button in REVOLVE
-//! (Transform), the layer that draws the axis and what is being drawn (its
-//! mirror faint on the other side, which is the half of the solid the user
-//! is not drawing), and the press, move and release that record it.
+//! `hani_core::revolve` has the geometry. Here are the button in A
+//! REVOLVED PROFILE (last on Transform's Pick tab since issue 270, piece
+//! 3b), the layer that draws the axis and what is being drawn (its mirror
+//! faint on the other side, which is the half of the solid the user is not
+//! drawing), and the press, move and release that record it.
 //!
 //! # Where the axis is in the world
 //!
@@ -216,7 +217,7 @@ impl Hani {
         )
     }
 
-    /// The REVOLVE block.
+    /// A REVOLVED PROFILE, the group last on Transform's Pick tab.
     pub(super) fn revolve_panel(&self) -> Element<'_, Message> {
         let armed = self.revolve.armed;
         column![row![crate::ui::tip(

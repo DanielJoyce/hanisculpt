@@ -61,11 +61,21 @@
 //! against. `Hani::update` unwraps that message first, before any of the
 //! guards that look at what a message is, so the carried message meets them
 //! exactly as it would have without the wrapper.
+//!
+//! A number can be greyed ([`Number::greyed`]): shown where it always is,
+//! with its value, and taking nothing. Its label and field are drawn as a
+//! button with nothing to do is (`theme::tool_button`, disabled), and in
+//! place of the slider, which iced 0.14 draws with no disabled look and
+//! cannot be built without a message to send, a bar as long, filled to
+//! the value, that takes no event. [`segmented_greyed`] is the same for
+//! a choice of a few (issue 333).
 
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 
-use iced::widget::{Space, button, column, container, row, slider, text, text_input, tooltip};
+use iced::widget::{
+    Space, button, column, container, progress_bar, row, slider, text, text_input, tooltip,
+};
 use iced::{Alignment, Element, Length};
 
 use crate::icon::{self, IconName};
@@ -80,6 +90,9 @@ const FIELD_WIDTH: f32 = 68.0;
 
 /// The width of an inline number's slider.
 const INLINE_SLIDER: f32 = 76.0;
+
+/// How thick a greyed number's bar is: the slider's rail, iced's default.
+const GREYED_RAIL: f32 = 4.0;
 
 /// A label inside a section, above a group of controls.
 pub fn sub_label<'a>(label: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
@@ -185,6 +198,32 @@ pub fn segmented_tips<'a, T: Copy + PartialEq + 'a, W: text::IntoFragment<'a> + 
                 container(tip(toggle(name, value == selected, on_choose(value)), what))
                     .width(Length::FillPortion(share)),
             )
+        })
+        .into()
+}
+
+/// [`segmented_tips`] greyed: the same buttons in the same shares, each
+/// with its tip, none taking a press. The chosen one is filled with the
+/// accent dimmed (`theme::tool_button_lit_greyed`), the others drawn as a
+/// button with nothing to do is (issue 333).
+pub fn segmented_greyed<'a, T: Copy + PartialEq + 'a, W: text::IntoFragment<'a> + 'a>(
+    choices: impl IntoIterator<Item = (T, &'a str, W)>,
+    selected: T,
+) -> Element<'a, Message> {
+    choices
+        .into_iter()
+        .fold(row![].spacing(theme::S1), |assembled, (value, name, what)| {
+            let share = name.len() as u16 + 2;
+            let greyed = button(
+                text(name).size(theme::LABEL_SIZE).align_x(Alignment::Center).width(Length::Fill),
+            )
+            .padding(theme::PAD_CHOICE)
+            .style(if value == selected {
+                theme::tool_button_lit_greyed
+            } else {
+                theme::tool_button
+            });
+            assembled.push(container(tip(greyed, what)).width(Length::FillPortion(share)))
         })
         .into()
 }
@@ -697,6 +736,7 @@ pub struct Number<'a> {
     on_release: Option<Message>,
     tip: Option<&'static str>,
     inline: bool,
+    greyed: bool,
     on_change: Box<dyn Fn(f32) -> Message + 'a>,
 }
 
@@ -721,6 +761,7 @@ pub fn number<'a>(
         on_release: None,
         tip: None,
         inline: false,
+        greyed: false,
         on_change: Box::new(on_change),
     }
 }
@@ -760,6 +801,13 @@ impl<'a> Number<'a> {
         self
     }
 
+    /// Shown where it is, with its value, and taking nothing: no typing,
+    /// no drag, no message (issue 333).
+    pub fn greyed(mut self, greyed: bool) -> Self {
+        self.greyed = greyed;
+        self
+    }
+
     /// Something beside the field, such as an Apply button.
     pub fn trailing(mut self, trailing: impl Into<Element<'a, Message>>) -> Self {
         self.trailing = Some(trailing.into());
@@ -768,6 +816,11 @@ impl<'a> Number<'a> {
 }
 
 impl Number<'_> {
+    /// Whether it is drawn greyed, taking nothing (`Number::greyed`).
+    pub fn is_greyed(&self) -> bool {
+        self.greyed
+    }
+
     /// What pressing enter in the field sends: what is typed, held to the
     /// range, through the same message the slider sends; or, when what is
     /// typed is not a number, the draft let go and the value left alone.
@@ -797,34 +850,54 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             on_release,
             tip: hover,
             inline,
+            greyed,
             on_change,
         } = number;
         let shown = shown.unwrap_or_else(|| format!("{value:.2}"));
-        let draft = drafts.get(key);
-        let field = text_input("", draft.map_or(shown.as_str(), String::as_str))
-            .on_input(move |typed| Message::FieldEdited(key, typed))
-            .on_submit(submit)
+        let draft = drafts.get(key).filter(|_| !greyed);
+        let mut field = text_input("", draft.map_or(shown.as_str(), String::as_str))
             .size(theme::LABEL_SIZE)
             .padding(theme::PAD_FIELD)
             .align_x(Alignment::End)
             .width(Length::Fixed(FIELD_WIDTH));
+        // A field with nothing to send on input is drawn disabled and takes
+        // no typing.
+        if !greyed {
+            field = field.on_input(move |typed| Message::FieldEdited(key, typed)).on_submit(submit);
+        }
         let label: Element<'a, Message> = {
-            let label = text(label).size(theme::LABEL_SIZE).color(theme::TEXT_DIM);
+            let colour = if greyed { theme::TEXT_MUTE } else { theme::TEXT_DIM };
+            let label = text(label).size(theme::LABEL_SIZE).color(colour);
             match hover {
                 Some(hover) => tip(label, hover),
                 None => label.into(),
             }
         };
-        let mut slide =
-            slider(range, value, move |moved| Message::FieldSet(key, Box::new(on_change(moved))))
-                .step(step);
-        if let Some(released) = on_release {
-            slide = slide.on_release(released);
-        }
+        let length = if inline { Length::Fixed(INLINE_SLIDER) } else { Length::Fill };
+        let slide: Element<'a, Message> = if greyed {
+            // As tall as the slider, its rail as thick, and no handle.
+            container(
+                progress_bar(range, value)
+                    .length(length)
+                    .girth(GREYED_RAIL)
+                    .style(theme::greyed_rail),
+            )
+            .height(Length::Fixed(slider::Slider::<f32, Message>::DEFAULT_HEIGHT))
+            .center_y(Length::Fixed(slider::Slider::<f32, Message>::DEFAULT_HEIGHT))
+            .into()
+        } else {
+            let mut slide = slider(range, value, move |moved| {
+                Message::FieldSet(key, Box::new(on_change(moved)))
+            })
+            .step(step)
+            .width(length);
+            if let Some(released) = on_release {
+                slide = slide.on_release(released);
+            }
+            slide.into()
+        };
         if inline {
-            let mut line = row![label, slide.width(Length::Fixed(INLINE_SLIDER)), field]
-                .spacing(theme::S2)
-                .align_y(Alignment::Center);
+            let mut line = row![label, slide, field].spacing(theme::S2).align_y(Alignment::Center);
             if let Some(trailing) = trailing {
                 line = line.push(trailing);
             }

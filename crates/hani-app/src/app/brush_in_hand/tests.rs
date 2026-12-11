@@ -902,6 +902,12 @@ fn the_round_the_stamps_height_and_the_strength_under_the_mask_come_back() {
     }
     // Over a part in Transform the change is the part's: put away, the
     // brush under comes back as it was.
+    //
+    // Since issue 333 (issue 270, piece 3b) no control sends "strength"
+    // with a part in hand: Strength is not shown in Transform, is greyed in
+    // Sculpt, and the U drag moves nothing (`app/place/tests.rs`). The
+    // message is still taken, and what it changes still goes with the part,
+    // so this keeps that road whole; it is no longer one a user can take.
     let over: [Named; 3] = [
         ("round", |app| set(app, StudioMessage::RoundChosen)),
         ("stamp height", |app| set(app, StudioMessage::StampHeightChanged(0.8))),
@@ -1046,6 +1052,14 @@ proptest! {
     ///
     /// What each bench was left with is this test's own record of what it
     /// saw in hand ([`seen`]), and not the application's reading of it.
+    ///
+    /// Its `Strength` and `Falloff` steps are messages, sent with a part
+    /// in hand as readily as without. Since issue 333 (issue 270, piece
+    /// 3b) no control sends either with a part in hand: Strength and the
+    /// falloff shapes are not shown in Transform and are greyed in Sculpt,
+    /// and the U drag moves nothing (`app/place/tests.rs`). The handlers
+    /// still take them, and the rule here still holds for them; those runs
+    /// are of a road a user can no longer take.
     #[test]
     fn each_bench_finds_its_brush_as_it_was_left(steps in prop::collection::vec(a_step(), 1..32)) {
         let mut app = app();

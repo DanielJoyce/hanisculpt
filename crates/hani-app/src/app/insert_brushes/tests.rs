@@ -409,11 +409,11 @@ fn the_panel_and_the_palette_build_with_an_insert_brush_in_hand() {
     new_brush(&mut app, "Brush for the views");
     update(&mut app, Message::Studio(StudioMessage::PaletteToggled));
     drop(app.view());
-    drop(app.adding_settings());
+    drop(app.place_controls());
     send(&mut app, ModelsMessage::FileTaken(Some(Ok(kept_gear("Gear for the views", 6)))));
     update(&mut app, Message::Studio(StudioMessage::PaletteToggled));
     drop(app.view());
-    drop(app.adding_settings());
+    drop(app.place_controls());
     drop(app.palette_blocks());
     take(&mut app, SIMPLE_SHAPES);
     update(&mut app, Message::Studio(StudioMessage::PaletteToggled));
