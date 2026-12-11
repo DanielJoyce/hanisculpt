@@ -779,6 +779,7 @@ impl Hani {
                 // What it is in hand as, for Save and Revert. See
                 // `app/keeping.rs`.
                 self.kept_as.from = Some(preset.name.clone());
+                self.kept_as.took_up();
                 // Taken up in Transform, it is Sculpt's brush too, with
                 // its part. See `app/brush_in_hand.rs`.
                 self.part_follows_the_brush();

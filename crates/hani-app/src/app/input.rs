@@ -493,8 +493,14 @@ impl Hani {
                     return;
                 }
                 // A press that begins something: the prompt comes back over
-                // what the last action said. See `app/said.rs`.
-                self.unsay_at_a_press();
+                // what the last action said. Not one that only moves the
+                // view: the right and middle buttons, and the cube. See
+                // `app/said.rs`.
+                if button == PointerButton::Left
+                    && navcube::pick(&self.camera, self.viewport_size, position).is_none()
+                {
+                    self.unsay_at_a_press();
+                }
 
                 // A click while a measurement is being taken is one of its
                 // two points, and not a stroke. See `app/measure.rs`.

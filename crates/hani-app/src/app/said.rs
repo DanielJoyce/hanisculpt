@@ -16,10 +16,15 @@
 //! and one rule for the three prompts. The prompt comes back on:
 //!
 //! - a press on the model or the view that begins something (not one an
-//!   open menu swallows): [`Hani::unsay_at_a_press`], from `on_pointer`;
-//! - a change of what is in hand: the workspace, the tool, the brush's
-//!   kind, the part to add, measuring armed or not, a stamp or not
+//!   open menu swallows): a press of the left button, off the navigation
+//!   cube ([`Hani::unsay_at_a_press`], from `on_pointer`). A press of the
+//!   right or the middle button turns or slides the view, or opens the
+//!   cube's menu, and begins nothing;
+//! - a change of what is in hand: the workspace, the tool, the brush (its
+//!   kind, or another brush taken up from the palette, of the same kind or
+//!   not), the part to add, measuring armed or not, a stamp or not
 //!   ([`InHand`]);
+//! - undo and redo, after which what was said is no longer so;
 //! - anything else written to the status line after it, which is then
 //!   no longer what the action said.
 //!
@@ -55,6 +60,11 @@ pub(super) struct InHand {
     workspace: Workspace,
     tool: Tool,
     kind: BrushKind,
+    /// Which brush, by how many have been taken up: Rivets and Rivet row
+    /// are both Draw, and have prompts of their own. Not the name, which
+    /// Save as new changes with the same brush in hand ("brush kept: ..."
+    /// is what that action said).
+    brush: u32,
     part: Option<Insert>,
     measuring: bool,
     stamping: bool,
@@ -64,6 +74,13 @@ pub(super) struct InHand {
 #[derive(Debug, Default)]
 pub(super) struct Said {
     words: Option<(String, InHand)>,
+    /// The status line a press under a prompt took off the bar, kept until
+    /// the gesture it began is over: put back if nothing said anything in
+    /// its place, so that a press is never what erases it (the bug
+    /// report's last message reads it). Taken off, and not left, so that
+    /// the same words said again by the press or its release are seen as
+    /// said again.
+    covered: Option<String>,
     /// How deep in `update` this is: a message one sends itself is part of
     /// the one that sent it, and only the outermost is judged.
     depth: u32,
@@ -126,6 +143,7 @@ impl Hani {
             workspace: self.desk.now,
             tool: self.tool,
             kind: self.brush.kind,
+            brush: self.kept_as.taken,
             part: self.inserts.what,
             measuring: self.measure.armed,
             stamping: self.stamping(),
@@ -171,14 +189,18 @@ impl Hani {
     }
 
     /// A press on the model or the view that begins something: the prompt
-    /// comes back. Under a prompt, the status line it covered is let go
-    /// too, so that the same words said again by this press or its release
-    /// are seen as said again.
+    /// comes back. Under a prompt, the status line is taken off the bar
+    /// until the gesture is over (`Said::covered`).
     pub(super) fn unsay_at_a_press(&mut self) {
         self.said.words = None;
-        if self.prompt().is_some() {
-            self.status.clear();
+        if self.prompt().is_some() && self.said.covered.is_none() {
+            self.said.covered = Some(std::mem::take(&mut self.status));
         }
+    }
+
+    /// Undo or redo: what was said of what is undone is no longer so.
+    pub(super) fn unsay_at_a_history_step(&mut self) {
+        self.said.words = None;
     }
 
     /// Before a message: what is kept to judge it by, if it is the
@@ -196,20 +218,40 @@ impl Hani {
     /// something and is one.
     pub(super) fn after_a_message(&mut self, before: Option<Before>) {
         self.said.depth -= 1;
-        let Some(before) = before else {
-            return;
-        };
+        if let Some(before) = before {
+            self.judge(before);
+        }
+        if self.said.depth == 0 {
+            self.put_back_what_was_covered();
+        }
+    }
+
+    /// Whether what a message wrote is what an action said.
+    fn judge(&mut self, before: Before) {
         let hand = self.in_hand();
-        if !self.status.is_empty()
-            && self.status != before.status
-            && (before.press || hand == before.hand)
-        {
+        // Written since the press took the status line off, or changed.
+        let written = !self.status.is_empty()
+            && (self.status != before.status || self.said.covered.is_some());
+        if written && (before.press || hand == before.hand) {
             self.said.words = Some((self.status.clone(), hand));
         } else if hand != before.hand {
             // Let go, and not only covered: a tool taken up and put down
             // again leaves the same in hand as before, and the prompt is
             // what comes back.
             self.said.words = None;
+        }
+    }
+
+    /// The gesture a press began is over: what it took off the bar goes
+    /// back in the status line, under the prompt, if nothing was said in
+    /// its place.
+    fn put_back_what_was_covered(&mut self) {
+        if !self.status.is_empty() {
+            self.said.covered = None;
+        } else if self.drag.is_none()
+            && let Some(covered) = self.said.covered.take()
+        {
+            self.status = covered;
         }
     }
 

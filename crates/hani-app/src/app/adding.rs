@@ -101,8 +101,8 @@ pub(super) const PLACED: &str = "Placed: the next one, or another brush, joins i
 /// What a release in Transform says that set nothing down (issue 283).
 pub(super) const DRAG_FURTHER: &str = "nothing was set down: drag further";
 
-/// ...and of a map that only lowers the surface where it was dragged, and
-/// so adds nothing. The invert key does not help: it turns the map inside
+/// ...and of a map none of whose heights is above zero, which only lowers
+/// the surface and so adds nothing, however far it is dragged. The invert key does not help: it turns the map inside
 /// out, and then it only raises, and takes nothing away.
 pub(super) const ONLY_LOWERS: &str = "nothing was set down: this map only lowers the surface";
 
@@ -1081,14 +1081,17 @@ impl Hani {
             }
             _ => None,
         };
-        // A map that moved the surface only the other way, lowering it where
-        // its body is what it raised or raising it where its body is what it
-        // took away, sets down nothing however far it is dragged: said so,
-        // where "drag further" would not help. Read only when nothing was
-        // set down, while the stroke is still in the body.
-        let the_other_way = stamped.as_ref().is_some_and(|made| made.world_bounds().is_none()) && {
-            let other = if self.inserts.cut { Lift::Added } else { Lift::Taken };
-            solid::lifted(self.doc.active_volume(), other).world_bounds().is_some()
+        // A map none of whose heights is above zero only lowers the surface,
+        // and turned inside out by the invert key only raises it: its body is
+        // what it raised, or as the cutter what it took away, and either way
+        // there is none however far it is dragged. Said so, where "drag
+        // further" would not help. Read from the map's own heights, on the
+        // grid its shape is built on, and not from what this drag lifted: a
+        // groove with a low lip lifts nothing dragged small and a body
+        // dragged larger (the review of pull request 335).
+        let only_lowers = match what {
+            Insert::Map(map) => maps::relief(map).is_ok_and(|relief| relief.span().1 <= 0.0),
+            _ => false,
         };
         // A body of its own: nothing of it stays in the body in hand.
         self.inserts.join.clear(self.doc.active_volume_mut());
@@ -1135,7 +1138,7 @@ impl Hani {
             with_solids(&pieces, source, &flips, |solids| solid::body(voxel_size, solids))
         });
         if made.world_bounds().is_none() {
-            self.status = match (the_other_way, self.inserts.cut) {
+            self.status = match (only_lowers, self.inserts.cut) {
                 (false, _) => DRAG_FURTHER,
                 (true, false) => ONLY_LOWERS,
                 (true, true) => TURNED_ONLY_RAISES,

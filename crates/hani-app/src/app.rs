@@ -2620,6 +2620,8 @@ impl Hani {
         // A drag of Radial copies still open is a step first. See
         // `app/symmetry_frame.rs`.
         self.finish_symmetry_drag();
+        // See `app/said.rs`.
+        self.unsay_at_a_history_step();
         let shown = self.saved_nodes();
         let before = self.body_ids();
         let layer = self.layer_in_hand();
@@ -2636,6 +2638,8 @@ impl Hani {
     fn redo(&mut self) {
         // See `app/symmetry_frame.rs`.
         self.finish_symmetry_drag();
+        // See `app/said.rs`.
+        self.unsay_at_a_history_step();
         let shown = self.saved_nodes();
         let before = self.body_ids();
         let layer = self.layer_in_hand();
@@ -3010,6 +3014,7 @@ impl Hani {
                 self.studio.put_away();
                 // And it is the one in hand as. See `app/keeping.rs`.
                 self.kept_as.from = None;
+                self.kept_as.took_up();
                 self.inserts.put_away();
             }
             Message::FalloffChanged(curve) => {

@@ -396,9 +396,239 @@ fn what_a_puck_button_says_is_seen_over_a_prompt() {
     assert_eq!(shown(&app), "reset the view");
     let at = Vector::new(30.0, 30.0);
     move_to(&mut app, at);
+    press(&mut app, at);
+    assert_ne!(shown(&app), "reset the view", "a press left it over {prompt:?}");
+}
+
+/// A press of the right or the middle button turns or slides the view and
+/// begins nothing: what was said stays over the prompt (the review of pull
+/// request 335). The left button's press brings the prompt back.
+#[test]
+fn turning_or_sliding_the_view_leaves_what_was_said() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    choose(&mut app, Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud)));
+    let prompt = app.prompt().expect("a prompt");
+    drag(&mut app, Vector::new(3.0, 0.0));
+    assert_eq!(shown(&app), DRAG_FURTHER);
+    let at = Vector::new(30.0, 30.0);
+    for (button, shift) in [
+        (PointerButton::Right, false),
+        (PointerButton::Middle, false),
+        (PointerButton::Right, true),
+    ] {
+        let keys = PointerEvent::Modifiers { shift, control: false, alt: false };
+        update(&mut app, Message::Pointer(keys));
+        move_to(&mut app, at);
+        update(
+            &mut app,
+            Message::Pointer(PointerEvent::Pressed { button, position: at, size: SIZE }),
+        );
+        move_to(&mut app, at + Vector::new(40.0, 25.0));
+        assert_eq!(shown(&app), DRAG_FURTHER, "{button:?}, shift {shift}: while it turns");
+        update(&mut app, Message::Pointer(PointerEvent::Released { button }));
+        assert_eq!(shown(&app), DRAG_FURTHER, "{button:?}, shift {shift}");
+    }
+    let keys = PointerEvent::Modifiers { shift: false, control: false, alt: false };
+    update(&mut app, Message::Pointer(keys));
+    move_to(&mut app, at);
+    press(&mut app, at);
+    assert_eq!(shown(&app), prompt);
+}
+
+/// A press takes what the status line says off the bar and does not erase
+/// it: the status line before a press that said nothing is still the
+/// status line after it, under the prompt while the part or the stamp is
+/// in hand, and on the bar once the part is put away (the reviewer's probe
+/// `p8`, where the bar was left empty).
+#[test]
+fn a_press_takes_the_status_line_off_the_bar_and_does_not_erase_it() {
+    let refused = |app: &mut Hani| {
+        update(app, Message::WorkingSizeTyped("abc".into()));
+        update(app, Message::WorkingSizeCommitted);
+        assert!(!app.status.is_empty(), "the fixture's refusal said nothing");
+        app.status.clone()
+    };
+    // A turn of the view, under the prompt of a part.
+    let mut app = app();
+    refused(&mut app);
+    choose(&mut app, Insert::Shape(Form::Ball));
+    // What taking the part up wrote over the refusal, as on `main`.
+    let before = app.status.clone();
+    assert!(!before.is_empty(), "the fixture: the status line is empty");
+    let at = Vector::new(30.0, 30.0);
+    move_to(&mut app, at);
     let right = PointerEvent::Pressed { button: PointerButton::Right, position: at, size: SIZE };
     update(&mut app, Message::Pointer(right));
+    update(&mut app, Message::Pointer(PointerEvent::Released { button: PointerButton::Right }));
+    update(&mut app, Message::Add(AddMessage::Chosen(None)));
+    assert_eq!(app.prompt(), None);
+    assert_eq!(app.status, before);
+    assert_eq!(shown(&app), before);
+
+    // A left press that begins a stroke of a stamp off the model, which
+    // says nothing.
+    let mut app = self::app();
+    update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
+    let prompt = app.prompt().expect("a stamp in hand has a prompt");
+    let before = refused(&mut app);
+    assert_eq!(shown(&app), before, "the fixture's refusal");
+    move_to(&mut app, at);
+    press(&mut app, at);
     assert_eq!(shown(&app), prompt);
+    move_to(&mut app, at + Vector::new(20.0, 0.0));
+    release(&mut app);
+    assert_eq!(app.status, before, "the press erased it");
+    assert_eq!(shown(&app), prompt);
+}
+
+/// Undo and redo let go of what was said: after an undo there is no body
+/// to say was added (the reviewer's probe `p3`).
+#[test]
+fn undo_and_redo_let_go_of_what_was_said() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    choose(&mut app, Insert::Shape(Form::Ball));
+    let prompt = app.prompt().expect("a prompt");
+    let bodies = app.doc.body_count();
+    drag(&mut app, Vector::new(60.0, 0.0));
+    assert_eq!(shown(&app), "Ball added as a body of its own");
+    update(&mut app, Message::Undo);
+    assert_eq!(app.doc.body_count(), bodies, "the fixture's undo");
+    assert_eq!(app.prompt(), Some(prompt));
+    assert_eq!(shown(&app), prompt);
+    drag(&mut app, Vector::new(60.0, 0.0));
+    update(&mut app, Message::Undo);
+    update(&mut app, Message::Redo);
+    assert_eq!(app.doc.body_count(), bodies + 1, "the fixture's redo");
+    assert_eq!(shown(&app), prompt);
+}
+
+/// Another brush taken up from the palette, of the same kind, brings its
+/// own prompt back (the review of pull request 335: Rivets and then Rivet
+/// row, both Draw, left "brush: Rivet row" over the row's prompt). Saving
+/// the brush in hand under a new name is the same brush, and what Save as
+/// new said is seen.
+#[test]
+fn another_brush_of_the_same_kind_brings_its_prompt_back() {
+    use crate::message::KeepMessage;
+    let take_up = |app: &mut Hani, name: &str| {
+        let at = app
+            .studio
+            .presets
+            .palette()
+            .iter()
+            .position(|(preset, _)| preset.name == name)
+            .unwrap_or_else(|| panic!("the palette has {name}"));
+        update(app, Message::Studio(StudioMessage::PresetChosen(at)));
+        assert_eq!(app.status, format!("brush: {name}"));
+    };
+    let mut app = app();
+    take_up(&mut app, "Rivets");
+    let stamp = app.prompt().expect("a stamp in hand has a prompt");
+    let kind = app.brush.kind;
+    assert_eq!(shown(&app), stamp);
+    take_up(&mut app, "Rivet row");
+    assert_eq!(app.brush.kind, kind, "the fixture's brushes are of two kinds");
+    let row = app.prompt().expect("a row in hand has a prompt");
+    assert_ne!(row, stamp, "the fixture's brushes have one prompt");
+    assert_eq!(shown(&app), row);
+
+    // Words said, and then the same brush taken up again: its prompt.
+    drop(app.update(Message::SmoothBody(SmoothBodyMessage::Applied)));
+    assert_eq!(shown(&app), app.status);
+    settle(&mut app);
+    take_up(&mut app, "Rivet row");
+    assert_eq!(shown(&app), row);
+
+    update(&mut app, Message::Keep(KeepMessage::SaveAsOpened));
+    let named = "issue 283 rivet row".to_string();
+    update(&mut app, Message::Keep(KeepMessage::SaveAsNamed(named.clone())));
+    update(&mut app, Message::Keep(KeepMessage::SaveAsKept));
+    assert_eq!(app.kept_as.from.as_deref(), Some(named.as_str()), "{}", app.status);
+    assert_eq!(shown(&app), app.status);
+    assert!(shown(&app).contains(&named), "{}", shown(&app));
+}
+
+/// What the status bar draws (its line, through [`Hani::status_line`]):
+/// what an action said, over the prompt, until the next press. The bar
+/// itself is laid out by the graphics card's renderer, which a test here
+/// does not have, so it is read from what it draws from.
+#[test]
+fn the_bar_draws_what_an_action_said_over_a_prompt() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    choose(&mut app, Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud)));
+    let prompt = app.prompt().expect("a prompt");
+    drag(&mut app, Vector::new(3.0, 0.0));
+    assert_eq!(app.status_line(), (DRAG_FURTHER, false));
+    move_to(&mut app, MIDDLE);
+    press(&mut app, MIDDLE);
+    assert_eq!(app.status_line(), (prompt, false));
+}
+
+/// A row held at its largest says so over what the press that began it
+/// said, as one stamp held does: here that the mask protects where it was
+/// pressed.
+#[test]
+fn a_row_held_at_its_largest_is_shown_over_what_its_press_said() {
+    use crate::app::rows::ROW_AT_ITS_LARGEST;
+    let mut app = app();
+    update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
+    update(&mut app, Message::Studio(StudioMessage::StampHeightChanged(1.0)));
+    update(&mut app, Message::Studio(StudioMessage::StampAlongChanged(0.25)));
+    let voxel = app.doc.voxel_size();
+    update(&mut app, Message::BrushRadiusChanged(60.0 * voxel));
+    update(&mut app, Message::MaskAllApplied);
+    let from = Vector::new(300.0, 300.0);
+    move_to(&mut app, from);
+    press(&mut app, from);
+    assert!(app.status.contains("protects"), "the fixture's press said {}", app.status);
+    assert_eq!(shown(&app), app.status, "the fixture's press said nothing over the prompt");
+    for step in 1..=20 {
+        move_to(&mut app, from + Vector::new(10.0 * step as f32, 0.0));
+    }
+    assert_eq!(app.prompt(), Some(ROW_AT_ITS_LARGEST), "the fixture's row is not held");
+    assert_eq!(shown(&app), ROW_AT_ITS_LARGEST);
+    release(&mut app);
+    assert_ne!(shown(&app), ROW_AT_ITS_LARGEST, "said after the release");
+}
+
+/// A map with heights both below and above zero, a groove with a low lip
+/// round it (the review of pull request 335), dragged small: nothing is
+/// set down, and it is not a map that only lowers, or only raises turned
+/// inside out, so the words send the user further, both ways. Dragged
+/// further it sets a body down.
+#[test]
+fn a_map_that_lowers_and_raises_is_sent_further() {
+    let mixed = exr_of(65, |u, v| {
+        let r = (u * u + v * v).sqrt();
+        if r < 0.35 {
+            -0.3 * (1.0 - (r / 0.35).powi(2))
+        } else if r > 0.55 && r < 0.9 {
+            0.06 * (1.0 - ((r - 0.725) / 0.175).powi(2))
+        } else {
+            0.0
+        }
+    });
+    let name = maps::take_in("issue 283 groove and lip.exr", &mixed).expect("a map taken in");
+    for inverted in [false, true] {
+        let mut app = app();
+        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        choose(&mut app, Insert::Map(MapOf::Named(name.clone())));
+        let bodies = app.doc.body_count();
+        let keys = PointerEvent::Modifiers { shift: false, control: inverted, alt: false };
+        update(&mut app, Message::Pointer(keys));
+        drag(&mut app, Vector::new(20.0, 0.0));
+        assert_eq!(app.doc.body_count(), bodies, "inverted {inverted}: the fixture set a body");
+        assert_eq!(shown(&app), DRAG_FURTHER, "inverted {inverted}");
+    }
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    choose(&mut app, Insert::Map(MapOf::Named(name)));
+    let bodies = app.doc.body_count();
+    drag(&mut app, Vector::new(80.0, 0.0));
+    assert_eq!(app.doc.body_count(), bodies + 1, "dragged further: {}", app.status);
 }
 
 /// One step of a random session: what the property below does.
@@ -467,10 +697,10 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
     /// Whatever was done before: the pointer moving and the frames never
-    /// take the bar from a prompt to the status line, and a press of the
-    /// right button, which turns the view and says nothing, brings back
-    /// the prompt of whatever is in hand. No status line stays over a
-    /// prompt past a press.
+    /// take the bar from a prompt to the status line; words said stay over
+    /// a prompt through a press of the right button, which turns the view
+    /// and begins nothing; and no words said before a press of the left
+    /// button stay over a prompt past it.
     #[test]
     fn no_status_line_stays_over_a_prompt_past_a_press(
         steps in proptest::collection::vec(any_step(), 0..10),
@@ -486,13 +716,19 @@ proptest! {
                 );
             }
         }
+        const SAID: &str = "said before the press";
+        app.say(SAID.to_string());
+        prop_assert_eq!(shown(&app), SAID);
         let at = Vector::new(30.0, 30.0);
         move_to(&mut app, at);
         let right = PointerEvent::Pressed { button: PointerButton::Right, position: at, size: SIZE };
         update(&mut app, Message::Pointer(right));
-        if let Some(prompt) = app.prompt() {
-            prop_assert_eq!(shown(&app), prompt, "the status line is {:?}", app.status);
-        }
         update(&mut app, Message::Pointer(PointerEvent::Released { button: PointerButton::Right }));
+        prop_assert_eq!(shown(&app), SAID, "a turn of the view let it go");
+        press(&mut app, at);
+        if app.prompt().is_some() {
+            prop_assert_ne!(shown(&app), SAID, "a press left it over {:?}", app.prompt());
+        }
+        release(&mut app);
     }
 }
