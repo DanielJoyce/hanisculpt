@@ -76,13 +76,13 @@ impl Hani {
     ///
     /// Appended after the ring rather than instead of it, because the batch is
     /// shared -- and the ring is already gone by the time this runs, taken away
-    /// by `refresh_hover`'s `Tool::Cut` arm.
+    /// by `refresh_hover`'s arm for the cut and Part.
     ///
     /// The projection puts the shape on the plane through the camera's target,
     /// facing the camera. That is where the model being looked at is, and it is
     /// the one depth at which a screen-space region is honest about its size.
     pub(super) fn add_cut_preview(&self, batch: &mut hani_gpu::OverlayBatch) {
-        if self.tool != Tool::Cut || self.cut_path.is_empty() {
+        if !matches!(self.tool, Tool::Cut | Tool::Part) || self.cut_path.is_empty() {
             return;
         }
         let Some(gesture) = cut::read_stroke(&self.cut_path, CLICK_SLOP_PX) else {
@@ -230,9 +230,15 @@ impl Hani {
         // saying "a press here would remove this much of that surface" is the
         // same lie told about a different gesture. It is worse here than under
         // the gizmo, because a cut IS destructive and the ring is what a user
-        // reads to decide whether it is safe to press.
+        // reads to decide whether it is safe to press. Part is a cut that
+        // keeps both sides, and the same.
+        //
+        // **Nothing in hand takes it away as well**: a press in Print turns
+        // the view and touches no surface (issue 270, piece 3c).
         // Apart, nothing is where it is drawn. See `app/explode.rs`.
-        if self.tool == Tool::Transform || self.tool == Tool::Cut || self.exploded() {
+        if matches!(self.tool, Tool::Transform | Tool::Cut | Tool::Part | Tool::Look)
+            || self.exploded()
+        {
             self.hover = None;
             self.hover_body = None;
             return;

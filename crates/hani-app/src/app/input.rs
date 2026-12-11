@@ -394,8 +394,9 @@ impl Hani {
                     return Task::none();
                 };
                 // A key that means nothing in the open mode does nothing: W
-                // is Transform's, C is Sculpt's and Print's. See
-                // `app/workspace.rs`.
+                // is Transform's, C is Sculpt's cut and Transform's Part.
+                // See `app/workspace.rs`.
+                let message = self.desk.now.key_in(message);
                 if !self.desk.now.allows(&message) {
                     return Task::none();
                 }
@@ -610,7 +611,7 @@ impl Hani {
                     PointerButton::Left => match self.tool {
                         // The mode was chosen deliberately and the next left
                         // drag is the line, not a stroke.
-                        Tool::Cut => {
+                        Tool::Cut | Tool::Part => {
                             // The press is the first point of the path, and the
                             // clear is what stops a cancelled gesture leaking
                             // into the next one.
@@ -630,6 +631,10 @@ impl Hani {
                         // reason and so that the two agree.
                         Tool::Mask => DragKind::Masking,
                         Tool::Sculpt => self.sculpt_press(position),
+                        // Nothing in hand, Print's: the left drag moves the
+                        // camera as the right does (issue 270, piece 3c).
+                        Tool::Look if self.shift => DragKind::Pan,
+                        Tool::Look => DragKind::Orbit,
                         // The press missed every handle -- the gizmo claims its
                         // own above. Choosing a body is the useful thing left,
                         // and it re-arms on the new one, which is what makes

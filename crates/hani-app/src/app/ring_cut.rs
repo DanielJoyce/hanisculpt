@@ -10,8 +10,15 @@
 //! the button comes up the solid under the ring proposes a disc square to
 //! its long axis, drawn with the line it would leave on the model, and
 //! *Split in two* on the bar makes the piece a body. Another ring replaces
-//! the proposal, and Escape drops it. *Line* on the bar is the cut as it
-//! was, which cuts straight through everything on purpose.
+//! the proposal, and Escape drops it. *Line* on the bar is a straight line
+//! that parts the body in two with keys (`Hani::part_along`).
+//!
+//! # Part's, in Transform
+//!
+//! Since issue 270, piece 3c, the ring is Transform's Part
+//! ([`super::Tool::Part`], `app/part_tool.rs`), and Sculpt's Cut, which
+//! carves, never reads a drag as one. The way, Ring or Line, is set only
+//! with Part in hand, and kept from one visit to Transform to the next.
 //!
 //! # Stage 2: adjusting it
 //!
@@ -224,9 +231,23 @@ const RING: [f32; 4] = [1.0, 0.55, 0.15, 0.9];
 const BAND: [f32; 4] = [1.0, 0.7, 0.2, 0.95];
 
 impl Hani {
-    /// Whether the cut tool is in hand and reads a drag as a ring.
+    /// Whether Part is in hand and reads a drag as a ring. Sculpt's cut
+    /// never does: the way is Part's alone (issue 270, piece 3c).
     pub(super) fn rings(&self) -> bool {
-        self.tool == super::Tool::Cut && self.ring_cut.way == CutWay::Ring
+        self.tool == super::Tool::Part && self.ring_cut.way == CutWay::Ring
+    }
+
+    /// Put the ring away, proposed or being dragged, with no undo entry:
+    /// on a change of workspace (issue 270, piece 3c).
+    pub(super) fn drop_the_ring(&mut self) {
+        let had = self.ring_cut.proposal.is_some() || self.ring_cut.press.is_some();
+        self.ring_cut.proposal = None;
+        self.ring_cut.press = None;
+        self.ring_cut.held = None;
+        self.ring_cut.radius_px = 0.0;
+        if had {
+            self.refresh_overlay();
+        }
     }
 
     /// The press of a ring: its middle, on a body.
@@ -570,11 +591,15 @@ impl Hani {
 
     pub(super) fn ring_changed(&mut self, message: RingMessage) {
         match message {
-            RingMessage::Way(way) => {
+            // The way is Part's, and set only while Part is in hand, where
+            // its control is: nothing else may leave the ring unable to be
+            // Part's (issue 270, piece 3c).
+            RingMessage::Way(way) if self.tool == super::Tool::Part => {
                 self.ring_cut.way = way;
                 self.ring_cut.proposal = None;
                 self.ring_cut.press = None;
             }
+            RingMessage::Way(_) => return,
             RingMessage::Split => self.split_by_the_ring(false),
             RingMessage::Part => self.split_by_the_ring(true),
             RingMessage::Dropped => {
@@ -638,7 +663,7 @@ impl Hani {
                     (1, false) => format!("split {name} in two at the ring"),
                     (pieces, false) => format!("split {pieces} pieces off {name} at the ring"),
                 };
-                self.tool = super::Tool::Sculpt;
+                self.put_part_down();
                 self.refresh_model_radius();
                 self.remesh_dirty();
             }
@@ -656,7 +681,7 @@ impl Hani {
 
     /// The ring being dragged, or the cut it proposed, over the model.
     pub(super) fn add_ring_preview(&self, batch: &mut hani_gpu::OverlayBatch) {
-        if self.tool != super::Tool::Cut {
+        if self.tool != super::Tool::Part {
             self.publish_ghost();
             return;
         }
@@ -764,7 +789,7 @@ impl Hani {
     /// it (within four radii) solid and the rest screened; otherwise off.
     fn publish_ghost(&self) {
         let view = match &self.ring_cut.proposal {
-            Some(proposal) if self.tool == super::Tool::Cut => {
+            Some(proposal) if self.tool == super::Tool::Part => {
                 let ring = proposal.ring;
                 // A couple of voxels behind the plane, so the cut face itself
                 // is never screened; behind the lowest point of a bent cut,
@@ -788,8 +813,8 @@ impl Hani {
         self.shared.set_ghost_view(view);
     }
 
-    /// The ring cut's part of the bar: Ring or Line, and while a cut is
-    /// proposed, Split in two.
+    /// Part's half of the bar: Ring or Line, and while a cut is proposed,
+    /// See-through and its buttons.
     pub(super) fn ring_cut_bar(&self) -> Element<'_, Message> {
         iced::widget::Row::with_children(self.ring_cut_controls(true))
             .spacing(theme::S2)
@@ -797,21 +822,26 @@ impl Hani {
             .into()
     }
 
-    /// What the cut offers, one wiring for both places it is drawn: the bar
-    /// over the view, in a row with its numbers `inline`, and the dock's CUT
-    /// on the Tool tab (issue 270, piece 3a), in a column with its numbers
-    /// over their sliders.
+    /// What Part offers, one wiring for both places it is drawn: the bar
+    /// over the view, in a row with its number `inline`, and PART on the
+    /// Tool tab (issue 270, piece 3c), in a column with its number over its
+    /// slider.
+    ///
+    /// The way, *See-through*, *Split in two*, *Part with pegs*, *Drop* and
+    /// *Flat*. The pegs' shape and size were here too, the size a number
+    /// drawn twice under one draft key (issue 348); they are PARTING KEY's
+    /// alone now, beside PART, with the key's kind, depth and clearance and
+    /// the fit test. *See-through* is a number in both places, so each has
+    /// a draft key of its own.
     pub(super) fn ring_cut_controls<'a>(&'a self, inline: bool) -> Vec<Element<'a, Message>> {
-        let laid = |number: crate::ui::Number<'a>| -> Element<'a, Message> {
-            if inline { number.inline().into() } else { number.into() }
-        };
         let mut controls: Vec<Element<'a, Message>> = vec![crate::ui::segmented_tips(
             [
-                (CutWay::Ring, "Ring", "Fit a ring round the part to cut along"),
+                (CutWay::Ring, "Ring", "Fit a ring round the part to part it along"),
                 (
                     CutWay::Line,
                     "Line",
-                    "Draw a line, curve or loop on the screen to cut through everything",
+                    "Drag a straight line across the body to part it in two, with keys where \
+                     the cut is wide enough",
                 ),
             ],
             self.ring_cut.way,
@@ -820,17 +850,16 @@ impl Hani {
         let Some(proposal) = &self.ring_cut.proposal else {
             return controls;
         };
-        controls.push(laid(
-            crate::ui::number(
-                &self.drafts,
-                "ring.see_through",
-                "See-through",
-                self.ring_cut.see_through,
-                0.0..=1.0,
-                |amount| Message::Ring(RingMessage::SeeThrough(amount)),
-            )
-            .shown(format!("{:.0}%", self.ring_cut.see_through * 100.0)),
-        ));
+        let see_through = crate::ui::number(
+            &self.drafts,
+            see_through_key(inline),
+            "See-through",
+            self.ring_cut.see_through,
+            0.0..=1.0,
+            |amount| Message::Ring(RingMessage::SeeThrough(amount)),
+        )
+        .shown(format!("{:.0}%", self.ring_cut.see_through * 100.0));
+        controls.push(if inline { see_through.inline().into() } else { see_through.into() });
         controls.push(crate::ui::tip(
             button(text("Split in two").size(theme::LABEL_SIZE))
                 .padding(theme::PAD_CHOICE)
@@ -839,27 +868,6 @@ impl Hani {
                     proposal.disc.is_some().then_some(Message::Ring(RingMessage::Split)),
                 ),
             "Cut the body along the ring into two bodies, with no pegs",
-        ));
-        // The pegs' shape and size, here where they are seen, and planned
-        // again as they change. Their kind, depth and clearance are with the
-        // export settings, the printer's.
-        controls.push(crate::ui::segmented_tips(
-            hani_core::part::KeyShape::ALL
-                .map(|shape| (shape, shape.label(), super::tips::key_shape(shape))),
-            self.key_spec.shape,
-            |shape| Message::KeySettingChanged(crate::message::KeySetting::Shape(shape)),
-        ));
-        controls.push(laid(
-            crate::ui::number(
-                &self.drafts,
-                "ring.peg",
-                "Peg",
-                self.key_spec.radius_mm,
-                0.5..=6.0,
-                |mm| Message::KeySettingChanged(crate::message::KeySetting::Radius(mm)),
-            )
-            .step(0.1)
-            .shown(format!("{:.1} mm", self.key_spec.radius_mm)),
         ));
         controls.push(crate::ui::tip(
             button(text("Part with pegs").size(theme::LABEL_SIZE))
@@ -883,6 +891,13 @@ impl Hani {
         }
         controls
     }
+}
+
+/// The draft key of *See-through* on the bar (`inline`) and in PART: one
+/// each, so that what is typed in one is not shown in the other, as it was
+/// when both were `ring.see_through` (issue 348).
+pub(super) fn see_through_key(inline: bool) -> &'static str {
+    if inline { "ring.see_through" } else { "part.see_through" }
 }
 
 /// How closely a ring is fitted: roughly while it is dragged, exactly when
@@ -1049,6 +1064,16 @@ mod tests {
         drop(app.update(message));
     }
 
+    /// Transform, and Part taken up by its rail button: where the ring is
+    /// since issue 270, piece 3c. Until then these tests took up the cut
+    /// in Sculpt, which proposed the same ring.
+    pub(in crate::app) fn take_up_part(app: &mut Hani) {
+        app.welcome = false;
+        update(app, Message::WorkspaceChosen(crate::message::Workspace::Transform));
+        update(app, Message::RailChosen(crate::message::Rail::Part));
+        assert_eq!(app.tool, super::super::Tool::Part, "Part was not taken up: {}", app.status);
+    }
+
     fn ring(app: &mut Hani, at: Vector, to: Vector) {
         update(
             app,
@@ -1063,13 +1088,14 @@ mod tests {
         update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
     }
 
-    /// The cut tool reads a drag as a ring unless told Line. A ring over
-    /// the ball it opens with, small or wider than the ball, is round no
-    /// part of it, proposes nothing, and says so.
+    /// Part reads a drag as a ring unless told Line. A ring over the ball
+    /// it opens with, small or wider than the ball, is round no part of it,
+    /// proposes nothing, and says so. (The cut in Sculpt, until issue 270,
+    /// piece 3c.)
     #[test]
     fn a_ring_over_a_lone_ball_proposes_nothing() {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        update(&mut app, Message::ToolChanged(super::super::Tool::Cut));
+        take_up_part(&mut app);
         assert!(app.rings());
         let middle = Vector { x: 400.0, y: 300.0 };
         ring(&mut app, middle, Vector { x: 430.0, y: 300.0 });
@@ -1083,7 +1109,9 @@ mod tests {
         ring(&mut app, middle, Vector { x: 790.0, y: 590.0 });
         assert!(app.ring_cut.proposal.is_none(), "a ring round a lone ball proposed a cut");
 
-        update(&mut app, Message::ToolChanged(super::super::Tool::Cut));
+        // Told Line with Part in hand, it reads no ring. It was the cut put
+        // down and then told Line until piece 3c; the way is set only with
+        // Part in hand now (`the_way_is_part_s_alone`).
         update(&mut app, Message::Ring(RingMessage::Way(CutWay::Line)));
         assert!(!app.rings());
     }
@@ -1104,7 +1132,7 @@ mod tests {
                 .clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
         });
         app.doc.replace_active_volume(figure);
-        update(&mut app, Message::ToolChanged(super::super::Tool::Cut));
+        take_up_part(&mut app);
         // The cut a ring round the arm proposes, set as if proposed: where
         // the arm is on the screen depends on the camera.
         let body = app.doc.active();
@@ -1138,24 +1166,24 @@ mod tests {
         assert_eq!(app.doc.bodies().count(), 1);
     }
 
-    /// The Tool tab's CUT lays out each control the bar over the view
-    /// does, as it stands (issue 270, piece 3a): in a column, and not one
-    /// of them left out.
+    /// The Tool tab's PART lays out each control the bar over the view
+    /// does, as it stands: in a column, and not one of them left out. It
+    /// was Sculpt's CUT (issue 270, piece 3a) until piece 3c.
     fn the_dock_s_cut_is_the_bar_s(app: &Hani) {
         let cut = app
-            .tool_tab(crate::message::Workspace::Sculpt)
+            .tool_tab(crate::message::Workspace::Transform)
             .into_iter()
             .find_map(|block| match block {
                 super::super::folds::Block::Panel(panel)
-                    if panel.which == crate::message::PanelSection::Cut =>
+                    if panel.which == crate::message::PanelSection::Part =>
                 {
                     Some(panel)
                 }
                 _ => None,
             })
-            .expect("CUT on the Tool tab with the cut in hand");
-        assert!(cut.open, "CUT starts open");
-        assert_eq!(cut.listed, Some(app.ring_cut_controls(true).len()), "CUT is not the bar");
+            .expect("PART on the Tool tab with Part in hand");
+        assert!(cut.open, "PART starts open");
+        assert_eq!(cut.listed, Some(app.ring_cut_controls(true).len()), "PART is not the bar");
     }
 
     /// A body with an arm along X, as one shape, in an application with
@@ -1172,7 +1200,7 @@ mod tests {
                 .clamp(hani_core::brick::INSIDE, hani_core::brick::OUTSIDE)
         });
         app.doc.replace_active_volume(figure);
-        update(&mut app, Message::ToolChanged(super::super::Tool::Cut));
+        take_up_part(&mut app);
         let body = app.doc.active();
         set_proposal(&mut app, body, &Disc::round(Vec3::new(16.0, 0.0, 0.0), Vec3::X, 4.0));
         app.fit_the_ring();
@@ -1585,10 +1613,13 @@ mod tests {
         }
     }
 
-    /// The Cut button's tip, read before a cut, against what the cut then
-    /// does to a body with an arm, in Sculpt and in Print: the ring split
-    /// at the arm, the line dragged across the middle, the same with Ctrl
-    /// held, and the line dragged across the thin arm. A tip says something
+    /// The Cut button's tip in Sculpt and the Part button's in Transform,
+    /// read before a cut, against what the cut then does to a body with an
+    /// arm: the ring split at the arm (Part's alone), the line dragged
+    /// across the middle, the same with Ctrl held, and the line dragged
+    /// across the thin arm. Until issue 270, piece 3c, it was the Cut
+    /// button's in Sculpt and in Print, with the ring in both; the claims
+    /// held are the same, and Print's are Transform's now. A tip says something
     /// "goes" exactly when a point that was solid is solid in no body
     /// after, "two" exactly when the body is two, and "Ctrl" with Ctrl held
     /// exactly when the drag masked. Keys are counted from the status line:
@@ -1624,13 +1655,17 @@ mod tests {
             Vec3::new(-4.0, -6.0, 0.0),
         ];
         let (mut keyed, mut unkeyed_parts) = (0, 0);
-        for workspace in [Workspace::Sculpt, Workspace::Print] {
+        for workspace in [Workspace::Sculpt, Workspace::Transform] {
             for (way, control, across) in [
                 (CutWay::Ring, false, Across::Middle),
                 (CutWay::Line, false, Across::Middle),
                 (CutWay::Line, true, Across::Middle),
                 (CutWay::Line, false, Across::Arm),
             ] {
+                // Sculpt's cut never rings.
+                if workspace == Workspace::Sculpt && way == CutWay::Ring {
+                    continue;
+                }
                 let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
                 app.welcome = false;
                 update(&mut app, Message::WorkspaceChosen(workspace));
@@ -1652,9 +1687,15 @@ mod tests {
                     |app: &Hani, at: Vec3| app.doc.bodies().any(|(_, v)| v.sample_world(at) < 0.0);
                 assert!(points.iter().all(|at| solid(&app, *at)), "the figure is not whole");
 
-                update(&mut app, Message::ToolChanged(super::super::Tool::Cut));
-                update(&mut app, Message::Ring(RingMessage::Way(way)));
-                let tip = app.cut_tip();
+                let tip = if workspace == Workspace::Transform {
+                    update(&mut app, Message::RailChosen(crate::message::Rail::Part));
+                    update(&mut app, Message::Ring(RingMessage::Way(way)));
+                    app.part_tip()
+                } else {
+                    update(&mut app, Message::ToolChanged(super::super::Tool::Cut));
+                    assert!(!app.rings(), "Sculpt's cut rings");
+                    app.cut_tip()
+                };
                 if way == CutWay::Ring {
                     let body = app.doc.active();
                     let disc = app
@@ -1685,8 +1726,8 @@ mod tests {
                         Across::Arm => (Vec3::new(19.0, 10.5, 0.0), Vec3::new(19.0, -10.5, 0.0)),
                     };
                     // By `on_pointer`, as the line's other tests drive it:
-                    // through `update`, Print's way back to its cut writes
-                    // "cut armed" over the status the part wrote (issue 327).
+                    // through `update`, the way back to the gizmo after a
+                    // part writes over the status the part wrote (issue 327).
                     let (from, to) = (on_screen(&app, from), on_screen(&app, to));
                     press(&mut app, from);
                     app.on_pointer(PointerEvent::Moved { position: to, size: SIZE });
@@ -1723,8 +1764,83 @@ mod tests {
                 }
             }
         }
-        // Print's line across the ball keys, with Ctrl and without; across
+        // Part's line across the ball keys, with Ctrl and without; across
         // the arm it parts with none.
         assert_eq!((keyed, unkeyed_parts), (2, 1));
+    }
+
+    /// A ring proposed is dropped by a change of workspace, to each of the
+    /// others: no undo entry, the body as it was, nothing screened, and no
+    /// ring when Transform is opened again and Part taken up again
+    /// (issue 270, piece 3c, the lead's fifth decision).
+    #[test]
+    fn a_change_of_workspace_drops_a_ring_proposed() {
+        use crate::message::Workspace;
+        for to in [Workspace::Sculpt, Workspace::Paint, Workspace::Print] {
+            let mut app = armed_with_a_cut();
+            update(&mut app, Message::Ring(RingMessage::SeeThrough(0.4)));
+            assert!(app.ring_cut.proposal.is_some(), "no ring proposed to drop");
+            assert_eq!(app.shared.ghost_view().amount, 0.4, "the ring screens nothing");
+            let undo = app.history.stats();
+            let bricks = app.doc.active_volume().brick_count();
+            update(&mut app, Message::WorkspaceChosen(to));
+            assert!(app.ring_cut.proposal.is_none(), "{to:?} kept the ring proposed");
+            assert!(app.ring_cut.press.is_none(), "{to:?} kept a ring's press");
+            assert_eq!(app.shared.ghost_view().amount, 0.0, "{to:?} left the rest screened");
+            assert_eq!(app.history.stats(), undo, "{to:?} wrote to the history");
+            assert_eq!(app.doc.bodies().count(), 1, "{to:?} parted the body");
+            assert_eq!(app.doc.active_volume().brick_count(), bricks);
+            update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+            assert_eq!(app.tool, super::super::Tool::Part, "Part was not taken up again");
+            assert!(app.ring_cut.proposal.is_none(), "the ring came back from {to:?}");
+            let mut batch = hani_gpu::OverlayBatch::default();
+            app.add_ring_preview(&mut batch);
+            assert!(batch.surfaces.is_empty(), "a ring is drawn back from {to:?}");
+        }
+    }
+
+    /// The way is Part's alone: a message to set it with anything else in
+    /// hand changes nothing, so that Sculpt's cut cannot leave Part unable
+    /// to ring when Transform is next opened; and what Part was set to is
+    /// kept from one visit to Transform to the next (issue 270, piece 3c).
+    #[test]
+    fn the_way_is_part_s_alone() {
+        use crate::message::Workspace;
+        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        app.welcome = false;
+        update(&mut app, Message::ToolChanged(super::super::Tool::Cut));
+        assert_eq!(app.tool, super::super::Tool::Cut);
+        update(&mut app, Message::Ring(RingMessage::Way(CutWay::Line)));
+        assert_eq!(app.ring_cut.way, CutWay::Ring, "Sculpt's cut set Part's way");
+        assert!(!app.rings(), "Sculpt's cut rings");
+        take_up_part(&mut app);
+        assert!(app.rings(), "Part does not ring after Sculpt's cut");
+        update(&mut app, Message::Ring(RingMessage::Way(CutWay::Line)));
+        assert!(!app.rings(), "Part was not set to Line");
+        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::Ring(RingMessage::Way(CutWay::Ring)));
+        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        assert_eq!(app.tool, super::super::Tool::Part);
+        assert_eq!(app.ring_cut.way, CutWay::Line, "Part's way was not kept");
+    }
+
+    /// The bar and PART are one wiring, and the bar has no number of the
+    /// key's: with a ring proposed and not bent, the way, *See-through*,
+    /// *Split in two*, *Part with pegs* and *Drop*, five, in both. The
+    /// pegs' shape and size were on the bar too, and the size under the
+    /// draft key `ring.peg` beside PARTING KEYS' `key.radius`; they are
+    /// PARTING KEY's alone. *See-through* is drawn in both, under a key of
+    /// each's own (issue 348).
+    #[test]
+    fn part_s_bar_has_no_number_of_the_key_s() {
+        let app = armed_with_a_cut();
+        assert!(app.ring_cut.proposal.is_some());
+        assert_eq!(app.ring_cut_controls(true).len(), 5, "the bar is not what PART says");
+        assert_eq!(app.ring_cut_controls(false).len(), 5);
+        assert_ne!(see_through_key(true), see_through_key(false), "one draft in two places");
+        assert!(
+            !["key.radius", "key.depth", "key.clearance"].contains(&see_through_key(true)),
+            "the bar's number shares PARTING KEY's draft"
+        );
     }
 }

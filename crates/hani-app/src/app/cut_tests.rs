@@ -3,12 +3,32 @@
 //! The cut through the application: the line, the lasso, a cut through,
 //! the ctrl lasso's mask, parting with keys, and what a cut says. Moved out
 //! of `app.rs`'s `mod tests` (issue 189).
+//!
+//! Since issue 270, piece 3c, the parting is Transform's Part, taken up by
+//! its rail button, and the rest is Sculpt's cut, which carves. The tests
+//! of the carving cut sent `RingMessage::Way(Line)` after taking it up, to
+//! keep the ring out of their drags; the way is Part's alone now and Sculpt's
+//! cut never rings, so those sends are gone and nothing else changed.
 
 use super::test_support::*;
 use super::*;
 use iced::Vector;
 
 // --- the plane cut -------------------------------------------------------
+
+/// Transform, Part taken up by its rail button and set to Line, and a
+/// known camera looking straight down -Z at the origin: where a parting is
+/// made since issue 270, piece 3c. It was the cut in Print, Alt held.
+pub(super) fn take_up_part_with_a_line(app: &mut Hani) {
+    update(app, Message::WorkspaceChosen(crate::message::Workspace::Transform));
+    update(app, Message::RailChosen(crate::message::Rail::Part));
+    assert_eq!(app.tool, Tool::Part, "Part was not taken up: {}", app.status);
+    update(app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
+    assert!(!app.rings(), "Part was not set to Line");
+    app.camera.yaw = 0.0;
+    app.camera.pitch = 0.0;
+    app.publish_camera();
+}
 
 /// Which side of the dragged line is removed, pinned by observation rather
 /// than by reasoning about cross products on paper.
@@ -18,31 +38,26 @@ use iced::Vector;
 /// camera basis, and whether the pixel-to-NDC step flips Y. Get it backwards
 /// and the tool takes the half the user meant to keep -- which is
 /// destructive, and only obvious after the fact.
-/// **Alt turns the cut into a parting**: the same line, and the body
-/// becomes two that register on each other instead of losing a side.
+/// **Part's line parts**: the same line as the cut's, and the body becomes
+/// two that register on each other instead of losing a side.
 ///
 /// Driven through the pointer and not by calling the engine, because the
 /// engine has its own tests and what can go wrong HERE is the wiring: the
-/// modifier read at the wrong moment, the source's slots not released,
-/// the tool left armed, the history given two entries or none.
+/// tool read at the wrong moment, the source's slots not released, the
+/// tool left armed, the history given two entries or none.
+///
+/// It meant until issue 270, piece 3c, that the cut in Print with Alt held
+/// parted, and that the card said PART, KEEP BOTH while Alt was held. Part
+/// in Transform parts with no key held, and its card says PART.
 #[test]
 fn alt_parts_the_body_in_two_with_keys_and_one_undo_puts_it_back() {
     let mut app = app();
-    // Parting is Print's cut (`docs/WORKSPACES.md`); in Sculpt a cut
-    // only cuts.
-    app.desk.now = crate::message::Workspace::Print;
-    app.camera.yaw = 0.0;
-    app.camera.pitch = 0.0;
-    app.publish_camera();
+    take_up_part_with_a_line(&mut app);
     let source = app.doc.active();
     let before = app.doc.active_volume().stats();
     let undo_before = app.history.stats().undo_entries;
 
-    update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
-    app.alt = true;
-    assert_eq!(app.live_tool_label(), "PART — KEEP BOTH", "the card does not say what alt does");
+    assert_eq!(app.live_tool_label(), "PART", "the card does not say what Part does");
     let middle_y = SIZE.y / 2.0;
     press(&mut app, Vector::new(SIZE.x * 0.1, middle_y));
     app.on_pointer(PointerEvent::Moved {
@@ -50,9 +65,8 @@ fn alt_parts_the_body_in_two_with_keys_and_one_undo_puts_it_back() {
         size: SIZE,
     });
     release(&mut app);
-    app.alt = false;
 
-    assert_ne!(app.tool, Tool::Cut, "the tool stayed armed after parting");
+    assert_ne!(app.tool, Tool::Part, "the tool stayed armed after parting");
     assert!(app.status.starts_with("parted "), "{}", app.status);
     assert!(app.status.contains("key"), "the status line says nothing of keys: {}", app.status);
     assert!(app.unsaved, "a parting did not mark the document unsaved");
@@ -100,16 +114,10 @@ fn the_key_settings_decide_what_a_parting_cuts() {
     use crate::message::KeySetting;
     use hani_core::part::KeyKind;
 
+    // Part's line in Transform; the cut in Print with Alt held until issue
+    // 270, piece 3c.
     let part = |app: &mut Hani| {
-        // Parting is Print's cut (`docs/WORKSPACES.md`).
-        app.desk.now = crate::message::Workspace::Print;
-        app.camera.yaw = 0.0;
-        app.camera.pitch = 0.0;
-        app.publish_camera();
-        update(app, Message::ToolChanged(Tool::Cut));
-        // The line cut, not the ring. See `app/ring_cut.rs`.
-        update(app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
-        app.alt = true;
+        take_up_part_with_a_line(app);
         let middle_y = SIZE.y / 2.0;
         press(app, Vector::new(SIZE.x * 0.1, middle_y));
         app.on_pointer(PointerEvent::Moved {
@@ -117,7 +125,6 @@ fn the_key_settings_decide_what_a_parting_cuts() {
             size: SIZE,
         });
         release(app);
-        app.alt = false;
         assert!(app.status.starts_with("parted "), "{}", app.status);
     };
     // Solid volume of every body together, by counting voxels that read
@@ -167,24 +174,16 @@ fn the_key_settings_decide_what_a_parting_cuts() {
     assert_eq!(pinned.key_spec.clearance_mm, 0.6);
 }
 
-/// A parting is one plane. A lasso with alt held parts nothing and says
-/// why, where quietly cutting instead would take material the user asked
-/// to keep.
+/// A parting is one plane. A lasso with Part's line parts nothing and
+/// says why, where quietly cutting instead would take material the user
+/// asked to keep. It was a lasso with Alt held in Print until issue 270,
+/// piece 3c; it is Part's line in Transform, and the same refusal.
 #[test]
 fn alt_over_a_lasso_parts_nothing_and_cuts_nothing() {
     let mut app = app();
-    // Parting is Print's cut (`docs/WORKSPACES.md`); in Sculpt a cut
-    // only cuts.
-    app.desk.now = crate::message::Workspace::Print;
-    app.camera.yaw = 0.0;
-    app.camera.pitch = 0.0;
-    app.publish_camera();
+    take_up_part_with_a_line(&mut app);
     let before = app.doc.active_volume().stats();
 
-    update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
-    app.alt = true;
     // A closed loop round the middle of the view.
     let (cx, cy) = (SIZE.x / 2.0, SIZE.y / 2.0);
     press(&mut app, Vector::new(cx + 80.0, cy));
@@ -196,7 +195,6 @@ fn alt_over_a_lasso_parts_nothing_and_cuts_nothing() {
         });
     }
     release(&mut app);
-    app.alt = false;
 
     assert!(app.status.starts_with("not parted"), "{}", app.status);
     assert_eq!(app.doc.body_count(), 1);
@@ -215,8 +213,6 @@ fn a_left_to_right_drag_removes_a_consistent_side() {
 
     let middle_y = SIZE.y / 2.0;
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     assert_eq!(app.tool, Tool::Cut, "the cut did not arm");
 
     // Drag left to right across the middle of the viewport.
@@ -290,8 +286,6 @@ fn a_cut_with_x_mirror_on_takes_both_sides() {
     let entries_before = app.history.stats().undo_entries;
 
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     press(&mut app, Vector::new(column, SIZE.y * 0.1));
     app.on_pointer(PointerEvent::Moved { position: Vector::new(column, SIZE.y * 0.9), size: SIZE });
     release(&mut app);
@@ -320,8 +314,6 @@ fn a_cut_with_the_mirror_off_takes_one_side() {
 
     let column = column_at_world_x(&app, 10.0);
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     press(&mut app, Vector::new(column, SIZE.y * 0.1));
     app.on_pointer(PointerEvent::Moved { position: Vector::new(column, SIZE.y * 0.9), size: SIZE });
     release(&mut app);
@@ -344,8 +336,6 @@ fn the_cut_preview_draws_the_twin_when_a_mirror_is_on() {
     app.publish_camera();
     app.viewport_size = Vec2::new(SIZE.x, SIZE.y);
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     press(&mut app, Vector::new(SIZE.x * 0.65, SIZE.y * 0.2));
     app.on_pointer(PointerEvent::Moved {
         position: Vector::new(SIZE.x * 0.65, SIZE.y * 0.8),
@@ -378,8 +368,6 @@ fn the_cut_preview_draws_the_twin_when_a_mirror_is_on() {
 fn a_click_with_the_cut_armed_does_nothing() {
     let mut app = app();
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     let before = app.doc.active_volume().brick_coords().count();
 
     press(&mut app, centre_of_viewport());
@@ -451,8 +439,6 @@ fn the_region_cut_matches_the_region_drawn() {
     app.camera.pitch = 0.0;
     app.publish_camera();
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
 
     let radius = SIZE.y * 0.15;
     drag_loop(&mut app, &loop_around(radius, 24));
@@ -526,8 +512,6 @@ fn the_live_preview_is_drawn_in_front_of_the_model() {
     app.camera.pitch = 0.0;
     app.publish_camera();
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
 
     let points = loop_around(SIZE.y * 0.15, 12);
     press(&mut app, points[0]);
@@ -591,8 +575,6 @@ fn a_lasso_over_a_spur_leaves_the_wall_behind_it_alone() {
     let before = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
 
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     drag_loop(&mut app, &loop_around(SIZE.y * 0.06, 20));
     assert!(app.unsaved, "the lasso did not cut: {}", app.status);
 
@@ -630,8 +612,6 @@ fn shift_makes_the_same_lasso_cut_through() {
 
     app.shift = true;
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     drag_loop(&mut app, &loop_around(SIZE.y * 0.06, 20));
 
     let deep = -toward_camera * 50.0;
@@ -669,8 +649,6 @@ fn a_cut_through_leaves_the_same_hole_at_both_ends() {
     let across = facing.cross(Vec3::Y).normalize_or(Vec3::X);
 
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     // Shift, so the cut goes all the way through and there are two ends to
     // compare. With the depth cap on there is only one.
     app.shift = true;
@@ -729,8 +707,6 @@ fn a_ctrl_lasso_selects_a_region_and_it_can_be_split_off() {
     let bodies_before = app.doc.nodes().len();
 
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     app.control = true;
     drag_loop(&mut app, &loop_around(SIZE.y * 0.12, 20));
     app.control = false;
@@ -804,8 +780,6 @@ fn a_cut_that_severs_a_body_reports_the_loose_piece() {
 
     // Cut the neck: a lasso around the middle, deep enough to part it.
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     app.shift = true;
     drag_loop(&mut app, &loop_around(SIZE.y * 0.035, 16));
     app.shift = false;
@@ -819,8 +793,6 @@ fn a_cut_that_severs_a_body_reports_the_loose_piece() {
 fn a_lasso_disarms_the_cut_like_a_line_does() {
     let mut app = app();
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     drag_loop(&mut app, &loop_around(SIZE.y * 0.15, 20));
     assert_ne!(app.tool, Tool::Cut, "the cut stayed armed after a lasso");
 }
@@ -833,8 +805,6 @@ fn a_lasso_disarms_the_cut_like_a_line_does() {
 /// time anyone reads it.
 fn ctrl_lasso(app: &mut Hani, radius: f32) {
     update(app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     app.control = true;
     let points = loop_around(radius, 24);
     let first = *points.first().expect("a loop needs points");
@@ -999,14 +969,10 @@ fn the_status_says_which_shape_cut() {
     app.publish_camera();
 
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     drag_loop(&mut app, &loop_around(SIZE.y * 0.15, 24));
     assert!(app.status.contains("lasso"), "a lasso reported: {}", app.status);
 
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     press(&mut app, Vector::new(SIZE.x * 0.1, SIZE.y * 0.3));
     app.on_pointer(PointerEvent::Moved {
         position: Vector::new(SIZE.x * 0.9, SIZE.y * 0.3),
@@ -1022,8 +988,6 @@ fn the_status_says_which_shape_cut() {
 fn a_loop_thinner_than_the_voxel_grid_is_refused() {
     let mut app = app();
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     let before = app.doc.active_volume().brick_coords().count();
 
     // Long, and about a pixel wide: out along the middle of the viewport
@@ -1052,8 +1016,6 @@ fn a_loop_thinner_than_the_voxel_grid_is_refused() {
 fn escape_mid_path_leaves_the_cut_armed() {
     let mut app = app();
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     press(&mut app, Vector::new(SIZE.x * 0.2, SIZE.y * 0.5));
     app.on_pointer(PointerEvent::Moved {
         position: Vector::new(SIZE.x * 0.5, SIZE.y * 0.4),
@@ -1074,8 +1036,6 @@ fn escape_mid_path_leaves_the_cut_armed() {
 fn the_live_label_follows_the_shape_being_drawn() {
     let mut app = app();
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     assert_eq!(app.live_tool_label(), "PLANE CUT", "an unstarted cut is not a plane cut");
 
     let points = loop_around(SIZE.y * 0.15, 20);
@@ -1094,8 +1054,6 @@ fn a_cut_is_undoable_through_the_application() {
     let before = app.doc.active_volume().sample_world(probe);
 
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     press(&mut app, Vector::new(SIZE.x * 0.1, SIZE.y / 2.0));
     app.on_pointer(PointerEvent::Moved {
         position: Vector::new(SIZE.x * 0.9, SIZE.y / 2.0),
@@ -1129,8 +1087,6 @@ fn a_cut_a_mask_blocked_names_the_mask_and_the_body_it_is_on() {
 
     let before = app.doc.active_volume().brick_coords().count();
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     press(&mut app, Vector::new(SIZE.x * 0.1, SIZE.y / 2.0));
     app.on_pointer(PointerEvent::Moved {
         position: Vector::new(SIZE.x * 0.9, SIZE.y / 2.0),
@@ -1163,8 +1119,6 @@ fn a_cut_a_mask_blocked_names_the_mask_and_the_body_it_is_on() {
 fn escape_disarms_the_cut() {
     let mut app = app();
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     assert_eq!(app.tool, Tool::Cut);
     update(&mut app, Message::MenuClosed);
     assert_ne!(app.tool, Tool::Cut, "escape left a destructive mode armed");
@@ -1200,8 +1154,6 @@ fn a_cut_crosses_every_visible_body() {
     let before = app.doc.volume(other).expect("a live body").sample_world(above);
 
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     press(&mut app, Vector::new(SIZE.x * 0.1, SIZE.y / 2.0));
     app.on_pointer(PointerEvent::Moved {
         position: Vector::new(SIZE.x * 0.9, SIZE.y / 2.0),
@@ -1247,8 +1199,6 @@ fn solo_narrows_the_cut_to_the_body_it_is_showing() {
     let cut_away = app.doc.volume(first).expect("a live body").sample_world(over_the_soloed);
 
     update(&mut app, Message::ToolChanged(Tool::Cut));
-    // The line cut, not the ring. See `app/ring_cut.rs`.
-    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
     press(&mut app, Vector::new(SIZE.x * 0.1, SIZE.y / 2.0));
     app.on_pointer(PointerEvent::Moved {
         position: Vector::new(SIZE.x * 0.9, SIZE.y / 2.0),

@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Part's tests (issue 270, piece 3c): what parts is Transform's Part
+//! alone, what carves is Sculpt's cut alone, Print holds neither, and a
+//! line under way does not outlive its workspace. A ring proposed across a
+//! change of workspace is `ring_cut`'s test
+//! (`a_change_of_workspace_drops_a_ring_proposed`), beside the ring.
+
+use super::super::cut_tests::take_up_part_with_a_line;
+use super::super::test_support::*;
+use super::*;
+use crate::message::{PointerEvent, Workspace};
+use iced::Vector;
+
+/// The press and the move of a line across the middle of the view, left
+/// to right, not let go.
+fn a_line_under_way(app: &mut Hani) {
+    let middle_y = SIZE.y / 2.0;
+    press(app, Vector::new(SIZE.x * 0.1, middle_y));
+    app.on_pointer(PointerEvent::Moved { position: Vector::new(SIZE.x * 0.9, middle_y), size: SIZE });
+    assert!(app.drag.is_some(), "the line was not under way");
+    assert!(!app.cut_path.is_empty(), "the line has no points");
+}
+
+/// A line under way, Sculpt's carving one or Part's, is dropped by a
+/// change of workspace: nothing cut or parted then or at the release that
+/// follows in the new workspace, no undo entry, and no line left to draw
+/// (the lead's fifth decision). Without it the release in the new
+/// workspace finished the cut there: a carve in Transform, or a parting in
+/// Print.
+#[test]
+fn a_change_of_workspace_drops_a_line_under_way() {
+    let sculpt = |app: &mut Hani| {
+        app.camera.yaw = 0.0;
+        app.camera.pitch = 0.0;
+        app.publish_camera();
+        update(app, Message::ToolChanged(Tool::Cut));
+        assert_eq!(app.tool, Tool::Cut);
+    };
+    let part = |app: &mut Hani| take_up_part_with_a_line(app);
+    let roads: [(&str, &dyn Fn(&mut Hani), [Workspace; 3]); 2] = [
+        ("Sculpt's cut", &sculpt, [Workspace::Transform, Workspace::Paint, Workspace::Print]),
+        ("Part's line", &part, [Workspace::Sculpt, Workspace::Paint, Workspace::Print]),
+    ];
+    for (name, take_up, workspaces) in roads {
+        for to in workspaces {
+            let mut app = app();
+            take_up(&mut app);
+            let undo = app.history.stats();
+            let bricks = app.doc.active_volume().brick_count();
+            a_line_under_way(&mut app);
+            update(&mut app, Message::WorkspaceChosen(to));
+            assert!(app.drag.is_none(), "{name}, then {to:?}: the drag is still open");
+            assert!(app.cut_path.is_empty(), "{name}, then {to:?}: the line is still drawn");
+            release(&mut app);
+            assert_eq!(app.doc.body_count(), 1, "{name}, then {to:?}: parted");
+            assert_eq!(
+                app.doc.active_volume().brick_count(),
+                bricks,
+                "{name}, then {to:?}: carved"
+            );
+            assert_eq!(app.history.stats(), undo, "{name}, then {to:?}: wrote to the history");
+        }
+    }
+}
+
+/// Each cut is held to its workspace whatever sends for it: the cut is
+/// Sculpt's, Part is Transform's, nothing in hand is Print's. The tool's
+/// own message, as a menu, a tablet button or a test would send it, is
+/// refused elsewhere, and leaves what was in hand. C, which goes by
+/// `Workspace::key_in`, is `workspace`'s `keys_and_the_cut_follow_the_mode`.
+#[test]
+fn each_cut_is_held_to_its_workspace() {
+    for (workspace, takes) in [
+        (Workspace::Sculpt, [true, false, false]),
+        (Workspace::Transform, [false, true, false]),
+        (Workspace::Paint, [false, false, false]),
+        (Workspace::Print, [false, false, true]),
+    ] {
+        for (tool, taken) in [Tool::Cut, Tool::Part, Tool::Look].into_iter().zip(takes) {
+            let mut app = app();
+            update(&mut app, Message::WorkspaceChosen(workspace));
+            if app.tool == tool {
+                // Print opens with nothing in hand already.
+                assert!(taken, "{workspace:?} opened with {tool:?}");
+                continue;
+            }
+            let before = app.tool;
+            update(&mut app, Message::ToolChanged(tool));
+            if taken {
+                assert_eq!(app.tool, tool, "{workspace:?} refused {tool:?}");
+            } else {
+                assert_eq!(app.tool, before, "{workspace:?} took up {tool:?}");
+            }
+        }
+        // And the rail's road to Part, which is not the tool's message.
+        let mut app = app();
+        update(&mut app, Message::WorkspaceChosen(workspace));
+        update(&mut app, Message::RailChosen(crate::message::Rail::Part));
+        assert_eq!(app.tool == Tool::Part, workspace == Workspace::Transform, "{workspace:?}");
+    }
+}
+
+/// Print's drag, with nothing in hand, turns the view, and with Shift
+/// moves it, over the body or off it; it never strokes, cuts or measures,
+/// and leaves nothing to undo (the lead's second decision).
+#[test]
+fn print_s_drag_turns_the_view_and_changes_nothing() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+    assert_eq!(app.tool, Tool::Look);
+    let undo = app.history.stats();
+    let bricks = app.doc.active_volume().brick_count();
+    for (from, to) in [
+        (centre_of_viewport(), Vector::new(SIZE.x * 0.7, SIZE.y * 0.6)),
+        (Vector::new(10.0, 10.0), Vector::new(200.0, 40.0)),
+    ] {
+        let yaw = app.camera.yaw;
+        press(&mut app, from);
+        app.on_pointer(PointerEvent::Moved { position: to, size: SIZE });
+        release(&mut app);
+        assert_ne!(app.camera.yaw, yaw, "a drag from {from:?} did not turn the view");
+        app.shift = true;
+        let (yaw, target) = (app.camera.yaw, app.camera.target);
+        press(&mut app, from);
+        app.on_pointer(PointerEvent::Moved { position: to, size: SIZE });
+        release(&mut app);
+        app.shift = false;
+        assert_eq!(app.camera.yaw, yaw, "a Shift drag turned the view");
+        assert_ne!(app.camera.target, target, "a Shift drag from {from:?} did not move the view");
+    }
+    assert_eq!(app.tool, Tool::Look, "a drag took something up");
+    assert!(!app.measure.armed, "a drag measured");
+    assert_eq!(app.doc.active_volume().brick_count(), bricks, "a drag changed the body");
+    assert_eq!(app.doc.body_count(), 1);
+    assert_eq!(app.history.stats(), undo, "a drag left something to undo");
+}
+
+/// C with a part in hand in Transform takes Part up and puts the part
+/// down, kept for Place, as the rail's button does; Part does not give way
+/// to Place again at the next message.
+#[test]
+fn c_with_a_part_in_hand_takes_up_part() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    let shapes = Workspace::Transform.palette_places().expect("the Add group").start;
+    update(&mut app, Message::Studio(crate::message::StudioMessage::PresetChosen(shapes)));
+    assert!(app.inserting(), "no part in hand");
+    update(
+        &mut app,
+        Message::KeyPressed {
+            key: iced::keyboard::Key::Character("c".into()),
+            modifiers: iced::keyboard::Modifiers::default(),
+        },
+    );
+    assert_eq!(app.tool, Tool::Part, "C with a part in hand took up {:?}", app.tool);
+    assert!(!app.inserting(), "the part is still in hand");
+    assert!(
+        app.desk.memory[Workspace::Transform as usize].insert.is_some(),
+        "the part was not kept for Place"
+    );
+    update(&mut app, Message::Ring(crate::message::RingMessage::SeeThrough(0.5)));
+    assert_eq!(app.tool, Tool::Part, "Place took over from Part");
+}
+
+/// PART and PARTING KEY are on Transform's Tool tab while Part is in hand
+/// and not otherwise, before SYMMETRY; Print's Export tab has no PARTING
+/// KEY. The rows of `folds`' table hold the same with each other thing in
+/// hand; this holds it across Part taken up and put down.
+#[test]
+fn part_s_panels_come_and_go_with_part() {
+    use crate::message::PanelSection;
+    let sections = |app: &Hani| -> Vec<PanelSection> {
+        app.tool_tab(Workspace::Transform)
+            .into_iter()
+            .filter_map(|block| match block {
+                super::super::folds::Block::Panel(panel) => Some(panel.which),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    assert!(!sections(&app).contains(&PanelSection::Part), "PART with the gizmo in hand");
+    update(&mut app, Message::RailChosen(crate::message::Rail::Part));
+    let with_part = sections(&app);
+    let at = |which| with_part.iter().position(|section| *section == which);
+    assert_eq!(at(PanelSection::Part), Some(0), "{with_part:?}");
+    assert_eq!(at(PanelSection::PartingKey), Some(1), "{with_part:?}");
+    assert_eq!(at(PanelSection::Symmetry), Some(2), "{with_part:?}");
+    let open: Vec<PanelSection> = app
+        .tool_tab(Workspace::Transform)
+        .into_iter()
+        .filter_map(|block| match block {
+            super::super::folds::Block::Panel(panel) if panel.open => Some(panel.which),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        open.contains(&PanelSection::Part) && open.contains(&PanelSection::PartingKey),
+        "PART and PARTING KEY do not start open: {open:?}"
+    );
+    update(&mut app, Message::RailChosen(crate::message::Rail::Transform));
+    assert!(!sections(&app).contains(&PanelSection::PartingKey), "PARTING KEY stayed");
+}

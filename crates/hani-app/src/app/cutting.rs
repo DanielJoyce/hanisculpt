@@ -491,15 +491,16 @@ impl Hani {
             }
         }
 
-        // **Alt keeps both sides, and keys them.** The same drag as a cut,
-        // read at the release like ctrl and shift: instead of one side going,
-        // the body becomes two that register on each other. Before the depth
-        // cap and the mirror, because a parting is one whole plane through one
-        // body and neither applies to it.
-        if self.parting_cut() {
+        // **Part keeps both sides, and keys them.** The same drag as a cut:
+        // instead of one side going, the body becomes two that register on
+        // each other. Before the depth cap and the mirror, because a parting
+        // is one whole plane through one body and neither applies to it. It
+        // was Alt held, and then Print's cut; since issue 270, piece 3c, it
+        // is Transform's Part alone, and the tool in hand says which.
+        if self.tool == Tool::Part {
             self.part_along(&planes, gesture.shape);
             // One shot per arming, as the cut and the mask are.
-            self.tool = Tool::Sculpt;
+            self.put_part_down();
             self.refresh_overlay();
             return;
         }

@@ -9,16 +9,16 @@ workspace keeps its own tools, panels and keys, and remembers how you left it.
 **Ctrl** with **1** to **4** switches between them, and **Tab** goes back to the
 last one.
 
-- **Sculpt** is for shaping: the brushes, masking and cutting.
+- **Sculpt** is for shaping: the brushes, masking and cutting away.
 - **Transform** is for parts: adding shapes as bodies of their own, the move,
-  turn and scale gizmo, and Revolve. A part follows the gizmo while you drag
+  turn and scale gizmo, Part, which parts a body in two, and Revolve. A part follows the gizmo while you drag
   it, and is rebuilt where you let go. Revolve's axis is put away when you
   leave Transform.
 - **Paint** is for colour: the rack of paints, the ways of putting paint on,
   the one-press coats, and layers. Sculpting over paint afterwards keeps it on
   the surface the brush makes.
-- **Print** is for getting it out: export formats, overhangs, parting keys
-  and the fit test.
+- **Print** is for getting it out: export formats, overhangs and measuring.
+  It opens with nothing in hand, and cuts nothing.
 
 What is done to a whole body (Bulk and Detail gain, Deform, Smooth, Shell,
 Extract, the voxel size, the print size) is on the Model tab of Sculpt,
@@ -30,7 +30,7 @@ Rest the pointer on a button to see what it does.
 ## The window
 
 - **The tool rail**, down the left, picks the kind of tool: a brush, Move,
-  Mask, Cut, Measure, depending on the workspace.
+  Mask, Cut, Part, Measure, depending on the workspace.
 - **The context bar**, along the top of the viewport, holds the settings you
   change most for the tool in hand: radius, strength, falloff, mirroring.
 - **The panel**, on the right, has four tabs, and the list of bodies at
@@ -45,10 +45,10 @@ Rest the pointer on a button to see what it does.
     and its picture, for a brush that shapes the surface and is not
     pressing a stamp); STROKE, SYMMETRY and PATTERN; MASK while the mask
     is in hand, with what the Space card has for it but *Show mask*, which
-    is in DISPLAY; in Sculpt, CUT while the cut is in hand, with what the
-    bar over the view has for it, and WORKBENCH last. With a shape to bake
+    is in DISPLAY; in Sculpt, WORKBENCH last. With a shape to bake
     in as Sculpt's brush, PLACE, MODELS and WORKBENCH. In Transform,
-    PLACE and MODELS while a part is in hand, and SYMMETRY. PLACE is how
+    PLACE and MODELS while a part is in hand, PART and PARTING KEY while
+    Part is in hand, and SYMMETRY. PLACE is how
     the part goes on: *Save*, *Save as new...* and *Revert*, which way up
     it goes, *Soft join*, *Held off*, a cable's ends and a hung cable's
     sag. MODELS, for a model of an insert brush, is the row of its models
@@ -87,7 +87,8 @@ Rest the pointer on a button to see what it does.
 ## Moving round the model
 
 - **Middle or right drag** turns the view, the same with **Shift** held pans
-  it, and the **wheel** zooms about the surface under the pointer.
+  it, and the **wheel** zooms about the surface under the pointer. In
+  Print, with nothing in hand, a **left drag** does the same.
 - **On a touch screen**, one finger on the model is the tool and one finger
   off it turns the view; two fingers slide the view as they move and zoom it
   as they spread or pinch. A tap is a click.
@@ -188,6 +189,28 @@ Rest the pointer on a button to see what it does.
   in Sculpt the two are greyed while it is in hand, and dragging with
   **U** held does nothing. In Transform nothing reads a strength: the two
   are not shown, whatever is in hand, and **U** does nothing there.
+
+## Cutting away and parting
+
+- **Cut**, in Sculpt (**C**), takes material away: drag a line and the
+  side it removes goes, or draw a loop round what to take off. With
+  **Ctrl** held it masks instead. It never parts a body in two.
+- **Part**, in Transform (**C**, or its button on the rail), parts a body
+  and takes nothing away. Choose **Ring** or **Line** on the bar over the
+  view or in PART:
+  - with **Ring**, drag a ring round an arm, a head or a spur; a cut is
+    fitted at its narrowest place and drawn as a band on the surface.
+    Drag its handles to slide and tilt it, and the points on the band to
+    bend it; *See-through* sets how much of the rest is screened. Then
+    *Split in two*, *Part with pegs*, or *Drop* (or Escape);
+  - with **Line**, drag a straight line across the body, and it is parted
+    in two along it, with keys where the cut is wide enough for one.
+- **PARTING KEY**, on the Tool tab with Part in hand, is the key a
+  parting uses: a peg, a hole for a pin or a pocket for a magnet, round
+  or square, its size, depth and clearance, and *Print a fit test…*, a
+  plate of sockets at six clearances to try on your printer.
+- Part is put down once it has parted, and the gizmo comes back. Leaving
+  the workspace with a ring proposed or a line half drawn drops it.
 
 ## Bodies
 

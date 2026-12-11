@@ -92,6 +92,9 @@ mod tool_tab;
 // PLACE and MODELS, what was ADD, on the Tool tab while a part is in hand
 // (issue 270, piece 3b).
 mod place;
+// Part on Transform's rail, with PART and PARTING KEY on the Tool tab
+// (issue 270, piece 3c).
+mod part_tool;
 // Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
 mod smooth_body;
 // Reference pictures and the floor. See `app/references.rs`.
@@ -1849,9 +1852,20 @@ pub enum Tool {
     Sculpt,
     /// The brush paints protection instead. Key `m`.
     Mask,
-    /// The next left drag is a plane cut line. One shot: [`Hani::finish_cut`]
-    /// puts the tool back to [`Tool::Sculpt`].
+    /// Sculpt's cut: the next left drag is a line, curve or loop, and what
+    /// it cuts off goes (with Ctrl it is masked). It never parts. One shot:
+    /// [`Hani::finish_cut`] puts the tool back to [`Tool::Sculpt`].
     Cut,
+    /// Transform's Part (issue 270, piece 3c): the next left drag is a ring
+    /// round a part, or a straight line, and the body becomes two, with
+    /// keys where asked for. Nothing is taken away. One shot, as the cut
+    /// is. The workspace is never asked whether a cut parts: the tool in
+    /// hand says it. See `app/part_tool.rs`.
+    Part,
+    /// Nothing in hand: Print's (issue 270, piece 3c). A left drag turns
+    /// the view, as the right does, and with Shift slides it; it strokes,
+    /// cuts and measures nothing. See `Workspace::first_tool`.
+    Look,
     /// The transform gizmo moves, turns and scales the active body. Key `w`.
     ///
     /// **The predicted fourth variant**, and it arrived as the paragraph above
@@ -3616,12 +3630,12 @@ impl Hani {
                 }
                 // A ring or the cut it proposed is dropped, the tool still in
                 // hand. See `app/ring_cut.rs`.
-                if self.tool == Tool::Cut && self.ring_escaped() {
+                if self.tool == Tool::Part && self.ring_escaped() {
                     self.cut_path.clear();
                     self.drag = None;
                     return Task::none();
                 }
-                if self.tool == Tool::Cut {
+                if matches!(self.tool, Tool::Cut | Tool::Part) {
                     // A LIVE path is thrown away without disarming, exactly as
                     // a live gizmo drag is above and for the same reason:
                     // Escape mid-gesture means "not that shape", not "not any
@@ -3679,6 +3693,12 @@ impl Hani {
             // makes one variant cover arming and disarming both.
             Message::ToolChanged(tool) => {
                 let tool = if tool == self.tool { Tool::Sculpt } else { tool };
+                // The cut is Sculpt's, Part Transform's and nothing in hand
+                // Print's, by whatever road the message came: a key, the
+                // rail, a test. See `Workspace::holds`.
+                if !self.desk.now.holds(tool) {
+                    return Task::none();
+                }
                 // Leaving the gizmo COMMITS, where Escape abandons. That split
                 // is the convention every modelling tool already has, and it is
                 // the safe way round: choosing another tool is not a statement
@@ -3709,6 +3729,8 @@ impl Hani {
                          loop around what to remove"
                             .to_string()
                     }
+                    Tool::Part => self.part_armed_status().to_string(),
+                    Tool::Look => String::new(),
                     Tool::Mask => "mask: drag to protect, ctrl or alt to unprotect, \
                                    shift to soften"
                         .to_string(),

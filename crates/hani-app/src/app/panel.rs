@@ -27,7 +27,7 @@ use glam::Vec2;
 use crate::app::{MaskCard, Tool};
 use crate::icon;
 use crate::message::{
-    ConfirmChoice, ExportDetail, ExportFormat, KeySetting, MaskGenerator, Message, PanelSection,
+    ConfirmChoice, ExportDetail, ExportFormat, MaskGenerator, Message, PanelSection,
     TopMenu,
 };
 use crate::spacemouse::{self, ButtonAction};
@@ -3473,14 +3473,15 @@ impl Hani {
         .into()
     }
 
-    /// Print's library: the files, the files with the paint in them, the
-    /// keys a parting uses, and the filament in each slot, last, each a
-    /// block that folds (issue 270).
+    /// Print's library: the files, the files with the paint in them, and
+    /// the filament in each slot, last, each a block that folds (issue
+    /// 270). The keys a parting uses were here, as PARTING KEYS, and are
+    /// PARTING KEY on Transform's Tool tab, beside Part (piece 3c,
+    /// `app/part_tool.rs`).
     pub(super) fn export_panels(&self) -> Vec<super::folds::Panel<'_>> {
         vec![
             self.section(PanelSection::Files, || self.export_files()),
             self.section(PanelSection::WithThePaint, || self.textured_exports()),
-            self.section(PanelSection::PartingKeys, || self.parting_keys()),
             self.section(PanelSection::Filament, || self.filament_panel()),
         ]
     }
@@ -3514,67 +3515,6 @@ impl Hani {
         .align_y(iced::Alignment::Center);
 
         column![detail, self.overhang_panel(), buttons].spacing(theme::S2).into()
-    }
-
-    /// The key a parting uses. Here because it is a property of the
-    /// print: the clearance is the printer's, and a pin or a magnet is a
-    /// decision about how the printed parts go together. Its heading's
-    /// hover line says how a parting is made (`app/help.rs`).
-    fn parting_keys(&self) -> Element<'_, Message> {
-        let key = self.key_spec;
-        column![
-            pick_list(hani_core::part::KeyKind::ALL, Some(key.kind), |kind| {
-                Message::KeySettingChanged(KeySetting::Kind(kind))
-            })
-            .text_size(theme::LABEL_SIZE)
-            .width(Length::Fill),
-            crate::ui::segmented_tips(
-                hani_core::part::KeyShape::ALL.map(|shape| (
-                    shape,
-                    shape.label(),
-                    super::tips::key_shape(shape)
-                )),
-                key.shape,
-                |shape| Message::KeySettingChanged(KeySetting::Shape(shape)),
-            ),
-            crate::ui::number(
-                &self.drafts,
-                "key.radius",
-                "Radius",
-                key.radius_mm,
-                0.5..=6.0,
-                |mm| { Message::KeySettingChanged(KeySetting::Radius(mm)) }
-            )
-            .step(0.1)
-            .shown(format!("{:.1} mm", key.radius_mm)),
-            crate::ui::number(&self.drafts, "key.depth", "Depth", key.depth_mm, 0.5..=8.0, |mm| {
-                Message::KeySettingChanged(KeySetting::Depth(mm))
-            })
-            .step(0.1)
-            .shown(format!("{:.1} mm", key.depth_mm)),
-            // The one that belongs to the machine. About 0.2 for filament and
-            // under 0.1 for resin; a test print is the only real answer.
-            crate::ui::number(
-                &self.drafts,
-                "key.clearance",
-                "Clearance a side",
-                key.clearance_mm,
-                0.0..=0.6,
-                |mm| { Message::KeySettingChanged(KeySetting::Clearance(mm)) }
-            )
-            .step(0.05)
-            .shown(format!("{:.2} mm", key.clearance_mm)),
-            // The real answer: a plate of sockets at six clearances and a
-            // peg, to print and try. See `app/fit_test.rs`.
-            crate::ui::tip(
-                button(text("Print a fit test\u{2026}").size(theme::LABEL_SIZE))
-                    .style(theme::tool_button)
-                    .on_press(Message::FitTestRequested),
-                "Export a plate of sockets at six clearances and a peg to try them",
-            ),
-        ]
-        .spacing(theme::S1)
-        .into()
     }
 
     /// The pen as the readout below shows it: which end, how hard, the peak

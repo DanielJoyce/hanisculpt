@@ -2157,8 +2157,6 @@ mod solo_tests {
         let first = app.doc.active();
         add_body(&mut app, "Body 2", 30.0);
         update(&mut app, Message::ToolChanged(Tool::Cut));
-        // The line cut, not the ring. See `app/ring_cut.rs`.
-        update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
         update(&mut app, Message::SoloEntered(first));
         assert!(app.tool == Tool::Cut && app.solo.is_some(), "the fixture did not arm both modes");
 
@@ -3619,8 +3617,6 @@ mod body_panel_tests {
         let entries = app.history_stats.undo_entries;
 
         update(&mut app, Message::ToolChanged(Tool::Cut));
-        // The line cut, not the ring. See `app/ring_cut.rs`.
-        update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
         app.on_pointer(PointerEvent::Pressed {
             button: PointerButton::Left,
             position: iced::Vector::new(80.0, 300.0),
@@ -4727,8 +4723,6 @@ mod body_panel_tests {
     fn escape_answers_the_split_card_before_anything_else() {
         let mut app = one_body_of_two_parts();
         update(&mut app, Message::ToolChanged(Tool::Cut));
-        // The line cut, not the ring. See `app/ring_cut.rs`.
-        update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
         assert_eq!(app.tool, Tool::Cut, "the fixture did not arm the cut");
         update(&mut app, Message::BodySplit);
 
@@ -4992,8 +4986,6 @@ mod rename_tests {
         let mut app = app();
         let first = app.doc.nodes()[0].id;
         update(&mut app, Message::ToolChanged(Tool::Cut));
-        // The line cut, not the ring. See `app/ring_cut.rs`.
-        update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
         assert_eq!(app.tool, Tool::Cut, "the cut did not arm");
 
         type_into_the_field(&mut app, first, "Discarded");

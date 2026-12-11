@@ -77,22 +77,41 @@ impl Default for Desk {
 impl Workspace {
     /// The rail's buttons in this mode, in order. Paint has no button
     /// for painting: painting is what Paint does when neither the mask nor
-    /// a measurement is up.
+    /// a measurement is up. Print has none for having nothing in hand.
+    ///
+    /// Sculpt's Cut carves and Transform's Part parts, and neither is on
+    /// the other's rail (issue 270, piece 3c). Print cuts nothing.
     pub(super) fn rail(self) -> &'static [Rail] {
         match self {
             Workspace::Sculpt => &[Rail::Brush, Rail::Move, Rail::Mask, Rail::Cut, Rail::Measure],
-            Workspace::Transform => &[Rail::Transform, Rail::Place, Rail::Measure],
+            Workspace::Transform => &[Rail::Transform, Rail::Place, Rail::Part, Rail::Measure],
             Workspace::Paint => &[Rail::Mask, Rail::Measure],
-            Workspace::Print => &[Rail::Cut, Rail::Measure],
+            Workspace::Print => &[Rail::Measure],
         }
     }
 
-    /// Every tool the mode may have lit: its rail's, and Paint's painting,
-    /// which has no button.
+    /// Every tool the mode may have lit: its rail's, Paint's painting and
+    /// Print's nothing in hand, which have no button.
     pub(super) fn tools(self) -> &'static [Rail] {
         match self {
             Workspace::Paint => &[Rail::Paint, Rail::Mask, Rail::Measure],
+            Workspace::Print => &[Rail::Look, Rail::Measure],
             other => other.rail(),
+        }
+    }
+
+    /// Whether a tool may be taken up in this mode at all: the cut only in
+    /// Sculpt, Part only in Transform, nothing in hand only in Print. The
+    /// one place each is asked, whatever sent the message (a key, the
+    /// rail, the memory of a workspace, a test). The brush, the mask and
+    /// the gizmo are not held to it here: `keep_to_the_mode` and the keys
+    /// (`Workspace::allows`) keep those to their modes.
+    pub(super) fn holds(self, tool: Tool) -> bool {
+        match tool {
+            Tool::Cut => self == Workspace::Sculpt,
+            Tool::Part => self == Workspace::Transform,
+            Tool::Look => self == Workspace::Print,
+            Tool::Sculpt | Tool::Mask | Tool::Transform => true,
         }
     }
 
@@ -103,25 +122,41 @@ impl Workspace {
             Workspace::Sculpt => Rail::Brush,
             Workspace::Transform => Rail::Transform,
             Workspace::Paint => Rail::Paint,
-            // Print is for cutting, measuring and looking, and a drag that
-            // sculpted there would be a surprise: it opens with the cut. It
+            // Print is for measuring and looking, and opens with nothing in
+            // hand: a left drag turns the view (issue 270, piece 3c). It
             // opened measuring until 2026-11-27, and then measuring came back
             // every time a cut was made or measuring was put down, since this
             // is what Print falls back to: "Measure seems to be stuck on all
-            // the time in print mode", the maintainer found.
-            Workspace::Print => Rail::Cut,
+            // the time in print mode", the maintainer found. It opened with
+            // the cut, which parted there, until piece 3c moved parting to
+            // Transform's Part.
+            Workspace::Print => Rail::Look,
+        }
+    }
+
+    /// What a key means in this mode, before it is asked whether the mode
+    /// allows it: C is the cut in Sculpt and Part in Transform (issue 270,
+    /// piece 3c). Part is taken up by its rail button's road, which puts a
+    /// part in hand down first, as the Gizmo button does; by the tool's
+    /// message alone, `keep_to_the_mode` would take Place up again.
+    pub(super) fn key_in(self, message: Message) -> Message {
+        match message {
+            Message::ToolChanged(Tool::Cut) if self == Workspace::Transform => {
+                Message::RailChosen(Rail::Part)
+            }
+            other => other,
         }
     }
 
     /// Whether a key's message belongs to this mode. W is Transform's; C
-    /// is Sculpt's and Print's; M is Sculpt's and Paint's; grouping bodies
-    /// is Transform's. Anything else goes everywhere.
+    /// is Sculpt's, and Transform's as Part (`Workspace::key_in`), and
+    /// nothing in Paint or Print; M is Sculpt's and Paint's; grouping
+    /// bodies is Transform's. Anything else goes everywhere.
     pub(super) fn allows(self, message: &Message) -> bool {
         match message {
             Message::ToolChanged(Tool::Transform) => self == Workspace::Transform,
-            Message::ToolChanged(Tool::Cut) => {
-                matches!(self, Workspace::Sculpt | Workspace::Print)
-            }
+            Message::ToolChanged(tool @ (Tool::Cut | Tool::Part | Tool::Look)) => self.holds(*tool),
+            Message::RailChosen(Rail::Part) => self == Workspace::Transform,
             Message::ToolChanged(Tool::Mask) => {
                 matches!(self, Workspace::Sculpt | Workspace::Paint)
             }
@@ -171,9 +206,13 @@ impl Hani {
         if to == from {
             return iced::Task::none();
         }
-        // A stroke is not carried from one workspace's brush to another's.
-        // See `app/brush_in_hand.rs`.
+        // A stroke is not carried from one workspace's brush to another's,
+        // nor a line of the cut half drawn. See `app/brush_in_hand.rs`.
         self.end_an_open_stroke();
+        // A ring proposed, or being dragged, is Part's in Transform, and
+        // goes with no undo entry and nothing left on screen (issue 270,
+        // piece 3c). See `app/part_tool.rs`.
+        self.drop_the_ring();
         let rail = self.rail_lit();
         let expanded = self.expanded;
         let insert = self.inserts.what;
@@ -250,26 +289,17 @@ impl Hani {
         iced::Task::batch(tasks)
     }
 
-    /// Whether the cut, released, parts the body in two with keys rather
-    /// than cutting material away: always in Print, never in Sculpt, and
-    /// with Alt held anywhere else the cut can be had.
-    pub(super) fn parting_cut(&self) -> bool {
-        match self.desk.now {
-            Workspace::Print => true,
-            Workspace::Sculpt => false,
-            _ => self.alt,
-        }
-    }
-
     /// After every message: what the open mode does with a drag stays the
     /// mode's.
     ///
     /// - A part taken up in Transform puts the gizmo down, so a drag sets
     ///   it down.
     /// - In Transform and in Print a drag never strokes the field: when a
-    ///   tool of theirs puts itself down (a cut is one shot, the gizmo can
-    ///   be refused) and the brush would be what is left, the mode's own
-    ///   first tool is taken up, or measuring if that is refused.
+    ///   tool of theirs puts itself down (Part is one shot, the gizmo can
+    ///   be refused, measuring is put down) and the brush would be what is
+    ///   left, the mode's own first tool is taken up, or measuring if that
+    ///   is refused. Only the gizmo is ever refused: Print's first tool,
+    ///   nothing in hand, never is, so Print never falls back to measuring.
     /// - In Paint a drag never strokes the field either, but with Shift,
     ///   which smooths under any brush: Paint's tools are painting, the
     ///   mask and measuring (`Workspace::tools`), and nothing in it offers
@@ -686,8 +716,15 @@ mod tests {
         assert_eq!(app.rail_lit(), Rail::Place, "a part taken up left the gizmo up");
     }
 
-    /// The keys that belong to one mode do nothing in another, and a cut
-    /// parts the body in Print and never in Sculpt.
+    /// The keys that belong to one mode do nothing in another, and C arms
+    /// what cuts where there is one: Sculpt's cut, which carves, Transform's
+    /// Part, which parts, and nothing in Paint or Print, with Alt held or
+    /// not.
+    ///
+    /// It meant until issue 270, piece 3c, that a cut parted in Print and
+    /// never in Sculpt, Alt held or not, by `parting_cut()`. That asked the
+    /// workspace at the release; the tool in hand says it now, and this
+    /// holds the tool C takes up in each.
     #[test]
     fn keys_and_the_cut_follow_the_mode() {
         let key = |character: &str| Message::KeyPressed {
@@ -700,33 +737,61 @@ mod tests {
         update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
         update(&mut app, key("m"));
         assert_ne!(app.tool, Tool::Mask, "M masked in Transform");
-        update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
-        update(&mut app, key("c"));
-        assert_ne!(app.tool, Tool::Cut, "C armed the cut in Paint");
-        app.alt = true;
-        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
-        assert!(!app.parting_cut(), "Alt parts in Sculpt");
-        update(&mut app, Message::WorkspaceChosen(Workspace::Print));
-        app.alt = false;
-        assert!(app.parting_cut(), "a cut in Print does not part");
+        for (workspace, armed) in [
+            (Workspace::Sculpt, Some(Tool::Cut)),
+            (Workspace::Transform, Some(Tool::Part)),
+            (Workspace::Paint, None),
+            (Workspace::Print, None),
+        ] {
+            for alt in [false, true] {
+                let mut app = self::app();
+                update(&mut app, Message::WorkspaceChosen(workspace));
+                let before = app.tool;
+                app.alt = alt;
+                update(&mut app, key("c"));
+                match armed {
+                    Some(tool) => assert_eq!(app.tool, tool, "C in {workspace:?}, Alt {alt}"),
+                    None => assert_eq!(app.tool, before, "C took something up in {workspace:?}"),
+                }
+                assert!(workspace.holds(app.tool), "C in {workspace:?} left {:?}", app.tool);
+            }
+        }
         // And in Print a drag never strokes: what is lit is Print's.
+        let mut app = self::app();
+        update(&mut app, Message::WorkspaceChosen(Workspace::Print));
         assert!(Workspace::Print.tools().contains(&app.rail_lit()));
     }
 
-    /// Print opens with the cut, and comes back to it: measuring put down
-    /// leaves the cut in hand, not measuring again. Found by the
-    /// maintainer on 2026-11-27: "Measure seems to be stuck on all the time
-    /// in print mode".
+    /// Print opens with nothing in hand, and comes back to it: measuring
+    /// put down, by its button or by Escape, leaves nothing in hand, not
+    /// measuring again. Found by the maintainer on 2026-11-27: "Measure
+    /// seems to be stuck on all the time in print mode".
+    ///
+    /// It meant until issue 270, piece 3c, that Print opened with the cut
+    /// and came back to it. Print cuts nothing now; the rule it held, that
+    /// Measure does not stick, is the same.
     #[test]
-    fn print_opens_with_the_cut_and_measuring_put_down_leaves_it() {
+    fn print_opens_with_nothing_in_hand_and_measuring_put_down_leaves_it() {
+        let escape = Message::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+            modifiers: iced::keyboard::Modifiers::default(),
+        };
         let mut app = app();
         update(&mut app, Message::WorkspaceChosen(Workspace::Print));
-        assert_eq!(app.rail_lit(), Rail::Cut, "Print did not open with the cut");
+        assert_eq!(app.tool, Tool::Look, "Print did not open with nothing in hand");
+        assert!(!app.measure.armed, "Print opened measuring");
+        assert_eq!(Workspace::Print.rail(), &[Rail::Measure]);
         update(&mut app, Message::RailChosen(Rail::Measure));
         assert!(app.measure.armed, "Measure did not arm");
+        assert_eq!(app.rail_lit(), Rail::Measure, "Measure pressed did not light");
         update(&mut app, Message::RailChosen(Rail::Measure));
         assert!(!app.measure.armed, "Measure pressed again stayed on");
-        assert_eq!(app.rail_lit(), Rail::Cut, "measuring put down left {:?}", app.rail_lit());
+        assert_eq!(app.tool, Tool::Look, "measuring put down left {:?} in hand", app.tool);
+        assert_ne!(app.rail_lit(), Rail::Measure, "Measure stuck");
+        update(&mut app, Message::RailChosen(Rail::Measure));
+        update(&mut app, escape);
+        assert!(!app.measure.armed, "Escape left Measure on");
+        assert_eq!(app.tool, Tool::Look, "Escape left {:?} in hand", app.tool);
     }
 
     /// The keys 1 to 8 pick from the open workspace's library: the

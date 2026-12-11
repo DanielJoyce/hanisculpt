@@ -346,6 +346,14 @@ impl Hani {
                 self.drag = None;
             }
             super::DragKind::Sizing => self.drag = None,
+            // A line of the cut or of Part half drawn is dropped, not made:
+            // nothing is cut, and the path drawn goes from the screen (issue
+            // 270, piece 3c). A ring being dragged is dropped with the ring
+            // (`Hani::drop_the_ring`).
+            super::DragKind::Cutting => {
+                self.cut_path.clear();
+                self.drag = None;
+            }
             _ => {}
         }
     }

@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Part (issue 270, piece 3c): Transform's tool that parts a body, and
+//! never takes any of it away.
+//!
+//! Until this piece the cut did two jobs, told apart by the workspace it
+//! was in and by Alt: in Sculpt it carved, or proposed a ring; in Print it
+//! parted along a line, with keys. Each job has one home now:
+//!
+//! - **Cut**, Sculpt's ([`super::Tool::Cut`]): the line, curve or loop that
+//!   takes material away, Ctrl to mask. It never parts, and never reads a
+//!   drag as a ring.
+//! - **Part**, Transform's ([`super::Tool::Part`]), here: the ring
+//!   (`app/ring_cut.rs`), with *Split in two*, *Part with pegs*, its
+//!   handles, *See-through*, the bend and *Flat*; or a straight line that
+//!   parts the body in two with keys where the cut is wide enough
+//!   (`Hani::part_along`). C arms it in Transform, through
+//!   [`super::Workspace::key_in`].
+//!
+//! Which a drag does is read from the tool in hand alone: `parting_cut()`,
+//! which asked the workspace and Alt, is gone, and so is its Alt arm,
+//! which no road reached once Print's rail was Measure alone. The
+//! workspace is asked once, by [`super::Workspace::holds`], when a tool is
+//! taken up: Cut only in Sculpt, Part only in Transform.
+//!
+//! On the Tool tab, while Part is in hand, **PART** holds what the bar over
+//! the view holds, built by the same function (`Hani::ring_cut_controls`),
+//! and **PARTING KEY** the key a parting uses, with the fit test: what was
+//! PARTING KEYS on Print's Export tab. Its numbers, which keep a draft,
+//! are here alone and not on the bar (issue 348).
+
+use iced::widget::{button, column, pick_list, text};
+use iced::{Element, Length};
+
+use super::folds::Panel;
+use super::{Hani, Tool};
+use crate::message::{KeySetting, Message, PanelSection};
+use crate::theme;
+
+impl Hani {
+    /// PART and PARTING KEY, while Part is in hand, and nothing otherwise.
+    pub(super) fn part_sections(&self) -> Vec<Panel<'_>> {
+        if self.tool != Tool::Part {
+            return Vec::new();
+        }
+        vec![
+            self.section_of(PanelSection::Part, theme::S2, || self.ring_cut_controls(false)),
+            self.section(PanelSection::PartingKey, || self.parting_keys()),
+        ]
+    }
+
+    /// Part put down once it has parted, one shot as the cut is: the
+    /// gizmo is lit again in its place, which `update_once` arms on the
+    /// active body after the message, writing nothing on the status line.
+    /// Put down to the brush instead, as the cut is, the workspace took
+    /// the gizmo up again by its rail button (`keep_to_the_mode`), and its
+    /// hint was written over what the parting said: issue 327's fault, as
+    /// a parting in Print met it.
+    pub(super) fn put_part_down(&mut self) {
+        self.tool = Tool::Transform;
+    }
+
+    /// What the status line says when Part is taken up, by the way it
+    /// reads a drag.
+    pub(super) fn part_armed_status(&self) -> &'static str {
+        if self.rings() {
+            "part armed: drag a ring round the part, then Split in two or Part with pegs"
+        } else {
+            "part armed: drag a straight line across the body to part it in two"
+        }
+    }
+
+    /// The key a parting uses: a property of the print, for the clearance
+    /// is the printer's and a pin or a magnet is a decision about how the
+    /// printed parts go together. Its heading's hover line says how a
+    /// parting is made (`app/help.rs`). Moved from Print's Export tab.
+    fn parting_keys(&self) -> Element<'_, Message> {
+        let key = self.key_spec;
+        column![
+            pick_list(hani_core::part::KeyKind::ALL, Some(key.kind), |kind| {
+                Message::KeySettingChanged(KeySetting::Kind(kind))
+            })
+            .text_size(theme::LABEL_SIZE)
+            .width(Length::Fill),
+            crate::ui::segmented_tips(
+                hani_core::part::KeyShape::ALL.map(|shape| (
+                    shape,
+                    shape.label(),
+                    super::tips::key_shape(shape)
+                )),
+                key.shape,
+                |shape| Message::KeySettingChanged(KeySetting::Shape(shape)),
+            ),
+            crate::ui::number(
+                &self.drafts,
+                "key.radius",
+                "Radius",
+                key.radius_mm,
+                0.5..=6.0,
+                |mm| { Message::KeySettingChanged(KeySetting::Radius(mm)) }
+            )
+            .step(0.1)
+            .shown(format!("{:.1} mm", key.radius_mm)),
+            crate::ui::number(&self.drafts, "key.depth", "Depth", key.depth_mm, 0.5..=8.0, |mm| {
+                Message::KeySettingChanged(KeySetting::Depth(mm))
+            })
+            .step(0.1)
+            .shown(format!("{:.1} mm", key.depth_mm)),
+            // The one that belongs to the machine. About 0.2 for filament and
+            // under 0.1 for resin; a test print is the only real answer.
+            crate::ui::number(
+                &self.drafts,
+                "key.clearance",
+                "Clearance a side",
+                key.clearance_mm,
+                0.0..=0.6,
+                |mm| { Message::KeySettingChanged(KeySetting::Clearance(mm)) }
+            )
+            .step(0.05)
+            .shown(format!("{:.2} mm", key.clearance_mm)),
+            // The real answer: a plate of sockets at six clearances and a
+            // peg, to print and try. See `app/fit_test.rs`.
+            crate::ui::tip(
+                button(text("Print a fit test\u{2026}").size(theme::LABEL_SIZE))
+                    .style(theme::tool_button)
+                    .on_press(Message::FitTestRequested),
+                "Export a plate of sockets at six clearances and a peg to try them",
+            ),
+        ]
+        .spacing(theme::S1)
+        .into()
+    }
+}
+
+#[cfg(test)]
+mod tests;
