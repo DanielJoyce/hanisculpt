@@ -17,7 +17,10 @@ use iced::Vector;
 fn a_line_under_way(app: &mut Hani) {
     let middle_y = SIZE.y / 2.0;
     press(app, Vector::new(SIZE.x * 0.1, middle_y));
-    app.on_pointer(PointerEvent::Moved { position: Vector::new(SIZE.x * 0.9, middle_y), size: SIZE });
+    app.on_pointer(PointerEvent::Moved {
+        position: Vector::new(SIZE.x * 0.9, middle_y),
+        size: SIZE,
+    });
     assert!(app.drag.is_some(), "the line was not under way");
     assert!(!app.cut_path.is_empty(), "the line has no points");
 }
@@ -38,7 +41,9 @@ fn a_change_of_workspace_drops_a_line_under_way() {
         assert_eq!(app.tool, Tool::Cut);
     };
     let part = |app: &mut Hani| take_up_part_with_a_line(app);
-    let roads: [(&str, &dyn Fn(&mut Hani), [Workspace; 3]); 2] = [
+    /// A name, how the tool is taken up, and the workspaces to change to.
+    type Road<'a> = (&'a str, &'a dyn Fn(&mut Hani), [Workspace; 3]);
+    let roads: [Road; 2] = [
         ("Sculpt's cut", &sculpt, [Workspace::Transform, Workspace::Paint, Workspace::Print]),
         ("Part's line", &part, [Workspace::Sculpt, Workspace::Paint, Workspace::Print]),
     ];
@@ -226,11 +231,18 @@ fn part_s_line_once_parted_lights_the_gizmo_and_keeps_its_word() {
             size: SIZE,
         },
     );
-    pointer(&mut app, PointerEvent::Moved { position: Vector::new(SIZE.x * 0.9, middle_y), size: SIZE });
+    pointer(
+        &mut app,
+        PointerEvent::Moved { position: Vector::new(SIZE.x * 0.9, middle_y), size: SIZE },
+    );
     pointer(&mut app, PointerEvent::Released { button: crate::message::PointerButton::Left });
 
     assert_eq!(app.doc.body_count(), 2, "the line did not part the body");
     assert_eq!(app.tool, Tool::Transform, "Part was not put down to the gizmo");
     assert!(app.gizmo.is_some(), "the gizmo was not armed again on a half");
-    assert!(app.status.starts_with("parted "), "the parting's word was written over: {}", app.status);
+    assert!(
+        app.status.starts_with("parted "),
+        "the parting's word was written over: {}",
+        app.status
+    );
 }

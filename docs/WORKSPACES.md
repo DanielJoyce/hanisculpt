@@ -1201,8 +1201,9 @@ a line with keys. Each job has one tool now.
   workspace to its own tools (`keep_to_the_mode`) needs no exception.
 - **The workspace is asked once**, when a tool is taken up
   (`Workspace::holds`): Cut only in Sculpt, Part only in Transform,
-  nothing in hand only in Print, whatever sends for it (a key, a menu, a
-  tablet button, the memory of a workspace). `parting_cut()`, which asked
+  nothing in hand only in Print, whatever sends for it (a key, the rail,
+  the tool menu under the pointer). A workspace's memory brings back only
+  a rail button of its own. `parting_cut()`, which asked
   the workspace and Alt at the release, is gone with its Alt arm; the
   tool in hand says what a drag does.
 - **The way, Ring or Line, is Part's alone.** `RingMessage::Way` is taken

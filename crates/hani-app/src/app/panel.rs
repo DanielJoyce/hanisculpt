@@ -27,8 +27,7 @@ use glam::Vec2;
 use crate::app::{MaskCard, Tool};
 use crate::icon;
 use crate::message::{
-    ConfirmChoice, ExportDetail, ExportFormat, MaskGenerator, Message, PanelSection,
-    TopMenu,
+    ConfirmChoice, ExportDetail, ExportFormat, MaskGenerator, Message, PanelSection, TopMenu,
 };
 use crate::spacemouse::{self, ButtonAction};
 use crate::tablet::Diagnosis;

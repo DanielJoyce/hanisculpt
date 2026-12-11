@@ -203,5 +203,4 @@ impl Hani {
         (self.tool == Tool::Mask)
             .then(|| self.section_of(PanelSection::Mask, theme::S1, || self.mask_controls(false)))
     }
-
 }
