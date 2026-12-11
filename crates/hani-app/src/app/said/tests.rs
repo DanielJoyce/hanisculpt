@@ -252,8 +252,8 @@ fn settle(app: &mut Hani) {
     panic!("the smoothing did not come in");
 }
 
-/// The same words said by two releases in a row are seen both times: the
-/// press between them brought the prompt back.
+/// The same words said by two releases in a row, or by two presses, are
+/// seen both times: the press between them brought the prompt back.
 #[test]
 fn the_same_words_said_again_are_seen_again() {
     let mut app = app();
@@ -269,6 +269,19 @@ fn the_same_words_said_again_are_seen_again() {
     release(&mut app);
     assert_eq!(app.status, DRAG_FURTHER);
     assert_eq!(shown(&app), DRAG_FURTHER, "said again and not seen");
+
+    // Said again by the press itself, over the same words: measuring's
+    // click off the model, twice.
+    let mut app = self::app();
+    update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
+    let off = Vector::new(30.0, 30.0);
+    for click_at in 0..2 {
+        move_to(&mut app, off);
+        press(&mut app, off);
+        assert_eq!(app.status, "measure: that is not on the model", "click {click_at}");
+        assert_eq!(shown(&app), app.status, "click {click_at}: said again and not seen");
+        release(&mut app);
+    }
 }
 
 /// An OpenEXR vector map of `size` square, its height at each pixel from
