@@ -73,6 +73,10 @@ pub(super) struct TouchState {
     /// How far a drybrush goes before it runs out, in millimetres. Zero for
     /// one that never does.
     pub load_mm: LoadMm,
+    /// The streak the bristle marks' box was unticked at, which it brings
+    /// back when it is ticked again; the drybrush's default until it is
+    /// first unticked. In memory only, as the rest of the touch is.
+    marks_streak: f32,
     /// How many strokes have begun, which is where each one's seed comes
     /// from: a second stroke has to leave a different speckle from the
     /// first, and the same one every time the same session is replayed.
@@ -102,6 +106,7 @@ impl Default for TouchState {
             fill_stops_at_edges: true,
             fill_sharpness: 0.3,
             load_mm: LoadMm(DEFAULT_LOAD_MM),
+            marks_streak: Drybrush::default().streak,
             strokes: 0,
             origin: Vec3::ZERO,
             seed: 0,
@@ -116,7 +121,21 @@ impl TouchState {
     pub(super) fn set(&mut self, setting: TouchSetting) {
         match setting {
             TouchSetting::DryCatch(value) => self.dry.catch = clamped(value, CATCH_RANGE),
+            // The slider keeps nothing for the box: a drag sends every
+            // value it passes, and the last above nothing on the way down
+            // is a sliver (found in review of pull request 337).
             TouchSetting::DryStreak(value) => self.dry.streak = clamped(value, STREAK_RANGE),
+            TouchSetting::DryMarks(false) => {
+                if self.dry.streak > 0.0 {
+                    self.marks_streak = self.dry.streak;
+                }
+                self.dry.streak = 0.0;
+            }
+            TouchSetting::DryMarks(true) => {
+                if self.dry.streak == 0.0 {
+                    self.dry.streak = self.marks_streak;
+                }
+            }
             TouchSetting::DryBristle(mm) => self.dry.bristle_mm = clamped(mm, BRISTLE_RANGE),
             TouchSetting::DryLoad(mm) => self.load_mm = LoadMm(clamped(mm, LOAD_RANGE)),
             TouchSetting::SpongeDensity(value) => {
@@ -538,16 +557,11 @@ impl Hani {
                     // Bristle marks off is no streaks at all: asked for by the
                     // maintainer on 2026-11-27, "You should be able to turn off
                     // the sponge and drybrush speckles/bristles/etc entirely".
+                    // On again is the streak it had (issue 269, item 8).
                     .push(
                         checkbox(dry.streak > 0.0)
                             .label("bristle marks")
-                            .on_toggle(move |on| {
-                                changed(TouchSetting::DryStreak(if on {
-                                    hani_core::paint::touch::Drybrush::default().streak
-                                } else {
-                                    0.0
-                                }))
-                            })
+                            .on_toggle(move |on| changed(TouchSetting::DryMarks(on)))
                             .text_size(theme::LABEL_SIZE),
                     );
                 if dry.streak > 0.0 {
@@ -784,6 +798,79 @@ mod tests {
         assert!(!app.unsaved, "a view toggle dirtied the document");
         update(&mut app, Message::FlatPaintToggled);
         assert!(!app.shared.paint_view().flat);
+    }
+
+    /// The bristle marks' box, ticked again, brings back the streak the
+    /// drybrush had, and not the default: after a paint is taken up from
+    /// the rack and the touch changed in between, across Paint, Sculpt and
+    /// Paint again, and after the slider was dragged down to nothing. It
+    /// brought back 0.5 whatever the streak had been (issue 269, item 8).
+    #[test]
+    fn bristle_marks_ticked_again_bring_back_the_streak() {
+        use crate::message::{RackMessage, Workspace};
+        let mut app = app();
+        let set = |app: &mut Hani, setting| update(app, Message::PaintTouchChanged(setting));
+        update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+        update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
+        set(&mut app, TouchSetting::DryStreak(0.8));
+        assert_ne!(0.8, Drybrush::default().streak, "the default would pass for the streak");
+
+        set(&mut app, TouchSetting::DryMarks(false));
+        assert_eq!(app.touch.dry.streak, 0.0, "the box off left bristle marks");
+        set(&mut app, TouchSetting::DryMarks(true));
+        assert_eq!(app.touch.dry.streak, 0.8, "the box on again lost the streak");
+
+        // Off, then another paint taken up and another touch, then on.
+        set(&mut app, TouchSetting::DryMarks(false));
+        update(&mut app, Message::Rack(RackMessage::Picked(1)));
+        update(&mut app, Message::PaintTouchChosen(PaintTouch::Sponge));
+        update(&mut app, Message::PaintTouchChosen(PaintTouch::Drybrush));
+        set(&mut app, TouchSetting::DryMarks(true));
+        assert_eq!(app.touch.dry.streak, 0.8, "a paint or a touch in between lost the streak");
+
+        // The touch is the application's and not a bench's: it is not put
+        // away with the paint brush when Sculpt is opened, and is as it was
+        // when Paint is opened again, the box on or off.
+        for on in [true, false] {
+            set(&mut app, TouchSetting::DryMarks(on));
+            update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+            update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+            assert_eq!(app.touch.dry.streak, if on { 0.8 } else { 0.0 }, "box {on}");
+            set(&mut app, TouchSetting::DryMarks(true));
+            assert_eq!(app.touch.dry.streak, 0.8, "Sculpt and back lost the streak");
+        }
+
+        // A drag of the slider sends every value it passes, and none is
+        // kept for the box: dragged up and then down to nothing, the box
+        // ticked brings back the streak it was last unticked at, and not
+        // the sliver the drag passed last (found in review of pull request
+        // 337, where it gave 0.03).
+        for value in [0.9, 0.62, 0.41, 0.17, 0.03, 0.0] {
+            set(&mut app, TouchSetting::DryStreak(value));
+        }
+        set(&mut app, TouchSetting::DryMarks(true));
+        assert_eq!(app.touch.dry.streak, 0.8, "a drag to nothing set what the box brings back");
+
+        // Never unticked, the box brings back the drybrush's default.
+        let mut fresh = self::app();
+        update(&mut fresh, Message::WorkspaceChosen(Workspace::Paint));
+        update(&mut fresh, Message::PaintTouchChosen(PaintTouch::Drybrush));
+        for value in [0.8, 0.62, 0.41, 0.17, 0.03, 0.0] {
+            set(&mut fresh, TouchSetting::DryStreak(value));
+        }
+        set(&mut fresh, TouchSetting::DryMarks(true));
+        assert_eq!(fresh.touch.dry.streak, Drybrush::default().streak, "never unticked");
+
+        // Ticked while it is on, it leaves the streak alone; unticked, it
+        // keeps the streak as clamped.
+        set(&mut app, TouchSetting::DryStreak(0.3));
+        set(&mut app, TouchSetting::DryMarks(true));
+        assert_eq!(app.touch.dry.streak, 0.3, "the box on, ticked, moved the streak");
+        set(&mut app, TouchSetting::DryStreak(7.0));
+        set(&mut app, TouchSetting::DryMarks(false));
+        set(&mut app, TouchSetting::DryMarks(true));
+        assert_eq!(app.touch.dry.streak, *STREAK_RANGE.end());
+        drop(app.touch_picker(true));
     }
 
     /// Each setting goes to its own field, clamped to its slider.

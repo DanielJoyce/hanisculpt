@@ -583,7 +583,7 @@ true of it too, and what it adds is this.
   is seen pooling and a metal shining, and a varnish on a slate ball
   varnished with it. *New paint* and *Edit* open the paint designer: a
   name, a kind (and for a metallic, *Chrome*), the colour by hex or three
-  channels or from a filament, and a rack paint mixed in; a varnish has
+  channels, and a rack paint mixed in; a varnish has
   its finish in place of a colour. What each kind does is on the kind
   list's hover line and in the help page *Paints*. The keys 1 to 8 pick
   the rack's first eight. Choosing a paint chooses how it goes on (a wash
