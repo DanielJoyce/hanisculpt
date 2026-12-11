@@ -201,30 +201,34 @@ fn moved(at: Vec2) -> Message {
 /// sizes. With a brush in hand the same drag moves the strength.
 #[test]
 fn the_u_drag_does_nothing_over_a_part() {
-    let drag = |app: &mut Hani, what: SizingTarget| {
+    // Whether the key took the pointer, as well as what the drag moved: a
+    // sizing under way owns the pointer, so a press with U held would size
+    // and not set the part down (`DragKind::Sizing`).
+    let drag = |app: &mut Hani, what: SizingTarget| -> bool {
         update(app, moved(MIDDLE));
         update(app, Message::SizingStarted(what));
+        let owned = app.sizing.is_some();
         for step in 1..=10 {
             let at = MIDDLE + Vec2::new(step as f32 * 12.0, 0.0);
             update(app, moved(at));
         }
         update(app, Message::SizingEnded);
+        owned
     };
     let mut app = app();
     update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
     update(&mut app, Message::LibraryKey(0));
     let strength = app.brush.strength;
-    drag(&mut app, SizingTarget::Strength);
+    assert!(drag(&mut app, SizingTarget::Strength), "U did not take the pointer over a brush");
     assert_ne!(app.brush.strength, strength, "the U drag did not move a brush's strength");
 
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))));
     assert!(app.holding_a_part());
     let strength = app.brush.strength;
-    drag(&mut app, SizingTarget::Strength);
+    assert!(!drag(&mut app, SizingTarget::Strength), "U took the pointer over a part");
     assert_eq!(app.brush.strength, strength, "the U drag moved a part's strength");
-    assert!(app.sizing.is_none());
     let radius = app.brush.radius;
-    drag(&mut app, SizingTarget::Radius);
+    assert!(drag(&mut app, SizingTarget::Radius), "S did not take the pointer over a part");
     assert_ne!(app.brush.radius, radius, "the S drag did not size the part");
 
     // In Transform, with Place in hand, the same.
@@ -248,9 +252,17 @@ fn a_part_taken_up_under_the_u_drag_is_not_weighed() {
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))));
     assert!(app.holding_a_part());
     let strength = app.brush.strength;
-    for step in 1..=10 {
+    // Out to the left and then to the right, the strength looked at after
+    // each move. A move is kept until the next frame or the next message
+    // (`Hani::pointer_in`), so each is followed by a frame, as on screen.
+    // Without the frames no move was taken in, the cursor stayed where the
+    // drag began, and this passed with its guard taken out.
+    for step in (-10..=0).rev().chain(1..=10) {
         let at = MIDDLE + Vec2::new(step as f32 * 12.0, 0.0);
         update(&mut app, moved(at));
+        update(&mut app, Message::Frame);
+        assert_eq!(app.cursor, Some(at), "the move was not taken in");
+        assert!(app.sizing.is_some(), "the U drag ended");
+        assert_eq!(app.brush.strength, strength, "the drag moved a part's strength, at {step}");
     }
-    assert_eq!(app.brush.strength, strength, "the drag moved a part's strength");
 }

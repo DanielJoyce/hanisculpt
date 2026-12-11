@@ -1115,16 +1115,17 @@ the chosen one a dimmed accent (`crate::ui::segmented_greyed`,
 `theme::tool_button_lit_greyed`), since the lit style drawn without a
 press looks live. The pattern stays live, as it did.
 
-Not done: the gizmo's snap has no control of its own (a ticket for the
-lead, if one is wanted). The Space card in Transform with the gizmo in
+Not done: the gizmo's snap has no control of its own. The Space card in Transform with the gizmo in
 hand still offers a radius and a pattern that the gizmo does not read.
 `BrushStrengthChanged` and `FalloffChanged` are still taken with a part
 in hand: no control sends them, and the tests of pull request 331 that
 send them say so. No test presses a greyed control: there is no
 renderer for an `Element` in the tests (issue 345), so the tests hold
-the builder's flag (`Number::is_greyed`), the predicate that chooses the
-greyed shapes (`Hani::weight_greyed`) and the bar's and the card's
-contents (`Hani::context_bar_items`, `Hani::card_weighs`).
+Strength's flag (`Number::is_greyed`), what the bar lays out
+(`Hani::context_bar_items`), and the two predicates the falloff's shapes
+and the Space card follow (`Hani::weight_greyed`, `Hani::card_weighs`).
+That the shapes and the card follow them rests on reading the code: with
+either use taken out, no test fails.
 
 Tests: `each_of_add_s_controls_has_one_home` takes up each sort of part
 (a shape, a cable, a hung cable, a map, a map changed, a copy of a body,
