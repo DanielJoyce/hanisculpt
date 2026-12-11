@@ -628,7 +628,7 @@ fn a_map_that_lowers_and_raises_is_sent_further() {
     for inverted in [false, true] {
         let mut app = app();
         update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
-        choose(&mut app, Insert::Map(MapOf::Named(name.clone())));
+        choose(&mut app, Insert::Map(MapOf::Named(name)));
         let bodies = app.doc.body_count();
         let keys = PointerEvent::Modifiers { shift: false, control: inverted, alt: false };
         update(&mut app, Message::Pointer(keys));
