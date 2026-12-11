@@ -396,7 +396,7 @@ mode. Decided in conversation on 2026-11-25:
 | Mode | Rail | Palette and library | Settings |
 |---|---|---|---|
 | Sculpt | Brush, Move, Mask, Cut, Measure | Sculpt, Lines and stamps, Add (baked in), the user's own | BRUSH, STROKE, PATTERN, FORM, WORKBENCH, DETAIL; with a shape in hand, ADD and DETAIL |
-| Transform | Gizmo, Place, Measure | Parts: the Add group, a copy of a body, maps taken in | ADD, DETAIL |
+| Transform | Gizmo, Place, Measure | Parts: the Add group, a copy of a body, maps taken in, and the user's own that add (since 2026-12-10, issue 267) | ADD, DETAIL |
 | Paint | Mask, Measure | The paint: modes, touches, colour, filaments | BRUSH, STROKE, FILAMENT |
 | Print | Cut, Measure | Export, parting keys, fit test | DETAIL, FILAMENT |
 
