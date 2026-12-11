@@ -203,3 +203,34 @@ fn part_s_panels_come_and_go_with_part() {
     update(&mut app, Message::RailChosen(crate::message::Rail::Transform));
     assert!(!sections(&app).contains(&PanelSection::PartingKey), "PARTING KEY stayed");
 }
+
+/// Part's line, once it has parted, is put down to the gizmo, and the
+/// status line keeps what the parting said. Driven by messages, so that
+/// what `update` does after the release (`keep_to_the_mode` and the
+/// gizmo armed again) runs as it does on a screen. Put down to the brush,
+/// as the cut is, Transform took the gizmo up again by its rail button and
+/// its hint was written over "parted ...": issue 327's fault, met here as
+/// it was by the ring's *Part with pegs*
+/// (`part_with_pegs_keys_the_arm_to_the_body`).
+#[test]
+fn part_s_line_once_parted_lights_the_gizmo_and_keeps_its_word() {
+    let mut app = app();
+    take_up_part_with_a_line(&mut app);
+    let middle_y = SIZE.y / 2.0;
+    let pointer = |app: &mut Hani, event: PointerEvent| update(app, Message::Pointer(event));
+    pointer(
+        &mut app,
+        PointerEvent::Pressed {
+            button: crate::message::PointerButton::Left,
+            position: Vector::new(SIZE.x * 0.1, middle_y),
+            size: SIZE,
+        },
+    );
+    pointer(&mut app, PointerEvent::Moved { position: Vector::new(SIZE.x * 0.9, middle_y), size: SIZE });
+    pointer(&mut app, PointerEvent::Released { button: crate::message::PointerButton::Left });
+
+    assert_eq!(app.doc.body_count(), 2, "the line did not part the body");
+    assert_eq!(app.tool, Tool::Transform, "Part was not put down to the gizmo");
+    assert!(app.gizmo.is_some(), "the gizmo was not armed again on a half");
+    assert!(app.status.starts_with("parted "), "the parting's word was written over: {}", app.status);
+}
