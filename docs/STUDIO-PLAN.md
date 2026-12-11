@@ -981,10 +981,24 @@ working size changed and a mesh taken in; the strength a kind was last
 used at; Revolve; and a property test that walks any of the four
 workspaces with any change of the brush between, and holds each bench to
 the brush it was left with as the application's own `Held` reads it and
-as the test reads it field by field (its seeds are committed).
+as the test reads it field by field (its seeds are committed). The
+second round added: the review's Place road (Rivets, Crease and Clay
+with the tip, the whole brush and its name); Sculpt finding the brush
+under Transform's part; Transform left with Place in hand; the stamp
+taken up over a part; the round, the stamp's height and the strength
+under the mask each by the road it could be lost on; Paint's first
+brush, and a mesh taken in before Paint is first opened; and in the
+property test a step for every field of `Held`, a part put down, and
+after every step the assertion that a part and a stamp are never in
+hand at once.
 
-Each mend was taken out by hand and the tests run again; each took at
-least one test down: the brush taken back before the rail (the strength
+Each mend was taken out by hand and the tests run again. In the first
+round each took at least one test down, but the review found two that
+did not, the round and the stamp's height, because no test changed
+them, and the strength fell to the property test alone; with the second
+round's tests each of the three takes down the named test and the
+property test, and the round the stamp over a part as well. The first
+round's took down: the brush taken back before the rail (the strength
 a kind was last used at, lost to the palette's first brush); taken back
 after it (three, the property test among them); the change-over between
 the benches (twenty-four); Revolve; the open stroke (both); Sculpt's part
@@ -994,7 +1008,15 @@ with the finer lattice); no part under the paint brush (two); the falloff
 and the lead (four); the kept brush it was taken up as (six); the
 picture and the tip (twelve); Stamp (two); the strength (the property
 test); and the kept sizes scaled on a resize and set on an import (one
-each).
+each). The second round's: the brush held under a part (the Place road,
+Sculpt under Transform's part and the property test);
+given back (the Place road, Transform left with Place and the property
+test); a brush taken back going under the part (Transform
+left with Place and the property test); the brush under
+kept on the way out (Sculpt under Transform's part, a picture test and
+the property test); the stamp and amounts giving the brush back first
+(the stamp over a part); Paint's first brush made from the shaping
+brush (four, the property test among them).
 
 Not done:
 

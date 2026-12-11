@@ -12,16 +12,16 @@
 //! issue 315).
 
 use hani_core::brush::alpha::{Alpha, BuiltIn};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use hani_core::brush::compound::Actions;
 use hani_core::{BrushKind, FalloffCurve};
 use proptest::prelude::*;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
+use super::super::picture_in_hand::Bench;
 use super::super::row_tests::{
     CENTRE, app, digest, drag, line, moved, pressed, released, set, update,
 };
 use super::super::{Hani, Insert, MapName, Tool};
-use super::super::picture_in_hand::Bench;
 use crate::message::{
     AddMessage, KeepMessage, Message, Rail, RevolveMessage, StudioMessage, Workspace,
 };
@@ -864,7 +864,8 @@ fn the_round_the_stamps_height_and_the_strength_under_the_mask_come_back() {
     ];
     for (name, change) in changes {
         // Each bench's own: changed on one, the other's is as it was left.
-        for (on, other) in [(Workspace::Sculpt, Workspace::Paint), (Workspace::Paint, Workspace::Sculpt)]
+        for (on, other) in
+            [(Workspace::Sculpt, Workspace::Paint), (Workspace::Paint, Workspace::Sculpt)]
         {
             let mut app = app();
             choose(&mut app, "Clay");

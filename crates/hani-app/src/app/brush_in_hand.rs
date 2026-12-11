@@ -249,11 +249,9 @@ impl Hani {
     /// under it alike: a cable is as thick as the brush.
     pub(super) fn brush_under(&self) -> Held {
         match &self.studio.under_part {
-            Some(under) if self.inserting() => Held {
-                radius: self.brush.radius,
-                from: self.kept_as.from.clone(),
-                ..under.clone()
-            },
+            Some(under) if self.inserting() => {
+                Held { radius: self.brush.radius, from: self.kept_as.from.clone(), ..under.clone() }
+            }
             _ => self.brush_held(),
         }
     }
