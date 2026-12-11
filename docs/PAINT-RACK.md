@@ -2428,7 +2428,11 @@ found these, each put right on the same branch:
   A paint's kind and finish are set in the paint designer.
 - **P** brings up, at the pointer, the rack in hand's swatches, the
   touches and the brush sizes.
-- **Paint's Tool tab**: BRUSH, with the size presets; STROKE; SYMMETRY.
+- **Paint's Tool tab**: *Save*, *Save as new...* and *Revert* for any
+  tool but the mask, *Save* and *Revert* greyed until the brush has
+  changed; SIZE, with the size presets; FALLOFF; STROKE;
+  SYMMETRY; PATTERN, which stencils what the brush lays, but for the
+  Airbrush, a Fill and a decal; and MASK while the mask is in hand.
 - **Paint's Layers tab**, where the other modes have Model: the layers
   panel of section 1, LAYERS, and COATS.
 - **The Scene tab**, as in every mode: LIGHTING, UNPAINTED MATERIAL,

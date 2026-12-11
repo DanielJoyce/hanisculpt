@@ -87,6 +87,8 @@ mod facing;
 // The dock's Model and Scene tabs (issue 270, piece 2).
 mod model_tab;
 mod scene_tab;
+// The dock's Tool tab in Sculpt, Transform and Paint (issue 270, piece 3a).
+mod tool_tab;
 // Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
 mod smooth_body;
 // Reference pictures and the floor. See `app/references.rs`.

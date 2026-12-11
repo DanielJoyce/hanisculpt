@@ -139,8 +139,6 @@ pub(super) struct StudioState {
     pub round: bool,
     /// How much of the middle of the stroke is flat.
     pub plateau: f32,
-    /// Whether the panel shows what the brush is made of.
-    pub open: bool,
     /// The picture in hand is laid across the tip of the brush. The open
     /// workspace's own, as the picture is: see `app/picture_in_hand.rs`.
     pub tip_on: bool,
@@ -216,7 +214,6 @@ impl Default for StudioState {
             custom: None,
             round: false,
             plateau: 0.0,
-            open: false,
             tip_on: false,
             popup: None,
             build_up: true,
@@ -333,7 +330,6 @@ impl StudioState {
         match message {
             StudioMessage::RoundChosen => self.round = true,
             StudioMessage::PlateauChanged(share) => self.plateau = clamped(share, PLATEAU_RANGE),
-            StudioMessage::SettingsShown(shown) => self.open = shown,
             StudioMessage::BuildUpToggled(on) => self.build_up = on,
             StudioMessage::DabsChanged(widths) => {
                 // Not a number is not more than nothing, and is a line.
@@ -1163,7 +1159,7 @@ impl Hani {
     ///
     /// Each signed amount is named by what its plus side does, and the
     /// field shows the sign: a push of +0.30 pushes out, of -0.30 in.
-    fn amounts_panel(&self, actions: Actions) -> Element<'_, Message> {
+    pub(super) fn amounts_panel(&self, actions: Actions) -> Element<'_, Message> {
         let amount = |key: &'static str,
                       label: &'static str,
                       range: std::ops::RangeInclusive<f32>,
@@ -1649,68 +1645,69 @@ impl Hani {
             .into()
     }
 
-    /// What the brush in hand is made of: under the classic brush's size
-    /// and strength, in the BRUSH section.
-    pub(super) fn studio_panel(&self) -> Element<'_, Message> {
+    /// What the brush in hand is made of, while what it is made of is its
+    /// own to change: a brush on the field (`Hani::field_brush`) that is
+    /// not pressing a stamp. EFFECT, TIP and the half of STROKE that says
+    /// how a stroke builds are drawn only then, as BRUSH drew them until
+    /// issue 270, piece 3a split it. See `app/tool_tab.rs`.
+    pub(super) fn made_of_in_hand(&self) -> Option<Actions> {
+        if !self.field_brush() || self.stamping() {
+            return None;
+        }
+        self.studio.custom.or_else(|| Actions::of(self.brush.kind))
+    }
+
+    /// TIP: a picture across the tip, the one in hand, which is the one the
+    /// stamp presses; and while it is across, which picture.
+    pub(super) fn tip_controls(&self) -> Element<'_, Message> {
         let changed = |message: StudioMessage| Message::Studio(message);
-        // What the brush is made of, for a brush on the field: put away
-        // until it is asked for, because most strokes are made with a
-        // brush as it came.
-        let made_of = self.studio.custom.or_else(|| Actions::of(self.brush.kind));
-        let mut settings = column![].spacing(theme::S2);
-        if let Some(actions) = made_of.filter(|_| !self.stamping()) {
-            // A picture across the tip: the one in hand, which is the one
-            // the stamp presses.
-            let tipped = self.studio.tip_on;
-            settings = settings.push(crate::ui::tip(
-                crate::ui::toggle(
-                    "Picture across the tip",
-                    tipped,
-                    changed(StudioMessage::TipToggled(!tipped)),
-                ),
-                "Where the picture is bright the brush works, its top along the stroke",
-            ));
-            if tipped {
-                settings = settings.push(self.picture_picker());
-            }
-            // Whether a stroke builds on itself, and whether it is a line
-            // or the brush set down every so often.
-            settings = settings
-                .push(crate::ui::segmented_tips(
-                    [
-                        (true, "Builds up", "Each pass over a place adds to the last"),
-                        (false, "One layer", "A stroke lays one layer, however often it passes"),
-                    ],
-                    self.studio.build_up,
-                    move |on| changed(StudioMessage::BuildUpToggled(on)),
-                ))
-                .push(
-                    crate::ui::number(
-                        &self.drafts,
-                        "studio.dabs",
-                        "Set down every",
-                        self.studio.dabs,
-                        0.0..=*ALONG_RANGE.end(),
-                        move |widths| changed(StudioMessage::DabsChanged(widths)),
-                    )
-                    .step(0.5)
-                    .shown(if self.studio.dabs > 0.0 {
-                        format!("{:.1} wide", self.studio.dabs)
-                    } else {
-                        "a line".to_string()
-                    }),
-                );
-            let open = self.studio.open;
-            settings = settings.push(crate::ui::disclosure(
-                "What it does",
-                open,
-                changed(StudioMessage::SettingsShown(!open)),
-            ));
-            if open {
-                settings = settings.push(self.amounts_panel(actions));
-            }
+        let tipped = self.studio.tip_on;
+        let mut settings = column![crate::ui::tip(
+            crate::ui::toggle(
+                "Picture across the tip",
+                tipped,
+                changed(StudioMessage::TipToggled(!tipped)),
+            ),
+            "Where the picture is bright the brush works, its top along the stroke",
+        )]
+        .spacing(theme::S2);
+        if tipped {
+            settings = settings.push(self.picture_picker());
         }
         settings.into()
+    }
+
+    /// Whether a stroke builds on itself, and whether it is a line or the
+    /// brush set down every so often: STROKE's, for a brush whose make-up
+    /// is in hand (`made_of_in_hand`).
+    fn building_controls(&self) -> Element<'_, Message> {
+        let changed = |message: StudioMessage| Message::Studio(message);
+        column![
+            crate::ui::segmented_tips(
+                [
+                    (true, "Builds up", "Each pass over a place adds to the last"),
+                    (false, "One layer", "A stroke lays one layer, however often it passes"),
+                ],
+                self.studio.build_up,
+                move |on| changed(StudioMessage::BuildUpToggled(on)),
+            ),
+            crate::ui::number(
+                &self.drafts,
+                "studio.dabs",
+                "Set down every",
+                self.studio.dabs,
+                0.0..=*ALONG_RANGE.end(),
+                move |widths| changed(StudioMessage::DabsChanged(widths)),
+            )
+            .step(0.5)
+            .shown(if self.studio.dabs > 0.0 {
+                format!("{:.1} wide", self.studio.dabs)
+            } else {
+                "a line".to_string()
+            }),
+        ]
+        .spacing(theme::S2)
+        .into()
     }
 
     /// What a drag does with the stamp in hand, for the status bar. See
@@ -1797,6 +1794,11 @@ impl Hani {
         let mut panel = column![].spacing(theme::S2);
         if self.offers_stamp() {
             panel = panel.push(stamp);
+        }
+        // How a stroke builds, which was BRUSH's until issue 270, piece 3a:
+        // for the brushes it was drawn for there.
+        if self.made_of_in_hand().is_some() {
+            panel = panel.push(self.building_controls());
         }
         panel
             .push(
@@ -2415,7 +2417,7 @@ mod tests {
         assert_eq!(app.studio.alpha_name, "corner mark");
         assert!(Arc::ptr_eq(&app.studio.alpha, &loaded.alpha), "the picture was not taken up");
         assert!(app.status.contains("corner mark"), "{}", app.status);
-        drop(app.studio_panel());
+        drop(app.tool_tab(app.desk.now));
 
         // A file that is not a picture, and one that is not there, are each
         // refused with a reason and change nothing.
@@ -2464,7 +2466,7 @@ mod tests {
         set(&mut app, StudioMessage::StampHeightChanged(f32::NAN));
         assert_eq!(app.studio.stamp_height, *HEIGHT_RANGE.start());
         set(&mut app, StudioMessage::StampToggled(true));
-        drop(app.studio_panel());
+        drop(app.tool_tab(app.desk.now));
     }
 
     #[test]
@@ -2485,18 +2487,15 @@ mod tests {
         assert_eq!(app.studio.plateau, *PLATEAU_RANGE.end());
         set(&mut app, StudioMessage::PlateauChanged(f32::NAN));
         assert_eq!(app.studio.plateau, 0.0);
-        // Every panel there is, with the brush's settings put away and
-        // shown, for a brush that levels (which has a plane to set), one
+        // Every panel there is, for a brush that levels (which has a plane to set), one
         // that does nothing, the stamp, and the two tools that are not
         // brushes on the field.
         let panels = |app: &Hani| {
-            drop(app.studio_panel());
+            drop(app.tool_tab(app.desk.now));
             drop(app.palette_blocks());
             drop(app.profile_row());
         };
         panels(&app);
-        set(&mut app, StudioMessage::SettingsShown(true));
-        assert!(app.studio.open);
         for actions in [Actions::CREASE, Actions::CLAY, Actions::default()] {
             set(&mut app, StudioMessage::ActionsChosen(actions));
             panels(&app);
@@ -2508,8 +2507,6 @@ mod tests {
             update(&mut app, Message::BrushKindChanged(kind));
             panels(&app);
         }
-        set(&mut app, StudioMessage::SettingsShown(false));
-        assert!(!app.studio.open);
     }
 
     fn set(app: &mut Hani, message: StudioMessage) {
@@ -2816,7 +2813,7 @@ mod tests {
         set(&mut app, StudioMessage::StampToggled(true));
         for along in [0.0, 1.5] {
             set(&mut app, StudioMessage::StampAlongChanged(along));
-            drop(app.studio_panel());
+            drop(app.tool_tab(app.desk.now));
         }
 
         // Put away again, a drag is the one stamp it always was.
@@ -2917,7 +2914,7 @@ mod tests {
             assert_eq!(lit(&app).as_deref(), Some(preset.name.as_str()));
             assert_eq!(app.live_brush_name(), preset.name.to_uppercase());
             drop(app.palette_blocks());
-            drop(app.studio_panel());
+            drop(app.tool_tab(app.desk.now));
             drop(app.profile_row());
         }
 
@@ -3370,7 +3367,7 @@ mod tests {
         set(&mut app, StudioMessage::StampImageLoaded(Some(Ok(loaded))));
         assert_eq!(app.studio.own, vec![name], "the kept picture is not listed");
         assert_eq!(app.studio.own_in_hand, Some(name));
-        drop(app.studio_panel());
+        drop(app.tool_tab(app.desk.now));
         drop(app.stroke_panel());
 
         set(&mut app, StudioMessage::StampToggled(true));
@@ -3476,7 +3473,7 @@ mod tests {
         assert_eq!(app.studio.own, vec![first], "the picture is listed twice");
         assert_eq!(app.studio.own_in_hand, Some(first));
         assert_eq!(app.status, "stamp image: Shown once");
-        drop(app.studio_panel());
+        drop(app.tool_tab(app.desk.now));
         let kept = super::super::brush_pictures::kept();
         assert_eq!(kept.iter().filter(|name| name.as_str().starts_with("Shown once")).count(), 1);
     }
@@ -3707,7 +3704,7 @@ mod tests {
             app
         };
         assert!(same_field(&smoothed(true), &smoothed(false)), "the tip was on Smooth under shift");
-        drop(app.studio_panel());
+        drop(app.tool_tab(app.desk.now));
     }
 
     /// `b` brings the palette of brushes up at the pointer. Choosing a

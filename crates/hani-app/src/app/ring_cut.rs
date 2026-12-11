@@ -40,7 +40,7 @@
 use glam::{Vec2, Vec3};
 use hani_core::NodeId;
 use hani_core::sever::{Bend, Disc, Unsevered};
-use iced::widget::{button, row, text};
+use iced::widget::{button, text};
 use iced::{Alignment, Element};
 
 use super::Hani;
@@ -791,87 +791,97 @@ impl Hani {
     /// The ring cut's part of the bar: Ring or Line, and while a cut is
     /// proposed, Split in two.
     pub(super) fn ring_cut_bar(&self) -> Element<'_, Message> {
-        let mut line = row![crate::ui::segmented_tips(
+        iced::widget::Row::with_children(self.ring_cut_controls(true))
+            .spacing(theme::S2)
+            .align_y(Alignment::Center)
+            .into()
+    }
+
+    /// What the cut offers, one wiring for both places it is drawn: the bar
+    /// over the view, in a row with its numbers `inline`, and the dock's CUT
+    /// on the Tool tab (issue 270, piece 3a), in a column with its numbers
+    /// over their sliders.
+    pub(super) fn ring_cut_controls<'a>(&'a self, inline: bool) -> Vec<Element<'a, Message>> {
+        let laid = |number: crate::ui::Number<'a>| -> Element<'a, Message> {
+            if inline { number.inline().into() } else { number.into() }
+        };
+        let mut controls: Vec<Element<'a, Message>> = vec![crate::ui::segmented_tips(
             [
                 (CutWay::Ring, "Ring", "Fit a ring round the part to cut along"),
                 (
                     CutWay::Line,
                     "Line",
-                    "Draw a line, curve or loop on the screen to cut through everything"
+                    "Draw a line, curve or loop on the screen to cut through everything",
                 ),
             ],
             self.ring_cut.way,
             |way| Message::Ring(RingMessage::Way(way)),
-        )]
-        .spacing(theme::S2)
-        .align_y(Alignment::Center);
-        if let Some(proposal) = &self.ring_cut.proposal {
-            line = line
-                .push(
-                    crate::ui::number(
-                        &self.drafts,
-                        "ring.see_through",
-                        "See-through",
-                        self.ring_cut.see_through,
-                        0.0..=1.0,
-                        |amount| Message::Ring(RingMessage::SeeThrough(amount)),
-                    )
-                    .shown(format!("{:.0}%", self.ring_cut.see_through * 100.0))
-                    .inline(),
-                )
-                .push(crate::ui::tip(
-                    button(text("Split in two").size(theme::LABEL_SIZE))
-                        .padding(theme::PAD_CHOICE)
-                        .style(theme::tool_button_active)
-                        .on_press_maybe(
-                            proposal.disc.is_some().then_some(Message::Ring(RingMessage::Split)),
-                        ),
-                    "Cut the body along the ring into two bodies, with no pegs",
-                ))
-                // The pegs' shape and size, here where they are seen, and
-                // planned again as they change. Their kind, depth and
-                // clearance are with the export settings, the printer's.
-                .push(crate::ui::segmented_tips(
-                    hani_core::part::KeyShape::ALL
-                        .map(|shape| (shape, shape.label(), super::tips::key_shape(shape))),
-                    self.key_spec.shape,
-                    |shape| Message::KeySettingChanged(crate::message::KeySetting::Shape(shape)),
-                ))
-                .push(
-                    crate::ui::number(
-                        &self.drafts,
-                        "ring.peg",
-                        "Peg",
-                        self.key_spec.radius_mm,
-                        0.5..=6.0,
-                        |mm| Message::KeySettingChanged(crate::message::KeySetting::Radius(mm)),
-                    )
-                    .step(0.1)
-                    .shown(format!("{:.1} mm", self.key_spec.radius_mm))
-                    .inline(),
-                )
-                .push(crate::ui::tip(
-                    button(text("Part with pegs").size(theme::LABEL_SIZE))
-                        .padding(theme::PAD_CHOICE)
-                        .style(theme::tool_button)
-                        .on_press_maybe(
-                            (proposal.disc.is_some() && !proposal.keys.is_empty())
-                                .then_some(Message::Ring(RingMessage::Part)),
-                        ),
-                    "Cut along the ring with pegs and sockets so the parts fit back",
-                ))
-                .push(crate::ui::tip(
-                    crate::ui::button_secondary("Drop", Some(Message::Ring(RingMessage::Dropped))),
-                    "Put the ring away without cutting",
-                ));
-            if proposal.lifts.iter().any(|lift| *lift != 0.0) {
-                line = line.push(crate::ui::tip(
-                    crate::ui::button_secondary("Flat", Some(Message::Ring(RingMessage::Flat))),
-                    "Make the ring a flat cut again",
-                ));
-            }
+        )];
+        let Some(proposal) = &self.ring_cut.proposal else {
+            return controls;
+        };
+        controls.push(laid(
+            crate::ui::number(
+                &self.drafts,
+                "ring.see_through",
+                "See-through",
+                self.ring_cut.see_through,
+                0.0..=1.0,
+                |amount| Message::Ring(RingMessage::SeeThrough(amount)),
+            )
+            .shown(format!("{:.0}%", self.ring_cut.see_through * 100.0)),
+        ));
+        controls.push(crate::ui::tip(
+            button(text("Split in two").size(theme::LABEL_SIZE))
+                .padding(theme::PAD_CHOICE)
+                .style(theme::tool_button_active)
+                .on_press_maybe(
+                    proposal.disc.is_some().then_some(Message::Ring(RingMessage::Split)),
+                ),
+            "Cut the body along the ring into two bodies, with no pegs",
+        ));
+        // The pegs' shape and size, here where they are seen, and planned
+        // again as they change. Their kind, depth and clearance are with the
+        // export settings, the printer's.
+        controls.push(crate::ui::segmented_tips(
+            hani_core::part::KeyShape::ALL
+                .map(|shape| (shape, shape.label(), super::tips::key_shape(shape))),
+            self.key_spec.shape,
+            |shape| Message::KeySettingChanged(crate::message::KeySetting::Shape(shape)),
+        ));
+        controls.push(laid(
+            crate::ui::number(
+                &self.drafts,
+                "ring.peg",
+                "Peg",
+                self.key_spec.radius_mm,
+                0.5..=6.0,
+                |mm| Message::KeySettingChanged(crate::message::KeySetting::Radius(mm)),
+            )
+            .step(0.1)
+            .shown(format!("{:.1} mm", self.key_spec.radius_mm)),
+        ));
+        controls.push(crate::ui::tip(
+            button(text("Part with pegs").size(theme::LABEL_SIZE))
+                .padding(theme::PAD_CHOICE)
+                .style(theme::tool_button)
+                .on_press_maybe(
+                    (proposal.disc.is_some() && !proposal.keys.is_empty())
+                        .then_some(Message::Ring(RingMessage::Part)),
+                ),
+            "Cut along the ring with pegs and sockets so the parts fit back",
+        ));
+        controls.push(crate::ui::tip(
+            crate::ui::button_secondary("Drop", Some(Message::Ring(RingMessage::Dropped))),
+            "Put the ring away without cutting",
+        ));
+        if proposal.lifts.iter().any(|lift| *lift != 0.0) {
+            controls.push(crate::ui::tip(
+                crate::ui::button_secondary("Flat", Some(Message::Ring(RingMessage::Flat))),
+                "Make the ring a flat cut again",
+            ));
         }
-        line.into()
+        controls
     }
 }
 
@@ -1117,6 +1127,7 @@ mod tests {
         app.add_ring_preview(&mut batch);
         assert!(!batch.surfaces.is_empty(), "the band was not drawn");
         drop(app.ring_cut_bar());
+        the_dock_s_cut_is_the_bar_s(&app);
         update(&mut app, Message::Ring(RingMessage::Split));
         assert_eq!(app.doc.bodies().count(), 2, "{}", app.status);
         assert!(
@@ -1129,6 +1140,26 @@ mod tests {
 
     /// A body with an arm along X, as one shape, in an application with
     /// the cut tool in hand and a cut proposed square across the arm.
+    /// The Tool tab's CUT lays out each control the bar over the view
+    /// does, as it stands (issue 270, piece 3a): in a column, and not one
+    /// of them left out.
+    fn the_dock_s_cut_is_the_bar_s(app: &Hani) {
+        let cut = app
+            .tool_tab(crate::message::Workspace::Sculpt)
+            .into_iter()
+            .find_map(|block| match block {
+                super::super::folds::Block::Panel(panel)
+                    if panel.which == crate::message::PanelSection::Cut =>
+                {
+                    Some(panel)
+                }
+                _ => None,
+            })
+            .expect("CUT on the Tool tab with the cut in hand");
+        assert!(cut.open, "CUT starts open");
+        assert_eq!(cut.listed, Some(app.ring_cut_controls(true).len()), "CUT is not the bar");
+    }
+
     fn armed_with_a_cut() -> Hani {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         let voxel = app.doc.voxel_size();
@@ -1344,6 +1375,7 @@ mod tests {
         app.fit_the_ring();
         assert!(app.ring_cut.proposal.as_ref().is_some_and(|proposal| proposal.disc.is_none()));
         drop(app.ring_cut_bar());
+        the_dock_s_cut_is_the_bar_s(&app);
         update(&mut app, Message::Ring(RingMessage::Split));
         assert_eq!(app.doc.bodies().count(), 1);
         assert!(app.status.contains("not round a part"), "{}", app.status);
@@ -1446,6 +1478,7 @@ mod tests {
         app.fit_the_ring();
         let small = app.ring_cut.proposal.as_ref().expect("a cut").keys[0];
         drop(app.ring_cut_bar());
+        the_dock_s_cut_is_the_bar_s(&app);
         update(&mut app, Message::KeySettingChanged(KeySetting::Radius(0.7)));
         let bigger = app.ring_cut.proposal.as_ref().expect("a cut").keys[0];
         assert!(

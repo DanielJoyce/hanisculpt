@@ -364,9 +364,6 @@ pub enum StudioMessage {
     /// How much of the middle of the stroke is flat, as a share of its
     /// radius.
     PlateauChanged(f32),
-    /// Show what the brush in hand is made of, to change it, or put that
-    /// away.
-    SettingsShown(bool),
     /// Bring the palette of brushes up at the pointer, or put it away if
     /// it is up. The `b` key.
     PaletteToggled,
@@ -1158,7 +1155,14 @@ pub enum PanelSection {
     Bodies,
     Workbench,
     Add,
-    Brush,
+    /// BRUSH, split in five by issue 270, piece 3a: the brush's size and
+    /// weight; its edge; what it does; the picture across its tip. Save,
+    /// Save as new and Revert over them are a row of their own, not a
+    /// panel. See `app/tool_tab.rs`.
+    Size,
+    Falloff,
+    Effect,
+    Tip,
     Stroke,
     /// The mirror planes and the radial copies. See `app/radial.rs`.
     Symmetry,
@@ -1211,16 +1215,23 @@ pub enum PanelSection {
     /// View menu's switches. See `app/scene_tab.rs`.
     UnpaintedMaterial,
     Display,
+    /// The Tool tab's, while the mask or the cut is in hand (issue 270,
+    /// piece 3a). See `app/tool_tab.rs`.
+    Mask,
+    Cut,
 }
 
 impl PanelSection {
     /// Every one, in the order they are declared: each one's place here is
     /// its index into what is open.
-    pub const ALL: [PanelSection; 34] = [
+    pub const ALL: [PanelSection; 39] = [
         PanelSection::Bodies,
         PanelSection::Workbench,
         PanelSection::Add,
-        PanelSection::Brush,
+        PanelSection::Size,
+        PanelSection::Falloff,
+        PanelSection::Effect,
+        PanelSection::Tip,
         PanelSection::Stroke,
         PanelSection::Symmetry,
         PanelSection::Reshape,
@@ -1251,6 +1262,8 @@ impl PanelSection {
         PanelSection::SizeAndFacing,
         PanelSection::UnpaintedMaterial,
         PanelSection::Display,
+        PanelSection::Mask,
+        PanelSection::Cut,
     ];
 
     pub fn title(self) -> &'static str {
@@ -1258,7 +1271,10 @@ impl PanelSection {
             PanelSection::Bodies => "BODIES",
             PanelSection::Workbench => "WORKBENCH",
             PanelSection::Add => "ADD",
-            PanelSection::Brush => "BRUSH",
+            PanelSection::Size => "SIZE",
+            PanelSection::Falloff => "FALLOFF",
+            PanelSection::Effect => "EFFECT",
+            PanelSection::Tip => "TIP",
             PanelSection::Stroke => "STROKE",
             PanelSection::Symmetry => "SYMMETRY",
             PanelSection::Reshape => "RESHAPE",
@@ -1289,6 +1305,8 @@ impl PanelSection {
             PanelSection::SizeAndFacing => "SIZE AND FACING",
             PanelSection::UnpaintedMaterial => "UNPAINTED MATERIAL",
             PanelSection::Display => "DISPLAY",
+            PanelSection::Mask => "MASK",
+            PanelSection::Cut => "CUT",
         }
     }
 
@@ -1309,11 +1327,19 @@ impl PanelSection {
     /// open in Transform, where they were drawn open under the list, and
     /// shut elsewhere. UNPAINTED MATERIAL (out of LIGHTING) and DISPLAY (the
     /// View menu's switches) start shut.
+    ///
+    /// Since the Tool tab (issue 270, piece 3a) SIZE and FALLOFF, made from
+    /// what BRUSH showed, start open, as BRUSH did, and so do MASK and CUT.
+    /// EFFECT, made from *What it does*, starts shut as that did; so does
+    /// TIP, whose picture BRUSH showed only once *Picture across the tip*
+    /// was switched on, and it came off.
     pub fn open_by_default(self, workspace: Workspace) -> bool {
         match self {
             PanelSection::Structure | PanelSection::Combine => workspace == Workspace::Transform,
             PanelSection::SizeAndFacing => workspace == Workspace::Print,
-            PanelSection::Resolution
+            PanelSection::Effect
+            | PanelSection::Tip
+            | PanelSection::Resolution
             | PanelSection::Filament
             | PanelSection::Reshape
             | PanelSection::HollowAndExtract

@@ -43,6 +43,11 @@ use crate::message::{Message, PanelSection};
 pub(super) struct Panel<'a> {
     pub which: PanelSection,
     pub open: bool,
+    /// How many controls the body laid out, for a panel whose body is a
+    /// list of them (`Hani::section_of`), open; `None` for any other. The
+    /// tests hold the Tool tab's MASK to the card's and CUT to the bar's
+    /// by it.
+    pub listed: Option<usize>,
     pub element: Element<'a, Message>,
 }
 

@@ -499,7 +499,10 @@ true of it too, and what it adds is this.
   [`docs/WORKSPACES.md`](docs/WORKSPACES.md).
 - **Four tabs in the panel.** The first is what the workspace offers to
   pick from (Brushes, Parts, Paints or Export); **Tool** the settings of
-  what is in hand; **Model** what is done to the bodies (STRUCTURE,
+  what is in hand (in Sculpt and Paint SIZE, FALLOFF, STROKE, SYMMETRY,
+  PATTERN, and MASK while the mask is in hand; in Sculpt also EFFECT and
+  TIP for a brush on the field, CUT while the cut is in hand, and
+  WORKBENCH); **Model** what is done to the bodies (STRUCTURE,
   COMBINE, RESHAPE, HOLLOW AND EXTRACT, RESOLUTION, SIZE AND FACING), or
   **Layers** in Paint; **Scene** the lights, the unpainted material, the
   reference pictures and what the view draws. Print has no Tool tab. Each
@@ -645,12 +648,12 @@ true of it too, and what it adds is this.
   *Clay strips*, *Stitches* and more. *Pinch* is a true pinch, ZBrush's
   classic: a ridge under the stroke comes out narrower and as tall, and
   *Widen* is its opposite. Every one is the same brush with different settings, and
-  *What it does* shows them: how much it pushes, inflates, pinches,
+  EFFECT, on the Tool tab, shows them: how much it pushes, inflates, pinches,
   gathers, smooths and levels.
   Change them, choose the *Profile* of the stroke (five shapes, and a flat
   middle), lay a *Picture across the tip*, have it *Build up* or lay *One
   layer* however long you scrub, set it down as a line or in separate
-  dabs. The top of the brush's section then offers *Save* (over the brush
+  dabs. The row at the top of the Tool tab offers *Save* (over the brush
   it was taken up as; one that came with the application becomes your
   version of it), *Save as new…* under a name, and *Revert*. *Save* never
   turns a brush into another kind: a part taken up over a sculpting brush
@@ -706,7 +709,7 @@ true of it too, and what it adds is this.
   In Transform it is a body of its own:
   what the map adds to the surface it was dragged on, with no plate
   under it, or with Ctrl what it takes out, as a body to cut with.
-- **A workbench.** *Try on a ball* sets your model aside and gives you a
+- **A workbench.** *Try on a ball*, at the foot of Sculpt's Tool tab, sets your model aside and gives you a
   ball that does not matter, or a copy of the body in hand, to try a
   brush on while you change its settings. *Back to the model* puts
   everything back exactly as it was, with the brush you made in hand.
