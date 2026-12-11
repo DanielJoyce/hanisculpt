@@ -138,6 +138,8 @@ mod rows;
 mod clock;
 // The picture in hand, a workspace's own. See `app/picture_in_hand.rs`.
 mod picture_in_hand;
+// The brush a workspace was left with, whole. See `app/brush_in_hand.rs`.
+mod brush_in_hand;
 mod studio;
 mod swatch;
 mod workbench;
@@ -828,9 +830,10 @@ pub struct Hani {
     /// button is which is seen, and what it is set to do is not done.
     /// Asked for by the maintainer on 2026-11-28.
     puck_pressed: [Option<Instant>; crate::spacemouse::BUTTON_COUNT],
-    /// The palette's brush that was in hand when the rail went to Move or
-    /// Paint, for its Brush button to come back to. See `app/rail.rs`.
-    rail_last_brush: Option<usize>,
+    /// The brush that was in hand when the rail went to Move or Paint,
+    /// whole, with the part in hand over it if there was one, for its
+    /// Brush button to take up again. See `app/rail.rs`.
+    rail_last_brush: Option<(brush_in_hand::Held, Option<Insert>)>,
     /// The open workspace and what each remembers. See
     /// `app/workspace.rs`.
     desk: workspace::Desk,

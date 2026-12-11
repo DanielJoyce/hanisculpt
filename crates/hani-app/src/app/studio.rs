@@ -67,7 +67,8 @@ use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Element, Length, Task};
 
 use super::Hani;
-use super::picture_in_hand::{Bench, InHand};
+use super::brush_in_hand::Held;
+use super::picture_in_hand::Bench;
 use super::presets::{Place, Preset, Presets, StampOf};
 use crate::message::{LoadedStamp, Message, ModelsMessage, StudioMessage};
 use crate::theme;
@@ -170,9 +171,9 @@ pub(super) struct StudioState {
     /// See `app/brush_pictures.rs`.
     pub own: Vec<super::MapName>,
     pub own_in_hand: Option<super::MapName>,
-    /// What the brushes of the bench that is not open have in hand, kept
-    /// for when it is. See `app/picture_in_hand.rs`.
-    pub(super) other: InHand,
+    /// The brush of the bench that is not open, whole, kept for when it
+    /// is. See `app/brush_in_hand.rs`.
+    pub(super) other: Held,
     /// Which bench asked for the picture file a dialog is up for.
     pub(super) asked: Option<Bench>,
     /// How tall the stamp is, as a share of half its width.
@@ -221,7 +222,7 @@ impl Default for StudioState {
             built_in: Some(BuiltIn::Rivet),
             own: Vec::new(),
             own_in_hand: None,
-            other: InHand::default(),
+            other: Held::paint(),
             asked: None,
             stamp_height: 0.35,
             gesture: StampGesture::new(),
@@ -604,7 +605,7 @@ impl Hani {
 
     /// The brush's own strength, which with the mask tool up is not the
     /// one in hand: that one is the mask's.
-    fn own_strength(&self) -> f32 {
+    pub(super) fn own_strength(&self) -> f32 {
         let slot = Self::strength_slot(self.brush.kind);
         if self.live_strength_slot() == slot { self.brush.strength } else { self.strengths[slot] }
     }
@@ -767,6 +768,9 @@ impl Hani {
                 // What it is in hand as, for Save and Revert. See
                 // `app/keeping.rs`.
                 self.kept_as.from = Some(preset.name.clone());
+                // Taken up in Transform, it is Sculpt's brush too, with
+                // its part. See `app/brush_in_hand.rs`.
+                self.part_follows_the_brush();
                 // Choosing a brush is what the palette at the pointer was
                 // up for.
                 self.studio.popup = None;

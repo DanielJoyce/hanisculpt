@@ -92,24 +92,26 @@ impl Hani {
             }
             Rail::Brush => {
                 let task = to_sculpt(self);
-                // Back from Move or Paint to the palette's brush that was
-                // in hand when the rail left it, or the first.
+                // Back from Move or Paint to the brush that was in hand when
+                // the rail left it, whole, or the palette's first if there
+                // was none. See `app/brush_in_hand.rs`.
                 if matches!(self.brush.kind, BrushKind::Move | BrushKind::Paint) {
-                    let index = self.rail_last_brush.unwrap_or(0);
-                    return iced::Task::batch([
-                        task,
-                        self.update(Message::Studio(StudioMessage::PresetChosen(index))),
-                    ]);
+                    let again = match self.rail_last_brush.clone() {
+                        Some((held, part)) => self.take_up_again(&held, part),
+                        None => self.update(Message::Studio(StudioMessage::PresetChosen(0))),
+                    };
+                    return iced::Task::batch([task, again]);
                 }
                 task
             }
             Rail::Move | Rail::Paint => {
-                // The palette's brush in hand is remembered, for the Brush
-                // button to come back to.
-                if !matches!(self.brush.kind, BrushKind::Move | BrushKind::Paint) {
-                    let now = self.preset_now(String::new());
-                    let palette = self.studio.presets.palette();
-                    self.rail_last_brush = Self::lit(&palette, &now).or(self.rail_last_brush);
+                // The shaping bench's brush in hand is kept, whole, for the
+                // Brush button to take up again. Paint's own brush is
+                // Paint's to keep (`app/brush_in_hand.rs`).
+                if !matches!(self.brush.kind, BrushKind::Move | BrushKind::Paint)
+                    && self.bench() == super::picture_in_hand::Bench::Shaping
+                {
+                    self.rail_last_brush = Some((self.brush_held(), self.inserts.what));
                 }
                 let task = to_sculpt(self);
                 let kind = if chosen == Rail::Move { BrushKind::Move } else { BrushKind::Paint };

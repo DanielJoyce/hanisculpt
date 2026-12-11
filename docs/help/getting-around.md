@@ -13,7 +13,8 @@ last one.
   Bulk, Detail and Shell, and Extract.
 - **Transform** is for parts: adding shapes as bodies of their own, the move,
   turn and scale gizmo, Deform, Smooth and Revolve. A part follows the gizmo
-  while you drag it, and is rebuilt where you let go.
+  while you drag it, and is rebuilt where you let go. Revolve's axis is put
+  away when you leave Transform.
 - **Paint** is for colour: the rack of paints, the ways of putting paint on,
   the one-press coats, and layers. Sculpting over paint afterwards keeps it on
   the surface the brush makes.
@@ -115,12 +116,20 @@ Rest the pointer on a button to see what it does.
   picture…* takes in a PNG or JPEG of your own: bright is high. It is kept
   and listed with the others from then on, and a brush you keep with it in
   hand takes it up again when you choose the brush. The picture in hand is
-  the sculpting brushes': Sculpt and Transform share it, Paint has one of
-  its own, and picking one in either leaves the other's as it was.
-  The picture, and whether it is across the tip, are as you left them when
-  you come back from Paint; the brush itself can be an earlier one from
-  the palette, without your changes. *Stamp* is in Sculpt only: the paint brush never presses one,
-  and STROKE in Paint has *Lazy* and *Size from pressure*.
+  the brush's, and picking one in Paint leaves Sculpt's as it was. *Stamp*
+  is in Sculpt only: the paint brush never presses one, and STROKE in
+  Paint has *Lazy* and *Size from pressure*.
+- **Each workspace finds the brush you left it with**, whole: the brush,
+  its size, strength and falloff, what you changed of it, Stamp, the
+  picture and whether it is across the tip, the part in hand, and the
+  brush it was taken up as, so it still says *changed* and *Save* and
+  *Revert* mean what they did. Sculpt, Transform and Print share one
+  brush: a brush taken up or changed in Transform is Sculpt's when you go
+  back. Paint has its own, which starts as the plain paint brush. The tool
+  comes back too, over the brush: Sculpt left with the mask up comes back
+  to the mask, and putting it down leaves the brush you had. A stroke
+  still under way when you switch ends there. None of this is kept when
+  the application closes.
 
 ## Bodies
 
