@@ -26,6 +26,9 @@ use crate::message::{
     AddMessage, KeepMessage, Message, Rail, RevolveMessage, StudioMessage, Workspace,
 };
 
+/// A change made by name, so that a failure says which.
+type Named = (&'static str, fn(&mut Hani));
+
 /// Everything of the brush in hand, as the application holds it.
 #[derive(Debug, Clone, PartialEq)]
 struct Whole {
@@ -750,7 +753,7 @@ fn the_revolve_is_put_away_on_the_way_out_of_transform() {
 /// the brush and does not change it: each comes back whole.
 #[test]
 fn the_place_road_leaves_the_brush_whole() {
-    let brushes: [(&str, fn(&mut Hani)); 3] = [
+    let brushes: [Named; 3] = [
         ("Rivets", |app| choose(app, "Rivets")),
         ("Crease", |app| choose(app, "Crease")),
         ("Clay with the tip", |app| {
@@ -853,7 +856,7 @@ fn the_stamp_taken_up_over_a_part_is_the_brush_unders() {
 /// over a part, it goes with the part and the brush under comes back.
 #[test]
 fn the_round_the_stamps_height_and_the_strength_under_the_mask_come_back() {
-    let changes: [(&str, fn(&mut Hani)); 3] = [
+    let changes: [Named; 3] = [
         ("round", |app| set(app, StudioMessage::RoundChosen)),
         ("stamp height", |app| set(app, StudioMessage::StampHeightChanged(0.8))),
         ("strength under the mask", |app| {
@@ -899,7 +902,7 @@ fn the_round_the_stamps_height_and_the_strength_under_the_mask_come_back() {
     }
     // Over a part in Transform the change is the part's: put away, the
     // brush under comes back as it was.
-    let over: [(&str, fn(&mut Hani)); 3] = [
+    let over: [Named; 3] = [
         ("round", |app| set(app, StudioMessage::RoundChosen)),
         ("stamp height", |app| set(app, StudioMessage::StampHeightChanged(0.8))),
         ("strength", |app| update(app, Message::BrushStrengthChanged(0.27))),

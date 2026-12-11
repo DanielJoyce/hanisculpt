@@ -205,7 +205,7 @@ impl Hani {
                 _ => self.strengths[Self::strength_slot(BrushKind::Paint)],
             };
             let first = Held::paint_from(&was, strength);
-            std::mem::replace(&mut self.studio.other, Some(was)).unwrap_or(first)
+            self.studio.other.replace(was).unwrap_or(first)
         } else {
             was
         };
