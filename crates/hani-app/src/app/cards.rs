@@ -52,17 +52,15 @@ pub(super) const SHORTCUTS: [(&str, &str); 26] = [
 impl Hani {
     /// The foot of the window: what the last action did, and three readings.
     pub(super) fn status_bar(&self) -> Element<'_, Message> {
-        // A prompt while a gesture waits for its clicks, and otherwise what
-        // the last action did.
-        let prompt =
-            self.measure_prompt().or_else(|| self.insert_prompt()).or_else(|| self.stamp_prompt());
-        let failed = prompt.is_none()
-            && (self.status.contains("not exported") || self.status.contains("could not"));
+        // What the last action said, until the next press, and otherwise a
+        // prompt while a gesture waits for its clicks. See `app/said.rs`.
+        let (shown, status) = self.status_shown();
+        let failed = status && (shown.contains("not exported") || shown.contains("could not"));
         let reading = |words: String| text(words).size(theme::CAPTION_SIZE).color(theme::TEXT_MUTE);
         let bodies = self.doc.body_count();
         container(
             row![
-                text(prompt.map_or_else(|| self.status.clone(), str::to_string))
+                text(shown)
                     .size(theme::CAPTION_SIZE)
                     .color(if failed { theme::ERROR } else { theme::TEXT_DIM })
                     .width(Length::Fill),

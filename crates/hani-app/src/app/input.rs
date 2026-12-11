@@ -170,8 +170,10 @@ impl Hani {
                 }
             }
         } else {
+            // Taken on the frame, and an action all the same. See
+            // `app/said.rs`.
             for action in self.spacemouse.take_presses() {
-                self.run_puck_button(action);
+                self.as_an_action(|app| app.run_puck_button(action));
             }
         }
 
@@ -490,6 +492,9 @@ impl Hani {
                 {
                     return;
                 }
+                // A press that begins something: the prompt comes back over
+                // what the last action said. See `app/said.rs`.
+                self.unsay_at_a_press();
 
                 // A click while a measurement is being taken is one of its
                 // two points, and not a stroke. See `app/measure.rs`.

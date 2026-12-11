@@ -140,6 +140,9 @@ mod clock;
 mod picture_in_hand;
 // The brush a workspace was left with, whole. See `app/brush_in_hand.rs`.
 mod brush_in_hand;
+// What an action said, over the prompt of the tool in hand. See
+// `app/said.rs`.
+mod said;
 mod studio;
 mod swatch;
 mod workbench;
@@ -773,6 +776,9 @@ pub struct Hani {
     /// incomplete, and the failure is invisible until the one report that
     /// needed it.
     crumbed_status: String,
+    /// What an action said, which wins over a prompt until the next press.
+    /// See `app/said.rs`.
+    said: said::Said,
     /// The bug report dialog, open or not.
     bug_report: Option<BugReport>,
     /// Whether the once-per-session facts have been recorded yet.
@@ -2403,6 +2409,7 @@ impl Hani {
             detail_advice: String::new(),
             breadcrumbs: crate::breadcrumbs::Breadcrumbs::new(),
             crumbed_status: String::new(),
+            said: said::Said::default(),
             bug_report: None,
             facts_recorded: false,
             cube: hani_gpu::OverlayBatch::default(),
@@ -2730,6 +2737,15 @@ impl Hani {
         self.refresh_overlay();
     }
 
+    /// Handle one message, and keep what it said if it is an action. See
+    /// `app/said.rs`, and [`Hani::update_once`] for the rest.
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        let before = self.before_a_message(&message);
+        let task = self.update_once(message);
+        self.after_a_message(before);
+        task
+    }
+
     /// Handle one message.
     ///
     /// Returns a [`Task`] because anything that touches the filesystem -- a
@@ -2752,7 +2768,7 @@ impl Hani {
     /// honest definition of blur is "the user did something that was not
     /// typing in the field", and that is a question about the message, asked
     /// once, before the message is acted on. See [`keeps_the_rename_open`].
-    pub fn update(&mut self, message: Message) -> Task<Message> {
+    fn update_once(&mut self, message: Message) -> Task<Message> {
         // Every message but the frame is owed a frame after it; and one
         // that only says something came due, or the puck was touched, is
         // nobody's action and passes every guard below. See
@@ -2900,7 +2916,7 @@ impl Hani {
         task
     }
 
-    /// What one message actually does. See [`Hani::update`], which is the
+    /// What one message actually does. See [`Hani::update_once`], which is the
     /// only caller and which is where the visibility pass lives.
     fn dispatch(&mut self, message: Message) -> Task<Message> {
         match message {

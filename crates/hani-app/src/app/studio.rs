@@ -91,6 +91,9 @@ pub(super) const ALONG_RANGE: std::ops::RangeInclusive<f32> = 0.5..=4.0;
 /// things.
 const DEFAULT_ALONG: f32 = 1.5;
 
+/// What a drag says of a stamp dragged out too big to press.
+pub(super) const TOO_BIG_TO_PRESS: &str = "that stamp is too big to press: drag back in";
+
 /// How tall a brush's picture is drawn on its button, in pixels.
 const SWATCH_HEIGHT: f32 = 24.0;
 
@@ -916,8 +919,13 @@ impl Hani {
             symmetry,
             super::MIRROR_CENTRE,
         );
+        // Said for the drag, whose moves are taken on the frame, and only
+        // while it is so: dragged back in and pressed, it is not. See
+        // `app/said.rs`.
         if pressed == Err(StampError::TooBig) {
-            self.status = "that stamp is too big to press: drag back in".to_string();
+            self.say(TOO_BIG_TO_PRESS.to_string());
+        } else if pressed.is_ok() {
+            self.unsay(TOO_BIG_TO_PRESS);
         }
         self.remesh_dirty();
     }
