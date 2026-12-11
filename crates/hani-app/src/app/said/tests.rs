@@ -385,6 +385,24 @@ fn a_stamp_prompt_gives_way_as_the_others_do() {
     assert_eq!(shown(&app), prompt, "pressed, and still too big");
 }
 
+/// A button of the puck is taken on the frame and not as a message of its
+/// own: what it says is what an action said all the same. Run here as
+/// `drive_from_spacemouse` runs it, since a test has no puck to press.
+#[test]
+fn what_a_puck_button_says_is_seen_over_a_prompt() {
+    let mut app = app();
+    update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
+    let prompt = app.prompt().expect("measuring has a prompt");
+    app.as_an_action(|app| app.run_puck_button(crate::spacemouse::ButtonAction::ResetView));
+    update(&mut app, Message::Frame);
+    assert_eq!(shown(&app), "reset the view");
+    let at = Vector::new(30.0, 30.0);
+    move_to(&mut app, at);
+    let right = PointerEvent::Pressed { button: PointerButton::Right, position: at, size: SIZE };
+    update(&mut app, Message::Pointer(right));
+    assert_eq!(shown(&app), prompt);
+}
+
 /// One step of a random session: what the property below does.
 #[derive(Debug, Clone)]
 enum Step {
