@@ -215,7 +215,8 @@ Not done in U2:
   (upstream's two that are not brushes of the palette), Mask, Transform,
   Cut. Each keeps a word under its icon, and for the three modes it is a
   state, as on the strip: "armed", "blur", "free". Brush, after Move or
-  Paint, brings back the palette's brush that was in hand.
+  Paint, brings back the palette's brush that was in hand (whole, with
+  its part, since issue 296).
 - **Keys 1 to 8** pick the palette's first eight, which carry their
   number in a corner of their picture. The palette's Sculpt group starts
   with upstream's six in upstream's order, so 1 to 6 pick what they
@@ -282,6 +283,15 @@ workspace's tools. On the way in, the workspace's tool is taken up
 again: Brush and the palette's brush that was in hand, Place and the
 part, Paint, or Measure, which is what Print opens with, so that a drag
 in Print does not sculpt.
+
+Since issue 296 (2026-12-10) the brush comes back whole, as it was left,
+and not as the palette has it. Sculpt, Transform (Kitbash renamed) and
+Print have one brush between them and Paint has its own. Sculpt keeps
+its part in hand as Transform does, and the brush is back before the
+tool is taken up over it. A part in hand is over the brush and does not
+change it: put away, the brush under it comes back as it was. Revolve's
+axis is put away on the way out of Transform. See
+[`STUDIO-PLAN.md`](STUDIO-PLAN.md), section 6.3.
 
 The keys 1 to 8 pick the open workspace's library: the Sculpt group's
 first eight in Sculpt, the Add group's in Kitbash (numbered on their

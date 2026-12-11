@@ -20,9 +20,12 @@ use hani_core::BrushKind;
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Element, Length};
 
+use super::brush_in_hand::Held;
+use super::picture_in_hand::Bench;
 use super::{Hani, Tool};
 use crate::message::{
-    AddMessage, DockTab, MeasureMessage, Message, PanelSection, Rail, StudioMessage, Workspace,
+    AddMessage, DockTab, MeasureMessage, Message, PanelSection, Rail, RevolveMessage,
+    StudioMessage, Workspace,
 };
 use crate::theme;
 
@@ -154,21 +157,23 @@ impl Hani {
         if to == from {
             return iced::Task::none();
         }
+        // A stroke is not carried from one workspace's brush to another's.
+        // See `app/brush_in_hand.rs`.
+        self.end_an_open_stroke();
         let rail = self.rail_lit();
         let expanded = self.expanded;
         let insert = self.inserts.what;
-        // The picture in hand and whether it is across the tip are the
-        // brushes' of the workspace being left: kept now, before the rail
-        // takes its tool up, and after it has, changed over where the
-        // workspace being opened has brushes of another kind, and put back
-        // as they were where it has the same. See `app/picture_in_hand.rs`.
-        let entered = super::picture_in_hand::Bench::of(to);
-        let crossed = super::picture_in_hand::Bench::of(from) != entered;
-        let in_hand = self.studio.in_hand();
+        // The brush in hand is the bench's being left, whole, or the one
+        // under the part in hand: read now, before anything of the change
+        // touches it. See `app/brush_in_hand.rs`.
+        let was = self.brush_under();
+        let crossed = Bench::of(from) != Bench::of(to);
         let leaving = &mut self.desk.memory[from as usize];
         leaving.rail = Some(rail);
         leaving.expanded = expanded;
-        if from == Workspace::Transform {
+        // Transform's part is Place's, and Sculpt's a shape baked in: each
+        // is its own workspace's to take up again.
+        if matches!(from, Workspace::Transform | Workspace::Sculpt) {
             leaving.insert = insert;
         }
         self.desk.last = from;
@@ -176,21 +181,52 @@ impl Hani {
         self.expanded = self.desk.memory[to as usize].expanded;
         let mut tasks = Vec::new();
         // What a left drag does belongs to the workspace: what was being
-        // added is put away on the way out of Kitbash, and measuring on the
-        // way out of any workspace, so neither is left armed under another
-        // workspace's tools.
+        // added is put away on the way out of Kitbash, and measuring and
+        // the revolve's axis on the way out of any workspace, so none is
+        // left armed under another workspace's tools. The revolve is only
+        // to be had in Transform (issue 266).
         if self.inserts.what.is_some() {
             tasks.push(self.update(Message::Add(AddMessage::Chosen(None))));
         }
         if self.measure.armed {
             tasks.push(self.update(Message::Measure(MeasureMessage::Armed(false))));
         }
+        if self.revolve.armed {
+            tasks.push(self.update(Message::Revolve(RevolveMessage::Armed(false))));
+        }
+        // The bench entered has its own brush back, before the rail takes
+        // its tool up, so that the tool is taken up over it; and again
+        // after, over whatever the tool's way in did to it.
+        let entering = if crossed {
+            // The first time Paint is opened its brush is made from the
+            // shaping brush, at the strength the paint brush was last at.
+            let strength = match was.kind {
+                BrushKind::Paint => was.strength,
+                _ => self.strengths[Self::strength_slot(BrushKind::Paint)],
+            };
+            let first = Held::paint_from(&was, strength);
+            self.studio.other.replace(was).unwrap_or(first)
+        } else {
+            was
+        };
+        self.take_back(&entering);
         let tool = self.desk.memory[to as usize]
             .rail
             .filter(|rail| to.tools().contains(rail))
             .unwrap_or(to.first_tool());
         tasks.push(self.rail_chosen_in(tool));
-        self.studio.workspace_changed(in_hand, crossed, entered);
+        let part = match to {
+            Workspace::Sculpt => self.desk.memory[to as usize].insert,
+            _ => None,
+        };
+        // Sculpt left with no part in hand has none again, whatever the
+        // rail's way in took up: a tool the rail does not offer there (the
+        // paint brush, by a message) falls back to Brush, which takes up
+        // the brush kept under it with its part.
+        if to == Workspace::Sculpt && part.is_none() && self.inserts.what.is_some() {
+            tasks.push(self.update(Message::Add(AddMessage::Chosen(None))));
+        }
+        tasks.push(self.take_up_again(&entering, part));
         self.status = format!("{} workspace", to.label());
         // The shape read ahead of the first stamp. See
         // `app/shape_reading.rs`.

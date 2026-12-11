@@ -67,7 +67,8 @@ use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Element, Length, Task};
 
 use super::Hani;
-use super::picture_in_hand::{Bench, InHand};
+use super::brush_in_hand::Held;
+use super::picture_in_hand::Bench;
 use super::presets::{Place, Preset, Presets, StampOf};
 use crate::message::{LoadedStamp, Message, ModelsMessage, StudioMessage};
 use crate::theme;
@@ -170,9 +171,14 @@ pub(super) struct StudioState {
     /// See `app/brush_pictures.rs`.
     pub own: Vec<super::MapName>,
     pub own_in_hand: Option<super::MapName>,
-    /// What the brushes of the bench that is not open have in hand, kept
-    /// for when it is. See `app/picture_in_hand.rs`.
-    pub(super) other: InHand,
+    /// The brush of the bench that is not open, whole, kept for when it
+    /// is; `None` until Paint is first opened, when the paint brush is
+    /// made from the shaping brush. See `app/brush_in_hand.rs`.
+    pub(super) other: Option<Held>,
+    /// The brush under the part in hand, whole, held while the part is
+    /// over it. Meant only while a part is in hand. See
+    /// `app/brush_in_hand.rs`.
+    pub(super) under_part: Option<Held>,
     /// Which bench asked for the picture file a dialog is up for.
     pub(super) asked: Option<Bench>,
     /// How tall the stamp is, as a share of half its width.
@@ -221,7 +227,8 @@ impl Default for StudioState {
             built_in: Some(BuiltIn::Rivet),
             own: Vec::new(),
             own_in_hand: None,
-            other: InHand::default(),
+            other: None,
+            under_part: None,
             asked: None,
             stamp_height: 0.35,
             gesture: StampGesture::new(),
@@ -490,8 +497,10 @@ impl Hani {
         // in hand to add is put away. See `app/adding.rs`. (A brush taken
         // up from the palette does the same, once it is known to be
         // there: `Hani::preset_changed`.)
+        // The brush under the part comes back first, and the change is
+        // made to it. See `app/brush_in_hand.rs`.
         if matches!(message, StudioMessage::ActionsChosen(_) | StudioMessage::StampToggled(true)) {
-            self.inserts.put_away();
+            self.add_changed(crate::message::AddMessage::Chosen(None));
         }
         match message {
             StudioMessage::ActionsChosen(actions) => {
@@ -604,7 +613,7 @@ impl Hani {
 
     /// The brush's own strength, which with the mask tool up is not the
     /// one in hand: that one is the mask's.
-    fn own_strength(&self) -> f32 {
+    pub(super) fn own_strength(&self) -> f32 {
         let slot = Self::strength_slot(self.brush.kind);
         if self.live_strength_slot() == slot { self.brush.strength } else { self.strengths[slot] }
     }
@@ -767,6 +776,9 @@ impl Hani {
                 // What it is in hand as, for Save and Revert. See
                 // `app/keeping.rs`.
                 self.kept_as.from = Some(preset.name.clone());
+                // Taken up in Transform, it is Sculpt's brush too, with
+                // its part. See `app/brush_in_hand.rs`.
+                self.part_follows_the_brush();
                 // Choosing a brush is what the palette at the pointer was
                 // up for.
                 self.studio.popup = None;

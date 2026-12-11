@@ -533,8 +533,17 @@ impl Hani {
     pub(super) fn add_changed(&mut self, message: AddMessage) {
         let state = &mut self.inserts;
         match message {
-            AddMessage::Chosen(None) => state.put_away(),
+            AddMessage::Chosen(None) => {
+                let had = state.what.is_some();
+                state.put_away();
+                // The brush under it comes back. See
+                // `app/brush_in_hand.rs`.
+                if had {
+                    self.give_back_the_brush_under();
+                }
+            }
             AddMessage::Chosen(Some(what)) => {
+                let had = state.what.is_some();
                 state.lent = None;
                 if let Insert::Body(id) = what {
                     // The copy and the box are found once, here, and not on
@@ -575,8 +584,14 @@ impl Hani {
                 // Baked in in Sculpt, a body of its own in Transform: the
                 // mode says, whichever way it was chosen.
                 state.separate = self.desk.now == crate::message::Workspace::Transform;
-                // One thing in hand at a time: the stamp and a brush's own
-                // amounts are put away, as they put each other away.
+                // A part is over the brush and does not change it: the
+                // brush is held under it, whole, for when it is put away
+                // (`app/brush_in_hand.rs`). Then one thing in hand at a
+                // time: the stamp and a brush's own amounts are put away,
+                // as they put each other away.
+                if !had {
+                    self.hold_the_brush_under();
+                }
                 self.studio.put_away();
                 self.status = match what {
                     Insert::Shape(_) | Insert::Body(_) | Insert::Map(_) | Insert::Model(_) => {
