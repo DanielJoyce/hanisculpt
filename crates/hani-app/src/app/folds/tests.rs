@@ -422,10 +422,11 @@ fn the_dock_s_mask_is_the_card_s_but_show_mask() {
     assert!(drawn(&app, DockTab::Scene).0.contains(&(PanelSection::Display, false)));
 }
 
-/// What BRUSH was starts as it was: SIZE and FALLOFF open, as BRUSH was;
-/// EFFECT shut, as *What it does* was; and TIP shut, its picture having
-/// shown only once switched on (issue 270, piece 3a, the lead's second
-/// round).
+/// What BRUSH was starts as it was: SIZE and FALLOFF open, as BRUSH was,
+/// and EFFECT shut, as *What it does* was (issue 270, piece 3a, the lead's
+/// second round). TIP starts open: before piece 3a *Picture across the
+/// tip* sat in the open BRUSH, and TIP shut put it a press further away
+/// (pull request 347's review, mended in piece 3b).
 #[test]
 fn what_brush_was_starts_as_it_was() {
     let mut app = app();
@@ -437,7 +438,7 @@ fn what_brush_was_starts_as_it_was() {
         (PanelSection::Size, true),
         (PanelSection::Falloff, true),
         (PanelSection::Effect, false),
-        (PanelSection::Tip, false),
+        (PanelSection::Tip, true),
     ] {
         assert!(panels.contains(&want), "{want:?} in {panels:?}");
     }

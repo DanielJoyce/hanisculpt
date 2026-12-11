@@ -19,7 +19,7 @@
 //!   panel now, where it was a disclosure inside BRUSH, and starts shut,
 //!   as the disclosure did.
 //! - **TIP**: *Picture across the tip*, and while it is across, which
-//!   picture. It starts shut.
+//!   picture. It starts open, as BRUSH, which held the toggle, did.
 //! - **STROKE** takes *Builds up* or *One layer*, and *Set down every*,
 //!   under the stamp and over the lead.
 //!

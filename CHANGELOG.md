@@ -35,7 +35,7 @@ folding on its own:
   profile.
 - **EFFECT**: what was *What it does*, the brush's amounts. It starts
   shut, as *What it does* did.
-- **TIP**: *Picture across the tip* and its picture. It starts shut.
+- **TIP**: *Picture across the tip* and its picture. It starts open.
 
 EFFECT and TIP are in Sculpt alone, for a brush on the field that is not
 pressing a stamp, as what they were made from was.

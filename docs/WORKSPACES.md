@@ -1017,9 +1017,9 @@ chosen in STROKE with the stamp, so no control is in two panels.
 - **What starts open.** SIZE and FALLOFF start open, as BRUSH did.
   EFFECT starts shut, as *What it does*, the disclosure it was, did; the
   disclosure's flag (`studio.open`, never kept in a file) is gone. TIP
-  starts shut: BRUSH showed its picture only once *Picture across the
-  tip* was switched on, and it comes off. Decided by the lead in the
-  second round of pull request 347, where the first had all four open.
+  starts open: *Picture across the tip* sat in the open BRUSH, and TIP
+  shut put it a press further away. The second round of pull request 347
+  started TIP shut, and its review sent that back (mended in piece 3b).
   MASK and CUT start open. The others start as before.
 - **The head row** was inside BRUSH and went with it when BRUSH was shut.
   It is not a panel and does not fold, so a brush changed says so with
@@ -1051,7 +1051,7 @@ rail as well as tabs and workspaces, and `mask_shut_stays_shut_over_another_tool
 says it of one sequence (MASK shut, Draw, the mask again): with MASK
 made to open afresh on taking up the mask it failed, and the proptest,
 in the one run of its 24 cases tried, did not; `what_brush_was_starts_as_it_was` holds SIZE and
-FALLOFF open and EFFECT and TIP shut; `the_dock_s_mask_is_the_card_s_but_show_mask`
+FALLOFF open, EFFECT shut and TIP open; `the_dock_s_mask_is_the_card_s_but_show_mask`
 holds the count MASK lays out to the card's less one, and *Show mask* to
 DISPLAY; and the ring cut's tests hold the count CUT lays out to the
 bar's with a cut proposed (`the_dock_s_cut_is_the_bar_s`).

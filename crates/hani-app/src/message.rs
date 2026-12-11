@@ -1330,15 +1330,13 @@ impl PanelSection {
     ///
     /// Since the Tool tab (issue 270, piece 3a) SIZE and FALLOFF, made from
     /// what BRUSH showed, start open, as BRUSH did, and so do MASK and CUT.
-    /// EFFECT, made from *What it does*, starts shut as that did; so does
-    /// TIP, whose picture BRUSH showed only once *Picture across the tip*
-    /// was switched on, and it came off.
+    /// EFFECT, made from *What it does*, starts shut as that did. TIP
+    /// starts open: *Picture across the tip* was in the open BRUSH.
     pub fn open_by_default(self, workspace: Workspace) -> bool {
         match self {
             PanelSection::Structure | PanelSection::Combine => workspace == Workspace::Transform,
             PanelSection::SizeAndFacing => workspace == Workspace::Print,
             PanelSection::Effect
-            | PanelSection::Tip
             | PanelSection::Resolution
             | PanelSection::Filament
             | PanelSection::Reshape
