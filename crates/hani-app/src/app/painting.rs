@@ -856,7 +856,8 @@ mod tests {
         // A varnish in hand on a paint layer is had only while erasing:
         // another layer chosen or added puts it down, and Paint with it in
         // hand suits the layer to it (`Hani::varnish_follows_the_layer`).
-        let cases: [(&str, bool, bool, Box<dyn Fn(&mut Hani)>); 13] = [
+        type Road = Box<dyn Fn(&mut Hani)>;
+        let cases: [(&str, bool, bool, Road); 13] = [
             ("a colour", false, false, Box::new(|_: &mut Hani| {})),
             ("a glaze", false, false, Box::new(move |app: &mut Hani| mode(app, PaintMode::Glaze))),
             (
