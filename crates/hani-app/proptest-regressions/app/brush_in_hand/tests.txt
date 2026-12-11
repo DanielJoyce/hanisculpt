@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b2d10bed8af604278b6a4fc6c4a7831c80550cdb70c47649eeb3278eb24fb837 # shrinks to steps = [Enter(Transform), Rail(Paint), Enter(Sculpt)]
+cc 1ba3c954a5b79243ad8e718f49d8ea0ef2e13af1716d5cd2a155a290ede49fe8 # shrinks to steps = [Rail(Transform), Enter(Transform), Enter(Sculpt)]
+cc a971e63269982982242173d1010888ca2caab009e03ef357030af73c1a25295e # shrinks to steps = [Choose(24), Rail(Paint), Enter(Transform), Enter(Sculpt)]

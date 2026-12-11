@@ -62,9 +62,8 @@ fn brush_that(app: &Hani, has: impl Fn(&super::super::presets::Preset) -> bool) 
 /// was left, by its name and by what it is.
 ///
 /// **The picture, and not the brush.** Stamp is on here so that there is a
-/// picker to pick from, and it is not on when Sculpt is come back to: the
-/// rail brings back a brush of the palette, which a stamp with the star
-/// picked for it is not, and nothing here says otherwise.
+/// picker to pick from. That the rest of the brush comes back with it is
+/// `app/brush_in_hand/tests.rs`'s to hold.
 #[test]
 fn a_picture_picked_in_one_workspace_is_not_the_others() {
     let mut app = app();
@@ -104,9 +103,9 @@ fn a_picture_picked_in_one_workspace_is_not_the_others() {
 }
 
 /// The ways back to Sculpt from Paint: straight, and with Print or
-/// Transform, or both in either order, between. The rail takes the
-/// palette's brush up again on whichever change comes into Sculpt, which
-/// by the longer ways is a change within the one bench.
+/// Transform, or both in either order, between: by the longer ways the
+/// change into Sculpt is a change within the one bench. Until issue 296
+/// the rail took the palette's brush up again on it.
 const WAYS_BACK: [&[Workspace]; 5] = [
     &[],
     &[Workspace::Print],
@@ -116,8 +115,9 @@ const WAYS_BACK: [&[Workspace]; 5] = [
 ];
 
 /// The picture a hand picked over a kept brush's own is in hand after a
-/// visit to Paint, by every way back, where the rail takes that kept
-/// brush up again and the brush names another: *Rivets* with the star.
+/// visit to Paint, by every way back, where the rail took that kept brush
+/// up again until issue 296 and the brush names another: *Rivets* with
+/// the star.
 ///
 /// The picture, and not the brush: see the test above.
 #[test]
@@ -153,9 +153,8 @@ fn a_picture_picked_over_a_kept_brushs_is_in_hand_by_every_way_back() {
 /// made a workspace's own (the review of pull request 295).
 ///
 /// **The tip, and not the brush.** The brush here is Draw with nothing but
-/// the tip changed, and Draw is what the rail brings back where no brush
-/// of the palette was lit on a way out. Another brush with its tip turned
-/// on comes back as whichever brush the rail has, with the tip on.
+/// the tip changed. That the rest of the brush comes back with it is
+/// `app/brush_in_hand/tests.rs`'s to hold.
 #[test]
 fn the_tip_toggle_is_a_workspaces_own_and_is_found_as_it_was_left() {
     // `place`: Transform has a part in hand when it is left, so that the
@@ -341,15 +340,17 @@ fn stamp_is_not_offered_in_paint_and_its_message_is_passed_over() {
     assert_eq!(app.stamp_prompt(), None);
     drop(app.stroke_panel());
 
-    // On in Sculpt and still on in Paint, with the paint brush in hand in
-    // both: it is Sculpt's, kept as it is, and is nothing to Paint.
+    // On in Paint, which no message leaves it since the paint brush is
+    // Paint's own, whole (issue 296): the fixture sets it, so that what
+    // is held is that Paint asks nothing of it however it came to be on.
     let mut app = self::app();
     update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
     set(&mut app, StudioMessage::StampToggled(true));
     assert!(app.stamping());
     assert!(app.stamp_prompt().is_some());
     enter(&mut app, Workspace::Paint);
-    assert!(app.studio.stamp_on, "the fixture's Stamp did not come into Paint on");
+    assert!(!app.studio.stamp_on, "Sculpt's Stamp came into Paint");
+    app.studio.stamp_on = true;
     assert!(!app.stamping());
     assert_eq!(app.stamp_prompt(), None, "Paint prompts for a stamp");
     assert_ne!(app.live_brush_name(), "STAMP");
@@ -367,13 +368,11 @@ fn no_touch_of_the_paint_brush_presses_a_stamp() {
     for touch in PaintTouch::ALL {
         let painted = |stamp: bool| {
             let mut app = app();
-            // With the paint brush in hand in Sculpt, so that the rail has
-            // nothing to take up on the way into Paint and Stamp comes in
-            // as it is.
-            update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
-            set(&mut app, StudioMessage::StampToggled(stamp));
+            // Stamp on in Paint, which no message leaves it since the
+            // paint brush is Paint's own, whole (issue 296): the fixture
+            // sets it, so that what is held is that no touch asks.
             enter(&mut app, Workspace::Paint);
-            assert_eq!(app.studio.stamp_on, stamp, "{touch:?}: the fixture's Stamp");
+            app.studio.stamp_on = stamp;
             assert_eq!(app.brush.kind, BrushKind::Paint);
             update(&mut app, Message::PaintTouchChosen(touch));
             let (field, paint) = (digest(&app), paint_laid(&app));
@@ -467,21 +466,26 @@ fn a_change_of_workspace_with_stamps_owed_finds_the_row_whole() {
     assert_eq!(digest(&picked), whole, "the stamps owed were laid from the picture picked after");
 }
 
-/// The lead, the size from pressure and the falloff are the one setting
-/// they were, in every workspace: set in Sculpt they are Paint's, and set
-/// in Paint they are the same there after a look at Transform.
+/// The lead, the size from pressure and the falloff are the brush's,
+/// since issue 296, as a brush file keeps them: set in Sculpt they are not
+/// Paint's, and each is found as it was left after a visit to the other.
+/// They were the one setting in every workspace until then, and this test
+/// held that.
 #[test]
-fn the_lead_and_the_falloff_are_every_workspaces() {
+fn the_lead_and_the_falloff_are_each_brushs_own() {
     let mut app = app();
     set(&mut app, StudioMessage::LazyChanged(24.0));
     set(&mut app, StudioMessage::SizeFromPressureChanged(0.5));
     update(&mut app, Message::FalloffChanged(FalloffCurve::Sharp));
     enter(&mut app, Workspace::Paint);
+    assert_eq!(app.studio.lazy_px, 0.0);
+    assert_eq!(app.studio.size_from_pressure, 0.0);
+    assert_eq!(app.brush.falloff, FalloffCurve::Smooth);
+    set(&mut app, StudioMessage::LazyChanged(8.0));
+    enter(&mut app, Workspace::Transform);
     assert_eq!(app.studio.lazy_px, 24.0);
     assert_eq!(app.studio.size_from_pressure, 0.5);
     assert_eq!(app.brush.falloff, FalloffCurve::Sharp);
-    set(&mut app, StudioMessage::LazyChanged(8.0));
-    enter(&mut app, Workspace::Transform);
     enter(&mut app, Workspace::Paint);
     assert_eq!(app.studio.lazy_px, 8.0);
     drop(app.stroke_panel());

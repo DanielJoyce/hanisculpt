@@ -20,8 +20,8 @@ use hani_core::BrushKind;
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Element, Length};
 
-use super::{Hani, Tool};
 use super::picture_in_hand::Bench;
+use super::{Hani, Tool};
 use crate::message::{
     AddMessage, DockTab, MeasureMessage, Message, PanelSection, Rail, RevolveMessage,
     StudioMessage, Workspace,
@@ -207,6 +207,13 @@ impl Hani {
             Workspace::Sculpt => self.desk.memory[to as usize].insert,
             _ => None,
         };
+        // Sculpt left with no part in hand has none again, whatever the
+        // rail's way in took up: a tool the rail does not offer there (the
+        // paint brush, by a message) falls back to Brush, which takes up
+        // the brush kept under it with its part.
+        if to == Workspace::Sculpt && part.is_none() && self.inserts.what.is_some() {
+            tasks.push(self.update(Message::Add(AddMessage::Chosen(None))));
+        }
         tasks.push(self.take_up_again(&entering, part));
         self.status = format!("{} workspace", to.label());
         // The shape read ahead of the first stamp. See

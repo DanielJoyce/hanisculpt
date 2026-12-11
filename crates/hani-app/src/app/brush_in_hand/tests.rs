@@ -134,7 +134,9 @@ fn a_shape(app: &Hani) -> usize {
         .palette()
         .iter()
         .position(|(preset, _)| {
-            preset.add.is_some_and(|setup| matches!(setup.what, super::super::adding::Kind::Shape(_)))
+            preset
+                .add
+                .is_some_and(|setup| matches!(setup.what, super::super::adding::Kind::Shape(_)))
         })
         .expect("the palette has a brush that adds a shape")
 }
@@ -200,10 +202,13 @@ fn a_kept_stamp_with_the_star_picked_over_it_comes_back_whole() {
     set(&mut app, StudioMessage::StampChosen(BuiltIn::Star));
     let left = whole(&app);
     assert!(left.stamp_on);
+    let name = app.live_brush_name();
+    assert_eq!(name, "STAMP");
     enter(&mut app, Workspace::Paint);
     enter(&mut app, Workspace::Sculpt);
     assert_eq!(whole(&app), left);
-    assert_eq!(app.live_brush_name(), "RIVETS, CHANGED");
+    assert_eq!(app.live_brush_name(), name);
+    assert_eq!(app.changed_from().map(|(_, from, _)| from.name).as_deref(), Some("Rivets"));
     // And Revert means what it meant: *Rivets*, as it was kept.
     update(&mut app, Message::Keep(KeepMessage::Revert));
     assert_eq!(app.studio.built_in, Some(BuiltIn::Rivet));
@@ -233,7 +238,7 @@ fn the_paint_brush_changed_is_found_as_it_was_left() {
     enter(&mut app, Workspace::Paint);
     update(&mut app, Message::BrushRadiusChanged(9.0));
     update(&mut app, Message::BrushStrengthChanged(0.33));
-    update(&mut app, Message::FalloffChanged(FalloffCurve::Flat));
+    update(&mut app, Message::FalloffChanged(FalloffCurve::Wide));
     set(&mut app, StudioMessage::LazyChanged(5.0));
     set(&mut app, StudioMessage::StampChosen(BuiltIn::Bolt));
     let paints = whole(&app);
@@ -332,6 +337,29 @@ fn a_part_in_hand_in_sculpt_is_in_hand_again() {
     update(&mut app, Message::RailChosen(Rail::Brush));
     assert_eq!(app.inserts.what, part);
     assert_eq!(whole(&app), left);
+}
+
+/// Found by the property test below: Sculpt left with the paint brush in
+/// hand, which its rail does not offer and a message can put there, over a
+/// shape baked in. The rail falls back to Brush on the way back, which takes
+/// up the brush kept under the paint brush with its part; the brush comes
+/// back as it was left, and the part it did not have is not left in hand
+/// under it.
+#[test]
+fn sculpt_left_with_the_paint_brush_over_a_part_has_no_part_again() {
+    let mut app = app();
+    let shape = a_shape(&app);
+    set(&mut app, StudioMessage::PresetChosen(shape));
+    assert!(app.inserts.what.is_some());
+    update(&mut app, Message::RailChosen(Rail::Paint));
+    assert_eq!(app.inserts.what, None);
+    let left = whole(&app);
+    for by in [Workspace::Transform, Workspace::Paint, Workspace::Print] {
+        enter(&mut app, by);
+        enter(&mut app, Workspace::Sculpt);
+        assert_eq!(whole(&app), left, "by {by:?}");
+        assert_eq!(app.inserts.what, None, "a part under the paint brush, by {by:?}");
+    }
 }
 
 /// Transform and Print have Sculpt's brush, whole, and a change to it
@@ -445,29 +473,81 @@ fn a_paint_stroke_open_on_the_way_out_is_ended_there() {
     assert_eq!(digest(&app), field, "Sculpt's brush took the paint stroke on");
 }
 
-/// A kept brush forgotten while away: the brush comes back as it was left,
-/// named for its family's brush since its own is gone; and kept again
-/// under its name while away, Revert takes up the one kept.
+/// Save as new under `name`, by the keeping row.
+fn save_as(app: &mut Hani, name: &str) {
+    update(app, Message::Keep(KeepMessage::SaveAsOpened));
+    update(app, Message::Keep(KeepMessage::SaveAsNamed(name.to_string())));
+    update(app, Message::Keep(KeepMessage::SaveAsKept));
+    assert_eq!(app.kept_as.from.as_deref(), Some(name), "{}", app.status);
+}
+
+/// The name of the kept brush that Save would write over and Revert take
+/// up, as the keeping row reads it.
+fn changed_from(app: &Hani) -> Option<String> {
+    app.changed_from().map(|(_, from, _)| from.name)
+}
+
+/// A kept brush forgotten while away: the brush comes back as it was
+/// left, taken up as a brush that is gone, and Save and Revert answer for
+/// it as for any such brush, by its family's.
 #[test]
-fn a_kept_brush_forgotten_or_saved_over_while_away() {
+fn a_kept_brush_forgotten_while_away() {
     let mut app = app();
     clay_changed(&mut app);
+    save_as(&mut app, "My clay");
+    update(&mut app, Message::BrushRadiusChanged(5.5));
+    assert_eq!(changed_from(&app).as_deref(), Some("My clay"));
+    let left = whole(&app);
+    enter(&mut app, Workspace::Paint);
+    let mine = named(&app, "My clay");
+    set(&mut app, StudioMessage::PresetRemoved(mine));
+    assert!(app.studio.presets.palette().iter().all(|(preset, _)| preset.name != "My clay"));
+    enter(&mut app, Workspace::Sculpt);
+    assert_eq!(whole(&app), left, "forgotten");
+    assert_eq!(changed_from(&app).as_deref(), Some("Clay"));
+}
+
+/// A brush that came with the application, saved over and then restored
+/// while away (forgetting the user's version is how it is restored): the
+/// brush comes back as it was left, and Revert takes up Clay as it came.
+#[test]
+fn a_kept_brush_restored_while_away() {
+    let mut app = app();
+    clay_changed(&mut app);
+    update(&mut app, Message::Keep(KeepMessage::Save));
+    assert_eq!(changed_from(&app), None, "saved, and not changed");
+    update(&mut app, Message::BrushRadiusChanged(5.5));
     let left = whole(&app);
     enter(&mut app, Workspace::Paint);
     let clay = named(&app, "Clay");
     set(&mut app, StudioMessage::PresetRemoved(clay));
-    assert!(app.studio.presets.palette().iter().all(|(preset, _)| preset.name != "Clay"));
+    assert!(app.status.contains("back as it came"), "{}", app.status);
     enter(&mut app, Workspace::Sculpt);
-    assert_eq!(whole(&app), left, "forgotten");
+    assert_eq!(whole(&app), left, "restored");
     assert_eq!(app.live_brush_name(), "CLAY, CHANGED");
+    update(&mut app, Message::Keep(KeepMessage::Revert));
+    assert_eq!(app.live_brush_name(), "CLAY");
+    assert_eq!(app.studio.lazy_px, 0.0, "Revert did not take up Clay as it came");
+}
 
-    // Saved over in Paint, as the paint brush, under its name.
+/// A kept brush saved over while away, here by the paint brush kept under
+/// its name in Paint: the brush comes back as it was left, still taken up
+/// as that name.
+#[test]
+fn a_kept_brush_saved_over_while_away() {
+    let mut app = app();
+    clay_changed(&mut app);
+    save_as(&mut app, "My clay");
+    update(&mut app, Message::BrushRadiusChanged(5.5));
+    let left = whole(&app);
     enter(&mut app, Workspace::Paint);
-    set(&mut app, StudioMessage::PresetNamed("Clay".to_string()));
+    update(&mut app, Message::BrushRadiusChanged(2.0));
+    set(&mut app, StudioMessage::PresetNamed("My clay".to_string()));
     set(&mut app, StudioMessage::PresetSaved);
     enter(&mut app, Workspace::Sculpt);
     assert_eq!(whole(&app), left, "saved over");
     assert_eq!(app.brush.kind, BrushKind::Clay);
+    assert_eq!(app.kept_as.from.as_deref(), Some("My clay"));
 }
 
 /// A new sculpt begun, or a file opened, while away does not change the
@@ -559,19 +639,19 @@ fn a_step() -> impl Strategy<Value = Step> {
         ])
         .prop_map(Step::Enter),
         2 => (0usize..64).prop_map(Step::Choose),
-        (0.5f32..12.0).prop_map(Step::Radius),
-        (0.05f32..1.0).prop_map(Step::Strength),
-        (0.0f32..40.0).prop_map(Step::Lazy),
-        prop::sample::select(vec![
+        1 => (0.5f32..12.0).prop_map(Step::Radius),
+        1 => (0.05f32..1.0).prop_map(Step::Strength),
+        1 => (0.0f32..40.0).prop_map(Step::Lazy),
+        1 => prop::sample::select(vec![
             FalloffCurve::Smooth,
             FalloffCurve::Sharp,
-            FalloffCurve::Flat,
+            FalloffCurve::Wide,
         ])
         .prop_map(Step::Falloff),
-        any::<bool>().prop_map(Step::Tip),
-        any::<bool>().prop_map(Step::Stamp),
-        prop::sample::select(BuiltIn::ALL.to_vec()).prop_map(Step::Picture),
-        prop::sample::select(vec![
+        1 => any::<bool>().prop_map(Step::Tip),
+        1 => any::<bool>().prop_map(Step::Stamp),
+        1 => prop::sample::select(BuiltIn::ALL.to_vec()).prop_map(Step::Picture),
+        2 => prop::sample::select(vec![
             Rail::Brush,
             Rail::Move,
             Rail::Mask,
@@ -586,7 +666,7 @@ fn a_step() -> impl Strategy<Value = Step> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
     /// Over any run of changes of workspace, brushes taken up and brushes
     /// changed: each bench finds its brush whole as it was last left, the
@@ -616,7 +696,15 @@ proptest! {
                     if let Some(expected) = &left[bench(to)] {
                         prop_assert_eq!(&whole(&app), expected, "into {:?} from {:?}", to, from);
                     }
-                    if let Some(tool) = tools[to as usize] {
+                    // The tools of the workspace that are not the brush
+                    // (a message may put up one it has not): the rail's Brush,
+                    // Move, Paint and Place are what the brush in hand is,
+                    // and the brush is held above, whole, which a brush
+                    // taken up in Transform for Sculpt has changed.
+                    if let Some(tool) = tools[to as usize]
+                        && matches!(tool, Rail::Mask | Rail::Cut | Rail::Measure | Rail::Transform)
+                        && to.tools().contains(&tool)
+                    {
                         prop_assert_eq!(app.rail_lit(), tool, "the tool of {:?}", to);
                     }
                     if to == Workspace::Sculpt
