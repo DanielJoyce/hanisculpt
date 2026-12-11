@@ -20,10 +20,10 @@ are the same kind of whole-body operation with one button.
 
 | Tool | Where | What it does | Engine |
 |---|---|---|---|
-| Shell | Sculpt, FORM, *Shell* row | Hollows the active body to a wall; its surface is the outside of the wall | `hani_core::shell` |
-| Extract | Sculpt, EXTRACT | The masked part of the surface thickened into a new body below the active one, as a *New part* or peeled off the body | `hani_core::extract` |
-| Deform | Transform, DEFORM | *Twist*, *Bend* or *Taper* the active body along X, Y or Z | `hani_core::deform` |
-| Revolve | Transform, REVOLVE | *Draw a profile*: an upright axis on the screen, a line drawn beside it, spun into a new body | `hani_core::revolve` |
+| Shell | Model tab, HOLLOW AND EXTRACT, *Shell* row; Sculpt, Transform and Print | Hollows the active body to a wall; its surface is the outside of the wall | `hani_core::shell` |
+| Extract | Model tab, HOLLOW AND EXTRACT, under *Extract*; Sculpt, Transform and Print | The masked part of the surface thickened into a new body below the active one, as a *New part* or peeled off the body | `hani_core::extract` |
+| Deform | Model tab, RESHAPE, under *Deform*; Sculpt and Transform | *Twist*, *Bend* or *Taper* the active body along X, Y or Z | `hani_core::deform` |
+| Revolve | Tool tab, REVOLVE; Transform | *Draw a profile*: an upright axis on the screen, a line drawn beside it, spun into a new body | `hani_core::revolve` |
 
 Each is one undo entry. Shell and deform hold the body as it was; extract
 and revolve add a row that undo takes away, and an extract peeled off holds

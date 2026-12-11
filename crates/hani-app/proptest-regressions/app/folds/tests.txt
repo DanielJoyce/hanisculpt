@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 70c95882eebb5aebc082b61259e0b91aba6894fc2ad09c1ec28fbd93156be2fb # shrinks to steps = [Workspace(1), Heading(0)]
+cc e146416ad59502d683fdac368f2842c02efa0039d2bc51b36444016cb58141a4 # shrinks to steps = [Workspace(3), Tab(1)]

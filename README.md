@@ -119,12 +119,13 @@ automatically is not built yet.
 ## See it in action
 
 <p align="center">
-  <img alt="Transform: a vase drawn as one line beside the revolve axis and spun round it, then bent 45 degrees with the DEFORM block's Bend, the DEFORM and REVOLVE blocks open on the right" src="docs/images/hani-modelling.jpg" width="820">
+  <img alt="Transform: a vase drawn as one line beside the revolve axis and spun round it, then bent 45 degrees with Deform's Bend, in a picture taken before the panel had its four tabs" src="docs/images/hani-modelling.jpg" width="820">
 </p>
 
 A line drawn beside an axis, spun into a vase with *Revolve*, then bent 45
-degrees with *Deform*. Both are in Transform, with *Shell* and *Extract* in
-Sculpt; see [`docs/MODELLING-TOOLS.md`](docs/MODELLING-TOOLS.md).
+degrees with *Deform*. Revolve is on the Tool tab of Transform; Deform is in
+RESHAPE, and *Shell* and *Extract* in HOLLOW AND EXTRACT, on the Model tab;
+see [`docs/MODELLING-TOOLS.md`](docs/MODELLING-TOOLS.md).
 
 <p align="center">
   <img alt="Paint: the vase given a brown base coat in one press, then three yellow bands painted round it with the loaded brush, the rack of paints on the right" src="docs/images/hani-paint.jpg" width="820">
@@ -438,29 +439,29 @@ true of it too, and what it adds is this.
   a chip on the folder brings up the soft join of each of its rows, and
   *Bake* collapses the folder into one body, exactly as it was drawn. See
   [`docs/BOOLEANS.md`](docs/BOOLEANS.md).
-- **Shell and extract.** *Shell* in FORM hollows a body to a wall of the
-  thickness asked, its surface the outside of the wall, for a print that
-  uses a fraction of the material. EXTRACT takes the masked part of the
+- **Shell and extract.** *Shell* in HOLLOW AND EXTRACT hollows a body to a
+  wall of the thickness asked, its surface the outside of the wall, for a print that
+  uses a fraction of the material. *Extract* takes the masked part of the
   surface and thickens it into a body of its own, a breastplate or a
   pauldron: a thickness, how much of it goes into the body, and an offset
   that lifts it off, as a new part over the body or peeled off it. With
   *Feather by mask* the plate is as thick as the mask is full, tapering to
   nothing where a soft mask fades. See
   [`docs/MODELLING-TOOLS.md`](docs/MODELLING-TOOLS.md).
-- **Deform and revolve.** DEFORM in Transform twists, bends or tapers the
+- **Deform and revolve.** *Deform*, in RESHAPE, twists, bends or tapers the
   active body along X, Y or Z, the surface detail riding along. REVOLVE
   puts an upright axis on the screen; draw a line beside it, either side or
   across, and it is spun round the axis into a new body, a vase from one
   stroke.
-- **Smooth all over.** *Smooth* at the foot of DEFORM smooths the whole body
+- **Smooth all over.** *Smooth* at the foot of RESHAPE smooths the whole body
   in hand once a click at its *Strength*, less what the mask protects, the
   paint kept on; click again for more, and each click is one undo. A click
   at a strength does to the whole body about what a pass of the 3 mm Smooth
   brush at that strength does under its middle, the brush's own smoothing
   laid everywhere at once, worked out off the window's thread
   (`app/smooth_body.rs`, `brush/reach/press.rs`).
-- **Reference pictures and a floor.** REFERENCES in Sculpt and Transform
-  puts a PNG or JPEG on the front, side or top plane, sized to the model
+- **Reference pictures and a floor.** REFERENCES, on the Scene tab of
+  every workspace, puts a PNG or JPEG on the front, side or top plane, sized to the model
   and standing behind it; opacity, width, position and a mirror flip are
   set there. The model is always drawn over the pictures. *Floor* draws a
   grid under the model. Both are saved in the `.hani` file, the pictures as
@@ -496,6 +497,15 @@ true of it too, and what it adds is this.
   layer, a brush of your own, a map or a paint opens the block it goes
   into. See
   [`docs/WORKSPACES.md`](docs/WORKSPACES.md).
+- **Four tabs in the panel.** The first is what the workspace offers to
+  pick from (Brushes, Parts, Paints or Export); **Tool** the settings of
+  what is in hand; **Model** what is done to the bodies (STRUCTURE,
+  COMBINE, RESHAPE, HOLLOW AND EXTRACT, RESOLUTION, SIZE AND FACING), or
+  **Layers** in Paint; **Scene** the lights, the unpainted material, the
+  reference pictures and what the view draws. Print has no Tool tab. Each
+  workspace goes back to the tab it was left on. SIZE AND FACING turns the
+  model so a chosen face looks another way, as the cube's right click
+  does.
 - **Parting with keys.** The plane cut with **alt** held makes two bodies
   with pegs and sockets that fit, for a model bigger than the bed or one
   that prints better in halves. *Print a fit test…* writes a plate of
@@ -542,7 +552,7 @@ true of it too, and what it adds is this.
   a metal, chrome or a varnish is feathered into other paint, its shine
   fades out with the colour.
 - **Lighting and materials.** *View > Lighting* opens the LIGHTING
-  section at the top of the dock's second tab, in every workspace.
+  section at the top of the dock's Scene tab, in every workspace.
   Presets, one press each: *Studio* (the light the viewport always had,
   with the camera), *Lightbox* (a key, a fill and a rim fixed round the
   model, so turning the view moves the highlights over it), *Overhead*
@@ -550,7 +560,7 @@ true of it too, and what it adds is this.
   alone). Up to four lights, each on or off, with the camera or fixed,
   its direction as degrees round and up, its strength, colour and shape;
   the global light's sky, ground and strength. The unpainted surface of
-  every body is *Clay* (the default), *Polystyrene* or *Resin* in a colour
+  every body, chosen in UNPAINTED MATERIAL beside it, is *Clay* (the default), *Polystyrene* or *Resin* in a colour
   you set, *Green stuff* or *Pewter*. *Reset* puts back Studio and the
   clay. Kept in `lighting.conf`; the help page *Lighting* says what each
   is for.
@@ -869,7 +879,7 @@ Resolution is uniform and fixed, which is what keeps the sculpt loop's cost
 predictable. Getting finer detail means resampling the whole field onto a finer
 lattice — a deliberate button rather than something a brush does.
 
-The **finer** and **coarser** buttons halve and double the voxel size, down to
+The **finer** and **coarser** buttons, in RESOLUTION on the Model tab, halve and double the voxel size, down to
 0.03 mm. The GPU mesh pool holds 11 million vertices and grows across up to
 eight buffer pairs as needed, because `wgpu`'s default `max_buffer_size` caps a
 single buffer at 256 MiB; the binding limit is now system RAM rather than the

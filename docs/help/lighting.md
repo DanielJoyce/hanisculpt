@@ -7,7 +7,7 @@ painted. None of this changes the model or its paint: it is how you look at
 it, the same for every body, in every workspace.
 
 **View > Lighting** opens the *LIGHTING* section, at the top of the dock's
-second tab; the same menu entry shuts it. Its heading folds it like any
+Scene tab; the same menu entry shuts it. Its heading folds it like any
 other. Everything in it is kept between sessions.
 
 ## The presets
@@ -66,7 +66,9 @@ reflect it, so a brighter sky makes them brighter.
 
 ## The unpainted material
 
-What every body looks made of where it is bare. Paint covers it.
+What every body looks made of where it is bare. Paint covers it. It is
+chosen in *UNPAINTED MATERIAL*, under LIGHTING on the Scene tab, and
+LIGHTING's *Reset* puts it back to clay with Studio's lights.
 
 - **Clay**: the warm grey the viewport has always had, a little cool in the
   shade. The default.

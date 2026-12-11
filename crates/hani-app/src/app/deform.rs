@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The DEFORM block in Transform: twist, bend or taper the active body along
+//! *Deform*, under RESHAPE on the Model tab of Sculpt and Transform (issue
+//! 270, piece 2; DEFORM in Transform's Inspector before): twist, bend or
+//! taper the active body along
 //! an axis. `hani_core::deform` has the geometry; here are the choices and
 //! the button, a child module of `app` for the reason `form.rs` is.
 //!
@@ -108,7 +110,7 @@ impl Hani {
         }
     }
 
-    /// The DEFORM block.
+    /// *Deform*, the lower half of RESHAPE.
     pub(super) fn deform_panel(&self) -> Element<'_, Message> {
         let state = self.deform;
         let kind = state.kind;

@@ -625,7 +625,7 @@ impl Hani {
 
     /// Whether the block is on screen: its tab up and its section open.
     pub(super) fn lighting_shown(&self) -> bool {
-        self.desk.memory[self.desk.now as usize].tab == DockTab::Inspector
+        self.desk.memory[self.desk.now as usize].tab == DockTab::Scene
             && self.expanded[PanelSection::Lighting as usize]
     }
 
@@ -636,7 +636,7 @@ impl Hani {
         match message {
             LightingMessage::Shown(shown) => {
                 if shown {
-                    self.desk.memory[self.desk.now as usize].tab = DockTab::Inspector;
+                    self.desk.memory[self.desk.now as usize].tab = DockTab::Scene;
                 }
                 self.expanded[PanelSection::Lighting as usize] = shown;
                 return;
@@ -837,8 +837,24 @@ impl Hani {
         block = block
             .push(self.colour_line("Sky", Tint::Sky))
             .push(self.colour_line("Ground", Tint::Ground));
+        block = block.push(crate::ui::tip(
+            crate::ui::button_secondary("Reset", Some(send(LightingMessage::Reset))),
+            "Back to Studio's lights and the clay",
+        ));
+        block.into()
+    }
 
-        block = block.push(crate::ui::sub_label("Unpainted")).push(
+    /// UNPAINTED MATERIAL, the Scene tab's section: what a body with no
+    /// paint on it is shown as. Was the foot of LIGHTING until issue 270's
+    /// piece 2; LIGHTING's Reset still puts the clay back.
+    pub(super) fn unpainted_material_section(&self) -> super::folds::Panel<'_> {
+        self.section(PanelSection::UnpaintedMaterial, || self.unpainted_material_block())
+    }
+
+    fn unpainted_material_block(&self) -> Element<'_, Message> {
+        let send = Message::Lighting;
+        let setting = &self.lighting.setting;
+        let mut block = column![
             row![
                 text("Material").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
                 space().width(Length::Fill),
@@ -849,7 +865,8 @@ impl Hani {
             ]
             .spacing(theme::S2)
             .align_y(Alignment::Center),
-        );
+        ]
+        .spacing(theme::S2);
         match setting.material {
             Unpainted::Polystyrene => {
                 block = block.push(self.colour_line("Colour", Tint::Polystyrene));
@@ -877,10 +894,6 @@ impl Hani {
             }
             Unpainted::Clay | Unpainted::GreenStuff | Unpainted::Pewter => {}
         }
-        block = block.push(crate::ui::tip(
-            crate::ui::button_secondary("Reset", Some(send(LightingMessage::Reset))),
-            "Back to Studio's lights and the clay",
-        ));
         block.into()
     }
 
@@ -1301,7 +1314,7 @@ mod tests {
             light(&mut app, LightingMessage::Preset(preset));
             for material in Unpainted::ALL {
                 light(&mut app, LightingMessage::Material(material));
-                drop(app.lighting_block());
+                drop(app.unpainted_material_block());
             }
         }
         light(&mut app, LightingMessage::Preset(Preset::Lightbox));
@@ -1317,6 +1330,7 @@ mod tests {
             light(&mut app, LightingMessage::Opened(Some(tint)));
             light(&mut app, LightingMessage::Hex(tint, "12".to_string()));
             drop(app.lighting_block());
+            drop(app.unpainted_material_block());
         }
         for workspace in crate::message::Workspace::ALL {
             update(&mut app, Message::WorkspaceChosen(workspace));

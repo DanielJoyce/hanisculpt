@@ -82,6 +82,11 @@ mod fit_test;
 mod library;
 // Twist, bend and taper. See `app/deform.rs`.
 mod deform;
+// SIZE AND FACING's turn of the model: `app/facing.rs`.
+mod facing;
+// The dock's Model and Scene tabs (issue 270, piece 2).
+mod model_tab;
+mod scene_tab;
 // Smooth the whole body in hand, a click at a time: `app/smooth_body.rs`.
 mod smooth_body;
 // Reference pictures and the floor. See `app/references.rs`.
@@ -1058,6 +1063,8 @@ pub struct Hani {
     revolve: revolve::RevolveState,
     /// The deformers' settings. See `app/deform.rs`.
     deform: deform::DeformState,
+    /// SIZE AND FACING's face and where it is to look. See `app/facing.rs`.
+    facing: facing::FacingChoice,
     /// The whole-body Smooth. See `app/smooth_body.rs`.
     smooth_body: smooth_body::SmoothBodyState,
     /// The reference pictures and the floor, the document's: saved in the
@@ -2404,7 +2411,8 @@ impl Hani {
             batching: false,
             history_stats: HistoryStats::default(),
             status: String::new(),
-            expanded: PanelSection::ALL.map(PanelSection::open_by_default),
+            expanded: PanelSection::ALL
+                .map(|which| which.open_by_default(crate::message::Workspace::default())),
             documents: 0,
             stats_open: false,
             overlay: hani_gpu::OverlayBatch::default(),
@@ -2496,6 +2504,7 @@ impl Hani {
             form: form::FormState::default(),
             revolve: revolve::RevolveState::default(),
             deform: deform::DeformState::default(),
+            facing: facing::FacingChoice::default(),
             smooth_body: smooth_body::SmoothBodyState::default(),
             references: hani_core::reference::References::default(),
             reference_view: references::ReferencesState::default(),
@@ -3052,7 +3061,12 @@ impl Hani {
             Message::RailChosen(which) => return self.rail_chosen(which),
             Message::WorkspaceChosen(which) => return self.enter_workspace(which),
             Message::WorkspaceBack => return self.enter_workspace(self.desk.last),
-            Message::DockTabChosen(tab) => self.desk.memory[self.desk.now as usize].tab = tab,
+            // Only a tab the workspace has: Print has no Tool tab.
+            Message::DockTabChosen(tab) => {
+                if crate::message::DockTab::of(self.desk.now).contains(&tab) {
+                    self.desk.memory[self.desk.now as usize].tab = tab;
+                }
+            }
             Message::LibraryKey(index) => return self.library_key(index),
             Message::KeyMenuOpened(place) => self.key_menu = Some(place),
             Message::KeyMenuClosed => self.key_menu = None,
@@ -3074,8 +3088,9 @@ impl Hani {
             Message::Boolean(message) => {
                 let asked_for = matches!(message, BooleanMessage::Joins(_));
                 self.boolean_changed(message);
-                // Brought up, the soft joins are first in the Inspector:
-                // bring its head into view, wherever the pane was.
+                // Brought up, the soft joins are first on the Model tab
+                // (Layers in Paint): bring its head into view, wherever the
+                // pane was.
                 if asked_for && self.joins_shown().is_some() {
                     return workspace::dock_to_its_head();
                 }
@@ -3086,7 +3101,7 @@ impl Hani {
                 let asked_for = matches!(message, LightingMessage::Shown(true));
                 self.lighting_changed(message);
                 // View > Lighting brings the block up at the head of the
-                // Inspector, or under the soft joins: bring it into view.
+                // Scene tab: bring it into view.
                 if asked_for {
                     return workspace::dock_to_its_head();
                 }
@@ -3858,6 +3873,7 @@ impl Hani {
             Message::Hollow(message) => self.hollow_changed(message),
             // See `app/deform.rs`.
             Message::Deform(message) => self.deform_changed(message),
+            Message::Facing(message) => self.facing_changed(message),
             Message::SmoothBody(message) => self.smooth_body_changed(message),
             Message::Reference(message) => return self.reference_changed(message),
             Message::Keep(message) => self.keep_changed(message),

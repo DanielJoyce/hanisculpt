@@ -9,17 +9,21 @@ workspace keeps its own tools, panels and keys, and remembers how you left it.
 **Ctrl** with **1** to **4** switches between them, and **Tab** goes back to the
 last one.
 
-- **Sculpt** is for shaping: the brushes, masking, cutting, the form tools
-  Bulk, Detail and Shell, and Extract.
+- **Sculpt** is for shaping: the brushes, masking and cutting.
 - **Transform** is for parts: adding shapes as bodies of their own, the move,
-  turn and scale gizmo, Deform, Smooth and Revolve. A part follows the gizmo
-  while you drag it, and is rebuilt where you let go. Revolve's axis is put
-  away when you leave Transform.
+  turn and scale gizmo, and Revolve. A part follows the gizmo while you drag
+  it, and is rebuilt where you let go. Revolve's axis is put away when you
+  leave Transform.
 - **Paint** is for colour: the rack of paints, the ways of putting paint on,
   the one-press coats, and layers. Sculpting over paint afterwards keeps it on
   the surface the brush makes.
-- **Print** is for getting it out: export formats, detail, overhangs, parting
-  keys and the fit test.
+- **Print** is for getting it out: export formats, overhangs, parting keys
+  and the fit test.
+
+What is done to a whole body (Bulk and Detail gain, Deform, Smooth, Shell,
+Extract, the voxel size, the print size) is on the Model tab of Sculpt,
+Transform and Print, below; Print leaves out Bulk, Detail gain, Deform and
+Smooth.
 
 Rest the pointer on a button to see what it does.
 
@@ -29,12 +33,32 @@ Rest the pointer on a button to see what it does.
   Mask, Cut, Measure, depending on the workspace.
 - **The context bar**, along the top of the viewport, holds the settings you
   change most for the tool in hand: radius, strength, falloff, mirroring.
-- **The panel**, on the right, has the palette or library of the workspace,
-  its settings, and the list of bodies at the foot, each in blocks that
-  fold: press a block's heading to shut it to one line or open it again.
-  Each workspace remembers which of its blocks you left open until the
-  application closes. A block shut only hides what it holds: a brush in a
-  shut group is still picked by its key and on the palette at the pointer.
+- **The panel**, on the right, has four tabs, and the list of bodies at
+  the foot of each:
+  - the first is named for what the workspace offers to pick from:
+    **Brushes** in Sculpt, **Parts** in Transform, **Paints** in Paint,
+    **Export** in Print;
+  - **Tool** holds the settings of what is in hand: the brush, the stroke,
+    symmetry and pattern in Sculpt, the shape to add and Revolve in
+    Transform, the brush, the stroke and symmetry in Paint. Print has no
+    Tool tab;
+  - **Model** holds what is done to the bodies themselves:
+    COMBINE, RESHAPE, HOLLOW AND EXTRACT, RESOLUTION, SIZE AND FACING and
+    WORKBENCH in Sculpt; STRUCTURE, COMBINE, RESHAPE, HOLLOW AND EXTRACT,
+    RESOLUTION and SIZE AND FACING in Transform; STRUCTURE, COMBINE,
+    HOLLOW AND EXTRACT, RESOLUTION and SIZE AND FACING in Print. STRUCTURE
+    adds, deletes, duplicates, merges, splits and groups bodies and shows
+    them all; RESHAPE holds bulk, gain and Deform. In Paint the tab is
+    **Layers**, with LAYERS and COATS;
+  - **Scene** holds LIGHTING, UNPAINTED MATERIAL, REFERENCES and DISPLAY,
+    the same in every workspace.
+
+  Each workspace starts on its first tab. Everything in a tab is in
+  blocks that fold: press a block's heading to shut it to one line or
+  open it again. Each workspace remembers which tab was forward and which
+  of its blocks you left open until the application closes. A block shut
+  only hides what it holds: a brush in a shut group is still picked by
+  its key and on the palette at the pointer.
   Adding something opens the block it lands in: a body opens BODIES, a
   layer LAYERS, a brush of your own YOURS, a map DISPLACEMENT MAPS, a
   paint put on the rack RACK. A shape set down in Sculpt, a file opened
@@ -78,7 +102,10 @@ Rest the pointer on a button to see what it does.
   there, no longer opens the tool's settings: press **Space** with the
   pointer over the 3D view.
 - The **cube** in the corner shows which way you are looking. Click a face to
-  look straight at it.
+  look straight at it. Right click a face to turn the model so that face
+  looks another way; *Face* and *to* in SIZE AND FACING, on the Model tab,
+  do the same with *Turn*, which then waits for a new choice. A turn
+  clears Undo: turning it back is the undo.
 - **F** frames the active body.
 
 ## Sculpting
@@ -96,7 +123,7 @@ Rest the pointer on a button to see what it does.
   body's, choosing another shows its own, and a new body starts with none.
   Turning one on or off, or changing the radial copies, is undone with
   **Ctrl+Z**; a drag of the copies is one step.
-- **Radial copies**, under Symmetry in the Settings tab, lays a stroke
+- **Radial copies**, under Symmetry in the Tool tab, lays a stroke
   again at each even turn round the axis chosen beside it, X, Y or Z,
   through the middle of the room, or wherever the body has since been
   moved. Two to sixteen copies, with the mirror
@@ -169,16 +196,17 @@ for its own result. Hover the **∪** chip to see the whole fold written out,
 as `((Body 1 − Hole) + Boss)`.
 
 The chip beside it, a rounded corner, brings up **Soft joins** at the top of
-the Inspector, opened if you had shut it: a number for each row that
-joins, which rounds where it meets the rows above, from none to three
-voxels. Rows nearer each other than that are drawn together whether they
+the Model tab (Layers in Paint), opened if you had shut it: a number for
+each row that joins, which rounds where it meets the rows above, from none
+to three voxels. Rows nearer each other than that are drawn together whether they
 touch or not. Press the chip again to put them away.
 
 With the Transform tool up, press a folder's row to move, turn or scale
 everything in it at once with the gizmo; press a body's row to go back to
 moving that body alone.
 
-In Transform, **+**, **−** and **∩** under the list put the active body and
+**+**, **−** and **∩** in COMBINE, on the Model tab of Sculpt, Transform
+and Print, put the active body and
 the body below it into a new combining folder. While you work on a row of
 one, the rows that cut or keep are drawn see-through so you can see and
 sculpt them. A hidden row is left out. **Bake** collapses the folder into
@@ -188,7 +216,7 @@ all; Undo puts it all back. See
 
 ## Reference pictures and the floor
 
-REFERENCES, in Sculpt and Transform, holds a picture for each of the front,
+REFERENCES, on the Scene tab of every workspace, holds a picture for each of the front,
 side and top planes. Choose the plane, then *Load picture…* (PNG or JPEG).
 It arrives as tall as the model, centred on it and standing behind it as
 that view sees it. Opacity, width, across, up and depth move it; *Flip*

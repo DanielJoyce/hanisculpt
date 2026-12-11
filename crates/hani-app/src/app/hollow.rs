@@ -4,8 +4,10 @@
 //! part of its surface into a body of its own.
 //!
 //! `hani_core::shell` and `hani_core::extract` have the geometry. Here
-//! are the rows that reach them: a *Shell* row in FORM, and an EXTRACT
-//! block in Sculpt, where the mask is painted. A child module of `app` for
+//! are the rows that reach them: a *Shell* row and *Extract* under it, in
+//! HOLLOW AND EXTRACT on the Model tab of Sculpt, Transform and Print
+//! (issue 270, piece 2; FORM and EXTRACT in Sculpt before). Extract takes
+//! the document's mask, which is painted in Sculpt and Paint. A child module of `app` for
 //! the reason `form.rs` is (`docs/STUDIO-PLAN.md` decision D6).
 //!
 //! A shell is one undo entry holding the body as it was. An extract adds
@@ -206,7 +208,7 @@ impl Hani {
         Some(id)
     }
 
-    /// The shell's row, in FORM.
+    /// The shell's row, at the head of HOLLOW AND EXTRACT.
     pub(super) fn shell_row(&self) -> Element<'_, Message> {
         let changed = Message::Hollow;
         crate::ui::number(

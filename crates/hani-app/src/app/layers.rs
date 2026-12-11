@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! LAYERS, in the Paint mode's inspector: the active body's stack of paint
+//! LAYERS, on the Paint mode's Layers tab: the active body's stack of paint
 //! layers. Stage 1 of `docs/PAINT-RACK.md`; the stack itself is
 //! [`hani_core::paint::layers`].
 //!

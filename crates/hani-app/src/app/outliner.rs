@@ -3855,22 +3855,40 @@ mod body_panel_tests {
         }
     }
 
-    /// BODIES is FIRST and open; DETAIL and FILAMENT start closed. Where
-    /// each block is drawn is the walk of the dock in `app/folds/tests.rs`.
+    /// BODIES is FIRST and open in every workspace; RESOLUTION (once
+    /// DETAIL), RESHAPE (once FORM) and FILAMENT start closed; STRUCTURE
+    /// and COMBINE are open in Transform alone, SIZE AND FACING in Print
+    /// alone (issue 270, piece 2). Where each block is drawn is the walk of
+    /// the dock in `app/folds/tests.rs`.
     #[test]
     fn the_bodies_section_is_first_and_open_and_the_long_ones_start_closed() {
+        use crate::message::Workspace;
         assert_eq!(PanelSection::ALL[0], PanelSection::Bodies);
-        assert!(PanelSection::Bodies.open_by_default());
-        assert!(!PanelSection::Detail.open_by_default());
-        assert!(!PanelSection::Filament.open_by_default());
-        // FORM works on the whole body, now and then, and starts closed since
-        // every heading folds. See `docs/WORKSPACES.md`.
-        assert!(!PanelSection::Form.open_by_default());
+        for now in Workspace::ALL {
+            assert!(PanelSection::Bodies.open_by_default(now));
+            assert!(!PanelSection::Resolution.open_by_default(now));
+            assert!(!PanelSection::Filament.open_by_default(now));
+            assert!(!PanelSection::Reshape.open_by_default(now));
+            assert!(!PanelSection::UnpaintedMaterial.open_by_default(now));
+            assert!(!PanelSection::Display.open_by_default(now));
+            let transform = now == Workspace::Transform;
+            assert_eq!(PanelSection::Structure.open_by_default(now), transform, "{now:?}");
+            assert_eq!(PanelSection::Combine.open_by_default(now), transform, "{now:?}");
+            assert_eq!(
+                PanelSection::SizeAndFacing.open_by_default(now),
+                now == Workspace::Print,
+                "{now:?}"
+            );
+        }
 
-        let app = app();
+        let mut app = app();
         assert!(app.expanded[PanelSection::Bodies as usize], "BODIES did not start open");
-        assert!(!app.expanded[PanelSection::Detail as usize], "DETAIL did not start closed");
+        assert!(!app.expanded[PanelSection::Resolution as usize], "RESOLUTION started open");
         assert!(!app.expanded[PanelSection::Filament as usize], "FILAMENT did not start closed");
+        // Each workspace's own: Transform's COMBINE is open, Sculpt's shut.
+        assert!(!app.expanded[PanelSection::Combine as usize], "Sculpt's COMBINE started open");
+        drop(app.update(Message::WorkspaceChosen(Workspace::Transform)));
+        assert!(app.expanded[PanelSection::Combine as usize], "Transform's COMBINE started shut");
     }
 
     // --- folders -------------------------------------------------------------

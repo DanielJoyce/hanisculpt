@@ -54,6 +54,9 @@ changes:
 | Paint | Brush, Pick colour, Mask, Fill, Measure | Touches, colours, the machine's filaments | Colour, the touch's settings, Falloff, Stroke, Pressure |
 | Print | Inspect, Cut, Parting keys, Measure | Export formats, texture size, open in the slicer | Size, Overhangs, Parting keys and a fit test, Filament slots |
 
+That was the first design. The dock as it is now, with four tabs, is in
+"The tabs: Scene and Model" below.
+
 A workspace changes what the panels offer and what a drag on the model
 does. It does not change the document: the camera, the bodies, which is
 chosen, the mask, the mirror planes and the one undo history carry over
@@ -400,23 +403,27 @@ mode. Decided in conversation on 2026-11-25:
   with no fold, so which part a stroke, a coat, a move or a cut goes to
   is chosen in any mode. Adding, deleting, duplicating, merging and
   splitting bodies are Transform's. (Since 2026-12-11 BODIES folds to its
-  heading, with its view buttons on it: see "Everything folds" below.)
+  heading, with its view buttons on it: see "Everything folds" below.
+  Since piece 2 of issue 270 those verbs are STRUCTURE's, on the Model
+  tab of Transform and Print: see "The tabs" below.)
 - **Move stays on Sculpt's rail. Paint has no Paint button**: painting
   is what Paint does when neither the mask nor a measurement is up.
 - **Keys by mode**: M masks in Sculpt and Paint; C cuts in Sculpt and
   parts in Print; W is Transform's gizmo; Ctrl G groups in Transform. A
   key that means nothing in the open mode does nothing.
 
-| Mode | Rail | Palette and library | Settings |
+| Mode | Rail | Palette and library (the Pick tab) | Tool tab |
 |---|---|---|---|
-| Sculpt | Brush, Move, Mask, Cut, Measure | Sculpt, Lines and stamps, Add (baked in), the user's own | LIGHTING, BRUSH, STROKE, SYMMETRY, PATTERN, FORM, EXTRACT, WORKBENCH, REFERENCES, DETAIL; with a shape in hand, LIGHTING, ADD and DETAIL |
-| Transform | Gizmo, Place, Measure | Parts: the Add group, a copy of a body, maps taken in, and the user's own that add (since 2026-12-10, issue 267) | LIGHTING, ADD, DEFORM, REVOLVE, REFERENCES, DETAIL |
-| Paint | Mask, Measure | The rack in hand, then the paint: modes, touches, colour, opacity, *Coat the body* | LIGHTING, LAYERS, COATS, BRUSH, STROKE, SYMMETRY |
-| Print | Cut, Measure | Export, parting keys, fit test | LIGHTING, DETAIL, FILAMENT |
+| Sculpt | Brush, Move, Mask, Cut, Measure | Sculpt, Lines and stamps, Add (baked in), the user's own | BRUSH, STROKE, SYMMETRY, PATTERN; with a shape in hand, ADD |
+| Transform | Gizmo, Place, Measure | Parts: the Add group, a copy of a body, maps taken in, and the user's own that add (since 2026-12-10, issue 267) | ADD, REVOLVE |
+| Paint | Mask, Measure | The rack in hand, then the paint: modes, touches, colour, opacity, *Coat the body* | BRUSH, STROKE, SYMMETRY |
+| Print | Cut, Measure | Export, parting keys, fit test, FILAMENT | none |
 
-In every mode SOFT JOINS stands over the settings while a combining
-folder's chip has asked for it (`app/booleans.rs`). The table was put
-right against `Hani::inspector` on 2026-12-10 (issue 269, item 11).
+In every mode SOFT JOINS stands first on the Model tab (Layers in Paint)
+while a combining folder's chip has asked for it (`app/booleans.rs`).
+The table was put right against `Hani::inspector` on 2026-12-10 (issue
+269, item 11), and against `Hani::tool_tab` for piece 2 of issue 270;
+the Model and Scene tabs are in "The tabs" below.
 
 Transform opens on the gizmo, and Place takes up the part last in hand
 (a ball the first time). A part taken up from the palette or by a key
@@ -767,6 +774,9 @@ changed; the later pieces of the issue move and rename more:
 | Paint | RACK, PAINT IN HAND | LIGHTING, LAYERS, COATS, BRUSH, STROKE, SYMMETRY |
 | Print | FILES, WITH THE PAINT, PARTING KEYS | LIGHTING, DETAIL, FILAMENT |
 
+(As piece 1 left it. Piece 2 put four tabs in place of these two: see
+"The tabs" below.)
+
 SOFT JOINS stands first in the Inspector while a folder's chip has asked
 for it, and BODIES is under both tabs in every workspace. YOURS is drawn
 while there is a brush of the user's to put in it (in Transform, one that
@@ -823,6 +833,8 @@ Inspector); FIND PAINTS is inside RACK; PAINT IN HAND is still on Paint's
 Library; CHECK, SLICER AND PRINTER and FILAMENTS are not Print's Library
 panels (the overhang check is in FILES, beside the formats, and FILAMENT
 is in the Inspector); SOFT JOINS folds, which the proposal does not name.
+Piece 2 has since put REVOLVE on the Tool tab and FILAMENT last on
+Print's Export tab.
 
 The three sections that were never drawn, BRUSHES, HISTORY and EXPORT,
 are gone with their titles and tips.
@@ -839,3 +851,106 @@ for the rule above, with choosing a body and a key on a shut SCULPT;
 `choosing_a_longer_list_opens_nothing`, `a_shape_set_down_opens_bodies_in_transform_and_not_in_sculpt`
 and `a_document_put_in_place_of_another_opens_and_shuts_nothing` for
 what it leaves out.
+
+## The tabs: Scene and Model (2026-12-11, issue 270, piece 2)
+
+`app/workspace.rs` (`Hani::dock`, `dock_blocks`, `tool_tab`),
+`app/model_tab.rs`, `app/scene_tab.rs`, `app/facing.rs`. The dock has
+four tabs where it had two, Library and Inspector (named Settings on
+screen). Print has three. BODIES is under every tab, with its view
+buttons on its heading.
+
+| Workspace | Pick | Tool | Model | Scene |
+|---|---|---|---|---|
+| Sculpt | **Brushes**: *+ Add a brush*, SCULPT, LINES AND STAMPS, ADD BAKED IN, YOURS, *Forget this brush* | BRUSH, STROKE, SYMMETRY, PATTERN; with a shape in hand, ADD | COMBINE, RESHAPE, HOLLOW AND EXTRACT, RESOLUTION, SIZE AND FACING, WORKBENCH | LIGHTING, UNPAINTED MATERIAL, REFERENCES, DISPLAY |
+| Transform | **Parts**: *+ Add a brush*, SHAPES AND CABLES, YOURS, *Forget this brush*, A COPY OF A BODY, DISPLACEMENT MAPS | ADD, REVOLVE | STRUCTURE, COMBINE, RESHAPE, HOLLOW AND EXTRACT, RESOLUTION, SIZE AND FACING | the same |
+| Paint | **Paints**: RACK, PAINT IN HAND | BRUSH, STROKE, SYMMETRY | **Layers**: LAYERS, COATS | the same |
+| Print | **Export**: FILES, WITH THE PAINT, PARTING KEYS, FILAMENT | none | STRUCTURE, COMBINE, HOLLOW AND EXTRACT, RESOLUTION, SIZE AND FACING | the same |
+
+SOFT JOINS stands first on the Model tab (Layers in Paint) while a
+folder's chip has asked for it.
+
+What moved where. Every control is in one place; the tests below walk
+every tab of every workspace and hold each to its list.
+
+| Was | Is |
+|---|---|
+| BODIES' foot: add a body (with its menu of shapes), delete, duplicate, merge down, split; Transform only | STRUCTURE, Model tab, Transform and Print |
+| No button: group (Ctrl G), ungroup (Ctrl Shift G), show every body (Ctrl Alt ,) | STRUCTURE: *Group*, *Ungroup*, *Show all*, each sending its key's message |
+| BODIES' foot: **+**, **−**, **∩** with the body below; Transform only | COMBINE, Model tab, Sculpt, Transform and Print |
+| FORM: bulk and detail gain (Sculpt) | RESHAPE, Model tab, Sculpt and Transform |
+| DEFORM (Transform) | RESHAPE, under *Deform*, Sculpt and Transform |
+| FORM: *Shell* (Sculpt) | HOLLOW AND EXTRACT, Model tab, Sculpt, Transform and Print |
+| EXTRACT (Sculpt) | HOLLOW AND EXTRACT, under *Extract* |
+| DETAIL: the voxel, finer and coarser (Sculpt, Transform, Print) | RESOLUTION, Model tab, the same three |
+| DETAIL: *Print size* and its advice (Sculpt, Transform, Print) | SIZE AND FACING, Model tab, the same three |
+| The facing: only the cube's right click | SIZE AND FACING: *Face*, *to*, *Turn* (new); the cube keeps its right click |
+| WORKBENCH, Inspector (Sculpt) | WORKBENCH, Model tab (Sculpt) |
+| LIGHTING: presets, lights, sky and ground, *Reset* | LIGHTING, Scene tab, every workspace |
+| LIGHTING: the unpainted material and its colours | UNPAINTED MATERIAL, Scene tab, every workspace |
+| REFERENCES, Inspector (Sculpt, Transform) | REFERENCES, Scene tab, every workspace |
+| View menu: Paint, Creases, Overhangs, Mask, Pictures in the bodies list, Frame stats | DISPLAY, Scene tab; the menu keeps them |
+| FILAMENT, Print's Inspector | Print's Export tab, last |
+| BRUSH, STROKE, SYMMETRY, PATTERN, ADD, REVOLVE, Inspector | Tool tab, in the same workspaces |
+| LAYERS, COATS, Paint's Inspector | Paint's Layers tab |
+
+- **Left out where they would not do what they do elsewhere.** STRUCTURE
+  is not in Sculpt: *Add a body* arms the gizmo and lights the Transform
+  tool when the tool in hand is Sculpt's (`PrimitiveAdded`), and Sculpt's
+  rail has no Transform. RESHAPE is not in Print, where neither FORM nor
+  DEFORM was. WORKBENCH is in Sculpt alone, as it was: it tries the brush
+  in hand. Paint has its Layers tab in place of Model, so none of the
+  seven is in Paint. The keys Ctrl G and Ctrl Shift G stay Transform's
+  (`Workspace::allows`); the buttons work in Print.
+- **WORKBENCH belongs on the Tool tab**, beside the brush it tries; it is
+  left on Model, last, as the brief says, for a later piece to move.
+- **What starts open.** STRUCTURE and COMBINE are open in Transform, where
+  they were drawn open under the list, and shut in Sculpt and Print. SIZE
+  AND FACING is open in Print and shut elsewhere. A panel made from one
+  that started shut starts shut: RESHAPE (FORM), HOLLOW AND EXTRACT (FORM,
+  EXTRACT), RESOLUTION (DETAIL). UNPAINTED MATERIAL and DISPLAY start
+  shut. `PanelSection::open_by_default` takes the workspace.
+- **The tab is each workspace's.** Each starts on its Pick tab and goes
+  back to the tab it was left on (`workspace::Memory::tab`), for the
+  session, not kept in a file. A tab a workspace has not got is refused:
+  `DockTabChosen(Tool)` in Print changes nothing.
+- **What takes the user to a tab**, all of it: the joins chip, to the
+  Model tab (Layers in Paint); View > Lighting, to the Scene tab; and a
+  press on a tab. A row added opens the panel that holds it and leaves the
+  tab as it was, so a body added in Transform opens BODIES, under every
+  tab, and a layer added opens LAYERS on Paint's Layers tab whether it is
+  forward or not.
+- **The facing** (`app/facing.rs`): *Face* chooses a face of the model by
+  the cube's names, *to* where it is to look, and *Turn*, greyed while
+  the two are the same, does what the cube's card does for that face
+  (`Hani::orient`): the same turn, the undo history cleared, turning back
+  the undo. The two choices are held for the session and **not kept in a
+  file**, and start Top to Top so that *Turn* starts greyed. A choice
+  once turned is spent: *Turn* is greyed again until either list changes,
+  as the cube's card is gone once a face is chosen on it.
+- **DISPLAY** has the View menu's switches but *Lighting*, which opens
+  LIGHTING on the tab beside it.
+- **The four tabs fit the dock.** Arithmetic, with the advances of Inter
+  Regular at 11 px read from the font's `hmtx` table (no kerning, which
+  only narrows): Brushes 42.4, Parts 26.7, Paints 31.8, Export 33.7, Tool
+  23.0, Model 32.3, Layers 34.9, Scene 32.7. A tab is its label and 6 + 6
+  of padding, with 4 between tabs. The dock is 276 wide less 16 + 16 of
+  padding, 244 inside. Sculpt's row is 42.4 + 23.0 + 32.3 + 32.7 + 4 × 12
+  + 3 × 4 = 190.4; Paint's 182.4; Transform's 174.7; Print's 142.7. The
+  widest leaves 53.6 to spare.
+
+Not done, and left to the later pieces of issue 270: MANAGE and FIND
+PAINTS are not panels; ADD and EFFECT keep their names; the dock's tabs
+and open panels are not kept in a file.
+
+Tests: `every_block_of_the_dock_folds_in_every_workspace_and_tab` walks
+all four tabs of every workspace, and holds Print to refusing a Tool tab;
+`each_workspace_keeps_its_own_open_panels` chooses any of the four tabs
+and holds each workspace to its own tab forward and its own panels, from
+its own defaults; `each_workspace_has_its_model_panels_in_order`,
+`group_ungroup_and_show_all_act_in_print`,
+`a_body_added_in_print_keeps_prints_rail` (`app/model_tab.rs`);
+`every_workspace_has_the_same_scene` (`app/scene_tab.rs`);
+`the_dock_turns_the_model_as_the_cube_does`,
+`a_turn_is_spent_until_the_choice_changes` and
+`a_face_to_itself_turns_nothing` (`app/facing.rs`).

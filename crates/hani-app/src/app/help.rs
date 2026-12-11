@@ -323,16 +323,24 @@ pub(super) fn section_tip(which: PanelSection) -> &'static str {
         PanelSection::Add => "Shapes set down by a drag, joined in or a body of their own",
         PanelSection::Brush => "The brush in hand: size, strength, profile and what it does",
         PanelSection::Stroke => "How a stroke is laid down",
-        PanelSection::Form => "Thicken, thin or hollow the whole body, or change its detail",
-        PanelSection::Extract => "The masked area as a plate of its own",
+        PanelSection::Reshape => "Thicken, thin or sharpen the whole body; twist, bend or taper it",
+        PanelSection::HollowAndExtract => {
+            "Hollow the body to a wall, or the masked area as a plate of its own"
+        }
         PanelSection::Symmetry => "Every stroke mirrored across planes and copied round an axis",
-        PanelSection::Deform => "Twist, bend or taper the active body",
         PanelSection::Revolve => "Draw a line beside an axis and spin it into a body",
         PanelSection::References => "Pictures to model against, and a floor, kept in the file",
         PanelSection::Pattern => "A texture pressed in by whatever brush is in hand",
-        PanelSection::Detail => "How fine the voxels are, and what that costs",
+        PanelSection::Resolution => "How fine the voxels are, and what that costs",
         PanelSection::Filament => "The filaments loaded in the printer, for a 3MF in colour",
-        PanelSection::Lighting => "The lights on the model, and what it is made of unpainted",
+        PanelSection::Lighting => "The lights on the model",
+        PanelSection::Structure => {
+            "Add, delete, copy, merge, split and group bodies, and show them all"
+        }
+        PanelSection::Combine => "Add, cut or keep the body with the one below it",
+        PanelSection::SizeAndFacing => "How big the model prints, and which way it faces",
+        PanelSection::UnpaintedMaterial => "What a body with no paint on it is made of",
+        PanelSection::Display => "What the view draws: paint, creases, overhangs, the mask",
         PanelSection::Layers => "The paint layers: where a stroke goes, and how each blends",
         PanelSection::Coats => "Whole coats in one press: base coat, zenithal, sponging, varnish",
         PanelSection::Joins => "How softly each row of the folder joins the rows above it",
