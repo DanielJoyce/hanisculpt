@@ -414,7 +414,9 @@ impl Hani {
             );
             studio.gesture.end();
             if pressed == Err(StampError::TooBig) {
-                self.status = "that stamp is too big to press: make the brush smaller".to_string();
+                // Laid on the frame, and said for the drag that laid it. See
+                // `app/said.rs`.
+                self.say("that stamp is too big to press: make the brush smaller".to_string());
                 return Step::Over;
             }
             if pressed.is_ok() {

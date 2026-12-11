@@ -170,8 +170,10 @@ impl Hani {
                 }
             }
         } else {
+            // Taken on the frame, and an action all the same. See
+            // `app/said.rs`.
             for action in self.spacemouse.take_presses() {
-                self.run_puck_button(action);
+                self.as_an_action(|app| app.run_puck_button(action));
             }
         }
 
@@ -489,6 +491,15 @@ impl Hani {
                     || self.close_palette()
                 {
                     return;
+                }
+                // A press that begins something: the prompt comes back over
+                // what the last action said. Not one that only moves the
+                // view: the right and middle buttons, and the cube. See
+                // `app/said.rs`.
+                if button == PointerButton::Left
+                    && navcube::pick(&self.camera, self.viewport_size, position).is_none()
+                {
+                    self.unsay_at_a_press();
                 }
 
                 // A click while a measurement is being taken is one of its

@@ -58,6 +58,17 @@ pub(super) struct KeepingState {
     pub from: Option<String>,
     /// The name typed for Save as new, while it is open.
     pub naming: Option<String>,
+    /// How many brushes have been taken up, from the palette or held: which
+    /// brush is in hand, for the prompt of `app/said.rs`. Saving does not
+    /// count, since the brush in hand is the same one.
+    pub taken: u32,
+}
+
+impl KeepingState {
+    /// Another brush taken up.
+    pub fn took_up(&mut self) {
+        self.taken = self.taken.wrapping_add(1);
+    }
 }
 
 /// The kind of brush a brush is, by what a drag with it does. Save never

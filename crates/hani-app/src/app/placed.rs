@@ -11,8 +11,9 @@
 //! moved. Now, on the release, the shape is a body of its own as in
 //! Transform, put with the body it was set down on into a folder that
 //! combines them (`app/booleans.rs`): the body the base, the shape added
-//! with the brush's soft join. The result is drawn at once, and the shape
-//! can be moved, turned and scaled with the Transform tool. It is **joined
+//! with the brush's soft join. The result is drawn at once. It was to be
+//! moved, turned and scaled with the Transform tool, which Sculpt's rail
+//! has not offered since the workspaces came (issue 269). It is **joined
 //! when done**: the next shape set down, or the insert put away for another
 //! brush, bakes the folder into the body (one undo puts the folder back),
 //! as does Bake under the list.
@@ -122,8 +123,8 @@ impl Hani {
         self.record_history(before);
         self.unsaved = true;
         self.inserts.placed = Some(folder);
-        self.status =
-            format!("{name} placed, adding: move it with the Transform tool; joined when done");
+        // Sculpt's rail has no Transform tool to move it with (issue 269).
+        self.status = format!("{name} placed, adding: joined when done");
         self.remesh_dirty();
         // The rows changed: see `finish_placed`.
         self.publish_visibility();

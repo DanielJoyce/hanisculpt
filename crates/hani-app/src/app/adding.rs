@@ -93,6 +93,23 @@ pub(super) const SOFT_JOIN_TIP: &str = "How far the shape is rounded where it me
 /// past the largest it can be set down at, and is held there (issue 277).
 pub(super) const AT_ITS_LARGEST: &str = "At its largest: drag back in to make it smaller";
 
+/// The prompt while a shape placed in Sculpt waits to be joined. It said
+/// "move it with the Transform tool", which Sculpt's rail does not have
+/// (issue 269).
+pub(super) const PLACED: &str = "Placed: the next one, or another brush, joins it";
+
+/// What a release in Transform says that set nothing down (issue 283).
+pub(super) const DRAG_FURTHER: &str = "nothing was set down: drag further";
+
+/// ...and of a map none of whose heights is above zero, which only lowers
+/// the surface and so adds nothing, however far it is dragged. The invert key does not help: it turns the map inside
+/// out, and then it only raises, and takes nothing away.
+pub(super) const ONLY_LOWERS: &str = "nothing was set down: this map only lowers the surface";
+
+/// ...and of the same with the invert key held.
+pub(super) const TURNED_ONLY_RAISES: &str =
+    "nothing was set down: turned inside out, this map only raises the surface";
+
 /// What a brush file's `add:` says for a vector displacement map.
 pub(super) const MAP: &str = "Map";
 
@@ -1064,6 +1081,18 @@ impl Hani {
             }
             _ => None,
         };
+        // A map none of whose heights is above zero only lowers the surface,
+        // and turned inside out by the invert key only raises it: its body is
+        // what it raised, or as the cutter what it took away, and either way
+        // there is none however far it is dragged. Said so, where "drag
+        // further" would not help. Read from the map's own heights, on the
+        // grid its shape is built on, and not from what this drag lifted: a
+        // groove with a low lip lifts nothing dragged small and a body
+        // dragged larger (the review of pull request 335).
+        let only_lowers = match what {
+            Insert::Map(map) => maps::relief(map).is_ok_and(|relief| relief.span().1 <= 0.0),
+            _ => false,
+        };
         // A body of its own: nothing of it stays in the body in hand.
         self.inserts.join.clear(self.doc.active_volume_mut());
         drop(self.doc.active_volume_mut().end_stroke());
@@ -1109,7 +1138,12 @@ impl Hani {
             with_solids(&pieces, source, &flips, |solids| solid::body(voxel_size, solids))
         });
         if made.world_bounds().is_none() {
-            self.status = "nothing was set down: drag further".to_string();
+            self.status = match (only_lowers, self.inserts.cut) {
+                (false, _) => DRAG_FURTHER,
+                (true, false) => ONLY_LOWERS,
+                (true, true) => TURNED_ONLY_RAISES,
+            }
+            .to_string();
             return;
         }
         let name = match what {
@@ -1365,9 +1399,7 @@ impl Hani {
         }
         // A shape placed and not yet joined. See `app/placed.rs`.
         if self.inserts.placed.is_some() && self.inserts.press.is_none() {
-            return Some(
-                "Placed: move it with the Transform tool; the next one, or another brush, joins it",
-            );
+            return Some(PLACED);
         }
         Some(match (what, self.inserts.separate) {
             (Insert::Laid, _) => "Drag along the model; the brush's radius is its thickness",

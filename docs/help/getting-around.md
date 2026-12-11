@@ -32,6 +32,11 @@ Rest the pointer on a button to see what it does.
 - **The panel**, on the right, has the palette or library of the workspace,
   its settings in blocks that fold, and the list of bodies at the foot.
 - **The status bar**, along the bottom, says what the last action did.
+  With an insert, a stamp or measuring in hand it shows what a press will
+  do, but for what an action has just said: that stays until the next
+  press on the model or the view with the left button, an undo or a redo,
+  or a change of the tool, the part, the brush or the workspace. Turning
+  or sliding the view leaves it.
 - **Help, About HaniSculpt** says which version and build this is, where it
   runs, which graphics adapter it draws with and what it was built with:
   what to give in a bug report.
@@ -227,9 +232,8 @@ back. *Held off* moves it up out of the surface or down into it; what is
 under the plane will be inside the model.
 
 In Sculpt, a shape you drag out is **placed**: it sits beside the body in a
-folder that combines them (see Boolean groups above), and you can still
-move, turn or scale it with the Transform tool. It is joined into the body
-when you set down the next one or choose another brush, or with Bake. Undo
+folder that combines them (see Boolean groups above). It is joined into the
+body when you set down the next one or choose another brush, or with Bake. Undo
 after that puts it back to placed. With Ctrl or Alt held the shape is cut
 out of the body instead, and that is done at once. *Soft join* rounds
 where the shape meets the body, one voxel unless you set it, and draws
@@ -266,7 +270,10 @@ that what it raised is dug.
   it in a folder that combines with the model and set it to cut (see
   Boolean groups above).
 - A relief that nowhere raises the surface by a voxel at the size you
-  dragged leaves no body: drag it out further. (Over a surface already
+  dragged leaves no body: drag it out further. A map none of whose
+  heights is above zero only lowers the surface, and leaves none however
+  far it is dragged, nor with Ctrl or Alt
+  held, which turns it inside out to raise it. (Over a surface already
   shaped with a brush, one under a voxel can still leave a thin body.) A
   part of a map that does, however low, is in the body wherever the
   surface under it lies.

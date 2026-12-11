@@ -241,6 +241,7 @@ impl Hani {
         studio.own_in_hand = held.picture.own;
         studio.tip_on = held.picture.tip_on;
         self.kept_as.from = held.from.clone();
+        self.kept_as.took_up();
     }
 
     /// The brush of the bench that is open, whole: the one in hand, or the
@@ -282,6 +283,7 @@ impl Hani {
             self.studio.under_part = Some(held.clone());
             self.brush.radius = held.radius.clamp(MIN_RADIUS_MM, self.max_radius());
             self.kept_as.from = held.from.clone();
+            self.kept_as.took_up();
         } else {
             self.take_back(held);
         }
