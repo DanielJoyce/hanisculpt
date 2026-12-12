@@ -1365,6 +1365,9 @@ mod tests {
     /// what the renderer is handed, and in the file (issue 345).
     #[test]
     fn lightings_reset_leaves_the_material_alone() {
+        if super::super::pressing::stands_down("LIGHTING's Reset") {
+            return;
+        }
         let scratch = super::super::test_support::scratch("lights-reset");
         let path = scratch.join(FILE);
         let mut app = app();
@@ -1399,6 +1402,9 @@ mod tests {
     /// and in the file (issue 345).
     #[test]
     fn the_materials_reset_leaves_the_lights_alone() {
+        if super::super::pressing::stands_down("the material's Reset") {
+            return;
+        }
         let scratch = super::super::test_support::scratch("material-reset");
         let path = scratch.join(FILE);
         let mut app = app();

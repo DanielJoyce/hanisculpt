@@ -334,6 +334,9 @@ fn the_space_card_has_no_strength_in_transform() {
 /// off the predicate).
 #[test]
 fn the_space_card_as_drawn_weighs_only_outside_transform() {
+    if super::super::pressing::stands_down("the Space card as drawn") {
+        return;
+    }
     use super::super::pressing::Screen;
     for (what, app, _, _) in every_rail_of_transform() {
         let mut card = Screen::of(app.tool_menu(MIDDLE));
@@ -362,6 +365,9 @@ fn the_space_card_as_drawn_weighs_only_outside_transform() {
 /// pressed for issue 345).
 #[test]
 fn the_falloff_pressed_over_a_part_sends_nothing() {
+    if super::super::pressing::stands_down("the falloff over a part") {
+        return;
+    }
     use super::super::pressing::Screen;
     use hani_core::brush::compound::Shape;
     let mut app = app();
@@ -378,13 +384,21 @@ fn the_falloff_pressed_over_a_part_sends_nothing() {
 
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))));
     assert!(app.holding_a_part());
+    // Each screen first presses a control that is live over a part, so
+    // that "sent nothing" below is the shape's greying and not a press
+    // that reached nothing (the review of pull request 362, T2).
     for shape in Shape::ALL {
         let mut bar = Screen::of(app.context_bar());
+        let live = bar.press_tip("Mirror across X  X");
+        assert!(matches!(live[..], [Message::SymmetryAxisToggled(_)]), "the bar's X: {live:?}");
         assert!(bar.shows(shape.label()), "the bar's {} is not drawn", shape.label());
         let said = bar.press(shape.label());
         assert!(said.is_empty(), "the bar's {} sent {said:?} over a part", shape.label());
         drop(bar);
-        let said = Screen::of(app.tool_menu(MIDDLE)).press(shape.label());
+        let mut card = Screen::of(app.tool_menu(MIDDLE));
+        let live = card.press_tip("Noise");
+        assert!(matches!(live[..], [Message::PatternChanged(_)]), "the card's Noise: {live:?}");
+        let said = card.press(shape.label());
         assert!(said.is_empty(), "the card's {} sent {said:?} over a part", shape.label());
     }
 }

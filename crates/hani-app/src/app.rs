@@ -3810,13 +3810,14 @@ impl Hani {
                 // tool (issue 345): a body added there from STRUCTURE keeps
                 // the brush in hand, and is moved in Transform.
                 //
-                // Found for issue 345: as things stand this arm is refused
-                // in every workspace, "that body is hidden", because
-                // `shown` is published after `dispatch` (see `update_once`)
-                // and is one entry short here. So the Sculpt condition
-                // changes nothing today; it is here for the day the arm is
-                // let through, and `model_tab`'s test of an add in Sculpt
-                // fails then if it is not.
+                // Found for issue 345: with no folder in hand this arm is
+                // refused in every workspace, "that body is hidden",
+                // because `shown` is published after `dispatch` (see
+                // `update_once`) and is one entry short here. With a
+                // folder in hand `arm_gizmo` arms the folder's gizmo, which
+                // has no such check, and the arm goes through: there the
+                // Sculpt condition is what keeps the brush in hand
+                // (`model_tab`'s test of an add in Sculpt, with a folder).
                 if self.doc.body_count() > before
                     && self.tool == Tool::Sculpt
                     && self.desk.now != crate::message::Workspace::Sculpt

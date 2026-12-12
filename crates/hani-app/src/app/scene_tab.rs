@@ -126,6 +126,9 @@ mod tests {
     /// made by hand (Creases wired to Paint's switch) is what this is for.
     #[test]
     fn each_of_displays_switches_sends_its_own() {
+        if super::super::pressing::stands_down("DISPLAY's switches") {
+            return;
+        }
         for now in Workspace::ALL {
             let mut app = app();
             update(&mut app, Message::WorkspaceChosen(now));

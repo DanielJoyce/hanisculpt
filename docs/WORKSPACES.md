@@ -1674,14 +1674,17 @@ but they will need to switch to transform to move it around."*
   gizmo; BODIES opens to show it, as on any add. It is moved in
   Transform. In Transform an add comes under the gizmo as before.
 - **Found on the way.** `PrimitiveAdded` tries to arm the gizmo on a new
-  body when Sculpt's tool is in hand, and is refused in every workspace
-  ("that body is hidden"): `shown`, which `arm_gizmo` asks, is published
-  after the message (`update_once`) and is one entry short at that
-  point. So a primitive added with the brush in hand has not come under
-  the gizmo in Transform or Print either; in Transform with the gizmo up
-  it does, by the re-arm after every message. The add in Sculpt is kept
-  from the gizmo by a condition of its own besides, for the day the arm
-  is let through.
+  body when Sculpt's tool is in hand. With no folder in hand it is
+  refused in every workspace ("that body is hidden"): `shown`, which
+  `arm_gizmo` asks, is published after the message (`update_once`) and
+  is one entry short at that point. So a primitive added with the brush
+  in hand and no folder in hand has not come under the gizmo in
+  Transform or Print either; in Transform with the gizmo up it does, by
+  the re-arm after every message. With a folder in hand the arm goes
+  through, onto the folder's gizmo, which asks no such thing. The add
+  in Sculpt is kept from it by a condition of its own, and with a folder
+  in hand that condition is what keeps the brush in hand (found by the
+  review of pull request 362).
 
 ### A press on what a view draws
 
@@ -1696,7 +1699,12 @@ by its tooltip (`press_tip`, `has_tip`): `crate::ui::tip` and
 `side_tip` wrap the control in `ui::named::Named`, which tells a walk of
 the widgets its tip and is otherwise the control itself. Words or a tip
 found other than once are refused, so a test never presses by position.
-A greyed control sends nothing.
+A greyed control sends nothing. Words clipped to nothing or scrolled out
+of their pane are refused, since a press there reaches nothing; words
+under an opaque layer or an overlay are not told apart, so a test that
+asserts a press sends nothing first presses a live control on the same
+screen. On a machine with no graphics adapter a test that presses
+stands down and says so, as `hani-gpu`'s do; on CI it fails instead.
 
 The tests that press: each of STRUCTURE's verbs and each primitive in
 its menu, in Sculpt, Transform and Print
@@ -1710,7 +1718,8 @@ everything Transform can light
 pressed by its tip, and what it holds in hand and writes to the file
 (`lightings_reset_leaves_the_material_alone`,
 `the_materials_reset_leaves_the_lights_alone`); and an add in Sculpt
-with the brush, the mask and the cut in hand
+with the brush, the mask and the cut in hand, each with and without a
+folder in hand, and with a shape to bake in
 (`a_body_added_in_sculpt_keeps_the_tool_in_hand`), and in Transform
 (`a_body_added_in_transform_comes_under_the_gizmo`).
 

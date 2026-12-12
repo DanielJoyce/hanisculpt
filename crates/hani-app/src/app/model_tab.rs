@@ -31,10 +31,11 @@
 //! STRUCTURE is in Sculpt too, every verb with it, and shut there until it
 //! is opened (issue 345). A body added in Sculpt keeps the tool in hand,
 //! whose rail has no Transform; the body is moved in Transform.
-//! `PrimitiveAdded` (`app.rs`) would arm the gizmo only outside Sculpt,
-//! and as things stand its arm is refused everywhere (its note says why);
-//! in Transform with the gizmo up, the new body comes under it by the
-//! re-arm after every message.
+//! `PrimitiveAdded` (`app.rs`) arms the gizmo only outside Sculpt. Its arm
+//! is refused with no folder in hand (its note says why) and goes through
+//! onto the folder with one, so in Sculpt with a folder in hand that
+//! condition is what keeps the brush in hand. In Transform with the gizmo
+//! up, the new body comes under it by the re-arm after every message.
 //!
 //! While a combining folder's chip asks for them, SOFT JOINS stands first,
 //! on this tab in every workspace (Layers in Paint).
@@ -277,6 +278,9 @@ mod tests {
     /// Transform unseen.
     #[test]
     fn a_body_added_in_transform_comes_under_the_gizmo() {
+        if super::super::pressing::stands_down("a body added in Transform") {
+            return;
+        }
         let shapes = Workspace::Transform.palette_places().expect("the Add group").start;
         for part in [false, true] {
             let mut app = structure_open_in(Workspace::Transform);
@@ -336,13 +340,22 @@ mod tests {
     /// made by hand (Group wired to Ungroup) is what this is for.
     #[test]
     fn each_of_structures_verbs_sends_its_own() {
+        if super::super::pressing::stands_down("STRUCTURE's verbs") {
+            return;
+        }
         use hani_core::PrimitiveKind;
         for now in [Workspace::Sculpt, Workspace::Transform, Workspace::Print] {
             let mut app = structure_open_in(now);
             assert_eq!(app.doc.body_count(), 1, "{now:?}");
             let said = |app: &Hani, tip: &str| press_tip(app, tip);
-            assert!(matches!(said(&app, "Add a body")[..], [Message::PrimitiveMenuToggled]));
-            assert!(said(&app, "Delete this body").is_empty(), "{now:?}: Delete of the last body");
+            // On one screen, a live press before the greyed one, so that
+            // Delete's nothing is its greying and not a press that reached
+            // nothing (the review of pull request 362, T2).
+            let mut screen = super::super::pressing::Screen::of(app.dock());
+            assert!(matches!(screen.press_tip("Add a body")[..], [Message::PrimitiveMenuToggled]));
+            let delete = screen.press_tip("Delete this body");
+            assert!(delete.is_empty(), "{now:?}: Delete of the last body sent {delete:?}");
+            drop(screen);
             assert!(matches!(said(&app, "Duplicate")[..], [Message::BodyDuplicated]), "{now:?}");
             let merge = said(&app, "Merge into the body below");
             assert!(matches!(merge[..], [Message::BodyMergedDown]), "{now:?}: {merge:?}");
@@ -395,18 +408,36 @@ mod tests {
     /// issue 345: "they will need to switch to transform to move it
     /// around."
     ///
-    /// As things stand `PrimitiveAdded`'s own arm is refused in every
-    /// workspace (its note in `app.rs` says why), so this passes with the
-    /// Sculpt condition there taken out too; it is what fails if that arm
-    /// is let through and the condition is not there.
+    /// And so with a folder in hand, made and taken up by presses on the
+    /// dock (Group on STRUCTURE, then the folder's row in BODIES): there
+    /// `arm_gizmo` arms the folder's gizmo, which has no hidden check, so
+    /// `PrimitiveAdded`'s arm is let through and only its Sculpt condition
+    /// keeps the brush in hand (the review of pull request 362, H1). With
+    /// no folder in hand that arm is refused as things stand (its note in
+    /// `app.rs` says why), and those cases pass with the condition out.
     #[test]
     fn a_body_added_in_sculpt_keeps_the_tool_in_hand() {
+        if super::super::pressing::stands_down("a body added in Sculpt") {
+            return;
+        }
         let shapes = Workspace::Transform.palette_places().expect("the Add group").start;
-        for (tool, part) in
-            [(Tool::Sculpt, false), (Tool::Mask, false), (Tool::Cut, false), (Tool::Sculpt, true)]
-        {
+        let mut cases = Vec::new();
+        for tool in [Tool::Sculpt, Tool::Mask, Tool::Cut] {
+            cases.push((tool, false, false));
+            cases.push((tool, false, true));
+        }
+        cases.push((Tool::Sculpt, true, false));
+        for (tool, part, folder) in cases {
             let mut app = structure_open_in(Workspace::Sculpt);
+            if folder {
+                take_up_a_new_folder(&mut app);
+            }
             update(&mut app, Message::ToolChanged(tool));
+            assert_eq!(
+                app.group_gizmo.folder_in_hand.is_some(),
+                folder,
+                "{tool:?}: the folder in hand, {folder}, was not as made"
+            );
             if part {
                 update(
                     &mut app,
@@ -426,13 +457,41 @@ mod tests {
             for message in press(&app, "Sphere") {
                 update(&mut app, message);
             }
-            assert_eq!(app.doc.body_count(), before + 1, "no body was added with {tool:?}");
-            assert_eq!(app.tool, tool, "adding a body in Sculpt put down {tool:?}");
-            assert_eq!(app.rail_lit(), lit, "adding a body in Sculpt lit {:?}", app.rail_lit());
+            let case = format!("{tool:?}, folder {folder}");
+            assert_eq!(app.doc.body_count(), before + 1, "no body was added, {case}");
+            assert_eq!(app.tool, tool, "adding a body in Sculpt put down the tool, {case}");
+            assert_eq!(app.rail_lit(), lit, "adding a body lit {:?}, {case}", app.rail_lit());
             assert!(Workspace::Sculpt.tools().contains(&app.rail_lit()));
-            assert!(app.gizmo.is_none(), "a gizmo was armed in Sculpt with {tool:?}");
-            assert!(app.expanded[PanelSection::Bodies as usize], "BODIES stayed shut");
+            assert!(app.gizmo.is_none(), "a gizmo was armed in Sculpt, {case}");
+            assert!(app.expanded[PanelSection::Bodies as usize], "BODIES stayed shut, {case}");
             assert_eq!(app.holding_a_part(), part, "the shape in hand, {part}, was not kept");
         }
+    }
+
+    /// Group pressed on STRUCTURE, then the new folder's row pressed in
+    /// BODIES on the same tab, so that the folder is in hand as a user
+    /// takes it up. BODIES is left as it was found.
+    fn take_up_a_new_folder(app: &mut Hani) {
+        let said = press(app, "Group");
+        assert!(matches!(said[..], [Message::BodyGrouped]), "Group sent {said:?}");
+        for message in said {
+            update(app, message);
+        }
+        let name =
+            app.doc.nodes().iter().find(|node| !node.is_body()).map(|node| node.name.clone());
+        let name = name.expect("Group made no folder");
+        let was_open = app.expanded[PanelSection::Bodies as usize];
+        if !was_open {
+            update(app, Message::SectionToggled(PanelSection::Bodies));
+        }
+        let said = press(app, &name);
+        assert!(matches!(said[..], [Message::BodySelected(_)]), "the row {name:?} sent {said:?}");
+        for message in said {
+            update(app, message);
+        }
+        if !was_open {
+            update(app, Message::SectionToggled(PanelSection::Bodies));
+        }
+        assert!(app.group_gizmo.folder_in_hand.is_some(), "the folder's row put no folder in hand");
     }
 }
