@@ -37,7 +37,7 @@ pub(super) const SHORTCUTS: [(&str, &str); 26] = [
     ("M", "Mask, in Sculpt and Paint"),
     ("H, held", "Show the mask"),
     ("Ctrl, cut drag or loop", "Mask by the cut"),
-    ("C", "Cut in Sculpt; in Print, part the body with keys"),
+    ("C", "Cut in Sculpt; Part in Transform"),
     ("W", "Move, turn and scale a body, in Transform"),
     ("F", "Frame the body"),
     ("Ctrl Z, Ctrl Shift Z", "Undo, redo"),

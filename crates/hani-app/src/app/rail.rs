@@ -8,7 +8,8 @@
 //! to 8 pick its first eight; the mirror planes are on the context bar over
 //! the viewport. What is left is a kind of tool a button: the brush in
 //! hand, upstream's Move and the paint brush (which are not brushes of the
-//! palette), the mask, the transform gizmo and the cut.
+//! palette), the mask, the transform gizmo, Sculpt's cut and Transform's
+//! Part (issue 270, piece 3c, `app/part_tool.rs`).
 //!
 //! Each button keeps the word under its icon, and for the three modes the
 //! word is a state, as it was on the strip: "armed" where the cut is about
@@ -50,6 +51,8 @@ impl Hani {
             Tool::Mask => Rail::Mask,
             Tool::Transform => Rail::Transform,
             Tool::Cut => Rail::Cut,
+            Tool::Part => Rail::Part,
+            Tool::Look => Rail::Look,
             Tool::Sculpt => match self.brush.kind {
                 BrushKind::Move => Rail::Move,
                 BrushKind::Paint => Rail::Paint,
@@ -74,7 +77,19 @@ impl Hani {
         }
         let task = match chosen {
             Rail::Measure => {
-                let task = to_sculpt(self);
+                // Print has nothing in hand under Measure, as it has
+                // nothing in hand without it: the brush put in hand there
+                // came back with Print, and the Space card said DRAW (the
+                // review of pull request 352, T3).
+                let task = if self.desk.now.holds(Tool::Look) {
+                    if self.tool == Tool::Look {
+                        iced::Task::none()
+                    } else {
+                        self.update(Message::ToolChanged(Tool::Look))
+                    }
+                } else {
+                    to_sculpt(self)
+                };
                 return iced::Task::batch([
                     task,
                     self.update(Message::Measure(crate::message::MeasureMessage::Armed(
@@ -130,31 +145,60 @@ impl Hani {
                 iced::Task::batch([put_down, self.update(Message::ToolChanged(Tool::Transform))])
             }
             Rail::Cut => self.update(Message::ToolChanged(Tool::Cut)),
+            Rail::Part => {
+                // Transform's alone; the rail of no other has it, and a
+                // message from elsewhere is refused (`Workspace::allows`).
+                if self.desk.now != crate::message::Workspace::Transform {
+                    return measuring;
+                }
+                // The part in hand is put down for Part, as for the gizmo,
+                // and kept for Place to take up again: Part with a part in
+                // hand would otherwise be Place again at once
+                // (`keep_to_the_mode` lights Place over it).
+                let mut put_down = iced::Task::none();
+                if self.inserting() {
+                    self.desk.memory[crate::message::Workspace::Transform as usize].insert =
+                        self.inserts.what;
+                    put_down = self.update(Message::Add(crate::message::AddMessage::Chosen(None)));
+                }
+                iced::Task::batch([put_down, self.update(Message::ToolChanged(Tool::Part))])
+            }
+            // Print's nothing in hand: never on a rail, lit when nothing else
+            // is (`Workspace::first_tool`).
+            Rail::Look => {
+                if self.tool == Tool::Look {
+                    iced::Task::none()
+                } else {
+                    self.update(Message::ToolChanged(Tool::Look))
+                }
+            }
         };
         iced::Task::batch([measuring, task])
     }
 
-    /// The Cut button's tip: what the cut does in the way it is set to
-    /// (issue 269 item 2, and review of pull request 337).
-    ///
-    /// - The ring, as it opens, in either workspace: a ring round a part,
-    ///   and then *Split in two* or *Part with pegs* on the bar
-    ///   (`app/ring_cut.rs`). Nothing is taken away.
-    /// - The line where a cut parts, which is Print (`Hani::parting_cut`):
-    ///   one straight line, and the body is two, with keys on a cut face
-    ///   wide enough for one (`Hani::part_along`, `PartPlan`); a thin
-    ///   one is left to glue.
-    /// - The line anywhere else, which is Sculpt: what it cuts off goes,
-    ///   and with Ctrl it is masked instead (`Hani::finish_cut`).
+    /// The Cut button's tip: Sculpt's cut carves, and that is all it does
+    /// since issue 270, piece 3c: what it cuts off goes, and with Ctrl it
+    /// is masked instead (`Hani::finish_cut`). The ring and the line that
+    /// parts are Part's ([`Self::part_tip`]).
     pub(super) fn cut_tip(&self) -> &'static str {
+        "Cut: drag a line or draw a loop, and what it cuts off goes; with Ctrl it is masked  C"
+    }
+
+    /// The Part button's tip, in Transform: what Part does in the way it is
+    /// set to (issue 269 item 2, and review of pull request 337, which
+    /// asked it of the cut).
+    ///
+    /// - The ring: a ring round a part, and then *Split in two* or *Part
+    ///   with pegs* (`app/ring_cut.rs`). Nothing is taken away.
+    /// - The line: one straight line, and the body is two, with keys on a
+    ///   cut face wide enough for one (`Hani::part_along`, `PartPlan`); a
+    ///   thin one is left to glue.
+    pub(super) fn part_tip(&self) -> &'static str {
         if self.ring_cut.way == super::ring_cut::CutWay::Ring {
-            "Cut: drag a ring round a part, then Split in two or Part with pegs  C"
-        } else if self.parting_cut() {
-            "Cut: drag a straight line across the body to part it in two, with keys where \
-             the cut is wide enough  C"
+            "Part: drag a ring round a part, then Split in two or Part with pegs  C"
         } else {
-            "Cut: drag a line or draw a loop, and what it cuts off goes; with Ctrl it is \
-             masked  C"
+            "Part: drag a straight line across the body to part it in two, with keys where \
+             the cut is wide enough  C"
         }
     }
 
@@ -205,6 +249,9 @@ impl Hani {
                     "Move, turn and scale the body  W",
                 ),
                 Rail::Cut => (IconName::CutPlane, if on { "armed" } else { "Cut" }, self.cut_tip()),
+                Rail::Part => (IconName::Split, if on { "armed" } else { "Part" }, self.part_tip()),
+                // On no rail, so never drawn.
+                Rail::Look => (IconName::Info, "", ""),
             };
             crate::ui::icon_button(name, tip)
                 .drawing(crate::ui::Drawing::Tool)
@@ -293,11 +340,17 @@ mod tests {
         assert_eq!(back, Some(3), "Brush did not bring back the brush in hand");
     }
 
-    /// The Cut button's tip names the way the cut is set to, Ring or Line,
-    /// in each workspace whose rail has Cut, with Alt held and without, and
-    /// never Alt, which changes nothing there (issue 269, item 2). What
-    /// each tip claims of a cut is held to what the cut then does by
+    /// The Part button's tip names the way Part is set to, Ring or Line,
+    /// with Alt held and without, and never Alt, which changes nothing
+    /// (issue 269, item 2); the Cut button's names the line and never the
+    /// ring, which Sculpt's cut never draws. Cut is on Sculpt's rail alone
+    /// and Part on Transform's alone. What each tip claims of a cut is
+    /// held to what the cut then does by
     /// `ring_cut::tests::the_cut_tip_says_what_the_cut_then_does`.
+    ///
+    /// It meant until issue 270, piece 3c, that the Cut button's tip named
+    /// the way, in Sculpt and in Print, whose rails both had Cut: eight
+    /// tips. It is four of Part's and two of Cut's now.
     #[test]
     fn the_cut_tip_names_the_way_in_hand() {
         use super::super::ring_cut::CutWay;
@@ -306,26 +359,47 @@ mod tests {
         for workspace in
             [Workspace::Sculpt, Workspace::Transform, Workspace::Paint, Workspace::Print]
         {
-            if !workspace.rail().contains(&Rail::Cut) {
-                continue;
-            }
+            assert_eq!(
+                workspace.rail().contains(&Rail::Cut),
+                workspace == Workspace::Sculpt,
+                "{workspace:?}"
+            );
+            assert_eq!(
+                workspace.rail().contains(&Rail::Part),
+                workspace == Workspace::Transform,
+                "{workspace:?}"
+            );
             for way in [CutWay::Ring, CutWay::Line] {
                 for alt in [false, true] {
                     let mut app = app();
                     app.welcome = false;
                     drop(app.update(Message::WorkspaceChosen(workspace)));
+                    press(&mut app, Rail::Part);
                     drop(app.update(Message::Ring(RingMessage::Way(way))));
                     app.alt = alt;
-                    let tip = app.cut_tip();
-                    let names = if way == CutWay::Ring { "ring" } else { "line" };
+                    let tip = match workspace {
+                        Workspace::Sculpt => app.cut_tip(),
+                        Workspace::Transform => app.part_tip(),
+                        _ => continue,
+                    };
+                    let names = match (workspace, way) {
+                        (Workspace::Transform, CutWay::Ring) => "ring",
+                        _ => "line",
+                    };
                     assert!(tip.contains(names), "{workspace:?}, {way:?}: {tip:?}");
+                    if workspace == Workspace::Sculpt {
+                        assert!(!tip.contains("ring"), "Sculpt's cut tip names a ring: {tip:?}");
+                        assert!(tip.starts_with("Cut"), "{tip:?}");
+                    } else {
+                        assert!(tip.starts_with("Part"), "{tip:?}");
+                    }
                     assert!(!tip.contains("Alt"), "{workspace:?}, {way:?}: {tip:?}");
                     assert!(tip.ends_with("  C"), "{tip:?}");
                     seen += 1;
                 }
             }
         }
-        assert_eq!(seen, 8, "Cut is on the rails of Sculpt and Print");
+        assert_eq!(seen, 8, "Cut is on Sculpt's rail and Part on Transform's");
     }
 
     /// What arming a tool writes to the status line has no em-dash in it:
@@ -335,6 +409,7 @@ mod tests {
         use crate::message::Workspace;
         for (workspace, tool, opens) in [
             (Workspace::Sculpt, Tool::Cut, "cut armed"),
+            (Workspace::Transform, Tool::Part, "part armed"),
             (Workspace::Sculpt, Tool::Mask, "mask:"),
             (Workspace::Transform, Tool::Transform, "move:"),
         ] {

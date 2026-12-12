@@ -998,8 +998,6 @@ mod mask_tool_tests {
     fn escape_clears_the_cut_and_leaves_mask_mode_on() {
         let mut app = app();
         update(&mut app, Message::ToolChanged(Tool::Cut));
-        // The line cut, not the ring. See `app/ring_cut.rs`.
-        update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
         update(&mut app, Message::MenuClosed);
         assert_eq!(app.tool, Tool::Sculpt, "escape did not disarm the cut");
 
@@ -2145,8 +2143,6 @@ mod mask_generator_tests {
         let field = field_of(&app);
 
         update(&mut app, Message::ToolChanged(Tool::Cut));
-        // The line cut, not the ring. See `app/ring_cut.rs`.
-        update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
         app.control = true;
         let middle_y = SIZE.y / 2.0;
         update(
@@ -2191,8 +2187,6 @@ mod mask_generator_tests {
         let field = field_of(&app);
 
         update(&mut app, Message::ToolChanged(Tool::Cut));
-        // The line cut, not the ring. See `app/ring_cut.rs`.
-        update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
         let middle_y = SIZE.y / 2.0;
         update(
             &mut app,

@@ -981,11 +981,18 @@ pub enum Rail {
     Paint,
     Mask,
     Transform,
+    /// Sculpt's cut, which carves and never parts.
     Cut,
+    /// Transform's Part: the ring and the straight line that part a body
+    /// in two (issue 270, piece 3c).
+    Part,
+    /// Nothing in hand: Print's, and it has no button. A left drag turns
+    /// the view.
+    Look,
 }
 
 impl Rail {
-    pub const ALL: [Rail; 8] = [
+    pub const ALL: [Rail; 10] = [
         Rail::Brush,
         Rail::Place,
         Rail::Move,
@@ -993,6 +1000,8 @@ impl Rail {
         Rail::Mask,
         Rail::Transform,
         Rail::Cut,
+        Rail::Part,
+        Rail::Look,
         Rail::Measure,
     ];
 }
@@ -1210,7 +1219,6 @@ pub enum PanelSection {
     /// Print's library. See `app/panel.rs`.
     Files,
     WithThePaint,
-    PartingKeys,
     /// The Model tab's (issue 270, piece 2): BODIES' verbs, its booleans,
     /// and DETAIL's print size with the model's facing. See
     /// `app/model_tab.rs`.
@@ -1221,10 +1229,15 @@ pub enum PanelSection {
     /// View menu's switches. See `app/scene_tab.rs`.
     UnpaintedMaterial,
     Display,
-    /// The Tool tab's, while the mask or the cut is in hand (issue 270,
-    /// piece 3a). See `app/tool_tab.rs`.
+    /// The Tool tab's, while the mask is in hand (issue 270, piece 3a).
+    /// See `app/tool_tab.rs`.
     Mask,
-    Cut,
+    /// The Tool tab's in Transform, while Part is in hand (issue 270,
+    /// piece 3c): the tool's own controls, and the key a parting uses,
+    /// which was PARTING KEYS on Print's Export tab. See
+    /// `app/part_tool.rs`.
+    Part,
+    PartingKey,
 }
 
 impl PanelSection {
@@ -1263,14 +1276,14 @@ impl PanelSection {
         PanelSection::PaintInHand,
         PanelSection::Files,
         PanelSection::WithThePaint,
-        PanelSection::PartingKeys,
         PanelSection::Structure,
         PanelSection::Combine,
         PanelSection::SizeAndFacing,
         PanelSection::UnpaintedMaterial,
         PanelSection::Display,
         PanelSection::Mask,
-        PanelSection::Cut,
+        PanelSection::Part,
+        PanelSection::PartingKey,
     ];
 
     pub fn title(self) -> &'static str {
@@ -1307,14 +1320,14 @@ impl PanelSection {
             PanelSection::PaintInHand => "PAINT IN HAND",
             PanelSection::Files => "FILES",
             PanelSection::WithThePaint => "WITH THE PAINT",
-            PanelSection::PartingKeys => "PARTING KEYS",
             PanelSection::Structure => "STRUCTURE",
             PanelSection::Combine => "COMBINE",
             PanelSection::SizeAndFacing => "SIZE AND FACING",
             PanelSection::UnpaintedMaterial => "UNPAINTED MATERIAL",
             PanelSection::Display => "DISPLAY",
             PanelSection::Mask => "MASK",
-            PanelSection::Cut => "CUT",
+            PanelSection::Part => "PART",
+            PanelSection::PartingKey => "PARTING KEY",
         }
     }
 
@@ -1337,12 +1350,16 @@ impl PanelSection {
     /// View menu's switches) start shut.
     ///
     /// Since the Tool tab (issue 270, piece 3a) SIZE and FALLOFF, made from
-    /// what BRUSH showed, start open, as BRUSH did, and so do MASK and CUT.
+    /// what BRUSH showed, start open, as BRUSH did, and so does MASK.
     /// EFFECT, made from *What it does*, starts shut as that did. TIP
     /// starts open: *Picture across the tip* was in the open BRUSH.
     ///
     /// Since piece 3b PLACE and MODELS, made from the open ADD, start open,
     /// and so does A REVOLVED PROFILE, which was the open REVOLVE.
+    ///
+    /// Since piece 3c PART and PARTING KEY start open: PARTING KEYS, which
+    /// the second was, was open on Print's Export tab, and the first is the
+    /// controls the bar has, which are always out.
     pub fn open_by_default(self, workspace: Workspace) -> bool {
         match self {
             PanelSection::Structure | PanelSection::Combine => workspace == Workspace::Transform,

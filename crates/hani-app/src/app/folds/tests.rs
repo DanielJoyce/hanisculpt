@@ -93,7 +93,10 @@ fn expected(now: Workspace, tab: DockTab, joins: bool) -> Vec<PanelSection> {
             Workspace::Sculpt => vec![SculptBrushes, LinesAndStamps, AddBakedIn, Yours],
             Workspace::Transform => vec![ShapesAndCables, Yours, BodyCopies, Maps, Revolve],
             Workspace::Paint => vec![Rack, PaintInHand],
-            Workspace::Print => vec![Files, WithThePaint, PartingKeys, Filament],
+            // PARTING KEYS was between WITH THE PAINT and FILAMENT until
+            // issue 270, piece 3c: it is PARTING KEY on Transform's Tool tab
+            // while Part is in hand now (`every_thing_in_hand`).
+            Workspace::Print => vec![Files, WithThePaint, Filament],
         },
         DockTab::Tool => match now {
             Workspace::Sculpt => {
@@ -331,11 +334,14 @@ fn every_thing_in_hand() -> Vec<(&'static str, Workspace, Vec<Message>, Vec<Pane
             vec![Size, Falloff, Stroke, Symmetry, Pattern, Mask, Workbench, Bodies],
             0,
         ),
+        // CUT was between PATTERN and WORKBENCH, with Ring or Line, until
+        // issue 270, piece 3c: Sculpt's cut carves and has nothing left to
+        // set, so it has no panel. The ring is Part's, in Transform.
         (
             "the cut",
             Workspace::Sculpt,
             sculpt(vec![Message::RailChosen(Rail::Cut)]),
-            vec![Size, Falloff, Stroke, Symmetry, Pattern, Cut, Workbench, Bodies],
+            vec![Size, Falloff, Stroke, Symmetry, Pattern, Workbench, Bodies],
             1,
         ),
         // Simple shapes is an insert brush: its five shapes are MODELS's
@@ -378,7 +384,8 @@ fn every_thing_in_hand() -> Vec<(&'static str, Workspace, Vec<Message>, Vec<Pane
                 Message::Studio(StudioMessage::PresetChosen(shapes)),
                 Message::RailChosen(Rail::Cut),
             ]),
-            vec![Size, Falloff, Stroke, Symmetry, Pattern, Cut, Workbench, Bodies],
+            // CUT was here too until piece 3c, as above.
+            vec![Size, Falloff, Stroke, Symmetry, Pattern, Workbench, Bodies],
             1,
         ),
         (
@@ -399,6 +406,23 @@ fn every_thing_in_hand() -> Vec<(&'static str, Workspace, Vec<Message>, Vec<Pane
         // is in hand, SYMMETRY last always, and nothing for the gizmo or
         // the revolve's axis, which keep no settings of their own.
         ("the gizmo", Workspace::Transform, transform(vec![]), vec![Symmetry, Bodies], 0),
+        // Part (issue 270, piece 3c): PART and PARTING KEY before SYMMETRY,
+        // and with a part in hand before it, Part puts the part down and
+        // PLACE goes with it.
+        (
+            "Part",
+            Workspace::Transform,
+            transform(vec![Message::RailChosen(Rail::Part)]),
+            vec![Part, PartingKey, Symmetry, Bodies],
+            0,
+        ),
+        (
+            "a cable, then Part",
+            Workspace::Transform,
+            transform(vec![chosen("Cable"), Message::RailChosen(Rail::Part)]),
+            vec![Part, PartingKey, Symmetry, Bodies],
+            0,
+        ),
         (
             "the revolve's axis",
             Workspace::Transform,

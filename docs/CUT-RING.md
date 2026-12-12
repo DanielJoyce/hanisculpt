@@ -43,7 +43,8 @@ says "this piece and not its neighbour".
 
 ## The gesture
 
-1. **Drag out a ring.** With the Cut tool's *Ring* way chosen, the press is
+1. **Drag out a ring.** With Part in hand in Transform and its *Ring* way
+   chosen (the Cut tool's, in Sculpt, until issue 270's piece 3c), the press is
    the ring's middle and the drag its radius, a rubber band on the screen.
 2. **A cut is proposed.** When the button comes up, the material under the
    ring is looked at: the point under the middle and the solid round it
@@ -266,7 +267,8 @@ in front (a pin hole or magnet pocket out of both). One undo entry.
 at its middle; a press on the dot drags the key across the face, to where
 the pointer's ray meets the cut's plane, and only within the cut. *Part
 with pegs* beside *Split in two*, waiting while the cut fits nothing or has
-no room for a key. The key's size and kind are the parting's, set in Print.
+no room for a key. The key's size and kind are the parting's, set in Print
+(in PARTING KEY on Transform's Tool tab since issue 270's piece 3c).
 The piece is now screened too, at half the see-through: the keys are on the
 cut face, inside the piece, and drawn solid it hid them (seen on the
 screen).
@@ -362,3 +364,33 @@ made square, and that moving the ring was "super slow".
 
 Not done: the pegs are not drawn while a handle is dragged, only once it is
 let go; a key dragged by hand is planned again by any key setting.
+
+## Part's, in Transform (2026-12-11, issue 270, piece 3c)
+
+The ring is Part's: a tool of Transform's rail (Gizmo, Place, Part,
+Measure), taken up by its button or by **C** in Transform. Sculpt's Cut
+carves, with a line, a curve or a loop, and never rings or parts; Print
+cuts nothing.
+
+- **Ring or Line** is chosen while Part is in hand, on the bar or in PART,
+  and kept for the next time Part is taken up. A message to set it with
+  anything else in hand changes nothing, so the carving cut cannot leave
+  Part unable to ring.
+- **The bar and PART** are one function (`Hani::ring_cut_controls`): the
+  way, and with a ring proposed *See-through*, *Split in two*, *Part with
+  pegs*, *Drop*, and *Flat* while the cut is bent. *Round* or *Square* and
+  *Peg* were on the bar too; they are in PARTING KEY with the key's kind,
+  depth, clearance and the fit test, and nowhere else, so no number with a
+  typed draft is drawn twice (issue 348). *See-through* is drawn on the bar
+  and in PART, each under a draft key of its own.
+- **Done, the gizmo comes back**, as the cut puts itself down to the brush:
+  one parting per taking up. The status line keeps what the parting said.
+- **A ring proposed is dropped by a change of workspace**, with nothing
+  written to the history and nothing left drawn or screened; and by Part
+  put down for another tool, and by a new or opened document, where it
+  named a body that went. A ring being dragged when Part is put down (W
+  or C pressed before the release) ends with nothing: the release finds
+  no ring to propose, and does not carve.
+
+Not done: the ring is not drawn in Sculpt for a cut that would carve
+along it; the carving cut's ways are the line, the curve and the loop.

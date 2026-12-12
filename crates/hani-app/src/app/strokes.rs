@@ -97,7 +97,9 @@ impl Hani {
     pub(super) fn live_strength_slot(&self) -> usize {
         match self.tool {
             Tool::Mask => MASK_STRENGTH_SLOT,
-            Tool::Sculpt | Tool::Cut | Tool::Transform => Self::strength_slot(self.brush.kind),
+            Tool::Sculpt | Tool::Cut | Tool::Part | Tool::Transform | Tool::Look => {
+                Self::strength_slot(self.brush.kind)
+            }
         }
     }
 
@@ -105,7 +107,7 @@ impl Hani {
     pub(crate) fn max_strength(&self) -> f32 {
         match self.tool {
             Tool::Mask => MAX_MASK_STRENGTH,
-            Tool::Sculpt | Tool::Cut | Tool::Transform => MAX_STRENGTH,
+            Tool::Sculpt | Tool::Cut | Tool::Part | Tool::Transform | Tool::Look => MAX_STRENGTH,
         }
     }
 
@@ -124,13 +126,14 @@ impl Hani {
             // going to do, and "PLANE CUT" over a lasso is a lie about which
             // material is about to go. Before a drag starts there is no shape
             // yet and it says what an unqualified cut is.
-            // Alt keeps both sides, and the card says so WHILE it is held,
-            // for the reason shift's preview is live: a verb read from a key
-            // at the release has to be visible before the release.
-            (Tool::Cut, _) if self.parting_cut() => "PART — KEEP BOTH".to_string(),
-            // See `app/ring_cut.rs`.
-            (Tool::Cut, _) if self.rings() => "RING CUT".to_string(),
+            // Part keeps both sides, by a ring or by a line: it says so, and
+            // the bar beside it says which way (`app/part_tool.rs`). It said
+            // PART, KEEP BOTH while Alt was held, and RING CUT for the ring,
+            // until issue 270, piece 3c.
+            (Tool::Part, _) => "PART".to_string(),
             (Tool::Cut, _) => self.live_cut_shape().label().to_string(),
+            // Nothing in hand, Print's, has no name.
+            (Tool::Look, _) => String::new(),
             (Tool::Transform, _) => "MOVE".to_string(),
             (Tool::Sculpt, _) => self.effective_brush().kind.label().to_uppercase(),
         }

@@ -398,7 +398,9 @@ mode. Decided in conversation on 2026-11-25:
   never parts; in Print it parts the body in two, Alt or not, with keys
   where the cut is wide enough for one.
   The Ring cut, where the Cut tool opens, does the same in both: the body
-  in two at the ring, split or parted with pegs.
+  in two at the ring, split or parted with pegs. (Since piece 3c of issue
+  270 Sculpt's cut only carves, Print cuts nothing, and the ring and the
+  parting line are Transform's Part: see "Part" below.)
 - **The bodies list always shows**, at the foot of every mode's dock,
   with no fold, so which part a stroke, a coat, a move or a cut goes to
   is chosen in any mode. Adding, deleting, duplicating, merging and
@@ -410,14 +412,16 @@ mode. Decided in conversation on 2026-11-25:
   is what Paint does when neither the mask nor a measurement is up.
 - **Keys by mode**: M masks in Sculpt and Paint; C cuts in Sculpt and
   parts in Print; W is Transform's gizmo; Ctrl G groups in Transform. A
-  key that means nothing in the open mode does nothing.
+  key that means nothing in the open mode does nothing. (Since piece 3c
+  of issue 270 C carves in Sculpt, takes up Part in Transform, and does
+  nothing in Paint or Print.)
 
 | Mode | Rail | Palette and library (the Pick tab) | Tool tab |
 |---|---|---|---|
 | Sculpt | Brush, Move, Mask, Cut, Measure | Sculpt, Lines and stamps, Add (baked in), the user's own | BRUSH, STROKE, SYMMETRY, PATTERN; with a shape in hand, ADD |
-| Transform | Gizmo, Place, Measure | Parts: the Add group, a copy of a body, maps taken in, and the user's own that add (since 2026-12-10, issue 267) | ADD, REVOLVE |
+| Transform | Gizmo, Place, Part (since piece 3c of issue 270), Measure | Parts: the Add group, a copy of a body, maps taken in, and the user's own that add (since 2026-12-10, issue 267) | ADD, REVOLVE |
 | Paint | Mask, Measure | The rack in hand, then the paint: modes, touches, colour, opacity, *Coat the body* | BRUSH, STROKE, SYMMETRY |
-| Print | Cut, Measure | Export, parting keys, fit test, FILAMENT | none |
+| Print | Measure (Cut, Measure until piece 3c of issue 270) | Export, FILAMENT (parting keys and the fit test moved to Transform's PARTING KEY in piece 3c) | none |
 
 In every mode SOFT JOINS stands first on the Model tab (Layers in Paint)
 while a combining folder's chip has asked for it (`app/booleans.rs`).
@@ -868,7 +872,8 @@ buttons on its heading.
 | Print | **Export**: FILES, WITH THE PAINT, PARTING KEYS, FILAMENT | none | STRUCTURE, COMBINE, HOLLOW AND EXTRACT, RESOLUTION, SIZE AND FACING | the same |
 
 (As piece 2 left it. Piece 3a split BRUSH and moved WORKBENCH to the
-Tool tab: see "The Tool tab in Sculpt and Paint" below.)
+Tool tab: see "The Tool tab in Sculpt and Paint" below. Piece 3c moved
+PARTING KEYS to Transform's Tool tab as PARTING KEY: see "Part" below.)
 
 SOFT JOINS stands first on the Model tab (Layers in Paint) while a
 folder's chip has asked for it.
@@ -1005,7 +1010,9 @@ chosen in STROKE with the stamp, so no control is in two panels.
   bar's own function: *Ring* or *Line*; with a cut proposed *See-through*,
   *Split in two*, the key's shapes, *Peg*, *Part with pegs* and *Drop*;
   *Flat* while the cut is lifted. The bar is as it was. The pegs' kind,
-  depth and clearance stay in Print's PARTING KEYS.
+  depth and clearance stay in Print's PARTING KEYS. (Since piece 3c
+  these are Transform's PART and PARTING KEY, and Sculpt has no CUT
+  panel: see "Part" below.)
 - **PATTERN is in Paint**: it stencils what the paint brush lays
   (`paint/stroke.rs`, and the drybrush and the sponge in `paint/touch.rs`).
   The Airbrush, a Fill and a decal pass it by, as Move does in Sculpt, and
@@ -1164,3 +1171,100 @@ Measure, the gizmo, and Transform chosen with U held) are issue 333's. `the_tool
 rows (the gizmo, the revolve's axis, each sort of part) and the
 proptest of `each_workspace_keeps_its_own_open_panels` takes up brushes
 and parts by the library's keys as well as tools off the rail.
+
+## Part, and the cut that carves (2026-12-11, issue 270, piece 3c)
+
+`app/part_tool.rs`. The cut did two jobs, told apart by the workspace and
+by Alt: in Sculpt it carved, or proposed a ring; in Print it parted along
+a line with keys. Each job has one tool now.
+
+| Workspace | Rail | What C does | A drag on the body with the workspace's first tool |
+|---|---|---|---|
+| Sculpt | Brush, Move, Mask, Cut, Measure | takes up Cut | strokes |
+| Transform | Gizmo, Place, **Part**, Measure | takes up Part, putting a part in hand down for Place to take up again | picks a body to move |
+| Paint | Mask, Measure (as before) | nothing | paints |
+| Print | **Measure** | nothing | turns the view; with Shift, moves it |
+
+- **Cut is Sculpt's, and only carves**: the line, the curve or the loop
+  that takes material away, Ctrl to mask. It never parts and never reads
+  a drag as a ring.
+- **Part is Transform's**: the ring (*Split in two*, *Part with pegs*,
+  its handles, *See-through*, the bend, *Flat*) or the straight line that
+  parts with keys. It is one shot, as the cut is: done, the gizmo is lit
+  again, and the status line keeps what the parting said.
+- **Print opens with nothing in hand.** Its rail is Measure alone. A left
+  drag turns the view, with Shift moves it, as the right drag does, over
+  the body or off it; it never strokes, cuts or measures. Measure lights
+  when pressed and goes out when pressed again or put down by Escape;
+  Print does not fall back to it. Nothing in hand is a tool with no rail
+  button (`Tool::Look`, `Rail::Look`), so that the rule that keeps a
+  workspace to its own tools (`keep_to_the_mode`) needs no exception.
+  Measure in Print keeps nothing in hand under it, as Measure in another
+  workspace puts the brush in hand: the brush came back to Print with
+  Measure, and the Space card said DRAW.
+- **The workspace is asked once**, when a tool is taken up
+  (`Workspace::holds`): Cut only in Sculpt, Part only in Transform,
+  nothing in hand only in Print, whatever sends for it (a key, the rail,
+  the tool menu under the pointer). A workspace's memory brings back only
+  a rail button of its own. `parting_cut()`, which asked
+  the workspace and Alt at the release, is gone with its Alt arm; the
+  tool in hand at the press says what a drag does, and the drag carries
+  it (`part_tool::CutDrag`): a key that changes the tool before the
+  release (W, C, M) does not change what the release does. Asked at the
+  release, Part's line with W pressed during it carved the body in
+  Transform. The cut, or Part, is put down after it only if it is still
+  in hand, so what the key took up stays.
+- **The way, Ring or Line, is Part's alone.** `RingMessage::Way` is taken
+  only with Part in hand, so Sculpt's cut cannot change it, and it is kept
+  from one taking up of Part to the next.
+- **A ring proposed, or a line half drawn, is dropped by a change of
+  workspace**: nothing cut or parted, at the change or at the release
+  after it, nothing written to the history, nothing left drawn. A ring,
+  proposed or being dragged, is dropped too when Part is put down for
+  another tool, by any road, and when the document is replaced (new,
+  open, import). A line being drawn is not: Part put down during it, it
+  still parts at the release, as its press began.
+
+| What was | Now |
+|---|---|
+| The ring, Sculpt's cut's *Ring* way | Part's, in Transform |
+| Parting along a line, Print's cut (and Alt with the cut, which no road reached) | Part's *Line* way, in Transform |
+| CUT on Sculpt's Tool tab | gone: the carving cut has no settings |
+| *Round* or *Square* and *Peg* on the cut's bar | PARTING KEY alone |
+| PARTING KEYS on Print's Export tab, with the fit test | PARTING KEY on Transform's Tool tab, with Part in hand |
+| Print's rail: Cut, Measure | Measure |
+
+| Workspace | Tool tab |
+|---|---|
+| Sculpt | as before, without CUT |
+| Transform | with Part in hand PART and PARTING KEY, then SYMMETRY; otherwise as in piece 3b |
+| Paint | as before |
+| Print | none; the Export tab is FILES, WITH THE PAINT, FILAMENT |
+
+- **Buttons on the bar, numbers in the panel.** With Part in hand the bar
+  over the view has the way, *See-through*, *Split in two*, *Part with
+  pegs*, *Drop* and *Flat*, built by the function that builds PART. The
+  key's numbers, which keep a typed draft, are in PARTING KEY alone.
+  *See-through* is in both, under a draft key of each's own, so a number
+  typed on the bar is not shown in PART as well. That is the cut's half of
+  issue 348; the rest of 348 is the brush's and the place's numbers, drawn
+  on the bar and in a panel under one key.
+- **What starts open.** PART and PARTING KEY start open.
+- Nothing kept in a file changed: the rail, a workspace's memory and the
+  ring's state are held in memory alone.
+
+Not done: undo does not bring back the tool a parting was made with,
+as it did not before. The ring is not drawn in Sculpt for a cut that
+would carve along it. Not seen on a screen.
+
+Tests: `each_cut_is_held_to_its_workspace` sends each tool's message in
+each workspace; `keys_and_the_cut_follow_the_mode` presses C in each,
+with Alt and without; `print_opens_with_nothing_in_hand_and_measuring_put_down_leaves_it`
+and `print_s_drag_turns_the_view_and_changes_nothing` are Print's;
+`a_change_of_workspace_drops_a_ring_proposed` and
+`a_change_of_workspace_drops_a_line_under_way` are the fifth decision's;
+`the_way_is_part_s_alone`, `part_s_bar_has_no_number_of_the_key_s`,
+`c_with_a_part_in_hand_takes_up_part` and
+`part_s_panels_come_and_go_with_part` are Part's; the parting tests of
+`cut_tests` take Part up in Transform where they took the cut up in Print
+with Alt held.

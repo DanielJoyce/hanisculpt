@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The dock's Tool tab (issue 270, piece 3a): the settings of what is in
-//! hand, in Sculpt, Transform and Paint. Print has no Tool tab.
+//! hand, in Sculpt, Transform and Paint. Print has no Tool tab, and
+//! nothing in hand.
 //!
 //! BRUSH held the controls of five jobs. It is split here, and each
 //! of its controls has one home on the tab:
@@ -34,15 +35,18 @@
 //! - **MASK** (Sculpt and Paint): the Space card's mask controls, built by
 //!   the card's own function (`Hani::mask_controls`), less *Show mask*,
 //!   whose home in the dock is DISPLAY on the Scene tab.
-//! - **CUT** (Sculpt): what the bar over the view offers for the cut, built
-//!   by the bar's own function (`Hani::ring_cut_controls`). The pegs' kind,
-//!   depth and clearance stay in PARTING KEYS, in Print.
+//! - **PART** and **PARTING KEY** (Transform, issue 270, piece 3c): what
+//!   the bar offers for Part, built by the bar's own function
+//!   (`Hani::ring_cut_controls`), and the key a parting uses, with the fit
+//!   test. See `app/part_tool.rs`. Sculpt's cut has nothing to set, and no
+//!   panel: the CUT it had held only Ring or Line, which is Part's now.
 //!
 //! And last in Sculpt, **WORKBENCH**, from the Model tab.
 //!
 //! With a part in hand, in Sculpt and in Transform, the tab is **PLACE**
 //! and **MODELS**, what was ADD (piece 3b, `app/place.rs`); in Sculpt
-//! WORKBENCH after them, in Transform **SYMMETRY**, which is there always.
+//! WORKBENCH after them, in Transform **SYMMETRY**, which is there always,
+//! after PART and PARTING KEY while Part is in hand.
 
 use hani_core::BrushKind;
 use iced::widget::{column, text};
@@ -77,7 +81,6 @@ impl Hani {
                     self.section(PanelSection::Pattern, || self.pattern_panel()),
                 ]);
                 panels.extend(self.mask_section());
-                panels.extend(self.cut_section());
                 // Tries the brush in hand. See `app/workbench.rs`.
                 panels.push(self.section(PanelSection::Workbench, || self.workbench_panel()));
                 panels
@@ -90,6 +93,8 @@ impl Hani {
             // (`Hani::library`): neither has a panel here.
             Workspace::Transform => {
                 let mut panels = self.place_panels();
+                // See `app/part_tool.rs`.
+                panels.extend(self.part_sections());
                 // See `app/radial.rs`.
                 panels.push(self.section(PanelSection::Symmetry, || self.symmetry_panel()));
                 panels
@@ -197,12 +202,5 @@ impl Hani {
     fn mask_section(&self) -> Option<Panel<'_>> {
         (self.tool == Tool::Mask)
             .then(|| self.section_of(PanelSection::Mask, theme::S1, || self.mask_controls(false)))
-    }
-
-    /// CUT, while the cut is in hand: the bar's controls.
-    fn cut_section(&self) -> Option<Panel<'_>> {
-        (self.tool == Tool::Cut).then(|| {
-            self.section_of(PanelSection::Cut, theme::S2, || self.ring_cut_controls(false))
-        })
     }
 }

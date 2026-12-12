@@ -359,9 +359,9 @@ pub(super) fn section_tip(which: PanelSection) -> &'static str {
         PanelSection::PaintInHand => "The paint the brush lays, and how it touches the surface",
         PanelSection::Files => "How fine the mesh is, the overhangs, and a file in each format",
         PanelSection::WithThePaint => "Files that carry the paint as a picture",
-        PanelSection::PartingKeys => "The keys a parting cut makes, with the Cut tool and Alt held",
         PanelSection::Mask => "Clear, invert, blur, grow and make the mask, and split it off",
-        PanelSection::Cut => "Ring or line, and what is done with the cut proposed",
+        PanelSection::Part => "Ring or line, and what is done with the ring proposed",
+        PanelSection::PartingKey => "The keys Part makes, and a plate to try their fit",
     }
 }
 

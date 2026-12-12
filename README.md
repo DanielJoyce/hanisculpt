@@ -135,7 +135,7 @@ Paint coats a body in one press, then takes strokes of a real hobby paint
 from the rack, here a brown base coat and three loaded yellow bands.
 
 <p align="center">
-  <img alt="Print: the painted vase with the export block open, Detail, show overhangs, STL, OBJ, 3MF, PLY, OBJ+PNG and GLB, and the parting keys" src="docs/images/hani-print.jpg" width="820">
+  <img alt="Print: the painted vase with the export block open, Detail, show overhangs, STL, OBJ, 3MF, PLY, OBJ+PNG and GLB, and the parting keys, which have since moved to Transform" src="docs/images/hani-print.jpg" width="820">
 </p>
 
 Print is where a model leaves: STL, OBJ, 3MF and PLY, or OBJ+PNG and GLB with
@@ -399,7 +399,7 @@ true of it too, and what it adds is this.
   printer manages, as the model stands, and an export then says how much
   of the surface that is. Seen while sculpting, when there is still time
   to do something about a chin.
-- **The ring cut.** With the cut tool, drag a ring round what to cut, an
+- **The ring cut.** With Part in hand in Transform (**C**), drag a ring round what to cut, an
   arm, a head, a spur: it finds the narrowest place to cut it off (a neck,
   or where it meets the body), sized to the part however roughly the ring
   was drawn, drawn as a band on the surface, and *Split in two* makes that
@@ -410,8 +410,9 @@ true of it too, and what it adds is this.
   draggable on the cut face first. Eight points on the band drag up or
   down the part and the cut bends through them, round a collar, say;
   *Flat* puts it back. So a cut across
-  an arm no longer takes the torso beside it. *Line* on the bar is the
-  cut that goes straight through everything. See
+  an arm no longer takes the torso beside it. *Line* on the bar parts
+  straight through everything, with keys. Sculpt's cut carves, with a
+  line, a curve or a loop, and never parts. See
   [`docs/CUT-RING.md`](docs/CUT-RING.md).
 - **Explode.** A button on the bodies list's heading draws every part apart, each
   pushed out from the largest along the line between them, so a small
@@ -501,8 +502,8 @@ true of it too, and what it adds is this.
   pick from (Brushes, Parts, Paints or Export); **Tool** the settings of
   what is in hand (in Sculpt and Paint SIZE, FALLOFF, STROKE, SYMMETRY,
   PATTERN, and MASK while the mask is in hand; in Sculpt also EFFECT and
-  TIP for a brush on the field, CUT while the cut is in hand, and
-  WORKBENCH; in Transform SYMMETRY; and with a part in hand, PLACE, how
+  TIP for a brush on the field, and WORKBENCH; in Transform SYMMETRY, and
+  PART and PARTING KEY while Part is in hand; and with a part in hand, PLACE, how
   it goes on, and MODELS for a model of an insert brush, over SYMMETRY in
   Transform and in place of the brush's panels in Sculpt);
   **Model** what is done to the bodies (STRUCTURE,
@@ -512,11 +513,14 @@ true of it too, and what it adds is this.
   workspace goes back to the tab it was left on. SIZE AND FACING turns the
   model so a chosen face looks another way, as the cube's right click
   does.
-- **Parting with keys.** The plane cut with **alt** held makes two bodies
+- **Parting with keys.** Part's line, in Transform, makes two bodies
   with pegs and sockets that fit, for a model bigger than the bed or one
   that prints better in halves. *Print a fit test…* writes a plate of
   sockets at six clearances and a peg, because how tight a fit your
-  printer makes is something only a print can say.
+  printer makes is something only a print can say. The key and the fit
+  test are in PARTING KEY on Transform's Tool tab, with Part in hand.
+  Print cuts nothing: it opens with nothing in hand, a drag turns the
+  view, and its rail is Measure.
 - **Painting in colour.** The paint brush lays a colour: any colour, at any
   opacity, with a soft edge. *Paint* covers, on a Normal layer; *Glaze*
   tints every layer under it, on a Glaze layer of its own; *Erase* takes
