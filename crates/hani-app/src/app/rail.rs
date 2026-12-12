@@ -77,7 +77,19 @@ impl Hani {
         }
         let task = match chosen {
             Rail::Measure => {
-                let task = to_sculpt(self);
+                // Print has nothing in hand under Measure, as it has
+                // nothing in hand without it: the brush put in hand there
+                // came back with Print, and the Space card said DRAW (the
+                // review of pull request 352, T3).
+                let task = if self.desk.now.holds(Tool::Look) {
+                    if self.tool == Tool::Look {
+                        iced::Task::none()
+                    } else {
+                        self.update(Message::ToolChanged(Tool::Look))
+                    }
+                } else {
+                    to_sculpt(self)
+                };
                 return iced::Task::batch([
                     task,
                     self.update(Message::Measure(crate::message::MeasureMessage::Armed(

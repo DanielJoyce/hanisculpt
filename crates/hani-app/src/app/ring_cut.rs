@@ -237,8 +237,11 @@ impl Hani {
         self.tool == super::Tool::Part && self.ring_cut.way == CutWay::Ring
     }
 
-    /// Put the ring away, proposed or being dragged, with no undo entry:
-    /// on a change of workspace (issue 270, piece 3c).
+    /// Put the ring away, proposed or being dragged, with no undo entry: on
+    /// a change of workspace (issue 270, piece 3c), when Part is put down
+    /// for another tool (`update_once`), and when the document is replaced
+    /// (`document_replaced`). A ring's drag under way then ends with
+    /// nothing: its release finds no press (`ring_released`).
     pub(super) fn drop_the_ring(&mut self) {
         let had = self.ring_cut.proposal.is_some() || self.ring_cut.press.is_some();
         self.ring_cut.proposal = None;
@@ -1796,6 +1799,117 @@ mod tests {
             let mut batch = hani_gpu::OverlayBatch::default();
             app.add_ring_preview(&mut batch);
             assert!(batch.surfaces.is_empty(), "a ring is drawn back from {to:?}");
+        }
+    }
+
+    /// Part put down for another tool puts its ring down with it, as a
+    /// change of workspace does: the gizmo, Place or Measure taken up, then
+    /// Part again, and no cut is proposed or drawn (the review of pull
+    /// request 352, T2). It was kept, and Part taken up again offered
+    /// *Split in two* on it.
+    #[test]
+    fn putting_part_down_drops_the_ring_proposed() {
+        use crate::message::Rail;
+        for other in [Rail::Transform, Rail::Place, Rail::Measure] {
+            let mut app = armed_with_a_cut();
+            assert!(app.ring_cut.proposal.is_some(), "no ring proposed to drop");
+            let undo = app.history.stats();
+            update(&mut app, Message::RailChosen(other));
+            assert_ne!(app.tool, super::super::Tool::Part, "{other:?} left Part in hand");
+            assert!(app.ring_cut.proposal.is_none(), "{other:?} kept the ring proposed");
+            update(&mut app, Message::RailChosen(Rail::Part));
+            assert_eq!(app.tool, super::super::Tool::Part, "Part was not taken up again");
+            assert!(app.ring_cut.proposal.is_none(), "the ring came back after {other:?}");
+            let mut batch = hani_gpu::OverlayBatch::default();
+            app.add_ring_preview(&mut batch);
+            assert!(batch.surfaces.is_empty(), "a ring is drawn back after {other:?}");
+            assert_eq!(app.history.stats(), undo, "{other:?} wrote to the history");
+            assert_eq!(app.doc.bodies().count(), 1, "{other:?} parted the body");
+        }
+    }
+
+    /// A new document puts the ring down: a cut proposed on a body of the
+    /// document that went is not kept over the new one (the review of pull
+    /// request 352, T1). It was, and *Split in two* on it was refused with
+    /// "the ring does not go all the way round".
+    #[test]
+    fn a_new_document_drops_the_ring_proposed() {
+        let mut app = armed_with_a_cut();
+        assert!(app.ring_cut.proposal.is_some(), "no ring proposed to drop");
+        update(&mut app, Message::NewSculpt);
+        assert!(app.ring_cut.proposal.is_none(), "a new document kept the ring proposed");
+        assert!(app.ring_cut.press.is_none(), "a new document kept a ring's press");
+        let mut batch = hani_gpu::OverlayBatch::default();
+        app.add_ring_preview(&mut batch);
+        assert!(batch.surfaces.is_empty(), "a ring is drawn over the new document");
+    }
+
+    /// Part's ring under way, and a key pressed before the release that
+    /// puts Part down (W for the gizmo, C for Part again): nothing carved,
+    /// nothing parted, no undo entry, the drag closed, its press let go and
+    /// no cut proposed. The reviewer's probe of pull request 352 (H1), kept:
+    /// the release asked the tool in hand then, which was no longer Part,
+    /// and carved the body, solid 625 to 312, leaving the ring's press set.
+    #[test]
+    fn a_key_during_a_ring_s_drag_carves_nothing() {
+        for character in ["w", "c"] {
+            let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+            take_up_part(&mut app);
+            app.camera.yaw = 0.0;
+            app.camera.pitch = 0.0;
+            app.publish_camera();
+            assert!(app.rings());
+            let solid = |app: &Hani| {
+                let mut solid = 0;
+                for x in -12..=12 {
+                    for y in -12..=12 {
+                        let at = Vec3::new(x as f32, y as f32, 0.0);
+                        if app.doc.bodies().any(|(_, volume)| volume.sample_world(at) < 0.0) {
+                            solid += 1;
+                        }
+                    }
+                }
+                solid
+            };
+            let before = solid(&app);
+            let undo = app.history.stats();
+            let middle = Vector::new(SIZE.x / 2.0, SIZE.y / 2.0);
+            update(
+                &mut app,
+                Message::Pointer(PointerEvent::Pressed {
+                    button: PointerButton::Left,
+                    position: middle,
+                    size: SIZE,
+                }),
+            );
+            for to in [
+                Vector::new(middle.x + 60.0, middle.y),
+                Vector::new(middle.x + 300.0, middle.y + 10.0),
+            ] {
+                update(
+                    &mut app,
+                    Message::Pointer(PointerEvent::Moved { position: to, size: SIZE }),
+                );
+            }
+            assert!(app.ring_cut.press.is_some(), "{character}: no ring under way");
+            update(
+                &mut app,
+                Message::KeyPressed {
+                    key: iced::keyboard::Key::Character(character.into()),
+                    modifiers: iced::keyboard::Modifiers::default(),
+                },
+            );
+            update(
+                &mut app,
+                Message::Pointer(PointerEvent::Released { button: PointerButton::Left }),
+            );
+            assert_eq!(solid(&app), before, "{character}: the ring's drag carved");
+            assert_eq!(app.doc.bodies().count(), 1, "{character}: the ring's drag parted");
+            assert_eq!(app.history.stats(), undo, "{character}: wrote to the history");
+            assert!(app.drag.is_none(), "{character}: the drag is still open");
+            assert!(app.cut_path.is_empty(), "{character}: a line is still drawn");
+            assert!(app.ring_cut.press.is_none(), "{character}: the ring's press is still set");
+            assert!(app.ring_cut.proposal.is_none(), "{character}: a cut is proposed");
         }
     }
 

@@ -407,7 +407,9 @@ enum DragKind {
     Sizing,
     /// The pointer is dragging the line of a plane cut. Nothing happens to the
     /// model until the button comes back up, so the line can be adjusted.
-    Cutting,
+    /// What it does when it comes up was settled at the press, by the tool
+    /// in hand then (`part_tool::CutDrag`).
+    Cutting(part_tool::CutDrag),
     /// The pointer is painting the mask rather than the field.
     ///
     /// **No payload, where [`DragKind::Sculpt`] carries its direction.** That
@@ -2919,6 +2921,7 @@ impl Hani {
         let framed = matches!(message, Message::Frame);
         // A row added opens the panel that holds it. See `app/folds.rs`.
         let rows = folds::may_add_rows(&message).then(|| self.rows());
+        let parting = self.tool == Tool::Part;
         let task = self.dispatch(message);
         if let Some(rows) = rows {
             self.open_where_rows_were_added(rows);
@@ -2929,6 +2932,11 @@ impl Hani {
         // What the open mode does with a drag is the mode's: see
         // `app/workspace.rs`.
         let task = Task::batch([task, self.keep_to_the_mode()]);
+        // Part put down, by whatever road, puts its ring down with it, as a
+        // change of workspace does. See `app/ring_cut.rs`.
+        if parting && self.tool != Tool::Part {
+            self.drop_the_ring();
+        }
         // **Visibility is published BEFORE the re-arm, and the order is load
         // bearing.** `arm_gizmo` refuses a body that is not drawn, and it asks
         // `active_is_drawn`, which indexes `self.shown` by the node's position

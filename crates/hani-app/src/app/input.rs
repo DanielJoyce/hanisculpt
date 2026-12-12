@@ -4,6 +4,7 @@
 //! whether a modal owns the input, the sizing gesture, and the puck. Moved
 //! out of `app.rs` (issue 189).
 
+use super::part_tool::CutDrag;
 use super::*;
 
 /// How fast a hold-and-drag moves the brush numbers.
@@ -617,11 +618,15 @@ impl Hani {
                             // into the next one.
                             self.cut_path.clear();
                             self.cut_path.push(position);
+                            // What the release does is settled here, by the
+                            // tool in hand now, and not by whatever a key has
+                            // put in hand by then. See `part_tool::CutDrag`.
+                            let what = self.cut_drag();
                             // Or the middle of a ring. See `app/ring_cut.rs`.
-                            if self.rings() {
+                            if what == CutDrag::Ring {
                                 self.ring_pressed(position);
                             }
-                            DragKind::Cutting
+                            DragKind::Cutting(what)
                         }
                         // Deliberately does NOT pick: masking paints the ACTIVE
                         // body, and a press that silently moved the target
@@ -714,15 +719,18 @@ impl Hani {
                     self.finish_row_drag();
                 }
                 if let Some(drag) = self.drag.filter(|drag| drag.button == button) {
-                    if matches!(drag.kind, DragKind::Cutting) {
-                        if self.rings() {
+                    match drag.kind {
+                        DragKind::Cutting(CutDrag::Ring) => {
                             // The ring let go. See `app/ring_cut.rs`.
                             self.cut_path.clear();
                             self.ring_released();
-                        } else {
-                            // The drag already recorded where the button went down.
-                            self.finish_cut(drag.origin);
                         }
+                        // The drag already recorded where the button went
+                        // down, and what it was begun as.
+                        DragKind::Cutting(what) => {
+                            self.finish_cut(drag.origin, what == CutDrag::Line)
+                        }
+                        _ => {}
                     }
                     // **The one place the field is rebuilt**, and it is the
                     // release rather than the motion: a bake per frame would be
@@ -834,8 +842,8 @@ impl Hani {
                     // dragging must not turn it into a stroke on a body the
                     // user has only just arrived at.
                     // A ring's radius. See `app/ring_cut.rs`.
-                    Some(DragKind::Cutting) if self.rings() => self.ring_moved(position),
-                    Some(DragKind::Cutting) => {
+                    Some(DragKind::Cutting(CutDrag::Ring)) => self.ring_moved(position),
+                    Some(DragKind::Cutting(_)) => {
                         // Spaced rather than every event, so an identical
                         // looking stroke reduces to the same shape whether it
                         // was drawn quickly or slowly.

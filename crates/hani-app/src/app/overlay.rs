@@ -82,7 +82,7 @@ impl Hani {
     /// facing the camera. That is where the model being looked at is, and it is
     /// the one depth at which a screen-space region is honest about its size.
     pub(super) fn add_cut_preview(&self, batch: &mut hani_gpu::OverlayBatch) {
-        if !matches!(self.tool, Tool::Cut | Tool::Part) || self.cut_path.is_empty() {
+        if !self.drawing_a_cut() || self.cut_path.is_empty() {
             return;
         }
         let Some(gesture) = cut::read_stroke(&self.cut_path, CLICK_SLOP_PX) else {

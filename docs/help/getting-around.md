@@ -211,6 +211,9 @@ Rest the pointer on a button to see what it does.
   plate of sockets at six clearances to try on your printer.
 - Part is put down once it has parted, and the gizmo comes back. Leaving
   the workspace with a ring proposed or a line half drawn drops it.
+  Taking up another tool, or starting or opening a document, drops a
+  ring. A line already being drawn still parts when you let go, even if
+  a key has changed the tool meanwhile.
 
 ## Bodies
 

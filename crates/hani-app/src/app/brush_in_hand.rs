@@ -350,7 +350,7 @@ impl Hani {
             // nothing is cut, and the path drawn goes from the screen (issue
             // 270, piece 3c). A ring being dragged is dropped with the ring
             // (`Hani::drop_the_ring`).
-            super::DragKind::Cutting => {
+            super::DragKind::Cutting(_) => {
                 self.cut_path.clear();
                 self.drag = None;
             }

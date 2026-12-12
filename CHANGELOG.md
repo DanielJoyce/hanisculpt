@@ -43,7 +43,11 @@ before it, see the
   for it. The Export tab is FILES, WITH THE PAINT, FILAMENT. Sculpt has
   no CUT panel.
 - Changing workspace with a ring proposed or a cut line half drawn now
-  drops it, with nothing cut and nothing to undo.
+  drops it, with nothing cut and nothing to undo. Putting Part down for
+  another tool drops its ring, and so does a new or opened document.
+- A drag of the cut or of Part does what was in hand when it began: a
+  key that changes the tool before the release (W, C, M) no longer turns
+  Part's line into a carve. Measure in Print keeps nothing in hand.
 
 ### Changed: PLACE and MODELS in Transform and Sculpt, and Revolve on the Parts tab
 

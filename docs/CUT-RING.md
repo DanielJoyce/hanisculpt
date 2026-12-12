@@ -386,7 +386,11 @@ cuts nothing.
 - **Done, the gizmo comes back**, as the cut puts itself down to the brush:
   one parting per taking up. The status line keeps what the parting said.
 - **A ring proposed is dropped by a change of workspace**, with nothing
-  written to the history and nothing left drawn or screened.
+  written to the history and nothing left drawn or screened; and by Part
+  put down for another tool, and by a new or opened document, where it
+  named a body that went. A ring being dragged when Part is put down (W
+  or C pressed before the release) ends with nothing: the release finds
+  no ring to propose, and does not carve.
 
 Not done: the ring is not drawn in Sculpt for a cut that would carve
 along it; the carving cut's ways are the line, the curve and the loop.

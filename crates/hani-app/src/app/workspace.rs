@@ -794,6 +794,29 @@ mod tests {
         assert_eq!(app.tool, Tool::Look, "Escape left {:?} in hand", app.tool);
     }
 
+    /// Measure in Print keeps nothing in hand under it, whatever road Print
+    /// is entered by: Measure taken up, Sculpt, and Print again, which takes
+    /// Measure up again as it was left. Measure put the brush in hand, as
+    /// it does in Sculpt, and the brush came back to Print with it: the
+    /// Space card said DRAW (the review of pull request 352, T3).
+    #[test]
+    fn measure_in_print_keeps_nothing_in_hand() {
+        let mut app = app();
+        update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+        update(&mut app, Message::RailChosen(Rail::Measure));
+        assert!(app.measure.armed, "Measure did not arm");
+        assert_eq!(app.tool, Tool::Look, "Measure put {:?} in hand in Print", app.tool);
+        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+        assert_eq!(app.tool, Tool::Look, "Print came back with {:?} in hand", app.tool);
+        assert_ne!(app.live_tool_label(), "DRAW", "the Space card names the brush in Print");
+        // And Sculpt's Measure still puts the brush in hand there.
+        update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+        update(&mut app, Message::ToolChanged(Tool::Mask));
+        update(&mut app, Message::RailChosen(Rail::Measure));
+        assert_eq!(app.tool, Tool::Sculpt, "Measure in Sculpt left {:?} in hand", app.tool);
+    }
+
     /// The keys 1 to 8 pick from the open workspace's library: the
     /// palette's Sculpt group, its Add group, the paint's touches.
     #[test]

@@ -1199,19 +1199,31 @@ a line with keys. Each job has one tool now.
   Print does not fall back to it. Nothing in hand is a tool with no rail
   button (`Tool::Look`, `Rail::Look`), so that the rule that keeps a
   workspace to its own tools (`keep_to_the_mode`) needs no exception.
+  Measure in Print keeps nothing in hand under it, as Measure in another
+  workspace puts the brush in hand: the brush came back to Print with
+  Measure, and the Space card said DRAW.
 - **The workspace is asked once**, when a tool is taken up
   (`Workspace::holds`): Cut only in Sculpt, Part only in Transform,
   nothing in hand only in Print, whatever sends for it (a key, the rail,
   the tool menu under the pointer). A workspace's memory brings back only
   a rail button of its own. `parting_cut()`, which asked
   the workspace and Alt at the release, is gone with its Alt arm; the
-  tool in hand says what a drag does.
+  tool in hand at the press says what a drag does, and the drag carries
+  it (`part_tool::CutDrag`): a key that changes the tool before the
+  release (W, C, M) does not change what the release does. Asked at the
+  release, Part's line with W pressed during it carved the body in
+  Transform. The cut, or Part, is put down after it only if it is still
+  in hand, so what the key took up stays.
 - **The way, Ring or Line, is Part's alone.** `RingMessage::Way` is taken
   only with Part in hand, so Sculpt's cut cannot change it, and it is kept
   from one taking up of Part to the next.
 - **A ring proposed, or a line half drawn, is dropped by a change of
   workspace**: nothing cut or parted, at the change or at the release
-  after it, nothing written to the history, nothing left drawn.
+  after it, nothing written to the history, nothing left drawn. A ring,
+  proposed or being dragged, is dropped too when Part is put down for
+  another tool, by any road, and when the document is replaced (new,
+  open, import). A line being drawn is not: Part put down during it, it
+  still parts at the release, as its press began.
 
 | What was | Now |
 |---|---|

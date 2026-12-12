@@ -428,7 +428,10 @@ impl Hani {
     /// step flips Y, and getting it backwards means the tool removes the half
     /// the user meant to keep. For a polygon the sign is not reasoned about at
     /// all -- see [`Hani::cutter_from_hull`].
-    pub(super) fn finish_cut(&mut self, from: Vec2) {
+    ///
+    /// `parts` is what the press began, Part's line or Sculpt's cut, carried
+    /// in the drag (`part_tool::CutDrag`) and not read from the tool now.
+    pub(super) fn finish_cut(&mut self, from: Vec2, parts: bool) {
         // The path is taken whatever happens next, so no outcome below can
         // leave it to leak into the next gesture.
         let mut path = std::mem::take(&mut self.cut_path);
@@ -496,8 +499,13 @@ impl Hani {
         // each other. Before the depth cap and the mirror, because a parting
         // is one whole plane through one body and neither applies to it. It
         // was Alt held, and then Print's cut; since issue 270, piece 3c, it
-        // is Transform's Part alone, and the tool in hand says which.
-        if self.tool == Tool::Part {
+        // is Transform's Part alone, and the tool in hand at the press says
+        // which.
+        if parts {
+            // The gizmo, if W took it up during the drag, is on the body
+            // about to be parted, which is gone after: put down first, and
+            // armed again on a half by `update_once`.
+            self.disarm_gizmo(true);
             self.part_along(&planes, gesture.shape);
             // One shot per arming, as the cut and the mask are.
             self.put_part_down();
@@ -559,9 +567,9 @@ impl Hani {
 
         if self.control {
             self.mask_cutter(&cutters, gesture.shape);
-            // One shot per arming, exactly as the cut is: the assignment below
+            // One shot per arming, exactly as the cut is: the put-down below
             // carries that property and this arm must not skip it.
-            self.tool = Tool::Sculpt;
+            self.put_cut_down();
             self.refresh_overlay();
             return;
         }
@@ -646,6 +654,17 @@ impl Hani {
         // carries the one-shot property, not the one in the Escape arm** --
         // moving it there instead would drop it silently while the Escape test
         // still passed.
-        self.tool = Tool::Sculpt;
+        self.put_cut_down();
+    }
+
+    /// The cut put down once it has cut, to the brush: one shot per arming.
+    /// **Only if it is still in hand.** A key pressed during the drag that
+    /// took another tool up (M for the mask) is not undone by the release,
+    /// which carves because the press began a carving cut
+    /// (`part_tool::CutDrag`).
+    fn put_cut_down(&mut self) {
+        if self.tool == Tool::Cut {
+            self.tool = Tool::Sculpt;
+        }
     }
 }

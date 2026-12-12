@@ -37,6 +37,46 @@ use super::{Hani, Tool};
 use crate::message::{KeySetting, Message, PanelSection};
 use crate::theme;
 
+/// What a left drag of the cut or of Part does when the button comes up,
+/// settled at the press by the tool in hand then, and carried in the drag.
+///
+/// **Not read from the tool at the release.** A key pressed during the drag
+/// can change the tool (W, C, M), and a release that asked the tool then
+/// carved a body in Transform with Part's line: Part put down by W left
+/// `Tool::Transform`, which is not Part, so the line went to the carving
+/// cut (the review of pull request 352, H1). A ring's drag had the same
+/// road, and its press was never let go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CutDrag {
+    /// Sculpt's cut: what the line or loop cuts off goes, or is masked.
+    Carve,
+    /// Part's straight line: the body in two, keyed.
+    Line,
+    /// Part's ring: a cut proposed (`app/ring_cut.rs`).
+    Ring,
+}
+
+impl Hani {
+    /// What a press of the cut or of Part begins.
+    pub(super) fn cut_drag(&self) -> CutDrag {
+        match self.tool {
+            Tool::Part if self.rings() => CutDrag::Ring,
+            Tool::Part => CutDrag::Line,
+            _ => CutDrag::Carve,
+        }
+    }
+
+    /// Whether the line of the cut or of Part is being drawn: its preview
+    /// is drawn while it is, whatever key has changed the tool since its
+    /// press, for the release still does what the press began.
+    pub(super) fn drawing_a_cut(&self) -> bool {
+        matches!(
+            self.drag.map(|drag| drag.kind),
+            Some(super::DragKind::Cutting(CutDrag::Carve | CutDrag::Line))
+        ) || matches!(self.tool, Tool::Cut | Tool::Part)
+    }
+}
+
 impl Hani {
     /// PART and PARTING KEY, while Part is in hand, and nothing otherwise.
     pub(super) fn part_sections(&self) -> Vec<Panel<'_>> {
@@ -56,8 +96,14 @@ impl Hani {
     /// the gizmo up again by its rail button (`keep_to_the_mode`), and its
     /// hint was written over what the parting said: issue 327's fault, as
     /// a parting in Print met it.
+    ///
+    /// Only if Part is still in hand: a key pressed during the line's drag
+    /// that took another tool up is not undone by the release, which parts
+    /// because the press began a parting (`CutDrag`).
     pub(super) fn put_part_down(&mut self) {
-        self.tool = Tool::Transform;
+        if self.tool == Tool::Part {
+            self.tool = Tool::Transform;
+        }
     }
 
     /// What the status line says when Part is taken up, by the way it

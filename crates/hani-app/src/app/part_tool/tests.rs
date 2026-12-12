@@ -246,3 +246,129 @@ fn part_s_line_once_parted_lights_the_gizmo_and_keeps_its_word() {
         app.status
     );
 }
+
+/// A key pressed on the keyboard, bare.
+fn key(character: &str) -> Message {
+    Message::KeyPressed {
+        key: iced::keyboard::Key::Character(character.into()),
+        modifiers: iced::keyboard::Modifiers::default(),
+    }
+}
+
+/// How many points of a 25 by 25 grid through the middle of the scene are
+/// inside a body: what a carve takes away and a parting does not.
+fn solid_points(app: &Hani) -> usize {
+    let mut solid = 0;
+    for x in -12..=12 {
+        for y in -12..=12 {
+            let at = glam::Vec3::new(x as f32, y as f32, 0.0);
+            if app.doc.bodies().any(|(_, volume)| volume.sample_world(at) < 0.0) {
+                solid += 1;
+            }
+        }
+    }
+    solid
+}
+
+/// A line across the middle of the view by the application's pointer
+/// messages, with a key pressed after the move and before the release.
+fn a_line_with_a_key_before_the_release(app: &mut Hani, character: &str) {
+    let middle_y = SIZE.y / 2.0;
+    let pointer = |app: &mut Hani, event: PointerEvent| update(app, Message::Pointer(event));
+    pointer(
+        app,
+        PointerEvent::Pressed {
+            button: crate::message::PointerButton::Left,
+            position: Vector::new(SIZE.x * 0.1, middle_y),
+            size: SIZE,
+        },
+    );
+    pointer(app, PointerEvent::Moved { position: Vector::new(SIZE.x * 0.9, middle_y), size: SIZE });
+    update(app, key(character));
+    pointer(app, PointerEvent::Released { button: crate::message::PointerButton::Left });
+}
+
+/// Part's line under way in Transform, and a key pressed before the
+/// release that puts Part down (W for the gizmo, C for Part again) or
+/// takes a part to place up (1): the release parts, for the press began
+/// a parting, and carves nothing. The reviewer's probe of pull request
+/// 352 (H1), kept: the release asked the tool in hand then, which was no
+/// longer Part, and carved the body in Transform, solid 625 to 300, with
+/// the gizmo's hint on the status line.
+#[test]
+fn a_key_during_part_s_line_parts_and_carves_nothing() {
+    for character in ["w", "c", "1"] {
+        let mut app = app();
+        take_up_part_with_a_line(&mut app);
+        let solid = solid_points(&app);
+        a_line_with_a_key_before_the_release(&mut app, character);
+        assert_eq!(app.desk.now, Workspace::Transform);
+        assert_eq!(app.doc.body_count(), 2, "{character}: the line did not part the body");
+        let after = solid_points(&app);
+        assert!(
+            after * 100 >= solid * 95,
+            "{character}: the line carved, solid {solid} to {after}"
+        );
+        assert!(app.drag.is_none(), "{character}: the drag is still open");
+        assert!(app.cut_path.is_empty(), "{character}: the line is still drawn");
+        assert!(
+            app.status.starts_with("parted "),
+            "{character}: the parting's word was written over: {}",
+            app.status
+        );
+        if character == "1" {
+            // The part to place is still in hand: the release put nothing
+            // down over it.
+            assert_eq!(app.rail_lit(), crate::message::Rail::Place, "1: Place was put down");
+        } else {
+            let gizmo = app.gizmo.as_ref().expect("the gizmo was not armed again");
+            assert!(
+                app.doc.node(gizmo.body).is_some(),
+                "{character}: the gizmo is on a body that is gone"
+            );
+        }
+    }
+}
+
+/// Part's line stays drawn while it is under way, whatever key has put
+/// Part down since its press, for the release still parts along it. Drawn
+/// only while Part or the cut was in hand, it went from the screen at W
+/// and the release parted along a line no longer shown.
+#[test]
+fn part_s_line_stays_drawn_after_a_key_puts_part_down() {
+    let mut app = app();
+    take_up_part_with_a_line(&mut app);
+    a_line_under_way(&mut app);
+    update(&mut app, key("w"));
+    assert_ne!(app.tool, Tool::Part, "W did not put Part down");
+    let mut batch = hani_gpu::OverlayBatch::default();
+    app.add_cut_preview(&mut batch);
+    assert!(!batch.lines.is_empty(), "the line went from the screen at W");
+}
+
+/// The mirror, in Sculpt: a key pressed during the carving cut's drag (C,
+/// which puts the cut down, or M, which takes the mask up) and then the
+/// release. The release carves, for the press began a carving cut, and
+/// never parts; the drag is closed; and what the key took up is still in
+/// hand after it, for the cut is put down only if it is still in hand.
+#[test]
+fn a_key_during_the_cut_s_drag_carves_and_never_parts() {
+    for (character, then) in [("c", Tool::Sculpt), ("m", Tool::Mask)] {
+        let mut app = app();
+        app.camera.yaw = 0.0;
+        app.camera.pitch = 0.0;
+        app.publish_camera();
+        update(&mut app, Message::ToolChanged(Tool::Cut));
+        assert_eq!(app.tool, Tool::Cut);
+        let solid = solid_points(&app);
+        let undo = app.history.stats().undo_entries;
+        a_line_with_a_key_before_the_release(&mut app, character);
+        assert_eq!(app.doc.body_count(), 1, "{character}: the cut parted the body");
+        let after = solid_points(&app);
+        assert!(after < solid, "{character}: the cut carved nothing, solid {solid} to {after}");
+        assert_eq!(app.history.stats().undo_entries, undo + 1, "{character}: no undo entry");
+        assert!(app.drag.is_none(), "{character}: the drag is still open");
+        assert!(app.cut_path.is_empty(), "{character}: the line is still drawn");
+        assert_eq!(app.tool, then, "{character}: the release put down what the key took up");
+    }
+}
