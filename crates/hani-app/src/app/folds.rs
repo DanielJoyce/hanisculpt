@@ -25,7 +25,12 @@
 //! document put in place of another (a new sculpt, a file opened, an
 //! import, the workbench) opens nothing and shuts nothing: what it holds
 //! was not added by the user, and its ids start again, so its rows cannot
-//! be set against the old one's. The folder's joins chip, whose point is to put
+//! be set against the old one's. An undo or a redo opens nothing and shuts
+//! nothing, whatever rows it puts back or takes away, by the Edit menu, the
+//! keys, a pen's button or the SpaceMouse's (issue 343, the maintainer on
+//! 2026-12-11: "Undo/redo shouldn't trigger trigger shutter/open."): the
+//! rows it puts back were the user's once, but stepping the history is
+//! not adding them. The folder's joins chip, whose point is to put
 //! SOFT JOINS in front of the user, opens it if it was shut
 //! (`booleans.rs`). The one find in the dock, the rack's, is inside
 //! RACK, so its matches are under the field that was typed in.
@@ -89,6 +94,12 @@ pub(super) struct Rows {
     /// Which document the rows are of (`Hani::documents`): a message that
     /// puts another in its place opens nothing.
     document: u64,
+    /// How many undos and redos had been applied (`Hani::history_steps`):
+    /// a message that steps the history opens nothing, whatever it took
+    /// away or put back. Counted, not matched on the message, so that every
+    /// road to an undo is the same: `Message::Undo` from the Edit menu,
+    /// Ctrl Z as a key handed on to it, a pen's button set to Undo.
+    steps: u64,
     /// The document's rows, but for those a shape placed in Sculpt is
     /// holding until it is joined.
     bodies: usize,
@@ -126,6 +137,7 @@ impl Hani {
             .map_or(0, |rows| rows.len().saturating_sub(1));
         Rows {
             document: self.documents,
+            steps: self.history_steps,
             bodies: self.doc.node_count().saturating_sub(placed),
             layers: (self.doc.active(), self.doc.active_volume().layers().len()),
             own,
@@ -141,6 +153,11 @@ impl Hani {
         // Another document is not rows added to this one: the panels stay
         // as they were left, whatever it holds.
         if now.document != before.document {
+            return;
+        }
+        // Nor is a step of the history: a row an undo or a redo put back is
+        // not one the user added (issue 343).
+        if now.steps != before.steps {
             return;
         }
         for (added, which) in [
@@ -183,5 +200,7 @@ pub(super) fn may_add_rows(message: &Message) -> bool {
     )
 }
 
+#[cfg(test)]
+mod history_tests;
 #[cfg(test)]
 mod tests;

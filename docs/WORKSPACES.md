@@ -988,7 +988,7 @@ their old names there ("Add" where the dock says SHAPES AND CABLES).
 - **One rule opens a shut panel from elsewhere: an action whose point is
   to put a row in front of you opens the panel that holds it, in the open
   workspace.** That is a row added: a body or a folder (BODIES, by a
-  verb, a part set down, a split, a group or an undo), a layer (LAYERS), a brush of yours
+  verb, a part set down, a split or a group), a layer (LAYERS), a brush of yours
   kept or taken in (YOURS), a map taken in (DISPLACEMENT MAPS), a paint
   put on the rack (RACK); and the folder chip, which asks for SOFT JOINS
   and opens it shut. Choosing a row opens nothing: every press on the
@@ -1005,7 +1005,15 @@ their old names there ("Add" where the dock says SHAPES AND CABLES).
   (a new sculpt, a file opened or recovered, an import, the workbench up
   or put away) opens and shuts nothing: what it holds was not added, and
   its ids start again, so its rows cannot be set against the last one's
-  (`Hani::documents`).
+  (`Hani::documents`). An undo or a redo opens and shuts nothing, whatever
+  rows it puts back or takes away, by any road: the Edit menu, Ctrl Z and
+  Ctrl Shift Z, a pen's button or the SpaceMouse's (issue 343; the
+  maintainer, 2026-12-11: *"Undo/redo shouldn't trigger trigger
+  shutter/open."*). A message that steps the history is left out of the
+  count whole (`Hani::history_steps`), so a key handed on to the undo is
+  left out as the menu's entry is. The five panels above open, then, on
+  a message of the user's own that adds a row to them, and on a press on
+  the heading.
 - **The joins chip does more than it did.** Pressed, it opens SOFT JOINS
   if it was shut, and counts the joins as in view only while that panel
   is open: the chip's point is to put the joins in front of you. It is the

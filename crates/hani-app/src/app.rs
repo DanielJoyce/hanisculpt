@@ -741,6 +741,10 @@ pub struct Hani {
     /// a new sculpt, a file opened, a model imported, the workbench up or
     /// put away. A message that does it opens no panel. See `app/folds.rs`.
     documents: u64,
+    /// How many undos and redos have been applied. A message that steps the
+    /// history, by whatever road, opens no panel (issue 343). See
+    /// `app/folds.rs`.
+    history_steps: u64,
     /// Whether the stats readout over the viewport is showing.
     ///
     /// Closed to begin with: it is seven lines of monospace across the corner
@@ -2444,6 +2448,7 @@ impl Hani {
             expanded: PanelSection::ALL
                 .map(|which| which.open_by_default(crate::message::Workspace::default())),
             documents: 0,
+            history_steps: 0,
             stats_open: false,
             overlay: hani_gpu::OverlayBatch::default(),
             hover: None,
@@ -2767,6 +2772,9 @@ impl Hani {
         }
 
         self.history_stats = self.history.stats();
+        // An undo or a redo opens no panel, whatever rows it put back or
+        // took away. See `app/folds.rs`.
+        self.history_steps = self.history_steps.wrapping_add(1);
         self.unsaved = true;
         self.remesh_dirty();
         self.refresh_overlay();

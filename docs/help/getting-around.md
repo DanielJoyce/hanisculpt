@@ -84,7 +84,8 @@ Rest the pointer on a button to see what it does.
   Adding something opens the block it lands in: a body opens BODIES, a
   layer LAYERS, a brush of your own YOURS, a map DISPLACEMENT MAPS, a
   paint put on the rack RACK. A shape set down in Sculpt, a file opened
-  and a new sculpt open nothing.
+  and a new sculpt open nothing, and an undo or a redo opens and shuts
+  nothing.
 - **The status bar**, along the bottom, says what the last action did.
   With an insert, a stamp or measuring in hand it shows what a press will
   do, but for what an action has just said: that stays until the next
