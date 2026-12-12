@@ -58,13 +58,14 @@ how a panel is before it is first folded.
 | | MODELS | an insert brush's models to choose from, and for one of yours, adding and taking out | while an insert brush is in hand | open |
 | | WORKBENCH | as above | | open |
 | Model | SOFT JOINS | the soft joins of a combining folder's rows | while its chip has asked | open |
+| | STRUCTURE | add a body, delete, duplicate, merge down, split; *Group*, *Ungroup*, *Show all*; a body added keeps the tool in hand | always | shut |
 | | COMBINE | add, cut and keep where they meet, with the body below | always | shut |
 | | RESHAPE | bulk and detail gain, and *Deform* | always | shut |
 | | HOLLOW AND EXTRACT | *Shell*, and *Extract* | always | shut |
 | | RESOLUTION | the voxel, finer and coarser | always | shut |
 | | SIZE AND FACING | *Print size*, and which way the model faces | always | shut |
-| Scene | LIGHTING | presets, the lights, sky and ground, *Reset* | always | shut |
-| | UNPAINTED MATERIAL | what a body with no paint is drawn as | always | shut |
+| Scene | LIGHTING | presets, the lights, sky and ground, *Reset* (the lights alone) | always | shut |
+| | UNPAINTED MATERIAL | what a body with no paint is drawn as, *Reset* (the material alone) | always | shut |
 | | REFERENCES | the pictures on the front, side and top planes, and the floor | always | shut |
 | | DISPLAY | the View menu's switches: Paint, Creases, Overhangs, Mask, Pictures in the bodies list, Frame stats | always | shut |
 
@@ -162,7 +163,7 @@ out there is in `app/in_browser.rs`, one function, and in
 | `filaments.conf` | the filament slots | a name, a colour and a material a slot | FILAMENTS, Print's Export tab |
 | `spacemouse.conf` | the SpaceMouse's settings | SPACEMOUSE's controls | SPACEMOUSE, Preferences |
 | `keys.conf` | the brush on each number key | a palette tile right-clicked, then a key | the palette, Sculpt's Brushes tab and Transform's Parts tab |
-| `lighting.conf` | the lights, the global light and the unpainted material | LIGHTING's controls, *Reset* | LIGHTING, the Scene tab; View, Lighting opens it |
+| `lighting.conf` | the lights, the global light and the unpainted material | LIGHTING's controls and its *Reset*; UNPAINTED MATERIAL's controls and its *Reset* | LIGHTING and UNPAINTED MATERIAL, the Scene tab; View, Lighting opens LIGHTING |
 | `rack.conf` | which rack is in hand | the rack's choice | RACK, Paint's Paints tab |
 | `decal-slots.conf` | the colours given to the slots of the decals that come with the application | a slot's swatch, *Reset* | TOUCH with the Decal touch chosen, Paint's Tool tab |
 | `recent` | the files opened lately | *Clear recent files* | the File menu |
@@ -1094,7 +1095,7 @@ every tab of every workspace and hold each to its list.
 | The facing: only the cube's right click | SIZE AND FACING: *Face*, *to*, *Turn* (new); the cube keeps its right click |
 | WORKBENCH, Inspector (Sculpt) | WORKBENCH, Model tab (Sculpt) |
 | LIGHTING: presets, lights, sky and ground, *Reset* | LIGHTING, Scene tab, every workspace |
-| LIGHTING: the unpainted material and its colours | UNPAINTED MATERIAL, Scene tab, every workspace |
+| LIGHTING: the unpainted material and its colours | UNPAINTED MATERIAL, Scene tab, every workspace (with a *Reset* of its own since issue 345, and LIGHTING's no longer reaching it) |
 | REFERENCES, Inspector (Sculpt, Transform) | REFERENCES, Scene tab, every workspace |
 | View menu: Paint, Creases, Overhangs, Mask, Pictures in the bodies list, Frame stats | DISPLAY, Scene tab; the menu keeps them |
 | FILAMENT, Print's Inspector | Print's Export tab, last (FILAMENTS since piece 5) |
@@ -1108,7 +1109,9 @@ every tab of every workspace and hold each to its list.
   DEFORM was. WORKBENCH is in Sculpt alone, as it was: it tries the brush
   in hand. Paint has its Layers tab in place of Model, so none of the
   seven is in Paint. The keys Ctrl G and Ctrl Shift G stay Transform's
-  (`Workspace::allows`); the buttons work in Print.
+  (`Workspace::allows`); the buttons work in Print. (Issue 345 put
+  STRUCTURE in Sculpt too, shut, and a body added there keeps the tool in
+  hand.)
 - **WORKBENCH belongs on the Tool tab**, beside the brush it tries; it is
   left on Model, last, as the brief says, for a later piece to move.
   (Piece 3a moved it.)
@@ -1650,3 +1653,78 @@ kinds of control that do nothing there, which this piece did not go
 looking for: the Help menu's *Snip and report...*, greyed, and the
 pickers for pictures, brush files, maps and the fit test, which give no
 bytes (`docs/WEB.md`, "Not done"). Not seen on a screen.
+
+## STRUCTURE in Sculpt, and a Reset each (2026-12-11, issue 345)
+
+Said by the maintainer on 2026-12-11, of the two Resets: *"345 each gets
+its own"*; and of STRUCTURE: *"Structure in sculpt too with add as well
+but they will need to switch to transform to move it around."*
+
+- **A Reset each.** LIGHTING's *Reset* puts back Studio's lights (the
+  lamps, the sky, the ground and the strength of the global light) and
+  leaves the unpainted material alone. UNPAINTED MATERIAL has a *Reset*
+  of its own, last in it, which puts back the clay and polystyrene's and
+  resin's colours and leaves the lights alone. A colour being edited in
+  the other panel stays open. `Setting::reset_lights` and
+  `Setting::reset_material` in `app/lighting.rs`.
+- **STRUCTURE in Sculpt**, first on the Model tab, every verb with it,
+  *Add a body* and its menu of shapes included. It starts shut there, as
+  in Print. A body added in Sculpt leaves the tool in hand as it was (the
+  brush, the mask or the cut), lights nothing new on the rail and arms no
+  gizmo; BODIES opens to show it, as on any add. It is moved in
+  Transform. In Transform an add comes under the gizmo as before.
+- **Found on the way.** `PrimitiveAdded` tries to arm the gizmo on a new
+  body when Sculpt's tool is in hand. With no folder in hand it is
+  refused in every workspace ("that body is hidden"): `shown`, which
+  `arm_gizmo` asks, is published after the message (`update_once`) and
+  is one entry short at that point. So a primitive added with the brush
+  in hand and no folder in hand has not come under the gizmo in
+  Transform or Print either; in Transform with the gizmo up it does, by
+  the re-arm after every message. With a folder in hand the arm goes
+  through, onto the folder's gizmo, which asks no such thing. The add
+  in Sculpt is kept from it by a condition of its own, and with a folder
+  in hand that condition is what keeps the brush in hand (found by the
+  review of pull request 362).
+
+### A press on what a view draws
+
+`app/pressing.rs`, for tests: `Screen::of(view)` lays out an `Element`
+off screen with the application's renderer (iced's wgpu one, made with
+no window, which wants a graphics adapter as `hani-gpu`'s offscreen
+tests do) and presses a control as a user
+would, by the pointer's move, press and release through iced's
+`UserInterface`, and gives back the messages that came out. A control is
+found by the words it draws (`press`, `shows`, `count`) or, for an icon,
+by its tooltip (`press_tip`, `has_tip`): `crate::ui::tip` and
+`side_tip` wrap the control in `ui::named::Named`, which tells a walk of
+the widgets its tip and is otherwise the control itself. Words or a tip
+found other than once are refused, so a test never presses by position.
+A greyed control sends nothing. Words clipped to nothing or scrolled out
+of their pane are refused, since a press there reaches nothing; words
+under an opaque layer or an overlay are not told apart, so a test that
+asserts a press sends nothing first presses a live control on the same
+screen. On a machine with no graphics adapter a test that presses
+stands down and says so, as `hani-gpu`'s do; on CI it fails instead.
+
+The tests that press: each of STRUCTURE's verbs and each primitive in
+its menu, in Sculpt, Transform and Print
+(`each_of_structures_verbs_sends_its_own`); each of DISPLAY's switches
+in every workspace (`each_of_displays_switches_sends_its_own`); the
+falloff's shapes on the bar and on the Space card, live with a brush and
+sending nothing over a part (`the_falloff_pressed_over_a_part_sends_nothing`);
+Strength and Falloff on the Space card as drawn, in Sculpt and under
+everything Transform can light
+(`the_space_card_as_drawn_weighs_only_outside_transform`); each Reset,
+pressed by its tip, and what it holds in hand and writes to the file
+(`lightings_reset_leaves_the_material_alone`,
+`the_materials_reset_leaves_the_lights_alone`); and an add in Sculpt
+with the brush, the mask and the cut in hand, each with and without a
+folder in hand, and with a shape to bake in
+(`a_body_added_in_sculpt_keeps_the_tool_in_hand`), and in Transform
+(`a_body_added_in_transform_comes_under_the_gizmo`).
+
+Not done: the revolve's axis over a part in hand. With a part in hand in
+Transform and the axis put up, the Tool tab shows PLACE, MODELS and
+SYMMETRY and the rail lights Place, while a press draws the revolve's
+line; once the body is made the part is still in hand. Which of the two
+is in hand is a decision, and nothing was built. Not seen on a screen.

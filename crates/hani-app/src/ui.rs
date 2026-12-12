@@ -82,6 +82,9 @@ use crate::icon::{self, IconName};
 use crate::message::Message;
 use crate::theme;
 
+// A control's tip, told to whatever walks the widgets. See `ui/named.rs`.
+pub mod named;
+
 /// What is being typed into number fields, by key.
 pub type Drafts = HashMap<&'static str, String>;
 
@@ -247,15 +250,19 @@ pub fn tip<'a>(
     let name = name.into_fragment();
     #[cfg(test)]
     DRAWN_TIPS.with(|tips| tips.borrow_mut().push(name.to_string()));
-    tooltip(
-        content,
-        container(text(name).size(theme::LABEL_SIZE).color(theme::TEXT))
-            .padding(theme::PAD_TIP)
-            .style(theme::menu_card),
-        tooltip::Position::Bottom,
+    let said = name.to_string();
+    named::Named::new(
+        tooltip(
+            content,
+            container(text(name).size(theme::LABEL_SIZE).color(theme::TEXT))
+                .padding(theme::PAD_TIP)
+                .style(theme::menu_card),
+            tooltip::Position::Bottom,
+        )
+        .gap(theme::S1)
+        .snap_within_viewport(true),
+        said,
     )
-    .gap(theme::S1)
-    .snap_within_viewport(true)
     .into()
 }
 
@@ -721,15 +728,19 @@ pub fn side_tip<'a>(
     let name = name.into_fragment();
     #[cfg(test)]
     DRAWN_TIPS.with(|tips| tips.borrow_mut().push(name.to_string()));
-    tooltip(
-        content,
-        container(text(name).size(theme::LABEL_SIZE).color(theme::TEXT))
-            .padding(theme::PAD_TIP)
-            .style(theme::menu_card),
-        tooltip::Position::Right,
+    let said = name.to_string();
+    named::Named::new(
+        tooltip(
+            content,
+            container(text(name).size(theme::LABEL_SIZE).color(theme::TEXT))
+                .padding(theme::PAD_TIP)
+                .style(theme::menu_card),
+            tooltip::Position::Right,
+        )
+        .gap(theme::S2)
+        .snap_within_viewport(true),
+        said,
     )
-    .gap(theme::S2)
-    .snap_within_viewport(true)
     .into()
 }
 

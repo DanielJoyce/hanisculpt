@@ -67,8 +67,8 @@ reflect it, so a brighter sky makes them brighter.
 ## The unpainted material
 
 What every body looks made of where it is bare. Paint covers it. It is
-chosen in *UNPAINTED MATERIAL*, under LIGHTING on the Scene tab, and
-LIGHTING's *Reset* puts it back to clay with Studio's lights.
+chosen in *UNPAINTED MATERIAL*, under LIGHTING on the Scene tab, whose
+own *Reset* puts it back to clay.
 
 - **Clay**: the warm grey the viewport has always had, a little cool in the
   shade. The default.
@@ -87,7 +87,13 @@ Polystyrene and resin each keep their own colour.
 
 ## Reset
 
-*Reset* puts back Studio and the clay, and the two colours.
+Each panel has a *Reset* of its own, and neither touches the other's.
+
+- LIGHTING's *Reset* puts back Studio's lights: the lamps, the sky, the
+  ground and the strength of the light from all round. The material stays
+  as it is.
+- UNPAINTED MATERIAL's *Reset* puts back the clay, and polystyrene's and
+  resin's colours to their own. The lights stay as they are.
 
 ## Where it is kept
 

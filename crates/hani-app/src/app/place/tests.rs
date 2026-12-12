@@ -328,6 +328,81 @@ fn the_space_card_has_no_strength_in_transform() {
     assert!(app.card_weighs(), "no strength on the Space card under Measure in Sculpt");
 }
 
+/// The Space card as drawn: in Transform no Strength and no Falloff under
+/// whatever is lit, and in Sculpt both, with a brush in hand and with a
+/// part (issue 345: what `card_weighs` decides, read off the card and not
+/// off the predicate).
+#[test]
+fn the_space_card_as_drawn_weighs_only_outside_transform() {
+    if super::super::pressing::stands_down("the Space card as drawn") {
+        return;
+    }
+    use super::super::pressing::Screen;
+    for (what, app, _, _) in every_rail_of_transform() {
+        let mut card = Screen::of(app.tool_menu(MIDDLE));
+        assert!(card.shows("Radius"), "no card drawn under {what}");
+        assert!(!card.shows("Strength"), "Strength on the Space card under {what}");
+        assert!(!card.shows("Falloff"), "Falloff on the Space card under {what}");
+    }
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::LibraryKey(0));
+    for holding in [false, true] {
+        if holding {
+            let shapes = palette_place("Simple shapes");
+            update(&mut app, Message::Studio(StudioMessage::PresetChosen(shapes)));
+        }
+        assert_eq!(app.holding_a_part(), holding);
+        let mut card = Screen::of(app.tool_menu(MIDDLE));
+        assert!(card.shows("Strength"), "no Strength on the card in Sculpt, part {holding}");
+        assert!(card.shows("Falloff"), "no Falloff on the card in Sculpt, part {holding}");
+    }
+}
+
+/// The falloff's shapes, pressed on the bar and on the Space card as
+/// drawn: in Sculpt with a brush in hand each sends its own, and with a
+/// part in hand they are drawn and send nothing (issue 333's greying,
+/// pressed for issue 345).
+#[test]
+fn the_falloff_pressed_over_a_part_sends_nothing() {
+    if super::super::pressing::stands_down("the falloff over a part") {
+        return;
+    }
+    use super::super::pressing::Screen;
+    use hani_core::brush::compound::Shape;
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::LibraryKey(0));
+    let live = app.studio.profile(app.brush.falloff).shape;
+    let other = Shape::ALL.into_iter().find(|shape| *shape != live && shape.curve().is_some());
+    let other = other.expect("a shape with a curve that is not the live one");
+    let sends_its_own = |said: &[Message]| matches!(said, [Message::FalloffChanged(curve)] if Some(*curve) == other.curve());
+    let said = Screen::of(app.context_bar()).press(other.label());
+    assert!(sends_its_own(&said), "the bar's {} sent {said:?}", other.label());
+    let said = Screen::of(app.tool_menu(MIDDLE)).press(other.label());
+    assert!(sends_its_own(&said), "the card's {} sent {said:?}", other.label());
+
+    update(&mut app, Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))));
+    assert!(app.holding_a_part());
+    // Each screen first presses a control that is live over a part, so
+    // that "sent nothing" below is the shape's greying and not a press
+    // that reached nothing (the review of pull request 362, T2).
+    for shape in Shape::ALL {
+        let mut bar = Screen::of(app.context_bar());
+        let live = bar.press_tip("Mirror across X  X");
+        assert!(matches!(live[..], [Message::SymmetryAxisToggled(_)]), "the bar's X: {live:?}");
+        assert!(bar.shows(shape.label()), "the bar's {} is not drawn", shape.label());
+        let said = bar.press(shape.label());
+        assert!(said.is_empty(), "the bar's {} sent {said:?} over a part", shape.label());
+        drop(bar);
+        let mut card = Screen::of(app.tool_menu(MIDDLE));
+        let live = card.press_tip("Noise");
+        assert!(matches!(live[..], [Message::PatternChanged(_)]), "the card's Noise: {live:?}");
+        let said = card.press(shape.label());
+        assert!(said.is_empty(), "the card's {} sent {said:?} over a part", shape.label());
+    }
+}
+
 /// In Transform the U drag takes nothing and moves no strength, whatever is
 /// lit: the strength is the Sculpt brush's, which nothing in Transform
 /// reads, and the gizmo's or Measure's U drag changed it out of sight.

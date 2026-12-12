@@ -118,4 +118,49 @@ mod tests {
             );
         }
     }
+
+    /// Each of DISPLAY's switches, pressed on the dock as drawn, sends its
+    /// own message and no other, in every workspace, found by its label and
+    /// never by where it stands. Overhangs sends the state it turns to, so
+    /// it is pressed both ways. The fault the reviewer of pull request 344
+    /// made by hand (Creases wired to Paint's switch) is what this is for.
+    #[test]
+    fn each_of_displays_switches_sends_its_own() {
+        if super::super::pressing::stands_down("DISPLAY's switches") {
+            return;
+        }
+        for now in Workspace::ALL {
+            let mut app = app();
+            update(&mut app, Message::WorkspaceChosen(now));
+            update(&mut app, Message::DockTabChosen(DockTab::Scene));
+            if !app.expanded[PanelSection::Display as usize] {
+                update(&mut app, Message::SectionToggled(PanelSection::Display));
+            }
+            let press = |app: &Hani, label: &str| {
+                super::super::pressing::Screen::of(app.dock()).press(label)
+            };
+            let said = press(&app, "Paint");
+            assert!(matches!(said[..], [Message::ShowPaintToggled]), "{now:?}: Paint {said:?}");
+            let said = press(&app, "Creases");
+            assert!(matches!(said[..], [Message::ShowCavityToggled]), "{now:?}: Creases {said:?}");
+            let said = press(&app, "Mask");
+            assert!(matches!(said[..], [Message::ShowMaskToggled]), "{now:?}: Mask {said:?}");
+            let said = press(&app, "Pictures in the bodies list");
+            assert!(matches!(said[..], [Message::ThumbnailsToggled]), "{now:?}: Pictures {said:?}");
+            let said = press(&app, "Frame stats");
+            assert!(matches!(said[..], [Message::StatsToggled]), "{now:?}: Frame stats {said:?}");
+            for _ in 0..2 {
+                let shown = app.overhang.shown;
+                let said = press(&app, "Overhangs");
+                assert!(
+                    matches!(said[..], [Message::Overhang(OverhangMessage::Shown(to))] if to != shown),
+                    "{now:?}: Overhangs {said:?} with them shown {shown}"
+                );
+                for message in said {
+                    update(&mut app, message);
+                }
+                assert_ne!(app.overhang.shown, shown, "{now:?}: Overhangs did not turn");
+            }
+        }
+    }
 }

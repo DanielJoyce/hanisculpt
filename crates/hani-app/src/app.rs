@@ -3805,7 +3805,23 @@ impl Hani {
                 // exist. And only from Sculpt, so adding a primitive mid-mask
                 // or with a cut armed does not silently change what the next
                 // drag does.
-                if self.doc.body_count() > before && self.tool == Tool::Sculpt {
+                //
+                // And not in Sculpt's workspace, whose rail has no Transform
+                // tool (issue 345): a body added there from STRUCTURE keeps
+                // the brush in hand, and is moved in Transform.
+                //
+                // Found for issue 345: with no folder in hand this arm is
+                // refused in every workspace, "that body is hidden",
+                // because `shown` is published after `dispatch` (see
+                // `update_once`) and is one entry short here. With a
+                // folder in hand `arm_gizmo` arms the folder's gizmo, which
+                // has no such check, and the arm goes through: there the
+                // Sculpt condition is what keeps the brush in hand
+                // (`model_tab`'s test of an add in Sculpt, with a folder).
+                if self.doc.body_count() > before
+                    && self.tool == Tool::Sculpt
+                    && self.desk.now != crate::message::Workspace::Sculpt
+                {
                     if let Err(why) = self.arm_gizmo() {
                         // Not a failure of the add, so the add's own status
                         // line survives and this is only logged.
@@ -4272,6 +4288,9 @@ mod paint_tabs_tests;
 mod places_tests;
 #[cfg(test)]
 mod preview_pictures;
+// A press on what a view draws (issue 345). See `app/pressing.rs`.
+#[cfg(test)]
+mod pressing;
 #[cfg(test)]
 mod prompt_tests;
 // A row of stamps as a hand lays one. See `app/row_tests.rs`.
