@@ -500,7 +500,7 @@ true of it too, and what it adds is this.
   heading that shuts them to one line, as the settings do, and each
   workspace remembers which are open for the session. Adding a body, a
   layer, a brush of your own, a map or a paint opens the block it goes
-  into. See
+  into; an undo or a redo opens nothing. See
   [`docs/WORKSPACES.md`](docs/WORKSPACES.md).
 - **Four tabs in the panel.** The first is what the workspace offers to
   pick from (Brushes, Parts, Paints or Export); **Tool** the settings of
