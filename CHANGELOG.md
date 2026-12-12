@@ -40,7 +40,8 @@ before it, see the
   shut panel does no work: the pen's readout and the lit rows of the
   pen's, the tablet's and the SpaceMouse's buttons are not kept up
   while their panel is shut.
-- In a browser, a control that would do nothing there is not drawn:
+- In a browser, these controls, which would do nothing there, are not
+  drawn:
   Preferences is INTERFACE SIZE alone; Print has no SLICER AND
   PRINTER and no *Sync filaments from printer*; the welcome screen has
   no *Show this screen on startup* or *Check for updates*, nor the Help

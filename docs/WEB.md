@@ -73,10 +73,13 @@ when the browser has no WebGPU.
 
 ## What a browser does not show
 
-A control that would do nothing in a browser is not drawn there, and a
-panel left with nothing in it is not drawn either. One function,
-`in_browser::drawn` (`crates/hani-app/src/app/in_browser.rs`), says it
-for each, and a desktop test asks it both ways (issue 270, piece 5).
+The controls in this table are not drawn in a browser, where they would
+do nothing, and a panel left with nothing in it is not drawn either. One
+function, `in_browser::drawn` (`crates/hani-app/src/app/in_browser.rs`),
+says it for each, and a desktop test asks it both ways (issue 270, piece
+5). The table is not every control that is inert in a browser: the Help
+menu's *Snip and report...* is drawn there greyed, and the pickers named
+under "Not done" below are drawn and give no bytes.
 
 | Not drawn in a browser | Why |
 |---|---|

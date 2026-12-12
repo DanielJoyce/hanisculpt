@@ -1637,4 +1637,8 @@ test holds Print's Export tab to its five panels, and
 dock's.
 
 Not done: CHECK holds only the overhangs, which is all the application
-checks; a new check was not in the brief. Not seen on a screen.
+checks; a new check was not in the brief. The browser still draws two
+kinds of control that do nothing there, which this piece did not go
+looking for: the Help menu's *Snip and report...*, greyed, and the
+pickers for pictures, brush files, maps and the fit test, which give no
+bytes (`docs/WEB.md`, "Not done"). Not seen on a screen.
