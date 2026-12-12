@@ -1872,7 +1872,7 @@ impl Hani {
     ///
     /// Radius and strength get a typed field as well as a slider, because that
     /// is the thing a slider genuinely cannot do: name an exact 2.5 mm.
-    fn tool_menu(&self, at: Vec2) -> Element<'_, Message> {
+    pub(super) fn tool_menu(&self, at: Vec2) -> Element<'_, Message> {
         // As wide as the falloff's five choices are on the bar, and the
         // card's padding either side. It was 210, which left those five 186
         // and made "Smooth" run past its button (seen on a screen, issue 240).

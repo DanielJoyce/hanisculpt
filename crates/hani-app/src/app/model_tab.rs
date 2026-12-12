@@ -26,11 +26,15 @@
 //! there what it does elsewhere (the lead's fifth decision); where not, it
 //! is left out of that workspace rather than changed to fit:
 //!
-//! - STRUCTURE is not in Sculpt. *Add a body* arms the gizmo and lights the
-//!   Transform tool when the tool in hand is Sculpt's (`PrimitiveAdded` in
-//!   `app.rs`), and Sculpt's rail has no Transform. Until this piece the
-//!   verbs were Transform's alone, so Sculpt loses nothing.
 //! - RESHAPE is not in Print, where neither FORM nor DEFORM was.
+//!
+//! STRUCTURE is in Sculpt too, every verb with it, and shut there until it
+//! is opened (issue 345). A body added in Sculpt keeps the tool in hand,
+//! whose rail has no Transform; the body is moved in Transform.
+//! `PrimitiveAdded` (`app.rs`) would arm the gizmo only outside Sculpt,
+//! and as things stand its arm is refused everywhere (its note says why);
+//! in Transform with the gizmo up, the new body comes under it by the
+//! re-arm after every message.
 //!
 //! While a combining folder's chip asks for them, SOFT JOINS stands first,
 //! on this tab in every workspace (Layers in Paint).
@@ -60,6 +64,7 @@ impl Hani {
                 self.varnish_block(),
             ],
             Workspace::Sculpt => vec![
+                self.structure_section(),
                 self.combine_section(),
                 self.reshape_section(),
                 self.hollow_and_extract_section(),
@@ -175,6 +180,7 @@ impl Hani {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Tool;
     use super::*;
     use crate::message::DockTab;
 
@@ -196,7 +202,10 @@ mod tests {
     fn each_workspace_has_its_model_panels_in_order() {
         use PanelSection::*;
         let wanted: [(Workspace, &[PanelSection]); 4] = [
-            (Workspace::Sculpt, &[Combine, Reshape, HollowAndExtract, Resolution, SizeAndFacing]),
+            (
+                Workspace::Sculpt,
+                &[Structure, Combine, Reshape, HollowAndExtract, Resolution, SizeAndFacing],
+            ),
             (
                 Workspace::Transform,
                 &[Structure, Combine, Reshape, HollowAndExtract, Resolution, SizeAndFacing],
@@ -259,5 +268,171 @@ mod tests {
             app.rail_lit()
         );
         assert!(app.gizmo.is_none(), "a gizmo was armed in Print");
+    }
+
+    /// A body added in Transform from STRUCTURE, pressed on the dock, comes
+    /// under the gizmo, as before issue 345 (the re-arm in `update_once`);
+    /// with a part in hand the part stays in hand. No test pinned this
+    /// before; it is here so that the mend for Sculpt cannot reach
+    /// Transform unseen.
+    #[test]
+    fn a_body_added_in_transform_comes_under_the_gizmo() {
+        let shapes = Workspace::Transform.palette_places().expect("the Add group").start;
+        for part in [false, true] {
+            let mut app = structure_open_in(Workspace::Transform);
+            if part {
+                update(
+                    &mut app,
+                    Message::Studio(crate::message::StudioMessage::PresetChosen(shapes)),
+                );
+                assert!(app.holding_a_part(), "no part in hand");
+            }
+            let before = app.doc.body_count();
+            for message in press_tip(&app, "Add a body") {
+                update(&mut app, message);
+            }
+            for message in press(&app, "Cube") {
+                update(&mut app, message);
+            }
+            assert_eq!(app.doc.body_count(), before + 1, "no body was added, part {part}");
+            assert!(Workspace::Transform.tools().contains(&app.rail_lit()));
+            if part {
+                // The part stays in hand, so Transform keeps Sculpt's tool
+                // under it (`keep_to_the_mode`), as it did before.
+                assert!(app.holding_a_part(), "the add put the part down");
+            } else {
+                assert_eq!(app.tool, Tool::Transform);
+                assert!(app.gizmo.is_some(), "the new body has no gizmo");
+            }
+        }
+    }
+
+    /// The Model tab of `now`, with STRUCTURE open.
+    fn structure_open_in(now: Workspace) -> Hani {
+        let mut app = app();
+        update(&mut app, Message::WorkspaceChosen(now));
+        update(&mut app, Message::DockTabChosen(DockTab::Model));
+        if !app.expanded[PanelSection::Structure as usize] {
+            update(&mut app, Message::SectionToggled(PanelSection::Structure));
+        }
+        app
+    }
+
+    /// What pressing the words `label` on the dock sends.
+    fn press(app: &Hani, label: &str) -> Vec<Message> {
+        super::super::pressing::Screen::of(app.dock()).press(label)
+    }
+
+    /// What pressing the icon whose tip is `tip` on the dock sends.
+    fn press_tip(app: &Hani, tip: &str) -> Vec<Message> {
+        super::super::pressing::Screen::of(app.dock()).press_tip(tip)
+    }
+
+    /// Each of STRUCTURE's verbs, pressed on the dock as drawn, sends its
+    /// own message and no other, in every workspace that has it: the icons
+    /// found by their tips, the words by their words, never by where they
+    /// stand in the row. Delete is greyed with one body and sends nothing,
+    /// and is live with two. The fault the reviewer of pull request 344
+    /// made by hand (Group wired to Ungroup) is what this is for.
+    #[test]
+    fn each_of_structures_verbs_sends_its_own() {
+        use hani_core::PrimitiveKind;
+        for now in [Workspace::Sculpt, Workspace::Transform, Workspace::Print] {
+            let mut app = structure_open_in(now);
+            assert_eq!(app.doc.body_count(), 1, "{now:?}");
+            let said = |app: &Hani, tip: &str| press_tip(app, tip);
+            assert!(matches!(said(&app, "Add a body")[..], [Message::PrimitiveMenuToggled]));
+            assert!(said(&app, "Delete this body").is_empty(), "{now:?}: Delete of the last body");
+            assert!(matches!(said(&app, "Duplicate")[..], [Message::BodyDuplicated]), "{now:?}");
+            let merge = said(&app, "Merge into the body below");
+            assert!(matches!(merge[..], [Message::BodyMergedDown]), "{now:?}: {merge:?}");
+            let split = said(&app, "Split into its separate pieces");
+            assert!(matches!(split[..], [Message::BodySplit]), "{now:?}: {split:?}");
+            assert!(matches!(press(&app, "Group")[..], [Message::BodyGrouped]), "{now:?}");
+            assert!(matches!(press(&app, "Ungroup")[..], [Message::BodyUngrouped]), "{now:?}");
+            assert!(matches!(press(&app, "Show all")[..], [Message::EveryBodyShown]), "{now:?}");
+
+            update(&mut app, Message::PrimitiveMenuToggled);
+            for kind in PrimitiveKind::ALL {
+                let added = press(&app, kind.label());
+                assert!(
+                    matches!(added[..], [Message::PrimitiveAdded(sent)] if sent == kind),
+                    "{now:?}: {} sent {added:?}",
+                    kind.label()
+                );
+            }
+            update(&mut app, Message::BodyDuplicated);
+            assert_eq!(app.doc.body_count(), 2, "{now:?}");
+            assert!(
+                matches!(said(&app, "Delete this body")[..], [Message::BodyDeleted]),
+                "{now:?}"
+            );
+        }
+    }
+
+    /// STRUCTURE is shut in Sculpt until it is opened, and open in
+    /// Transform (the lead's decision on issue 345).
+    #[test]
+    fn structure_starts_shut_in_sculpt() {
+        let shut = |now: Workspace| {
+            let mut app = app();
+            update(&mut app, Message::WorkspaceChosen(now));
+            let panels = app.model_tab(now);
+            let structure = panels
+                .iter()
+                .find(|panel| panel.which == PanelSection::Structure)
+                .expect("STRUCTURE is on the tab");
+            !structure.open
+        };
+        assert!(shut(Workspace::Sculpt), "STRUCTURE starts open in Sculpt");
+        assert!(!shut(Workspace::Transform), "STRUCTURE starts shut in Transform");
+    }
+
+    /// A body added in Sculpt from STRUCTURE, pressed on the dock, keeps
+    /// the brush in hand: no gizmo, no Transform tool lit on a rail that
+    /// has none, and BODIES opens on it. So too with the mask, the cut, or
+    /// a shape to bake in in hand, which stays in hand. The maintainer, of
+    /// issue 345: "they will need to switch to transform to move it
+    /// around."
+    ///
+    /// As things stand `PrimitiveAdded`'s own arm is refused in every
+    /// workspace (its note in `app.rs` says why), so this passes with the
+    /// Sculpt condition there taken out too; it is what fails if that arm
+    /// is let through and the condition is not there.
+    #[test]
+    fn a_body_added_in_sculpt_keeps_the_tool_in_hand() {
+        let shapes = Workspace::Transform.palette_places().expect("the Add group").start;
+        for (tool, part) in
+            [(Tool::Sculpt, false), (Tool::Mask, false), (Tool::Cut, false), (Tool::Sculpt, true)]
+        {
+            let mut app = structure_open_in(Workspace::Sculpt);
+            update(&mut app, Message::ToolChanged(tool));
+            if part {
+                update(
+                    &mut app,
+                    Message::Studio(crate::message::StudioMessage::PresetChosen(shapes)),
+                );
+                assert!(app.holding_a_part(), "no shape to bake in in hand");
+            }
+            assert_eq!(app.tool, tool);
+            if app.expanded[PanelSection::Bodies as usize] {
+                update(&mut app, Message::SectionToggled(PanelSection::Bodies));
+            }
+            let lit = app.rail_lit();
+            let before = app.doc.body_count();
+            for message in press_tip(&app, "Add a body") {
+                update(&mut app, message);
+            }
+            for message in press(&app, "Sphere") {
+                update(&mut app, message);
+            }
+            assert_eq!(app.doc.body_count(), before + 1, "no body was added with {tool:?}");
+            assert_eq!(app.tool, tool, "adding a body in Sculpt put down {tool:?}");
+            assert_eq!(app.rail_lit(), lit, "adding a body in Sculpt lit {:?}", app.rail_lit());
+            assert!(Workspace::Sculpt.tools().contains(&app.rail_lit()));
+            assert!(app.gizmo.is_none(), "a gizmo was armed in Sculpt with {tool:?}");
+            assert!(app.expanded[PanelSection::Bodies as usize], "BODIES stayed shut");
+            assert_eq!(app.holding_a_part(), part, "the shape in hand, {part}, was not kept");
+        }
     }
 }

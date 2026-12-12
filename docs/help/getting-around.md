@@ -64,12 +64,13 @@ Rest the pointer on a button to see what it does.
     sag. MODELS, for a model of an insert brush, is the row of its models
     (see Insert brushes below). Print has no Tool tab;
   - **Model** holds what is done to the bodies themselves:
-    COMBINE, RESHAPE, HOLLOW AND EXTRACT, RESOLUTION and SIZE AND FACING
-    in Sculpt; STRUCTURE, COMBINE, RESHAPE, HOLLOW AND EXTRACT,
-    RESOLUTION and SIZE AND FACING in Transform; STRUCTURE, COMBINE,
+    STRUCTURE, COMBINE, RESHAPE, HOLLOW AND EXTRACT, RESOLUTION and SIZE
+    AND FACING in Sculpt and in Transform; STRUCTURE, COMBINE,
     HOLLOW AND EXTRACT, RESOLUTION and SIZE AND FACING in Print. STRUCTURE
     adds, deletes, duplicates, merges, splits and groups bodies and shows
-    them all; RESHAPE holds bulk, gain and Deform. In Paint the tab is
+    them all. A body added in Sculpt leaves the tool in hand as it was:
+    switch to Transform to move it. RESHAPE holds bulk, gain and Deform.
+    In Paint the tab is
     **Layers**, with LAYERS (with each layer's *Metal* and *Chrome*),
     FILM (*Pooling*, *Pooling reach* and *Sparkle*), COATS and VARNISH;
   - **Scene** holds LIGHTING, UNPAINTED MATERIAL, REFERENCES and DISPLAY,

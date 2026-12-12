@@ -582,8 +582,9 @@ true of it too, and what it adds is this.
   its direction as degrees round and up, its strength, colour and shape;
   the global light's sky, ground and strength. The unpainted surface of
   every body, chosen in UNPAINTED MATERIAL beside it, is *Clay* (the default), *Polystyrene* or *Resin* in a colour
-  you set, *Green stuff* or *Pewter*. *Reset* puts back Studio and the
-  clay. Kept in `lighting.conf`; the help page *Lighting* says what each
+  you set, *Green stuff* or *Pewter*. LIGHTING's *Reset* puts back
+  Studio's lights and UNPAINTED MATERIAL's puts back the clay, each
+  leaving the other's alone. Kept in `lighting.conf`; the help page *Lighting* says what each
   is for.
 - **Decals and stamps.** The *Decal* touch presses a picture onto the
   model along the view: drag to size it and turn it, seeing it drawn

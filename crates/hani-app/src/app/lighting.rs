@@ -32,9 +32,13 @@
 //!   wraps and its fill casts no highlight), and since they are kept they
 //!   have their controls.
 //! - The global light: its strength, the sky's colour and the ground's.
-//! - The material of every body where it is unpainted, and the colours of
-//!   the two that take one, each kept apart from the other.
-//! - Reset, which puts back Studio and the clay.
+//! - Reset, which puts back Studio's lights and leaves the material alone.
+//!
+//! UNPAINTED MATERIAL, a section of its own under it, holds the material of
+//! every body where it is unpainted, and the colours of the two that take
+//! one, each kept apart from the other; and a Reset of its own, which puts
+//! back the clay and the two colours and leaves the lights alone (issue
+//! 345: "345 each gets its own").
 //!
 //! A light that is off is kept in its place, its colour nought in the
 //! block, so that the first light stays the first (a material's `key`
@@ -389,6 +393,20 @@ impl Setting {
         self.ground = rig.ground;
     }
 
+    /// LIGHTING's Reset: Studio's lights, the material as it is.
+    fn reset_lights(&mut self) {
+        self.take(Preset::Studio);
+    }
+
+    /// UNPAINTED MATERIAL's Reset: the clay, and each colour its own
+    /// default, the lights as they are.
+    fn reset_material(&mut self) {
+        let usual = Self::default();
+        self.material = usual.material;
+        self.polystyrene = usual.polystyrene;
+        self.resin = usual.resin;
+    }
+
     /// The rig the renderer is given.
     pub fn rig(&self) -> Rig {
         Rig {
@@ -585,7 +603,11 @@ pub enum LightingMessage {
     /// A light's Shape, shown or folded.
     Shaped(bool),
     Material(Unpainted),
+    /// LIGHTING's Reset: Studio's lights. The material is left alone.
     Reset,
+    /// UNPAINTED MATERIAL's Reset: the clay and the two colours. The lights
+    /// are left alone (issue 345).
+    MaterialReset,
 }
 
 /// The block's state: the setting, and how the block is showing it.
@@ -724,11 +746,28 @@ impl Hani {
             LightingMessage::Shaped(shaped) => state.shaped = shaped,
             LightingMessage::Material(material) => setting.material = material,
             LightingMessage::Reset => {
-                *setting = Setting::default();
+                setting.reset_lights();
                 state.chosen = 0;
-                state.open = None;
-                state.typed = None;
-                self.status = "lights and material reset".to_string();
+                let lights =
+                    |tint: &Tint| matches!(tint, Tint::Light(_) | Tint::Sky | Tint::Ground);
+                if state.open.as_ref().is_some_and(lights) {
+                    state.open = None;
+                }
+                if state.typed.as_ref().is_some_and(|(tint, _)| lights(tint)) {
+                    state.typed = None;
+                }
+                self.status = "lights reset".to_string();
+            }
+            LightingMessage::MaterialReset => {
+                setting.reset_material();
+                let material = |tint: &Tint| matches!(tint, Tint::Polystyrene | Tint::Resin);
+                if state.open.as_ref().is_some_and(material) {
+                    state.open = None;
+                }
+                if state.typed.as_ref().is_some_and(|(tint, _)| material(tint)) {
+                    state.typed = None;
+                }
+                self.status = "material reset".to_string();
             }
         }
         let setting = &mut self.lighting.setting;
@@ -839,14 +878,14 @@ impl Hani {
             .push(self.colour_line("Ground", Tint::Ground));
         block = block.push(crate::ui::tip(
             crate::ui::button_secondary("Reset", Some(send(LightingMessage::Reset))),
-            "Back to Studio's lights and the clay",
+            "Back to Studio's lights, the material as it is",
         ));
         block.into()
     }
 
     /// UNPAINTED MATERIAL, the Scene tab's section: what a body with no
     /// paint on it is shown as. Was the foot of LIGHTING until issue 270's
-    /// piece 2; LIGHTING's Reset still puts the clay back.
+    /// piece 2; each has had a Reset of its own since issue 345.
     pub(super) fn unpainted_material_section(&self) -> super::folds::Panel<'_> {
         self.section(PanelSection::UnpaintedMaterial, || self.unpainted_material_block())
     }
@@ -894,6 +933,10 @@ impl Hani {
             }
             Unpainted::Clay | Unpainted::GreenStuff | Unpainted::Pewter => {}
         }
+        block = block.push(crate::ui::tip(
+            crate::ui::button_secondary("Reset", Some(send(LightingMessage::MaterialReset))),
+            "Back to clay, and both colours to theirs, the lights as they are",
+        ));
         block.into()
     }
 
@@ -1264,14 +1307,133 @@ mod tests {
         assert_eq!(read.lamps[1], added);
     }
 
-    /// Reset puts back Studio and the clay, the colours too.
+    /// The Scene tab with LIGHTING and UNPAINTED MATERIAL open, each of
+    /// them shut at the start.
+    fn on_the_scene_tab(app: &mut Hani) {
+        update(app, Message::DockTabChosen(DockTab::Scene));
+        for which in [PanelSection::Lighting, PanelSection::UnpaintedMaterial] {
+            if !app.expanded[which as usize] {
+                update(app, Message::SectionToggled(which));
+            }
+        }
+    }
+
+    /// Press the control whose tip is `tip` on the dock, as drawn, and
+    /// hand the application what it sent.
+    fn press_tip(app: &mut Hani, tip: &str) -> usize {
+        let said = super::super::pressing::Screen::of(app.dock()).press_tip(tip);
+        let sent = said.len();
+        for message in said {
+            update(app, message);
+        }
+        sent
+    }
+
+    const LIGHTS_RESET: &str = "Back to Studio's lights, the material as it is";
+    const MATERIAL_RESET: &str = "Back to clay, and both colours to theirs, the lights as they are";
+
+    /// A setting with nothing of it the default: a rig of the user's own,
+    /// resin of their colour, polystyrene of theirs.
+    fn all_changed(app: &mut Hani) {
+        light(app, LightingMessage::Preset(Preset::Overhead));
+        light(app, LightingMessage::Added);
+        light(app, LightingMessage::Global(0.42));
+        light(app, LightingMessage::Colour(Tint::Sky, [9, 8, 7]));
+        light(app, LightingMessage::Colour(Tint::Polystyrene, [1, 2, 3]));
+        light(app, LightingMessage::Material(Unpainted::Resin));
+        light(app, LightingMessage::Colour(Tint::Resin, RESIN_TAN));
+        let usual = Setting::default();
+        let setting = &app.lighting.setting;
+        assert_eq!(setting.preset, None);
+        assert_ne!(setting.lamps, usual.lamps);
+        assert_ne!((setting.global, setting.sky), (usual.global, usual.sky));
+        assert_ne!(setting.material, usual.material);
+        assert_ne!((setting.polystyrene, setting.resin), (usual.polystyrene, usual.resin));
+    }
+
+    /// The rig's half of a setting, and the material's.
+    fn lights_of(setting: &Setting) -> (Option<Preset>, Vec<Lamp>, f32, [f32; 3], [f32; 3]) {
+        (setting.preset, setting.lamps.clone(), setting.global, setting.sky, setting.ground)
+    }
+
+    fn material_of(setting: &Setting) -> (Unpainted, [u8; 3], [u8; 3]) {
+        (setting.material, setting.polystyrene, setting.resin)
+    }
+
+    /// LIGHTING's Reset, pressed on the dock, puts back Studio's lights and
+    /// leaves the material and both its colours as they were: in hand, in
+    /// what the renderer is handed, and in the file (issue 345).
     #[test]
-    fn reset_restores_the_defaults() {
+    fn lightings_reset_leaves_the_material_alone() {
+        let scratch = super::super::test_support::scratch("lights-reset");
+        let path = scratch.join(FILE);
+        let mut app = app();
+        all_changed(&mut app);
+        on_the_scene_tab(&mut app);
+        let material = material_of(&app.lighting.setting);
+        light(&mut app, LightingMessage::Opened(Some(Tint::Resin)));
+
+        assert_eq!(press_tip(&mut app, LIGHTS_RESET), 1, "LIGHTING's Reset sent nothing");
+        let setting = &app.lighting.setting;
+        assert_eq!(lights_of(setting), lights_of(&Setting::default()), "the lights");
+        assert_eq!(material_of(setting), material, "LIGHTING's Reset reached the material");
+        assert_eq!(app.lighting.open, Some(Tint::Resin), "the resin's colour was shut");
+        assert_eq!(handed(&app).surface(), Material::Resin(RESIN_TAN).surface());
+        assert_eq!(app.status, "lights reset");
+
+        app.lighting.setting.keep_in(Some(&path)).expect("kept");
+        let back = Setting::read_from(Some(&path));
+        assert_eq!(material_of(&back), material, "the file lost the material");
+        assert_eq!(lights_of(&back), lights_of(&Setting::default()), "the file's lights");
+
+        // A preset chosen after is that preset, the material still kept.
+        light(&mut app, LightingMessage::Preset(Preset::Lightbox));
+        assert_eq!(app.lighting.setting.preset, Some(Preset::Lightbox));
+        assert_eq!(material_of(&app.lighting.setting), material);
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// UNPAINTED MATERIAL's Reset, pressed on the dock, puts back the clay
+    /// and both colours, and leaves the lights as they were, a rig of the
+    /// user's own still their own: in hand, in what the renderer is handed,
+    /// and in the file (issue 345).
+    #[test]
+    fn the_materials_reset_leaves_the_lights_alone() {
+        let scratch = super::super::test_support::scratch("material-reset");
+        let path = scratch.join(FILE);
+        let mut app = app();
+        all_changed(&mut app);
+        on_the_scene_tab(&mut app);
+        let lights = lights_of(&app.lighting.setting);
+        let rig = app.lighting.setting.rig();
+        light(&mut app, LightingMessage::Opened(Some(Tint::Sky)));
+
+        assert_eq!(press_tip(&mut app, MATERIAL_RESET), 1, "the material's Reset sent nothing");
+        let setting = &app.lighting.setting;
+        assert_eq!(material_of(setting), material_of(&Setting::default()), "the material");
+        assert_eq!(lights_of(setting), lights, "the material's Reset reached the lights");
+        assert_eq!(app.lighting.open, Some(Tint::Sky), "the sky's colour was shut");
+        assert_eq!(handed(&app), LightBlock::new(&rig, Material::Clay));
+        assert_eq!(app.status, "material reset");
+
+        app.lighting.setting.keep_in(Some(&path)).expect("kept");
+        let back = Setting::read_from(Some(&path));
+        assert_eq!(lights_of(&back), lights, "the file lost the lights");
+        assert_eq!(material_of(&back), material_of(&Setting::default()), "the file's material");
+
+        // A preset chosen after is that preset, the material still clay.
+        light(&mut app, LightingMessage::Preset(Preset::Sky));
+        assert_eq!(app.lighting.setting.preset, Some(Preset::Sky));
+        assert_eq!(material_of(&app.lighting.setting), material_of(&Setting::default()));
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// LIGHTING's Reset puts back what Studio's lights hand the renderer.
+    #[test]
+    fn lightings_reset_hands_the_renderer_studio() {
         let mut app = app();
         light(&mut app, LightingMessage::Preset(Preset::Overhead));
         light(&mut app, LightingMessage::Added);
-        light(&mut app, LightingMessage::Material(Unpainted::Polystyrene));
-        light(&mut app, LightingMessage::Colour(Tint::Polystyrene, [1, 2, 3]));
         light(&mut app, LightingMessage::Reset);
         assert_eq!(app.lighting.setting, Setting::default());
         // The default block, the lights' directions to within the rounding

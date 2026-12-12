@@ -117,10 +117,8 @@ fn expected(now: Workspace, tab: DockTab, joins: bool) -> Vec<PanelSection> {
         DockTab::Model => {
             let mut sections = joins.then_some(Joins).into_iter().collect::<Vec<_>>();
             sections.extend(match now {
-                Workspace::Sculpt => {
-                    vec![Combine, Reshape, HollowAndExtract, Resolution, SizeAndFacing]
-                }
-                Workspace::Transform => {
+                // STRUCTURE in Sculpt too since issue 345, shut there.
+                Workspace::Sculpt | Workspace::Transform => {
                     vec![Structure, Combine, Reshape, HollowAndExtract, Resolution, SizeAndFacing]
                 }
                 // LAYERS and COATS until issue 270, piece 4, which made
