@@ -672,7 +672,7 @@ impl Hani {
 
         // The chosen layer's metal (issue 270, piece 4). A paint of the
         // rack taken up may set them again: see `suit_the_layer`.
-        let boxes = MetalBoxes::of(&meta);
+        let boxes = MetalBoxes::of(meta);
         let metal = row![
             crate::ui::tip(
                 checkbox(boxes.metal)
