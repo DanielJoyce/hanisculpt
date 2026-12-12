@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Issue 270, piece 5: Preferences in five panels that fold, and Print's
+//! Export tab with CHECK and SLICER AND PRINTER. Where a control is drawn
+//! is read from what each [`crate::ui::tip`] made said
+//! ([`crate::ui::DRAWN_TIPS`]), and a number by its draft key
+//! ([`crate::ui::DRAWN_KEYS`]): every control here has a tip of its own.
+
+use super::*;
+use crate::message::{DockTab, OverhangMessage, PanelSection, Workspace};
+use crate::pen::buttons::PenButton;
+use crate::ui::{DRAWN_KEYS, DRAWN_TIPS};
+
+fn app() -> Hani {
+    let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+    app.welcome = false;
+    app
+}
+
+fn update(app: &mut Hani, message: Message) {
+    drop(app.update(message));
+}
+
+/// What the tips `draw` makes say, in the order made.
+fn tips_of<T>(draw: impl FnOnce() -> T) -> Vec<String> {
+    DRAWN_TIPS.with(|tips| tips.borrow_mut().clear());
+    drop(draw());
+    DRAWN_TIPS.with(|tips| tips.take())
+}
+
+/// The draft keys of the numbers `draw` makes, in the order made.
+fn keys_of<T>(draw: impl FnOnce() -> T) -> Vec<&'static str> {
+    DRAWN_KEYS.with(|keys| keys.borrow_mut().clear());
+    drop(draw());
+    DRAWN_KEYS.with(|keys| keys.take())
+}
+
+fn count(tips: &[String], tip: &str) -> usize {
+    tips.iter().filter(|said| *said == tip).count()
+}
+
+/// One control of each panel, by its tip, and its panel.
+const ONE_OF_EACH: [(PreferencesPanel, &str); 7] = [
+    (PreferencesPanel::Pen, "Forget the hardest press seen so far"),
+    (
+        PreferencesPanel::TabletButtons,
+        "What the lower button on the pen does; pressed here, it lights",
+    ),
+    (PreferencesPanel::SpaceMouse, "Turn every axis the other way"),
+    (PreferencesPanel::InterfaceSize, "Size the interface from the screen again"),
+    (
+        PreferencesPanel::ThisApplication,
+        "Ask whether there is a newer build each time the application starts",
+    ),
+    (PreferencesPanel::ThisApplication, "Show the welcome screen each time the application starts"),
+    (
+        PreferencesPanel::ThisApplication,
+        "Time a stroke on each number of threads and choose the fastest",
+    ),
+];
+
+/// SLICER AND PRINTER's five controls, by their tips.
+const SLICER_AND_PRINTER: [&str; 5] = [
+    "The printer's Moonraker address; Enter keeps it",
+    "Moonraker's port, 7125 unless it was changed; Enter keeps it",
+    "The slicer's settings folder, when it is not found by itself; Enter keeps it",
+    "Ask the printer kept above whether it answers",
+    "Export the bodies and open them in OrcaSlicer",
+];
+
+/// Every block of every tab of every workspace, each open.
+fn every_tab_tips(app: &mut Hani) -> Vec<String> {
+    app.expanded = [true; PanelSection::ALL.len()];
+    let mut tips = Vec::new();
+    for now in Workspace::ALL {
+        update(app, Message::WorkspaceChosen(now));
+        app.expanded = [true; PanelSection::ALL.len()];
+        for tab in DockTab::of(now) {
+            tips.extend(tips_of(|| app.dock_blocks(now, *tab)));
+        }
+    }
+    tips
+}
+
+/// All five start open; each heading folds its own panel and no other,
+/// and a second press opens it again.
+#[test]
+fn all_five_start_open_and_each_folds_alone() {
+    let mut app = app();
+    for panel in PreferencesPanel::ALL {
+        assert!(app.preference_folds.open(panel), "{panel:?} starts shut");
+    }
+    update(&mut app, Message::PreferencesOpened);
+    for panel in PreferencesPanel::ALL {
+        update(&mut app, Message::PreferencesFolded(panel));
+        for other in PreferencesPanel::ALL {
+            assert_eq!(
+                app.preference_folds.open(other),
+                other != panel,
+                "{panel:?} shut {other:?}"
+            );
+        }
+        update(&mut app, Message::PreferencesFolded(panel));
+        assert!(app.preference_folds.open(panel), "{panel:?} did not open again");
+    }
+}
+
+/// What is open is held through closing the card and opening it again.
+#[test]
+fn a_panel_shut_stays_shut_when_the_card_is_closed_and_opened() {
+    let mut app = app();
+    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::PreferencesFolded(PreferencesPanel::SpaceMouse));
+    update(&mut app, Message::PreferencesClosed);
+    update(&mut app, Message::PreferencesOpened);
+    assert!(!app.preference_folds.open(PreferencesPanel::SpaceMouse));
+}
+
+/// The card draws each panel's controls once, every heading with them,
+/// and none of the controls of a panel that is shut. On the desktop.
+#[test]
+fn the_card_draws_each_control_once_and_none_of_a_shut_panel() {
+    let mut app = app();
+    update(&mut app, Message::PreferencesOpened);
+    let tips = tips_of(|| app.preferences_card_in(false));
+    for panel in PreferencesPanel::ALL {
+        assert_eq!(count(&tips, panel.tip()), 1, "{panel:?}'s heading: {tips:?}");
+    }
+    for (panel, tip) in ONE_OF_EACH {
+        assert_eq!(count(&tips, tip), 1, "{tip:?} of {panel:?}: {tips:?}");
+    }
+    for panel in PreferencesPanel::ALL {
+        update(&mut app, Message::PreferencesFolded(panel));
+        let tips = tips_of(|| app.preferences_card_in(false));
+        assert_eq!(count(&tips, panel.tip()), 1, "{panel:?}'s heading went with it");
+        for (holder, tip) in ONE_OF_EACH {
+            assert_eq!(count(&tips, tip), usize::from(holder != panel), "{tip:?}, {panel:?} shut");
+        }
+        update(&mut app, Message::PreferencesFolded(panel));
+    }
+}
+
+/// The browser build's card is INTERFACE SIZE alone: nothing else in it
+/// does anything there (`app/in_browser.rs`).
+#[test]
+fn the_browser_s_card_is_the_interface_size_alone() {
+    let mut app = app();
+    update(&mut app, Message::PreferencesOpened);
+    app.update_settings.skip_build = Some(42);
+    let tips = tips_of(|| app.preferences_card_in(true));
+    for panel in PreferencesPanel::ALL {
+        let wanted = usize::from(panel == PreferencesPanel::InterfaceSize);
+        assert_eq!(count(&tips, panel.tip()), wanted, "{panel:?}'s heading in the browser");
+        assert_eq!(panel.listed(true), wanted == 1, "{panel:?}");
+        assert!(panel.listed(false), "{panel:?} is not drawn on the desktop");
+    }
+    for (panel, tip) in ONE_OF_EACH {
+        let wanted = usize::from(panel == PreferencesPanel::InterfaceSize);
+        assert_eq!(count(&tips, tip), wanted, "{tip:?} in the browser");
+    }
+    let offer = "Stop skipping this build: the update check offers it again";
+    assert_eq!(count(&tips, offer), 0, "Offer it again in the browser");
+    assert_eq!(count(&tips_of(|| app.preferences_card_in(false)), offer), 1);
+}
+
+/// The printer and the slicer are on Print's Export tab, in SLICER AND
+/// PRINTER, once, and nowhere else: not on the card, not on another tab
+/// or in another workspace. In the browser they are nowhere.
+#[test]
+fn the_printer_and_the_slicer_are_on_the_export_tab_once() {
+    let mut app = app();
+    update(&mut app, Message::PreferencesOpened);
+    let card = tips_of(|| app.preferences_card_in(false));
+    let docked = every_tab_tips(&mut app);
+    update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+    app.expanded = [true; PanelSection::ALL.len()];
+    let browser = tips_of(|| app.export_panels_in(true));
+    for tip in SLICER_AND_PRINTER {
+        assert_eq!(count(&card, tip), 0, "{tip:?} is still in Preferences");
+        assert_eq!(count(&docked, tip), 1, "{tip:?} in the dock");
+        assert_eq!(count(&browser, tip), 0, "{tip:?} in the browser");
+    }
+    let order: Vec<PanelSection> =
+        app.export_panels_in(false).iter().map(|panel| panel.which).collect();
+    use PanelSection as S;
+    assert_eq!(order, [S::Files, S::WithThePaint, S::Check, S::SlicerAndPrinter, S::Filament]);
+    let order: Vec<PanelSection> =
+        app.export_panels_in(true).iter().map(|panel| panel.which).collect();
+    assert_eq!(order, [S::Files, S::WithThePaint, S::Check, S::Filament]);
+    let sync = "Read the loaded filaments' colours from the printer";
+    assert_eq!(count(&tips_of(|| app.export_panels_in(false)), sync), 1);
+    assert_eq!(count(&browser, sync), 0, "Sync filaments from printer in the browser");
+}
+
+/// CHECK holds the overhang view's setting and FILES does not: with FILES
+/// shut it is drawn, and with CHECK shut it is not.
+#[test]
+fn the_overhangs_are_check_s_and_not_files() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+    update(&mut app, Message::Overhang(OverhangMessage::Shown(true)));
+    let steepest = "overhang.steepest";
+    let drawn = |app: &Hani| keys_of(|| app.export_panels_in(false));
+    app.expanded = [true; PanelSection::ALL.len()];
+    assert_eq!(drawn(&app).iter().filter(|key| **key == steepest).count(), 1);
+    app.expanded[PanelSection::Files as usize] = false;
+    assert!(drawn(&app).contains(&steepest), "CHECK does not draw it");
+    app.expanded[PanelSection::Files as usize] = true;
+    app.expanded[PanelSection::Check as usize] = false;
+    assert!(!drawn(&app).contains(&steepest), "FILES still draws it");
+}
+
+/// CHECK and SLICER AND PRINTER start open in Print, and FILAMENTS shut.
+#[test]
+fn check_and_the_printer_start_open_and_the_filaments_shut() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+    let open: Vec<(PanelSection, bool)> =
+        app.export_panels_in(false).iter().map(|panel| (panel.which, panel.open)).collect();
+    for (which, open) in open {
+        let wanted = !matches!(which, PanelSection::Filament);
+        assert_eq!(open, wanted, "{which:?} in Print");
+    }
+    assert_eq!(PanelSection::Filament.title(), "FILAMENTS");
+}
+
+/// A host and a port typed and not entered are still in their fields
+/// after a change of tab and of workspace, and are not written: Enter
+/// writes them, as it did in Preferences.
+#[test]
+fn a_host_typed_and_not_entered_is_kept_through_tabs_and_workspaces() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+    let kept = (app.kept.host.clone(), app.kept.port.clone());
+    update(&mut app, Message::Kept(crate::app::KeptMessage::Host("printer.local".into())));
+    update(&mut app, Message::Kept(crate::app::KeptMessage::Port("7126".into())));
+    update(&mut app, Message::DockTabChosen(DockTab::Model));
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    update(&mut app, Message::WorkspaceChosen(Workspace::Print));
+    update(&mut app, Message::DockTabChosen(DockTab::Pick));
+    assert_eq!((app.kept.host.as_str(), app.kept.port.as_str()), ("printer.local", "7126"));
+    assert_eq!(super::super::kept_settings::KeptSettings::read().host, kept.0, "written unentered");
+}
+
+/// A button of the pen pressed with Preferences up and TABLET BUTTONS
+/// shut lights its row and does nothing else, as with it open; only the
+/// clock is not set for the row to go out until the panel is opened.
+#[test]
+fn a_pen_button_with_its_panel_shut_does_nothing_and_sets_no_clock() {
+    let mut app = app();
+    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::PreferencesFolded(PreferencesPanel::TabletButtons));
+    let status = app.status.clone();
+    // Asked at an instant before the press, at which its row is lit
+    // whenever the press came: no clock decides it.
+    let now = web_time::Instant::now();
+    update(&mut app, Message::PenButton(PenButton::Lower, true));
+    assert!(app.pen_button_lit(PenButton::Lower), "the press lit nothing");
+    assert_eq!(app.status, status, "the press did something");
+    assert_eq!(app.next_pen_row_out(now), None, "a row not drawn set the clock");
+    update(&mut app, Message::PreferencesFolded(PreferencesPanel::TabletButtons));
+    assert!(app.next_pen_row_out(now).is_some(), "the row drawn again is not set to go out");
+    update(&mut app, Message::PenButton(PenButton::Lower, false));
+}

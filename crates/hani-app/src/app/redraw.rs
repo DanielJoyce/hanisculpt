@@ -185,8 +185,9 @@ impl Hani {
             Why::Explode => self.explode.apart != if self.explode.on { 1.0 } else { 0.0 },
             Why::Airbrush => self.painting.airbrush.is_held(),
             Why::Puck => self.spacemouse.motion().live || self.spacemouse.presses_pending(),
+            // Only while PEN, where the readout is, is open and up.
             Why::PenReadout => {
-                self.preferences
+                self.preference_shown(super::PreferencesPanel::Pen)
                     && self.tablet.read_from_the_kernel()
                     && self.tablet.state().in_proximity
             }
@@ -244,7 +245,7 @@ impl Hani {
             .iter()
             .flatten()
             .map(|at| *at + super::BUTTON_LIT)
-            .filter(|out| self.preferences && *out > now)
+            .filter(|out| self.preference_shown(super::PreferencesPanel::SpaceMouse) && *out > now)
             .min();
         let lit = [puck_row, self.next_pen_row_out(now)].into_iter().flatten();
         let settling =
@@ -266,7 +267,7 @@ impl Hani {
         // Listening first, then asking whether frames are wanted, which
         // looks at the puck and the pen: see `SpaceMouse::listen`.
         self.spacemouse.listen(true);
-        self.tablet.listen(self.preferences);
+        self.tablet.listen(self.preference_shown(super::PreferencesPanel::Pen));
         let frames = self.wants_frames();
         if frames {
             self.spacemouse.listen(false);

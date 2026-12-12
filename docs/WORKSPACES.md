@@ -5,6 +5,167 @@ between sculpting, kitbashing, painting and getting a print ready. Written
 from a review of the application as it stood on 2026-11-25: screenshots of
 the running window under Xvfb and an inventory of `crates/hani-app/src`.
 
+## Where everything is now (2026-12-11, after issue 270)
+
+What the window holds today, read from the functions that build it:
+`Hani::dock_blocks` (`app/workspace.rs`) and the four it calls,
+`Hani::library` with `Hani::export_panels_in` (`app/panel.rs`) for the
+Pick tab, `Hani::tool_tab` (`app/tool_tab.rs`), `Hani::model_tab`
+(`app/model_tab.rs`) and `Hani::scene_tab` (`app/scene_tab.rs`);
+`Workspace::rail` for the rail; `Hani::preferences_card_in`
+(`app/preferences.rs`) for Preferences. The test
+`every_block_of_the_dock_folds_in_every_workspace_and_tab` holds the
+dock to these lists. Every section after this one is the record of how
+it got there, dated, and says what was true on its date; where one of
+its sentences has since stopped being true and could be read as today's,
+a note in brackets says so.
+
+Every workspace has four tabs but Print, which has no Tool tab; BODIES
+is under the panels of every tab, and folds. A panel's heading folds it,
+and each workspace remembers which of its panels are open. "Starts" is
+how a panel is before it is first folded.
+
+### The rail
+
+| Workspace | Rail, top to bottom | With no button |
+|---|---|---|
+| Sculpt | Brush, Move, Mask, Cut, Measure | |
+| Transform | Gizmo, Place, Part, Measure | |
+| Paint | Mask, Measure | painting, which is what Paint does with neither up |
+| Print | Measure | nothing in hand, where a drag turns the view |
+
+### Sculpt
+
+| Tab | Panel | What it holds | Drawn | Starts |
+|---|---|---|---|---|
+| Brushes | *+ Add a brush* (not a panel) | the name to keep the brush in hand under, and taking brush files in | always | |
+| | SCULPT | the brushes that push, pull and smooth | always | open |
+| | LINES AND STAMPS | the brushes that draw a line or press a stamp | always | open |
+| | ADD BAKED IN | shapes and cables set down and joined into the body | always | open |
+| | YOURS | the brushes you have kept | while there is one | open |
+| | *Forget this brush* (not a panel) | | always | |
+| Tool | Save, Save as new, Revert (not a panel) | | with any tool but the mask | |
+| | SIZE | the radius, Strength, *scale with model*; the heading names the brush in hand, or Mask | always | open |
+| | FALLOFF | the edge, drawn; for a brush on the field its profile and *Flat middle* | always | open |
+| | EFFECT | the brush's amounts | for a brush on the field whose make-up is in hand, while no stamp is pressed | shut |
+| | TIP | *Picture across the tip*, and which picture | as EFFECT | open |
+| | STROKE | the line or the stamp, *Builds up* or *One layer*, *Set down every*, the lead | always | open |
+| | SYMMETRY | the mirror planes and the radial copies | always | open |
+| | PATTERN | the pattern the brush stencils | always | open |
+| | MASK | the mask's controls, less *Show mask* | while the mask is in hand | open |
+| | WORKBENCH | tries the brush in hand | always | open |
+| Tool, with a part in hand | PLACE | how what is in hand meets the surface, and its keeping row | | open |
+| | MODELS | an insert brush's models to choose from, and for one of yours, adding and taking out | while an insert brush is in hand | open |
+| | WORKBENCH | as above | | open |
+| Model | SOFT JOINS | the soft joins of a combining folder's rows | while its chip has asked | open |
+| | COMBINE | add, cut and keep where they meet, with the body below | always | shut |
+| | RESHAPE | bulk and detail gain, and *Deform* | always | shut |
+| | HOLLOW AND EXTRACT | *Shell*, and *Extract* | always | shut |
+| | RESOLUTION | the voxel, finer and coarser | always | shut |
+| | SIZE AND FACING | *Print size*, and which way the model faces | always | shut |
+| Scene | LIGHTING | presets, the lights, sky and ground, *Reset* | always | shut |
+| | UNPAINTED MATERIAL | what a body with no paint is drawn as | always | shut |
+| | REFERENCES | the pictures on the front, side and top planes, and the floor | always | shut |
+| | DISPLAY | the View menu's switches: Paint, Creases, Overhangs, Mask, Pictures in the bodies list, Frame stats | always | shut |
+
+### Transform
+
+| Tab | Panel | What it holds | Drawn | Starts |
+|---|---|---|---|---|
+| Parts | *+ Add a brush* (not a panel) | as Sculpt's | always | |
+| | SHAPES AND CABLES | shapes and cables set down as a body each | always | open |
+| | YOURS | the brushes you have kept that add | while there is one | open |
+| | *Forget this brush* (not a panel) | | always | |
+| | A COPY OF A BODY | each body of the document, to set down as a shape | while there is a body | open |
+| | DISPLACEMENT MAPS | the maps taken in | always | open |
+| | A REVOLVED PROFILE | a body made by drawing its profile and turning it | always | open |
+| Tool | PLACE | as Sculpt's | while a part is in hand | open |
+| | MODELS | as Sculpt's | while an insert brush is in hand | open |
+| | PART | the way (ring or line), *See-through*, *Split in two*, *Part with pegs*, *Drop*, *Flat* | while Part is in hand | open |
+| | PARTING KEY | the key a parting cuts, and the fit test | while Part is in hand | open |
+| | SYMMETRY | as Sculpt's | always | open |
+| Model | SOFT JOINS | as Sculpt's | while its chip has asked | open |
+| | STRUCTURE | add a body, delete, duplicate, merge down, split; *Group*, *Ungroup*, *Show all* | always | open |
+| | COMBINE | as Sculpt's | always | open |
+| | RESHAPE, HOLLOW AND EXTRACT, RESOLUTION, SIZE AND FACING | as Sculpt's | always | shut |
+| Scene | as Sculpt's | | | |
+
+### Paint
+
+| Tab | Panel | What it holds | Drawn | Starts |
+|---|---|---|---|---|
+| Paints | RACK | the paints in the rack, and the find over the index of paints | always | open |
+| Tool | Save, Save as new, Revert (not a panel) | | with any tool but the mask | |
+| | PAINT IN HAND | the ways of painting, the colour in hand, *flat colour, no light*, *Coat the body* | always | open |
+| | TOUCH | the touch buttons and the chosen touch's settings | with any tool but the mask | open |
+| | SIZE | the radius, the brush sizes, Opacity | always | open |
+| | FALLOFF | the edge, drawn | always | open |
+| | STROKE, SYMMETRY, PATTERN | as Sculpt's | always | open |
+| | MASK | as Sculpt's | while the mask is in hand | open |
+| Layers | SOFT JOINS | as Sculpt's | while its chip has asked | open |
+| | LAYERS | the layers, the one a stroke goes to, a layer's metal and chrome | always | open |
+| | FILM | Pooling, Pooling reach, Sparkle | always | open |
+| | COATS | the one-click coats | always | shut |
+| | VARNISH | the varnish coat | always | shut |
+| Scene | as Sculpt's | | | |
+
+### Print
+
+| Tab | Panel | What it holds | Drawn | Starts |
+|---|---|---|---|---|
+| Export | FILES | *Detail*, and STL, OBJ, 3MF, PLY | always | open |
+| | WITH THE PAINT | the size of the paint's picture, OBJ+PNG and GLB | always | open |
+| | CHECK | *show overhangs* and *Leaning past upright by* | always | open |
+| | SLICER AND PRINTER | Host, Port, Presets; *Check the printer*, *Open in OrcaSlicer* | not in the browser | open |
+| | FILAMENTS | the filament slots, and *Sync filaments from printer* | always; its button not in the browser | shut |
+| Model | SOFT JOINS | as Sculpt's | while its chip has asked | open |
+| | STRUCTURE, COMBINE | as Transform's | always | shut |
+| | HOLLOW AND EXTRACT, RESOLUTION | as Sculpt's | always | shut |
+| | SIZE AND FACING | as Sculpt's | always | open |
+| Scene | as Sculpt's | | | |
+
+CHECK's switch is the one the View menu and Scene's DISPLAY have; the
+three send the same message and read the same state. *Check the
+printer* and *Open in OrcaSlicer* send what the File menu's items send,
+and the menu keeps them.
+
+### Preferences
+
+Edit, Preferences. Five panels in two columns, each with a heading that
+folds; all five start open. Which are open is kept while the application
+runs, and not in a file.
+
+| Panel | What it holds | Drawn |
+|---|---|---|
+| PEN | what the pen reads, *Pressure*, *Curve*, *Tilt steers stroke*, and *reset* for the hardest press | not in the browser |
+| TABLET BUTTONS | what each of the pen's buttons and the tablet's does; a button pressed lights its row | not in the browser |
+| SPACEMOUSE | the device, each axis's speed and direction, *Invert all*, *Reset*, *Mode*, *Deadzone*, *Still after*, the buttons | not in the browser |
+| INTERFACE SIZE | *Size*, *Apply*, *Reset to auto*, and a preview | always |
+| THIS APPLICATION | *Check for updates*, with *Offer it again* while a build is skipped; *Welcome screen on startup*; *Worker threads* and *Measure* | not in the browser |
+
+So in the browser Preferences is INTERFACE SIZE alone. Why each is left
+out there is in `app/in_browser.rs`, one function, and in
+[`WEB.md`](WEB.md).
+
+### Settings kept in a file, and their controls
+
+| File | Setting | Control | Where |
+|---|---|---|---|
+| `pen.conf` | what each of the pen's and the tablet's buttons does | a choice a button | TABLET BUTTONS, Preferences |
+| `update.conf` | whether to check for updates; the build skipped | *Check for updates*; *Offer it again* | THIS APPLICATION, Preferences; the tick is in the Help menu and on the welcome screen too |
+| `welcome.conf` | whether the welcome screen shows at startup | *Welcome screen on startup* | THIS APPLICATION, Preferences; *Show this screen on startup* on the welcome screen |
+| `cores.conf` | the worker threads | *Worker threads*, *Measure* | THIS APPLICATION, Preferences |
+| `interface.conf` | the interface's size | *Size*, *Apply*, *Reset to auto* | INTERFACE SIZE, Preferences |
+| `paint.conf` | Pooling, Pooling reach, Sparkle | three numbers | FILM, Paint's Layers tab |
+| `printer.conf` | the printer's host and port | *Host*, *Port* | SLICER AND PRINTER, Print's Export tab |
+| `slicer.conf` | the slicer's presets folder | *Presets* | SLICER AND PRINTER, Print's Export tab |
+| `filaments.conf` | the filament slots | a name, a colour and a material a slot | FILAMENTS, Print's Export tab |
+| `spacemouse.conf` | the SpaceMouse's settings | SPACEMOUSE's controls | SPACEMOUSE, Preferences |
+
+The pen's *Pressure*, *Curve* and *Tilt steers stroke* are not kept: they
+last until the application closes. Nor is which panels are open, in the
+dock or in Preferences.
+
 ## What was found
 
 - One right-hand panel, 258 px wide, held every setting in eighteen blocks
@@ -54,8 +215,8 @@ changes:
 | Paint | Brush, Pick colour, Mask, Fill, Measure | Touches, colours, the machine's filaments | Colour, the touch's settings, Falloff, Stroke, Pressure |
 | Print | Inspect, Cut, Parting keys, Measure | Export formats, texture size, open in the slicer | Size, Overhangs, Parting keys and a fit test, Filament slots |
 
-That was the first design. The dock as it is now, with four tabs, is in
-"The tabs: Scene and Model" below.
+That was the first design. The dock as it is now is in "Where
+everything is now" above.
 
 A workspace changes what the panels offer and what a drag on the model
 does. It does not change the document: the camera, the bodies, which is
@@ -152,7 +313,9 @@ Not done in U1:
 - **View**: Paint, Creases, Overhangs, Mask, Pictures in the bodies list,
   Frame stats, as ticks; Frame the body. Show paint and show creases left
   FILAMENT, and the Thumbnails tick left BODIES, for this menu. The
-  overhangs tick stays in EXPORT as well, where its angle is.
+  overhangs tick stays in EXPORT as well, where its angle is. (Since
+  piece 5 of issue 270 the tick and the angle are CHECK's, on Print's
+  Export tab.)
 - **Help**: Keyboard shortcuts first.
 - **The status bar**, at the foot of the window (`app/cards.rs`): what the
   last action did, in red when it failed, and three readings: the voxel
@@ -163,7 +326,9 @@ Not done in U1:
   beside the Measure button and under ADD and STROKE.
 - **Preferences** (Edit menu): the pen, the SpaceMouse, the update check
   and the welcome screen on startup. PEN and SPACEMOUSE left the panel.
-  No key: Ctrl and comma already hides the active body.
+  No key: Ctrl and comma already hides the active body. (It held the
+  printer and the slicer for a time, which are Print's since piece 5 of
+  issue 270; what it holds now is in "Where everything is now" above.)
 - **Keyboard shortcuts** (Help menu, or `?`): every key and held modifier
   on one card, in two columns. The cheat sheet at the foot of the panel
   went, and so did every caption that said what a key or a modifier does.
@@ -273,6 +438,9 @@ at its foot in every workspace.
 | Kitbash | Place, Transform, Cut, Measure | The palette's Add group; a copy of a body; maps taken in | ADD (how what is in hand meets the surface), DETAIL |
 | Paint | Paint, Mask, Measure | The paint: modes, touches, colour, the machine's filaments | BRUSH (size and edge), STROKE, FILAMENT |
 | Print | Measure, Cut, Transform | Export: detail, overhangs, formats, textures, parting keys | DETAIL, FILAMENT |
+
+(As U4 left it. The dock has had four tabs since piece 2 of issue 270:
+see "Where everything is now" above.)
 
 The bar follows the lit tool: a brush's size, weight and edge; for
 Place, the soft join and how far the part is held off; for Measure, the
@@ -426,8 +594,9 @@ mode. Decided in conversation on 2026-11-25:
 In every mode SOFT JOINS stands first on the Model tab (Layers in Paint)
 while a combining folder's chip has asked for it (`app/booleans.rs`).
 The table was put right against `Hani::inspector` on 2026-12-10 (issue
-269, item 11), and against `Hani::tool_tab` for piece 2 of issue 270;
-the Model and Scene tabs are in "The tabs" below.
+269, item 11), and against `Hani::tool_tab` for piece 2 of issue 270,
+and is the record of then: the tabs as they are now are in "Where
+everything is now" above.
 
 Transform opens on the gizmo, and Place takes up the part last in hand
 (a ball the first time). A part taken up from the palette or by a key
@@ -838,7 +1007,10 @@ Library; CHECK, SLICER AND PRINTER and FILAMENTS are not Print's Library
 panels (the overhang check is in FILES, beside the formats, and FILAMENT
 is in the Inspector); SOFT JOINS folds, which the proposal does not name.
 Piece 2 has since put REVOLVE on the Tool tab and FILAMENT last on
-Print's Export tab, and piece 4 PAINT IN HAND on Paint's Tool tab.
+Print's Export tab; piece 3b made REVOLVE A REVOLVED PROFILE, on
+Transform's Pick tab; piece 4 put PAINT IN HAND on Paint's Tool tab; and
+piece 5 put CHECK, with the overhangs out of FILES, and SLICER AND
+PRINTER on Print's Export tab, and named FILAMENT FILAMENTS.
 
 The three sections that were never drawn, BRUSHES, HISTORY and EXPORT,
 are gone with their titles and tips.
@@ -876,6 +1048,8 @@ Tool tab: see "The Tool tab in Sculpt and Paint" below. Piece 3c moved
 PARTING KEYS to Transform's Tool tab as PARTING KEY: see "Part" below.
 Piece 4 moved PAINT IN HAND to Paint's Tool tab with TOUCH, and made
 Paint's Layers tab LAYERS, FILM, COATS, VARNISH: see "Paint's tabs"
+below. Piece 5 put CHECK and SLICER AND PRINTER on Print's Export tab,
+before FILAMENT, which it named FILAMENTS: see "Print and Preferences"
 below.)
 
 SOFT JOINS stands first on the Model tab (Layers in Paint) while a
@@ -901,7 +1075,7 @@ every tab of every workspace and hold each to its list.
 | LIGHTING: the unpainted material and its colours | UNPAINTED MATERIAL, Scene tab, every workspace |
 | REFERENCES, Inspector (Sculpt, Transform) | REFERENCES, Scene tab, every workspace |
 | View menu: Paint, Creases, Overhangs, Mask, Pictures in the bodies list, Frame stats | DISPLAY, Scene tab; the menu keeps them |
-| FILAMENT, Print's Inspector | Print's Export tab, last |
+| FILAMENT, Print's Inspector | Print's Export tab, last (FILAMENTS since piece 5) |
 | BRUSH, STROKE, SYMMETRY, PATTERN, ADD, REVOLVE, Inspector | Tool tab, in the same workspaces |
 | LAYERS, COATS, Paint's Inspector | Paint's Layers tab |
 
@@ -1022,6 +1196,7 @@ chosen in STROKE with the stamp, so no control is in two panels.
   the panel stays, as it does for Move.
 - **CUT is not in Paint or Print.** Paint's rail has no cut. Print's cut
   is the cut, but Print has no Tool tab, and its keys are in PARTING KEYS.
+  (Since piece 3c Print cuts nothing: see "Part" below.)
 - **WORKBENCH** is last on Sculpt's Tool tab, and there with a shape to
   bake in too, as it was on the Model tab whatever was in hand.
 - **What starts open.** SIZE and FALLOFF start open, as BRUSH did.
@@ -1242,7 +1417,7 @@ a line with keys. Each job has one tool now.
 | Sculpt | as before, without CUT |
 | Transform | with Part in hand PART and PARTING KEY, then SYMMETRY; otherwise as in piece 3b |
 | Paint | as before |
-| Print | none; the Export tab is FILES, WITH THE PAINT, FILAMENT |
+| Print | none; the Export tab is FILES, WITH THE PAINT, FILAMENT (and CHECK and SLICER AND PRINTER before it since piece 5) |
 
 - **Buttons on the bar, numbers in the panel.** With Part in hand the bar
   over the view has the way, *See-through*, *Split in two*, *Part with
@@ -1373,3 +1548,75 @@ and the two recorder tests now fail when the recorder hears nothing.
 
 Not done: PATTERN is still on Paint's Tool tab, which the brief left
 for later. Not seen on a screen.
+
+## Print and Preferences (2026-12-11, issue 270, piece 5)
+
+`app/preferences.rs`, `app/in_browser.rs`, `app/kept_settings.rs`,
+`Hani::export_panels_in` in `app/panel.rs`. The last piece of the
+proposal: Print's Export tab in five panels, Preferences in five that
+fold, and what a browser cannot do left out there. The tables at the
+head of this document, "Where everything is now", were made for it.
+
+| Was | Is |
+|---|---|
+| FILES: *show overhangs*, *Leaning past upright by* | CHECK, Print's Export tab, after WITH THE PAINT |
+| Preferences, PRINTER: *Host*, *Port* | SLICER AND PRINTER, Print's Export tab, after CHECK |
+| Preferences, SLICER: *Presets* | SLICER AND PRINTER, under *Port* |
+| File menu only: *Check the printer*, *Open in OrcaSlicer* | the menu, and two buttons in SLICER AND PRINTER that send the same messages |
+| FILAMENT | FILAMENTS, last, shut |
+| PEN, a heading over the pen's reading and the buttons' block | PEN, the reading alone; TABLET BUTTONS, the buttons; each a panel that folds |
+| SPACEMOUSE, a heading | SPACEMOUSE, a panel that folds |
+| THIS APPLICATION, a heading over *Check for updates*, *Welcome screen on startup* and *Worker threads* | THIS APPLICATION, a panel that folds |
+| *Offer it again*, under SLICER | THIS APPLICATION, under *Check for updates* |
+| INTERFACE SIZE, a heading inside THIS APPLICATION's column | INTERFACE SIZE, a panel that folds |
+
+- **Preferences' panels are their own**, not panels of the dock: a
+  heading of the kit's (`crate::ui::heading`) that folds, all five open
+  at first, which are open kept while the application runs and not in a
+  file. Closing the card and opening it again keeps them as they were.
+- **A shut panel asks for nothing.** With PEN shut no frame is asked for
+  its reading and the window does not listen for the pen; with TABLET
+  BUTTONS shut a button's row going out sets nothing on the clock, nor a
+  SpaceMouse row with SPACEMOUSE shut. A button pressed with Preferences
+  up still lights its row, drawn or not, and does nothing else, as before.
+- **A Host typed and not entered** stays in its field across tabs and
+  workspaces, as it stayed across closing Preferences; *Check the
+  printer* asks the printer kept, not the draft.
+- **With no printer kept**, *Check the printer* and *Sync filaments from
+  printer* say where it is set, Print's SLICER AND PRINTER, where they
+  named the file to write before it had a control.
+- **The browser.** One function, `in_browser::drawn`, says for each
+  control whether the browser draws it, and is asked both ways by a
+  desktop test. Left out there: PEN, TABLET BUTTONS and SPACEMOUSE, which
+  have no device to read; THIS APPLICATION, whose three settings are not
+  kept in a browser or are read only at the next start, and whose update
+  check is inert there; SLICER AND PRINTER, which a page cannot reach;
+  and FILAMENTS' *Sync filaments from printer*, for the same reason. The
+  slots stay, as they go into the 3MF a browser downloads. A panel with
+  nothing drawn is not drawn, so a browser's Preferences is INTERFACE
+  SIZE alone.
+
+Tests: in `app/preferences/tests.rs`, `all_five_start_open_and_each_folds_alone`,
+`a_panel_shut_stays_shut_when_the_card_is_closed_and_opened`,
+`the_card_draws_each_control_once_and_none_of_a_shut_panel` (by the tips
+drawn), `the_browser_s_card_is_the_interface_size_alone`,
+`the_printer_and_the_slicer_are_on_the_export_tab_once` (on both builds,
+by the tips drawn on every tab of every workspace),
+`the_overhangs_are_check_s_and_not_files` (by the number's draft key),
+`check_and_the_printer_start_open_and_the_filaments_shut`,
+`a_host_typed_and_not_entered_is_kept_through_tabs_and_workspaces` and
+`a_pen_button_with_its_panel_shut_does_nothing_and_sets_no_clock`; in
+`app/redraw_tests.rs`, `a_shut_pen_panel_asks_no_frames_for_the_readout`
+and `a_lit_row_of_a_shut_spacemouse_panel_sets_no_clock`;
+`the_browser_draws_only_what_does_something_there` in `app/in_browser.rs`;
+`no_printer_says_where_it_is_set` in `app/kept_settings.rs` (by the status
+line after each of the two messages). The folds
+test holds Print's Export tab to its five panels, and
+`the_devices_are_not_in_the_panel` to no Preferences heading among the
+dock's.
+
+Not done: CHECK holds only the overhangs, which is all the application
+checks; a new check was not in the brief. The Help menu's *Check for
+updates* tick and the welcome screen's two ticks are still drawn in a
+browser, where they do nothing ([`WEB.md`](WEB.md)). Not seen on a
+screen.

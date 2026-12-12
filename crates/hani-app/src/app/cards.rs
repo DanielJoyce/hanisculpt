@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The window's frame, beyond the panels: the status bar at its foot, and
-//! the two cards of the menus, Preferences and Keyboard shortcuts.
+//! the card of Help, Keyboard shortcuts.
 //!
 //! `docs/WORKSPACES.md` is the design (stage U2). What a panel says is a
 //! label, a placeholder and a status line after an action; the status line
@@ -9,9 +9,10 @@
 //! beside the Measure button at the same time. What a key does was grey
 //! text in the panel; it is on the shortcuts card, and on the tooltips of
 //! the controls it sets. The pen and the SpaceMouse are set once and not
-//! every stroke, so they left the panel for Preferences.
+//! every stroke, so they left the panel for Preferences, whose card is
+//! `app/preferences.rs` since issue 270, piece 5.
 
-use iced::widget::{button, checkbox, column, container, row, scrollable, space, text};
+use iced::widget::{button, column, container, row, space, text};
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
@@ -81,66 +82,6 @@ impl Hani {
         .width(Length::Fill)
         .style(theme::panel)
         .into()
-    }
-
-    /// Edit, Preferences.
-    pub(super) fn preferences_card(&self) -> Element<'_, Message> {
-        let heading =
-            |words: &'static str| text(words).size(theme::HEADING_SIZE).color(theme::TEXT_MUTE);
-        let application = column![
-            heading("THIS APPLICATION"),
-            checkbox(self.update_settings.when != crate::update::When::Never)
-                .label("Check for updates")
-                .on_toggle(Message::UpdateCheckSet)
-                .text_size(theme::LABEL_SIZE),
-            checkbox(self.welcome_on_startup)
-                .label("Welcome screen on startup")
-                .on_toggle(Message::WelcomeOnStartupSet)
-                .text_size(theme::LABEL_SIZE),
-            // See `app/cores.rs`.
-            self.cores_row(),
-            // See `app/ui_scale.rs`.
-            heading("INTERFACE SIZE"),
-            self.scale_block(),
-            // Pooling, Pooling reach and Sparkle, which were under PAINT
-            // here, are FILM's on Paint's Layers tab (issue 270, piece 4):
-            // see `app/pooling.rs`.
-            // See `app/kept_settings.rs`.
-            self.kept_settings_block(),
-        ]
-        .spacing(theme::S2);
-        let card = container(
-            column![
-                row![
-                    text("Preferences").size(theme::TITLE_SIZE).color(theme::TEXT),
-                    space().width(Length::Fill),
-                    crate::ui::tip(
-                        crate::ui::button_secondary("Close", Some(Message::PreferencesClosed)),
-                        "Back to the sculpt; every setting is kept as it is changed"
-                    ),
-                ]
-                .align_y(Alignment::Center),
-                scrollable(
-                    row![
-                        column![heading("PEN"), self.pen_panel(), application]
-                            .spacing(theme::S3)
-                            .width(Length::Fill),
-                        column![heading("SPACEMOUSE"), self.spacemouse_panel()]
-                            .spacing(theme::S3)
-                            .width(Length::Fill),
-                    ]
-                    .spacing(theme::S5)
-                    .padding(iced::Padding { right: theme::S4, ..iced::Padding::ZERO }),
-                )
-                .height(Length::Shrink),
-            ]
-            .spacing(theme::S4),
-        )
-        .padding(theme::S5)
-        .max_width(620.0)
-        .max_height(640.0)
-        .style(theme::menu_card);
-        super::panel::modal_layer(card)
     }
 
     /// Help, Keyboard shortcuts.
@@ -303,14 +244,15 @@ mod tests {
     }
 
     /// The pen and the SpaceMouse are on the Preferences card and in no
-    /// block of the panel.
+    /// block of the panel; since issue 270, piece 5, nor are the tablet's
+    /// buttons, the interface's size or THIS APPLICATION, each a panel of
+    /// the card's own.
     #[test]
     fn the_devices_are_not_in_the_panel() {
+        let card = super::super::preferences::PreferencesPanel::ALL.map(|panel| panel.title());
+        assert!(card.contains(&"PEN") && card.contains(&"SPACEMOUSE"), "{card:?}");
         for section in PanelSection::ALL {
-            assert!(
-                !matches!(section.title(), "PEN" | "SPACEMOUSE"),
-                "{section:?} is still in the panel"
-            );
+            assert!(!card.contains(&section.title()), "{section:?} is still in the panel");
         }
     }
 }

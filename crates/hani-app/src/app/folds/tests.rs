@@ -97,8 +97,10 @@ fn expected(now: Workspace, tab: DockTab, joins: bool) -> Vec<PanelSection> {
             Workspace::Paint => vec![Rack],
             // PARTING KEYS was between WITH THE PAINT and FILAMENT until
             // issue 270, piece 3c: it is PARTING KEY on Transform's Tool tab
-            // while Part is in hand now (`every_thing_in_hand`).
-            Workspace::Print => vec![Files, WithThePaint, Filament],
+            // while Part is in hand now (`every_thing_in_hand`). CHECK and
+            // SLICER AND PRINTER are piece 5's; the tests are the desktop
+            // build's, which draws the second (`app/in_browser.rs`).
+            Workspace::Print => vec![Files, WithThePaint, Check, SlicerAndPrinter, Filament],
         },
         DockTab::Tool => match now {
             Workspace::Sculpt => {

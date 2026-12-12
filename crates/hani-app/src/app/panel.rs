@@ -1154,7 +1154,7 @@ impl Hani {
                     ))
                     .push(entry(
                         "Check the printer",
-                        "Ask the printer in Preferences whether it answers",
+                        "Ask the printer set in Print's SLICER AND PRINTER whether it answers",
                         Message::PrinterChecked,
                     ));
                 items
@@ -1188,7 +1188,7 @@ impl Hani {
                 keyed(
                     "Preferences\u{2026}",
                     "",
-                    "The pen, the SpaceMouse, paint and the other settings",
+                    "The pen, its buttons, the SpaceMouse, the interface size and this application's own settings",
                     Some(Message::PreferencesOpened)
                 ),
             ]
@@ -3402,7 +3402,10 @@ impl Hani {
     /// Each slot's name, colour and material are fields, Enter keeping them
     /// in `filaments.conf` (`app/kept_settings.rs`), as the settings rule of
     /// 2026-11-28 asks; the button still takes them from the machine.
-    pub(super) fn filament_panel(&self) -> Element<'_, Message> {
+    ///
+    /// The button is not drawn in the browser, which reaches no printer
+    /// (`app/in_browser.rs`).
+    pub(super) fn filament_panel(&self, browser: bool) -> Element<'_, Message> {
         let rows = self.palette.slots.iter().enumerate().fold(
             column![].spacing(theme::S1),
             |assembled, (index, slot)| {
@@ -3457,36 +3460,54 @@ impl Hani {
             },
         );
 
-        column![
-            rows,
-            crate::ui::tip(
+        let mut panel = column![rows].spacing(theme::S2);
+        if super::in_browser::drawn(super::in_browser::Control::SyncFilaments, browser) {
+            panel = panel.push(crate::ui::tip(
                 button(text("Sync filaments from printer").size(theme::LABEL_SIZE))
                     .style(theme::tool_button)
                     .on_press(Message::PaletteSyncRequested),
                 "Read the loaded filaments' colours from the printer",
-            ),
-            // Show paint and show creases were here, and are in the View
-            // menu now with the other view settings.
-        ]
-        .spacing(theme::S2)
-        .into()
+            ));
+        }
+        // Show paint and show creases were here, and are in the View menu
+        // now with the other view settings.
+        panel.into()
     }
 
-    /// Print's library: the files, the files with the paint in them, and
-    /// the filament in each slot, last, each a block that folds (issue
-    /// 270). The keys a parting uses were here, as PARTING KEYS, and are
-    /// PARTING KEY on Transform's Tool tab, beside Part (piece 3c,
-    /// `app/part_tool.rs`).
+    /// Print's library: the files, the files with the paint in them, the
+    /// check of the overhangs, the printer and the slicer, and the filament
+    /// in each slot, last, each a block that folds (issue 270). The keys a
+    /// parting uses were here, as PARTING KEYS, and are PARTING KEY on
+    /// Transform's Tool tab, beside Part (piece 3c, `app/part_tool.rs`).
+    /// CHECK and SLICER AND PRINTER are piece 5's: the overhangs out of
+    /// FILES, the printer and the slicer out of Preferences.
     pub(super) fn export_panels(&self) -> Vec<super::folds::Panel<'_>> {
-        vec![
+        self.export_panels_in(super::in_browser::BROWSER)
+    }
+
+    /// [`Self::export_panels`], in the browser build if `browser`: SLICER
+    /// AND PRINTER is not drawn there, nor FILAMENTS' button
+    /// (`app/in_browser.rs`).
+    pub(super) fn export_panels_in(&self, browser: bool) -> Vec<super::folds::Panel<'_>> {
+        use super::in_browser::{Control, drawn};
+        let mut panels = vec![
             self.section(PanelSection::Files, || self.export_files()),
             self.section(PanelSection::WithThePaint, || self.textured_exports()),
-            self.section(PanelSection::Filament, || self.filament_panel()),
-        ]
+            self.section(PanelSection::Check, || self.overhang_panel()),
+        ];
+        if drawn(Control::SlicerAndPrinter, browser) {
+            panels.push(self.section(PanelSection::SlicerAndPrinter, || self.slicer_and_printer()));
+        }
+        // The slots are drawn everywhere, so FILAMENTS is never empty; asked
+        // all the same, as an empty panel is not drawn.
+        if drawn(Control::FilamentSlots, browser) || drawn(Control::SyncFilaments, browser) {
+            panels.push(self.section(PanelSection::Filament, || self.filament_panel(browser)));
+        }
+        panels
     }
 
-    /// The detail a file is meshed at, the overhangs shown, and a button a
-    /// format.
+    /// The detail a file is meshed at, and a button a format. The
+    /// overhangs shown were here, and are CHECK's.
     fn export_files(&self) -> Element<'_, Message> {
         // The formats with a picture in them are a row of their own, under
         // the size of that picture: see `textured_exports`.
@@ -3513,7 +3534,7 @@ impl Hani {
         .spacing(theme::S2)
         .align_y(iced::Alignment::Center);
 
-        column![detail, self.overhang_panel(), buttons].spacing(theme::S2).into()
+        column![detail, buttons].spacing(theme::S2).into()
     }
 
     /// The pen as the readout below shows it: which end, how hard, the peak
@@ -3633,9 +3654,9 @@ impl Hani {
             ]
             .spacing(theme::S2)
             .align_y(Alignment::Center),
-            // What each of the pen's buttons and the tablet's does. See
-            // `app/pen_buttons.rs`.
-            self.pen_buttons_block(),
+            // What each of the pen's buttons and the tablet's does was here,
+            // and is TABLET BUTTONS, a panel of its own (issue 270, piece
+            // 5): see `app/preferences.rs`.
         ]
         .spacing(theme::S2)
         .into()

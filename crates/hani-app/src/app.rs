@@ -142,6 +142,12 @@ mod phases;
 mod offered;
 // Every block of the dock folds. See `app/folds.rs`.
 mod folds;
+// Edit, Preferences, in five panels that fold. See `app/preferences.rs`.
+mod preferences;
+pub(crate) use preferences::PreferencesPanel;
+// What the browser build draws of Preferences and Export. See
+// `app/in_browser.rs`.
+mod in_browser;
 mod presets;
 // A stroke kept in a file and played back. See `app/replay.rs`.
 mod replay;
@@ -853,6 +859,9 @@ pub struct Hani {
     /// The Preferences card is up: the pen, the SpaceMouse and how the
     /// application behaves, out of the panel. See `docs/WORKSPACES.md`.
     preferences: bool,
+    /// Which of the card's five panels are open: all at first, for the
+    /// session, and kept in no file. See `app/preferences.rs`.
+    preference_folds: preferences::PreferenceFolds,
     /// When each of the SpaceMouse's buttons was last pressed while
     /// Preferences was up: its row there is lit for a moment, so that which
     /// button is which is seen, and what it is set to do is not done.
@@ -2459,6 +2468,7 @@ impl Hani {
             soft_drag: Default::default(),
             welcome: false,
             preferences: false,
+            preference_folds: Default::default(),
             puck_pressed: [None; crate::spacemouse::BUTTON_COUNT],
             rail_last_brush: None,
             desk: workspace::Desk::default(),
@@ -3103,6 +3113,7 @@ impl Hani {
                 self.preferences = true;
             }
             Message::PreferencesClosed => self.preferences = false,
+            Message::PreferencesFolded(panel) => self.preference_folds.toggle(panel),
             Message::ShortcutsOpened => {
                 self.top_menu = None;
                 self.shortcuts = true;
@@ -3379,14 +3390,11 @@ impl Hani {
                 let Some(printer) =
                     crate::printer::configured(crate::printer::config_path().as_deref())
                 else {
-                    // Says where to write it rather than only that it is
-                    // missing: a setting with no interface needs its file named
-                    // or it may as well not exist.
+                    // Says where it is set rather than only that it is
+                    // missing. It named the file while the setting had no
+                    // control; it names the panel since issue 270, piece 5.
                     self.status = match crate::printer::config_path() {
-                        Some(path) => format!(
-                            "no printer set — put `host = 192.0.2.46` in {}",
-                            path.display()
-                        ),
+                        Some(_) => kept_settings::NO_PRINTER.to_string(),
                         None => "could not work out where the printer config lives".to_string(),
                     };
                     return Task::none();
@@ -3412,12 +3420,9 @@ impl Hani {
                     crate::printer::configured(crate::printer::config_path().as_deref())
                 else {
                     // Same wording as `PrinterChecked`, and for the same
-                    // reason: a setting with no interface needs its file named.
+                    // reason.
                     self.status = match crate::printer::config_path() {
-                        Some(path) => format!(
-                            "no printer set — put `host = 192.0.2.46` in {}",
-                            path.display()
-                        ),
+                        Some(_) => kept_settings::NO_PRINTER.to_string(),
                         None => "could not work out where the printer config lives".to_string(),
                     };
                     return Task::none();

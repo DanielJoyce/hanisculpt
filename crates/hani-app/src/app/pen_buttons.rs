@@ -157,8 +157,13 @@ impl Hani {
     /// when a window drawing nothing must draw again (`app/redraw.rs`). The
     /// earliest of those still to come, and not the latest: two rows lit
     /// apart go out apart (the review of pull request 259).
+    ///
+    /// Only while TABLET BUTTONS is open and up: a row not drawn needs no
+    /// frame to go out (issue 270, piece 5). One lit while the panel was
+    /// shut and still lit when it is opened is set on the clock then, as
+    /// the subscription is made again after every message.
     pub(super) fn next_pen_row_out(&self, now: Instant) -> Option<Instant> {
-        if !self.preferences {
+        if !self.preference_shown(super::PreferencesPanel::TabletButtons) {
             return None;
         }
         self.pen_buttons
@@ -212,8 +217,8 @@ impl Hani {
         rows
     }
 
-    /// The rows of the pen's and the tablet's buttons, for the PEN column of
-    /// Preferences.
+    /// The rows of the pen's and the tablet's buttons: TABLET BUTTONS in
+    /// Preferences (`app/preferences.rs`).
     pub(super) fn pen_buttons_block(&self) -> Element<'_, Message> {
         self.pen_button_rows()
             .into_iter()
