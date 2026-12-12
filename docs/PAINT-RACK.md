@@ -1743,7 +1743,8 @@ paint to work: they "pull in and around details", and a wash does not
 cover high spots as well as a speed paint. Asked for: an occlusion
 intensity slider for the paint engine.
 
-**Pooling**, a number in the LAYERS block from 0 to 3, is how strongly a
+**Pooling**, a number in the LAYERS block from 0 to 3 (in FILM since
+issue 270, piece 4), is how strongly a
 Wash or Contrast layer pools by the occlusion: the occlusion is
 multiplied by it before it is a crease (`occlusion::crease_of`). It is on
 every body (`Volume::set_pooling`, which puts the pooling layers together
@@ -2028,7 +2029,7 @@ Asked for by the maintainer: "Oh and maybe a slider to adjust sparkle size
 in metallic paints. Just a global is fine for now."
 
 **Sparkle**, in millimetres, beside *Pooling* in LAYERS and in Preferences
-under PAINT: how big each of a metallic paint's flakes is drawn, from
+under PAINT (in FILM alone since issue 270, piece 4): how big each of a metallic paint's flakes is drawn, from
 0.05 mm to 1 mm, 0.2 mm (the size the shader had as a constant) unless set.
 One size for every metallic in every body. It is kept in `paint.conf` as
 `sparkle`, beside `pooling` and `reach`, when the number is let go; a

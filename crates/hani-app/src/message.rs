@@ -585,6 +585,11 @@ pub enum LayersMessage {
     Locked(usize),
     Blended(usize, hani_core::paint::layers::Blend),
     Opacity(usize, f32),
+    /// Whether the layer's paint is metal, and whether that metal is
+    /// chrome (issue 270, piece 4). Chrome is nothing without metal: metal
+    /// put off puts chrome off with it.
+    Metal(usize, bool),
+    Chrome(usize, bool),
     Renamed(usize, String),
     /// One place up the stack, or down.
     Raised(usize),
@@ -1238,12 +1243,22 @@ pub enum PanelSection {
     /// `app/part_tool.rs`.
     Part,
     PartingKey,
+    /// Paint's Tool tab (issue 270, piece 4): the touch buttons and the
+    /// chosen touch's settings, out of PAINT IN HAND. See `app/paints.rs`.
+    Touch,
+    /// Paint's Layers tab: Pooling, Pooling reach and Sparkle, out of
+    /// LAYERS, the Wash and Contrast touches and Preferences. See
+    /// `app/pooling.rs`.
+    Film,
+    /// Paint's Layers tab: the varnish coat, out of COATS. See
+    /// `app/coats.rs`.
+    Varnish,
 }
 
 impl PanelSection {
     /// Every one, in the order they are declared: each one's place here is
     /// its index into what is open.
-    pub const ALL: [PanelSection; 40] = [
+    pub const ALL: [PanelSection; 43] = [
         PanelSection::Bodies,
         PanelSection::Workbench,
         PanelSection::Place,
@@ -1284,6 +1299,9 @@ impl PanelSection {
         PanelSection::Mask,
         PanelSection::Part,
         PanelSection::PartingKey,
+        PanelSection::Touch,
+        PanelSection::Film,
+        PanelSection::Varnish,
     ];
 
     pub fn title(self) -> &'static str {
@@ -1328,6 +1346,9 @@ impl PanelSection {
             PanelSection::Mask => "MASK",
             PanelSection::Part => "PART",
             PanelSection::PartingKey => "PARTING KEY",
+            PanelSection::Touch => "TOUCH",
+            PanelSection::Film => "FILM",
+            PanelSection::Varnish => "VARNISH",
         }
     }
 
@@ -1360,6 +1381,10 @@ impl PanelSection {
     /// Since piece 3c PART and PARTING KEY start open: PARTING KEYS, which
     /// the second was, was open on Print's Export tab, and the first is the
     /// controls the bar has, which are always out.
+    ///
+    /// Since piece 4 TOUCH, out of the open PAINT IN HAND, and FILM, out of
+    /// the open LAYERS, start open; VARNISH, out of the shut COATS, starts
+    /// shut.
     pub fn open_by_default(self, workspace: Workspace) -> bool {
         match self {
             PanelSection::Structure | PanelSection::Combine => workspace == Workspace::Transform,
@@ -1373,7 +1398,8 @@ impl PanelSection {
             | PanelSection::Lighting
             | PanelSection::UnpaintedMaterial
             | PanelSection::Display
-            | PanelSection::Coats => false,
+            | PanelSection::Coats
+            | PanelSection::Varnish => false,
             _ => true,
         }
     }

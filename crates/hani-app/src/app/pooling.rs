@@ -6,11 +6,13 @@
 //! Asked for by the maintainer on 2026-11-25: "Contrast / speed paints /
 //! washes tend to pull in and around details ... I think maybe we just need
 //! a AO intensity slider for the paint engine." It is *Pooling* in Paint's
-//! LAYERS block, which sets it on every body at once (and, since
-//! 2026-11-28, how far it reaches round a recess, beside it, in the Wash
-//! and Contrast touches and in Preferences too); a body made later (a
+//! FILM block, on the Layers tab, which sets it on every body at once,
+//! with how far it reaches round a recess beside it; a body made later (a
 //! split, a new body, a file opened) is given it on the next frame. It is
-//! a setting, `paint.conf`, kept when the slider is let go.
+//! a setting, `paint.conf`, kept when the slider is let go. FILM is the one
+//! place the three numbers here are drawn (issue 270, piece 4): they were
+//! in LAYERS, the pooling in the Wash and Contrast touches' settings too,
+//! and all three in Preferences under PAINT.
 //!
 //! *Pooling reach* is, since the rolling ball (`hani_core::paint::ball`),
 //! the radius of the ball films pool under, in millimetres. It was a scale
@@ -23,8 +25,8 @@
 //! metallic. Asked for by the maintainer: "Oh and maybe a slider to adjust
 //! sparkle size in metallic paints. Just a global is fine for now." It is a
 //! view setting, handed to the shader each frame
-//! (`hani_gpu::Uniforms::sparkle`), and changes no paint. In LAYERS beside
-//! the pooling and in Preferences under PAINT.
+//! (`hani_gpu::Uniforms::sparkle`), and changes no paint. In FILM under
+//! the pooling.
 
 use iced::Element;
 
@@ -141,10 +143,21 @@ impl Hani {
         }
     }
 
-    /// How strongly and how far washes and contrasts pool: the two numbers
-    /// shown in Paint's LAYERS block, in the Wash and Contrast touches'
-    /// settings and in Preferences, all the same setting.
-    pub(super) fn pooling_numbers(&self) -> Element<'_, Message> {
+    /// FILM, on Paint's Layers tab after LAYERS (issue 270, piece 4):
+    /// Pooling, Pooling reach and Sparkle, and the one place they are
+    /// drawn. They were in LAYERS, the first two in the Wash and Contrast
+    /// touches' settings as well, and all three in Preferences under PAINT.
+    pub(super) fn film_block(&self) -> super::folds::Panel<'_> {
+        self.section(crate::message::PanelSection::Film, || {
+            iced::widget::column![self.pooling_numbers(), self.sparkle_number()]
+                .spacing(crate::theme::S2)
+                .into()
+        })
+    }
+
+    /// How strongly and how far washes and contrasts pool: two numbers of
+    /// FILM, one setting on every body.
+    fn pooling_numbers(&self) -> Element<'_, Message> {
         use hani_core::paint::occlusion::{POOLING_RANGE, POOLING_REACH_RANGE};
         iced::widget::column![
             crate::ui::number(
@@ -175,9 +188,9 @@ impl Hani {
         .into()
     }
 
-    /// How big a metallic paint's flakes are drawn: *Sparkle*, in LAYERS
-    /// beside the pooling and in Preferences.
-    pub(super) fn sparkle_number(&self) -> Element<'_, Message> {
+    /// How big a metallic paint's flakes are drawn: *Sparkle*, in FILM
+    /// under the pooling.
+    fn sparkle_number(&self) -> Element<'_, Message> {
         crate::ui::number(
             &self.drafts,
             "paint.sparkle",

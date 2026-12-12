@@ -424,7 +424,7 @@ impl Hani {
     ///   laid is the varnish's finish, not the colour. So the question is
     ///   the layer's and not [`Hani::lays_a_finish`]'s, which asks the touch
     ///   and the mode besides.
-    fn coat_tip(&self) -> &'static str {
+    pub(super) fn coat_tip(&self) -> &'static str {
         let erase = self.painting.mode == PaintMode::Erase;
         match (self.on_a_varnish_layer(), erase) {
             (false, false) => {
@@ -445,19 +445,61 @@ impl Hani {
         }
     }
 
-    /// The colour brush: what it does, how it touches, the colour, and how
-    /// much of it. PAINT IN HAND on Paint's Library, under RACK (see
-    /// `Hani::library`), and in the pop-up menu.
-    ///
-    /// `editing` is whether there is room for everything. The dock has it
-    /// and the pop-up menu does not.
-    pub(super) fn colour_picker(&self, editing: bool) -> Element<'_, Message> {
-        let reading = |label: String| text(label).size(theme::LABEL_SIZE).color(theme::TEXT_DIM);
-        let painting = &self.painting;
-        let colour = painting.colour;
+    /// The colour brush in the Space card: what it does, how it touches,
+    /// the colour, and how much of it, in the room a card has (no touch's
+    /// settings). The dock draws these in PAINT IN HAND, TOUCH and SIZE on
+    /// Paint's Tool tab (issue 270, piece 4): see [`Hani::paint_in_hand`].
+    pub(super) fn colour_picker(&self) -> Element<'_, Message> {
+        column![
+            self.paint_modes(),
+            self.touch_picker(false),
+            self.colour_in_hand(),
+            crate::ui::number(
+                &self.drafts,
+                "paint.opacity",
+                "Opacity",
+                self.painting.opacity,
+                OPACITY_RANGE,
+                |opacity| Message::Painting(PaintingMessage::Opacity(opacity)),
+            )
+            .shown(format!("{:.2}", self.painting.opacity)),
+        ]
+        .spacing(theme::S2)
+        .into()
+    }
 
-        let modes =
-            PaintMode::ALL.into_iter().fold(row![].spacing(theme::S1), |assembled, mode| {
+    /// PAINT IN HAND, first on Paint's Tool tab under the head row while
+    /// the paint brush is in hand (issue 270, piece 4): what the brush does,
+    /// the colour in hand, *flat colour, no light* and *Coat the body*. Its
+    /// touch is TOUCH, under it, and its opacity is SIZE's, so that no draft
+    /// key is drawn twice on the tab (issue 348). It was on the Library tab
+    /// under RACK.
+    pub(super) fn paint_in_hand(&self) -> Element<'_, Message> {
+        // The colour's sliders and the mixer are in the paint designer
+        // (`app/designer.rs`), opened from the rack.
+        column![
+            self.paint_modes(),
+            self.colour_in_hand(),
+            checkbox(self.flat_paint)
+                .label("flat colour, no light")
+                .on_toggle(|_| Message::FlatPaintToggled)
+                .text_size(theme::LABEL_SIZE),
+            crate::ui::tip(
+                button(text("Coat the body").size(theme::LABEL_SIZE))
+                    .style(theme::tool_button)
+                    .on_press(Message::Painting(PaintingMessage::Coated)),
+                self.coat_tip(),
+            ),
+        ]
+        .spacing(theme::S2)
+        .into()
+    }
+
+    /// The ways of painting, one lit.
+    fn paint_modes(&self) -> Element<'_, Message> {
+        PaintMode::ALL
+            .into_iter()
+            .fold(row![].spacing(theme::S1), |assembled, mode| {
                 assembled.push(crate::ui::tip(
                     button(text(mode.label()).size(theme::LABEL_SIZE))
                         .width(Length::Fill)
@@ -469,7 +511,16 @@ impl Hani {
                         .on_press(Message::Painting(PaintingMessage::Mode(mode))),
                     super::tips::paint_mode(mode),
                 ))
-            });
+            })
+            .into()
+    }
+
+    /// The colour in hand: its swatch, which makes a new paint of it, its
+    /// numbers, and *Pick from model*.
+    fn colour_in_hand(&self) -> Element<'_, Message> {
+        let reading = |label: String| text(label).size(theme::LABEL_SIZE).color(theme::TEXT_DIM);
+        let painting = &self.painting;
+        let colour = painting.colour;
 
         // On a Varnish layer a stroke lays the varnish's finish and not
         // this colour: what is in hand says so (issue 240, found in review).
@@ -502,7 +553,7 @@ impl Hani {
         // The button is as wide as the row will let it be and no wider: at
         // its own width, beside three three-digit numbers, its label broke
         // onto a second line. Seen on a screen.
-        let in_hand = row![
+        row![
             swatch_button,
             reading(match varnish {
                 Some(finish) => format!("{} varnish", finish.label()),
@@ -521,43 +572,8 @@ impl Hani {
             ),
         ]
         .spacing(theme::S2)
-        .align_y(Alignment::Center);
-
-        let mut picker = column![
-            modes,
-            self.touch_picker(editing),
-            in_hand,
-            crate::ui::number(
-                &self.drafts,
-                "paint.opacity",
-                "Opacity",
-                painting.opacity,
-                OPACITY_RANGE,
-                |opacity| Message::Painting(PaintingMessage::Opacity(opacity)),
-            )
-            .shown(format!("{:.2}", painting.opacity)),
-        ]
-        .spacing(theme::S2);
-        if !editing {
-            return picker.into();
-        }
-
-        // The colour's sliders and the mixer are in the paint designer
-        // (`app/designer.rs`), opened from the rack.
-        picker = picker
-            .push(
-                checkbox(self.flat_paint)
-                    .label("flat colour, no light")
-                    .on_toggle(|_| Message::FlatPaintToggled)
-                    .text_size(theme::LABEL_SIZE),
-            )
-            .push(crate::ui::tip(
-                button(text("Coat the body").size(theme::LABEL_SIZE))
-                    .style(theme::tool_button)
-                    .on_press(Message::Painting(PaintingMessage::Coated)),
-                self.coat_tip(),
-            ));
-        picker.into()
+        .align_y(Alignment::Center)
+        .into()
     }
 }
 
@@ -1222,8 +1238,13 @@ mod tests {
             set(&mut app, PaintingMessage::Mode(mode));
             for touch in PaintTouch::ALL {
                 update(&mut app, Message::PaintTouchChosen(touch));
+                // Every way of painting and every touch drawn as the dock
+                // has them, which since issue 270, piece 4 is PAINT IN HAND
+                // and TOUCH on the Tool tab (it was PAINT IN HAND on the
+                // Library tab), and as the Space card has them.
                 drop(app.library(crate::message::Workspace::Paint));
-                drop(app.colour_picker(false));
+                drop(app.tool_tab(crate::message::Workspace::Paint));
+                drop(app.colour_picker());
             }
         }
         // The whole window, with the colour brush up.

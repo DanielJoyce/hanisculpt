@@ -86,7 +86,8 @@ tints every layer under it and a contrast over a light undercoat is its own
 colour.
 
 What a paint knows of the shape is a ball rolled over it. A film lies thick
-where a ball the size of *Pooling reach* (a radius, in millimetres) cannot
+where a ball the size of *Pooling reach* (a radius, in millimetres, in FILM
+on Paint's Layers tab) cannot
 reach, the deeper the darker, and thin where the surface is convex at the
 ball's size: so a fold narrower than the ball fills, a fine line deeper
 than it is wide goes as dark as a broad fold, a crest as round as the ball
@@ -141,8 +142,9 @@ from its flakes that stays on the model as it turns. A metallic marked
 *Chrome* in the paint designer is nearly a mirror, and shows a sky, a horizon
 and a ground. A glaze, a wash or a contrast over a metal is seen through: the
 metal still shines and sparkles under it, tinted by it, and a varnish over a
-metal keeps it metal, as rough as the varnish. *Sparkle*, in LAYERS and in
-Preferences, sets how big the flakes are, one size for every metallic; flakes
+metal keeps it metal, as rough as the varnish. A layer is made metal or
+chrome by hand with *Metal* and *Chrome* in LAYERS. *Sparkle*, in FILM on
+Paint's Layers tab, sets how big the flakes are, one size for every metallic; flakes
 too small for the screen's pixels at the distance you are looking from fade
 out into a smooth metal, so a fine sparkle is seen close in. Where any of these is feathered
 into other paint, its shine fades out as its colour does. The bare clay is a warm grey that is a little cool where the

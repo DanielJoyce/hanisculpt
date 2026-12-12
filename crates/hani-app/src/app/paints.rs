@@ -16,7 +16,7 @@ use iced::widget::{button, checkbox, column, row, text};
 use iced::{Element, Length};
 
 use super::Hani;
-use crate::message::{Message, PaintTouch, TouchSetting};
+use crate::message::{Message, PaintTouch, PanelSection, TouchSetting};
 use crate::theme;
 
 /// The colour a PLY gives a surface nobody painted: the viewport's clay, as
@@ -493,8 +493,17 @@ impl Hani {
         }
     }
 
+    /// TOUCH, on Paint's Tool tab under PAINT IN HAND while the paint brush
+    /// is in hand (issue 270, piece 4): the touch buttons, and the chosen
+    /// touch's settings. What it holds is the session's and is kept in no
+    /// file.
+    pub(super) fn touch_block(&self) -> super::folds::Panel<'_> {
+        self.section(PanelSection::Touch, || self.touch_picker(true))
+    }
+
     /// How the brush touches: a button each, and the settings of the one
-    /// chosen.
+    /// chosen. With `settings` false the buttons alone, for the Space card
+    /// and the PAINTS menu.
     pub(super) fn touch_picker(&self, settings: bool) -> Element<'_, Message> {
         let offered: Vec<PaintTouch> = PaintTouch::ALL.to_vec();
         // Four to a row and no more: five in one row, seen on a screen,
@@ -532,9 +541,10 @@ impl Hani {
         }
         let changed = |setting: TouchSetting| Message::PaintTouchChanged(setting);
         match in_hand {
-            PaintTouch::Loaded => {}
-            // How they pool, the same setting as LAYERS's and Preferences'.
-            PaintTouch::Wash | PaintTouch::Contrast => picker = picker.push(self.pooling_numbers()),
+            // No settings: the buttons alone. Wash and Contrast showed
+            // Pooling and Pooling reach until issue 270, piece 4 made FILM,
+            // on the Layers tab, the one place they are drawn.
+            PaintTouch::Loaded | PaintTouch::Wash | PaintTouch::Contrast => {}
             PaintTouch::Airbrush => picker = picker.push(self.airbrush_settings()),
             PaintTouch::Decal => picker = picker.push(self.decal_settings()),
             PaintTouch::Drybrush => {

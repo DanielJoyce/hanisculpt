@@ -689,6 +689,37 @@ mod through_the_application {
         assert_eq!(app.doc.active_volume().layers().len(), 3, "a second dab made more layers");
     }
 
+    /// A decal's metal layer turned plain by hand, by LAYERS' Metal (issue
+    /// 270, piece 4), is not the metallic's any more: the next dab lays its
+    /// metal on a new metal layer, and leaves the one the hand set plain.
+    #[test]
+    fn a_decal_metal_layer_turned_plain_by_hand_stays_plain() {
+        let mut app = app();
+        let gold = crate::paint_index::index()
+            .iter()
+            .position(|paint| paint.kind == crate::paint_index::Kind::Metallic)
+            .expect("a metallic paint in the index");
+        update(&mut app, Message::Rack(RackMessage::Tried(gold)));
+        update(&mut app, Message::Decal(DecalMessage::SlotGiven(0)));
+        dab(&mut app);
+        let metas = app.doc.active_volume().layers().metas();
+        assert_eq!(metas[2].name, "Decal: Star, metallic");
+        assert!(metas[2].metal);
+        update(&mut app, Message::Layers(crate::message::LayersMessage::Metal(2, false)));
+        dab(&mut app);
+        let metas = app.doc.active_volume().layers().metas();
+        let metallic: Vec<bool> = metas
+            .iter()
+            .filter(|meta| meta.name == "Decal: Star, metallic")
+            .map(|meta| meta.metal)
+            .collect();
+        assert_eq!(metas.len(), 4, "{metas:?}");
+        assert!(
+            metallic.contains(&true) && metallic.contains(&false),
+            "the plain one was made metal again, or no new one was made: {metallic:?}"
+        );
+    }
+
     /// A slot given chrome lays chrome, on a chrome layer, and a slot given
     /// a metallic beside it lays flakes on a layer of its own.
     #[test]

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! COATS, in the Paint mode's settings: a base coat, a zenithal and a
-//! spongechop in one press each, on layers of their own. Stage 4 of
+//! COATS, on the Paint mode's Layers tab: a base coat, a zenithal and a
+//! spongechop in one press each, on layers of their own; and VARNISH after
+//! it, the varnish coat, a panel of its own since issue 270, piece 4. Stage 4 of
 //! `docs/PAINT-RACK.md`, section 7; the coats themselves are
 //! [`hani_core::paint::coats`].
 //!
@@ -197,7 +198,6 @@ impl Hani {
                 CoatsMessage::Spongechop => {
                     "Sponge a dark, a middle and a light by height and light"
                 }
-                CoatsMessage::VarnishCoat => "Varnish the whole body with this finish",
                 _ => "Lay this coat on a new layer",
             };
             crate::ui::tip(
@@ -323,10 +323,33 @@ impl Hani {
         ]
         .spacing(theme::S2);
 
-        let varnish = column![
-            row![label("Varnish").width(Length::Fill), apply(CoatsMessage::VarnishCoat)]
-                .spacing(theme::S2)
-                .align_y(Alignment::Center),
+        column![light, base, zenithal_block, chop_block].spacing(theme::S3).into()
+    }
+
+    /// VARNISH, on Paint's Layers tab after COATS, shut to begin with: the
+    /// varnish coat, which was the last block of COATS until issue 270,
+    /// piece 4 made it a panel of its own. It reads nothing of COATS' light,
+    /// which only the zenithal and the spongechop are laid from. The finish
+    /// chosen is also what a stroke on a Varnish layer lays (`pigment`).
+    pub(super) fn varnish_block(&self) -> super::folds::Panel<'_> {
+        self.section(PanelSection::Varnish, || self.varnish_panel())
+    }
+
+    fn varnish_panel(&self) -> Element<'_, Message> {
+        let coats = &self.painting.coats;
+        column![
+            row![
+                text("Varnish").size(theme::LABEL_SIZE).color(theme::TEXT_DIM).width(Length::Fill),
+                crate::ui::tip(
+                    button(text("Apply").size(theme::LABEL_SIZE))
+                        .padding(theme::PAD_CHOICE)
+                        .style(theme::tool_button)
+                        .on_press(Message::Coats(CoatsMessage::VarnishCoat)),
+                    "Varnish the whole body with this finish",
+                ),
+            ]
+            .spacing(theme::S2)
+            .align_y(Alignment::Center),
             crate::ui::segmented_tips(
                 [
                     hani_core::paint::Finish::Matte,
@@ -342,9 +365,8 @@ impl Hani {
                 |finish| Message::Coats(CoatsMessage::Varnish(finish)),
             ),
         ]
-        .spacing(theme::S2);
-
-        column![light, base, zenithal_block, chop_block, varnish].spacing(theme::S3).into()
+        .spacing(theme::S2)
+        .into()
     }
 }
 
@@ -461,5 +483,6 @@ mod tests {
         assert!((app.painting.coats.light() - toward).length() < 1e-3);
         assert!((app.touch.sponge.light - toward).length() < 1e-3);
         drop(app.coats_block());
+        drop(app.varnish_block());
     }
 }

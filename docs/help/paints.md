@@ -65,7 +65,7 @@ between the metal and the paint, by how much paint there is.
 A varnish goes on in either of two ways, and each lays the same thing, a
 Varnish layer:
 
-- **Over the whole body** from *COATS*, in Paint's settings: choose
+- **Over the whole body** from *VARNISH*, on Paint's Layers tab: choose
   *Matte*, *Satin* or *Gloss* beside *Varnish* and press *Apply*. A new
   layer, "Varnish: Gloss" and so on, goes over the active one.
 - **Brushed, sponged, sprayed or poured** like paint: take a varnish from
@@ -73,7 +73,7 @@ Varnish layer:
   finish. The active layer becomes a Varnish layer, "Varnish" (or one
   goes over it, if it has paint), and every touch then lays the varnish's
   finish where it goes; the colour in hand shows the varnish while it
-  does. The finish is also *COATS*' varnish finish, so an *Apply* after it
+  does. The finish is also *VARNISH*'s finish, so an *Apply* after it
   varnishes the whole body the same. Choosing a colour after it (its hex,
   its channels, a swatch, *Pick from model*, or a paint of the rack) goes
   back to a paint layer. A varnish taken up while erasing changes no

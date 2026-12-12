@@ -12,7 +12,7 @@
 
 use hani_core::paint::layers::{Blend, LayerId, LayerMeta};
 use hani_core::{Change, Entry, NodeId};
-use iced::widget::{button, column, pick_list, row, text, text_input};
+use iced::widget::{button, checkbox, column, pick_list, row, text, text_input};
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
@@ -143,6 +143,33 @@ impl Hani {
                     gesture = Some((meta.id, Gesture::Opacity));
                     let opacity = opacity.clamp(0.0, 1.0);
                     volume.set_layer_meta(index, LayerMeta { opacity, ..meta });
+                    None
+                }
+                // The same road as a blend: one undo entry of the settings,
+                // the bricks put together again, and no refusal on a
+                // locked layer, which a blend and an opacity have none of
+                // either (issue 270, piece 4). A Varnish layer's finish is
+                // its strokes' (`hani_core::paint::finish`), which a flag
+                // does not change, so it is refused there as greyed.
+                LayersMessage::Metal(index, on) => {
+                    let Some(meta) = meta_of(index) else { return };
+                    if meta.metal == on || meta.blend == Blend::Varnish {
+                        return;
+                    }
+                    // Chrome is nothing without metal, and a file keeps
+                    // none without it (`hani_core::paint::layer_file`).
+                    volume.set_layer_meta(
+                        index,
+                        LayerMeta { metal: on, chrome: on && meta.chrome, ..meta },
+                    );
+                    None
+                }
+                LayersMessage::Chrome(index, on) => {
+                    let Some(meta) = meta_of(index) else { return };
+                    if !meta.metal || meta.chrome == on || meta.blend == Blend::Varnish {
+                        return;
+                    }
+                    volume.set_layer_meta(index, LayerMeta { chrome: on, ..meta });
                     None
                 }
                 LayersMessage::Renamed(index, name) => {
@@ -346,7 +373,7 @@ impl Hani {
 
     /// Whether a stroke now lays a varnish's finish and not the colour in
     /// hand: the active layer is a Varnish layer and the brush is not
-    /// erasing. What the colour in hand shows ([`Hani::colour_picker`]).
+    /// erasing. What the colour in hand shows ([`Hani::paint_in_hand`]).
     pub(super) fn lays_a_finish(&self) -> bool {
         // In the Decal touch a stamp is laid in the colour in hand, unless
         // the varnish is in hand (`app/decal.rs`).
@@ -390,6 +417,12 @@ impl Hani {
     /// Give the active layer `blend`, and `metal` where it is given: an
     /// empty unlocked layer takes them, and one with paint on it gets a new
     /// layer over it that has them, named `name`. One undo entry.
+    ///
+    /// So what LAYERS' *Metal* and *Chrome* set (issue 270, piece 4) is
+    /// written over by a paint of the rack taken up while the chosen layer
+    /// has no paint and is not locked, and its blend or metal is not the
+    /// paint's; on a layer with paint the paint goes on a new layer over it,
+    /// and the one set by hand is left as it was.
     fn suit_the_layer(&mut self, name: &str, blend: Blend, metal: Option<Metal>) {
         let body = self.doc.active();
         let volume = self.doc.active_volume();
@@ -464,8 +497,8 @@ impl Hani {
     }
 
     /// The LAYERS block: the stack top first, each with its eye and its
-    /// lock, the active one's blend and opacity, and what can be done to
-    /// the stack.
+    /// lock, the active one's blend, opacity, metal and chrome, and what can
+    /// be done to the stack.
     pub(super) fn layers_panel(&self) -> Element<'_, Message> {
         let volume = self.doc.active_volume();
         let layers = volume.layers();
@@ -621,10 +654,35 @@ impl Hani {
         .spacing(theme::S1)
         .align_y(Alignment::Center);
 
-        // How strongly washes and contrasts pool. See `app/pooling.rs`.
-        column![list, actions, blend, opacity, self.pooling_numbers(), self.sparkle_number()]
-            .spacing(theme::S2)
-            .into()
+        // The chosen layer's metal (issue 270, piece 4). A paint of the
+        // rack taken up may set them again: see `suit_the_layer`.
+        let metal_live = meta.blend != Blend::Varnish;
+        let metal = row![
+            crate::ui::tip(
+                checkbox(meta.metal)
+                    .label("Metal")
+                    .on_toggle_maybe(
+                        metal_live.then_some(move |on| send(LayersMessage::Metal(active, on)))
+                    )
+                    .text_size(theme::LABEL_SIZE),
+                "The layer's paint is metal, with flakes; a varnish layer's is its finish's",
+            ),
+            crate::ui::tip(
+                checkbox(meta.metal && meta.chrome)
+                    .label("Chrome")
+                    .on_toggle_maybe(
+                        (metal_live && meta.metal)
+                            .then_some(move |on| send(LayersMessage::Chrome(active, on)))
+                    )
+                    .text_size(theme::LABEL_SIZE),
+                "The layer's metal is a mirror, with no flakes: with Metal on",
+            ),
+        ]
+        .spacing(theme::S4)
+        .align_y(Alignment::Center);
+
+        // Pooling and Sparkle are FILM's, beside this (`app/pooling.rs`).
+        column![list, actions, blend, opacity, metal].spacing(theme::S2).into()
     }
 }
 
@@ -781,5 +839,139 @@ mod tests {
         assert_eq!(names(&app), ["Paint", "Layer 2", "Layer 2 copy"]);
         assert_eq!(app.doc.active_volume().layers().active(), 2);
         drop(app.layers_block());
+    }
+
+    fn meta(app: &Hani, at: usize) -> LayerMeta {
+        app.doc.active_volume().layers().metas()[at].clone()
+    }
+
+    /// Whether `layer`'s metal and chrome are set.
+    fn finish(app: &Hani, at: usize) -> (bool, bool) {
+        let meta = meta(app, at);
+        (meta.metal, meta.chrome)
+    }
+
+    /// The chosen layer's metal and chrome, by their controls (issue 270,
+    /// piece 4): each one undo entry, and what is painted turns metal and
+    /// back with it; chrome wants metal, and metal off takes chrome with
+    /// it; a locked layer is not refused, as its blend and its opacity are
+    /// not; a Varnish layer, whose finish is its strokes', is; and the
+    /// layer set is the one the message names, whichever is active.
+    #[test]
+    fn metal_and_chrome_are_set_by_hand_and_undo() {
+        let mut app = app();
+        update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+        let cell = painted_cell(&app);
+        let metal_at = |app: &Hani| app.doc.active_volume().finish_at(cell).metal;
+        assert!(metal_at(&app) < 0.05, "the coat is metal before any is asked");
+        let revision = app.history.revision();
+
+        layers(&mut app, LayersMessage::Chrome(0, true));
+        assert_eq!(finish(&app, 0), (false, false), "chrome went on without metal");
+        assert_eq!(app.history.revision(), revision, "a refused chrome was an undo entry");
+        layers(&mut app, LayersMessage::Metal(0, true));
+        assert!(metal_at(&app) > 0.9, "the coat on a metal layer is not metal");
+        layers(&mut app, LayersMessage::Chrome(0, true));
+        assert_eq!(finish(&app, 0), (true, true));
+        layers(&mut app, LayersMessage::Metal(0, false));
+        assert_eq!(finish(&app, 0), (false, false), "metal off left chrome on");
+        assert!(metal_at(&app) < 0.05, "metal off left the coat metal");
+        assert_eq!(app.history.revision(), revision + 3, "not one entry each");
+
+        update(&mut app, Message::Undo);
+        assert_eq!(finish(&app, 0), (true, true));
+        assert!(metal_at(&app) > 0.9, "the undo did not put the metal back on the coat");
+        update(&mut app, Message::Undo);
+        assert_eq!(finish(&app, 0), (true, false));
+        update(&mut app, Message::Undo);
+        assert_eq!(finish(&app, 0), (false, false));
+        for _ in 0..3 {
+            update(&mut app, Message::Redo);
+        }
+        assert_eq!(finish(&app, 0), (false, false));
+
+        // Locked: set all the same.
+        layers(&mut app, LayersMessage::Locked(0));
+        layers(&mut app, LayersMessage::Metal(0, true));
+        assert_eq!(finish(&app, 0), (true, false), "a locked layer's metal was refused");
+
+        // The layer named, not the one active.
+        layers(&mut app, LayersMessage::Added);
+        assert_eq!(app.doc.active_volume().layers().active(), 1);
+        layers(&mut app, LayersMessage::Metal(0, false));
+        assert_eq!(finish(&app, 0), (false, false));
+        assert_eq!(finish(&app, 1), (false, false), "the active layer was set");
+        assert_eq!(app.doc.active_volume().layers().active(), 1, "the active layer moved");
+
+        // A Varnish layer: refused, and no undo entry.
+        layers(&mut app, LayersMessage::Blended(1, Blend::Varnish));
+        let revision = app.history.revision();
+        layers(&mut app, LayersMessage::Metal(1, true));
+        assert_eq!(finish(&app, 1), (false, false), "a Varnish layer was made metal");
+        assert_eq!(app.history.revision(), revision);
+        drop(app.layers_block());
+    }
+
+    /// Metal and chrome set by hand on a layer that is not the first come
+    /// back from a saved file.
+    #[test]
+    fn metal_and_chrome_set_by_hand_are_kept_in_the_file() {
+        let directory =
+            std::env::temp_dir().join(format!("hani-layer-metal-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("metal.hani");
+        let mut app = app();
+        layers(&mut app, LayersMessage::Added);
+        update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+        layers(&mut app, LayersMessage::Metal(1, true));
+        layers(&mut app, LayersMessage::Chrome(1, true));
+        app.save_project(&path);
+        assert!(app.status.starts_with("saved"), "save reported: {}", app.status);
+
+        let mut reopened = Hani::with_tablet(crate::tablet::Tablet::inert());
+        reopened.open_project(&path);
+        assert!(reopened.status.starts_with("opened"), "open reported: {}", reopened.status);
+        assert_eq!(names(&reopened), ["Paint", "Layer 2"]);
+        assert_eq!(finish(&reopened, 0), (false, false));
+        assert_eq!(finish(&reopened, 1), (true, true), "the layer's metal was not kept");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A paint of the rack taken up after metal is set by hand: on an empty
+    /// layer it writes its own metal (none, for a plain paint) over the
+    /// hand's; on a layer with paint it makes a layer of its own over it and
+    /// leaves the hand's be; and a touch chosen keeps the hand's.
+    #[test]
+    fn a_paint_taken_up_after_metal_is_set_by_hand() {
+        let plain = crate::paint_index::index()
+            .iter()
+            .position(|paint| paint.kind == crate::paint_index::Kind::Paint)
+            .expect("a plain paint in the index");
+        let take_up = |app: &mut Hani| {
+            update(app, Message::Rack(crate::message::RackMessage::Tried(plain)));
+        };
+
+        let mut app = self::app();
+        layers(&mut app, LayersMessage::Metal(0, true));
+        layers(&mut app, LayersMessage::Chrome(0, true));
+        take_up(&mut app);
+        assert_eq!(names(&app), ["Paint"], "an empty layer was not suited in place");
+        assert_eq!(finish(&app, 0), (false, false), "the plain paint left the hand's metal");
+        update(&mut app, Message::Undo);
+        assert_eq!(finish(&app, 0), (true, true), "the undo did not give the hand's metal back");
+
+        let mut app = self::app();
+        update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+        layers(&mut app, LayersMessage::Metal(0, true));
+        take_up(&mut app);
+        assert_eq!(names(&app).len(), 2, "no layer of its own over the painted one");
+        assert_eq!(finish(&app, 0), (true, false), "the painted layer's metal was written over");
+        assert_eq!(finish(&app, 1), (false, false));
+
+        let mut app = self::app();
+        layers(&mut app, LayersMessage::Metal(0, true));
+        update(&mut app, Message::PaintTouchChosen(crate::message::PaintTouch::Wash));
+        assert_eq!(meta(&app, 0).blend, Blend::Wash, "the wash's touch did not suit the layer");
+        assert_eq!(finish(&app, 0), (true, false), "a touch chosen took the hand's metal");
     }
 }
