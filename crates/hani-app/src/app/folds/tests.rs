@@ -413,9 +413,10 @@ fn every_thing_in_hand() -> Vec<(&'static str, Workspace, Vec<Message>, Vec<Pane
             "the mask in Paint",
             Workspace::Paint,
             vec![Message::WorkspaceChosen(Workspace::Paint), Message::RailChosen(Rail::Mask)],
-            // Not PAINT IN HAND or TOUCH, which go with the paint brush as
-            // the head row does (issue 270, piece 4): unchanged.
-            vec![Size, Falloff, Stroke, Symmetry, Pattern, Mask, Bodies],
+            // PAINT IN HAND, whose *Coat the body* honours the mask (the
+            // review of pull request 354), and not TOUCH, which goes with
+            // the paint brush as the head row does.
+            vec![PaintInHand, Size, Falloff, Stroke, Symmetry, Pattern, Mask, Bodies],
             0,
         ),
         // Transform (issue 270, piece 3b): PLACE and MODELS while a part

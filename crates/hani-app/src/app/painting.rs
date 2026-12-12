@@ -195,6 +195,11 @@ impl Hani {
                 self.varnish_left_or_kept();
             }
             PaintingMessage::FillLike(levels) => self.painting.fill_like = levels,
+            // A mask stroke never asks the eyedropper (`eyedropper_takes`
+            // is the paint brush's), so with the mask in hand *Pick from
+            // model* is greyed and its message refused, PAINT IN HAND being
+            // drawn with the mask too (the review of pull request 354).
+            PaintingMessage::PickArmed if self.tool == super::Tool::Mask => {}
             PaintingMessage::PickArmed => self.painting.picking = !self.painting.picking,
             PaintingMessage::Coated => self.coat_the_body_in_colour(),
             // See `app/pooling.rs`.
@@ -468,8 +473,8 @@ impl Hani {
         .into()
     }
 
-    /// PAINT IN HAND, first on Paint's Tool tab under the head row while
-    /// the paint brush is in hand (issue 270, piece 4): what the brush does,
+    /// PAINT IN HAND, first on Paint's Tool tab under the head row, with the
+    /// paint brush or the mask in hand (issue 270, piece 4): what the brush does,
     /// the colour in hand, *flat colour, no light* and *Coat the body*. Its
     /// touch is TOUCH, under it, and its opacity is SIZE's, so that no draft
     /// key is drawn twice on the tab (issue 348). It was on the Library tab
@@ -567,8 +572,11 @@ impl Hani {
                     } else {
                         theme::tool_button
                     })
-                    .on_press(Message::Painting(PaintingMessage::PickArmed)),
-                "Click the model to take the colour there",
+                    .on_press_maybe(
+                        (self.tool != super::Tool::Mask)
+                            .then_some(Message::Painting(PaintingMessage::PickArmed)),
+                    ),
+                "Click the model to take the colour there, with the brush in hand",
             ),
         ]
         .spacing(theme::S2)
@@ -767,6 +775,23 @@ mod tests {
         set(&mut app, PaintingMessage::PickArmed);
         set(&mut app, PaintingMessage::PickArmed);
         assert!(!app.painting.picking);
+    }
+
+    /// With the mask in hand PAINT IN HAND is drawn, but a mask stroke never
+    /// asks the eyedropper, so *Pick from model* is refused there; taken up
+    /// again with the paint brush it arms (the review of pull request 354).
+    #[test]
+    fn the_eyedropper_is_not_armed_with_the_mask_in_hand() {
+        use crate::message::{Rail, Workspace};
+        let mut app = app();
+        drop(app.update(Message::WorkspaceChosen(Workspace::Paint)));
+        drop(app.update(Message::RailChosen(Rail::Mask)));
+        assert_eq!(app.tool, super::super::Tool::Mask);
+        set(&mut app, PaintingMessage::PickArmed);
+        assert!(!app.painting.picking, "the eyedropper was armed with the mask in hand");
+        drop(app.update(Message::RailChosen(Rail::Paint)));
+        set(&mut app, PaintingMessage::PickArmed);
+        assert!(app.painting.picking, "the eyedropper is refused with the brush in hand");
     }
 
     /// Coat the body lays the colour by the brush's opacity, as much as the

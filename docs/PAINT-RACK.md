@@ -2422,32 +2422,39 @@ found these, each put right on the same branch:
   racks, its swatches (each a picture of the paint on a slapchopped
   ball, with the keys 1 to 8 on them), Add paints (which opens the index
   search), and New paint, which opens the paint designer.
-  Under the rack, the paint in hand: the modes Paint, Glaze and Erase;
-  the touches (Loaded, Wash, Contrast, Drybrush, Sponge, Fill, Airbrush,
-  Decal), each but Loaded with its settings under it; the colour, with *Pick
-  from model*; the opacity; *flat colour, no light*; and *Coat the body*.
   A paint's kind and finish are set in the paint designer.
 - **P** brings up, at the pointer, the rack in hand's swatches, the
   touches and the brush sizes.
 - **Paint's Tool tab**: *Save*, *Save as new...* and *Revert* for any
   tool but the mask, *Save* and *Revert* greyed until the brush has
-  changed; SIZE, with the size presets; FALLOFF; STROKE;
+  changed; PAINT IN HAND, with the brush and with the mask: the modes
+  Paint, Glaze and Erase, the colour with *Pick from model* (greyed
+  while the mask is in hand), *flat colour, no light* and *Coat the
+  body*; TOUCH, with the brush: the touches (Loaded, Wash, Contrast,
+  Drybrush, Sponge, Fill, Airbrush, Decal) and the chosen touch's
+  settings, none for Loaded, Wash and Contrast; SIZE, with the size
+  presets and the opacity; FALLOFF; STROKE;
   SYMMETRY; PATTERN, which stencils what the brush lays, but for the
   Airbrush, a Fill and a decal; and MASK while the mask is in hand.
 - **Paint's Layers tab**, where the other modes have Model: the layers
-  panel of section 1, LAYERS, and COATS.
+  panel of section 1, LAYERS, with the chosen layer's *Metal* and
+  *Chrome*; FILM, with *Pooling*, *Pooling reach* and *Sparkle*; COATS;
+  and VARNISH. SOFT JOINS is first while a chip asks for it.
 - **The Scene tab**, as in every mode: LIGHTING, UNPAINTED MATERIAL,
   REFERENCES and DISPLAY.
-- **The one-click coats** are buttons in the COATS section and nowhere
-  else: Base coat, Zenithal, Spongechop, Varnish. There is no Paint
+- **The one-click coats** are buttons in COATS (Base coat, Zenithal,
+  Spongechop), in VARNISH (*Apply*, with Matte, Satin or Gloss) and in
+  PAINT IN HAND (*Coat the body*), and nowhere else. There is no Paint
   menu; the menus are File, Edit, View and Help.
 - **The rail**: Mask and Measure. Painting has no button: it is what
   Paint does when neither is up. The airbrush, the sponge, the decal and
-  the fill are touches on the Paints tab and not buttons on the rail.
+  the fill are touches, in TOUCH on the Tool tab and on P, and not
+  buttons on the rail.
 
 Put right against the code on 2026-12-10 (issue 269, item 12): this
 section had a Paint menu and the rail of section 5's plan. Put right
-again for the four tabs on 2026-12-11 (issue 270, piece 2).
+again for the four tabs on 2026-12-11 (issue 270, piece 2), and for
+Paint's tabs the same day (piece 4).
 
 ## 10. Stages
 

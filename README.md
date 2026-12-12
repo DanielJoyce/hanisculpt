@@ -502,8 +502,8 @@ true of it too, and what it adds is this.
 - **Four tabs in the panel.** The first is what the workspace offers to
   pick from (Brushes, Parts, Paints or Export); **Tool** the settings of
   what is in hand (in Sculpt and Paint SIZE, FALLOFF, STROKE, SYMMETRY,
-  PATTERN, and MASK while the mask is in hand; in Paint PAINT IN HAND and
-  TOUCH first while the paint brush is; in Sculpt also EFFECT and
+  PATTERN, and MASK while the mask is in hand; in Paint PAINT IN HAND
+  first, and TOUCH under it while the paint brush is; in Sculpt also EFFECT and
   TIP for a brush on the field, and WORKBENCH; in Transform SYMMETRY, and
   PART and PARTING KEY while Part is in hand; and with a part in hand, PLACE, how
   it goes on, and MODELS for a model of an insert brush, over SYMMETRY in
@@ -561,7 +561,8 @@ true of it too, and what it adds is this.
   reflects, with a fine sparkle from its flakes that stays on the model
   as it turns. A metallic with *Chrome* ticked in the paint designer is
   nearly a mirror, showing a sky, a horizon and a ground. A layer is
-  made metal or chrome by hand with *Metal* and *Chrome* in LAYERS; a
+  made metal or chrome by hand with *Metal* and *Chrome* in LAYERS
+  (greyed on a Varnish layer, which keeps them for another blend); a
   metallic taken from the rack onto an empty layer sets them over what
   was ticked, and onto a layer with paint makes a layer of its own. A glaze, wash
   or contrast over a metal keeps it metal and sparkling, tinted by the

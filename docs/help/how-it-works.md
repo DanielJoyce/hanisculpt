@@ -143,7 +143,10 @@ from its flakes that stays on the model as it turns. A metallic marked
 and a ground. A glaze, a wash or a contrast over a metal is seen through: the
 metal still shines and sparkles under it, tinted by it, and a varnish over a
 metal keeps it metal, as rough as the varnish. A layer is made metal or
-chrome by hand with *Metal* and *Chrome* in LAYERS. *Sparkle*, in FILM on
+chrome by hand with *Metal* and *Chrome* in LAYERS. On a Varnish layer they
+are unticked and greyed, a varnish's finish being its own; the layer given
+another blend again is as metal as it was. A decal's metal layer made plain
+there loses ", metallic" or ", chrome" from its name. *Sparkle*, in FILM on
 Paint's Layers tab, sets how big the flakes are, one size for every metallic; flakes
 too small for the screen's pixels at the distance you are looking from fade
 out into a smooth metal, so a fine sparkle is seen close in. Where any of these is feathered

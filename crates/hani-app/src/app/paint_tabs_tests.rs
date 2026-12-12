@@ -66,7 +66,10 @@ fn twice(keys: &[&'static str]) -> Vec<&'static str> {
 /// every way of painting and every touch with the paint brush in hand,
 /// and with the mask. Until piece 4 the Library tab drew the colour
 /// brush's Opacity in PAINT IN HAND, and the Tool tab drew it in SIZE; the
-/// two are on one tab now, so PAINT IN HAND draws none of its own.
+/// two are on one tab now, so PAINT IN HAND draws none of its own. The Tool
+/// tab drawing the Opacity each time is what shows that the recorder heard
+/// the numbers at all (the review of pull request 354: with it deaf, the
+/// test passed).
 #[test]
 fn no_number_is_drawn_twice_on_a_tab_of_paint() {
     let mut app = app();
@@ -79,6 +82,9 @@ fn no_number_is_drawn_twice_on_a_tab_of_paint() {
             for tab in DockTab::of(Workspace::Paint) {
                 let keys = tab_keys(&app, *tab);
                 assert!(twice(&keys).is_empty(), "{mode:?}, {touch:?}, {tab:?}: twice {keys:?}");
+                if *tab == DockTab::Tool {
+                    assert!(keys.contains(&"paint.opacity"), "{mode:?}, {touch:?}: {keys:?}");
+                }
             }
         }
     }
@@ -86,6 +92,9 @@ fn no_number_is_drawn_twice_on_a_tab_of_paint() {
     for tab in DockTab::of(Workspace::Paint) {
         let keys = tab_keys(&app, *tab);
         assert!(twice(&keys).is_empty(), "the mask, {tab:?}: twice {keys:?}");
+        if *tab == DockTab::Tool {
+            assert!(!keys.is_empty(), "the mask's Tool tab drew no number");
+        }
     }
 }
 
@@ -173,7 +182,9 @@ fn touch_draws_the_settings_of_the_touch_chosen() {
 /// VARNISH's Apply is drawn once on Paint's Layers tab, in VARNISH, and
 /// COATS draws it no more (it was COATS' last block until piece 4); LAYERS
 /// draws Metal and Chrome; and Paint's Pick tab is RACK alone, with
-/// nothing of PAINT IN HAND on it.
+/// nothing of PAINT IN HAND on it. The Layers tab's FILM numbers and its
+/// tips heard first are what show that the recorders are listening (the
+/// review of pull request 354: with the keys' deaf, the test passed).
 #[test]
 fn the_layers_tab_has_each_control_once() {
     const APPLY: &str = "Varnish the whole body with this finish";
@@ -183,6 +194,8 @@ fn the_layers_tab_has_each_control_once() {
     let count = |tips: &[String], wanted: &str| tips.iter().filter(|tip| *tip == wanted).count();
     let tab = tips_of(|| app.dock_blocks(Workspace::Paint, DockTab::Model));
     assert_eq!(count(&tab, APPLY), 1, "{tab:?}");
+    let keys = keys_of(|| app.dock_blocks(Workspace::Paint, DockTab::Model));
+    assert!(FILM.iter().all(|film| keys.contains(film)), "the keys heard: {keys:?}");
     assert_eq!(count(&tips_of(|| app.coats_block()), APPLY), 0, "COATS still draws the varnish");
     assert_eq!(count(&tips_of(|| app.varnish_block()), APPLY), 1);
     let layers = tips_of(|| app.layers_block());

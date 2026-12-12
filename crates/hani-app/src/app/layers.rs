@@ -156,11 +156,18 @@ impl Hani {
                     if meta.metal == on || meta.blend == Blend::Varnish {
                         return;
                     }
+                    // A decal's metal layer made plain says so in its name,
+                    // in the same entry (see `decal_slots::unmetalled`).
+                    let name = match on {
+                        false => super::decal_slots::unmetalled(&meta.name),
+                        true => None,
+                    }
+                    .unwrap_or_else(|| meta.name.clone());
                     // Chrome is nothing without metal, and a file keeps
                     // none without it (`hani_core::paint::layer_file`).
                     volume.set_layer_meta(
                         index,
-                        LayerMeta { metal: on, chrome: on && meta.chrome, ..meta },
+                        LayerMeta { metal: on, chrome: on && meta.chrome, name, ..meta },
                     );
                     None
                 }
@@ -296,13 +303,22 @@ impl Hani {
     }
 
     /// Put what undoes a change to the stack on the history, unless the
-    /// change is the next message of a gesture already there.
+    /// change is the next message of a gesture already there; and mark the
+    /// document changed. Every change to the layers that is kept in the
+    /// file comes this way: a blend, an opacity, a name, the eye, the lock,
+    /// metal and chrome, a layer added, duplicated, moved, merged, deleted
+    /// or flattened, the layer a paint taken up makes, a coat's. Which layer
+    /// is active does not (`LayersMessage::Chosen` returns first): it is
+    /// where the brush goes, as which body is active is. Until the review
+    /// of pull request 354 none of these marked the document, so a change
+    /// to the layers alone did not ask before quitting.
     pub(super) fn push_layers_entry(
         &mut self,
         body: NodeId,
         before: Before,
         gesture: Option<(LayerId, Gesture)>,
     ) {
+        self.unsaved = true;
         let revision = self.history.revision();
         let going = gesture.map(|(layer, kind)| (body, layer, kind));
         if let (Some((body, layer, kind)), Some((was_body, was_layer, was_kind, at))) =
@@ -656,22 +672,25 @@ impl Hani {
 
         // The chosen layer's metal (issue 270, piece 4). A paint of the
         // rack taken up may set them again: see `suit_the_layer`.
-        let metal_live = meta.blend != Blend::Varnish;
+        let boxes = MetalBoxes::of(&meta);
         let metal = row![
             crate::ui::tip(
-                checkbox(meta.metal)
+                checkbox(boxes.metal)
                     .label("Metal")
                     .on_toggle_maybe(
-                        metal_live.then_some(move |on| send(LayersMessage::Metal(active, on)))
+                        boxes
+                            .metal_live
+                            .then_some(move |on| send(LayersMessage::Metal(active, on)))
                     )
                     .text_size(theme::LABEL_SIZE),
                 "The layer's paint is metal, with flakes; a varnish layer's is its finish's",
             ),
             crate::ui::tip(
-                checkbox(meta.metal && meta.chrome)
+                checkbox(boxes.chrome)
                     .label("Chrome")
                     .on_toggle_maybe(
-                        (metal_live && meta.metal)
+                        boxes
+                            .chrome_live
                             .then_some(move |on| send(LayersMessage::Chrome(active, on)))
                     )
                     .text_size(theme::LABEL_SIZE),
@@ -683,6 +702,30 @@ impl Hani {
 
         // Pooling and Sparkle are FILM's, beside this (`app/pooling.rs`).
         column![list, actions, blend, opacity, metal].spacing(theme::S2).into()
+    }
+}
+
+/// What LAYERS's *Metal* and *Chrome* show for a layer, and whether each
+/// can be pressed. A Varnish layer takes no metal, its finish being its
+/// strokes', so both are unticked and greyed on one whatever its flags,
+/// which are kept: the layer given another blend is metal again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct MetalBoxes {
+    pub metal: bool,
+    pub chrome: bool,
+    pub metal_live: bool,
+    pub chrome_live: bool,
+}
+
+impl MetalBoxes {
+    pub(super) fn of(meta: &LayerMeta) -> Self {
+        let takes = meta.blend != Blend::Varnish;
+        Self {
+            metal: takes && meta.metal,
+            chrome: takes && meta.metal && meta.chrome,
+            metal_live: takes,
+            chrome_live: takes && meta.metal,
+        }
     }
 }
 
@@ -973,5 +1016,97 @@ mod tests {
         update(&mut app, Message::PaintTouchChosen(crate::message::PaintTouch::Wash));
         assert_eq!(meta(&app, 0).blend, Blend::Wash, "the wash's touch did not suit the layer");
         assert_eq!(finish(&app, 0), (true, false), "a touch chosen took the hand's metal");
+    }
+
+    /// Every change to the layers that the file keeps marks the document
+    /// changed, so that it asks before it is closed; the layer chosen does
+    /// not, being where the brush goes and no edit (the review of pull
+    /// request 354; none of these did before, on `main` too).
+    #[test]
+    fn a_change_to_the_layers_marks_the_document() {
+        // A coat on the first layer, an empty one over it, chosen.
+        let made = || {
+            let mut app = self::app();
+            update(&mut app, Message::Painting(crate::message::PaintingMessage::Coated));
+            layers(&mut app, LayersMessage::Added);
+            app
+        };
+        let wash = crate::paint_index::index()
+            .iter()
+            .position(|paint| paint.kind == crate::paint_index::Kind::Wash)
+            .expect("a wash in the index");
+        let cases: Vec<(&str, Vec<Message>, Message)> = vec![
+            ("a blend", vec![], Message::Layers(LayersMessage::Blended(1, Blend::Multiply))),
+            ("an opacity", vec![], Message::Layers(LayersMessage::Opacity(1, 0.5))),
+            ("a name", vec![], Message::Layers(LayersMessage::Renamed(1, "Shade".into()))),
+            ("the eye", vec![], Message::Layers(LayersMessage::Shown(1))),
+            ("the lock", vec![], Message::Layers(LayersMessage::Locked(1))),
+            ("metal", vec![], Message::Layers(LayersMessage::Metal(1, true))),
+            (
+                "chrome",
+                vec![Message::Layers(LayersMessage::Metal(1, true))],
+                Message::Layers(LayersMessage::Chrome(1, true)),
+            ),
+            ("a layer added", vec![], Message::Layers(LayersMessage::Added)),
+            ("a layer duplicated", vec![], Message::Layers(LayersMessage::Duplicated(1))),
+            ("a layer raised", vec![], Message::Layers(LayersMessage::Raised(0))),
+            ("a layer lowered", vec![], Message::Layers(LayersMessage::Lowered(1))),
+            ("a merge down", vec![], Message::Layers(LayersMessage::MergedDown(1))),
+            ("a layer deleted", vec![], Message::Layers(LayersMessage::Deleted(1))),
+            ("a flatten", vec![], Message::Layers(LayersMessage::Flattened)),
+            (
+                "the layer a wash taken up makes",
+                vec![Message::Layers(LayersMessage::Chosen(0))],
+                Message::Rack(crate::message::RackMessage::Tried(wash)),
+            ),
+        ];
+        for (what, first, message) in cases {
+            let mut app = made();
+            for message in first {
+                update(&mut app, message);
+            }
+            app.unsaved = false;
+            let revision = app.history.revision();
+            update(&mut app, message);
+            assert_ne!(app.history.revision(), revision, "{what} changed nothing");
+            assert!(app.unsaved, "{what} did not mark the document changed");
+        }
+        let mut app = made();
+        app.unsaved = false;
+        layers(&mut app, LayersMessage::Chosen(0));
+        assert_eq!(app.doc.active_volume().layers().active(), 0);
+        assert!(!app.unsaved, "the layer chosen marked the document changed");
+    }
+
+    /// On a Varnish layer, which takes no metal, *Metal* and *Chrome* are
+    /// drawn unticked and greyed, whatever its flags, which are kept for
+    /// the blend it may be given again (the review of pull request 354:
+    /// a metal layer made Varnish showed two ticks that could not be
+    /// cleared). Elsewhere they show the flags, Chrome pressable with Metal.
+    #[test]
+    fn a_varnish_layer_shows_no_metal() {
+        let metal = LayerMeta { metal: true, chrome: true, ..meta(&self::app(), 0) };
+        assert_eq!(
+            MetalBoxes::of(&LayerMeta { blend: Blend::Varnish, ..metal.clone() }),
+            MetalBoxes { metal: false, chrome: false, metal_live: false, chrome_live: false }
+        );
+        assert_eq!(
+            MetalBoxes::of(&metal),
+            MetalBoxes { metal: true, chrome: true, metal_live: true, chrome_live: true }
+        );
+        assert_eq!(
+            MetalBoxes::of(&LayerMeta { metal: false, chrome: false, ..metal.clone() }),
+            MetalBoxes { metal: false, chrome: false, metal_live: true, chrome_live: false }
+        );
+
+        // By messages: a metal layer made Varnish keeps its flags under the
+        // boxes, and is metal again when it is made Normal.
+        let mut app = self::app();
+        layers(&mut app, LayersMessage::Metal(0, true));
+        layers(&mut app, LayersMessage::Blended(0, Blend::Varnish));
+        let boxes = MetalBoxes::of(&meta(&app, 0));
+        assert!(!boxes.metal && !boxes.metal_live, "a Varnish layer shows metal: {boxes:?}");
+        layers(&mut app, LayersMessage::Blended(0, Blend::Normal));
+        assert_eq!(finish(&app, 0), (true, false), "the metal was lost under the varnish");
     }
 }

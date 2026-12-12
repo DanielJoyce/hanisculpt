@@ -998,7 +998,7 @@ chosen in STROKE with the stamp, so no control is in two panels.
 | Workspace | Tool tab |
 |---|---|
 | Sculpt | the head row; SIZE, FALLOFF, EFFECT, TIP, STROKE, SYMMETRY, PATTERN; MASK while the mask is in hand; CUT while the cut is; WORKBENCH. With a shape to bake in as the brush: ADD, WORKBENCH. A shape held and then the mask or the cut taken up stays held, and the tab is the mask's or the cut's |
-| Paint | the head row; SIZE, FALLOFF, STROKE, SYMMETRY, PATTERN; MASK while the mask is in hand (since piece 4, PAINT IN HAND and TOUCH under the head row while the paint brush is in hand) |
+| Paint | the head row; SIZE, FALLOFF, STROKE, SYMMETRY, PATTERN; MASK while the mask is in hand (since piece 4, PAINT IN HAND under the head row, and TOUCH under it while the paint brush is in hand) |
 | Transform | ADD, REVOLVE, as before |
 | Print | none |
 
@@ -1282,7 +1282,7 @@ of the brush; what a layer is went to the Layers tab.
 
 | Workspace | Pick | Tool | Layers |
 |---|---|---|---|
-| Paint | RACK | the head row; PAINT IN HAND and TOUCH while the paint brush is in hand; SIZE, FALLOFF, STROKE, SYMMETRY, PATTERN; MASK while the mask is in hand | LAYERS, FILM, COATS, VARNISH (SOFT JOINS first while a chip asks for it) |
+| Paint | RACK | the head row; PAINT IN HAND; TOUCH while the paint brush is in hand; SIZE, FALLOFF, STROKE, SYMMETRY, PATTERN; MASK while the mask is in hand | LAYERS, FILM, COATS, VARNISH (SOFT JOINS first while a chip asks for it) |
 
 What moved where, from `main` before this piece:
 
@@ -1320,15 +1320,30 @@ Opacity; the menu the rack's swatches, the touch buttons and the sizes.
   layer, since a lock holds back strokes and not settings. *Chrome* is
   greyed while *Metal* is off, and *Metal* off takes *Chrome* with it, as
   a saved file keeps chrome only with metal. On a Varnish layer both are
-  greyed and refused: its finish is its strokes', and the flag does
-  nothing there. A paint taken up from the rack afterwards: onto an empty
+  unticked, greyed and refused: its finish is its strokes', and the flag
+  does nothing there. The flags stay under the boxes, so the layer given
+  another blend is metal again (`MetalBoxes::of`). A paint taken up from the rack afterwards: onto an empty
   layer that is not locked, its own metal (none for a plain paint) is
   written over what was ticked; onto a layer with paint, or a locked one,
   it makes a layer of its own over it and leaves the ticks be; with its
   blend and metal the layer's already, nothing changes. A touch or a way
   of painting chosen keeps the ticks. A decal's metal layer unticked by
-  hand is not the decal's metal layer any more: the next dab makes
-  another.
+  hand loses ", metallic" or ", chrome" from its name, in the same undo
+  entry, and is not the decal's metal layer any more: the next dab with
+  it chosen takes it as the decal's own and makes a metal layer over it.
+  Without the rename the list ended with two "Decal: Star, metallic",
+  one plain and one metal (the review of pull request 354). *Chrome*
+  unticked alone leaves the name be: the layer is still metal.
+- **PAINT IN HAND with the mask.** It is drawn with the mask in hand
+  too, since *Coat the body* keeps off what is masked; TOUCH is the
+  brush's alone. *Pick from model* is greyed there and its message
+  refused, a mask stroke never asking the eyedropper.
+- **A change to the layers marks the document.** Every edit of the
+  layers goes through `push_layers_entry`, coats and the layer a paint
+  taken up makes with them, and that sets `unsaved`. The layer chosen
+  does not: it is where the brush goes, as the body chosen is. The eye
+  and the lock do, being kept in the file. None did before, on `main`
+  too.
 - **What starts open.** PAINT IN HAND, TOUCH, LAYERS and FILM start
   open; COATS and VARNISH start shut.
 - **Nothing new is kept in a file.** The touch settings are the
@@ -1349,7 +1364,12 @@ the menu to what they drew; TOUCH to the chosen touch's settings; and
 the Layers tab to one *Apply*. `metal_and_chrome_are_set_by_hand_and_undo`,
 `metal_and_chrome_set_by_hand_are_kept_in_the_file` and
 `a_paint_taken_up_after_metal_is_set_by_hand` are the metal's, with
-`a_decal_metal_layer_turned_plain_by_hand_stays_plain` for a decal's.
+`a_decal_metal_layer_turned_plain_by_hand_stays_plain` for a decal's
+(the user's way since the review, the layer chosen first) and
+`a_varnish_layer_shows_no_metal` for what the row is given. From the
+review: `a_change_to_the_layers_marks_the_document` walks every edit of
+the layers and the layer chosen; `the_eyedropper_is_not_armed_with_the_mask_in_hand`;
+and the two recorder tests now fail when the recorder hears nothing.
 
 Not done: PATTERN is still on Paint's Tool tab, which the brief left
 for later. Not seen on a screen.
