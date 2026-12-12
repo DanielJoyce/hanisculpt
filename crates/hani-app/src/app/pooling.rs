@@ -10,9 +10,10 @@
 //! with how far it reaches round a recess beside it; a body made later (a
 //! split, a new body, a file opened) is given it on the next frame. It is
 //! a setting, `paint.conf`, kept when the slider is let go. FILM is the one
-//! place the three numbers here are drawn (issue 270, piece 4): they were
-//! in LAYERS, the pooling in the Wash and Contrast touches' settings too,
-//! and all three in Preferences under PAINT.
+//! place the three numbers here are drawn (issue 270, piece 4). Before
+//! that they were in LAYERS, the pooling in the Wash and Contrast touches'
+//! settings too, and all three in a PAINT block of Preferences, which
+//! piece 4 took out: Preferences has no PAINT since.
 //!
 //! *Pooling reach* is, since the rolling ball (`hani_core::paint::ball`),
 //! the radius of the ball films pool under, in millimetres. It was a scale
@@ -145,8 +146,9 @@ impl Hani {
 
     /// FILM, on Paint's Layers tab after LAYERS (issue 270, piece 4):
     /// Pooling, Pooling reach and Sparkle, and the one place they are
-    /// drawn. They were in LAYERS, the first two in the Wash and Contrast
-    /// touches' settings as well, and all three in Preferences under PAINT.
+    /// drawn. Before piece 4 they were in LAYERS, the first two in the Wash
+    /// and Contrast touches' settings as well, and all three in a PAINT
+    /// block of Preferences, which Preferences no longer has.
     pub(super) fn film_block(&self) -> super::folds::Panel<'_> {
         self.section(crate::message::PanelSection::Film, || {
             iced::widget::column![self.pooling_numbers(), self.sparkle_number()]

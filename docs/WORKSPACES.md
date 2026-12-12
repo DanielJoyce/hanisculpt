@@ -161,6 +161,20 @@ out there is in `app/in_browser.rs`, one function, and in
 | `slicer.conf` | the slicer's presets folder | *Presets* | SLICER AND PRINTER, Print's Export tab |
 | `filaments.conf` | the filament slots | a name, a colour and a material a slot | FILAMENTS, Print's Export tab |
 | `spacemouse.conf` | the SpaceMouse's settings | SPACEMOUSE's controls | SPACEMOUSE, Preferences |
+| `keys.conf` | the brush on each number key | a palette tile right-clicked, then a key | the palette, Sculpt's Brushes tab and Transform's Parts tab |
+| `lighting.conf` | the lights, the global light and the unpainted material | LIGHTING's controls, *Reset* | LIGHTING, the Scene tab; View, Lighting opens it |
+| `rack.conf` | which rack is in hand | the rack's choice | RACK, Paint's Paints tab |
+| `decal-slots.conf` | the colours given to the slots of the decals that come with the application | a slot's swatch, *Reset* | TOUCH with the Decal touch chosen, Paint's Tool tab |
+| `recent` | the files opened lately | *Clear recent files* | the File menu |
+
+That is every file the application writes to the settings directory.
+What it writes to the data directory is the user's own work, each made
+and unmade where it is used: the brushes (`brushes/`, the brush studio's
+save and remove), the racks (`racks/`, RACK's *New rack*, *Delete rack*
+and its name), the pictures and maps taken in (`library/`) and the decals
+taken in (`decals/`, with their slots beside them). The state directory
+holds what the application keeps for itself (the autosave, the update's
+record, a crash report), which is no setting.
 
 The pen's *Pressure*, *Curve* and *Tilt steers stroke* are not kept: they
 last until the application closes. Nor is which panels are open, in the
@@ -1591,7 +1605,11 @@ head of this document, "Where everything is now", were made for it.
   have no device to read; THIS APPLICATION, whose three settings are not
   kept in a browser or are read only at the next start, and whose update
   check is inert there; SLICER AND PRINTER, which a page cannot reach;
-  and FILAMENTS' *Sync filaments from printer*, for the same reason. The
+  and FILAMENTS' *Sync filaments from printer*, for the same reason. Nor
+  are the same controls where they are drawn off Preferences and Print:
+  the welcome screen's two ticks, the Help menu's *Check for updates* and
+  the File menu's *Open in OrcaSlicer* and *Check the printer*, which
+  were left out by a `cfg` and are now by the same function. The
   slots stay, as they go into the 3MF a browser downloads. A panel with
   nothing drawn is not drawn, so a browser's Preferences is INTERFACE
   SIZE alone.
@@ -1608,6 +1626,9 @@ by the tips drawn on every tab of every workspace),
 `a_pen_button_with_its_panel_shut_does_nothing_and_sets_no_clock`; in
 `app/redraw_tests.rs`, `a_shut_pen_panel_asks_no_frames_for_the_readout`
 and `a_lit_row_of_a_shut_spacemouse_panel_sets_no_clock`;
+`the_welcome_screen_and_the_menus_draw_nothing_inert_in_the_browser` (both
+ways, by the tips drawn; a menu item's tip, `ui::side_tip`, is counted
+now as `ui::tip`'s is);
 `the_browser_draws_only_what_does_something_there` in `app/in_browser.rs`;
 `no_printer_says_where_it_is_set` in `app/kept_settings.rs` (by the status
 line after each of the two messages). The folds
@@ -1616,7 +1637,4 @@ test holds Print's Export tab to its five panels, and
 dock's.
 
 Not done: CHECK holds only the overhangs, which is all the application
-checks; a new check was not in the brief. The Help menu's *Check for
-updates* tick and the welcome screen's two ticks are still drawn in a
-browser, where they do nothing ([`WEB.md`](WEB.md)). Not seen on a
-screen.
+checks; a new check was not in the brief. Not seen on a screen.

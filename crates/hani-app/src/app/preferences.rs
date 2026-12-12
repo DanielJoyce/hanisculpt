@@ -25,6 +25,14 @@ use super::in_browser::{BROWSER, Control, drawn};
 use crate::message::Message;
 use crate::theme;
 
+/// The update tick's tip, wherever it is drawn: here, the welcome screen
+/// and the Help menu, which are one setting.
+pub(super) const UPDATES_TIP: &str =
+    "Ask whether there is a newer build each time the application starts";
+
+/// The welcome tick's tip, here and on the welcome screen.
+pub(super) const WELCOME_TIP: &str = "Show the welcome screen each time the application starts";
+
 /// One of Preferences' panels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreferencesPanel {
@@ -196,6 +204,12 @@ impl Hani {
     /// THIS APPLICATION: the update check, and a build skipped; the welcome
     /// screen; the worker threads. Each only where it does something
     /// (`app/in_browser.rs`).
+    ///
+    /// While none of the three is drawn in a browser, [`PreferencesPanel::listed`]
+    /// leaves the whole panel out there and the checks below decide nothing.
+    /// They are kept so that the day one of the three works in a browser
+    /// (the worker threads, say), the panel is listed for it and the other
+    /// two still stay out.
     fn this_application(&self, browser: bool) -> Element<'_, Message> {
         let mut block = column![].spacing(theme::S2);
         if drawn(Control::CheckForUpdates, browser) {
@@ -204,7 +218,7 @@ impl Hani {
                     .label("Check for updates")
                     .on_toggle(Message::UpdateCheckSet)
                     .text_size(theme::LABEL_SIZE),
-                "Ask whether there is a newer build each time the application starts",
+                UPDATES_TIP,
             ));
             // See `app/kept_settings.rs`.
             if let Some(skipped) = self.skipped_build_row() {
@@ -217,7 +231,7 @@ impl Hani {
                     .label("Welcome screen on startup")
                     .on_toggle(Message::WelcomeOnStartupSet)
                     .text_size(theme::LABEL_SIZE),
-                "Show the welcome screen each time the application starts",
+                WELCOME_TIP,
             ));
         }
         if drawn(Control::WorkerThreads, browser) {

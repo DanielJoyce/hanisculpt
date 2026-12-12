@@ -41,8 +41,10 @@ before it, see the
   pen's, the tablet's and the SpaceMouse's buttons are not kept up
   while their panel is shut.
 - In a browser, a control that would do nothing there is not drawn:
-  Preferences is INTERFACE SIZE alone, and Print has no SLICER AND
-  PRINTER and no *Sync filaments from printer*.
+  Preferences is INTERFACE SIZE alone; Print has no SLICER AND
+  PRINTER and no *Sync filaments from printer*; the welcome screen has
+  no *Show this screen on startup* or *Check for updates*, nor the Help
+  menu its *Check for updates*.
 - With no printer set, *Check the printer* and *Sync filaments from
   printer* say that the Host is in SLICER AND PRINTER, not which file
   to edit.

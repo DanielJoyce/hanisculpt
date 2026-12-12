@@ -230,7 +230,7 @@ pub fn segmented_greyed<'a, T: Copy + PartialEq + 'a, W: text::IntoFragment<'a> 
 
 #[cfg(test)]
 thread_local! {
-    /// What every [`tip`] made on this thread says, in order, for the tests
+    /// What every [`tip`] and [`side_tip`] made on this thread says, in order, for the tests
     /// that say where a control is drawn. Only in a test build.
     pub(crate) static DRAWN_TIPS: std::cell::RefCell<Vec<String>> =
         const { std::cell::RefCell::new(Vec::new()) };
@@ -718,6 +718,9 @@ pub fn side_tip<'a>(
     content: impl Into<Element<'a, Message>>,
     name: impl text::IntoFragment<'a>,
 ) -> Element<'a, Message> {
+    let name = name.into_fragment();
+    #[cfg(test)]
+    DRAWN_TIPS.with(|tips| tips.borrow_mut().push(name.to_string()));
     tooltip(
         content,
         container(text(name).size(theme::LABEL_SIZE).color(theme::TEXT))

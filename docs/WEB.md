@@ -82,11 +82,11 @@ for each, and a desktop test asks it both ways (issue 270, piece 5).
 |---|---|
 | Preferences' PEN and TABLET BUTTONS | the pen is read from the compositor or the operating system, which the browser build does not reach, and a pointer brings no pressure, tilt or button |
 | Preferences' SPACEMOUSE | the same: the browser build has no reader for it |
-| *Check for updates* and *Offer it again* | the updater is inert there, as above |
-| *Welcome screen on startup* | no setting is kept, and it is read only at startup |
+| *Check for updates* and *Offer it again*, in Preferences, the Help menu and on the welcome screen | the updater is inert there, as above |
+| *Welcome screen on startup*, and the welcome screen's *Show this screen on startup* | no setting is kept, and it is read only at startup |
 | *Worker threads* and *Measure* | one core, and the count is read only at the next start |
 | THIS APPLICATION | the three above are all it holds |
-| Print's SLICER AND PRINTER | no socket to ask the printer, no slicer to open, nothing kept |
+| Print's SLICER AND PRINTER, and the File menu's *Open in OrcaSlicer* and *Check the printer* | no socket to ask the printer, no slicer to open, nothing kept |
 | FILAMENTS' *Sync filaments from printer* | no socket |
 
 Drawn: Preferences' INTERFACE SIZE, which lasts the visit, so a
@@ -243,7 +243,4 @@ code on that target only; natively every item in them is used.
   column of them can shift by a pixel.
 - **Lines on the surface have no depth bias** in a browser (see above), so a
   ring lying exactly on the surface may break into dashes.
-- *Check for updates* is not in a browser's Preferences, but the Help
-  menu's tick and the welcome screen's, with its *Show this screen on
-  startup*, are still drawn there, and do nothing.
 - **Not tried on a real graphics card**, nor in Firefox or Safari.

@@ -192,6 +192,45 @@ fn the_printer_and_the_slicer_are_on_the_export_tab_once() {
     assert_eq!(count(&browser, sync), 0, "Sync filaments from printer in the browser");
 }
 
+/// The two ticks off Preferences, the welcome screen's and the Help menu's,
+/// and the File menu's slicer and printer, are drawn on the desktop and not
+/// in the browser, where they do nothing (`app/in_browser.rs`).
+#[test]
+fn the_welcome_screen_and_the_menus_draw_nothing_inert_in_the_browser() {
+    use crate::message::TopMenu;
+    let app = app();
+    let file = ["Export the bodies and open them in OrcaSlicer", CHECK_THE_PRINTER_ITEM];
+    for (browser, wanted) in [(false, 1), (true, 0)] {
+        let welcome = tips_of(|| app.welcome_card_in(browser));
+        assert_eq!(count(&welcome, WELCOME_TIP), wanted, "welcome's own tick, browser {browser}");
+        assert_eq!(
+            count(&welcome, UPDATES_TIP),
+            wanted,
+            "welcome's update tick, browser {browser}"
+        );
+        assert!(
+            welcome.iter().any(|tip| tip.starts_with("To the sculpt")),
+            "Close is on the welcome screen, browser {browser}"
+        );
+        let help = tips_of(|| app.top_menu_panel_in(TopMenu::Help, browser));
+        assert_eq!(count(&help, UPDATES_TIP), wanted, "Help's update tick, browser {browser}");
+        assert_eq!(count(&help, "Every key and what it does"), 1, "Help itself, browser {browser}");
+        let menu = tips_of(|| app.top_menu_panel_in(TopMenu::File, browser));
+        for item in file {
+            assert_eq!(count(&menu, item), wanted, "File's {item:?}, browser {browser}");
+        }
+        assert_eq!(
+            count(&menu, "Write the sculpt to its file"),
+            1,
+            "File's Save, browser {browser}"
+        );
+    }
+}
+
+/// The File menu's *Check the printer*, by its tip.
+const CHECK_THE_PRINTER_ITEM: &str =
+    "Ask the printer set in Print's SLICER AND PRINTER whether it answers";
+
 /// CHECK holds the overhang view's setting and FILES does not: with FILES
 /// shut it is drawn, and with CHECK shut it is not.
 #[test]
@@ -226,20 +265,22 @@ fn check_and_the_printer_start_open_and_the_filaments_shut() {
 
 /// A host and a port typed and not entered are still in their fields
 /// after a change of tab and of workspace, and are not written: Enter
-/// writes them, as it did in Preferences.
+/// writes them, as it did in Preferences. A write says so on the status
+/// line ("printer set to ..."), which is what is read here: in a test
+/// build the kept settings are not read back from the file.
 #[test]
 fn a_host_typed_and_not_entered_is_kept_through_tabs_and_workspaces() {
     let mut app = app();
     update(&mut app, Message::WorkspaceChosen(Workspace::Print));
-    let kept = (app.kept.host.clone(), app.kept.port.clone());
     update(&mut app, Message::Kept(crate::app::KeptMessage::Host("printer.local".into())));
     update(&mut app, Message::Kept(crate::app::KeptMessage::Port("7126".into())));
+    assert!(!app.status.contains("printer"), "written unentered: {}", app.status);
     update(&mut app, Message::DockTabChosen(DockTab::Model));
     update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
     update(&mut app, Message::WorkspaceChosen(Workspace::Print));
     update(&mut app, Message::DockTabChosen(DockTab::Pick));
     assert_eq!((app.kept.host.as_str(), app.kept.port.as_str()), ("printer.local", "7126"));
-    assert_eq!(super::super::kept_settings::KeptSettings::read().host, kept.0, "written unentered");
+    assert!(!app.status.contains("printer"), "written unentered: {}", app.status);
 }
 
 /// A button of the pen pressed with Preferences up and TABLET BUTTONS

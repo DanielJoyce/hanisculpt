@@ -28,14 +28,17 @@ pub(super) enum Control {
     SpaceMouse,
     /// INTERFACE SIZE, all of it.
     InterfaceSize,
-    /// *Check for updates*, and *Offer it again* while a build is skipped.
+    /// *Check for updates*, and *Offer it again* while a build is skipped;
+    /// the same tick on the welcome screen and in the Help menu.
     CheckForUpdates,
-    /// *Welcome screen on startup*.
+    /// *Welcome screen on startup*, and the welcome screen's own *Show this
+    /// screen on startup*.
     WelcomeOnStartup,
     /// *Worker threads* and *Measure*.
     WorkerThreads,
     /// SLICER AND PRINTER: *Host*, *Port*, *Presets*, *Check the printer*
-    /// and *Open in OrcaSlicer*, with the File menu's two items.
+    /// and *Open in OrcaSlicer*, with the File menu's two of the same names
+    /// (`Hani::top_menu_panel_in`).
     SlicerAndPrinter,
     /// FILAMENTS' *Sync filaments from printer*.
     SyncFilaments,
