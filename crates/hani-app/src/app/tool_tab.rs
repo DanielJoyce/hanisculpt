@@ -32,6 +32,12 @@
 //!
 //! Beside them, while the tool is in hand:
 //!
+//! - **PAINT IN HAND** and **TOUCH** (Paint, issue 270, piece 4), first
+//!   under the head row: the ways of painting, the colour in hand, *flat
+//!   colour, no light* and *Coat the body*, with the brush and with the
+//!   mask, since a coat honours the mask; then, with the brush alone, the
+//!   touch buttons and the chosen touch's settings. The paint's Opacity is
+//!   SIZE's alone. See `app/painting.rs` and `app/paints.rs`.
 //! - **MASK** (Sculpt and Paint): the Space card's mask controls, built by
 //!   the card's own function (`Hani::mask_controls`), less *Show mask*,
 //!   whose home in the dock is DISPLAY on the Scene tab.
@@ -101,7 +107,17 @@ impl Hani {
             }
             Workspace::Paint => {
                 blocks.extend(self.head_row());
-                let mut panels = self.brush_panels();
+                // PAINT IN HAND first (issue 270, piece 4), with the mask in
+                // hand too: *Coat the body* honours the mask, so a mask
+                // drawn and then a coat is one way of working (the review
+                // of pull request 354). TOUCH is the brush's alone, as the
+                // head row is. See `app/painting.rs` and `app/paints.rs`.
+                let mut panels =
+                    vec![self.section(PanelSection::PaintInHand, || self.paint_in_hand())];
+                if self.tool != Tool::Mask {
+                    panels.push(self.touch_block());
+                }
+                panels.extend(self.brush_panels());
                 panels.extend([
                     self.section(PanelSection::Stroke, || self.stroke_panel()),
                     // See `app/radial.rs`.

@@ -247,6 +247,18 @@ fn keep_in(
     }
 }
 
+/// The name a decal's metal layer takes when its metal is taken off by
+/// hand (LAYERS' *Metal*): its name less ", metallic" or ", chrome", which
+/// would say what it no longer is. Without it the next dab, on that layer
+/// chosen, made a second "Decal: ..., metallic" over it, one plain and
+/// one metal (the review of pull request 354). `None` for any other name.
+pub(super) fn unmetalled(name: &str) -> Option<String> {
+    if !name.starts_with("Decal") {
+        return None;
+    }
+    name.strip_suffix(", metallic").or_else(|| name.strip_suffix(", chrome")).map(str::to_owned)
+}
+
 /// A swatch's look: the colour flat, or with a sheen across it for metal,
 /// brighter for chrome.
 fn swatch_style(paint: SlotPaint) -> impl Fn(&iced::Theme) -> container::Style {
@@ -687,6 +699,56 @@ mod through_the_application {
         update(&mut app, Message::Redo);
         dab(&mut app);
         assert_eq!(app.doc.active_volume().layers().len(), 3, "a second dab made more layers");
+    }
+
+    /// A decal's metal layer turned plain by hand, the user's way: chosen in
+    /// LAYERS, which sends *Metal* for the active layer only, and Metal
+    /// unticked (issue 270, piece 4). Its name loses ", metallic", so that
+    /// the list says what each layer is; the next dab, on it, takes it as
+    /// the decal's own and lays its metal on a new metal layer over it. The
+    /// undo gives the name back with the metal. Before the review of pull
+    /// request 354 the list ended with two "Decal: Star, metallic", one
+    /// plain and one metal.
+    #[test]
+    fn a_decal_metal_layer_turned_plain_by_hand_stays_plain() {
+        use crate::message::LayersMessage;
+        let mut app = app();
+        let gold = crate::paint_index::index()
+            .iter()
+            .position(|paint| paint.kind == crate::paint_index::Kind::Metallic)
+            .expect("a metallic paint in the index");
+        update(&mut app, Message::Rack(RackMessage::Tried(gold)));
+        update(&mut app, Message::Decal(DecalMessage::SlotGiven(0)));
+        dab(&mut app);
+        let layers = |app: &Hani| -> Vec<(String, bool)> {
+            let metas = app.doc.active_volume().layers().metas();
+            metas.into_iter().map(|meta| (meta.name, meta.metal)).collect()
+        };
+        let named = |list: &[(&str, bool)]| -> Vec<(String, bool)> {
+            list.iter().map(|(name, metal)| (name.to_string(), *metal)).collect()
+        };
+        assert_eq!(
+            layers(&app),
+            named(&[("Paint", false), ("Decal: Star", false), ("Decal: Star, metallic", true)])
+        );
+
+        update(&mut app, Message::Layers(LayersMessage::Chosen(2)));
+        update(&mut app, Message::Layers(LayersMessage::Metal(2, false)));
+        assert_eq!(layers(&app)[2], ("Decal: Star".to_string(), false));
+        update(&mut app, Message::Undo);
+        assert_eq!(layers(&app)[2], ("Decal: Star, metallic".to_string(), true));
+        update(&mut app, Message::Redo);
+
+        dab(&mut app);
+        assert_eq!(
+            layers(&app),
+            named(&[
+                ("Paint", false),
+                ("Decal: Star", false),
+                ("Decal: Star", false),
+                ("Decal: Star, metallic", true),
+            ])
+        );
     }
 
     /// A slot given chrome lays chrome, on a chrome layer, and a slot given

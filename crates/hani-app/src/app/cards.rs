@@ -102,10 +102,9 @@ impl Hani {
             // See `app/ui_scale.rs`.
             heading("INTERFACE SIZE"),
             self.scale_block(),
-            // See `app/pooling.rs`.
-            heading("PAINT"),
-            self.pooling_numbers(),
-            self.sparkle_number(),
+            // Pooling, Pooling reach and Sparkle, which were under PAINT
+            // here, are FILM's on Paint's Layers tab (issue 270, piece 4):
+            // see `app/pooling.rs`.
             // See `app/kept_settings.rs`.
             self.kept_settings_block(),
         ]

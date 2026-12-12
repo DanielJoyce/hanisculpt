@@ -838,7 +838,7 @@ Library; CHECK, SLICER AND PRINTER and FILAMENTS are not Print's Library
 panels (the overhang check is in FILES, beside the formats, and FILAMENT
 is in the Inspector); SOFT JOINS folds, which the proposal does not name.
 Piece 2 has since put REVOLVE on the Tool tab and FILAMENT last on
-Print's Export tab.
+Print's Export tab, and piece 4 PAINT IN HAND on Paint's Tool tab.
 
 The three sections that were never drawn, BRUSHES, HISTORY and EXPORT,
 are gone with their titles and tips.
@@ -873,7 +873,10 @@ buttons on its heading.
 
 (As piece 2 left it. Piece 3a split BRUSH and moved WORKBENCH to the
 Tool tab: see "The Tool tab in Sculpt and Paint" below. Piece 3c moved
-PARTING KEYS to Transform's Tool tab as PARTING KEY: see "Part" below.)
+PARTING KEYS to Transform's Tool tab as PARTING KEY: see "Part" below.
+Piece 4 moved PAINT IN HAND to Paint's Tool tab with TOUCH, and made
+Paint's Layers tab LAYERS, FILM, COATS, VARNISH: see "Paint's tabs"
+below.)
 
 SOFT JOINS stands first on the Model tab (Layers in Paint) while a
 folder's chip has asked for it.
@@ -995,7 +998,7 @@ chosen in STROKE with the stamp, so no control is in two panels.
 | Workspace | Tool tab |
 |---|---|
 | Sculpt | the head row; SIZE, FALLOFF, EFFECT, TIP, STROKE, SYMMETRY, PATTERN; MASK while the mask is in hand; CUT while the cut is; WORKBENCH. With a shape to bake in as the brush: ADD, WORKBENCH. A shape held and then the mask or the cut taken up stays held, and the tab is the mask's or the cut's |
-| Paint | the head row; SIZE, FALLOFF, STROKE, SYMMETRY, PATTERN; MASK while the mask is in hand |
+| Paint | the head row; SIZE, FALLOFF, STROKE, SYMMETRY, PATTERN; MASK while the mask is in hand (since piece 4, PAINT IN HAND under the head row, and TOUCH under it while the paint brush is in hand) |
 | Transform | ADD, REVOLVE, as before |
 | Print | none |
 
@@ -1268,3 +1271,105 @@ and `print_s_drag_turns_the_view_and_changes_nothing` are Print's;
 `part_s_panels_come_and_go_with_part` are Part's; the parting tests of
 `cut_tests` take Part up in Transform where they took the cut up in Print
 with Alt held.
+
+## Paint's tabs (2026-12-11, issue 270, piece 4)
+
+`app/painting.rs` (`Hani::paint_in_hand`), `app/paints.rs`
+(`Hani::touch_block`), `app/pooling.rs` (`Hani::film_block`),
+`app/coats.rs` (`Hani::varnish_block`), and the metal and chrome in
+`app/layers.rs`. What the brush lays went to the Tool tab, with the rest
+of the brush; what a layer is went to the Layers tab.
+
+| Workspace | Pick | Tool | Layers |
+|---|---|---|---|
+| Paint | RACK | the head row; PAINT IN HAND; TOUCH while the paint brush is in hand; SIZE, FALLOFF, STROKE, SYMMETRY, PATTERN; MASK while the mask is in hand | LAYERS, FILM, COATS, VARNISH (SOFT JOINS first while a chip asks for it) |
+
+What moved where, from `main` before this piece:
+
+| Was | Message | Draft key | Is |
+|---|---|---|---|
+| PAINT IN HAND (Pick tab): *Paint*, *Glaze*, *Erase* | `PaintingMessage::Mode` | none | PAINT IN HAND, Tool tab |
+| PAINT IN HAND: the swatch, its readout, *Pick from model* | `DesignerMessage::New`, `PaintingMessage::PickArmed` | none | PAINT IN HAND |
+| PAINT IN HAND: *flat colour, no light* | `FlatPaintToggled` | none | PAINT IN HAND |
+| PAINT IN HAND: *Coat the body* | `PaintingMessage::Coated` | none | PAINT IN HAND |
+| PAINT IN HAND: the touch buttons | `PaintTouchChosen` | none | TOUCH, Tool tab |
+| PAINT IN HAND: the chosen touch's settings | `PaintTouchChanged`, the airbrush's and the decal's own | `paints.*`, the airbrush's and the decal's | TOUCH |
+| PAINT IN HAND: Opacity | `PaintingMessage::Opacity` | `paint.opacity` | SIZE alone, which drew it already |
+| The Wash and Contrast touches' Pooling and Pooling reach | `PaintingMessage::Pooling`, `PoolingReach` | `paint.pooling`, `paint.pooling_reach` | FILM alone; the two touches have no settings |
+| LAYERS: Pooling, Pooling reach, Sparkle | the same, and `PaintingMessage::Sparkle` | the same, and `paint.sparkle` | FILM, Layers tab |
+| Preferences: the PAINT heading, Pooling, Pooling reach, Sparkle | the same | the same | FILM; the heading is gone |
+| COATS: *Varnish*, *Apply*, *Matte*, *Satin*, *Gloss* | `CoatsMessage::VarnishCoat`, `CoatsMessage::Varnish` | none | VARNISH, Layers tab |
+| none | `LayersMessage::Metal`, `LayersMessage::Chrome` | none | LAYERS: *Metal* and *Chrome* (new) |
+
+The Space card and the PAINTS menu at the pointer draw what they drew:
+the card the ways of painting, the touch buttons, the colour in hand and
+Opacity; the menu the rack's swatches, the touch buttons and the sizes.
+
+- **No number twice on a tab.** PAINT IN HAND's Opacity and SIZE's are
+  one draft key; on one tab they would type into each other (issue 348),
+  so PAINT IN HAND has none. Pooling and Pooling reach were drawn in
+  LAYERS and in a Wash's or a Contrast's TOUCH under one key; they are
+  FILM's alone, and the functions that draw them are private to
+  `app/pooling.rs`, so nothing else can draw them.
+- **VARNISH reads nothing of COATS.** Its finish is the varnish in
+  hand's (`Coats::varnish`), and its *Apply* coats with it; COATS' light
+  is the zenithal's and the spongechop's alone.
+- **Metal and chrome.** *Metal* and *Chrome* under the chosen layer's
+  opacity set its flags the way its blend and opacity are set: one undo
+  entry each, the bricks put together again, and no refusal on a locked
+  layer, since a lock holds back strokes and not settings. *Chrome* is
+  greyed while *Metal* is off, and *Metal* off takes *Chrome* with it, as
+  a saved file keeps chrome only with metal. On a Varnish layer both are
+  unticked, greyed and refused: its finish is its strokes', and the flag
+  does nothing there. The flags stay under the boxes, so the layer given
+  another blend is metal again (`MetalBoxes::of`). A paint taken up from the rack afterwards: onto an empty
+  layer that is not locked, its own metal (none for a plain paint) is
+  written over what was ticked; onto a layer with paint, or a locked one,
+  it makes a layer of its own over it and leaves the ticks be; with its
+  blend and metal the layer's already, nothing changes. A touch or a way
+  of painting chosen keeps the ticks. A decal's metal layer unticked by
+  hand loses ", metallic" or ", chrome" from its name, in the same undo
+  entry, and is not the decal's metal layer any more: the next dab with
+  it chosen takes it as the decal's own and makes a metal layer over it.
+  Without the rename the list ended with two "Decal: Star, metallic",
+  one plain and one metal (the review of pull request 354). *Chrome*
+  unticked alone leaves the name be: the layer is still metal.
+- **PAINT IN HAND with the mask.** It is drawn with the mask in hand
+  too, since *Coat the body* keeps off what is masked; TOUCH is the
+  brush's alone. *Pick from model* is greyed there and its message
+  refused, a mask stroke never asking the eyedropper.
+- **A change to the layers marks the document.** Every edit of the
+  layers goes through `push_layers_entry`, coats and the layer a paint
+  taken up makes with them, and that sets `unsaved`. The layer chosen
+  does not: it is where the brush goes, as the body chosen is. The eye
+  and the lock do, being kept in the file. None did before, on `main`
+  too.
+- **What starts open.** PAINT IN HAND, TOUCH, LAYERS and FILM start
+  open; COATS and VARNISH start shut.
+- **Nothing new is kept in a file.** The touch settings are the
+  session's, as they were. Pooling, Pooling reach and Sparkle are kept in
+  `paint.conf` as before, and FILM is their control. A layer's metal and
+  chrome are kept in the document, as they were.
+- **The engine's own numbers are not offered.** How thick each film lies
+  on a flat, in a crease and on an edge, and how much it hides, are
+  constants of `hani_core::paint::layers` (`Film::GLAZE`, `Film::WASH`,
+  `Film::CONTRAST`), and stay so.
+
+Tests: `paint_tabs_tests` records the draft key of every number made and
+the words of every tip (in a test build only), and holds Paint's tabs to
+no number twice for every way of painting, every touch and the mask;
+Pooling, Pooling reach and Sparkle to FILM alone in every workspace and
+tab, Preferences, the Space card and the PAINTS menu; the Space card and
+the menu to what they drew; TOUCH to the chosen touch's settings; and
+the Layers tab to one *Apply*. `metal_and_chrome_are_set_by_hand_and_undo`,
+`metal_and_chrome_set_by_hand_are_kept_in_the_file` and
+`a_paint_taken_up_after_metal_is_set_by_hand` are the metal's, with
+`a_decal_metal_layer_turned_plain_by_hand_stays_plain` for a decal's
+(the user's way since the review, the layer chosen first) and
+`a_varnish_layer_shows_no_metal` for what the row is given. From the
+review: `a_change_to_the_layers_marks_the_document` walks every edit of
+the layers and the layer chosen; `the_eyedropper_is_not_armed_with_the_mask_in_hand`;
+and the two recorder tests now fail when the recorder hears nothing.
+
+Not done: PATTERN is still on Paint's Tool tab, which the brief left
+for later. Not seen on a screen.

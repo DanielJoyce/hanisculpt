@@ -92,7 +92,9 @@ fn expected(now: Workspace, tab: DockTab, joins: bool) -> Vec<PanelSection> {
         DockTab::Pick => match now {
             Workspace::Sculpt => vec![SculptBrushes, LinesAndStamps, AddBakedIn, Yours],
             Workspace::Transform => vec![ShapesAndCables, Yours, BodyCopies, Maps, Revolve],
-            Workspace::Paint => vec![Rack, PaintInHand],
+            // RACK and PAINT IN HAND until issue 270, piece 4, which took
+            // PAINT IN HAND to the Tool tab: the Pick tab is the rack.
+            Workspace::Paint => vec![Rack],
             // PARTING KEYS was between WITH THE PAINT and FILAMENT until
             // issue 270, piece 3c: it is PARTING KEY on Transform's Tool tab
             // while Part is in hand now (`every_thing_in_hand`).
@@ -103,7 +105,11 @@ fn expected(now: Workspace, tab: DockTab, joins: bool) -> Vec<PanelSection> {
                 vec![Size, Falloff, Effect, Tip, Stroke, Symmetry, Pattern, Workbench]
             }
             Workspace::Transform => vec![Place, Models, Symmetry],
-            Workspace::Paint => vec![Size, Falloff, Stroke, Symmetry, Pattern],
+            // PAINT IN HAND and TOUCH first since issue 270, piece 4: the
+            // paint brush is what is in hand here.
+            Workspace::Paint => {
+                vec![PaintInHand, Touch, Size, Falloff, Stroke, Symmetry, Pattern]
+            }
             Workspace::Print => panic!("Print has no Tool tab"),
         },
         DockTab::Model => {
@@ -115,7 +121,10 @@ fn expected(now: Workspace, tab: DockTab, joins: bool) -> Vec<PanelSection> {
                 Workspace::Transform => {
                     vec![Structure, Combine, Reshape, HollowAndExtract, Resolution, SizeAndFacing]
                 }
-                Workspace::Paint => vec![Layers, Coats],
+                // LAYERS and COATS until issue 270, piece 4, which made
+                // FILM out of LAYERS and VARNISH out of COATS, each after
+                // the one it came from.
+                Workspace::Paint => vec![Layers, Film, Coats, Varnish],
                 Workspace::Print => {
                     vec![Structure, Combine, HollowAndExtract, Resolution, SizeAndFacing]
                 }
@@ -246,6 +255,8 @@ fn every_block_of_the_dock_folds_in_every_workspace_and_tab() {
     assert_eq!(model, expected(Workspace::Sculpt, DockTab::Model, false));
     for now in Workspace::ALL {
         assert!(!PanelSection::Coats.open_by_default(now), "COATS starts shut");
+        // VARNISH, out of COATS, starts shut as it did (issue 270, piece 4).
+        assert!(!PanelSection::Varnish.open_by_default(now), "VARNISH starts shut");
     }
     // MASK and CUT, drawn with the mask and the cut in hand.
     for (_, _, messages, _, _) in every_thing_in_hand() {
@@ -392,14 +403,20 @@ fn every_thing_in_hand() -> Vec<(&'static str, Workspace, Vec<Message>, Vec<Pane
             "the paint brush",
             Workspace::Paint,
             vec![Message::WorkspaceChosen(Workspace::Paint)],
-            vec![Size, Falloff, Stroke, Symmetry, Pattern, Bodies],
+            // PAINT IN HAND, from the Pick tab, and TOUCH, out of it, first
+            // since issue 270, piece 4, under the head row (the one loose
+            // block).
+            vec![PaintInHand, Touch, Size, Falloff, Stroke, Symmetry, Pattern, Bodies],
             1,
         ),
         (
             "the mask in Paint",
             Workspace::Paint,
             vec![Message::WorkspaceChosen(Workspace::Paint), Message::RailChosen(Rail::Mask)],
-            vec![Size, Falloff, Stroke, Symmetry, Pattern, Mask, Bodies],
+            // PAINT IN HAND, whose *Coat the body* honours the mask (the
+            // review of pull request 354), and not TOUCH, which goes with
+            // the paint brush as the head row does.
+            vec![PaintInHand, Size, Falloff, Stroke, Symmetry, Pattern, Mask, Bodies],
             0,
         ),
         // Transform (issue 270, piece 3b): PLACE and MODELS while a part

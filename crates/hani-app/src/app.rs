@@ -4254,6 +4254,8 @@ mod import_tests;
 #[cfg(test)]
 mod join_tests;
 #[cfg(test)]
+mod paint_tabs_tests;
+#[cfg(test)]
 mod places_tests;
 #[cfg(test)]
 mod preview_pictures;

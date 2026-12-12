@@ -345,8 +345,12 @@ pub(super) fn section_tip(which: PanelSection) -> &'static str {
         PanelSection::SizeAndFacing => "How big the model prints, and which way it faces",
         PanelSection::UnpaintedMaterial => "What a body with no paint on it is made of",
         PanelSection::Display => "What the view draws: paint, creases, overhangs, the mask",
-        PanelSection::Layers => "The paint layers: where a stroke goes, and how each blends",
-        PanelSection::Coats => "Whole coats in one press: base coat, zenithal, sponging, varnish",
+        PanelSection::Layers => {
+            "The paint layers: where a stroke goes, how each blends, and its metal"
+        }
+        PanelSection::Film => "How films pool in recesses, and how big metal flakes are",
+        PanelSection::Coats => "Whole coats in one press: base coat, zenithal, sponging",
+        PanelSection::Varnish => "A varnish over the whole body, and the finish it lays",
         PanelSection::Joins => "How softly each row of the folder joins the rows above it",
         PanelSection::SculptBrushes => "The brushes that push, pull and smooth the surface",
         PanelSection::LinesAndStamps => "Brushes that draw a line or press a stamp",
@@ -356,7 +360,8 @@ pub(super) fn section_tip(which: PanelSection) -> &'static str {
         PanelSection::BodyCopies => "A body of the document, set down again as a new one",
         PanelSection::Maps => "A picture whose brightness is height, pressed into the surface",
         PanelSection::Rack => "The paints in hand to choose from, and the index to add more",
-        PanelSection::PaintInHand => "The paint the brush lays, and how it touches the surface",
+        PanelSection::PaintInHand => "What the brush does, and the colour it lays",
+        PanelSection::Touch => "How the brush touches the surface, and that touch's settings",
         PanelSection::Files => "How fine the mesh is, the overhangs, and a file in each format",
         PanelSection::WithThePaint => "Files that carry the paint as a picture",
         PanelSection::Mask => "Clear, invert, blur, grow and make the mask, and split it off",

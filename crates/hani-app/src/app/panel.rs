@@ -1859,7 +1859,7 @@ impl Hani {
         // the bar (issue 333).
         let weighs = self.card_weighs();
         if self.brush.kind == BrushKind::Paint && self.tool != Tool::Mask {
-            body = body.push(self.colour_picker(false));
+            body = body.push(self.colour_picker());
         } else if weighs && let Some(weight) = self.weight_number(false) {
             body = body.push(weight);
         }

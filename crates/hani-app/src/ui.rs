@@ -228,6 +228,14 @@ pub fn segmented_greyed<'a, T: Copy + PartialEq + 'a, W: text::IntoFragment<'a> 
         .into()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What every [`tip`] made on this thread says, in order, for the tests
+    /// that say where a control is drawn. Only in a test build.
+    pub(crate) static DRAWN_TIPS: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// A name shown when the pointer rests on `content`.
 ///
 /// Every button that shows only an icon has one: a test in this module
@@ -236,6 +244,9 @@ pub fn tip<'a>(
     content: impl Into<Element<'a, Message>>,
     name: impl text::IntoFragment<'a>,
 ) -> Element<'a, Message> {
+    let name = name.into_fragment();
+    #[cfg(test)]
+    DRAWN_TIPS.with(|tips| tips.borrow_mut().push(name.to_string()));
     tooltip(
         content,
         container(text(name).size(theme::LABEL_SIZE).color(theme::TEXT))
@@ -835,8 +846,19 @@ impl Number<'_> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The draft key of every number made an element on this thread, in
+    /// order, for the tests that say where a field is drawn and that none
+    /// is drawn twice. Only in a test build.
+    pub(crate) static DRAWN_KEYS: std::cell::RefCell<Vec<&'static str>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl<'a> From<Number<'a>> for Element<'a, Message> {
     fn from(number: Number<'a>) -> Self {
+        #[cfg(test)]
+        DRAWN_KEYS.with(|keys| keys.borrow_mut().push(number.key));
         let submit = number.submitted();
         let Number {
             drafts,

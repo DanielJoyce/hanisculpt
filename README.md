@@ -492,7 +492,8 @@ true of it too, and what it adds is this.
   [`docs/help/`](docs/help/), so they read the same here. Each heading of
   the panel says what it is for when the pointer rests on it.
 - **Every block of the panel folds.** The groups of brushes and parts, the
-  rack, the export blocks, LAYERS, COATS and the bodies list each have a
+  rack, the export blocks, LAYERS, FILM, COATS, VARNISH and the bodies
+  list each have a
   heading that shuts them to one line, as the settings do, and each
   workspace remembers which are open for the session. Adding a body, a
   layer, a brush of your own, a map or a paint opens the block it goes
@@ -501,14 +502,15 @@ true of it too, and what it adds is this.
 - **Four tabs in the panel.** The first is what the workspace offers to
   pick from (Brushes, Parts, Paints or Export); **Tool** the settings of
   what is in hand (in Sculpt and Paint SIZE, FALLOFF, STROKE, SYMMETRY,
-  PATTERN, and MASK while the mask is in hand; in Sculpt also EFFECT and
+  PATTERN, and MASK while the mask is in hand; in Paint PAINT IN HAND
+  first, and TOUCH under it while the paint brush is; in Sculpt also EFFECT and
   TIP for a brush on the field, and WORKBENCH; in Transform SYMMETRY, and
   PART and PARTING KEY while Part is in hand; and with a part in hand, PLACE, how
   it goes on, and MODELS for a model of an insert brush, over SYMMETRY in
   Transform and in place of the brush's panels in Sculpt);
   **Model** what is done to the bodies (STRUCTURE,
   COMBINE, RESHAPE, HOLLOW AND EXTRACT, RESOLUTION, SIZE AND FACING), or
-  **Layers** in Paint; **Scene** the lights, the unpainted material, the
+  **Layers** in Paint (LAYERS, FILM, COATS, VARNISH); **Scene** the lights, the unpainted material, the
   reference pictures and what the view draws. Print has no Tool tab. Each
   workspace goes back to the tab it was left on. SIZE AND FACING turns the
   model so a chosen face looks another way, as the cube's right click
@@ -526,7 +528,9 @@ true of it too, and what it adds is this.
   tints every layer under it, on a Glaze layer of its own; *Erase* takes
   paint off the layer in hand. The layer follows the brush: choosing a
   way of painting, a touch or a paint makes the layer suit it, or a new
-  one over it, in one undo step. Put on *Loaded*; as a *Wash*,
+  one over it, in one undo step. The ways of painting and the colour in
+  hand are PAINT IN HAND, first on Paint's Tool tab; the touches and the
+  chosen touch's settings are TOUCH, under it. Put on *Loaded*; as a *Wash*,
   which runs into the creases and off the edges; with a *Drybrush*, which
   catches only what stands up, and tints what it would catch under the
   brush before you press, with or without bristle marks; with a *Sponge*,
@@ -546,7 +550,7 @@ true of it too, and what it adds is this.
   texture of an *OBJ+PNG* or a *GLB*, and in a 3MF the loaded filament
   nearest the colour, wherever the paint covers at least half.
 - **Varnish.** Matte, satin or gloss, coated over the whole body from
-  COATS, or taken from the rack and brushed, sponged, sprayed or poured
+  VARNISH, under COATS on Paint's Layers tab, or taken from the rack and brushed, sponged, sprayed or poured
   on as paint is (gloss on the eyes, matte over the rest). It goes on
   clear: it lays no colour and no haze, and changes only how the surface
   shines (matte no shine at all, satin a soft sheen, gloss a tight bright
@@ -556,7 +560,11 @@ true of it too, and what it adds is this.
   paint's metal is: a fairly rough metal whose colour is what it
   reflects, with a fine sparkle from its flakes that stays on the model
   as it turns. A metallic with *Chrome* ticked in the paint designer is
-  nearly a mirror, showing a sky, a horizon and a ground. A glaze, wash
+  nearly a mirror, showing a sky, a horizon and a ground. A layer is
+  made metal or chrome by hand with *Metal* and *Chrome* in LAYERS
+  (greyed on a Varnish layer, which keeps them for another blend); a
+  metallic taken from the rack onto an empty layer sets them over what
+  was ticked, and onto a layer with paint makes a layer of its own. A glaze, wash
   or contrast over a metal keeps it metal and sparkling, tinted by the
   film; a varnish over it keeps it metal, as rough as the varnish. Where
   a metal, chrome or a varnish is feathered into other paint, its shine
@@ -589,7 +597,7 @@ true of it too, and what it adds is this.
   What each picture's slots are set to is kept with it (beside it in
   `decals/`, or in `decal-slots.conf` for the six that come with the
   application). A photograph is dabbed in its own colours.
-- **One-click coats.** COATS, under the layers: a *Base coat* of the
+- **One-click coats.** COATS, under the layers and FILM: a *Base coat* of the
   colour in hand at the bottom of the stack; a *Zenithal*, dark to light
   by how much each part faces a light you set (from above, from the
   view, or by its angles), with an optional middle primer, a spray cone
@@ -616,13 +624,14 @@ true of it too, and what it adds is this.
   the rack's first eight. Choosing a paint chooses how it goes on (a wash
   as a wash, a contrast as a contrast) and gives a wash, a stain, a
   contrast or a varnish a layer of its own blend.
-- **Layers of paint.** LAYERS, at the top of the Paint mode's settings:
+- **Layers of paint.** LAYERS, first on Paint's Layers tab:
   up to sixteen a body, each with a name, a blend (*Normal*, *Multiply*,
   *Screen*, and three films that what is under them is seen through, as
   light through paint: a thin *Glaze*, a *Wash* that runs off the flats
   and pools in the creases, and a *Contrast* that over white is its own
   colour and over anything else tints it, deeper in the creases and
-  thinner on the edges), an opacity, an eye and a lock. Strokes go on the active layer; new, duplicate, up, down, merge
+  thinner on the edges), an opacity, *Metal* and *Chrome*, an eye and a
+  lock. Strokes go on the active layer; new, duplicate, up, down, merge
   down, flatten and delete are each an undo step. Flatten keeps what is
   seen: the colour on one layer, any metal on a metal layer over it of
   the same colour, and the varnishes. A layer holds one finish: merge
@@ -630,7 +639,7 @@ true of it too, and what it adds is this.
   paint and a metal, or a metal and chrome, into one. The layers are saved
   with the project and go with the model when it is moved, bulked,
   split or turned.
-  *Pooling*, under them, sets how strongly a glaze, a wash or a contrast
+  *Pooling*, in FILM under LAYERS, sets how strongly a glaze, a wash or a contrast
   pools into the recesses, from none to a third more than the usual, and
   *Pooling reach* the radius of the ball they pool under: a fold narrower
   than it fills, a fine line as dark as its depth, and a crest as round as
@@ -641,7 +650,7 @@ true of it too, and what it adds is this.
   up: a film lies flat until it arrives, and a drybrush or a sponge
   stroke is laid a moment late, as it would have been at once, with
   *reading the shape* on the status line.
-  *Sparkle*, beside it and in Preferences, sets how big a metallic
+  *Sparkle*, in FILM beside it, sets how big a metallic
   paint's flakes are drawn, from 0.05 mm (a fine grain) to 1 mm (a coarse
   glitter); 0.2 mm unless set.
 - **Filaments.** Painting by filament slot is gone: paint is colour, and

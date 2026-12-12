@@ -557,10 +557,10 @@ impl Hani {
                 blocks
             }
             Workspace::Paint => vec![
-                // The rack in hand first: the library is the rack. See
-                // `app/rack.rs`.
+                // The library is the rack. See `app/rack.rs`. PAINT IN HAND
+                // was under it until issue 270, piece 4 took it to the Tool
+                // tab (`app/tool_tab.rs`).
                 self.section(PanelSection::Rack, || self.rack_panel()).into(),
-                self.section(PanelSection::PaintInHand, || self.colour_picker(true)).into(),
             ],
             Workspace::Print => self.export_panels().into_iter().map(Block::Panel).collect(),
         }

@@ -41,6 +41,10 @@ Rest the pointer on a button to see what it does.
   - **Tool** holds the settings of what is in hand. In Sculpt and Paint:
     *Save*, *Save as new...* and *Revert* over the panels for any tool but
     the mask, *Save* and *Revert* pressable once the brush has changed;
+    in Paint, PAINT IN HAND (the ways of painting, the colour in hand,
+    *flat colour, no light* and *Coat the body*), with the mask in hand
+    too, and with the paint brush TOUCH (the touches and the chosen
+    touch's settings);
     then SIZE and FALLOFF; in Sculpt, EFFECT and TIP (the brush's amounts
     and its picture, for a brush that shapes the surface and is not
     pressing a stamp); STROKE, SYMMETRY and PATTERN; MASK while the mask
@@ -60,7 +64,8 @@ Rest the pointer on a button to see what it does.
     HOLLOW AND EXTRACT, RESOLUTION and SIZE AND FACING in Print. STRUCTURE
     adds, deletes, duplicates, merges, splits and groups bodies and shows
     them all; RESHAPE holds bulk, gain and Deform. In Paint the tab is
-    **Layers**, with LAYERS and COATS;
+    **Layers**, with LAYERS (with each layer's *Metal* and *Chrome*),
+    FILM (*Pooling*, *Pooling reach* and *Sparkle*), COATS and VARNISH;
   - **Scene** holds LIGHTING, UNPAINTED MATERIAL, REFERENCES and DISPLAY,
     the same in every workspace.
 

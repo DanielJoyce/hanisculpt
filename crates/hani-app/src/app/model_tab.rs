@@ -2,7 +2,10 @@
 
 //! The dock's Model tab (issue 270, piece 2): what is done to the bodies
 //! themselves, in Sculpt, Transform and Print. Paint has its Layers tab in
-//! the same place, LAYERS and COATS.
+//! the same place: LAYERS, FILM, COATS and VARNISH, in that order (issue
+//! 270, piece 4). FILM is Pooling, Pooling reach and Sparkle, out of LAYERS
+//! (`app/pooling.rs`); VARNISH is COATS' varnish, a panel of its own
+//! (`app/coats.rs`).
 //!
 //! The six panels, in this order, and what each was made from:
 //!
@@ -49,8 +52,12 @@ impl Hani {
                 // Which layer a stroke goes to is chosen here. See
                 // `app/layers.rs`.
                 self.layers_block(),
-                // The one-click coats. See `app/coats.rs`.
+                // How films pool and flakes sparkle. See `app/pooling.rs`.
+                self.film_block(),
+                // The one-click coats, and the varnish coat after them. See
+                // `app/coats.rs`.
                 self.coats_block(),
+                self.varnish_block(),
             ],
             Workspace::Sculpt => vec![
                 self.combine_section(),
@@ -194,7 +201,10 @@ mod tests {
                 Workspace::Transform,
                 &[Structure, Combine, Reshape, HollowAndExtract, Resolution, SizeAndFacing],
             ),
-            (Workspace::Paint, &[Layers, Coats]),
+            // LAYERS and COATS until issue 270, piece 4; FILM and VARNISH
+            // are made from them (LAYERS' pooling and sparkle, COATS'
+            // varnish), each after the one it came out of.
+            (Workspace::Paint, &[Layers, Film, Coats, Varnish]),
             (Workspace::Print, &[Structure, Combine, HollowAndExtract, Resolution, SizeAndFacing]),
         ];
         for (now, wanted) in wanted {
