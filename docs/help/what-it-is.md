@@ -33,13 +33,15 @@ have to repair it before a print.
   (*Deform*), and spin a drawn line round an axis into a solid (*Revolve*).
 - **Arrange parts**: several bodies in one document, in folders, moved, turned
   and scaled with a gizmo, split, merged, cut and parted with pegs and sockets
-  so a big model prints in pieces that fit.
+  so a big model prints in pieces that fit, with a fit test of the
+  pegs' clearances to print first.
 - **Paint** with real hobby paints from a rack of over nine thousand: base
   coats, washes that run into the recesses, drybrushing that catches the
   edges, sponging, an airbrush, decals, varnish, and layers.
-- **Print**: export STL, OBJ, 3MF or PLY at full detail or thinned, see where
-  the model overhangs, print a fit test for your printer's clearances, and
-  export OBJ with a picture or GLB with the paint baked to textures.
+- **Print**: export STL, OBJ, 3MF or PLY at full detail or thinned, export
+  OBJ with a picture or GLB with the paint baked to textures, see where the
+  model overhangs, ask the printer whether it is there, and open the model
+  in OrcaSlicer with its colours on filament slots.
 
 ## Where to go next
 

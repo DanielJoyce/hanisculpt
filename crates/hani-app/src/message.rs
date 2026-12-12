@@ -1196,6 +1196,8 @@ pub enum PanelSection {
     Pattern,
     /// DETAIL's voxel size.
     Resolution,
+    /// FILAMENTS since issue 270, piece 5: the printer's slots, for a 3MF
+    /// in colour. See `app/panel.rs`.
     Filament,
     /// The lights. See `app/lighting.rs`.
     Lighting,
@@ -1253,12 +1255,19 @@ pub enum PanelSection {
     /// Paint's Layers tab: the varnish coat, out of COATS. See
     /// `app/coats.rs`.
     Varnish,
+    /// Print's Export tab (issue 270, piece 5): the overhang view's two
+    /// controls, out of FILES. See `app/overhang.rs`.
+    Check,
+    /// Print's Export tab: the printer's address and the slicer's folder,
+    /// out of Preferences, with the File menu's two printer items as
+    /// buttons. Not drawn in the browser. See `app/kept_settings.rs`.
+    SlicerAndPrinter,
 }
 
 impl PanelSection {
     /// Every one, in the order they are declared: each one's place here is
     /// its index into what is open.
-    pub const ALL: [PanelSection; 43] = [
+    pub const ALL: [PanelSection; 45] = [
         PanelSection::Bodies,
         PanelSection::Workbench,
         PanelSection::Place,
@@ -1302,6 +1311,8 @@ impl PanelSection {
         PanelSection::Touch,
         PanelSection::Film,
         PanelSection::Varnish,
+        PanelSection::Check,
+        PanelSection::SlicerAndPrinter,
     ];
 
     pub fn title(self) -> &'static str {
@@ -1322,7 +1333,7 @@ impl PanelSection {
             PanelSection::References => "REFERENCES",
             PanelSection::Pattern => "PATTERN",
             PanelSection::Resolution => "RESOLUTION",
-            PanelSection::Filament => "FILAMENT",
+            PanelSection::Filament => "FILAMENTS",
             PanelSection::Lighting => "LIGHTING",
             PanelSection::Layers => "LAYERS",
             PanelSection::Coats => "COATS",
@@ -1349,12 +1360,14 @@ impl PanelSection {
             PanelSection::Touch => "TOUCH",
             PanelSection::Film => "FILM",
             PanelSection::Varnish => "VARNISH",
+            PanelSection::Check => "CHECK",
+            PanelSection::SlicerAndPrinter => "SLICER AND PRINTER",
         }
     }
 
     /// Whether it starts open in `workspace`. The long ones start closed so
     /// every heading is visible without scrolling: the old DETAIL, whose
-    /// advice line fell below the fold of a 1080 high window, FILAMENT, read
+    /// advice line fell below the fold of a 1080 high window, FILAMENTS, read
     /// at the moment somebody exports, and FORM, which works on the whole
     /// body now and then and not stroke by stroke. COATS starts closed since
     /// every block of the dock folds (issue 270). The other blocks that had
@@ -1385,6 +1398,9 @@ impl PanelSection {
     /// Since piece 4 TOUCH, out of the open PAINT IN HAND, and FILM, out of
     /// the open LAYERS, start open; VARNISH, out of the shut COATS, starts
     /// shut.
+    ///
+    /// Since piece 5 CHECK and SLICER AND PRINTER start open, and FILAMENT,
+    /// renamed FILAMENTS, still starts shut.
     pub fn open_by_default(self, workspace: Workspace) -> bool {
         match self {
             PanelSection::Structure | PanelSection::Combine => workspace == Workspace::Transform,
@@ -1754,6 +1770,8 @@ pub enum Message {
     SpaceMouse(SpaceMouseSetting),
     /// Open or close one block of the properties panel.
     SectionToggled(PanelSection),
+    /// Open or close one panel of Preferences. See `app/preferences.rs`.
+    PreferencesFolded(crate::app::PreferencesPanel),
     /// Show or hide the stats readout over the viewport. Collapsed it is one
     /// icon in the corner; open it is seven lines of numbers.
     StatsToggled,

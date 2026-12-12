@@ -3852,7 +3852,7 @@ mod body_panel_tests {
     }
 
     /// BODIES is FIRST and open in every workspace; RESOLUTION (once
-    /// DETAIL), RESHAPE (once FORM) and FILAMENT start closed; STRUCTURE
+    /// DETAIL), RESHAPE (once FORM) and FILAMENTS (once FILAMENT) start closed; STRUCTURE
     /// and COMBINE are open in Transform alone, SIZE AND FACING in Print
     /// alone (issue 270, piece 2). Where each block is drawn is the walk of
     /// the dock in `app/folds/tests.rs`.
@@ -3880,7 +3880,7 @@ mod body_panel_tests {
         let mut app = app();
         assert!(app.expanded[PanelSection::Bodies as usize], "BODIES did not start open");
         assert!(!app.expanded[PanelSection::Resolution as usize], "RESOLUTION started open");
-        assert!(!app.expanded[PanelSection::Filament as usize], "FILAMENT did not start closed");
+        assert!(!app.expanded[PanelSection::Filament as usize], "FILAMENTS did not start closed");
         // Each workspace's own: Transform's COMBINE is open, Sculpt's shut.
         assert!(!app.expanded[PanelSection::Combine as usize], "Sculpt's COMBINE started open");
         drop(app.update(Message::WorkspaceChosen(Workspace::Transform)));

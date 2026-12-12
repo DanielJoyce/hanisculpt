@@ -560,6 +560,26 @@ fn the_next_lit_row_s_time_is_set_on_the_clock() {
     assert_eq!(app.redraw.clock.due(), None, "a time is on the clock with no row lit");
 }
 
+/// With SPACEMOUSE shut a row lit by the puck sets nothing on the clock,
+/// as its row is not drawn; opened, its time is set (issue 270, piece 5).
+/// Minutes off, as above.
+#[test]
+fn a_lit_row_of_a_shut_spacemouse_panel_sets_no_clock() {
+    use super::super::PreferencesPanel;
+    let lit = super::super::BUTTON_LIT;
+    let mut app = quiet();
+    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::PreferencesFolded(PreferencesPanel::SpaceMouse));
+    settle(&mut app);
+    let out = Instant::now() + Duration::from_secs(300);
+    app.puck_pressed[0] = Some(out - lit);
+    drop(app.subscription());
+    assert_eq!(app.redraw.clock.due(), None, "a row not drawn set the clock");
+    update(&mut app, Message::PreferencesFolded(PreferencesPanel::SpaceMouse));
+    drop(app.subscription());
+    assert_eq!(app.redraw.clock.due(), Some(out), "the row drawn again is not on the clock");
+}
+
 /// The timer is one thread for the window's life, and its subscription
 /// does not change while the pointer moves with work unsaved and frames come
 /// and go: before the review of pull request 259 each batch of messages made
@@ -644,6 +664,32 @@ fn the_kernel_pen_keeps_the_readout_in_preferences_live() {
     settle(&mut app);
     assert!(app.pen_readout().starts_with("pen away"));
     assert!(!asks_for_frames(&app), "the pen away left the window asking");
+}
+
+/// With PEN shut the pen in range asks for no frames and the window does
+/// not listen for it: its readout is not drawn (issue 270, piece 5).
+/// Opened again, it asks and listens. Read from the subscription as it is
+/// made, with no waiting.
+#[test]
+fn a_shut_pen_panel_asks_no_frames_for_the_readout() {
+    use super::super::PreferencesPanel;
+    use crate::tablet::PenState;
+    let held = PenState { in_proximity: true, pressure: 0.7, ..PenState::NONE };
+    let mut app = quiet();
+    update(&mut app, Message::PreferencesOpened);
+    update(&mut app, Message::PreferencesFolded(PreferencesPanel::Pen));
+    settle(&mut app);
+    drop(app.subscription());
+    assert!(!app.tablet.listening(), "listening for a pen whose readout is shut");
+    app.tablet.simulate(held);
+    assert!(!app.frames_for(Why::PenReadout), "frames for a readout not drawn");
+    assert!(!asks_for_frames(&app), "frames with PEN shut: {:?}", app.why_frames());
+    update(&mut app, Message::PreferencesFolded(PreferencesPanel::Pen));
+    assert!(app.frames_for(Why::PenReadout), "PEN open again asks for none");
+    app.tablet.simulate(PenState::NONE);
+    settle(&mut app);
+    drop(app.subscription());
+    assert!(app.tablet.listening(), "not listening with PEN open");
 }
 
 /// A replayed stroke is played a frame line a frame, to its end.

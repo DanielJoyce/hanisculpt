@@ -17,7 +17,8 @@ last one.
 - **Paint** is for colour: the rack of paints, the ways of putting paint on,
   the one-press coats, and layers. Sculpting over paint afterwards keeps it on
   the surface the brush makes.
-- **Print** is for getting it out: export formats, overhangs and measuring.
+- **Print** is for getting it out: export formats, overhangs, the
+  printer and the slicer, and measuring.
   It opens with nothing in hand, and cuts nothing.
 
 What is done to a whole body (Bulk and Detail gain, Deform, Smooth, Shell,
@@ -37,7 +38,12 @@ Rest the pointer on a button to see what it does.
   the foot of each:
   - the first is named for what the workspace offers to pick from:
     **Brushes** in Sculpt, **Parts** in Transform, **Paints** in Paint,
-    **Export** in Print;
+    **Export** in Print. Print's holds FILES (*Detail* and the formats),
+    WITH THE PAINT (the formats that carry the paint as a picture), CHECK
+    (*show overhangs* and how far past upright a face may lean),
+    SLICER AND PRINTER (the printer's *Host* and *Port*, the slicer's
+    *Presets*, *Check the printer* and *Open in OrcaSlicer*) and
+    FILAMENTS (the filament slots and *Sync filaments from printer*);
   - **Tool** holds the settings of what is in hand. In Sculpt and Paint:
     *Save*, *Save as new...* and *Revert* over the panels for any tool but
     the mask, *Save* and *Revert* pressable once the brush has changed;
@@ -104,7 +110,8 @@ Rest the pointer on a button to see what it does.
   pen leans the way a brush pushes; a brush that levels, such as Clay or
   Flatten, takes no notice of the lean. To move the window or change its
   size, use the mouse.
-- **What the pen's buttons do** is set in **Edit, Preferences**, under PEN:
+- **What the pen's buttons do** is set in **Edit, Preferences**, under
+  TABLET BUTTONS:
   a row for each button, and for each of the tablet's own buttons that the
   system reports. Each can be the right or the middle button, nothing, Undo,
   Redo, Frame model, Reset view or Toggle symmetry, *The tool's menu* (the
@@ -112,7 +119,8 @@ Rest the pointer on a button to see what it does.
   *Smooth while held*
   (as **Shift**) or *Carve or erase while held* (as **Ctrl**). The tablet's
   buttons start as nothing. With Preferences open, pressing a button lights
-  its row, so you can see which is which, and does nothing else. A pen with a
+  its row, so you can see which is which, and does nothing else (with
+  TABLET BUTTONS shut, it still does nothing else). A pen with a
   third button shows its row once that button is pressed there. This works
   where the pen is read from the compositor, under Wayland; elsewhere the
   pen's buttons are the system's, and a pen's lower button, a right click
@@ -358,9 +366,19 @@ that what it raised is dug.
   part of a map that does, however low, is in the body wherever the
   surface under it lies.
 
+## Preferences
+
+Edit, *Preferences…*. Five blocks that fold, all open to start with:
+PEN (what the pen reads, *Pressure*, *Curve*, *Tilt steers stroke*),
+TABLET BUTTONS (above), SPACEMOUSE, INTERFACE SIZE (below) and THIS
+APPLICATION (*Check for updates*, *Welcome screen on startup* and
+*Worker threads*, with *Measure* to find the fastest count). Which are
+open is remembered until the application closes. In a browser only
+INTERFACE SIZE is there: the rest would do nothing in a page.
+
 ## Interface size
 
-Edit, *Preferences…*, *Interface size*. *Auto* makes everything larger on a
+Edit, *Preferences…*, INTERFACE SIZE. *Auto* makes everything larger on a
 screen with many lines, by the monitor the window is on. Or untick it, drag
 *Size*, look at the *Preview*, and press *Apply*. *Reset to auto* goes back.
 

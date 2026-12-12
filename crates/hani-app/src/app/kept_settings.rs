@@ -11,13 +11,22 @@
 //! now, writing the same file the reader already reads (`printer.rs`,
 //! `slicer.rs`, `update.rs`, `palette.rs`), so a file written by hand
 //! before goes on working.
+//!
+//! Where each is since issue 270, piece 5: the printer and the slicer in
+//! SLICER AND PRINTER, on Print's Export tab; the build skipped under
+//! *Check for updates* in Preferences' THIS APPLICATION; the slots in
+//! FILAMENTS, on the Export tab (`app/panel.rs`).
 
-use iced::widget::{column, row, text, text_input};
+use iced::widget::{button, column, row, text, text_input};
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
 use crate::message::Message;
 use crate::theme;
+
+/// What *Check the printer* and *Sync filaments from printer* say with no
+/// printer kept: where it is set.
+pub(super) const NO_PRINTER: &str = "no printer set: its Host is in Print's SLICER AND PRINTER";
 
 /// A change to one of these settings.
 #[derive(Debug, Clone, PartialEq)]
@@ -185,8 +194,17 @@ impl Hani {
         }
     }
 
-    /// PRINTER and SLICER, for Preferences.
-    pub(super) fn kept_settings_block(&self) -> Element<'_, Message> {
+    /// SLICER AND PRINTER, on Print's Export tab (issue 270, piece 5): the
+    /// printer's address and the slicer's folder, which were PRINTER and
+    /// SLICER in Preferences, and the File menu's two items beside them as
+    /// buttons, sending what the menu sends. Not drawn in the browser
+    /// (`app/in_browser.rs`).
+    ///
+    /// What is typed in a field is the draft in `self.kept` until Enter
+    /// writes it, through a change of tab or workspace as through closing
+    /// Preferences did. *Check the printer* asks the printer that is kept,
+    /// not one typed and not entered, as the menu's item does.
+    pub(super) fn slicer_and_printer(&self) -> Element<'_, Message> {
         let send = |message: KeptMessage| Message::Kept(message);
         let label = |words: &'static str| {
             text(words).size(theme::LABEL_SIZE).color(theme::TEXT_DIM).width(Length::Fixed(70.0))
@@ -194,8 +212,15 @@ impl Hani {
         let field = |placeholder: &'static str, value: &str| {
             text_input(placeholder, value).size(theme::LABEL_SIZE).padding(theme::PAD_FIELD)
         };
-        let mut block = column![
-            text("PRINTER").size(theme::HEADING_SIZE).color(theme::TEXT_MUTE),
+        let action = |words: &'static str, message: Message, tip: &'static str| {
+            crate::ui::tip(
+                button(text(words).size(theme::LABEL_SIZE))
+                    .style(theme::tool_button)
+                    .on_press(message),
+                tip,
+            )
+        };
+        column![
             crate::ui::tip(
                 row![
                     label("Host"),
@@ -218,7 +243,6 @@ impl Hani {
                 .align_y(Alignment::Center),
                 "Moonraker's port, 7125 unless it was changed; Enter keeps it",
             ),
-            text("SLICER").size(theme::HEADING_SIZE).color(theme::TEXT_MUTE),
             crate::ui::tip(
                 row![
                     label("Presets"),
@@ -230,28 +254,46 @@ impl Hani {
                 .align_y(Alignment::Center),
                 "The slicer's settings folder, when it is not found by itself; Enter keeps it",
             ),
+            row![
+                action(
+                    "Check the printer",
+                    Message::PrinterChecked,
+                    "Ask the printer kept above whether it answers",
+                ),
+                action(
+                    "Open in OrcaSlicer",
+                    Message::OpenInSlicer,
+                    "Export the bodies and open them in OrcaSlicer",
+                ),
+            ]
+            .spacing(theme::S2),
         ]
-        .spacing(theme::S2);
-        if let Some(build) = self.update_settings.skip_build {
-            block = block.push(
-                row![
-                    text(format!("Skipping build {build}"))
-                        .size(theme::LABEL_SIZE)
-                        .color(theme::TEXT_DIM)
-                        .width(Length::Fill),
-                    crate::ui::tip(
-                        crate::ui::button_secondary(
-                            "Offer it again",
-                            Some(send(KeptMessage::SkipCleared))
-                        ),
-                        "Stop skipping this build: the update check offers it again",
+        .spacing(theme::S2)
+        .into()
+    }
+
+    /// While a build is skipped, a row that says which, with *Offer it
+    /// again*: under *Check for updates* in Preferences' THIS APPLICATION.
+    pub(super) fn skipped_build_row(&self) -> Option<Element<'_, Message>> {
+        let build = self.update_settings.skip_build?;
+        Some(
+            row![
+                text(format!("Skipping build {build}"))
+                    .size(theme::LABEL_SIZE)
+                    .color(theme::TEXT_DIM)
+                    .width(Length::Fill),
+                crate::ui::tip(
+                    crate::ui::button_secondary(
+                        "Offer it again",
+                        Some(Message::Kept(KeptMessage::SkipCleared))
                     ),
-                ]
-                .spacing(theme::S2)
-                .align_y(Alignment::Center),
-            );
-        }
-        block.into()
+                    "Stop skipping this build: the update check offers it again",
+                ),
+            ]
+            .spacing(theme::S2)
+            .align_y(Alignment::Center)
+            .into(),
+        )
     }
 }
 
@@ -282,6 +324,27 @@ mod tests {
         let absolute = std::env::temp_dir();
         let body = slicer_file(absolute.to_str().unwrap()).unwrap();
         assert!(body.starts_with("datadir = "));
+    }
+
+    /// With no printer kept, *Check the printer* and *Sync filaments from
+    /// printer* each say on the status line where it is set: the panel, by
+    /// its title, and no file. They named `printer.conf` while the setting
+    /// had no control.
+    #[test]
+    fn no_printer_says_where_it_is_set() {
+        assert!(NO_PRINTER.contains(crate::message::PanelSection::SlicerAndPrinter.title()));
+        assert!(NO_PRINTER.contains("Print"));
+        assert!(!NO_PRINTER.contains(".conf"));
+        assert!(
+            crate::printer::configured(crate::printer::config_path().as_deref()).is_none(),
+            "the tests' settings folder has a printer in it"
+        );
+        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        for asked in [Message::PrinterChecked, Message::PaletteSyncRequested] {
+            app.status.clear();
+            update(&mut app, asked.clone());
+            assert_eq!(app.status, NO_PRINTER, "{asked:?}");
+        }
     }
 
     /// A slot's fields change the palette as they are typed; a colour that
@@ -316,14 +379,16 @@ mod tests {
         std::fs::remove_dir_all(&scratch).ok();
     }
 
-    /// A skipped build is offered again from Preferences, and the block
-    /// shows it only while one is skipped.
+    /// A skipped build is offered again from Preferences, and its row is
+    /// there only while one is skipped.
     #[test]
     fn a_skipped_build_can_be_offered_again() {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        assert!(app.skipped_build_row().is_none(), "a row with no build skipped");
         app.update_settings.skip_build = Some(42);
-        drop(app.kept_settings_block());
+        assert!(app.skipped_build_row().is_some(), "no row with a build skipped");
         update(&mut app, Message::Kept(KeptMessage::SkipCleared));
         assert_eq!(app.update_settings.skip_build, None);
+        assert!(app.skipped_build_row().is_none());
     }
 }

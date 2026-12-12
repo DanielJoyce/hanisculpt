@@ -1757,7 +1757,8 @@ the occlusion looks: its rays' steps (0.5, 1, 2 and 4 mm) are multiplied
 by it, from a quarter to four times, and the slider shows the longest
 step. Held, kept and given to every body the same way, in `paint.conf` as
 `reach`. Both are shown in LAYERS, in the Wash and Contrast touches'
-settings, and in Preferences under PAINT.
+settings, and in Preferences under PAINT (in FILM, on Paint's Layers tab, alone
+since issue 270, piece 4).
 
 **Deeper in a recess.** Pooled paint is more paint: a wash or a contrast
 in a crease is now darker by up to seven tenths of a second coat of

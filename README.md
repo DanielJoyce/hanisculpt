@@ -244,20 +244,22 @@ about it.
 HaniSculpt does not slice, and should not. What it does is hand off cleanly to
 the things that do.
 
-- **One click into OrcaSlicer.** *File > Open in OrcaSlicer* exports a 3MF and
-  launches the slicer on it. The table of places a slicer might be installed is
+- **One click into OrcaSlicer.** *Open in OrcaSlicer*, in the File menu or
+  in Print's SLICER AND PRINTER, exports a 3MF and launches the slicer on
+  it. The table of places a slicer might be installed is
   shared with SindriCAD, because every path in it was earned by a real bug
   report.
 - **Colour that lands on filament slots.** The 3MF writer paints each triangle
-  with a **filament slot number**, not an RGB value — which makes it a print
+  with a **filament slot number**, not an RGB value, which makes it a print
   instruction rather than a decoration. Verified against OrcaSlicer 2.4.0-alpha:
   a banded model opens with its bands on filaments 1 to 4.
 - **Check your printer.** A read-only Moonraker query against a Snapmaker U1 on
-  your own network. Put `host = 192.0.2.46` in
-  `$XDG_CONFIG_HOME/hanisculpt/printer.conf`. Verified against real hardware
-  on firmware 1.3.0.168.
+  your own network. Its *Host* and *Port* are set in Print's SLICER AND
+  PRINTER, which has *Check the printer* beside them, as the File menu does,
+  and are kept in `printer.conf`. Verified against real hardware on
+  firmware 1.3.0.168.
 
-Nothing paints those slots by hand yet — that part is designed and not built.
+Nothing paints those slots by hand yet: that part is designed and not built.
 
 <details>
 <summary>Why the 3MF colour is written the "wrong" way</summary>
@@ -395,7 +397,8 @@ true of it too, and what it adds is this.
   tolerance in millimetres, checked against the model and not against the
   mesh it came from, and handed back at full density if thinning would make
   it unprintable.
-- **Overhangs.** *show overhangs* tints what leans further than your
+- **Overhangs.** *show overhangs*, in CHECK on Print's Export tab, as in
+  the View menu and Scene's DISPLAY, tints what leans further than your
   printer manages, as the model stands, and an export then says how much
   of the surface that is. Seen while sculpting, when there is still time
   to do something about a chin.
@@ -480,7 +483,7 @@ true of it too, and what it adds is this.
   drag to look round it, *+X* to *-Z* to stand one of its axes out of the
   surface, and *Held off* to sink it or raise it through the plane. It goes
   on the model that way up, and a brush kept with it keeps the turn.
-- **Interface size.** Preferences, *Interface size*: *Auto* draws the
+- **Interface size.** Preferences, INTERFACE SIZE: *Auto* draws the
   interface larger on a screen with many lines at the system's own density
   (1 to 2 times, in eighths, from the monitor's height over 1080), or a
   size from 75% to 200% is chosen on a slider, shown first in a preview of
@@ -814,7 +817,7 @@ measured: phase timings behind the Info toggle, a stroke that can be recorded
 and replayed for a table of what it cost (`HANI_RECORD`, `HANI_REPLAY`),
 and a stroke timed with no window. See [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 Sculpting and painting are spread over every thread the machine has.
-*Worker threads* in Preferences sets how many, and *Measure* times a
+*Worker threads*, in Preferences' THIS APPLICATION, sets how many, and *Measure* times a
 stroke's kind of work at each count and picks the fewest that are as
 fast as the most; `cargo run --release -p hani-core --example cores`
 does the same from a terminal.
@@ -930,7 +933,7 @@ stamp it lays, several to a frame. This also makes the pen work at all under
 GNOME, which turns a pen into a mouse for no window.
 
 What each of the pen's buttons does, and each of the tablet's own buttons
-that the compositor reports, is chosen in Preferences (`src/pen/buttons.rs`,
+that the compositor reports, is chosen in Preferences' TABLET BUTTONS (`src/pen/buttons.rs`,
 `src/app/pen_buttons.rs`, issue 222): the right or the middle button,
 nothing, one of the presses a SpaceMouse button can be, or smoothing or
 carving while it is held. With Preferences open a press lights the button's

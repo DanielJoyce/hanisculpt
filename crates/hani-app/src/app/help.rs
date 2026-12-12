@@ -362,11 +362,15 @@ pub(super) fn section_tip(which: PanelSection) -> &'static str {
         PanelSection::Rack => "The paints in hand to choose from, and the index to add more",
         PanelSection::PaintInHand => "What the brush does, and the colour it lays",
         PanelSection::Touch => "How the brush touches the surface, and that touch's settings",
-        PanelSection::Files => "How fine the mesh is, the overhangs, and a file in each format",
+        PanelSection::Files => "How fine the mesh is, and a file in each format",
         PanelSection::WithThePaint => "Files that carry the paint as a picture",
         PanelSection::Mask => "Clear, invert, blur, grow and make the mask, and split it off",
         PanelSection::Part => "Ring or line, and what is done with the ring proposed",
         PanelSection::PartingKey => "The keys Part makes, and a plate to try their fit",
+        PanelSection::Check => "The faces that lean too far to print without support, on the model",
+        PanelSection::SlicerAndPrinter => {
+            "The printer's address and the slicer's folder; ask the printer, open the slicer"
+        }
     }
 }
 

@@ -397,6 +397,13 @@ impl Tablet {
         std::sync::atomic::fence(Ordering::SeqCst);
     }
 
+    /// What [`Tablet::listen`] was told last, for the tests that say when
+    /// the window listens.
+    #[cfg(test)]
+    pub fn listening(&self) -> bool {
+        self.shared.listening.load(Ordering::Relaxed)
+    }
+
     /// One `()` each time the kernel reader hears the pen while the window
     /// is listening: what keeps the readout in Preferences live on a window
     /// that asks for no frames (issue 50). In place for the window's life,

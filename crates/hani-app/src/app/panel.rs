@@ -592,6 +592,14 @@ impl Hani {
     /// there is no manual yet; they are deliberately few, and everything here
     /// is also discoverable in the interface.
     fn welcome_card(&self) -> Element<'_, Message> {
+        self.welcome_card_in(super::in_browser::BROWSER)
+    }
+
+    /// [`Self::welcome_card`], in the browser build if `browser`: its two
+    /// ticks are not drawn there, where nothing reads them
+    /// (`app/in_browser.rs`), and Close keeps the right of the foot.
+    pub(super) fn welcome_card_in(&self, browser: bool) -> Element<'_, Message> {
+        use super::in_browser::{Control, drawn};
         // Haniko and the name, the picture the maintainer gave for this
         // screen. See `logo.rs`.
         let lockup = crate::logo::lockup(112.0);
@@ -789,17 +797,32 @@ impl Hani {
         //
         // The first draft of this wrapped the update BUTTON instead, which put
         // the sentence inside the row while this comment claimed it had not.
+        let mut ticks = row![].spacing(theme::S3).align_y(Alignment::Center);
+        if drawn(Control::WelcomeOnStartup, browser) {
+            ticks = ticks.push(crate::ui::tip(
+                checkbox(self.welcome_on_startup)
+                    .label("Show this screen on startup")
+                    .on_toggle(Message::WelcomeOnStartupSet)
+                    .text_size(theme::TEXT_SIZE_SMALL),
+                super::preferences::WELCOME_TIP,
+            ));
+        }
+        // **Every outbound connection has exactly one visible switch**, and
+        // this is the updater's. In a browser there is no outbound check to
+        // switch (`update::check` is inert there), so no switch.
+        if drawn(Control::CheckForUpdates, browser) {
+            ticks = ticks.push(crate::ui::tip(
+                checkbox(self.update_settings.when != crate::update::When::Never)
+                    .label("Check for updates")
+                    .on_toggle(Message::UpdateCheckSet)
+                    .text_size(theme::TEXT_SIZE_SMALL),
+                super::preferences::UPDATES_TIP,
+            ));
+        }
+        // With neither tick, an empty row of no width: the spaces either
+        // side of the update button still push Close to the right.
         let foot = row![
-            checkbox(self.welcome_on_startup)
-                .label("Show this screen on startup")
-                .on_toggle(Message::WelcomeOnStartupSet)
-                .text_size(theme::TEXT_SIZE_SMALL),
-            // **Every outbound connection has exactly one visible switch**, and
-            // this is the updater's.
-            checkbox(self.update_settings.when != crate::update::When::Never)
-                .label("Check for updates")
-                .on_toggle(Message::UpdateCheckSet)
-                .text_size(theme::TEXT_SIZE_SMALL),
+            ticks,
             space::horizontal(),
             update,
             space::horizontal(),
@@ -988,6 +1011,16 @@ impl Hani {
     /// releases, and this codebase is pinned to iced 0.14 and wgpu 27 for
     /// reasons that have already cost a session.
     fn top_menu_panel(&self, which: TopMenu) -> Element<'_, Message> {
+        self.top_menu_panel_in(which, super::in_browser::BROWSER)
+    }
+
+    /// [`Self::top_menu_panel`], in the browser build if `browser`: the File
+    /// menu's *Open in OrcaSlicer* and *Check the printer*, and the Help
+    /// menu's *Check for updates*, are not drawn there (`app/in_browser.rs`).
+    /// The browser's own File items (the sculpts kept in the browser) are
+    /// still by `cfg`, as they need what only the browser build has.
+    pub(super) fn top_menu_panel_in(&self, which: TopMenu, browser: bool) -> Element<'_, Message> {
+        use super::in_browser::{Control, drawn};
         // Each entry says more of what it does on hover.
         let entry = |label: &'static str, what: &'static str, message: Message| {
             crate::ui::side_tip(
@@ -1144,20 +1177,23 @@ impl Hani {
                 let items = items.push(separator()).push(exports);
                 // Below the exports, because it IS an export -- of a file
                 // the user does not have to name or find afterwards. Not in a
-                // browser, which can start no slicer and reach no printer.
-                #[cfg(not(target_arch = "wasm32"))]
-                let items = items
-                    .push(entry(
-                        "Open in OrcaSlicer",
-                        "Export the bodies and open them in OrcaSlicer",
-                        Message::OpenInSlicer,
-                    ))
-                    .push(entry(
-                        "Check the printer",
-                        "Ask the printer in Preferences whether it answers",
-                        Message::PrinterChecked,
-                    ));
-                items
+                // browser, which can start no slicer and reach no printer
+                // (`app/in_browser.rs`, as SLICER AND PRINTER).
+                if drawn(Control::SlicerAndPrinter, browser) {
+                    items
+                        .push(entry(
+                            "Open in OrcaSlicer",
+                            "Export the bodies and open them in OrcaSlicer",
+                            Message::OpenInSlicer,
+                        ))
+                        .push(entry(
+                            "Check the printer",
+                            "Ask the printer set in Print's SLICER AND PRINTER whether it answers",
+                            Message::PrinterChecked,
+                        ))
+                } else {
+                    items
+                }
             }
             TopMenu::Edit => column![
                 keyed(
@@ -1188,7 +1224,7 @@ impl Hani {
                 keyed(
                     "Preferences\u{2026}",
                     "",
-                    "The pen, the SpaceMouse, paint and the other settings",
+                    "The pen, its buttons, the SpaceMouse, the interface size and this application's own settings",
                     Some(Message::PreferencesOpened)
                 ),
             ]
@@ -1253,16 +1289,31 @@ impl Hani {
                     "The version, the build, the platform and the graphics",
                     Some(Message::About(true))
                 ),
-                separator(),
+                // With the tick not drawn, its group's line above is not
+                // either, so that two lines do not meet under About.
+                if drawn(Control::CheckForUpdates, browser) {
+                    separator().into()
+                } else {
+                    Element::from(space::vertical().height(0))
+                },
                 // **The update tick's second home.** The default is `always`,
                 // so the switch has to be reachable without the welcome screen
                 // -- a control only on a screen the user turned off is not a
                 // control. Both surfaces write the same file through the same
-                // message, so they cannot drift.
-                checkbox(self.update_settings.when != crate::update::When::Never)
-                    .label("Check for updates")
-                    .on_toggle(Message::UpdateCheckSet)
-                    .text_size(theme::TEXT_SIZE_SMALL),
+                // message, so they cannot drift. Not in a browser, where
+                // there is no check to switch (`app/in_browser.rs`); nor is
+                // the offer under it, as none is made there.
+                if drawn(Control::CheckForUpdates, browser) {
+                    crate::ui::tip(
+                        checkbox(self.update_settings.when != crate::update::When::Never)
+                            .label("Check for updates")
+                            .on_toggle(Message::UpdateCheckSet)
+                            .text_size(theme::TEXT_SIZE_SMALL),
+                        super::preferences::UPDATES_TIP,
+                    )
+                } else {
+                    Element::from(space::vertical().height(0))
+                },
                 // **The offer's second home, for the same reason as the tick.**
                 // The `always` default is justified by the user who turned the
                 // welcome screen off -- and until this existed, that user was
@@ -3402,7 +3453,10 @@ impl Hani {
     /// Each slot's name, colour and material are fields, Enter keeping them
     /// in `filaments.conf` (`app/kept_settings.rs`), as the settings rule of
     /// 2026-11-28 asks; the button still takes them from the machine.
-    pub(super) fn filament_panel(&self) -> Element<'_, Message> {
+    ///
+    /// The button is not drawn in the browser, which reaches no printer
+    /// (`app/in_browser.rs`).
+    pub(super) fn filament_panel(&self, browser: bool) -> Element<'_, Message> {
         let rows = self.palette.slots.iter().enumerate().fold(
             column![].spacing(theme::S1),
             |assembled, (index, slot)| {
@@ -3457,36 +3511,54 @@ impl Hani {
             },
         );
 
-        column![
-            rows,
-            crate::ui::tip(
+        let mut panel = column![rows].spacing(theme::S2);
+        if super::in_browser::drawn(super::in_browser::Control::SyncFilaments, browser) {
+            panel = panel.push(crate::ui::tip(
                 button(text("Sync filaments from printer").size(theme::LABEL_SIZE))
                     .style(theme::tool_button)
                     .on_press(Message::PaletteSyncRequested),
                 "Read the loaded filaments' colours from the printer",
-            ),
-            // Show paint and show creases were here, and are in the View
-            // menu now with the other view settings.
-        ]
-        .spacing(theme::S2)
-        .into()
+            ));
+        }
+        // Show paint and show creases were here, and are in the View menu
+        // now with the other view settings.
+        panel.into()
     }
 
-    /// Print's library: the files, the files with the paint in them, and
-    /// the filament in each slot, last, each a block that folds (issue
-    /// 270). The keys a parting uses were here, as PARTING KEYS, and are
-    /// PARTING KEY on Transform's Tool tab, beside Part (piece 3c,
-    /// `app/part_tool.rs`).
+    /// Print's library: the files, the files with the paint in them, the
+    /// check of the overhangs, the printer and the slicer, and the filament
+    /// in each slot, last, each a block that folds (issue 270). The keys a
+    /// parting uses were here, as PARTING KEYS, and are PARTING KEY on
+    /// Transform's Tool tab, beside Part (piece 3c, `app/part_tool.rs`).
+    /// CHECK and SLICER AND PRINTER are piece 5's: the overhangs out of
+    /// FILES, the printer and the slicer out of Preferences.
     pub(super) fn export_panels(&self) -> Vec<super::folds::Panel<'_>> {
-        vec![
+        self.export_panels_in(super::in_browser::BROWSER)
+    }
+
+    /// [`Self::export_panels`], in the browser build if `browser`: SLICER
+    /// AND PRINTER is not drawn there, nor FILAMENTS' button
+    /// (`app/in_browser.rs`).
+    pub(super) fn export_panels_in(&self, browser: bool) -> Vec<super::folds::Panel<'_>> {
+        use super::in_browser::{Control, drawn};
+        let mut panels = vec![
             self.section(PanelSection::Files, || self.export_files()),
             self.section(PanelSection::WithThePaint, || self.textured_exports()),
-            self.section(PanelSection::Filament, || self.filament_panel()),
-        ]
+            self.section(PanelSection::Check, || self.overhang_panel()),
+        ];
+        if drawn(Control::SlicerAndPrinter, browser) {
+            panels.push(self.section(PanelSection::SlicerAndPrinter, || self.slicer_and_printer()));
+        }
+        // The slots are drawn everywhere, so FILAMENTS is never empty; asked
+        // all the same, as an empty panel is not drawn.
+        if drawn(Control::FilamentSlots, browser) || drawn(Control::SyncFilaments, browser) {
+            panels.push(self.section(PanelSection::Filament, || self.filament_panel(browser)));
+        }
+        panels
     }
 
-    /// The detail a file is meshed at, the overhangs shown, and a button a
-    /// format.
+    /// The detail a file is meshed at, and a button a format. The
+    /// overhangs shown were here, and are CHECK's.
     fn export_files(&self) -> Element<'_, Message> {
         // The formats with a picture in them are a row of their own, under
         // the size of that picture: see `textured_exports`.
@@ -3513,7 +3585,7 @@ impl Hani {
         .spacing(theme::S2)
         .align_y(iced::Alignment::Center);
 
-        column![detail, self.overhang_panel(), buttons].spacing(theme::S2).into()
+        column![detail, buttons].spacing(theme::S2).into()
     }
 
     /// The pen as the readout below shows it: which end, how hard, the peak
@@ -3633,9 +3705,9 @@ impl Hani {
             ]
             .spacing(theme::S2)
             .align_y(Alignment::Center),
-            // What each of the pen's buttons and the tablet's does. See
-            // `app/pen_buttons.rs`.
-            self.pen_buttons_block(),
+            // What each of the pen's buttons and the tablet's does was here,
+            // and is TABLET BUTTONS, a panel of its own (issue 270, piece
+            // 5): see `app/preferences.rs`.
         ]
         .spacing(theme::S2)
         .into()
