@@ -110,8 +110,9 @@ kept.
 The file keeps the lit preset by its name, and the lights of each preset
 you have changed. A preset you have not changed, or have reset, is kept by
 its name alone, so a later version that changes what it holds changes it
-for you too. One you have set back by hand to exactly what it came with is
-kept the same way.
+for you too. To have a preset you have changed follow the version again,
+reset it: putting its numbers back by hand does not, in general, since the
+numbers shown are rounded.
 
 A file from a version before presets remembered their lights still reads:
 one that named a preset gives that preset as it came, and one whose lights

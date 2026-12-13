@@ -1751,19 +1751,26 @@ Now:
   lights as left (`Lights`), or nothing for one as shipped.
 - **A press** on the lit preset changes nothing; on another
   (`Setting::choose`) puts the lit one's lights away and shows the other's
-  as left, or as shipped. What is typed into a colour of the lights and
-  not entered is dropped with the preset it was typed in; one typed into
-  the material's stays. The status line is as it was, "*Preset* lights".
+  as left, or as shipped, with the first light shown. What is typed into
+  a field of the lights and not entered (the global light's strength, a
+  light's numbers, a colour's hex or channels) is dropped with the preset
+  it was typed in, and a colour of the lights that is open is shut, since
+  it may be a light the new preset has not
+  (`forget_what_the_lights_had_open`). The material's colour, open or
+  typed, stays. The status line is as it was, "*Preset* lights".
 - **LIGHTING's *Reset*** (`Setting::reset_lights`) puts the lit preset's
-  lights back as shipped. The other presets and the material stay. Its
-  status line names the preset: "*Preset* lights reset".
+  lights back as shipped. The other presets and the material stay. What
+  was typed or open for the lights is dropped as on a press. Its status
+  line names the preset: "*Preset* lights reset".
 - **The file** keeps `preset =` the lit preset's name, the material as
   before, and for each preset whose lights differ from shipped a block of
   keys prefixed with its name (`overhead.global`, `overhead.lights`,
   `overhead.light1.strength`, ...). A preset as shipped has no block and
-  follows the build. One set back by hand to exactly what it shipped with
-  is the same as one never changed, and is kept by its name alone. A file
-  from before reads: `preset = sky` and the like with no block give that
+  follows the build. *Reset* is how a changed preset follows the build
+  again. One set back by hand keeps a block unless it equals the shipped
+  one to the bit, which the rounded numbers shown do not in general reach
+  (Studio's angles, 335.27267 degrees shown as 335; the presets' colours,
+  shown in levels of 255). A file from before reads: `preset = sky` and the like with no block give that
   preset as shipped; lights with no preset, or `preset = own`, give Studio
   with those lights. A block whose count cannot be read, or is over four,
   is that preset as shipped; a value in a block that cannot be read is
@@ -1780,7 +1787,13 @@ a preset pressed by its tip on the dock as drawn
 (`the_preset_pressed_on_the_dock_forgets_nothing`); Reset on the lit
 preset alone (`reset_puts_back_the_lit_preset_alone`); old files, `own`,
 five lights and nonsense in a block (`a_file_from_before_still_reads`);
-what was typed (`what_was_typed_stays_with_its_preset`); and two property
+what was typed (`what_was_typed_stays_with_its_preset`); a number typed
+and not entered, across a press and across Reset, Enter then changing
+nothing (`a_number_typed_and_not_entered_stays_with_its_preset`); a
+colour of the lights open, shut by a press, and the light shown one the
+preset has, the material's colour staying open
+(`a_switch_shuts_the_lights_colour_and_shows_a_light_the_preset_has`);
+the last two found in review of pull request 373; and two property
 tests, any setting read back from its file
 (`any_setting_is_read_back_from_its_file`) and, over any run of up to 39
 LIGHTING messages, no message changing a preset that is not lit, a press
@@ -1790,5 +1803,5 @@ shipped, and what is left read back from its file
 
 Not done: the lights are written half a second after the last change
 (`STILL_FOR`), and nothing writes them when the application shuts within
-that half second; that was so before. No mark shows which presets are
+that half second; that was so before, and is issue 374. No mark shows which presets are
 changed. Not seen on a screen.

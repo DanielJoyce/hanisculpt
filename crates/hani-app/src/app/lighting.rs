@@ -68,8 +68,10 @@
 //! (`overhead.global`, `overhead.light1.strength`). A preset as shipped is
 //! kept by its name alone and read back as that preset, so a preset whose
 //! numbers a later build tunes follows the build, unless its lights have
-//! been changed; one changed and set back by hand to exactly what is
-//! shipped, or reset, is as shipped. A file from before issue 372 kept one
+//! been changed. *Reset* is how a changed preset follows the build again:
+//! the numbers shown are rounded (a light's angles to the degree, a colour
+//! to a level of 255), so a preset set back by hand is in general not
+//! what it shipped with, and keeps its own block. A file from before issue 372 kept one
 //! rig: a preset's name is read as that preset as shipped, and `preset =
 //! own` with its lights as Studio with those lights. In a browser there is
 //! no file, and nothing is kept (`docs/WEB.md`).
@@ -460,8 +462,7 @@ impl Setting {
     /// Light `preset`. The one lit keeps its lights as they are, and
     /// `preset`'s are shown as it was left, or as shipped if it never was
     /// changed. The one lit pressed again changes nothing. Lights left as
-    /// shipped are kept as `None`, so a preset changed and set back by
-    /// hand to exactly what is shipped follows the build again.
+    /// shipped (never changed, or reset) are kept as `None`.
     #[debug_ensures(self.preset == preset && self.others[preset as usize].is_none())]
     fn choose(&mut self, preset: Preset) {
         if preset == self.preset {
@@ -783,11 +784,10 @@ impl Hani {
                 if preset != setting.preset {
                     setting.choose(preset);
                     state.chosen = 0;
-                    // What was typed into a colour of the lights was the
-                    // other preset's.
-                    if state.typed.as_ref().is_some_and(|(tint, _)| lights_tint(tint)) {
-                        state.typed = None;
-                    }
+                    // What was typed or opened for the lights was the other
+                    // preset's (and the light open may be one this preset
+                    // has not).
+                    forget_what_the_lights_had_open(state, &mut self.drafts);
                 }
                 self.status = format!("{} lights", preset.label());
             }
@@ -871,13 +871,8 @@ impl Hani {
             LightingMessage::Reset => {
                 setting.reset_lights();
                 state.chosen = 0;
-                if state.open.as_ref().is_some_and(lights_tint) {
-                    state.open = None;
-                }
-                if state.typed.as_ref().is_some_and(|(tint, _)| lights_tint(tint)) {
-                    state.typed = None;
-                }
-                self.status = format!("{} lights reset", setting.preset.label());
+                forget_what_the_lights_had_open(state, &mut self.drafts);
+                self.status = format!("{} lights reset", state.setting.preset.label());
             }
             LightingMessage::MaterialReset => {
                 setting.reset_material();
@@ -974,7 +969,7 @@ impl Hani {
         block = block.push(crate::ui::sub_label("Global light")).push(
             crate::ui::number(
                 &self.drafts,
-                "lighting.global",
+                GLOBAL_KEY,
                 "Strength",
                 setting.global,
                 GLOBAL,
@@ -1149,9 +1144,34 @@ impl Hani {
 /// The open colour's channels' draft keys. One colour is open at a time.
 const CHANNEL_KEYS: [&str; 3] = ["lighting.red", "lighting.green", "lighting.blue"];
 
+/// The global light's strength field.
+const GLOBAL_KEY: &str = "lighting.global";
+
 /// A colour of the lights, and not of the material.
 fn lights_tint(tint: &Tint) -> bool {
     matches!(tint, Tint::Light(_) | Tint::Sky | Tint::Ground)
+}
+
+/// Shut a colour of the lights that is open, and drop whatever was typed
+/// into the lights' fields and not entered: the global light's strength,
+/// each number of a light, a colour's hex and, when a colour of the lights
+/// was open, its three channels. On a press on another preset and on
+/// Reset, which put lights in that none of it was typed for (issue 372).
+/// The material's colour, open or typed, is not the lights' and stays.
+fn forget_what_the_lights_had_open(state: &mut LightingState, drafts: &mut crate::ui::Drafts) {
+    if state.open.as_ref().is_some_and(lights_tint) {
+        state.open = None;
+        for key in CHANNEL_KEYS {
+            drafts.remove(key);
+        }
+    }
+    if state.typed.as_ref().is_some_and(|(tint, _)| lights_tint(tint)) {
+        state.typed = None;
+    }
+    drafts.remove(GLOBAL_KEY);
+    for which in LampNumber::ALL {
+        drafts.remove(which.key());
+    }
 }
 
 /// The width of a colour's label, so the swatches line up.
@@ -1315,6 +1335,104 @@ mod tests {
         light(&mut app, LightingMessage::Hex(Tint::Resin, "ab".to_string()));
         light(&mut app, LightingMessage::Preset(Preset::Overhead));
         assert_eq!(app.lighting.typed, Some((Tint::Resin, "ab".to_string())));
+    }
+
+    /// A number typed into a field of the lights and not entered is the
+    /// preset's it was typed in. A press on another preset, or Reset, drops
+    /// it: the field shows the lit preset's own number, and Enter there
+    /// changes nothing. Found in review of pull request 373: under Overhead
+    /// "1.9" typed into the global light's strength, then Sky, and Enter
+    /// gave Sky 1.9.
+    #[test]
+    fn a_number_typed_and_not_entered_stays_with_its_preset() {
+        let enter_global = |app: &mut Hani| {
+            let submitted = crate::ui::number(
+                &app.drafts,
+                GLOBAL_KEY,
+                "Strength",
+                app.lighting.setting.global,
+                GLOBAL,
+                |value| Message::Lighting(LightingMessage::Global(value)),
+            )
+            .submitted();
+            update(app, submitted);
+        };
+        let mut app = app();
+        light(&mut app, LightingMessage::Preset(Preset::Overhead));
+        update(&mut app, Message::FieldEdited(GLOBAL_KEY, "1.9".to_string()));
+        update(&mut app, Message::FieldEdited(LampNumber::Strength.key(), "2.5".to_string()));
+        let before = Preset::ALL.map(|preset| app.lighting.setting.lights_of(preset));
+        light(&mut app, LightingMessage::Preset(Preset::Sky));
+        assert_eq!(app.drafts.get(GLOBAL_KEY), None, "Overhead's draft shown under Sky");
+        assert_eq!(app.drafts.get(LampNumber::Strength.key()), None);
+        enter_global(&mut app);
+        assert_eq!(
+            Preset::ALL.map(|preset| app.lighting.setting.lights_of(preset)),
+            before,
+            "Enter under Sky put Overhead's draft somewhere"
+        );
+
+        // Reset, on a preset changed and on one as shipped (where Reset
+        // changes no lights, and the foot of `lighting_changed` drops
+        // nothing).
+        for changed in [true, false] {
+            let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+            if changed {
+                light(&mut app, LightingMessage::Global(0.3));
+            }
+            update(&mut app, Message::FieldEdited(GLOBAL_KEY, "1.7".to_string()));
+            update(&mut app, Message::FieldEdited(LampNumber::Round.key(), "90".to_string()));
+            light(&mut app, LightingMessage::Reset);
+            assert_eq!(
+                app.drafts.get(GLOBAL_KEY),
+                None,
+                "a draft outlived Reset (changed {changed})"
+            );
+            assert_eq!(app.drafts.get(LampNumber::Round.key()), None, "changed {changed}");
+            enter_global(&mut app);
+            assert_eq!(app.lighting.setting, Setting::default(), "changed {changed}");
+        }
+    }
+
+    /// A press on another preset shuts a colour of the lights that is open
+    /// and drops its channels' drafts, and the light shown is one the
+    /// preset has. The material's colour, open, stays open with its
+    /// drafts, as Reset leaves it. Found in review of pull request 373:
+    /// Lightbox's third light's colour open, then Overhead, which has one
+    /// light, left `open` naming a light Overhead has not.
+    #[test]
+    fn a_switch_shuts_the_lights_colour_and_shows_a_light_the_preset_has() {
+        let red = CHANNEL_KEYS[0];
+        let mut app = app();
+        light(&mut app, LightingMessage::Preset(Preset::Lightbox));
+        light(&mut app, LightingMessage::Chosen(2));
+        light(&mut app, LightingMessage::Opened(Some(Tint::Light(2))));
+        update(&mut app, Message::FieldEdited(red, "3".to_string()));
+        light(&mut app, LightingMessage::Preset(Preset::Overhead));
+        assert_eq!(app.lighting.open, None, "Lightbox's third light's colour open under Overhead");
+        assert_eq!(app.drafts.get(red), None);
+        assert!(
+            app.lighting.chosen < app.lighting.setting.lamps.len(),
+            "light {} shown of {}",
+            app.lighting.chosen + 1,
+            app.lighting.setting.lamps.len()
+        );
+        drop(app.lighting_block());
+
+        // The sky's colour, open, is the lights'.
+        light(&mut app, LightingMessage::Opened(Some(Tint::Sky)));
+        update(&mut app, Message::FieldEdited(red, "3".to_string()));
+        light(&mut app, LightingMessage::Preset(Preset::Lightbox));
+        assert_eq!(app.lighting.open, None);
+        assert_eq!(app.drafts.get(red), None);
+
+        // The material's is not.
+        light(&mut app, LightingMessage::Material(Unpainted::Resin));
+        light(&mut app, LightingMessage::Opened(Some(Tint::Resin)));
+        update(&mut app, Message::FieldEdited(red, "3".to_string()));
+        light(&mut app, LightingMessage::Preset(Preset::Sky));
+        assert_eq!(app.lighting.open, Some(Tint::Resin));
+        assert_eq!(app.drafts.get(red).map(String::as_str), Some("3"));
     }
 
     /// The same through a restart: each preset's lights as they were left
@@ -1663,6 +1781,12 @@ mod tests {
         let shipped = Lights::shipped(Preset::Overhead);
         assert_eq!(read.preset, Preset::Overhead);
         assert_eq!(read.lamps, vec![shipped.lamps[0], Lamp { strength: 0.25, ..Lamp::added() }]);
+        // A block that reads as the preset shipped is no change kept: the
+        // preset is as shipped, and follows the build.
+        assert_eq!(
+            Setting::from_text("preset = studio\noverhead.lights = 1\n"),
+            Setting::default()
+        );
     }
 
     /// The Scene tab with LIGHTING and UNPAINTED MATERIAL open, each of
@@ -1800,13 +1924,14 @@ mod tests {
         std::fs::remove_dir_all(&scratch).ok();
     }
 
-    /// LIGHTING's Reset puts back what Studio's lights hand the renderer,
-    /// with Studio lit. Until issue 372 it did so from any preset (this
-    /// test changed Overhead's lights and Reset gave the default setting);
-    /// now from Overhead it gives Overhead as shipped, which is
+    /// LIGHTING's Reset hands the renderer the lit preset as shipped.
+    /// Until issue 372 it put back Studio's lights from any preset (this
+    /// test, then `lightings_reset_hands_the_renderer_studio`, changed
+    /// Overhead's lights and Reset gave the default setting); now from
+    /// Overhead it gives Overhead as shipped, which is
     /// `reset_puts_back_the_lit_preset_alone`, and from Studio, Studio.
     #[test]
-    fn lightings_reset_hands_the_renderer_studio() {
+    fn lightings_reset_hands_the_renderer_the_lit_preset_as_shipped() {
         let mut app = app();
         light(&mut app, LightingMessage::Preset(Preset::Overhead));
         light(&mut app, LightingMessage::Added);
