@@ -536,12 +536,15 @@ impl Hani {
                     .width(Length::Fill)
                     .into()
             } else {
+                // Words and no button: the press is the row's, below. Padded
+                // as the field the active row has here, so that a name does
+                // not move when its row is chosen.
                 crate::ui::tip(
-                    button(text(meta.name.clone()).size(theme::LABEL_SIZE).color(ink))
-                        .width(Length::Fill)
-                        .padding(theme::PAD_CHOICE)
-                        .style(theme::tool_button)
-                        .on_press(send(LayersMessage::Chosen(index))),
+                    iced::widget::container(
+                        text(meta.name.clone()).size(theme::LABEL_SIZE).color(ink),
+                    )
+                    .padding(theme::PAD_FIELD)
+                    .width(Length::Fill),
                     "Paint on this layer",
                 )
             };
@@ -566,11 +569,28 @@ impl Hani {
             ]
             .spacing(theme::S2)
             .align_y(Alignment::Center);
-            list = list.push(iced::widget::container(line).padding(2).style(if on {
+            // The whole row chooses its layer, as a body's row chooses its
+            // body (`Hani::body_row`): a press on the name, on the blend
+            // beside it or on the room between them. Only the name took the
+            // press before, a button drawn as a field, and a press anywhere
+            // else on the row did nothing (issue 375, found by the maintainer
+            // on 2026-12-12). The eye and the Lock are buttons, which capture
+            // their press before the row's `mouse_area` sees it, so neither
+            // changes which layer is painted on. The active row has the
+            // area and no press, so that the rows are one shape of widget
+            // whichever is chosen.
+            let held = iced::widget::container(line).padding(2).width(Length::Fill).style(if on {
                 theme::body_row_active
             } else {
                 theme::body_row
-            }));
+            });
+            let area = iced::widget::mouse_area(held);
+            list = list.push(if on {
+                area
+            } else {
+                area.interaction(iced::mouse::Interaction::Pointer)
+                    .on_press(send(LayersMessage::Chosen(index)))
+            });
         }
 
         let meta = &metas[active];
@@ -882,6 +902,85 @@ mod tests {
         assert_eq!(names(&app), ["Paint", "Layer 2", "Layer 2 copy"]);
         assert_eq!(app.doc.active_volume().layers().active(), 2);
         drop(app.layers_block());
+    }
+
+    /// A layer's row pressed anywhere that is not its eye or its Lock makes
+    /// it the active layer: on its name, on its blend beside the name, and
+    /// on the room between the two. Only the name took a press before, a
+    /// button drawn as a field, and the rest of the row did nothing (issue
+    /// 375, found by the maintainer on 2026-12-12). The Lock goes on locking and
+    /// chooses nothing. Pressed on the dock as drawn, and once through the
+    /// whole window, a pass of iced's loop for the move, the press and the
+    /// release, as the running application gets them.
+    #[test]
+    fn a_row_pressed_anywhere_is_the_active_layer() {
+        use super::super::pressing::{Screen, press_in_passes, stands_down};
+        if stands_down("a layer's row") {
+            return;
+        }
+        let mut app = app();
+        app.welcome = false;
+        update(&mut app, Message::WorkspaceChosen(crate::message::Workspace::Paint));
+        update(&mut app, Message::DockTabChosen(crate::message::DockTab::Model));
+        layers(&mut app, LayersMessage::Added);
+        layers(&mut app, LayersMessage::Blended(1, Blend::Wash));
+        layers(&mut app, LayersMessage::Added);
+        assert_eq!(names(&app), ["Paint", "Layer 2", "Layer 3"]);
+        let active = |app: &Hani| app.doc.active_volume().layers().active();
+        let top = |app: &mut Hani| {
+            layers(app, LayersMessage::Chosen(2));
+            assert_eq!(active(app), 2);
+        };
+        assert_eq!(active(&app), 2);
+
+        // On the name.
+        let said = Screen::of(app.dock()).press("Layer 2");
+        assert!(matches!(said[..], [Message::Layers(LayersMessage::Chosen(1))]), "{said:?}");
+        for message in said {
+            update(&mut app, message);
+        }
+        assert_eq!(active(&app), 1, "a press on the name chose no layer");
+
+        // On the blend, which only this row says.
+        top(&mut app);
+        let said = Screen::of(app.dock()).press("Wash");
+        assert!(matches!(said[..], [Message::Layers(LayersMessage::Chosen(1))]), "{said:?}");
+
+        // On the room between the name and the blend.
+        let (said, locked) = {
+            let mut screen = Screen::of(app.dock());
+            let words = screen.words();
+            let place = |wanted: &str| {
+                let found: Vec<_> = words.iter().filter(|(word, _)| word == wanted).collect();
+                assert_eq!(found.len(), 1, "{wanted:?} is drawn {} times", found.len());
+                found[0].1
+            };
+            let wash = place("Wash");
+            let between = iced::Point::new(wash.x - 2.0, wash.center().y);
+            assert!(!place("Layer 2").contains(between), "that is on the name");
+            // The Lock of that row: the nearest of the three to its line.
+            let lock = words
+                .iter()
+                .filter(|(word, _)| word == "Lock")
+                .map(|(_, bounds)| bounds.center())
+                .min_by(|a, b| (a.y - between.y).abs().total_cmp(&(b.y - between.y).abs()))
+                .expect("a Lock is drawn");
+            (screen.press_at(between), screen.press_at(lock))
+        };
+        assert!(matches!(said[..], [Message::Layers(LayersMessage::Chosen(1))]), "{said:?}");
+        assert!(matches!(locked[..], [Message::Layers(LayersMessage::Locked(1))]), "{locked:?}");
+
+        // Through the whole window, the row above and the row under.
+        for (label, wanted) in [("Wash", 1), ("Layer 3", 2), ("Layer 2", 1)] {
+            let said = press_in_passes(
+                &mut app,
+                |app| app.view(),
+                update,
+                iced::Size::new(1400.0, 900.0),
+                label,
+            );
+            assert_eq!(active(&app), wanted, "a press on {label} chose no layer: {said:?}");
+        }
     }
 
     fn meta(app: &Hani, at: usize) -> LayerMeta {
