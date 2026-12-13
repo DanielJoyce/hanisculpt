@@ -102,6 +102,14 @@ Color Clear comes in gloss and in matt under one name and one colour, and
 an old rack cannot say which it held: it is read as a satin varnish.
 Choose its finish in the paint card.
 
+## Choosing a layer
+
+A stroke goes onto the active layer, the row that is lit in the LAYERS
+block on Paint's Layers tab. Press anywhere on a layer's row to make it
+the active one. The active row's name is a field: type in it to rename
+the layer. The eye and *Lock* on a row show, hide and lock that layer
+and do not change which layer is active.
+
 ## Flattening layers
 
 *Flatten* in the LAYERS block puts the stack together so that it looks as

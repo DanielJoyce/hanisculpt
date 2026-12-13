@@ -261,7 +261,7 @@ impl<'a> Screen<'a> {
     }
 
     /// A left press and release at `at`, and what the view sent.
-    fn press_at(&mut self, at: Point) -> Vec<Message> {
+    pub(super) fn press_at(&mut self, at: Point) -> Vec<Message> {
         let left = mouse::Button::Left;
         let events = [
             Event::Mouse(mouse::Event::CursorMoved { position: at }),
@@ -278,6 +278,63 @@ impl<'a> Screen<'a> {
         );
         said
     }
+}
+
+/// A press as the running application gets one: the pointer moved onto
+/// `label`, the button down, the button up, each in a pass of its own
+/// through iced's loop, with what each pass sent given to `update` and the
+/// view built again before the next, its widgets' state carried over.
+/// Hands back everything sent.
+pub(super) fn press_in_passes<A>(
+    app: &mut A,
+    view: impl for<'a> Fn(&'a A) -> Element<'a, Message>,
+    mut update: impl FnMut(&mut A, Message),
+    size: Size,
+    label: &str,
+) -> Vec<Message> {
+    let mut renderer = renderer();
+    let mut cache = Cache::default();
+    let at = {
+        let mut interface = UserInterface::build(view(app), size, cache, &mut renderer);
+        let mut found = Words::default();
+        interface.operate(&renderer, &mut found);
+        let at: Vec<Rectangle> = found
+            .words
+            .iter()
+            .filter(|(words, _)| words == label)
+            .map(|(_, bounds)| *bounds)
+            .collect();
+        cache = interface.into_cache();
+        let [bounds] = at[..] else {
+            HOLDING.set(false);
+            panic!("{label:?} is drawn {} times, not once", at.len());
+        };
+        bounds.center()
+    };
+    let left = mouse::Button::Left;
+    let mut all = Vec::new();
+    for event in [
+        Event::Mouse(mouse::Event::CursorMoved { position: at }),
+        Event::Mouse(mouse::Event::ButtonPressed(left)),
+        Event::Mouse(mouse::Event::ButtonReleased(left)),
+    ] {
+        let mut said = Vec::new();
+        let mut interface = UserInterface::build(view(app), size, cache, &mut renderer);
+        let _ = interface.update(
+            &[event],
+            mouse::Cursor::Available(at),
+            &mut renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut said,
+        );
+        cache = interface.into_cache();
+        for message in said {
+            all.push(message.clone());
+            update(app, message);
+        }
+    }
+    HOLDING.set(false);
+    all
 }
 
 /// The operation that gathers the words, and the tips, each with as much
