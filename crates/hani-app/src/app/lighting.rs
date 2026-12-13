@@ -20,9 +20,16 @@
 //!
 //! # What it holds
 //!
-//! - A preset, each one press: [`Preset`]. Choosing one replaces the rig;
-//!   changing anything of the rig after makes it the user's own, and no
-//!   preset is lit.
+//! - A preset, each one press: [`Preset`]. One is always lit, and the
+//!   lights shown are its own: changing any of them changes that preset's
+//!   lights, and it stays lit. Each preset remembers its lights as they
+//!   were left ([`Lights`], `Setting::others`): choosing another shows that
+//!   one's as it was left, or as shipped if it never was changed, and
+//!   coming back shows the first's as it was left. The one lit pressed
+//!   again changes nothing. Issue 372, of the way it was until then: "Adjusting
+//!   sliders in lighting causes lighting button to become deselected.
+//!   Selecting the lighting button again causes the changes to be
+//!   forgotten".
 //! - Up to four lights ([`Lamp`]), one shown at a time: on or off, with the
 //!   camera or fixed in the world, its direction as two angles (round the
 //!   model and up from level, `hani_gpu::rigs`), its strength, its colour,
@@ -32,7 +39,10 @@
 //!   wraps and its fill casts no highlight), and since they are kept they
 //!   have their controls.
 //! - The global light: its strength, the sky's colour and the ground's.
-//! - Reset, which puts back Studio's lights and leaves the material alone.
+//! - Reset, which puts back the lit preset's lights as shipped and leaves
+//!   the other presets' lights and the material alone. Until issue 372 it
+//!   put back Studio's; with every preset remembering, that would have
+//!   left no way back to a preset as shipped.
 //!
 //! UNPAINTED MATERIAL, a section of its own under it, holds the material of
 //! every body where it is unpainted, and the colours of the two that take
@@ -53,12 +63,20 @@
 //! `Hani::new` and not in what the tests build through. What cannot be read
 //! (a number that is not one or out of its range, more than four lights, a
 //! name nobody knows) is the default for that value, and a missing file is
-//! the defaults. A preset is kept by its name and read back as that preset,
-//! so a preset whose numbers a later build tunes follows the build. In a
-//! browser there is no file, and nothing is kept (`docs/WEB.md`).
+//! the defaults. The lit preset is kept by its name, and each preset whose
+//! lights are not as shipped has them kept under its name
+//! (`overhead.global`, `overhead.light1.strength`). A preset as shipped is
+//! kept by its name alone and read back as that preset, so a preset whose
+//! numbers a later build tunes follows the build, unless its lights have
+//! been changed; one changed and set back by hand to exactly what is
+//! shipped, or reset, is as shipped. A file from before issue 372 kept one
+//! rig: a preset's name is read as that preset as shipped, and `preset =
+//! own` with its lights as Studio with those lights. In a browser there is
+//! no file, and nothing is kept (`docs/WEB.md`).
 
 use std::ops::RangeInclusive;
 
+use contracts::debug_ensures;
 use hani_gpu::lights::{
     Light, LightBlock, MAX_LIGHTS, Material, POLYSTYRENE_GREY, RESIN_GREY, RESIN_TAN, RESIN_WHITE,
     Rig,
@@ -347,17 +365,45 @@ impl Lamp {
     }
 }
 
-/// Everything the block sets, which is everything kept.
+/// One preset's lights: its lamps and its global light (issue 372).
 #[derive(Debug, Clone, PartialEq)]
-pub struct Setting {
-    /// The preset the rig is, or none once it has been changed.
-    pub preset: Option<Preset>,
+pub struct Lights {
     /// At most [`MAX_LIGHTS`].
     pub lamps: Vec<Lamp>,
     pub global: f32,
     /// Linear RGB, 0..=1.
     pub sky: [f32; 3],
     pub ground: [f32; 3],
+}
+
+impl Lights {
+    /// A preset's lights as shipped.
+    pub fn shipped(preset: Preset) -> Self {
+        let rig = preset.rig();
+        Self {
+            lamps: rig.lights.iter().take(MAX_LIGHTS).map(Lamp::of).collect(),
+            global: rig.global,
+            sky: rig.sky,
+            ground: rig.ground,
+        }
+    }
+}
+
+/// Everything the block sets, which is everything kept.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Setting {
+    /// The preset lit, whose lights the next four are, changed or not.
+    pub preset: Preset,
+    /// At most [`MAX_LIGHTS`].
+    pub lamps: Vec<Lamp>,
+    pub global: f32,
+    /// Linear RGB, 0..=1.
+    pub sky: [f32; 3],
+    pub ground: [f32; 3],
+    /// The lights of each preset that is not lit, in the order of
+    /// [`Preset::ALL`], as they were left: `None` for one as shipped, and
+    /// always for the one lit.
+    pub others: [Option<Lights>; 4],
     pub material: Unpainted,
     /// sRGB, as `hani_gpu::lights::Material` takes them.
     pub polystyrene: [u8; 3],
@@ -365,37 +411,73 @@ pub struct Setting {
 }
 
 impl Default for Setting {
-    /// Studio and the clay: the viewport as it has always been.
+    /// Studio as shipped and the clay: the viewport as it has always been.
     fn default() -> Self {
-        let mut setting = Self {
-            preset: None,
-            lamps: Vec::new(),
-            global: 0.0,
-            sky: [0.0; 3],
-            ground: [0.0; 3],
+        let studio = Lights::shipped(Preset::Studio);
+        Self {
+            preset: Preset::Studio,
+            lamps: studio.lamps,
+            global: studio.global,
+            sky: studio.sky,
+            ground: studio.ground,
+            others: Default::default(),
             material: Unpainted::Clay,
             polystyrene: POLYSTYRENE_GREY,
             resin: RESIN_WHITE,
-        };
-        setting.take(Preset::Studio);
-        setting
+        }
     }
 }
 
 impl Setting {
-    /// Put a preset's rig in place of the one there is.
-    fn take(&mut self, preset: Preset) {
-        let rig = preset.rig();
-        self.preset = Some(preset);
-        self.lamps = rig.lights.iter().take(MAX_LIGHTS).map(Lamp::of).collect();
-        self.global = rig.global;
-        self.sky = rig.sky;
-        self.ground = rig.ground;
+    /// The lit preset's lights, as they are.
+    pub fn lights(&self) -> Lights {
+        Lights {
+            lamps: self.lamps.clone(),
+            global: self.global,
+            sky: self.sky,
+            ground: self.ground,
+        }
     }
 
-    /// LIGHTING's Reset: Studio's lights, the material as it is.
+    /// Show `lights` as the lit preset's.
+    fn put(&mut self, lights: Lights) {
+        self.lamps = lights.lamps;
+        self.global = lights.global;
+        self.sky = lights.sky;
+        self.ground = lights.ground;
+    }
+
+    /// A preset's lights: the lit one's as they are, another's as it was
+    /// left, or as shipped.
+    pub fn lights_of(&self, preset: Preset) -> Lights {
+        if preset == self.preset {
+            self.lights()
+        } else {
+            self.others[preset as usize].clone().unwrap_or_else(|| Lights::shipped(preset))
+        }
+    }
+
+    /// Light `preset`. The one lit keeps its lights as they are, and
+    /// `preset`'s are shown as it was left, or as shipped if it never was
+    /// changed. The one lit pressed again changes nothing. Lights left as
+    /// shipped are kept as `None`, so a preset changed and set back by
+    /// hand to exactly what is shipped follows the build again.
+    #[debug_ensures(self.preset == preset && self.others[preset as usize].is_none())]
+    fn choose(&mut self, preset: Preset) {
+        if preset == self.preset {
+            return;
+        }
+        let left = self.lights();
+        self.others[self.preset as usize] = (left != Lights::shipped(self.preset)).then_some(left);
+        let shown = self.others[preset as usize].take().unwrap_or_else(|| Lights::shipped(preset));
+        self.preset = preset;
+        self.put(shown);
+    }
+
+    /// LIGHTING's Reset: the lit preset's lights as shipped. The other
+    /// presets' and the material are as they are.
     fn reset_lights(&mut self) {
-        self.take(Preset::Studio);
+        self.put(Lights::shipped(self.preset));
     }
 
     /// UNPAINTED MATERIAL's Reset: the clay, and each colour its own
@@ -470,27 +552,42 @@ impl Setting {
             text.push_str(&value);
             text.push('\n');
         };
-        line("preset", self.preset.map_or("own", Preset::slug).to_string());
+        line("preset", self.preset.slug().to_string());
         line("material", self.material.slug().to_string());
         line("polystyrene", colour_field::hex_of(self.polystyrene));
         line("resin", colour_field::hex_of(self.resin));
-        line("global", self.global.to_string());
-        line("sky", three(self.sky));
-        line("ground", three(self.ground));
-        line("lights", self.lamps.len().to_string());
-        for (at, lamp) in self.lamps.iter().enumerate() {
-            let key = |name: &str| format!("light{}.{name}", at + 1);
-            line(&key("on"), lamp.on.to_string());
-            line(&key("camera"), lamp.with_camera.to_string());
-            for which in LampNumber::ALL {
-                line(&key(file_name(which)), lamp.number(which).to_string());
+        // Each preset's lights, under its name, where they are not as
+        // shipped: one as shipped is kept by its name alone and follows
+        // the build.
+        for preset in Preset::ALL {
+            let lights = self.lights_of(preset);
+            if lights == Lights::shipped(preset) {
+                continue;
             }
-            line(&key("colour"), three(lamp.colour));
+            let key = |name: &str| format!("{}.{name}", preset.slug());
+            line(&key("global"), lights.global.to_string());
+            line(&key("sky"), three(lights.sky));
+            line(&key("ground"), three(lights.ground));
+            line(&key("lights"), lights.lamps.len().to_string());
+            for (at, lamp) in lights.lamps.iter().enumerate() {
+                let key = |name: &str| format!("{}.light{}.{name}", preset.slug(), at + 1);
+                line(&key("on"), lamp.on.to_string());
+                line(&key("camera"), lamp.with_camera.to_string());
+                for which in LampNumber::ALL {
+                    line(&key(file_name(which)), lamp.number(which).to_string());
+                }
+                line(&key("colour"), three(lamp.colour));
+            }
         }
         text
     }
 
     /// What a file says, the default for whatever in it cannot be read.
+    ///
+    /// A file from before issue 372 kept one rig: `preset = studio` and the
+    /// like, read as that preset as shipped, or `preset = own` and its
+    /// lights unprefixed, read as Studio's lights so that nobody's rig is
+    /// lost.
     pub fn from_text(text: &str) -> Self {
         let entries: std::collections::HashMap<&str, &str> = crate::paths::entries(text).collect();
         let mut setting = Self::default();
@@ -520,37 +617,54 @@ impl Setting {
         setting.polystyrene = hex("polystyrene").unwrap_or(usual.polystyrene);
         setting.resin = hex("resin").unwrap_or(usual.resin);
 
-        if let Some(preset) = entries.get("preset").and_then(|slug| Preset::from_slug(slug)) {
-            setting.take(preset);
-            return setting;
-        }
-        let Some(count) = entries
-            .get("lights")
-            .and_then(|value| value.parse::<usize>().ok())
-            .filter(|count| *count <= MAX_LIGHTS)
-        else {
-            // No rig that can be read: Studio's.
-            return setting;
-        };
-        setting.preset = None;
-        setting.global = number("global", GLOBAL).unwrap_or(usual.global);
-        setting.sky = colour("sky").unwrap_or(usual.sky);
-        setting.ground = colour("ground").unwrap_or(usual.ground);
-        setting.lamps = (1..=count)
-            .map(|at| {
-                let key = |name: &str| format!("light{at}.{name}");
-                let mut lamp = Lamp::added();
-                lamp.on = flag(&key("on")).unwrap_or(lamp.on);
-                lamp.with_camera = flag(&key("camera")).unwrap_or(lamp.with_camera);
-                for which in LampNumber::ALL {
-                    if let Some(value) = number(&key(file_name(which)), which.range()) {
-                        lamp.set(which, value);
+        // The lights under `prefix`, each value that cannot be read the
+        // preset's own as shipped (a light it has not, `Lamp::added`); none
+        // where their number cannot be read or is more than four.
+        let lights = |prefix: &str, shipped: Lights| {
+            let count = entries
+                .get(format!("{prefix}lights").as_str())
+                .and_then(|value| value.parse::<usize>().ok())
+                .filter(|count| *count <= MAX_LIGHTS)?;
+            let lamps = (0..count)
+                .map(|at| {
+                    let key = |name: &str| format!("{prefix}light{}.{name}", at + 1);
+                    let mut lamp = shipped.lamps.get(at).copied().unwrap_or_else(Lamp::added);
+                    lamp.on = flag(&key("on")).unwrap_or(lamp.on);
+                    lamp.with_camera = flag(&key("camera")).unwrap_or(lamp.with_camera);
+                    for which in LampNumber::ALL {
+                        if let Some(value) = number(&key(file_name(which)), which.range()) {
+                            lamp.set(which, value);
+                        }
                     }
-                }
-                lamp.colour = colour(&key("colour")).unwrap_or(lamp.colour);
-                lamp
+                    lamp.colour = colour(&key("colour")).unwrap_or(lamp.colour);
+                    lamp
+                })
+                .collect();
+            Some(Lights {
+                lamps,
+                global: number(&format!("{prefix}global"), GLOBAL).unwrap_or(shipped.global),
+                sky: colour(&format!("{prefix}sky")).unwrap_or(shipped.sky),
+                ground: colour(&format!("{prefix}ground")).unwrap_or(shipped.ground),
             })
-            .collect();
+        };
+
+        let lit = entries.get("preset").and_then(|slug| Preset::from_slug(slug));
+        for preset in Preset::ALL {
+            let shipped = Lights::shipped(preset);
+            let mut read = lights(&format!("{}.", preset.slug()), shipped.clone());
+            if read.is_none() && preset == Preset::Studio && lit.is_none() {
+                // `preset = own`, or no preset that can be read, from
+                // before issue 372: its lights, unprefixed, are Studio's.
+                read = lights("", shipped.clone());
+            }
+            let read = read.filter(|read| *read != shipped);
+            if preset == lit.unwrap_or(Preset::Studio) {
+                setting.put(read.unwrap_or(shipped));
+            } else {
+                setting.others[preset as usize] = read;
+            }
+        }
+        setting.preset = lit.unwrap_or(Preset::Studio);
         setting
     }
 
@@ -603,7 +717,9 @@ pub enum LightingMessage {
     /// A light's Shape, shown or folded.
     Shaped(bool),
     Material(Unpainted),
-    /// LIGHTING's Reset: Studio's lights. The material is left alone.
+    /// LIGHTING's Reset: the lit preset's lights as shipped. The other
+    /// presets' and the material are left alone (issue 372; until then it
+    /// put back Studio's).
     Reset,
     /// UNPAINTED MATERIAL's Reset: the clay and the two colours. The lights
     /// are left alone (issue 345).
@@ -664,8 +780,15 @@ impl Hani {
                 return;
             }
             LightingMessage::Preset(preset) => {
-                setting.take(preset);
-                state.chosen = 0;
+                if preset != setting.preset {
+                    setting.choose(preset);
+                    state.chosen = 0;
+                    // What was typed into a colour of the lights was the
+                    // other preset's.
+                    if state.typed.as_ref().is_some_and(|(tint, _)| lights_tint(tint)) {
+                        state.typed = None;
+                    }
+                }
                 self.status = format!("{} lights", preset.label());
             }
             LightingMessage::Chosen(at) => {
@@ -748,15 +871,13 @@ impl Hani {
             LightingMessage::Reset => {
                 setting.reset_lights();
                 state.chosen = 0;
-                let lights =
-                    |tint: &Tint| matches!(tint, Tint::Light(_) | Tint::Sky | Tint::Ground);
-                if state.open.as_ref().is_some_and(lights) {
+                if state.open.as_ref().is_some_and(lights_tint) {
                     state.open = None;
                 }
-                if state.typed.as_ref().is_some_and(|(tint, _)| lights(tint)) {
+                if state.typed.as_ref().is_some_and(|(tint, _)| lights_tint(tint)) {
                     state.typed = None;
                 }
-                self.status = "lights reset".to_string();
+                self.status = format!("{} lights reset", setting.preset.label());
             }
             LightingMessage::MaterialReset => {
                 setting.reset_material();
@@ -770,19 +891,11 @@ impl Hani {
                 self.status = "material reset".to_string();
             }
         }
-        let setting = &mut self.lighting.setting;
-        if *setting == before {
+        if self.lighting.setting == before {
             return;
         }
-        // Anything of the rig changed after a preset makes it the user's
-        // own. The material is not the rig.
-        let rig_changed = setting.lamps != before.lamps
-            || setting.global != before.global
-            || setting.sky != before.sky
-            || setting.ground != before.ground;
-        if rig_changed && setting.preset == before.preset {
-            setting.preset = None;
-        }
+        // Whatever of the rig changed is the lit preset's, which stays lit
+        // (issue 372; until then a change left no preset lit).
         // The chosen light's fields show its own numbers.
         for which in LampNumber::ALL {
             self.drafts.remove(which.key());
@@ -829,12 +942,9 @@ impl Hani {
         let setting = &state.setting;
 
         let presets = crate::ui::segmented_tips(
-            Preset::ALL.into_iter().map(|preset| (Some(preset), preset.label(), preset.tip())),
+            Preset::ALL.into_iter().map(|preset| (preset, preset.label(), preset.tip())),
             setting.preset,
-            move |preset| match preset {
-                Some(preset) => send(LightingMessage::Preset(preset)),
-                None => send(LightingMessage::Reset),
-            },
+            move |preset| send(LightingMessage::Preset(preset)),
         );
 
         let mut tabs = row![crate::ui::sub_label("Lights").width(Length::Fill)]
@@ -878,7 +988,7 @@ impl Hani {
             .push(self.colour_line("Ground", Tint::Ground));
         block = block.push(crate::ui::tip(
             crate::ui::button_secondary("Reset", Some(send(LightingMessage::Reset))),
-            "Back to Studio's lights, the material as it is",
+            "This preset's lights as shipped, the other presets and the material as they are",
         ));
         block.into()
     }
@@ -1039,6 +1149,11 @@ impl Hani {
 /// The open colour's channels' draft keys. One colour is open at a time.
 const CHANNEL_KEYS: [&str; 3] = ["lighting.red", "lighting.green", "lighting.blue"];
 
+/// A colour of the lights, and not of the material.
+fn lights_tint(tint: &Tint) -> bool {
+    matches!(tint, Tint::Light(_) | Tint::Sky | Tint::Ground)
+}
+
 /// The width of a colour's label, so the swatches line up.
 const LABEL_WIDTH: f32 = 56.0;
 
@@ -1082,13 +1197,13 @@ mod tests {
     #[test]
     fn each_preset_gives_the_rig_it_says() {
         let mut app = app();
-        assert_eq!(app.lighting.setting.preset, Some(Preset::Studio));
+        assert_eq!(app.lighting.setting.preset, Preset::Studio);
         assert!(same_rig(&app.lighting.setting.rig(), &Rig::default()));
         assert_eq!(handed(&app), LightBlock::default());
         for preset in [Preset::Lightbox, Preset::Overhead, Preset::Sky, Preset::Studio] {
             light(&mut app, LightingMessage::Preset(preset));
             let setting = &app.lighting.setting;
-            assert_eq!(setting.preset, Some(preset));
+            assert_eq!(setting.preset, preset);
             assert!(same_rig(&setting.rig(), &preset.rig()), "{preset:?}");
             let wanted = LightBlock::new(&preset.rig(), Material::Clay);
             let got = handed(&app);
@@ -1108,13 +1223,240 @@ mod tests {
         light(&mut app, LightingMessage::Preset(Preset::Sky));
         assert!(app.lighting.setting.lamps.is_empty());
 
-        // Changing a number after makes it the user's own; the material
-        // does not.
+        // Until issue 372 this held that changing a number after made the
+        // rig the user's own, no preset lit. Now the preset stays lit with
+        // the number changed, and the material is not its lights.
         light(&mut app, LightingMessage::Preset(Preset::Overhead));
         light(&mut app, LightingMessage::Material(Unpainted::Pewter));
-        assert_eq!(app.lighting.setting.preset, Some(Preset::Overhead));
+        assert_eq!(app.lighting.setting.preset, Preset::Overhead);
+        assert_eq!(app.lighting.setting.lights(), Lights::shipped(Preset::Overhead));
         light(&mut app, LightingMessage::Lamp(0, LampNumber::Strength, 0.7));
-        assert_eq!(app.lighting.setting.preset, None);
+        assert_eq!(app.lighting.setting.preset, Preset::Overhead);
+        assert_eq!(app.lighting.setting.lamps[0].strength, 0.7);
+    }
+
+    /// Each kind of change the block makes to a preset's lights, made to
+    /// Overhead (one light, a sky and a ground).
+    fn each_change() -> Vec<(&'static str, Vec<LightingMessage>)> {
+        vec![
+            ("the global light's strength", vec![LightingMessage::Global(0.42)]),
+            ("a light's number", vec![LightingMessage::Lamp(0, LampNumber::Up, 12.5)]),
+            ("a light's colour", vec![LightingMessage::Colour(Tint::Light(0), [200, 10, 10])]),
+            ("a light's channel", vec![LightingMessage::Channel(Tint::Light(0), 2, 3)]),
+            ("the sky's hex", vec![LightingMessage::Hex(Tint::Sky, "#102030".to_string())]),
+            ("the ground's colour", vec![LightingMessage::Colour(Tint::Ground, [1, 2, 3])]),
+            ("a light added", vec![LightingMessage::Added]),
+            ("a light removed", vec![LightingMessage::Removed(0)]),
+            ("a light switched off", vec![LightingMessage::On(0, false)]),
+            ("a light with the camera", vec![LightingMessage::WithCamera(0, true)]),
+            (
+                "a light added and moved",
+                vec![LightingMessage::Added, LightingMessage::Lamp(1, LampNumber::Round, 200.0)],
+            ),
+        ]
+    }
+
+    /// Issue 372, by the application's messages. The maintainer: "Adjusting
+    /// sliders in lighting causes lighting button to become deselected.
+    /// Selecting the lighting button again causes the changes to be
+    /// forgotten". For each kind of change: the preset stays lit; pressed
+    /// again, its lights are as they were left; another preset is shown as
+    /// shipped, and the first, come back to, is as it was left. Before the
+    /// mend the first assertion failed (the preset was `None`), and with
+    /// that taken alone, the second (the global light back at Overhead's
+    /// 0.18 where 0.42 was set).
+    #[test]
+    fn a_preset_changed_stays_lit_and_remembers() {
+        for (what, change) in each_change() {
+            let mut app = app();
+            light(&mut app, LightingMessage::Preset(Preset::Overhead));
+            for message in change {
+                light(&mut app, message);
+            }
+            let changed = app.lighting.setting.lights();
+            assert_ne!(changed, Lights::shipped(Preset::Overhead), "{what} changed nothing");
+            assert_eq!(
+                app.lighting.setting.preset,
+                Preset::Overhead,
+                "{what}: the preset went dark"
+            );
+            let block = handed(&app);
+
+            light(&mut app, LightingMessage::Preset(Preset::Overhead));
+            assert_eq!(app.lighting.setting.lights(), changed, "{what}: pressed again, forgotten");
+            assert_eq!(
+                handed(&app),
+                block,
+                "{what}: pressed again, the renderer was handed another"
+            );
+            assert_eq!(app.status, "Overhead lights");
+
+            light(&mut app, LightingMessage::Preset(Preset::Sky));
+            assert_eq!(app.lighting.setting.lights(), Lights::shipped(Preset::Sky), "{what}");
+            light(&mut app, LightingMessage::Preset(Preset::Overhead));
+            assert_eq!(app.lighting.setting.preset, Preset::Overhead);
+            assert_eq!(app.lighting.setting.lights(), changed, "{what}: there and back, forgotten");
+            assert_eq!(handed(&app), block, "{what}: there and back, not what the renderer had");
+        }
+    }
+
+    /// What is typed into a colour of the lights, and not yet a colour, is
+    /// the preset's it was typed in: choosing another drops it, and the lit
+    /// one pressed again keeps it, as it keeps one typed into the
+    /// material's.
+    #[test]
+    fn what_was_typed_stays_with_its_preset() {
+        let mut app = app();
+        light(&mut app, LightingMessage::Hex(Tint::Sky, "12".to_string()));
+        light(&mut app, LightingMessage::Preset(Preset::Studio));
+        assert_eq!(app.lighting.typed, Some((Tint::Sky, "12".to_string())));
+        light(&mut app, LightingMessage::Preset(Preset::Sky));
+        assert_eq!(app.lighting.typed, None, "Studio's sky, typed, was shown as Sky's");
+        light(&mut app, LightingMessage::Hex(Tint::Resin, "ab".to_string()));
+        light(&mut app, LightingMessage::Preset(Preset::Overhead));
+        assert_eq!(app.lighting.typed, Some((Tint::Resin, "ab".to_string())));
+    }
+
+    /// The same through a restart: each preset's lights as they were left
+    /// are written to the file and read back, the lit preset among them,
+    /// and one never changed is kept by its name alone.
+    #[test]
+    fn a_preset_changed_is_remembered_through_a_restart() {
+        let scratch = super::super::test_support::scratch("presets-remember");
+        let path = scratch.join(FILE);
+        let mut app = app();
+        light(&mut app, LightingMessage::Preset(Preset::Overhead));
+        light(&mut app, LightingMessage::Added);
+        light(&mut app, LightingMessage::Global(0.42));
+        let overhead = app.lighting.setting.lights();
+        light(&mut app, LightingMessage::Preset(Preset::Lightbox));
+        light(&mut app, LightingMessage::On(2, false));
+        let lightbox = app.lighting.setting.lights();
+        light(&mut app, LightingMessage::Preset(Preset::Studio));
+        app.lighting.setting.keep_in(Some(&path)).expect("kept");
+        let back = Setting::read_from(Some(&path));
+        assert_eq!(back, app.lighting.setting);
+        assert_eq!(back.preset, Preset::Studio);
+        assert_eq!(back.lights_of(Preset::Overhead), overhead);
+        assert_eq!(back.lights_of(Preset::Lightbox), lightbox);
+
+        // The lit preset changed, and two never changed, which the file
+        // keeps by name alone.
+        light(&mut app, LightingMessage::Lamp(1, LampNumber::Strength, 0.05));
+        app.lighting.setting.keep_in(Some(&path)).expect("kept");
+        let text = std::fs::read_to_string(&path).expect("read");
+        assert!(text.contains("preset = studio\n"), "{text}");
+        assert!(text.contains("studio.light2.strength = 0.05\n"), "{text}");
+        assert!(!text.contains("sky."), "a preset never changed was written: {text}");
+        assert!(!text.lines().any(|line| line.starts_with("global")), "{text}");
+        let mut back = Setting::read_from(Some(&path));
+        assert_eq!(back, app.lighting.setting);
+        // Read back, pressed and come back to as before.
+        back.choose(Preset::Overhead);
+        assert_eq!(back.lights(), overhead);
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
+    /// The presets as drawn: pressing the lit one, by its button on the
+    /// dock, forgets nothing, and pressing another and the first again
+    /// brings back what was left.
+    #[test]
+    fn the_preset_pressed_on_the_dock_forgets_nothing() {
+        if super::super::pressing::stands_down("a preset pressed") {
+            return;
+        }
+        let mut app = app();
+        on_the_scene_tab(&mut app);
+        assert_eq!(press_tip(&mut app, Preset::Overhead.tip()), 1, "Overhead sent nothing");
+        light(&mut app, LightingMessage::Global(0.42));
+        assert_eq!(press_tip(&mut app, Preset::Overhead.tip()), 1);
+        assert_eq!(
+            (app.lighting.setting.preset, app.lighting.setting.global),
+            (Preset::Overhead, 0.42)
+        );
+        assert_eq!(press_tip(&mut app, Preset::Sky.tip()), 1);
+        assert_eq!(app.lighting.setting.global, Lights::shipped(Preset::Sky).global);
+        assert_eq!(press_tip(&mut app, Preset::Overhead.tip()), 1);
+        assert_eq!(
+            (app.lighting.setting.preset, app.lighting.setting.global),
+            (Preset::Overhead, 0.42)
+        );
+    }
+
+    /// LIGHTING's Reset puts the lit preset back as shipped, that one
+    /// alone: the other presets' changes and the material are as they
+    /// were, in hand and in the file (issue 372).
+    #[test]
+    fn reset_puts_back_the_lit_preset_alone() {
+        let mut app = app();
+        light(&mut app, LightingMessage::Lamp(0, LampNumber::Strength, 0.3));
+        let studio = app.lighting.setting.lights();
+        light(&mut app, LightingMessage::Preset(Preset::Sky));
+        light(&mut app, LightingMessage::Global(1.5));
+        let sky = app.lighting.setting.lights();
+        light(&mut app, LightingMessage::Preset(Preset::Overhead));
+        light(&mut app, LightingMessage::Added);
+        light(&mut app, LightingMessage::Material(Unpainted::Pewter));
+        let material = material_of(&app.lighting.setting);
+
+        light(&mut app, LightingMessage::Reset);
+        let setting = &app.lighting.setting;
+        assert_eq!(setting.preset, Preset::Overhead, "Reset lit another preset");
+        assert_eq!(setting.lights(), Lights::shipped(Preset::Overhead));
+        assert_eq!(setting.lights_of(Preset::Studio), studio, "Reset reached Studio's changes");
+        assert_eq!(setting.lights_of(Preset::Sky), sky, "Reset reached Sky's changes");
+        assert_eq!(material_of(setting), material, "Reset reached the material");
+        assert_eq!(app.status, "Overhead lights reset");
+        let text = setting.to_text();
+        assert!(!text.contains("overhead."), "a preset reset was kept with its lights: {text}");
+        assert_eq!(&Setting::from_text(&text), setting);
+    }
+
+    /// A file from before issue 372 still reads: a preset's name as that
+    /// preset as shipped, whatever lights were written beside it (every
+    /// file then had them); `preset = own` as Studio with its lights, which
+    /// Reset gives back as shipped; and an own rig that cannot be read, or
+    /// a preset's lights that cannot, as shipped.
+    #[test]
+    fn a_file_from_before_still_reads() {
+        let own = "preset = own\nmaterial = pewter\nglobal = 0.5\nsky = 0.1 0.2 0.3\n\
+                   ground = 0 0 0\nlights = 1\nlight1.on = true\nlight1.camera = false\n\
+                   light1.round = 10\nlight1.up = 20\nlight1.strength = 0.7\nlight1.wrap = 0\n\
+                   light1.falloff = 1\nlight1.highlight = 1\nlight1.colour = 1 1 1\n";
+        let read = Setting::from_text(own);
+        assert_eq!(read.preset, Preset::Studio);
+        assert_eq!(read.material, Unpainted::Pewter);
+        assert_eq!((read.global, read.sky, read.lamps.len()), (0.5, [0.1, 0.2, 0.3], 1));
+        assert_eq!(read.lamps[0].round, 10.0);
+        assert_eq!(read.lamps[0].strength, 0.7);
+        assert!(!read.lamps[0].with_camera);
+        assert_eq!(read.others, Setting::default().others, "another preset was given the rig");
+        let mut reset = read.clone();
+        reset.reset_lights();
+        assert_eq!(reset.lights(), Lights::shipped(Preset::Studio));
+        // Kept again, it is Studio's lights under Studio's name.
+        let again = read.to_text();
+        assert!(again.contains("preset = studio\n") && again.contains("studio.global = 0.5\n"));
+        assert_eq!(Setting::from_text(&again), read);
+
+        let named = own.replace("preset = own", "preset = sky");
+        let read = Setting::from_text(&named);
+        assert_eq!(read.preset, Preset::Sky);
+        assert_eq!(read.lights(), Lights::shipped(Preset::Sky), "a named preset took the old rig");
+        assert_eq!(read.lights_of(Preset::Studio), Lights::shipped(Preset::Studio));
+
+        let five = "preset = own\nlights = 5\nlight1.strength = 1\n";
+        assert_eq!(Setting::from_text(five).lights(), Lights::shipped(Preset::Studio));
+        let rubbish = "preset = sky\noverhead.lights = 9\noverhead.global = 1\n\
+                       lightbox.lights = 1\nlightbox.light1.strength = bright\n\
+                       lightbox.light1.up = 12\nlightbox.global = -3\n";
+        let read = Setting::from_text(rubbish);
+        assert_eq!(read.lights_of(Preset::Overhead), Lights::shipped(Preset::Overhead));
+        let lightbox = read.lights_of(Preset::Lightbox);
+        let shipped = Lights::shipped(Preset::Lightbox);
+        assert_eq!(lightbox.lamps.len(), 1);
+        assert_eq!(lightbox.lamps[0], Lamp { up: 12.0, ..shipped.lamps[0] });
+        assert_eq!(lightbox.global, shipped.global);
     }
 
     /// A light's two angles give the direction they should, with the
@@ -1246,8 +1588,10 @@ mod tests {
     }
 
     /// What is kept is read back the same, through a scratch directory and
-    /// never the user's: a preset by its name, and a rig of the user's own
-    /// value by value.
+    /// never the user's: a preset as shipped by its name, and a preset's
+    /// lights changed value by value. Until issue 372 the second was "a rig
+    /// of the user's own", no preset lit, and choosing Sky after lost it;
+    /// now it is Lightbox's lights, Lightbox lit, and kept with Sky lit.
     #[test]
     fn what_is_kept_is_read_back_the_same() {
         let scratch = std::env::temp_dir().join(format!("hani-lighting-{}", std::process::id()));
@@ -1259,7 +1603,7 @@ mod tests {
         light(&mut app, LightingMessage::Colour(Tint::Polystyrene, [10, 20, 30]));
         app.lighting.setting.keep_in(Some(&path)).expect("kept");
         let back = Setting::read_from(Some(&path));
-        assert_eq!(back.preset, Some(Preset::Lightbox));
+        assert_eq!(back.preset, Preset::Lightbox);
         assert_eq!(back, app.lighting.setting);
 
         light(&mut app, LightingMessage::Lamp(1, LampNumber::Round, 123.25));
@@ -1268,12 +1612,15 @@ mod tests {
         light(&mut app, LightingMessage::Lamp(0, LampNumber::Falloff, 2.5));
         light(&mut app, LightingMessage::Hex(Tint::Sky, "102030".to_string()));
         light(&mut app, LightingMessage::Global(0.42));
-        assert_eq!(app.lighting.setting.preset, None);
+        assert_eq!(app.lighting.setting.preset, Preset::Lightbox);
+        let lightbox = app.lighting.setting.lights();
         app.lighting.setting.keep_in(Some(&path)).expect("kept");
         assert_eq!(Setting::read_from(Some(&path)), app.lighting.setting);
         light(&mut app, LightingMessage::Preset(Preset::Sky));
         app.lighting.setting.keep_in(Some(&path)).expect("kept");
-        assert_eq!(Setting::read_from(Some(&path)), app.lighting.setting);
+        let back = Setting::read_from(Some(&path));
+        assert_eq!(back, app.lighting.setting);
+        assert_eq!(back.lights_of(Preset::Lightbox), lightbox, "Lightbox's lights were lost");
         std::fs::remove_dir_all(&scratch).ok();
 
         assert_eq!(Setting::read_from(Some(&scratch.join("not-there"))), Setting::default());
@@ -1295,16 +1642,27 @@ mod tests {
                    lights = 2\nglobal = lots\nsky = 1 2 3\nground = 0.5 0.5\n\
                    light1.round = 999\nlight1.up = NaN\nlight1.strength = 0.25\n\
                    light1.on = maybe\nlight1.colour = 0.1 0.2 x\nlight2.falloff = inf\n";
+        // A preset nobody knows, with lights unprefixed, is read as a file
+        // from before issue 372 with `preset = own` was. Until that issue
+        // the rig was no preset's, and a light's value that could not be
+        // read was `Lamp::added`'s; now it is Studio's lights, and such a
+        // value Studio's own light's.
         let read = Setting::from_text(bad);
         let usual = Setting::default();
-        let added = Lamp::added();
-        assert_eq!(read.preset, None);
+        assert_eq!(read.preset, Preset::Studio);
         assert_eq!(read.material, Unpainted::Clay);
         assert_eq!((read.polystyrene, read.resin), (usual.polystyrene, usual.resin));
         assert_eq!((read.global, read.sky, read.ground), (usual.global, usual.sky, usual.ground));
         assert_eq!(read.lamps.len(), 2);
-        assert_eq!(read.lamps[0], Lamp { strength: 0.25, ..added });
-        assert_eq!(read.lamps[1], added);
+        assert_eq!(read.lamps[0], Lamp { strength: 0.25, ..usual.lamps[0] });
+        assert_eq!(read.lamps[1], usual.lamps[1]);
+        // The same under a preset's name, with a third light it has not.
+        let bad = "preset = overhead\noverhead.lights = 2\noverhead.light1.up = NaN\n\
+                   overhead.light2.strength = 0.25\noverhead.light2.on = maybe\n";
+        let read = Setting::from_text(bad);
+        let shipped = Lights::shipped(Preset::Overhead);
+        assert_eq!(read.preset, Preset::Overhead);
+        assert_eq!(read.lamps, vec![shipped.lamps[0], Lamp { strength: 0.25, ..Lamp::added() }]);
     }
 
     /// The Scene tab with LIGHTING and UNPAINTED MATERIAL open, each of
@@ -1329,11 +1687,13 @@ mod tests {
         sent
     }
 
-    const LIGHTS_RESET: &str = "Back to Studio's lights, the material as it is";
+    const LIGHTS_RESET: &str =
+        "This preset's lights as shipped, the other presets and the material as they are";
     const MATERIAL_RESET: &str = "Back to clay, and both colours to theirs, the lights as they are";
 
-    /// A setting with nothing of it the default: a rig of the user's own,
-    /// resin of their colour, polystyrene of theirs.
+    /// A setting with nothing of it the default: Overhead lit with its
+    /// lights changed (until issue 372, "a rig of the user's own", no preset
+    /// lit), resin of their colour, polystyrene of theirs.
     fn all_changed(app: &mut Hani) {
         light(app, LightingMessage::Preset(Preset::Overhead));
         light(app, LightingMessage::Added);
@@ -1344,7 +1704,8 @@ mod tests {
         light(app, LightingMessage::Colour(Tint::Resin, RESIN_TAN));
         let usual = Setting::default();
         let setting = &app.lighting.setting;
-        assert_eq!(setting.preset, None);
+        assert_eq!(setting.preset, Preset::Overhead);
+        assert_ne!(setting.lights(), Lights::shipped(Preset::Overhead));
         assert_ne!(setting.lamps, usual.lamps);
         assert_ne!((setting.global, setting.sky), (usual.global, usual.sky));
         assert_ne!(setting.material, usual.material);
@@ -1352,17 +1713,20 @@ mod tests {
     }
 
     /// The rig's half of a setting, and the material's.
-    fn lights_of(setting: &Setting) -> (Option<Preset>, Vec<Lamp>, f32, [f32; 3], [f32; 3]) {
-        (setting.preset, setting.lamps.clone(), setting.global, setting.sky, setting.ground)
+    fn lights_half(setting: &Setting) -> (Preset, Lights, [Option<Lights>; 4]) {
+        (setting.preset, setting.lights(), setting.others.clone())
     }
 
     fn material_of(setting: &Setting) -> (Unpainted, [u8; 3], [u8; 3]) {
         (setting.material, setting.polystyrene, setting.resin)
     }
 
-    /// LIGHTING's Reset, pressed on the dock, puts back Studio's lights and
-    /// leaves the material and both its colours as they were: in hand, in
-    /// what the renderer is handed, and in the file (issue 345).
+    /// LIGHTING's Reset, pressed on the dock, puts back the lit preset's
+    /// lights as shipped and leaves the material and both its colours as
+    /// they were: in hand, in what the renderer is handed, and in the file
+    /// (issue 345). Until issue 372 the lights put back were Studio's, and
+    /// the status line "lights reset"; now they are Overhead's, the preset
+    /// lit, which stays lit, and the status line names it.
     #[test]
     fn lightings_reset_leaves_the_material_alone() {
         if super::super::pressing::stands_down("LIGHTING's Reset") {
@@ -1378,28 +1742,30 @@ mod tests {
 
         assert_eq!(press_tip(&mut app, LIGHTS_RESET), 1, "LIGHTING's Reset sent nothing");
         let setting = &app.lighting.setting;
-        assert_eq!(lights_of(setting), lights_of(&Setting::default()), "the lights");
+        let shipped = (Preset::Overhead, Lights::shipped(Preset::Overhead), Default::default());
+        assert_eq!(lights_half(setting), shipped, "the lights");
         assert_eq!(material_of(setting), material, "LIGHTING's Reset reached the material");
         assert_eq!(app.lighting.open, Some(Tint::Resin), "the resin's colour was shut");
         assert_eq!(handed(&app).surface(), Material::Resin(RESIN_TAN).surface());
-        assert_eq!(app.status, "lights reset");
+        assert_eq!(app.status, "Overhead lights reset");
 
         app.lighting.setting.keep_in(Some(&path)).expect("kept");
         let back = Setting::read_from(Some(&path));
         assert_eq!(material_of(&back), material, "the file lost the material");
-        assert_eq!(lights_of(&back), lights_of(&Setting::default()), "the file's lights");
+        assert_eq!(lights_half(&back), shipped, "the file's lights");
 
         // A preset chosen after is that preset, the material still kept.
         light(&mut app, LightingMessage::Preset(Preset::Lightbox));
-        assert_eq!(app.lighting.setting.preset, Some(Preset::Lightbox));
+        assert_eq!(app.lighting.setting.preset, Preset::Lightbox);
         assert_eq!(material_of(&app.lighting.setting), material);
         std::fs::remove_dir_all(&scratch).ok();
     }
 
     /// UNPAINTED MATERIAL's Reset, pressed on the dock, puts back the clay
-    /// and both colours, and leaves the lights as they were, a rig of the
-    /// user's own still their own: in hand, in what the renderer is handed,
-    /// and in the file (issue 345).
+    /// and both colours, and leaves the lights as they were, the lit
+    /// preset's changes still made (until issue 372, "a rig of the user's
+    /// own still their own"): in hand, in what the renderer is handed, and
+    /// in the file (issue 345).
     #[test]
     fn the_materials_reset_leaves_the_lights_alone() {
         if super::super::pressing::stands_down("the material's Reset") {
@@ -1410,35 +1776,45 @@ mod tests {
         let mut app = app();
         all_changed(&mut app);
         on_the_scene_tab(&mut app);
-        let lights = lights_of(&app.lighting.setting);
+        let lights = lights_half(&app.lighting.setting);
         let rig = app.lighting.setting.rig();
         light(&mut app, LightingMessage::Opened(Some(Tint::Sky)));
 
         assert_eq!(press_tip(&mut app, MATERIAL_RESET), 1, "the material's Reset sent nothing");
         let setting = &app.lighting.setting;
         assert_eq!(material_of(setting), material_of(&Setting::default()), "the material");
-        assert_eq!(lights_of(setting), lights, "the material's Reset reached the lights");
+        assert_eq!(lights_half(setting), lights, "the material's Reset reached the lights");
         assert_eq!(app.lighting.open, Some(Tint::Sky), "the sky's colour was shut");
         assert_eq!(handed(&app), LightBlock::new(&rig, Material::Clay));
         assert_eq!(app.status, "material reset");
 
         app.lighting.setting.keep_in(Some(&path)).expect("kept");
         let back = Setting::read_from(Some(&path));
-        assert_eq!(lights_of(&back), lights, "the file lost the lights");
+        assert_eq!(lights_half(&back), lights, "the file lost the lights");
         assert_eq!(material_of(&back), material_of(&Setting::default()), "the file's material");
 
         // A preset chosen after is that preset, the material still clay.
         light(&mut app, LightingMessage::Preset(Preset::Sky));
-        assert_eq!(app.lighting.setting.preset, Some(Preset::Sky));
+        assert_eq!(app.lighting.setting.preset, Preset::Sky);
         assert_eq!(material_of(&app.lighting.setting), material_of(&Setting::default()));
         std::fs::remove_dir_all(&scratch).ok();
     }
 
-    /// LIGHTING's Reset puts back what Studio's lights hand the renderer.
+    /// LIGHTING's Reset puts back what Studio's lights hand the renderer,
+    /// with Studio lit. Until issue 372 it did so from any preset (this
+    /// test changed Overhead's lights and Reset gave the default setting);
+    /// now from Overhead it gives Overhead as shipped, which is
+    /// `reset_puts_back_the_lit_preset_alone`, and from Studio, Studio.
     #[test]
     fn lightings_reset_hands_the_renderer_studio() {
         let mut app = app();
         light(&mut app, LightingMessage::Preset(Preset::Overhead));
+        light(&mut app, LightingMessage::Added);
+        light(&mut app, LightingMessage::Reset);
+        assert_eq!(app.lighting.setting.preset, Preset::Overhead);
+        assert!(same_rig(&app.lighting.setting.rig(), &Preset::Overhead.rig()));
+        assert_eq!(handed(&app), app.lighting.setting.block());
+        light(&mut app, LightingMessage::Preset(Preset::Studio));
         light(&mut app, LightingMessage::Added);
         light(&mut app, LightingMessage::Reset);
         assert_eq!(app.lighting.setting, Setting::default());
@@ -1507,5 +1883,148 @@ mod tests {
         }
         light(&mut app, LightingMessage::Shown(false));
         assert!(!app.lighting_shown());
+    }
+
+    use proptest::prelude::*;
+
+    /// Any light the block can set.
+    fn a_lamp() -> impl Strategy<Value = Lamp> {
+        let numbers = (0.0f32..=360.0, -90.0f32..=90.0, 0.0f32..=3.0, 0.0f32..=1.0, 0.5f32..=4.0);
+        (any::<bool>(), any::<bool>(), numbers, 0.0f32..=1.0, prop::array::uniform3(0.0f32..=1.0))
+            .prop_map(
+                |(on, with_camera, (round, up, strength, wrap, falloff), highlight, colour)| Lamp {
+                    on,
+                    with_camera,
+                    round,
+                    up,
+                    strength,
+                    colour,
+                    wrap,
+                    falloff,
+                    highlight,
+                },
+            )
+    }
+
+    /// Any lights of a preset.
+    fn some_lights() -> impl Strategy<Value = Lights> {
+        let colour = || prop::array::uniform3(0.0f32..=1.0);
+        (prop::collection::vec(a_lamp(), 0..=MAX_LIGHTS), 0.0f32..=2.0, colour(), colour())
+            .prop_map(|(lamps, global, sky, ground)| Lights { lamps, global, sky, ground })
+    }
+
+    /// Any setting: any preset lit with any lights, each other preset as
+    /// shipped or with any lights, any material and colours.
+    fn a_setting() -> impl Strategy<Value = Setting> {
+        let colour = || prop::array::uniform3(any::<u8>());
+        (
+            prop::sample::select(Preset::ALL.to_vec()),
+            prop::option::of(some_lights()),
+            prop::array::uniform4(prop::option::of(some_lights())),
+            prop::sample::select(Unpainted::ALL.to_vec()),
+            colour(),
+            colour(),
+        )
+            .prop_map(|(preset, lit, others, material, polystyrene, resin)| {
+                let mut setting =
+                    Setting { preset, material, polystyrene, resin, ..Setting::default() };
+                setting.put(lit.unwrap_or_else(|| Lights::shipped(preset)));
+                for (at, lights) in others.into_iter().enumerate() {
+                    let other = Preset::ALL[at];
+                    setting.others[at] = lights
+                        .filter(|lights| other != preset && *lights != Lights::shipped(other));
+                }
+                setting
+            })
+    }
+
+    /// A colour the block sets, of a light there may not be.
+    fn a_tint() -> impl Strategy<Value = Tint> {
+        prop_oneof![
+            (0..MAX_LIGHTS + 1).prop_map(Tint::Light),
+            Just(Tint::Sky),
+            Just(Tint::Ground),
+            Just(Tint::Polystyrene),
+            Just(Tint::Resin),
+        ]
+    }
+
+    /// Any press or change the block sends, Reset among them, with places
+    /// past the lights there are and numbers past their ranges.
+    fn a_message() -> impl Strategy<Value = LightingMessage> {
+        let at = || 0..MAX_LIGHTS + 1;
+        let typed = prop::sample::select(vec!["#102030", "12", "abcdef", "zz", ""]);
+        prop_oneof![
+            3 => prop::sample::select(Preset::ALL.to_vec()).prop_map(LightingMessage::Preset),
+            2 => (-1.0f32..3.0).prop_map(LightingMessage::Global),
+            3 => (at(), prop::sample::select(LampNumber::ALL.to_vec()), -100.0f32..400.0)
+                .prop_map(|(at, which, value)| LightingMessage::Lamp(at, which, value)),
+            1 => (a_tint(), prop::array::uniform3(any::<u8>()))
+                .prop_map(|(tint, rgb)| LightingMessage::Colour(tint, rgb)),
+            1 => (a_tint(), 0..4usize, any::<u8>())
+                .prop_map(|(tint, channel, level)| LightingMessage::Channel(tint, channel, level)),
+            1 => (a_tint(), typed)
+                .prop_map(|(tint, typed)| LightingMessage::Hex(tint, typed.to_string())),
+            1 => Just(LightingMessage::Added),
+            1 => at().prop_map(LightingMessage::Removed),
+            1 => (at(), any::<bool>()).prop_map(|(at, on)| LightingMessage::On(at, on)),
+            1 => (at(), any::<bool>()).prop_map(|(at, with)| LightingMessage::WithCamera(at, with)),
+            1 => at().prop_map(LightingMessage::Chosen),
+            1 => prop::option::of(a_tint()).prop_map(LightingMessage::Opened),
+            1 => prop::sample::select(Unpainted::ALL.to_vec()).prop_map(LightingMessage::Material),
+            1 => Just(LightingMessage::Reset),
+            1 => Just(LightingMessage::MaterialReset),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// Any setting is read back from its file as it was: the preset
+        /// lit, its lights, each other preset's, the material.
+        #[test]
+        fn any_setting_is_read_back_from_its_file(setting in a_setting()) {
+            prop_assert_eq!(Setting::from_text(&setting.to_text()), setting);
+        }
+
+        /// Issue 372: no sequence of presses and changes other than Reset
+        /// changes a preset that is not lit; a preset pressed changes no
+        /// preset's lights, its own included; Reset puts the lit one back
+        /// as shipped and no other; and whatever the sequence left is read
+        /// back from the file as it is.
+        #[test]
+        fn only_the_lit_preset_changes_and_only_reset_unmakes_it(
+            messages in prop::collection::vec(a_message(), 1..40),
+        ) {
+            let mut app = app();
+            for message in messages {
+                let setting = &app.lighting.setting;
+                let lit = setting.preset;
+                let before = Preset::ALL.map(|preset| setting.lights_of(preset));
+                light(&mut app, message.clone());
+                let setting = &app.lighting.setting;
+                prop_assert!(setting.others[setting.preset as usize].is_none());
+                for (at, preset) in Preset::ALL.into_iter().enumerate() {
+                    let after = setting.lights_of(preset);
+                    match &message {
+                        LightingMessage::Reset if preset == lit => {
+                            prop_assert_eq!(&after, &Lights::shipped(preset));
+                        }
+                        LightingMessage::Preset(_) => {
+                            prop_assert_eq!(&after, &before[at], "{:?} pressed changed {:?}", message, preset);
+                        }
+                        _ if preset == lit => {}
+                        _ => prop_assert_eq!(&after, &before[at], "{:?} changed {:?}, {:?} lit", message, preset, lit),
+                    }
+                }
+                if let LightingMessage::Preset(preset) = message {
+                    prop_assert_eq!(setting.preset, preset);
+                } else {
+                    prop_assert_eq!(setting.preset, lit, "{:?} lit another preset", message);
+                }
+            }
+            let setting = &app.lighting.setting;
+            prop_assert_eq!(&Setting::from_text(&setting.to_text()), setting);
+        }
     }
 }
