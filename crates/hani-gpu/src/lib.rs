@@ -7,6 +7,8 @@
 //! and a target format, and draws into whatever texture view it is handed, so
 //! the Iced specific glue stays in `hani-app`.
 
+// A metallic paint's flakes, the shader's hash in Rust. See `flakes.rs`.
+pub mod flakes;
 pub mod frustum;
 // Lights that can be set, and the surfaces they light. See `lights.rs`.
 pub mod lights;

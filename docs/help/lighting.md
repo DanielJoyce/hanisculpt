@@ -29,7 +29,7 @@ one again.
   judge a zenithal or edge highlights by.
 - **Sky** is no light at all, only the sky above and the ground below.
   Soft and even, with no highlights from a lamp; a gloss shows the horizon
-  in it.
+  in it, and a metallic's flakes sparkle where the sky meets the ground.
 
 ## A light
 

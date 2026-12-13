@@ -2798,6 +2798,25 @@ What it says:
   second time, was tried and taken out without being timed, since it
   changed no count the review's films gave.
 
+### A metallic's flakes reflect about their own lean (2026-12-12, issue 367)
+
+What a surface reflects of the sky, the ground and the room is taken about
+`glint`, a metallic flake's leant normal, where it was taken about the
+smooth normal (`shade` in `sculpt.wgsl`): the same arithmetic on another
+vector, and the faded flake's `normalize` now skipped. **On the graphics
+card** (the GTX 1650 Ti above, `what_the_lights_cost`, three runs'
+medians each, load 1.4 before and 1.1 after by `uptime`):
+
+| Surface | Before | After |
+|---|---|---|
+| Bare clay, default rig | 1.79, 1.62, 1.63 ms | 1.52, 1.62, 1.62 ms |
+| A metallic, default rig | 3.95, 3.93, 3.94 ms | 3.88, 3.87, 3.88 ms |
+| A metallic, Sky | 2.86, 2.85, 2.87 ms | 2.81, 2.84, 2.84 ms |
+| Chrome, Sky | 2.67, 2.68, 2.68 ms | 2.60, 2.68, 2.68 ms |
+
+Nothing that can be told from the card's own wander. The two Sky rows are
+new to the instrument.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine

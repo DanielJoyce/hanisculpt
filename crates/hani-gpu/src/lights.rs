@@ -27,9 +27,11 @@
 //!
 //! A metallic paint's flakes are a hash of where a point is on the model,
 //! 0.2 mm cells each leant its own way, which tilt the normal its
-//! highlights are taken from; they fade where a flake is smaller than a
-//! pixel. That is in the shader only (`flake_hash`), and [`shade`] is given
-//! the leant normal as `glint`.
+//! highlights and what it reflects of the sky, the ground and the room are
+//! taken about (since issue 367; before, the highlights alone); they fade
+//! where a flake is smaller than a pixel. The shader's `flake_hash` has a
+//! Rust twin in [`crate::flakes`], and [`shade`] is given the leant normal
+//! as `glint`.
 //!
 //! What it costs: four lights' worth of a GGX term and a power for every
 //! pixel of the model, whatever the surface, and no loop over more. See
@@ -729,9 +731,11 @@ fn smoothstep(low: f32, high: f32, x: f32) -> f32 {
 /// model, `shade` in `sculpt.wgsl` line for line.
 ///
 /// `normal` is in view space and `world` the same normal in the world;
-/// `glint` is the normal the lights' highlights are taken from, which is
-/// `normal` except on a metallic paint's flakes; `thin` is how thin the
-/// surface is here, 0..=1, from the engine's edge signal.
+/// `glint` is the normal the lights' highlights and what the surface
+/// reflects of the sky, the ground and the room are taken about, which is
+/// `normal` except on a metallic paint's flakes ([`crate::flakes::glint`]);
+/// `thin` is how thin the surface is here, 0..=1, from the engine's edge
+/// signal.
 pub fn shade(
     block: &LightBlock,
     view: Mat4,
@@ -746,9 +750,11 @@ pub fn shade(
         + (three(block.sky) - three(block.ground)) * (world.y * 0.5 + 0.5).clamp(0.0, 1.0);
     let alpha = (surface.roughness * surface.roughness).max(LIGHT_SIZE);
     // Reflected about the normal from the eye, and bent toward the normal as
-    // the surface roughens.
-    let mirrored = normal * (2.0 * normal.z) - Vec3::Z;
-    let reflected = (mirrored + (normal - mirrored) * surface.roughness * surface.roughness)
+    // the surface roughens. About a flake's own normal, as its highlights
+    // are: until issue 367 this was `normal`, and a metallic under a rig
+    // with no lamp casting a highlight (the Sky preset) showed no flakes.
+    let mirrored = glint * (2.0 * glint.z) - Vec3::Z;
+    let reflected = (mirrored + (glint - mirrored) * surface.roughness * surface.roughness)
         .normalize_or(Vec3::Z);
     let mut diffuse = surface.key * hemisphere;
     let mut specular = Vec3::ZERO;
@@ -1391,5 +1397,174 @@ mod tests {
         }
         eprintln!("over the clay, lit apart against blended: {worst:.3} levels at most");
         assert!(worst < 0.05, "{worst}");
+    }
+
+    /// The lightness of a colour, linear, as the screen shows it: 0..=255.
+    fn levels(colour: Vec3) -> f32 {
+        let [r, g, b] = hani_core::paint::srgb(colour.to_array()).map(f32::from);
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    /// A metallic paint in gold, and the flakes of a ball 30 mm across seen
+    /// from a camera: for each of a grid of points on the ball's near side,
+    /// the point lit about its flake and lit about its smooth normal, in
+    /// levels of lightness, under `rig`.
+    fn flake_against_smooth(rig: &Rig, finish: hani_core::paint::Finish) -> Vec<(f32, f32)> {
+        use hani_core::paint::finish::FinishAmounts;
+        let gold = Vec3::from(hani_core::paint::linear([210, 170, 70]));
+        let amounts = FinishAmounts::from_bytes(FinishAmounts::pure(finish).to_bytes());
+        let metallic = Surface::paint(gold).finished(gold, amounts);
+        let block = LightBlock::new(rig, Material::Clay);
+        let toward = Vec3::new(0.2, 0.3, 1.0).normalize();
+        let view = glam::camera::rh::view::look_at_mat4(toward * 36.0, Vec3::ZERO, Vec3::Y);
+        let mut out = Vec::new();
+        for i in 0..60 {
+            for j in 0..60 {
+                let (a, b) = (i as f32 / 30.0 - 1.0, j as f32 / 30.0 - 1.0);
+                if a * a + b * b > 0.8 {
+                    continue;
+                }
+                let flat = view.inverse().transform_vector3(Vec3::new(a, b, 0.0));
+                let world = (flat + toward * (1.0 - a * a - b * b).sqrt()).normalize();
+                let normal = view.transform_vector3(world).normalize();
+                let at = world * 30.0;
+                let glint =
+                    crate::flakes::glint(normal, world, view, at, FLAKE_SIZE, amounts.flake, 0.01);
+                let lit = |glint| levels(shade(&block, view, &metallic, normal, world, glint, 0.0));
+                out.push((lit(glint), lit(normal)));
+            }
+        }
+        out
+    }
+
+    /// Issue 367: a metallic paint's flakes grain what it reflects, under
+    /// every rig. Until then a flake's leant normal was read only in a
+    /// lamp's highlight, so under the Sky preset, which has no lamp, or a
+    /// rig whose lamps cast no highlight, a metallic was lit the same
+    /// whatever its flakes were, and *Sparkle* did nothing. Now, at each
+    /// point of a gold ball, lit about its flake against lit about its
+    /// smooth normal, the two differ on average by more than two levels
+    /// under each.
+    #[test]
+    fn a_metallics_flakes_grain_what_it_reflects_under_every_rig() {
+        use hani_core::paint::Finish;
+        let dull = Rig {
+            lights: vec![Light {
+                highlight: 0.0,
+                ..Light::new(Vec3::new(-0.3, 0.5, 1.0), [1.0; 3], 1.2, false)
+            }],
+            ..crate::rigs::sky()
+        };
+        let rigs = [
+            ("Sky", crate::rigs::sky()),
+            ("a lamp with no highlight", dull),
+            ("Studio", crate::rigs::studio()),
+        ];
+        for (name, rig) in rigs {
+            let pairs = flake_against_smooth(&rig, Finish::Metallic);
+            let apart = pairs.iter().map(|(a, b)| (a - b).abs()).sum::<f32>() / pairs.len() as f32;
+            eprintln!("{name}: a flake is {apart:.2} levels from its smooth normal on average");
+            assert!(apart > 2.0, "{name}: the flakes change the light by {apart:.2} levels");
+        }
+    }
+
+    /// `shade` as it was before issue 367, which took what a surface
+    /// reflects about its smooth normal whatever `glint` was: kept to hold
+    /// that nothing but a flake's light changed.
+    fn shade_before_367(
+        block: &LightBlock,
+        view: Mat4,
+        surface: &Surface,
+        normal: Vec3,
+        world: Vec3,
+        glint: Vec3,
+        thin: f32,
+    ) -> Vec3 {
+        let three = |v: [f32; 4]| Vec3::new(v[0], v[1], v[2]);
+        let hemisphere = three(block.ground)
+            + (three(block.sky) - three(block.ground)) * (world.y * 0.5 + 0.5).clamp(0.0, 1.0);
+        let alpha = (surface.roughness * surface.roughness).max(LIGHT_SIZE);
+        let mirrored = normal * (2.0 * normal.z) - Vec3::Z;
+        let reflected = (mirrored + (normal - mirrored) * surface.roughness * surface.roughness)
+            .normalize_or(Vec3::Z);
+        let mut diffuse = surface.key * hemisphere;
+        let mut specular = Vec3::ZERO;
+        let mut behind = hemisphere;
+        let mut room = Vec3::ZERO;
+        for at in 0..MAX_LIGHTS {
+            let d = block.direction[at];
+            let way = Vec3::new(d[0], d[1], d[2]);
+            let light =
+                if d[3] > 0.5 { view.transform_vector3(way) } else { way }.normalize_or(Vec3::Z);
+            let colour = three(block.colour[at]);
+            let x = normal.dot(light);
+            let reach =
+                |wrap: f32| ((x + wrap) / (1.0 + wrap)).clamp(0.0, 1.0).powf(block.falloff[at]);
+            let plain = reach(block.wrap[at]);
+            let wrapped = reach(block.wrap[at] + surface.wrap);
+            let albedo = if at == 0 { surface.key } else { surface.shade };
+            diffuse += colour * (albedo * plain + surface.through * (wrapped - plain));
+            behind += colour * (-x).max(0.0);
+            specular += colour
+                * block.colour[at][3]
+                * microfacet(glint, light, alpha)
+                * fresnel(surface.f0, light);
+            room += colour
+                * block.colour[at][3]
+                * (reflected.dot(light) * 0.5 + 0.5).max(0.0).powf(ROOM_POWER);
+        }
+        let nv = normal.z.max(0.0);
+        let rim = surface.rim * hemisphere * (1.0 - nv).max(0.0).powf(matcap::RIM_POWER);
+        let in_world = view.inverse().transform_vector3(reflected).normalize_or(Vec3::Y);
+        let seen = surrounding(block, in_world, surface.roughness) + room * (ROOM * surface.room);
+        let environment =
+            seen * environment_brdf(surface.f0, surface.roughness, nv) * surface.reflect;
+        let glow = surface.through * thin * behind * THIN_GLOW;
+        diffuse * (1.0 - surface.metal) + specular + rim + environment + glow
+    }
+
+    /// Issue 367 changed the light of a metallic's flakes and of nothing
+    /// else: wherever `glint` is the smooth normal (the clay, paint, a
+    /// varnish, chrome, a bare metal, a flake faded out with distance),
+    /// any surface under any of the rigs the block offers, seen from any
+    /// side, is lit to the very bit as it was before.
+    #[test]
+    fn what_is_not_a_flake_is_lit_to_the_bit_as_it_was() {
+        let unit = || (-1.0f32..1.0, -1.0f32..1.0, -1.0f32..1.0);
+        let colour = || (0.0f32..1.0, 0.0f32..1.0, 0.0f32..1.0).prop_map(Vec3::from);
+        let surfaces = (
+            (colour(), colour(), 0.0f32..0.5, colour(), 0.0f32..1.0),
+            (0.0f32..=1.0, 0.0f32..=1.0, colour(), colour(), 0.0f32..=1.0),
+        )
+            .prop_map(
+                |((key, shade, wrap, f0, roughness), (metal, reflect, rim, through, room))| {
+                    Surface { key, shade, wrap, f0, roughness, metal, reflect, rim, through, room }
+                },
+            );
+        let rigs = prop_oneof![
+            Just(crate::rigs::studio()),
+            Just(crate::rigs::lightbox()),
+            Just(crate::rigs::overhead()),
+            Just(crate::rigs::sky()),
+        ];
+        let config = ProptestConfig { cases: 512, ..ProptestConfig::default() };
+        proptest!(config, |(
+            surface in surfaces,
+            rig in rigs,
+            way in unit(),
+            (round, up) in (0.0f32..std::f32::consts::TAU, -1.4f32..1.4),
+            thin in 0.0f32..=1.0,
+        )| {
+            let world = Vec3::new(way.0, way.1, way.2);
+            prop_assume!(world.length() > 0.1);
+            let world = world.normalize();
+            let eye = crate::rigs::toward(round.to_degrees(), up.to_degrees()) * 36.0;
+            let view = glam::camera::rh::view::look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
+            let normal = view.transform_vector3(world).normalize();
+            let block = LightBlock::new(&rig, Material::Clay);
+            let now = shade(&block, view, &surface, normal, world, normal, thin);
+            let then = shade_before_367(&block, view, &surface, normal, world, normal, thin);
+            prop_assert_eq!(now.to_array(), then.to_array());
+        });
     }
 }
