@@ -290,6 +290,19 @@ pub enum ScaleMessage {
     Reset,
 }
 
+/// How wide the dock is. See `app/dock_width.rs`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DockWidthMessage {
+    /// The handle between the viewport and the dock pressed.
+    Grabbed,
+    /// Where the pointer is across the window, with the handle held.
+    Dragged(f32),
+    /// The button up.
+    Dropped,
+    /// Back to the width the dock came at.
+    Reset,
+}
+
 /// Save, Save as new and Revert for the brush in hand. See
 /// `app/keeping.rs`.
 #[derive(Debug, Clone, PartialEq)]
@@ -1962,6 +1975,8 @@ pub enum Message {
     Keep(KeepMessage),
     /// How big the interface is drawn. See `app/ui_scale.rs`.
     Scale(ScaleMessage),
+    /// How wide the dock is. See `app/dock_width.rs`.
+    DockWidth(DockWidthMessage),
     /// Which way up an insert goes on. See `app/insert_turn.rs`.
     Turn(TurnMessage),
     /// The revolve's axis up or away. See `app/revolve.rs`.

@@ -157,6 +157,7 @@ out there is in `app/in_browser.rs`, one function, and in
 | `welcome.conf` | whether the welcome screen shows at startup | *Welcome screen on startup* | THIS APPLICATION, Preferences; *Show this screen on startup* on the welcome screen |
 | `cores.conf` | the worker threads | *Worker threads*, *Measure* | THIS APPLICATION, Preferences |
 | `interface.conf` | the interface's size | *Size*, *Apply*, *Reset to auto* | INTERFACE SIZE, Preferences |
+| `dock.conf` | the dock's width | the handle, dragged; a double press puts it back | between the viewport and the dock, in every workspace |
 | `paint.conf` | Pooling, Pooling reach, Sparkle | three numbers | FILM, Paint's Layers tab |
 | `printer.conf` | the printer's host and port | *Host*, *Port* | SLICER AND PRINTER, Print's Export tab |
 | `slicer.conf` | the slicer's presets folder | *Presets* | SLICER AND PRINTER, Print's Export tab |
@@ -443,7 +444,8 @@ Not done in U3:
 `app/workspace.rs`. The switcher is in the middle of the title bar
 (Sculpt, Kitbash, Paint, Print; Ctrl and 1 to 4; Tab goes back to the
 one before). The right-hand panel is the dock now, 276 wide where it was
-258: two tabs, the workspace's library (named for what is in it:
+258 (and since issue 377 as wide as its handle is dragged, 276 to 640:
+`app/dock_width.rs`): two tabs, the workspace's library (named for what is in it:
 Brushes, Parts, Paints, Export) and its Settings, and the bodies list
 at its foot in every workspace.
 

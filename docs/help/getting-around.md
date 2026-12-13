@@ -34,6 +34,9 @@ Rest the pointer on a button to see what it does.
   Mask, Cut, Part, Measure, depending on the workspace.
 - **The context bar**, along the top of the viewport, holds the settings you
   change most for the tool in hand: radius, strength, falloff, mirroring.
+- **The gap between the viewport and the panel** is a handle: drag it to
+  make the panel wider or narrower. A double click on it puts the panel
+  back to the width it came at. The width is kept for next time.
 - **The panel**, on the right, has four tabs, and the list of bodies at
   the foot of each:
   - the first is named for what the workspace offers to pick from:

@@ -508,7 +508,7 @@ impl Hani {
             .spacing(theme::S3),
         )
         .padding(theme::PANEL_PADDING)
-        .width(Length::Fixed(DOCK_WIDTH))
+        .width(Length::Fixed(self.dock_width()))
         .height(Length::Fill)
         .style(theme::panel)
         .into()
@@ -567,7 +567,8 @@ impl Hani {
     }
 }
 
-/// How wide the dock is. The panel it replaced was 258; the inspector's
+/// How wide the dock comes, and the narrowest it is dragged to
+/// (`app/dock_width.rs`, issue 377). The panel it replaced was 258; the inspector's
 /// numbers and the five shapes of a profile were tight in that, seen on
 /// the screen. The four tabs fit it with 53.6 to spare: the widest row,
 /// Sculpt's, is 190.4 of the 244 inside the padding, by Inter's advances

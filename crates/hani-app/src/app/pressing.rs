@@ -288,14 +288,14 @@ impl<'a> Screen<'a> {
 pub(super) fn press_in_passes<A>(
     app: &mut A,
     view: impl for<'a> Fn(&'a A) -> Element<'a, Message>,
-    mut update: impl FnMut(&mut A, Message),
+    update: impl FnMut(&mut A, Message),
     size: Size,
     label: &str,
 ) -> Vec<Message> {
-    let mut renderer = renderer();
-    let mut cache = Cache::default();
+    let mut window = Window::new(size);
     let at = {
-        let mut interface = UserInterface::build(view(app), size, cache, &mut renderer);
+        let mut renderer = renderer();
+        let mut interface = UserInterface::build(view(app), size, window.take(), &mut renderer);
         let mut found = Words::default();
         interface.operate(&renderer, &mut found);
         let at: Vec<Rectangle> = found
@@ -304,37 +304,71 @@ pub(super) fn press_in_passes<A>(
             .filter(|(words, _)| words == label)
             .map(|(_, bounds)| *bounds)
             .collect();
-        cache = interface.into_cache();
+        window.cache = Some(interface.into_cache());
+        HOLDING.set(false);
         let [bounds] = at[..] else {
-            HOLDING.set(false);
             panic!("{label:?} is drawn {} times, not once", at.len());
         };
         bounds.center()
     };
-    let left = mouse::Button::Left;
-    let mut all = Vec::new();
-    for event in [
-        Event::Mouse(mouse::Event::CursorMoved { position: at }),
-        Event::Mouse(mouse::Event::ButtonPressed(left)),
-        Event::Mouse(mouse::Event::ButtonReleased(left)),
-    ] {
-        let mut said = Vec::new();
-        let mut interface = UserInterface::build(view(app), size, cache, &mut renderer);
-        let _ = interface.update(
-            &[event],
-            mouse::Cursor::Available(at),
-            &mut renderer,
-            &mut iced::advanced::clipboard::Null,
-            &mut said,
-        );
-        cache = interface.into_cache();
-        for message in said {
-            all.push(message.clone());
-            update(app, message);
-        }
+    window.press_at(app, view, update, at)
+}
+
+/// A window whose widgets keep their state from one press to the next, as
+/// the running application's do: what a second press finds (a double
+/// press, a field in focus, a pane scrolled) is what the first left.
+pub(super) struct Window {
+    size: Size,
+    cache: Option<Cache>,
+}
+
+impl Window {
+    pub(super) fn new(size: Size) -> Self {
+        Self { size, cache: None }
     }
-    HOLDING.set(false);
-    all
+
+    fn take(&mut self) -> Cache {
+        self.cache.take().unwrap_or_default()
+    }
+
+    /// The pointer moved to `at`, the left button down, and up, each in a
+    /// pass of its own through iced's loop, with what each pass sent given
+    /// to `update` and the view built again before the next. Hands back
+    /// everything sent.
+    pub(super) fn press_at<A>(
+        &mut self,
+        app: &mut A,
+        view: impl for<'a> Fn(&'a A) -> Element<'a, Message>,
+        mut update: impl FnMut(&mut A, Message),
+        at: Point,
+    ) -> Vec<Message> {
+        let mut renderer = renderer();
+        let left = mouse::Button::Left;
+        let mut all = Vec::new();
+        for event in [
+            Event::Mouse(mouse::Event::CursorMoved { position: at }),
+            Event::Mouse(mouse::Event::ButtonPressed(left)),
+            Event::Mouse(mouse::Event::ButtonReleased(left)),
+        ] {
+            let mut said = Vec::new();
+            let mut interface =
+                UserInterface::build(view(app), self.size, self.take(), &mut renderer);
+            let _ = interface.update(
+                &[event],
+                mouse::Cursor::Available(at),
+                &mut renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut said,
+            );
+            self.cache = Some(interface.into_cache());
+            for message in said {
+                all.push(message.clone());
+                update(app, message);
+            }
+        }
+        HOLDING.set(false);
+        all
+    }
 }
 
 /// The operation that gathers the words, and the tips, each with as much
