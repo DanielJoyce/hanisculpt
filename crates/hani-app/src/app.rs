@@ -103,6 +103,8 @@ mod references;
 mod keeping;
 // How big the interface is drawn: `app/ui_scale.rs`.
 mod ui_scale;
+// How wide the dock is, by its handle: `app/dock_width.rs`.
+mod dock_width;
 // Which way up an insert goes on, and how deep: `app/insert_turn.rs`.
 mod insert_turn;
 // An insert brush: a named group of models, one in hand. Issue 218.
@@ -1099,6 +1101,8 @@ pub struct Hani {
     kept_as: keeping::KeepingState,
     /// How big the interface is drawn. See `app/ui_scale.rs`.
     ui_scale: ui_scale::UiScale,
+    /// How wide the dock is. See `app/dock_width.rs`.
+    dock_width: dock_width::DockWidth,
     /// Shell and extract settings. See `app/hollow.rs`.
     hollow: hollow::HollowState,
     /// The overhang view: whether it is on, and how steep a lean the
@@ -2214,6 +2218,8 @@ impl Hani {
         app.studio.rows.budget = Some(rows::A_FRAMES_WORTH);
         // And the interface's size: `app/ui_scale.rs`.
         app.ui_scale = ui_scale::UiScale::kept();
+        // And the dock's width: `app/dock_width.rs`.
+        app.dock_width = dock_width::DockWidth::kept();
         // And what the pen's buttons do: `app/pen_buttons.rs`.
         app.pen_buttons.bindings = crate::pen::PenButtons::kept();
         // And the lights: `app/lighting.rs`.
@@ -2546,6 +2552,7 @@ impl Hani {
             reference_view: references::ReferencesState::default(),
             kept_as: keeping::KeepingState::default(),
             ui_scale: ui_scale::UiScale::default(),
+            dock_width: dock_width::DockWidth::default(),
             hollow: hollow::HollowState::default(),
             overhang: overhang::OverhangState::default(),
             painting: painting::PaintingState::default(),
@@ -2834,6 +2841,13 @@ impl Hani {
         // nobody's action and passes every guard below. See
         // `app/redraw.rs`.
         self.note_message(&message);
+        // A button up anywhere lets go of the dock's handle, which the
+        // layer over the window does not hear of off the window. It is
+        // still the viewport's release, and goes on. See
+        // `app/dock_width.rs`.
+        if let Message::Pointer(PointerEvent::Released { .. }) = message {
+            self.dock_let_go();
+        }
         if let Message::Wake = message {
             self.woken();
             return Task::none();
@@ -3947,6 +3961,7 @@ impl Hani {
             Message::Reference(message) => return self.reference_changed(message),
             Message::Keep(message) => self.keep_changed(message),
             Message::Scale(message) => self.scale_changed(message),
+            Message::DockWidth(message) => self.dock_width_changed(message),
             Message::Turn(message) => self.turn_changed(message),
             // See `app/revolve.rs`.
             Message::Revolve(message) => self.revolve_changed(message),

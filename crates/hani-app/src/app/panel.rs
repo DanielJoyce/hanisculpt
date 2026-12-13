@@ -161,6 +161,18 @@ impl Hani {
     pub fn view(&self) -> Element<'_, Message> {
         let timed = self.phases.enter(super::phases::Phase::View);
         let built = self.build_view();
+        // While the dock's handle is held, what follows the pointer over
+        // the whole window. See `app/dock_width.rs`. A stack whether it is
+        // held or not: the interface is the stack's first child either
+        // way, so every widget keeps its state (what is scrolled, what is
+        // typed in, the handle's own last press) when the layer comes and
+        // goes. Wrapped only while held, the whole tree was another shape
+        // and began again, and a double press on the handle was never one.
+        let built = stack![built];
+        let built: Element<'_, Message> = match self.dock_drag_layer() {
+            Some(layer) => built.push(layer).into(),
+            None => built.into(),
+        };
         // Everything takes a pen as it takes a mouse. See `pen.rs`.
         let built = crate::pen::layer(
             built,
@@ -218,17 +230,22 @@ impl Hani {
                 // The kinds of tool, and over the viewport the controls of
                 // the one in hand. See `app/rail.rs` and `app/context.rs`.
                 self.rail(),
+                space().width(Length::Fixed(theme::S3)),
                 column![
                     self.context_bar(),
                     container(scene).width(Length::Fill).height(Length::Fill)
                 ]
                 .spacing(theme::S2)
                 .width(Length::Fill),
+                // The room between the viewport and the dock, which is
+                // dragged to set the dock's width. As wide as the room
+                // beside the rail, which is why this row has no spacing of
+                // its own. See `app/dock_width.rs`.
+                self.dock_handle(),
                 // The workspace's library and settings. See
                 // `app/workspace.rs`.
                 self.dock(),
-            ]
-            .spacing(theme::S3),
+            ],
             // What the last action did, once, at the foot. See `app/cards.rs`.
             self.status_bar(),
         ]
