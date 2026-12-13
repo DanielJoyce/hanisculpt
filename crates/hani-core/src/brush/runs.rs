@@ -425,6 +425,41 @@ impl Kernel<'_> {
                     );
                 }
 
+                if levels {
+                    // `plane = (position - plane_point).dot(normal) /
+                    // voxel_size`
+                    let from_plane = [
+                        _mm_sub_ps(position[0], _mm_set1_ps(plane_point[0])),
+                        _mm_sub_ps(position[1], _mm_set1_ps(plane_point[1])),
+                        _mm_sub_ps(position[2], _mm_set1_ps(plane_point[2])),
+                    ];
+                    let plane = _mm_div_ps(dot(&from_plane, normal), size);
+                    // `blended = held + (plane - held) * (patterned *
+                    // actions.level)`
+                    let blended = _mm_add_ps(
+                        held,
+                        _mm_mul_ps(
+                            _mm_sub_ps(plane, held),
+                            _mm_mul_ps(patterned, _mm_set1_ps(actions.level)),
+                        ),
+                    );
+                    let kept = match (actions.side, adds) {
+                        (Side::Both, _) => blended,
+                        // `blended.min(held)`
+                        (Side::Fill, true) | (Side::Cut, false) => _mm_min_ps(blended, held),
+                        // `blended.max(held)`
+                        (Side::Fill, false) | (Side::Cut, true) => _mm_max_ps(blended, held),
+                    };
+                    // `held = admit(held, kept.clamp(INSIDE, OUTSIDE), free)`
+                    let target = clamp(kept, INSIDE, OUTSIDE);
+                    held = if free >= 1.0 {
+                        target
+                    } else {
+                        _mm_add_ps(held, _mm_mul_ps(_mm_sub_ps(target, held), _mm_set1_ps(free)))
+                    };
+                }
+
+                // The smoothing, last, as the closure has it.
                 // A smooth that reaches further: `held =
                 // further.write(region, voxel, value, held, patterned *
                 // actions.smooth, free)`, a voxel at a time, for the voxels
@@ -471,40 +506,6 @@ impl Kernel<'_> {
                             _mm_mul_ps(weight, _mm_set1_ps(actions.smooth)),
                         ),
                     );
-                }
-
-                if levels {
-                    // `plane = (position - plane_point).dot(normal) /
-                    // voxel_size`
-                    let from_plane = [
-                        _mm_sub_ps(position[0], _mm_set1_ps(plane_point[0])),
-                        _mm_sub_ps(position[1], _mm_set1_ps(plane_point[1])),
-                        _mm_sub_ps(position[2], _mm_set1_ps(plane_point[2])),
-                    ];
-                    let plane = _mm_div_ps(dot(&from_plane, normal), size);
-                    // `blended = held + (plane - held) * (patterned *
-                    // actions.level)`
-                    let blended = _mm_add_ps(
-                        held,
-                        _mm_mul_ps(
-                            _mm_sub_ps(plane, held),
-                            _mm_mul_ps(patterned, _mm_set1_ps(actions.level)),
-                        ),
-                    );
-                    let kept = match (actions.side, adds) {
-                        (Side::Both, _) => blended,
-                        // `blended.min(held)`
-                        (Side::Fill, true) | (Side::Cut, false) => _mm_min_ps(blended, held),
-                        // `blended.max(held)`
-                        (Side::Fill, false) | (Side::Cut, true) => _mm_max_ps(blended, held),
-                    };
-                    // `held = admit(held, kept.clamp(INSIDE, OUTSIDE), free)`
-                    let target = clamp(kept, INSIDE, OUTSIDE);
-                    held = if free >= 1.0 {
-                        target
-                    } else {
-                        _mm_add_ps(held, _mm_mul_ps(_mm_sub_ps(target, held), _mm_set1_ps(free)))
-                    };
                 }
 
                 // The clamp and the comparison the loop makes of whatever

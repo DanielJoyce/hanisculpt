@@ -122,10 +122,13 @@ use crate::region::FieldRegion;
 use crate::volume::Volume;
 
 mod frame;
+mod laid;
 mod press;
 mod tidy;
 
 pub(crate) use frame::Frame;
+pub use laid::laid_reach;
+pub(crate) use laid::{LaidScratch, laid_margin};
 pub use press::{PRESS_BRUSH, PRESS_SWEEPS, PressProgress, SmoothedAllOver, press_gain};
 
 /// How far a brush's smoothing reaches, as a share of its radius: the width

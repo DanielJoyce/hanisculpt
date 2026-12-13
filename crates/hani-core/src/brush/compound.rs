@@ -23,8 +23,12 @@
 //!
 //! A [`Compound`] is an amount of each, with a size, a strength and a tip.
 //! The two that read the field from somewhere else add, as displacements,
-//! into one read. Then the offset, then the two blends. One kernel, and a
-//! crease is `push -0.6, pinch 1` with nothing written for it.
+//! into one read. Then the offset, then the blend toward the plane, and the
+//! smoothing last, of what the others have made of the voxel: every brush
+//! in that order, with build-up on and off (the maintainer, 2026-12-13:
+//! "Smooth for every brush should be the last step. So each brush should
+//! follow the same order of operations"). One kernel, and a crease is
+//! `push -0.6, pinch 1` with nothing written for it.
 //!
 //! # The classic brushes are the oracle
 //!
@@ -781,7 +785,33 @@ impl Compound {
                         held += direction.field_sign() * weight * displacement * actions.inflate;
                     }
 
-                    // Toward the mean of the neighbours.
+                    // Toward the plane. The mask is let in after the blend and
+                    // not folded into its weight, as Flatten and Clay have it:
+                    // see `admit`.
+                    if LEVELS {
+                        let plane = (position - plane_point).dot(normal) / voxel_size;
+                        let blended = held + (plane - held) * (patterned * actions.level);
+                        // Only the half of the blend that moves material the
+                        // way this side of the brush moves it.
+                        let adds = match direction {
+                            BrushDirection::Add => true,
+                            BrushDirection::Subtract => false,
+                        };
+                        let kept = match (actions.side, adds) {
+                            (Side::Both, _) => blended,
+                            (Side::Fill, true) | (Side::Cut, false) => blended.min(held),
+                            (Side::Fill, false) | (Side::Cut, true) => blended.max(held),
+                        };
+                        held = admit(held, kept.clamp(INSIDE, OUTSIDE), free);
+                    }
+
+                    // Toward the mean of the neighbours, last: of whatever
+                    // the brush's other actions have made of the voxel. Every
+                    // brush in this order, at the maintainer's word on
+                    // 2026-12-13: "Smooth for every brush should be the last
+                    // step. So each brush should follow the same order of
+                    // operations." It came before the blend toward the plane
+                    // until then.
                     if SMOOTHS {
                         match &further {
                             // Reaching further, the mask let in after the
@@ -801,26 +831,6 @@ impl Compound {
                                 held += (average - held) * (weight * actions.smooth);
                             }
                         }
-                    }
-
-                    // Toward the plane. The mask is let in after the blend and
-                    // not folded into its weight, as Flatten and Clay have it:
-                    // see `admit`.
-                    if LEVELS {
-                        let plane = (position - plane_point).dot(normal) / voxel_size;
-                        let blended = held + (plane - held) * (patterned * actions.level);
-                        // Only the half of the blend that moves material the
-                        // way this side of the brush moves it.
-                        let adds = match direction {
-                            BrushDirection::Add => true,
-                            BrushDirection::Subtract => false,
-                        };
-                        let kept = match (actions.side, adds) {
-                            (Side::Both, _) => blended,
-                            (Side::Fill, true) | (Side::Cut, false) => blended.min(held),
-                            (Side::Fill, false) | (Side::Cut, true) => blended.max(held),
-                        };
-                        held = admit(held, kept.clamp(INSIDE, OUTSIDE), free);
                     }
                     held
                 },
@@ -1333,6 +1343,86 @@ mod tests {
         let at = (CENTRE + stroke()[0] * RADIUS).round().as_ivec3();
         assert!(pushed.sample_voxel(at) < ball().sample_voxel(at), "a push did not add");
         assert!(back.sample_voxel(at) > ball().sample_voxel(at), "a negative push did not cut");
+    }
+
+    /// The smoothing is the last thing a stamp does: a voxel a brush levels
+    /// and smooths goes toward its plane first, and what that leaves goes
+    /// toward the mean of its neighbours. It was the other way about until
+    /// 2026-12-13, and the plane had the last word.
+    #[test]
+    fn a_stamp_smooths_last() {
+        use glam::IVec3;
+
+        // A bump on the ball, so that the mean of a voxel's neighbours is
+        // somewhere other than the voxel, and a brush small enough that its
+        // smoothing is that mean and nothing wider.
+        let towards = stroke()[0];
+        let at = Stamp::new(CENTRE + towards * RADIUS, towards, BrushDirection::Add);
+        let brush = |actions: Actions, radius: f32| Compound {
+            actions,
+            radius,
+            strength: 0.8,
+            profile: Profile::default(),
+            pattern: Pattern::default(),
+        };
+        let mut scratch = BrushScratch::new();
+        let mut bumped = ball();
+        for _ in 0..6 {
+            brush(Actions::DRAW, 3.0).apply(&mut bumped, &at, None, &mut scratch);
+        }
+        let after = |actions: Actions| {
+            let mut volume = bumped.duplicated(IVec3::ZERO);
+            brush(actions, 6.0).apply(&mut volume, &at, None, &mut BrushScratch::new());
+            volume
+        };
+        let levelled = after(Actions::FLATTEN);
+        let smoothed = after(Actions::SMOOTH);
+        let both = after(Actions { smooth: 1.0, ..Actions::FLATTEN });
+
+        let middle = at.centre.round().as_ivec3();
+        let (mut held, mut other) = (0, 0);
+        for z in -7..=7 {
+            for y in -7..=7 {
+                for x in -7..=7 {
+                    let voxel = middle + IVec3::new(x, y, z);
+                    let was = bumped.sample_voxel(voxel);
+                    let mean = IVec3::AXES
+                        .iter()
+                        .map(|axis| {
+                            bumped.sample_voxel(voxel + *axis) + bumped.sample_voxel(voxel - *axis)
+                        })
+                        .sum::<f32>()
+                        / 6.0;
+                    let (level, smooth) =
+                        (levelled.sample_voxel(voxel), smoothed.sample_voxel(voxel));
+                    // Where both actions moved the voxel, and nothing is at
+                    // an end of the band.
+                    let inside = |value: f32| value.abs() < OUTSIDE - 0.05;
+                    if (mean - was).abs() < 0.05
+                        || (level - was).abs() < 0.05
+                        || ![was, level, smooth].into_iter().all(inside)
+                    {
+                        continue;
+                    }
+                    // The stamp's weight there, from what the smooth alone
+                    // did, and the plane, from what the level alone did.
+                    let weight = (smooth - was) / (mean - was);
+                    let plane = was + (level - was) / weight;
+                    let last = level + (mean - level) * weight;
+                    let first = (was + (mean - was) * weight) * (1.0 - weight) + plane * weight;
+                    let now = both.sample_voxel(voxel);
+                    assert!(
+                        (now - last).abs() < 1e-3,
+                        "{voxel} holds {now}: levelled and then smoothed it is {last}"
+                    );
+                    held += 1;
+                    other += usize::from((now - first).abs() > 0.02);
+                }
+            }
+        }
+        // Counted: 85.
+        assert!(held > 50, "the fixture has {held} voxels both actions move");
+        assert!(other > 20, "smoothed first it is the same at all but {other} voxels");
     }
 
     /// A slab with a ridge along it: the ground at z = 40, and a ridge

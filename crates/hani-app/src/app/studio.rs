@@ -3546,6 +3546,120 @@ mod tests {
         assert!(app.studio.build_up && !app.lays_a_layer());
     }
 
+    /// The amount of smoothing of a brush that lays one layer smooths, and
+    /// is the last thing the brush does: a knob under the stroke comes
+    /// down, no further for being scrubbed; a strip of clay is smoother
+    /// along its top for it; and a brush that pushes lays a layer that is
+    /// smooth over what was rough under it. Asked for by the maintainer on
+    /// 2026-12-13: "When using layer instead of build up for sculpt
+    /// brushes, the smooth slider appears to have no effect", "Clay strips
+    /// is where smoothing seems to work very poorly", and "Smooth for every
+    /// brush should be the last step."
+    #[test]
+    fn the_smooth_amount_of_a_brush_that_lays_a_layer_smooths() {
+        // A knob under the press: one dab of a small Layer, half a
+        // millimetre tall.
+        let knobbed = || {
+            let mut app = app();
+            choose(&mut app, "Layer");
+            update(&mut app, Message::BrushRadiusChanged(1.0));
+            update(&mut app, Message::BrushStrengthChanged(1.0));
+            press(&mut app);
+            release(&mut app);
+            app
+        };
+        let knob = height_under_the_press(&knobbed());
+        assert!((knob - 0.5).abs() < 0.1, "the knob is {knob} mm tall");
+
+        let over = |mut app: Hani, amounts: Actions, strength: f32, times: usize| {
+            set(&mut app, StudioMessage::ActionsChosen(amounts));
+            set(&mut app, StudioMessage::BuildUpToggled(false));
+            update(&mut app, Message::BrushRadiusChanged(3.0));
+            update(&mut app, Message::BrushStrengthChanged(strength));
+            assert!(app.lays_a_layer(), "the brush does not lay a layer");
+            scrub(&mut app, 60.0, times);
+            app
+        };
+        let nothing = Actions { push: 0.0, ..Actions::default() };
+        let smooth = Actions { smooth: 1.0, ..nothing };
+        let (once, thrice) = (over(knobbed(), smooth, 0.33, 1), over(knobbed(), smooth, 0.33, 3));
+        let (left, again) = (height_under_the_press(&once), height_under_the_press(&thrice));
+        // Measured here: 0.08 mm of 0.48, scrubbed or not. One blend toward
+        // the six neighbours, which this was, left most of it: 1.78 voxels
+        // of 2 on the core's fixture.
+        assert!(left < knob * 0.4, "a layer of smoothing left {left} mm of a knob of {knob}");
+        assert!(
+            (again - left).abs() <= 0.03,
+            "scrubbed three times it left {again} mm, not {left}"
+        );
+        // Less of it at less strength.
+        let gentle = height_under_the_press(&over(knobbed(), smooth, 0.08, 1));
+        // Measured: 0.36 mm.
+        assert!(gentle > left + 0.1 && gentle < knob - 0.05, "at 0.08 it left {gentle} mm");
+
+        // Clay strips, as it comes, with the slider at nothing, at half and
+        // at all: the strip is smoother along its length for each, and
+        // scrubbed it is the strip it was.
+        let uneven = |app: &Hani| {
+            let heights = profile(app, ACROSS, 2.0);
+            let bends =
+                heights.windows(3).map(|three| (three[1] - (three[0] + three[2]) * 0.5).abs());
+            bends.sum::<f32>() / (heights.len() - 2) as f32
+        };
+        let strip = |amount: f32, times: usize| {
+            let mut app = knobbed();
+            choose(&mut app, "Clay strips");
+            assert!(app.lays_a_layer(), "Clay strips does not lay a layer");
+            set(
+                &mut app,
+                StudioMessage::ActionsChosen(Actions { smooth: amount, ..Actions::CLAY }),
+            );
+            assert!(app.lays_a_layer(), "its smoothing set, Clay strips does not lay a layer");
+            update(&mut app, Message::BrushRadiusChanged(3.0));
+            scrub(&mut app, 60.0, times);
+            app
+        };
+        let (plain, half, all) = (strip(0.0, 1), strip(0.5, 1), strip(1.0, 1));
+        assert!(!same_field(&plain, &all), "the slider did nothing to a strip of clay");
+        let (rough, less, least) = (uneven(&plain), uneven(&half), uneven(&all));
+        // Measured, in steps of the profile's fiftieth of a millimetre:
+        // 0.0100 mm uneven, 0.0067 and 0.0039.
+        assert!(rough > 0.006, "the strip is only {rough} mm uneven");
+        assert!(less < rough * 0.85, "half the smoothing left {less} of {rough} mm");
+        assert!(least < rough * 0.6 && least < less, "all of it left {least} of {rough} mm");
+        // Still a strip. Measured: 1.52 mm over the knob, 1.32 smoothed,
+        // and 1.32 scrubbed three times over.
+        let (tall, soft) = (height_under_the_press(&plain), height_under_the_press(&all));
+        assert!(soft > tall * 0.7 && soft < tall, "a strip of {tall} mm smoothed is {soft}");
+        let scrubbed = height_under_the_press(&strip(1.0, 3));
+        assert!((scrubbed - soft).abs() <= 0.05, "scrubbed, a strip of {soft} mm is {scrubbed}");
+
+        // A brush that pushes and smooths lays its layer, rounded as a
+        // blur rounds a ridge, and what was rough under it is not rough on
+        // top of it.
+        let expected = 0.4 * 3.0 * hani_core::brush::compound::LAYER_DEPTH;
+        let pushes = Actions { smooth: 1.0, ..Actions::DRAW };
+        let layer = height_under_the_press(&over(app(), Actions::DRAW, 0.4, 1));
+        assert!((layer - expected).abs() < 0.1, "a layer is {layer} mm tall and not {expected}");
+        let rounded = height_under_the_press(&over(app(), pushes, 0.4, 1));
+        let on_the_knob = height_under_the_press(&over(knobbed(), Actions::DRAW, 0.4, 1));
+        let over_the_knob = height_under_the_press(&over(knobbed(), pushes, 0.4, 1));
+        // Measured: a layer of 0.60 mm, 0.46 rounded; 1.06 over the knob,
+        // and 0.54 smoothed, where the smoothing made before the push left
+        // the knob on top.
+        assert!(rounded > layer * 0.6 && rounded < layer, "smoothed, {layer} mm is {rounded}");
+        assert!(on_the_knob > layer + 0.3, "a layer over the knob is {on_the_knob} mm");
+        assert!(
+            (over_the_knob - rounded).abs() < knob * 0.35,
+            "smoothed over the knob it is {over_the_knob} mm, and {rounded} on the ball"
+        );
+
+        // One undo.
+        let mut app = over(knobbed(), smooth, 0.33, 2);
+        update(&mut app, Message::Undo);
+        assert!(same_field(&app, &knobbed()), "a layer of smoothing was not one undo");
+    }
+
     /// A stroke that lays one layer is aimed at the surface as it was
     /// before the stroke: along the pointer's ray, under what the stroke
     /// has built, and facing the way that surface faced.
