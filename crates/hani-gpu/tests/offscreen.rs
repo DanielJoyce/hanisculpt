@@ -3823,6 +3823,8 @@ enum Coat {
     /// Paint at a coverage, 0..=255, over the bare material, and a clear
     /// coat over all if one is given.
     Part([u8; 3], u8, Option<hani_core::paint::Finish>),
+    /// A metallic paint under a varnish of a finish.
+    VarnishedMetallic([u8; 3], hani_core::paint::Finish),
 }
 
 /// `volume` with `coat` on every voxel of it.
@@ -3857,6 +3859,11 @@ fn coated(mut volume: Volume, coat: Coat) -> Volume {
             let chrome = finish == hani_core::paint::Finish::Chrome;
             volume.set_layer_meta(1, LayerMeta { metal: true, chrome, ..meta });
             all(&mut volume, [r, g, b, 255]);
+        }
+        Coat::VarnishedMetallic(colour, finish) => {
+            volume = coated(volume, Coat::Metal(colour, hani_core::paint::Finish::Metallic));
+            volume.add_layer("Varnish", Blend::Varnish).expect("room");
+            all(&mut volume, [finish.code(), 0, 0, 255]);
         }
     }
     volume
@@ -4472,7 +4479,12 @@ fn a_fixed_light_stays_on_the_model_and_a_camera_light_on_the_screen() {
 
 /// Chrome shows the horizon and a metallic paint does not: under the global
 /// light alone, a chrome ball has a row where the picture steps sharply
-/// from sky to ground, and a metallic ball has none.
+/// from sky to ground, and a metallic ball has none. The metallic is drawn
+/// with its flakes a hundredth of a millimetre across, far below a pixel
+/// here and so faded out wholly, which is the very picture drawn before
+/// issue 367 at any size; since then each flake big enough to see reflects
+/// the sky or the ground by its own lean, and sparkles where the two meet,
+/// which `a_metallics_flakes_show_under_the_sky` holds and this does not.
 #[test]
 fn chrome_shows_the_horizon_and_a_metallic_does_not() {
     use hani_core::paint::Finish;
@@ -4510,7 +4522,15 @@ fn chrome_shows_the_horizon_and_a_metallic_does_not() {
         block,
         false,
     );
-    let metallic = lit_frame(
+    let metallic = sparkling_frame(
+        &mut harness,
+        coated(smooth_ball(), Coat::Metal(silver, Finish::Metallic)),
+        camera,
+        block,
+        false,
+        0.01,
+    );
+    let sparkling = lit_frame(
         &mut harness,
         coated(smooth_ball(), Coat::Metal(silver, Finish::Metallic)),
         camera,
@@ -4519,8 +4539,13 @@ fn chrome_shows_the_horizon_and_a_metallic_does_not() {
     );
     dump("horizon-chrome", &chrome);
     dump("horizon-metallic", &metallic);
+    dump("horizon-metallic-flakes", &sparkling);
     let (sharp, soft) = (steepest(&chrome), steepest(&metallic));
-    eprintln!("the steepest step down a column: chrome {sharp}, metallic {soft}");
+    eprintln!(
+        "the steepest step down a column: chrome {sharp}, metallic {soft}, and {} with its \
+         flakes at 0.2 mm",
+        steepest(&sparkling)
+    );
     assert!(sharp > 50.0, "chrome steps at most {sharp} levels from row to row");
     assert!(soft < 20.0, "a metallic steps {soft} levels from row to row");
 }
@@ -4796,6 +4821,16 @@ fn what_the_lights_cost() {
             "lights, metallic",
             Coat::Metal([200, 160, 50], Finish::Metallic),
             hani_gpu::LightBlock::default(),
+        ),
+        (
+            "Sky, metallic",
+            Coat::Metal([200, 160, 50], Finish::Metallic),
+            hani_gpu::LightBlock::new(&hani_gpu::rigs::sky(), hani_gpu::lights::Material::Clay),
+        ),
+        (
+            "Sky, chrome",
+            Coat::Metal([200, 160, 50], Finish::Chrome),
+            hani_gpu::LightBlock::new(&hani_gpu::rigs::sky(), hani_gpu::lights::Material::Clay),
         ),
     ] {
         let mut volume = coated(smooth_ball(), coat);
@@ -5393,6 +5428,299 @@ fn pictures_of_sparkle_sizes() {
             );
         }
     }
+}
+
+// Flakes under the Sky, 2026-12-12 (issue 367). Found by the maintainer:
+// "It looks like something broke the metallic paints sparkle when the
+// settings were broken from brushes. Please fix". Nothing had broken: a
+// flake's leant normal was read only in a lamp's highlight, and the
+// maintainer's lighting was the Sky preset, which has no lamp.
+
+/// How far apart neighbouring flakes are drawn, in levels of lightness:
+/// across each edge between two flakes `size` millimetres across that runs
+/// down the picture, the difference between the pixel a step before the
+/// edge and the pixel two steps after it, each inside its flake, averaged
+/// over the ball. On a surface with no flakes it is what the shading's own
+/// slope moves in three pixels.
+fn between_flakes(frame: &[u8], points: &[(u32, u32, Vec3)], size: f32) -> f32 {
+    let at: std::collections::HashMap<(u32, u32), Vec3> =
+        points.iter().map(|(x, y, point)| ((*x, *y), *point)).collect();
+    let cell = |point: &Vec3| (*point / size).floor().as_ivec3();
+    let (mut total, mut count) = (0.0, 0.0f32);
+    for (x, y, point) in points {
+        let Some(before) = x.checked_sub(1).and_then(|x| at.get(&(x, *y))) else {
+            continue;
+        };
+        let (Some(after), Some(beyond)) = (at.get(&(x + 1, *y)), at.get(&(x + 2, *y))) else {
+            continue;
+        };
+        let (here, there) = (cell(point), cell(after));
+        if here == there || cell(before) != here || cell(beyond) != there {
+            continue;
+        }
+        total += (pixel_luma(frame, x - 1, *y) - pixel_luma(frame, x + 2, *y)).abs();
+        count += 1.0;
+    }
+    total / count.max(1.0)
+}
+
+/// How many pixels of the ball two frames differ at by more than two levels
+/// of lightness, as a share.
+fn differing(a: &[u8], b: &[u8], points: &[(u32, u32, Vec3)]) -> f32 {
+    let apart = points
+        .iter()
+        .filter(|(x, y, _)| (pixel_luma(a, *x, *y) - pixel_luma(b, *x, *y)).abs() > 2.0)
+        .count();
+    apart as f32 / points.len().max(1) as f32
+}
+
+/// A metallic paint's flakes show under the Sky preset, which has no lamp,
+/// and *Sparkle* sets their size there: close in on a gold ball, the
+/// pictures at 0.05, 0.2 and 1.0 mm differ from one another over most of
+/// it, and at each size neighbouring flakes are drawn further apart than
+/// the same ball in chrome is across the same edges, and no less than half
+/// as far apart as the Studio rig draws them. Until issue 367 the three
+/// pictures under the Sky were the same to the byte, and its flakes drawn
+/// as far apart as chrome. Studio's numbers, and chrome's, are printed
+/// beside the Sky's for the documents.
+#[test]
+fn a_metallics_flakes_show_under_the_sky() {
+    use hani_core::paint::Finish;
+    use hani_gpu::lights::Material;
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("no usable wgpu adapter, skipping the flakes under the sky test");
+        return;
+    };
+    let (_, [(_, close, eye), ..]) = sparkle_scene();
+    let points = on_the_smooth_ball(close.1, eye);
+    let gold = [210, 170, 70];
+    let ball = |finish| coated(smooth_ball(), Coat::Metal(gold, finish));
+    let sizes = [0.05, 0.2, 1.0];
+    let mut grains = Vec::new();
+    for (name, rig) in [("Sky", hani_gpu::rigs::sky()), ("Studio", hani_gpu::rigs::studio())] {
+        let block = hani_gpu::LightBlock::new(&rig, Material::Clay);
+        let chrome = lit_frame(&mut harness, ball(Finish::Chrome), close, block, false);
+        let frames: Vec<Vec<u8>> = sizes
+            .iter()
+            .map(|size| {
+                sparkling_frame(&mut harness, ball(Finish::Metallic), close, block, false, *size)
+            })
+            .collect();
+        for (size, frame) in sizes.iter().zip(&frames) {
+            dump(&format!("flakes-{name}-{size}"), frame);
+        }
+        let each: Vec<f32> = sizes
+            .iter()
+            .zip(&frames)
+            .map(|(size, frame)| between_flakes(frame, &points, *size))
+            .collect();
+        let mirror: Vec<f32> =
+            sizes.iter().map(|size| between_flakes(&chrome, &points, *size)).collect();
+        let apart = [
+            differing(&frames[0], &frames[1], &points),
+            differing(&frames[1], &frames[2], &points),
+            differing(&frames[0], &frames[2], &points),
+        ];
+        eprintln!(
+            "{name}: neighbouring flakes {:.2}, {:.2} and {:.2} levels apart at 0.05, 0.2 and \
+             1.0 mm, chrome {:.2}, {:.2} and {:.2} across the same edges; pixels apart between \
+             the sizes {:.3}, {:.3}, {:.3}",
+            each[0],
+            each[1],
+            each[2],
+            mirror[0],
+            mirror[1],
+            mirror[2],
+            apart[0],
+            apart[1],
+            apart[2]
+        );
+        grains.push((each, apart, mirror));
+    }
+    let (sky, sky_apart, sky_mirror) = &grains[0];
+    let (studio, _, _) = &grains[1];
+    assert!(points.len() > 20_000, "only {} points on the ball", points.len());
+    for share in sky_apart {
+        assert!(*share > 0.3, "under the Sky the sizes differ at only {sky_apart:?} of the ball");
+    }
+    for ((at, mirror), studio) in sky.iter().zip(sky_mirror).zip(studio) {
+        assert!(*at > mirror * 3.0 && *at > 3.0, "no flakes under the Sky: {sky:?}");
+        assert!(*at * 2.0 > *studio, "the Sky's flakes {sky:?} against Studio's {grains:?}");
+    }
+}
+
+/// What the camera keeps of a picture when it moves a little sideways: of
+/// each point of the ball seen from both places, the share within 8 levels
+/// in each channel.
+fn kept_on_moving(
+    harness: &mut Harness,
+    volume: impl Fn() -> Volume,
+    block: hani_gpu::LightBlock,
+    eye: Vec3,
+    size: f32,
+) -> f32 {
+    let distance = eye.length();
+    let camera = looking(eye, Vec3::ZERO, distance);
+    let shift = Vec3::new(0.3, 0.2, 0.0) * distance / 36.0;
+    let moved = looking(eye, shift, distance);
+    let here = sparkling_frame(harness, volume(), camera, block, false, size);
+    let there = sparkling_frame(harness, volume(), moved, block, false, size);
+    let (mut same, mut compared) = (0, 0);
+    for (x, y, point) in on_the_smooth_ball(camera.1, eye) {
+        let seen = moved.1.project_point3(point);
+        let (u, v) = ((seen.x + 1.0) * 0.5 * WIDTH as f32, (1.0 - seen.y) * 0.5 * HEIGHT as f32);
+        if u < 1.0 || v < 1.0 || u >= WIDTH as f32 - 1.0 || v >= HEIGHT as f32 - 1.0 {
+            continue;
+        }
+        let (a, b) = (pixel(&here, x, y), pixel(&there, u as u32, v as u32));
+        compared += 1;
+        same += usize::from((0..3).all(|c| a[c].abs_diff(b[c]) <= 8));
+    }
+    same as f32 / compared.max(1) as f32
+}
+
+/// A metallic's flakes under the Sky are fixed to the surface close in and
+/// fade out where they are smaller than a pixel, as they do under a lamp:
+/// moved a little sideways, the camera finds each point of the ball the
+/// colour it was, close in at 0.2 mm and with the whole ball in view at
+/// each end of the range and at 0.2 mm. A guard on the fade (`shown`):
+/// with the flakes not drawn under the Sky at all, as before issue 367, it
+/// passes too. What Studio keeps of the same moves is printed beside it.
+#[test]
+fn a_metallics_flakes_under_the_sky_do_not_shimmer() {
+    use hani_core::paint::Finish;
+    use hani_gpu::lights::{FLAKE_SIZE_RANGE, Material};
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("no usable wgpu adapter, skipping the shimmer under the sky test");
+        return;
+    };
+    let sky = hani_gpu::LightBlock::new(&hani_gpu::rigs::sky(), Material::Clay);
+    let studio = hani_gpu::LightBlock::new(&hani_gpu::rigs::studio(), Material::Clay);
+    let ball = || coated(smooth_ball(), Coat::Metal([210, 170, 70], Finish::Metallic));
+    let toward = Vec3::new(0.2, 0.3, 1.0).normalize();
+    let (low, high) = (*FLAKE_SIZE_RANGE.start(), *FLAKE_SIZE_RANGE.end());
+    let views = [
+        ("close in", MODEL_RADIUS + 6.0, 0.2),
+        ("the whole ball", MODEL_RADIUS * 3.0, low),
+        ("the whole ball", MODEL_RADIUS * 3.0, 0.2),
+        ("the whole ball", MODEL_RADIUS * 3.0, high),
+    ];
+    for (view, distance, size) in views {
+        let eye = toward * distance;
+        let kept = kept_on_moving(&mut harness, ball, sky, eye, size);
+        let beside = kept_on_moving(&mut harness, ball, studio, eye, size);
+        eprintln!(
+            "{view} at {size} mm: {:.1}% kept under the Sky, {:.1}% under Studio",
+            kept * 100.0,
+            beside * 100.0
+        );
+        assert!(kept >= 0.85, "{view} at {size} mm: only {kept} kept its colour");
+    }
+}
+
+/// The shader's model of a metallic's flakes is the Rust model's: a gold
+/// ball close in, in a metallic paint and in one under a gloss varnish,
+/// under the Sky and under Studio, against `hani_gpu::lights::shade` handed
+/// the `glint` that `hani_gpu::flakes::glint` makes at the point of the
+/// ball each pixel shows. Pixels on a flake's edge are left out, where the
+/// mesh and the true sphere can fall in different cells, and 95 in a
+/// hundred of the rest are wanted within 3 levels: under a gloss varnish
+/// each flake mirrors the horizon sharply, and where the mesh's normal and
+/// the true sphere's put it a pixel apart the two disagree. With the
+/// reflection taken about the smooth normal on one side only, 37 in a
+/// hundred agree.
+#[test]
+fn the_rust_model_is_the_shaders_on_a_metallics_flakes() {
+    use hani_core::paint::Finish;
+    use hani_core::paint::finish::FinishAmounts;
+    use hani_gpu::lights::{FLAKE_SIZE, Material, Surface, shade};
+    let Some(mut harness) = Harness::new() else {
+        eprintln!("no usable wgpu adapter, skipping the flakes twin test");
+        return;
+    };
+    let (_, [(_, close, eye), ..]) = sparkle_scene();
+    let gold = [210, 170, 70];
+    let colour = Vec3::from(hani_core::paint::linear(gold));
+    let cell = |point: Vec3| (point / FLAKE_SIZE).floor().as_ivec3();
+    let mut inside = Vec::new();
+    for (x, y, point) in on_the_smooth_ball(close.1, eye) {
+        let right = on_the_ball(close.1, x + 1, y);
+        let below = on_the_ball(close.1, x, y + 1);
+        let left = x.checked_sub(1).and_then(|x| on_the_ball(close.1, x, y));
+        let above = y.checked_sub(1).and_then(|y| on_the_ball(close.1, x, y));
+        let (Some(right), Some(below), Some(left), Some(above)) = (right, below, left, above)
+        else {
+            continue;
+        };
+        if [right, below, left, above].iter().any(|near| cell(*near) != cell(point)) {
+            continue;
+        }
+        let footprint = ((right - point).abs() + (below - point).abs()).length();
+        inside.push((x, y, point, footprint));
+    }
+    let gloss = Finish::Gloss.roughness_and_metal().0;
+    let coats = [
+        ("metallic", Coat::Metal(gold, Finish::Metallic), FinishAmounts::pure(Finish::Metallic)),
+        (
+            "metallic under gloss",
+            Coat::VarnishedMetallic(gold, Finish::Gloss),
+            FinishAmounts {
+                coat: 1.0,
+                coat_roughness: gloss,
+                ..FinishAmounts::pure(Finish::Metallic)
+            },
+        ),
+    ];
+    let mut compared = 0;
+    for (name, rig) in [("Sky", hani_gpu::rigs::sky()), ("Studio", hani_gpu::rigs::studio())] {
+        let block = hani_gpu::LightBlock::new(&rig, Material::Clay);
+        for (coat_name, coat, amounts) in &coats {
+            let amounts = FinishAmounts::from_bytes(amounts.to_bytes());
+            let surface = Surface::paint(colour).finished(colour, amounts);
+            let frame = lit_frame(&mut harness, coated(smooth_ball(), *coat), close, block, false);
+            let (mut near, mut leant) = (0, 0);
+            let mut worst = (0, [0u8; 3], [0u8; 3]);
+            for (x, y, point, footprint) in &inside {
+                let world = point.normalize();
+                let normal = close.0.transform_vector3(world).normalize();
+                let glint = hani_gpu::flakes::glint(
+                    normal,
+                    world,
+                    close.0,
+                    *point,
+                    FLAKE_SIZE,
+                    amounts.flake,
+                    *footprint,
+                );
+                leant += usize::from(glint.dot(normal) < 0.999);
+                let wanted = shade(&block, close.0, &surface, normal, world, glint, 0.0);
+                let wanted = hani_core::paint::srgb(wanted.to_array());
+                let got = pixel(&frame, *x, *y);
+                let most = (0..3).map(|c| wanted[c].abs_diff(got[c])).max().unwrap_or(0);
+                near += usize::from(most <= 3);
+                if most > worst.0 {
+                    worst = (most, wanted, got);
+                }
+            }
+            eprintln!(
+                "{coat_name} under {name}: {near} of {} within 3 levels, {leant} leant, the \
+                 worst {} ({:?} wanted, {:?} drawn)",
+                inside.len(),
+                worst.0,
+                worst.1,
+                worst.2
+            );
+            assert!(leant * 2 > inside.len(), "{coat_name} under {name}: only {leant} leant");
+            assert!(
+                near * 100 >= inside.len() * 95,
+                "{coat_name} under {name}: only {near} of {} pixels are the Rust model's",
+                inside.len()
+            );
+            compared += 1;
+        }
+    }
+    assert_eq!(compared, 4);
+    assert!(inside.len() > 10_000, "only {} pixels inside a flake", inside.len());
 }
 
 // Decals in slots of colour, 2026-11-28 (issue 216). Asked for by the

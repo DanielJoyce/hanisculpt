@@ -138,7 +138,9 @@ whether it is a metal. A varnish is a clear coat as rough as its finish: matte
 spreads the light into a wide, dim sheen, gloss gathers it into a small,
 bright highlight and shows a little of the surroundings. A metallic paint is a
 fairly rough metal, its colour all in what it reflects, with a fine sparkle
-from its flakes that stays on the model as it turns. A metallic marked
+from its flakes that stays on the model as it turns: each flake catches the
+lamps and reflects the sky and the ground at its own angle, so it sparkles
+under the Sky preset too. A metallic marked
 *Chrome* in the paint designer is nearly a mirror, and shows a sky, a horizon
 and a ground. A glaze, a wash or a contrast over a metal is seen through: the
 metal still shines and sparkles under it, tinted by it, and a varnish over a

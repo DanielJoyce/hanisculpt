@@ -325,17 +325,20 @@ fn surrounding(r: vec3<f32>, roughness: f32) -> vec3<f32> {
 }
 
 // A surface lit by the rig: `n` the normal in view space, `nw` in the world,
-// `glint` the normal the lights' highlights are taken from (a flake's, on a
-// metallic paint), `thin` how thin the surface is here, 0..1.
-// `hani_gpu::lights::shade` is this in Rust, and the offscreen test
-// `the_rust_model_is_the_shaders` holds the two together.
+// `glint` the normal what it reflects is taken about (a flake's, on a
+// metallic paint, and `n` itself everywhere else), `thin` how thin the
+// surface is here, 0..1. `hani_gpu::lights::shade` is this in Rust, and the
+// offscreen tests `the_rust_model_is_the_shaders` and
+// `the_rust_model_is_the_shaders_on_a_metallics_flakes` hold the two together.
 fn shade(s: Surface, n: vec3<f32>, nw: vec3<f32>, glint: vec3<f32>, thin: f32) -> vec3<f32> {
     let ground = uniforms.lights.ground.rgb;
     let hemisphere = mix(ground, uniforms.lights.sky.rgb, clamp(nw.y * 0.5 + 0.5, 0.0, 1.0));
     let alpha = max(s.roughness * s.roughness, LIGHT_SIZE);
     // Reflected about the normal from the eye, and bent toward the normal as
-    // the surface roughens.
-    let r = normalize(mix(n * (2.0 * n.z) - vec3<f32>(0.0, 0.0, 1.0), n, s.roughness * s.roughness));
+    // the surface roughens. About a flake's own normal, as its highlights
+    // are: until issue 367 this was `n`, and a metallic under a rig with no
+    // lamp casting a highlight (the Sky preset) showed no flakes at all.
+    let r = normalize(mix(glint * (2.0 * glint.z) - vec3<f32>(0.0, 0.0, 1.0), glint, s.roughness * s.roughness));
     var diffuse = s.key * hemisphere;
     var specular = vec3<f32>(0.0);
     var behind = hemisphere;
@@ -647,8 +650,9 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
             if (flake > 0.0) {
                 // A metallic paint's flakes, each a cell of the model a
                 // fraction of a millimetre across and leant its own way,
-                // catch the lights each at its own angle, as many of them
-                // as there are flakes here.
+                // catch the lights, and reflect the sky, the ground and the
+                // room, each at its own angle, as many of them as there are
+                // flakes here.
                 // Never under a hundredth of a millimetre, so that a zeroed
                 // block draws flakes too small to be shown and not a division
                 // by nought.
@@ -658,8 +662,12 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
                 let seen = normalize((uniforms.view * vec4<f32>(tilted, 0.0)).xyz);
                 // Faded out as a flake shrinks below a pixel, where it would
                 // only shimmer: a smaller flake fades out nearer the eye.
+                // Wholly faded, a flake leaves `glint` the normal to the
+                // bit, and what it reflects as it was before issue 367.
                 let shown = clamp(flake_size * 1.5 / max(footprint, 1.0e-6) - 0.5, 0.0, 1.0);
-                glint = normalize(mix(normal, seen, flake * shown));
+                if (shown > 0.0) {
+                    glint = normalize(mix(normal, seen, flake * shown));
+                }
             }
         }
         // How thin the surface is here, from the edge signal: where light
