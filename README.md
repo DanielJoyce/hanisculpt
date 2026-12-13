@@ -580,12 +580,14 @@ true of it too, and what it adds is this.
   (one strong light from above and a sky) and *Sky* (the global light
   alone). Up to four lights, each on or off, with the camera or fixed,
   its direction as degrees round and up, its strength, colour and shape;
-  the global light's sky, ground and strength. The unpainted surface of
-  every body, chosen in UNPAINTED MATERIAL beside it, is *Clay* (the default), *Polystyrene* or *Resin* in a colour
-  you set, *Green stuff* or *Pewter*. LIGHTING's *Reset* puts back
-  Studio's lights and UNPAINTED MATERIAL's puts back the clay, each
-  leaving the other's alone. Kept in `lighting.conf`; the help page *Lighting* says what each
-  is for.
+  the global light's sky, ground and strength. A preset stays lit while
+  its lights are changed, and each remembers its lights as left. The
+  unpainted surface of every body, chosen in UNPAINTED MATERIAL beside
+  it, is *Clay* (the default), *Polystyrene* or *Resin* in a colour you
+  set, *Green stuff* or *Pewter*. LIGHTING's *Reset* puts the lit
+  preset's lights back as shipped and UNPAINTED MATERIAL's puts back the
+  clay, each leaving the other's alone. Kept in `lighting.conf`; the
+  help page *Lighting* says what each is for.
 - **Decals and stamps.** The *Decal* touch presses a picture onto the
   model along the view: drag to size it and turn it, seeing it drawn
   on the model as you go, and it is pressed on, wrapping the surface it

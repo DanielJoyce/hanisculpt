@@ -12,9 +12,15 @@ other. Everything in it is kept between sessions.
 
 ## The presets
 
-Each is one press, and replaces the lights there are. Change any number
-afterwards and the lights are your own: no preset is lit until you choose
-one again.
+One is always lit, and the lights shown are its lights. Change any number
+and the preset stays lit, with the change in it: each preset remembers its
+lights as you left them, through a restart.
+
+- Pressing the lit preset again changes nothing.
+- Pressing another shows that one's lights as you last left them, or as
+  they came if you have never changed them. The lights you leave stay with
+  the preset you leave.
+- *Reset* puts the lit preset alone back as it came (see Reset below).
 
 - **Studio** is the light the viewport has always had: a key from the upper
   left and a soft fill from the lower right, both with the camera, so the
@@ -89,9 +95,9 @@ Polystyrene and resin each keep their own colour.
 
 Each panel has a *Reset* of its own, and neither touches the other's.
 
-- LIGHTING's *Reset* puts back Studio's lights: the lamps, the sky, the
-  ground and the strength of the light from all round. The material stays
-  as it is.
+- LIGHTING's *Reset* puts the lit preset's lights back as they came: the
+  lamps, the sky, the ground and the strength of the light from all round.
+  The other presets keep their changes, and the material stays as it is.
 - UNPAINTED MATERIAL's *Reset* puts back the clay, and polystyrene's and
   resin's colours to their own. The lights stay as they are.
 
@@ -100,6 +106,17 @@ Each panel has a *Reset* of its own, and neither touches the other's.
 In `lighting.conf`, in the settings folder (on Linux `~/.config/hanisculpt`).
 A file that cannot be read is taken as the defaults. In a browser nothing is
 kept.
+
+The file keeps the lit preset by its name, and the lights of each preset
+you have changed. A preset you have not changed, or have reset, is kept by
+its name alone, so a later version that changes what it holds changes it
+for you too. To have a preset you have changed follow the version again,
+reset it: putting its numbers back by hand does not, in general, since the
+numbers shown are rounded.
+
+A file from a version before presets remembered their lights still reads:
+one that named a preset gives that preset as it came, and one whose lights
+were your own (no preset lit) gives Studio with those lights.
 
 The paint's picture in the paint designer and on the rack is lit by its own
 light, not by these.

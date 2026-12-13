@@ -64,7 +64,7 @@ how a panel is before it is first folded.
 | | HOLLOW AND EXTRACT | *Shell*, and *Extract* | always | shut |
 | | RESOLUTION | the voxel, finer and coarser | always | shut |
 | | SIZE AND FACING | *Print size*, and which way the model faces | always | shut |
-| Scene | LIGHTING | presets, the lights, sky and ground, *Reset* (the lights alone) | always | shut |
+| Scene | LIGHTING | presets, the lights, sky and ground, *Reset* (the lit preset's lights alone) | always | shut |
 | | UNPAINTED MATERIAL | what a body with no paint is drawn as, *Reset* (the material alone) | always | shut |
 | | REFERENCES | the pictures on the front, side and top planes, and the floor | always | shut |
 | | DISPLAY | the View menu's switches: Paint, Creases, Overhangs, Mask, Pictures in the bodies list, Frame stats | always | shut |
@@ -163,7 +163,7 @@ out there is in `app/in_browser.rs`, one function, and in
 | `filaments.conf` | the filament slots | a name, a colour and a material a slot | FILAMENTS, Print's Export tab |
 | `spacemouse.conf` | the SpaceMouse's settings | SPACEMOUSE's controls | SPACEMOUSE, Preferences |
 | `keys.conf` | the brush on each number key | a palette tile right-clicked, then a key | the palette, Sculpt's Brushes tab and Transform's Parts tab |
-| `lighting.conf` | the lights, the global light and the unpainted material | LIGHTING's controls and its *Reset*; UNPAINTED MATERIAL's controls and its *Reset* | LIGHTING and UNPAINTED MATERIAL, the Scene tab; View, Lighting opens LIGHTING |
+| `lighting.conf` | the lit preset, the lights and global light of each preset changed, and the unpainted material | the presets, LIGHTING's other controls and its *Reset*; UNPAINTED MATERIAL's controls and its *Reset* | LIGHTING and UNPAINTED MATERIAL, the Scene tab; View, Lighting opens LIGHTING |
 | `rack.conf` | which rack is in hand | the rack's choice | RACK, Paint's Paints tab |
 | `decal-slots.conf` | the colours given to the slots of the decals that come with the application | a slot's swatch, *Reset* | TOUCH with the Decal touch chosen, Paint's Tool tab |
 | `recent` | the files opened lately | *Clear recent files* | the File menu |
@@ -1661,7 +1661,7 @@ its own"*; and of STRUCTURE: *"Structure in sculpt too with add as well
 but they will need to switch to transform to move it around."*
 
 - **A Reset each.** LIGHTING's *Reset* puts back Studio's lights (the
-  lamps, the sky, the ground and the strength of the global light) and
+  lit preset's since issue 372, below; the lamps, the sky, the ground and the strength of the global light) and
   leaves the unpainted material alone. UNPAINTED MATERIAL has a *Reset*
   of its own, last in it, which puts back the clay and polystyrene's and
   resin's colours and leaves the lights alone. A colour being edited in
@@ -1728,3 +1728,80 @@ Transform and the axis put up, the Tool tab shows PLACE, MODELS and
 SYMMETRY and the rail lights Place, while a press draws the revolve's
 line; once the body is made the part is still in hand. Which of the two
 is in hand is a decision, and nothing was built. Not seen on a screen.
+
+## A preset keeps its changes (2026-12-12, issue 372)
+
+Said by the maintainer: *"Adjusting sliders in lighting causes lighting
+button to become deselected. Selecting the lighting button again causes
+the changes to be forgotten"*.
+
+The cause was three things in `app/lighting.rs`. `Setting::preset` was an
+`Option`, and the foot of `lighting_changed` set it to `None` when any
+lamp, the global light, the sky or the ground changed, so no preset was
+lit. A press on a preset called `Setting::take`, which put that preset's
+rig in as shipped whatever had been changed. And `from_text` gave the
+shipped rig as soon as the file named a preset, so a change was kept only
+with no preset lit.
+
+Now:
+
+- **A preset is always lit.** `Setting::preset` is a `Preset`. The lamps,
+  the global light, the sky and the ground in `Setting` are the lit
+  preset's, as they are; `Setting::others` holds each other preset's
+  lights as left (`Lights`), or nothing for one as shipped.
+- **A press** on the lit preset changes nothing; on another
+  (`Setting::choose`) puts the lit one's lights away and shows the other's
+  as left, or as shipped, with the first light shown. What is typed into
+  a field of the lights and not entered (the global light's strength, a
+  light's numbers, a colour's hex or channels) is dropped with the preset
+  it was typed in, and a colour of the lights that is open is shut, since
+  it may be a light the new preset has not
+  (`forget_what_the_lights_had_open`). The material's colour, open or
+  typed, stays. The status line is as it was, "*Preset* lights".
+- **LIGHTING's *Reset*** (`Setting::reset_lights`) puts the lit preset's
+  lights back as shipped. The other presets and the material stay. What
+  was typed or open for the lights is dropped as on a press. Its status
+  line names the preset: "*Preset* lights reset".
+- **The file** keeps `preset =` the lit preset's name, the material as
+  before, and for each preset whose lights differ from shipped a block of
+  keys prefixed with its name (`overhead.global`, `overhead.lights`,
+  `overhead.light1.strength`, ...). A preset as shipped has no block and
+  follows the build. *Reset* is how a changed preset follows the build
+  again. One set back by hand keeps a block unless it equals the shipped
+  one to the bit, which the rounded numbers shown do not in general reach
+  (Studio's angles, 335.27267 degrees shown as 335; the presets' colours,
+  shown in levels of 255). A file from before reads: `preset = sky` and the like with no block give that
+  preset as shipped; lights with no preset, or `preset = own`, give Studio
+  with those lights. A block whose count cannot be read, or is over four,
+  is that preset as shipped; a value in a block that cannot be read is
+  the shipped preset's at the same place.
+
+No control was added and no words went on the panel; every number the
+file keeps is one LIGHTING already shows for the lit preset.
+
+The tests: every kind of change on Overhead, which stays lit, is the same
+with Overhead pressed again and after Sky and back, and is what the
+renderer holds (`a_preset_changed_stays_lit_and_remembers`); through a
+restart, and what is written (`a_preset_changed_is_remembered_through_a_restart`);
+a preset pressed by its tip on the dock as drawn
+(`the_preset_pressed_on_the_dock_forgets_nothing`); Reset on the lit
+preset alone (`reset_puts_back_the_lit_preset_alone`); old files, `own`,
+five lights and nonsense in a block (`a_file_from_before_still_reads`);
+what was typed (`what_was_typed_stays_with_its_preset`); a number typed
+and not entered, across a press and across Reset, Enter then changing
+nothing (`a_number_typed_and_not_entered_stays_with_its_preset`); a
+colour of the lights open, shut by a press, and the light shown one the
+preset has, the material's colour staying open
+(`a_switch_shuts_the_lights_colour_and_shows_a_light_the_preset_has`);
+the last two found in review of pull request 373; and two property
+tests, any setting read back from its file
+(`any_setting_is_read_back_from_its_file`) and, over any run of up to 39
+LIGHTING messages, no message changing a preset that is not lit, a press
+changing no preset's lights, Reset putting the lit one alone back as
+shipped, and what is left read back from its file
+(`only_the_lit_preset_changes_and_only_reset_unmakes_it`).
+
+Not done: the lights are written half a second after the last change
+(`STILL_FOR`), and nothing writes them when the application shuts within
+that half second; that was so before, and is issue 374. No mark shows which presets are
+changed. Not seen on a screen.
