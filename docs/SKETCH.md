@@ -177,7 +177,7 @@ One iced canvas layer over the viewport, pushed on the scene's stack where
 the revolve's layer is (`app/panel.rs`), with no `update` of its own: the
 viewport goes on publishing the pointer, and the sketch reads it in
 `on_pointer`. The line, the knots, the shaded side, the lit first point, and
-the mirror's twins faint. `cut_preview.rs`, which drew the cut into the GPU
+for each mirror a faint line where the twin's cut meets the surface. `cut_preview.rs`, which drew the cut into the GPU
 overlay at a depth in front of the model, goes: a drawing on the glass has no
 depth to get wrong, and the browser draws the overlay's lines without a depth
 bias (`docs/WEB.md`).
@@ -338,6 +338,30 @@ cut), rewritten. Where it went otherwise than written here:
   shading and the cut took opposite sides; a degree of lean flipped the
   side. The tails are now the straight line through the ends, which never
   cross, and the region is built once.
+- Changed in review (round three): the twin through a mirror was the
+  sketch's shaded region mirrored on the glass, which is right only in a
+  view along the mirror plane: turned by 0.6 in yaw and 0.4 in pitch it
+  shaded 3100 points of the ball where the twin's cut took 502 (the
+  review's probe, on a 2 mm grid). A mirrored region
+  seen from one eye is not a region on the glass, so the twin is now a
+  faint line and no shading (`app/sketch_twin.rs`): up to 64 points spread along the line, each
+  cast to the first surface under it along the cut (from the eye for an
+  open line; along the view from the anchor for a closed one), mirrored
+  there, and brought back to the glass. A point with nothing under it is
+  not drawn. Its image lies on the mirrored cutter, which is where the
+  twin's cut meets the surface wherever the model is symmetric across the
+  plane, as a model sculpted under a mirror is. It is drawn over the model
+  even where that surface faces away from the eye.
+- Changed in review (round three): a Freehand line closes when it is
+  released with its ends within 28 px, whether or not the pointer left that
+  reach; the first round also asked that it had, and a circle of 12 px
+  drawn with its ends 2 px apart stayed open and took half the ball by its
+  2 px chord. Closed, it takes a small pit or is refused for its area. A
+  short straight stroke inside the reach encloses nothing and is refused.
+- What is shaded is what goes is said of an open line, where the layer
+  shades the very region the cut takes. A closed shape is exact where it is
+  anchored, on the surface it was drawn on, and off elsewhere as section
+  5.1 says.
 - A Freehand line is fitted within 6 px of the path drawn (twice `FIT_PX`):
   a span whose curve strays further is made straight between its knots.
   The review measured the first round's fit 41.9 px astray at a square
@@ -374,7 +398,10 @@ cut), rewritten. Where it went otherwise than written here:
   button is still down: the release does what the press began.
 
 Not done: the rectangle and the ellipse; parting along a curve; the mask's
-shapes (K3); a sketch's knots cannot be moved by a key; it was not seen on a
+shapes (K3); a sketch's knots cannot be moved by a key; the twin is a
+mirror of the drawn cut's surface, right only where the model is symmetric
+across the plane, not broken where the surface jumps in depth, and drawn
+whether or not the model hides it; it was not seen on a
 screen.
 
 `sketch.rs`, `app/sketching.rs`, the layer, the bar. The cut and Part's Line

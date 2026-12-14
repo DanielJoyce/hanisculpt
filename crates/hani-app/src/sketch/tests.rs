@@ -230,13 +230,25 @@ fn a_freehand_line_released_near_its_start_is_closed() {
     // Fitted to 3 px, a circle of 100 px is far fewer points than drawn.
     assert!(sketch.knots.len() < 40, "{}", sketch.knots.len());
 
-    // Never further than the reach from its start: a scribble, open.
+    // Never further than the reach from its start: its ends are within the
+    // reach, so it closes too, whether or not the pointer left the reach
+    // (the review of round two drew a 12 px circle that stayed open).
     let mut sketcher = Sketcher::default();
     sketcher.press(v(0.0, 0.0), t0, Shape::Freehand, false, SLOP);
     for step in 1..10 {
         sketcher.moved(v(step as f32 * 2.0, (step % 2) as f32 * 10.0), false);
     }
-    assert!(!applied(sketcher.release(v(10.0, 0.0), t0, false, false, true, SLOP)).closed);
+    assert!(sketcher.picture().is_some_and(|picture| picture.lit_first.is_some()));
+    assert!(applied(sketcher.release(v(10.0, 0.0), t0, false, false, true, SLOP)).closed);
+
+    // Ends further apart than the reach: open.
+    let mut sketcher = Sketcher::default();
+    sketcher.press(v(0.0, 0.0), t0, Shape::Freehand, false, SLOP);
+    for step in 1..20 {
+        sketcher.moved(v(step as f32 * 2.0, (step % 2) as f32 * 10.0), false);
+    }
+    assert!(sketcher.picture().is_some_and(|picture| picture.lit_first.is_none()));
+    assert!(!applied(sketcher.release(v(40.0, 0.0), t0, false, false, true, SLOP)).closed);
 }
 
 /// A finished Polyline up in Edit.

@@ -99,10 +99,10 @@ fn inside_the_ball(app: &Hani) -> Vec<(Vec3, Vec2)> {
     points
 }
 
-/// What the layer shaded just before the release, and what went: points
-/// shaded all round, 8 px out every way, that stayed (`left`, of
-/// `shaded`), and points shaded nowhere round that went (`lost`, of
-/// `plain`).
+/// What the layer shaded just before the release, and what went, of points
+/// further than [`JUDGE_MARGIN_PX`] from every edge of the region: those
+/// shaded that stayed (`left`, of `shaded`), and those not shaded that went
+/// (`lost`, of `plain`).
 #[derive(Debug, Default)]
 struct Agreement {
     left: usize,
@@ -122,25 +122,52 @@ fn shaded_and_cut(mut app: Hani, path: &[Vector]) -> (SketchDrawing, Agreement, 
     }
     let shown = app.sketch_drawing().expect("nothing was drawn during the drag");
     release(&mut app);
-    let margin = 8.0;
     let volume = app.doc.active_volume();
-    let around = |pixel: Vec2| {
-        [Vec2::ZERO, Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y, Vec2::ONE, -Vec2::ONE]
-            .map(|way| shown.shades(pixel + way * margin))
-    };
     let mut agreement = Agreement::default();
     for (at, pixel) in &points {
+        // A point is judged only clear of every edge of the region: the
+        // surface between what goes and what stays runs along the edges,
+        // and a sliver narrower than the margin is not judged at all.
+        if distance_to_edges(&shown.region, *pixel) <= JUDGE_MARGIN_PX {
+            continue;
+        }
         let gone = volume.sample_world(*at) > 0.0;
-        let seen = around(*pixel);
-        if seen.iter().all(|shade| *shade) {
+        if shown.shades(*pixel) {
             agreement.shaded += 1;
             agreement.left += usize::from(!gone);
-        } else if seen.iter().all(|shade| !*shade) {
+        } else {
             agreement.plain += 1;
             agreement.lost += usize::from(gone);
         }
     }
     (shown, agreement, app)
+}
+
+/// How far from every edge of the region a point must be to be judged.
+const JUDGE_MARGIN_PX: f32 = 8.0;
+
+/// How far a twin point's mirror image may be seen from the cutter's
+/// surface. The surface is found by stepping the volume's samples along
+/// each ray, and the ball's surface is a fraction of a voxel off the
+/// sphere, so an image is not exactly on the cutter; a pixel is about a
+/// quarter of a millimetre on the ball here (arithmetic from the view).
+const TWIN_OFF_CUTTER_PX: f32 = 1.0;
+
+/// How far `pixel` is from the nearest edge of any of `outlines`, each
+/// closed.
+fn distance_to_edges(outlines: &[Vec<Vec2>], pixel: Vec2) -> f32 {
+    outlines
+        .iter()
+        .flat_map(|outline| {
+            (0..outline.len()).map(move |index| {
+                let (a, b) = (outline[index], outline[(index + 1) % outline.len()]);
+                let along = b - a;
+                let t =
+                    ((pixel - a).dot(along) / along.length_squared().max(1.0e-12)).clamp(0.0, 1.0);
+                pixel.distance(a + along * t)
+            })
+        })
+        .fold(f32::INFINITY, f32::min)
 }
 
 /// `corners` as the pointer reports a hand drawing straight between them:
@@ -335,13 +362,18 @@ proptest! {
     /// any lean and turn, a C either way round with its gap from just over
     /// the closing reach, a hook of up to 20 px at any angle, and lines
     /// that cross themselves, drawn Freehand and released in a new
-    /// document's view. A point shaded all round 8 px out goes, and a
-    /// point shaded nowhere round stays.
+    /// document's view. A point further than 8 px from every edge of the
+    /// region goes if it is shaded and stays if it is not.
     #[test]
     fn the_shading_is_the_cut_for_any_open_line((case, path) in any_open_line()) {
         // Ends that meet close the line, which is then a loop and not open.
         let (first, last) = (pixels(&path[..1])[0], pixels(&path[path.len() - 1..])[0]);
         prop_assume!(first.distance(last) > crate::sketch::CLOSE_REACH_PX + 4.0);
+        // A press on the navigation cube turns the view and draws nothing:
+        // CI's run 49394364757 pressed at (715, 40), inside it.
+        let (corner, side) = crate::navcube::corner_rect(Vec2::new(SIZE.x, SIZE.y));
+        let on_cube = first.cmpge(corner).all() && first.cmple(corner + side).all();
+        prop_assume!(!on_cube);
         let (_, agreement, app) = shaded_and_cut(cut_armed(Shape::Freehand), &path);
         prop_assert_eq!(agreement.left, 0, "{}: shaded and left: {:?} ({})", case, agreement, app.status);
         prop_assert_eq!(agreement.lost, 0, "{}: not shaded and gone: {:?} ({})", case, agreement, app.status);
@@ -410,47 +442,205 @@ fn a_bowed_drag_takes_the_whole_of_its_side() {
     }
 }
 
-/// **The mirror's twin takes the mirror image.** With the mirror across x
-/// on, seen down the ball's z axis so that the plane is the view's middle
-/// column, a bowed Freehand line right of the middle: wherever the layer
-/// shades, 8 px from any edge, the twin's region shades the pixel mirrored
-/// across the middle, and wherever it does not, the twin does not; and the
-/// twin's region is in the view.
+/// **A press on the navigation cube draws nothing.** CI's run 49394364757
+/// of `the_shading_is_the_cut_for_any_open_line` pressed at (715, 40),
+/// inside the cube in the view's top right corner, and ran left along
+/// y = 40: the cube took the press, as it should, and no sketch was drawn.
+/// The property now presses off the cube; this holds what it found.
 #[test]
-fn the_twin_takes_the_mirror_image_of_the_region() {
+fn a_press_on_the_navigation_cube_draws_no_sketch() {
     let mut app = cut_armed(Shape::Freehand);
-    app.camera.yaw = 0.0;
-    app.camera.pitch = 0.0;
-    app.publish_camera();
-    update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
-    assert!(app.symmetry_settings().axis(MirrorAxis::X), "X did not turn on");
-    let path = dense(&[v(480.0, 120.0), v(620.0, 300.0), v(520.0, 480.0)]);
+    let path = dense(&[v(715.0599, 40.0), v(40.0, 40.0)]);
     press(&mut app, path[0]);
     for at in &path[1..] {
         app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
     }
+    assert!(app.sketch_drawing().is_none(), "a press on the cube drew a sketch");
+    release(&mut app);
+    assert!(!app.unsaved, "a press on the cube cut: {}", app.status);
+}
+
+/// **Ends within the closing reach close a Freehand line**, whether or not
+/// the pointer ever left the reach. The review of the second round drew a
+/// 12 px circle with its ends 2 px apart: it stayed open, its chord of
+/// 2 px chose a side by chance, and it took 5555 of 10395 points of the
+/// ball. Closed, it is a small pit or is refused for its area: the shading
+/// says it is closed before the release, and the release takes less than a
+/// hundredth of the ball. A short straight stroke inside the reach is a
+/// loop of no area: refused, with its status line, and nothing cut.
+#[test]
+fn ends_within_the_closing_reach_close_the_line() {
+    let app = cut_armed(Shape::Freehand);
+    let size = Vec2::new(SIZE.x, SIZE.y);
+    let middle = super::measure::to_pixels(&app.camera, Vec3::ZERO, size).expect("off the view");
+    let gap = 2.0 * (1.0f32 / 12.0).asin();
+    let small = c_drawn(middle, 12.0, 0.3, gap);
+    let ends = pixels(&small[..1])[0].distance(pixels(&small[small.len() - 1..])[0]);
+    assert!((ends - 2.0).abs() < 0.01, "the circle's ends are {ends} px apart");
+    let points = inside_the_ball(&app);
+    let mut app = app;
+    press(&mut app, small[0]);
+    for at in &small[1..] {
+        app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
+    }
     let shown = app.sketch_drawing().expect("nothing was drawn");
-    assert_eq!(shown.twins.len(), 1, "the twin was not drawn");
-    let twin = &shown.twins[0];
-    let margin = 8.0;
-    let (mut judged, mut twin_shaded) = (0, 0);
-    for gx in 0..40 {
-        for gy in 0..30 {
-            let pixel = v(gx as f32 * 20.0 + 10.0, gy as f32 * 20.0 + 10.0);
-            let seen = [Vec2::ZERO, Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y, Vec2::ONE, -Vec2::ONE]
-                .map(|way| shown.shades(pixel + way * margin));
-            if seen.iter().any(|shade| *shade != seen[0]) {
-                continue;
+    assert!(shown.closed, "the small circle is shaded open");
+    assert!(shown.shades(middle), "the small circle's inside is not shaded");
+    assert!(!shown.shades(middle + Vec2::X * 40.0), "the small circle shades outside itself");
+    release(&mut app);
+    let volume = app.doc.active_volume();
+    let gone = points.iter().filter(|(at, _)| volume.sample_world(*at) > 0.0).count();
+    assert!(
+        gone * 100 < points.len(),
+        "the small circle took {gone} of {} points ({})",
+        points.len(),
+        app.status
+    );
+
+    let mut app = cut_armed(Shape::Freehand);
+    let short = dense(&[middle, middle + Vec2::new(20.0, 0.0)]);
+    press(&mut app, short[0]);
+    for at in &short[1..] {
+        app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
+    }
+    assert!(app.sketch_drawing().is_some_and(|shown| shown.closed), "the short stroke is open");
+    release(&mut app);
+    assert!(!app.unsaved, "the short stroke cut: {}", app.status);
+    assert!(app.status.contains("cancelled"), "no status for the short stroke: {}", app.status);
+}
+
+/// The point of the ball at x = `x` mm that faces the eye most nearly.
+fn facing_point_at(app: &Hani, x: f32) -> Vec3 {
+    let axes = app.view_axes().expect("the view has no direction");
+    let facing = -Vec3::new(0.0, axes.forward.y, axes.forward.z).normalize();
+    Vec3::X * x + facing * (MODEL_RADIUS_MM * MODEL_RADIUS_MM - x * x).sqrt()
+}
+
+/// A straight line down the view through where the ball's point at x = `x`
+/// mm is seen, as the pointer reports it: from above the ball to below it,
+/// so that what is shaded is the side of the view x grows towards.
+fn down_the_ball_at(app: &Hani, x: f32) -> Vec<Vector> {
+    let size = Vec2::new(SIZE.x, SIZE.y);
+    let seen = super::measure::to_pixels(&app.camera, facing_point_at(app, x), size)
+        .expect("off the view");
+    dense(&[v(seen.x, 20.0), v(seen.x, SIZE.y - 20.0)])
+}
+
+/// **The mirror's twin lies where the mirrored cut meets the surface**, in
+/// views turned off the mirror plane as well as along it (the review of
+/// the second round found the twin's old region right only along it).
+/// With the mirror across x on, a straight line down the view through
+/// where the ball's point at x = 20 mm is seen, drawn top to bottom so
+/// that it takes the side towards +x; and a loop round a patch at x = 15
+/// mm, cut to depth. Each point of the twin is drawn where it is seen, is
+/// on the ball's surface, has its mirror image within a pixel of the
+/// cutter's surface, and has what went and what stayed within a
+/// millimetre of it after the release; there are some, and at most
+/// [`super::sketch_twin::MOST_TWIN_POINTS`].
+#[test]
+fn the_twin_lies_where_the_mirrored_cut_meets_the_surface() {
+    let views = [(0.0, 0.0), (0.3, 0.0), (0.6, 0.0), (0.6, 0.4), (-0.3, 0.5), (0.6, 0.35)];
+    let size = Vec2::new(SIZE.x, SIZE.y);
+    for (yaw, pitch) in views {
+        for closed in [false, true] {
+            let case =
+                format!("yaw {yaw}, pitch {pitch}, {}", if closed { "loop" } else { "line" });
+            let mut app = cut_armed(Shape::Freehand);
+            app.camera.yaw = yaw;
+            app.camera.pitch = pitch;
+            app.publish_camera();
+            update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
+            let path = if closed {
+                let on = facing_point_at(&app, 15.0);
+                let middle =
+                    super::measure::to_pixels(&app.camera, on, size).expect("off the view");
+                let mut ring = c_drawn(middle, 30.0, 0.0, 0.05);
+                ring.push(ring[0]);
+                ring
+            } else {
+                down_the_ball_at(&app, 20.0)
+            };
+            press(&mut app, path[0]);
+            for at in &path[1..] {
+                app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
             }
-            judged += 1;
-            let mirrored = v(SIZE.x - pixel.x, pixel.y);
-            twin_shaded += usize::from(twin.shades(mirrored));
-            assert_eq!(twin.shades(mirrored), seen[0], "the twin differs at {mirrored}");
+            let shown = app.sketch_drawing().expect("nothing was drawn");
+            assert_eq!(shown.closed, closed, "{case}: the fixture closed or did not");
+            assert_eq!(shown.twins.len(), 1, "{case}: the twin was not drawn");
+            let twin = shown.twins[0].clone();
+            assert!(twin.at.len() >= 8, "{case}: {} twin points", twin.at.len());
+            assert!(twin.at.len() <= super::sketch_twin::MOST_TWIN_POINTS + 1, "{case}: too many");
+            if !closed {
+                let drawn: Vec<Vec2> = twin.pieces.concat();
+                assert_eq!(drawn.len(), twin.at.len(), "{case}: points and pieces differ");
+                for (at, pixel) in twin.at.iter().zip(&drawn) {
+                    let seen = super::measure::to_pixels(&app.camera, *at, size).expect("behind");
+                    assert!(seen.distance(*pixel) < 1.0e-3, "{case}: {at} drawn at {pixel}");
+                }
+            }
+            // Each point's mirror image lies on the cutter's surface: an open
+            // line's is swept from the eye, so the image is seen on the line;
+            // a closed one's is swept along the view from the outline laid on
+            // the plane of its anchor, so the image, carried along the view
+            // back to that plane, is seen on the outline.
+            let axes = app.view_axes().expect("the view has no direction");
+            let anchor = app.sketch_anchor(&axes, &shown.line);
+            let drawn = [shown.line.clone()];
+            for at in &twin.at {
+                let image = Vec3::new(-at.x, at.y, at.z);
+                let on_cutter = if closed {
+                    let plane = axes.eye + axes.forward * anchor;
+                    image - axes.forward * (image - plane).dot(axes.forward)
+                } else {
+                    image
+                };
+                let seen = super::measure::to_pixels(&app.camera, on_cutter, size).expect("behind");
+                let off = distance_to_edges(&drawn, seen);
+                assert!(
+                    off < TWIN_OFF_CUTTER_PX,
+                    "{case}: {at}'s image is {off} px off the cutter"
+                );
+            }
+            // Round each point, a millimetre every way in quarters: those
+            // in the ball before the release.
+            let volume = app.doc.active_volume();
+            let offsets: Vec<Vec3> = (-4..=4)
+                .flat_map(|x| (-4..=4).flat_map(move |y| (-4..=4).map(move |z| (x, y, z))))
+                .map(|(x, y, z)| Vec3::new(x as f32, y as f32, z as f32) * 0.25)
+                .filter(|offset| offset.length() <= 1.0)
+                .collect();
+            let inside: Vec<Vec<Vec3>> = twin
+                .at
+                .iter()
+                .map(|at| {
+                    offsets
+                        .iter()
+                        .map(|offset| *at + *offset)
+                        .filter(|near| volume.sample_world(*near) < 0.0)
+                        .collect()
+                })
+                .collect();
+            release(&mut app);
+            assert!(app.unsaved, "{case}: nothing was cut: {}", app.status);
+            let volume = app.doc.active_volume();
+            for (at, near) in twin.at.iter().zip(&inside) {
+                // The fixture: the twin is on the far side of the mirror plane
+                // from the line, further than the millimetre looked round, so
+                // that the line's own cut is not what is seen.
+                assert!(at.x < -2.0, "{case}: a twin point at {at} is near the plane");
+                assert!(
+                    (at.length() - MODEL_RADIUS_MM).abs() < 0.5,
+                    "{case}: {at} is not on the ball's surface"
+                );
+                let gone = near.iter().filter(|p| volume.sample_world(**p) > 0.0).count();
+                assert!(
+                    gone > 0 && gone < near.len(),
+                    "{case}: at {at}, {gone} of {} points round it went",
+                    near.len()
+                );
+            }
         }
     }
-    assert!(judged > 1000, "only {judged} pixels judged");
-    assert!(twin_shaded > 100, "the twin's region is not in the view");
-    release(&mut app);
 }
 
 /// The loose parts `path` leaves, drawn as `shape` and released in `app`,
@@ -545,6 +735,54 @@ fn what_a_sketched_cut_costs() {
     }
 }
 
+/// What a move of the pointer costs late in a dense Freehand drag, with
+/// what the layer then draws, without the mirror and with it: a loop of
+/// 4001 points round the ball with a wiggle in it, whose ends meet at the
+/// last move, and the same left open at 3600. The best of the last ten
+/// moves, each timed alone. A measurement and no test: run it by hand,
+/// `--release -- --ignored what_a_move_costs`.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn what_a_move_costs() {
+    let middle = Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0);
+    let wiggly: Vec<Vector> = (0..=4000)
+        .map(|step| {
+            let turn = step as f32 / 4000.0 * std::f32::consts::TAU;
+            let at = middle + Vec2::from_angle(turn) * (150.0 + 10.0 * (200.0 * turn).sin());
+            Vector::new(at.x, at.y)
+        })
+        .collect();
+    for (name, path) in [("loop", &wiggly[..]), ("open", &wiggly[..3600])] {
+        for mirror in [false, true] {
+            let mut app = cut_armed(Shape::Freehand);
+            if mirror {
+                update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
+            }
+            press(&mut app, path[0]);
+            let late = path.len() - 10;
+            for at in &path[1..late] {
+                app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
+            }
+            let (mut best, mut shown) = (f32::INFINITY, None);
+            for at in &path[late..] {
+                let started = web_time::Instant::now();
+                app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
+                let drawing = app.sketch_drawing();
+                best = best.min(started.elapsed().as_secs_f32() * 1000.0);
+                shown = drawing;
+            }
+            let shown = shown.expect("nothing was drawn");
+            eprintln!(
+                "{name}, mirror {}: {best:.2} ms a move ({} line points, closed {}, {} twin points)",
+                if mirror { "on" } else { "off" },
+                shown.line.len(),
+                shown.closed,
+                shown.twins.iter().map(|twin| twin.at.len()).sum::<usize>()
+            );
+        }
+    }
+}
+
 /// **A short line divides the whole view.** An open Polyline 30 px long,
 /// straight, across the middle of the ball, ended by a double click on its
 /// last point: the straight line through its ends is carried on far past
@@ -586,7 +824,9 @@ fn a_short_open_line_takes_the_whole_of_its_side() {
 /// **The side that flips.** A drag across the view fed a point at a time,
 /// bowed down and then up: a pixel far above the drag is shaded at every
 /// step, and one far below it never is, whatever the bow has reached. A
-/// drag that does not turn back never changes the side it takes.
+/// drag that does not turn back never changes the side it takes. While a
+/// Freehand line's ends are still within the closing reach it is shown
+/// closed, as its release would take it, and is not judged.
 #[test]
 fn the_side_shaded_does_not_change_during_a_drag() {
     for (shape, bow) in SHAPES.into_iter().flat_map(|shape| [(shape, 60.0_f32), (shape, -60.0)]) {
@@ -598,6 +838,9 @@ fn the_side_shaded_does_not_change_during_a_drag() {
         let mut seen = 0;
         for (step, at) in path[1..].iter().enumerate() {
             app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
+            if app.sketch_drawing().is_some_and(|shown| shown.closed) {
+                continue;
+            }
             let (Some(over), Some(under)) = (app.shaded_at(above), app.shaded_at(below)) else {
                 continue;
             };

@@ -179,6 +179,15 @@ pub fn cleaned(points: Vec<Vec2>, closed: bool) -> Vec<Vec2> {
     out
 }
 
+/// Whether a Freehand path's ends are within [`CLOSE_REACH_PX`] of each
+/// other, which closes it.
+pub fn ends_meet(path: &[Vec2]) -> bool {
+    match (path.first(), path.last()) {
+        (Some(first), Some(last)) => first.distance(*last) <= CLOSE_REACH_PX,
+        _ => false,
+    }
+}
+
 /// An open line closed into a region, by the straight line through its two
 /// ends: carried on `far` past its first point away from its last, and
 /// `far` past its last away from its first, then closed round the half of
@@ -493,10 +502,10 @@ impl Sketcher {
                 if path.last() != Some(&at) {
                     path.push(at);
                 }
-                let start = path[0];
-                let went = path.iter().map(|p| p.distance(start)).fold(0.0, f32::max);
-                let closed =
-                    closes && went > CLOSE_REACH_PX && at.distance(start) <= CLOSE_REACH_PX;
+                // Ends within the reach close it, whether or not the pointer
+                // ever left the reach: a small loop is a small loop, and its
+                // chord of a few pixels says no side.
+                let closed = closes && ends_meet(&path);
                 let sketch =
                     Sketch { shape: Shape::Freehand, knots: fitted(&path, closed), closed };
                 self.finished(sketch, edit, slop)
@@ -648,10 +657,8 @@ impl Sketcher {
                 lit_first: None,
             }),
             State::Freehand { path } => {
-                let start = path[0];
-                let pointer = *path.last().unwrap_or(&start);
-                let went = path.iter().map(|p| p.distance(start)).fold(0.0, f32::max);
-                let closing = went > CLOSE_REACH_PX && pointer.distance(start) <= CLOSE_REACH_PX;
+                // As the release will take it.
+                let closing = ends_meet(path);
                 Some(Picture {
                     sketch: Sketch {
                         shape: Shape::Freehand,
@@ -659,7 +666,7 @@ impl Sketcher {
                         closed: closing,
                     },
                     knots: false,
-                    lit_first: closing.then_some(start),
+                    lit_first: closing.then_some(path[0]),
                 })
             }
             State::Placing { shape, knots, pointer, .. } => {

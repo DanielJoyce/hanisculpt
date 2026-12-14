@@ -40,6 +40,7 @@ use iced::{Element, Length, Point};
 use web_time::Instant;
 
 use super::part_tool::CutDrag;
+use super::sketch_twin::SketchTwin;
 use super::{CLICK_SLOP_PX, DragKind, Hani, Tool};
 use crate::message::{Message, SketchMessage};
 use crate::sketch::{self, Event, Offer, Shape, Sketcher};
@@ -206,26 +207,9 @@ pub(super) struct SketchDrawing {
     pub knots: Vec<Vec2>,
     /// The first point, lit while a release or a click there would close.
     pub lit_first: Option<Vec2>,
-    /// The line's twins through the mirror planes, as they would land.
+    /// Where the line's cut, mirrored through each mirror plane, meets the
+    /// surface.
     pub twins: Vec<SketchTwin>,
-}
-
-/// A twin of the line through a mirror plane, and what it takes.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub(super) struct SketchTwin {
-    pub line: Vec<Vec2>,
-    /// What the twin takes, as the drawing's own region is kept.
-    pub region: Vec<Vec<Vec2>>,
-}
-
-impl SketchTwin {
-    /// Whether the twin's region shades `pixel`.
-    #[cfg(test)]
-    pub(super) fn shades(&self, pixel: Vec2) -> bool {
-        self.region.iter().filter(|outline| hani_core::outline::contains(outline, pixel)).count()
-            % 2
-            == 1
-    }
 }
 
 impl SketchDrawing {
@@ -296,13 +280,11 @@ impl<Message> canvas::Program<Message> for SketchLayer {
                 },
             );
         };
-        // The twins' regions fainter than the line's own.
-        for twin in &drawing.twins {
-            shade(&twin.region, theme::ACCENT_TINT.scale_alpha(0.5));
-        }
         shade(&drawing.region, theme::ACCENT_TINT);
-        for twin in &drawing.twins {
-            frame.stroke(&path(&twin.line, drawing.closed), stroke(theme::TEXT_DIM, 1.0));
+        for piece in drawing.twins.iter().flat_map(|twin| &twin.pieces) {
+            if piece.len() >= 2 {
+                frame.stroke(&path(piece, false), stroke(theme::TEXT_DIM, 1.0));
+            }
         }
         if drawing.line.len() >= 2 {
             frame.stroke(&path(&drawing.line, drawing.closed), stroke(theme::TEXT, 2.0));
@@ -592,53 +574,6 @@ impl Hani {
         } else {
             self.open_region(line, flip).into_iter().collect()
         }
-    }
-
-    /// The line's twins through the mirror planes, with what each takes:
-    /// each pixel taken onto the plane through the target that faces the
-    /// camera, flipped, and seen again.
-    fn sketch_twins(&self, line: &[Vec2], closed: bool) -> Vec<SketchTwin> {
-        if self.sketch.purpose == Some(CutDrag::Line) || line.len() < 2 {
-            return Vec::new();
-        }
-        let Some(axes) = self.view_axes() else {
-            return Vec::new();
-        };
-        let mut flips = [hani_core::Flip::IDENTITY; hani_core::Symmetry::MAX_MIRRORS];
-        let count = self.framed_symmetry().flips(super::MIRROR_CENTRE, &mut flips);
-        let depth = (self.camera.target - axes.eye).dot(axes.forward);
-        let twin_of = |flip: &hani_core::Flip, pixel: Vec2| {
-            let at = self.onto_facing_plane(&axes, pixel, depth)?;
-            super::measure::to_pixels(&self.camera, flip.point(at), self.viewport_size)
-        };
-        // A point a little way to the side an open line takes, square to the
-        // straight line through its ends from its middle: where its twin
-        // lands says which side of the twin's own ends the twin takes.
-        let (first, last) = (line[0], line[line.len() - 1]);
-        let along = (last - first).normalize_or_zero();
-        let left = Vec2::new(along.y, -along.x);
-        let taken = (first + last) * 0.5 + if self.sketch.flip { -left } else { left } * 8.0;
-        flips[..count]
-            .iter()
-            .filter_map(|flip| {
-                let twin: Vec<Vec2> = line.iter().filter_map(|p| twin_of(flip, *p)).collect();
-                if twin.len() < 2 {
-                    return None;
-                }
-                let region = if !closed {
-                    let (first, last) = (twin[0], twin[twin.len() - 1]);
-                    let probe = twin_of(flip, taken)?;
-                    // Which side of the twin's ends the probe landed on: the
-                    // left of its direction on a y-down screen has a positive
-                    // cross product.
-                    let lands_left = (last - first).perp_dot(probe - first) < 0.0;
-                    self.open_region(&twin, !lands_left).into_iter().collect()
-                } else {
-                    self.sketch_region(&twin, closed, self.sketch.flip)
-                };
-                Some(SketchTwin { line: twin, region })
-            })
-            .collect()
     }
 
     /// The layer over the viewport, while a sketch is drawn or up.

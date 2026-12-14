@@ -2975,6 +2975,19 @@ Each is one hitch at the release of a cut, not a cost a stamp or a frame.
 Not done, for a ticket: a cut drawn round or through at over 80 ms,
 against the 15 to 20 ms a feature may land at.
 
+What a move of the pointer costs while a Freehand line of 4001 points is
+dragged, with the mirror's twin and without it (`what_a_move_costs`, the
+same file, ignored, run by hand in release): one move and the drawing of
+the layer's picture, the best of the last ten moves. The twin casts up to
+64 rays to the first surface, and for a closed line up to 64 more for the
+anchor (arithmetic from the constants). On the i7-10850H, load 2.26 to
+4.34 over the runs.
+
+| Drawn | no mirror | Mirror X | Points in the line |
+|---|---|---|---|
+| A wiggly loop, closed | 0.54 ms | 2.39 ms | 818 |
+| The same, left open at 3600 points | 0.51 ms | 1.39 ms | 731 |
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine

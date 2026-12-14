@@ -216,7 +216,7 @@ impl Hani {
     /// of the first surface under its points, over at most
     /// [`MOST_OUTLINE_PROBES`] of them, or the depth of the camera's target
     /// where none is under any.
-    fn sketch_anchor(&self, axes: &ViewAxes, line: &[Vec2]) -> f32 {
+    pub(super) fn sketch_anchor(&self, axes: &ViewAxes, line: &[Vec2]) -> f32 {
         let bodies = self.drawn_bodies();
         let reach = self.camera.far();
         let stride = line.len().div_ceil(MOST_OUTLINE_PROBES).max(1);
@@ -230,14 +230,7 @@ impl Hani {
                     return None;
                 }
                 let base = (origin - axes.eye).dot(axes.forward);
-                bodies
-                    .iter()
-                    .filter_map(|body| self.doc.volume(*body))
-                    .filter_map(|volume| {
-                        hani_core::first_solid_spans(volume, origin, ray, reach).first
-                    })
-                    .map(|span| base + span.enter * scale)
-                    .reduce(f32::min)
+                self.first_surface(&bodies, origin, ray, reach).map(|enter| base + enter * scale)
             })
             .collect();
         if depths.is_empty() {
@@ -245,6 +238,23 @@ impl Hani {
         }
         depths.sort_by(f32::total_cmp);
         depths[depths.len() / 2]
+    }
+
+    /// How far along `ray` from `origin` it first enters any of `bodies`,
+    /// within `reach`, in lengths of `ray`.
+    pub(super) fn first_surface(
+        &self,
+        bodies: &[NodeId],
+        origin: Vec3,
+        ray: Vec3,
+        reach: f32,
+    ) -> Option<f32> {
+        bodies
+            .iter()
+            .filter_map(|body| self.doc.volume(*body))
+            .filter_map(|volume| hani_core::first_solid_spans(volume, origin, ray, reach).first)
+            .map(|span| span.enter)
+            .reduce(f32::min)
     }
 
     /// The cutter of a closed outline, and how deep it goes.
@@ -459,7 +469,7 @@ impl Hani {
     }
 
     /// The DRAWN bodies, by node id -- the same set the cut acts on.
-    fn drawn_bodies(&self) -> Vec<NodeId> {
+    pub(super) fn drawn_bodies(&self) -> Vec<NodeId> {
         let visible = self.drawn_nodes();
         self.doc
             .nodes()

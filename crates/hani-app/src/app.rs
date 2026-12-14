@@ -50,6 +50,8 @@ mod decal_slots;
 // The ring cut. See `app/ring_cut.rs`.
 mod ring_cut;
 mod sketching;
+// The sketch's twin through a mirror. See `app/sketch_twin.rs`.
+mod sketch_twin;
 // The hierarchy's Explode and Solo active. See `app/explode.rs`.
 mod explode;
 pub use ring_cut::CutWay;
