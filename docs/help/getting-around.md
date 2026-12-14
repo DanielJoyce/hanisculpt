@@ -232,8 +232,9 @@ Rest the pointer on a button to see what it does.
   - **Flip** takes the other side: the right of an open line, or the
     outside of a closed shape, which always goes through. Flip is off
     each time the cut is taken up.
-  - With a mirror on, a faint line shows where the mirrored cut meets
-    the surface. It is not shaded.
+  - With a mirror on, a faint line shows the mirror of your line where
+    it lies on the surface. It is not shaded, and it does not show
+    where an open line is carried on past its ends.
   - With **Ctrl** held when the line is finished, it masks instead of
     cutting. It never parts a body in two.
   - The status line says the shape, how many bricks were cut and how

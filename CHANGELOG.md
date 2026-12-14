@@ -35,8 +35,8 @@ takes a closed shape all the way through (it was Shift held), and **Edit**
 keeps the line up to move its points before **Apply**. Part's Line is
 drawn the same way. The shape, Edit and Through are kept. A Freehand line
 let go with its ends near each other is closed, however small. With a
-mirror on, the twin is a faint line where the twin's cut meets the
-surface, and no shading.
+mirror on, the twin is a faint line, the mirror of the line drawn where
+it lies on the surface, and no shading.
 
 ### Fixed: a curved cut left pieces behind and changed sides mid-drag
 
