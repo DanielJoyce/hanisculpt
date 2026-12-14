@@ -1,205 +1,409 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The cut: the shape a drag draws, the cutter built from it, and what the
-//! cut did. Moved out of `app.rs` (issue 189).
+//! The cut: the cutter a sketch makes, and what the cut did. Moved out of
+//! `app.rs` (issue 189); built from the sketch since issue 387 (stage K2 of
+//! `docs/SKETCH.md`), where it was built from a drag read for its shape.
+//!
+//! # Three cutters
+//!
+//! * **A Line** is one plane through the eye and the two rays through its
+//!   ends: what goes is to the left of the line as drawn, so a drag from
+//!   left to right takes the top half. Flip takes the other.
+//! * **An open Polyline, Curve or Freehand line** is a [`Sweep`] from the
+//!   eye: the line with the straight line through its two ends carried on
+//!   past each, closed far outside everything drawn round the half on its
+//!   left (with Flip, its right). Seen
+//!   from the eye it is the line as drawn, at every depth, so nothing the
+//!   line crosses on the screen is left standing behind it.
+//! * **A closed sketch** is a [`Sweep`] along the view direction, the same
+//!   width front and back, placed at the depth of what the outline lies
+//!   on. Unless Through is on it stops a band behind what it encloses
+//!   ([`Hani::depth_cap`]). Flip takes the outside, which always goes
+//!   through.
+//!
+//! [`Sweep`]: hani_core::Sweep
 
 use super::*;
+use crate::app::part_tool::CutDrag;
+use crate::app::sketching::ViewAxes;
+use crate::sketch::{Shape, Sketch};
+use hani_core::{Cutter, Frame, Projection, Side, Sweep};
 
-/// How far the pointer may travel during a right press and still count as a
-/// click rather than an orbit.
+/// How far an open line is carried, in multiples of the scene's extent on
+/// the picture plane (see [`Hani::scene_extent`]).
 ///
-/// Right drag orbits, so this is the whole difficulty of putting a menu on right
-/// click: too tight and a click that wobbles a pixel opens nothing, too loose
-/// and a small deliberate orbit opens a menu over the model. Four pixels and a
-/// quarter second are a starting point to tune by feel, which is why both are
-/// named.
-/// The narrowest a cut region may be, in voxels, before it is refused.
-///
-/// Two, because one is not enough: a region exactly one voxel across lands on a
-/// row of voxel centres or falls between two rows depending on where the
-/// lattice sits under it, so it removes material in some places and not others
-/// for reasons the user cannot see. Two guarantees at least one centre across
-/// the narrow direction wherever the region happens to fall.
-const MIN_CUT_WIDTH_VOXELS: f32 = 2.0;
+/// The region must take in every point of every drawn body on its side and
+/// none on the other. The scene lies within the extent `E` of the picture's
+/// middle, and the line was drawn in the view, which lies within it too, so
+/// with the straight line through its ends carried `4E` past each and the
+/// closing `4E` to the side, the closing of the region is at least `2E`
+/// clear of anything that could be cut (arithmetic). Four and not a
+/// thousand because the region is kept
+/// in single precision, and a sweep whose points run from a fraction of a
+/// unit to millions of units builds its facets from rays that differ in the
+/// seventh digit.
+const OPEN_REACH: f32 = 4.0;
+
+/// The farthest an open line is carried on the picture plane, in units of
+/// the plane one millimetre in front of the eye: 1000 is 89.94 degrees off
+/// the view's axis (arithmetic). Reached only when a drawn body comes within
+/// a near plane of the eye, where its extent on the picture runs away.
+const FARTHEST_PICTURE: f32 = 1.0e3;
+
+/// The most outline points read for the anchor, or moved inward as probes
+/// for the cap. A Freehand outline has hundreds; every one of them is a ray
+/// through every drawn body.
+const MOST_OUTLINE_PROBES: usize = 64;
+
+/// Rows and columns of the grid of probes over a closed outline's box, of
+/// which those inside are cast.
+const CAP_GRID: usize = 8;
+
+/// The least a closed outline may enclose, in square voxels at its depth,
+/// before it is refused. A region thinner than the lattice falls on voxel
+/// centres in some places and between them in others, so it would take
+/// material here and not there for reasons no one can see, and report
+/// success.
+const LEAST_AREA_VOXELS: f32 = 4.0;
+
+/// How deep a cut went, for its status line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Depth {
+    /// No cap: through everything behind.
+    Through,
+    /// Stopped behind what it enclosed, this many millimetres from the
+    /// front of it.
+    Deep(f32),
+    /// No cap, and why.
+    Note(&'static str),
+}
+
+/// Why a sketch made no cutter.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Refusal {
+    /// It encloses less than the lattice can hold.
+    Small,
+    /// The view or the line has no direction to build from.
+    Shapeless,
+}
 
 /// Bricks a cut may walk looking for loose pieces before it gives up.
 ///
 /// **Sized from a time budget rather than from a memory one.**
-/// `Document::split_plan` measures 13 to 17 microseconds per brick -- 423
-/// bricks in 7.2 ms, 7,665 in 103 ms, close to linear -- so a brick ceiling IS
+/// `Document::split_plan` measures 13 to 17 microseconds per brick, 423
+/// bricks in 7.2 ms, 7,665 in 103 ms, close to linear, so a brick ceiling IS
 /// a time ceiling once the slope is known. At 14 us a brick, 1,200 bricks is
 /// about one 16 ms frame, which is the right order for something appended to a
 /// status line.
 ///
 /// The number this replaced was 24,000, chosen to sound like "a large model".
-/// At the measured slope that is roughly 320 milliseconds -- twenty frames --
+/// At the measured slope that is roughly 320 milliseconds, twenty frames --
 /// spent deciding whether to add five words to a sentence, on top of a cut that
 /// costs five.
 const MOST_BRICKS_TO_WALK: usize = 1_200;
 
+/// Where a closed cut stops, or why it does not.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Capped {
+    /// At `depth` from the eye, `thickness` behind the front of what it
+    /// encloses.
+    At { depth: f32, thickness: f32 },
+    /// Not at all: there is no room behind to stop in.
+    Spared(&'static str),
+    /// Not at all: nothing is under the outline.
+    Missed,
+}
+
+/// The box of some points.
+fn bounds(points: &[Vec2]) -> (Vec2, Vec2) {
+    points
+        .iter()
+        .fold((Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)), |(low, high), p| {
+            (low.min(*p), high.max(*p))
+        })
+}
+
 impl Hani {
-    /// How the path drawn so far would be read, for the label and the preview.
+    /// The plane of a Line from `from` to `to`, through the eye: the side
+    /// that goes is to the left of the line as drawn, or with `flip` to its
+    /// right. Built from the eye and not from the near plane, where the rays
+    /// start: the near point lies on the first ray and the normal is square
+    /// to both, so for one plane the two agree exactly; the eye says so
+    /// without that coincidence.
     ///
-    /// [`cut::CutShape::Line`] before anything is drawn, which is both the safe
-    /// default and the true one: a cut that has not been dragged yet is the cut
-    /// this application has always had.
-    pub(super) fn live_cut_shape(&self) -> cut::CutShape {
-        cut::read_stroke(&self.cut_path, CLICK_SLOP_PX)
-            .map_or(cut::CutShape::Line, |gesture| gesture.shape)
+    /// Which side goes is what `a_left_to_right_drag_removes_a_consistent_side`
+    /// observes, not what the cross product was reasoned to give.
+    pub(super) fn line_plane(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        flip: bool,
+    ) -> Option<hani_core::ClipPlane> {
+        let (_, first) = self.ray_through(from);
+        let (_, second) = self.ray_through(to);
+        let mut plane = hani_core::ClipPlane::new(self.camera.eye(), second.cross(first))?;
+        if flip {
+            plane.normal = -plane.normal;
+        }
+        Some(plane)
     }
 
-    /// The narrowest width of a screen-space hull, in voxels, at the depth the
-    /// camera is focused on.
-    ///
-    /// The narrowest and not the average: a long thin lens is wide in one
-    /// direction and vanishing in the other, and it is the vanishing one that
-    /// decides whether the cut lands on any voxel centres at all.
-    ///
-    /// Found by rotating-callipers over the hull's edges -- for a convex
-    /// polygon the minimum width is always across some edge, so the furthest
-    /// vertex from each edge in turn is the whole search. At most sixteen edges
-    /// by sixteen vertices, once per gesture.
-    fn hull_width_in_voxels(&self, hull: &[Vec2]) -> f32 {
-        let voxel_size = self.doc.voxel_size();
-        if hull.len() < 3 || voxel_size <= 0.0 {
-            return f32::INFINITY;
-        }
-        // Millimetres per pixel where the camera is looking, which is where the
-        // preview is drawn and where the user believes the shape is.
-        let target = self.camera.target;
-        let scale = {
-            let centre = self.viewport_size * 0.5;
-            let (_, straight) = self.ray_through(centre);
-            let (_, offset) = self.ray_through(centre + Vec2::X);
-            let depth = (target - self.camera.eye()).length();
-            (straight * depth).distance(offset * depth)
-        };
-
-        let mut narrowest = f32::INFINITY;
-        for index in 0..hull.len() {
-            let from = hull[index];
-            let to = hull[(index + 1) % hull.len()];
-            let Some(along) = (to - from).try_normalize() else {
+    /// How far from the middle of the picture plane the view and every
+    /// drawn body reach, in its units: the larger of the view's corners and
+    /// the corners of each drawn body's box, each as seen from the eye. A
+    /// corner nearer the eye than the near plane is taken at the near plane.
+    fn scene_extent(&self, axes: &ViewAxes, map: &crate::app::sketching::PictureMap) -> f32 {
+        let size = self.viewport_size;
+        let mut extent = [Vec2::ZERO, Vec2::new(size.x, 0.0), Vec2::new(0.0, size.y), size]
+            .iter()
+            .map(|corner| map.map(*corner).abs().max_element())
+            .fold(0.0, f32::max);
+        let near = self.camera.near().max(1.0e-3);
+        for body in self.drawn_bodies() {
+            let Some((low, high)) = self.doc.volume(body).and_then(|volume| volume.world_bounds())
+            else {
                 continue;
             };
-            // Perpendicular distance from the edge to the furthest vertex.
-            let across = hull
-                .iter()
-                .map(|point| ((*point - from).x * along.y - (*point - from).y * along.x).abs())
-                .fold(0.0, f32::max);
-            narrowest = narrowest.min(across);
+            for index in 0..8 {
+                let corner = Vec3::new(
+                    if index & 1 == 0 { low.x } else { high.x },
+                    if index & 2 == 0 { low.y } else { high.y },
+                    if index & 4 == 0 { low.z } else { high.z },
+                );
+                let from = corner - axes.eye;
+                let depth = from.dot(axes.forward).max(near);
+                extent = extent
+                    .max(from.dot(axes.right).abs() / depth)
+                    .max(from.dot(axes.up).abs() / depth);
+            }
         }
-        narrowest * scale / voxel_size
+        extent
     }
 
-    /// A far cap for the cutter, so it stops behind what it is cutting off
-    /// instead of carrying on through the model.
+    /// The region of an open line, in pixels: everything on the left of the
+    /// straight line from its first point to its last, or with `flip` its
+    /// right, with what was drawn between them (`sketch::through_ends`). The
+    /// one region both the layer shades and the cut takes, carried one
+    /// reach: [`OPEN_REACH`] times the scene's extent, and never less than
+    /// `sketch::least_reach`, past which the region in the view does not
+    /// change; never past [`FARTHEST_PICTURE`]. Nothing for a line whose
+    /// ends are one point, or a view with no direction.
+    pub(super) fn open_region(&self, line: &[Vec2], flip: bool) -> Option<Vec<Vec2>> {
+        let axes = self.view_axes()?;
+        let map = self.picture_map(&axes)?;
+        let scale = map.scale();
+        let reach = (OPEN_REACH * self.scene_extent(&axes, &map) / scale)
+            .max(crate::sketch::least_reach(line, self.viewport_size))
+            .min(FARTHEST_PICTURE / scale);
+        crate::sketch::through_ends(line, reach, flip)
+    }
+
+    /// The cutter of an open line: its [`Hani::open_region`], seen from the
+    /// eye.
+    fn open_cutter(&self, line: &[Vec2], flip: bool) -> Option<Cutter> {
+        let axes = self.view_axes()?;
+        let map = self.picture_map(&axes)?;
+        let region = self.open_region(line, flip)?;
+        // The map is affine, and the image of a region under an affine map is
+        // the region; the even-odd rule does not care that it turns the
+        // outline's winding over.
+        let outline: Vec<Vec2> = region.iter().map(|pixel| map.map(*pixel)).collect();
+        let frame = Frame::new(axes.eye, [axes.right, axes.up, axes.forward])?;
+        Sweep::new(&outline, frame, Projection::FromEye, Side::Inside, None).map(Cutter::Sweep)
+    }
+
+    /// The depth from the eye of what a closed outline lies on: the median
+    /// of the first surface under its points, over at most
+    /// [`MOST_OUTLINE_PROBES`] of them, or the depth of the camera's target
+    /// where none is under any.
+    pub(super) fn sketch_anchor(&self, axes: &ViewAxes, line: &[Vec2]) -> f32 {
+        let bodies = self.drawn_bodies();
+        let reach = self.camera.far();
+        let stride = line.len().div_ceil(MOST_OUTLINE_PROBES).max(1);
+        let mut depths: Vec<f32> = line
+            .iter()
+            .step_by(stride)
+            .filter_map(|pixel| {
+                let (origin, ray) = self.ray_through(*pixel);
+                let scale = ray.dot(axes.forward);
+                if scale <= 0.0 {
+                    return None;
+                }
+                let base = (origin - axes.eye).dot(axes.forward);
+                self.first_surface(&bodies, origin, ray, reach).map(|enter| base + enter * scale)
+            })
+            .collect();
+        if depths.is_empty() {
+            return (self.camera.target - axes.eye).dot(axes.forward);
+        }
+        depths.sort_by(f32::total_cmp);
+        depths[depths.len() / 2]
+    }
+
+    /// How far along `ray` from `origin` it first enters any of `bodies`,
+    /// within `reach`, in lengths of `ray`.
+    pub(super) fn first_surface(
+        &self,
+        bodies: &[NodeId],
+        origin: Vec3,
+        ray: Vec3,
+        reach: f32,
+    ) -> Option<f32> {
+        bodies
+            .iter()
+            .filter_map(|body| self.doc.volume(*body))
+            .filter_map(|volume| hani_core::first_solid_spans(volume, origin, ray, reach).first)
+            .map(|span| span.enter)
+            .reduce(f32::min)
+    }
+
+    /// The cutter of a closed outline, and how deep it goes.
+    fn closed_cutter(
+        &self,
+        line: &[Vec2],
+        flip: bool,
+        through: bool,
+    ) -> Result<(Cutter, Depth), Refusal> {
+        let axes = self.view_axes().ok_or(Refusal::Shapeless)?;
+        let anchor = self.sketch_anchor(&axes, line);
+        let origin = axes.eye + axes.forward * anchor;
+        let outline: Vec<Vec2> = line
+            .iter()
+            .map(|pixel| {
+                let at = self.onto_facing_plane(&axes, *pixel, anchor)?;
+                let from = at - origin;
+                Some(Vec2::new(from.dot(axes.right), from.dot(axes.up)))
+            })
+            .collect::<Option<_>>()
+            .ok_or(Refusal::Shapeless)?;
+        let voxel = self.doc.voxel_size();
+        if voxel > 0.0 {
+            let (low, high) = bounds(&outline);
+            // A quarter of a voxel a row, or fewer rows on an outline so
+            // large that four rows a voxel would be thousands.
+            let step = (voxel / 4.0).max((high.y - low.y) / 1024.0);
+            if hani_core::outline::even_odd_area(&outline, step) < LEAST_AREA_VOXELS * voxel * voxel
+            {
+                return Err(Refusal::Small);
+            }
+        }
+        let frame =
+            Frame::new(origin, [axes.right, axes.up, axes.forward]).ok_or(Refusal::Shapeless)?;
+        let (side, cap, depth) = if flip {
+            (Side::Outside, None, Depth::Through)
+        } else if through {
+            (Side::Inside, None, Depth::Through)
+        } else {
+            match self.depth_cap(&axes, &outline) {
+                Capped::At { depth, thickness } => {
+                    (Side::Inside, Some(depth - anchor), Depth::Deep(thickness))
+                }
+                Capped::Spared(note) => (Side::Inside, None, Depth::Note(note)),
+                Capped::Missed => (Side::Inside, None, Depth::Through),
+            }
+        };
+        let sweep =
+            Sweep::new(&outline, frame, Projection::Swept, side, cap).ok_or(Refusal::Shapeless)?;
+        Ok((Cutter::Sweep(sweep), depth))
+    }
+
+    /// Where a closed cut stops: its depth from the eye, so that it stops
+    /// behind what it is cutting off instead of carrying on through the
+    /// model.
     ///
     /// **This is the request, in one function.** "Something that makes it
     /// easier to cut off things that are sticking out of the main body" is
     /// unanswerable with an unbounded cutter: circling a spur on the near side
     /// of a scan also takes whatever is behind it, and the only defence is a
-    /// hand-painted mask on the far side -- which is the workaround every
-    /// comparable tool ships and the one this is meant to remove.
+    /// hand-painted mask on the far side.
     ///
-    /// Returns `None` when there should be no cap, which is a real outcome
-    /// rather than a failure. Three ways to get it, and they are not the same:
-    ///
-    /// * A straight drag. One plane is an infinite half-space by definition;
-    ///   that is what the plane cut has always been and what
-    ///   `a_cut_passes_through_the_whole_model` asserts of it.
-    /// * Nothing was hit, so there is no depth to measure from.
-    /// * There is nothing behind worth sparing -- and `report` is set, so the
-    ///   status can say so rather than let the tool look clever.
+    /// The probes are rays along the view direction, as the cutter is: a grid
+    /// over the outline's box, kept where it is inside, and the outline's
+    /// points moved half a voxel inward, so that a long thin loop is probed
+    /// along its length and not only where a grid cell falls. A distance along
+    /// such a ray from the eye's plane is a depth from the eye.
     ///
     /// # Why the cap is clamped against the NEXT surface
     ///
     /// Placing it one band past the deepest exit is the obvious rule and it is
     /// wrong. At a 0.25 mm voxel a band is 0.75 mm, so a wall half a millimetre
     /// behind a spur is thinned from the front by a quarter of a millimetre
-    /// with a sharp step -- and `is_printable` returns true for the result,
+    /// with a sharp step, and `is_printable` returns true for the result,
     /// because it counts holes and winding and has no thickness term at all.
     /// So the cap is pulled back to stay a full band clear of whatever is
     /// behind, and where there is not room for both it declines and says so. A
     /// tool that quietly thins the wall behind is worse than one that admits it
     /// cannot help.
-    fn depth_cap(
-        &self,
-        hull: &[Vec2],
-        report: &mut Option<&'static str>,
-    ) -> Option<(hani_core::ClipPlane, f32)> {
-        if hull.len() < 3 {
-            return None;
+    fn depth_cap(&self, axes: &ViewAxes, outline: &[Vec2]) -> Capped {
+        let voxel = self.doc.voxel_size();
+        let (low, high) = bounds(outline);
+        let mut probes = Vec::new();
+        for row in 0..CAP_GRID {
+            for column in 0..CAP_GRID {
+                let at = low
+                    + (high - low)
+                        * Vec2::new(
+                            (column as f32 + 0.5) / CAP_GRID as f32,
+                            (row as f32 + 0.5) / CAP_GRID as f32,
+                        );
+                if hani_core::outline::contains(outline, at) {
+                    probes.push(at);
+                }
+            }
         }
-        let eye = self.camera.eye();
-        let facing = (self.camera.target - eye).try_normalize()?;
-        let reach = self.camera.far();
-
-        // Points known to be inside a CONVEX hull: its centroid, and points on
-        // the way from the centroid to each vertex. Deliberately not a bounding
-        // box grid, which would put rays outside a hull that is not square, and
-        // deliberately not the centroid alone -- one ray down the middle is a
-        // sample of one, and on a long thin loop it can miss the spur entirely.
-        let centroid = hull.iter().copied().sum::<Vec2>() / hull.len() as f32;
-        let mut probes = vec![centroid];
-        for vertex in hull {
-            for fraction in [0.45_f32, 0.8] {
-                probes.push(centroid.lerp(*vertex, fraction));
+        let count = outline.len();
+        let stride = count.div_ceil(MOST_OUTLINE_PROBES).max(1);
+        for index in (0..count).step_by(stride) {
+            let (previous, next) =
+                (outline[(index + count - 1) % count], outline[(index + 1) % count]);
+            let Some(along) = (next - previous).try_normalize() else {
+                continue;
+            };
+            let across = along.perp() * (voxel * 0.5);
+            if let Some(inward) = [outline[index] + across, outline[index] - across]
+                .into_iter()
+                .find(|at| hani_core::outline::contains(outline, *at))
+            {
+                probes.push(inward);
             }
         }
 
         let bodies = self.drawn_bodies();
+        let reach = self.camera.far();
         let mut deepest_exit = f32::NEG_INFINITY;
         let mut shallowest_enter = f32::INFINITY;
         let mut nearest_behind = f32::INFINITY;
-        for pixel in probes {
-            let (origin, ray) = self.ray_through(pixel);
-            // Distances come back along each ray from its own origin on the
-            // near plane, so they are converted to DEPTH along the view
-            // direction before being compared between rays. Without this a ray
-            // at the edge of a wide hull reports a longer distance for the same
-            // depth and drags the cap backwards -- which is the same class of
-            // mistake as measuring the cutter's apex from the near plane.
-            let scale = ray.dot(facing);
-            if scale <= 0.0 {
-                continue;
-            }
-            let base = (origin - eye).dot(facing);
+        for probe in probes {
+            let origin = axes.eye + axes.right * probe.x + axes.up * probe.y;
             for body in &bodies {
                 let Some(volume) = self.doc.volume(*body) else {
                     continue;
                 };
-                let spans = hani_core::first_solid_spans(volume, origin, ray, reach);
+                let spans = hani_core::first_solid_spans(volume, origin, axes.forward, reach);
                 if let Some(span) = spans.first {
-                    deepest_exit = deepest_exit.max(base + span.exit * scale);
-                    shallowest_enter = shallowest_enter.min(base + span.enter * scale);
+                    deepest_exit = deepest_exit.max(span.exit);
+                    shallowest_enter = shallowest_enter.min(span.enter);
                 }
                 if let Some(next) = spans.next_enter {
-                    nearest_behind = nearest_behind.min(base + next * scale);
+                    nearest_behind = nearest_behind.min(next);
                 }
             }
         }
-
         if deepest_exit == f32::NEG_INFINITY {
-            // Every ray missed. There is no depth here, and the existing "the
-            // cut missed the model" outcome is the one that applies.
-            return None;
+            // Every probe missed: there is no depth here to stop behind.
+            return Capped::Missed;
         }
-
-        let margin = hani_core::NARROW_BAND * self.doc.voxel_size();
+        let margin = hani_core::NARROW_BAND * voxel;
         let want = deepest_exit + margin;
-        if nearest_behind.is_finite() {
+        let depth = if nearest_behind.is_finite() {
             if nearest_behind - deepest_exit < 2.0 * margin {
-                *report = Some("nothing behind it to spare — the cut went through");
-                return None;
+                return Capped::Spared("nothing behind it to spare, the cut went through");
             }
-            let limit = nearest_behind - margin;
-            let at = want.min(limit);
-            return hani_core::ClipPlane::new(eye + facing * at, -facing)
-                .map(|plane| (plane, at - shallowest_enter));
-        }
-        hani_core::ClipPlane::new(eye + facing * want, -facing)
-            .map(|plane| (plane, want - shallowest_enter))
+            want.min(nearest_behind - margin)
+        } else {
+            want
+        };
+        Capped::At { depth, thickness: depth - shallowest_enter }
     }
 
     /// How many loose pieces the cut left behind, as a phrase to append to the
@@ -259,13 +463,13 @@ impl Hani {
         }
         match pieces {
             0 => String::new(),
-            1 => " — 1 loose piece".to_string(),
-            many => format!(" — {many} loose pieces"),
+            1 => ", 1 loose piece".to_string(),
+            many => format!(", {many} loose pieces"),
         }
     }
 
     /// The DRAWN bodies, by node id -- the same set the cut acts on.
-    fn drawn_bodies(&self) -> Vec<NodeId> {
+    pub(super) fn drawn_bodies(&self) -> Vec<NodeId> {
         let visible = self.drawn_nodes();
         self.doc
             .nodes()
@@ -276,126 +480,7 @@ impl Hani {
             .collect()
     }
 
-    /// Build the cutter's planes from a screen-space hull.
-    ///
-    /// Each edge of the hull becomes a plane containing that edge and the view
-    /// direction, so the region removed is the PRISM the polygon sweeps out
-    /// going away from the viewer -- the same width front and back. `None` if
-    /// any edge is degenerate: all or nothing, because a polygon missing one
-    /// side is not a smaller region, it is an open wedge that carries on for
-    /// ever.
-    ///
-    /// The straight drag is the exception and keeps its plane through the eye:
-    /// a single half-space has no aperture, so there is nothing for a taper to
-    /// widen, and that construction is what ships and what the side-convention
-    /// test observes.
-    ///
-    /// # The eye is `camera.eye()`, and that is a bug fix
-    ///
-    /// [`OrbitCamera::ray`] returns the point where the ray crosses the NEAR
-    /// PLANE, not the eye -- and it must keep doing so, because every pick in
-    /// the application starts there and a test pins it. The cut used that point
-    /// as its apex, and for a single plane that is correct **by accident**: the
-    /// near point lies on the first ray, and the normal is perpendicular to
-    /// both rays, so the offset falls out of the dot product exactly.
-    ///
-    /// With several planes it stops cancelling. Plane `k`'s normal is not
-    /// perpendicular to the ray the near point came from, so plane `k` is
-    /// displaced by `(P0 - E) . n_k` -- a different amount for every side --
-    /// and the pyramid's apex opens into a small polyhedral gap. The bound is
-    /// `near()`, which is a hundredth of the camera distance and about 1.5 mm
-    /// on a framed 100 mm model, six voxels at 0.25 mm. In practice it is less,
-    /// because for a small hull all the rays are nearly parallel and the dot
-    /// product is a fraction of that; it grows with the model and with how wide
-    /// the gesture is.
-    ///
-    /// # The sign is measured, not assumed
-    ///
-    /// For a polygon the winding decides which side each plane removes, and
-    /// getting it backwards inverts the cutter: instead of removing the inside
-    /// of the loop it removes everything except a pyramid. Rather than reason
-    /// about the handedness of the camera basis, the y-flip in the pixel-to-NDC
-    /// step and the hull's winding all at once -- three chances to be wrong
-    /// with one symptom -- the normals are built to one convention and then
-    /// CHECKED against a point known to be inside the region. If the check
-    /// fails they are all flipped. A sign that is verified costs one dot
-    /// product per plane, once per gesture, and cannot be got wrong by a later
-    /// change to any of the three.
-    pub(super) fn cutter_from_hull(&self, hull: &[Vec2]) -> Option<Vec<hani_core::ClipPlane>> {
-        let eye = self.camera.eye();
-
-        // Two points name one plane and no region: this is the straight drag,
-        // and it keeps its own construction so that the side convention a test
-        // observes is untouched.
-        if let [from, to] = hull {
-            let (_, first) = self.ray_through(*from);
-            let (_, second) = self.ray_through(*to);
-            return hani_core::ClipPlane::new(eye, second.cross(first)).map(|plane| vec![plane]);
-        }
-        if hull.len() < 3 {
-            return None;
-        }
-
-        // **A prism, not a pyramid**, and the difference is the loudest thing
-        // about this tool in use. Building each side plane through the EYE
-        // makes the removed region the view frustum's own wedge: it widens with
-        // distance in exactly the proportion the projection does. At the
-        // framing this application picks -- `camera.rs` puts the eye at
-        // `radius / sin(fov/2) * 1.15`, about 90 mm for a 30 mm ball -- the
-        // front face is 60 mm away and the back 120, so **the exit hole comes
-        // out twice the diameter of the entry hole**. Circling a lump takes a
-        // cone out of everything behind it.
-        //
-        // Building them along the VIEW DIRECTION instead makes the sides
-        // parallel, so the cutter is the same width all the way through: what a
-        // bandsaw does, and what a symmetric pair of cuts needs in order to
-        // come out symmetric.
-        //
-        // The trade is real and worth stating. A pyramid is screen-exact at
-        // every depth -- the region removed is precisely the screen area swept,
-        // whatever it passes through. A prism is exact only at the focus depth,
-        // which is where the preview is drawn; further away the region takes
-        // slightly less than the outline appeared to cover, and nearer slightly
-        // more. That is the better error to have: it is bounded by the model's
-        // own depth rather than growing with it, and it errs toward the
-        // recoverable direction on the far side.
-        //
-        // This is the orthographic-cut behaviour without an orthographic
-        // camera. The camera is untouched; only the cutter is parallel.
-        let facing = (self.camera.target - eye).try_normalize()?;
-        let corner = |pixel: Vec2| {
-            let (origin, ray) = self.ray_through(pixel);
-            let denominator = ray.dot(facing);
-            if denominator.abs() < 1.0e-6 {
-                return origin;
-            }
-            origin + ray * ((self.camera.target - origin).dot(facing) / denominator)
-        };
-
-        let mut planes = Vec::with_capacity(hull.len());
-        for index in 0..hull.len() {
-            let here = corner(hull[index]);
-            let next = corner(hull[(index + 1) % hull.len()]);
-            planes.push(hani_core::ClipPlane::new(here, (next - here).cross(facing))?);
-        }
-
-        // A point genuinely inside the prism: the centroid of a CONVEX polygon
-        // is inside it, so the point at the focus depth under the centroid is
-        // in the middle of the region.
-        let centroid = hull.iter().copied().sum::<Vec2>() / hull.len() as f32;
-        let inside = corner(centroid);
-        if planes.iter().any(|plane| plane.distance(inside) < 0.0) {
-            for plane in &mut planes {
-                plane.normal = -plane.normal;
-            }
-        }
-        debug_assert!(
-            planes.iter().all(|plane| plane.distance(inside) >= 0.0),
-            "the cutter excludes its own centre, so the hull is not convex"
-        );
-        Some(planes)
-    }
-
+    /// A sketch applied: the cut, the mask under Ctrl, or Part's parting.
     ///
     /// **It cuts every body the user can SEE**, which is [`Document::clip`]'s
     /// whole job: solo narrows the set, a hidden body the line passes over is
@@ -404,159 +489,88 @@ impl Hani {
     /// **And it answers to the mask**, on the same principle: a cut acts on what
     /// is drawn, and a masked region is drawn as protected. A cut a mask blocked
     /// entirely produces the same zero as a cut that missed, so the zero case
-    /// below tells the two apart and names the body -- see there for why that
-    /// matters more than the count does.
+    /// below tells the two apart and names the body.
     ///
-    /// # The shape comes from the stroke
-    ///
-    /// [`cut::read_stroke`] decides whether the drag was a line, an open curve
-    /// or a closed loop, and hands back a convex polygon in screen pixels. Each
-    /// of its edges becomes a plane through the EYE, so the cutter is the
-    /// pyramid the polygon sweeps out going away from the viewer -- which is
-    /// what makes a screen-space gesture mean something in three dimensions.
-    /// A two-point polygon is the straight drag that has always shipped, and it
-    /// still produces exactly one plane and one cross product.
-    ///
-    /// **Which side goes is set by the drag direction**: the material to the
-    /// LEFT of the arrow, as drawn on screen, is removed -- so a left to right
-    /// drag takes the top half. Drag the other way to keep the other half.
-    ///
-    /// That sentence is copied from what
-    /// `a_left_to_right_drag_removes_a_consistent_side` actually observes, not
-    /// from reasoning about the cross product. The sign depends on the ray
-    /// order, the handedness of the camera basis and whether the pixel-to-NDC
-    /// step flips Y, and getting it backwards means the tool removes the half
-    /// the user meant to keep. For a polygon the sign is not reasoned about at
-    /// all -- see [`Hani::cutter_from_hull`].
-    ///
-    /// `parts` is what the press began, Part's line or Sculpt's cut, carried
-    /// in the drag (`part_tool::CutDrag`) and not read from the tool now.
-    pub(super) fn finish_cut(&mut self, from: Vec2, parts: bool) {
-        // The path is taken whatever happens next, so no outcome below can
-        // leave it to leak into the next gesture.
-        let mut path = std::mem::take(&mut self.cut_path);
-        if let Some(to) = self.cursor {
-            // The release position, which no motion event may have delivered if
-            // the pointer stopped moving before the button came up.
-            if path.last().is_none_or(|last| *last != to) {
-                path.push(to);
-            }
-        }
-        // Older gestures reached here with only the press position recorded.
-        if path.is_empty() {
-            path.push(from);
-        }
-
-        let Some(gesture) = cut::read_stroke(&path, CLICK_SLOP_PX) else {
-            // A click is not a cut. Without this, arming the tool and clicking
-            // once would take an arbitrary half of the model away. Ctrl only
-            // changes which field the region is written into, so the same slop
-            // applies and the word changes with it.
-            //
-            // It also catches a stroke that went somewhere and enclosed
-            // nothing -- out and straight back -- which is not a click and is
-            // just as much not a region. Hulling that into a sliver thinner
-            // than the lattice would remove material in some places and not
-            // others depending on where the voxels fell, while reporting
-            // success.
-            let what = if self.control { "mask" } else { "cut" };
-            self.status = format!("{what} cancelled: drag a shape across the model");
+    /// `what` is what the press began, Part's Line or the cut, carried in the
+    /// drag (`part_tool::CutDrag`) and not read from the tool now.
+    pub(super) fn apply_sketch(&mut self, sketch: Sketch, what: CutDrag) {
+        let line = sketch.line();
+        let parts = what == CutDrag::Line;
+        let verb = if parts {
+            "part"
+        } else if self.control {
+            "mask"
+        } else {
+            "cut"
+        };
+        let (Some(&first), Some(&last)) = (line.first(), line.last()) else {
+            self.status = format!("{verb} cancelled: draw a line across the model");
             self.refresh_overlay();
             return;
         };
-
-        let Some(planes) = self.cutter_from_hull(&gesture.hull) else {
-            // All or nothing: dropping one side plane of a polygon does not
-            // make a smaller cutter, it opens the region into an unbounded
-            // wedge that carries on across the whole model.
-            self.status = "cut cancelled: that shape has no direction".to_string();
+        if !sketch.spans(CLICK_SLOP_PX) {
+            // A click is not a cut. Without this, taking the tool up and
+            // clicking once would take an arbitrary half of the model away.
+            self.status = format!("{verb} cancelled: draw a line across the model");
             self.refresh_overlay();
             return;
-        };
+        }
 
-        // **The width guard is in VOXELS and not in pixels, and that is the
-        // whole point of it.** A long thin loop clears any plausible area
-        // threshold in pixels while enclosing a lens a fraction of a voxel
-        // across, and whether any voxel centre falls inside such a lens depends
-        // on where the lattice happens to sit. The slot then appears in some
-        // places and not others, or nowhere at all -- after bricks were
-        // classified, promoted, written and counted, so the status line reports
-        // a successful cut over a model that did not visibly change.
-        //
-        // Measured at the focus depth, which is where the preview is drawn and
-        // therefore where the user believes the shape is.
-        if gesture.hull.len() >= 3 {
-            let across = self.hull_width_in_voxels(&gesture.hull);
-            if across < MIN_CUT_WIDTH_VOXELS {
-                self.status = "cut cancelled: that loop is thinner than the voxel grid".to_string();
+        // **Part keeps both sides, and keys them.** One whole plane through
+        // one body, so neither the cap nor the mirror applies to it.
+        if parts {
+            let Some(plane) = self.line_plane(first, last, false) else {
+                self.status = "part cancelled: that line has no direction".to_string();
                 self.refresh_overlay();
                 return;
-            }
-        }
-
-        // **Part keeps both sides, and keys them.** The same drag as a cut:
-        // instead of one side going, the body becomes two that register on
-        // each other. Before the depth cap and the mirror, because a parting
-        // is one whole plane through one body and neither applies to it. It
-        // was Alt held, and then Print's cut; since issue 270, piece 3c, it
-        // is Transform's Part alone, and the tool in hand at the press says
-        // which.
-        if parts {
+            };
             // The gizmo, if W took it up during the drag, is on the body
             // about to be parted, which is gone after: put down first, and
             // armed again on a half by `update_once`.
             self.disarm_gizmo(true);
-            self.part_along(&planes, gesture.shape);
+            self.part_along(plane);
             // One shot per arming, as the cut and the mask are.
             self.put_part_down();
             self.refresh_overlay();
             return;
         }
 
-        // **Bounded by default, and shift is what asks for the old behaviour.**
-        // The default is the one that answers the request -- circle the spur
-        // and the spur goes -- and the unbounded cut is a modifier away rather
-        // than the other way round, because a cut that takes more than it was
-        // asked for is the complaint every surveyed tool has and a cut that
-        // takes less is one more drag.
-        //
-        // Read at the RELEASE, like ctrl, and previewed while it is held, so
-        // the verb is visible rather than inferred from a key state nobody can
-        // see. Silent mode flips at release are named in the research as the
-        // top pitfall of this whole family of tools.
-        let mut depth_note: Option<&'static str> = None;
-        let mut planes = planes;
-        let mut depth_mm = None;
-        if !self.shift
-            && let Some((cap, thickness)) = self.depth_cap(&gesture.hull, &mut depth_note)
-        {
-            depth_mm = Some(thickness);
-            planes.push(cap);
-        }
+        let flip = self.sketch.flip;
+        let through = self.sketch.settings.cut_through;
+        let name = sketch.shape.name();
+        let built = if sketch.shape == Shape::Line {
+            self.line_plane(first, last, flip)
+                .map(|plane| (Cutter::Planes(vec![plane]), Depth::Through, None))
+                .ok_or(Refusal::Shapeless)
+        } else if sketch.closed {
+            let place = if flip { "outside" } else { "inside" };
+            self.closed_cutter(&line, flip, through)
+                .map(|(cutter, depth)| (cutter, depth, Some(format!("{place} the {name}"))))
+        } else {
+            self.open_cutter(&line, flip)
+                .map(|cutter| (cutter, Depth::Through, Some(format!("beside the {name}"))))
+                .ok_or(Refusal::Shapeless)
+        };
+        let (cutter, depth, region) = match built {
+            Ok(built) => built,
+            Err(Refusal::Small) => {
+                self.status =
+                    format!("{verb} cancelled: the {name} encloses less than the voxel grid holds");
+                self.refresh_overlay();
+                return;
+            }
+            Err(Refusal::Shapeless) => {
+                self.status = format!("{verb} cancelled: that {name} has no direction");
+                self.refresh_overlay();
+                return;
+            }
+        };
 
-        // **Ctrl turns the cut into a selection**, which is increment 25c's
-        // "no new gesture": the same drag, the same region, the same brick
-        // classification, writing protection instead of removing material. It
-        // is checked here at the RELEASE rather than at the press, because that
-        // is where the region exists and because a user who realises mid-drag
-        // that they meant to select can still say so.
-        //
-        // EVERY shape routes here, not just the straight drag. `planes` is
-        // whatever `cutter_from_hull` built -- the whole convex region and its
-        // depth cap -- and `mask_cutter` reads the shape only to choose a word
-        // for the status line. (This paragraph said the opposite for as long as
-        // the shaped cut has existed, which is how its status line came to
-        // describe a lasso and name a button that only a half-space user could
-        // ever have found.)
         // **The cut honours the mirror the way every brush does.** With X on,
         // a stroke lands on both sides, so a cut with X on takes both sides:
-        // the cutter the user drew and its reflection through each enabled
-        // plane, depth cap included, as ONE gesture and ONE undo entry. The
-        // report that prompted this had a user cut one side of a model with X
-        // on and find the other side untouched, after a session in which every
-        // stroke had gone to both. The preview draws the twin for the same
-        // reason: what is shown is what goes, on both sides of the plane.
-        let cutter = hani_core::Cutter::Planes(planes);
+        // the cutter drawn and its reflection through each enabled plane,
+        // depth cap included, as ONE gesture and ONE undo entry. The layer
+        // draws the twins for the same reason.
         let twins = self.framed_symmetry().mirrored_cutters(&cutter, MIRROR_CENTRE);
         let mirrored = if twins.is_empty() {
             String::new()
@@ -566,20 +580,17 @@ impl Hani {
         let mut cutters = vec![cutter];
         cutters.extend(twins);
 
+        // **Ctrl turns the cut into a selection**: the same region, writing
+        // protection instead of removing material. Read at the apply, where
+        // the region exists.
         if self.control {
-            self.mask_cutter(&cutters, gesture.shape);
-            // One shot per arming, exactly as the cut is: the put-down below
-            // carries that property and this arm must not skip it.
+            self.mask_cutter(&cutters, region.as_deref());
+            // One shot per arming, exactly as the cut is.
             self.put_cut_down();
             self.refresh_overlay();
             return;
         }
 
-        // **The cut crosses every VISIBLE body**, which is what
-        // `Document::clip_cutters` is for: solo narrows the set, a hidden body
-        // the gesture passes over comes back bit-identical, and the whole
-        // gesture is ONE undo entry of N `Change::Bricks`. Direct manipulation
-        // acts on what is drawn.
         let visible = self.drawn_nodes();
         let outcome = self.doc.clip_cutters(&cutters, &visible);
         if outcome.bricks > 0 {
@@ -588,20 +599,12 @@ impl Hani {
                 self.history.push(entry);
             }
             self.unsaved = true;
-            let where_ = match gesture.shape {
-                cut::CutShape::Line => String::new(),
-                cut::CutShape::Curve => " inside the curve".to_string(),
-                cut::CutShape::Lasso => " inside the lasso".to_string(),
-            };
-            // How deep it went, which is the whole difference between this and
-            // the cut that shipped before it. A shaped cut that says only how
-            // many bricks it took leaves the user to discover from the other
-            // side whether it stopped.
-            let how_deep = match (depth_mm, depth_note) {
-                (_, Some(note)) => format!(" — {note}"),
-                (Some(deep), None) => format!(", {deep:.0} mm deep"),
-                (None, None) if gesture.shape == cut::CutShape::Line => String::new(),
-                (None, None) => " — all the way through".to_string(),
+            let where_ =
+                region.map_or_else(|| " along the Line".to_string(), |region| format!(" {region}"));
+            let how_deep = match depth {
+                Depth::Through => ", all the way through".to_string(),
+                Depth::Deep(deep) => format!(", {deep:.0} mm deep"),
+                Depth::Note(note) => format!(", {note}"),
             };
             let body_count = if outcome.bodies_cut.len() > 1 {
                 format!(" across {} bodies", outcome.bodies_cut.len())
@@ -619,19 +622,16 @@ impl Hani {
             self.remesh_dirty();
             self.refresh_overlay();
         } else {
-            // Nothing changed, so nothing is recorded -- an undo entry for a
-            // no-op would be worse than none. The three ways to get here read
-            // very differently to a user, so they are told apart: a mask that
-            // blocked the whole cut, a line that really did pass over a body
+            // Nothing changed, so nothing is recorded. The three ways to get
+            // here read very differently to a user, so they are told apart: a
+            // mask that blocked the whole cut, a line that passed over a body
             // and found only empty space inside its box, and a line that went
             // nowhere near anything.
             self.status = if outcome.bricks_spared_by_mask > 0 {
-                // **The mask comes first, and it names the body.** Without this
-                // the single most confusing thing masking can do -- a cut that
-                // silently does nothing because of protection painted minutes
-                // ago, possibly on a body that is not even the active one --
-                // reports itself as "the cut missed the model", which sends the
-                // user off to redraw a line that was never the problem.
+                // **The mask comes first, and it names the body.** Otherwise
+                // a cut that does nothing because of protection painted
+                // minutes ago reports itself as a miss, and sends the user to
+                // redraw a line that was never the problem.
                 match outcome.bodies_spared_by_mask.as_slice() {
                     [only] => format!(
                         "the mask on {} blocked the cut",
@@ -652,9 +652,7 @@ impl Hani {
         }
         // One cut per arming. A destructive tool that stays live is how a
         // stray click removes half the model. **This is the assignment that
-        // carries the one-shot property, not the one in the Escape arm** --
-        // moving it there instead would drop it silently while the Escape test
-        // still passed.
+        // carries the one-shot property, not the one in the Escape arm.**
         self.put_cut_down();
     }
 

@@ -1,6 +1,6 @@
 # HaniSculpt — Cut Tool Plan
 
-Status: built, phases 1 and 3 to 7. Its section 4.1 (one drag, the shape inferred) and its section 6 (no cut that is not convex, no strip of shapes) are taken back by [`SKETCH.md`](SKETCH.md), 2026-12-14, which is not built yet; until it is, this is what the cut does.
+Status: built, phases 1 and 3 to 7, and since 2026-12-14 replaced in part. Its section 4.1 (one drag, the shape inferred), its section 6 (no cut that is not convex, no strip of shapes), the convex hull, the 16-plane ceiling, the preview in the overlay and Shift for through are taken back by [`SKETCH.md`](SKETCH.md), whose stage K2 (issue 387) is built: the cut is drawn with the sketch. The depth cap, the mask with Ctrl, the mirror, the loose pieces and the status lines stand as written here.
 Author's note on numbers: every figure is either **sourced** (file:line, or a cited URL) or explicitly labelled **estimate**.
 
 ---

@@ -31,7 +31,7 @@ and printing mostly cannot happen here.
 - **Eight brushes** — draw, clay, smooth, inflate, pinch, flatten, move and paint, which lays colour
 - **Symmetry** across any combination of the three axes, and **radial** copies, two to sixteen, round any one of them; each body has its own, and its planes move with it
 - **Surface patterns** — scales, weave, cracks, hair and noise
-- **A plane cut** that leaves a closed, printable face
+- **A cut** along a line, a polyline, a curve or a freehand line, open or closed, that leaves a closed, printable face
 - **Graphics tablet support** — pressure, tilt, and the eraser end
 - **Import** STL, OBJ and 3MF, including multi-part project files
 - **Copes with broken models** — holes, hollow shells and scanner noise
@@ -148,8 +148,9 @@ the paint baked to a texture.
 A model sculpted years ago in ZBrush, exported as 3MF and imported here:
 **469,982 triangles, 57.2 mm across, in 617 ms**, with nothing lost.
 
-Drag a line across the model and it cuts, straight through. **The cut face
-closes itself**, so what is left still prints.
+Draw a line across the model and it cuts away one side, all the way
+through; draw round a lump and it takes the lump. **The cut face closes
+itself**, so what is left still prints.
 
 Patterns are a **modifier on whichever brush you are holding**, not brushes of
 their own — so clay-with-scales and inflate-with-hair are both just there,

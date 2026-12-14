@@ -210,9 +210,35 @@ Rest the pointer on a button to see what it does.
 
 ## Cutting away and parting
 
-- **Cut**, in Sculpt (**C**), takes material away: drag a line and the
-  side it removes goes, or draw a loop round what to take off. With
-  **Ctrl** held it masks instead. It never parts a body in two.
+- **Cut**, in Sculpt (**C**), takes material away along a line you draw
+  (see *Drawing a line*, below). Choose its shape on the bar over the
+  view: **Line**, **Polyline**, **Curve** or **Freehand**.
+  - An **open** line cuts all the way through. It is carried on past
+    each end along the straight line through its two ends, so a line
+    that stops short of the edge of the model still cuts across it, and
+    it takes what is on the left of that straight line, from the end you
+    began at to the end you let go: a Line drawn left to right takes the
+    top. Between its ends it follows what you drew: a bow drawn away
+    from the side that goes takes what lies between it and the straight
+    line as well, and a bow drawn into that side leaves what lies
+    between them.
+    A line that crosses itself takes alternate regions, and the shading
+    shows which.
+  - A **closed** shape takes what it circles. It goes as deep as the
+    model it circles and no deeper, so a wall behind a lump is left
+    alone; if there is not room behind to stop short of the wall, it
+    goes all the way through and the status line says so. With
+    **Through** on it always goes all the way through.
+  - **Flip** takes the other side: the right of an open line, or the
+    outside of a closed shape, which always goes through. Flip is off
+    each time the cut is taken up.
+  - With a mirror on, a faint line shows the mirror of your line where
+    it lies on the surface. It is not shaded, and it does not show
+    where an open line is carried on past its ends.
+  - With **Ctrl** held when the line is finished, it masks instead of
+    cutting. It never parts a body in two.
+  - The status line says the shape, how many bricks were cut and how
+    deep, and how many loose pieces the cut left.
 - **Part**, in Transform (**C**, or its button on the rail), parts a body
   and takes nothing away. Choose **Ring** or **Line** on the bar over the
   view or in PART:
@@ -221,17 +247,42 @@ Rest the pointer on a button to see what it does.
     Drag its handles to slide and tilt it, and the points on the band to
     bend it; *See-through* sets how much of the rest is screened. Then
     *Split in two*, *Part with pegs*, or *Drop* (or Escape);
-  - with **Line**, drag a straight line across the body, and it is parted
+  - with **Line**, draw a straight line across the body, and it is parted
     in two along it, with keys where the cut is wide enough for one.
 - **PARTING KEY**, on the Tool tab with Part in hand, is the key a
   parting uses: a peg, a hole for a pin or a pocket for a magnet, round
   or square, its size, depth and clearance, and *Print a fit test…*, a
   plate of sockets at six clearances to try on your printer.
 - Part is put down once it has parted, and the gizmo comes back. Leaving
-  the workspace with a ring proposed or a line half drawn drops it.
-  Taking up another tool, or starting or opening a document, drops a
-  ring. A line already being drawn still parts when you let go, even if
+  the workspace with a ring proposed or a line drawn drops it. Taking up
+  another tool, or starting or opening a document, drops a ring or a
+  line. A line still being dragged cuts or parts when you let go, even if
   a key has changed the tool meanwhile.
+
+### Drawing a line
+
+The cut and Part's Line are drawn the same way.
+
+- **Line**: drag from one end to the other. Hold **Shift** to keep its
+  angle to steps of 15 degrees.
+- **Polyline**: click for each corner. **Curve**: click for each point,
+  and a smooth curve is drawn through them. Either ends open with a
+  double click or **Enter**, or closed with a click on its first point.
+  **Backspace** takes the last point back.
+- **Freehand**: drag, and the line follows the pointer. Let go near where
+  you began to close it, however small the loop; the first point lights
+  while you are near it.
+- **Edit**, on the bar, keeps a finished line up instead of using it at
+  once. Drag a point to move it; press on the line to add one there;
+  double click a point to round or sharpen the line through it; drop a
+  point onto its neighbour, or press **Backspace** with the pointer on it,
+  to take it out. Then **Apply** (or **Enter**) to use the line, or
+  **Drop** to put it away. The line stays where it was drawn on the
+  screen: turning or zooming the view changes what it cuts.
+- **Escape** puts away the line being drawn, and a second Escape puts the
+  tool down. Undo leaves a line that is up where it is.
+- The cut's shape, its Edit and its Through, and Part's Edit, are kept for
+  the next time.
 
 ## Bodies
 

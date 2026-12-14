@@ -320,7 +320,7 @@ impl Hani {
     fn gesture_under_way(&self) -> bool {
         self.drag.is_some()
             || self.sizing.is_some()
-            || !self.cut_path.is_empty()
+            || self.sketch.sketcher.is_up()
             || self.revolve.drawing
             || self.touches.any()
     }
@@ -693,7 +693,8 @@ mod tests {
         // A cut being drawn.
         let mut cutting = app();
         move_to(&mut cutting, 300.0, 300.0);
-        cutting.cut_path.push(Vec2::new(300.0, 300.0));
+        update(&mut cutting, Message::ToolChanged(crate::app::Tool::Cut));
+        cutting.sketch_pressed(Vec2::new(300.0, 300.0), crate::app::part_tool::CutDrag::Carve);
         update(&mut cutting, space());
         assert!(cutting.menu.is_none(), "it came up under a cut");
         // And with the gesture over, it comes up.

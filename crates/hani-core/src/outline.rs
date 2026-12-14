@@ -175,9 +175,284 @@ pub fn simplify(path: &[Vec2], epsilon: f32) -> Vec<Vec2> {
     path.iter().zip(keep).filter_map(|(point, keep)| keep.then_some(*point)).collect()
 }
 
+/// A point of a sketch: where it is, and whether the line bends smoothly
+/// through it (`smooth`) or turns a corner there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Knot {
+    pub at: Vec2,
+    pub smooth: bool,
+}
+
+impl Knot {
+    pub fn corner(at: Vec2) -> Self {
+        Knot { at, smooth: false }
+    }
+
+    pub fn smooth(at: Vec2) -> Self {
+        Knot { at, smooth: true }
+    }
+}
+
+/// How many segments a run of `count` knots has, open or closed.
+pub fn segments(count: usize, closed: bool) -> usize {
+    match (count, closed) {
+        (0 | 1, _) => 0,
+        (2, _) => 1,
+        (count, true) => count,
+        (count, false) => count - 1,
+    }
+}
+
+/// The knots flattened to a polyline: through every knot, with no point of
+/// the line further than `tolerance` from it. Closed, the last point is not
+/// the first again.
+///
+/// Between two knots the line is straight when either is a corner, and
+/// otherwise the centripetal Catmull-Rom curve through them and their
+/// neighbours (at an open end, the knot's own reflection through it), which
+/// passes through each knot, so that a knot is its own handle.
+#[contracts::debug_requires(tolerance > 0.0)]
+#[contracts::debug_ensures(ret.len() >= knots.len().min(1))]
+pub fn flattened(knots: &[Knot], closed: bool, tolerance: f32) -> Vec<Vec2> {
+    let mut out = Vec::with_capacity(knots.len() * 4);
+    if let Some(first) = knots.first() {
+        out.push(first.at);
+    }
+    for index in 0..segments(knots.len(), closed) {
+        flatten_segment(knots, closed, index, tolerance, &mut out);
+    }
+    if closed && out.len() > 1 && out.first() == out.last() {
+        out.pop();
+    }
+    out
+}
+
+/// Segment `index` of the knots, from knot `index` to the next, flattened
+/// and appended to `out` without its first point.
+pub fn flatten_segment(
+    knots: &[Knot],
+    closed: bool,
+    index: usize,
+    tolerance: f32,
+    out: &mut Vec<Vec2>,
+) {
+    let count = knots.len();
+    let (a, b) = (knots[index], knots[(index + 1) % count]);
+    if !a.smooth || !b.smooth || a.at == b.at {
+        out.push(b.at);
+        return;
+    }
+    // The neighbours: round the loop when closed, and at an open end the
+    // knot's reflection through its one neighbour, so the end runs straight
+    // at the curve.
+    let before =
+        if index > 0 || closed { knots[(index + count - 1) % count].at } else { 2.0 * a.at - b.at };
+    let after =
+        if index + 2 < count || closed { knots[(index + 2) % count].at } else { 2.0 * b.at - a.at };
+    let curve = Centripetal::new(before, a.at, b.at, after);
+    // Halved until the chord is within the tolerance of the curve at its
+    // quarters and its middle; at most 2^12 pieces a segment.
+    let mut pending = vec![(1.0f32, b.at, 0u32)];
+    let mut from = (0.0f32, a.at);
+    while let Some((t, at, depth)) = pending.pop() {
+        let off = |s: f32| {
+            let along = curve.at(from.0 + (t - from.0) * s);
+            distance_to_segment(along, from.1, at)
+        };
+        if depth < 12 && (depth == 0 || off(0.25).max(off(0.5)).max(off(0.75)) > tolerance) {
+            let middle = (from.0 + t) * 0.5;
+            pending.push((t, at, depth + 1));
+            pending.push((middle, curve.at(middle), depth + 1));
+            continue;
+        }
+        out.push(at);
+        from = (t, at);
+    }
+}
+
+/// One span of a centripetal Catmull-Rom curve, from `p1` at 0 to `p2` at 1,
+/// by the Barry and Goldman pyramid.
+struct Centripetal {
+    points: [Vec2; 4],
+    /// The knot parameters, the square roots of the distances between them.
+    times: [f32; 4],
+}
+
+impl Centripetal {
+    fn new(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2) -> Self {
+        // Never zero apart, so that no weight below divides by nothing: two
+        // neighbours on one place make that end straight, which is right.
+        let step = |a: Vec2, b: Vec2| a.distance(b).sqrt().max(1e-4);
+        let t1 = step(p0, p1);
+        let t2 = t1 + step(p1, p2);
+        let t3 = t2 + step(p2, p3);
+        Centripetal { points: [p0, p1, p2, p3], times: [0.0, t1, t2, t3] }
+    }
+
+    /// The point at `s` from 0 at `p1` to 1 at `p2`.
+    fn at(&self, s: f32) -> Vec2 {
+        let [p0, p1, p2, p3] = self.points;
+        let [t0, t1, t2, t3] = self.times;
+        if s <= 0.0 {
+            return p1;
+        }
+        if s >= 1.0 {
+            return p2;
+        }
+        let t = t1 + (t2 - t1) * s;
+        let mix = |a: Vec2, b: Vec2, ta: f32, tb: f32| a + (b - a) * ((t - ta) / (tb - ta));
+        let a1 = mix(p0, p1, t0, t1);
+        let a2 = mix(p1, p2, t1, t2);
+        let a3 = mix(p2, p3, t2, t3);
+        let b1 = mix(a1, a2, t0, t2);
+        let b2 = mix(a2, a3, t1, t3);
+        mix(b1, b2, t1, t2)
+    }
+}
+
+/// The area a closed outline encloses by the even-odd rule, by rows `step`
+/// apart, each measured exactly across: a figure of eight counts both
+/// loops, where the shoelace sum takes one from the other.
+#[contracts::debug_requires(step > 0.0)]
+#[contracts::debug_ensures(ret >= 0.0)]
+pub fn even_odd_area(outline: &[Vec2], step: f32) -> f32 {
+    if outline.len() < 3 {
+        return 0.0;
+    }
+    let (low, high) = outline
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), p| (low.min(p.y), high.max(p.y)));
+    let rows = ((high - low) / step).ceil().max(1.0) as usize;
+    let height = (high - low) / rows as f32;
+    let mut crossings = Vec::new();
+    let mut area = 0.0f32;
+    for row in 0..rows {
+        let y = low + (row as f32 + 0.5) * height;
+        crossings.clear();
+        for (a, b) in edges(outline) {
+            if (a.y > y) != (b.y > y) {
+                crossings.push(a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x));
+            }
+        }
+        crossings.sort_unstable_by(f32::total_cmp);
+        area +=
+            crossings.as_chunks::<2>().0.iter().map(|[low, high]| high - low).sum::<f32>() * height;
+    }
+    area
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    fn knots_strategy() -> impl Strategy<Value = (Vec<Knot>, bool)> {
+        (
+            proptest::collection::vec(
+                ((-400.0f32..400.0, -400.0f32..400.0), any::<bool>())
+                    .prop_map(|((x, y), smooth)| Knot { at: Vec2::new(x, y), smooth }),
+                2..9,
+            ),
+            any::<bool>(),
+        )
+    }
+
+    proptest! {
+        /// The flattening passes through every knot, in order, and no point
+        /// of the curve it stands for is further from it than the tolerance
+        /// (checked at a hundred points of every segment).
+        #[test]
+        fn the_flattening_passes_through_every_knot_within_the_tolerance(
+            (knots, closed) in knots_strategy()
+        ) {
+            let line = flattened(&knots, closed, 0.25);
+            let mut at = 0;
+            for knot in &knots {
+                let found = line[at..].iter().position(|p| *p == knot.at);
+                prop_assert!(found.is_some() || (closed && knot.at == knots[0].at),
+                    "knot {:?} is not on the line", knot.at);
+                at += found.unwrap_or(0);
+            }
+            for index in 0..segments(knots.len(), closed) {
+                let (a, b) = (knots[index], knots[(index + 1) % knots.len()]);
+                let mut piece = vec![a.at];
+                flatten_segment(&knots, closed, index, 0.25, &mut piece);
+                if !a.smooth || !b.smooth || a.at == b.at {
+                    prop_assert_eq!(piece, vec![a.at, b.at]);
+                    continue;
+                }
+                let count = knots.len();
+                let before = if index > 0 || closed { knots[(index + count - 1) % count].at }
+                    else { 2.0 * a.at - b.at };
+                let after = if index + 2 < count || closed { knots[(index + 2) % count].at }
+                    else { 2.0 * b.at - a.at };
+                let curve = Centripetal::new(before, a.at, b.at, after);
+                for step in 0..=100 {
+                    let p = curve.at(step as f32 / 100.0);
+                    let off = piece.windows(2)
+                        .map(|pair| distance_to_segment(p, pair[0], pair[1]))
+                        .fold(f32::INFINITY, f32::min);
+                    // A hundredth of a pixel over, for the rounding of a
+                    // point some hundreds of pixels from the origin.
+                    prop_assert!(off <= 0.25 + 0.01 + 2e-6 * p.length() * 100.0,
+                        "segment {}: the curve is {} px off its flattening", index, off);
+                }
+            }
+        }
+
+        /// A convex polygon's even-odd area is its shoelace area, to the
+        /// row height times its width.
+        #[test]
+        fn the_even_odd_area_of_a_convex_polygon_is_its_shoelace_area(
+            sides in 3usize..24, radius in 5.0f32..300.0, turn in 0.0f32..6.3,
+        ) {
+            let polygon: Vec<Vec2> = (0..sides)
+                .map(|k| {
+                    let angle = turn + std::f32::consts::TAU * k as f32 / sides as f32;
+                    Vec2::new(angle.cos(), angle.sin()) * radius
+                })
+                .collect();
+            let shoelace = edges(&polygon).map(|(a, b)| a.perp_dot(b)).sum::<f32>().abs() * 0.5;
+            let step = radius / 200.0;
+            let area = even_odd_area(&polygon, step);
+            prop_assert!((area - shoelace).abs() <= 2.0 * radius * step,
+                "{} sides of {}: {} against {}", sides, radius, area, shoelace);
+        }
+    }
+
+    /// Corners only, the flattening is the knots; smooth knots in a ring
+    /// round a circle stay within a pixel of it.
+    #[test]
+    fn corners_are_the_knots_and_a_smooth_ring_is_round() {
+        let square = [Vec2::ZERO, Vec2::X * 100.0, Vec2::splat(100.0), Vec2::Y * 100.0];
+        let corners: Vec<Knot> = square.iter().map(|at| Knot::corner(*at)).collect();
+        assert_eq!(flattened(&corners, true, 0.25), square.to_vec());
+        assert_eq!(flattened(&corners, false, 0.25), square.to_vec());
+
+        let ring: Vec<Knot> = (0..8)
+            .map(|k| {
+                let angle = std::f32::consts::TAU * k as f32 / 8.0;
+                Knot::smooth(Vec2::new(angle.cos(), angle.sin()) * 100.0)
+            })
+            .collect();
+        let line = flattened(&ring, true, 0.25);
+        assert!(line.len() > 32, "eight smooth knots made only {} points", line.len());
+        for p in &line {
+            assert!((p.length() - 100.0).abs() < 1.0, "{p:?} is {} from the centre", p.length());
+        }
+    }
+
+    /// A figure of eight: the shoelace sum takes one loop from the other,
+    /// the even-odd area counts both.
+    #[test]
+    fn a_figure_of_eight_has_the_area_of_both_loops() {
+        let bow = [Vec2::ZERO, Vec2::new(2.0, 2.0), Vec2::new(2.0, 0.0), Vec2::new(0.0, 2.0)];
+        let shoelace = edges(&bow).map(|(a, b)| a.perp_dot(b)).sum::<f32>().abs() * 0.5;
+        assert!(shoelace < 1e-6, "the shoelace sum is {shoelace}");
+        let area = even_odd_area(&bow, 0.001);
+        assert!((area - 2.0).abs() < 0.01, "the two triangles are 2, not {area}");
+        assert_eq!(even_odd_area(&[Vec2::ZERO, Vec2::X, Vec2::ZERO], 0.1), 0.0);
+    }
 
     /// A unit square, and a bow tie that crosses itself.
     #[test]

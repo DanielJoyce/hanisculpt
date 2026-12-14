@@ -2943,6 +2943,51 @@ Not done, for a ticket: a sketch's outline thinned before it is cut
 the density); "sweep 64" at 22 ms is past the 15 to 20 ms a feature may
 land at; a brick that reaches the eye's plane tests every segment.
 
+### The cut drawn with the sketch (2026-12-14, issue 387)
+
+Not a change made for speed: stage K2 of [`SKETCH.md`](SKETCH.md), which
+cuts what is drawn with the sweep above where main cut a hull to a depth.
+What a cut costs at its release (`what_a_sketched_cut_costs`,
+`app/sketch_cut_tests.rs`, ignored, run by hand in release), in a new
+document as it opens, the best of three; the same drags on main at
+b8bd8df, where the test was added by hand and not kept. On the i7-10850H,
+shared with other agents' builds; load 4.44 before main's run and 6.08
+after it, 3.25 and 4.72 for the branch's.
+
+| Drawn | main | the branch |
+|---|---|---|
+| A straight drag across the ball | 37.8 ms, 252 bricks | 35.0 ms, 252 bricks |
+| The bowed drag of the reproduction | 38.3 ms, 244 bricks to 61 mm | 85.3 ms, 257 bricks, through |
+| A loop 100 px round, to its depth | 46.4 ms, 148 bricks | 107.4 ms, 112 bricks |
+| The same loop, through | 59.1 ms, 148 bricks | 92.3 ms, 112 bricks |
+
+The straight line is a plane on both and costs the same. The bowed drag
+was a hull wedge cut to a depth on main, which is what left the leftovers;
+it is a sweep from the eye through the whole ball now. The loop is anchored
+at the surface under it where main took the view's target, so its hole is
+smaller (112 bricks against 148); its cut is a swept outline, and the cap
+of one to its depth reads up to 128 first hits (an 8 by 8 grid and 64
+points of the outline, arithmetic from the constants) besides the 64 of the
+anchor. How the 107 ms divides between the anchor, the cap and the fill was
+not measured.
+
+Each is one hitch at the release of a cut, not a cost a stamp or a frame.
+Not done, for a ticket: a cut drawn round or through at over 80 ms,
+against the 15 to 20 ms a feature may land at.
+
+What a move of the pointer costs while a Freehand line of 4001 points is
+dragged, with the mirror's twin and without it (`what_a_move_costs`, the
+same file, ignored, run by hand in release): one move and the drawing of
+the layer's picture, the best of the last ten moves. The twin casts up to
+64 rays to the first surface, and for a closed line up to 64 more for the
+anchor (arithmetic from the constants). On the i7-10850H, load 2.26 to
+4.34 over the runs.
+
+| Drawn | no mirror | Mirror X | Points in the line |
+|---|---|---|---|
+| A wiggly loop, closed | 0.54 ms | 2.39 ms | 818 |
+| The same, left open at 3600 points | 0.51 ms | 1.39 ms | 731 |
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine

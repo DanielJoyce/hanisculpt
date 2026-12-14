@@ -1,0 +1,702 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The sketch in the application (issue 387, stage K2 of `docs/SKETCH.md`):
+//! the state the cut and Part's Line are drawn with, what the pointer and
+//! the keys do to it, the bar that sets it, the layer on the glass that
+//! draws it, and the settings kept for it.
+//!
+//! `crate::sketch` is the state machine and is pure. This is what holds
+//! it: the time of a click, which tool a sketch was begun for, and when it
+//! goes because that tool went. The cutter a sketch makes, and the cut, are
+//! `app/cutting.rs`'s.
+//!
+//! # Whose sketch
+//!
+//! A press of the cut or of Part's Line begins a sketch for that tool
+//! (`part_tool::CutDrag`), and the release does what the press began, as a
+//! drag of the cut always has, whatever a key put in hand meanwhile. With no
+//! button down, a sketch whose tool is no longer in hand (another tool, the
+//! other way of Part, another workspace) is dropped after the message that
+//! put it down (`Hani::sketch_follows_the_tool`), and so is one over a
+//! document that went (`Hani::document_replaced`). Undo leaves it up: it is
+//! drawn on the glass and not on the model.
+//!
+//! # On the glass
+//!
+//! A sketch is kept in widget pixels and drawn there, so turning or zooming
+//! the view with Edit on leaves it where it was drawn: it is applied to the
+//! view as it is when it is applied.
+//!
+//! # Kept
+//!
+//! In `sketch.conf`: the cut's shape, its Edit and its Through, and Part's
+//! Edit, each with its control on the bar. Flip is not kept: it is off each
+//! time the cut is taken up. A browser keeps no settings file: there the
+//! settings last until the page is left.
+
+use glam::{Vec2, Vec3};
+use iced::widget::{button, canvas, container, text};
+use iced::{Element, Length, Point};
+use web_time::Instant;
+
+use super::part_tool::CutDrag;
+use super::sketch_twin::SketchTwin;
+use super::{CLICK_SLOP_PX, DragKind, Hani, Tool};
+use crate::message::{Message, SketchMessage};
+use crate::sketch::{self, Event, Offer, Shape, Sketcher};
+use crate::theme;
+
+/// The settings' file.
+const FILE: &str = "sketch.conf";
+
+/// How wide the cut's strip of shapes is on the bar.
+const STRIP_WIDTH: f32 = 280.0;
+
+/// How far past the view the outside of a closed line is shaded, in
+/// diagonals of the view: far enough that its far edge is never seen. An
+/// open line's region is the cut's own (`Hani::open_region`).
+const SHADE_REACH: f32 = 4.0;
+
+/// The sketch's settings that are kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SketchSettings {
+    /// The cut's shape.
+    pub cut_shape: Shape,
+    /// The cut's Edit.
+    pub cut_edit: bool,
+    /// The cut's Through.
+    pub cut_through: bool,
+    /// Part's Edit.
+    pub part_edit: bool,
+}
+
+impl Default for SketchSettings {
+    /// The lead's decision on issue 387: a Line, Edit off, Through off.
+    fn default() -> Self {
+        Self { cut_shape: Shape::Line, cut_edit: false, cut_through: false, part_edit: false }
+    }
+}
+
+impl SketchSettings {
+    /// The settings as kept, or the defaults.
+    pub(super) fn kept() -> Self {
+        if cfg!(test) {
+            return Self::default();
+        }
+        let text =
+            crate::paths::config_file(FILE).and_then(|path| std::fs::read_to_string(path).ok());
+        Self::from_setting(text.as_deref().unwrap_or(""))
+    }
+
+    /// Read from the file's text. What is not understood is the default:
+    /// nonsense in the file does not stop the application.
+    pub(super) fn from_setting(text: &str) -> Self {
+        let mut settings = Self::default();
+        let flag = |value: &str, default: bool| match value {
+            "true" => true,
+            "false" => false,
+            _ => default,
+        };
+        for (key, value) in crate::paths::entries(text) {
+            match key {
+                "cut_shape" => {
+                    settings.cut_shape = Shape::from_key(value).unwrap_or(settings.cut_shape);
+                }
+                "cut_edit" => settings.cut_edit = flag(value, settings.cut_edit),
+                "cut_through" => settings.cut_through = flag(value, settings.cut_through),
+                "part_edit" => settings.part_edit = flag(value, settings.part_edit),
+                _ => {}
+            }
+        }
+        settings
+    }
+
+    pub(super) fn setting(&self) -> String {
+        format!(
+            "cut_shape = {}\ncut_edit = {}\ncut_through = {}\npart_edit = {}\n",
+            self.cut_shape.key(),
+            self.cut_edit,
+            self.cut_through,
+            self.part_edit
+        )
+    }
+
+    fn keep(&self) -> Result<(), String> {
+        if cfg!(test) || cfg!(target_arch = "wasm32") {
+            return Ok(());
+        }
+        let path = crate::paths::config_file(FILE).ok_or("no settings directory")?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
+        }
+        std::fs::write(path, self.setting()).map_err(|why| why.to_string())
+    }
+}
+
+/// What the application holds of the sketch.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Sketching {
+    /// The sketch being drawn or up in Edit.
+    pub sketcher: Sketcher,
+    /// What the sketch up was begun for.
+    pub purpose: Option<CutDrag>,
+    /// What is kept.
+    pub settings: SketchSettings,
+    /// The cut's Flip: the other side goes. Off each time the cut is taken
+    /// up.
+    pub flip: bool,
+    /// The time a click is read at, for a double click. Set by a test; in a
+    /// test build it otherwise stands still at the first time it was asked,
+    /// so that no test reads the clock to decide anything.
+    pub clock: Option<Instant>,
+}
+
+/// What a tool takes.
+fn offer(what: CutDrag) -> Offer {
+    match what {
+        CutDrag::Line => sketch::PART_LINE,
+        CutDrag::Carve | CutDrag::Ring => sketch::CUT,
+    }
+}
+
+/// Pixels to picture coordinates, the plane one unit in front of the eye
+/// with the camera's right and up as its axes: an affine map, for a
+/// perspective camera has no other distortion. Built from the middle of the
+/// view and a step across and down from it, so that a point far outside the
+/// view needs no ray.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct PictureMap {
+    centre: Vec2,
+    at_centre: Vec2,
+    across: Vec2,
+    down: Vec2,
+}
+
+impl PictureMap {
+    pub(super) fn map(&self, pixel: Vec2) -> Vec2 {
+        let offset = pixel - self.centre;
+        self.at_centre + self.across * offset.x + self.down * offset.y
+    }
+
+    /// Picture units in a pixel.
+    pub(super) fn scale(&self) -> f32 {
+        self.across.length()
+    }
+}
+
+/// The camera's frame: the eye, and the axes across the screen, up it and
+/// into it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct ViewAxes {
+    pub eye: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+    pub forward: Vec3,
+}
+
+/// What the layer draws, worked out where a test can read it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) struct SketchDrawing {
+    /// What would go, as a closed outline filled by the even-odd rule, or
+    /// several of them: nothing for Part, which keeps both sides.
+    pub region: Vec<Vec<Vec2>>,
+    /// The line as drawn.
+    pub line: Vec<Vec2>,
+    pub closed: bool,
+    /// The knots, in Edit and while points are placed.
+    pub knots: Vec<Vec2>,
+    /// The first point, lit while a release or a click there would close.
+    pub lit_first: Option<Vec2>,
+    /// Where the line's cut, mirrored through each mirror plane, meets the
+    /// surface.
+    pub twins: Vec<SketchTwin>,
+}
+
+impl SketchDrawing {
+    /// Whether the region shades `pixel`.
+    #[cfg(test)]
+    pub(super) fn shades(&self, pixel: Vec2) -> bool {
+        self.region.iter().filter(|outline| hani_core::outline::contains(outline, pixel)).count()
+            % 2
+            == 1
+    }
+}
+
+/// The layer over the viewport.
+struct SketchLayer(SketchDrawing);
+
+impl<Message> canvas::Program<Message> for SketchLayer {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &(),
+        renderer: &iced::Renderer,
+        _theme: &iced::Theme,
+        bounds: iced::Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let drawing = &self.0;
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let point = |p: &Vec2| Point::new(p.x, p.y);
+        let path = |points: &[Vec2], closed: bool| {
+            canvas::Path::new(|path| {
+                for (index, p) in points.iter().enumerate() {
+                    if index == 0 { path.move_to(point(p)) } else { path.line_to(point(p)) }
+                }
+                if closed {
+                    path.close();
+                }
+            })
+        };
+        let stroke = |colour: iced::Color, width: f32| canvas::Stroke {
+            style: canvas::Style::Solid(colour),
+            width,
+            line_cap: canvas::LineCap::Round,
+            line_join: canvas::LineJoin::Round,
+            ..canvas::Stroke::default()
+        };
+        let mut shade = |outlines: &[Vec<Vec2>], colour: iced::Color| {
+            if outlines.is_empty() {
+                return;
+            }
+            let region = canvas::Path::new(|builder| {
+                for outline in outlines {
+                    for (index, p) in outline.iter().enumerate() {
+                        if index == 0 {
+                            builder.move_to(point(p))
+                        } else {
+                            builder.line_to(point(p))
+                        }
+                    }
+                    builder.close();
+                }
+            });
+            frame.fill(
+                &region,
+                canvas::Fill {
+                    style: canvas::Style::Solid(colour),
+                    rule: canvas::fill::Rule::EvenOdd,
+                },
+            );
+        };
+        shade(&drawing.region, theme::ACCENT_TINT);
+        for piece in drawing.twins.iter().flat_map(|twin| &twin.pieces) {
+            if piece.len() >= 2 {
+                frame.stroke(&path(piece, false), stroke(theme::TEXT_DIM, 1.0));
+            }
+        }
+        if drawing.line.len() >= 2 {
+            frame.stroke(&path(&drawing.line, drawing.closed), stroke(theme::TEXT, 2.0));
+        }
+        for knot in &drawing.knots {
+            frame.fill(&canvas::Path::circle(point(knot), 3.5), theme::ACCENT);
+        }
+        if let Some(first) = drawing.lit_first {
+            frame.stroke(&canvas::Path::circle(point(&first), 8.0), stroke(theme::ACCENT, 2.0));
+        }
+        vec![frame.into_geometry()]
+    }
+}
+
+impl Hani {
+    /// The time a click is read at. See [`Sketching::clock`].
+    fn sketch_now(&mut self) -> Instant {
+        if cfg!(test) {
+            *self.sketch.clock.get_or_insert_with(Instant::now)
+        } else {
+            Instant::now()
+        }
+    }
+
+    /// Whether the tool a sketch for `what` was begun with is in hand.
+    fn sketch_fits(&self, what: CutDrag) -> bool {
+        match what {
+            CutDrag::Carve => self.tool == Tool::Cut,
+            CutDrag::Line => self.tool == Tool::Part && !self.rings(),
+            CutDrag::Ring => false,
+        }
+    }
+
+    /// Whether a sketch for `what` stays up in Edit when it is finished.
+    fn sketch_edit(&self, what: CutDrag) -> bool {
+        match what {
+            CutDrag::Line => self.sketch.settings.part_edit,
+            CutDrag::Carve | CutDrag::Ring => self.sketch.settings.cut_edit,
+        }
+    }
+
+    /// The left button down for the cut or Part's Line.
+    pub(super) fn sketch_pressed(&mut self, at: Vec2, what: CutDrag) {
+        // A sketch up for the other tool is not this one's to go on with.
+        if self.sketch.purpose != Some(what) {
+            self.sketch.sketcher.drop_it();
+        }
+        self.sketch.purpose = Some(what);
+        let offered = offer(what);
+        let kept = self.sketch.settings.cut_shape;
+        let shape = if offered.shapes.contains(&kept) { kept } else { offered.shapes[0] };
+        let edit = self.sketch_edit(what);
+        let now = self.sketch_now();
+        let event = self.sketch.sketcher.press(at, now, shape, edit, CLICK_SLOP_PX);
+        self.sketch_event(event, what);
+    }
+
+    /// The pointer moved, a button down or not.
+    pub(super) fn sketch_moved(&mut self, at: Vec2) {
+        if self.sketch.sketcher.is_up() {
+            self.sketch.sketcher.moved(at, self.shift);
+        }
+    }
+
+    /// The left button up after a press of the cut or Part's Line. `origin`
+    /// is where it went down, for a release no move came before.
+    pub(super) fn sketch_released(&mut self, origin: Vec2, what: CutDrag) {
+        let at = self.cursor.unwrap_or(origin);
+        // A sketch whose tool a key put down during the drag is applied at
+        // once: the release does what the press began, and nothing would be
+        // left to apply it with.
+        let edit = self.sketch_edit(what) && self.sketch_fits(what);
+        let closes = offer(what).closed;
+        let now = self.sketch_now();
+        let event = self.sketch.sketcher.release(at, now, self.shift, edit, closes, CLICK_SLOP_PX);
+        self.sketch_event(event, what);
+    }
+
+    /// Enter: a Polyline or Curve ended open, or the sketch up applied.
+    pub(super) fn sketch_entered(&mut self) {
+        let Some(what) = self.sketch.purpose else {
+            return;
+        };
+        let edit = self.sketch_edit(what) && self.sketch_fits(what);
+        let event = self.sketch.sketcher.enter(edit, CLICK_SLOP_PX);
+        self.sketch_event(event, what);
+    }
+
+    /// Backspace: the last point placed taken back, or the knot under the
+    /// pointer taken out.
+    pub(super) fn sketch_backspaced(&mut self) {
+        let Some(what) = self.sketch.purpose else {
+            return;
+        };
+        let event = self.sketch.sketcher.backspace();
+        self.sketch_event(event, what);
+    }
+
+    /// Escape with a sketch drawn or up: it goes, and the tool stays in
+    /// hand. `false` when there was none, for Escape to go on to the next
+    /// thing it puts away.
+    pub(super) fn sketch_escaped(&mut self) -> bool {
+        // `Event::PutDown`, with nothing drawn, is Escape's next arm's to
+        // carry out, in `update`.
+        if self.sketch.sketcher.escape() != Event::Dropped {
+            return false;
+        }
+        let what = self.sketch.purpose.take().unwrap_or(CutDrag::Carve);
+        if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_))) {
+            self.drag = None;
+        }
+        self.status = match what {
+            CutDrag::Line => "cancelled the line".to_string(),
+            CutDrag::Carve | CutDrag::Ring => "cancelled the cut".to_string(),
+        };
+        true
+    }
+
+    /// Whatever is drawn, gone, and nothing done with it.
+    pub(super) fn drop_the_sketch(&mut self) {
+        self.sketch.sketcher.drop_it();
+        self.sketch.purpose = None;
+    }
+
+    /// After every message: a sketch whose tool is no longer in hand goes,
+    /// unless its button is still down, for the release does what the
+    /// press began. And Flip is off once the cut is put down.
+    pub(super) fn sketch_follows_the_tool(&mut self) {
+        if self.tool != Tool::Cut {
+            self.sketch.flip = false;
+        }
+        let Some(what) = self.sketch.purpose else {
+            return;
+        };
+        if !self.sketch.sketcher.is_up() {
+            self.sketch.purpose = None;
+            return;
+        }
+        let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_)));
+        if !held && !self.sketch_fits(what) {
+            self.drop_the_sketch();
+        }
+    }
+
+    /// What came of an event of the sketch.
+    fn sketch_event(&mut self, event: Event, what: CutDrag) {
+        match event {
+            Event::Nothing | Event::Changed | Event::PutDown => {}
+            Event::Apply(sketch) => {
+                self.sketch.purpose = None;
+                self.apply_sketch(sketch, what);
+            }
+            Event::Refused => {
+                self.sketch.purpose = None;
+                self.status = match what {
+                    CutDrag::Line => "part cancelled: draw a line across the body".to_string(),
+                    CutDrag::Carve | CutDrag::Ring => {
+                        let verb = if self.control { "mask" } else { "cut" };
+                        format!("{verb} cancelled: draw a line across the model")
+                    }
+                };
+            }
+            Event::Dropped => {
+                self.sketch.purpose = None;
+            }
+        }
+    }
+
+    /// A control of the bar.
+    pub(super) fn sketch_changed(&mut self, message: SketchMessage) {
+        let before = self.sketch.settings;
+        match message {
+            SketchMessage::Shape(shape) => {
+                self.sketch.settings.cut_shape = shape;
+                // What was being drawn was drawn as the other shape.
+                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_)));
+                if self.sketch.purpose == Some(CutDrag::Carve) && !held && shape != before.cut_shape
+                {
+                    self.drop_the_sketch();
+                }
+            }
+            SketchMessage::Edit(on) => self.sketch.settings.cut_edit = on,
+            SketchMessage::Flip(on) => self.sketch.flip = on,
+            SketchMessage::Through(on) => self.sketch.settings.cut_through = on,
+            SketchMessage::PartEdit(on) => self.sketch.settings.part_edit = on,
+            SketchMessage::Apply => {
+                if let Some(what) = self.sketch.purpose {
+                    let event = self.sketch.sketcher.apply(CLICK_SLOP_PX);
+                    self.sketch_event(event, what);
+                }
+            }
+            SketchMessage::Drop => {
+                self.sketch_escaped();
+            }
+        }
+        if self.sketch.settings != before
+            && let Err(why) = self.sketch.settings.keep()
+        {
+            self.status = format!("sketch settings until the application closes: {why}");
+        }
+    }
+
+    /// The camera's frame, or nothing for a camera with no direction.
+    pub(super) fn view_axes(&self) -> Option<ViewAxes> {
+        let eye = self.camera.eye();
+        let forward = (self.camera.target - eye).try_normalize()?;
+        Some(ViewAxes { eye, right: self.camera.right(), up: self.camera.up(), forward })
+    }
+
+    /// Where the ray through `pixel` is on the picture plane. See
+    /// [`PictureMap`].
+    fn picture_of(&self, axes: &ViewAxes, pixel: Vec2) -> Option<Vec2> {
+        let (_, ray) = self.ray_through(pixel);
+        let depth = ray.dot(axes.forward);
+        (depth > 1.0e-6).then(|| Vec2::new(ray.dot(axes.right), ray.dot(axes.up)) / depth)
+    }
+
+    /// The map from pixels to the picture plane, for the view as it is.
+    pub(super) fn picture_map(&self, axes: &ViewAxes) -> Option<PictureMap> {
+        let centre = self.viewport_size * 0.5;
+        let step = 100.0;
+        let at_centre = self.picture_of(axes, centre)?;
+        let across = (self.picture_of(axes, centre + Vec2::X * step)? - at_centre) / step;
+        let down = (self.picture_of(axes, centre + Vec2::Y * step)? - at_centre) / step;
+        Some(PictureMap { centre, at_centre, across, down })
+    }
+
+    /// Where the ray through `pixel` meets the plane facing the camera
+    /// `depth` in front of the eye.
+    pub(super) fn onto_facing_plane(
+        &self,
+        axes: &ViewAxes,
+        pixel: Vec2,
+        depth: f32,
+    ) -> Option<Vec3> {
+        let (origin, ray) = self.ray_through(pixel);
+        let along = ray.dot(axes.forward);
+        if along.abs() < 1.0e-6 {
+            return None;
+        }
+        let plane = axes.eye + axes.forward * depth;
+        Some(origin + ray * ((plane - origin).dot(axes.forward) / along))
+    }
+
+    /// What the layer draws now, or nothing.
+    pub(super) fn sketch_drawing(&self) -> Option<SketchDrawing> {
+        let picture = self.sketch.sketcher.picture()?;
+        let line = picture.sketch.line();
+        let closed = picture.sketch.closed;
+        let carving = self.sketch.purpose != Some(CutDrag::Line);
+        let region =
+            if carving { self.sketch_region(&line, closed, self.sketch.flip) } else { Vec::new() };
+        let twins = self.sketch_twins(&line, closed);
+        Some(SketchDrawing {
+            region,
+            line,
+            closed,
+            knots: if picture.knots {
+                picture.sketch.knots.iter().map(|knot| knot.at).collect()
+            } else {
+                Vec::new()
+            },
+            lit_first: picture.lit_first,
+            twins,
+        })
+    }
+
+    /// What a line takes, as outlines filled by the even-odd rule: a closed
+    /// line its inside, or with `flip` everything round it; an open one its
+    /// [`Hani::open_region`], the very region the cut takes.
+    fn sketch_region(&self, line: &[Vec2], closed: bool, flip: bool) -> Vec<Vec<Vec2>> {
+        if line.len() < 2 {
+            return Vec::new();
+        }
+        let size = self.viewport_size;
+        if closed && flip {
+            let far = size.length() * SHADE_REACH;
+            let around = vec![
+                Vec2::new(-far, -far),
+                Vec2::new(size.x + far, -far),
+                Vec2::new(size.x + far, size.y + far),
+                Vec2::new(-far, size.y + far),
+            ];
+            vec![around, line.to_vec()]
+        } else if closed {
+            vec![line.to_vec()]
+        } else {
+            self.open_region(line, flip).into_iter().collect()
+        }
+    }
+
+    /// The layer over the viewport, while a sketch is drawn or up.
+    pub(super) fn sketch_layer(&self) -> Option<Element<'_, Message>> {
+        let drawing = self.sketch_drawing()?;
+        Some(canvas(SketchLayer(drawing)).width(Length::Fill).height(Length::Fill).into())
+    }
+
+    /// Whether the cut's Through can be pressed. Greyed for a Line, which
+    /// always goes through, and with Flip on, for the outside of a closed
+    /// shape always goes through: both can be live again with another
+    /// shape or Flip off, so the toggle is greyed and not hidden.
+    pub(super) fn through_is_live(&self) -> bool {
+        self.sketch.settings.cut_shape != Shape::Line && !self.sketch.flip
+    }
+
+    /// The cut's controls on the bar, or Part's Line's, or nothing.
+    pub(super) fn sketch_bar(&self) -> Vec<Element<'_, Message>> {
+        let switch = |label: &'static str, on: bool, message: Message, says: &'static str| {
+            crate::ui::tip(
+                button(text(label).size(theme::LABEL_SIZE))
+                    .padding(theme::PAD_CHOICE)
+                    .style(theme::tool_toggle(on).0)
+                    .on_press(message),
+                says,
+            )
+        };
+        let settings = self.sketch.settings;
+        let mut controls: Vec<Element<'_, Message>> = Vec::new();
+        let what = match self.tool {
+            Tool::Cut => CutDrag::Carve,
+            Tool::Part if !self.rings() => CutDrag::Line,
+            _ => return controls,
+        };
+        if what == CutDrag::Carve {
+            controls.push(
+                container(crate::ui::segmented_tips(
+                    Shape::ALL.map(|shape| (shape, shape.name(), shape_tip(shape))),
+                    settings.cut_shape,
+                    |shape| Message::Sketch(SketchMessage::Shape(shape)),
+                ))
+                .width(Length::Fixed(STRIP_WIDTH))
+                .into(),
+            );
+            controls.push(switch(
+                "Edit",
+                settings.cut_edit,
+                Message::Sketch(SketchMessage::Edit(!settings.cut_edit)),
+                "Keep the finished line up to move its points before it cuts",
+            ));
+            let flip = self.sketch.flip;
+            controls.push(switch(
+                "Flip",
+                flip,
+                Message::Sketch(SketchMessage::Flip(!flip)),
+                "Take the other side of the line",
+            ));
+            let live = self.through_is_live();
+            controls.push(crate::ui::tip(
+                button(text("Through").size(theme::LABEL_SIZE))
+                    .padding(theme::PAD_CHOICE)
+                    .style(match (settings.cut_through, live) {
+                        (true, false) => theme::tool_button_lit_greyed,
+                        (on, _) => theme::tool_toggle(on).0,
+                    })
+                    .on_press_maybe(
+                        live.then_some(Message::Sketch(SketchMessage::Through(
+                            !settings.cut_through,
+                        ))),
+                    ),
+                "A closed shape cuts all the way through, not only to behind what it circles",
+            ));
+        } else {
+            controls.push(switch(
+                "Edit",
+                settings.part_edit,
+                Message::Sketch(SketchMessage::PartEdit(!settings.part_edit)),
+                "Keep the line up to move its ends before the body is parted",
+            ));
+        }
+        if self.sketch.sketcher.editing() && self.sketch.purpose == Some(what) {
+            let (apply, apply_tip, drop_tip) = match what {
+                CutDrag::Line => (
+                    "Apply",
+                    "Part the body along the line (Enter)",
+                    "Put the line away without parting (Escape)",
+                ),
+                CutDrag::Carve | CutDrag::Ring => (
+                    "Apply",
+                    "Cut along the line (Enter)",
+                    "Put the line away without cutting (Escape)",
+                ),
+            };
+            controls.push(crate::ui::tip(
+                button(text(apply).size(theme::LABEL_SIZE))
+                    .padding(theme::PAD_CHOICE)
+                    .style(theme::tool_button_active)
+                    .on_press(Message::Sketch(SketchMessage::Apply)),
+                apply_tip,
+            ));
+            controls.push(crate::ui::tip(
+                crate::ui::button_secondary("Drop", Some(Message::Sketch(SketchMessage::Drop))),
+                drop_tip,
+            ));
+        }
+        controls
+    }
+}
+
+/// What a shape on the strip is, for its tip.
+fn shape_tip(shape: Shape) -> &'static str {
+    match shape {
+        Shape::Line => "A straight line from the press to the release; what is left of it goes",
+        Shape::Polyline => {
+            "A click for each corner; click the first to close it, double-click or Enter to end it"
+        }
+        Shape::Curve => {
+            "A smooth curve through a click for each point; click the first to close it, \
+             double-click or Enter to end it"
+        }
+        Shape::Freehand => "Drawn as the pointer goes; let go near the start to close it",
+    }
+}
+
+#[cfg(test)]
+mod tests;

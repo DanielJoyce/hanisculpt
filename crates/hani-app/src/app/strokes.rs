@@ -121,17 +121,16 @@ impl Hani {
         match (self.tool, self.smoothing()) {
             (Tool::Mask, true) => "MASK — BLUR".to_string(),
             (Tool::Mask, false) => "MASK".to_string(),
-            // Shape-aware, through the same live substitution the mask's BLUR
-            // uses: the tool card has to say what the gesture in progress is
-            // going to do, and "PLANE CUT" over a lasso is a lie about which
-            // material is about to go. Before a drag starts there is no shape
-            // yet and it says what an unqualified cut is.
+            // CUT, whatever is being drawn: the shape is chosen on the strip
+            // beside it before the drag, not read from the drag (issue 387,
+            // `app/sketching.rs`). It said PLANE CUT, CURVE CUT or LASSO CUT
+            // as the drag was read until then.
             // Part keeps both sides, by a ring or by a line: it says so, and
             // the bar beside it says which way (`app/part_tool.rs`). It said
             // PART, KEEP BOTH while Alt was held, and RING CUT for the ring,
             // until issue 270, piece 3c.
             (Tool::Part, _) => "PART".to_string(),
-            (Tool::Cut, _) => self.live_cut_shape().label().to_string(),
+            (Tool::Cut, _) => "CUT".to_string(),
             // Nothing in hand, Print's, has no name.
             (Tool::Look, _) => String::new(),
             (Tool::Transform, _) => "MOVE".to_string(),

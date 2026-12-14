@@ -182,6 +182,9 @@ impl Hani {
         // that went: Split on it was refused with "the ring does not go all
         // the way round" (the review of pull request 352, T1).
         self.drop_the_ring();
+        // A sketch up was drawn over the document that went. See
+        // `app/sketching.rs`.
+        self.drop_the_sketch();
     }
 }
 

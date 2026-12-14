@@ -65,16 +65,6 @@ impl Hani {
             _ => CutDrag::Carve,
         }
     }
-
-    /// Whether the line of the cut or of Part is being drawn: its preview
-    /// is drawn while it is, whatever key has changed the tool since its
-    /// press, for the release still does what the press began.
-    pub(super) fn drawing_a_cut(&self) -> bool {
-        matches!(
-            self.drag.map(|drag| drag.kind),
-            Some(super::DragKind::Cutting(CutDrag::Carve | CutDrag::Line))
-        ) || matches!(self.tool, Tool::Cut | Tool::Part)
-    }
 }
 
 impl Hani {

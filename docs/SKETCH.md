@@ -119,7 +119,7 @@ Chosen on the bar over the viewport, a segmented control, kept for each tool.
 | **Line** | press, drag, release. A rubber band from the press to the pointer. With Shift held the angle is held to steps of 15 degrees | two corners |
 | **Polyline** | a click for each point; the next segment follows the pointer. A click on the first point closes it. A double click, or Enter, ends it open | corners |
 | **Curve** | as Polyline | smooth |
-| **Freehand** | press, drag, release. Released within 28 px of where it began, it is closed, and the first point lights while the pointer is in reach of it | smooth, fitted: the path thinned by Douglas-Peucker at 3 px |
+| **Freehand** | press, drag, release. Released within 28 px of where it began, it is closed, and the first point lights while the pointer is in reach of it | smooth, fitted: the path thinned by Douglas-Peucker at 3 px, and the two knots of any span whose curve strays more than 6 px from the stretch of path it stands for made corners, which makes that span straight |
 
 In Polyline and Curve a press that is dragged sets its point where the button
 comes up, so a point can be placed with care. Backspace takes the last point
@@ -127,7 +127,8 @@ back. Escape drops what is being drawn, and with nothing drawn puts the tool
 down. A pen and a finger are the left button, as everywhere else.
 
 Nothing is read from how the hand moved. A Line is straight however it got
-there, and a Freehand line is what was drawn however straight it is.
+there, and a Freehand line is what was drawn however straight it is: no
+point of it is more than 6 px (twice the fit's 3 px) from the path drawn.
 
 ### 4.3 Editing, when it is asked for
 
@@ -152,17 +153,22 @@ Xvfb no key arrives, and a tablet has none.
 
 ### 4.4 What it means, for a tool that takes a region
 
-An **open** sketch divides the view. It is carried on past each end along the
-way it was going there, out of the view, and what lies to the **left of the
-direction it was drawn** is the side taken: the rule the straight cut has
-always had, now the only rule. A **closed** sketch takes its inside.
+An **open** sketch divides the view by the **straight line through its two
+ends**, with what was drawn between them. It is carried on along that
+straight line past each end, out of the view, and what lies to the **left of
+the direction from its first point to its last** is the side taken: the rule
+the straight cut has always had, now the only rule. No direction is read from
+the stroke itself, so a hook at the release moves the side by no more than it
+moves the last point. A **closed** sketch takes its inside.
 **Flip**, on the bar (and a key), takes the other side or the outside
 instead. It goes back to off when the tool is put down, and is not kept: a
 cut that comes up flipped from last week is a trap.
 
 The side taken is shaded from the moment there are two points, and what is
-shaded is the flattened region itself, so a sketch that crosses its own
-carried-on end shows what that does before anything is cut. Inside is by the
+shaded is the region the cut takes, the same one, built once
+(`Hani::open_region`), so a sketch that crosses itself or the straight line
+through its ends shows what that does before anything is cut: it takes
+alternate regions. Inside is by the
 even-odd rule, as the revolve's outline is.
 
 ### 4.5 Where it is drawn
@@ -171,7 +177,7 @@ One iced canvas layer over the viewport, pushed on the scene's stack where
 the revolve's layer is (`app/panel.rs`), with no `update` of its own: the
 viewport goes on publishing the pointer, and the sketch reads it in
 `on_pointer`. The line, the knots, the shaded side, the lit first point, and
-the mirror's twins faint. `cut_preview.rs`, which drew the cut into the GPU
+for each mirror a faint line where the twin's cut meets the surface. `cut_preview.rs`, which drew the cut into the GPU
 overlay at a depth in front of the model, goes: a drawing on the glass has no
 depth to get wrong, and the browser draws the overlay's lines without a depth
 bias (`docs/WEB.md`).
@@ -305,6 +311,98 @@ with a before (a 16-sided prism as planes) and an after (the same as a
 sweep, and a 64-point outline).
 
 ### K2. The sketch, and the cut on it (issue 387)
+
+**Built**, 2026-12-14: `crates/hani-app/src/sketch.rs` (the state machine,
+pure, with its property tests), `app/sketching.rs` (what `Hani` holds, the
+bar, the layer, `sketch.conf`) and `app/cutting.rs` (the cutters and the
+cut), rewritten. Where it went otherwise than written here:
+
+- A Line is one plane through the eye, made from the two rays; Flip negates
+  it. An open Polyline, Curve or Freehand line is a sweep projected from
+  the eye whose outline is in picture coordinates (a unit in front of the
+  eye): the line, carried on along the straight line through its ends past
+  each end and closed round the half of the picture on the left of the way
+  from its first point to its last (its right with Flip on). Carried `4E`,
+  where `E` is how far the scene reaches from the middle of the picture,
+  and never less than twice the distance from either end to a corner of the
+  view or a point of the line, past which the region in the view does not
+  change; never past 89.94 degrees off the axis. Far enough that the
+  closing is at least `2E` clear of anything that could be cut, near enough
+  that the outline stays within a few digits of single precision
+  (arithmetic, in `OPEN_REACH`'s comment). The layer shades that region and
+  the cut takes it, from one function (`Hani::open_region`).
+- Changed in review (round two): the first round carried each end on 16 px
+  along the way the stroke was going there, and took the side from that,
+  with the layer and the cutter each choosing a reach of their own. A U
+  whose arms leaned in by 1 to 3 degrees had its two tails cross, and the
+  shading and the cut took opposite sides; a degree of lean flipped the
+  side. The tails are now the straight line through the ends, which never
+  cross, and the region is built once.
+- Changed in review (round three): the twin through a mirror was the
+  sketch's shaded region mirrored on the glass, which is right only in a
+  view along the mirror plane: turned by 0.6 in yaw and 0.4 in pitch it
+  shaded 3100 points of the ball where the twin's cut took 502 (the
+  review's probe, on a 2 mm grid). A mirrored region
+  seen from one eye is not a region on the glass, so the twin is now a
+  faint line and no shading (`app/sketch_twin.rs`): up to 64 points spread along the line, each
+  cast to the first surface under it along the cut (from the eye for an
+  open line; along the view from the anchor for a closed one), mirrored
+  there, and brought back to the glass. A point with nothing under it is
+  not drawn. Its image lies on the mirrored cutter, which is where the
+  twin's cut meets the surface wherever the model is symmetric across the
+  plane, as a model sculpted under a mirror is. It is drawn over the model
+  even where that surface faces away from the eye.
+- Changed in review (round three): a Freehand line closes when it is
+  released with its ends within 28 px, whether or not the pointer left that
+  reach; the first round also asked that it had, and a circle of 12 px
+  drawn with its ends 2 px apart stayed open and took half the ball by its
+  2 px chord. Closed, it takes a small pit or is refused for its area. A
+  short straight stroke inside the reach encloses nothing and is refused.
+- What is shaded is what goes is said of an open line, where the layer
+  shades the very region the cut takes. A closed shape is exact where it is
+  anchored, on the surface it was drawn on, and off elsewhere as section
+  5.1 says.
+- A Freehand line is fitted within 6 px of the path drawn (twice `FIT_PX`):
+  a span whose curve strays further is made straight between its knots.
+  The review measured the first round's fit 41.9 px astray at a square
+  corner.
+- The loose pieces the review counted (44 after a U across the ball, 6
+  after a C) were looked for again: the U leaves none. The C leaves pieces
+  of 5, 1, 1, 1 and 1 voxels on the ball's far surface along the straight
+  line through its ends, and a Line drawn there, one plane, leaves the very
+  same, so they are the plane's where it grazes the surface, not the
+  sketch's. A U whose ends are past the ball leaves the ball's sides beyond
+  its arms (3461 and 1967 voxels) and six fragments of their rims: outside
+  the U and below the straight line through its ends, so the rule keeps
+  them, and nothing joins them to the body below the U.
+  `the_pieces_an_open_line_leaves_are_the_planes_or_the_rules` pins all
+  three.
+- Flip on a closed shape takes its outside, which always goes through:
+  Through is greyed while Flip is on, and for a Line, and not hidden. Flip
+  has no key: F is Frame. It is off each time the cut is taken up.
+- Only the cut's shape is kept, with its Edit and its Through, and Part's
+  Edit: Part's Line offers the Line alone, so it has no shape to keep.
+- Ctrl is read when the sketch is applied, not at the press.
+- A closed outline enclosing less than 4 square voxels at its anchor is
+  refused, in place of the old width in voxels; a sketch whose ends are
+  within the click's slop is refused, as a click was.
+- The cap's rays are an 8 by 8 grid over the outline's box, those inside it
+  cast, and up to 64 of the outline's points moved half a voxel inward,
+  across the line; the anchor reads up to 64 outline points.
+- The pixel-to-world helpers were not gathered into one: the sketch uses
+  its own (`onto_facing_plane`), and the six elsewhere are as they were.
+- A press, a move and a release while a sketch is up go to it whatever the
+  pointer is over in the view, and a right press or a second finger during
+  a drag is ignored. Undo leaves a sketch up. A sketch whose tool goes (a
+  key, the rail, another workspace or document) is dropped, unless its
+  button is still down: the release does what the press began.
+
+Not done: the rectangle and the ellipse; parting along a curve; the mask's
+shapes (K3); a sketch's knots cannot be moved by a key; the twin is a
+mirror of the drawn cut's surface, right only where the model is symmetric
+across the plane, not broken where the surface jumps in depth, and drawn
+whether or not the model hides it; it was not seen on a
+screen.
 
 `sketch.rs`, `app/sketching.rs`, the layer, the bar. The cut and Part's Line
 drawn with it: the cut offers all four shapes, Edit, Flip and Through; Part's

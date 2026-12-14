@@ -413,6 +413,21 @@ impl Hani {
             {
                 self.update(Message::WorkspaceBack)
             }
+            // Enter and Backspace: the sketch's, while one is drawn or up,
+            // and nobody's otherwise. Under a card they do nothing, as every
+            // shortcut does. See `app/sketching.rs`.
+            iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter)
+                if !self.modal_open() && self.sketch.sketcher.is_up() =>
+            {
+                self.sketch_entered();
+                Task::none()
+            }
+            iced::keyboard::Key::Named(iced::keyboard::key::Named::Backspace)
+                if !self.modal_open() && self.sketch.sketcher.is_up() =>
+            {
+                self.sketch_backspaced();
+                Task::none()
+            }
             // Space: the tool's card at the pointer. See `app/at_pointer.rs`.
             iced::keyboard::Key::Named(iced::keyboard::key::Named::Space) => {
                 self.on_space(modifiers)
@@ -596,6 +611,17 @@ impl Hani {
                     return;
                 }
 
+                // A second button, or a second finger, while the sketch's
+                // button is down does nothing: it would take the drag, and
+                // the release of the first would then find nothing to finish.
+                // See `app/sketching.rs`.
+                if self.drag.is_some_and(|drag| {
+                    drag.button != button
+                        && matches!(drag.kind, DragKind::Cutting(CutDrag::Carve | CutDrag::Line))
+                }) {
+                    return;
+                }
+
                 let kind = match button {
                     // Left sculpts -- unless a hold-and-drag resize is in
                     // progress, in which case the pointer belongs to that
@@ -613,18 +639,16 @@ impl Hani {
                         // The mode was chosen deliberately and the next left
                         // drag is the line, not a stroke.
                         Tool::Cut | Tool::Part => {
-                            // The press is the first point of the path, and the
-                            // clear is what stops a cancelled gesture leaking
-                            // into the next one.
-                            self.cut_path.clear();
-                            self.cut_path.push(position);
                             // What the release does is settled here, by the
                             // tool in hand now, and not by whatever a key has
                             // put in hand by then. See `part_tool::CutDrag`.
                             let what = self.cut_drag();
-                            // Or the middle of a ring. See `app/ring_cut.rs`.
+                            // The middle of a ring (`app/ring_cut.rs`), or a
+                            // point of the sketch (`app/sketching.rs`).
                             if what == CutDrag::Ring {
                                 self.ring_pressed(position);
+                            } else {
+                                self.sketch_pressed(position, what);
                             }
                             DragKind::Cutting(what)
                         }
@@ -722,14 +746,11 @@ impl Hani {
                     match drag.kind {
                         DragKind::Cutting(CutDrag::Ring) => {
                             // The ring let go. See `app/ring_cut.rs`.
-                            self.cut_path.clear();
                             self.ring_released();
                         }
-                        // The drag already recorded where the button went
-                        // down, and what it was begun as.
-                        DragKind::Cutting(what) => {
-                            self.finish_cut(drag.origin, what == CutDrag::Line)
-                        }
+                        // The drag recorded what it was begun as. See
+                        // `app/sketching.rs`.
+                        DragKind::Cutting(what) => self.sketch_released(drag.origin, what),
                         _ => {}
                     }
                     // **The one place the field is rebuilt**, and it is the
@@ -771,6 +792,9 @@ impl Hani {
                 self.measure_hover(position);
                 // The revolve's line follows the pointer. See `app/revolve.rs`.
                 self.revolve_moved(position);
+                // And the sketch's, button down or up: a Polyline's next
+                // point, a knot held. See `app/sketching.rs`.
+                self.sketch_moved(position);
 
                 // A held sizing key owns the pointer whether or not a button
                 // is down, so this comes before the drag cases.
@@ -835,28 +859,13 @@ impl Hani {
                         self.camera.pan(delta, self.viewport_size.y);
                         self.publish_camera();
                     }
-                    // The cut accumulates its path here and redraws the
-                    // preview; the model is not touched until the button comes
-                    // up, so the shape can be adjusted freely and what is drawn
-                    // is what will go. A press that chose a body is over:
-                    // dragging must not turn it into a stroke on a body the
-                    // user has only just arrived at.
                     // A ring's radius. See `app/ring_cut.rs`.
                     Some(DragKind::Cutting(CutDrag::Ring)) => self.ring_moved(position),
-                    Some(DragKind::Cutting(_)) => {
-                        // Spaced rather than every event, so an identical
-                        // looking stroke reduces to the same shape whether it
-                        // was drawn quickly or slowly.
-                        if self
-                            .cut_path
-                            .last()
-                            .is_none_or(|last| last.distance(position) >= cut::CUT_PATH_SPACING_PX)
-                        {
-                            self.cut_path.push(position);
-                            self.refresh_overlay();
-                        }
-                    }
-                    Some(DragKind::Sizing)
+                    // The sketch followed the pointer above, before a size
+                    // being set could take the move. The model is not touched
+                    // until the sketch is applied.
+                    Some(DragKind::Cutting(_))
+                    | Some(DragKind::Sizing)
                     | Some(DragKind::Selecting)
                     | Some(DragKind::Refused)
                     | None => {}
