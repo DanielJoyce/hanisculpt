@@ -497,11 +497,7 @@ impl Hani {
     /// a line the user draws across what they can see, and a mask drawn the same
     /// way has to mean the same thing. One compound entry of N
     /// `Change::WholeMask`, so one ctrl+Z takes the whole gesture back.
-    pub(super) fn mask_cutter(
-        &mut self,
-        cutters: &[&[hani_core::ClipPlane]],
-        shape: cut::CutShape,
-    ) {
+    pub(super) fn mask_cutter(&mut self, cutters: &[hani_core::Cutter], shape: cut::CutShape) {
         let feather_mm = HALFSPACE_FEATHER_VOXELS * self.doc.voxel_size();
         let drawn = self.drawn_nodes();
         let bodies: Vec<NodeId> = self

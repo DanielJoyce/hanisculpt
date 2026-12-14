@@ -45,6 +45,7 @@ pub mod mask_stroke;
 pub mod merge;
 pub mod mesh;
 pub mod orientation;
+pub mod outline;
 pub mod overhang;
 pub mod paint;
 pub mod part;
@@ -71,6 +72,7 @@ pub mod shell;
 pub mod split;
 pub mod stroke;
 pub mod surface;
+pub mod sweep;
 #[cfg(test)]
 mod testing;
 pub mod transform;
@@ -113,6 +115,7 @@ pub use split::{
     SplitPlan,
 };
 pub use stroke::{MAX_STAMPS_PER_EVENT, Stroke};
+pub use sweep::{Cutter, Frame, Projection, Side, Sweep};
 pub use symmetry_frames::Radial;
 pub use transform::warps_made_on_this_thread;
 pub use undo::{

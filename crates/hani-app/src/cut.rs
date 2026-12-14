@@ -52,6 +52,10 @@
 //! once per seam, with the exported mesh perfectly correct and nothing to see.
 
 use glam::Vec2;
+use hani_core::outline::distance_to_segment;
+
+/// Moved to [`hani_core::outline`], where the sweep cutter reads it too.
+pub use hani_core::outline::simplify;
 
 /// Sides a cut hull may have, before the depth caps.
 ///
@@ -242,17 +246,6 @@ fn straightness(path: &[Vec2]) -> f32 {
     path.iter().map(|point| distance_to_segment(*point, first, last)).fold(0.0, f32::max)
 }
 
-/// Perpendicular distance from a point to a segment, clamped to its ends.
-fn distance_to_segment(point: Vec2, from: Vec2, to: Vec2) -> f32 {
-    let along = to - from;
-    let length_squared = along.length_squared();
-    if length_squared <= f32::EPSILON {
-        return point.distance(from);
-    }
-    let t = ((point - from).dot(along) / length_squared).clamp(0.0, 1.0);
-    point.distance(from + along * t)
-}
-
 /// Whether an open stroke turns sharply anywhere. See [`AIM_CORNER_DEGREES`].
 fn has_a_corner(path: &[Vec2]) -> bool {
     let limit = AIM_CORNER_DEGREES.to_radians().cos();
@@ -307,45 +300,6 @@ fn extended(path: &[Vec2], span: f32) -> Vec<Vec2> {
         points.push(last + away * reach);
     }
     points
-}
-
-/// Douglas-Peucker: drop every point that lies within `epsilon` of the line
-/// its neighbours already describe.
-///
-/// Iterative rather than recursive. A pointer path can carry thousands of
-/// points and the recursion depth of the textbook form is bounded only by the
-/// path length, which is a stack overflow driven by how long someone held the
-/// button down.
-pub fn simplify(path: &[Vec2], epsilon: f32) -> Vec<Vec2> {
-    if path.len() <= 2 {
-        return path.to_vec();
-    }
-    let mut keep = vec![false; path.len()];
-    keep[0] = true;
-    keep[path.len() - 1] = true;
-
-    let mut pending = vec![(0usize, path.len() - 1)];
-    while let Some((start, end)) = pending.pop() {
-        if end <= start + 1 {
-            continue;
-        }
-        let mut worst = 0.0;
-        let mut at = start;
-        for (index, point) in path.iter().enumerate().take(end).skip(start + 1) {
-            let distance = distance_to_segment(*point, path[start], path[end]);
-            if distance > worst {
-                worst = distance;
-                at = index;
-            }
-        }
-        if worst > epsilon {
-            keep[at] = true;
-            pending.push((start, at));
-            pending.push((at, end));
-        }
-    }
-
-    path.iter().zip(keep).filter_map(|(point, keep)| keep.then_some(*point)).collect()
 }
 
 /// Andrew's monotone chain convex hull.

@@ -27,6 +27,11 @@
 //! wholly on the cut side is dropped whatever it contained. That is the same
 //! shape `resample` uses, and for the same reason.
 //!
+//! The planes here are one kind of [`Cutter`]. The other is a
+//! [`crate::sweep::Sweep`], the sweep of an outline that need not be convex,
+//! which is classed and written the same way in `sweep.rs`, from a distance
+//! that is not a plane's. [`Document::clip_cutters`] takes either.
+//!
 //! # The mask cuts too
 //!
 //! A cut is direct manipulation -- a line drawn across what is on screen -- so
@@ -136,6 +141,7 @@ use crate::body::{Document, NodeId};
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
 use crate::brush::{Flip, Symmetry};
 use crate::mask::{MaskField, UNMASKED};
+use crate::sweep::Cutter;
 use crate::undo::{Change, Entry};
 use crate::volume::{Freedom, Volume};
 
@@ -202,32 +208,30 @@ impl ClipPlane {
 }
 
 impl Symmetry {
-    /// Every mirrored twin of a convex cutter about `centre`, never including
-    /// the cutter itself. Empty when no axis is on.
+    /// Every mirrored twin of a cutter about `centre`, never including the
+    /// cutter itself. Empty when no axis is on.
     ///
     /// **A cut honours the mirror the same way a stroke does.** A stroke with X
     /// on lands on both sides, so a cut with X on has to take both sides too;
     /// the report that prompted this was a user who cut one arm off and found
     /// the other still there, when every brush they had used that session had
-    /// gone to both. A cutter is a set of planes, and reflecting each plane
-    /// reflects the region they enclose, depth cap included -- so a bounded
-    /// lasso stays bounded on the other side.
+    /// gone to both. A convex cutter is a set of planes, and reflecting each
+    /// plane reflects the region they enclose, depth cap included -- so a
+    /// bounded lasso stays bounded on the other side. A sweep sends its frame
+    /// through the same flips, and a radial copy is a flip too.
     ///
     /// Allocates, unlike [`Symmetry::mirrors`], because a gesture produces one
     /// cutter and not thousands of stamps.
-    pub fn mirrored_cutters(self, planes: &[ClipPlane], centre: Vec3) -> Vec<Vec<ClipPlane>> {
+    pub fn mirrored_cutters(self, cutter: &Cutter, centre: Vec3) -> Vec<Cutter> {
         let mut flips = [Flip::IDENTITY; Self::MAX_MIRRORS];
         let count = self.flips(centre, &mut flips);
-        flips[..count]
-            .iter()
-            .map(|flip| planes.iter().map(|plane| plane.mirrored(*flip)).collect())
-            .collect()
+        flips[..count].iter().map(|flip| cutter.mirrored(*flip)).collect()
     }
 }
 
 /// What a plane does to one brick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Cut {
+pub(crate) enum Cut {
     /// Wholly behind the plane by at least the band: nothing changes.
     Keeps,
     /// Wholly past the plane by at least the band: the brick goes entirely.
@@ -627,7 +631,7 @@ fn write_cut_brick_plane_major(
 /// the blend would therefore change the last bit of voxels in bricks nothing was
 /// masking, in every model, on the first build that shipped masking.
 #[inline]
-fn cut_voxel(old: f32, cut: f32, free: f32) -> f32 {
+pub(crate) fn cut_voxel(old: f32, cut: f32, free: f32) -> f32 {
     let target = old.max(cut).clamp(INSIDE, OUTSIDE);
     let new = if free >= 1.0 { target } else { old + (target - old) * free };
     new.clamp(INSIDE, OUTSIDE)
@@ -946,11 +950,11 @@ impl Document {
     /// cheap to walk, and the arm would be a second place where "the mask can
     /// veto a whole-brick drop" has to be remembered.
     pub fn clip_convex(&mut self, planes: &[ClipPlane], visible: &[bool]) -> CutOutcome {
-        self.clip_cutters(&[planes], visible)
+        self.clip_cutters(&[Cutter::Planes(planes.to_vec())], visible)
     }
 
-    /// Cut every body that is DRAWN with several convex cutters at once, as one
-    /// gesture.
+    /// Cut every body that is DRAWN with several cutters at once, as one
+    /// gesture. A cutter is a convex set of planes or a [`crate::Sweep`].
     ///
     /// The region removed is the UNION of the cutters, which is what a mirrored
     /// cut is: the cutter the user drew and its reflection through each enabled
@@ -971,7 +975,7 @@ impl Document {
     /// back once. That is also why the brick count below is read off the
     /// recording rather than summed from the passes, which would count a brick
     /// on the mirror plane twice.
-    pub fn clip_cutters(&mut self, cutters: &[&[ClipPlane]], visible: &[bool]) -> CutOutcome {
+    pub fn clip_cutters(&mut self, cutters: &[Cutter], visible: &[bool]) -> CutOutcome {
         debug_assert_eq!(
             visible.len(),
             self.nodes().len(),
@@ -980,16 +984,12 @@ impl Document {
         // An empty cutter would remove nothing at the volume and would still
         // count as having reached every body; see `Volume::clip_convex` for
         // why it is refused rather than read as all of space.
-        let cutters: Vec<&[ClipPlane]> =
-            cutters.iter().copied().filter(|planes| !planes.is_empty()).collect();
+        let cutters: Vec<&Cutter> = cutters.iter().filter(|cutter| !cutter.is_empty()).collect();
 
         let band_mm = NARROW_BAND * self.voxel_size();
-        // Whether one cutter can reach a box at all. Wholly behind ANY ONE of
-        // its planes by at least the band: every brick in the box would
-        // classify as `Keeps`, so there is nothing to do.
-        let reaches = |planes: &[ClipPlane], centre: Vec3, half: Vec3| {
-            planes.iter().all(|plane| plane.range_over_box(centre, half).1 > -band_mm)
-        };
+        // Whether one cutter can reach a box at all: see `Cutter::reaches`.
+        let reaches =
+            |cutter: &Cutter, centre: Vec3, half: Vec3| cutter.reaches(centre, half, band_mm);
         // Resolved up front, so the loop below can take each body mutably in
         // turn without holding a borrow of the node list.
         let crossed: Vec<NodeId> = if cutters.is_empty() {
@@ -1008,7 +1008,7 @@ impl Document {
                     let half = (high - low) * 0.5;
                     // Any one cutter reaching the body is enough to walk it;
                     // the ones that do not are skipped again per body below.
-                    let reached = cutters.iter().any(|planes| reaches(planes, centre, half));
+                    let reached = cutters.iter().any(|cutter| reaches(cutter, centre, half));
                     reached.then_some(node.id)
                 })
                 .collect()
@@ -1031,16 +1031,16 @@ impl Document {
             };
             volume.begin_stroke();
             let mut spared_by_mask = 0;
-            for planes in &cutters {
+            for cutter in &cutters {
                 // The body gate again, per cutter: a twin that lies wholly on
                 // the far side of this body would walk its whole brick map to
                 // classify everything `Keeps`.
                 if let Some((low, high)) = bounds
-                    && !reaches(planes, (low + high) * 0.5, (high - low) * 0.5)
+                    && !reaches(cutter, (low + high) * 0.5, (high - low) * 0.5)
                 {
                     continue;
                 }
-                spared_by_mask += volume.clip_convex(planes).spared_by_mask;
+                spared_by_mask += volume.clip_cutter(cutter).spared_by_mask;
             }
             let edit = volume.end_stroke();
             // Counted whatever else happened in this body: a cut that removed
@@ -1350,12 +1350,13 @@ mod across_the_document {
         // Everything past x = 10 goes; with X on, everything before x = -10
         // goes too.
         let planes = vec![ClipPlane::new(Vec3::new(10.0, 0.0, 0.0), Vec3::X).unwrap()];
-        let twins = Symmetry::X.mirrored_cutters(&planes, Vec3::ZERO);
+        let cutter = Cutter::Planes(planes);
+        let twins = Symmetry::X.mirrored_cutters(&cutter, Vec3::ZERO);
         assert_eq!(twins.len(), 1, "X alone has one twin");
-        assert_eq!(twins[0][0].point, Vec3::new(-10.0, 0.0, 0.0));
-        assert_eq!(twins[0][0].normal, -Vec3::X);
-        let cutters: Vec<&[ClipPlane]> =
-            std::iter::once(planes.as_slice()).chain(twins.iter().map(Vec::as_slice)).collect();
+        let Cutter::Planes(twin) = &twins[0] else { panic!("planes mirror to planes") };
+        assert_eq!(twin[0].point, Vec3::new(-10.0, 0.0, 0.0));
+        assert_eq!(twin[0].normal, -Vec3::X);
+        let cutters: Vec<Cutter> = std::iter::once(cutter).chain(twins).collect();
 
         let visible = shown(&doc);
         let outcome = doc.clip_cutters(&cutters, &visible);
@@ -1387,14 +1388,14 @@ mod across_the_document {
         // The same half-space twice: every brick the first pass changes, the
         // second pass crosses again and changes nothing more.
         let plane = ClipPlane::new(Vec3::ZERO, Vec3::X).unwrap();
-        let once = std::slice::from_ref(&plane);
+        let once = Cutter::Planes(vec![plane]);
 
         let mut single = ball();
         let visible = shown(&single);
-        let alone = single.clip_cutters(&[once], &visible);
+        let alone = single.clip_cutters(std::slice::from_ref(&once), &visible);
         let mut doubled = ball();
         let visible = shown(&doubled);
-        let twice = doubled.clip_cutters(&[once, once], &visible);
+        let twice = doubled.clip_cutters(&[once.clone(), once], &visible);
         assert!(alone.bricks > 0);
         assert_eq!(twice.bricks, alone.bricks, "a brick crossed twice was counted twice");
     }
@@ -1410,7 +1411,7 @@ mod across_the_document {
         let visible = shown(&through_planes);
         let a = through_planes.clip_convex(std::slice::from_ref(&plane), &visible);
         let visible = shown(&through_cutters);
-        let b = through_cutters.clip_cutters(&[std::slice::from_ref(&plane)], &visible);
+        let b = through_cutters.clip_cutters(&[Cutter::Planes(vec![plane])], &visible);
         assert_eq!(a.bricks, b.bricks);
         assert_eq!(a.bodies_cut, b.bodies_cut);
         assert_eq!(a.bodies_crossed, b.bodies_crossed);

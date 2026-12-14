@@ -1,7 +1,7 @@
 # The sketch: one way to draw in the viewport
 
-Status: designed 2026-12-14, issue 385. Nothing here is built yet; each stage
-below says so when it is. A figure in this document is arithmetic unless it
+Status: designed 2026-12-14, issue 385. Stage K1 is built (issue 386); the
+rest is not yet, and each stage below says so when it is. A figure in this document is arithmetic unless it
 says what measured it.
 
 ## 1. What was reported
@@ -278,6 +278,18 @@ through, which is the first fault of the report.
 One a pull request, in this order. Each ends with what is not done.
 
 ### K1. The sweep, in the core (issue 386)
+
+**Built**, 2026-12-14: `crates/hani-core/src/outline.rs` and
+`crates/hani-core/src/sweep.rs`, with `docs/PERFORMANCE.md` for what it
+costs. Where it went otherwise than written here: a crossed brick is written
+by the sweep's own fill, which measures a voxel only against the segments
+near its block of eight and writes the value to the bit, with `cut_voxel`
+as the plane cut does, not through `write_cut_brick`; and a swept brick is
+classed by how far its box reaches across the frame and along it, not by
+its half diagonal, which took in nearly three times the bricks the planes of
+the same prism do. A table of the distance, as the revolve has, was not
+built (it is not the value to the bit). Not done: open outlines (K2 closes
+them), and a brick that reaches the eye's plane tests every segment.
 
 `outline.rs`, `Sweep`, `Cutter`, and the cut, the mask and the mirror taking
 either. The revolve reads its outline through `outline.rs` and makes what it
