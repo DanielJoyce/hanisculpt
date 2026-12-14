@@ -29,9 +29,18 @@ fn square(origin: Vec3) -> Frame {
 /// A C: a square twenty-four across with a slot eight high cut into it from
 /// the right, two thirds of the way in.
 fn c_shape() -> Vec<Vec2> {
-    [(-12.0, -12.0), (12.0, -12.0), (12.0, -4.0), (-4.0, -4.0), (-4.0, 4.0), (12.0, 4.0), (12.0, 12.0), (-12.0, 12.0)]
-        .map(|(x, y)| Vec2::new(x, y))
-        .to_vec()
+    [
+        (-12.0, -12.0),
+        (12.0, -12.0),
+        (12.0, -4.0),
+        (-4.0, -4.0),
+        (-4.0, 4.0),
+        (12.0, 4.0),
+        (12.0, 12.0),
+        (-12.0, 12.0),
+    ]
+    .map(|(x, y)| Vec2::new(x, y))
+    .to_vec()
 }
 
 /// A closed wavy outline of `count` points round the origin.
@@ -154,7 +163,9 @@ fn agrees(sweep: &Sweep, at: Vec3, tolerance: f64) -> Result<(), String> {
     {
         return Ok(());
     }
-    Err(format!("at {at}: the sweep says {got}, brute force {want} (distance {distance}, inside {inside})"))
+    Err(format!(
+        "at {at}: the sweep says {got}, brute force {want} (distance {distance}, inside {inside})"
+    ))
 }
 
 // ---------------------------------------------------------------- strategies
@@ -184,7 +195,8 @@ fn projections() -> impl Strategy<Value = Projection> {
 
 fn points(around: f32, count: usize) -> impl Strategy<Value = Vec<Vec3>> {
     prop::collection::vec(
-        (-around..around, -around..around, -around..around).prop_map(|(x, y, z)| Vec3::new(x, y, z)),
+        (-around..around, -around..around, -around..around)
+            .prop_map(|(x, y, z)| Vec3::new(x, y, z)),
         count,
     )
 }
@@ -386,17 +398,25 @@ fn what_cuts_nothing_sensible_is_refused() {
     assert!(make(&triangle).is_some(), "the control");
     assert!(make(&[Vec2::ZERO, Vec2::X]).is_none(), "two points");
     assert!(make(&[Vec2::ZERO, Vec2::X, Vec2::X, Vec2::ZERO]).is_none(), "two points, repeated");
-    assert!(make(&[Vec2::ZERO, Vec2::X, Vec2::new(3.0, 0.0), Vec2::new(-2.0, 0.0)]).is_none(), "on one line");
+    assert!(
+        make(&[Vec2::ZERO, Vec2::X, Vec2::new(3.0, 0.0), Vec2::new(-2.0, 0.0)]).is_none(),
+        "on one line"
+    );
     assert!(make(&[Vec2::ZERO, Vec2::X, Vec2::new(f32::NAN, 1.0)]).is_none(), "not a number");
     assert!(
-        Sweep::new(&triangle, frame, Projection::Swept, Side::Inside, Some(f32::INFINITY)).is_none(),
+        Sweep::new(&triangle, frame, Projection::Swept, Side::Inside, Some(f32::INFINITY))
+            .is_none(),
         "a cap at infinity"
     );
     assert!(Frame::new(Vec3::ZERO, [Vec3::X, Vec3::X * 2.0, Vec3::Z]).is_none(), "two axes alike");
-    assert!(Frame::new(Vec3::ZERO, [Vec3::X, Vec3::Y, Vec3::X + Vec3::Y]).is_none(), "three in a plane");
+    assert!(
+        Frame::new(Vec3::ZERO, [Vec3::X, Vec3::Y, Vec3::X + Vec3::Y]).is_none(),
+        "three in a plane"
+    );
     // Repeats, the closing point and three in a line are kept as the outline
     // they mean.
-    let kept = make(&[Vec2::ZERO, Vec2::ZERO, Vec2::X, Vec2::new(2.0, 0.0), Vec2::Y, Vec2::ZERO]).unwrap();
+    let kept =
+        make(&[Vec2::ZERO, Vec2::ZERO, Vec2::X, Vec2::new(2.0, 0.0), Vec2::Y, Vec2::ZERO]).unwrap();
     assert_eq!(kept.outline(), &[Vec2::ZERO, Vec2::X, Vec2::new(2.0, 0.0), Vec2::Y]);
 }
 
@@ -411,9 +431,18 @@ fn the_value_from_the_eye_does_not_jump() {
         })
         .collect();
     for side in [Side::Inside, Side::Outside] {
-        let sweep = Sweep::new(&star, turned((0.3, -0.2, 0.9), Vec3::new(1.0, 2.0, 3.0)), Projection::FromEye, side, None).unwrap();
+        let sweep = Sweep::new(
+            &star,
+            turned((0.3, -0.2, 0.9), Vec3::new(1.0, 2.0, 3.0)),
+            Projection::FromEye,
+            side,
+            None,
+        )
+        .unwrap();
         let frame = sweep.frame();
-        let into = |p: Vec3| frame.origin + frame.axes[0] * p.x + frame.axes[1] * p.y + frame.axes[2] * p.z;
+        let into = |p: Vec3| {
+            frame.origin + frame.axes[0] * p.x + frame.axes[1] * p.y + frame.axes[2] * p.z
+        };
         for (from, to) in [
             (Vec3::new(-1.0, -0.2, -2.0), Vec3::new(1.0, 0.2, 2.0)),
             (Vec3::new(-0.5, 0.0, 1.0), Vec3::new(0.5, 0.0, 1.0)),
@@ -426,7 +455,10 @@ fn the_value_from_the_eye_does_not_jump() {
                 let at = into(from.lerp(to, step as f32 / steps as f32));
                 let value = sweep.value(at);
                 let moved = (to - from).length() / steps as f32;
-                assert!((value - last).abs() <= moved * 1.01 + 1e-5, "{side:?}: jumped from {last} to {value} at {at}");
+                assert!(
+                    (value - last).abs() <= moved * 1.01 + 1e-5,
+                    "{side:?}: jumped from {last} to {value} at {at}"
+                );
                 last = value;
             }
         }
@@ -467,13 +499,22 @@ fn a_thousand_points_fill_to_the_bit() {
             outline.push(point * 1.0001);
         }
     }
-    let swept = Sweep::new(&outline, turned((0.2, 0.5, -0.3), Vec3::new(1.0, -2.0, 0.5)), Projection::Swept, Side::Inside, Some(9.0)).unwrap();
+    let swept = Sweep::new(
+        &outline,
+        turned((0.2, 0.5, -0.3), Vec3::new(1.0, -2.0, 0.5)),
+        Projection::Swept,
+        Side::Inside,
+        Some(9.0),
+    )
+    .unwrap();
     for brick in [IVec3::new(-1, -1, -1), IVec3::new(0, -1, 0), IVec3::new(-1, 0, 0), IVec3::ZERO] {
         fill_is_value(&swept, brick * BRICK_DIM as i32, 0.5, 2.0).unwrap();
     }
     let small: Vec<Vec2> = outline.iter().map(|point| *point * 0.03).collect();
     let eye = Vec3::new(3.0, 2.0, 1.0);
-    let from_eye = Sweep::new(&small, turned((0.1, -0.4, 0.2), eye), Projection::FromEye, Side::Outside, None).unwrap();
+    let from_eye =
+        Sweep::new(&small, turned((0.1, -0.4, 0.2), eye), Projection::FromEye, Side::Outside, None)
+            .unwrap();
     for brick in [IVec3::ZERO, IVec3::new(-1, 0, 0), IVec3::new(0, 0, 1), IVec3::new(1, 1, 1)] {
         fill_is_value(&from_eye, brick * BRICK_DIM as i32, 0.25, 1.0).unwrap();
     }
@@ -506,11 +547,16 @@ fn assert_cut_is_the_value(before: &Volume, after: &Volume, sweep: &Sweep, what:
             for y in 0..BRICK_DIM {
                 for x in 0..BRICK_DIM {
                     let cell = coord.origin() + IVec3::new(x as i32, y as i32, z as i32);
-                    let free = freedom.uniform().unwrap_or_else(|| freedom.at(brick_index(x, y, z)));
+                    let free =
+                        freedom.uniform().unwrap_or_else(|| freedom.at(brick_index(x, y, z)));
                     let value = sweep.value(cell.as_vec3() * voxel_size) / voxel_size;
                     let want = cut_voxel(before.sample_voxel(cell), value, free);
                     let got = after.sample_voxel(cell);
-                    assert_eq!(got.to_bits(), want.to_bits(), "{what}: voxel {cell} is {got}, the cut of the value is {want}");
+                    assert_eq!(
+                        got.to_bits(),
+                        want.to_bits(),
+                        "{what}: voxel {cell} is {got}, the cut of the value is {want}"
+                    );
                 }
             }
         }
@@ -524,16 +570,39 @@ fn sweeps() -> Vec<(&'static str, Sweep)> {
     let star: Vec<Vec2> = wavy(40, 7.0);
     let picture: Vec<Vec2> = c_shape().iter().map(|point| *point * 0.03).collect();
     vec![
-        ("a C swept", Sweep::new(&c_shape(), tilted, Projection::Swept, Side::Inside, None).unwrap()),
-        ("a C swept, capped", Sweep::new(&c_shape(), tilted, Projection::Swept, Side::Inside, Some(4.0)).unwrap()),
-        ("outside a star swept", Sweep::new(&star, tilted, Projection::Swept, Side::Outside, None).unwrap()),
+        (
+            "a C swept",
+            Sweep::new(&c_shape(), tilted, Projection::Swept, Side::Inside, None).unwrap(),
+        ),
+        (
+            "a C swept, capped",
+            Sweep::new(&c_shape(), tilted, Projection::Swept, Side::Inside, Some(4.0)).unwrap(),
+        ),
+        (
+            "outside a star swept",
+            Sweep::new(&star, tilted, Projection::Swept, Side::Outside, None).unwrap(),
+        ),
         (
             "a C from an eye inside the body",
-            Sweep::new(&picture, turned((0.1, 0.2, 0.3), Vec3::new(2.0, 1.0, -3.0)), Projection::FromEye, Side::Inside, None).unwrap(),
+            Sweep::new(
+                &picture,
+                turned((0.1, 0.2, 0.3), Vec3::new(2.0, 1.0, -3.0)),
+                Projection::FromEye,
+                Side::Inside,
+                None,
+            )
+            .unwrap(),
         ),
         (
             "outside a star from an eye outside, capped",
-            Sweep::new(&wavy(40, 0.2), turned((0.0, 0.1, 0.0), Vec3::new(0.0, 0.0, -30.0)), Projection::FromEye, Side::Outside, Some(36.0)).unwrap(),
+            Sweep::new(
+                &wavy(40, 0.2),
+                turned((0.0, 0.1, 0.0), Vec3::new(0.0, 0.0, -30.0)),
+                Projection::FromEye,
+                Side::Outside,
+                Some(36.0),
+            )
+            .unwrap(),
         ),
     ]
 }
@@ -552,7 +621,8 @@ fn the_cut_is_the_value_at_every_voxel() {
 /// A C takes the C and leaves the gap, and what is beside it.
 #[test]
 fn a_c_takes_the_c_and_leaves_the_gap() {
-    let sweep = Sweep::new(&c_shape(), square(Vec3::ZERO), Projection::Swept, Side::Inside, None).unwrap();
+    let sweep =
+        Sweep::new(&c_shape(), square(Vec3::ZERO), Projection::Swept, Side::Inside, None).unwrap();
     let mut volume = ball(VOXEL, Vec3::ZERO, 20.0);
     assert!(volume.clip_sweep(&sweep).changed > 0);
     for (at, taken) in [
@@ -573,7 +643,9 @@ fn a_c_takes_the_c_and_leaves_the_gap() {
 /// goes below and stays above.
 #[test]
 fn a_far_cap_stops_the_sweep_there() {
-    let sweep = Sweep::new(&c_shape(), square(Vec3::ZERO), Projection::Swept, Side::Inside, Some(5.0)).unwrap();
+    let sweep =
+        Sweep::new(&c_shape(), square(Vec3::ZERO), Projection::Swept, Side::Inside, Some(5.0))
+            .unwrap();
     let mut volume = ball(VOXEL, Vec3::ZERO, 20.0);
     assert!(volume.clip_sweep(&sweep).changed > 0);
     assert!(volume.sample_world(Vec3::new(-8.0, 0.0, -10.0)) > 0.0, "short of the cap, kept");
@@ -581,7 +653,14 @@ fn a_far_cap_stops_the_sweep_there() {
     assert!(volume.sample_world(Vec3::new(-8.0, 0.0, 7.0)) < 0.0, "past the cap, taken");
     assert!(volume.sample_world(Vec3::new(-8.0, 0.0, 12.0)) < 0.0, "far past the cap, taken");
 
-    let eye = Sweep::new(&[Vec2::new(-0.3, -0.3), Vec2::new(0.3, -0.3), Vec2::new(0.3, 0.3), Vec2::new(-0.3, 0.3)], square(Vec3::new(0.0, 0.0, -30.0)), Projection::FromEye, Side::Inside, Some(32.0)).unwrap();
+    let eye = Sweep::new(
+        &[Vec2::new(-0.3, -0.3), Vec2::new(0.3, -0.3), Vec2::new(0.3, 0.3), Vec2::new(-0.3, 0.3)],
+        square(Vec3::new(0.0, 0.0, -30.0)),
+        Projection::FromEye,
+        Side::Inside,
+        Some(32.0),
+    )
+    .unwrap();
     let mut volume = ball(VOXEL, Vec3::ZERO, 20.0);
     assert!(volume.clip_sweep(&eye).changed > 0);
     assert!(volume.sample_world(Vec3::new(0.0, 0.0, -10.0)) > 0.0, "in the cone, short of the cap");
@@ -591,17 +670,24 @@ fn a_far_cap_stops_the_sweep_there() {
 /// An eye inside the body: the cone in front goes, nothing behind does.
 #[test]
 fn an_eye_inside_the_body_takes_only_what_is_in_front() {
-    let picture = [Vec2::new(-0.3, -0.3), Vec2::new(0.3, -0.3), Vec2::new(0.3, 0.3), Vec2::new(-0.3, 0.3)];
+    let picture =
+        [Vec2::new(-0.3, -0.3), Vec2::new(0.3, -0.3), Vec2::new(0.3, 0.3), Vec2::new(-0.3, 0.3)];
     for side in [Side::Inside, Side::Outside] {
-        let sweep = Sweep::new(&picture, square(Vec3::ZERO), Projection::FromEye, side, None).unwrap();
+        let sweep =
+            Sweep::new(&picture, square(Vec3::ZERO), Projection::FromEye, side, None).unwrap();
         let mut volume = ball(VOXEL, Vec3::ZERO, 20.0);
         assert!(volume.clip_sweep(&sweep).changed > 0);
         let in_cone = volume.sample_world(Vec3::new(0.0, 0.0, 10.0)) > 0.0;
         let beside = volume.sample_world(Vec3::new(10.0, 0.0, 5.0)) > 0.0;
         assert_eq!(in_cone, side == Side::Inside, "{side:?}: in the cone");
         assert_eq!(beside, side == Side::Outside, "{side:?}: beside the cone");
-        for behind in [Vec3::new(0.0, 0.0, -10.0), Vec3::new(10.0, 0.0, -5.0), Vec3::new(0.0, 0.0, -1.5)] {
-            assert!(volume.sample_world(behind) < 0.0, "{side:?}: {behind}, behind the eye, was taken");
+        for behind in
+            [Vec3::new(0.0, 0.0, -10.0), Vec3::new(10.0, 0.0, -5.0), Vec3::new(0.0, 0.0, -1.5)]
+        {
+            assert!(
+                volume.sample_world(behind) < 0.0,
+                "{side:?}: {behind}, behind the eye, was taken"
+            );
         }
     }
 }
@@ -617,8 +703,14 @@ const COLUMN: f32 = 12.0;
 #[test]
 fn an_outline_round_material_drops_whole_bricks_and_promotes_few() {
     let voxel = 0.25;
-    let outline = [Vec2::new(-COLUMN, -COLUMN), Vec2::new(COLUMN, -COLUMN), Vec2::new(COLUMN, COLUMN), Vec2::new(-COLUMN, COLUMN)];
-    let sweep = Sweep::new(&outline, square(Vec3::ZERO), Projection::Swept, Side::Inside, None).unwrap();
+    let outline = [
+        Vec2::new(-COLUMN, -COLUMN),
+        Vec2::new(COLUMN, -COLUMN),
+        Vec2::new(COLUMN, COLUMN),
+        Vec2::new(-COLUMN, COLUMN),
+    ];
+    let sweep =
+        Sweep::new(&outline, square(Vec3::ZERO), Projection::Swept, Side::Inside, None).unwrap();
     let before = ball(voxel, Vec3::ZERO, 20.0);
     let mut volume = ball(voxel, Vec3::ZERO, 20.0);
     let counts = volume.clip_sweep(&sweep);
@@ -634,12 +726,20 @@ fn an_outline_round_material_drops_whole_bricks_and_promotes_few() {
             near_the_wall += 1;
         }
     }
-    assert!(counts.crossed <= near_the_wall, "{} bricks made dense, {} within reach of the wall", counts.crossed, near_the_wall);
+    assert!(
+        counts.crossed <= near_the_wall,
+        "{} bricks made dense, {} within reach of the wall",
+        counts.crossed,
+        near_the_wall
+    );
     for coord in volume.brick_coords() {
         let centre = coord.origin().as_vec3() * voxel + half;
         let (distance, inside, depth) = brute(&sweep, centre);
         let value = brute_value(&sweep, distance, inside, depth);
-        assert!(value - (half.length() as f64) < band as f64, "a brick at {coord:?} is left wholly in the taken region");
+        assert!(
+            value - (half.length() as f64) < band as f64,
+            "a brick at {coord:?} is left wholly in the taken region"
+        );
     }
     assert_cut_is_the_value(&before, &volume, &sweep, "a column through a ball");
 
@@ -680,8 +780,13 @@ fn a_mirrored_sweep_cuts_the_mirrored_body() {
                     for y in 0..BRICK_DIM as i32 {
                         for x in 0..BRICK_DIM as i32 {
                             let cell = coord.origin() + IVec3::new(x, y, z);
-                            let (a, b) = (drawn.sample_voxel(cell), mirrored.sample_voxel(mirror(cell)));
-                            assert_eq!(a.to_bits(), b.to_bits(), "{what}, {when}: {cell} is {a}, its mirror {b}");
+                            let (a, b) =
+                                (drawn.sample_voxel(cell), mirrored.sample_voxel(mirror(cell)));
+                            assert_eq!(
+                                a.to_bits(),
+                                b.to_bits(),
+                                "{what}, {when}: {cell} is {a}, its mirror {b}"
+                            );
                         }
                     }
                 }
@@ -699,7 +804,10 @@ fn a_mirrored_sweep_cuts_the_mirrored_body() {
 /// each copy's value at a point's image is the sweep's at the point.
 #[test]
 fn radial_and_framed_copies_carry_the_sweep_round() {
-    let frame = SymmetryFrame { origin: Vec3::new(3.0, -1.0, 2.0), rotation: Quat::from_rotation_y(0.7) * Quat::from_rotation_x(0.3) };
+    let frame = SymmetryFrame {
+        origin: Vec3::new(3.0, -1.0, 2.0),
+        rotation: Quat::from_rotation_y(0.7) * Quat::from_rotation_x(0.3),
+    };
     let symmetries = [
         Symmetry::OFF.with_radial(5, MirrorAxis::Y),
         Symmetry::X.in_frame(frame),
@@ -717,7 +825,10 @@ fn radial_and_framed_copies_carry_the_sweep_round() {
                     let t = index as f32;
                     let at = Vec3::new((t * 0.71).sin(), (t * 0.37).cos(), (t * 0.13).sin()) * 18.0;
                     let (here, there) = (sweep.value(at), twin.value(flip.point(at)));
-                    assert!((here - there).abs() < 1e-3, "{what}, {symmetry:?}: {here} at {at}, {there} at its image");
+                    assert!(
+                        (here - there).abs() < 1e-3,
+                        "{what}, {symmetry:?}: {here} at {at}, {there} at its image"
+                    );
                 }
             }
         }
@@ -734,12 +845,18 @@ fn radial_and_framed_copies_carry_the_sweep_round() {
     .unwrap();
     let mut doc = Document::from_volume(ball(VOXEL, Vec3::ZERO, 20.0));
     let cutter = Cutter::Sweep(notch);
-    let mut cutters = Symmetry::OFF.with_radial(4, MirrorAxis::Y).mirrored_cutters(&cutter, Vec3::ZERO);
+    let mut cutters =
+        Symmetry::OFF.with_radial(4, MirrorAxis::Y).mirrored_cutters(&cutter, Vec3::ZERO);
     cutters.push(cutter);
     let visible = vec![true; doc.nodes().len()];
     assert!(doc.clip_cutters(&cutters, &visible).bricks > 0);
     let volume = doc.volume(doc.active()).unwrap();
-    for at in [Vec3::new(18.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 18.0), Vec3::new(-18.0, 0.0, 0.0), Vec3::new(0.0, 0.0, -18.0)] {
+    for at in [
+        Vec3::new(18.0, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, 18.0),
+        Vec3::new(-18.0, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, -18.0),
+    ] {
         assert!(volume.sample_world(at) > 0.0, "the notch did not reach {at}");
     }
     for at in [Vec3::new(0.0, 18.0, 0.0), Vec3::new(13.0, 0.0, 13.0), Vec3::new(14.0, 0.0, 0.0)] {
@@ -781,16 +898,26 @@ fn the_mask_through_a_sweep_is_the_feather_of_its_value() {
 #[test]
 fn a_mask_through_a_sweep_spares_exactly_what_it_protects() {
     let voxel = 0.25;
-    let outline = [Vec2::new(-COLUMN, -COLUMN), Vec2::new(COLUMN, -COLUMN), Vec2::new(COLUMN, COLUMN), Vec2::new(-COLUMN, COLUMN)];
-    let column = Sweep::new(&outline, square(Vec3::ZERO), Projection::Swept, Side::Inside, None).unwrap();
+    let outline = [
+        Vec2::new(-COLUMN, -COLUMN),
+        Vec2::new(COLUMN, -COLUMN),
+        Vec2::new(COLUMN, COLUMN),
+        Vec2::new(-COLUMN, COLUMN),
+    ];
+    let column =
+        Sweep::new(&outline, square(Vec3::ZERO), Projection::Swept, Side::Inside, None).unwrap();
     let mut unmasked = ball(voxel, Vec3::ZERO, 20.0);
-    assert!(unmasked.clip_sweep(&column).removed > 0, "the fixture has no brick the cut drops whole");
+    assert!(
+        unmasked.clip_sweep(&column).removed > 0,
+        "the fixture has no brick the cut drops whole"
+    );
 
     // The mask a smaller column draws, so that some of what the cut drops is
     // covered and some is not. It spans -2 to 10 on X and Y, which holds the
     // brick from 0 to 8 whole with the feather to spare.
     let small: Vec<Vec2> = outline.iter().map(|point| *point * 0.5 + Vec2::new(4.0, 4.0)).collect();
-    let masking = Sweep::new(&small, square(Vec3::ZERO), Projection::Swept, Side::Inside, None).unwrap();
+    let masking =
+        Sweep::new(&small, square(Vec3::ZERO), Projection::Swept, Side::Inside, None).unwrap();
     // As drawn, and collapsed to tiles as a merge leaves it: only a tile is
     // seen as wholly protected, and only a wholly protected brick is counted
     // as spared, on the plane path as on this one.
@@ -839,7 +966,11 @@ fn undo_restores_the_field_exactly() {
         let mut history = History::new(256 * 1024 * 1024);
         history.push(entry);
         assert!(matches!(history.undo(&mut doc, &visible), UndoOutcome::Applied(_)));
-        assert_same_field(doc.volume(id).unwrap(), &ball(VOXEL, Vec3::new(2.0, 0.0, 0.0), 14.0), what);
+        assert_same_field(
+            doc.volume(id).unwrap(),
+            &ball(VOXEL, Vec3::new(2.0, 0.0, 0.0), 14.0),
+            what,
+        );
     }
 }
 
@@ -866,7 +997,8 @@ fn what_a_sweep_costs() {
                 Projection::Swept => (wavy(count, 9.0), Vec3::ZERO),
                 Projection::FromEye => (wavy(count, 0.3), Vec3::new(0.0, 0.0, -30.0)),
             };
-            let sweep = Sweep::new(&outline, square(origin), projection, Side::Inside, None).unwrap();
+            let sweep =
+                Sweep::new(&outline, square(origin), projection, Side::Inside, None).unwrap();
             let mut values = Box::new([0.0; VOXELS]);
             let mut work = Workspace::default();
             let mut fill = f64::INFINITY;
@@ -880,7 +1012,11 @@ fn what_a_sweep_costs() {
                 let started = Instant::now();
                 for origin in &bricks {
                     for (slot, value) in values.iter_mut().enumerate() {
-                        let (x, y, z) = (slot % BRICK_DIM, slot / BRICK_DIM % BRICK_DIM, slot / (BRICK_DIM * BRICK_DIM));
+                        let (x, y, z) = (
+                            slot % BRICK_DIM,
+                            slot / BRICK_DIM % BRICK_DIM,
+                            slot / (BRICK_DIM * BRICK_DIM),
+                        );
                         let cell = *origin + IVec3::new(x as i32, y as i32, z as i32);
                         *value = sweep.value_within(cell.as_vec3() * voxel, reach);
                     }

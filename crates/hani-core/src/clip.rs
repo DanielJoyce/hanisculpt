@@ -988,7 +988,8 @@ impl Document {
 
         let band_mm = NARROW_BAND * self.voxel_size();
         // Whether one cutter can reach a box at all: see `Cutter::reaches`.
-        let reaches = |cutter: &Cutter, centre: Vec3, half: Vec3| cutter.reaches(centre, half, band_mm);
+        let reaches =
+            |cutter: &Cutter, centre: Vec3, half: Vec3| cutter.reaches(centre, half, band_mm);
         // Resolved up front, so the loop below can take each body mutably in
         // turn without holding a borrow of the node list.
         let crossed: Vec<NodeId> = if cutters.is_empty() {

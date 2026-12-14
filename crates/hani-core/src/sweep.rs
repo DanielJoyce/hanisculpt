@@ -137,10 +137,8 @@ impl Frame {
         };
         let first = axes[0].try_normalize()?;
         let second = kept(axes[1] - first * axes[1].dot(first), axes[1])?;
-        let third = kept(
-            axes[2] - first * axes[2].dot(first) - second * axes[2].dot(second),
-            axes[2],
-        )?;
+        let third =
+            kept(axes[2] - first * axes[2].dot(first) - second * axes[2].dot(second), axes[2])?;
         Some(Frame { origin, axes: [first, second, third] })
     }
 
@@ -366,7 +364,9 @@ impl Sweep {
             Projection::Swept => {
                 let q = p.truncate();
                 edges(&self.outline)
-                    .fold(f32::INFINITY, |least, (a, b)| least.min(segment_distance_squared(q, a, b)))
+                    .fold(f32::INFINITY, |least, (a, b)| {
+                        least.min(segment_distance_squared(q, a, b))
+                    })
                     .sqrt()
             }
             Projection::FromEye => {
@@ -463,7 +463,9 @@ impl Sweep {
                 let p = self.frame.local(centre);
                 let q = p.truncate();
                 let nearest = edges(&self.outline)
-                    .fold(f32::INFINITY, |least, (a, b)| least.min(segment_distance_squared(q, a, b)))
+                    .fold(f32::INFINITY, |least, (a, b)| {
+                        least.min(segment_distance_squared(q, a, b))
+                    })
                     .sqrt();
                 let shape = self.shape(nearest, contains(&self.outline, q), p.z);
                 let across = self.across(half);
@@ -504,9 +506,10 @@ impl Sweep {
     /// the eye's plane, where its picture is not bounded.
     fn disc_of_box(&self, centre: Vec3, half: Vec3, voxel_size: f32) -> Option<Disc> {
         match self.projection {
-            Projection::Swept => {
-                Some(Disc { centre: self.frame.local(centre).truncate(), radius: self.across(half) })
-            }
+            Projection::Swept => Some(Disc {
+                centre: self.frame.local(centre).truncate(),
+                radius: self.across(half),
+            }),
             Projection::FromEye => {
                 // A box wholly in front of the eye has the hull of its
                 // corners' pictures for its picture.
@@ -551,8 +554,7 @@ impl Sweep {
         right.clear();
         // Far above any rounding of a picture or of the crossing's place,
         // which are some units in the seventh figure.
-        let margin =
-            1e-4 * (1.0 + disc.centre.abs().max_element() + disc.radius + self.extent);
+        let margin = 1e-4 * (1.0 + disc.centre.abs().max_element() + disc.radius + self.extent);
         for index in among {
             let (a, b) = self.edge(index);
             if segment_distance_squared(disc.centre, a, b).sqrt() <= disc.radius + margin {
@@ -615,12 +617,7 @@ impl Sweep {
         }
         let brick_disc = self.disc_of_box(centre, half, voxel_size);
         if let Some(disc) = &brick_disc {
-            self.split(
-                disc,
-                0..self.outline.len() as u32,
-                &mut work.candidates,
-                &mut work.right,
-            );
+            self.split(disc, 0..self.outline.len() as u32, &mut work.candidates, &mut work.right);
         }
 
         let block_half = Vec3::splat(0.5 * (BLOCK as f32 - 1.0) * voxel_size);
@@ -655,36 +652,39 @@ impl Sweep {
                             let local = first + offset;
                             let at = (origin + local).as_vec3() * voxel_size;
                             let depth = self.frame.local(at).z;
-                            out[brick_index(local.x as usize, local.y as usize, local.z as usize)] =
-                                self.combine(reach, inside, depth);
+                            out[brick_index(
+                                local.x as usize,
+                                local.y as usize,
+                                local.z as usize,
+                            )] = self.combine(reach, inside, depth);
                         }
                         continue;
                     }
 
-                    let block_split = match (&brick_disc, self.disc_of_box(block_centre, block_half, voxel_size)) {
-                        (Some(_), Some(disc)) => {
-                            self.split(
-                                &disc,
-                                work.candidates.iter().copied(),
-                                &mut work.block_candidates,
-                                &mut work.block_right,
-                            );
-                            Some((
-                                work.block_candidates.as_slice(),
-                                work.right.as_slice(),
-                                work.block_right.as_slice(),
-                            ))
-                        }
-                        _ => brick_split,
-                    };
+                    let block_split =
+                        match (&brick_disc, self.disc_of_box(block_centre, block_half, voxel_size))
+                        {
+                            (Some(_), Some(disc)) => {
+                                self.split(
+                                    &disc,
+                                    work.candidates.iter().copied(),
+                                    &mut work.block_candidates,
+                                    &mut work.block_right,
+                                );
+                                Some((
+                                    work.block_candidates.as_slice(),
+                                    work.right.as_slice(),
+                                    work.block_right.as_slice(),
+                                ))
+                            }
+                            _ => brick_split,
+                        };
                     for offset in voxels {
                         let local = first + offset;
                         let at = (origin + local).as_vec3() * voxel_size;
                         let p = self.frame.local(at);
-                        let nearest = work
-                            .block_near
-                            .iter()
-                            .fold(f32::INFINITY, |least, &index| {
+                        let nearest =
+                            work.block_near.iter().fold(f32::INFINITY, |least, &index| {
                                 least.min(self.edge_distance_squared_or_not(index, p))
                             });
                         let nearest = self.finish_distance(nearest);

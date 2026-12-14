@@ -2876,6 +2876,73 @@ the stamp won its forward half; the pass reads a voxel at a time; a stamp
 over empty space has a copy made for nothing; and the largest brush (80
 voxels) was not measured.
 
+### The sweep cutter (2026-12-14, issue 386)
+
+Not a change made for speed: a new cutter, stage K1 of
+[`SKETCH.md`](SKETCH.md), and what it costs beside the planes it stands
+next to. Nothing in the application uses it yet. On the i7-10850H and its
+12 threads, shared with other agents' builds; one run each.
+
+**The bench's cut rows** (`benches/budget.rs`, `cut baseline`, report
+only). The fixture's spur cut through by a prism; "sweep 16" is the same
+prism as "16-plane" given as the sweep of its outline, and 64 and 1000 are
+outlines of that size with a ripple of 15 in a hundred, so they reach
+further and cross more bricks. Load 1.95 before and 4.28 after the first
+run, 1.68 and 4.45 the second.
+
+| Row | Crossed bricks, first | clip, first | Crossed bricks, second | clip, second |
+|---|---|---|---|---|
+| 16-plane, through | 37 | 2.9 ms | 37 | 2.9 ms |
+| sweep 16, through | 105 | 22.4 ms | 37 | 10.3 ms |
+| sweep 64, through | 105 | 29.4 ms | 79 | 22.2 ms |
+| sweep 1000, through | 105 | 136.1 ms | 79 | 105.7 ms |
+| eye 64, through | 33 | 16.7 ms | 33 | 16.6 ms |
+
+The first run classed a swept brick by the half diagonal of its box, so a
+brick along the prism's axis that the planes leave whole was crossed. The
+second classes it by how far the box reaches across the frame and, for the
+cap, along it: the same 37 bricks as the planes. What is left is a crossed
+brick's fill: dividing the clip by the bricks crossed (arithmetic, so the
+classification's own time is in it), about 0.28 ms a brick for 16 or 64
+points against 0.08 for 16 planes, and 1.34 ms for 1000.
+
+**A brick filled** (`what_a_sweep_costs`, `sweep/tests.rs`, ignored, run
+by hand in release): sixteen bricks across a rippled outline 9 mm round at
+a voxel of 0.25 mm, swept, or 0.3 round 30 mm from the eye, the best of
+three, in milliseconds a brick. "Filled" is the fill the cut uses; "voxel
+by voxel" is every voxel measured against every segment, which is what a
+fill without the near lists would cost. Load 2.46 to 2.40 for the first
+run, 3.77 to 2.70 for the second (after the classification above).
+
+| Outline | Swept, filled | voxel by voxel | from the eye, filled | voxel by voxel |
+|---|---|---|---|---|
+| 16 points | 0.41 | 2.30 | 0.51 | 6.59 |
+| 64 | 0.61 | 6.42 | 1.14 | 26.33 |
+| 256 | 1.28 | 23.46 | 3.07 | 110.94 |
+| 1000 | 3.61 | 89.20 | 9.79 | 417.09 |
+
+The first run, before the swept near lists were cut to the reach across
+the frame: swept 0.46, 0.80, 1.50 and 4.41 filled, 2.43, 6.83, 23.61 and
+90.93 voxel by voxel; from the eye within a hundredth of these.
+
+A voxel measures the segments near its block of eight, so the cost does
+not follow the number of segments in the outline but how densely they run
+past the block: 1000 points on the same outline are about fifteen times as
+dense as 64, and cost about six times as much filled and fourteen times
+voxel by voxel. The ticket's sentence, "the cost per voxel does not grow
+with the number of segments", holds for segments added elsewhere in the
+outline, and not for an outline drawn more finely.
+
+Tried and dropped: a table of the distance on a grid of half a voxel, as
+the revolve has. It reads bilinearly, so it is not the value to the bit,
+and from the eye the outline's picture shrinks with depth, so no one grid
+step suits every depth.
+
+Not done, for a ticket: a sketch's outline thinned before it is cut
+(stage K2 thins a freehand path by Douglas-Peucker at 3 px, which bounds
+the density); "sweep 64" at 22 ms is past the 15 to 20 ms a feature may
+land at; a brick that reaches the eye's plane tests every segment.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine

@@ -19,8 +19,8 @@ use hani_core::colour::ColourField;
 use hani_core::{
     BRICK_DIM, BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, ClipCounts,
     ClipPlane, Cutter, Document, Entry, FalloffCurve, Frame, History, INSIDE, MaskField,
-    MeshScratch, NARROW_BAND, OUTSIDE, Pattern, PatternKind, Projection, Side, Stamp, Stroke, Sweep,
-    Symmetry, UndoOutcome, Volume,
+    MeshScratch, NARROW_BAND, OUTSIDE, Pattern, PatternKind, Projection, Side, Stamp, Stroke,
+    Sweep, Symmetry, UndoOutcome, Volume,
 };
 
 /// Total frame budget at 60 fps.
@@ -1054,9 +1054,9 @@ fn measure_the_cut(voxel_size: f32) {
         // what the caps are worth.
         ("16-plane, through", Cutter::Planes(prism_sides(spur, Vec3::X, radius * 0.2))),
         // The same prism as the sweep of its outline (issue 386), and then
-        // outlines of more points on the same scale. Report only: the sweep's
-        // cost per voxel is meant not to grow with the number of segments, and
-        // these rows are what says whether it does.
+        // outlines of more points on the same scale. Report only: a voxel
+        // measures the segments near its block, so these rows say what an
+        // outline drawn more densely costs.
         (
             "sweep 16, through",
             prism_sweep(spur, Vec3::X, &polygon(16, radius * 0.2, 0.0), Projection::Swept),
@@ -1073,7 +1073,12 @@ fn measure_the_cut(voxel_size: f32) {
         // the same prism where the cone meets the spur.
         (
             "eye 64, through",
-            prism_sweep(spur - Vec3::X * radius, Vec3::X, &polygon(64, 0.2, 0.15), Projection::FromEye),
+            prism_sweep(
+                spur - Vec3::X * radius,
+                Vec3::X,
+                &polygon(64, 0.2, 0.15),
+                Projection::FromEye,
+            ),
         ),
     ] {
         print_cut(label, &fastest_cut(fixture, &cutter, &mut meshes));

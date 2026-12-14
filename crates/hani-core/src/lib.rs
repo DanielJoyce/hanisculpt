@@ -94,7 +94,6 @@ pub use brush::{
     MoveStroke, Stamp, Symmetry, SymmetryFrame, lean_normal,
 };
 pub use clip::{ClipCounts, ClipPlane, CutOutcome};
-pub use sweep::{Cutter, Frame, Projection, Side, Sweep};
 pub use export::{ExportMesh, ExportedBody, MeshReport, document_verdict};
 pub use generate::{MAX_THICKNESS_VOXELS, MaskRecipe};
 pub use import::{ImportError, MESH_EXTENSIONS};
@@ -116,6 +115,7 @@ pub use split::{
     SplitPlan,
 };
 pub use stroke::{MAX_STAMPS_PER_EVENT, Stroke};
+pub use sweep::{Cutter, Frame, Projection, Side, Sweep};
 pub use symmetry_frames::Radial;
 pub use transform::warps_made_on_this_thread;
 pub use undo::{
