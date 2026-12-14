@@ -45,6 +45,7 @@ pub mod mask_stroke;
 pub mod merge;
 pub mod mesh;
 pub mod orientation;
+pub mod outline;
 pub mod overhang;
 pub mod paint;
 pub mod part;

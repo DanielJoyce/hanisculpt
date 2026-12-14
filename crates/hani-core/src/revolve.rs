@@ -19,7 +19,7 @@
 //! that crosses itself still gives a solid.
 //!
 //! The outline's distance is worked out once on a grid of half a voxel in
-//! `(r, h)` and read bilinearly per voxel, so the cost per voxel does not
+//! `(r, h)` (a [`crate::outline`] table) and read bilinearly per voxel, so the cost per voxel does not
 //! grow with the number of points drawn.
 //!
 //! # Not done
@@ -33,8 +33,12 @@ use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
+use crate::outline::Table;
 use crate::shell::{settled, voxel_of};
 use crate::volume::Volume;
+
+/// Moved to [`crate::outline`], where the sweep cutter reads it too.
+pub use crate::outline::thinned;
 
 /// A revolve: the axis, as a point on it and its direction, and the profile.
 #[derive(Debug, Clone, PartialEq)]
@@ -70,63 +74,6 @@ fn outline(profile: &[Vec2]) -> Vec<Vec2> {
     let folded: Vec<Vec2> = profile.iter().map(|p| Vec2::new(p.x.abs(), p.y)).collect();
     let mirrored = folded.iter().rev().map(|p| Vec2::new(-p.x, p.y));
     folded.iter().copied().chain(mirrored).collect()
-}
-
-/// Signed distance from `p` to a closed polygon, negative inside by the
-/// even-odd rule.
-fn polygon_distance(polygon: &[Vec2], p: Vec2) -> f32 {
-    let mut nearest = f32::INFINITY;
-    let mut inside = false;
-    let count = polygon.len();
-    for i in 0..count {
-        let a = polygon[i];
-        let b = polygon[(i + 1) % count];
-        let edge = b - a;
-        let to = p - a;
-        let along = (to.dot(edge) / edge.length_squared().max(1e-12)).clamp(0.0, 1.0);
-        nearest = nearest.min((to - edge * along).length_squared());
-        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
-            inside = !inside;
-        }
-    }
-    let distance = nearest.sqrt();
-    if inside { -distance } else { distance }
-}
-
-/// The outline's distance on a grid in `(r, h)`, millimetres.
-struct Table {
-    low: Vec2,
-    step: f32,
-    width: usize,
-    height: usize,
-    values: Vec<f32>,
-}
-
-impl Table {
-    fn new(polygon: &[Vec2], low: Vec2, high: Vec2, step: f32) -> Self {
-        let width = ((high.x - low.x) / step).ceil() as usize + 2;
-        let height = ((high.y - low.y) / step).ceil() as usize + 2;
-        let values = (0..width * height)
-            .into_par_iter()
-            .map(|index| {
-                let at = low + Vec2::new((index % width) as f32, (index / width) as f32) * step;
-                polygon_distance(polygon, at)
-            })
-            .collect();
-        Table { low, step, width, height, values }
-    }
-
-    fn at(&self, p: Vec2) -> f32 {
-        let grid = ((p - self.low) / self.step)
-            .clamp(Vec2::ZERO, Vec2::new((self.width - 2) as f32, (self.height - 2) as f32));
-        let base = grid.floor();
-        let frac = grid - base;
-        let (x, y) = (base.x as usize, base.y as usize);
-        let value = |dx: usize, dy: usize| self.values[(y + dy) * self.width + x + dx];
-        let bottom = value(0, 0) + (value(1, 0) - value(0, 0)) * frac.x;
-        let top = value(0, 1) + (value(1, 1) - value(0, 1)) * frac.x;
-        bottom + (top - bottom) * frac.y
-    }
 }
 
 /// The solid a revolve makes, at `voxel_size`, every brick marked dirty.
@@ -217,23 +164,10 @@ pub fn revolve(voxel_size: f32, how: &Revolve) -> Result<Volume, RevolveError> {
     Ok(volume)
 }
 
-/// `points` thinned so that no two in a row are nearer than `spacing`, the
-/// last one always kept.
-pub fn thinned(points: &[Vec2], spacing: f32) -> Vec<Vec2> {
-    let mut out: Vec<Vec2> = Vec::with_capacity(points.len());
-    for (index, point) in points.iter().enumerate() {
-        let last = index + 1 == points.len();
-        match out.last() {
-            Some(previous) if previous.distance(*point) < spacing && !last => {}
-            _ => out.push(*point),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::outline::signed_distance;
     use proptest::prelude::*;
 
     fn solid(volume: &Volume, at: Vec3) -> bool {
@@ -386,7 +320,7 @@ mod tests {
             let a = Vec2::new(profile[i].x.abs(), profile[i].y);
             let b = Vec2::new(profile[i + 1].x.abs(), profile[i + 1].y);
             let on = a + (b - a) * along;
-            prop_assert!(polygon_distance(&polygon, on).abs() < 1e-3);
+            prop_assert!(signed_distance(&polygon, on).abs() < 1e-3);
         }
 
         #[test]
