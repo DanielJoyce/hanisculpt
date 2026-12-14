@@ -72,6 +72,7 @@ pub mod shell;
 pub mod split;
 pub mod stroke;
 pub mod surface;
+pub mod sweep;
 #[cfg(test)]
 mod testing;
 pub mod transform;
@@ -93,6 +94,7 @@ pub use brush::{
     MoveStroke, Stamp, Symmetry, SymmetryFrame, lean_normal,
 };
 pub use clip::{ClipCounts, ClipPlane, CutOutcome};
+pub use sweep::{Cutter, Frame, Projection, Side, Sweep};
 pub use export::{ExportMesh, ExportedBody, MeshReport, document_verdict};
 pub use generate::{MAX_THICKNESS_VOXELS, MaskRecipe};
 pub use import::{ImportError, MESH_EXTENSIONS};

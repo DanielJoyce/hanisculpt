@@ -65,8 +65,9 @@ use rayon::prelude::*;
 use crate::apron::ApronBuffer;
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, NARROW_BAND, brick_index};
 use crate::cavity::thin_voxels;
-use crate::clip::ClipPlane;
+use crate::clip::{ClipPlane, Cut};
 use crate::mask::{MaskBrick, MaskField, MaskFilter, PROTECTED, UNMASKED};
+use crate::sweep::{Cutter, Workspace};
 use crate::volume::Volume;
 
 /// How close to the surface the curvature stencil is trusted, in voxels.
@@ -368,10 +369,11 @@ impl Volume {
     /// anywhere other than where the cut would have gone would make ctrl and
     /// no-ctrl disagree about what the gesture selected.
     pub fn cutter_mask(&self, planes: &[ClipPlane], feather_mm: f32) -> MaskField {
-        self.cutters_mask(&[planes], feather_mm)
+        self.cutters_mask(&[Cutter::Planes(planes.to_vec())], feather_mm)
     }
 
-    /// The union of several convex cutters, written as protection.
+    /// The union of several cutters, written as protection. A cutter is a
+    /// convex set of planes or a [`crate::Sweep`].
     ///
     /// [`Volume::cutter_mask`] is this with one cutter. Several is the mirrored
     /// gesture: the region the user drew and its twin through each enabled
@@ -384,9 +386,8 @@ impl Volume {
     /// An empty cutter is skipped rather than read as all of space, for the
     /// reason the single-cutter version gives; no cutters at all protects
     /// nothing.
-    pub fn cutters_mask(&self, cutters: &[&[ClipPlane]], feather_mm: f32) -> MaskField {
-        let cutters: Vec<&[ClipPlane]> =
-            cutters.iter().copied().filter(|planes| !planes.is_empty()).collect();
+    pub fn cutters_mask(&self, cutters: &[Cutter], feather_mm: f32) -> MaskField {
+        let cutters: Vec<&Cutter> = cutters.iter().filter(|cutter| !cutter.is_empty()).collect();
         if cutters.is_empty() {
             // No region protects nothing. The alternative reading -- the
             // intersection of no half-spaces is everything -- would protect the
@@ -417,11 +418,51 @@ impl Volume {
                 // cutter: a cutter wholly on the kept side of ONE of its planes
                 // contributes nothing to this brick, and one with no plane left
                 // active protects the brick outright.
+                //
+                // A sweep is classed from its value at the middle and the half
+                // diagonal, as the cut classes it, and a crossed one is filled
+                // a brick at a time; the union with the planes is one more
+                // `max` per voxel.
                 let mut crossing: Vec<Vec<ClipPlane>> = Vec::with_capacity(cutters.len());
-                for planes in &cutters {
+                let mut swept: Option<Box<[f32; BRICK_VOXELS]>> = None;
+                for cutter in &cutters {
+                    let planes = match cutter {
+                        Cutter::Planes(planes) => planes,
+                        Cutter::Sweep(sweep) => {
+                            match sweep.classify_box(centre, half, feather) {
+                                Cut::Keeps => {}
+                                Cut::Removes => {
+                                    return Some((*coord, MaskBrick::Uniform(PROTECTED)));
+                                }
+                                Cut::Crosses => {
+                                    // Past the feather a voxel's byte is
+                                    // saturated, so the distance is held a
+                                    // voxel beyond it.
+                                    let mut values = Box::new([0.0; BRICK_VOXELS]);
+                                    sweep.fill_brick(
+                                        origin,
+                                        voxel_size,
+                                        feather + voxel_size,
+                                        &mut values,
+                                        &mut Workspace::default(),
+                                    );
+                                    match &mut swept {
+                                        Some(most) => {
+                                            for (most, value) in most.iter_mut().zip(values.iter())
+                                            {
+                                                *most = most.max(*value);
+                                            }
+                                        }
+                                        None => swept = Some(values),
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                    };
                     let mut active: Vec<ClipPlane> = Vec::with_capacity(planes.len());
                     let mut outside = false;
-                    for plane in *planes {
+                    for plane in planes {
                         let (nearest, farthest) = plane.range_over_box(centre, half);
                         if farthest <= -feather {
                             outside = true;
@@ -439,7 +480,7 @@ impl Volume {
                     }
                     crossing.push(active);
                 }
-                if crossing.is_empty() {
+                if crossing.is_empty() && swept.is_none() {
                     // Wholly outside every cutter: no entry at all, which is
                     // what keeps this proportional to the boundary.
                     return None;
@@ -453,11 +494,15 @@ impl Volume {
                                 * voxel_size;
                             // The union: the deepest any cutter puts this
                             // voxel inside its region.
-                            let inside = crossing
+                            let slot = brick_index(x, y, z);
+                            let mut inside = crossing
                                 .iter()
                                 .map(|active| crate::clip::cut_distance(active, at))
                                 .fold(f32::NEG_INFINITY, f32::max);
-                            data[brick_index(x, y, z)] = feathered(inside / feather);
+                            if let Some(swept) = &swept {
+                                inside = inside.max(swept[slot]);
+                            }
+                            data[slot] = feathered(inside / feather);
                         }
                     }
                 }
@@ -543,7 +588,7 @@ fn curvature_brick(apron: &ApronBuffer, mode: Curvature, full: f32) -> Option<Ma
 /// it, and a smoothstep across -- so the boundary carries real intermediate
 /// values rather than a step, which is the rule every write to a mask is under.
 #[inline]
-fn feathered(distance: f32) -> u8 {
+pub(crate) fn feathered(distance: f32) -> u8 {
     let across = (distance * 0.5 + 0.5).clamp(0.0, 1.0);
     (smoothstep(across) * PROTECTED as f32).round() as u8
 }
@@ -1227,9 +1272,9 @@ mod tests {
             planes.push(ClipPlane::new(low, axis).unwrap());
             planes.push(ClipPlane::new(high, -axis).unwrap());
         }
-        let twins = Symmetry::X.mirrored_cutters(&planes, Vec3::ZERO);
-        let cutters: Vec<&[ClipPlane]> =
-            std::iter::once(planes.as_slice()).chain(twins.iter().map(Vec::as_slice)).collect();
+        let cutter = Cutter::Planes(planes.clone());
+        let twins = Symmetry::X.mirrored_cutters(&cutter, Vec3::ZERO);
+        let cutters: Vec<Cutter> = std::iter::once(cutter).chain(twins).collect();
 
         let mask = volume.cutters_mask(&cutters, VOXEL * 2.0);
         assert_eq!(mask.at(cell(Vec3::new(15.0, 0.0, 0.0))), PROTECTED, "the drawn side");

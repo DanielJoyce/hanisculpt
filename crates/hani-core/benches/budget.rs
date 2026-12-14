@@ -14,12 +14,13 @@
 use std::time::Duration;
 use web_time::Instant;
 
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Vec2, Vec3};
 use hani_core::colour::ColourField;
 use hani_core::{
     BRICK_DIM, BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, ClipCounts,
-    ClipPlane, Document, Entry, FalloffCurve, History, INSIDE, MaskField, MeshScratch, NARROW_BAND,
-    OUTSIDE, Pattern, PatternKind, Stamp, Stroke, Symmetry, UndoOutcome, Volume,
+    ClipPlane, Cutter, Document, Entry, FalloffCurve, Frame, History, INSIDE, MaskField,
+    MeshScratch, NARROW_BAND, OUTSIDE, Pattern, PatternKind, Projection, Side, Stamp, Stroke, Sweep,
+    Symmetry, UndoOutcome, Volume,
 };
 
 /// Total frame budget at 60 fps.
@@ -810,13 +811,13 @@ const CUT_REPEATS: usize = 5;
 /// volume would measure a first cut and then four cuts through a hole.
 fn fastest_cut(
     fixture: impl Fn() -> Volume,
-    planes: &[ClipPlane],
+    cutter: &Cutter,
     meshes: &mut Vec<BrickMesh>,
 ) -> CutMeasurement {
     let mut best: Option<CutMeasurement> = None;
     for _ in 0..CUT_REPEATS {
         let mut volume = fixture();
-        let run = cut_once_convex(&mut volume, planes, meshes);
+        let run = cut_once_with(&mut volume, cutter, meshes);
         // Compared on the clip alone: it is the number the plane count moves,
         // and taking the min of each column independently would report a run
         // that never happened.
@@ -828,7 +829,7 @@ fn fastest_cut(
 }
 
 fn cut_once(volume: &mut Volume, plane: ClipPlane, meshes: &mut Vec<BrickMesh>) -> CutMeasurement {
-    cut_once_convex(volume, std::slice::from_ref(&plane), meshes)
+    cut_once_with(volume, &Cutter::Planes(vec![plane]), meshes)
 }
 
 /// The sides of a regular prism whose axis runs along `direction`.
@@ -853,6 +854,32 @@ fn prism_sides(centre: Vec3, direction: Vec3, radius: f32) -> Vec<ClipPlane> {
         .collect()
 }
 
+/// The silhouette [`prism_sides`] cuts, as the outline of a sweep along the
+/// same axis: the polygon whose sides lie on those planes, in the frame whose
+/// first two axes are the ones `prism_sides` turns its normals in.
+fn prism_sweep(centre: Vec3, direction: Vec3, outline: &[Vec2], projection: Projection) -> Cutter {
+    let axis = direction.normalize();
+    let helper = if axis.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
+    let u = axis.cross(helper).normalize();
+    let v = axis.cross(u);
+    let frame = Frame::new(centre, [u, v, axis]).expect("an orthonormal frame");
+    Cutter::Sweep(Sweep::new(outline, frame, projection, Side::Inside, None).expect("a polygon"))
+}
+
+/// `count` points round a circle of `radius`, rippled by `ripple` of it so
+/// that no two segments are alike, or a regular polygon whose sides are
+/// `radius` from its middle when `ripple` is zero.
+fn polygon(count: usize, radius: f32, ripple: f32) -> Vec<Vec2> {
+    let corner = radius / (std::f32::consts::PI / count as f32).cos();
+    (0..count)
+        .map(|index| {
+            let angle = (index as f32 + 0.5) / count as f32 * std::f32::consts::TAU;
+            let r = corner * (1.0 + ripple * (5.0 * angle).sin());
+            Vec2::new(angle.cos(), angle.sin()) * r
+        })
+        .collect()
+}
+
 /// A prism capped front and back: the bounded cutter, in full.
 fn prism(centre: Vec3, direction: Vec3, radius: f32, depth: f32) -> Vec<ClipPlane> {
     let axis = direction.normalize();
@@ -862,9 +889,9 @@ fn prism(centre: Vec3, direction: Vec3, radius: f32, depth: f32) -> Vec<ClipPlan
     planes
 }
 
-fn cut_once_convex(
+fn cut_once_with(
     volume: &mut Volume,
-    planes: &[ClipPlane],
+    cutter: &Cutter,
     meshes: &mut Vec<BrickMesh>,
 ) -> CutMeasurement {
     let mut dirty = Vec::new();
@@ -873,7 +900,7 @@ fn cut_once_convex(
 
     volume.begin_stroke();
     let started = Instant::now();
-    let counts = volume.clip_convex(planes);
+    let counts = volume.clip_cutter(cutter);
     let clip = started.elapsed();
     let recorder_bytes = volume.recorder_bytes();
     let started = Instant::now();
@@ -1010,19 +1037,44 @@ fn measure_the_cut(voxel_size: f32) {
         // Through the middle: the expensive shape. Half the bricks are dropped
         // whole and a sheet of them straight through the model is promoted
         // dense.
-        ("plane, midline", vec![ClipPlane::new(centre, Vec3::X).unwrap()]),
+        ("plane, midline", Cutter::Planes(vec![ClipPlane::new(centre, Vec3::X).unwrap()])),
         // A plane that misses. This is the row to watch when the cut takes a
         // shape: it is pure classification, over a body it never touches.
-        ("plane, misses", vec![ClipPlane::new(far, Vec3::X).unwrap()]),
+        ("plane, misses", Cutter::Planes(vec![ClipPlane::new(far, Vec3::X).unwrap()])),
         // The shape, at the limit the plan sets: a sixteen-sided prism with two
         // depth caps. Three rows, because they answer different questions --
         // what the classification costs when it must reject, what it costs when
         // it must resolve, and what the depth caps are worth.
-        ("16-plane, misses", prism(far + Vec3::X * radius, Vec3::X, radius * 0.2, radius * 0.4)),
-        ("16-plane, over a spur", prism(spur, Vec3::X, radius * 0.2, radius * 0.4)),
+        (
+            "16-plane, misses",
+            Cutter::Planes(prism(far + Vec3::X * radius, Vec3::X, radius * 0.2, radius * 0.4)),
+        ),
+        ("16-plane, over a spur", Cutter::Planes(prism(spur, Vec3::X, radius * 0.2, radius * 0.4))),
         // Same silhouette as the row above with no depth cap, which isolates
         // what the caps are worth.
-        ("16-plane, through", prism_sides(spur, Vec3::X, radius * 0.2)),
+        ("16-plane, through", Cutter::Planes(prism_sides(spur, Vec3::X, radius * 0.2))),
+        // The same prism as the sweep of its outline (issue 386), and then
+        // outlines of more points on the same scale. Report only: the sweep's
+        // cost per voxel is meant not to grow with the number of segments, and
+        // these rows are what says whether it does.
+        (
+            "sweep 16, through",
+            prism_sweep(spur, Vec3::X, &polygon(16, radius * 0.2, 0.0), Projection::Swept),
+        ),
+        (
+            "sweep 64, through",
+            prism_sweep(spur, Vec3::X, &polygon(64, radius * 0.2, 0.15), Projection::Swept),
+        ),
+        (
+            "sweep 1000, through",
+            prism_sweep(spur, Vec3::X, &polygon(1000, radius * 0.2, 0.15), Projection::Swept),
+        ),
+        // From an eye a radius behind the spur, through the outline that frames
+        // the same prism where the cone meets the spur.
+        (
+            "eye 64, through",
+            prism_sweep(spur - Vec3::X * radius, Vec3::X, &polygon(64, 0.2, 0.15), Projection::FromEye),
+        ),
     ] {
         print_cut(label, &fastest_cut(fixture, &cutter, &mut meshes));
     }

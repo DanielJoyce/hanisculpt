@@ -556,14 +556,15 @@ impl Hani {
         // on and find the other side untouched, after a session in which every
         // stroke had gone to both. The preview draws the twin for the same
         // reason: what is shown is what goes, on both sides of the plane.
-        let twins = self.framed_symmetry().mirrored_cutters(&planes, MIRROR_CENTRE);
-        let mut cutters: Vec<&[hani_core::ClipPlane]> = vec![&planes];
-        cutters.extend(twins.iter().map(Vec::as_slice));
+        let cutter = hani_core::Cutter::Planes(planes);
+        let twins = self.framed_symmetry().mirrored_cutters(&cutter, MIRROR_CENTRE);
         let mirrored = if twins.is_empty() {
             String::new()
         } else {
             format!(", mirrored {}", self.symmetry_settings().label())
         };
+        let mut cutters = vec![cutter];
+        cutters.extend(twins);
 
         if self.control {
             self.mask_cutter(&cutters, gesture.shape);

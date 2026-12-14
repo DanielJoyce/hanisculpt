@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b9903f5f22fbe3ee82d1b92cb0bbf02b6c8e17e3a6001a144f40afb44955c2cf # shrinks to projection = FromEye, outline = [(0.0, 0.0), (0.0, -3.620792), (-3.3236015, 0.0)], on_grid = false, angles = (2.8105025, -0.8645368, 2.9478605), origin = (-11.53945, -13.076497, 15.759453), side = Outside, cap = None, brick = (-2, -1, 0), reach = 0.25

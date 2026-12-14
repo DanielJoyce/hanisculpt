@@ -499,7 +499,7 @@ impl Hani {
     /// `Change::WholeMask`, so one ctrl+Z takes the whole gesture back.
     pub(super) fn mask_cutter(
         &mut self,
-        cutters: &[&[hani_core::ClipPlane]],
+        cutters: &[hani_core::Cutter],
         shape: cut::CutShape,
     ) {
         let feather_mm = HALFSPACE_FEATHER_VOXELS * self.doc.voxel_size();
