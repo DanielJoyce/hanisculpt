@@ -213,12 +213,17 @@ Rest the pointer on a button to see what it does.
 - **Cut**, in Sculpt (**C**), takes material away along a line you draw
   (see *Drawing a line*, below). Choose its shape on the bar over the
   view: **Line**, **Polyline**, **Curve** or **Freehand**.
-  - An **open** line cuts all the way through, and takes everything on
-    its left as you drew it: a Line drawn left to right takes the top.
-    The line is carried on past each end the way it was going there, so
-    a line that stops short of the edge of the model still cuts across
-    it. A curve whose ends turn is carried on turned: the shading shows
-    what goes.
+  - An **open** line cuts all the way through. It is carried on past
+    each end along the straight line through its two ends, so a line
+    that stops short of the edge of the model still cuts across it, and
+    it takes what is on the left of that straight line, from the end you
+    began at to the end you let go: a Line drawn left to right takes the
+    top. Between its ends it follows what you drew: a bow drawn away
+    from the side that goes takes what lies between it and the straight
+    line as well, and a bow drawn into that side leaves what lies
+    between them.
+    A line that crosses itself takes alternate regions, and the shading
+    shows which.
   - A **closed** shape takes what it circles. It goes as deep as the
     model it circles and no deeper, so a wall behind a lump is left
     alone; if there is not room behind to stop short of the wall, it

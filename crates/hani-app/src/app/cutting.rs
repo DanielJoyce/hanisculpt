@@ -10,8 +10,9 @@
 //!   ends: what goes is to the left of the line as drawn, so a drag from
 //!   left to right takes the top half. Flip takes the other.
 //! * **An open Polyline, Curve or Freehand line** is a [`Sweep`] from the
-//!   eye: the line carried on past each end along the way it ran out, and
-//!   closed far outside everything drawn round the side that goes. Seen
+//!   eye: the line with the straight line through its two ends carried on
+//!   past each, closed far outside everything drawn round the half on its
+//!   left (with Flip, its right). Seen
 //!   from the eye it is the line as drawn, at every depth, so nothing the
 //!   line crosses on the screen is left standing behind it.
 //! * **A closed sketch** is a [`Sweep`] along the view direction, the same
@@ -34,10 +35,10 @@ use hani_core::{Cutter, Frame, Projection, Side, Sweep};
 /// The region must take in every point of every drawn body on its side and
 /// none on the other. The scene lies within the extent `E` of the picture's
 /// middle, and the line was drawn in the view, which lies within it too, so
-/// with the line carried `4E` past each end and the arc of
-/// `sketch::carried_round` drawn `2 * 4E` and more from the line's middle,
-/// the closing of the region is at least `7E` clear of anything that could
-/// be cut (arithmetic). Four and not a thousand because the region is kept
+/// with the straight line through its ends carried `4E` past each and the
+/// closing `4E` to the side, the closing of the region is at least `2E`
+/// clear of anything that could be cut (arithmetic). Four and not a
+/// thousand because the region is kept
 /// in single precision, and a sweep whose points run from a fraction of a
 /// unit to millions of units builds its facets from rays that differ in the
 /// seventh digit.
@@ -179,13 +180,30 @@ impl Hani {
         extent
     }
 
-    /// The cutter of an open line: everything on its left as drawn, or with
-    /// `flip` its right, seen from the eye.
+    /// The region of an open line, in pixels: everything on the left of the
+    /// straight line from its first point to its last, or with `flip` its
+    /// right, with what was drawn between them (`sketch::through_ends`). The
+    /// one region both the layer shades and the cut takes, carried one
+    /// reach: [`OPEN_REACH`] times the scene's extent, and never less than
+    /// `sketch::least_reach`, past which the region in the view does not
+    /// change; never past [`FARTHEST_PICTURE`]. Nothing for a line whose
+    /// ends are one point, or a view with no direction.
+    pub(super) fn open_region(&self, line: &[Vec2], flip: bool) -> Option<Vec<Vec2>> {
+        let axes = self.view_axes()?;
+        let map = self.picture_map(&axes)?;
+        let scale = map.scale();
+        let reach = (OPEN_REACH * self.scene_extent(&axes, &map) / scale)
+            .max(crate::sketch::least_reach(line, self.viewport_size))
+            .min(FARTHEST_PICTURE / scale);
+        crate::sketch::through_ends(line, reach, flip)
+    }
+
+    /// The cutter of an open line: its [`Hani::open_region`], seen from the
+    /// eye.
     fn open_cutter(&self, line: &[Vec2], flip: bool) -> Option<Cutter> {
         let axes = self.view_axes()?;
         let map = self.picture_map(&axes)?;
-        let reach = (OPEN_REACH * self.scene_extent(&axes, &map)).min(FARTHEST_PICTURE);
-        let region = crate::sketch::carried_round(line, reach / map.scale(), flip)?;
+        let region = self.open_region(line, flip)?;
         // The map is affine, and the image of a region under an affine map is
         // the region; the even-odd rule does not care that it turns the
         // outline's winding over.

@@ -10,7 +10,8 @@
 //! or Enter ends it open) and a **Freehand** line (press, drag, release;
 //! released near where it began, it is closed). Nothing is read from how
 //! the hand moved: a Line is straight however it got there, and a Freehand
-//! line is what was drawn however straight it is.
+//! line is what was drawn however straight it is, never further from the
+//! path than [`FIT_BOUND_PX`].
 //!
 //! With **Edit** on, a finished sketch stays up to be changed before it is
 //! applied: a knot dragged, a knot put on the line by a click there, a knot
@@ -47,9 +48,9 @@ pub const DOUBLE_CLICK_PX: f32 = 6.0;
 /// The steps a Line's angle is held to with Shift.
 pub const ANGLE_STEP_DEGREES: f32 = 15.0;
 
-/// How far back from an end its direction is measured, for carrying an open
-/// line on past it.
-pub const TAIL_PX: f32 = 16.0;
+/// The farthest a fitted Freehand line may be from the path drawn: twice
+/// the tolerance it is fitted to (see [`fitted`]).
+pub const FIT_BOUND_PX: f32 = 2.0 * FIT_PX;
 
 /// How far apart the points of a Freehand path are kept while it is drawn.
 const PATH_SPACING_PX: f32 = 2.0;
@@ -178,59 +179,110 @@ pub fn cleaned(points: Vec<Vec2>, closed: bool) -> Vec<Vec2> {
     out
 }
 
-/// The direction an open line runs out at its end (`at_end`) or, walking it
-/// backwards, at its start, measured over the last `over` pixels of it:
-/// steadier than the last segment, which a hand's last twitch decides.
-pub fn tail(line: &[Vec2], at_end: bool, over: f32) -> Option<Vec2> {
-    let ordered: Vec<Vec2> =
-        if at_end { line.iter().rev().copied().collect() } else { line.to_vec() };
-    let tip = *ordered.first()?;
-    let mut back = tip;
-    let mut walked = 0.0;
-    for pair in ordered.windows(2) {
-        let step = pair[0].distance(pair[1]);
-        if walked + step >= over {
-            back = pair[0] + (pair[1] - pair[0]) * ((over - walked) / step);
-            break;
-        }
-        walked += step;
-        back = pair[1];
-    }
-    (tip - back).try_normalize()
+/// An open line closed into a region, by the straight line through its two
+/// ends: carried on `far` past its first point away from its last, and
+/// `far` past its last away from its first, then closed round the half of
+/// the picture on one side of that straight line, `far` out. `positive`
+/// takes the side the way angles grow in these coordinates: in pixels,
+/// whose y runs down, that is the right of the direction from the first
+/// point to the last, and its opposite the left.
+///
+/// No direction is read from the stroke, so a hand's last twitch moves the
+/// region by no more than it moves the last point. The two carried ends
+/// point opposite ways along one straight line and never meet, so for any
+/// two values of `far` past the distance from either end to a point, the
+/// region holds that point at both or at neither (the ray from it square to
+/// the straight line, away from the closing, meets the same edges). Nothing
+/// when the two ends are one point: there is no straight line through them.
+pub fn through_ends(line: &[Vec2], far: f32, positive: bool) -> Option<Vec<Vec2>> {
+    let (&first, &last) = (line.first()?, line.last()?);
+    let along = (last - first).try_normalize()?;
+    // The left of `along` on a y-down screen, or with `positive` its right.
+    let left = Vec2::new(along.y, -along.x);
+    let side = if positive { -left } else { left };
+    let (start, end) = (first - along * far, last + along * far);
+    let mut out = line.to_vec();
+    out.extend([end, end + side * far, start + side * far, start]);
+    Some(cleaned(out, true))
 }
 
-/// An open line closed into a region: carried on past each end along its
-/// tail by `far`, then round a circle twice that far from the middle of its
-/// box, the way that keeps the region on one side of the line as drawn.
-/// `positive` closes it turning the way angles grow in these coordinates:
-/// in pixels, whose y runs down, that is the right of the direction drawn,
-/// and its opposite the left.
-pub fn carried_round(line: &[Vec2], far: f32, positive: bool) -> Option<Vec<Vec2>> {
-    let (&first, &last) = (line.first()?, line.last()?);
-    let start = first + tail(line, false, TAIL_PX)? * far;
-    let end = last + tail(line, true, TAIL_PX)? * far;
-    let (low, high) = line
-        .iter()
-        .fold((Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)), |(low, high), p| {
-            (low.min(*p), high.max(*p))
-        });
-    let middle = (low + high) * 0.5;
-    let radius = 2.0 * far + (high - low).length();
-    let angle = |p: Vec2| (p - middle).to_angle();
-    let (from, to) = (angle(end), angle(start));
-    let tau = std::f32::consts::TAU;
-    let turn = if positive { (to - from).rem_euclid(tau) } else { -(from - to).rem_euclid(tau) };
-    let mut out = line.to_vec();
-    out.push(end);
-    // A point every twelfth of a turn at most, so that the arc stays far
-    // outside everything between its points.
-    let pieces = ((turn.abs() / (tau / 12.0)).ceil() as usize).max(1);
-    for piece in 0..=pieces {
-        let at = from + turn * piece as f32 / pieces as f32;
-        out.push(middle + Vec2::from_angle(at) * radius);
+/// How far an open line must be carried for the region in a view of
+/// `size` to be the same however much further it is carried: past the
+/// distance from either end to any corner of the view, and to any point of
+/// the line. Doubled, for room.
+pub fn least_reach(line: &[Vec2], size: Vec2) -> f32 {
+    let corners = [Vec2::ZERO, Vec2::new(size.x, 0.0), Vec2::new(0.0, size.y), size];
+    let ends = [line.first(), line.last()];
+    let mut most: f32 = 0.0;
+    for end in ends.into_iter().flatten() {
+        for point in corners.iter().chain(line) {
+            most = most.max(end.distance(*point));
+        }
     }
-    out.push(start);
-    Some(cleaned(out, true))
+    2.0 * most
+}
+
+/// The knots a Freehand path is fitted to: the path simplified to
+/// [`FIT_PX`], each knot smooth, except that both knots of a span whose
+/// curve strays more than [`FIT_BOUND_PX`] from the path it stands for are
+/// corners, which makes that span straight, within [`FIT_PX`] of its path.
+/// A span's curve is decided by its two knots and their neighbours'
+/// places, so turning a knot into a corner straightens only the spans it
+/// ends and leaves every other as it was measured: no point of the line is
+/// further than [`FIT_BOUND_PX`] from the path drawn.
+pub fn fitted(path: &[Vec2], closed: bool) -> Vec<Knot> {
+    let mut points = outline::simplify(path, FIT_PX);
+    if closed && points.len() > 3 && points[points.len() - 1].distance(path[0]) <= FIT_PX {
+        points.pop();
+    }
+    // Where each knot is in the path: the simplified points are the path's
+    // own, in order.
+    let mut places = Vec::with_capacity(points.len());
+    let mut from = 0;
+    for point in &points {
+        let place = path[from..].iter().position(|p| p == point).map_or(from, |at| from + at);
+        places.push(place);
+        from = place;
+    }
+    let mut knots: Vec<Knot> = points.iter().copied().map(Knot::smooth).collect();
+    let count = knots.len();
+    let mut corners = vec![false; count];
+    let mut flat = Vec::new();
+    for index in 0..outline::segments(count, closed) {
+        let next = (index + 1) % count;
+        // The stretch of the path the span stands for; the closing span of a
+        // closed path runs on from its last knot to the start.
+        let stretch: Vec<Vec2> = if next > index {
+            path[places[index]..=places[next]].to_vec()
+        } else {
+            path[places[index]..].iter().chain(&path[..=places[next]]).copied().collect()
+        };
+        flat.clear();
+        flat.push(knots[index].at);
+        outline::flatten_segment(&knots, closed, index, FLATNESS_PX, &mut flat);
+        let strays = flat.iter().any(|point| distance_to_path(*point, &stretch) > FIT_BOUND_PX);
+        if strays {
+            corners[index] = true;
+            corners[next] = true;
+        }
+    }
+    for (knot, corner) in knots.iter_mut().zip(corners) {
+        knot.smooth = !corner;
+    }
+    knots
+}
+
+/// How far `point` is from the nearest point of `path`, taken as a
+/// polyline.
+pub fn distance_to_path(point: Vec2, path: &[Vec2]) -> f32 {
+    match path {
+        [] => f32::INFINITY,
+        [only] => point.distance(*only),
+        _ => path
+            .windows(2)
+            .map(|pair| outline::distance_to_segment(point, pair[0], pair[1]))
+            .fold(f32::INFINITY, f32::min),
+    }
 }
 
 /// `to` with the angle from `from` held to steps of fifteen degrees.
@@ -445,16 +497,8 @@ impl Sketcher {
                 let went = path.iter().map(|p| p.distance(start)).fold(0.0, f32::max);
                 let closed =
                     closes && went > CLOSE_REACH_PX && at.distance(start) <= CLOSE_REACH_PX;
-                let mut fitted = outline::simplify(&path, FIT_PX);
-                if closed && fitted.len() > 3 && fitted[fitted.len() - 1].distance(start) <= FIT_PX
-                {
-                    fitted.pop();
-                }
-                let sketch = Sketch {
-                    shape: Shape::Freehand,
-                    knots: fitted.into_iter().map(Knot::smooth).collect(),
-                    closed,
-                };
+                let sketch =
+                    Sketch { shape: Shape::Freehand, knots: fitted(&path, closed), closed };
                 self.finished(sketch, edit, slop)
             }
             State::Placing { shape, mut knots, held, .. } => {
@@ -611,10 +655,7 @@ impl Sketcher {
                 Some(Picture {
                     sketch: Sketch {
                         shape: Shape::Freehand,
-                        knots: outline::simplify(path, FIT_PX)
-                            .into_iter()
-                            .map(Knot::smooth)
-                            .collect(),
+                        knots: fitted(path, closing),
                         closed: closing,
                     },
                     knots: false,

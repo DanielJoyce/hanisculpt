@@ -381,7 +381,7 @@ fn the_cut_preview_draws_the_twin_when_a_mirror_is_on() {
     let mean_x =
         |points: &[Vec2]| points.iter().map(|point| point.x).sum::<f32>() / points.len() as f32;
     assert!(mean_x(&mirrored.line) > SIZE.x / 2.0, "the fixture's line is not right of centre");
-    assert!(mean_x(&mirrored.twins[0]) < SIZE.x / 2.0, "the twin is not across the plane");
+    assert!(mean_x(&mirrored.twins[0].line) < SIZE.x / 2.0, "the twin is not across the plane");
 }
 
 /// A cut is destructive, so a click must never be one.

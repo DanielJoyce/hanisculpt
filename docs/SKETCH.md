@@ -119,7 +119,7 @@ Chosen on the bar over the viewport, a segmented control, kept for each tool.
 | **Line** | press, drag, release. A rubber band from the press to the pointer. With Shift held the angle is held to steps of 15 degrees | two corners |
 | **Polyline** | a click for each point; the next segment follows the pointer. A click on the first point closes it. A double click, or Enter, ends it open | corners |
 | **Curve** | as Polyline | smooth |
-| **Freehand** | press, drag, release. Released within 28 px of where it began, it is closed, and the first point lights while the pointer is in reach of it | smooth, fitted: the path thinned by Douglas-Peucker at 3 px |
+| **Freehand** | press, drag, release. Released within 28 px of where it began, it is closed, and the first point lights while the pointer is in reach of it | smooth, fitted: the path thinned by Douglas-Peucker at 3 px, and the two knots of any span whose curve strays more than 6 px from the stretch of path it stands for made corners, which makes that span straight |
 
 In Polyline and Curve a press that is dragged sets its point where the button
 comes up, so a point can be placed with care. Backspace takes the last point
@@ -127,7 +127,8 @@ back. Escape drops what is being drawn, and with nothing drawn puts the tool
 down. A pen and a finger are the left button, as everywhere else.
 
 Nothing is read from how the hand moved. A Line is straight however it got
-there, and a Freehand line is what was drawn however straight it is.
+there, and a Freehand line is what was drawn however straight it is: no
+point of it is more than 6 px (twice the fit's 3 px) from the path drawn.
 
 ### 4.3 Editing, when it is asked for
 
@@ -152,17 +153,22 @@ Xvfb no key arrives, and a tablet has none.
 
 ### 4.4 What it means, for a tool that takes a region
 
-An **open** sketch divides the view. It is carried on past each end along the
-way it was going there, out of the view, and what lies to the **left of the
-direction it was drawn** is the side taken: the rule the straight cut has
-always had, now the only rule. A **closed** sketch takes its inside.
+An **open** sketch divides the view by the **straight line through its two
+ends**, with what was drawn between them. It is carried on along that
+straight line past each end, out of the view, and what lies to the **left of
+the direction from its first point to its last** is the side taken: the rule
+the straight cut has always had, now the only rule. No direction is read from
+the stroke itself, so a hook at the release moves the side by no more than it
+moves the last point. A **closed** sketch takes its inside.
 **Flip**, on the bar (and a key), takes the other side or the outside
 instead. It goes back to off when the tool is put down, and is not kept: a
 cut that comes up flipped from last week is a trap.
 
 The side taken is shaded from the moment there are two points, and what is
-shaded is the flattened region itself, so a sketch that crosses its own
-carried-on end shows what that does before anything is cut. Inside is by the
+shaded is the region the cut takes, the same one, built once
+(`Hani::open_region`), so a sketch that crosses itself or the straight line
+through its ends shows what that does before anything is cut: it takes
+alternate regions. Inside is by the
 even-odd rule, as the revolve's outline is.
 
 ### 4.5 Where it is drawn
@@ -314,12 +320,39 @@ cut), rewritten. Where it went otherwise than written here:
 - A Line is one plane through the eye, made from the two rays; Flip negates
   it. An open Polyline, Curve or Freehand line is a sweep projected from
   the eye whose outline is in picture coordinates (a unit in front of the
-  eye), carried on 16 px past each end along its tail and then closed far
-  round its left (its right with Flip on): `4E` past each end, where `E` is
-  how far the scene reaches from the middle of the picture, and never past
-  89.94 degrees off the axis. Far enough that the closing is `7E` clear of
-  anything that could be cut, near enough that the outline stays within a
-  few digits of single precision (arithmetic, in `OPEN_REACH`'s comment).
+  eye): the line, carried on along the straight line through its ends past
+  each end and closed round the half of the picture on the left of the way
+  from its first point to its last (its right with Flip on). Carried `4E`,
+  where `E` is how far the scene reaches from the middle of the picture,
+  and never less than twice the distance from either end to a corner of the
+  view or a point of the line, past which the region in the view does not
+  change; never past 89.94 degrees off the axis. Far enough that the
+  closing is at least `2E` clear of anything that could be cut, near enough
+  that the outline stays within a few digits of single precision
+  (arithmetic, in `OPEN_REACH`'s comment). The layer shades that region and
+  the cut takes it, from one function (`Hani::open_region`).
+- Changed in review (round two): the first round carried each end on 16 px
+  along the way the stroke was going there, and took the side from that,
+  with the layer and the cutter each choosing a reach of their own. A U
+  whose arms leaned in by 1 to 3 degrees had its two tails cross, and the
+  shading and the cut took opposite sides; a degree of lean flipped the
+  side. The tails are now the straight line through the ends, which never
+  cross, and the region is built once.
+- A Freehand line is fitted within 6 px of the path drawn (twice `FIT_PX`):
+  a span whose curve strays further is made straight between its knots.
+  The review measured the first round's fit 41.9 px astray at a square
+  corner.
+- The loose pieces the review counted (44 after a U across the ball, 6
+  after a C) were looked for again: the U leaves none. The C leaves pieces
+  of 5, 1, 1, 1 and 1 voxels on the ball's far surface along the straight
+  line through its ends, and a Line drawn there, one plane, leaves the very
+  same, so they are the plane's where it grazes the surface, not the
+  sketch's. A U whose ends are past the ball leaves the ball's sides beyond
+  its arms (3461 and 1967 voxels) and six fragments of their rims: outside
+  the U and below the straight line through its ends, so the rule keeps
+  them, and nothing joins them to the body below the U.
+  `the_pieces_an_open_line_leaves_are_the_planes_or_the_rules` pins all
+  three.
 - Flip on a closed shape takes its outside, which always goes through:
   Through is greyed while Flip is on, and for a Line, and not hidden. Flip
   has no key: F is Frame. It is off each time the cut is taken up.

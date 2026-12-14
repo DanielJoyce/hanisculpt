@@ -311,18 +311,82 @@ fn cleaning_takes_out_a_line_that_goes_out_and_straight_back() {
 }
 
 #[test]
-fn a_line_carried_round_takes_the_side_it_is_told_to() {
-    let line = [v(100.0, 300.0), v(500.0, 300.0)];
-    let left = carried_round(&line, 4000.0, false).expect("a region");
+fn a_line_through_its_ends_takes_the_side_it_is_told_to() {
+    let line = [v(100.0, 300.0), v(300.0, 200.0), v(500.0, 300.0)];
+    let left = through_ends(&line, 4000.0, false).expect("a region");
     // Drawn left to right on the glass, whose y runs down: its left is up.
-    assert!(outline::contains(&left, v(300.0, 290.0)));
+    assert!(outline::contains(&left, v(300.0, 190.0)));
     assert!(!outline::contains(&left, v(300.0, 310.0)));
-    // Carried on past its ends, it takes the whole of its side.
+    // The hollow under the bow, on the left of its ends, is the line's
+    // other side and stays.
+    assert!(!outline::contains(&left, v(300.0, 250.0)));
+    // Past its ends the straight line through them carries on.
     assert!(outline::contains(&left, v(-2000.0, 290.0)));
     assert!(outline::contains(&left, v(3000.0, 290.0)));
-    let right = carried_round(&line, 4000.0, true).expect("a region");
+    assert!(!outline::contains(&left, v(-2000.0, 310.0)));
+    let right = through_ends(&line, 4000.0, true).expect("a region");
     assert!(outline::contains(&right, v(300.0, 310.0)));
-    assert!(!outline::contains(&right, v(300.0, 290.0)));
+    assert!(outline::contains(&right, v(300.0, 250.0)));
+    assert!(!outline::contains(&right, v(300.0, 190.0)));
+    // A line whose ends are one place has no straight line through them.
+    assert!(through_ends(&[v(0.0, 0.0), v(50.0, 50.0), v(0.0, 0.0)], 4000.0, false).is_none());
+}
+
+/// A hook at the release, of any length and at any angle, moves the region
+/// no more than it moves the last point: the side is the left of the
+/// straight line from the first point to the last, not of the way the
+/// hand last went. A hook that turned back on itself reversed the side the
+/// tail of the round before ran on (review of pull request 396).
+#[test]
+fn a_hook_at_the_release_does_not_turn_the_side() {
+    let straight: Vec<Vec2> = (0..=100).map(|step| v(100.0 + step as f32 * 6.0, 300.0)).collect();
+    for degrees in (0..360).step_by(15) {
+        let mut hooked = straight.clone();
+        let end = *hooked.last().unwrap();
+        let hook = Vec2::from_angle((degrees as f32).to_radians());
+        hooked.extend((1..=10).map(|step| end + hook * step as f32 * 2.0));
+        let region = through_ends(&hooked, 4000.0, false).expect("a region");
+        // Far from the hook, along the drawn line, above stays taken and
+        // below stays kept.
+        for x in [150.0, 300.0, 450.0, 600.0] {
+            assert!(outline::contains(&region, v(x, 270.0)), "{degrees} degrees: above {x}");
+            assert!(!outline::contains(&region, v(x, 330.0)), "{degrees} degrees: below {x}");
+        }
+    }
+}
+
+/// A square corner drawn by hand, sampled as the pointer reports it: the
+/// fit is within its bound of it. Fitted all smooth, as the round before
+/// did, the Catmull-Rom curve swung 41.9 px off a corner like it (review
+/// of pull request 396).
+#[test]
+fn a_square_corner_drawn_freehand_is_fitted_within_its_bound() {
+    let mut path: Vec<Vec2> = (0..=100).map(|step| v(100.0 + step as f32 * 2.0, 100.0)).collect();
+    path.extend((1..=100).map(|step| v(300.0, 100.0 + step as f32 * 2.0)));
+    path.extend((1..=6).map(|step| v(300.0 - step as f32 * 2.0, 300.0)));
+    let line = Sketch { shape: Shape::Freehand, knots: fitted(&path, false), closed: false }.line();
+    let worst = line.iter().map(|p| distance_to_path(*p, &path)).fold(0.0, f32::max);
+    assert!(worst <= FIT_BOUND_PX, "the fit strays {worst} px from the path");
+    assert!(line.iter().any(|p| p.distance(v(300.0, 100.0)) < 1.0), "the corner was rounded off");
+}
+
+/// Drawn by the pointer through the state machine, a square corner applies
+/// a line within the bound of it.
+#[test]
+fn a_freehand_corner_applies_what_was_drawn() {
+    let t0 = Instant::now();
+    let mut sketcher = Sketcher::default();
+    let mut path = vec![v(100.0, 100.0)];
+    path.extend((1..=100).map(|step| v(100.0 + step as f32 * 2.0, 100.0)));
+    path.extend((1..=100).map(|step| v(300.0, 100.0 + step as f32 * 2.0)));
+    sketcher.press(path[0], t0, Shape::Freehand, false, SLOP);
+    for at in &path[1..] {
+        sketcher.moved(*at, false);
+    }
+    let end = *path.last().unwrap();
+    let sketch = applied(sketcher.release(end, t0, false, false, true, SLOP));
+    let worst = sketch.line().iter().map(|p| distance_to_path(*p, &path)).fold(0.0, f32::max);
+    assert!(worst <= FIT_BOUND_PX, "the applied line strays {worst} px from the path");
 }
 
 proptest! {
@@ -347,15 +411,18 @@ proptest! {
         }
     }
 
-    /// A bowed line, either way and however bowed, closed round its left
-    /// holds every point a little to its left along the whole of it and
-    /// none a little to its right. This is what the cut's side rests on:
-    /// one side, the same all along, never the hollow of the bow.
+    /// A bowed line, either way and however bowed, takes everything on the
+    /// left of the straight line through its ends and outside the bow, and
+    /// nothing on its right outside the bow; inside the bow it takes the
+    /// line's own left, which is the hollow when the bow is to the right of
+    /// its ends and is kept when it is to their left.
     #[test]
-    fn a_bowed_line_carried_round_holds_its_left_all_along(
+    fn a_bowed_line_takes_the_left_of_its_ends(
         bow in -120.0f32..120.0,
         chord in 60.0f32..500.0,
         turn in 0.0f32..std::f32::consts::TAU,
+        x in 0.0f32..1.0,
+        y in -1.0f32..1.0,
     ) {
         let along = Vec2::from_angle(turn);
         let across = v(along.y, -along.x);
@@ -366,13 +433,79 @@ proptest! {
                 start + along * chord * t + across * bow * 4.0 * t * (1.0 - t)
             })
             .collect();
-        let region = carried_round(&line, 8000.0, false).expect("a region");
-        for pair in line.windows(2).skip(2).take(28) {
-            let middle = (pair[0] + pair[1]) * 0.5;
-            let direction = (pair[1] - pair[0]).normalize();
-            let left = v(direction.y, -direction.x);
-            prop_assert!(outline::contains(&region, middle + left * 2.0), "left of {middle}");
-            prop_assert!(!outline::contains(&region, middle - left * 2.0), "right of {middle}");
+        let region = through_ends(&line, 8000.0, false).expect("a region");
+        // A point anywhere within a chord's length of the line, by where it
+        // stands along the chord and across it.
+        let (t, off) = (x * 3.0 - 1.0, y * chord);
+        let point = start + along * chord * t + across * off;
+        let height = if (0.0..=1.0).contains(&t) { bow * 4.0 * t * (1.0 - t) } else { 0.0 };
+        prop_assume!((off - height).abs() > 1.0 && off.abs() > 1.0);
+        let in_bow = if height >= 0.0 { off > 0.0 && off < height } else { off < 0.0 && off > height };
+        let left_of_chord = off > 0.0;
+        prop_assert_eq!(outline::contains(&region, point), left_of_chord != in_bow);
+    }
+
+    /// Any line, however it wanders and crosses itself, takes the same of
+    /// the view whether it is carried its least reach or twice it: the far
+    /// closing is never seen.
+    #[test]
+    fn the_region_in_the_view_does_not_hang_on_the_reach(
+        raw in prop::collection::vec((0.0f32..800.0, 0.0f32..600.0), 2..12),
+        flip in any::<bool>(),
+    ) {
+        let size = v(800.0, 600.0);
+        let line: Vec<Vec2> = raw.iter().map(|(x, y)| v(*x, *y)).collect();
+        let (first, last) = (line[0], line[line.len() - 1]);
+        prop_assume!(first.distance(last) > 4.0);
+        let reach = least_reach(&line, size);
+        let near = through_ends(&line, reach, flip).expect("a region");
+        let far = through_ends(&line, reach * 2.0, flip).expect("a region");
+        let chord = (last - first).normalize();
+        for gx in 0..40 {
+            for gy in 0..30 {
+                let point = v(gx as f32 * 20.0 + 7.3, gy as f32 * 20.0 + 3.1);
+                // Not on an edge: the drawn line, or the straight line
+                // through its ends that the tails run along.
+                if distance_to_path(point, &line) <= 0.5 || chord.perp_dot(point - first).abs() <= 0.5 {
+                    continue;
+                }
+                prop_assert_eq!(
+                    outline::contains(&near, point),
+                    outline::contains(&far, point),
+                    "at {}", point
+                );
+            }
+        }
+    }
+
+    /// A Freehand path of straight runs meeting at any angle, square and
+    /// sharp among them, sampled every two pixels as the pointer reports
+    /// it: no point of the fitted line is further than [`FIT_BOUND_PX`]
+    /// from the path.
+    #[test]
+    fn a_freehand_fit_is_within_its_bound_of_the_path(
+        corners in prop::collection::vec((0.0f32..800.0, 0.0f32..600.0), 2..7),
+        closed in any::<bool>(),
+    ) {
+        let corners: Vec<Vec2> = corners.iter().map(|(x, y)| v(*x, *y)).collect();
+        let mut path = vec![corners[0]];
+        for pair in corners.windows(2) {
+            let steps = (pair[0].distance(pair[1]) / PATH_SPACING_PX).ceil().max(1.0) as usize;
+            path.extend((1..=steps).map(|step| pair[0].lerp(pair[1], step as f32 / steps as f32)));
+        }
+        prop_assume!(path.len() >= 4);
+        let knots = fitted(&path, closed);
+        prop_assume!(knots.len() >= if closed { 3 } else { 2 });
+        let line = Sketch { shape: Shape::Freehand, knots, closed }.line();
+        // Closed, the span from the last knot back to the first stands for
+        // the gap from the path's end to its start.
+        let mut whole = path.clone();
+        if closed {
+            whole.push(path[0]);
+        }
+        for point in &line {
+            let off = distance_to_path(*point, &whole);
+            prop_assert!(off <= FIT_BOUND_PX + 1e-3, "{point} is {off} px from the path");
         }
     }
 

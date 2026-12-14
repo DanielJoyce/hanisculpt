@@ -28,8 +28,9 @@ before it, see the
 The cut no longer guesses from the drag whether you meant a straight line,
 a curve or a loop. Choose **Line**, **Polyline**, **Curve** or
 **Freehand** on the bar over the view, and draw it: a line that is left
-open cuts away everything on its left all the way through, and one that is
-closed takes what it circles. **Flip** takes the other side, **Through**
+open cuts all the way through everything on the left of the straight line
+through its ends, with what was drawn between them, and one that is closed
+takes what it circles. **Flip** takes the other side, **Through**
 takes a closed shape all the way through (it was Shift held), and **Edit**
 keeps the line up to move its points before **Apply**. Part's Line is
 drawn the same way. The shape, Edit and Through are kept.
@@ -39,8 +40,9 @@ drawn the same way. The shape, Edit and Through are kept.
 A cut drawn with a bow in it, on the ball a new document opens with, left
 slivers of the ball behind past the ends of the line, and the side shaded
 to go flipped back and forth as the bow grew. An open line now cuts the
-whole of its side, carried on past its ends, and the side does not change
-while it is drawn.
+whole of its side, carried on past its ends along the straight line
+through them, the side does not change while it is drawn, and what is
+shaded is what goes.
 
 ### Fixed: Smooth did nothing to see on a brush that lays one layer
 

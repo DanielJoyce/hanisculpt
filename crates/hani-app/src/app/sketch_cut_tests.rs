@@ -16,14 +16,24 @@
 //! straight line from the press to the release: it takes the whole of one
 //! side, all the way through, and the side shaded does not change during a
 //! drag that does not turn back. Drawn as a Freehand line it is the bow as
-//! drawn, carried on past its ends: it takes everything on the left of the
-//! line as drawn, at every depth, and keeps the same side throughout.
+//! drawn with the straight line through its ends carried on past each: it
+//! takes everything on the left of the line through its ends, the bow as
+//! drawn between them, at every depth.
+//!
+//! The review of the first round (pull request 396) found the layer and
+//! the cut built from two reaches, and a U leaning in by a degree shaded
+//! one side and cut the other; and a hook at the release turned the side.
+//! The layer and the cut now take one region from one function, and the
+//! tests below hold the shading to the cut over the reviewer's lines and
+//! over random ones.
 
+use super::sketching::SketchDrawing;
 use super::test_support::*;
 use super::*;
 use crate::message::SketchMessage;
 use crate::sketch::Shape;
 use iced::Vector;
+use proptest::prelude::*;
 
 /// A drag left to right from `from` to `to` (fractions of the view's
 /// width) along the row `row` (a fraction of its height), whose middle
@@ -89,24 +99,270 @@ fn inside_the_ball(app: &Hani) -> Vec<(Vec3, Vec2)> {
     points
 }
 
-/// **The leftovers.** Drags across the ball that bow past the old
-/// straightness tolerance (10 px, or 6% of the chord) and turn nowhere
-/// sharply: one bowed down across the middle of the ball, its ends on the
-/// ball, and one bowed up across the whole view.
+/// What the layer shaded just before the release, and what went: points
+/// shaded all round, 8 px out every way, that stayed (`left`, of
+/// `shaded`), and points shaded nowhere round that went (`lost`, of
+/// `plain`).
+#[derive(Debug, Default)]
+struct Agreement {
+    left: usize,
+    shaded: usize,
+    lost: usize,
+    plain: usize,
+}
+
+/// `path` drawn with the cut and released, in `app` as it is: what was
+/// shaded just before the release, how it agrees with what went, and the
+/// status.
+fn shaded_and_cut(mut app: Hani, path: &[Vector]) -> (SketchDrawing, Agreement, Hani) {
+    let points = inside_the_ball(&app);
+    press(&mut app, path[0]);
+    for at in &path[1..] {
+        app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
+    }
+    let shown = app.sketch_drawing().expect("nothing was drawn during the drag");
+    release(&mut app);
+    let margin = 8.0;
+    let volume = app.doc.active_volume();
+    let around = |pixel: Vec2| {
+        [Vec2::ZERO, Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y, Vec2::ONE, -Vec2::ONE]
+            .map(|way| shown.shades(pixel + way * margin))
+    };
+    let mut agreement = Agreement::default();
+    for (at, pixel) in &points {
+        let gone = volume.sample_world(*at) > 0.0;
+        let seen = around(*pixel);
+        if seen.iter().all(|shade| *shade) {
+            agreement.shaded += 1;
+            agreement.left += usize::from(!gone);
+        } else if seen.iter().all(|shade| !*shade) {
+            agreement.plain += 1;
+            agreement.lost += usize::from(gone);
+        }
+    }
+    (shown, agreement, app)
+}
+
+/// `corners` as the pointer reports a hand drawing straight between them:
+/// a point every 3 px.
+fn dense(corners: &[Vec2]) -> Vec<Vector> {
+    let mut out = vec![corners[0]];
+    for pair in corners.windows(2) {
+        let steps = (pair[0].distance(pair[1]) / 3.0).ceil().max(1.0) as usize;
+        out.extend((1..=steps).map(|step| pair[0].lerp(pair[1], step as f32 / steps as f32)));
+    }
+    out.into_iter().map(|p| Vector::new(p.x, p.y)).collect()
+}
+
+/// The reviewer's U across the ball: down, across and up, its arms leaning
+/// in by `lean` degrees at the top.
+fn u_drawn(lean: f32) -> Vec<Vector> {
+    let slant = lean.to_radians().tan();
+    let (top, bottom) = (120.0, 460.0);
+    let rise = bottom - top;
+    dense(&[
+        Vec2::new(240.0 + rise * slant, top),
+        Vec2::new(240.0, bottom),
+        Vec2::new(560.0, bottom),
+        Vec2::new(560.0 - rise * slant, top),
+    ])
+}
+
+/// `path` with a hook of `length` pixels at its end, turned `degrees` from
+/// the way it was going.
+fn hooked(mut path: Vec<Vector>, length: f32, degrees: f32) -> Vec<Vector> {
+    let pixel = |at: Vector| Vec2::new(at.x, at.y);
+    let (before, last) = (pixel(path[path.len() - 2]), pixel(path[path.len() - 1]));
+    let way = Vec2::from_angle(degrees.to_radians()).rotate((last - before).normalize());
+    let steps = (length / 2.0).ceil() as usize;
+    path.extend((1..=steps).map(|step| {
+        let at = last + way * length * step as f32 / steps as f32;
+        Vector::new(at.x, at.y)
+    }));
+    path
+}
+
+/// A C round `centre`, from the angle `from` the long way round to `from`
+/// less `gap` radians, which leaves its ends `2 r sin(gap / 2)` apart.
+fn c_drawn(centre: Vec2, radius: f32, from: f32, gap: f32) -> Vec<Vector> {
+    let steps = 200;
+    (0..=steps)
+        .map(|step| {
+            let angle = from + (std::f32::consts::TAU - gap) * step as f32 / steps as f32;
+            let at = centre + Vec2::from_angle(angle) * radius;
+            Vector::new(at.x, at.y)
+        })
+        .collect()
+}
+
+/// **What is shaded is what goes**, for the lines the review of the first
+/// round drew: the U leaning in by 0 to 10 degrees (seen down the ball's z
+/// axis, as the review saw it), which at 1 to 3 degrees shaded one side
+/// and cut the other; the long bow and the short one with a hook at the
+/// release; and a C whose gap is 77.6, 155.3 and 212.1 px, and 30 px, just
+/// over the reach at which a release closes the line.
+#[test]
+fn the_shading_is_the_cut_for_the_reviewers_lines() {
+    let mut cases: Vec<(String, Hani, Vec<Vector>)> = Vec::new();
+    for lean in 0..=10 {
+        let mut app = cut_armed(Shape::Freehand);
+        app.camera.yaw = 0.0;
+        app.camera.pitch = 0.0;
+        app.publish_camera();
+        cases.push((format!("U leaning in {lean} degrees"), app, u_drawn(lean as f32)));
+    }
+    let long = bowed_drag(0.05, 0.95, 0.5, -45.0);
+    for (length, degrees) in
+        [(0.0, 0.0), (6.0, 90.0), (16.0, 90.0), (10.0, -90.0), (10.0, 150.0), (20.0, 180.0)]
+    {
+        let path = hooked(long.clone(), length, degrees);
+        cases.push((
+            format!("long bow, hook {length} px at {degrees}"),
+            cut_armed(Shape::Freehand),
+            path,
+        ));
+    }
+    let short = bowed_drag(0.35, 0.6, 0.5, 45.0);
+    for (length, degrees) in [(10.0, 90.0), (10.0, -90.0), (12.0, 180.0)] {
+        let path = hooked(short.clone(), length, degrees);
+        cases.push((
+            format!("short bow, hook {length} px at {degrees}"),
+            cut_armed(Shape::Freehand),
+            path,
+        ));
+    }
+    let middle = Vec2::new(400.0, 300.0);
+    for gap in [30.0_f32, 60.0, 90.0] {
+        let path = c_drawn(middle, 150.0, (gap / 2.0).to_radians(), gap.to_radians());
+        cases.push((format!("C, gap {gap} degrees"), cut_armed(Shape::Freehand), path));
+    }
+    let narrow = 2.0 * (15.0_f32 / 150.0).asin();
+    cases.push((
+        "C, gap 30 px".into(),
+        cut_armed(Shape::Freehand),
+        c_drawn(middle, 150.0, narrow / 2.0, narrow),
+    ));
+    for (case, app, path) in cases {
+        let (_, agreement, app) = shaded_and_cut(app, &path);
+        assert!(app.unsaved, "{case}: nothing was cut: {}", app.status);
+        assert!(agreement.shaded + agreement.plain > 1000, "{case}: the probes missed the ball");
+        assert_eq!(agreement.left, 0, "{case}: shaded and left: {agreement:?} ({})", app.status);
+        assert_eq!(
+            agreement.lost, 0,
+            "{case}: not shaded and gone: {agreement:?} ({})",
+            app.status
+        );
+    }
+}
+
+/// An open line of any of the kinds the review drew, anywhere in the view.
+fn any_open_line() -> impl Strategy<Value = (String, Vec<Vector>)> {
+    use std::f32::consts::TAU;
+    let centre = (250.0f32..550.0, 200.0f32..400.0).prop_map(|(x, y)| Vec2::new(x, y));
+    let bow = (centre.clone(), 0.0..TAU, 60.0f32..700.0, -150.0f32..150.0).prop_map(
+        |(middle, turn, chord, bow)| {
+            let along = Vec2::from_angle(turn);
+            let across = Vec2::new(along.y, -along.x);
+            let points: Vec<Vec2> = (0..=120)
+                .map(|step| {
+                    let t = step as f32 / 120.0;
+                    middle + along * chord * (t - 0.5) + across * bow * 4.0 * t * (1.0 - t)
+                })
+                .collect();
+            (format!("bow {bow:.0} on {chord:.0} at {turn:.2}"), points)
+        },
+    );
+    let u = (centre.clone(), 0.0..TAU, -10.0f32..45.0, 0.4f32..1.1).prop_map(
+        |(middle, turn, lean, scale)| {
+            let slant = lean.to_radians().tan();
+            let corners = [
+                v(-160.0 + 340.0 * slant, -170.0),
+                v(-160.0, 170.0),
+                v(160.0, 170.0),
+                v(160.0 - 340.0 * slant, -170.0),
+            ];
+            let along = Vec2::from_angle(turn);
+            let points = corners.map(|corner| middle + along.rotate(corner * scale));
+            (format!("U leaning {lean:.1} turned {turn:.2}"), pixels(&dense(&points)))
+        },
+    );
+    let c = (centre.clone(), 80.0f32..200.0, 0.0..TAU, 30.0f32..150.0, any::<bool>()).prop_map(
+        |(middle, radius, from, apart, backwards)| {
+            let gap = 2.0 * (apart / (2.0 * radius)).min(1.0).asin();
+            let mut path = pixels(&c_drawn(middle, radius, from, gap));
+            if backwards {
+                path.reverse();
+            }
+            (format!("C r {radius:.0} gap {apart:.0} px from {from:.2}"), path)
+        },
+    );
+    let hook = (bow.clone(), 2.0f32..20.0, -180.0f32..180.0).prop_map(
+        |((name, points), length, degrees)| {
+            let path =
+                hooked(points.iter().map(|p| Vector::new(p.x, p.y)).collect(), length, degrees);
+            (format!("{name}, hook {length:.0} px at {degrees:.0}"), pixels(&path))
+        },
+    );
+    let crossing =
+        prop::collection::vec((40.0f32..760.0, 40.0f32..560.0), 3..7).prop_map(|corners| {
+            let corners: Vec<Vec2> = corners.into_iter().map(|(x, y)| v(x, y)).collect();
+            (format!("crossing {corners:?}"), pixels(&dense(&corners)))
+        });
+    prop_oneof![bow.prop_map(|(name, points)| (name, points)), u, c, hook, crossing].prop_map(
+        |(name, points)| {
+            // Kept inside the view: the pointer leaving it is ticket 398.
+            let inside = points
+                .iter()
+                .map(|p| Vector::new(p.x.clamp(2.0, SIZE.x - 2.0), p.y.clamp(2.0, SIZE.y - 2.0)))
+                .collect();
+            (name, inside)
+        },
+    )
+}
+
+fn v(x: f32, y: f32) -> Vec2 {
+    Vec2::new(x, y)
+}
+
+fn pixels(path: &[Vector]) -> Vec<Vec2> {
+    path.iter().map(|p| Vec2::new(p.x, p.y)).collect()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
+
+    /// **What is shaded is what goes, for any open line**: bows, a U at
+    /// any lean and turn, a C either way round with its gap from just over
+    /// the closing reach, a hook of up to 20 px at any angle, and lines
+    /// that cross themselves, drawn Freehand and released in a new
+    /// document's view. A point shaded all round 8 px out goes, and a
+    /// point shaded nowhere round stays.
+    #[test]
+    fn the_shading_is_the_cut_for_any_open_line((case, path) in any_open_line()) {
+        // Ends that meet close the line, which is then a loop and not open.
+        let (first, last) = (pixels(&path[..1])[0], pixels(&path[path.len() - 1..])[0]);
+        prop_assume!(first.distance(last) > crate::sketch::CLOSE_REACH_PX + 4.0);
+        let (_, agreement, app) = shaded_and_cut(cut_armed(Shape::Freehand), &path);
+        prop_assert_eq!(agreement.left, 0, "{}: shaded and left: {:?} ({})", case, agreement, app.status);
+        prop_assert_eq!(agreement.lost, 0, "{}: not shaded and gone: {:?} ({})", case, agreement, app.status);
+    }
+}
+
+/// **The leftovers, and the short bow.** Drags across the ball that bow
+/// past the old straightness tolerance (10 px, or 6% of the chord) and turn
+/// nowhere sharply: one bowed 45 px down on a chord of 200 px across the
+/// middle of the ball, both its ends on the ball, and one bowed up across
+/// the whole view, drawn as a Line and Freehand.
 ///
 /// Two judgements, each of points more than 8 px on the screen from where
 /// it changes, at every depth:
 ///
-/// * what the layer shaded at the release goes, and what it did not stays.
-///   This is the rule for any shape: a Freehand line is carried on along
-///   the way it was going at its ends, so the short bow, whose ends leave at
-///   a slope of 4 * 45 / 200 = 0.9 (42 degrees), shades a wedge above it and
-///   not the ball beside the wedge, and that is what was drawn;
-/// * where the side is the whole half of the view, for a Line (a chord) and
-///   for a bow whose ends are past the ball's sides, everything above the
-///   drag goes and everything below stays: the side a left-to-right drag
-///   takes (`a_left_to_right_drag_removes_a_consistent_side`). The band
-///   between the chord and the bow is not judged.
+/// * what the layer shaded at the release goes, and what it did not stays;
+/// * everything above the straight line through the drag's ends and outside
+///   the bow goes, and nothing below it and outside the bow is touched; in
+///   the bow, a Freehand line takes the other side from outside it, which
+///   is all of a bow downwards and none of a bow upwards, and a Line,
+///   which is straight, takes what is above its ends.
 #[test]
 fn a_bowed_drag_takes_the_whole_of_its_side() {
     let cases = [(0.35_f32, 0.6_f32, 45.0_f32), (0.05, 0.95, -45.0)];
@@ -114,68 +370,139 @@ fn a_bowed_drag_takes_the_whole_of_its_side() {
         SHAPES.into_iter().flat_map(|shape| cases.map(|case| (shape, case)))
     {
         let case = format!("{} {from} to {to}, bow {bow}", shape.name());
-        let mut app = cut_armed(shape);
-        let points = inside_the_ball(&app);
+        let points = inside_the_ball(&cut_armed(shape));
         let path = bowed_drag(from, to, 0.5, bow);
-        press(&mut app, path[0]);
-        for at in &path[1..] {
-            app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
-        }
-        let shown = app.sketch_drawing().expect("nothing was drawn during the drag");
-        release(&mut app);
+        let (_, agreement, app) = shaded_and_cut(cut_armed(shape), &path);
         assert!(app.unsaved, "{case}: nothing was cut: {}", app.status);
+        assert!(
+            agreement.shaded > 100 && agreement.plain > 100,
+            "{case}: the probes missed the ball"
+        );
+        assert_eq!(agreement.left, 0, "{case}: shaded and left: {agreement:?} ({})", app.status);
+        assert_eq!(agreement.lost, 0, "{case}: not shaded and gone: {agreement:?}");
 
         let margin = 8.0;
-        let volume = app.doc.active_volume();
-        let around = |pixel: Vec2| {
-            [Vec2::ZERO, Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y, Vec2::ONE, -Vec2::ONE]
-                .map(|way| shown.shades(pixel + way * margin))
-        };
-        let (mut left, mut shaded, mut lost, mut plain) = (0, 0, 0, 0);
-        for (at, pixel) in &points {
-            let gone = volume.sample_world(*at) > 0.0;
-            let seen = around(*pixel);
-            if seen.iter().all(|shade| *shade) {
-                shaded += 1;
-                left += usize::from(!gone);
-            } else if seen.iter().all(|shade| !*shade) {
-                plain += 1;
-                lost += usize::from(gone);
-            }
-        }
-        assert!(shaded > 100 && plain > 100, "{case}: the probes missed the ball");
-        assert_eq!(
-            left, 0,
-            "{case}: {left} of {shaded} points shaded were left behind ({})",
-            app.status
-        );
-        assert_eq!(lost, 0, "{case}: {lost} of {plain} points not shaded went");
-
-        let whole_half = shape == Shape::Line || to - from > 0.8;
-        if !whole_half {
-            continue;
-        }
+        let drawn = pixels(&path);
         let chord_y = SIZE.y / 2.0;
-        let (high, low) = (chord_y.min(chord_y + bow), chord_y.max(chord_y + bow));
-        let (mut left, mut taken, mut judged_kept, mut lost) = (0, 0, 0, 0);
+        let volume = app.doc.active_volume();
+        let (mut left, mut taken, mut lost, mut kept) = (0, 0, 0, 0);
         for (at, pixel) in &points {
+            let near_bow = shape == Shape::Freehand
+                && crate::sketch::distance_to_path(*pixel, &drawn) <= margin;
+            if (pixel.y - chord_y).abs() <= margin || near_bow {
+                continue;
+            }
+            // The bow closed by its chord, and only a Freehand line has one.
+            let in_bow = shape == Shape::Freehand && hani_core::outline::contains(&drawn, *pixel);
+            let above = pixel.y < chord_y;
             let gone = volume.sample_world(*at) > 0.0;
-            if pixel.y < high - margin {
+            if above != in_bow {
                 taken += 1;
                 left += usize::from(!gone);
-            } else if pixel.y > low + margin {
-                judged_kept += 1;
+            } else {
+                kept += 1;
                 lost += usize::from(gone);
             }
         }
-        assert!(taken > 100 && judged_kept > 100, "{case}: the probes missed the ball");
-        assert_eq!(
-            left, 0,
-            "{case}: {left} of {taken} points above the drag were left behind ({})",
-            app.status
-        );
-        assert_eq!(lost, 0, "{case}: {lost} of {judged_kept} points below the drag went");
+        assert!(taken > 100 && kept > 100, "{case}: the probes missed the ball");
+        assert_eq!(left, 0, "{case}: {left} of {taken} points to go were left ({})", app.status);
+        assert_eq!(lost, 0, "{case}: {lost} of {kept} points to stay went");
     }
+}
+
+/// **The mirror's twin takes the mirror image.** With the mirror across x
+/// on, seen down the ball's z axis so that the plane is the view's middle
+/// column, a bowed Freehand line right of the middle: wherever the layer
+/// shades, 8 px from any edge, the twin's region shades the pixel mirrored
+/// across the middle, and wherever it does not, the twin does not; and the
+/// twin's region is in the view.
+#[test]
+fn the_twin_takes_the_mirror_image_of_the_region() {
+    let mut app = cut_armed(Shape::Freehand);
+    app.camera.yaw = 0.0;
+    app.camera.pitch = 0.0;
+    app.publish_camera();
+    update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
+    assert!(app.symmetry_settings().axis(MirrorAxis::X), "X did not turn on");
+    let path = dense(&[v(480.0, 120.0), v(620.0, 300.0), v(520.0, 480.0)]);
+    press(&mut app, path[0]);
+    for at in &path[1..] {
+        app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
+    }
+    let shown = app.sketch_drawing().expect("nothing was drawn");
+    assert_eq!(shown.twins.len(), 1, "the twin was not drawn");
+    let twin = &shown.twins[0];
+    let margin = 8.0;
+    let (mut judged, mut twin_shaded) = (0, 0);
+    for gx in 0..40 {
+        for gy in 0..30 {
+            let pixel = v(gx as f32 * 20.0 + 10.0, gy as f32 * 20.0 + 10.0);
+            let seen = [Vec2::ZERO, Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y, Vec2::ONE, -Vec2::ONE]
+                .map(|way| shown.shades(pixel + way * margin));
+            if seen.iter().any(|shade| *shade != seen[0]) {
+                continue;
+            }
+            judged += 1;
+            let mirrored = v(SIZE.x - pixel.x, pixel.y);
+            twin_shaded += usize::from(twin.shades(mirrored));
+            assert_eq!(twin.shades(mirrored), seen[0], "the twin differs at {mirrored}");
+        }
+    }
+    assert!(judged > 1000, "only {judged} pixels judged");
+    assert!(twin_shaded > 100, "the twin's region is not in the view");
+    release(&mut app);
+}
+
+/// The loose parts `path` leaves, drawn as `shape` and released in `app`,
+/// in voxels, largest first; the first is the body.
+fn parts_left(mut app: Hani, shape: Shape, path: &[Vector]) -> Vec<u64> {
+    update(&mut app, Message::Sketch(SketchMessage::Shape(shape)));
+    press(&mut app, path[0]);
+    for at in &path[1..] {
+        app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
+    }
+    release(&mut app);
+    assert!(app.unsaved, "nothing was cut: {}", app.status);
+    let plan = app.doc.split_plan(app.doc.active()).expect("the body is there");
+    plan.parts.iter().map(|part| part.voxels).collect()
+}
+
+/// **The loose pieces** the review counted after the first round's open
+/// cuts: 44 after the U at no lean, 6 after the C with a 30 degree gap.
+///
+/// * The U, seen down the ball's z axis, leaves none.
+/// * The C, in a new document's view, leaves pieces of 5, 1, 1, 1 and 1
+///   voxels on the ball's far surface, all on the straight line through its
+///   ends; a Line drawn up that straight line, which is one plane through
+///   the eye, leaves the very same. They are the plane's, where it grazes
+///   the surface and the wedge left between them is thinner than a voxel,
+///   not the sketch's.
+/// * A U whose ends are past the ball leaves the ball's sides beyond its
+///   arms, of 3461 and 1967 voxels, and six fragments of their rims: what
+///   the rule keeps outside the U, which nothing joins to the body below.
+#[test]
+fn the_pieces_an_open_line_leaves_are_the_planes_or_the_rules() {
+    let straight_on = || {
+        let mut app = cut_armed(Shape::Freehand);
+        app.camera.yaw = 0.0;
+        app.camera.pitch = 0.0;
+        app.publish_camera();
+        app
+    };
+    let u = parts_left(straight_on(), Shape::Freehand, &u_drawn(0.0));
+    assert_eq!(u.len(), 1, "the U left loose parts of {:?} voxels", &u[1..]);
+
+    let gap = 30.0_f32.to_radians();
+    let c = c_drawn(Vec2::new(400.0, 300.0), 150.0, gap / 2.0, gap);
+    let crumbs = parts_left(cut_armed(Shape::Freehand), Shape::Freehand, &c);
+    assert!(crumbs[1..].iter().all(|voxels| *voxels <= 8), "the C left {:?} voxels", &crumbs[1..]);
+    let along = [c[0], c[c.len() - 1]];
+    let plane = parts_left(cut_armed(Shape::Line), Shape::Line, &along);
+    assert_eq!(crumbs[1..], plane[1..], "the C left other crumbs than its plane");
+
+    let past = dense(&[v(150.0, 20.0), v(150.0, 500.0), v(650.0, 500.0), v(650.0, 20.0)]);
+    let caps = parts_left(straight_on(), Shape::Freehand, &past);
+    assert!(caps.len() >= 3 && caps[2] > 1000, "the U past the ball left {caps:?}");
 }
 
 /// What a cut costs at its release, by what is drawn, in a new document
@@ -220,7 +547,8 @@ fn what_a_sketched_cut_costs() {
 
 /// **A short line divides the whole view.** An open Polyline 30 px long,
 /// straight, across the middle of the ball, ended by a double click on its
-/// last point: it is carried on far past its ends, so everything above it
+/// last point: the straight line through its ends is carried on far past
+/// them, so everything above it
 /// goes, at every depth, to the edge of the ball 241 px away, and
 /// everything below stays. A line closed near itself would take a disc
 /// round its middle and leave the rest.

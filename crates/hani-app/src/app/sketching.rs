@@ -51,8 +51,9 @@ const FILE: &str = "sketch.conf";
 /// How wide the cut's strip of shapes is on the bar.
 const STRIP_WIDTH: f32 = 280.0;
 
-/// How far past the view the region shaded on the glass reaches, in
-/// diagonals of the view: far enough that its far edge is never seen.
+/// How far past the view the outside of a closed line is shaded, in
+/// diagonals of the view: far enough that its far edge is never seen. An
+/// open line's region is the cut's own (`Hani::open_region`).
 const SHADE_REACH: f32 = 4.0;
 
 /// The sketch's settings that are kept.
@@ -206,7 +207,25 @@ pub(super) struct SketchDrawing {
     /// The first point, lit while a release or a click there would close.
     pub lit_first: Option<Vec2>,
     /// The line's twins through the mirror planes, as they would land.
-    pub twins: Vec<Vec<Vec2>>,
+    pub twins: Vec<SketchTwin>,
+}
+
+/// A twin of the line through a mirror plane, and what it takes.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) struct SketchTwin {
+    pub line: Vec<Vec2>,
+    /// What the twin takes, as the drawing's own region is kept.
+    pub region: Vec<Vec<Vec2>>,
+}
+
+impl SketchTwin {
+    /// Whether the twin's region shades `pixel`.
+    #[cfg(test)]
+    pub(super) fn shades(&self, pixel: Vec2) -> bool {
+        self.region.iter().filter(|outline| hani_core::outline::contains(outline, pixel)).count()
+            % 2
+            == 1
+    }
 }
 
 impl SketchDrawing {
@@ -253,9 +272,12 @@ impl<Message> canvas::Program<Message> for SketchLayer {
             line_join: canvas::LineJoin::Round,
             ..canvas::Stroke::default()
         };
-        if !drawing.region.is_empty() {
+        let mut shade = |outlines: &[Vec<Vec2>], colour: iced::Color| {
+            if outlines.is_empty() {
+                return;
+            }
             let region = canvas::Path::new(|builder| {
-                for outline in &drawing.region {
+                for outline in outlines {
                     for (index, p) in outline.iter().enumerate() {
                         if index == 0 {
                             builder.move_to(point(p))
@@ -269,13 +291,18 @@ impl<Message> canvas::Program<Message> for SketchLayer {
             frame.fill(
                 &region,
                 canvas::Fill {
-                    style: canvas::Style::Solid(theme::ACCENT_TINT),
+                    style: canvas::Style::Solid(colour),
                     rule: canvas::fill::Rule::EvenOdd,
                 },
             );
-        }
+        };
+        // The twins' regions fainter than the line's own.
         for twin in &drawing.twins {
-            frame.stroke(&path(twin, drawing.closed), stroke(theme::TEXT_DIM, 1.0));
+            shade(&twin.region, theme::ACCENT_TINT.scale_alpha(0.5));
+        }
+        shade(&drawing.region, theme::ACCENT_TINT);
+        for twin in &drawing.twins {
+            frame.stroke(&path(&twin.line, drawing.closed), stroke(theme::TEXT_DIM, 1.0));
         }
         if drawing.line.len() >= 2 {
             frame.stroke(&path(&drawing.line, drawing.closed), stroke(theme::TEXT, 2.0));
@@ -526,26 +553,9 @@ impl Hani {
         let line = picture.sketch.line();
         let closed = picture.sketch.closed;
         let carving = self.sketch.purpose != Some(CutDrag::Line);
-        let flip = self.sketch.flip;
-        let size = self.viewport_size;
-        let region = if !carving || line.len() < 2 {
-            Vec::new()
-        } else if closed && flip {
-            let far = size.length() * SHADE_REACH;
-            let around = vec![
-                Vec2::new(-far, -far),
-                Vec2::new(size.x + far, -far),
-                Vec2::new(size.x + far, size.y + far),
-                Vec2::new(-far, size.y + far),
-            ];
-            vec![around, line.clone()]
-        } else if closed {
-            vec![line.clone()]
-        } else {
-            let far = size.length() * SHADE_REACH;
-            sketch::carried_round(&line, far, flip).into_iter().collect()
-        };
-        let twins = self.sketch_twins(&line);
+        let region =
+            if carving { self.sketch_region(&line, closed, self.sketch.flip) } else { Vec::new() };
+        let twins = self.sketch_twins(&line, closed);
         Some(SketchDrawing {
             region,
             line,
@@ -560,10 +570,34 @@ impl Hani {
         })
     }
 
-    /// The line's twins through the mirror planes: each pixel taken onto
-    /// the plane through the target that faces the camera, flipped, and
-    /// seen again.
-    fn sketch_twins(&self, line: &[Vec2]) -> Vec<Vec<Vec2>> {
+    /// What a line takes, as outlines filled by the even-odd rule: a closed
+    /// line its inside, or with `flip` everything round it; an open one its
+    /// [`Hani::open_region`], the very region the cut takes.
+    fn sketch_region(&self, line: &[Vec2], closed: bool, flip: bool) -> Vec<Vec<Vec2>> {
+        if line.len() < 2 {
+            return Vec::new();
+        }
+        let size = self.viewport_size;
+        if closed && flip {
+            let far = size.length() * SHADE_REACH;
+            let around = vec![
+                Vec2::new(-far, -far),
+                Vec2::new(size.x + far, -far),
+                Vec2::new(size.x + far, size.y + far),
+                Vec2::new(-far, size.y + far),
+            ];
+            vec![around, line.to_vec()]
+        } else if closed {
+            vec![line.to_vec()]
+        } else {
+            self.open_region(line, flip).into_iter().collect()
+        }
+    }
+
+    /// The line's twins through the mirror planes, with what each takes:
+    /// each pixel taken onto the plane through the target that faces the
+    /// camera, flipped, and seen again.
+    fn sketch_twins(&self, line: &[Vec2], closed: bool) -> Vec<SketchTwin> {
         if self.sketch.purpose == Some(CutDrag::Line) || line.len() < 2 {
             return Vec::new();
         }
@@ -573,19 +607,37 @@ impl Hani {
         let mut flips = [hani_core::Flip::IDENTITY; hani_core::Symmetry::MAX_MIRRORS];
         let count = self.framed_symmetry().flips(super::MIRROR_CENTRE, &mut flips);
         let depth = (self.camera.target - axes.eye).dot(axes.forward);
-        let on_plane: Vec<Vec3> =
-            line.iter().filter_map(|p| self.onto_facing_plane(&axes, *p, depth)).collect();
+        let twin_of = |flip: &hani_core::Flip, pixel: Vec2| {
+            let at = self.onto_facing_plane(&axes, pixel, depth)?;
+            super::measure::to_pixels(&self.camera, flip.point(at), self.viewport_size)
+        };
+        // A point a little way to the side an open line takes, square to the
+        // straight line through its ends from its middle: where its twin
+        // lands says which side of the twin's own ends the twin takes.
+        let (first, last) = (line[0], line[line.len() - 1]);
+        let along = (last - first).normalize_or_zero();
+        let left = Vec2::new(along.y, -along.x);
+        let taken = (first + last) * 0.5 + if self.sketch.flip { -left } else { left } * 8.0;
         flips[..count]
             .iter()
-            .map(|flip| {
-                on_plane
-                    .iter()
-                    .filter_map(|at| {
-                        super::measure::to_pixels(&self.camera, flip.point(*at), self.viewport_size)
-                    })
-                    .collect::<Vec<_>>()
+            .filter_map(|flip| {
+                let twin: Vec<Vec2> = line.iter().filter_map(|p| twin_of(flip, *p)).collect();
+                if twin.len() < 2 {
+                    return None;
+                }
+                let region = if !closed {
+                    let (first, last) = (twin[0], twin[twin.len() - 1]);
+                    let probe = twin_of(flip, taken)?;
+                    // Which side of the twin's ends the probe landed on: the
+                    // left of its direction on a y-down screen has a positive
+                    // cross product.
+                    let lands_left = (last - first).perp_dot(probe - first) < 0.0;
+                    self.open_region(&twin, !lands_left).into_iter().collect()
+                } else {
+                    self.sketch_region(&twin, closed, self.sketch.flip)
+                };
+                Some(SketchTwin { line: twin, region })
             })
-            .filter(|twin| twin.len() >= 2)
             .collect()
     }
 
