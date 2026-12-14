@@ -69,6 +69,7 @@ mod raw_hid;
 mod raw_input;
 mod recent;
 mod report;
+mod sketch;
 mod slicer;
 mod spacemouse;
 mod tablet;
