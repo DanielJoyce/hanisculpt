@@ -1,6 +1,6 @@
 # HaniSculpt — Cut Tool Plan
 
-Status: proposed. Supersedes nothing; the current plane cut ships and keeps working throughout.
+Status: built, phases 1 and 3 to 7. Its section 4.1 (one drag, the shape inferred) and its section 6 (no cut that is not convex, no strip of shapes) are taken back by [`SKETCH.md`](SKETCH.md), 2026-12-14, which is not built yet; until it is, this is what the cut does.
 Author's note on numbers: every figure is either **sourced** (file:line, or a cited URL) or explicitly labelled **estimate**.
 
 ---
