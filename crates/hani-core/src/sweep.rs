@@ -36,7 +36,13 @@
 //! **The value changes by no more than the distance moved**, which is what
 //! lets a brick be classed from its middle and the half diagonal of its box.
 //! For the swept value it is a distance in a plane, and a point's place in an
-//! orthonormal frame moves no further than the point. For the fan it is
+//! orthonormal frame moves no further than the point. Swept, it is tighter
+//! than that: the distance to the outline moves no further than the point's
+//! place across the frame, and the cap no further than its depth, so a box is
+//! classed by the farthest its corners reach across the frame and, for the
+//! cap, along it. A brick along the sweep's axis is classed by the diagonal
+//! of a face where the half diagonal would have taken in more bricks than
+//! the planes of the same prism do. For the fan it is
 //! proved, not bounded: the size of the value is the distance to a closed set
 //! (the fan), which changes by no more than the distance moved, and its sign
 //! changes only across the fan, since the even-odd test of a point's picture
@@ -379,19 +385,27 @@ impl Sweep {
     /// it, and the depth.
     #[inline]
     fn combine(&self, nearest: f32, inside: bool, depth: f32) -> f32 {
+        let value = self.shape(nearest, inside, depth);
+        match self.cap {
+            Some(cap) => value.min(cap - depth),
+            None => value,
+        }
+    }
+
+    /// [`Sweep::combine`] short of the cap.
+    #[inline]
+    fn shape(&self, nearest: f32, inside: bool, depth: f32) -> f32 {
         let region = if inside { nearest } else { -nearest };
-        let mut value = match self.side {
+        let value = match self.side {
             Side::Inside => region,
             Side::Outside => -region,
         };
         if self.projection == Projection::FromEye && self.side == Side::Outside {
             // Nothing behind the eye.
-            value = value.min(depth);
+            value.min(depth)
+        } else {
+            value
         }
-        if let Some(cap) = self.cap {
-            value = value.min(cap - depth);
-        }
-        value
     }
 
     #[inline]
@@ -417,14 +431,65 @@ impl Sweep {
     /// against a band in millimetres. Sound because the value changes by no
     /// more than the distance moved (the module documentation).
     pub(crate) fn classify_box(&self, centre: Vec3, half: Vec3, band: f32) -> Cut {
-        let middle = self.value(centre);
-        let reach = half.length();
-        if middle + reach <= -band {
+        let (least, most) = self.range_over_box(centre, half);
+        if most <= -band {
             Cut::Keeps
-        } else if middle - reach >= band {
+        } else if least >= band {
             Cut::Removes
         } else {
             Cut::Crosses
+        }
+    }
+
+    /// Bounds on the value over a box. From the eye, the value at the middle
+    /// and the half diagonal. Swept, the shape's value moves no further than
+    /// a point's place across the frame and the cap's no further than its
+    /// depth, so each is bounded by its own reach, and the minimum of the
+    /// two bounds bounds the minimum.
+    fn range_over_box(&self, centre: Vec3, half: Vec3) -> (f32, f32) {
+        match self.projection {
+            Projection::FromEye => {
+                let middle = self.value(centre);
+                let reach = half.length();
+                (middle - reach, middle + reach)
+            }
+            Projection::Swept => {
+                let p = self.frame.local(centre);
+                let q = p.truncate();
+                let nearest = edges(&self.outline)
+                    .fold(f32::INFINITY, |least, (a, b)| least.min(segment_distance_squared(q, a, b)))
+                    .sqrt();
+                let shape = self.shape(nearest, contains(&self.outline, q), p.z);
+                let across = self.across(half);
+                let (mut least, mut most) = (shape - across, shape + across);
+                if let Some(cap) = self.cap {
+                    let along = (half * self.frame.axes[2]).abs().element_sum();
+                    least = least.min(cap - p.z - along);
+                    most = most.min(cap - p.z + along);
+                }
+                (least, most)
+            }
+        }
+    }
+
+    /// How far a voxel of a box with half extent `half` can be from its
+    /// middle, as the distance to the surface sees it: across the frame when
+    /// swept, since depth does not move the swept distance, and in space from
+    /// the eye.
+    ///
+    /// Across the frame it is the farthest corner with its depth taken out,
+    /// the square root of `|half|^2` less the least square of a corner's
+    /// depth; the corners come in opposite pairs, so four are tried.
+    fn across(&self, half: Vec3) -> f32 {
+        match self.projection {
+            Projection::FromEye => half.length(),
+            Projection::Swept => {
+                let t = half * self.frame.axes[2];
+                let least = [t.x + t.y + t.z, t.x + t.y - t.z, t.x - t.y + t.z, -t.x + t.y + t.z]
+                    .into_iter()
+                    .fold(f32::INFINITY, |least, depth| least.min(depth.abs()));
+                (half.length_squared() - least * least).max(0.0).sqrt()
+            }
         }
     }
 
@@ -434,7 +499,7 @@ impl Sweep {
     fn disc_of_box(&self, centre: Vec3, half: Vec3, voxel_size: f32) -> Option<Disc> {
         match self.projection {
             Projection::Swept => {
-                Some(Disc { centre: self.frame.local(centre).truncate(), radius: half.length() })
+                Some(Disc { centre: self.frame.local(centre).truncate(), radius: self.across(half) })
             }
             Projection::FromEye => {
                 // A box wholly in front of the eye has the hull of its
@@ -535,7 +600,7 @@ impl Sweep {
         let half = Vec3::splat(0.5 * (BRICK_DIM as f32 - 1.0) * voxel_size);
         let centre = origin.as_vec3() * voxel_size + half;
         let middle = self.frame.local(centre);
-        let limit = reach + half.length() + slack;
+        let limit = reach + self.across(half) + slack;
         work.near.clear();
         for index in 0..self.outline.len() as u32 {
             if self.edge_distance(index, middle) <= limit {
@@ -553,7 +618,7 @@ impl Sweep {
         }
 
         let block_half = Vec3::splat(0.5 * (BLOCK as f32 - 1.0) * voxel_size);
-        let block_limit = reach + block_half.length() + slack;
+        let block_limit = reach + self.across(block_half) + slack;
         let blocks = (BRICK_DIM / BLOCK) as i32;
         for bz in 0..blocks {
             for by in 0..blocks {

@@ -312,6 +312,49 @@ proptest! {
     }
 }
 
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// What a box is classed by bounds the value at every voxel in it, swept
+    /// by its reach across the frame and along it, from the eye by its half
+    /// diagonal, turned every way and capped or not.
+    #[test]
+    fn the_range_over_a_box_holds_every_voxel(
+        projection in projections(),
+        outline in prop::collection::vec((-6.0f32..6.0, -6.0f32..6.0), 3..10),
+        angles in angles(),
+        origin in (-8.0f32..8.0, -8.0f32..8.0, -8.0f32..8.0),
+        side in sides(),
+        cap in prop::option::of(-6.0f32..12.0),
+        corner in (-12i32..12, -12i32..12, -12i32..12),
+    ) {
+        let scale = scale_of(projection);
+        let outline: Vec<Vec2> = outline.into_iter().map(|(x, y)| Vec2::new(x, y) * scale).collect();
+        let origin = Vec3::new(origin.0, origin.1, origin.2);
+        let sweep = Sweep::new(&outline, turned(angles, origin), projection, side, cap);
+        prop_assume!(sweep.is_some());
+        let sweep = sweep.unwrap();
+        // A box of nine voxels a side, a voxel of half a millimetre.
+        let (voxel, cells) = (0.5f32, 9);
+        let corner = IVec3::new(corner.0, corner.1, corner.2);
+        let half = Vec3::splat(0.5 * (cells - 1) as f32 * voxel);
+        let centre = corner.as_vec3() * voxel + half;
+        let (least, most) = sweep.range_over_box(centre, half);
+        for z in 0..cells {
+            for y in 0..cells {
+                for x in 0..cells {
+                    let at = (corner + IVec3::new(x, y, z)).as_vec3() * voxel;
+                    let value = sweep.value(at);
+                    prop_assert!(
+                        least - 1e-4 <= value && value <= most + 1e-4,
+                        "{} at {} is outside {}..{}", value, at, least, most
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Every voxel of one brick's fill against [`Sweep::value_within`].
 fn fill_is_value(sweep: &Sweep, origin: IVec3, voxel_size: f32, reach: f32) -> Result<(), String> {
     let mut values = Box::new([f32::NAN; VOXELS]);
