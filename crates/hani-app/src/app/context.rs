@@ -136,8 +136,8 @@ impl Hani {
     }
 
     /// What the bar lays out, in order: the name of what is in hand; its
-    /// size, weight and falloff while it is sized; Part's buttons; and the
-    /// mirror planes.
+    /// size, weight and falloff while it is sized; Part's buttons; the
+    /// sketch's; and the mirror planes.
     pub(super) fn context_bar_items(&self) -> Vec<Element<'_, Message>> {
         let lit = self.rail_lit();
         let name = text(match lit {
@@ -158,11 +158,13 @@ impl Hani {
         // With Place in hand the bar has the part's name and the mirror
         // planes: *Soft join* and *Held off* are PLACE's, on the Tool tab
         // (issue 270, piece 3b, `app/place.rs`).
-        // Ring or Line, and Split in two: Part's. Sculpt's cut has nothing
-        // to set (issue 270, piece 3c). See `app/ring_cut.rs`.
+        // Ring or Line, and Split in two: Part's (issue 270, piece 3c, see
+        // `app/ring_cut.rs`). Then the sketch's, for the cut and for Part's
+        // Line (issue 387, `app/sketching.rs`).
         if self.tool == Tool::Part {
             items.push(self.ring_cut_bar());
         }
+        items.extend(self.sketch_bar());
         items.push(self.mirror_toggles());
         items
     }

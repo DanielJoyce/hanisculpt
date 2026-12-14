@@ -723,6 +723,26 @@ pub enum RackMessage {
     Added(usize),
 }
 
+/// The sketch the cut and Part's Line are drawn with. See
+/// `app/sketching.rs`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SketchMessage {
+    /// The cut's shape, on its strip.
+    Shape(crate::sketch::Shape),
+    /// The cut's Edit: a finished sketch stays up to be changed.
+    Edit(bool),
+    /// The cut's Flip: the other side goes.
+    Flip(bool),
+    /// The cut's Through: a closed sketch goes all the way through.
+    Through(bool),
+    /// Part's Edit.
+    PartEdit(bool),
+    /// The sketch up in Edit applied.
+    Apply,
+    /// The sketch up dropped.
+    Drop,
+}
+
 /// The ring cut. See `app/ring_cut.rs`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RingMessage {
@@ -2033,6 +2053,8 @@ pub enum Message {
     Designer(DesignerMessage),
     Cores(CoresMessage),
     Ring(RingMessage),
+    /// The sketch. See `app/sketching.rs`.
+    Sketch(SketchMessage),
     /// The airbrush. See `app/airbrush.rs`.
     Airbrush(AirbrushMessage),
     /// The one-click coats. See `app/coats.rs`.

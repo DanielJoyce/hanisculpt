@@ -335,7 +335,8 @@ pub fn even_odd_area(outline: &[Vec2], step: f32) -> f32 {
             }
         }
         crossings.sort_unstable_by(f32::total_cmp);
-        area += crossings.chunks_exact(2).map(|pair| pair[1] - pair[0]).sum::<f32>() * height;
+        area +=
+            crossings.as_chunks::<2>().0.iter().map(|[low, high]| high - low).sum::<f32>() * height;
     }
     area
 }

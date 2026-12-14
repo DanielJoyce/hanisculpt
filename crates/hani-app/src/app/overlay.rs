@@ -57,7 +57,6 @@ impl Hani {
             ),
             self.model_radius,
         );
-        self.add_cut_preview(&mut batch);
         // A shape being dragged out, drawn coarse. See `app/insert_preview.rs`.
         self.add_insert_preview(&mut batch);
         // The decal being dragged. See `app/decal.rs`.
@@ -70,114 +69,6 @@ impl Hani {
         self.add_floor(&mut batch);
         self.shared.swap_overlay(&mut batch);
         self.overlay = batch;
-    }
-
-    /// Add the live cut's outline to the overlay, if a cut is being drawn.
-    ///
-    /// Appended after the ring rather than instead of it, because the batch is
-    /// shared -- and the ring is already gone by the time this runs, taken away
-    /// by `refresh_hover`'s arm for the cut and Part.
-    ///
-    /// The projection puts the shape on the plane through the camera's target,
-    /// facing the camera. That is where the model being looked at is, and it is
-    /// the one depth at which a screen-space region is honest about its size.
-    pub(super) fn add_cut_preview(&self, batch: &mut hani_gpu::OverlayBatch) {
-        if !self.drawing_a_cut() || self.cut_path.is_empty() {
-            return;
-        }
-        let Some(gesture) = cut::read_stroke(&self.cut_path, CLICK_SLOP_PX) else {
-            return;
-        };
-        let eye = self.camera.eye();
-        let focus = self.camera.target;
-        let Some(facing) = (focus - eye).try_normalize() else {
-            return;
-        };
-        // **In FRONT of the model, not at its centre.** The preview is a
-        // projection of screen points along the view rays, so sliding it toward
-        // the camera changes its world size and not one pixel of where it
-        // appears -- it is screen-exact at every depth. What it does change is
-        // whether the depth test keeps it: drawn on the plane through the
-        // camera's target, the outline of a loop over the model sits INSIDE the
-        // model and is occluded by the very surface it is describing. The line
-        // cut hid this for a while, because its shaded band reaches three model
-        // radii out and the part beyond the silhouette has nothing in front of
-        // it -- so the band appeared over the background and vanished over the
-        // model, which reads as a rendering quirk rather than as the bug it is.
-        //
-        // Just clear of the bounding sphere, and never closer than twice the
-        // near plane, so it cannot be clipped away instead.
-        let depth =
-            ((focus - eye).length() - self.model_radius * 1.05).max(self.camera.near() * 2.0);
-        let plane_at = eye + facing * depth;
-        // Taken from the planes the cut is ACTUALLY about to use, so the shaded
-        // side and the removed side cannot disagree. `cutter_from_hull` is the
-        // one place the sign is settled, and asking it again here is cheaper
-        // than a second derivation that could be wrong on its own.
-        let doomed =
-            self.cutter_from_hull(&gesture.hull).and_then(|planes| match planes.as_slice() {
-                [only] => Some(only.normal),
-                _ => None,
-            });
-        // A straight drag is infinite whatever shift says, so it is always
-        // the denser shading; a shaped cut is bounded unless shift asks
-        // otherwise.
-        let through = self.shift || gesture.shape == cut::CutShape::Line;
-        let at = |pixel: Vec2| {
-            let (origin, ray) = self.ray_through(pixel);
-            // Where the ray crosses the plane through the target. The dot
-            // product cannot be zero for a ray inside the frustum, but a
-            // fallback costs nothing and a division by it would put a
-            // vertex at infinity.
-            let denominator = ray.dot(facing);
-            if denominator.abs() < 1.0e-6 {
-                return origin + ray * depth;
-            }
-            origin + ray * ((plane_at - origin).dot(facing) / denominator)
-        };
-        cut_preview::build(
-            batch,
-            &gesture.hull,
-            gesture.shape,
-            self.model_radius,
-            doomed,
-            through,
-            at,
-        );
-
-        // **The twins, one per enabled mirror**, because the cut takes them
-        // too and a preview that showed one side of a two-sided cut would be
-        // lying about half of what is about to go. Each outline is reflected
-        // through the plane exactly as the cutter is, then brought back onto
-        // the preview plane along the eye's own rays -- so it sits in front of
-        // the model like the original rather than inside it, where the depth
-        // test would hide the very shape it is describing. That projection
-        // is exact at the focus depth and the same approximation the preview
-        // already makes everywhere else.
-        let mut flips = [hani_core::Flip::IDENTITY; Symmetry::MAX_MIRRORS];
-        let count = self.framed_symmetry().flips(MIRROR_CENTRE, &mut flips);
-        for flip in &flips[..count] {
-            let mirrored_at = |pixel: Vec2| {
-                let reflected = flip.point(at(pixel));
-                let along = reflected - eye;
-                let denominator = along.dot(facing);
-                if denominator <= 1.0e-6 {
-                    // Behind the eye: left where it is, and the near plane
-                    // clips it rather than a division sending it to infinity.
-                    return reflected;
-                }
-                eye + along * (depth / denominator)
-            };
-            cut_preview::build(
-                batch,
-                &gesture.hull,
-                gesture.shape,
-                self.model_radius,
-                doomed.map(|normal| flip.direction(normal)),
-                through,
-                mirrored_at,
-            );
-        }
     }
 
     /// Where the pointer meets the surface, and on which body, remembered for

@@ -22,7 +22,7 @@ fn a_line_under_way(app: &mut Hani) {
         size: SIZE,
     });
     assert!(app.drag.is_some(), "the line was not under way");
-    assert!(!app.cut_path.is_empty(), "the line has no points");
+    assert!(app.sketch.sketcher.is_up(), "the line has no points");
 }
 
 /// A line under way, Sculpt's carving one or Part's, is dropped by a
@@ -56,7 +56,7 @@ fn a_change_of_workspace_drops_a_line_under_way() {
             a_line_under_way(&mut app);
             update(&mut app, Message::WorkspaceChosen(to));
             assert!(app.drag.is_none(), "{name}, then {to:?}: the drag is still open");
-            assert!(app.cut_path.is_empty(), "{name}, then {to:?}: the line is still drawn");
+            assert!(!app.sketch.sketcher.is_up(), "{name}, then {to:?}: the line is still drawn");
             release(&mut app);
             assert_eq!(app.doc.body_count(), 1, "{name}, then {to:?}: parted");
             assert_eq!(
@@ -310,7 +310,7 @@ fn a_key_during_part_s_line_parts_and_carves_nothing() {
             "{character}: the line carved, solid {solid} to {after}"
         );
         assert!(app.drag.is_none(), "{character}: the drag is still open");
-        assert!(app.cut_path.is_empty(), "{character}: the line is still drawn");
+        assert!(!app.sketch.sketcher.is_up(), "{character}: the line is still drawn");
         assert!(
             app.status.starts_with("parted "),
             "{character}: the parting's word was written over: {}",
@@ -341,9 +341,8 @@ fn part_s_line_stays_drawn_after_a_key_puts_part_down() {
     a_line_under_way(&mut app);
     update(&mut app, key("w"));
     assert_ne!(app.tool, Tool::Part, "W did not put Part down");
-    let mut batch = hani_gpu::OverlayBatch::default();
-    app.add_cut_preview(&mut batch);
-    assert!(!batch.lines.is_empty(), "the line went from the screen at W");
+    let drawing = app.sketch_drawing().expect("the line went from the screen at W");
+    assert!(drawing.line.len() >= 2, "the line went from the screen at W");
 }
 
 /// The mirror, in Sculpt: a key pressed during the carving cut's drag (C,
@@ -368,7 +367,7 @@ fn a_key_during_the_cut_s_drag_carves_and_never_parts() {
         assert!(after < solid, "{character}: the cut carved nothing, solid {solid} to {after}");
         assert_eq!(app.history.stats().undo_entries, undo + 1, "{character}: no undo entry");
         assert!(app.drag.is_none(), "{character}: the drag is still open");
-        assert!(app.cut_path.is_empty(), "{character}: the line is still drawn");
+        assert!(!app.sketch.sketcher.is_up(), "{character}: the line is still drawn");
         assert_eq!(app.tool, then, "{character}: the release put down what the key took up");
     }
 }

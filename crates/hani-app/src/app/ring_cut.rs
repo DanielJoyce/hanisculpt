@@ -1907,7 +1907,7 @@ mod tests {
             assert_eq!(app.doc.bodies().count(), 1, "{character}: the ring's drag parted");
             assert_eq!(app.history.stats(), undo, "{character}: wrote to the history");
             assert!(app.drag.is_none(), "{character}: the drag is still open");
-            assert!(app.cut_path.is_empty(), "{character}: a line is still drawn");
+            assert!(!app.sketch.sketcher.is_up(), "{character}: a line is still drawn");
             assert!(app.ring_cut.press.is_none(), "{character}: the ring's press is still set");
             assert!(app.ring_cut.proposal.is_none(), "{character}: a cut is proposed");
         }

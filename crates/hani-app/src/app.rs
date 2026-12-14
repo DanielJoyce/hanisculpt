@@ -49,6 +49,7 @@ mod decal;
 mod decal_slots;
 // The ring cut. See `app/ring_cut.rs`.
 mod ring_cut;
+mod sketching;
 // The hierarchy's Explode and Solo active. See `app/explode.rs`.
 mod explode;
 pub use ring_cut::CutWay;
@@ -203,8 +204,6 @@ use iced::{Subscription, Task};
 
 use crate::camera::OrbitCamera;
 use crate::cursor;
-use crate::cut;
-use crate::cut_preview;
 use crate::gizmo;
 use crate::message::{
     ConfirmChoice, ExportDetail, ExportFormat, KeySetting, MaskGenerator, Message, PanelSection,
@@ -645,19 +644,9 @@ pub struct Hani {
     /// Stamp centres produced by the current pointer event. Reused so a stroke
     /// does not allocate.
     stamp_centres: Vec<Vec3>,
-    /// The whole path the pointer has taken during a live cut, in widget
-    /// pixels.
-    ///
-    /// **The whole path and not just its ends**, because the shape is inferred
-    /// from what was drawn and the ends of a lasso are the same two points as
-    /// the ends of a click.
-    ///
-    /// It lives here rather than in [`Drag`] because `Drag` is `Copy` and is
-    /// read by value at every pointer event; a `Vec` in it would be cloned
-    /// several times per motion, which is exactly the allocation a per-event
-    /// path most needs to avoid. Cleared at the press and drained at the
-    /// release, so it holds nothing between gestures.
-    cut_path: Vec<Vec2>,
+    /// The sketch the cut and Part's Line are drawn with, and the cut's
+    /// settings for it. See `app/sketching.rs`.
+    sketch: sketching::Sketching,
     /// Bricks waiting to be remeshed, each tagged with the body it belongs to.
     ///
     /// One list across the whole document rather than one per body, because
@@ -2220,6 +2209,8 @@ impl Hani {
         app.ui_scale = ui_scale::UiScale::kept();
         // And the dock's width: `app/dock_width.rs`.
         app.dock_width = dock_width::DockWidth::kept();
+        // And the sketch's settings: `app/sketching.rs`.
+        app.sketch.settings = sketching::SketchSettings::kept();
         // And what the pen's buttons do: `app/pen_buttons.rs`.
         app.pen_buttons.bindings = crate::pen::PenButtons::kept();
         // And the lights: `app/lighting.rs`.
@@ -2426,7 +2417,7 @@ impl Hani {
             move_grab: None,
             move_stroke: MoveStroke::new(),
             stamp_centres: Vec::new(),
-            cut_path: Vec::new(),
+            sketch: sketching::Sketching::default(),
             dirty: Vec::new(),
             shown: Vec::new(),
             hidden_bodies: Vec::new(),
@@ -2809,6 +2800,9 @@ impl Hani {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let before = self.before_a_message(&message);
         let task = self.update_once(message);
+        // A sketch up for a tool no longer in hand goes. See
+        // `app/sketching.rs`.
+        self.sketch_follows_the_tool();
         self.after_a_message(before);
         task
     }
@@ -3658,6 +3652,14 @@ impl Hani {
                     self.status = "cancelled the drag".to_string();
                     return Task::none();
                 }
+                // A sketch drawn or up, whatever is in hand now, is thrown
+                // away without putting the tool down, exactly as a live gizmo
+                // drag is above and for the same reason: Escape mid-gesture
+                // means "not that line", not "not any cut". The next Escape
+                // puts the tool down. See `app/sketching.rs`.
+                if self.sketch_escaped() {
+                    return Task::none();
+                }
                 if self.tool == Tool::Transform {
                     self.disarm_gizmo(false);
                     self.tool = Tool::Sculpt;
@@ -3666,23 +3668,10 @@ impl Hani {
                 // A ring or the cut it proposed is dropped, the tool still in
                 // hand. See `app/ring_cut.rs`.
                 if self.tool == Tool::Part && self.ring_escaped() {
-                    self.cut_path.clear();
                     self.drag = None;
                     return Task::none();
                 }
                 if matches!(self.tool, Tool::Cut | Tool::Part) {
-                    // A LIVE path is thrown away without disarming, exactly as
-                    // a live gizmo drag is above and for the same reason:
-                    // Escape mid-gesture means "not that shape", not "not any
-                    // cut". The tool stays armed so the next drag is still a
-                    // cut, which is what a user who mis-drew a lasso wants.
-                    if !self.cut_path.is_empty() {
-                        self.cut_path.clear();
-                        self.drag = None;
-                        self.refresh_overlay();
-                        self.status = "cancelled the cut".to_string();
-                        return Task::none();
-                    }
                     self.tool = Tool::Sculpt;
                 }
                 self.adding = false;
@@ -3947,6 +3936,7 @@ impl Hani {
             Message::Cores(message) => return self.cores_changed(message),
             // See `app/ring_cut.rs`.
             Message::Ring(message) => self.ring_changed(message),
+            Message::Sketch(message) => self.sketch_changed(message),
             Message::Airbrush(message) => self.airbrush_changed(message),
             Message::Coats(message) => self.coats_changed(message),
             Message::Decal(message) => return self.decal_changed(message),

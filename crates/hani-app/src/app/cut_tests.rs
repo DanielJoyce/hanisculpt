@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The cut through the application: the line, the lasso, a cut through,
-//! the ctrl lasso's mask, parting with keys, and what a cut says. Moved out
-//! of `app.rs`'s `mod tests` (issue 189).
+//! The cut through the application: the line, a closed Freehand loop, a
+//! cut through, the ctrl loop's mask, parting with keys, and what a cut
+//! says. Moved out of `app.rs`'s `mod tests` (issue 189).
+//!
+//! Since issue 387 the cut is drawn with the sketch (`app/sketching.rs`):
+//! a loop is a closed Freehand line chosen on the shape strip, not a drag
+//! whose shape was guessed, and a cut through is the Through toggle, not
+//! Shift held.
 //!
 //! Since issue 270, piece 3c, the parting is Transform's Part, taken up by
 //! its rail button, and the rest is Sculpt's cut, which carves. The tests
@@ -12,7 +17,23 @@
 
 use super::test_support::*;
 use super::*;
+use crate::message::SketchMessage;
+use crate::sketch::Shape;
 use iced::Vector;
+
+/// The cut taken up, drawing Freehand: a drag that comes back to its start
+/// is a closed loop.
+fn take_up_freehand(app: &mut Hani) {
+    update(app, Message::ToolChanged(Tool::Cut));
+    update(app, Message::Sketch(SketchMessage::Shape(Shape::Freehand)));
+    assert_eq!(app.sketch.settings.cut_shape, Shape::Freehand, "Freehand was not chosen");
+}
+
+/// The cut's Through toggle, set.
+fn through(app: &mut Hani, on: bool) {
+    update(app, Message::Sketch(SketchMessage::Through(on)));
+    assert_eq!(app.sketch.settings.cut_through, on, "Through did not change");
+}
 
 // --- the plane cut -------------------------------------------------------
 
@@ -174,12 +195,15 @@ fn the_key_settings_decide_what_a_parting_cuts() {
     assert_eq!(pinned.key_spec.clearance_mm, 0.6);
 }
 
-/// A parting is one plane. A lasso with Part's line parts nothing and
+/// A parting is one plane. A loop drawn with Part's Line parts nothing and
 /// says why, where quietly cutting instead would take material the user
 /// asked to keep. It was a lasso with Alt held in Print until issue 270,
-/// piece 3c; it is Part's line in Transform, and the same refusal.
+/// piece 3c; it is Part's line in Transform. Since issue 387 Part's Line
+/// is drawn with the sketch, as a Line only: a drag that comes back to its
+/// start is a Line from there to there, which does not span, and the
+/// refusal is the sketch's.
 #[test]
-fn alt_over_a_lasso_parts_nothing_and_cuts_nothing() {
+fn a_loop_with_part_s_line_parts_nothing_and_cuts_nothing() {
     let mut app = app();
     take_up_part_with_a_line(&mut app);
     let before = app.doc.active_volume().stats();
@@ -196,7 +220,7 @@ fn alt_over_a_lasso_parts_nothing_and_cuts_nothing() {
     }
     release(&mut app);
 
-    assert!(app.status.starts_with("not parted"), "{}", app.status);
+    assert!(app.status.starts_with("part cancelled"), "{}", app.status);
     assert_eq!(app.doc.body_count(), 1);
     let after = app.doc.active_volume().stats();
     assert_eq!(after.dense_bricks, before.dense_bricks, "the lasso cut the body after all");
@@ -325,7 +349,7 @@ fn a_cut_with_the_mirror_off_takes_one_side() {
 }
 
 /// What is shown is what goes, on both sides: with a mirror on, the
-/// preview draws the twin as well as the outline that was drawn.
+/// sketch's layer draws the twin as well as the line that was drawn.
 #[test]
 fn the_cut_preview_draws_the_twin_when_a_mirror_is_on() {
     let mut app = app();
@@ -342,25 +366,22 @@ fn the_cut_preview_draws_the_twin_when_a_mirror_is_on() {
         size: SIZE,
     });
 
-    let mut alone = hani_gpu::OverlayBatch::default();
-    app.add_cut_preview(&mut alone);
-    assert!(!alone.lines.is_empty(), "no preview at all");
+    let alone = app.sketch_drawing().expect("no sketch drawn at all");
+    assert!(alone.line.len() >= 2, "the line is not drawn");
+    assert!(alone.twins.is_empty(), "a twin was drawn with no mirror on");
 
     update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
     assert!(app.symmetry_settings().axis(MirrorAxis::X), "X did not turn on");
-    let mut mirrored = hani_gpu::OverlayBatch::default();
-    app.add_cut_preview(&mut mirrored);
-    assert_eq!(mirrored.lines.len(), alone.lines.len() * 2, "the twin was not drawn");
-    assert_eq!(mirrored.surfaces.len(), alone.surfaces.len() * 2, "the twin's side was not shaded");
+    let mirrored = app.sketch_drawing().expect("the sketch went with the mirror");
+    assert_eq!(mirrored.twins.len(), 1, "the twin was not drawn");
 
     // The twin sits on the other side of the plane. The drag was to the
-    // right of centre, so the outline is at positive x and its twin, once
-    // reflected and brought back onto the preview plane, at negative x.
-    let mean_x = |vertices: &[hani_gpu::OverlayVertex]| {
-        vertices.iter().map(|vertex| vertex.position[0]).sum::<f32>() / vertices.len() as f32
-    };
-    assert!(mean_x(&alone.lines) > 0.0, "the fixture's outline is not at positive x");
-    assert!(mean_x(&mirrored.lines[alone.lines.len()..]) < 0.0, "the twin is not across the plane");
+    // right of centre, so the line is right of the middle and its twin,
+    // reflected and brought back onto the screen, left of it.
+    let mean_x =
+        |points: &[Vec2]| points.iter().map(|point| point.x).sum::<f32>() / points.len() as f32;
+    assert!(mean_x(&mirrored.line) > SIZE.x / 2.0, "the fixture's line is not right of centre");
+    assert!(mean_x(&mirrored.twins[0]) < SIZE.x / 2.0, "the twin is not across the plane");
 }
 
 /// A cut is destructive, so a click must never be one.
@@ -438,7 +459,7 @@ fn the_region_cut_matches_the_region_drawn() {
     app.camera.yaw = 0.0;
     app.camera.pitch = 0.0;
     app.publish_camera();
-    update(&mut app, Message::ToolChanged(Tool::Cut));
+    take_up_freehand(&mut app);
 
     let radius = SIZE.y * 0.15;
     drag_loop(&mut app, &loop_around(radius, 24));
@@ -488,54 +509,6 @@ fn ray_meets_ball(origin: Vec3, ray: Vec3, radius: f32) -> Option<Vec3> {
     (t > 0.0).then(|| origin + ray * t)
 }
 
-/// **The preview must be drawn in FRONT of the model it describes.**
-///
-/// This is the one that `cargo test` could not see and a screenshot could.
-/// The outline was first projected onto the plane through the camera's
-/// target -- which is the middle of the model -- so the polygon sat INSIDE
-/// the sphere and the depth test threw it away. Every headless assertion
-/// passed: the geometry was built, the vertex counts were right, the shape
-/// was correct, and the screen showed nothing at all.
-///
-/// The straight-line cut hid it for a while, because its band reaches three
-/// model radii out and the part past the silhouette has nothing in front of
-/// it. So the band appeared over the background and vanished over the
-/// model, which reads as a rendering quirk rather than as a preview drawn
-/// in the wrong place.
-///
-/// Depth is what is asserted, not pixels, because depth is the thing that
-/// was wrong and it is checkable without a compositor.
-#[test]
-fn the_live_preview_is_drawn_in_front_of_the_model() {
-    let mut app = app();
-    app.camera.yaw = 0.0;
-    app.camera.pitch = 0.0;
-    app.publish_camera();
-    update(&mut app, Message::ToolChanged(Tool::Cut));
-
-    let points = loop_around(SIZE.y * 0.15, 12);
-    press(&mut app, points[0]);
-    for point in points.iter().skip(1) {
-        app.on_pointer(PointerEvent::Moved { position: *point, size: SIZE });
-    }
-    app.on_pointer(PointerEvent::Moved { position: points[0], size: SIZE });
-
-    assert!(!app.overlay.lines.is_empty(), "the live lasso drew no outline");
-
-    // The nearest the model can be to the eye: the camera looks at the
-    // origin and the body is a ball of MODEL_RADIUS_MM about it.
-    let eye = app.camera.eye();
-    let nearest_surface = eye.length() - MODEL_RADIUS_MM;
-    for vertex in app.overlay.lines.iter().chain(&app.overlay.surfaces) {
-        let away = Vec3::from_array(vertex.position).distance(eye);
-        assert!(
-            away < nearest_surface,
-            "a preview vertex sits {away} from the eye, behind the model's near face at \
-             {nearest_surface} -- the depth test will hide it"
-        );
-    }
-}
-
 /// **The depth cap spares the wall behind the spur.**
 ///
 /// The fixture is the one the design argues about: a lump sticking out with
@@ -574,7 +547,7 @@ fn a_lasso_over_a_spur_leaves_the_wall_behind_it_alone() {
 
     let before = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
 
-    update(&mut app, Message::ToolChanged(Tool::Cut));
+    take_up_freehand(&mut app);
     drag_loop(&mut app, &loop_around(SIZE.y * 0.06, 20));
     assert!(app.unsaved, "the lasso did not cut: {}", app.status);
 
@@ -591,10 +564,11 @@ fn a_lasso_over_a_spur_leaves_the_wall_behind_it_alone() {
     );
 }
 
-/// Shift asks for the old behaviour, and it must actually get it: the same
-/// loop with shift held goes all the way through.
+/// Through asks for the old behaviour, and it must actually get it: the
+/// same loop with Through on goes all the way through. It was Shift held
+/// until issue 387.
 #[test]
-fn shift_makes_the_same_lasso_cut_through() {
+fn through_makes_the_same_loop_cut_through() {
     let mut app = app();
     app.camera.yaw = 0.0;
     app.camera.pitch = 0.0;
@@ -610,14 +584,14 @@ fn shift_makes_the_same_lasso_cut_through() {
     }
     app.rebuild_everything();
 
-    app.shift = true;
-    update(&mut app, Message::ToolChanged(Tool::Cut));
+    take_up_freehand(&mut app);
+    through(&mut app, true);
     drag_loop(&mut app, &loop_around(SIZE.y * 0.06, 20));
 
     let deep = -toward_camera * 50.0;
     assert!(
         app.doc.active_volume().sample_world(deep) > 0.0,
-        "shift did not cut through: {}",
+        "Through did not cut through: {}",
         app.status
     );
 }
@@ -648,10 +622,10 @@ fn a_cut_through_leaves_the_same_hole_at_both_ends() {
     // Any direction across the view, to scan outward along.
     let across = facing.cross(Vec3::Y).normalize_or(Vec3::X);
 
-    update(&mut app, Message::ToolChanged(Tool::Cut));
-    // Shift, so the cut goes all the way through and there are two ends to
-    // compare. With the depth cap on there is only one.
-    app.shift = true;
+    take_up_freehand(&mut app);
+    // Through, so the cut goes all the way through and there are two ends
+    // to compare. With the depth cap on there is only one.
+    through(&mut app, true);
     drag_loop(&mut app, &loop_around(SIZE.y * 0.10, 24));
     assert!(app.unsaved, "the lasso did not cut: {}", app.status);
 
@@ -706,7 +680,7 @@ fn a_ctrl_lasso_selects_a_region_and_it_can_be_split_off() {
     let before = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
     let bodies_before = app.doc.nodes().len();
 
-    update(&mut app, Message::ToolChanged(Tool::Cut));
+    take_up_freehand(&mut app);
     app.control = true;
     drag_loop(&mut app, &loop_around(SIZE.y * 0.12, 20));
     app.control = false;
@@ -730,7 +704,7 @@ fn a_ctrl_lasso_selects_a_region_and_it_can_be_split_off() {
             "a ctrl lasso moved the field at {probe:?}"
         );
     }
-    assert!(app.status.contains("lasso"), "the status does not name the shape: {}", app.status);
+    assert!(app.status.contains("Freehand"), "the status does not name the shape: {}", app.status);
 
     // And the selection lifts off as its own row.
     update(&mut app, Message::BodySplitMasked);
@@ -778,11 +752,10 @@ fn a_cut_that_severs_a_body_reports_the_loose_piece() {
         "the fixture is already in pieces before the cut"
     );
 
-    // Cut the neck: a lasso around the middle, deep enough to part it.
-    update(&mut app, Message::ToolChanged(Tool::Cut));
-    app.shift = true;
+    // Cut the neck: a loop around the middle, all the way through.
+    take_up_freehand(&mut app);
+    through(&mut app, true);
     drag_loop(&mut app, &loop_around(SIZE.y * 0.035, 16));
-    app.shift = false;
 
     assert!(app.status.contains("loose piece"), "a severed body was not reported: {}", app.status);
 }
@@ -792,7 +765,7 @@ fn a_cut_that_severs_a_body_reports_the_loose_piece() {
 #[test]
 fn a_lasso_disarms_the_cut_like_a_line_does() {
     let mut app = app();
-    update(&mut app, Message::ToolChanged(Tool::Cut));
+    take_up_freehand(&mut app);
     drag_loop(&mut app, &loop_around(SIZE.y * 0.15, 20));
     assert_ne!(app.tool, Tool::Cut, "the cut stayed armed after a lasso");
 }
@@ -804,7 +777,7 @@ fn a_lasso_disarms_the_cut_like_a_line_does() {
 /// that names the card's verb row is only honest if that row is up by the
 /// time anyone reads it.
 fn ctrl_lasso(app: &mut Hani, radius: f32) {
-    update(app, Message::ToolChanged(Tool::Cut));
+    take_up_freehand(app);
     app.control = true;
     let points = loop_around(radius, 24);
     let first = *points.first().expect("a loop needs points");
@@ -968,18 +941,19 @@ fn the_status_says_which_shape_cut() {
     app.camera.pitch = 0.0;
     app.publish_camera();
 
-    update(&mut app, Message::ToolChanged(Tool::Cut));
+    take_up_freehand(&mut app);
     drag_loop(&mut app, &loop_around(SIZE.y * 0.15, 24));
-    assert!(app.status.contains("lasso"), "a lasso reported: {}", app.status);
+    assert!(app.status.contains("inside the Freehand"), "a loop reported: {}", app.status);
 
     update(&mut app, Message::ToolChanged(Tool::Cut));
+    update(&mut app, Message::Sketch(SketchMessage::Shape(Shape::Line)));
     press(&mut app, Vector::new(SIZE.x * 0.1, SIZE.y * 0.3));
     app.on_pointer(PointerEvent::Moved {
         position: Vector::new(SIZE.x * 0.9, SIZE.y * 0.3),
         size: SIZE,
     });
     release(&mut app);
-    assert!(!app.status.contains("lasso"), "a straight drag reported: {}", app.status);
+    assert!(app.status.contains("along the Line"), "a straight drag reported: {}", app.status);
 }
 
 /// A loop thinner than the lattice is refused with its own sentence rather
@@ -987,7 +961,7 @@ fn the_status_says_which_shape_cut() {
 #[test]
 fn a_loop_thinner_than_the_voxel_grid_is_refused() {
     let mut app = app();
-    update(&mut app, Message::ToolChanged(Tool::Cut));
+    take_up_freehand(&mut app);
     let before = app.doc.active_volume().brick_coords().count();
 
     // Long, and about a pixel wide: out along the middle of the viewport
@@ -1021,22 +995,23 @@ fn escape_mid_path_leaves_the_cut_armed() {
         position: Vector::new(SIZE.x * 0.5, SIZE.y * 0.4),
         size: SIZE,
     });
-    assert!(!app.cut_path.is_empty(), "the path did not accumulate");
+    assert!(app.sketch.sketcher.is_up(), "the line was not drawn");
 
     update(&mut app, Message::MenuClosed);
 
     assert_eq!(app.tool, Tool::Cut, "escape mid-path disarmed the tool");
-    assert!(app.cut_path.is_empty(), "escape left the path behind");
+    assert!(!app.sketch.sketcher.is_up(), "escape left the line behind");
     assert!(!app.unsaved, "escape mid-path still cut");
 }
 
-/// The tool card has to say what the gesture in progress will do. "PLANE
-/// CUT" over a lasso is a lie about which material is about to go.
+/// The tool card says CUT whatever shape is drawn: the shape is on the
+/// strip beside it, chosen before the drag, and not read from the drag. It
+/// said PLANE CUT or LASSO CUT, as guessed, until issue 387.
 #[test]
-fn the_live_label_follows_the_shape_being_drawn() {
+fn the_live_label_is_cut_whatever_is_drawn() {
     let mut app = app();
-    update(&mut app, Message::ToolChanged(Tool::Cut));
-    assert_eq!(app.live_tool_label(), "PLANE CUT", "an unstarted cut is not a plane cut");
+    take_up_freehand(&mut app);
+    assert_eq!(app.live_tool_label(), "CUT");
 
     let points = loop_around(SIZE.y * 0.15, 20);
     press(&mut app, points[0]);
@@ -1044,7 +1019,7 @@ fn the_live_label_follows_the_shape_being_drawn() {
         app.on_pointer(PointerEvent::Moved { position: *point, size: SIZE });
     }
     app.on_pointer(PointerEvent::Moved { position: points[0], size: SIZE });
-    assert_eq!(app.live_tool_label(), "LASSO CUT", "a live loop still says plane cut");
+    assert_eq!(app.live_tool_label(), "CUT", "a live loop changed the label");
 }
 
 #[test]

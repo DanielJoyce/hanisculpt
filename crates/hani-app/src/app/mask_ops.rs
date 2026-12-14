@@ -489,7 +489,7 @@ impl Hani {
     /// **The plane is the cut's own and so is the gesture**: ctrl held at the
     /// end of a cut drag writes protection instead of taking material away.
     /// That is the whole of increment 25c's "no new gesture" -- the brick
-    /// classification, the ray pair and the plane are all the ones `finish_cut`
+    /// classification, the ray pair and the plane are all the ones `apply_sketch`
     /// already had, and what changes is which field the half-space is written
     /// into.
     ///
@@ -497,7 +497,10 @@ impl Hani {
     /// a line the user draws across what they can see, and a mask drawn the same
     /// way has to mean the same thing. One compound entry of N
     /// `Change::WholeMask`, so one ctrl+Z takes the whole gesture back.
-    pub(super) fn mask_cutter(&mut self, cutters: &[hani_core::Cutter], shape: cut::CutShape) {
+    ///
+    /// `region` names what was drawn when it was more than a straight line:
+    /// "inside the Curve", "beside the Freehand", for the status line.
+    pub(super) fn mask_cutter(&mut self, cutters: &[hani_core::Cutter], region: Option<&str>) {
         let feather_mm = HALFSPACE_FEATHER_VOXELS * self.doc.voxel_size();
         let drawn = self.drawn_nodes();
         let bodies: Vec<NodeId> = self
@@ -566,19 +569,14 @@ impl Hani {
         // the BODIES panel", and the BODIES panel has no such button -- its
         // verb row is five icons and its Split fires `Message::BodySplit`, the
         // connected-component split, a different operation. See `split_advice`.
-        let what = match shape {
-            cut::CutShape::Line => "that half",
-            cut::CutShape::Curve => "inside the curve",
-            cut::CutShape::Lasso => "inside the lasso",
-        };
         let where_ = match only {
             Some(body) => self.body_name(body),
             None => format!("{touched} bodies"),
         };
-        self.status = match shape {
-            cut::CutShape::Line => format!("masked {what} of {where_}"),
-            _ => {
-                format!("masked {what} on {where_} — {}", split_advice(touched_active, touched))
+        self.status = match region {
+            None => format!("masked that half of {where_}"),
+            Some(what) => {
+                format!("masked {what} on {where_}: {}", split_advice(touched_active, touched))
             }
         };
     }
@@ -642,10 +640,10 @@ impl Hani {
 
     /// Part the active body in two along a drawn line, with keys.
     ///
-    /// The cut tool's own gesture with alt held: the plane is the one a cut
-    /// would have used, and instead of a side going the body becomes two
-    /// bodies with pegs on one and sockets in the other. See
-    /// `hani_core::part`.
+    /// Part's Line, drawn with the sketch (`app/sketching.rs`): the plane is
+    /// the one the cut's Line would use, and instead of a side going the
+    /// body becomes two bodies with pegs on one and sockets in the other.
+    /// See `hani_core::part`.
     ///
     /// **The ACTIVE body and no other**, where a cut crosses everything
     /// drawn. A cut is an eraser and parting is a decision about one part:
@@ -655,13 +653,9 @@ impl Hani {
     /// The shape of everything after the plan is `split_the_mask_off`'s, for
     /// that function's reasons: the source's slots are released in the frame
     /// its halves are marked dirty, and the whole gesture is one undo entry.
-    pub(super) fn part_along(&mut self, planes: &[hani_core::ClipPlane], shape: cut::CutShape) {
+    pub(super) fn part_along(&mut self, plane: hani_core::ClipPlane) {
         let source = self.doc.active();
         let name = self.active_body_name();
-        let (cut::CutShape::Line, [plane]) = (shape, planes) else {
-            self.status = format!("not parted: parting {name} takes one straight line across it");
-            return;
-        };
 
         let visible = self
             .doc
@@ -685,7 +679,7 @@ impl Hani {
         // The plan first, and read only: it is what says whether the line
         // meets the body at all, and what goes in the status line about the
         // faces that could not be keyed.
-        let plan = volume.part_plan(*plane, self.key_spec);
+        let plan = volume.part_plan(plane, self.key_spec);
         if !plan.cuts() {
             self.status = format!("not parted: the line misses {name}");
             return;

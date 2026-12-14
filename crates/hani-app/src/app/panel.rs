@@ -204,6 +204,11 @@ impl Hani {
             Some(layer) => scene.push(layer),
             None => scene,
         };
+        // The sketch of the cut or of Part's Line. See `app/sketching.rs`.
+        let scene = match self.sketch_layer() {
+            Some(layer) => scene.push(layer),
+            None => scene,
+        };
         // What says a piece off the workbench is not the model. See
         // `app/workbench.rs`.
         let scene = match self.workbench_banner() {
