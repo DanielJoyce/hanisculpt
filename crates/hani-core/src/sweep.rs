@@ -59,15 +59,21 @@
 //!
 //! # What a voxel costs
 //!
-//! The cost per voxel does not grow with the number of segments. A crossed
-//! brick keeps the segments within reach of it, and each block of eight
-//! voxels a side keeps the ones within reach of the block; a voxel measures
-//! only those. The even-odd test is split the same way: a segment far from
-//! the block crosses a voxel's ray exactly when its height straddles the
+//! A voxel measures only the segments within reach of its block, not all of
+//! them: a crossed brick keeps the segments within reach of it, and each
+//! block of eight voxels a side keeps the ones within reach of the block. So
+//! a voxel's cost grows with how densely the outline runs where it passes the
+//! block, not with how many segments it has elsewhere; an outline of a
+//! thousand points packed into a few millimetres still costs a thousand
+//! there. The even-odd test is split the same way: a segment far from the
+//! block crosses a voxel's ray exactly when its height straddles the
 //! voxel's, and which side of the block it lies on is known once for the
 //! block, so those are counted by a binary search in their sorted heights and
 //! only the near ones are tested. A block no segment reaches is wholly one
-//! side and saturated, and is written without measuring anything.
+//! side and saturated, and is written without measuring anything. What does
+//! grow with the count is the work of a crossed brick and of a block before
+//! its voxels, a pass over the segments to keep the near ones.
+//! `docs/PERFORMANCE.md` has the timings.
 //!
 //! What is written is **the value itself, to the bit**, wherever it is less
 //! than the reach in size: `the_brick_fill_is_the_value_to_the_bit` holds the
