@@ -464,6 +464,56 @@ fn freehand(app: &mut Hani, points: &[Vector]) {
     release(app);
 }
 
+/// A closed Polyline that encloses less than 4 square voxels where it lies
+/// is refused, with its own sentence, and nothing changes. The triangle is
+/// 8 by 5 px, 20 square px (arithmetic). Looking straight down at the ball
+/// its front is 60 mm from the eye, where a pixel is 2 * 60 * tan 22.5 /
+/// 600 = 0.083 mm: 0.14 square mm, 2.2 square voxels of 0.25 mm. No two
+/// clicks in a row are within the 6 px of a double click.
+#[test]
+fn a_closed_shape_smaller_than_the_voxel_grid_is_refused() {
+    let mut app = cut_with(Shape::Polyline);
+    let middle = Vector::new(SIZE.x / 2.0, SIZE.y / 2.0);
+    let corners = [Vector::new(0.0, 0.0), Vector::new(8.0, 0.0), Vector::new(4.0, 5.0)];
+    for corner in corners.iter().chain([&corners[0]]) {
+        click(&mut app, middle + *corner);
+    }
+    assert!(!app.sketch.sketcher.is_up(), "the click on the first point did not close it");
+    assert!(!app.unsaved, "a shape smaller than a voxel cut: {}", app.status);
+    assert!(app.status.contains("encloses less than the voxel grid"), "{}", app.status);
+}
+
+/// A closed loop lands where it was drawn on the surface under it, not at
+/// the depth of the view's target. Looking at the ball down its z axis, a
+/// circle of 120 px about the middle meets the surface near z = 28 mm, 62
+/// mm from the eye, where a pixel is 2 * 62 * tan 22.5 / 600 = 0.086 mm: a
+/// hole about 10.3 mm round (arithmetic). Anchored at the target, 90 mm
+/// away, it would be 14.9 mm. A point 8 mm off the axis goes and one 12.5
+/// mm off stays, at a depth inside the ball.
+#[test]
+fn a_closed_loop_lands_where_it_was_drawn_on_the_surface() {
+    let mut app = cut_with(Shape::Freehand);
+    update(&mut app, Message::Sketch(SketchMessage::Through(true)));
+    let middle = Vector::new(SIZE.x / 2.0, SIZE.y / 2.0);
+    let round = |step: usize| {
+        let angle = std::f32::consts::TAU * step as f32 / 64.0;
+        middle + Vector::new(angle.cos(), angle.sin()) * 120.0
+    };
+    press(&mut app, round(0));
+    for step in 1..=64 {
+        app.on_pointer(PointerEvent::Moved { position: round(step), size: SIZE });
+    }
+    release(&mut app);
+    assert!(app.unsaved, "the loop cut nothing: {}", app.status);
+    let volume = app.doc.active_volume();
+    for angle in [0.0_f32, 1.0, 2.0, 3.0, 4.0, 5.0] {
+        let way = Vec3::new(angle.cos(), angle.sin(), 0.0);
+        let (inner, outer) = (way * 8.0 + Vec3::Z * 20.0, way * 12.5 + Vec3::Z * 20.0);
+        assert!(volume.sample_world(inner) > 0.0, "{inner}: inside the loop, and left");
+        assert!(volume.sample_world(outer) < 0.0, "{outer}: outside the loop, and taken");
+    }
+}
+
 /// A spiral, a U whose ends face each other, and a line that crosses
 /// where its end is carried on: each cuts or says why, and none stops the
 /// application.

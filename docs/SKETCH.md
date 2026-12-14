@@ -306,6 +306,44 @@ sweep, and a 64-point outline).
 
 ### K2. The sketch, and the cut on it (issue 387)
 
+**Built**, 2026-12-14: `crates/hani-app/src/sketch.rs` (the state machine,
+pure, with its property tests), `app/sketching.rs` (what `Hani` holds, the
+bar, the layer, `sketch.conf`) and `app/cutting.rs` (the cutters and the
+cut), rewritten. Where it went otherwise than written here:
+
+- A Line is one plane through the eye, made from the two rays; Flip negates
+  it. An open Polyline, Curve or Freehand line is a sweep projected from
+  the eye whose outline is in picture coordinates (a unit in front of the
+  eye), carried on 16 px past each end along its tail and then closed far
+  round its left (its right with Flip on): `4E` past each end, where `E` is
+  how far the scene reaches from the middle of the picture, and never past
+  89.94 degrees off the axis. Far enough that the closing is `7E` clear of
+  anything that could be cut, near enough that the outline stays within a
+  few digits of single precision (arithmetic, in `OPEN_REACH`'s comment).
+- Flip on a closed shape takes its outside, which always goes through:
+  Through is greyed while Flip is on, and for a Line, and not hidden. Flip
+  has no key: F is Frame. It is off each time the cut is taken up.
+- Only the cut's shape is kept, with its Edit and its Through, and Part's
+  Edit: Part's Line offers the Line alone, so it has no shape to keep.
+- Ctrl is read when the sketch is applied, not at the press.
+- A closed outline enclosing less than 4 square voxels at its anchor is
+  refused, in place of the old width in voxels; a sketch whose ends are
+  within the click's slop is refused, as a click was.
+- The cap's rays are an 8 by 8 grid over the outline's box, those inside it
+  cast, and up to 64 of the outline's points moved half a voxel inward,
+  across the line; the anchor reads up to 64 outline points.
+- The pixel-to-world helpers were not gathered into one: the sketch uses
+  its own (`onto_facing_plane`), and the six elsewhere are as they were.
+- A press, a move and a release while a sketch is up go to it whatever the
+  pointer is over in the view, and a right press or a second finger during
+  a drag is ignored. Undo leaves a sketch up. A sketch whose tool goes (a
+  key, the rail, another workspace or document) is dropped, unless its
+  button is still down: the release does what the press began.
+
+Not done: the rectangle and the ellipse; parting along a curve; the mask's
+shapes (K3); a sketch's knots cannot be moved by a key; it was not seen on a
+screen.
+
 `sketch.rs`, `app/sketching.rs`, the layer, the bar. The cut and Part's Line
 drawn with it: the cut offers all four shapes, Edit, Flip and Through; Part's
 Line offers the Line alone, since a parting takes one plane, with Edit. Ctrl

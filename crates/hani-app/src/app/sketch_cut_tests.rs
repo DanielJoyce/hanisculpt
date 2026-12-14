@@ -178,6 +178,83 @@ fn a_bowed_drag_takes_the_whole_of_its_side() {
     }
 }
 
+/// What a cut costs at its release, by what is drawn, in a new document
+/// seen as it opens: the best of three, in milliseconds. A Line across the
+/// middle of the ball, the bowed drag of the reproduction drawn Freehand, and
+/// a Freehand loop 100 px round its middle, to its depth and through. Not a
+/// claim: run by hand,
+/// `cargo test --release -p hani-app -- --ignored what_a_sketched_cut_costs --nocapture`.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn what_a_sketched_cut_costs() {
+    let middle = Vector::new(SIZE.x / 2.0, SIZE.y / 2.0);
+    let round: Vec<Vector> = (0..=64)
+        .map(|step| {
+            let angle = std::f32::consts::TAU * step as f32 / 64.0;
+            middle + Vector::new(angle.cos(), angle.sin()) * 100.0
+        })
+        .collect();
+    let cases = [
+        ("line", Shape::Line, false, bowed_drag(0.35, 0.6, 0.5, 0.0)),
+        ("bowed", Shape::Freehand, false, bowed_drag(0.35, 0.6, 0.5, 45.0)),
+        ("loop, to depth", Shape::Freehand, false, round.clone()),
+        ("loop, through", Shape::Freehand, true, round),
+    ];
+    for (name, shape, through, path) in cases {
+        let (mut best, mut status) = (f32::INFINITY, String::new());
+        for _ in 0..3 {
+            let mut app = cut_armed(shape);
+            update(&mut app, Message::Sketch(SketchMessage::Through(through)));
+            press(&mut app, path[0]);
+            for at in &path[1..] {
+                app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
+            }
+            let started = web_time::Instant::now();
+            release(&mut app);
+            best = best.min(started.elapsed().as_secs_f32() * 1000.0);
+            status = app.status.clone();
+        }
+        eprintln!("{name}: {best:.1} ms ({status})");
+    }
+}
+
+/// **A short line divides the whole view.** An open Polyline 30 px long,
+/// straight, across the middle of the ball, ended by a double click on its
+/// last point: it is carried on far past its ends, so everything above it
+/// goes, at every depth, to the edge of the ball 241 px away, and
+/// everything below stays. A line closed near itself would take a disc
+/// round its middle and leave the rest.
+#[test]
+fn a_short_open_line_takes_the_whole_of_its_side() {
+    let mut app = cut_armed(Shape::Polyline);
+    let points = inside_the_ball(&app);
+    let row = SIZE.y / 2.0;
+    let knots = [SIZE.x / 2.0 - 15.0, SIZE.x / 2.0, SIZE.x / 2.0 + 15.0];
+    for x in knots.iter().chain([&knots[2]]) {
+        let at = Vector::new(*x, row);
+        app.on_pointer(PointerEvent::Moved { position: at, size: SIZE });
+        press(&mut app, at);
+        release(&mut app);
+    }
+    assert!(app.unsaved, "nothing was cut: {}", app.status);
+    let margin = 8.0;
+    let volume = app.doc.active_volume();
+    let (mut left, mut taken, mut lost, mut kept) = (0, 0, 0, 0);
+    for (at, pixel) in &points {
+        let gone = volume.sample_world(*at) > 0.0;
+        if pixel.y < row - margin {
+            taken += 1;
+            left += usize::from(!gone);
+        } else if pixel.y > row + margin {
+            kept += 1;
+            lost += usize::from(gone);
+        }
+    }
+    assert!(taken > 100 && kept > 100, "the probes missed the ball");
+    assert_eq!(left, 0, "{left} of {taken} points above the line were left ({})", app.status);
+    assert_eq!(lost, 0, "{lost} of {kept} points below the line went");
+}
+
 /// **The side that flips.** A drag across the view fed a point at a time,
 /// bowed down and then up: a pixel far above the drag is shaded at every
 /// step, and one far below it never is, whatever the bow has reached. A
