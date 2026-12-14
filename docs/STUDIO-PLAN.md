@@ -3520,7 +3520,12 @@ Looked at for what they do to the field, the seven are five actions:
 
 A brush is an **amount of each**, a size and a strength. The two that read
 the field from somewhere else add, as displacements, into one read. Then
-the offset, then the two blends. One kernel, and Crease is `push -0.6,
+the offset, then the blend toward the plane, and the smoothing last, of
+what the others have made of the voxel. Every brush in that order, with
+build-up on and off: the maintainer, 2026-12-13, *"Smooth for every brush
+should be the last step. So each brush should follow the same order of
+operations."* Until then a stamp smoothed and then levelled, and the plane
+had the last word (issue 381). One kernel, and Crease is `push -0.6,
 pinch 1` with nothing written for it.
 
 What the invert key does: it reverses what the brush builds (push,
@@ -3845,13 +3850,14 @@ stroke lays one layer, as section 16.3 said and by the two means it said:
   a voxel only when it gives it more.
 
 Four things section 16.3 did not say, each found by a test or on a
-screen:
+screen (and a fifth, what a layer's smoothing is, under its own heading
+below):
 
 1. **How tall a layer is.** A stamp that builds up moves the surface a
    voxel at most, because stamps compound. A layer is laid once from a
    clean field, so that is not its limit, and at that limit a layer would
    be too thin to see. A push at full strength moves the surface half the
-   brush's radius. A blend toward the plane or the mean, and a pinch, are
+   brush's radius. A blend toward the plane, and a pinch, are
    worth four stamps, which is how many a stroke at upstream's spacing
    lays across any one point: the weights of the stamps that reach a
    point on the line, with upstream's smooth falloff, are 1, and 0.844,
@@ -3890,6 +3896,9 @@ screen:
 
 **What "one layer" promises.** A brush that dwells, and dabs set down
 over the same ground in any order, leave the field the same to the bit.
+(Of dabs that is so on the tests' fixture and not everywhere: a voxel two
+stamps weigh alike is the first's. Found by the review of pull request
+383, written up under *A layer's smoothing* below, issue 384.)
 A line scrubbed back over itself is one layer too and no taller, but not
 to the bit: a step of the line is measured across the way its later end
 faces, and walked the other way that is the other end.
@@ -3934,8 +3943,180 @@ each narrower; a picture across the tip moves less of the surface than a
 plain one, which picture matters, and Smooth under shift does not have
 it.
 
+**A layer's smoothing, 2026-12-13 (issue 381).** Reported by the
+maintainer: *"When using layer instead of build up for sculpt brushes,
+the smooth slider appears to have no effect"*, then *"Clay strips is
+where smoothing seems to work very poorly"*, and *"Smooth for every brush
+should be the last step."*
+
+What it was: one blend of the field before the stroke toward its six
+neighbours, worth four stamps, made before the blend toward the plane.
+Measured on the core's fixture (a ball of 30 voxels with a knob of 2 on
+it, a brush of 12): a layer of Smooth alone left 1.78 voxels of the knob,
+where a pass with build-up on leaves 0.56, and on Clay the plane wrote
+over it.
+
+What was built first, and dropped: a blur of the field before the stroke,
+as wide as the brush's size says, kept for the stroke and added to what
+the other actions read. A knob came down. Clay strips did not change,
+because the plane still had the last word, and that is the brush the
+maintainer was looking at.
+
+What it is (`brush/reach/laid.rs`, and `lay_one` in
+`brush/compound/layer.rs`): the last step of a stamp, and of the layer as
+laid.
+
+1. The stamp lays its layer plain: the reads from elsewhere, the offset,
+   the blend toward the plane. What each voxel is left holding is kept
+   for the stroke beside the most it has been given, with how much of the
+   way its smoothing is to go.
+2. Where the stamp changed what was laid, and as far round that as a
+   change shows through the blur, what was laid is blurred, and each
+   voxel goes from what was laid on it its share of the way to where the
+   blur puts the surface.
+
+So the field is made from what was laid and from nothing else: the blur
+reads what was laid where anything was and the field only where nothing
+was. A stamp that gives no voxel more changes nothing and has no copy
+made, a brush that dwells lays one layer, and dabs set down in another
+order smooth the same to the bit wherever they lay the same: nine dabs
+of Smooth, or of a push that smooths, at a brush of 12 voxels on the
+fixture.
+
+A review of the first of this (pull request 383) found that last was not
+so. What was laid was written back into the field over the box the
+smoothing was made in, and the blur reads a margin past that box, into
+the smoothing of the stamps before: nine dabs of Smooth set down
+backwards differed at 3150 voxels, by 0.0126 of one at most. The write
+is gone and the blur reads what was laid. Two things the same review
+measured that are not that fault, and are as they were:
+
+* **Clay's dabs are not the same layer in another order**, smoothing or
+  none: 8 voxels of the fixture differ, by 0.022 at most, and smoothed
+  the blur spreads that over 3966, by 0.020 at most. A voxel two dabs
+  weigh alike goes to whichever came first, and each dab of clay has a
+  plane of its own. Not chased: issue 382.
+* **A mirrored layer that smooths is its mirror image to 0.0024 of a
+  voxel**, where one with no smoothing is to 0.0000024. The blur's cells
+  are the lattice's and a mirror through the middle of a voxel is not the
+  image of any of them.
+
+* **Dabs do not lay the same in another order at every size.** The
+  review's second round, nine dabs forwards and backwards at a brush of
+  24: Smooth at 0.33 differs at 9720 voxels by 0.00058 of one at most,
+  and a push with half a smooth at 24437 by 0.0127. The blur agrees in
+  any order; what was laid does not. Where two stamps weigh a voxel
+  within a ten thousandth of each other (`MORE`) the first keeps it, and
+  with it the voxel's share (Smooth: 1478 voxels, by 0.0006) or what the
+  push laid there (128 voxels by 0.026, the same 128 a push with no
+  smoothing differs at). The same class as clay's, older than this work
+  by the code that was not changed, and not run on `main`. Issue 384,
+  with a push with no smoothing at a brush of 36: 1410 voxels, by 2.39 of
+  one at most.
+
+The same review found a half mask letting 0.73 of a layer's smoothing
+through, where it lets half of a push: the mask was inside the curve of
+the share. It multiplies the share once now, and lets 0.48 through.
+
+Three things a picture found:
+
+* **A blur read between two cells leaves creases.** The blurred copy is
+  coarse, cells two to a width of the blur. Read straight between the two
+  cells either side of a point, as a stamp of Smooth reads it, the surface
+  under a brush of 24 voxels came out crossed by a lattice of faint
+  creases three voxels apart: that read bends at every cell's middle, and
+  a layer writes what it reads. It is read through three cells by a curve
+  with no bends in it.
+* **The blur is read back as a distance.** A blurred field is not a field
+  of distances: it is shallower across the surface than one. Each value
+  of it is one distance from a flat surface, which has a closed form, and
+  a table reads it back. Measured on the fixture: none of 13,824 voxels in
+  the band is off a distance by a tenth after a layer of Smooth, where the
+  knob as set down has 136.
+* **How far a voxel goes is the brush's shape, not its weight.** All of
+  the way in the middle from a strength of a quarter up, as clay reaches
+  its plane: tried first, what four stamps that each go their weight
+  would leave, which is three quarters of the way at Clay strips' 0.3,
+  and the strip's facets still showed. And by the shape with the strength
+  left out, because a share worked out from the weight reached all of the
+  way a little in from the rim of a strong brush, and left a faint line
+  round the stroke.
+
+Measured on the core's fixture, a pass of 9 stamps, in voxels:
+
+| | Without | Smooth at a half | Smooth at 1 |
+|---|---|---|---|
+| Clay strips at 0.3: how uneven along its top | 0.021 | 0.009 | 0.002 |
+| Clay strips at 0.3: how tall over the knob | 6.2 | | 4.5 |
+| A push at 0.5 on the plain ball | 3.0 | | 2.26 |
+| The same over the knob | 5.0 | | 2.69 |
+| Smooth alone at 0.33: what is left of a knob of 2 | 2.0 | | 0.08 |
+
+Uneven is the mean of how far each of 80 points a third of a voxel apart
+is from half way between its two neighbours. Scrubbed three times over, a
+layer of Smooth moves no voxel a tenth, and a smoothed strip of clay moves
+0.40 of a voxel at most, at its flanks, as an unsmoothed one does (a line
+walked back is not to the bit: above).
+
+Through the application's messages and pointer events, in millimetres at
+a quarter of one a voxel: Clay strips at a radius of 3 is 0.0100 uneven
+along its top with the slider at nothing, 0.0067 at a half and 0.0039 at
+all, and as tall scrubbed three times as once; a knob of 0.48 under a
+layer of Smooth at 0.33 is left 0.08, scrubbed or not, and 0.36 at a
+strength of 0.08; a layer of 0.60 that also smooths is 0.46, and over the
+knob 0.54 where without the smoothing it is 1.06; one undo.
+
+What it costs: `what_a_layer_costs`, forty stamps along a ball of sixty
+voxels, in release on an Intel i7-10850H with 12 threads, a stamp of a
+layer in milliseconds. The ranges are over two runs.
+
+| Brush | 8 voxels | 12 | 24 | 48 |
+|---|---|---|---|---|
+| Smooth, as it was | 0.24 | | 1.45 | |
+| Smooth | 1.9 to 2.0 | 3.8 to 6.0 | 10.8 to 12.3 | 31 to 32 |
+| Draw with half a smooth, as it was | 0.34 | | 2.01 | |
+| Draw with half a smooth | 2.0 to 2.1 | 4.1 to 4.2 | 9.7 to 10.8 | 39 to 40 |
+| Clay with half a smooth | 2.0 | 3.9 | 8.6 to 10.2 | 39 |
+| Draw | 0.32 | 0.91 | 1.8 | 12.7 |
+| Clay | 0.24 | 0.73 | 1.3 | 9.6 |
+
+Five to nine times what it was, for a smoothing that smooths: about
+4 ms a stamp at the size a brush comes at (3 mm, 12 voxels), inside the
+15 to 20 ms a step is allowed at 24 voxels, and twice over it at 48. One
+thing was done about it: a read nearest a cell that, with the 26 round
+it, is past an end of the band is that end without being made, which took
+Smooth, as first built, from 11.0 to 8.9 ms at 24 voxels and from 43 to
+35 at 48. The rest is issue 382, and `docs/PERFORMANCE.md` has where the
+time went.
+
+Held by, in the core: two blurred copies made over different boxes agree
+to the bit where they overlap, a read cut short is the read made, a ball
+of 30 is read back 0.3 smaller (arithmetic: the square of the blur's width
+over the radius) and a change shows no further than the margin says; a
+blurred ramp is read back as its distance; a layer of Smooth takes a knob
+down, more for more strength, no more for scrubbing, to the bit for dabs
+set down twice and with no copy made for the second go, nothing under a
+mask, and leaves a field of distances; nine dabs of Smooth, and of a push
+that smooths, at a brush of 12 are the same field to the bit forwards,
+backwards and shuffled, clay's dabs differ no more smoothed than plain, a mirrored
+layer of Smooth is its image to a hundredth of a voxel, and a half mask
+lets half of it through; a strip of clay is smoother for
+half the smoothing and smoother again for all of it and is still a strip;
+a push and an inflation that smooth are still a layer; a brush with no
+smoothing has no copy made and keeps nothing of what it laid; with
+build-up on, a voxel a stamp both levels and smooths holds what levelling
+and then smoothing make of it, at 85 voxels of a fixture, and not what
+the other order makes; and the property of any layer above, whose
+brushes smooth as often as not, holds with it.
+
 **Not done, and known:**
 
+* A layer's smoothing at a large brush is dear, and four more things it
+  leaves: issue 382. Among them, with build-up on a stamp now levels and
+  then smooths, which changes Polish and any brush with both, and that
+  was not looked at on a screen beside what it was; and the pictures of a
+  layer's smoothing were rendered from the core, not seen in the
+  application's window.
 * A pen's lean still steers a layer, but from the surface as it was.
 * A tip's picture is laid out from each stamp's own centre, so a line
   with a picture across its tip is the picture dragged, not the picture
@@ -3944,9 +4125,6 @@ it.
   with a picture across its tip now overlap. The stamp presses the
   picture to a height of its own and sizes it by the drag; the brush lays
   it a layer deep at the brush's size. They have not been made one.
-* Smoothing with build-up off is one pass of the smoothing kernel at
-  most, which is little. Smoothing is the one action that is its
-  repetition.
 
 ---
 

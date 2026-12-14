@@ -678,7 +678,8 @@ true of it too, and what it adds is this.
   Change them, choose the *Profile* of the stroke (five shapes, and a flat
   middle), lay a *Picture across the tip*, have it *Build up* or lay *One
   layer* however long you scrub, set it down as a line or in separate
-  dabs. The row at the top of the Tool tab offers *Save* (over the brush
+  dabs. Whatever a brush does, its smoothing is the last of it: a strip of
+  clay laid as one layer is laid and then smoothed. The row at the top of the Tool tab offers *Save* (over the brush
   it was taken up as; one that came with the application becomes your
   version of it), *Save as new…* under a name, and *Revert*. *Save* never
   turns a brush into another kind: a part taken up over a sculpting brush

@@ -2817,6 +2817,65 @@ medians each, load 1.4 before and 1.1 after by `uptime`):
 Nothing that can be told from the card's own wander. The two Sky rows are
 new to the instrument.
 
+### A layer's smoothing, which costs more than it did (2026-12-13, issue 381)
+
+Not a change made for speed: one that is slower, and says by how much. A
+brush that lays one layer smoothed by one blend toward a voxel's six
+neighbours, which did nothing to see (section 16 of the plan). It now
+smooths last, by a blur of the layer as laid, made again by each stamp
+that changes what was laid: the layer, a blurred copy on a coarse grid of
+what was laid, and a pass that takes each voxel toward where the blur puts
+the surface.
+
+`what_a_layer_costs` (`brush/compound/layer.rs`, ignored, run by hand in
+release): forty stamps a quarter of a radius apart along a ball of sixty
+voxels at a strength of 0.3, the best of five, on the i7-10850H and its 12
+threads. A stamp of a layer, in milliseconds. Before is `main` at
+0d1ec96, one run; after is two runs, and a range where they differ.
+
+| Brush | 8 voxels, before | after | 12, after | 24, before | after | 48, after |
+|---|---|---|---|---|---|---|
+| Smooth | 0.24 | 1.9 to 2.0 | 3.8 to 6.0 | 1.45 | 10.8 to 12.3 | 31 to 32 |
+| Draw with half a smooth | 0.34 | 2.0 to 2.1 | 4.1 to 4.2 | 2.01 | 9.7 to 10.8 | 39 to 40 |
+| Clay with half a smooth | | 2.0 | 3.9 | | 8.6 to 10.2 | 39 |
+| Draw | 0.31 | 0.32 | 0.91 | 1.74 | 1.8 | 12.7 |
+| Clay | 0.24 | 0.24 | 0.73 | 1.31 | 1.3 | 9.6 |
+
+A brush that does not smooth costs what it did. The before of 12 and 48
+voxels, and of Clay with a smooth, was not taken.
+
+It was built first with what was laid written back into the field for the
+blur to read, and that is what was probed for where the time goes: Smooth
+at 48 voxels, the mean of 200 stamps, laying the layer 9.9 ms, writing
+what was laid back 4.8, the blurred copy 2.6, the pass that smooths 17.9.
+A review found that write did not reach as far as the blur reads, so the
+copy is now made of what was laid where anything was and of the field
+elsewhere (`smoothed_over`, a row of a brick at a time as the copy is
+read), and nothing is written back. That version, three runs: Smooth 3.2
+ms at 12 voxels, 8.9 to 14.2 at 24, 35 to 36 at 48; Draw with half a
+smooth 3.5, 12.6 to 17.0, 43. So the mend costs about half a millisecond
+at 12 voxels and saves three or four at 48.
+
+One thing was done for speed. A read of the blur is 27 cells and a table.
+Where the cell nearest a point and the 26 round it are all past the same
+end of the band the read is that end, and a mark a cell says so
+(`ends_of`, `brush/reach/laid.rs`), worked out along each axis in turn
+when the copy is made.
+
+| A stamp of a layer of Smooth, as first built | Every read made | A read known is not made |
+|---|---|---|
+| 24 voxels | 11.0 ms | 8.9 ms |
+| 48 voxels | 43 ms | 35 ms |
+
+One run each. A test holds a read that is not made to the read that
+would have been, to the bit.
+
+Not done, and issue 382: the box of what a stamp changed is kept by
+brick, so the pass that smooths goes over most of the stamp's box where
+the stamp won its forward half; the pass reads a voxel at a time; a stamp
+over empty space has a copy made for nothing; and the largest brush (80
+voxels) was not measured.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine
