@@ -799,3 +799,56 @@ fn undo_restores_the_field_exactly() {
         assert_same_field(doc.volume(id).unwrap(), &ball(VOXEL, Vec3::new(2.0, 0.0, 0.0), 14.0), what);
     }
 }
+
+// ---------------------------------------------------------------- cost
+
+/// What a brick of the sweep costs filled, against the value worked voxel by
+/// voxel over every segment, which is the per-voxel cost the fill is built
+/// not to pay. Sixteen bricks across a wavy outline at a quarter of a
+/// millimetre, one thread, the best of three. Prints; decides nothing. Run
+/// by hand, in release:
+/// `cargo test --release -p hani-core what_a_sweep_costs -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn what_a_sweep_costs() {
+    use web_time::Instant;
+    let voxel = 0.25;
+    let reach = cut_reach(voxel);
+    let bricks: Vec<IVec3> = (-2..2)
+        .flat_map(|x| (-2..2).map(move |y| IVec3::new(x, y, 0) * BRICK_DIM as i32))
+        .collect();
+    for projection in [Projection::Swept, Projection::FromEye] {
+        for count in [16, 64, 256, 1000] {
+            let (outline, origin) = match projection {
+                Projection::Swept => (wavy(count, 9.0), Vec3::ZERO),
+                Projection::FromEye => (wavy(count, 0.3), Vec3::new(0.0, 0.0, -30.0)),
+            };
+            let sweep = Sweep::new(&outline, square(origin), projection, Side::Inside, None).unwrap();
+            let mut values = Box::new([0.0; VOXELS]);
+            let mut work = Workspace::default();
+            let mut fill = f64::INFINITY;
+            let mut each = f64::INFINITY;
+            for _ in 0..3 {
+                let started = Instant::now();
+                for origin in &bricks {
+                    sweep.fill_brick(*origin, voxel, reach, &mut values, &mut work);
+                }
+                fill = fill.min(started.elapsed().as_secs_f64() * 1e3);
+                let started = Instant::now();
+                for origin in &bricks {
+                    for (slot, value) in values.iter_mut().enumerate() {
+                        let (x, y, z) = (slot % BRICK_DIM, slot / BRICK_DIM % BRICK_DIM, slot / (BRICK_DIM * BRICK_DIM));
+                        let cell = *origin + IVec3::new(x as i32, y as i32, z as i32);
+                        *value = sweep.value_within(cell.as_vec3() * voxel, reach);
+                    }
+                }
+                each = each.min(started.elapsed().as_secs_f64() * 1e3);
+            }
+            eprintln!(
+                "{projection:?} {count:>5} points: {:.2} ms a brick filled, {:.2} ms a brick voxel by voxel",
+                fill / bricks.len() as f64,
+                each / bricks.len() as f64
+            );
+        }
+    }
+}
