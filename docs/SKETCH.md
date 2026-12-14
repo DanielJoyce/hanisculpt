@@ -1,0 +1,354 @@
+# The sketch: one way to draw in the viewport
+
+Status: designed 2026-12-14, issue 385. Nothing here is built yet; each stage
+below says so when it is. A figure in this document is arithmetic unless it
+says what measured it.
+
+## 1. What was reported
+
+The maintainer, 2026-12-14:
+
+> When using cut on the default sphere the line isn't projected all the way
+> through the sphere, leading to leftovers. Also the line is hard to steer /
+> make curves in, and the keep/discard side seem to keep flipping back and
+> forth. I think we need to unify how we draw lines/closed curves in the
+> viewport, make it easy to draw straight lines, curves, poly lines / closed
+> curves, optionally editable, etc. Then use this engine for masking /
+> cutting / revolve / brushes / etc
+
+## 2. What the code does today
+
+Read from the code on 2026-12-14, at `050c23e`. None of it has been
+reproduced in a test yet: stage K2 begins with the tests that fail this way.
+
+The cut has one gesture, a left drag, and guesses from the path what was
+meant (`cut::read_stroke`, `crates/hani-app/src/cut.rs`): a **line** when the
+path stays within 10 px or 6 in a hundred of its chord, or turns anywhere
+through more than 60 degrees; a **lasso** when its ends come within 28 px; a
+**curve** otherwise. The three are not cut alike:
+
+| Reading | What is cut | Depth |
+|---|---|---|
+| Line | one plane through the eye, everything to the left of the direction drawn | all the way through |
+| Curve | the convex hull of the stroke and of two points 8 spans past its ends | stops at a cap, unless shift is held |
+| Lasso | the convex hull of the stroke | stops at a cap, unless shift is held |
+
+The three faults follow from that table.
+
+- **Leftovers.** A drag meant as a line that bows past the tolerance is a
+  curve. A curve is a bounded hull, so what lies past the hull stays. It also
+  gets a depth cap, set one band behind the deepest place a handful of probe
+  rays leave the model (`Hani::depth_cap`, `app/cutting.rs`); the probes are
+  spread over the hull, most of which is off the ball, so the ones that land
+  on it land off its middle, where the far side is nearer than the far pole.
+  The cap falls in front of the back of the ball and the back stays.
+- **The side flips.** A line takes what is left of the direction drawn. A
+  curve takes its hull, which lies on the hollow side of the bow. The two
+  rules have nothing to do with each other, and a hand moving across the
+  tolerance changes the reading, and with it the shaded side, from one motion
+  event to the next. A bow that changes its hollow side does it again.
+- **Hard to steer.** A turn of more than 60 degrees anywhere makes the stroke
+  a straight line between its ends, so that an aimed line survives the aiming.
+  A deliberate curve with a tight bend is thrown away by the same rule. The
+  two wishes cannot both be met by one freehand drag.
+
+Besides these, a curve and a lasso are cut as their hull, not as drawn (a C
+takes the gap in the C), and at most 16 sides.
+
+Elsewhere the viewport draws paths four more ways, none sharing code with the
+cut or with each other:
+
+| Tool | Gesture | Drawn by | Editable |
+|---|---|---|---|
+| Part's Line (`app/part_tool.rs`) | the cut's drag; anything but a line is refused | GPU overlay | no |
+| Revolve's profile (`app/revolve.rs`) | one freehand drag, thinned, not smoothed | an iced canvas layer | no: the release makes the body |
+| Ring cut (`app/ring_cut.rs`) | press and drag a radius | GPU overlay | yes, by handles of its own |
+| Measure (`app/measure.rs`) | two clicks on the surface | an iced canvas layer | no |
+| Brush strokes (`app/strokes.rs`) | freehand, with a lazy lead as an option | the brush ring | no |
+
+The mask has no shape of its own: a region is masked by holding Ctrl with the
+cut. No brush draws a straight line. There is no spline anywhere. Distance to
+a segment is written twice in the application and once more in the core;
+thinning a pointer path three times; a ray onto a plane facing the camera six
+times.
+
+## 3. The decision
+
+**The shape is chosen, not guessed, and one module draws it for every tool.**
+That module is the *sketch*: a line, a polyline, a curve or a freehand line,
+open or closed, drawn on the glass of the viewport, shown as it will be used,
+and, when the tool asks for it, left up to be edited before it is applied.
+
+This takes back two decisions of [`CUT-TOOL-PLAN.md`](CUT-TOOL-PLAN.md):
+
+- its section 4.1, "one drag and no shape picker, the shape is inferred". The
+  inference is what was reported. The strip of shapes it put off for want of
+  room goes on the bar over the viewport, which has had the room since the
+  tool strip became the rail;
+- its section 6, which left a cut that is not convex for later. A sketch is
+  cut as drawn (section 5 below).
+
+What it keeps from that plan: the straight line's plane through the eye, bit
+for bit; a closed shape cut the same width front and back; the depth cap, for
+a closed shape; Ctrl for a mask; one undo entry; the mirror; one shot per
+arming.
+
+The name: `paths` is taken by the files on disk (`hani-app/src/paths.rs`) and
+`pen` by the tablet. A sketch is what a modeller calls a profile drawn to be
+spun or cut with.
+
+## 4. The sketch
+
+### 4.1 What it is
+
+A list of **knots** in widget pixels, each a *corner* or *smooth*, and
+whether the list is **closed**. Between two knots the line is straight if
+either is a corner at that end of a run, and otherwise the centripetal
+Catmull-Rom curve through the run of smooth knots: it passes through every
+knot, so a knot is its own handle and there are no tangent handles to learn.
+The sketch is *flattened* to a polyline, to a tolerance of a quarter pixel,
+whenever it is drawn or used; what is drawn and what is used are the same
+flattening.
+
+### 4.2 The shapes and how each is drawn
+
+Chosen on the bar over the viewport, a segmented control, kept for each tool.
+
+| Shape | Gesture | Knots |
+|---|---|---|
+| **Line** | press, drag, release. A rubber band from the press to the pointer. With Shift held the angle is held to steps of 15 degrees | two corners |
+| **Polyline** | a click for each point; the next segment follows the pointer. A click on the first point closes it. A double click, or Enter, ends it open | corners |
+| **Curve** | as Polyline | smooth |
+| **Freehand** | press, drag, release. Released within 28 px of where it began, it is closed, and the first point lights while the pointer is in reach of it | smooth, fitted: the path thinned by Douglas-Peucker at 3 px |
+
+In Polyline and Curve a press that is dragged sets its point where the button
+comes up, so a point can be placed with care. Backspace takes the last point
+back. Escape drops what is being drawn, and with nothing drawn puts the tool
+down. A pen and a finger are the left button, as everywhere else.
+
+Nothing is read from how the hand moved. A Line is straight however it got
+there, and a Freehand line is what was drawn however straight it is.
+
+### 4.3 Editing, when it is asked for
+
+**Edit**, a toggle on the bar, kept for each tool.
+
+- Off: the end of the gesture applies the sketch. This is the cut as it is
+  today, one drag and it is done.
+- On: the finished sketch stays up with its knots drawn as dots, and the bar
+  gains **Apply** (Enter) and **Drop** (Escape). Until then:
+  - drag a knot to move it;
+  - click on the line to put a knot there;
+  - double click a knot to change it between a corner and smooth;
+  - drag a knot onto its neighbour, or press Backspace with the pointer on
+    it, to take it out;
+  - turning or panning the view leaves the sketch where it is on the glass.
+
+A knot is taken within 12 px, the nearest first, which is the ring cut's
+reach for its handles.
+
+Every action has a control or a pointer gesture as well as its key: under
+Xvfb no key arrives, and a tablet has none.
+
+### 4.4 What it means, for a tool that takes a region
+
+An **open** sketch divides the view. It is carried on past each end along the
+way it was going there, out of the view, and what lies to the **left of the
+direction it was drawn** is the side taken: the rule the straight cut has
+always had, now the only rule. A **closed** sketch takes its inside.
+**Flip**, on the bar (and a key), takes the other side or the outside
+instead. It goes back to off when the tool is put down, and is not kept: a
+cut that comes up flipped from last week is a trap.
+
+The side taken is shaded from the moment there are two points, and what is
+shaded is the flattened region itself, so a sketch that crosses its own
+carried-on end shows what that does before anything is cut. Inside is by the
+even-odd rule, as the revolve's outline is.
+
+### 4.5 Where it is drawn
+
+One iced canvas layer over the viewport, pushed on the scene's stack where
+the revolve's layer is (`app/panel.rs`), with no `update` of its own: the
+viewport goes on publishing the pointer, and the sketch reads it in
+`on_pointer`. The line, the knots, the shaded side, the lit first point, and
+the mirror's twins faint. `cut_preview.rs`, which drew the cut into the GPU
+overlay at a depth in front of the model, goes: a drawing on the glass has no
+depth to get wrong, and the browser draws the overlay's lines without a depth
+bias (`docs/WEB.md`).
+
+### 4.6 The code
+
+- `hani-core/src/outline.rs`: geometry in two dimensions with no screen in
+  it. Distance to a segment, the even-odd test and the signed distance to a
+  closed polyline (lifted from `revolve.rs`, which then uses it), thinning,
+  Douglas-Peucker (from `cut.rs`), the flattening of a run of knots.
+- `hani-app/src/sketch.rs`: the sketch and its gestures as a state machine
+  over press, move, release, keys and the clock for a double click. Pure: no
+  camera, no document, no iced. This is where the property tests are.
+- `hani-app/src/app/sketching.rs`: what `Hani` holds (one sketch, and which
+  tool it is for), the wiring into `on_pointer` and the keys, the bar's
+  controls, the layer, and the pixel-to-world helpers every consumer shares:
+  one ray onto a plane facing the camera, in place of six.
+
+## 5. From the glass to the model
+
+### 5.1 Two projections, and why two
+
+- **An open sketch is projected from the eye.** Its sheet is every point
+  whose picture on the glass is on the line, so the cut lands under the line
+  at every depth, front and back, as the straight line's plane through the
+  eye always has. A sheet has no width to keep constant, so there is nothing
+  for perspective to spoil.
+- **A closed sketch is swept along the view direction**, the same outline
+  front and back, as the lasso has been since a loop drawn round a lump was
+  found to leave a hole at the back twice the width of the one at the front
+  (`cutter_from_hull`'s comment has the arithmetic). It is exact where it is
+  anchored and off elsewhere by the offset from the view's axis times the
+  change of depth over the distance to the eye.
+
+  **The anchor moves** from the depth of the view's target to the depth of
+  the surface under the sketch: the median depth of the first hit under each
+  point of the flattened outline, on what is drawn, and the target's depth
+  when nothing is hit. Arithmetic, for the ball a new document opens with, 30
+  mm in radius and about 90 mm from the eye: an outline 15 mm off the axis,
+  anchored at the target, meets the near surface (about 64 mm away) 15 × 26 /
+  90 = 4.3 mm from where it was drawn. Anchored on that surface it meets it
+  where it was drawn.
+
+One rule for all would be simpler. A sweep for open sketches would put a
+nearly straight polyline millimetres from where a Line through the same
+points cuts; a projection from the eye for closed ones would bring the
+widening hole back.
+
+### 5.2 The cutter in the core
+
+`hani_core::clip` takes planes today, and only their intersection, so only a
+convex region. Beside them comes a **sweep**: an outline in two dimensions, a
+frame (an origin and three axes), which of the two projections, which side is
+taken, and for a closed one an optional far cap. Its value at a point is a
+signed distance in millimetres, positive where material goes, as a plane's
+is:
+
+- swept: the exact distance in two dimensions from the point's place in the
+  frame to the outline, which in three is the exact distance to the swept
+  surface;
+- from the eye: the distance to the nearest facet of the fan the outline
+  makes with the eye, each facet a flat wedge between two rays; behind the
+  eye nothing is taken;
+- the cap, when there is one, by the minimum, as planes combine now.
+
+That is one distance and no seams. The plan's warning stands against what it
+warned of, a union of convex pieces, whose value is zero along every seam
+inside the region; an exact distance to the outline has no seams to be zero
+on.
+
+A brick is classed from the value at its middle and the half diagonal of its
+box, since the value changes by no more than the distance moved: wholly kept,
+wholly taken (and dropped, as now), or crossed. A crossed brick is written
+voxel by voxel through `write_cut_brick`, which already takes any distance.
+The cost per voxel must not grow with the number of segments drawn: by a
+table of the distance on a grid of half a voxel in the frame, as the revolve
+has, or by keeping for each brick only the segments within reach of it; the
+stage measures both ways it tries and says which.
+
+A cutter is then planes or a sweep (`Cutter`), and `Document::clip_cutters`,
+the mask's `cutters_mask` and `Symmetry::mirrored_cutters` take either. A
+sweep is mirrored by its frame; even-odd does not care which way the outline
+winds. A straight Line stays one plane, so every test that pins today's plane
+cut bit for bit stands untouched. Nothing here is written to a file: undo
+keeps bricks, and replay keeps the pointer.
+
+### 5.3 The depth of a closed cut
+
+**Through**, a toggle on the bar, kept, greyed while the shape cannot close
+(Line). Off, as today: the cut stops a band behind what the outline encloses
+and a band short of what stands behind that, or says there was nothing behind
+to spare. On: all the way through. Shift at the release, which was the only
+way to ask and could not be seen until it was held, goes; Shift is the Line's
+angle steps.
+
+The cap is still measured by rays, and the rays are spread inside the outline
+itself, on a grid over its box kept where the even-odd test says inside, not
+along lines from a centroid that a shape that is not convex may not contain.
+An open sketch has no cap and no toggle: a line that divides the view cuts
+through, which is the first fault of the report.
+
+## 6. The stages
+
+One a pull request, in this order. Each ends with what is not done.
+
+### K1. The sweep, in the core (issue 386)
+
+`outline.rs`, `Sweep`, `Cutter`, and the cut, the mask and the mirror taking
+either. The revolve reads its outline through `outline.rs` and makes what it
+made. No control changes: the application goes on building planes.
+
+Tests: the swept value against a brute-force distance for random outlines
+and points (property); a one-plane cutter still bit for bit the plane cut; a
+C-shaped outline takes the C and leaves the gap; an outline that encloses
+material drops whole bricks and promotes a bounded number, as the convex test
+holds a prism to; a mirrored sweep is the sweep of the mirrored body; a mask
+through a sweep spares what the cut would take. A bench beside `fastest_cut`
+with a before (a 16-sided prism as planes) and an after (the same as a
+sweep, and a 64-point outline).
+
+### K2. The sketch, and the cut on it (issue 387)
+
+`sketch.rs`, `app/sketching.rs`, the layer, the bar. The cut and Part's Line
+drawn with it: the cut offers all four shapes, Edit, Flip and Through; Part's
+Line offers the Line alone, since a parting takes one plane, with Edit. Ctrl
+still masks. `cut::read_stroke`, the hull, the 16-side ceiling,
+`cut_preview.rs` and Shift for through go. The help page is rewritten, with a
+section on drawing.
+
+Tests, first, failing on `main` as the report says: a bowed drag across the
+ball a new document opens with leaves material behind it; the same drag's
+shaded side changes as the bow crosses the tolerance. Then: each shape's
+gesture; a Line is one plane and takes the same side as before; an open
+Curve takes one side whole and nothing is left behind the ball; a C-shaped
+Freehand loop leaves the gap; Flip; Through and its cap, with a loop round
+the whole ball leaving nothing; editing (move, add, change, take out, Apply,
+Drop); Escape; one undo entry; the mirror; every control reachable without a
+key.
+
+### K3. The mask's shapes (issue 388)
+
+With the mask in hand the bar's strip is Brush, Line, Polyline, Curve,
+Freehand. Brush is the mask as it is. The others draw a sketch that masks its
+side or its inside through `cutters_mask`, with the mask's own add and erase
+and its feather, Flip, Through and Edit as for the cut. Ctrl with the cut
+goes on working.
+
+### K4. The revolve's profile (issue 389)
+
+The profile is a sketch, in any of the four shapes, with Edit on unless it is
+turned off, so a vase is drawn, pulled into shape by its knots, and then
+spun with **Revolve** on the bar. The layer draws the axis and the faint
+mirror as `AxisLayer` does. A closed sketch is spun as a ring: its own
+outline, with no caps to the axis, which is the "second line" the core's
+notes say it lacks.
+
+### K5. A brush stroke along a sketch (issue 390)
+
+In Sculpt and Paint the bar gains **Stroke**: Drawn, as now, or Line,
+Polyline, Curve. With one of those a press draws a sketch instead of
+stamping, and applying it walks the flattened line on the glass, takes the
+surface under each step as a drawn stroke does (`surface_under`), and lays
+the brush along it at its own spacing, as one stroke and one undo entry.
+Where the line leaves the model the stroke lifts and comes down again where
+it returns. Shift's angle steps do not apply while Shift is Smooth: the
+stage says which gives way.
+
+## 7. Not in any stage
+
+Each is a ticket when someone wants it.
+
+- **A rectangle and an ellipse.** Two more ways to make a closed sketch.
+- **Parting along a curve.** A parting needs a face to raster and a
+  direction for its pegs (`part.rs`), and has them for a plane only.
+- **Measure, the cables and the ring's handles** on the sketch's knots and
+  its pixel-to-world helpers.
+- **An orthographic view**, under which the two projections of section 5.1
+  are one.
+- **Pressure along a sketched stroke**: it is laid at full strength.
+- **A sketch kept after it is applied**, to be applied again or changed.
