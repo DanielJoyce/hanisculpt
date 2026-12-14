@@ -114,6 +114,8 @@
 //! ([`super::Brush::leaves_constant_alone`]), so the same voxels and bricks
 //! are skipped, and for the same reason.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
@@ -972,7 +974,7 @@ fn make_next(
         (slabs * done / parts.max(1)).clamp(next.gathered, slabs)
     };
     if to > next.gathered {
-        gather(volume, &next.plan, false, &mut scratch.means, next.gathered..to);
+        gather(volume, &next.plan, false, None, &mut scratch.means, next.gathered..to);
         next.gathered = to;
     }
     if used >= KEPT_FOR {
@@ -1058,10 +1060,36 @@ pub(crate) fn smoothed<'s>(
     before: bool,
     scratch: &'s mut ReachScratch,
 ) -> Smoothed<'s> {
+    smoothed_over(volume, anchor, need_lo, need_hi, sigma, before, None, scratch)
+}
+
+/// What a voxel holds in place of the field's own, for a copy made of
+/// something other than the field as it is: for a brick, the bits of an
+/// `f32` a voxel in the brick's own order, and [`UNLAID`] for a voxel the
+/// field is to be read at. A brick it gives nothing for is the field's.
+pub(crate) type Over<'a> = &'a (dyn Fn(BrickCoord) -> Option<&'a [AtomicU32]> + Sync);
+
+/// The bits that stand for no value in what an [`Over`] gives. Not a
+/// number: no field holds it.
+pub(crate) const UNLAID: u32 = u32::MAX;
+
+/// [`smoothed`], of the field with `over` laid over it where `over` holds
+/// anything.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn smoothed_over<'s>(
+    volume: &Volume,
+    anchor: IVec3,
+    need_lo: IVec3,
+    need_hi: IVec3,
+    sigma: f32,
+    before: bool,
+    over: Option<Over<'_>>,
+    scratch: &'s mut ReachScratch,
+) -> Smoothed<'s> {
     let plan = Plan::new(anchor, need_lo, need_hi, sigma);
     scratch.means.clear();
     scratch.means.resize(plan.count, 0.0);
-    gather(volume, &plan, before, &mut scratch.means, 0..plan.dims.z as usize);
+    gather(volume, &plan, before, over, &mut scratch.means, 0..plan.dims.z as usize);
     let shape = finish(
         &plan,
         &scratch.means,
@@ -1161,10 +1189,60 @@ fn gaussian(width: f32) -> Vec<f32> {
 /// once a voxel, and a brick that holds one value is not read at all. A
 /// slab of cells at a time, across the cores when there are enough: the
 /// slabs hold disjoint voxels.
+/// The part of a brick a slab of a copy's cells reads, and the cells it
+/// falls in.
+struct Span {
+    /// The copy's first voxel, its cells' width, and every which row is
+    /// read.
+    base: IVec3,
+    step: i32,
+    every: i32,
+    /// How many cells the copy is across.
+    across: i32,
+    /// The brick's first voxel, and the voxels of it that are read.
+    origin: IVec3,
+    from: IVec3,
+    to: IVec3,
+    cells_y: (i32, i32),
+    cells_x: (i32, i32),
+}
+
+/// A brick's voxels a row at a time, into the cells the rows fall in. The
+/// rows of each cell's voxels are added together first, a whole row at a
+/// time, and only then each cell's part of the row: adds that do not wait
+/// on each other, which a row is the right length for. `add` adds the row
+/// that starts at an index of the brick to the totals.
+#[inline(always)]
+fn rows_into(span: &Span, slab: &mut [f32], add: impl Fn(usize, &mut [f32; BRICK_DIM])) {
+    let Span { base, step, every, across, origin, from, to, cells_y, cells_x } = *span;
+    let (x0, x1) = ((from.x - origin.x) as usize, (to.x - origin.x) as usize);
+    for cy in cells_y.0..=cells_y.1 {
+        let y0 = (base.y + cy * step).max(from.y);
+        let y1 = (base.y + cy * step + step - 1).min(to.y);
+        let mut rows = [0.0_f32; BRICK_DIM];
+        let z_first = from.z + (base.z - from.z).rem_euclid(every);
+        let y_first = y0 + (base.y - y0).rem_euclid(every);
+        for z in (z_first..=to.z).step_by(every as usize) {
+            for y in (y_first..=y1).step_by(every as usize) {
+                let start = brick_index(0, (y - origin.y) as usize, (z - origin.z) as usize);
+                add(start, &mut rows);
+            }
+        }
+        let line = (cy * across) as usize;
+        for cx in cells_x.0..=cells_x.1 {
+            let lo = ((base.x + cx * step - origin.x).max(0) as usize).max(x0);
+            let hi = ((base.x + cx * step + step - 1 - origin.x) as usize).min(x1);
+            let sum: f32 = rows[lo..=hi].iter().sum();
+            slab[line + cx as usize] += sum;
+        }
+    }
+}
+
 fn gather(
     volume: &Volume,
     plan: &Plan,
     before: bool,
+    over: Option<Over<'_>>,
     sums: &mut [f32],
     slabs: std::ops::Range<usize>,
 ) {
@@ -1208,46 +1286,47 @@ fn gather(
                     }
                     let (cy_lo, cy_hi) = cells(from.y, to.y, base.y);
                     let (cx_lo, cx_hi) = cells(from.x, to.x, base.x);
-                    match brick_at(coord) {
-                        Some(Brick::Dense(data)) => {
-                            // The rows of each cell's voxels added together
-                            // first, a whole row at a time, and only then
-                            // each cell's part of the row: adds that do not
-                            // wait on each other, which a row is the right
-                            // length for.
-                            let (x0, x1) =
-                                ((from.x - origin.x) as usize, (to.x - origin.x) as usize);
-                            for cy in cy_lo..=cy_hi {
-                                let y0 = (base.y + cy * step).max(from.y);
-                                let y1 = (base.y + cy * step + step - 1).min(to.y);
-                                let mut rows = [0.0_f32; BRICK_DIM];
-                                let z_first = from.z + (base.z - from.z).rem_euclid(every);
-                                let y_first = y0 + (base.y - y0).rem_euclid(every);
-                                for z in (z_first..=to.z).step_by(every as usize) {
-                                    for y in (y_first..=y1).step_by(every as usize) {
-                                        let start = brick_index(
-                                            0,
-                                            (y - origin.y) as usize,
-                                            (z - origin.z) as usize,
-                                        );
-                                        let line = &data[start..start + BRICK_DIM];
-                                        for (total, &value) in rows.iter_mut().zip(line) {
-                                            *total += value;
-                                        }
-                                    }
+                    let span = Span {
+                        base,
+                        step,
+                        every,
+                        across: dims.x,
+                        origin,
+                        from,
+                        to,
+                        cells_y: (cy_lo, cy_hi),
+                        cells_x: (cx_lo, cx_hi),
+                    };
+                    match (brick_at(coord), over.and_then(|over| over(coord))) {
+                        (Some(Brick::Dense(data)), None) => {
+                            rows_into(&span, slab, |start, rows| {
+                                let line = &data[start..start + BRICK_DIM];
+                                for (total, &value) in rows.iter_mut().zip(line) {
+                                    *total += value;
                                 }
-                                let line = (cy * dims.x) as usize;
-                                for cx in cx_lo..=cx_hi {
-                                    let lo =
-                                        ((base.x + cx * step - origin.x).max(0) as usize).max(x0);
-                                    let hi = ((base.x + cx * step + step - 1 - origin.x) as usize)
-                                        .min(x1);
-                                    let sum: f32 = rows[lo..=hi].iter().sum();
-                                    slab[line + cx as usize] += sum;
-                                }
-                            }
+                            });
                         }
-                        held => {
+                        // Something laid over the brick: each voxel is
+                        // what is laid over it, or the field where nothing
+                        // is.
+                        (held, Some(laid)) => {
+                            let (data, all) = match held {
+                                Some(Brick::Dense(data)) => (Some(data), 0.0),
+                                Some(Brick::Uniform(value)) => (None, *value),
+                                None => (None, OUTSIDE),
+                            };
+                            rows_into(&span, slab, |start, rows| {
+                                for (x, total) in rows.iter_mut().enumerate() {
+                                    let bits = laid[start + x].load(Ordering::Relaxed);
+                                    *total += if bits != UNLAID {
+                                        f32::from_bits(bits)
+                                    } else {
+                                        data.map_or(all, |data| data[start + x])
+                                    };
+                                }
+                            });
+                        }
+                        (held, None) => {
                             let value = match held {
                                 Some(Brick::Uniform(value)) => *value,
                                 _ => OUTSIDE,

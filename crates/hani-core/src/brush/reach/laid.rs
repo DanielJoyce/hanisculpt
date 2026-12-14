@@ -64,7 +64,7 @@
 
 use glam::{IVec3, Vec3};
 
-use super::{LEAST_REACH, Plan, ReachScratch, Smoothed, reach_voxels, smoothed};
+use super::{LEAST_REACH, Over, Plan, ReachScratch, Smoothed, reach_voxels, smoothed_over};
 use crate::brick::{INSIDE, NARROW_BAND, OUTSIDE};
 use crate::volume::Volume;
 
@@ -146,9 +146,15 @@ impl LaidScratch {
         self.made
     }
 
-    /// The blurred copy of `volume` as it is, for a brush of `radius`
-    /// voxels, readable over the voxel box `need`.
-    pub(crate) fn ready(&mut self, volume: &Volume, radius: f32, need: (IVec3, IVec3)) -> Laid<'_> {
+    /// The blurred copy of `volume` with `over` laid over it, for a brush
+    /// of `radius` voxels, readable over the voxel box `need`.
+    pub(crate) fn ready(
+        &mut self,
+        volume: &Volume,
+        over: Option<Over<'_>>,
+        radius: f32,
+        need: (IVec3, IVec3),
+    ) -> Laid<'_> {
         let sigma = laid_reach(radius);
         let plan = Plan::new(IVec3::ZERO, need.0, need.1, sigma);
         if self.back_for != Some(sigma.to_bits()) {
@@ -160,13 +166,14 @@ impl LaidScratch {
         // another copy makes of the same point.
         let pad = IVec3::splat(2 * plan.step);
         self.made += 1;
-        let smoothed = smoothed(
+        let smoothed = smoothed_over(
             volume,
             IVec3::ZERO,
             need.0 - pad,
             need.1 + pad,
             sigma,
             false,
+            over,
             &mut self.scratch,
         );
         ends_of(&smoothed, self.back.whole + PAST, &mut self.ends, &mut self.working);
@@ -499,8 +506,8 @@ mod tests {
             all
         };
         {
-            let first = one.ready(&volume, radius, here);
-            let second = other.ready(&volume, radius, there);
+            let first = one.ready(&volume, None, radius, here);
+            let second = other.ready(&volume, None, radius, there);
             let mut near = 0;
             // How many reads were of each kind: made, and known to be the
             // inside and the outside end of the band.
@@ -557,10 +564,10 @@ mod tests {
 
         // A dent in the top of the ball changes the blur within the margin
         // of it, and nowhere past that.
-        let before = read(&one.ready(&volume, radius, here), here.0, here.1);
+        let before = read(&one.ready(&volume, None, radius, here), here.0, here.1);
         let dent = (IVec3::new(46, 76, 46), IVec3::new(49, 79, 49));
         volume.edit_voxels(dent.0, dent.1, |_, _, value| value + 1.0);
-        let after = read(&one.ready(&volume, radius, here), here.0, here.1);
+        let after = read(&one.ready(&volume, None, radius, here), here.0, here.1);
         let margin = laid_margin(radius);
         let (mut index, mut changed) = (0, 0);
         for z in here.0.z..=here.1.z {

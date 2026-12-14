@@ -3968,14 +3968,38 @@ laid.
    for the stroke beside the most it has been given, with how much of the
    way its smoothing is to go.
 2. Where the stamp changed what was laid, and as far round that as a
-   change shows through the blur, what was laid is put back in the field,
-   the field is blurred, and each voxel goes its share of the way to
-   where the blur puts the surface.
+   change shows through the blur, what was laid is blurred, and each
+   voxel goes from what was laid on it its share of the way to where the
+   blur puts the surface.
 
-So the field is made from what was laid and from nothing else. A stamp
-that gives no voxel more changes nothing and has no copy made, a brush
-that dwells lays one layer, and dabs in any order agree to the bit, as
-"one layer" promises.
+So the field is made from what was laid and from nothing else: the blur
+reads what was laid where anything was and the field only where nothing
+was. A stamp that gives no voxel more changes nothing and has no copy
+made, a brush that dwells lays one layer, and dabs of Smooth, or of a
+push that smooths, set down in any order agree to the bit, as "one
+layer" promises.
+
+A review of the first of this (pull request 383) found that last was not
+so. What was laid was written back into the field over the box the
+smoothing was made in, and the blur reads a margin past that box, into
+the smoothing of the stamps before: nine dabs of Smooth set down
+backwards differed at 3150 voxels, by 0.0126 of one at most. The write
+is gone and the blur reads what was laid. Two things the same review
+measured that are not that fault, and are as they were:
+
+* **Clay's dabs are not the same layer in another order**, smoothing or
+  none: 8 voxels of the fixture differ, by 0.022 at most, and smoothed
+  the blur spreads that over 3966, by 0.020 at most. A voxel two dabs
+  weigh alike goes to whichever came first, and each dab of clay has a
+  plane of its own. Not chased: issue 382.
+* **A mirrored layer that smooths is its mirror image to 0.0024 of a
+  voxel**, where one with no smoothing is to 0.0000024. The blur's cells
+  are the lattice's and a mirror through the middle of a voxel is not the
+  image of any of them.
+
+The same review found a half mask letting 0.73 of a layer's smoothing
+through, where it lets half of a push: the mask was inside the curve of
+the share. It multiplies the share once now, and lets 0.48 through.
 
 Three things a picture found:
 
@@ -4027,27 +4051,26 @@ knob 0.54 where without the smoothing it is 1.06; one undo.
 
 What it costs: `what_a_layer_costs`, forty stamps along a ball of sixty
 voxels, in release on an Intel i7-10850H with 12 threads, a stamp of a
-layer in milliseconds. The ranges are over three runs.
+layer in milliseconds. The ranges are over two runs.
 
 | Brush | 8 voxels | 12 | 24 | 48 |
 |---|---|---|---|---|
 | Smooth, as it was | 0.24 | | 1.45 | |
-| Smooth | 1.9 to 2.0 | 3.2 | 8.9 to 14.2 | 35 to 36 |
+| Smooth | 1.9 to 2.0 | 3.8 to 6.0 | 10.8 to 12.3 | 31 to 32 |
 | Draw with half a smooth, as it was | 0.34 | | 2.01 | |
-| Draw with half a smooth | 2.0 to 2.1 | 3.5 | 12.6 to 17.0 | 43 |
-| Clay with half a smooth | 1.7 to 2.0 | 3.4 | 8.9 to 11.0 | 43 |
-| Draw | 0.30 | 0.89 | 1.7 | 13.4 |
-| Clay | 0.24 | 0.67 | 1.3 | 9.8 |
+| Draw with half a smooth | 2.0 to 2.1 | 4.1 to 4.2 | 9.7 to 10.8 | 39 to 40 |
+| Clay with half a smooth | 2.0 | 3.9 | 8.6 to 10.2 | 39 |
+| Draw | 0.32 | 0.91 | 1.8 | 12.7 |
+| Clay | 0.24 | 0.73 | 1.3 | 9.6 |
 
-Six to ten times what it was, for a smoothing that smooths: 3.3 ms a
-stamp at the size a brush comes at (3 mm, 12 voxels), inside the 15 to
-20 ms a step is allowed at 24 voxels, and twice over it at 48. Where it goes at 48
-voxels, by a probe of one run of Smooth: laying the layer 9.9 ms, putting
-what was laid back 4.8, the blurred copy 2.6, the pass that smooths 17.9.
-One thing was done about it: a read nearest a cell that, with the 26 round
+Five to nine times what it was, for a smoothing that smooths: about
+4 ms a stamp at the size a brush comes at (3 mm, 12 voxels), inside the
+15 to 20 ms a step is allowed at 24 voxels, and twice over it at 48. One
+thing was done about it: a read nearest a cell that, with the 26 round
 it, is past an end of the band is that end without being made, which took
-Smooth from 11.0 to 8.9 ms at 24 voxels and from 43 to 35 at 48. The rest
-is issue 382.
+Smooth, as first built, from 11.0 to 8.9 ms at 24 voxels and from 43 to
+35 at 48. The rest is issue 382, and `docs/PERFORMANCE.md` has where the
+time went.
 
 Held by, in the core: two blurred copies made over different boxes agree
 to the bit where they overlap, a read cut short is the read made, a ball
@@ -4056,7 +4079,11 @@ over the radius) and a change shows no further than the margin says; a
 blurred ramp is read back as its distance; a layer of Smooth takes a knob
 down, more for more strength, no more for scrubbing, to the bit for dabs
 set down twice and with no copy made for the second go, nothing under a
-mask, and leaves a field of distances; a strip of clay is smoother for
+mask, and leaves a field of distances; nine dabs of Smooth, and of a push
+that smooths, are the same field to the bit forwards, backwards and
+shuffled, clay's dabs differ no more smoothed than plain, a mirrored
+layer of Smooth is its image to a hundredth of a voxel, and a half mask
+lets half of it through; a strip of clay is smoother for
 half the smoothing and smoother again for all of it and is still a strip;
 a push and an inflation that smooth are still a layer; a brush with no
 smoothing has no copy made and keeps nothing of what it laid; with
