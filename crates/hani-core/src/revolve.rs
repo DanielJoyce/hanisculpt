@@ -300,6 +300,78 @@ mod tests {
         assert_eq!(revolve(0.25, &on_axis).err(), Some(RevolveError::TooThin));
     }
 
+    /// Every voxel of a revolve, bits and place, folded into one number.
+    fn fingerprint(volume: &Volume) -> u64 {
+        let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
+        coords.sort();
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut mix = |word: u32| {
+            for byte in word.to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+            }
+        };
+        for coord in coords {
+            let origin = coord.origin();
+            for value in [origin.x, origin.y, origin.z] {
+                mix(value as u32);
+            }
+            for z in 0..BRICK_DIM as i32 {
+                for y in 0..BRICK_DIM as i32 {
+                    for x in 0..BRICK_DIM as i32 {
+                        mix(volume.sample_voxel(origin + glam::IVec3::new(x, y, z)).to_bits());
+                    }
+                }
+            }
+        }
+        hash
+    }
+
+    /// **The revolve makes the field it made before its outline moved to
+    /// `outline.rs`, to the bit.** The numbers were taken at `050c23e`, before
+    /// the move, from three profiles with no sine or cosine in them, so that
+    /// they do not hang on a platform's maths library: a straight line on an
+    /// oblique axis, a zigzag that crosses itself and the axis, and a stepped
+    /// vase of many points.
+    #[test]
+    fn the_revolve_makes_the_field_it_made_before_the_outline_moved() {
+        let line = Revolve {
+            origin: Vec3::new(1.5, -2.0, 0.75),
+            axis: Vec3::new(0.3, 1.0, -0.2),
+            profile: vec![Vec2::new(4.0, -5.0), Vec2::new(4.5, 5.0)],
+        };
+        let zigzag = Revolve {
+            origin: Vec3::ZERO,
+            axis: Vec3::Z,
+            profile: vec![
+                Vec2::new(-3.0, -4.0),
+                Vec2::new(5.0, -1.0),
+                Vec2::new(-2.0, 2.0),
+                Vec2::new(4.0, 4.5),
+                Vec2::new(1.0, -3.0),
+            ],
+        };
+        let vase = Revolve {
+            origin: Vec3::new(-1.0, 0.5, 2.0),
+            axis: Vec3::Y,
+            profile: (0..=40)
+                .map(|step| {
+                    let h = step as f32 * 0.3 - 6.0;
+                    let r = 2.0 + (step % 7) as f32 * 0.45 + (step / 10) as f32 * 0.25;
+                    Vec2::new(r, h)
+                })
+                .collect(),
+        };
+        let got: Vec<u64> = [line, zigzag, vase]
+            .iter()
+            .map(|how| fingerprint(&revolve(0.25, how).expect("a solid")))
+            .collect();
+        assert_eq!(
+            got,
+            vec![4758542585010522101, 1519075132216448693, 10839674257941381158],
+            "the revolve's field moved"
+        );
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
         #[test]
