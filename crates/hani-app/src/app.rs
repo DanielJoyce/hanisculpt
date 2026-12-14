@@ -4313,6 +4313,9 @@ mod prompt_tests;
 mod row_tests;
 #[cfg(test)]
 mod saving_tests;
+// The cut drawn with the sketch (issue 387). See `app/sketch_cut_tests.rs`.
+#[cfg(test)]
+mod sketch_cut_tests;
 #[cfg(test)]
 mod stroke_tests;
 #[cfg(test)]
