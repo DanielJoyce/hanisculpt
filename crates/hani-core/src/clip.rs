@@ -27,6 +27,11 @@
 //! wholly on the cut side is dropped whatever it contained. That is the same
 //! shape `resample` uses, and for the same reason.
 //!
+//! The planes here are one kind of [`Cutter`]. The other is a
+//! [`crate::sweep::Sweep`], the sweep of an outline that need not be convex,
+//! which is classed and written the same way in `sweep.rs`, from a distance
+//! that is not a plane's. [`Document::clip_cutters`] takes either.
+//!
 //! # The mask cuts too
 //!
 //! A cut is direct manipulation -- a line drawn across what is on screen -- so
