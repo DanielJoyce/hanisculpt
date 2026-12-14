@@ -1173,22 +1173,6 @@ fn gaussian(width: f32) -> Vec<f32> {
     weights
 }
 
-/// The mean of the field over each cell of the grid: cell `(i, j, k)` holds
-/// the voxels from `base + (i, j, k) * step` for `step` each way, every
-/// voxel along X and every `every`th row along Y and Z.
-///
-/// Not fewer rows than that. Rows half a cell apart, read every voxel of
-/// them, made a cell that rounded less across its rows than along them, and
-/// a ball under the largest brush came in 2.4 voxels in three passes; two
-/// voxels along each axis, half a cell apart, read too far apart to see the
-/// band, six voxels deep, cross between them, and the surface along a long
-/// stroke of the largest brush came out more than a voxel uneven (both
-/// `examples/smooth_reach.rs terrace`, `docs/PERFORMANCE.md`).
-///
-/// A brick at a time, so that the brick map is asked once a brick and not
-/// once a voxel, and a brick that holds one value is not read at all. A
-/// slab of cells at a time, across the cores when there are enough: the
-/// slabs hold disjoint voxels.
 /// The part of a brick a slab of a copy's cells reads, and the cells it
 /// falls in.
 struct Span {
@@ -1238,6 +1222,22 @@ fn rows_into(span: &Span, slab: &mut [f32], add: impl Fn(usize, &mut [f32; BRICK
     }
 }
 
+/// The mean of the field over each cell of the grid: cell `(i, j, k)` holds
+/// the voxels from `base + (i, j, k) * step` for `step` each way, every
+/// voxel along X and every `every`th row along Y and Z.
+///
+/// Not fewer rows than that. Rows half a cell apart, read every voxel of
+/// them, made a cell that rounded less across its rows than along them, and
+/// a ball under the largest brush came in 2.4 voxels in three passes; two
+/// voxels along each axis, half a cell apart, read too far apart to see the
+/// band, six voxels deep, cross between them, and the surface along a long
+/// stroke of the largest brush came out more than a voxel uneven (both
+/// `examples/smooth_reach.rs terrace`, `docs/PERFORMANCE.md`).
+///
+/// A brick at a time, so that the brick map is asked once a brick and not
+/// once a voxel, and a brick that holds one value is not read at all. A
+/// slab of cells at a time, across the cores when there are enough: the
+/// slabs hold disjoint voxels.
 fn gather(
     volume: &Volume,
     plan: &Plan,

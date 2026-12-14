@@ -59,9 +59,15 @@
 //! joined, which is what makes them separate.
 //!
 //! **What "one layer" can and cannot promise of a line.** A brush that
-//! dwells, and a brush set down in dabs over the same ground in any order,
-//! leave the field the same to the bit: each voxel is what the one stamp
-//! that covered it best made of it. A line walked back over itself is one
+//! dwells leaves the field the same to the bit: each voxel is what the one
+//! stamp that covered it best made of it. Dabs set down over the same
+//! ground in another order do too, but for the voxels two stamps weigh
+//! alike: within [`MORE`] the first to come keeps the voxel, and in
+//! another order the first is another stamp. None at a brush of 12 voxels
+//! on the tests' fixture for Draw and Smooth; a review's probe (pull
+//! request 383) counted 128 voxels of Draw at 24, by 0.026 of one at most,
+//! and clay, whose every dab has a plane of its own, 8 at 12. Not chased:
+//! issue 384. A line walked back over itself is one
 //! layer too, no taller anywhere, but not to the bit: a step of the line
 //! is measured across the way its LATER end faces, and walked the other
 //! way that is the other end. On a surface that curves the two differ by
@@ -141,8 +147,10 @@
 //! was laid where anything was and the field only where nothing was, and a
 //! voxel is written from what was laid on it. So a stamp that gives
 //! nothing more changes nothing, to the bit, and takes neither step two nor
-//! a copy; and dabs set down in any order smooth the same, wherever the
-//! layer they lay is the same.
+//! a copy; and dabs set down in any order smooth the same, wherever what
+//! they lay and how far each voxel's smoothing goes are the same. Those
+//! are the plain layer's to keep, and it keeps them but for the voxels two
+//! stamps weigh alike (above).
 //!
 //! Built first: what was laid written back into the field, over the box
 //! the smoothing is made in, for the blur to read. A review found what
@@ -1549,9 +1557,13 @@ mod tests {
     }
 
     /// A layer's smoothing is made from what was laid and from nothing
-    /// else, so dabs of it set down in another order are the same field to
-    /// the bit, a mirrored stroke is its mirror image, and a mask lets
-    /// through what it lets through of the layer. Found by a review of the
+    /// else, so where dabs in another order lay the same, as they do at
+    /// this brush of 12, they smooth the same to the bit; a mirrored stroke
+    /// is its mirror image as near as the blur's cells let it be, and a
+    /// mask lets through what it lets through of the layer. At a brush of
+    /// 24 the layers laid are not the same (a voxel two stamps weigh alike
+    /// is the first's), and the review's probe has Smooth 0.00058 of a
+    /// voxel apart and a push that smooths 0.0127. Found by a review of the
     /// first of this: the blur read a margin past the box that what was
     /// laid had been written back to, and nine dabs of Smooth set down
     /// backwards differed at 3150 voxels.
@@ -1613,8 +1625,8 @@ mod tests {
         );
 
         // Mirrored across X, close enough to the plane that the two sides'
-        // boxes overlap: the field is its own mirror image to a four
-        // hundredth of a voxel. Measured: 0.0024, where a layer with no
+        // boxes overlap: the field is its own mirror image to a hundredth
+        // of a voxel. Measured: 0.0024, where a layer with no
         // smoothing is 0.0000024. Not to the bit, because the blur's cells
         // are the lattice's, two voxels across here, and the mirror is
         // through the middle of a voxel: no cell is another's image.

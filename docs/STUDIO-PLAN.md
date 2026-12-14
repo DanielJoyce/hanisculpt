@@ -3896,6 +3896,9 @@ below):
 
 **What "one layer" promises.** A brush that dwells, and dabs set down
 over the same ground in any order, leave the field the same to the bit.
+(Of dabs that is so on the tests' fixture and not everywhere: a voxel two
+stamps weigh alike is the first's. Found by the review of pull request
+383, written up under *A layer's smoothing* below, issue 384.)
 A line scrubbed back over itself is one layer too and no taller, but not
 to the bit: a step of the line is measured across the way its later end
 faces, and walked the other way that is the other end.
@@ -3975,9 +3978,10 @@ laid.
 So the field is made from what was laid and from nothing else: the blur
 reads what was laid where anything was and the field only where nothing
 was. A stamp that gives no voxel more changes nothing and has no copy
-made, a brush that dwells lays one layer, and dabs of Smooth, or of a
-push that smooths, set down in any order agree to the bit, as "one
-layer" promises.
+made, a brush that dwells lays one layer, and dabs set down in another
+order smooth the same to the bit wherever they lay the same: nine dabs
+of Smooth, or of a push that smooths, at a brush of 12 voxels on the
+fixture.
 
 A review of the first of this (pull request 383) found that last was not
 so. What was laid was written back into the field over the box the
@@ -3996,6 +4000,19 @@ measured that are not that fault, and are as they were:
   voxel**, where one with no smoothing is to 0.0000024. The blur's cells
   are the lattice's and a mirror through the middle of a voxel is not the
   image of any of them.
+
+* **Dabs do not lay the same in another order at every size.** The
+  review's second round, nine dabs forwards and backwards at a brush of
+  24: Smooth at 0.33 differs at 9720 voxels by 0.00058 of one at most,
+  and a push with half a smooth at 24437 by 0.0127. The blur agrees in
+  any order; what was laid does not. Where two stamps weigh a voxel
+  within a ten thousandth of each other (`MORE`) the first keeps it, and
+  with it the voxel's share (Smooth: 1478 voxels, by 0.0006) or what the
+  push laid there (128 voxels by 0.026, the same 128 a push with no
+  smoothing differs at). The same class as clay's, older than this work
+  by the code that was not changed, and not run on `main`. Issue 384,
+  with a push with no smoothing at a brush of 36: 1410 voxels, by 2.39 of
+  one at most.
 
 The same review found a half mask letting 0.73 of a layer's smoothing
 through, where it lets half of a push: the mask was inside the curve of
@@ -4080,8 +4097,8 @@ blurred ramp is read back as its distance; a layer of Smooth takes a knob
 down, more for more strength, no more for scrubbing, to the bit for dabs
 set down twice and with no copy made for the second go, nothing under a
 mask, and leaves a field of distances; nine dabs of Smooth, and of a push
-that smooths, are the same field to the bit forwards, backwards and
-shuffled, clay's dabs differ no more smoothed than plain, a mirrored
+that smooths, at a brush of 12 are the same field to the bit forwards,
+backwards and shuffled, clay's dabs differ no more smoothed than plain, a mirrored
 layer of Smooth is its image to a hundredth of a voxel, and a half mask
 lets half of it through; a strip of clay is smoother for
 half the smoothing and smoother again for all of it and is still a strip;
