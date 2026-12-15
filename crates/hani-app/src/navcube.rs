@@ -90,7 +90,7 @@ pub fn contains(viewport: Vec2, at: Vec2) -> bool {
 /// size — only its orientation carries information. Rotation comes from the
 /// camera, including its roll, so a rolled view tips the cube too.
 pub fn view_projection(camera: &OrbitCamera) -> Mat4 {
-    let direction = (camera.eye() - camera.target).normalize_or(Vec3::Z);
+    let direction = camera.backward();
     let view = glam::camera::rh::view::look_at_mat4(direction * 4.0, Vec3::ZERO, camera.up());
     // A little over the cube's corner-to-centre distance (0.866) so a corner-on
     // view still fits with air around it.
@@ -148,7 +148,7 @@ fn glyph(letter: char) -> &'static [[(f32, f32); 2]] {
 pub fn build(batch: &mut OverlayBatch, camera: &OrbitCamera, hovered: Option<Part>) {
     batch.clear();
 
-    let towards_viewer = (camera.eye() - camera.target).normalize_or(Vec3::Z);
+    let towards_viewer = camera.backward();
     let face_colour = linear(theme::PANEL_2, 0.92);
     let lit_colour = linear(theme::ACCENT, 0.92);
     let edge_colour = linear(theme::LINE_STRONG, 1.0);

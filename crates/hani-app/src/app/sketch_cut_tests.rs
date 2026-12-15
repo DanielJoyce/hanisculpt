@@ -355,6 +355,38 @@ pub(super) fn pixels(path: &[Vector]) -> Vec<Vec2> {
     path.iter().map(|p| Vec2::new(p.x, p.y)).collect()
 }
 
+/// How far inside the region an open line would shade, worked straight on
+/// the screen, a point must be to count as one the layer has to shade: three
+/// judging margins, which is more than the drawn line and the sketch the
+/// application makes of it are apart.
+const SURELY_INSIDE_PX: f32 = 3.0 * JUDGE_MARGIN_PX;
+
+/// How many of `points` the open line `path` would shade, worked straight
+/// on the screen with `sketch::through_ends` and not through the camera:
+/// those inside the region more than [`SURELY_INSIDE_PX`] from its edges.
+/// What the layer shades is worked through the camera's picture, so a
+/// picture that put every pixel in one place would shade nothing where
+/// this says there is something to shade.
+pub(super) fn surely_shaded(path: &[Vector], flip: bool, points: &[(Vec3, Vec2)]) -> usize {
+    let line = pixels(path);
+    let reach = crate::sketch::least_reach(&line, Vec2::new(SIZE.x, SIZE.y));
+    let Some(region) = crate::sketch::through_ends(&line, reach, flip) else {
+        return 0;
+    };
+    let outlines = [region];
+    points
+        .iter()
+        .filter(|(_, pixel)| {
+            hani_core::outline::contains(&outlines[0], *pixel)
+                && distance_to_edges(&outlines, *pixel) > SURELY_INSIDE_PX
+        })
+        .count()
+}
+
+/// Fewer points than this surely shaded and a case is not asked to have
+/// shaded anything: a sliver of the ball at the edge of a region.
+pub(super) const ENOUGH_TO_SHADE: usize = 20;
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
 
@@ -362,10 +394,14 @@ proptest! {
     /// any lean and turn, a C either way round with its gap from just over
     /// the closing reach, a hook of up to 20 px at any angle, and lines
     /// that cross themselves, drawn Freehand and released in a new
-    /// document's view. A point further than 8 px from every edge of the
-    /// region goes if it is shaded and stays if it is not.
+    /// document's view, in perspective and orthographic (issue 416). A
+    /// point further than 8 px from every edge of the region goes if it is
+    /// shaded and stays if it is not.
     #[test]
-    fn the_shading_is_the_cut_for_any_open_line((case, path) in any_open_line()) {
+    fn the_shading_is_the_cut_for_any_open_line(
+        (case, path) in any_open_line(),
+        orthographic in any::<bool>(),
+    ) {
         // Ends that meet close the line, which is then a loop and not open.
         let (first, last) = (pixels(&path[..1])[0], pixels(&path[path.len() - 1..])[0]);
         prop_assume!(first.distance(last) > crate::sketch::CLOSE_REACH_PX + 4.0);
@@ -374,9 +410,22 @@ proptest! {
         let (corner, side) = crate::navcube::corner_rect(Vec2::new(SIZE.x, SIZE.y));
         let on_cube = first.cmpge(corner).all() && first.cmple(corner + side).all();
         prop_assume!(!on_cube);
-        let (_, agreement, app) = shaded_and_cut(cut_armed(Shape::Freehand), &path);
-        prop_assert_eq!(agreement.left, 0, "{}: shaded and left: {:?} ({})", case, agreement, app.status);
-        prop_assert_eq!(agreement.lost, 0, "{}: not shaded and gone: {:?} ({})", case, agreement, app.status);
+        let mut app = cut_armed(Shape::Freehand);
+        update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
+        let to_shade = surely_shaded(&path, false, &inside_the_ball(&app));
+        let (_, agreement, app) = shaded_and_cut(app, &path);
+        prop_assert_eq!(agreement.left, 0, "{} ortho {}: shaded and left: {:?} ({})", case, orthographic, agreement, app.status);
+        prop_assert_eq!(agreement.lost, 0, "{} ortho {}: not shaded and gone: {:?} ({})", case, orthographic, agreement, app.status);
+        // Agreeing is not enough: a layer that shades nothing agrees with a
+        // cut that takes nothing. Where the line, worked on the screen,
+        // surely shades the ball, the layer shaded it and the cut took it.
+        if to_shade >= ENOUGH_TO_SHADE {
+            prop_assert!(
+                agreement.shaded > 0 && app.unsaved,
+                "{} ortho {}: {} points to shade, and shaded {:?}, unsaved {} ({})",
+                case, orthographic, to_shade, agreement, app.unsaved, app.status
+            );
+        }
     }
 }
 
@@ -440,6 +489,41 @@ fn a_bowed_drag_takes_the_whole_of_its_side() {
         assert_eq!(left, 0, "{case}: {left} of {taken} points to go were left ({})", app.status);
         assert_eq!(lost, 0, "{case}: {lost} of {kept} points to stay went");
     }
+}
+
+/// **An open line cuts in an orthographic view** (issue 416), off the
+/// middle of the view: a Line straight across the row two fifths of the way
+/// down takes everything of the ball above it on the screen and nothing
+/// below, and the layer shaded what went. A view whose pixels all fell on
+/// one point of the picture would shade nothing and cut nothing, which the
+/// property test of the shading, agreeing with itself, does not see.
+#[test]
+fn an_open_line_cuts_in_an_orthographic_view() {
+    let mut app = cut_armed(Shape::Line);
+    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(false)));
+    assert!(app.camera.orthographic, "the view did not turn orthographic");
+    let row = 0.4;
+    let points = inside_the_ball(&app);
+    let (_, agreement, app) = shaded_and_cut(app, &bowed_drag(0.05, 0.95, row, 0.0));
+    assert!(app.unsaved, "nothing was cut: {}", app.status);
+    assert!(agreement.shaded > 100 && agreement.plain > 100, "{agreement:?} ({})", app.status);
+    assert_eq!((agreement.left, agreement.lost), (0, 0), "{agreement:?} ({})", app.status);
+
+    let chord_y = SIZE.y * row;
+    let volume = app.doc.active_volume();
+    let (mut left, mut taken, mut lost, mut kept) = (0, 0, 0, 0);
+    for (at, pixel) in points.iter().filter(|(_, pixel)| (pixel.y - chord_y).abs() > 8.0) {
+        let gone = volume.sample_world(*at) > 0.0;
+        if pixel.y < chord_y {
+            taken += 1;
+            left += usize::from(!gone);
+        } else {
+            kept += 1;
+            lost += usize::from(gone);
+        }
+    }
+    assert!(taken > 100 && kept > 100, "the probes missed the ball: {taken} above, {kept} below");
+    assert_eq!((left, lost), (0, 0), "{left} of {taken} above left, {lost} of {kept} below went");
 }
 
 /// **A press on the navigation cube draws nothing.** CI's run 49394364757

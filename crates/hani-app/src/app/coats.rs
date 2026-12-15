@@ -85,7 +85,7 @@ impl Hani {
         match message {
             CoatsMessage::Above => (coats.azimuth, coats.height) = ABOVE,
             CoatsMessage::FromView => {
-                let toward = (self.camera.eye() - self.camera.target).normalize_or(glam::Vec3::Y);
+                let toward = self.camera.backward();
                 coats.height = toward.y.clamp(-1.0, 1.0).asin().to_degrees();
                 coats.azimuth = toward.x.atan2(toward.z).to_degrees();
             }

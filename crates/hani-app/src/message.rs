@@ -290,6 +290,18 @@ pub enum ScaleMessage {
     Reset,
 }
 
+/// The view's lens, from the View menu. See `app/view_lens.rs`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LensMessage {
+    /// The field of view, in degrees, as the number is dragged or typed:
+    /// set and kept.
+    FieldOfView(f32),
+    /// The Perspective switch: on, a perspective view; off, orthographic.
+    Perspective(bool),
+    /// The key: the other projection.
+    Flipped,
+}
+
 /// How wide the dock is. See `app/dock_width.rs`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DockWidthMessage {
@@ -2011,6 +2023,8 @@ pub enum Message {
     Keep(KeepMessage),
     /// How big the interface is drawn. See `app/ui_scale.rs`.
     Scale(ScaleMessage),
+    /// The view's lens. See `app/view_lens.rs`.
+    Lens(LensMessage),
     /// How wide the dock is. See `app/dock_width.rs`.
     DockWidth(DockWidthMessage),
     /// Which way up an insert goes on. See `app/insert_turn.rs`.

@@ -223,9 +223,9 @@ fn offer(what: CutDrag) -> Offer {
     }
 }
 
-/// Pixels to picture coordinates, the plane one unit in front of the eye
-/// with the camera's right and up as its axes: an affine map, for a
-/// perspective camera has no other distortion. Built from the middle of the
+/// Pixels to picture coordinates (see [`crate::camera::ViewFrame`]): an
+/// affine map, for a perspective camera has no other distortion and an
+/// orthographic one has none at all. Built from the middle of the
 /// view and a step across and down from it, so that a point far outside the
 /// view needs no ray.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -248,15 +248,9 @@ impl PictureMap {
     }
 }
 
-/// The camera's frame: the eye, and the axes across the screen, up it and
-/// into it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct ViewAxes {
-    pub eye: Vec3,
-    pub right: Vec3,
-    pub up: Vec3,
-    pub forward: Vec3,
-}
+/// The camera's frame: the eye, the axes across the screen, up it and into
+/// it, and which projection is on. See [`crate::camera::ViewFrame`].
+pub(super) type ViewAxes = crate::camera::ViewFrame;
 
 /// What the layer draws, worked out where a test can read it.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -655,17 +649,14 @@ impl Hani {
 
     /// The camera's frame, or nothing for a camera with no direction.
     pub(super) fn view_axes(&self) -> Option<ViewAxes> {
-        let eye = self.camera.eye();
-        let forward = (self.camera.target - eye).try_normalize()?;
-        Some(ViewAxes { eye, right: self.camera.right(), up: self.camera.up(), forward })
+        self.camera.frame()
     }
 
     /// Where the ray through `pixel` is on the picture plane. See
     /// [`PictureMap`].
     fn picture_of(&self, axes: &ViewAxes, pixel: Vec2) -> Option<Vec2> {
-        let (_, ray) = self.ray_through(pixel);
-        let depth = ray.dot(axes.forward);
-        (depth > 1.0e-6).then(|| Vec2::new(ray.dot(axes.right), ray.dot(axes.up)) / depth)
+        let (origin, ray) = self.ray_through(pixel);
+        axes.picture(origin, ray)
     }
 
     /// The map from pixels to the picture plane, for the view as it is.

@@ -1039,6 +1039,9 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
         // It is the one keystroke that recovers ANY camera, however lost, and
         // it is the other half of letting the camera move freely at all.
         "f" => Some(Message::CameraFramedOnActive),
+        // Perspective or orthographic (issue 416). O for orthographic, as
+        // Blender's numpad 5 is no key a laptop has; nobody's letter here.
+        "o" => Some(Message::Lens(crate::message::LensMessage::Flipped)),
         "x" => Some(Message::SymmetryAxisToggled(MirrorAxis::X)),
         "y" => Some(Message::SymmetryAxisToggled(MirrorAxis::Y)),
         "z" => Some(Message::SymmetryAxisToggled(MirrorAxis::Z)),

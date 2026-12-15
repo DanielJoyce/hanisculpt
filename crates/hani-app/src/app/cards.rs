@@ -21,7 +21,7 @@ use crate::theme;
 
 /// Every key and held modifier, as the shortcuts card lists them: the key,
 /// and what it does. In the order a user meets them.
-pub(super) const SHORTCUTS: [(&str, &str); 26] = [
+pub(super) const SHORTCUTS: [(&str, &str); 27] = [
     ("Left drag", "Sculpt, paint or mask with the tool in hand"),
     ("Ctrl or Alt, held", "Carve instead of add; erase paint; unmask"),
     ("Shift, held", "Smooth while held"),
@@ -41,6 +41,7 @@ pub(super) const SHORTCUTS: [(&str, &str); 26] = [
     ("C", "Cut in Sculpt; Part in Transform"),
     ("W", "Move, turn and scale a body, in Transform"),
     ("F", "Frame the body"),
+    ("O", "Perspective or orthographic view"),
     ("Ctrl Z, Ctrl Shift Z", "Undo, redo"),
     ("Ctrl G, Ctrl Shift G", "Group bodies, ungroup them, in Transform"),
     ("Ctrl 1 to 4", "Sculpt, Transform, Paint, Print"),

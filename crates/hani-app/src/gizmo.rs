@@ -260,12 +260,10 @@ impl Gizmo {
 /// camera's orbit distance: a gizmo on a body away from the target would
 /// otherwise be drawn the wrong size, and the picking would be wrong by the
 /// same factor in the same direction, which is the failure that hides itself.
+/// Orthographic, the same at every depth. The camera's own
+/// [`OrbitCamera::world_per_pixel`], which knows which.
 pub fn world_per_pixel(camera: &OrbitCamera, origin: Vec3, viewport_height: f32) -> f32 {
-    // `orientation() * Z` points from the target toward the eye, so the view
-    // direction is its negation.
-    let forward = -(camera.orientation() * Vec3::Z);
-    let depth = (origin - camera.eye()).dot(forward).max(camera.near());
-    2.0 * depth * (camera.fov_y * 0.5).tan() / viewport_height.max(1.0)
+    camera.world_per_pixel(origin, viewport_height)
 }
 
 /// Where a world point lands, in widget pixels. `None` when it is behind the
@@ -754,7 +752,7 @@ pub fn build(batch: &mut OverlayBatch, camera: &OrbitCamera, viewport: Vec2, giz
     if !scale.is_finite() || scale <= 0.0 {
         return;
     }
-    let towards_viewer = (camera.eye() - origin).normalize_or(Vec3::Z);
+    let towards_viewer = camera.toward_viewer(origin);
 
     // The live handle beats the hovered one: while a drag is running the
     // pointer wanders off the handle it grabbed, and dimming it then would say

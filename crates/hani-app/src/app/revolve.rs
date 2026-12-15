@@ -282,7 +282,7 @@ impl Hani {
     pub(super) fn on_revolve_plane(camera: &OrbitCamera, size: Vec2, pixel: Vec2) -> Option<Vec2> {
         let ndc = OrbitCamera::ndc_from_pixels(pixel, size);
         let (origin, direction) = camera.ray(ndc, size.x / size.y.max(1.0));
-        let facing = (camera.target - camera.eye()).try_normalize()?;
+        let facing = camera.forward();
         let square = direction.dot(facing);
         if square.abs() < 1e-6 {
             return None;

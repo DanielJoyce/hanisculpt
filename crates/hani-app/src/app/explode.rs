@@ -207,7 +207,7 @@ impl Hani {
             return;
         }
         self.explode.view_before = Some(before);
-        let framed = super::OrbitCamera::framing((low + high) * 0.5, ((high - low) * 0.5).length());
+        let framed = self.framed((low + high) * 0.5, ((high - low) * 0.5).length());
         let distance = framed
             .distance
             .max(before.1)
@@ -354,7 +354,7 @@ impl Hani {
         let travelled = eased(self.explode.apart);
         for &(body, offset) in &self.explode.spread {
             let offset = offset * travelled;
-            let reach = best.map_or(self.camera.far(), |(_, hit)| hit.distance);
+            let reach = best.map_or(self.camera.reach(), |(_, hit)| hit.distance);
             if let Some(hit) = self.doc.pick_body(body, origin - offset, ray, reach) {
                 best = Some((body, hit));
             }

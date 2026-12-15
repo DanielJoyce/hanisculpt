@@ -44,12 +44,6 @@ use hani_core::{Cutter, Frame, Projection, Side, Sweep};
 /// seventh digit.
 const OPEN_REACH: f32 = 4.0;
 
-/// The farthest an open line is carried on the picture plane, in units of
-/// the plane one millimetre in front of the eye: 1000 is 89.94 degrees off
-/// the view's axis (arithmetic). Reached only when a drawn body comes within
-/// a near plane of the eye, where its extent on the picture runs away.
-const FARTHEST_PICTURE: f32 = 1.0e3;
-
 /// The most outline points read for the anchor, or moved inward as probes
 /// for the cap. A Freehand outline has hundreds; every one of them is a ray
 /// through every drawn body.
@@ -135,12 +129,14 @@ fn bounds(points: &[Vec2]) -> (Vec2, Vec2) {
 }
 
 impl Hani {
-    /// The plane of a Line from `from` to `to`, through the eye: the side
-    /// that goes is to the left of the line as drawn, or with `flip` to its
-    /// right. Built from the eye and not from the near plane, where the rays
-    /// start: the near point lies on the first ray and the normal is square
-    /// to both, so for one plane the two agree exactly; the eye says so
-    /// without that coincidence.
+    /// The plane of a Line from `from` to `to`, holding the sight lines
+    /// through both: the side that goes is to the left of the line as
+    /// drawn, or with `flip` to its right. In perspective it is built from
+    /// the eye and not from the near plane, where the rays start: the near
+    /// point lies on the first ray and the normal is square to both, so for
+    /// one plane the two agree exactly; the eye says so without that
+    /// coincidence. Orthographic, it is the plane along the view through the
+    /// two (`ViewFrame::plane_through`).
     ///
     /// Which side goes is what `a_left_to_right_drag_removes_a_consistent_side`
     /// observes, not what the cross product was reasoned to give.
@@ -150,9 +146,9 @@ impl Hani {
         to: Vec2,
         flip: bool,
     ) -> Option<hani_core::ClipPlane> {
-        let (_, first) = self.ray_through(from);
-        let (_, second) = self.ray_through(to);
-        let mut plane = hani_core::ClipPlane::new(self.camera.eye(), second.cross(first))?;
+        let axes = self.view_axes()?;
+        let (point, normal) = axes.plane_through(self.ray_through(from), self.ray_through(to));
+        let mut plane = hani_core::ClipPlane::new(point, normal)?;
         if flip {
             plane.normal = -plane.normal;
         }
@@ -161,8 +157,9 @@ impl Hani {
 
     /// How far from the middle of the picture plane the view and every
     /// drawn body reach, in its units: the larger of the view's corners and
-    /// the corners of each drawn body's box, each as seen from the eye. A
-    /// corner nearer the eye than the near plane is taken at the near plane.
+    /// the corners of each drawn body's box, each where it is on the
+    /// picture. In perspective a corner nearer the eye than the near plane
+    /// is taken at the near plane.
     fn scene_extent(&self, axes: &ViewAxes, map: &crate::app::sketching::PictureMap) -> f32 {
         let size = self.viewport_size;
         let mut extent = [Vec2::ZERO, Vec2::new(size.x, 0.0), Vec2::new(0.0, size.y), size]
@@ -181,11 +178,7 @@ impl Hani {
                     if index & 2 == 0 { low.y } else { high.y },
                     if index & 4 == 0 { low.z } else { high.z },
                 );
-                let from = corner - axes.eye;
-                let depth = from.dot(axes.forward).max(near);
-                extent = extent
-                    .max(from.dot(axes.right).abs() / depth)
-                    .max(from.dot(axes.up).abs() / depth);
+                extent = extent.max(axes.picture_of_point(corner, near).abs().max_element());
             }
         }
         extent
@@ -197,7 +190,7 @@ impl Hani {
     /// one region both the layer shades and the cut takes, carried one
     /// reach: [`OPEN_REACH`] times the scene's extent, and never less than
     /// `sketch::least_reach`, past which the region in the view does not
-    /// change; never past [`FARTHEST_PICTURE`]. Nothing for a line whose
+    /// change; never past `ViewFrame::farthest_picture`. Nothing for a line whose
     /// ends are one point, or a view with no direction.
     pub(super) fn open_region(&self, line: &[Vec2], flip: bool) -> Option<Vec<Vec2>> {
         let axes = self.view_axes()?;
@@ -205,12 +198,13 @@ impl Hani {
         let scale = map.scale();
         let reach = (OPEN_REACH * self.scene_extent(&axes, &map) / scale)
             .max(crate::sketch::least_reach(line, self.viewport_size))
-            .min(FARTHEST_PICTURE / scale);
+            .min(axes.farthest_picture() / scale);
         crate::sketch::through_ends(line, reach, flip)
     }
 
-    /// The cutter of an open line: its [`Hani::open_region`], seen from the
-    /// eye.
+    /// The cutter of an open line: its [`Hani::open_region`], carried into
+    /// the scene along the sight lines, from the eye in perspective and along
+    /// the view orthographic.
     fn open_cutter(&self, line: &[Vec2], flip: bool) -> Option<Cutter> {
         let axes = self.view_axes()?;
         let map = self.picture_map(&axes)?;
@@ -220,7 +214,7 @@ impl Hani {
         // outline's winding over.
         let outline: Vec<Vec2> = region.iter().map(|pixel| map.map(*pixel)).collect();
         let frame = Frame::new(axes.eye, [axes.right, axes.up, axes.forward])?;
-        Sweep::new(&outline, frame, Projection::FromEye, Side::Inside, None).map(Cutter::Sweep)
+        Sweep::new(&outline, frame, axes.projection(), Side::Inside, None).map(Cutter::Sweep)
     }
 
     /// The depth from the eye of what a closed outline lies on: the median
@@ -229,7 +223,7 @@ impl Hani {
     /// where none is under any.
     pub(super) fn sketch_anchor(&self, axes: &ViewAxes, line: &[Vec2]) -> f32 {
         let bodies = self.drawn_bodies();
-        let reach = self.camera.far();
+        let reach = self.camera.reach();
         let stride = line.len().div_ceil(MOST_OUTLINE_PROBES).max(1);
         let mut depths: Vec<f32> = line
             .iter()
@@ -331,8 +325,11 @@ impl Hani {
     /// The probes are rays along the view direction, as the cutter is: a grid
     /// over the outline's box, kept where it is inside, and the outline's
     /// points moved half a voxel inward, so that a long thin loop is probed
-    /// along its length and not only where a grid cell falls. A distance along
-    /// such a ray from the eye's plane is a depth from the eye.
+    /// along its length and not only where a grid cell falls. Each starts on
+    /// the plane sight lines start at, the eye's in perspective and the near
+    /// plane orthographic, so that all of the model in front of the outline
+    /// is on it; a distance along it, with that plane's depth, is a depth
+    /// from the eye.
     ///
     /// # Why the cap is clamped against the NEXT surface
     ///
@@ -380,23 +377,23 @@ impl Hani {
         }
 
         let bodies = self.drawn_bodies();
-        let reach = self.camera.far();
+        let reach = self.camera.reach();
         let mut deepest_exit = f32::NEG_INFINITY;
         let mut shallowest_enter = f32::INFINITY;
         let mut nearest_behind = f32::INFINITY;
         for probe in probes {
-            let origin = axes.eye + axes.right * probe.x + axes.up * probe.y;
+            let origin = axes.on_front(probe);
             for body in &bodies {
                 let Some(volume) = self.doc.volume(*body) else {
                     continue;
                 };
                 let spans = hani_core::first_solid_spans(volume, origin, axes.forward, reach);
                 if let Some(span) = spans.first {
-                    deepest_exit = deepest_exit.max(span.exit);
-                    shallowest_enter = shallowest_enter.min(span.enter);
+                    deepest_exit = deepest_exit.max(axes.front + span.exit);
+                    shallowest_enter = shallowest_enter.min(axes.front + span.enter);
                 }
                 if let Some(next) = spans.next_enter {
-                    nearest_behind = nearest_behind.min(next);
+                    nearest_behind = nearest_behind.min(axes.front + next);
                 }
             }
         }

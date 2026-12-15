@@ -221,6 +221,13 @@ bias (`docs/WEB.md`).
   90 = 4.3 mm from where it was drawn. Anchored on that surface it meets it
   where it was drawn.
 
+**In an orthographic view the two are one** (issue 416): the sight
+lines are parallel, so an open sketch's sheet from the eye is its sheet
+swept along the view, and it is built as a sweep; the cut's straight
+line is the plane through the line along the view, and a closed sketch
+is exact at every depth. The camera's `ViewFrame` (`camera.rs`) is the
+one place that says which.
+
 One rule for all would be simpler. A sweep for open sketches would put a
 nearly straight polyline millimetres from where a Line through the same
 points cuts; a projection from the eye for closed ones would bring the
@@ -649,7 +656,5 @@ Each is a ticket when someone wants it.
   direction for its pegs (`part.rs`), and has them for a plane only.
 - **Measure, the cables and the ring's handles** on the sketch's knots and
   its pixel-to-world helpers.
-- **An orthographic view**, under which the two projections of section 5.1
-  are one.
 - **Pressure along a sketched stroke**: it is laid at full strength.
 - **A sketch kept after it is applied**, to be applied again or changed.

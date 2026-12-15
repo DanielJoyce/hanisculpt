@@ -162,7 +162,7 @@ impl Hani {
         // A ball is looked at as a new sculpt is. A copy of the body in
         // hand is looked at as that body was.
         if piece == Piece::Ball {
-            self.camera = OrbitCamera::framing(Vec3::ZERO, MODEL_RADIUS_MM);
+            self.camera = self.framed(Vec3::ZERO, MODEL_RADIUS_MM);
             self.refresh_camera_lattice();
             self.publish_camera();
         }
@@ -182,7 +182,9 @@ impl Hani {
         self.doc = bench.doc;
         self.history = bench.history;
         self.history_stats = self.history.stats();
-        self.camera = bench.camera;
+        // Through the lens as it is now, which may have changed on the
+        // bench: the same size at the target (`app/view_lens.rs`).
+        self.camera = bench.camera.with_lens(self.camera.lens());
         self.refresh_camera_lattice();
         self.publish_camera();
         self.unsaved = bench.unsaved;
@@ -430,6 +432,23 @@ mod tests {
         update(&mut app, Message::Workbench(WorkbenchMessage::Fresh));
         assert!(!app.on_the_bench());
         assert_eq!(fields(&app), now);
+    }
+
+    /// The field of view changed on the bench is the field of view the
+    /// document comes back under, and the document comes back the same
+    /// size at its target (`app/view_lens.rs`).
+    #[test]
+    fn the_field_of_view_set_on_the_bench_stays() {
+        use crate::message::LensMessage;
+        let mut app = at_work();
+        let camera = app.camera;
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        update(&mut app, Message::Lens(LensMessage::FieldOfView(70.0)));
+        update(&mut app, Message::Workbench(WorkbenchMessage::Left));
+        assert!((app.camera.lens().degrees() - 70.0).abs() < 1.0e-3, "{:?}", app.camera.lens());
+        assert_eq!(app.camera.target, camera.target);
+        let (now, then) = (app.camera.half_height(), camera.half_height());
+        assert!((now - then).abs() < then * 1.0e-4, "{then} mm high at the target came back {now}");
     }
 
     /// A copy of the body in hand is that body, to be tried on without
