@@ -96,16 +96,34 @@ pub(crate) struct Table {
 impl Table {
     /// The grid from `low` to at least `high`, `step` apart.
     pub(crate) fn new(outline: &[Vec2], low: Vec2, high: Vec2, step: f32) -> Self {
+        Self::from_fn(low, high, step, |at| signed_distance(outline, at))
+    }
+
+    /// The grid from `low` to at least `high`, `step` apart, of what
+    /// `distance` says at each grid point. The revolve's ring reads its own
+    /// signed distance through this (`crate::revolve`).
+    pub(crate) fn from_fn(
+        low: Vec2,
+        high: Vec2,
+        step: f32,
+        distance: impl Fn(Vec2) -> f32 + Sync,
+    ) -> Self {
         let width = ((high.x - low.x) / step).ceil() as usize + 2;
         let height = ((high.y - low.y) / step).ceil() as usize + 2;
         let values = (0..width * height)
             .into_par_iter()
             .map(|index| {
                 let at = low + Vec2::new((index % width) as f32, (index / width) as f32) * step;
-                signed_distance(outline, at)
+                distance(at)
             })
             .collect();
         Table { low, step, width, height, values }
+    }
+
+    /// The least value on the grid: how deep the deepest grid point inside is,
+    /// negated.
+    pub(crate) fn least(&self) -> f32 {
+        self.values.iter().fold(f32::INFINITY, |least, value| least.min(*value))
     }
 
     /// The distance at `p`, from the four grid points round it.

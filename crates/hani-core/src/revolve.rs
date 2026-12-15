@@ -3,11 +3,13 @@
 //! Revolve: a profile drawn beside an axis, spun round it into a solid.
 //!
 //! The profile is a line of points `(across, along)` in millimetres: how far
-//! from the axis, and how far along it. Which side of the axis a point is on
-//! does not matter, only how far, so a squiggle drawn either side, or across
-//! the axis, spins into the same thing as its fold onto one side.
+//! from the axis, and how far along it. It is open or closed.
 //!
-//! # The shape
+//! # An open profile
+//!
+//! Which side of the axis a point is on does not matter, only how far, so a
+//! squiggle drawn either side, or across the axis, spins into the same thing
+//! as its fold onto one side.
 //!
 //! The solid's meridian section is the region the profile bounds together
 //! with its mirror image: the profile, a flat cap across the axis at its last
@@ -18,22 +20,36 @@
 //! the same half plane. Inside and outside is the even-odd rule, so a profile
 //! that crosses itself still gives a solid.
 //!
+//! # A closed profile: a ring
+//!
+//! A closed profile is spun as it is drawn, with no caps to the axis: a
+//! circle beside the axis spins into a torus. It is folded onto one side, but
+//! it may not cross the axis: one with points more than half a voxel either
+//! side is refused ([`RevolveError::CrossesAxis`]), since its fold would be
+//! a shape nobody drew. A point within half a voxel of the axis is put on it,
+//! and an edge with both ends on the axis is not surface: it is the inside of
+//! the solid, so a loop drawn against the axis spins into a solid with no
+//! hole down its middle. The distance is the same exact one as an open
+//! profile's, to the ring's own edges in the half plane `r >= 0`, and the
+//! inside is the even-odd rule, so a loop that crosses itself still gives a
+//! solid. A ring whose deepest point inside is less than half a voxel deep
+//! is refused as [`RevolveError::TooThin`].
+//!
 //! The outline's distance is worked out once on a grid of half a voxel in
-//! `(r, h)` (a [`crate::outline`] table) and read bilinearly per voxel, so the cost per voxel does not
-//! grow with the number of points drawn.
+//! `(r, h)` (a [`crate::outline`] table) and read bilinearly per voxel, so the
+//! cost per voxel does not grow with the number of points drawn.
 //!
 //! # Not done
 //!
 //! * **A profile is one line.** Holes, a second line inside the first, are
-//!   not; a tube is drawn as a squiggle that goes up one side of the wall
-//!   and down the other.
+//!   not.
 //! * **Not smoothed.** The points are used as given; a caller thins them.
 
 use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 
 use crate::brick::{BRICK_DIM, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE, brick_index};
-use crate::outline::Table;
+use crate::outline::{Table, crosses, edges, segment_distance_squared};
 use crate::shell::{settled, voxel_of};
 use crate::volume::Volume;
 
@@ -47,16 +63,23 @@ pub struct Revolve {
     pub axis: Vec3,
     /// `(across, along)` in millimetres from `origin`.
     pub profile: Vec<Vec2>,
+    /// Whether the profile is a closed loop, spun as a ring, or an open line,
+    /// folded onto one side and closed to the axis. See the module's words.
+    pub closed: bool,
 }
 
 /// Why nothing was made.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RevolveError {
-    /// Fewer than two points.
+    /// Fewer than two points, or three for a closed profile.
     TooShort,
     /// Every point is within a voxel of the axis, or the line is shorter
-    /// than one along it and across it both.
+    /// than one along it and across it both; or a ring less than half a voxel
+    /// deep anywhere inside.
     TooThin,
+    /// A closed profile with points more than half a voxel either side of
+    /// the axis.
+    CrossesAxis,
 }
 
 impl std::fmt::Display for RevolveError {
@@ -64,6 +87,7 @@ impl std::fmt::Display for RevolveError {
         match self {
             RevolveError::TooShort => write!(f, "draw a line beside the axis"),
             RevolveError::TooThin => write!(f, "the line is too close to the axis to make a solid"),
+            RevolveError::CrossesAxis => write!(f, "a closed line must stay on one side of the axis"),
         }
     }
 }
@@ -76,13 +100,77 @@ fn outline(profile: &[Vec2]) -> Vec<Vec2> {
     folded.iter().copied().chain(mirrored).collect()
 }
 
+/// A closed profile put on one side of the axis: refused if it has points
+/// more than `tolerance` either side, and with every point within
+/// `tolerance` of the axis put on it.
+fn ring(profile: &[Vec2], tolerance: f32) -> Result<Vec<Vec2>, RevolveError> {
+    let left = profile.iter().any(|p| p.x < -tolerance);
+    let right = profile.iter().any(|p| p.x > tolerance);
+    if left && right {
+        return Err(RevolveError::CrossesAxis);
+    }
+    Ok(profile
+        .iter()
+        .map(|p| Vec2::new(if p.x.abs() <= tolerance { 0.0 } else { p.x.abs() }, p.y))
+        .collect())
+}
+
+/// Signed distance from `p`, with `p.x >= 0`, to the surface a ring makes,
+/// negative inside by the even-odd rule. An edge with both ends on the axis
+/// is left out of the distance, being inside the solid; it never counts in
+/// the even-odd rule either, since a ray toward `+x` from `p.x >= 0` cannot
+/// cross an edge at `x = 0`.
+fn ring_distance(ring: &[Vec2], p: Vec2) -> f32 {
+    let mut nearest = f32::INFINITY;
+    let mut inside = false;
+    for (a, b) in edges(ring) {
+        if a.x != 0.0 || b.x != 0.0 {
+            nearest = nearest.min(segment_distance_squared(p, a, b));
+        }
+        if crosses(a, b, p) {
+            inside = !inside;
+        }
+    }
+    let distance = nearest.sqrt();
+    if inside { -distance } else { distance }
+}
+
 /// The solid a revolve makes, at `voxel_size`, every brick marked dirty.
+#[contracts::debug_requires(voxel_size > 0.0 && voxel_size.is_finite())]
+#[contracts::debug_requires(how.origin.is_finite() && how.axis.is_finite())]
+#[contracts::debug_requires(how.profile.iter().all(|p| p.is_finite()))]
+#[contracts::debug_ensures(ret.as_ref().map_or(true, |made| made.brick_count() > 0
+    && made.voxel_size() == voxel_size))]
 pub fn revolve(voxel_size: f32, how: &Revolve) -> Result<Volume, RevolveError> {
+    if how.closed {
+        if how.profile.len() < 3 {
+            return Err(RevolveError::TooShort);
+        }
+        let ring = ring(&how.profile, voxel_size * 0.5)?;
+        return spun(voxel_size, how, &ring, |low, high, step| {
+            let table = Table::from_fn(low, high, step, |at| ring_distance(&ring, at));
+            // The deepest grid point inside, against half a voxel: a ring of
+            // no width anywhere would spin into a hairline.
+            (table.least() <= -0.5 * voxel_size).then_some(table)
+        });
+    }
     if how.profile.len() < 2 {
         return Err(RevolveError::TooShort);
     }
-    let axis = how.axis.try_normalize().unwrap_or(Vec3::Y);
     let polygon = outline(&how.profile);
+    spun(voxel_size, how, &polygon, |low, high, step| Some(Table::new(&polygon, low, high, step)))
+}
+
+/// The solid of the meridian section `polygon` bounds, whose distance
+/// `table` tabulates over the box it is given, spun about `how`'s axis.
+/// `table` says `None` for a section too thin to make anything.
+fn spun(
+    voxel_size: f32,
+    how: &Revolve,
+    polygon: &[Vec2],
+    table: impl FnOnce(Vec2, Vec2, f32) -> Option<Table>,
+) -> Result<Volume, RevolveError> {
+    let axis = how.axis.try_normalize().unwrap_or(Vec3::Y);
     let reach = polygon.iter().fold(0.0f32, |most, p| most.max(p.x.abs()));
     let low_h = polygon.iter().fold(f32::INFINITY, |least, p| least.min(p.y));
     let high_h = polygon.iter().fold(f32::NEG_INFINITY, |most, p| most.max(p.y));
@@ -91,12 +179,12 @@ pub fn revolve(voxel_size: f32, how: &Revolve) -> Result<Volume, RevolveError> {
     }
     let band = NARROW_BAND * voxel_size;
     let margin = band + 2.0 * voxel_size;
-    let table = Table::new(
-        &polygon,
+    let table = table(
         Vec2::new(0.0, low_h - margin),
         Vec2::new(reach + margin, high_h + margin),
         voxel_size * 0.5,
-    );
+    )
+    .ok_or(RevolveError::TooThin)?;
     let distance = |world: Vec3| {
         let q = world - how.origin;
         let h = q.dot(axis);
@@ -167,7 +255,7 @@ pub fn revolve(voxel_size: f32, how: &Revolve) -> Result<Volume, RevolveError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::outline::signed_distance;
+    use crate::outline::{contains, signed_distance};
     use proptest::prelude::*;
 
     fn solid(volume: &Volume, at: Vec3) -> bool {
@@ -180,6 +268,7 @@ mod tests {
             origin: Vec3::ZERO,
             axis: Vec3::Y,
             profile: vec![Vec2::new(5.0, -5.0), Vec2::new(5.0, 5.0)],
+            closed: false,
         };
         let volume = revolve(0.25, &how).expect("a solid");
         assert!(solid(&volume, Vec3::new(4.7, 0.0, 0.0)));
@@ -197,6 +286,7 @@ mod tests {
             origin: Vec3::new(1.0, 2.0, 3.0),
             axis: Vec3::new(0.0, 1.0, 1.0),
             profile: vec![Vec2::new(2.0, -4.0), Vec2::new(4.0, 0.0), Vec2::new(1.0, 4.0)],
+            closed: false,
         };
         let mut left = right.clone();
         for point in &mut left.profile {
@@ -218,7 +308,7 @@ mod tests {
                 Vec2::new(6.0 * angle.cos(), 6.0 * angle.sin())
             })
             .collect();
-        let how = Revolve { origin: Vec3::ZERO, axis: Vec3::Y, profile };
+        let how = Revolve { origin: Vec3::ZERO, axis: Vec3::Y, profile, closed: false };
         let volume = revolve(0.25, &how).expect("a solid");
         for direction in [Vec3::X, Vec3::Y, -Vec3::Y, Vec3::new(1.0, 1.0, 1.0).normalize()] {
             assert!(solid(&volume, direction * 5.7), "inside along {direction}");
@@ -228,7 +318,12 @@ mod tests {
 
     #[test]
     fn too_little_is_refused() {
-        let point = Revolve { origin: Vec3::ZERO, axis: Vec3::Y, profile: vec![Vec2::ONE] };
+        let point = Revolve {
+            origin: Vec3::ZERO,
+            axis: Vec3::Y,
+            profile: vec![Vec2::ONE],
+            closed: false,
+        };
         assert_eq!(revolve(0.25, &point).err(), Some(RevolveError::TooShort));
         let on_axis = Revolve { profile: vec![Vec2::new(0.1, 0.0), Vec2::new(-0.1, 5.0)], ..point };
         assert_eq!(revolve(0.25, &on_axis).err(), Some(RevolveError::TooThin));
@@ -272,6 +367,7 @@ mod tests {
             origin: Vec3::new(1.5, -2.0, 0.75),
             axis: Vec3::new(0.3, 1.0, -0.2),
             profile: vec![Vec2::new(4.0, -5.0), Vec2::new(4.5, 5.0)],
+            closed: false,
         };
         let zigzag = Revolve {
             origin: Vec3::ZERO,
@@ -283,6 +379,7 @@ mod tests {
                 Vec2::new(4.0, 4.5),
                 Vec2::new(1.0, -3.0),
             ],
+            closed: false,
         };
         let vase = Revolve {
             origin: Vec3::new(-1.0, 0.5, 2.0),
@@ -294,6 +391,7 @@ mod tests {
                     Vec2::new(r, h)
                 })
                 .collect(),
+            closed: false,
         };
         let got: Vec<u64> = [line, zigzag, vase]
             .iter()
@@ -304,6 +402,240 @@ mod tests {
             vec![4758542585010522101, 1519075132216448693, 10839674257941381158],
             "the revolve's field moved"
         );
+    }
+
+    // --- a closed profile: a ring ------------------------------------------
+
+    /// A closed profile about the Y axis through the origin.
+    fn ring_of(profile: Vec<Vec2>) -> Revolve {
+        Revolve { origin: Vec3::ZERO, axis: Vec3::Y, profile, closed: true }
+    }
+
+    /// A circle of `radius` about `(across, along)`, of `count` points.
+    fn circle(across: f32, along: f32, radius: f32, count: usize) -> Vec<Vec2> {
+        (0..count)
+            .map(|step| {
+                let angle = std::f32::consts::TAU * step as f32 / count as f32;
+                Vec2::new(across + radius * angle.cos(), along + radius * angle.sin())
+            })
+            .collect()
+    }
+
+    /// Every voxel of `one` and `other` agree within `tolerance`, over the
+    /// bricks of both.
+    fn same_field(one: &Volume, other: &Volume, tolerance: f32) {
+        for coord in one.brick_coords().chain(other.brick_coords()) {
+            let origin = coord.origin();
+            for z in 0..BRICK_DIM as i32 {
+                for y in 0..BRICK_DIM as i32 {
+                    for x in 0..BRICK_DIM as i32 {
+                        let voxel = origin + glam::IVec3::new(x, y, z);
+                        let (a, b) = (one.sample_voxel(voxel), other.sample_voxel(voxel));
+                        assert!((a - b).abs() <= tolerance, "{a} and {b} at voxel {voxel}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The sign in the tube and in the hole: a circle beside the axis spins
+    /// into a torus, solid round the circle and open down the middle.
+    #[test]
+    fn a_circle_beside_the_axis_spins_into_a_torus() {
+        let volume = revolve(0.25, &ring_of(circle(6.0, 0.0, 2.0, 64))).expect("a solid");
+        assert!(solid(&volume, Vec3::new(6.0, 0.0, 0.0)), "the tube");
+        assert!(solid(&volume, Vec3::new(0.0, 0.0, -6.0)), "all the way round");
+        assert!(solid(&volume, Vec3::new(7.7, 0.0, 0.0)));
+        assert!(!solid(&volume, Vec3::new(8.3, 0.0, 0.0)));
+        assert!(solid(&volume, Vec3::new(4.3, 0.0, 0.0)));
+        assert!(!solid(&volume, Vec3::new(3.7, 0.0, 0.0)));
+        assert!(solid(&volume, Vec3::new(6.0, 1.7, 0.0)));
+        assert!(!solid(&volume, Vec3::new(6.0, 2.3, 0.0)));
+        assert!(!solid(&volume, Vec3::ZERO), "the hole");
+        assert_eq!(volume.sample_world(Vec3::ZERO), OUTSIDE, "the hole is not a near miss");
+        assert!(!solid(&volume, Vec3::new(0.0, 2.5, 0.0)), "no cap over the hole");
+    }
+
+    #[test]
+    fn either_winding_is_the_same_ring() {
+        let profile = vec![
+            Vec2::new(3.0, -4.0),
+            Vec2::new(7.0, -3.0),
+            Vec2::new(5.0, 0.5),
+            Vec2::new(8.0, 4.0),
+            Vec2::new(2.5, 3.0),
+        ];
+        let mut backward = profile.clone();
+        backward.reverse();
+        let one = revolve(0.25, &ring_of(profile)).expect("a solid");
+        let other = revolve(0.25, &ring_of(backward)).expect("a solid");
+        same_field(&one, &other, 1e-4);
+    }
+
+    /// A loop drawn against the axis spins into a solid with no hairline
+    /// down its middle: a rectangle with one side on the axis is the
+    /// cylinder the open line of its far side makes, and so it is with that
+    /// side drawn a little off the axis, within half a voxel of it.
+    #[test]
+    fn a_loop_against_the_axis_has_no_hole_down_its_middle() {
+        let open = Revolve {
+            origin: Vec3::ZERO,
+            axis: Vec3::Y,
+            profile: vec![Vec2::new(4.0, -5.0), Vec2::new(4.0, 5.0)],
+            closed: false,
+        };
+        let cylinder = revolve(0.25, &open).expect("a solid");
+        for near in [0.0, 0.1, -0.1] {
+            let against = ring_of(vec![
+                Vec2::new(near, -5.0),
+                Vec2::new(4.0, -5.0),
+                Vec2::new(4.0, 5.0),
+                Vec2::new(-near, 5.0),
+            ]);
+            let volume = revolve(0.25, &against).expect("a solid");
+            for h in [-4.0, 0.0, 3.0] {
+                assert_eq!(volume.sample_world(Vec3::new(0.0, h, 0.0)), INSIDE, "{near} at {h}");
+            }
+            same_field(&cylinder, &volume, 1e-4);
+        }
+    }
+
+    #[test]
+    fn a_ring_thinner_than_a_voxel_is_refused() {
+        let strip = |width: f32| {
+            ring_of(vec![
+                Vec2::new(5.0, -5.0),
+                Vec2::new(5.0 + width, -5.0),
+                Vec2::new(5.0 + width, 5.0),
+                Vec2::new(5.0, 5.0),
+            ])
+        };
+        assert_eq!(revolve(0.25, &strip(0.1)).err(), Some(RevolveError::TooThin));
+        assert_eq!(revolve(0.25, &strip(0.0)).err(), Some(RevolveError::TooThin));
+        let made = revolve(0.25, &strip(1.5)).expect("a wall six voxels thick");
+        assert!(solid(&made, Vec3::new(5.75, 0.0, 0.0)));
+        assert!(!solid(&made, Vec3::new(4.5, 0.0, 0.0)), "and hollow inside it");
+        // Three points in a row enclose nothing.
+        let flat = ring_of(vec![Vec2::new(3.0, 0.0), Vec2::new(5.0, 1.0), Vec2::new(7.0, 2.0)]);
+        assert_eq!(revolve(0.25, &flat).err(), Some(RevolveError::TooThin));
+    }
+
+    #[test]
+    fn a_closed_line_across_the_axis_is_refused_and_one_wholly_left_is_its_fold() {
+        let across = ring_of(circle(0.5, 0.0, 2.0, 32));
+        assert_eq!(revolve(0.25, &across).err(), Some(RevolveError::CrossesAxis));
+        // More than half a voxel over is over: one point 0.2 past the axis.
+        let mut touching = circle(2.0, 0.0, 2.0, 32);
+        touching[16].x = -0.2;
+        assert_eq!(revolve(0.25, &ring_of(touching)).err(), Some(RevolveError::CrossesAxis));
+
+        let right = revolve(0.25, &ring_of(circle(5.0, 1.0, 2.0, 32))).expect("a solid");
+        let left = revolve(0.25, &ring_of(circle(-5.0, 1.0, 2.0, 32))).expect("a solid");
+        same_field(&right, &left, 1e-4);
+    }
+
+    /// A loop that crosses itself is solid where the even-odd rule says, in
+    /// both lobes of a figure eight and not between them.
+    #[test]
+    fn a_figure_eight_is_solid_in_both_lobes() {
+        let bow = ring_of(vec![
+            Vec2::new(3.0, -4.0),
+            Vec2::new(7.0, 4.0),
+            Vec2::new(3.0, 4.0),
+            Vec2::new(7.0, -4.0),
+        ]);
+        let volume = revolve(0.25, &bow).expect("a solid");
+        assert!(solid(&volume, Vec3::new(5.0, 3.0, 0.0)), "the top lobe");
+        assert!(solid(&volume, Vec3::new(0.0, -3.0, 5.0)), "the bottom lobe, round the axis");
+        assert!(!solid(&volume, Vec3::new(3.5, 0.0, 0.0)), "beside the crossing");
+        assert!(!solid(&volume, Vec3::new(6.5, 0.0, 0.0)), "the other side of it");
+    }
+
+    #[test]
+    fn a_closed_profile_needs_three_points() {
+        let two = ring_of(vec![Vec2::new(3.0, 0.0), Vec2::new(5.0, 2.0)]);
+        assert_eq!(revolve(0.25, &two).err(), Some(RevolveError::TooShort));
+    }
+
+    /// The distance from a world point to the surface a ring spins into, by
+    /// brute force: the ring's edges off the axis sampled, each sample swung
+    /// round the axis a degree at a time. Nothing of the half plane argument
+    /// the revolve stands on is in it.
+    fn swung_distance(ring: &[Vec2], at: Vec3) -> f32 {
+        let mut nearest = f32::INFINITY;
+        for (a, b) in edges(ring) {
+            if a.x == 0.0 && b.x == 0.0 {
+                continue;
+            }
+            for step in 0..=64 {
+                let q = a + (b - a) * (step as f32 / 64.0);
+                for degree in 0..360 {
+                    let angle = (degree as f32).to_radians();
+                    let swung = Vec3::new(q.x * angle.cos(), q.y, q.x * angle.sin());
+                    nearest = nearest.min(swung.distance(at));
+                }
+            }
+        }
+        nearest
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(24))]
+        /// **A ring is as far from a point as the point is from it.** A
+        /// lumpy loop beside the axis, sometimes put against it, sampled at
+        /// voxels round it, against [`swung_distance`]: within one voxel in
+        /// the band (the samples are at most a tenth of a millimetre apart
+        /// and a degree round; the table is half a voxel), and on the side
+        /// the truth says beyond it.
+        #[test]
+        fn a_ring_is_as_far_as_the_swung_outline_says(
+            middle in (3.0f32..6.0, -2.0f32..2.0),
+            radii in prop::collection::vec(0.8f32..2.5, 5..10),
+            against in any::<bool>(),
+            picks in prop::collection::vec((0.0f32..1.0, 0.0f32..1.0, 0.0f32..1.0), 40),
+        ) {
+            let voxel = 0.25;
+            let count = radii.len();
+            let mut profile: Vec<Vec2> = radii
+                .iter()
+                .enumerate()
+                .map(|(i, radius)| {
+                    let angle = std::f32::consts::TAU * i as f32 / count as f32;
+                    Vec2::new(middle.0 + radius * angle.cos(), middle.1 + radius * angle.sin())
+                })
+                .collect();
+            if against {
+                // Every point nearer the axis than the middle put on it.
+                for p in &mut profile {
+                    if p.x < middle.0 {
+                        p.x = 0.0;
+                    }
+                }
+            }
+            let snapped = ring(&profile, voxel * 0.5).expect("one side");
+            let volume = revolve(voxel, &ring_of(profile.clone())).expect("a solid");
+            let reach = profile.iter().fold(0.0f32, |most, p| most.max(p.x)) + 1.0;
+            for (fr, fh, ft) in picks {
+                // Squared, so that more samples fall near the axis, where a
+                // ring against it is most easily wrong.
+                let r = fr * fr * reach;
+                let h = middle.1 - 4.0 + fh * 8.0;
+                let angle = ft * std::f32::consts::TAU;
+                let voxel_at = (Vec3::new(r * angle.cos(), h, r * angle.sin()) / voxel).round();
+                let at = voxel_at * voxel;
+                let across = Vec2::new(at.x, at.z).length();
+                let sign = if contains(&snapped, Vec2::new(across, at.y)) { -1.0 } else { 1.0 };
+                let truth = sign * swung_distance(&snapped, at) / voxel;
+                let got = volume.sample_voxel(voxel_at.as_ivec3());
+                if truth.abs() < NARROW_BAND - 1.0 {
+                    prop_assert!((got - truth).abs() <= 1.0, "{got} against {truth} at {at}");
+                } else {
+                    // Beyond the band the field is saturated, or the brick
+                    // left out, on the side the truth says.
+                    prop_assert!(got.signum() == truth.signum(), "{got} against {truth} at {at}");
+                }
+            }
+        }
     }
 
     proptest! {
