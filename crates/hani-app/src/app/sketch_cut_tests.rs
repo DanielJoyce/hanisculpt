@@ -355,6 +355,38 @@ pub(super) fn pixels(path: &[Vector]) -> Vec<Vec2> {
     path.iter().map(|p| Vec2::new(p.x, p.y)).collect()
 }
 
+/// How far inside the region an open line would shade, worked straight on
+/// the screen, a point must be to count as one the layer has to shade: three
+/// judging margins, which is more than the drawn line and the sketch the
+/// application makes of it are apart.
+const SURELY_INSIDE_PX: f32 = 3.0 * JUDGE_MARGIN_PX;
+
+/// How many of `points` the open line `path` would shade, worked straight
+/// on the screen with `sketch::through_ends` and not through the camera:
+/// those inside the region more than [`SURELY_INSIDE_PX`] from its edges.
+/// What the layer shades is worked through the camera's picture, so a
+/// picture that put every pixel in one place would shade nothing where
+/// this says there is something to shade.
+pub(super) fn surely_shaded(path: &[Vector], flip: bool, points: &[(Vec3, Vec2)]) -> usize {
+    let line = pixels(path);
+    let reach = crate::sketch::least_reach(&line, Vec2::new(SIZE.x, SIZE.y));
+    let Some(region) = crate::sketch::through_ends(&line, reach, flip) else {
+        return 0;
+    };
+    let outlines = [region];
+    points
+        .iter()
+        .filter(|(_, pixel)| {
+            hani_core::outline::contains(&outlines[0], *pixel)
+                && distance_to_edges(&outlines, *pixel) > SURELY_INSIDE_PX
+        })
+        .count()
+}
+
+/// Fewer points than this surely shaded and a case is not asked to have
+/// shaded anything: a sliver of the ball at the edge of a region.
+pub(super) const ENOUGH_TO_SHADE: usize = 20;
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
 
@@ -380,9 +412,20 @@ proptest! {
         prop_assume!(!on_cube);
         let mut app = cut_armed(Shape::Freehand);
         update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
+        let to_shade = surely_shaded(&path, false, &inside_the_ball(&app));
         let (_, agreement, app) = shaded_and_cut(app, &path);
         prop_assert_eq!(agreement.left, 0, "{} ortho {}: shaded and left: {:?} ({})", case, orthographic, agreement, app.status);
         prop_assert_eq!(agreement.lost, 0, "{} ortho {}: not shaded and gone: {:?} ({})", case, orthographic, agreement, app.status);
+        // Agreeing is not enough: a layer that shades nothing agrees with a
+        // cut that takes nothing. Where the line, worked on the screen,
+        // surely shades the ball, the layer shaded it and the cut took it.
+        if to_shade >= ENOUGH_TO_SHADE {
+            prop_assert!(
+                agreement.shaded > 0 && app.unsaved,
+                "{} ortho {}: {} points to shade, and shaded {:?}, unsaved {} ({})",
+                case, orthographic, to_shade, agreement, app.unsaved, app.status
+            );
+        }
     }
 }
 

@@ -208,10 +208,21 @@ proptest! {
         update(&mut app, Message::Sketch(SketchMessage::MaskFlip(flip)));
         update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
         let field = field_of(&app);
+        let to_shade = super::sketch_cut_tests::surely_shaded(&path, flip, &on_the_shell(&app));
         let (agreement, app) = shaded_and_masked(app, &path);
         prop_assert_eq!(agreement.bare, 0, "{} flip {} ortho {}: shaded and not masked: {:?} ({})", case, flip, orthographic, agreement, app.status);
         prop_assert_eq!(agreement.stray, 0, "{} flip {} ortho {}: masked and not shaded: {:?} ({})", case, flip, orthographic, agreement, app.status);
         prop_assert_eq!(field_of(&app), field, "{}: the mask changed the body", case);
+        // Agreeing is not enough: a layer that shades nothing agrees with a
+        // mask that masks nothing. Where the line, worked on the screen,
+        // surely shades the shell, the layer shaded it and the mask took it.
+        if to_shade >= super::sketch_cut_tests::ENOUGH_TO_SHADE {
+            prop_assert!(
+                agreement.shaded > 0 && app.unsaved,
+                "{} flip {} ortho {}: {} points to shade, and shaded {:?}, unsaved {} ({})",
+                case, flip, orthographic, to_shade, agreement, app.unsaved, app.status
+            );
+        }
     }
 }
 
