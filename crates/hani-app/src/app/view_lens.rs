@@ -74,7 +74,16 @@ pub(super) fn setting(lens: &Lens) -> String {
     format!("field_of_view = {}\nperspective = {}\n", lens.degrees().round(), !lens.orthographic)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What [`keep`] would have written to the file, in a test, which
+    /// writes none of the user's files.
+    static WRITTEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
 fn keep(lens: &Lens) -> Result<(), String> {
+    #[cfg(test)]
+    WRITTEN.with(|written| *written.borrow_mut() = Some(setting(lens)));
     if cfg!(test) || cfg!(target_arch = "wasm32") {
         return Ok(());
     }
@@ -101,8 +110,11 @@ impl Hani {
                 self.camera.set_lens(lens);
                 self.publish_camera();
                 self.refresh_overlay();
+                // Kept at every change: typed and entered, the number sends
+                // this and nothing after it. Dragged, it is sent once a
+                // whole degree, 81 at most from end to end.
+                self.keep_the_lens();
             }
-            LensMessage::Kept => self.keep_the_lens(),
             LensMessage::Perspective(on) => self.project(!on),
             LensMessage::Flipped => self.project(!self.camera.orthographic),
         }
@@ -165,7 +177,6 @@ impl Hani {
             |degrees| Message::Lens(LensMessage::FieldOfView(degrees)),
         )
         .step(1.0)
-        .on_release(Message::Lens(LensMessage::Kept))
         .shown(format!("{degrees:.0}\u{b0}"))
         .tip("How wide the view looks, top to bottom: wider looms more, narrower flattens")
         .greyed(lens.orthographic)
@@ -333,8 +344,25 @@ mod tests {
         );
         assert!(tips.iter().any(|tip| *tip == PERSPECTIVE_TIP), "no Perspective switch: {tips:?}");
         update(&mut app, Message::Lens(LensMessage::FieldOfView(30.0)));
-        update(&mut app, Message::Lens(LensMessage::Kept));
         assert!(!app.status.contains("until the application closes"), "{}", app.status);
+    }
+
+    /// An angle typed into the field and entered is kept, as the slider's
+    /// and the switch's are: what the file would hold reads back as it
+    /// (review of pull request 417, T2).
+    #[test]
+    fn an_angle_typed_and_entered_is_kept() {
+        let mut app = app();
+        WRITTEN.with(|written| written.borrow_mut().take());
+        update(&mut app, Message::FieldEdited("view.field_of_view", "30".to_string()));
+        let entered = app.lens_angle().submitted();
+        update(&mut app, entered);
+        assert!((app.camera.lens().degrees() - 30.0).abs() < 1.0e-3, "{:?}", app.camera.lens());
+        let written = WRITTEN.with(|written| written.borrow_mut().take()).expect("nothing kept");
+        assert_eq!(from_setting(&written), app.camera.lens(), "{written}");
+        update(&mut app, Message::Lens(LensMessage::Perspective(false)));
+        let written = WRITTEN.with(|written| written.borrow_mut().take()).expect("nothing kept");
+        assert_eq!(from_setting(&written), Lens::of_degrees(30.0).orthographic(true), "{written}");
     }
 
     /// A project file keeps the distance the reference lens would stand

@@ -23,21 +23,78 @@ fn model(orthographic: bool) -> OrbitCamera {
 
 const SIZE: Vec2 = Vec2::new(1280.0, 720.0);
 
+/// A hundred zoom floors out: from here to the ceiling a sight line is
+/// judged in pixels, and nearer in, in voxels (see
+/// `near_the_floor_a_sight_line_is_off_by_a_sliver_of_a_voxel`).
+const OFF_THE_FLOOR: f32 = 100.0;
+
+/// A distance from [`OFF_THE_FLOOR`] floors out to the ceiling, `t` of the
+/// way there by ratio, so that each tenfold of distance is drawn as often.
+fn off_the_floor(camera: &OrbitCamera, t: f32) -> f32 {
+    let (low, high) = (camera.min_distance() * OFF_THE_FLOOR, camera.max_distance());
+    (low * (high / low).powf(t)).min(high)
+}
+
+/// A camera turned `yaw`, `pitch` and `roll` round a target off the origin,
+/// on a 0.05 mm lattice, through a lens of `degrees`, either way.
+fn turned(yaw: f32, pitch: f32, roll: f32, degrees: f32, orthographic: bool) -> OrbitCamera {
+    let mut camera = OrbitCamera {
+        target: Vec3::new(5.0, -2.0, 1.0),
+        yaw,
+        pitch,
+        roll,
+        ..OrbitCamera::default()
+    };
+    camera.set_lattice(0.05, 40.0);
+    camera.fov_y = Lens::of_degrees(degrees).fov_y;
+    camera.orthographic = orthographic;
+    camera
+}
+
+/// Where the sight line through `pixel` of a view `size` big is drawn, from
+/// a point `along` of the way down the pick's reach: the point and the
+/// pixel it lands on, and the sight line's direction and start.
+fn along_the_sight_line(
+    camera: &OrbitCamera,
+    size: Vec2,
+    pixel: Vec2,
+    along: f32,
+) -> (Vec3, Vec2, Vec3, Vec3) {
+    let (origin, direction) =
+        camera.ray(OrbitCamera::ndc_from_pixels(pixel, size), size.x / size.y);
+    let point = origin + direction * along * camera.reach();
+    (point, to_pixels(camera, size, point), direction, origin)
+}
+
+/// How far off its pixel a point along a sight line may be drawn,
+/// orthographic, from [`OFF_THE_FLOOR`] floors out: six times the worst of
+/// 2,000,000 cases scanned on these draws, 0.0085 px (round two of pull
+/// request 417).
+const ORTHOGRAPHIC_PX: f32 = 0.05;
+
+/// The same in perspective: half as much again as the worst of the same
+/// scan, 0.203 px, where it was 0.5 px with the floor in.
+const PERSPECTIVE_PX: f32 = 0.3;
+
+/// How far off its pixel, in voxels, the point at the target's depth may
+/// be drawn from the zoom floor to [`OFF_THE_FLOOR`] floors out: three
+/// times the worst of 2,000,000 cases scanned, 0.068 voxels in
+/// perspective (0.0009 orthographic).
+const NEAR_VOXELS: f32 = 0.2;
+
 proptest! {
     /// The rule every pick, stamp and sketch stands on: a point anywhere
     /// along the sight line through a pixel is drawn on that pixel, for
-    /// any camera, either projection and any pixel. Orthographic, every
-    /// sight line runs along the view; in perspective each runs from the
-    /// eye. Within half a pixel: at the zoom floor through a narrow lens
-    /// the perspective's depth range is wide enough that unprojecting the
-    /// near plane in single precision is a fifth of a pixel out (found by
-    /// this test, at 10 degrees and 0.05 mm).
+    /// any camera from a hundred zoom floors out to the ceiling, either
+    /// projection and any pixel. Orthographic, every sight line runs along
+    /// the view; in perspective each runs from the eye. Within
+    /// [`ORTHOGRAPHIC_PX`] or [`PERSPECTIVE_PX`].
     #[test]
     fn a_point_along_a_sight_line_lands_on_its_pixel(
         yaw in -3.1f32..3.1,
         pitch in -1.55f32..1.55,
         roll in -3.1f32..3.1,
-        distance in 0.05f32..600.0,
+        distance in 0.0f32..1.0,
         degrees in 10.0f32..90.0,
         orthographic: bool,
         across in 0.0f32..1.0,
@@ -46,25 +103,14 @@ proptest! {
         width in 200.0f32..2400.0,
         height in 200.0f32..1600.0,
     ) {
-        let mut camera = OrbitCamera {
-            target: Vec3::new(5.0, -2.0, 1.0),
-            yaw,
-            pitch,
-            roll,
-            ..OrbitCamera::default()
-        };
-        camera.set_lattice(0.05, 40.0);
-        camera.fov_y = Lens::of_degrees(degrees).fov_y;
-        camera.orthographic = orthographic;
-        camera.distance = distance.clamp(camera.min_distance(), camera.max_distance());
+        let mut camera = turned(yaw, pitch, roll, degrees, orthographic);
+        camera.distance = off_the_floor(&camera, distance);
         let size = Vec2::new(width, height);
         let pixel = Vec2::new(across * width, down * height);
-        let (origin, direction) =
-            camera.ray(OrbitCamera::ndc_from_pixels(pixel, size), width / height);
-        let point = origin + direction * along * camera.reach();
-        let landed = to_pixels(&camera, size, point);
+        let (point, landed, direction, origin) = along_the_sight_line(&camera, size, pixel, along);
+        let tolerance = if orthographic { ORTHOGRAPHIC_PX } else { PERSPECTIVE_PX };
         prop_assert!(
-            landed.distance(pixel) < 0.5,
+            landed.distance(pixel) < tolerance,
             "the pixel {pixel} is drawn at {landed}"
         );
         if orthographic {
@@ -74,6 +120,42 @@ proptest! {
             let from_eye = (origin - camera.eye()).normalize();
             prop_assert!(from_eye.dot(direction) > 1.0 - 1.0e-3, "{from_eye} against {direction}");
         }
+    }
+
+    /// Nearer in, from the zoom floor to a hundred floors out, single
+    /// precision gives way in pixels: at the floor the view is under two
+    /// voxels high, and a point far down the reach is drawn up to about
+    /// three pixels off its pixel, made unprojecting the ray through the
+    /// inverse of the whole matrix (`OrbitCamera::ray`), as on main. Where
+    /// a pick or a stamp lands, at about the target's depth, a pixel is a
+    /// sliver of a voxel, so it is judged there in voxels: the point of the
+    /// sight line at the target's depth is drawn within [`NEAR_VOXELS`] of
+    /// a voxel of its pixel, for either projection.
+    #[test]
+    fn near_the_floor_a_sight_line_is_off_by_a_sliver_of_a_voxel(
+        yaw in -3.1f32..3.1,
+        pitch in -1.55f32..1.55,
+        roll in -3.1f32..3.1,
+        distance in 0.0f32..1.0,
+        degrees in 10.0f32..90.0,
+        orthographic: bool,
+        across in 0.0f32..1.0,
+        down in 0.0f32..1.0,
+        width in 200.0f32..2400.0,
+        height in 200.0f32..1600.0,
+    ) {
+        let mut camera = turned(yaw, pitch, roll, degrees, orthographic);
+        camera.distance = camera.min_distance() * OFF_THE_FLOOR.powf(distance);
+        let size = Vec2::new(width, height);
+        let pixel = Vec2::new(across * width, down * height);
+        let (origin, direction) =
+            camera.ray(OrbitCamera::ndc_from_pixels(pixel, size), width / height);
+        let reach = (camera.distance - camera.depth(origin)) / direction.dot(camera.forward());
+        let point = origin + direction * reach;
+        let landed = to_pixels(&camera, size, point);
+        let voxels =
+            landed.distance(pixel) * camera.world_per_pixel(point, height) / camera.voxel_size;
+        prop_assert!(voxels < NEAR_VOXELS, "the pixel {pixel} is drawn at {landed}, {voxels} voxels off");
     }
 }
 

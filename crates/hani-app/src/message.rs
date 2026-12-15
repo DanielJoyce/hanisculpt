@@ -293,10 +293,9 @@ pub enum ScaleMessage {
 /// The view's lens, from the View menu. See `app/view_lens.rs`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LensMessage {
-    /// The field of view, in degrees, as the number is dragged or typed.
+    /// The field of view, in degrees, as the number is dragged or typed:
+    /// set and kept.
     FieldOfView(f32),
-    /// The number let go: the lens is kept.
-    Kept,
     /// The Perspective switch: on, a perspective view; off, orthographic.
     Perspective(bool),
     /// The key: the other projection.
