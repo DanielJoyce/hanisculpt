@@ -695,7 +695,7 @@ impl Hani {
     }
 
     /// Whether the eraser end of the stylus is the one in range.
-    fn eraser_in_use(&self) -> bool {
+    pub(super) fn eraser_in_use(&self) -> bool {
         let pen = self.tablet.state();
         pen.in_proximity && pen.eraser
     }

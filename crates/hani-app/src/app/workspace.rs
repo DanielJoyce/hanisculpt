@@ -209,6 +209,10 @@ impl Hani {
         // A stroke is not carried from one workspace's brush to another's,
         // nor a line of the cut half drawn. See `app/brush_in_hand.rs`.
         self.end_an_open_stroke();
+        // Nor a sketch up in Edit, which the mask can carry from Sculpt to
+        // Paint with the mask still in hand (issue 388). See
+        // `app/sketching.rs`.
+        self.drop_the_sketch();
         // A ring proposed, or being dragged, is Part's in Transform, and
         // goes with no undo entry and nothing left on screen (issue 270,
         // piece 3c). See `app/part_tool.rs`.

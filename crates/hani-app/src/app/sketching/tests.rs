@@ -104,6 +104,7 @@ fn every_setting_comes_back_as_it_was_kept() {
                 cut_edit: bits & 1 != 0,
                 cut_through: bits & 2 != 0,
                 part_edit: bits & 4 != 0,
+                ..SketchSettings::default()
             };
             assert_eq!(SketchSettings::from_setting(&settings.setting()), settings);
         }

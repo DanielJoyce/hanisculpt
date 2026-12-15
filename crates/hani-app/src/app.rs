@@ -52,6 +52,8 @@ mod ring_cut;
 mod sketching;
 // The sketch's twin through a mirror. See `app/sketch_twin.rs`.
 mod sketch_twin;
+// The mask's shapes (issue 388). See `app/sketch_mask.rs`.
+mod sketch_mask;
 // The hierarchy's Explode and Solo active. See `app/explode.rs`.
 mod explode;
 pub use ring_cut::CutWay;
@@ -3757,9 +3759,17 @@ impl Hani {
                     }
                     Tool::Part => self.part_armed_status().to_string(),
                     Tool::Look => String::new(),
-                    Tool::Mask => "mask: drag to protect, ctrl or alt to unprotect, \
-                                   shift to soften"
-                        .to_string(),
+                    // With a shape chosen on its strip, the mask draws it
+                    // (issue 388).
+                    Tool::Mask => match self.sketch.settings.mask_shape {
+                        Some(shape) => format!(
+                            "mask: draw a {}, ctrl or alt to unprotect, shift to soften",
+                            shape.name().to_lowercase()
+                        ),
+                        None => "mask: drag to protect, ctrl or alt to unprotect, \
+                                 shift to soften"
+                            .to_string(),
+                    },
                     Tool::Transform => "move: drag an arrow, a square or a ring, snapped to \
                                         the voxel and to quarter turns; hold shift for free"
                         .to_string(),
@@ -4308,6 +4318,9 @@ mod saving_tests;
 // The cut drawn with the sketch (issue 387). See `app/sketch_cut_tests.rs`.
 #[cfg(test)]
 mod sketch_cut_tests;
+// The mask drawn with the sketch (issue 388). See `app/sketch_mask_tests.rs`.
+#[cfg(test)]
+mod sketch_mask_tests;
 #[cfg(test)]
 mod stroke_tests;
 #[cfg(test)]

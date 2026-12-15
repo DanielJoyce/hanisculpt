@@ -37,6 +37,11 @@ pub use settled::Settled;
 // `volume/sampler.rs`.
 mod sampler;
 pub use sampler::Sampler;
+
+// A region laid onto the mask, added or taken away. See
+// `volume/mask_region.rs`.
+mod mask_region;
+pub use mask_region::RegionOp;
 #[cfg(test)]
 pub(crate) use settled::without as without_settled;
 

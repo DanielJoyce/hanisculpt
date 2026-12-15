@@ -29,10 +29,11 @@
 //!
 //! # Kept
 //!
-//! In `sketch.conf`: the cut's shape, its Edit and its Through, and Part's
-//! Edit, each with its control on the bar. Flip is not kept: it is off each
-//! time the cut is taken up. A browser keeps no settings file: there the
-//! settings last until the page is left.
+//! In `sketch.conf`: the cut's shape, its Edit and its Through, Part's
+//! Edit, and the mask's shape (Brush or one of the four), its Edit and its
+//! Through (issue 388), each with its control on the bar. Flip is not kept:
+//! it is off each time the cut, or the mask, is taken up. A browser keeps
+//! no settings file: there the settings last until the page is left.
 
 use glam::{Vec2, Vec3};
 use iced::widget::{button, canvas, container, text};
@@ -50,7 +51,7 @@ use crate::theme;
 const FILE: &str = "sketch.conf";
 
 /// How wide the cut's strip of shapes is on the bar.
-const STRIP_WIDTH: f32 = 280.0;
+pub(super) const STRIP_WIDTH: f32 = 280.0;
 
 /// How far past the view the outside of a closed line is shaded, in
 /// diagonals of the view: far enough that its far edge is never seen. An
@@ -68,14 +69,32 @@ pub(super) struct SketchSettings {
     pub cut_through: bool,
     /// Part's Edit.
     pub part_edit: bool,
+    /// The mask's shape, or `None` for Brush: the mask as it always was.
+    pub mask_shape: Option<Shape>,
+    /// The mask's Edit.
+    pub mask_edit: bool,
+    /// The mask's Through.
+    pub mask_through: bool,
 }
 
 impl Default for SketchSettings {
-    /// The lead's decision on issue 387: a Line, Edit off, Through off.
+    /// The lead's decisions on issues 387 and 388: the cut a Line, the mask
+    /// Brush, and Edit and Through off for both.
     fn default() -> Self {
-        Self { cut_shape: Shape::Line, cut_edit: false, cut_through: false, part_edit: false }
+        Self {
+            cut_shape: Shape::Line,
+            cut_edit: false,
+            cut_through: false,
+            part_edit: false,
+            mask_shape: None,
+            mask_edit: false,
+            mask_through: false,
+        }
     }
 }
+
+/// The word in the settings file for the mask's Brush.
+const BRUSH_KEY: &str = "brush";
 
 impl SketchSettings {
     /// The settings as kept, or the defaults.
@@ -105,6 +124,14 @@ impl SketchSettings {
                 "cut_edit" => settings.cut_edit = flag(value, settings.cut_edit),
                 "cut_through" => settings.cut_through = flag(value, settings.cut_through),
                 "part_edit" => settings.part_edit = flag(value, settings.part_edit),
+                "mask_shape" => {
+                    settings.mask_shape = match value {
+                        BRUSH_KEY => None,
+                        _ => Shape::from_key(value).or(settings.mask_shape),
+                    };
+                }
+                "mask_edit" => settings.mask_edit = flag(value, settings.mask_edit),
+                "mask_through" => settings.mask_through = flag(value, settings.mask_through),
                 _ => {}
             }
         }
@@ -113,11 +140,15 @@ impl SketchSettings {
 
     pub(super) fn setting(&self) -> String {
         format!(
-            "cut_shape = {}\ncut_edit = {}\ncut_through = {}\npart_edit = {}\n",
+            "cut_shape = {}\ncut_edit = {}\ncut_through = {}\npart_edit = {}\n\
+             mask_shape = {}\nmask_edit = {}\nmask_through = {}\n",
             self.cut_shape.key(),
             self.cut_edit,
             self.cut_through,
-            self.part_edit
+            self.part_edit,
+            self.mask_shape.map_or(BRUSH_KEY, Shape::key),
+            self.mask_edit,
+            self.mask_through
         )
     }
 
@@ -145,6 +176,9 @@ pub(super) struct Sketching {
     /// The cut's Flip: the other side goes. Off each time the cut is taken
     /// up.
     pub flip: bool,
+    /// The mask's Flip: the other side is masked. Off each time the mask is
+    /// taken up.
+    pub mask_flip: bool,
     /// The time a click is read at, for a double click. Set by a test; in a
     /// test build it otherwise stands still at the first time it was asked,
     /// so that no test reads the clock to decide anything.
@@ -156,6 +190,7 @@ fn offer(what: CutDrag) -> Offer {
     match what {
         CutDrag::Line => sketch::PART_LINE,
         CutDrag::Carve | CutDrag::Ring => sketch::CUT,
+        CutDrag::Mask => sketch::MASK,
     }
 }
 
@@ -315,6 +350,7 @@ impl Hani {
             CutDrag::Carve => self.tool == Tool::Cut,
             CutDrag::Line => self.tool == Tool::Part && !self.rings(),
             CutDrag::Ring => false,
+            CutDrag::Mask => self.mask_sketches(),
         }
     }
 
@@ -323,10 +359,28 @@ impl Hani {
         match what {
             CutDrag::Line => self.sketch.settings.part_edit,
             CutDrag::Carve | CutDrag::Ring => self.sketch.settings.cut_edit,
+            CutDrag::Mask => self.sketch.settings.mask_edit,
         }
     }
 
-    /// The left button down for the cut or Part's Line.
+    /// The shape a sketch for `what` is drawn as.
+    fn sketch_shape(&self, what: CutDrag) -> Shape {
+        match what {
+            CutDrag::Mask => self.sketch.settings.mask_shape.unwrap_or_default(),
+            CutDrag::Carve | CutDrag::Line | CutDrag::Ring => self.sketch.settings.cut_shape,
+        }
+    }
+
+    /// Whether a sketch for `what` takes the other side: the cut's Flip, or
+    /// the mask's.
+    pub(super) fn sketch_flip(&self, what: CutDrag) -> bool {
+        match what {
+            CutDrag::Mask => self.sketch.mask_flip,
+            CutDrag::Carve | CutDrag::Line | CutDrag::Ring => self.sketch.flip,
+        }
+    }
+
+    /// The left button down for the cut, Part's Line or the mask's shape.
     pub(super) fn sketch_pressed(&mut self, at: Vec2, what: CutDrag) {
         // A sketch up for the other tool is not this one's to go on with.
         if self.sketch.purpose != Some(what) {
@@ -334,7 +388,7 @@ impl Hani {
         }
         self.sketch.purpose = Some(what);
         let offered = offer(what);
-        let kept = self.sketch.settings.cut_shape;
+        let kept = self.sketch_shape(what);
         let shape = if offered.shapes.contains(&kept) { kept } else { offered.shapes[0] };
         let edit = self.sketch_edit(what);
         let now = self.sketch_now();
@@ -342,10 +396,18 @@ impl Hani {
         self.sketch_event(event, what);
     }
 
+    /// Whether Shift holds a Line for `what` to steps of 15 degrees. Not
+    /// the mask's: with the mask in hand Shift softens, as it does under the
+    /// mask brush, and the mask's meaning wins (issue 388).
+    fn sketch_steps(&self, what: CutDrag) -> bool {
+        self.shift && what != CutDrag::Mask
+    }
+
     /// The pointer moved, a button down or not.
     pub(super) fn sketch_moved(&mut self, at: Vec2) {
         if self.sketch.sketcher.is_up() {
-            self.sketch.sketcher.moved(at, self.shift);
+            let steps = self.sketch.purpose.is_some_and(|what| self.sketch_steps(what));
+            self.sketch.sketcher.moved(at, steps);
         }
     }
 
@@ -359,7 +421,8 @@ impl Hani {
         let edit = self.sketch_edit(what) && self.sketch_fits(what);
         let closes = offer(what).closed;
         let now = self.sketch_now();
-        let event = self.sketch.sketcher.release(at, now, self.shift, edit, closes, CLICK_SLOP_PX);
+        let steps = self.sketch_steps(what);
+        let event = self.sketch.sketcher.release(at, now, steps, edit, closes, CLICK_SLOP_PX);
         self.sketch_event(event, what);
     }
 
@@ -399,6 +462,7 @@ impl Hani {
         self.status = match what {
             CutDrag::Line => "cancelled the line".to_string(),
             CutDrag::Carve | CutDrag::Ring => "cancelled the cut".to_string(),
+            CutDrag::Mask => "cancelled the mask".to_string(),
         };
         true
     }
@@ -415,6 +479,9 @@ impl Hani {
     pub(super) fn sketch_follows_the_tool(&mut self) {
         if self.tool != Tool::Cut {
             self.sketch.flip = false;
+        }
+        if self.tool != Tool::Mask {
+            self.sketch.mask_flip = false;
         }
         let Some(what) = self.sketch.purpose else {
             return;
@@ -445,6 +512,7 @@ impl Hani {
                         let verb = if self.control { "mask" } else { "cut" };
                         format!("{verb} cancelled: draw a line across the model")
                     }
+                    CutDrag::Mask => "mask cancelled: draw a line across the model".to_string(),
                 };
             }
             Event::Dropped => {
@@ -470,6 +538,19 @@ impl Hani {
             SketchMessage::Flip(on) => self.sketch.flip = on,
             SketchMessage::Through(on) => self.sketch.settings.cut_through = on,
             SketchMessage::PartEdit(on) => self.sketch.settings.part_edit = on,
+            SketchMessage::MaskShape(shape) => {
+                self.sketch.settings.mask_shape = shape;
+                // What was being drawn was drawn as the other shape; and
+                // Brush puts the sketch down with the shapes.
+                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_)));
+                if self.sketch.purpose == Some(CutDrag::Mask) && !held && shape != before.mask_shape
+                {
+                    self.drop_the_sketch();
+                }
+            }
+            SketchMessage::MaskEdit(on) => self.sketch.settings.mask_edit = on,
+            SketchMessage::MaskFlip(on) => self.sketch.mask_flip = on,
+            SketchMessage::MaskThrough(on) => self.sketch.settings.mask_through = on,
             SketchMessage::Apply => {
                 if let Some(what) = self.sketch.purpose {
                     let event = self.sketch.sketcher.apply(CLICK_SLOP_PX);
@@ -534,9 +615,16 @@ impl Hani {
         let picture = self.sketch.sketcher.picture()?;
         let line = picture.sketch.line();
         let closed = picture.sketch.closed;
-        let carving = self.sketch.purpose != Some(CutDrag::Line);
-        let region =
-            if carving { self.sketch_region(&line, closed, self.sketch.flip) } else { Vec::new() };
+        // Part keeps both sides, so nothing is shaded for it; the cut and
+        // the mask shade what they take.
+        let region = match self.sketch.purpose {
+            Some(CutDrag::Line) => Vec::new(),
+            purpose => self.sketch_region(
+                &line,
+                closed,
+                self.sketch_flip(purpose.unwrap_or(CutDrag::Carve)),
+            ),
+        };
         let twins = self.sketch_twins(&line, closed);
         Some(SketchDrawing {
             region,
@@ -590,25 +678,21 @@ impl Hani {
         self.sketch.settings.cut_shape != Shape::Line && !self.sketch.flip
     }
 
-    /// The cut's controls on the bar, or Part's Line's, or nothing.
+    /// The cut's controls on the bar, Part's Line's, the mask's, or
+    /// nothing.
     pub(super) fn sketch_bar(&self) -> Vec<Element<'_, Message>> {
-        let switch = |label: &'static str, on: bool, message: Message, says: &'static str| {
-            crate::ui::tip(
-                button(text(label).size(theme::LABEL_SIZE))
-                    .padding(theme::PAD_CHOICE)
-                    .style(theme::tool_toggle(on).0)
-                    .on_press(message),
-                says,
-            )
-        };
+        let switch = |label, on, message, says| bar_toggle(label, on, true, message, says);
         let settings = self.sketch.settings;
         let mut controls: Vec<Element<'_, Message>> = Vec::new();
         let what = match self.tool {
             Tool::Cut => CutDrag::Carve,
             Tool::Part if !self.rings() => CutDrag::Line,
+            Tool::Mask => CutDrag::Mask,
             _ => return controls,
         };
-        if what == CutDrag::Carve {
+        if what == CutDrag::Mask {
+            controls.extend(self.mask_sketch_bar());
+        } else if what == CutDrag::Carve {
             controls.push(
                 container(crate::ui::segmented_tips(
                     Shape::ALL.map(|shape| (shape, shape.name(), shape_tip(shape))),
@@ -631,19 +715,11 @@ impl Hani {
                 Message::Sketch(SketchMessage::Flip(!flip)),
                 "Take the other side of the line",
             ));
-            let live = self.through_is_live();
-            controls.push(crate::ui::tip(
-                button(text("Through").size(theme::LABEL_SIZE))
-                    .padding(theme::PAD_CHOICE)
-                    .style(match (settings.cut_through, live) {
-                        (true, false) => theme::tool_button_lit_greyed,
-                        (on, _) => theme::tool_toggle(on).0,
-                    })
-                    .on_press_maybe(
-                        live.then_some(Message::Sketch(SketchMessage::Through(
-                            !settings.cut_through,
-                        ))),
-                    ),
+            controls.push(bar_toggle(
+                "Through",
+                settings.cut_through,
+                self.through_is_live(),
+                Message::Sketch(SketchMessage::Through(!settings.cut_through)),
                 "A closed shape cuts all the way through, not only to behind what it circles",
             ));
         } else {
@@ -666,6 +742,11 @@ impl Hani {
                     "Cut along the line (Enter)",
                     "Put the line away without cutting (Escape)",
                 ),
+                CutDrag::Mask => (
+                    "Apply",
+                    "Mask what the line takes; Ctrl or Alt unmasks, Shift softens (Enter)",
+                    "Put the line away without masking (Escape)",
+                ),
             };
             controls.push(crate::ui::tip(
                 button(text(apply).size(theme::LABEL_SIZE))
@@ -683,8 +764,29 @@ impl Hani {
     }
 }
 
+/// A toggle of the sketch's bar, with its tip: lit when on, and greyed
+/// when it cannot be pressed now but can be again in this workspace.
+pub(super) fn bar_toggle<'a>(
+    label: &'static str,
+    on: bool,
+    live: bool,
+    message: Message,
+    says: &'static str,
+) -> Element<'a, Message> {
+    crate::ui::tip(
+        button(text(label).size(theme::LABEL_SIZE))
+            .padding(theme::PAD_CHOICE)
+            .style(match (on, live) {
+                (true, false) => theme::tool_button_lit_greyed,
+                (on, _) => theme::tool_toggle(on).0,
+            })
+            .on_press_maybe(live.then_some(message)),
+        says,
+    )
+}
+
 /// What a shape on the strip is, for its tip.
-fn shape_tip(shape: Shape) -> &'static str {
+pub(super) fn shape_tip(shape: Shape) -> &'static str {
     match shape {
         Shape::Line => "A straight line from the press to the release; what is left of it goes",
         Shape::Polyline => {

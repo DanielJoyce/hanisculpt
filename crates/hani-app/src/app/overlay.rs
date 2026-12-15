@@ -127,7 +127,11 @@ impl Hani {
         // **Nothing in hand takes it away as well**: a press in Print turns
         // the view and touches no surface (issue 270, piece 3c).
         // Apart, nothing is where it is drawn. See `app/explode.rs`.
+        //
+        // **The mask with a shape is the cut's case**: a press draws a line,
+        // and the ring's size is not what it masks (issue 388).
         if matches!(self.tool, Tool::Transform | Tool::Cut | Tool::Part | Tool::Look)
+            || self.mask_sketches()
             || self.exploded()
         {
             self.hover = None;

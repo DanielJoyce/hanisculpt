@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The mask's shapes (stage K3 of `docs/SKETCH.md`, issue 388): a Line, a
+//! Polyline, a Curve or a Freehand loop that masks its side or its inside.
+//!
+//! With the mask in hand the bar has a strip, Brush and the four shapes.
+//! Brush is the mask as it always was. A shape is the cut's sketch: the
+//! same state machine, layer, keys and Edit (`app/sketching.rs`), begun as
+//! `CutDrag::Mask` and offered every shape (`sketch::MASK`). Its region is
+//! built as the cut's is (`apply_sketch` in `app/cutting.rs`), mirror twins
+//! included, and is then laid onto the mask of every drawn body by
+//! `Volume::lay_mask_region`: added; taken away with Ctrl, Alt or the
+//! pen's eraser; or softened with Shift or the pen's Smooth, as the brush
+//! reads them. Its edge is feathered by the two voxels a cut's mask under
+//! Ctrl is. One apply is one undo entry, of the bricks of mask it changed,
+//! and the mask stays in hand.
+//!
+//! Where the mask's keys meet the sketch's, the mask's win: Shift softens,
+//! so the mask's Line is not held to steps of 15 degrees as the cut's is.
+//! Ctrl unmasks, where with the cut it masks.
+
+use hani_core::volume::RegionOp;
+use hani_core::{Change, Entry, NodeId};
+use iced::Element;
+use iced::Length;
+use iced::widget::container;
+
+use super::cutting::Depth;
+use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
+use super::{HALFSPACE_FEATHER_VOXELS, Hani, Tool};
+use crate::message::{Message, SketchMessage};
+use crate::sketch::Shape;
+
+/// How wide the mask's strip is on the bar: Brush besides the cut's four.
+const MASK_STRIP_WIDTH: f32 = STRIP_WIDTH * 5.0 / 4.0;
+
+impl Hani {
+    /// Whether the mask in hand draws a shape rather than brushing.
+    pub(super) fn mask_sketches(&self) -> bool {
+        self.tool == Tool::Mask && self.sketch.settings.mask_shape.is_some()
+    }
+
+    /// Whether the mask's Through can be pressed: greyed for a Line and
+    /// with Flip on, as the cut's is (`through_is_live`).
+    pub(super) fn mask_through_is_live(&self) -> bool {
+        self.sketch.settings.mask_shape != Some(Shape::Line) && !self.sketch.mask_flip
+    }
+
+    /// What the mask's shape does, read as the brush reads its modifiers
+    /// (`mask_op`): Shift, or the pen's Smooth, softens; otherwise Ctrl or
+    /// Alt, or the pen's eraser, takes away, and both together add.
+    pub(super) fn mask_sketch_op(&self) -> RegionOp {
+        if self.smoothing() {
+            RegionOp::Soften
+        } else if self.inverting() != self.eraser_in_use() {
+            RegionOp::Erase
+        } else {
+            RegionOp::Add
+        }
+    }
+
+    /// The mask's sketch applied: `cutters` (the one drawn and its twins)
+    /// laid onto the mask of every drawn body as one undo entry.
+    ///
+    /// `region` names what was drawn ("inside the Curve"), and is `None`
+    /// for a Line. `depth`, `mirrored` and `name` are for the status line.
+    pub(super) fn mask_sketch_applied(
+        &mut self,
+        cutters: &[hani_core::Cutter],
+        region: Option<&str>,
+        depth: Depth,
+        mirrored: &str,
+        name: &str,
+    ) {
+        let op = self.mask_sketch_op();
+        let feather_mm = HALFSPACE_FEATHER_VOXELS * self.doc.voxel_size();
+        let drawn = self.drawn_nodes();
+        let bodies: Vec<NodeId> = self
+            .doc
+            .nodes()
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| drawn.get(*index).copied().unwrap_or(false))
+            .map(|(_, node)| node.id)
+            .collect();
+        let mut changes = Vec::new();
+        let mut reached = 0usize;
+        let mut only: Option<NodeId> = None;
+        for body in bodies {
+            let Some(volume) = self.doc.volume_mut(body) else {
+                continue;
+            };
+            let laid = volume.cutters_mask(cutters, feather_mm);
+            if laid.is_free() {
+                continue;
+            }
+            reached += 1;
+            let Some(edit) = volume.lay_mask_region(&laid, op) else {
+                continue;
+            };
+            changes.push(Change::Bricks { body, edit });
+            self.thumbs.geometry_changed(body);
+            only = (changes.len() == 1).then_some(body);
+        }
+
+        let where_ = region.map_or_else(|| format!("beside the {name}"), str::to_string);
+        if changes.is_empty() {
+            self.status = match (reached, op) {
+                (0, _) => "the mask gesture missed the model".to_string(),
+                (_, RegionOp::Add) => format!("already masked {where_}"),
+                (_, RegionOp::Erase) => format!("nothing to unmask {where_}"),
+                (_, RegionOp::Soften) => format!("no edge of the mask to soften {where_}"),
+            };
+            return;
+        }
+        let touched = changes.len();
+        let before = self.history.stats();
+        self.history.push(Entry::new(changes));
+        self.record_history(before);
+        self.unsaved = true;
+        self.remesh_dirty();
+        let verb = match op {
+            RegionOp::Add => "masked",
+            RegionOp::Erase => "unmasked",
+            RegionOp::Soften => "softened the mask",
+        };
+        let on = match only {
+            Some(body) => self.body_name(body),
+            None => format!("{touched} bodies"),
+        };
+        // A Line goes through, so only a closed shape says how deep.
+        let how_deep = if region.is_some() { depth.words() } else { String::new() };
+        self.status = format!("{verb} {where_} on {on}{mirrored}{how_deep}");
+    }
+
+    /// The mask's controls on the bar: the strip, and with a shape chosen
+    /// its Edit, Flip and Through.
+    pub(super) fn mask_sketch_bar(&self) -> Vec<Element<'_, Message>> {
+        let settings = self.sketch.settings;
+        let mut controls: Vec<Element<'_, Message>> = vec![
+            container(crate::ui::segmented_tips(
+                std::iter::once((None, "Brush", "Paint the mask with the brush")).chain(
+                    Shape::ALL.map(|shape| (Some(shape), shape.name(), mask_shape_tip(shape))),
+                ),
+                settings.mask_shape,
+                |shape| Message::Sketch(SketchMessage::MaskShape(shape)),
+            ))
+            .width(Length::Fixed(MASK_STRIP_WIDTH))
+            .into(),
+        ];
+        if settings.mask_shape.is_none() {
+            return controls;
+        }
+        controls.push(bar_toggle(
+            "Edit",
+            settings.mask_edit,
+            true,
+            Message::Sketch(SketchMessage::MaskEdit(!settings.mask_edit)),
+            "Keep the finished line up to move its points before it masks",
+        ));
+        let flip = self.sketch.mask_flip;
+        controls.push(bar_toggle(
+            "Flip",
+            flip,
+            true,
+            Message::Sketch(SketchMessage::MaskFlip(!flip)),
+            "Mask the other side of the line",
+        ));
+        controls.push(bar_toggle(
+            "Through",
+            settings.mask_through,
+            self.mask_through_is_live(),
+            Message::Sketch(SketchMessage::MaskThrough(!settings.mask_through)),
+            "A closed shape masks all the way through, not only to behind what it circles",
+        ));
+        controls
+    }
+}
+
+/// What a shape on the mask's strip is, for its tip: the cut's, but for
+/// the Line, whose tip says what goes.
+fn mask_shape_tip(shape: Shape) -> &'static str {
+    match shape {
+        Shape::Line => {
+            "A straight line from the press to the release; what is left of it is masked"
+        }
+        other => shape_tip(other),
+    }
+}

@@ -409,7 +409,7 @@ fn a_click_with_the_cut_armed_does_nothing() {
 /// fixture ends up as a ball with a pit, and a test that asserts "the spur
 /// went" passes for the wrong reason. A union is `min` of the two distance
 /// fields, which is what this does.
-fn union_sphere(volume: &mut hani_core::Volume, centre: Vec3, radius: f32) {
+pub(super) fn union_sphere(volume: &mut hani_core::Volume, centre: Vec3, radius: f32) {
     let voxel_size = volume.voxel_size();
     let band = hani_core::NARROW_BAND * voxel_size;
     let (lo, hi) =
@@ -421,7 +421,7 @@ fn union_sphere(volume: &mut hani_core::Volume, centre: Vec3, radius: f32) {
 }
 
 /// Drag a closed loop, from a list of viewport positions.
-fn drag_loop(app: &mut Hani, points: &[Vector]) {
+pub(super) fn drag_loop(app: &mut Hani, points: &[Vector]) {
     let first = *points.first().expect("a loop needs points");
     press(app, first);
     for point in points.iter().skip(1) {
@@ -432,7 +432,7 @@ fn drag_loop(app: &mut Hani, points: &[Vector]) {
 }
 
 /// A circle of viewport positions around the middle of the screen.
-fn loop_around(radius: f32, steps: usize) -> Vec<Vector> {
+pub(super) fn loop_around(radius: f32, steps: usize) -> Vec<Vector> {
     let centre = centre_of_viewport();
     (0..steps)
         .map(|step| {

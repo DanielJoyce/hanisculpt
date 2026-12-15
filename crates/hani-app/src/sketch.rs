@@ -110,6 +110,9 @@ pub struct Offer {
 /// The cut: every shape, open or closed.
 pub const CUT: Offer = Offer { shapes: &Shape::ALL, closed: true };
 
+/// The mask's shapes: every shape, open or closed, as the cut's.
+pub const MASK: Offer = Offer { shapes: &Shape::ALL, closed: true };
+
 /// Part's Line: a parting is one plane.
 pub const PART_LINE: Offer = Offer { shapes: &[Shape::Line], closed: false };
 
@@ -333,8 +336,10 @@ enum State {
     Idle,
     /// A Line, the button down.
     Line { from: Vec2, to: Vec2 },
-    /// A Freehand line, the button down.
-    Freehand { path: Vec<Vec2> },
+    /// A Freehand line, the button down: the points kept, each at least
+    /// [`PATH_SPACING_PX`] from the last, and where the pointer is now,
+    /// which the release adds to them.
+    Freehand { path: Vec<Vec2>, pointer: Vec2 },
     /// A Polyline or Curve being placed, a click a point.
     /// `held` is whether the button went down in this state, so that a
     /// release whose press was elsewhere places nothing.
@@ -391,7 +396,7 @@ impl Sketcher {
                 self.last_click = None;
                 self.state = match shape {
                     Shape::Line => State::Line { from: at, to: at },
-                    Shape::Freehand => State::Freehand { path: vec![at] },
+                    Shape::Freehand => State::Freehand { path: vec![at], pointer: at },
                     Shape::Polyline | Shape::Curve => {
                         State::Placing { shape, knots: Vec::new(), pointer: at, held: true }
                     }
@@ -449,12 +454,17 @@ impl Sketcher {
                 *to = if shift { stepped(*from, at) } else { at };
                 Event::Changed
             }
-            State::Freehand { path } => {
+            State::Freehand { path, pointer } => {
+                // The pointer is the line's end until the release, whether
+                // or not it is far enough on to be kept, so that what is
+                // drawn is what the release takes (issue 388).
+                let moved = *pointer != at;
+                *pointer = at;
                 if path.last().is_none_or(|last| last.distance(at) >= PATH_SPACING_PX) {
                     path.push(at);
                     return Event::Changed;
                 }
-                Event::Nothing
+                if moved { Event::Changed } else { Event::Nothing }
             }
             State::Placing { pointer, .. } => {
                 *pointer = at;
@@ -498,7 +508,7 @@ impl Sketcher {
                 };
                 self.finished(sketch, edit, slop)
             }
-            State::Freehand { mut path } => {
+            State::Freehand { mut path, .. } => {
                 if path.last() != Some(&at) {
                     path.push(at);
                 }
@@ -656,13 +666,17 @@ impl Sketcher {
                 knots: false,
                 lit_first: None,
             }),
-            State::Freehand { path } => {
-                // As the release will take it.
-                let closing = ends_meet(path);
+            State::Freehand { path, pointer } => {
+                // As the release will take it, which adds the pointer.
+                let mut path = path.clone();
+                if path.last() != Some(pointer) {
+                    path.push(*pointer);
+                }
+                let closing = ends_meet(&path);
                 Some(Picture {
                     sketch: Sketch {
                         shape: Shape::Freehand,
-                        knots: fitted(path, closing),
+                        knots: fitted(&path, closing),
                         closed: closing,
                     },
                     knots: false,

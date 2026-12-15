@@ -2988,6 +2988,37 @@ anchor (arithmetic from the constants). On the i7-10850H, load 2.26 to
 | A wiggly loop, closed | 0.54 ms | 2.39 ms | 818 |
 | The same, left open at 3600 points | 0.51 ms | 1.39 ms | 731 |
 
+### The mask drawn with the sketch (2026-12-14, issue 388)
+
+Not a change made for speed: stage K3 of [`SKETCH.md`](SKETCH.md), the
+mask laid along a sketch through `cutters_mask` and
+`Volume::lay_mask_region`. What it costs at its release
+(`what_a_sketched_mask_costs`, `app/sketch_mask_tests.rs`, ignored, run by
+hand in release), in a new document as it opens, the best of three, the
+same drags as the cut's beside it in the same run. On the i7-10850H,
+shared with other agents' builds; load 4.79 before the run and 5.31 after
+it (`uptime`).
+
+| Drawn | the cut | the mask |
+|---|---|---|
+| A straight drag across the ball | 40.5 ms, 252 bricks | 40.1 ms |
+| The bowed drag | 60.8 ms, 279 bricks, through | 47.2 ms, through |
+| A loop 100 px round, to its depth | 96.3 ms, 112 bricks, 61 mm | 42.6 ms, 61 mm |
+| The same loop, through | 90.7 ms, 112 bricks | 46.5 ms |
+| The loop to its depth with Shift, over a line already masked | | 143.3 ms |
+
+The mask builds the same cutters as the cut and then lays a region where
+the cut removes material, remeshes and counts loose pieces; how the cut's
+extra time divides among those was not measured. Shift's softening reads
+one pass of the mask card's Blur over the whole of the mask's band before
+it lays anything (`MaskField::filtered`), which is what the 143 ms adds;
+that it is the blur was not measured either, only that the same loop
+added, which does not read it, costs 42.6 ms. Erase was not timed.
+
+Each is one hitch at the release, not a cost a stamp or a frame. Not done,
+for a ticket: a softened sketch at 143 ms, where the blur could be read
+only inside the region's bricks.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine

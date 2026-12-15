@@ -167,6 +167,21 @@ Rest the pointer on a button to see what it does.
   mirror plane that misses it is.
 - **M** picks the mask: masked parts are protected from brushes, and a softly
   painted mask protects softly.
+- **Masking with a shape.** With the mask in hand, in Sculpt or Paint, the
+  bar over the view offers **Brush**, **Line**, **Polyline**, **Curve**
+  and **Freehand**. Brush paints the mask as always. The others are drawn
+  as the cut is (see *Drawing a line*, below) and mask what the cut would
+  take: an open line the whole of its left, all the way through, and a
+  closed shape what it circles, as deep as the model it circles, or all
+  the way through with **Through** on. **Flip** masks the other side, and
+  **Edit** keeps the line up until **Apply**. The edge is softened over
+  two voxels.
+  - Held when the line is used: **Ctrl** or **Alt** unmasks; **Shift**
+    softens the mask's edges inside the region, one pass of the mask's
+    *Blur*. The pen's eraser and its Smooth button do the same.
+  - The brush's radius, strength and falloff are greyed while a shape is
+    chosen. With a mirror on, the mirror's side is masked too.
+  - Each use is one step to undo, and the mask stays in hand.
 - **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere puts them away. A right click on the 3D view does nothing now: a right drag still turns the view, a right click on the navigation cube opens the cube's own menu, and a right click on a brush in the palette offers the keys to put it on. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space. Space does nothing with Shift, Ctrl, Alt or the logo key held, while a stroke, a drag or a cut is under way, or under a card that is asking something; holding it down does not open and shut the settings.
 - A brush changed from the one on the palette says so beside its name.
   *Save* keeps the change in it, *Save as new…* keeps it under a new name,
@@ -261,10 +276,10 @@ Rest the pointer on a button to see what it does.
 
 ### Drawing a line
 
-The cut and Part's Line are drawn the same way.
+The cut, the mask's shapes and Part's Line are drawn the same way.
 
 - **Line**: drag from one end to the other. Hold **Shift** to keep its
-  angle to steps of 15 degrees.
+  angle to steps of 15 degrees; not with the mask, where Shift softens.
 - **Polyline**: click for each corner. **Curve**: click for each point,
   and a smooth curve is drawn through them. Either ends open with a
   double click or **Enter**, or closed with a click on its first point.
@@ -281,8 +296,8 @@ The cut and Part's Line are drawn the same way.
   screen: turning or zooming the view changes what it cuts.
 - **Escape** puts away the line being drawn, and a second Escape puts the
   tool down. Undo leaves a line that is up where it is.
-- The cut's shape, its Edit and its Through, and Part's Edit, are kept for
-  the next time.
+- The cut's shape, its Edit and its Through, the mask's, and Part's Edit,
+  are kept for the next time. Flip is not.
 
 ## Bodies
 
