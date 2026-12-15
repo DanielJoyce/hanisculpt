@@ -71,11 +71,7 @@ pub(super) fn from_setting(text: &str) -> Lens {
 
 /// The file's text for `lens`.
 pub(super) fn setting(lens: &Lens) -> String {
-    format!(
-        "field_of_view = {}\nperspective = {}\n",
-        lens.degrees().round(),
-        !lens.orthographic
-    )
+    format!("field_of_view = {}\nperspective = {}\n", lens.degrees().round(), !lens.orthographic)
 }
 
 fn keep(lens: &Lens) -> Result<(), String> {

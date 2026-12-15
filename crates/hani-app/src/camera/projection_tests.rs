@@ -137,7 +137,8 @@ fn the_switch_keeps_the_size_and_gives_the_view_back() {
     assert!((span(&camera) - span(&left)).length() < 1.0e-3);
     assert!(to_pixels(&camera, SIZE, camera.target).distance(SIZE * 0.5) < 1.0e-3);
     camera.set_lens(camera.lens().orthographic(false));
-    let fields = |c: &OrbitCamera| (c.target, c.distance, c.yaw, c.pitch, c.roll, c.fov_y, c.orthographic);
+    let fields =
+        |c: &OrbitCamera| (c.target, c.distance, c.yaw, c.pitch, c.roll, c.fov_y, c.orthographic);
     assert_eq!(fields(&camera), fields(&left));
     assert_eq!(camera.view_projection(SIZE.x / SIZE.y), matrix);
 }

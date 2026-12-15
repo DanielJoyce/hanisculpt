@@ -166,7 +166,8 @@ mod tests {
     /// at any depth, near or far.
     #[test]
     fn an_orthographic_box_with_its_near_plane_behind_the_eye_culls_by_its_sides() {
-        let view = glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 0.0, 2.0), Vec3::ZERO, Vec3::Y);
+        let view =
+            glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 0.0, 2.0), Vec3::ZERO, Vec3::Y);
         let projection =
             glam::camera::rh::proj::directx::orthographic(-0.5, 0.5, -0.5, 0.5, -160.0, 162.0);
         let frustum = Frustum::from_view_projection(projection * view);
