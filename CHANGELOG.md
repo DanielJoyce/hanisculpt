@@ -23,6 +23,38 @@ before it, see the
 
 ## Unreleased
 
+### Added: the mask drawn as a line, a polyline, a curve or freehand
+
+With the mask in hand, the bar over the view offers **Brush**, **Line**,
+**Polyline**, **Curve** and **Freehand**. Brush paints the mask as it
+always has. The others are drawn as the cut is and mask what the cut
+would take: the whole of one side of an open line, or the inside of a
+closed shape, all the way through or, with **Through** off, to the
+depth the cut would stop at. **Flip** masks the other side and **Edit**
+keeps the line up to move its points first. Hold **Ctrl** or **Alt** to
+unmask instead, or **Shift** to soften the mask's edges inside what is drawn. With a mirror
+on, the other side is masked too. Each is one step to undo. The shape,
+Edit and Through are kept. While the mask is in hand, Shift does not hold
+a Line to steps of 15 degrees, since it softens.
+
+### Changed: a closed cut goes all the way through unless Through is off
+
+Asked for by the maintainer: "A closed shape should be a "cylinder" that
+punches through. Same with a line ( curved or straight ). It should be a
+"infinite" surface that cuts through." **Through** is now on unless you
+turn it off, for the cut and for the mask, so a closed shape takes
+everything inside it straight along the view. Turned off, it stops behind
+what it circles, as it did. If you changed anything on the cut's bar, or
+Edit on Part's Line, before this update, Through was kept off then and
+stays off until you turn it on. An open line already went all the way through.
+
+### Fixed: a Freehand line could take a sliver it had not shaded
+
+The end of a Freehand line lagged the pointer by up to 2 px while it was
+drawn and caught up when it was let go, which on a short line could turn
+the side it takes enough for the cut to take a sliver past the shading.
+The line now ends at the pointer while it is drawn.
+
 ### Changed: the cut is drawn as a line, a polyline, a curve or freehand
 
 The cut no longer guesses from the drag whether you meant a straight line,

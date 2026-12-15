@@ -20,6 +20,9 @@ use super::{Hani, Tool};
 use crate::message::{Message, Rail, StudioMessage};
 use crate::theme;
 
+/// The tip of the brush's numbers while the mask draws a shape.
+const SHAPE_HAS_NO_BRUSH: &str = "A shape masks what it takes, with no radius, strength or falloff";
+
 impl Hani {
     /// Whether the tool in hand lays colour rather than shaping the field.
     fn painting_now(&self) -> bool {
@@ -44,15 +47,22 @@ impl Hani {
         )
         .step(0.05)
         .shown(format!("{:.2} mm", self.brush.radius))
-        .tip("Or hold S and drag in the view");
+        .tip(if self.mask_sketches() {
+            SHAPE_HAS_NO_BRUSH
+        } else {
+            "Or hold S and drag in the view"
+        })
+        .greyed(self.mask_sketches());
         if inline { number.inline().into() } else { number.into() }
     }
 
     /// Whether the brush's strength and falloff are shown greyed and take
     /// nothing: with a part in hand in Sculpt, which is set down whole and
     /// reads neither (issue 333). Its size is still the part's size.
+    /// And with a shape chosen on the mask's strip, which masks what it
+    /// takes and reads none of the brush (issue 388).
     pub(super) fn weight_greyed(&self) -> bool {
-        self.holding_a_part() && !self.painting_now()
+        (self.holding_a_part() && !self.painting_now()) || self.mask_sketches()
     }
 
     /// The tool's weight: strength, or the paint's opacity. Always `Some`
@@ -87,7 +97,9 @@ impl Hani {
         )
         .step(0.01)
         .shown(format!("{:.2}", self.brush.strength))
-        .tip(if greyed {
+        .tip(if self.mask_sketches() {
+            SHAPE_HAS_NO_BRUSH
+        } else if greyed {
             "A part in hand goes on whole: it has no strength"
         } else {
             "Or hold U and drag in the view"
@@ -102,8 +114,13 @@ impl Hani {
     /// in hand (`weight_greyed`).
     pub(super) fn falloff_choice(&self) -> Option<Element<'_, Message>> {
         if self.painting_now() || self.tool == Tool::Mask {
+            let curves =
+                FalloffCurve::ALL.map(|curve| (curve, curve.label(), super::tips::falloff(curve)));
+            if self.weight_greyed() {
+                return Some(crate::ui::segmented_greyed(curves, self.brush.falloff));
+            }
             return Some(crate::ui::segmented_tips(
-                FalloffCurve::ALL.map(|curve| (curve, curve.label(), super::tips::falloff(curve))),
+                curves,
                 self.brush.falloff,
                 Message::FalloffChanged,
             ));

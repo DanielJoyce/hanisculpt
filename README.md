@@ -305,6 +305,10 @@ stroke fades to nothing at the brush's radius by its falloff, and goes its
 strength of the way: at half strength, half protected, and a second stroke half
 of what is left.
 
+The mask can also be drawn as a line, a polyline, a curve or a freehand
+loop, as the cut is: it masks what the cut would take, with Ctrl or Alt to
+unmask and Shift to soften the edges inside it, as one step to undo.
+
 ## Status
 
 Milestones M0 through M3 of [docs/BUILD-SPEC.md](docs/BUILD-SPEC.md) are

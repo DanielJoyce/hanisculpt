@@ -1,0 +1,748 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The mask's shapes (issue 388, stage K3 of `docs/SKETCH.md`), driven by
+//! the application's messages and pointer events with the mask taken up in
+//! a new document, seen from where a new document's view starts.
+//!
+//! * What the layer shades is what is masked, for any open line, with Flip
+//!   on or off, and for a closed shape through.
+//! * Brush is the mask as it was: the same pointer events lay the same
+//!   bytes whether or not a shape was ever chosen.
+//! * Add, Erase (Ctrl) and Soften (Shift) across the region's edge, for an
+//!   open line and a closed shape; erase where nothing was masked; a mask
+//!   already full.
+//! * One undo entry an apply, and no voxel of the body changed.
+//! * The sketch put down whenever the shape, the tool, the workspace or the
+//!   document changes under it.
+//! * The mirror's twin masked; the shapes in Paint as in Sculpt.
+
+use super::sketch_cut_tests::{
+    JUDGE_MARGIN_PX, any_open_line, c_drawn, dense, distance_to_edges, down_the_ball_at,
+    facing_point_at, pixels, v,
+};
+use super::test_support::*;
+use super::*;
+use crate::message::{SketchMessage, Workspace};
+use crate::sketch::Shape;
+use glam::IVec3;
+use iced::Vector;
+use proptest::prelude::*;
+
+/// The mask taken up in a new document, its view as it opens, with `shape`
+/// chosen on its strip (`None` for Brush).
+fn mask_armed(shape: Option<Shape>) -> Hani {
+    let mut app = app();
+    update(&mut app, Message::ToolChanged(Tool::Mask));
+    assert_eq!(app.tool, Tool::Mask, "the mask was not taken up");
+    update(&mut app, Message::Sketch(SketchMessage::MaskShape(shape)));
+    assert_eq!(app.sketch.settings.mask_shape, shape, "the shape was not chosen");
+    app
+}
+
+/// As [`mask_armed`], looking straight down -Z at the ball.
+fn mask_straight_on(shape: Option<Shape>) -> Hani {
+    let mut app = mask_armed(shape);
+    app.camera.yaw = 0.0;
+    app.camera.pitch = 0.0;
+    app.publish_camera();
+    app
+}
+
+/// `path` pressed and moved along, the button still down.
+fn drawn(app: &mut Hani, path: &[Vector]) {
+    press(app, path[0]);
+    for at in &path[1..] {
+        app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
+    }
+}
+
+/// `path` drawn and released.
+fn drawn_and_released(app: &mut Hani, path: &[Vector]) {
+    drawn(app, path);
+    release(app);
+}
+
+/// The mask's protection at the world point `at`, as the brush and the
+/// filters read it: 255 masked, 0 free.
+fn protection(app: &Hani, at: Vec3) -> u8 {
+    let cell = (at / app.doc.voxel_size()).round().as_ivec3();
+    app.doc.active_volume().mask().at(cell)
+}
+
+/// Points of the ball's shell, a millimetre or so under its surface on a
+/// grid of a millimetre, and where each is seen: where a mask lies on the
+/// surface, which is what a mask is for. Those not seen are left out.
+fn on_the_shell(app: &Hani) -> Vec<(Vec3, Vec2)> {
+    let size = Vec2::new(SIZE.x, SIZE.y);
+    let reach = MODEL_RADIUS_MM as i32;
+    let mut points = Vec::new();
+    for x in -reach..=reach {
+        for y in -reach..=reach {
+            for z in -reach..=reach {
+                let at = Vec3::new(x as f32, y as f32, z as f32);
+                let depth = MODEL_RADIUS_MM - at.length();
+                if !(0.5..=1.5).contains(&depth) {
+                    continue;
+                }
+                if let Some(pixel) = super::measure::to_pixels(&app.camera, at, size) {
+                    points.push((at, pixel));
+                }
+            }
+        }
+    }
+    points
+}
+
+/// Every byte of the mask over every brick of the body, in order: what two
+/// masks are compared by, bit for bit.
+fn mask_bytes(app: &Hani) -> Vec<u8> {
+    let volume = app.doc.active_volume();
+    let mut coords: Vec<hani_core::BrickCoord> = volume.brick_coords().collect();
+    coords.sort_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
+    let dim = hani_core::BRICK_DIM as i32;
+    let mask = volume.mask();
+    coords
+        .into_iter()
+        .flat_map(|coord| {
+            let origin = coord.origin();
+            (0..dim).flat_map(move |z| {
+                (0..dim).flat_map(move |y| (0..dim).map(move |x| origin + IVec3::new(x, y, z)))
+            })
+        })
+        .map(|cell| mask.at(cell))
+        .collect()
+}
+
+/// A digest of every distance of the body: what says no voxel of it
+/// changed.
+fn field_of(app: &Hani) -> u64 {
+    let volume = app.doc.active_volume();
+    let mut coords: Vec<hani_core::BrickCoord> = volume.brick_coords().collect();
+    coords.sort_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
+    let dim = hani_core::BRICK_DIM as i32;
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for coord in coords {
+        let origin = coord.origin();
+        for z in 0..dim {
+            for y in 0..dim {
+                for x in 0..dim {
+                    let value = volume.sample_voxel(origin + IVec3::new(x, y, z));
+                    for byte in value.to_bits().to_le_bytes() {
+                        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+                    }
+                }
+            }
+        }
+    }
+    hash
+}
+
+/// What the layer shaded just before the release, and what was masked, of
+/// points of the shell further than [`JUDGE_MARGIN_PX`] from every edge of
+/// the region: those shaded that are not masked (`bare`, of `shaded`), and
+/// those not shaded that are (`stray`, of `plain`).
+#[derive(Debug, Default)]
+struct Agreement {
+    bare: usize,
+    shaded: usize,
+    stray: usize,
+    plain: usize,
+}
+
+/// `path` drawn with the mask and released, in `app` as it is: how what was
+/// shaded just before the release agrees with what was masked.
+fn shaded_and_masked(app: Hani, path: &[Vector]) -> (Agreement, Hani) {
+    shaded_and_masked_of(app, path, |_| true)
+}
+
+/// As [`shaded_and_masked`], of the points of the shell `judged` keeps.
+fn shaded_and_masked_of(
+    mut app: Hani,
+    path: &[Vector],
+    judged: impl Fn(Vec3) -> bool,
+) -> (Agreement, Hani) {
+    let mut points = on_the_shell(&app);
+    points.retain(|(at, _)| judged(*at));
+    drawn(&mut app, path);
+    let shown = app.sketch_drawing().expect("nothing was drawn during the drag");
+    release(&mut app);
+    let mut agreement = Agreement::default();
+    for (at, pixel) in &points {
+        if distance_to_edges(&shown.region, *pixel) <= JUDGE_MARGIN_PX {
+            continue;
+        }
+        let masked = protection(&app, *at);
+        if shown.shades(*pixel) {
+            agreement.shaded += 1;
+            agreement.bare += usize::from(masked < 255);
+        } else {
+            agreement.plain += 1;
+            agreement.stray += usize::from(masked > 0);
+        }
+    }
+    (agreement, app)
+}
+
+// --- shaded is masked -----------------------------------------------------
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
+
+    /// **What is shaded is what is masked, for any open line**, the lines
+    /// the cut's property test draws, drawn Freehand with the mask, with
+    /// Flip on or off. A point of the shell further than 8 px from every
+    /// edge of the region is masked outright if it is shaded and is free if
+    /// it is not.
+    #[test]
+    fn the_shading_is_the_mask_for_any_open_line((case, path) in any_open_line(), flip in any::<bool>()) {
+        let (first, last) = (pixels(&path[..1])[0], pixels(&path[path.len() - 1..])[0]);
+        prop_assume!(first.distance(last) > crate::sketch::CLOSE_REACH_PX + 4.0);
+        let (corner, side) = crate::navcube::corner_rect(Vec2::new(SIZE.x, SIZE.y));
+        let on_cube = first.cmpge(corner).all() && first.cmple(corner + side).all();
+        prop_assume!(!on_cube);
+        let mut app = mask_armed(Some(Shape::Freehand));
+        update(&mut app, Message::Sketch(SketchMessage::MaskFlip(flip)));
+        let field = field_of(&app);
+        let (agreement, app) = shaded_and_masked(app, &path);
+        prop_assert_eq!(agreement.bare, 0, "{} flip {}: shaded and not masked: {:?} ({})", case, flip, agreement, app.status);
+        prop_assert_eq!(agreement.stray, 0, "{} flip {}: masked and not shaded: {:?} ({})", case, flip, agreement, app.status);
+        prop_assert_eq!(field_of(&app), field, "{}: the mask changed the body", case);
+    }
+}
+
+/// A ring of 120 px round the middle of the view, closed.
+fn ring_round_the_middle() -> Vec<Vector> {
+    let mut ring = c_drawn(Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0), 120.0, 0.0, 0.05);
+    ring.push(ring[0]);
+    ring
+}
+
+/// **A closed shape, through, masks what it shades** on the near half of
+/// the ball, and the far half straight behind it.
+///
+/// Not judged: the far half near the ring's edge. A closed shape is shaded
+/// as a cone from the eye and swept as a prism along the view, the cut's
+/// as the mask's, so behind the anchor the prism is narrower on the screen
+/// than the shading: 768 points of the far shell within the shading of this
+/// ring are not masked. That is ticket 399.
+#[test]
+fn a_closed_shape_through_masks_what_it_shades_on_the_near_half() {
+    let ring = ring_round_the_middle();
+    let mut app = mask_straight_on(Some(Shape::Freehand));
+    update(&mut app, Message::Sketch(SketchMessage::MaskThrough(true)));
+    let (agreement, app) = shaded_and_masked_of(app, &ring, |at| at.z > 0.0);
+    assert!(agreement.shaded > 200 && agreement.plain > 1000, "{agreement:?}");
+    assert_eq!((agreement.bare, agreement.stray), (0, 0), "{agreement:?} ({})", app.status);
+    assert!(app.status.contains("through"), "{}", app.status);
+    assert_eq!(protection(&app, Vec3::new(0.0, 0.0, -29.0)), 255, "the far side behind");
+}
+
+/// **To its depth, a closed shape masks what the cut would take and no
+/// more**: the cut's spur in front of a wall, circled, masks the spur's
+/// face and leaves the back of the wall; with Through, it masks the back of
+/// the wall too. (On the ball alone the depth is behind the ball, which is
+/// through it.)
+#[test]
+fn a_closed_shape_masks_to_the_depth_the_cut_stops_at() {
+    for through in [false, true] {
+        let mut app = mask_straight_on(Some(Shape::Freehand));
+        let toward_camera = (app.camera.eye() - app.camera.target).normalize();
+        {
+            let volume = app.doc.active_volume_mut();
+            *volume = hani_core::Volume::new(volume.voxel_size());
+            volume.seed_sphere(-toward_camera * 34.0, 30.0);
+            super::cut_tests::union_sphere(volume, toward_camera * 6.0, 7.0);
+            volume.mark_everything_dirty();
+        }
+        app.rebuild_everything();
+        update(&mut app, Message::Sketch(SketchMessage::MaskThrough(through)));
+        super::cut_tests::drag_loop(&mut app, &super::cut_tests::loop_around(SIZE.y * 0.06, 20));
+        let (spur, back) = (toward_camera * 12.5, -toward_camera * 63.5);
+        assert_eq!(protection(&app, spur), 255, "through {through}: the spur: {}", app.status);
+        let want = if through { 255 } else { 0 };
+        assert_eq!(
+            protection(&app, back),
+            want,
+            "through {through}: the wall's back: {}",
+            app.status
+        );
+    }
+}
+
+/// **A new document's closed mask goes right through**, with nothing on the
+/// bar touched but the shape, as the cut does: on the ball the document
+/// opens with, the far side behind the ring; over the spur before a wall,
+/// the back of the wall.
+#[test]
+fn a_new_document_s_closed_mask_goes_right_through() {
+    let ring = ring_round_the_middle();
+    let mut app = mask_straight_on(Some(Shape::Freehand));
+    assert!(app.sketch.settings.mask_through, "Through is not on in a new document");
+    drawn_and_released(&mut app, &ring);
+    assert!(app.status.contains("all the way through"), "{}", app.status);
+    assert_eq!(protection(&app, Vec3::new(0.0, 0.0, -29.0)), 255, "the far side behind");
+
+    let mut app = mask_straight_on(Some(Shape::Freehand));
+    let toward_camera = (app.camera.eye() - app.camera.target).normalize();
+    {
+        let volume = app.doc.active_volume_mut();
+        *volume = hani_core::Volume::new(volume.voxel_size());
+        volume.seed_sphere(-toward_camera * 34.0, 30.0);
+        super::cut_tests::union_sphere(volume, toward_camera * 6.0, 7.0);
+        volume.mark_everything_dirty();
+    }
+    app.rebuild_everything();
+    super::cut_tests::drag_loop(&mut app, &super::cut_tests::loop_around(SIZE.y * 0.06, 20));
+    assert_eq!(protection(&app, -toward_camera * 63.5), 255, "the wall's back: {}", app.status);
+}
+
+// --- Brush is the mask as it was ------------------------------------------
+
+/// A mask brush stroke across the middle of the ball, as a hand moves it.
+fn brush_stroke() -> Vec<Vector> {
+    dense(&[v(250.0, 280.0), v(400.0, 320.0), v(550.0, 290.0)])
+}
+
+/// **Brush is the mask as it always was**: the same pointer events, with
+/// nothing held, with Ctrl and with Shift, lay the same bytes, the same
+/// status and the same undo entries whether the strip was never touched or
+/// a shape was chosen and then Brush again.
+#[test]
+fn brush_lays_the_same_bytes_as_a_mask_that_never_had_a_shape() {
+    for (control, shift) in [(false, false), (true, false), (false, true)] {
+        let run = |touched: bool| {
+            let mut app = mask_armed(None);
+            if touched {
+                update(&mut app, Message::Sketch(SketchMessage::MaskShape(Some(Shape::Curve))));
+                update(&mut app, Message::Sketch(SketchMessage::MaskShape(None)));
+            }
+            // Something to erase and to soften.
+            drawn_and_released(&mut app, &brush_stroke());
+            app.control = control;
+            app.shift = shift;
+            drawn_and_released(&mut app, &dense(&[v(400.0, 200.0), v(400.0, 400.0)]));
+            assert!(app.sketch_drawing().is_none(), "Brush drew a sketch");
+            (mask_bytes(&app), app.status.clone(), app.history.stats().undo_entries)
+        };
+        let (never, touched) = (run(false), run(true));
+        assert!(never.0.iter().any(|byte| *byte > 0), "the brush masked nothing");
+        assert_eq!(never.1, touched.1, "ctrl {control} shift {shift}: the status differs");
+        assert_eq!(never.2, touched.2, "ctrl {control} shift {shift}: the undo entries differ");
+        assert!(never.0 == touched.0, "ctrl {control} shift {shift}: the bytes differ");
+    }
+}
+
+// --- add, erase and soften ------------------------------------------------
+
+/// The facing points of the ball either side of x = 0, at 10 mm.
+fn right_and_left(app: &Hani) -> (u8, u8) {
+    (protection(app, facing_point_at(app, 10.0)), protection(app, facing_point_at(app, -10.0)))
+}
+
+/// **Add and Erase across an open line's edge**: a line down the middle
+/// masks the side it takes and leaves the other; the same with Ctrl, over
+/// Mask All, frees the side it takes and leaves the other masked.
+#[test]
+fn an_open_line_adds_and_with_ctrl_erases_its_side() {
+    let mut app = mask_straight_on(Some(Shape::Line));
+    let line = down_the_ball_at(&app, 0.0);
+    drawn_and_released(&mut app, &line);
+    assert_eq!(right_and_left(&app), (255, 0), "{}", app.status);
+    assert!(app.status.starts_with("masked"), "{}", app.status);
+
+    let mut app = mask_straight_on(Some(Shape::Line));
+    update(&mut app, Message::MaskAllApplied);
+    assert_eq!(right_and_left(&app), (255, 255), "Mask All");
+    app.control = true;
+    drawn_and_released(&mut app, &line);
+    assert_eq!(right_and_left(&app), (0, 255), "{}", app.status);
+    assert!(app.status.starts_with("unmasked"), "{}", app.status);
+}
+
+/// **Add and Erase across a closed shape's edge**: the inside masked and the
+/// outside left; with Ctrl over Mask All, the inside freed.
+#[test]
+fn a_closed_shape_adds_and_with_ctrl_erases_its_inside() {
+    let ring = ring_round_the_middle();
+    let (inside, outside) = (Vec3::new(0.0, 0.0, 29.0), Vec3::new(0.0, 28.0, 8.0));
+    let mut app = mask_straight_on(Some(Shape::Freehand));
+    drawn_and_released(&mut app, &ring);
+    assert_eq!((protection(&app, inside), protection(&app, outside)), (255, 0), "{}", app.status);
+
+    let mut app = mask_straight_on(Some(Shape::Freehand));
+    update(&mut app, Message::MaskAllApplied);
+    app.control = true;
+    drawn_and_released(&mut app, &ring);
+    assert_eq!((protection(&app, inside), protection(&app, outside)), (0, 255), "{}", app.status);
+}
+
+/// **Nothing to do is no undo entry**: Ctrl where nothing was masked, and a
+/// plain apply over Mask All, change no byte, leave the document saved, and
+/// say why.
+#[test]
+fn erasing_nothing_and_adding_to_a_full_mask_change_nothing() {
+    let mut app = mask_straight_on(Some(Shape::Line));
+    let line = down_the_ball_at(&app, 0.0);
+    app.control = true;
+    drawn_and_released(&mut app, &line);
+    assert!(app.doc.active_volume().mask().is_free(), "{}", app.status);
+    assert!(!app.unsaved, "erasing nothing left the document unsaved");
+    assert_eq!(app.history.stats().undo_entries, 0);
+    assert!(app.status.starts_with("nothing to unmask"), "{}", app.status);
+
+    let mut app = mask_straight_on(Some(Shape::Line));
+    update(&mut app, Message::MaskAllApplied);
+    let (bytes, entries) = (mask_bytes(&app), app.history.stats().undo_entries);
+    drawn_and_released(&mut app, &line);
+    assert!(mask_bytes(&app) == bytes, "adding to a full mask changed it");
+    assert_eq!(app.history.stats().undo_entries, entries);
+    assert!(app.status.starts_with("already masked"), "{}", app.status);
+}
+
+/// The mask across x = 0 on the facing surface, a millimetre every way of
+/// the edge in quarters.
+fn the_edge(app: &Hani) -> Vec<u8> {
+    (-8..=8).map(|step| protection(app, facing_point_at(app, step as f32 * 0.25))).collect()
+}
+
+/// **Shift softens across the edge**, for an open line and a closed shape:
+/// a mask with its edge at x = 0, softened by a region that covers the edge,
+/// is blurred there and left as it was outside the region.
+#[test]
+fn shift_softens_the_edge_inside_the_region_and_nothing_outside() {
+    for closed in [false, true] {
+        let mut app = mask_straight_on(Some(Shape::Freehand));
+        let line = down_the_ball_at(&app, 0.0);
+        drawn_and_released(&mut app, &line);
+        let (edge, far) = (the_edge(&app), protection(&app, facing_point_at(&app, 20.0)));
+        assert_eq!(far, 255, "the fixture: the right was not masked");
+        let entries = app.history.stats().undo_entries;
+        let field = field_of(&app);
+        let soften = if closed {
+            let size = Vec2::new(SIZE.x, SIZE.y);
+            let seen = super::measure::to_pixels(&app.camera, facing_point_at(&app, 0.0), size)
+                .expect("off the view");
+            let mut ring = c_drawn(seen, 40.0, 0.0, 0.05);
+            ring.push(ring[0]);
+            ring
+        } else {
+            down_the_ball_at(&app, -5.0)
+        };
+        app.shift = true;
+        drawn_and_released(&mut app, &soften);
+        let softened = the_edge(&app);
+        assert_ne!(softened, edge, "closed {closed}: the edge was not softened ({})", app.status);
+        assert!(app.status.starts_with("softened"), "{}", app.status);
+        assert_eq!(app.history.stats().undo_entries, entries + 1);
+        assert_eq!(field_of(&app), field, "softening changed the body");
+        assert_eq!(protection(&app, facing_point_at(&app, 20.0)), 255, "softened far off");
+        assert_eq!(protection(&app, facing_point_at(&app, -20.0)), 0, "softened far off");
+    }
+}
+
+/// **The mask's Line is not stepped by Shift**, where the cut's is: with the
+/// mask in hand Shift softens, and a Line drawn a few degrees off level is
+/// drawn as it was drawn.
+#[test]
+fn shift_does_not_step_the_mask_s_line() {
+    let mut app = mask_straight_on(Some(Shape::Line));
+    press(&mut app, Vector::new(80.0, 300.0));
+    app.shift = true;
+    app.on_pointer(PointerEvent::Moved { position: Vector::new(720.0, 330.0), size: SIZE });
+    let line = app.sketch_drawing().expect("a line drawn").line;
+    let (first, last) = (line[0], line[line.len() - 1]);
+    assert!((last.y - first.y - 30.0).abs() < 1.0e-3, "Shift stepped it: {first} to {last}");
+}
+
+// --- undo -----------------------------------------------------------------
+
+/// **One apply is one undo entry**, of the mask alone: undo puts every byte
+/// back, redo lays it again, and no voxel of the body changes.
+#[test]
+fn an_apply_is_one_undo_entry_and_changes_no_voxel() {
+    for (case, shape, path) in
+        [("line", Shape::Line, None), ("ring", Shape::Freehand, Some(ring_round_the_middle()))]
+    {
+        let mut app = mask_straight_on(Some(shape));
+        let path = path.unwrap_or_else(|| down_the_ball_at(&app, 0.0));
+        let (before, field) = (mask_bytes(&app), field_of(&app));
+        let entries = app.history.stats().undo_entries;
+        drawn_and_released(&mut app, &path);
+        let after = mask_bytes(&app);
+        assert!(after != before, "{case}: nothing was masked: {}", app.status);
+        assert!(app.unsaved, "{case}: the mask left the document saved");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "{case}");
+        assert_eq!(field_of(&app), field, "{case}: the mask changed the body");
+        assert_eq!(app.tool, Tool::Mask, "{case}: the mask was put down");
+        update(&mut app, Message::Undo);
+        assert!(mask_bytes(&app) == before, "{case}: undo left a byte");
+        assert_eq!(app.history.stats().undo_entries, entries, "{case}");
+        update(&mut app, Message::Redo);
+        assert!(mask_bytes(&app) == after, "{case}: redo did not lay it again");
+        assert_eq!(field_of(&app), field, "{case}: undo and redo changed the body");
+    }
+}
+
+// --- the mirror -----------------------------------------------------------
+
+/// **The twin is masked**: with the mirror across x on, a line down the
+/// view at x = 15 mm masks x > 15 and its image x < -15, draws its twin, and
+/// leaves the middle free.
+#[test]
+fn the_mirror_s_twin_is_masked() {
+    let mut app = mask_armed(Some(Shape::Freehand));
+    update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
+    let line = down_the_ball_at(&app, 15.0);
+    drawn(&mut app, &line);
+    let shown = app.sketch_drawing().expect("nothing was drawn");
+    assert_eq!(shown.twins.len(), 1, "the twin was not drawn");
+    release(&mut app);
+    assert_eq!(protection(&app, facing_point_at(&app, 22.0)), 255, "{}", app.status);
+    assert_eq!(protection(&app, facing_point_at(&app, -22.0)), 255, "the twin: {}", app.status);
+    assert_eq!(protection(&app, facing_point_at(&app, 0.0)), 0, "the middle: {}", app.status);
+    assert!(app.status.contains("mirror"), "{}", app.status);
+}
+
+// --- the state machine ----------------------------------------------------
+
+/// The mask with `shape` and Edit on, a line drawn down the middle and
+/// left up.
+fn a_line_up_in_edit(shape: Shape) -> Hani {
+    let mut app = mask_straight_on(Some(shape));
+    update(&mut app, Message::Sketch(SketchMessage::MaskEdit(true)));
+    let line = down_the_ball_at(&app, 0.0);
+    drawn_and_released(&mut app, &line);
+    assert!(app.sketch.sketcher.editing(), "the line did not stay up in Edit");
+    assert!(app.doc.active_volume().mask().is_free(), "Edit masked at once");
+    app
+}
+
+/// Whether a sketch is up, or its purpose kept.
+fn sketch_gone(app: &Hani) -> bool {
+    !app.sketch.sketcher.is_up() && app.sketch.purpose.is_none() && app.sketch_drawing().is_none()
+}
+
+/// **With Edit on, the line stays up until it is applied**, the mask stays
+/// in hand after it, and Drop puts it away unmasked.
+#[test]
+fn in_edit_the_line_masks_on_apply_and_drop_masks_nothing() {
+    let mut app = a_line_up_in_edit(Shape::Line);
+    update(&mut app, Message::Sketch(SketchMessage::Apply));
+    assert_eq!(right_and_left(&app), (255, 0), "{}", app.status);
+    assert!(sketch_gone(&app));
+    assert_eq!(app.tool, Tool::Mask);
+
+    let mut app = a_line_up_in_edit(Shape::Line);
+    update(&mut app, Message::Sketch(SketchMessage::Drop));
+    assert!(sketch_gone(&app));
+    assert!(app.doc.active_volume().mask().is_free(), "Drop masked");
+    assert!(app.status.contains("cancelled the mask"), "{}", app.status);
+}
+
+/// **The line up is put down, unmasked, whatever changes under it**: the
+/// mask put down, another shape, Brush, the other workspace, a new
+/// document. After Brush, a press paints with the brush.
+#[test]
+fn a_line_up_is_put_down_when_the_tool_strip_workspace_or_document_changes() {
+    let changes: [(&str, Message); 5] = [
+        ("tool", Message::ToolChanged(Tool::Sculpt)),
+        ("shape", Message::Sketch(SketchMessage::MaskShape(Some(Shape::Freehand)))),
+        ("brush", Message::Sketch(SketchMessage::MaskShape(None))),
+        ("workspace", Message::WorkspaceChosen(Workspace::Paint)),
+        ("document", Message::NewSculpt),
+    ];
+    for (case, change) in changes {
+        let mut app = a_line_up_in_edit(Shape::Line);
+        update(&mut app, change);
+        assert!(sketch_gone(&app), "{case}: the line stayed up");
+        assert!(app.doc.active_volume().mask().is_free(), "{case}: masked as it went");
+        update(&mut app, Message::Sketch(SketchMessage::Apply));
+        assert!(app.doc.active_volume().mask().is_free(), "{case}: Apply masked after");
+    }
+    // The workspace again, with the mask in hand in Paint as well, so that
+    // the tool does not change on the way and drop the line itself.
+    let mut app = a_line_up_in_edit(Shape::Line);
+    update(&mut app, Message::Sketch(SketchMessage::Drop));
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::ToolChanged(Tool::Mask));
+    update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+    assert_eq!(app.tool, Tool::Mask, "Sculpt did not find the mask it was left with");
+    let line = down_the_ball_at(&app, 0.0);
+    drawn_and_released(&mut app, &line);
+    assert!(!sketch_gone(&app), "the line is not up in Edit");
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    assert_eq!(app.tool, Tool::Mask, "Paint did not find the mask it was left with");
+    assert!(sketch_gone(&app), "workspace, the mask still in hand: the line stayed up");
+    update(&mut app, Message::Sketch(SketchMessage::Apply));
+    assert!(app.doc.active_volume().mask().is_free(), "Apply masked in the other workspace");
+
+    let mut app = a_line_up_in_edit(Shape::Freehand);
+    update(&mut app, Message::Sketch(SketchMessage::MaskShape(None)));
+    press(&mut app, Vector::new(400.0, 300.0));
+    assert!(
+        app.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Masking)),
+        "after Brush, a press did not paint with the brush"
+    );
+}
+
+/// **The shapes in Paint as in Sculpt**: the mask taken up in Paint draws
+/// its shape and masks what it takes.
+#[test]
+fn the_mask_s_shapes_work_in_paint() {
+    let mut app = app();
+    app.camera.yaw = 0.0;
+    app.camera.pitch = 0.0;
+    app.publish_camera();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
+    update(&mut app, Message::ToolChanged(Tool::Mask));
+    assert_eq!(app.tool, Tool::Mask, "the mask was not taken up in Paint");
+    update(&mut app, Message::Sketch(SketchMessage::MaskShape(Some(Shape::Line))));
+    let line = down_the_ball_at(&app, 0.0);
+    drawn_and_released(&mut app, &line);
+    assert_eq!(right_and_left(&app), (255, 0), "{}", app.status);
+}
+
+/// **Flip is not kept, and Through is greyed for a Line and with Flip**, as
+/// the cut's are.
+#[test]
+fn the_mask_s_flip_is_not_kept_and_through_greys_as_the_cut_s() {
+    let mut app = mask_armed(Some(Shape::Line));
+    assert!(!app.mask_through_is_live(), "Through is live for a Line");
+    update(&mut app, Message::Sketch(SketchMessage::MaskShape(Some(Shape::Freehand))));
+    assert!(app.mask_through_is_live(), "Through is greyed for Freehand");
+    update(&mut app, Message::Sketch(SketchMessage::MaskFlip(true)));
+    assert!(!app.mask_through_is_live(), "Through is live with Flip on");
+    update(&mut app, Message::ToolChanged(Tool::Sculpt));
+    update(&mut app, Message::ToolChanged(Tool::Mask));
+    assert!(!app.sketch.mask_flip, "Flip outlived the mask");
+}
+
+// --- kept -----------------------------------------------------------------
+
+/// **The mask's settings are kept and read back**, nonsense reads as the
+/// default, and the cut's are untouched by the mask's controls.
+#[test]
+fn the_mask_s_settings_are_kept_beside_the_cut_s() {
+    use super::sketching::SketchSettings;
+    let default = SketchSettings::default();
+    for text in ["mask_shape = spiral\nmask_edit = maybe\nmask_through = 2\n", "mask_shape =\n"] {
+        assert_eq!(SketchSettings::from_setting(text), default, "{text:?}");
+    }
+    let read = SketchSettings::from_setting("mask_shape = curve\nmask_shape = brush\n");
+    assert_eq!(read.mask_shape, None, "brush did not read as Brush");
+    for shape in std::iter::once(None).chain(Shape::ALL.map(Some)) {
+        for bits in 0..4_u8 {
+            let settings = SketchSettings {
+                mask_shape: shape,
+                mask_edit: bits & 1 != 0,
+                mask_through: bits & 2 != 0,
+                ..default
+            };
+            assert_eq!(SketchSettings::from_setting(&settings.setting()), settings);
+        }
+    }
+
+    let mut app = mask_armed(Some(Shape::Polyline));
+    let cut = app.sketch.settings;
+    update(&mut app, Message::Sketch(SketchMessage::MaskEdit(true)));
+    // Off, since it is on by default: a change, for the cut's to be
+    // compared across.
+    update(&mut app, Message::Sketch(SketchMessage::MaskThrough(false)));
+    update(&mut app, Message::Sketch(SketchMessage::MaskFlip(true)));
+    let now = app.sketch.settings;
+    assert_eq!(
+        (now.cut_shape, now.cut_edit, now.cut_through, now.part_edit),
+        (cut.cut_shape, cut.cut_edit, cut.cut_through, cut.part_edit),
+        "the mask's controls changed the cut's settings"
+    );
+    assert!(!app.sketch.flip, "the mask's Flip flipped the cut");
+    assert_eq!(
+        (now.mask_shape, now.mask_edit, now.mask_through),
+        (Some(Shape::Polyline), true, false)
+    );
+}
+
+// --- the bar --------------------------------------------------------------
+
+/// What the tips `draw` makes say, in the order made.
+fn tips_of<T>(draw: impl FnOnce() -> T) -> Vec<String> {
+    crate::ui::DRAWN_TIPS.with(|tips| tips.borrow_mut().clear());
+    drop(draw());
+    crate::ui::DRAWN_TIPS.with(|tips| tips.take())
+}
+
+/// **The mask's bar**: Brush and the four shapes on its strip, each with a
+/// tip; with a shape, Edit, Flip and Through; with Brush, none of them.
+#[test]
+fn the_mask_s_bar_has_its_strip_and_with_a_shape_edit_flip_and_through() {
+    let app = mask_armed(None);
+    let tips = tips_of(|| app.sketch_bar());
+    assert_eq!(tips.len(), 1 + Shape::ALL.len(), "the strip alone with Brush: {tips:?}");
+    let app = mask_armed(Some(Shape::Curve));
+    let tips = tips_of(|| app.sketch_bar());
+    assert_eq!(tips.len(), 1 + Shape::ALL.len() + 3, "Edit, Flip and Through: {tips:?}");
+    assert!(tips.iter().all(|tip| !tip.is_empty()));
+}
+
+/// **With a shape the brush's numbers are greyed and no ring is drawn**:
+/// a shape masks what it takes, so its radius, strength and falloff would
+/// promise what it does not do. With Brush they are live and the ring is
+/// back under the pointer.
+#[test]
+fn with_a_shape_the_brush_s_numbers_are_greyed_and_no_ring_is_drawn() {
+    let middle = Vector::new(SIZE.x * 0.5, SIZE.y * 0.5);
+    for (shape, live) in [(Some(Shape::Freehand), false), (None, true)] {
+        let mut app = mask_armed(shape);
+        app.on_pointer(PointerEvent::Moved { position: middle, size: SIZE });
+        assert_eq!(app.hover.is_some(), live, "the ring under the pointer with {shape:?}");
+        assert_eq!(!app.weight_greyed(), live, "strength and falloff with {shape:?}");
+        let tips = tips_of(|| app.radius_number(false));
+        let says_no_brush = tips.iter().any(|tip| tip.contains("no radius"));
+        assert_eq!(says_no_brush, !live, "the radius's tip with {shape:?}: {tips:?}");
+    }
+}
+
+// --- the cost -------------------------------------------------------------
+
+/// What a mask drawn with a shape costs at its release, in a new document
+/// seen as it opens: the best of three, in milliseconds. A Line across the
+/// middle of the ball, a bowed Freehand line, and a Freehand loop 100 px
+/// round its middle, to its depth and through, each added, and the loop
+/// softened over a mask already laid. Not a claim: run by hand,
+/// `cargo test --release -p hani-app -- --ignored what_a_sketched_mask_costs --nocapture`.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn what_a_sketched_mask_costs() {
+    use super::sketch_cut_tests::bowed_drag;
+    let middle = Vector::new(SIZE.x / 2.0, SIZE.y / 2.0);
+    let round: Vec<Vector> = (0..=64)
+        .map(|step| {
+            let angle = std::f32::consts::TAU * step as f32 / 64.0;
+            middle + Vector::new(angle.cos(), angle.sin()) * 100.0
+        })
+        .collect();
+    let cases = [
+        ("line", Shape::Line, false, false, bowed_drag(0.35, 0.6, 0.5, 0.0)),
+        ("bowed", Shape::Freehand, false, false, bowed_drag(0.35, 0.6, 0.5, 45.0)),
+        ("loop, to depth", Shape::Freehand, false, false, round.clone()),
+        ("loop, through", Shape::Freehand, true, false, round.clone()),
+        ("loop, softened", Shape::Freehand, false, true, round),
+    ];
+    for (name, shape, through, soften, path) in cases {
+        let (mut best, mut status) = (f32::INFINITY, String::new());
+        for _ in 0..3 {
+            let mut app = mask_armed(Some(shape));
+            update(&mut app, Message::Sketch(SketchMessage::MaskThrough(through)));
+            if soften {
+                drawn_and_released(&mut app, &bowed_drag(0.2, 0.8, 0.5, 0.0));
+                app.shift = true;
+            }
+            drawn(&mut app, &path);
+            let started = web_time::Instant::now();
+            release(&mut app);
+            best = best.min(started.elapsed().as_secs_f32() * 1000.0);
+            status = app.status.clone();
+        }
+        eprintln!("{name}: {best:.1} ms ({status})");
+    }
+}

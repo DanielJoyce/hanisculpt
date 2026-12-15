@@ -66,9 +66,9 @@ const CAP_GRID: usize = 8;
 /// success.
 const LEAST_AREA_VOXELS: f32 = 4.0;
 
-/// How deep a cut went, for its status line.
+/// How deep a cut went, or a mask, for its status line.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Depth {
+pub(super) enum Depth {
     /// No cap: through everything behind.
     Through,
     /// Stopped behind what it enclosed, this many millimetres from the
@@ -76,6 +76,17 @@ enum Depth {
     Deep(f32),
     /// No cap, and why.
     Note(&'static str),
+}
+
+impl Depth {
+    /// The end of a status line that says how deep.
+    pub(super) fn words(self) -> String {
+        match self {
+            Depth::Through => ", all the way through".to_string(),
+            Depth::Deep(deep) => format!(", {deep:.0} mm deep"),
+            Depth::Note(note) => format!(", {note}"),
+        }
+    }
 }
 
 /// Why a sketch made no cutter.
@@ -480,7 +491,8 @@ impl Hani {
             .collect()
     }
 
-    /// A sketch applied: the cut, the mask under Ctrl, or Part's parting.
+    /// A sketch applied: the cut, the mask under Ctrl, Part's parting, or
+    /// the mask's own shape (`app/sketch_mask.rs`).
     ///
     /// **It cuts every body the user can SEE**, which is [`Document::clip`]'s
     /// whole job: solo narrows the set, a hidden body the line passes over is
@@ -491,14 +503,15 @@ impl Hani {
     /// entirely produces the same zero as a cut that missed, so the zero case
     /// below tells the two apart and names the body.
     ///
-    /// `what` is what the press began, Part's Line or the cut, carried in the
-    /// drag (`part_tool::CutDrag`) and not read from the tool now.
+    /// `what` is what the press began, Part's Line, the cut or the mask,
+    /// carried in the drag (`part_tool::CutDrag`) and not read from the tool
+    /// now.
     pub(super) fn apply_sketch(&mut self, sketch: Sketch, what: CutDrag) {
         let line = sketch.line();
         let parts = what == CutDrag::Line;
         let verb = if parts {
             "part"
-        } else if self.control {
+        } else if what == CutDrag::Mask || self.control {
             "mask"
         } else {
             "cut"
@@ -535,8 +548,12 @@ impl Hani {
             return;
         }
 
-        let flip = self.sketch.flip;
-        let through = self.sketch.settings.cut_through;
+        let flip = self.sketch_flip(what);
+        let through = if what == CutDrag::Mask {
+            self.sketch.settings.mask_through
+        } else {
+            self.sketch.settings.cut_through
+        };
         let name = sketch.shape.name();
         let built = if sketch.shape == Shape::Line {
             self.line_plane(first, last, flip)
@@ -580,6 +597,14 @@ impl Hani {
         let mut cutters = vec![cutter];
         cutters.extend(twins);
 
+        // **The mask's own shape lays its region on the mask**, added or
+        // taken away, and the mask stays in hand. See `app/sketch_mask.rs`.
+        if what == CutDrag::Mask {
+            self.mask_sketch_applied(&cutters, region.as_deref(), depth, &mirrored, name);
+            self.refresh_overlay();
+            return;
+        }
+
         // **Ctrl turns the cut into a selection**: the same region, writing
         // protection instead of removing material. Read at the apply, where
         // the region exists.
@@ -601,11 +626,7 @@ impl Hani {
             self.unsaved = true;
             let where_ =
                 region.map_or_else(|| " along the Line".to_string(), |region| format!(" {region}"));
-            let how_deep = match depth {
-                Depth::Through => ", all the way through".to_string(),
-                Depth::Deep(deep) => format!(", {deep:.0} mm deep"),
-                Depth::Note(note) => format!(", {note}"),
-            };
+            let how_deep = depth.words();
             let body_count = if outcome.bodies_cut.len() > 1 {
                 format!(" across {} bodies", outcome.bodies_cut.len())
             } else {

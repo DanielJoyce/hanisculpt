@@ -737,6 +737,14 @@ pub enum SketchMessage {
     Through(bool),
     /// Part's Edit.
     PartEdit(bool),
+    /// The mask's shape, on its strip: `None` is Brush (issue 388).
+    MaskShape(Option<crate::sketch::Shape>),
+    /// The mask's Edit.
+    MaskEdit(bool),
+    /// The mask's Flip: the other side is masked.
+    MaskFlip(bool),
+    /// The mask's Through: a closed sketch masks all the way through.
+    MaskThrough(bool),
     /// The sketch up in Edit applied.
     Apply,
     /// The sketch up dropped.

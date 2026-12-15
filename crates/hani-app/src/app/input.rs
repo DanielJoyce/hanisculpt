@@ -617,7 +617,10 @@ impl Hani {
                 // See `app/sketching.rs`.
                 if self.drag.is_some_and(|drag| {
                     drag.button != button
-                        && matches!(drag.kind, DragKind::Cutting(CutDrag::Carve | CutDrag::Line))
+                        && matches!(
+                            drag.kind,
+                            DragKind::Cutting(CutDrag::Carve | CutDrag::Line | CutDrag::Mask)
+                        )
                 }) {
                     return;
                 }
@@ -658,6 +661,14 @@ impl Hani {
                         // was not looking at. `refresh_hover` puts the ring on
                         // the active body while this tool is live, for the same
                         // reason and so that the two agree.
+                        //
+                        // With a shape chosen on the mask's strip, the drag
+                        // is a point of the sketch instead (issue 388). See
+                        // `app/sketch_mask.rs`.
+                        Tool::Mask if self.sketch.settings.mask_shape.is_some() => {
+                            self.sketch_pressed(position, CutDrag::Mask);
+                            DragKind::Cutting(CutDrag::Mask)
+                        }
                         Tool::Mask => DragKind::Masking,
                         Tool::Sculpt => self.sculpt_press(position),
                         // Nothing in hand, Print's: the left drag moves the

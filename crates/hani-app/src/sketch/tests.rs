@@ -401,7 +401,49 @@ fn a_freehand_corner_applies_what_was_drawn() {
     assert!(worst <= FIT_BOUND_PX, "the applied line strays {worst} px from the path");
 }
 
+/// **What a Freehand drag shows is what its release applies**, a last move
+/// shorter than the path's spacing included: the release adds the pointer
+/// to the path, so the picture must too. Found by the mask's property test
+/// (issue 388): a hook of 2 px at the end of a chord of 60 px turned the
+/// straight line through the ends by a degree at the release, and the cut
+/// and the mask took a sliver the shading had not shown.
+#[test]
+fn a_freehand_drag_shows_the_line_its_release_applies() {
+    let t0 = Instant::now();
+    let mut sketcher = Sketcher::default();
+    let path = [v(100.0, 100.0), v(130.0, 130.0), v(160.0, 160.0), v(161.0, 158.5)];
+    sketcher.press(path[0], t0, Shape::Freehand, false, SLOP);
+    for at in &path[1..] {
+        sketcher.moved(*at, false);
+    }
+    let shown = sketcher.picture().expect("nothing is shown during the drag").sketch;
+    let end = *path.last().unwrap();
+    let applied = applied(sketcher.release(end, t0, false, false, true, SLOP));
+    assert_eq!(shown.line().last(), Some(&end), "the picture does not end at the pointer");
+    assert_eq!(shown, applied, "what was shown is not what was applied");
+}
+
 proptest! {
+    /// **Any Freehand drag shows what its release applies**, steps of any
+    /// length down to a fraction of the path's spacing.
+    #[test]
+    fn any_freehand_drag_shows_what_its_release_applies(
+        steps in prop::collection::vec((-6.0f32..6.0, -6.0f32..6.0), 3..60),
+    ) {
+        let t0 = Instant::now();
+        let mut sketcher = Sketcher::default();
+        let mut at = v(400.0, 300.0);
+        sketcher.press(at, t0, Shape::Freehand, false, SLOP);
+        for (dx, dy) in steps {
+            at += v(dx, dy);
+            sketcher.moved(at, false);
+        }
+        let shown = sketcher.picture().map(|picture| picture.sketch);
+        if let Event::Apply(applied) = sketcher.release(at, t0, false, false, true, SLOP) {
+            prop_assert_eq!(shown, Some(applied));
+        }
+    }
+
     /// Whatever goes in, what comes out has no point on the one before it
     /// and no spike's tip, so the core is never handed a crack of no width.
     #[test]

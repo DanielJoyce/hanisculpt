@@ -54,6 +54,10 @@ pub(super) enum CutDrag {
     Line,
     /// Part's ring: a cut proposed (`app/ring_cut.rs`).
     Ring,
+    /// The mask's shapes: what the line or loop takes is masked, or
+    /// unmasked (`app/sketch_mask.rs`). Begun by the mask with a shape
+    /// chosen on its strip, and never by [`Hani::cut_drag`].
+    Mask,
 }
 
 impl Hani {

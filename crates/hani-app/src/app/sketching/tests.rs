@@ -95,6 +95,20 @@ fn nonsense_in_the_kept_file_is_the_default() {
     assert_eq!(read, SketchSettings { cut_shape: Shape::Curve, ..default });
 }
 
+/// Through is on by default since issue 388; a file that holds it off,
+/// kept before that or by choice, keeps it off.
+#[test]
+fn a_kept_through_off_stays_off() {
+    let default = SketchSettings::default();
+    assert!(default.cut_through && default.mask_through, "{default:?}");
+    let read = SketchSettings::from_setting(
+        "cut_through = false
+mask_through = false
+",
+    );
+    assert_eq!(read, SketchSettings { cut_through: false, mask_through: false, ..default });
+}
+
 #[test]
 fn every_setting_comes_back_as_it_was_kept() {
     for shape in Shape::ALL {
@@ -104,6 +118,7 @@ fn every_setting_comes_back_as_it_was_kept() {
                 cut_edit: bits & 1 != 0,
                 cut_through: bits & 2 != 0,
                 part_edit: bits & 4 != 0,
+                ..SketchSettings::default()
             };
             assert_eq!(SketchSettings::from_setting(&settings.setting()), settings);
         }

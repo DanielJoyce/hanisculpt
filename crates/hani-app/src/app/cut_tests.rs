@@ -409,7 +409,7 @@ fn a_click_with_the_cut_armed_does_nothing() {
 /// fixture ends up as a ball with a pit, and a test that asserts "the spur
 /// went" passes for the wrong reason. A union is `min` of the two distance
 /// fields, which is what this does.
-fn union_sphere(volume: &mut hani_core::Volume, centre: Vec3, radius: f32) {
+pub(super) fn union_sphere(volume: &mut hani_core::Volume, centre: Vec3, radius: f32) {
     let voxel_size = volume.voxel_size();
     let band = hani_core::NARROW_BAND * voxel_size;
     let (lo, hi) =
@@ -421,7 +421,7 @@ fn union_sphere(volume: &mut hani_core::Volume, centre: Vec3, radius: f32) {
 }
 
 /// Drag a closed loop, from a list of viewport positions.
-fn drag_loop(app: &mut Hani, points: &[Vector]) {
+pub(super) fn drag_loop(app: &mut Hani, points: &[Vector]) {
     let first = *points.first().expect("a loop needs points");
     press(app, first);
     for point in points.iter().skip(1) {
@@ -432,7 +432,7 @@ fn drag_loop(app: &mut Hani, points: &[Vector]) {
 }
 
 /// A circle of viewport positions around the middle of the screen.
-fn loop_around(radius: f32, steps: usize) -> Vec<Vector> {
+pub(super) fn loop_around(radius: f32, steps: usize) -> Vec<Vector> {
     let centre = centre_of_viewport();
     (0..steps)
         .map(|step| {
@@ -550,6 +550,9 @@ fn a_lasso_over_a_spur_leaves_the_wall_behind_it_alone() {
     let before = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
 
     take_up_freehand(&mut app);
+    // Through off, set here: it is on by default since issue 388, and this
+    // is the depth a closed cut stops at when it is off.
+    through(&mut app, false);
     drag_loop(&mut app, &loop_around(SIZE.y * 0.06, 20));
     assert!(app.unsaved, "the lasso did not cut: {}", app.status);
 
@@ -595,6 +598,52 @@ fn through_makes_the_same_loop_cut_through() {
         app.doc.active_volume().sample_world(deep) > 0.0,
         "Through did not cut through: {}",
         app.status
+    );
+}
+
+/// **A new document's closed cut goes right through**, with nothing on the
+/// bar touched but the shape. The maintainer, on 2026-12-14: "A closed
+/// shape should be a "cylinder" that punches through." On the ball the
+/// document opens with, the status says so and the far side is gone; over
+/// the spur before a wall, where Through off would stop short (the test
+/// above), the back of the wall is gone too.
+#[test]
+fn a_new_document_s_closed_cut_goes_right_through() {
+    let mut ball = app();
+    ball.camera.yaw = 0.0;
+    ball.camera.pitch = 0.0;
+    ball.publish_camera();
+    let toward_camera = (ball.camera.eye() - ball.camera.target).normalize();
+    take_up_freehand(&mut ball);
+    assert!(ball.sketch.settings.cut_through, "Through is not on in a new document");
+    drag_loop(&mut ball, &loop_around(SIZE.y * 0.06, 20));
+    assert!(ball.status.contains("all the way through"), "{}", ball.status);
+    let far = -toward_camera * (MODEL_RADIUS_MM - 1.0);
+    assert!(
+        ball.doc.active_volume().sample_world(far) > 0.0,
+        "the far side stayed: {}",
+        ball.status
+    );
+
+    let mut wall = app();
+    wall.camera.yaw = 0.0;
+    wall.camera.pitch = 0.0;
+    wall.publish_camera();
+    {
+        let volume = wall.doc.active_volume_mut();
+        *volume = hani_core::Volume::new(volume.voxel_size());
+        volume.seed_sphere(-toward_camera * 34.0, 30.0);
+        union_sphere(volume, toward_camera * 6.0, 7.0);
+        volume.mark_everything_dirty();
+    }
+    wall.rebuild_everything();
+    take_up_freehand(&mut wall);
+    drag_loop(&mut wall, &loop_around(SIZE.y * 0.06, 20));
+    let deep = -toward_camera * 50.0;
+    assert!(
+        wall.doc.active_volume().sample_world(deep) > 0.0,
+        "the back of the wall stayed: {}",
+        wall.status
     );
 }
 

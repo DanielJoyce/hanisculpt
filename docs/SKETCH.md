@@ -266,8 +266,17 @@ keeps bricks, and replay keeps the pointer.
 
 ### 5.3 The depth of a closed cut
 
-**Through**, a toggle on the bar, kept, greyed while the shape cannot close
-(Line). Off, as today: the cut stops a band behind what the outline encloses
+The maintainer, on 2026-12-14, after K2 landed: "A closed shape should be
+a "cylinder" that punches through. Same with a line ( curved or straight ).
+It should be a "infinite" surface that cuts through." So a closed shape is
+a cylinder along the view, the sweep of 5.1 and not a cone from the eye,
+and it **goes through unless Through is turned off**, for the cut and the
+mask alike (K3's pull request, issue 388). A `sketch.conf` that already
+holds a value keeps it. An open line was already an endless surface
+through the eye.
+
+**Through**, a toggle on the bar, kept, on unless turned off, greyed while
+the shape cannot close (Line). Off: the cut stops a band behind what the outline encloses
 and a band short of what stands behind that, or says there was nothing behind
 to spare. On: all the way through. Shift at the release, which was the only
 way to ask and could not be seen until it was held, goes; Shift is the Line's
@@ -397,8 +406,8 @@ cut), rewritten. Where it went otherwise than written here:
   key, the rail, another workspace or document) is dropped, unless its
   button is still down: the release does what the press began.
 
-Not done: the rectangle and the ellipse; parting along a curve; the mask's
-shapes (K3); a sketch's knots cannot be moved by a key; the twin is a
+Not done: the rectangle and the ellipse; parting along a curve; a
+sketch's knots cannot be moved by a key; the twin is a
 mirror of the drawn cut's surface, right only where the model is symmetric
 across the plane, not broken where the surface jumps in depth, and drawn
 whether or not the model hides it; it was not seen on a
@@ -423,11 +432,54 @@ key.
 
 ### K3. The mask's shapes (issue 388)
 
+**Built**, 2026-12-14.
+
 With the mask in hand the bar's strip is Brush, Line, Polyline, Curve,
 Freehand. Brush is the mask as it is. The others draw a sketch that masks its
 side or its inside through `cutters_mask`, with the mask's own add and erase
 and its feather, Flip, Through and Edit as for the cut. Ctrl with the cut
 goes on working.
+
+As built (`app/sketch_mask.rs`, `volume/mask_region.rs`):
+
+- The mask is a third user of the sketch, `CutDrag::Mask` with
+  `Offer::MASK` (all four shapes, closing), through the same state machine,
+  layer, keys, Edit, twin and region as the cut. `apply_sketch` builds the
+  cutters as it does for the cut and hands them to the mask.
+- The region is `cutters_mask` with the 2 voxel feather Ctrl with the cut
+  has always used, laid onto each drawn body's mask by
+  `Volume::lay_mask_region` as one undo entry of the bricks it changed:
+  **Add** takes the greater, **Erase** takes the region away
+  (`min(p, 255 - r)`), **Soften** blends one pass of the mask card's Blur
+  in by the region. The body's distances are not touched.
+- Keys: the mask's meaning wins where the two meet. Ctrl or Alt, or the
+  pen's eraser, unmasks, and the eraser with Ctrl or Alt adds, as the brush
+  reads them; Shift
+  (or the pen's Smooth) softens. So the mask's Line has no 15 degree steps:
+  Shift cannot be both, and the mask's own meaning was kept. Ctrl with the
+  cut still masks, unchanged.
+- Through and depth are the cut's: a closed shape through, or with
+  Through off to the depth the cut would stop at. Flip, Through and Edit are greyed as the
+  cut's. The shape, Edit and Through are kept in `sketch.conf`
+  (`mask_shape = brush` for Brush); Flip is not.
+- The brush's radius, strength and falloff are greyed while a shape is
+  chosen, and the ring under the pointer is not drawn.
+- Found by the mask's property test, and mended for the cut as well: a
+  Freehand drag's picture ended at the last point kept, at least 2 px
+  apart, while the release added the pointer. A hook of 2 px at the end
+  of a chord of 60 px turned the straight line through the ends by about a
+  degree (arithmetic), so the cut and the mask took a sliver the shading
+  had not shown, 14 points of the ball for the cut and 67 of the shell for
+  the mask on that drag (measured by the tests' judges). The picture now
+  ends at the pointer, as the release does. Entering another
+  workspace drops a sketch up (the mask is in both Sculpt and Paint).
+
+Not done: the feather has no control (it is the cut's 2 voxels); the S and
+U drags still change the brush's size and strength with a shape chosen;
+a closed shape, through, is shaded as a cone from the eye and masked as a
+prism along the view, so on the far side of the model the edge of what is
+masked is inside the edge of what is shaded (ticket 399, the cut's too);
+the twin carries ticket 401's faults; it was not seen on a screen.
 
 ### K4. The revolve's profile (issue 389)
 

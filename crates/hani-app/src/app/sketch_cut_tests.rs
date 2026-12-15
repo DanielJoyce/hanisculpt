@@ -39,7 +39,7 @@ use proptest::prelude::*;
 /// width) along the row `row` (a fraction of its height), whose middle
 /// bows `bow` pixels down the screen (up for a negative `bow`), as a
 /// parabola: it turns gently the whole way, so nothing in it is a corner.
-fn bowed_drag(from: f32, to: f32, row: f32, bow: f32) -> Vec<Vector> {
+pub(super) fn bowed_drag(from: f32, to: f32, row: f32, bow: f32) -> Vec<Vector> {
     let (from, to, y) = (SIZE.x * from, SIZE.x * to, SIZE.y * row);
     let steps = 120;
     (0..=steps)
@@ -78,7 +78,7 @@ impl Hani {
 
 /// Points of the ball the new document opens with, a few millimetres inside
 /// its surface, and where each is on the screen.
-fn inside_the_ball(app: &Hani) -> Vec<(Vec3, Vec2)> {
+pub(super) fn inside_the_ball(app: &Hani) -> Vec<(Vec3, Vec2)> {
     let size = Vec2::new(SIZE.x, SIZE.y);
     let mut points = Vec::new();
     let step = 2.0;
@@ -144,7 +144,7 @@ fn shaded_and_cut(mut app: Hani, path: &[Vector]) -> (SketchDrawing, Agreement, 
 }
 
 /// How far from every edge of the region a point must be to be judged.
-const JUDGE_MARGIN_PX: f32 = 8.0;
+pub(super) const JUDGE_MARGIN_PX: f32 = 8.0;
 
 /// How far a twin point's mirror image may be seen from the cutter's
 /// surface. The surface is found by stepping the volume's samples along
@@ -155,7 +155,7 @@ const TWIN_OFF_CUTTER_PX: f32 = 1.0;
 
 /// How far `pixel` is from the nearest edge of any of `outlines`, each
 /// closed.
-fn distance_to_edges(outlines: &[Vec<Vec2>], pixel: Vec2) -> f32 {
+pub(super) fn distance_to_edges(outlines: &[Vec<Vec2>], pixel: Vec2) -> f32 {
     outlines
         .iter()
         .flat_map(|outline| {
@@ -172,7 +172,7 @@ fn distance_to_edges(outlines: &[Vec<Vec2>], pixel: Vec2) -> f32 {
 
 /// `corners` as the pointer reports a hand drawing straight between them:
 /// a point every 3 px.
-fn dense(corners: &[Vec2]) -> Vec<Vector> {
+pub(super) fn dense(corners: &[Vec2]) -> Vec<Vector> {
     let mut out = vec![corners[0]];
     for pair in corners.windows(2) {
         let steps = (pair[0].distance(pair[1]) / 3.0).ceil().max(1.0) as usize;
@@ -211,7 +211,7 @@ fn hooked(mut path: Vec<Vector>, length: f32, degrees: f32) -> Vec<Vector> {
 
 /// A C round `centre`, from the angle `from` the long way round to `from`
 /// less `gap` radians, which leaves its ends `2 r sin(gap / 2)` apart.
-fn c_drawn(centre: Vec2, radius: f32, from: f32, gap: f32) -> Vec<Vector> {
+pub(super) fn c_drawn(centre: Vec2, radius: f32, from: f32, gap: f32) -> Vec<Vector> {
     let steps = 200;
     (0..=steps)
         .map(|step| {
@@ -283,7 +283,7 @@ fn the_shading_is_the_cut_for_the_reviewers_lines() {
 }
 
 /// An open line of any of the kinds the review drew, anywhere in the view.
-fn any_open_line() -> impl Strategy<Value = (String, Vec<Vector>)> {
+pub(super) fn any_open_line() -> impl Strategy<Value = (String, Vec<Vector>)> {
     use std::f32::consts::TAU;
     let centre = (250.0f32..550.0, 200.0f32..400.0).prop_map(|(x, y)| Vec2::new(x, y));
     let bow = (centre.clone(), 0.0..TAU, 60.0f32..700.0, -150.0f32..150.0).prop_map(
@@ -347,11 +347,11 @@ fn any_open_line() -> impl Strategy<Value = (String, Vec<Vector>)> {
     )
 }
 
-fn v(x: f32, y: f32) -> Vec2 {
+pub(super) fn v(x: f32, y: f32) -> Vec2 {
     Vec2::new(x, y)
 }
 
-fn pixels(path: &[Vector]) -> Vec<Vec2> {
+pub(super) fn pixels(path: &[Vector]) -> Vec<Vec2> {
     path.iter().map(|p| Vec2::new(p.x, p.y)).collect()
 }
 
@@ -510,7 +510,7 @@ fn ends_within_the_closing_reach_close_the_line() {
 }
 
 /// The point of the ball at x = `x` mm that faces the eye most nearly.
-fn facing_point_at(app: &Hani, x: f32) -> Vec3 {
+pub(super) fn facing_point_at(app: &Hani, x: f32) -> Vec3 {
     let axes = app.view_axes().expect("the view has no direction");
     let facing = -Vec3::new(0.0, axes.forward.y, axes.forward.z).normalize();
     Vec3::X * x + facing * (MODEL_RADIUS_MM * MODEL_RADIUS_MM - x * x).sqrt()
@@ -519,7 +519,7 @@ fn facing_point_at(app: &Hani, x: f32) -> Vec3 {
 /// A straight line down the view through where the ball's point at x = `x`
 /// mm is seen, as the pointer reports it: from above the ball to below it,
 /// so that what is shaded is the side of the view x grows towards.
-fn down_the_ball_at(app: &Hani, x: f32) -> Vec<Vector> {
+pub(super) fn down_the_ball_at(app: &Hani, x: f32) -> Vec<Vector> {
     let size = Vec2::new(SIZE.x, SIZE.y);
     let seen = super::measure::to_pixels(&app.camera, facing_point_at(app, x), size)
         .expect("off the view");
