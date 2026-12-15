@@ -39,9 +39,10 @@ pub(super) struct SketchTwin {
 
 impl Hani {
     /// The line's twins through the mirror planes, as [`SketchTwin`]s:
-    /// nothing for Part's Line, which takes nothing, or with no mirror on.
+    /// nothing for Part's Line, which takes nothing, nor for the revolve's
+    /// profile, which makes one body (issue 389), or with no mirror on.
     pub(super) fn sketch_twins(&self, line: &[Vec2], closed: bool) -> Vec<SketchTwin> {
-        if self.sketch.purpose == Some(CutDrag::Line) || line.len() < 2 {
+        if matches!(self.sketch.purpose, Some(CutDrag::Line | CutDrag::Revolve)) || line.len() < 2 {
             return Vec::new();
         }
         let mut flips = [hani_core::Flip::IDENTITY; hani_core::Symmetry::MAX_MIRRORS];

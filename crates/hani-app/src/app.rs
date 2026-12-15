@@ -2804,6 +2804,9 @@ impl Hani {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let before = self.before_a_message(&message);
         let task = self.update_once(message);
+        // The revolve's axis with another tool taken up goes, and its
+        // profile with it. See `app/revolve.rs`.
+        self.revolve_follows_the_tool();
         // A sketch up for a tool no longer in hand goes. See
         // `app/sketching.rs`.
         self.sketch_follows_the_tool();

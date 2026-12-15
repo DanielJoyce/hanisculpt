@@ -276,7 +276,8 @@ Rest the pointer on a button to see what it does.
 
 ### Drawing a line
 
-The cut, the mask's shapes and Part's Line are drawn the same way.
+The cut, the mask's shapes, Part's Line and the revolve's profile are drawn
+the same way.
 
 - **Line**: drag from one end to the other. Hold **Shift** to keep its
   angle to steps of 15 degrees; not with the mask, where Shift softens.
@@ -293,11 +294,47 @@ The cut, the mask's shapes and Part's Line are drawn the same way.
   point onto its neighbour, or press **Backspace** with the pointer on it,
   to take it out. Then **Apply** (or **Enter**) to use the line, or
   **Drop** to put it away. The line stays where it was drawn on the
-  screen: turning or zooming the view changes what it cuts.
+  screen: turning or zooming the view changes what it cuts, or what it
+  spins.
 - **Escape** puts away the line being drawn, and a second Escape puts the
   tool down. Undo leaves a line that is up where it is.
-- The cut's shape, its Edit and its Through, the mask's, and Part's Edit,
-  are kept for the next time. Flip is not.
+- The cut's shape, its Edit and its Through, the mask's, Part's Edit, and
+  the revolve's shape and Edit, are kept for the next time. Flip is not.
+
+### Revolving a line
+
+- *Draw a profile*, in A REVOLVED PROFILE on Transform's Parts tab, puts
+  an upright dashed axis through the middle of the view. Draw a line
+  beside it (see *Drawing a line*, above); its mirror across the axis is
+  drawn faintly. The bar offers the four shapes and **Edit**; Freehand,
+  with Edit on, to begin with.
+- With Edit on, the line stays up to be pulled into shape by its points,
+  and the view may be turned meanwhile. **Revolve** (or **Enter**) spins
+  it round the axis as the view has it then, into a new body; **Drop**
+  (or **Escape**) puts it away. With Edit off, letting go spins it.
+- An **open** line may be drawn either side of the axis or across it: it
+  is folded onto one side and closed to the axis, so a single stroke
+  makes a vase.
+- A **closed** line is spun as it is, with no caps to the axis, into a
+  ring: a loop beside the axis makes a doughnut. A closed line that
+  crosses the axis is refused, and so is one too thin to make a solid.
+- The axis is **sticky**: whatever of the line is drawn within a few
+  pixels of it, on either side, is taken as on it. A loop drawn down the
+  axis and out round one side spins into a solid with no hole down its
+  middle, though the hand wandered a little either side of the axis.
+  Further across than that, a closed line crosses the axis.
+- A Freehand line begun or ended at the axis stays **open**, however near
+  its two ends come: the axis closes it. Draw a ball's outline from the
+  top of the axis round to its foot, and it spins into a ball. Away from
+  the axis, ends let go near each other close the line, as elsewhere.
+- With Edit on, a line refused stays up, with the reason on the status
+  line: drag its points to mend it and press **Revolve** again. With Edit
+  off it goes.
+- The new body is one undo. Escape puts away the line, and a second
+  Escape the axis. Taking up another tool, or leaving Transform, puts the
+  axis away, and so does taking up measuring; putting the axis up puts
+  away another tool's line, which the status line says. Starting or
+  opening a document drops the line and leaves the axis up.
 
 ## Bodies
 

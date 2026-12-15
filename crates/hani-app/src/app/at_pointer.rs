@@ -307,8 +307,9 @@ impl Hani {
     /// Whether the pointer is in the middle of something a card would take it
     /// from: a button held down on the view (a stroke, a drag of the gizmo, an
     /// orbit, a pan), a size or a strength being dragged with S or U, a cut
-    /// being drawn, a Revolve profile being drawn (which keeps its own flag
-    /// and sets no `drag`: `revolve_pressed`), or a finger down (a touch
+    /// or a Revolve profile being drawn (both sketches, which set `drag`
+    /// while the button is down and stay up after it in Edit), or a finger
+    /// down (a touch
     /// gesture keeps its own state, `app/touch.rs`, and a one-finger tool
     /// stroke sets `drag` but a waiting finger or two fingers do not).
     ///
@@ -321,7 +322,6 @@ impl Hani {
         self.drag.is_some()
             || self.sizing.is_some()
             || self.sketch.sketcher.is_up()
-            || self.revolve.drawing
             || self.touches.any()
     }
 
@@ -811,10 +811,11 @@ mod tests {
         assert_eq!(status_at(Point::new(300.0, 200.0)), iced::event::Status::Ignored, "beside it");
     }
 
-    /// Not while a Revolve profile is being drawn: it keeps its own flag and
-    /// sets no `drag`, so a card that came up took the pointer and the line
-    /// stalled (found by review, by arming Revolve, pressing in the view and
-    /// pressing Space). Nor with a finger down.
+    /// Not while a Revolve profile is being drawn: it once kept its own flag
+    /// and set no `drag`, so a card that came up took the pointer and the
+    /// line stalled (found by review, by arming Revolve, pressing in the view
+    /// and pressing Space). Since issue 389 it is a sketch. Nor with a finger
+    /// down.
     #[test]
     fn space_is_inert_while_a_revolve_profile_is_drawn_or_a_finger_is_down() {
         let mut app = app();
@@ -825,12 +826,13 @@ mod tests {
             position: Vector::new(300.0, 300.0),
             size: SIZE,
         });
-        assert!(app.revolve.drawing, "the fixture is not drawing a profile");
-        assert!(app.drag.is_none(), "Revolve sets no drag, which was the fault");
+        assert!(app.sketch.sketcher.is_up(), "the fixture is not drawing a profile");
         update(&mut app, space());
         assert!(app.menu.is_none(), "it came up under a Revolve profile");
-        assert!(app.revolve.drawing, "and the line was stalled");
+        assert!(app.sketch.sketcher.is_up(), "and the line was stalled");
+        // A dot: refused at the release, and nothing is left up.
         app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
+        assert!(!app.sketch.sketcher.is_up(), "a dot was kept as a profile");
         update(&mut app, space());
         assert!(app.menu.is_some(), "it did not come up once the line was done");
 

@@ -58,6 +58,10 @@ pub(super) enum CutDrag {
     /// unmasked (`app/sketch_mask.rs`). Begun by the mask with a shape
     /// chosen on its strip, and never by [`Hani::cut_drag`].
     Mask,
+    /// The revolve's profile: spun round the axis into a body
+    /// (`app/revolve.rs`). Begun while the revolve is armed, and never by
+    /// [`Hani::cut_drag`].
+    Revolve,
 }
 
 impl Hani {

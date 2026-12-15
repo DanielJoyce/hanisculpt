@@ -541,8 +541,8 @@ impl Hani {
                 if self.explode_pressed(button, position) {
                     return;
                 }
-                // A press with the revolve's axis up draws its line. See
-                // `app/revolve.rs`.
+                // A press with the revolve's axis up draws its profile, a
+                // sketch. See `app/revolve.rs`.
                 if self.revolve_pressed(button, position) {
                     return;
                 }
@@ -619,7 +619,9 @@ impl Hani {
                     drag.button != button
                         && matches!(
                             drag.kind,
-                            DragKind::Cutting(CutDrag::Carve | CutDrag::Line | CutDrag::Mask)
+                            DragKind::Cutting(
+                                CutDrag::Carve | CutDrag::Line | CutDrag::Mask | CutDrag::Revolve
+                            )
                         )
                 }) {
                     return;
@@ -739,12 +741,6 @@ impl Hani {
                 self.refresh_overlay();
             }
             PointerEvent::Released { button } => {
-                // The revolve's line let go: it becomes a body. See
-                // `app/revolve.rs`.
-                if self.revolve_released(button) {
-                    self.refresh_overlay();
-                    return;
-                }
                 // **The one commit path for a row drag**, and it is the global
                 // release rather than the row's own `on_release`: a row only
                 // sees a release while the pointer is still over it, so a drag
@@ -801,10 +797,9 @@ impl Hani {
                 self.cursor = Some(position);
                 // The loose end of a measurement follows the pointer.
                 self.measure_hover(position);
-                // The revolve's line follows the pointer. See `app/revolve.rs`.
-                self.revolve_moved(position);
-                // And the sketch's, button down or up: a Polyline's next
-                // point, a knot held. See `app/sketching.rs`.
+                // The sketch's line, button down or up: a Polyline's next
+                // point, a knot held, the revolve's profile. See
+                // `app/sketching.rs`.
                 self.sketch_moved(position);
 
                 // A held sizing key owns the pointer whether or not a button
