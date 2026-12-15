@@ -25,6 +25,52 @@ const FLOOR_VOXELS: f32 = 2.0;
 /// still a visible speck rather than nothing at all.
 const CEILING_RADII: f32 = 100.0;
 
+/// The field of view a new view opens with, and the one every distance in
+/// this module was first written for: 45 degrees, from the top of the view
+/// to the bottom.
+pub const REFERENCE_FOV_DEGREES: f32 = 45.0;
+
+/// The fields of view that can be chosen, in degrees (issue 416).
+pub const FOV_DEGREES: std::ops::RangeInclusive<f32> = 10.0..=90.0;
+
+/// How the view is projected: what the user sets in the View menu, and the
+/// one thing about the camera that is the application's setting and not the
+/// document's (issue 416).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lens {
+    /// The field of view, from the top of the view to the bottom, in
+    /// radians.
+    pub fov_y: f32,
+}
+
+impl Default for Lens {
+    fn default() -> Self {
+        Self { fov_y: REFERENCE_FOV_DEGREES.to_radians() }
+    }
+}
+
+impl Lens {
+    /// A lens of `degrees`, held to [`FOV_DEGREES`]; the default for what
+    /// is not a number.
+    pub fn of_degrees(degrees: f32) -> Self {
+        if !degrees.is_finite() {
+            return Self::default();
+        }
+        Self { fov_y: degrees.clamp(*FOV_DEGREES.start(), *FOV_DEGREES.end()).to_radians() }
+    }
+
+    /// The field of view in degrees.
+    pub fn degrees(&self) -> f32 {
+        self.fov_y.to_degrees()
+    }
+}
+
+/// The tangent of half the reference field of view: what a distance is
+/// measured against when the field of view is not the reference one.
+fn reference_tan() -> f32 {
+    (REFERENCE_FOV_DEGREES.to_radians() * 0.5).tan()
+}
+
 /// A camera that orbits a target point.
 #[derive(Debug, Clone, Copy)]
 pub struct OrbitCamera {
@@ -44,6 +90,9 @@ pub struct OrbitCamera {
     /// Nothing but the SpaceMouse's twist axis moves this, and it defaults to
     /// zero, so every other feature behaves as though it did not exist.
     pub roll: f32,
+    /// The field of view, from the top of the view to the bottom, in
+    /// radians. Changed through [`OrbitCamera::set_lens`], which keeps what
+    /// is at the target the size it was.
     pub fov_y: f32,
     /// The lattice the model is stored on. Sets how close the camera may get.
     ///
@@ -64,7 +113,7 @@ impl Default for OrbitCamera {
             yaw: 0.6,
             pitch: 0.35,
             roll: 0.0,
-            fov_y: 45f32.to_radians(),
+            fov_y: Lens::default().fov_y,
             voxel_size: 0.25,
             content_radius: 1.0,
         }
@@ -72,14 +121,81 @@ impl Default for OrbitCamera {
 }
 
 impl OrbitCamera {
-    /// Frame a sphere so it fills a comfortable part of the view.
+    /// Frame a sphere so it fills a comfortable part of the view, through
+    /// the reference lens.
     pub fn framing(target: Vec3, radius: f32) -> Self {
-        let mut camera = Self { target, ..Default::default() };
-        // Far enough that the sphere subtends most of the vertical field, with
-        // a little air around it.
+        Self::framing_through(target, radius, Lens::default())
+    }
+
+    /// Frame a sphere so it fills a comfortable part of the view, through
+    /// `lens`.
+    ///
+    /// Far enough that the sphere subtends most of the vertical field, with
+    /// a little air around it: the sine of half the angle and not its
+    /// tangent, so that the near side of the sphere, which a wide angle
+    /// draws larger, still fits.
+    pub fn framing_through(target: Vec3, radius: f32, lens: Lens) -> Self {
+        let mut camera = Self { target, fov_y: lens.fov_y, ..Default::default() };
         camera.distance = radius / (camera.fov_y * 0.5).sin() * 1.15;
         camera.content_radius = radius.max(1.0e-4);
         camera
+    }
+
+    /// How the view is projected.
+    pub fn lens(&self) -> Lens {
+        Lens { fov_y: self.fov_y }
+    }
+
+    /// Look through `lens`, keeping what is at the target the size it was:
+    /// the camera dollies, closer for a wider angle and further for a
+    /// narrower one, by the ratio of the tangents of the half angles.
+    pub fn set_lens(&mut self, lens: Lens) {
+        let (before, after) = ((self.fov_y * 0.5).tan(), (lens.fov_y * 0.5).tan());
+        // The same lens is nothing, not a rounding of the distance.
+        if lens == self.lens()
+            || !(before.is_finite() && after.is_finite() && before > 0.0 && after > 0.0)
+        {
+            return;
+        }
+        // The same height at the target before and after, which is what
+        // keeps its size on the screen.
+        let height = self.half_height();
+        self.fov_y = lens.fov_y;
+        self.distance = height / after;
+    }
+
+    /// This camera through `lens`; see [`Self::set_lens`].
+    pub fn with_lens(mut self, lens: Lens) -> Self {
+        self.set_lens(lens);
+        self
+    }
+
+    /// Half the height of the view at the target, in millimetres: what
+    /// decides how large the target is drawn, and what a change of lens
+    /// keeps.
+    pub fn half_height(&self) -> f32 {
+        self.distance * (self.fov_y * 0.5).tan()
+    }
+
+    /// How much further this lens sits than the reference one for the same
+    /// view of the target: 1 at 45 degrees, exactly.
+    fn lens_scale(&self) -> f32 {
+        let here = (self.fov_y * 0.5).tan();
+        if here.is_finite() && here > 0.0 { reference_tan() / here } else { 1.0 }
+    }
+
+    /// The distance the reference lens would stand at for the view this one
+    /// has of its target: what a project file keeps, so that it opens the
+    /// same size under any field of view. Every file written before the
+    /// field of view could be chosen was written at the reference lens, so
+    /// the number means what it always meant.
+    pub fn reference_distance(&self) -> f32 {
+        self.distance / self.lens_scale()
+    }
+
+    /// The distance for a [`Self::reference_distance`].
+    pub fn distance_for_reference(&self, reference: f32) -> f32 {
+        reference * self.lens_scale()
     }
 
     /// Tell the camera what it is looking at, in the two figures it measures
@@ -98,13 +214,18 @@ impl OrbitCamera {
     }
 
     /// The closest the camera may come to its target.
+    ///
+    /// [`FLOOR_VOXELS`] at the reference lens, and through another as far as
+    /// that lens stands for the same view: the closest view of a detail is
+    /// the same at every field of view.
     pub fn min_distance(&self) -> f32 {
-        (self.voxel_size * FLOOR_VOXELS).max(1.0e-4)
+        (self.voxel_size * FLOOR_VOXELS).max(1.0e-4) * self.lens_scale()
     }
 
-    /// The furthest out it may go.
+    /// The furthest out it may go, followed through the lens as the floor
+    /// is.
     pub fn max_distance(&self) -> f32 {
-        (self.content_radius * CEILING_RADII).max(self.min_distance() * 10.0)
+        (self.content_radius * CEILING_RADII * self.lens_scale()).max(self.min_distance() * 10.0)
     }
 
     /// The near plane, derived rather than stored.
@@ -269,7 +390,7 @@ impl OrbitCamera {
         if viewport_height <= 0.0 {
             return;
         }
-        let world_per_pixel = 2.0 * self.distance * (self.fov_y * 0.5).tan() / viewport_height;
+        let world_per_pixel = 2.0 * self.half_height() / viewport_height;
         self.target += (-self.right() * delta.x + self.up() * delta.y) * world_per_pixel;
     }
 

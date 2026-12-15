@@ -23,6 +23,14 @@ before it, see the
 
 ## Unreleased
 
+### Added: the view's field of view
+
+**Field of view**, in the **View** menu, sets how wide the view looks, from
+10 to 90 degrees; it was always 45. The camera moves in or out to match, so
+what you are looking at keeps its size and only how much the near looms over
+the far changes. The angle is kept between sessions and is not part of a
+project, so a file opens the same size whatever angle it is opened under.
+
 ### Added: a brush stroke laid along a line
 
 In Sculpt and Paint, with a brush in hand, the bar over the view offers

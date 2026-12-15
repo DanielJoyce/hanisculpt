@@ -1270,6 +1270,9 @@ impl Hani {
                 switch("Pictures in the bodies list", self.thumbnails, Message::ThumbnailsToggled),
                 switch("Frame stats", self.stats_open, Message::StatsToggled),
                 separator(),
+                // See `app/view_lens.rs`.
+                container(self.lens_controls()).padding(theme::PAD_MENU_ITEM),
+                separator(),
                 keyed(
                     "Frame the body",
                     "F",

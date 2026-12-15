@@ -111,6 +111,8 @@ mod references;
 mod keeping;
 // How big the interface is drawn: `app/ui_scale.rs`.
 mod ui_scale;
+// The view's lens: `app/view_lens.rs`.
+mod view_lens;
 // How wide the dock is, by its handle: `app/dock_width.rs`.
 mod dock_width;
 // Which way up an insert goes on, and how deep: `app/insert_turn.rs`.
@@ -2216,6 +2218,13 @@ impl Hani {
         app.ui_scale = ui_scale::UiScale::kept();
         // And the dock's width: `app/dock_width.rs`.
         app.dock_width = dock_width::DockWidth::kept();
+        // And the view's lens, the starting ball framed through it:
+        // `app/view_lens.rs`.
+        let lens = view_lens::kept();
+        app.camera.distance =
+            OrbitCamera::framing_through(app.camera.target, MODEL_RADIUS_MM, lens).distance;
+        app.camera.fov_y = lens.fov_y;
+        app.publish_camera();
         // And the sketch's settings: `app/sketching.rs`.
         app.sketch.settings = sketching::SketchSettings::kept();
         // And what the pen's buttons do: `app/pen_buttons.rs`.
@@ -3969,6 +3978,7 @@ impl Hani {
             Message::Reference(message) => return self.reference_changed(message),
             Message::Keep(message) => self.keep_changed(message),
             Message::Scale(message) => self.scale_changed(message),
+            Message::Lens(message) => self.lens_changed(message),
             Message::DockWidth(message) => self.dock_width_changed(message),
             Message::Turn(message) => self.turn_changed(message),
             // See `app/revolve.rs`.

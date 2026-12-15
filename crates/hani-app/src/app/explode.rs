@@ -207,7 +207,7 @@ impl Hani {
             return;
         }
         self.explode.view_before = Some(before);
-        let framed = super::OrbitCamera::framing((low + high) * 0.5, ((high - low) * 0.5).length());
+        let framed = self.framed((low + high) * 0.5, ((high - low) * 0.5).length());
         let distance = framed
             .distance
             .max(before.1)

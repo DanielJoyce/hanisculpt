@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The view's lens: the field of view the user sets (issue 416).
+//!
+//! Asked for by the maintainer on 2026-12-15: "We need a setting for
+//! perspective adjustment, and a toggle to turn it on / off (
+//! perspective/orthographic projection )".
+//!
+//! # A setting of the application, not of the document
+//!
+//! Kept in `view.conf`, as the interface's size and the sketch's settings
+//! are kept: a project file keeps where the camera is and which way it
+//! looks, and nothing of how the view is projected. What it keeps of the
+//! distance is the reference lens's (`OrbitCamera::reference_distance`),
+//! so a file opens the same size at its target under any field of view.
+//!
+//! # A change of angle is a dolly
+//!
+//! The camera moves along its axis by the ratio of the tangents of the half
+//! angles, so what is at the target keeps its size on the screen and only
+//! how much nearer things loom changes (`OrbitCamera::set_lens`).
+
+use iced::Element;
+
+use super::Hani;
+use crate::camera::{FOV_DEGREES, Lens};
+use crate::message::{LensMessage, Message};
+
+/// The setting's file.
+const FILE: &str = "view.conf";
+
+/// The lens as kept, or the default: 45 degrees.
+pub(super) fn kept() -> Lens {
+    if cfg!(test) {
+        return Lens::default();
+    }
+    let text = crate::paths::config_file(FILE).and_then(|path| std::fs::read_to_string(path).ok());
+    from_setting(text.as_deref().unwrap_or(""))
+}
+
+/// Read from the file's text. What is not understood is the default:
+/// nonsense in the file does not stop the application.
+pub(super) fn from_setting(text: &str) -> Lens {
+    let mut lens = Lens::default();
+    for (key, value) in crate::paths::entries(text) {
+        if key == "field_of_view"
+            && let Ok(degrees) = value.parse::<f32>()
+        {
+            lens.fov_y = Lens::of_degrees(degrees).fov_y;
+        }
+    }
+    lens
+}
+
+/// The file's text for `lens`.
+pub(super) fn setting(lens: &Lens) -> String {
+    format!("field_of_view = {}\n", lens.degrees().round())
+}
+
+fn keep(lens: &Lens) -> Result<(), String> {
+    if cfg!(test) || cfg!(target_arch = "wasm32") {
+        return Ok(());
+    }
+    let path = crate::paths::config_file(FILE).ok_or("no settings directory")?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
+    }
+    std::fs::write(path, setting(lens)).map_err(|why| why.to_string())
+}
+
+impl Hani {
+    /// One message of the View menu's lens.
+    pub(super) fn lens_changed(&mut self, message: LensMessage) {
+        match message {
+            LensMessage::FieldOfView(degrees) => {
+                let lens = Lens { fov_y: Lens::of_degrees(degrees).fov_y };
+                if lens == self.camera.lens() {
+                    return;
+                }
+                self.camera.set_lens(lens);
+                self.publish_camera();
+                self.refresh_overlay();
+            }
+            LensMessage::Kept => {
+                if let Err(why) = keep(&self.camera.lens()) {
+                    self.status = format!("the field of view until the application closes: {why}");
+                }
+            }
+        }
+    }
+
+    /// The View menu's lens: the field of view, in degrees.
+    pub(super) fn lens_controls(&self) -> Element<'_, Message> {
+        let degrees = self.camera.lens().degrees();
+        crate::ui::number(
+            &self.drafts,
+            "view.field_of_view",
+            "Field of view",
+            degrees,
+            FOV_DEGREES,
+            |degrees| Message::Lens(LensMessage::FieldOfView(degrees)),
+        )
+        .step(1.0)
+        .on_release(Message::Lens(LensMessage::Kept))
+        .shown(format!("{degrees:.0}\u{b0}"))
+        .tip("How wide the view looks, top to bottom: wider looms more, narrower flattens")
+        .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_support::*;
+    use super::*;
+    use glam::Vec2;
+
+    /// What the file keeps is what is read back; nonsense and what is out
+    /// of range are the default and the nearest end.
+    #[test]
+    fn the_setting_reads_back_and_holds_to_its_range() {
+        for degrees in [10.0_f32, 30.0, 45.0, 72.0, 90.0] {
+            let lens = Lens::of_degrees(degrees);
+            let read = from_setting(&setting(&lens));
+            assert!((read.degrees() - degrees).abs() < 1.0e-3, "{degrees} read as {read:?}");
+        }
+        assert_eq!(from_setting(""), Lens::default());
+        assert_eq!(from_setting("field_of_view = wide\n"), Lens::default());
+        assert!((from_setting("field_of_view = 5\n").degrees() - 10.0).abs() < 1.0e-3);
+        assert!((from_setting("field_of_view = 170\n").degrees() - 90.0).abs() < 1.0e-3);
+        assert_eq!(Lens::of_degrees(f32::NAN), Lens::default());
+    }
+
+    /// The View menu's number sets the field of view, and the camera
+    /// dollies: the target stays where it is and the same size on the
+    /// screen, and a point beside it a millimetre to the right is as many
+    /// pixels from it as before.
+    #[test]
+    fn the_field_of_view_changes_and_the_target_keeps_its_size() {
+        let mut app = app();
+        let size = Vec2::new(SIZE.x, SIZE.y);
+        let across = |app: &Hani| {
+            let at = |point| {
+                let clip =
+                    app.camera.view_projection(size.x / size.y) * glam::Vec3::extend(point, 1.0);
+                Vec2::new(clip.x, clip.y) / clip.w * size * 0.5
+            };
+            at(app.camera.target + app.camera.right() * 10.0) - at(app.camera.target)
+        };
+        let (before, target) = (across(&app), app.camera.target);
+        for degrees in [10.0, 25.0, 60.0, 90.0, 45.0] {
+            update(&mut app, Message::Lens(LensMessage::FieldOfView(degrees)));
+            assert!((app.camera.lens().degrees() - degrees).abs() < 1.0e-3);
+            assert_eq!(app.camera.target, target, "the target moved at {degrees} degrees");
+            let now = across(&app);
+            assert!(
+                (now - before).length() < 1.0e-2,
+                "10 mm at the target was {before} px and is {now} px at {degrees} degrees"
+            );
+        }
+        // Out of range is held to it.
+        update(&mut app, Message::Lens(LensMessage::FieldOfView(200.0)));
+        assert!((app.camera.lens().degrees() - 90.0).abs() < 1.0e-3);
+    }
+
+    /// The closest the camera may come is the same view of a detail at
+    /// every field of view: the height of the view at the target at the
+    /// floor does not change with the angle.
+    #[test]
+    fn the_zoom_floor_and_ceiling_follow_the_angle() {
+        let mut app = app();
+        let reference = (app.camera.min_distance(), app.camera.max_distance());
+        let at_reference = (
+            reference.0 * (app.camera.fov_y * 0.5).tan(),
+            reference.1 * (app.camera.fov_y * 0.5).tan(),
+        );
+        for degrees in [10.0, 30.0, 60.0, 90.0] {
+            update(&mut app, Message::Lens(LensMessage::FieldOfView(degrees)));
+            let tan = (app.camera.fov_y * 0.5).tan();
+            let (floor, ceiling) =
+                (app.camera.min_distance() * tan, app.camera.max_distance() * tan);
+            assert!(
+                (floor - at_reference.0).abs() < at_reference.0 * 1.0e-4,
+                "the floor sees {floor} mm at {degrees} degrees and {} at 45",
+                at_reference.0
+            );
+            assert!(
+                (ceiling - at_reference.1).abs() < at_reference.1 * 1.0e-4,
+                "the ceiling sees {ceiling} mm at {degrees} degrees and {} at 45",
+                at_reference.1
+            );
+        }
+    }
+
+    /// The View menu draws the number, with a tip, and its release keeps
+    /// it.
+    #[test]
+    fn the_view_menu_has_the_field_of_view() {
+        let mut app = app();
+        crate::ui::DRAWN_TIPS.with(|tips| tips.borrow_mut().clear());
+        drop(app.top_menu_panel_in(crate::message::TopMenu::View, false));
+        let tips = crate::ui::DRAWN_TIPS.with(|tips| tips.take());
+        assert!(
+            tips.iter().any(|tip| tip.starts_with("How wide the view looks")),
+            "no field of view in the View menu: {tips:?}"
+        );
+        update(&mut app, Message::Lens(LensMessage::FieldOfView(30.0)));
+        update(&mut app, Message::Lens(LensMessage::Kept));
+        assert!(!app.status.contains("until the application closes"), "{}", app.status);
+    }
+
+    /// A project file keeps the distance the reference lens would stand
+    /// at, so a file saved under one field of view opens the same size at
+    /// its target under another.
+    #[test]
+    fn a_saved_view_opens_the_same_size_under_another_angle() {
+        let mut app = app();
+        update(&mut app, Message::Lens(LensMessage::FieldOfView(20.0)));
+        app.camera.zoom_by(0.6);
+        let (seen, view) = (app.camera.half_height(), app.current_view());
+        update(&mut app, Message::Lens(LensMessage::FieldOfView(80.0)));
+        app.apply_view(&view);
+        let now = app.camera.half_height();
+        assert!(
+            (now - seen).abs() < seen * 1.0e-4,
+            "the view was {seen} mm high at the target and opened {now} mm high"
+        );
+        assert!((app.camera.lens().degrees() - 80.0).abs() < 1.0e-3);
+    }
+}

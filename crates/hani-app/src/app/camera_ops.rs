@@ -10,6 +10,13 @@ use super::*;
 const FLIGHT_MS: f32 = 260.0;
 
 impl Hani {
+    /// A camera framing a sphere through the view's lens as it is set
+    /// (`app/view_lens.rs`): what every fresh view starts from, so that a
+    /// new document, an import or a frame keeps the field of view chosen.
+    pub(super) fn framed(&self, centre: Vec3, radius: f32) -> OrbitCamera {
+        OrbitCamera::framing_through(centre, radius, self.camera.lens())
+    }
+
     pub(super) fn publish_camera(&mut self) {
         // **The one place a camera becomes legal.** Every gesture, every
         // flight, every restore passes through here, so containing the target
@@ -173,7 +180,7 @@ impl Hani {
             (Some((low, high)), Some(radius)) => ((low + high) * 0.5, radius.max(1.0e-3)),
             _ => (Vec3::ZERO, MODEL_RADIUS_MM),
         };
-        let framed = OrbitCamera::framing(centre, radius);
+        let framed = self.framed(centre, radius);
         self.camera.target = framed.target;
         self.refresh_camera_lattice();
         // Clamped, because a body smaller than a couple of voxels frames at a

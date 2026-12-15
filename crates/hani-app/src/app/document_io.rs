@@ -21,7 +21,7 @@ impl Hani {
         // it would let undo splice pieces of the discarded model into this one.
         self.history.clear();
         self.history_stats = self.history.stats();
-        self.camera = OrbitCamera::framing(Vec3::ZERO, MODEL_RADIUS_MM);
+        self.camera = self.framed(Vec3::ZERO, MODEL_RADIUS_MM);
         // `framing` leaves the default lattice behind, and the floor is a
         // number of voxels, so it has to be told the real one.
         self.refresh_camera_lattice();
@@ -160,7 +160,10 @@ impl Hani {
     pub(super) fn current_view(&self) -> hani_core::View {
         hani_core::View {
             camera_target: self.camera.target,
-            camera_distance: self.camera.distance,
+            // The reference lens's distance for this view, so that a file
+            // opens the same size at its target under any field of view
+            // (`app/view_lens.rs`).
+            camera_distance: self.camera.reference_distance(),
             camera_yaw: self.camera.yaw,
             camera_pitch: self.camera.pitch,
             camera_roll: self.camera.roll,
@@ -209,11 +212,11 @@ impl Hani {
             .active_volume()
             .world_bounds()
             .map_or(Vec3::ZERO, |(low, high)| (low + high) * 0.5);
-        let framed = OrbitCamera::framing(centre, radius);
+        let framed = self.framed(centre, radius);
 
         let mut camera = OrbitCamera {
             target: view.camera_target,
-            distance: view.camera_distance,
+            distance: framed.distance_for_reference(view.camera_distance),
             yaw: view.camera_yaw,
             pitch: view.camera_pitch,
             roll: view.camera_roll,
@@ -468,7 +471,7 @@ impl Hani {
     pub(super) fn adopt_import(&mut self, imported: crate::message::Imported) {
         self.doc = Document::from_volume(imported.volume);
         self.document_replaced();
-        self.camera = OrbitCamera::framing(Vec3::ZERO, MODEL_RADIUS_MM);
+        self.camera = self.framed(Vec3::ZERO, MODEL_RADIUS_MM);
         // `framing` leaves the default lattice behind, and the floor is a
         // number of voxels, so it has to be told the real one.
         self.refresh_camera_lattice();

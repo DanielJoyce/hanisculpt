@@ -212,7 +212,7 @@ impl Hani {
         self.doc.mark_everything_dirty();
         self.rebuild_everything();
         let _ = previous_radius;
-        self.camera = OrbitCamera::framing(Vec3::ZERO, self.model_radius.max(1.0e-3));
+        self.camera = self.framed(Vec3::ZERO, self.model_radius.max(1.0e-3));
         // `framing` leaves the default lattice behind, and the floor is a
         // number of voxels, so it has to be told the real one.
         self.refresh_camera_lattice();
