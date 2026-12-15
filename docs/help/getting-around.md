@@ -182,6 +182,28 @@ Rest the pointer on a button to see what it does.
   - The brush's radius, strength and falloff are greyed while a shape is
     chosen. With a mirror on, the mirror's side is masked too.
   - Each use is one step to undo, and the mask stays in hand.
+- **A stroke along a line.** With a brush in hand, in Sculpt or Paint,
+  **Stroke** on the bar over the view offers **Drawn**, **Line**,
+  **Polyline** and **Curve**. Drawn is the brush as always. With one of
+  the others a press draws a line instead (see *Drawing a line*, below),
+  and when it is finished the brush is laid along it as one stroke, the
+  same stroke as dragging the brush along that line would lay: at full
+  pressure, with no lean of the pen and no *Lazy*. Where the line runs
+  off the model nothing is stamped, and the stroke goes on when it comes
+  back, as a drawn one does. A closed line is stroked round and ends
+  where it began.
+  - Held when the line is used: **Shift** smooths; **Ctrl** or **Alt**,
+    or the pen's eraser, carves instead of adding.
+  - **Edit** keeps the line up until **Apply** (or **Enter**); **Drop**
+    (or **Escape**) puts it away with nothing laid. Edit is off to begin
+    with.
+  - Stroke is greyed for a brush that a line means nothing to: Move, a
+    picture pressed once as a stamp (a row of them, with *Along*, is
+    laid along the line), a part being added, and the paint brush's
+    Fill, Decal and Airbrush, or while it picks a colour.
+  - Each use is one step to undo. Choosing Drawn, a brush the strip is
+    greyed for, another tool or another workspace puts a line that is up
+    away. Stroke is Drawn each time the application starts.
 - **Space** brings up the tool's own settings where the pointer is, over the 3D view, as in ZBrush; Space again, Escape or a click elsewhere puts them away. A right click on the 3D view does nothing now: a right drag still turns the view, a right click on the navigation cube opens the cube's own menu, and a right click on a brush in the palette offers the keys to put it on. A button of the pen can be set to open the settings, in Preferences. Space typed in a field is a space. Space does nothing with Shift, Ctrl, Alt or the logo key held, while a stroke, a drag or a cut is under way, or under a card that is asking something; holding it down does not open and shut the settings.
 - A brush changed from the one on the palette says so beside its name.
   *Save* keeps the change in it, *Save as new…* keeps it under a new name,
@@ -276,11 +298,12 @@ Rest the pointer on a button to see what it does.
 
 ### Drawing a line
 
-The cut, the mask's shapes, Part's Line and the revolve's profile are drawn
-the same way.
+The cut, the mask's shapes, Part's Line, the revolve's profile and a
+brush's stroke are drawn the same way.
 
 - **Line**: drag from one end to the other. Hold **Shift** to keep its
-  angle to steps of 15 degrees; not with the mask, where Shift softens.
+  angle to steps of 15 degrees; not with the mask, where Shift softens,
+  nor for a brush's stroke, where Shift smooths.
 - **Polyline**: click for each corner. **Curve**: click for each point,
   and a smooth curve is drawn through them. Either ends open with a
   double click or **Enter**, or closed with a click on its first point.
@@ -298,8 +321,9 @@ the same way.
   spins.
 - **Escape** puts away the line being drawn, and a second Escape puts the
   tool down. Undo leaves a line that is up where it is.
-- The cut's shape, its Edit and its Through, the mask's, Part's Edit, and
-  the revolve's shape and Edit, are kept for the next time. Flip is not.
+- The cut's shape, its Edit and its Through, the mask's, Part's Edit, the
+  revolve's shape and Edit, and a brush's Edit, are kept for the next
+  time. Flip is not, nor a brush's Stroke.
 
 ### Revolving a line
 

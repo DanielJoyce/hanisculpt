@@ -148,8 +148,12 @@ fn the_bar_has_a_tip_for_every_control_and_apply_only_while_a_sketch_is_up() {
     assert!(tips.iter().any(|tip| tip.contains("(Enter)")), "{tips:?}");
     assert!(tips.iter().any(|tip| tip.contains("(Escape)")), "{tips:?}");
 
+    // The sculpt brush's bar is its Stroke strip alone, Drawn and the three
+    // lines, and none of the cut's (issue 390, `app/sketch_stroke.rs`).
     update(&mut app, Message::ToolChanged(Tool::Sculpt));
-    assert!(tips_of(|| app.sketch_bar()).is_empty(), "the sculpt brush drew a sketch's bar");
+    let tips = tips_of(|| app.sketch_bar());
+    assert_eq!(tips.len(), 1 + sketch::STROKE.shapes.len(), "the brush's bar: {tips:?}");
+    assert!(!tips.iter().any(|tip| tip.contains("(Enter)")), "the cut's Apply: {tips:?}");
 }
 
 #[test]

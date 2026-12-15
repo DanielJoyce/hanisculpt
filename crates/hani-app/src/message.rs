@@ -749,6 +749,10 @@ pub enum SketchMessage {
     RevolveShape(crate::sketch::Shape),
     /// The revolve's Edit.
     RevolveEdit(bool),
+    /// The brush's Stroke strip: `None` is Drawn (issue 390).
+    StrokeShape(Option<crate::sketch::Shape>),
+    /// The brush's Edit, beside its Stroke strip.
+    StrokeEdit(bool),
     /// The sketch up in Edit applied.
     Apply,
     /// The sketch up dropped.

@@ -54,6 +54,9 @@ mod sketching;
 mod sketch_twin;
 // The mask's shapes (issue 388). See `app/sketch_mask.rs`.
 mod sketch_mask;
+// A brush's stroke laid along a sketch (issue 390). See
+// `app/sketch_stroke.rs`.
+mod sketch_stroke;
 // The hierarchy's Explode and Solo active. See `app/explode.rs`.
 mod explode;
 pub use ring_cut::CutWay;
@@ -4324,6 +4327,10 @@ mod sketch_cut_tests;
 // The mask drawn with the sketch (issue 388). See `app/sketch_mask_tests.rs`.
 #[cfg(test)]
 mod sketch_mask_tests;
+// A brush's stroke laid along a sketch (issue 390). See
+// `app/sketch_stroke_tests.rs`.
+#[cfg(test)]
+mod sketch_stroke_tests;
 #[cfg(test)]
 mod stroke_tests;
 #[cfg(test)]
