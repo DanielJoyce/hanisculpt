@@ -62,6 +62,10 @@ pub(super) enum CutDrag {
     /// (`app/revolve.rs`). Begun while the revolve is armed, and never by
     /// [`Hani::cut_drag`].
     Revolve,
+    /// A brush's stroke laid along a line (`app/sketch_stroke.rs`). Begun
+    /// in Sculpt or Paint with a shape chosen on the brush's Stroke strip,
+    /// and never by [`Hani::cut_drag`].
+    Stroke,
 }
 
 impl Hani {

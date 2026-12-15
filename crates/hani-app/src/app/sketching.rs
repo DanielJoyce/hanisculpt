@@ -79,6 +79,9 @@ pub(super) struct SketchSettings {
     pub revolve_shape: Shape,
     /// The revolve's Edit.
     pub revolve_edit: bool,
+    /// The brush's Edit, beside its Stroke strip (issue 390). The strip
+    /// itself is not kept: it is Drawn at each start.
+    pub stroke_edit: bool,
 }
 
 impl Default for SketchSettings {
@@ -86,7 +89,7 @@ impl Default for SketchSettings {
     /// Brush, Edit off for both, and Through on for both. The maintainer, on
     /// 2026-12-14: "A closed shape should be a "cylinder" that punches
     /// through." And the lead's on issue 389: the revolve Freehand, with
-    /// Edit on.
+    /// Edit on. And the lead's on issue 390: the brush's Edit off.
     fn default() -> Self {
         Self {
             cut_shape: Shape::Line,
@@ -98,6 +101,7 @@ impl Default for SketchSettings {
             mask_through: true,
             revolve_shape: Shape::Freehand,
             revolve_edit: true,
+            stroke_edit: false,
         }
     }
 }
@@ -146,6 +150,7 @@ impl SketchSettings {
                         Shape::from_key(value).unwrap_or(settings.revolve_shape);
                 }
                 "revolve_edit" => settings.revolve_edit = flag(value, settings.revolve_edit),
+                "stroke_edit" => settings.stroke_edit = flag(value, settings.stroke_edit),
                 _ => {}
             }
         }
@@ -156,7 +161,7 @@ impl SketchSettings {
         format!(
             "cut_shape = {}\ncut_edit = {}\ncut_through = {}\npart_edit = {}\n\
              mask_shape = {}\nmask_edit = {}\nmask_through = {}\n\
-             revolve_shape = {}\nrevolve_edit = {}\n",
+             revolve_shape = {}\nrevolve_edit = {}\nstroke_edit = {}\n",
             self.cut_shape.key(),
             self.cut_edit,
             self.cut_through,
@@ -165,7 +170,8 @@ impl SketchSettings {
             self.mask_edit,
             self.mask_through,
             self.revolve_shape.key(),
-            self.revolve_edit
+            self.revolve_edit,
+            self.stroke_edit
         )
     }
 
@@ -196,6 +202,10 @@ pub(super) struct Sketching {
     /// The mask's Flip: the other side is masked. Off each time the mask is
     /// taken up.
     pub mask_flip: bool,
+    /// The brush's Stroke strip: the shape a stroke is laid along, or
+    /// `None` for Drawn, the brush as it always was (issue 390). Not kept:
+    /// Drawn at each start. See `app/sketch_stroke.rs`.
+    pub stroke_shape: Option<Shape>,
     /// The time a click is read at, for a double click. Set by a test; in a
     /// test build it otherwise stands still at the first time it was asked,
     /// so that no test reads the clock to decide anything.
@@ -209,6 +219,7 @@ fn offer(what: CutDrag) -> Offer {
         CutDrag::Carve | CutDrag::Ring => sketch::CUT,
         CutDrag::Mask => sketch::MASK,
         CutDrag::Revolve => sketch::REVOLVE,
+        CutDrag::Stroke => sketch::STROKE,
     }
 }
 
@@ -370,6 +381,7 @@ impl Hani {
             CutDrag::Ring => false,
             CutDrag::Mask => self.mask_sketches(),
             CutDrag::Revolve => self.revolve.armed,
+            CutDrag::Stroke => self.stroke_sketches(),
         }
     }
 
@@ -380,6 +392,7 @@ impl Hani {
             CutDrag::Carve | CutDrag::Ring => self.sketch.settings.cut_edit,
             CutDrag::Mask => self.sketch.settings.mask_edit,
             CutDrag::Revolve => self.sketch.settings.revolve_edit,
+            CutDrag::Stroke => self.sketch.settings.stroke_edit,
         }
     }
 
@@ -388,6 +401,7 @@ impl Hani {
         match what {
             CutDrag::Mask => self.sketch.settings.mask_shape.unwrap_or_default(),
             CutDrag::Revolve => self.sketch.settings.revolve_shape,
+            CutDrag::Stroke => self.sketch.stroke_shape.unwrap_or_default(),
             CutDrag::Carve | CutDrag::Line | CutDrag::Ring => self.sketch.settings.cut_shape,
         }
     }
@@ -397,7 +411,7 @@ impl Hani {
     pub(super) fn sketch_flip(&self, what: CutDrag) -> bool {
         match what {
             CutDrag::Mask => self.sketch.mask_flip,
-            CutDrag::Revolve => false,
+            CutDrag::Revolve | CutDrag::Stroke => false,
             CutDrag::Carve | CutDrag::Line | CutDrag::Ring => self.sketch.flip,
         }
     }
@@ -422,9 +436,11 @@ impl Hani {
 
     /// Whether Shift holds a Line for `what` to steps of 15 degrees. Not
     /// the mask's: with the mask in hand Shift softens, as it does under the
-    /// mask brush, and the mask's meaning wins (issue 388).
+    /// mask brush, and the mask's meaning wins (issue 388). Nor a brush's
+    /// stroke: Shift is Smooth there, and the brush's meaning wins (issue
+    /// 390).
     fn sketch_steps(&self, what: CutDrag) -> bool {
-        self.shift && what != CutDrag::Mask
+        self.shift && !matches!(what, CutDrag::Mask | CutDrag::Stroke)
     }
 
     /// The pointer moved, a button down or not.
@@ -490,6 +506,7 @@ impl Hani {
             CutDrag::Carve | CutDrag::Ring => "cancelled the cut".to_string(),
             CutDrag::Mask => "cancelled the mask".to_string(),
             CutDrag::Revolve => "cancelled the profile".to_string(),
+            CutDrag::Stroke => "cancelled the stroke".to_string(),
         };
         true
     }
@@ -539,6 +556,10 @@ impl Hani {
                         self.sketch.sketcher.put_up(sketch);
                         self.sketch.purpose = Some(CutDrag::Revolve);
                     }
+                } else if what == CutDrag::Stroke {
+                    // The brush laid along the line. See
+                    // `app/sketch_stroke.rs`.
+                    self.lay_stroke_along(&sketch);
                 } else {
                     self.apply_sketch(sketch, what);
                 }
@@ -553,6 +574,7 @@ impl Hani {
                     }
                     CutDrag::Mask => "mask cancelled: draw a line across the model".to_string(),
                     CutDrag::Revolve => "nothing revolved: draw a line beside the axis".to_string(),
+                    CutDrag::Stroke => "no stroke: draw a longer line".to_string(),
                 };
             }
             Event::Dropped => {
@@ -603,6 +625,17 @@ impl Hani {
                 }
             }
             SketchMessage::RevolveEdit(on) => self.sketch.settings.revolve_edit = on,
+            SketchMessage::StrokeShape(shape) => {
+                let was = self.sketch.stroke_shape;
+                self.sketch.stroke_shape = shape;
+                // What was being drawn was drawn as the other shape; and
+                // Drawn puts the sketch down with the shapes.
+                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_)));
+                if self.sketch.purpose == Some(CutDrag::Stroke) && !held && shape != was {
+                    self.drop_the_sketch();
+                }
+            }
+            SketchMessage::StrokeEdit(on) => self.sketch.settings.stroke_edit = on,
             SketchMessage::Apply => {
                 if let Some(what) = self.sketch.purpose {
                     let event = self.sketch.sketcher.apply(CLICK_SLOP_PX);
@@ -671,7 +704,8 @@ impl Hani {
         // so nothing is shaded for either; the cut and the mask shade what
         // they take.
         let region = match self.sketch.purpose {
-            Some(CutDrag::Line | CutDrag::Revolve) => Vec::new(),
+            // Nor for a brush's stroke, which lays the brush along the line.
+            Some(CutDrag::Line | CutDrag::Revolve | CutDrag::Stroke) => Vec::new(),
             purpose => self.sketch_region(
                 &line,
                 closed,
@@ -744,10 +778,15 @@ impl Hani {
             Tool::Cut => CutDrag::Carve,
             Tool::Part if !self.rings() => CutDrag::Line,
             Tool::Mask => CutDrag::Mask,
+            // The brush's Stroke strip, in Sculpt and Paint. See
+            // `app/sketch_stroke.rs`.
+            Tool::Sculpt if self.stroke_strip_shown() => CutDrag::Stroke,
             _ => return controls,
         };
         if what == CutDrag::Mask {
             controls.extend(self.mask_sketch_bar());
+        } else if what == CutDrag::Stroke {
+            controls.extend(self.stroke_sketch_bar());
         } else if what == CutDrag::Revolve {
             controls.extend(self.revolve_sketch_bar());
         } else if what == CutDrag::Carve {
@@ -809,6 +848,11 @@ impl Hani {
                     "Revolve",
                     "Spin the line round the axis into a new body (Enter)",
                     "Put the line away without revolving (Escape)",
+                ),
+                CutDrag::Stroke => (
+                    "Apply",
+                    "Lay the brush along the line (Enter)",
+                    "Put the line away without a stroke (Escape)",
                 ),
             };
             controls.push(crate::ui::tip(

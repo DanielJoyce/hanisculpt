@@ -1,8 +1,8 @@
 # The sketch: one way to draw in the viewport
 
-Status: designed 2026-12-14, issue 385. Stage K1 is built (issue 386); the
-rest is not yet, and each stage below says so when it is. A figure in this document is arithmetic unless it
-says what measured it.
+Status: designed 2026-12-14, issue 385. All five stages of section 6 are
+built (issues 386 to 390), and each says what is not done. A figure in this
+document is arithmetic unless it says what measured it.
 
 ## 1. What was reported
 
@@ -290,7 +290,8 @@ through, which is the first fault of the report.
 
 ## 6. The stages
 
-One a pull request, in this order. Each ends with what is not done.
+One a pull request, in this order. Each ends with what is not done. All
+five are built.
 
 ### K1. The sweep, in the core (issue 386)
 
@@ -568,6 +569,76 @@ the brush along it at its own spacing, as one stroke and one undo entry.
 Where the line leaves the model the stroke lifts and comes down again where
 it returns. Shift's angle steps do not apply while Shift is Smooth: the
 stage says which gives way.
+
+**Built**, 2026-12-14.
+
+As built (`app/sketch_stroke.rs`):
+
+- The stroke is the fourth user of the sketch, `CutDrag::Stroke` with
+  `Offer::STROKE` (Line, Polyline and Curve, closing), through the same
+  state machine, keys and Edit as the cut, the mask and the revolve. The
+  bar in Sculpt and Paint, with the brush tool, has **Stroke**: Drawn,
+  Line, Polyline, Curve, a tip on each; with a shape, **Edit**, and with a
+  line up **Apply** (Enter) and **Drop** (Escape). No Flip, no Through, no
+  region shaded and no mirror twin drawn.
+- Applied, the line is not stroked by a rule of its own. Its flattened
+  points are walked on the glass in steps of at most 2 px
+  (`stroke_pixels`), and each step goes through the road a pointer takes:
+  the press (`sculpt_press` and the press's tail, `drag_begun`, taken out
+  of `on_pointer` for both), a move to each step through `pointer_in`,
+  which batches them as a frame's moves are batched, and the release; then
+  the rows and stamps owed are laid at once, so the stroke is done before
+  the next message. The brush takes `surface_under` and spaces its stamps
+  as it always does. So a sketched Line lays, to the byte, the field, the
+  paint and the mask a drawn stroke along the same pixels lays, for a
+  sculpt brush, the brush turned over with Ctrl, the paint brush, a
+  mirror, a masked patch and a row of a picture stamped, at whatever rate
+  the drawn stroke's frames come; and it is one undo entry.
+- Smooth is the exception, Shift's and the Smooth brush alike. It makes
+  its wider move once a frame, and the lay has no frames between its
+  moves, so its frame ends at the cap of 64 moves (`MOST_MOVES_KEPT`). A
+  sketched Smooth is to the byte a drawn one whose moves all come 64 to a
+  frame, and not one drawn slower: against a drag of 1 to 4 moves a frame
+  along a 147 px line over a ridge, the review of pull request 413
+  measured 17285 cells differing, the largest by 0.0694, where the stroke
+  moved 25750 cells by up to 0.2865. That a drawn Smooth follows its
+  frame rate was so on `main` before this. Laying the line over several
+  frames would make it a hand's Smooth (ticket 414).
+- While it is laid the pressure is full, the lazy lead off and the pen's
+  lean nothing, and the three are put back after, with the ring where the
+  pointer is. The keys are read at Apply as a press reads them: Shift
+  smooths, Ctrl, Alt or the eraser turns the brush over (it carves, or
+  with the paint brush takes paint off). So Shift does not step a
+  Line by 15 degrees here, as the mask's does not.
+- Off the model: as a drawn stroke, nothing is stamped where the pointer
+  meets no surface, and the stroke goes on when the line comes back over
+  the model, from its last stamp (`Stroke::advance`). So the stamps that
+  bridge a gap are laid on the straight between the last stamp before it
+  and the first point after, as a mouse's are: across a hole or from one
+  body to another that is through the air between them. The drawn stroke
+  does the same, and the stage holds to it; whether a stroke should lift
+  there instead is a question for both.
+- A closed line is stroked round the loop and ends where it began.
+- The strip is greyed (issue 333) for a brush that drags one press: Move,
+  a picture pressed once (a row, with *Along* above zero, is laid), a
+  part being added, the paint brush's Fill, Decal and Airbrush, and while
+  the eyedropper waits for its press. The mask brush has no strip: its
+  shapes are K3's.
+- What puts a line down: Drawn chosen, or another shape, a brush the
+  strip is greyed for, another tool, another workspace, measuring or the
+  revolve's axis taken up, a new or opened document. Another stamping
+  brush keeps it up, and lays itself along it. Undo leaves it up. A press
+  on the navigation cube is the cube's, and a right press while
+  the line's button is down is ignored.
+- Edit is kept in `sketch.conf` (`stroke_edit`), off to begin with. The
+  strip is not kept: Drawn at each start.
+- What it costs is in `docs/PERFORMANCE.md` (`what_a_sketched_stroke_costs`):
+  the drawn stroke's cost, all in one message.
+
+Not done: pressure or taper along the line; laying it over several frames
+instead of in one message; a preview of the brush's width along the line;
+a rectangle or an ellipse; Freehand, which is the drawn stroke; a sketch
+kept after it is laid, to lay again. It was not seen on a screen.
 
 ## 7. Not in any stage
 

@@ -3054,6 +3054,30 @@ edge for each cell, as the open one does.
 
 Each is one hitch when Revolve is pressed, not a cost a stamp or a frame.
 
+### The brush laid along a sketch (2026-12-14, issue 390)
+
+Not a change made for speed: stage K5 of [`SKETCH.md`](SKETCH.md), which
+lays the brush along a sketched line at Apply, in one message. What that
+costs (`what_a_sketched_stroke_costs`, `app/sketch_stroke_tests.rs`,
+ignored, run by hand in release): a Line across the ball of a new
+document, 173 pixels after the walk in steps of 2 px, the best of three,
+beside the same pixels sent as a drawn stroke at once. Run three times on
+the i7-10850H, shared with other agents' builds; load (`uptime`) 11.21
+before the first run and 6.03 after it, 5.79 and 6.13 round the second,
+6.13 and 5.44 round the third.
+
+| Brush | Laid along the sketch | The same pixels drawn |
+|---|---|---|
+| The default | 16.0, 16.6, 16.7 ms | 14.0, 15.1, 17.3 ms |
+| Radius 12 mm | 32.3, 45.6, 32.2 ms | 33.1, 25.4, 28.5 ms |
+
+The two are the same work, by the same road (the bit-for-bit test holds
+them to it), and differ by this machine's noise at that load. The cost is
+one hitch at Apply for the whole line, where a drawn stroke spreads the
+same work over the frames it is drawn in: within 15 to 20 ms at the
+default brush, about twice that at 12 mm. Laying a long line over several
+frames is not done here; it is a ticket for the lead.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine

@@ -28,7 +28,7 @@ treats it as the point of the exercise: it works in **solid material** rather
 than on a hollow surface, so the things that usually go wrong between sculpting
 and printing mostly cannot happen here.
 
-- **Eight brushes** — draw, clay, smooth, inflate, pinch, flatten, move and paint, which lays colour
+- **Eight brushes** — draw, clay, smooth, inflate, pinch, flatten, move and paint, which lays colour; a stroke can be laid along a line, a polyline or a curve
 - **Symmetry** across any combination of the three axes, and **radial** copies, two to sixteen, round any one of them; each body has its own, and its planes move with it
 - **Surface patterns** — scales, weave, cracks, hair and noise
 - **A cut** along a line, a polyline, a curve or a freehand line, open or closed, that leaves a closed, printable face
@@ -307,7 +307,8 @@ of what is left.
 
 The mask can also be drawn as a line, a polyline, a curve or a freehand
 loop, as the cut is: it masks what the cut would take, with Ctrl or Alt to
-unmask and Shift to soften the edges inside it, as one step to undo.
+unmask and Shift to soften the edges inside it, as one step to undo. The
+mask brush has no Stroke strip: its shapes are these.
 
 ## Status
 
@@ -850,6 +851,17 @@ does the same from a terminal.
 
 Smooth and flatten have no opposite, so inverting them does nothing and the
 interface says so.
+
+**A stroke can be laid along a line** (issue 390, since 2026-12-14,
+`app/sketch_stroke.rs`). *Stroke* on the bar, in Sculpt and Paint, offers
+Drawn, Line, Polyline and Curve; with a shape, a press draws the line as
+the cut's is drawn, and the brush is then laid along it as one stroke and
+one undo. It is not a stroke of its own kind: the line is walked in steps
+of at most 2 px through the same press, moves and release a pointer
+makes, at full pressure with the lead and the pen's lean off, so it lays
+the bytes a mouse dragged along those pixels lays, mirrored and masked as
+that would be; a smooth (Shift) is laid as a drag 64 moves to a frame. Move, a stamp pressed once, and the
+paint brush's Fill, Decal and Airbrush grey it out.
 
 **How fast clay builds up is the strength's to say** (issue 179, since
 2026-11-27, `brush/build_up.rs`). Clay's plane used to sit 0.35 of the radius

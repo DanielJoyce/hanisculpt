@@ -84,6 +84,43 @@ impl Hani {
         }
     }
 
+    /// What a press does once it is settled what it begins: the drag held,
+    /// and its first stamp laid. The tail of [`Hani::on_pointer`]'s press,
+    /// and what a sketched stroke's press goes through as well, so that
+    /// the two are the same (`app/sketch_stroke.rs`).
+    pub(super) fn drag_begun(&mut self, button: PointerButton, kind: DragKind, position: Vec2) {
+        self.drag = Some(Drag {
+            button,
+            kind,
+            origin: position,
+            // `refresh_hover` ran on the motion event that brought the
+            // pointer here, so this costs a field read and no march.
+            //
+            // **The hover, with no fallback.** Orbiting about a point
+            // MOVES the target, so an anchor off the model walks the
+            // target sideways on every drag that started over empty
+            // background -- measured at 68 mm from one twenty step drag
+            // on a 30 mm ball, and it compounds. `None` here means
+            // "turn about the target", which is what orbiting has
+            // always done. [`Hani::navigation_anchor`] refuses an
+            // off-model anchor for the wheel for the same reason,
+            // arrived at separately and measured separately. Pinned by
+            // `an_orbit_drag_that_starts_off_the_model_turns_about_the_target`.
+            pivot: (kind == DragKind::Orbit).then_some(self.hover).flatten(),
+        });
+
+        let timed = self.phases.enter(phases::Phase::Edit);
+        if let DragKind::Sculpt(direction) = kind {
+            self.sculpt_to(position, direction, true);
+        }
+        if kind == DragKind::Masking {
+            self.mask_to(position, true);
+        }
+        self.phases.leave(timed);
+        self.refresh_hover(position);
+        self.refresh_overlay();
+    }
+
     /// What one puck button press does.
     ///
     /// Split out of [`Hani::drive_from_spacemouse`] so a test can press a
@@ -620,7 +657,11 @@ impl Hani {
                         && matches!(
                             drag.kind,
                             DragKind::Cutting(
-                                CutDrag::Carve | CutDrag::Line | CutDrag::Mask | CutDrag::Revolve
+                                CutDrag::Carve
+                                    | CutDrag::Line
+                                    | CutDrag::Mask
+                                    | CutDrag::Revolve
+                                    | CutDrag::Stroke
                             )
                         )
                 }) {
@@ -672,6 +713,14 @@ impl Hani {
                             DragKind::Cutting(CutDrag::Mask)
                         }
                         Tool::Mask => DragKind::Masking,
+                        // With a shape chosen on the brush's Stroke strip,
+                        // the drag is a point of the sketch the brush is
+                        // then laid along (issue 390). See
+                        // `app/sketch_stroke.rs`.
+                        Tool::Sculpt if self.stroke_sketches() => {
+                            self.sketch_pressed(position, CutDrag::Stroke);
+                            DragKind::Cutting(CutDrag::Stroke)
+                        }
                         Tool::Sculpt => self.sculpt_press(position),
                         // Nothing in hand, Print's: the left drag moves the
                         // camera as the right does (issue 270, piece 3c).
@@ -709,36 +758,7 @@ impl Hani {
                         }
                     }
                 };
-                self.drag = Some(Drag {
-                    button,
-                    kind,
-                    origin: position,
-                    // `refresh_hover` ran on the motion event that brought the
-                    // pointer here, so this costs a field read and no march.
-                    //
-                    // **The hover, with no fallback.** Orbiting about a point
-                    // MOVES the target, so an anchor off the model walks the
-                    // target sideways on every drag that started over empty
-                    // background -- measured at 68 mm from one twenty step drag
-                    // on a 30 mm ball, and it compounds. `None` here means
-                    // "turn about the target", which is what orbiting has
-                    // always done. [`Hani::navigation_anchor`] refuses an
-                    // off-model anchor for the wheel for the same reason,
-                    // arrived at separately and measured separately. Pinned by
-                    // `an_orbit_drag_that_starts_off_the_model_turns_about_the_target`.
-                    pivot: (kind == DragKind::Orbit).then_some(self.hover).flatten(),
-                });
-
-                let timed = self.phases.enter(phases::Phase::Edit);
-                if let DragKind::Sculpt(direction) = kind {
-                    self.sculpt_to(position, direction, true);
-                }
-                if kind == DragKind::Masking {
-                    self.mask_to(position, true);
-                }
-                self.phases.leave(timed);
-                self.refresh_hover(position);
-                self.refresh_overlay();
+                self.drag_begun(button, kind, position);
             }
             PointerEvent::Released { button } => {
                 // **The one commit path for a row drag**, and it is the global

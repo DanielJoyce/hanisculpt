@@ -120,6 +120,11 @@ pub const REVOLVE: Offer = Offer { shapes: &Shape::ALL, closed: true };
 /// Part's Line: a parting is one plane.
 pub const PART_LINE: Offer = Offer { shapes: &[Shape::Line], closed: false };
 
+/// A brush's stroke: a Line, a Polyline or a Curve, open or closed. A
+/// closed one is stroked round the loop (issue 390).
+pub const STROKE: Offer =
+    Offer { shapes: &[Shape::Line, Shape::Polyline, Shape::Curve], closed: true };
+
 /// A finished sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sketch {
