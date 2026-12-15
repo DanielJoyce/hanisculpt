@@ -448,6 +448,41 @@ fn a_bowed_drag_takes_the_whole_of_its_side() {
     }
 }
 
+/// **An open line cuts in an orthographic view** (issue 416), off the
+/// middle of the view: a Line straight across the row two fifths of the way
+/// down takes everything of the ball above it on the screen and nothing
+/// below, and the layer shaded what went. A view whose pixels all fell on
+/// one point of the picture would shade nothing and cut nothing, which the
+/// property test of the shading, agreeing with itself, does not see.
+#[test]
+fn an_open_line_cuts_in_an_orthographic_view() {
+    let mut app = cut_armed(Shape::Line);
+    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(false)));
+    assert!(app.camera.orthographic, "the view did not turn orthographic");
+    let row = 0.4;
+    let points = inside_the_ball(&app);
+    let (_, agreement, app) = shaded_and_cut(app, &bowed_drag(0.05, 0.95, row, 0.0));
+    assert!(app.unsaved, "nothing was cut: {}", app.status);
+    assert!(agreement.shaded > 100 && agreement.plain > 100, "{agreement:?} ({})", app.status);
+    assert_eq!((agreement.left, agreement.lost), (0, 0), "{agreement:?} ({})", app.status);
+
+    let chord_y = SIZE.y * row;
+    let volume = app.doc.active_volume();
+    let (mut left, mut taken, mut lost, mut kept) = (0, 0, 0, 0);
+    for (at, pixel) in points.iter().filter(|(_, pixel)| (pixel.y - chord_y).abs() > 8.0) {
+        let gone = volume.sample_world(*at) > 0.0;
+        if pixel.y < chord_y {
+            taken += 1;
+            left += usize::from(!gone);
+        } else {
+            kept += 1;
+            lost += usize::from(gone);
+        }
+    }
+    assert!(taken > 100 && kept > 100, "the probes missed the ball: {taken} above, {kept} below");
+    assert_eq!((left, lost), (0, 0), "{left} of {taken} above left, {lost} of {kept} below went");
+}
+
 /// **A press on the navigation cube draws nothing.** CI's run 49394364757
 /// of `the_shading_is_the_cut_for_any_open_line` pressed at (715, 40),
 /// inside the cube in the view's top right corner, and ran left along

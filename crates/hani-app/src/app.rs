@@ -2220,12 +2220,7 @@ impl Hani {
         app.dock_width = dock_width::DockWidth::kept();
         // And the view's lens, the starting ball framed through it:
         // `app/view_lens.rs`.
-        let lens = view_lens::kept();
-        app.camera.distance =
-            OrbitCamera::framing_through(app.camera.target, MODEL_RADIUS_MM, lens).distance;
-        app.camera.fov_y = lens.fov_y;
-        app.camera.orthographic = lens.orthographic;
-        app.publish_camera();
+        app.open_under(view_lens::kept());
         // And the sketch's settings: `app/sketching.rs`.
         app.sketch.settings = sketching::SketchSettings::kept();
         // And what the pen's buttons do: `app/pen_buttons.rs`.

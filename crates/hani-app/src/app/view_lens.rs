@@ -34,8 +34,8 @@
 
 use iced::Element;
 
-use super::Hani;
-use crate::camera::{FOV_DEGREES, Lens};
+use super::{Hani, MODEL_RADIUS_MM};
+use crate::camera::{FOV_DEGREES, Lens, OrbitCamera};
 use crate::message::{LensMessage, Message};
 
 /// The setting's file.
@@ -106,6 +106,16 @@ impl Hani {
             LensMessage::Perspective(on) => self.project(!on),
             LensMessage::Flipped => self.project(!self.camera.orthographic),
         }
+    }
+
+    /// The application opening under the kept `lens`: its angle and its
+    /// projection, with the starting ball framed through it.
+    pub(super) fn open_under(&mut self, lens: Lens) {
+        self.camera.distance =
+            OrbitCamera::framing_through(self.camera.target, MODEL_RADIUS_MM, lens).distance;
+        self.camera.fov_y = lens.fov_y;
+        self.camera.orthographic = lens.orthographic;
+        self.publish_camera();
     }
 
     fn keep_the_lens(&mut self) {
@@ -188,6 +198,21 @@ mod tests {
         }
         assert!(!from_setting("perspective = maybe\n").orthographic);
         assert!(from_setting("perspective = false\n").orthographic);
+    }
+
+    /// The application opens under the lens it kept: its angle, its
+    /// projection, and the starting ball framed through it, the same
+    /// height at its target orthographic as in perspective.
+    #[test]
+    fn the_application_opens_under_the_kept_lens() {
+        for orthographic in [false, true] {
+            let lens = Lens::of_degrees(30.0).orthographic(orthographic);
+            let mut app = app();
+            app.open_under(lens);
+            assert_eq!(app.camera.lens(), lens);
+            let framed = OrbitCamera::framing_through(app.camera.target, MODEL_RADIUS_MM, lens);
+            assert_eq!(app.camera.distance, framed.distance, "orthographic {orthographic}");
+        }
     }
 
     /// The switch and the key: Perspective off is an orthographic view the
