@@ -550,6 +550,9 @@ fn a_lasso_over_a_spur_leaves_the_wall_behind_it_alone() {
     let before = app.doc.active_volume().duplicated(glam::IVec3::ZERO);
 
     take_up_freehand(&mut app);
+    // Through off, set here: it is on by default since issue 388, and this
+    // is the depth a closed cut stops at when it is off.
+    through(&mut app, false);
     drag_loop(&mut app, &loop_around(SIZE.y * 0.06, 20));
     assert!(app.unsaved, "the lasso did not cut: {}", app.status);
 
@@ -595,6 +598,52 @@ fn through_makes_the_same_loop_cut_through() {
         app.doc.active_volume().sample_world(deep) > 0.0,
         "Through did not cut through: {}",
         app.status
+    );
+}
+
+/// **A new document's closed cut goes right through**, with nothing on the
+/// bar touched but the shape. The maintainer, on 2026-12-14: "A closed
+/// shape should be a "cylinder" that punches through." On the ball the
+/// document opens with, the status says so and the far side is gone; over
+/// the spur before a wall, where Through off would stop short (the test
+/// above), the back of the wall is gone too.
+#[test]
+fn a_new_document_s_closed_cut_goes_right_through() {
+    let mut ball = app();
+    ball.camera.yaw = 0.0;
+    ball.camera.pitch = 0.0;
+    ball.publish_camera();
+    let toward_camera = (ball.camera.eye() - ball.camera.target).normalize();
+    take_up_freehand(&mut ball);
+    assert!(ball.sketch.settings.cut_through, "Through is not on in a new document");
+    drag_loop(&mut ball, &loop_around(SIZE.y * 0.06, 20));
+    assert!(ball.status.contains("all the way through"), "{}", ball.status);
+    let far = -toward_camera * (MODEL_RADIUS_MM - 1.0);
+    assert!(
+        ball.doc.active_volume().sample_world(far) > 0.0,
+        "the far side stayed: {}",
+        ball.status
+    );
+
+    let mut wall = app();
+    wall.camera.yaw = 0.0;
+    wall.camera.pitch = 0.0;
+    wall.publish_camera();
+    {
+        let volume = wall.doc.active_volume_mut();
+        *volume = hani_core::Volume::new(volume.voxel_size());
+        volume.seed_sphere(-toward_camera * 34.0, 30.0);
+        union_sphere(volume, toward_camera * 6.0, 7.0);
+        volume.mark_everything_dirty();
+    }
+    wall.rebuild_everything();
+    take_up_freehand(&mut wall);
+    drag_loop(&mut wall, &loop_around(SIZE.y * 0.06, 20));
+    let deep = -toward_camera * 50.0;
+    assert!(
+        wall.doc.active_volume().sample_world(deep) > 0.0,
+        "the back of the wall stayed: {}",
+        wall.status
     );
 }
 

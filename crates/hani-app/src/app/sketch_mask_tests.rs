@@ -269,6 +269,33 @@ fn a_closed_shape_masks_to_the_depth_the_cut_stops_at() {
     }
 }
 
+/// **A new document's closed mask goes right through**, with nothing on the
+/// bar touched but the shape, as the cut does: on the ball the document
+/// opens with, the far side behind the ring; over the spur before a wall,
+/// the back of the wall.
+#[test]
+fn a_new_document_s_closed_mask_goes_right_through() {
+    let ring = ring_round_the_middle();
+    let mut app = mask_straight_on(Some(Shape::Freehand));
+    assert!(app.sketch.settings.mask_through, "Through is not on in a new document");
+    drawn_and_released(&mut app, &ring);
+    assert!(app.status.contains("all the way through"), "{}", app.status);
+    assert_eq!(protection(&app, Vec3::new(0.0, 0.0, -29.0)), 255, "the far side behind");
+
+    let mut app = mask_straight_on(Some(Shape::Freehand));
+    let toward_camera = (app.camera.eye() - app.camera.target).normalize();
+    {
+        let volume = app.doc.active_volume_mut();
+        *volume = hani_core::Volume::new(volume.voxel_size());
+        volume.seed_sphere(-toward_camera * 34.0, 30.0);
+        super::cut_tests::union_sphere(volume, toward_camera * 6.0, 7.0);
+        volume.mark_everything_dirty();
+    }
+    app.rebuild_everything();
+    super::cut_tests::drag_loop(&mut app, &super::cut_tests::loop_around(SIZE.y * 0.06, 20));
+    assert_eq!(protection(&app, -toward_camera * 63.5), 255, "the wall's back: {}", app.status);
+}
+
 // --- Brush is the mask as it was ------------------------------------------
 
 /// A mask brush stroke across the middle of the ball, as a hand moves it.
