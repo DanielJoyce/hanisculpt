@@ -31,8 +31,8 @@ always has. The others are drawn as the cut is and mask what the cut
 would take: the whole of one side of an open line, or the inside of a
 closed shape, all the way through or, with **Through** off, to the
 depth the cut would stop at. **Flip** masks the other side and **Edit**
-keeps the line up to move its points first. Hold **Ctrl** or **Alt** to unmask instead, or
-**Shift** to soften the mask's edges inside what is drawn. With a mirror
+keeps the line up to move its points first. Hold **Ctrl** or **Alt** to
+unmask instead, or **Shift** to soften the mask's edges inside what is drawn. With a mirror
 on, the other side is masked too. Each is one step to undo. The shape,
 Edit and Through are kept. While the mask is in hand, Shift does not hold
 a Line to steps of 15 degrees, since it softens.
@@ -44,9 +44,9 @@ punches through. Same with a line ( curved or straight ). It should be a
 "infinite" surface that cuts through." **Through** is now on unless you
 turn it off, for the cut and for the mask, so a closed shape takes
 everything inside it straight along the view. Turned off, it stops behind
-what it circles, as it did. If you changed anything on the cut's bar
-before this update, Through was kept off then and stays off until you
-turn it on. An open line already went all the way through.
+what it circles, as it did. If you changed anything on the cut's bar, or
+Edit on Part's Line, before this update, Through was kept off then and
+stays off until you turn it on. An open line already went all the way through.
 
 ### Fixed: a Freehand line could take a sliver it had not shaded
 

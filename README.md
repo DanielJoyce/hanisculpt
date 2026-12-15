@@ -306,8 +306,8 @@ strength of the way: at half strength, half protected, and a second stroke half
 of what is left.
 
 The mask can also be drawn as a line, a polyline, a curve or a freehand
-loop, as the cut is: it masks what the cut would take, with Ctrl to unmask
-and Shift to soften the edges inside it, as one step to undo.
+loop, as the cut is: it masks what the cut would take, with Ctrl or Alt to
+unmask and Shift to soften the edges inside it, as one step to undo.
 
 ## Status
 

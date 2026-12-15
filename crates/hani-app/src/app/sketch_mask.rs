@@ -128,7 +128,8 @@ impl Hani {
             Some(body) => self.body_name(body),
             None => format!("{touched} bodies"),
         };
-        // A Line goes through, so only a closed shape says how deep.
+        // An open line always goes through and has no depth to give, so
+        // only a closed shape says how deep.
         let how_deep = if region.is_some() { depth.words() } else { String::new() };
         self.status = format!("{verb} {where_} on {on}{mirrored}{how_deep}");
     }
