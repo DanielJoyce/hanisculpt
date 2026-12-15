@@ -460,8 +460,10 @@ true of it too, and what it adds is this.
 - **Deform and revolve.** *Deform*, in RESHAPE, twists, bends or tapers the
   active body along X, Y or Z, the surface detail riding along. A REVOLVED
   PROFILE, on Transform's Parts tab, puts an upright axis on the screen;
-  draw a line beside it, either side or across, and it is spun round the
-  axis into a new body, a vase from one stroke.
+  draw a line beside it, either side or across, as a line, a polyline, a
+  curve or freehand, pull it into shape by its points, and *Revolve* spins
+  it round the axis into a new body, a vase from one stroke. A closed line
+  is spun into a ring.
 - **Smooth all over.** *Smooth* at the foot of RESHAPE smooths the whole body
   in hand once a click at its *Strength*, less what the mask protects, the
   paint kept on; click again for more, and each click is one undo. A click

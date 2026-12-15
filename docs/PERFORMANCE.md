@@ -3019,6 +3019,37 @@ Each is one hitch at the release, not a cost a stamp or a frame. Not done,
 for a ticket: a softened sketch at 143 ms, where the blur could be read
 only inside the region's bricks.
 
+### The revolve's ring (2026-12-14, issue 389)
+
+Not a change made for speed: stage K4 of [`SKETCH.md`](SKETCH.md), which
+spins a closed profile as a ring and leaves the open one as it was. What
+`revolve` costs in the core (`what_a_revolve_costs`, `revolve.rs`,
+ignored, run by hand in release), at the application's 0.25 mm voxel, the
+best of three. The open cases also on main at 5e1eb63, run twice there
+with the test added by hand and not kept, with main's `revolve.rs` and
+`outline.rs` put in the branch's tree. On the i7-10850H, shared with other
+agents' builds; load (`uptime`) 3.85 before the branch's first run and
+4.04 after it, 3.49 and 3.70 for main's first and 3.41 for its second, and
+3.04 and 3.71 for the branch's second.
+
+| Profile | main | the branch |
+|---|---|---|
+| Open, an upright line 10 mm out and 25 tall, 48 bricks | 8.3, 8.1 ms | 8.1, 8.4 ms |
+| Open, a vase of 64 points, 56 bricks | 8.7, 8.6 ms | 8.6, 8.9 ms |
+| Open, an upright line 23 mm out and 16 tall, 144 bricks | 49.2, 49.2 ms | 36.9, 37.5 ms |
+| Closed, a loop of 48 points 3.3 mm round, 10 mm out, 32 bricks | | 4.3, 4.3 ms |
+| Closed, a loop of 64 points 8 mm round, 15 mm out, 120 bricks | | 46.7, 40.2 ms |
+
+The open profile makes the same field to the bit (the core's
+fingerprint test is unchanged). The third row is faster on the branch in
+both runs; its table is now filled through a closure (`Table::from_fn`)
+where main called the distance directly, and why that is faster was not
+looked into. A ring reads the same table as an open profile, so it costs
+what an open one of as many bricks does; filling its table walks every
+edge for each cell, as the open one does.
+
+Each is one hitch when Revolve is pressed, not a cost a stamp or a frame.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine

@@ -723,11 +723,12 @@ fn the_revolve_is_put_away_on_the_way_out_of_transform() {
                 for step in 1..=20 {
                     update(&mut app, moved([460.0, 150.0 + step as f32 * 10.0]));
                 }
-                assert!(app.revolve.drawing);
+                assert!(app.sketch.sketcher.is_up());
             }
             enter(&mut app, to);
             assert!(!app.revolve.armed, "{to:?}: the revolve is still armed");
             assert!(app.revolve_layer().is_none(), "{to:?}: its axis is drawn");
+            assert!(!app.sketch.sketcher.is_up(), "{to:?}: the profile is still up");
             update(&mut app, released());
             for _ in 0..4 {
                 update(&mut app, Message::Frame);

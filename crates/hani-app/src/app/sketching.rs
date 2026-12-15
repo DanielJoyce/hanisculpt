@@ -75,13 +75,18 @@ pub(super) struct SketchSettings {
     pub mask_edit: bool,
     /// The mask's Through.
     pub mask_through: bool,
+    /// The revolve's shape (issue 389).
+    pub revolve_shape: Shape,
+    /// The revolve's Edit.
+    pub revolve_edit: bool,
 }
 
 impl Default for SketchSettings {
     /// The lead's decisions on issues 387 and 388: the cut a Line, the mask
     /// Brush, Edit off for both, and Through on for both. The maintainer, on
     /// 2026-12-14: "A closed shape should be a "cylinder" that punches
-    /// through."
+    /// through." And the lead's on issue 389: the revolve Freehand, with
+    /// Edit on.
     fn default() -> Self {
         Self {
             cut_shape: Shape::Line,
@@ -91,6 +96,8 @@ impl Default for SketchSettings {
             mask_shape: None,
             mask_edit: false,
             mask_through: true,
+            revolve_shape: Shape::Freehand,
+            revolve_edit: true,
         }
     }
 }
@@ -134,6 +141,11 @@ impl SketchSettings {
                 }
                 "mask_edit" => settings.mask_edit = flag(value, settings.mask_edit),
                 "mask_through" => settings.mask_through = flag(value, settings.mask_through),
+                "revolve_shape" => {
+                    settings.revolve_shape =
+                        Shape::from_key(value).unwrap_or(settings.revolve_shape);
+                }
+                "revolve_edit" => settings.revolve_edit = flag(value, settings.revolve_edit),
                 _ => {}
             }
         }
@@ -143,14 +155,17 @@ impl SketchSettings {
     pub(super) fn setting(&self) -> String {
         format!(
             "cut_shape = {}\ncut_edit = {}\ncut_through = {}\npart_edit = {}\n\
-             mask_shape = {}\nmask_edit = {}\nmask_through = {}\n",
+             mask_shape = {}\nmask_edit = {}\nmask_through = {}\n\
+             revolve_shape = {}\nrevolve_edit = {}\n",
             self.cut_shape.key(),
             self.cut_edit,
             self.cut_through,
             self.part_edit,
             self.mask_shape.map_or(BRUSH_KEY, Shape::key),
             self.mask_edit,
-            self.mask_through
+            self.mask_through,
+            self.revolve_shape.key(),
+            self.revolve_edit
         )
     }
 
@@ -193,6 +208,7 @@ fn offer(what: CutDrag) -> Offer {
         CutDrag::Line => sketch::PART_LINE,
         CutDrag::Carve | CutDrag::Ring => sketch::CUT,
         CutDrag::Mask => sketch::MASK,
+        CutDrag::Revolve => sketch::REVOLVE,
     }
 }
 
@@ -353,6 +369,7 @@ impl Hani {
             CutDrag::Line => self.tool == Tool::Part && !self.rings(),
             CutDrag::Ring => false,
             CutDrag::Mask => self.mask_sketches(),
+            CutDrag::Revolve => self.revolve.armed,
         }
     }
 
@@ -362,6 +379,7 @@ impl Hani {
             CutDrag::Line => self.sketch.settings.part_edit,
             CutDrag::Carve | CutDrag::Ring => self.sketch.settings.cut_edit,
             CutDrag::Mask => self.sketch.settings.mask_edit,
+            CutDrag::Revolve => self.sketch.settings.revolve_edit,
         }
     }
 
@@ -369,6 +387,7 @@ impl Hani {
     fn sketch_shape(&self, what: CutDrag) -> Shape {
         match what {
             CutDrag::Mask => self.sketch.settings.mask_shape.unwrap_or_default(),
+            CutDrag::Revolve => self.sketch.settings.revolve_shape,
             CutDrag::Carve | CutDrag::Line | CutDrag::Ring => self.sketch.settings.cut_shape,
         }
     }
@@ -378,6 +397,7 @@ impl Hani {
     pub(super) fn sketch_flip(&self, what: CutDrag) -> bool {
         match what {
             CutDrag::Mask => self.sketch.mask_flip,
+            CutDrag::Revolve => false,
             CutDrag::Carve | CutDrag::Line | CutDrag::Ring => self.sketch.flip,
         }
     }
@@ -465,6 +485,7 @@ impl Hani {
             CutDrag::Line => "cancelled the line".to_string(),
             CutDrag::Carve | CutDrag::Ring => "cancelled the cut".to_string(),
             CutDrag::Mask => "cancelled the mask".to_string(),
+            CutDrag::Revolve => "cancelled the profile".to_string(),
         };
         true
     }
@@ -504,7 +525,11 @@ impl Hani {
             Event::Nothing | Event::Changed | Event::PutDown => {}
             Event::Apply(sketch) => {
                 self.sketch.purpose = None;
-                self.apply_sketch(sketch, what);
+                if what == CutDrag::Revolve {
+                    self.revolve_sketch(&sketch);
+                } else {
+                    self.apply_sketch(sketch, what);
+                }
             }
             Event::Refused => {
                 self.sketch.purpose = None;
@@ -515,6 +540,7 @@ impl Hani {
                         format!("{verb} cancelled: draw a line across the model")
                     }
                     CutDrag::Mask => "mask cancelled: draw a line across the model".to_string(),
+                    CutDrag::Revolve => "nothing revolved: draw a line beside the axis".to_string(),
                 };
             }
             Event::Dropped => {
@@ -553,6 +579,18 @@ impl Hani {
             SketchMessage::MaskEdit(on) => self.sketch.settings.mask_edit = on,
             SketchMessage::MaskFlip(on) => self.sketch.mask_flip = on,
             SketchMessage::MaskThrough(on) => self.sketch.settings.mask_through = on,
+            SketchMessage::RevolveShape(shape) => {
+                self.sketch.settings.revolve_shape = shape;
+                // What was being drawn was drawn as the other shape.
+                let held = self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_)));
+                if self.sketch.purpose == Some(CutDrag::Revolve)
+                    && !held
+                    && shape != before.revolve_shape
+                {
+                    self.drop_the_sketch();
+                }
+            }
+            SketchMessage::RevolveEdit(on) => self.sketch.settings.revolve_edit = on,
             SketchMessage::Apply => {
                 if let Some(what) = self.sketch.purpose {
                     let event = self.sketch.sketcher.apply(CLICK_SLOP_PX);
@@ -617,10 +655,11 @@ impl Hani {
         let picture = self.sketch.sketcher.picture()?;
         let line = picture.sketch.line();
         let closed = picture.sketch.closed;
-        // Part keeps both sides, so nothing is shaded for it; the cut and
-        // the mask shade what they take.
+        // Part keeps both sides, and the revolve makes a body of the line,
+        // so nothing is shaded for either; the cut and the mask shade what
+        // they take.
         let region = match self.sketch.purpose {
-            Some(CutDrag::Line) => Vec::new(),
+            Some(CutDrag::Line | CutDrag::Revolve) => Vec::new(),
             purpose => self.sketch_region(
                 &line,
                 closed,
@@ -687,6 +726,9 @@ impl Hani {
         let settings = self.sketch.settings;
         let mut controls: Vec<Element<'_, Message>> = Vec::new();
         let what = match self.tool {
+            // The revolve is armed from Transform's Pick tab, and its bar is
+            // what that tool shows while it is.
+            _ if self.revolve.armed => CutDrag::Revolve,
             Tool::Cut => CutDrag::Carve,
             Tool::Part if !self.rings() => CutDrag::Line,
             Tool::Mask => CutDrag::Mask,
@@ -694,6 +736,8 @@ impl Hani {
         };
         if what == CutDrag::Mask {
             controls.extend(self.mask_sketch_bar());
+        } else if what == CutDrag::Revolve {
+            controls.extend(self.revolve_sketch_bar());
         } else if what == CutDrag::Carve {
             controls.push(
                 container(crate::ui::segmented_tips(
@@ -748,6 +792,11 @@ impl Hani {
                     "Apply",
                     "Mask what the line takes; Ctrl or Alt unmasks, Shift softens (Enter)",
                     "Put the line away without masking (Escape)",
+                ),
+                CutDrag::Revolve => (
+                    "Revolve",
+                    "Spin the line round the axis into a new body (Enter)",
+                    "Put the line away without revolving (Escape)",
                 ),
             };
             controls.push(crate::ui::tip(

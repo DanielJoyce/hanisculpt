@@ -86,8 +86,12 @@ impl std::fmt::Display for RevolveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RevolveError::TooShort => write!(f, "draw a line beside the axis"),
-            RevolveError::TooThin => write!(f, "the line is too close to the axis to make a solid"),
-            RevolveError::CrossesAxis => write!(f, "a closed line must stay on one side of the axis"),
+            RevolveError::TooThin => {
+                write!(f, "the line is too thin, or too close to the axis, to make a solid")
+            }
+            RevolveError::CrossesAxis => {
+                write!(f, "a closed line must stay on one side of the axis")
+            }
         }
     }
 }
@@ -318,12 +322,8 @@ mod tests {
 
     #[test]
     fn too_little_is_refused() {
-        let point = Revolve {
-            origin: Vec3::ZERO,
-            axis: Vec3::Y,
-            profile: vec![Vec2::ONE],
-            closed: false,
-        };
+        let point =
+            Revolve { origin: Vec3::ZERO, axis: Vec3::Y, profile: vec![Vec2::ONE], closed: false };
         assert_eq!(revolve(0.25, &point).err(), Some(RevolveError::TooShort));
         let on_axis = Revolve { profile: vec![Vec2::new(0.1, 0.0), Vec2::new(-0.1, 5.0)], ..point };
         assert_eq!(revolve(0.25, &on_axis).err(), Some(RevolveError::TooThin));
@@ -667,6 +667,51 @@ mod tests {
             for pair in thin[..thin.len() - 1].windows(2) {
                 prop_assert!(pair[0].distance(pair[1]) >= spacing);
             }
+        }
+    }
+
+    // --- what it costs -----------------------------------------------------
+
+    /// What a revolve costs, best of three, at the application's 0.25 mm
+    /// voxel, for profiles of the size the application's tests draw. A
+    /// measurement, run by hand in release (`docs/PERFORMANCE.md`); it
+    /// decides nothing.
+    #[test]
+    #[ignore = "a measurement, run by hand in release"]
+    fn what_a_revolve_costs() {
+        let voxel = 0.25;
+        let vase: Vec<Vec2> = (0..64)
+            .map(|step| {
+                let along = -12.0 + 24.0 * step as f32 / 63.0;
+                Vec2::new(8.0 + 3.0 * (along * 0.4).sin(), along)
+            })
+            .collect();
+        let cases = [
+            (
+                "open, an upright line 10 mm out and 25 tall",
+                vec![Vec2::new(10.0, -12.5), Vec2::new(10.0, 12.5)],
+                false,
+            ),
+            ("open, a vase of 64 points", vase, false),
+            (
+                "open, an upright line 23 mm out and 16 tall",
+                vec![Vec2::new(23.0, -8.0), Vec2::new(23.0, 8.0)],
+                false,
+            ),
+            ("closed, a loop of 48 points, 3.3 mm round, 10 out", circle(10.0, 0.0, 3.3, 48), true),
+            ("closed, a loop of 64 points, 8 mm round, 15 out", circle(15.0, 0.0, 8.0, 64), true),
+        ];
+        for (name, profile, closed) in cases {
+            let how = Revolve { origin: Vec3::ZERO, axis: Vec3::Y, profile, closed };
+            let mut best = f64::INFINITY;
+            let mut bricks = 0;
+            for _ in 0..3 {
+                let started = std::time::Instant::now();
+                let made = revolve(voxel, &how).expect("made");
+                best = best.min(started.elapsed().as_secs_f64() * 1000.0);
+                bricks = made.brick_count();
+            }
+            println!("{name}: {best:.1} ms, {bricks} bricks");
         }
     }
 }

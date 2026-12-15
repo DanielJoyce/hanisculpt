@@ -1,54 +1,76 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Revolve: a vertical line on the screen through the point the view turns
-//! about, a line drawn beside it with the left button, and the solid that
-//! line makes spun round it, added as a body of its own.
+//! about, a profile sketched beside it, and the solid that profile makes
+//! spun round it, added as a body of its own.
 //!
 //! `hani_core::revolve` has the geometry. Here are the button in A
 //! REVOLVED PROFILE (last on Transform's Pick tab since issue 270, piece
-//! 3b), the layer that draws the axis and what is being drawn (its mirror
-//! faint on the other side, which is the half of the solid the user is not
-//! drawing), and the press, move and release that record it.
+//! 3b), the layer that draws the axis and the faint mirror of the profile
+//! on its other side (the half of the solid the user is not drawing), the
+//! revolve's controls on the bar, and the step from a finished sketch to a
+//! body.
+//!
+//! # The profile is a sketch (issue 389)
+//!
+//! It is drawn as the cut's line is, by `crate::sketch` and
+//! `app/sketching.rs`, with the purpose [`CutDrag::Revolve`]: a Line, a
+//! Polyline, a Curve or Freehand, open or closed, and with Edit on it stays
+//! up to be moved by its knots before Revolve (or Enter) spins it. An open
+//! profile is folded onto one side of the axis and closed to it; a closed
+//! one is spun as it is drawn, a ring, and refused if it crosses the axis.
+//! The sketch's layer draws the line; nothing is shaded, for nothing is
+//! taken.
 //!
 //! # Where the axis is in the world
 //!
 //! On the screen it is upright through the view's target. In the world it
-//! is the camera's up through the target, and the line drawn lies in the
+//! is the camera's up through the target, and the profile lies in the
 //! plane through the target that faces the camera: each pixel is taken onto
 //! that plane, and its distance across and along the axis there is the
 //! profile, in millimetres. So what is drawn is what is made, at the size it
 //! was drawn, and turning the view first chooses which way the axis lies.
 //!
-//! The view can still be turned and panned with the other buttons while the
-//! tool is out; the axis follows the target.
+//! The sketch is kept in pixels, on the glass. The view can be turned and
+//! panned with the other buttons while it is up; the axis follows the
+//! target, and the line is taken onto the plane as the camera has it when
+//! Revolve is pressed.
+//!
+//! # When the axis goes
+//!
+//! A body made, Escape with no sketch up, the button again, another tool
+//! taken up, or another workspace: each puts the axis away, and a profile
+//! up or half drawn goes with it, unspun, even with its button still down.
 
 use glam::Vec2;
-use iced::widget::{canvas, column, row};
+use iced::widget::{canvas, column, container, row};
 use iced::{Element, Length, Point};
 
-use super::Hani;
 use super::measure::to_pixels;
+use super::part_tool::CutDrag;
+use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
+use super::{Drag, DragKind, Hani, Tool};
 use crate::camera::OrbitCamera;
-use crate::message::{Message, PointerButton, RevolveMessage};
+use crate::message::{Message, PointerButton, RevolveMessage, SketchMessage};
+use crate::sketch::{Shape, Sketch};
 use crate::theme;
-
-/// The fewest pixels between two points kept while drawing.
-const MIN_STEP_PX: f32 = 2.0;
 
 /// What the application remembers of a revolve.
 #[derive(Debug, Default, Clone)]
 pub(super) struct RevolveState {
     /// The axis is up and the next left drag draws a profile.
     pub armed: bool,
-    /// The pixels of the line being drawn, while the button is down.
-    pub drawn: Vec<Vec2>,
-    pub drawing: bool,
+    /// The tool in hand when the axis went up: another taken up puts the
+    /// axis away.
+    with: Option<Tool>,
 }
 
-/// The layer that draws the axis and the line.
+/// The layer that draws the axis and the mirror of the profile.
 struct AxisLayer {
     axis_x: f32,
-    drawn: Vec<Vec2>,
+    /// The profile on the glass, while one is drawn or up.
+    line: Vec<Vec2>,
+    closed: bool,
 }
 
 impl<Message> canvas::Program<Message> for AxisLayer {
@@ -79,28 +101,38 @@ impl<Message> canvas::Program<Message> for AxisLayer {
             Point::new(self.axis_x, bounds.height),
         );
         frame.stroke(&axis, stroke(theme::ACCENT, 1.5, true));
-        if self.drawn.len() >= 2 {
-            let line = |mirror: bool| {
-                canvas::Path::new(|path| {
-                    for (index, pixel) in self.drawn.iter().enumerate() {
-                        let x = if mirror { 2.0 * self.axis_x - pixel.x } else { pixel.x };
-                        let at = Point::new(x, pixel.y);
-                        if index == 0 { path.move_to(at) } else { path.line_to(at) }
-                    }
-                })
-            };
-            frame.stroke(&line(false), stroke(theme::TEXT, 2.0, false));
-            frame.stroke(&line(true), stroke(theme::TEXT_DIM, 1.0, false));
+        let mirror = mirrored(&self.line, self.axis_x);
+        if mirror.len() >= 2 {
+            let path = canvas::Path::new(|path| {
+                for (index, pixel) in mirror.iter().enumerate() {
+                    let at = Point::new(pixel.x, pixel.y);
+                    if index == 0 { path.move_to(at) } else { path.line_to(at) }
+                }
+                if self.closed {
+                    path.close();
+                }
+            });
+            frame.stroke(&path, stroke(theme::TEXT_DIM, 1.0, false));
         }
         vec![frame.into_geometry()]
     }
+}
+
+/// A line on the glass reflected across the upright axis at `axis_x`.
+pub(super) fn mirrored(line: &[Vec2], axis_x: f32) -> Vec<Vec2> {
+    line.iter().map(|pixel| Vec2::new(2.0 * axis_x - pixel.x, pixel.y)).collect()
 }
 
 impl Hani {
     pub(super) fn revolve_changed(&mut self, message: RevolveMessage) {
         match message {
             RevolveMessage::Armed(armed) => {
-                self.revolve = RevolveState { armed, ..RevolveState::default() };
+                // Whatever sketch is up, the revolve's or another tool's,
+                // is not the axis's to go on with.
+                if self.sketch.purpose.is_some() {
+                    self.revolve_put_down_sketch();
+                }
+                self.revolve = RevolveState { armed, with: armed.then_some(self.tool) };
                 if armed {
                     self.status = "revolve: draw a line beside the axis".to_string();
                 }
@@ -108,17 +140,40 @@ impl Hani {
         }
     }
 
-    /// Escape: put the axis away, and say whether it was up.
-    pub(super) fn revolve_escaped(&mut self) -> bool {
-        let armed = self.revolve.armed;
-        if armed {
-            self.revolve = RevolveState::default();
-            self.status = "revolve put away".to_string();
+    /// The sketch up or half drawn goes, and its drag with it, so that no
+    /// release still to come spins it.
+    fn revolve_put_down_sketch(&mut self) {
+        if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Cutting(_))) {
+            self.drag = None;
         }
-        armed
+        self.drop_the_sketch();
     }
 
-    /// A press on the viewport: whether the revolve took it.
+    /// After every message: another tool taken up puts the axis away. See
+    /// [`RevolveState::with`].
+    pub(super) fn revolve_follows_the_tool(&mut self) {
+        if self.revolve.armed && self.revolve.with != Some(self.tool) {
+            self.revolve_changed(RevolveMessage::Armed(false));
+            self.status = "revolve put away".to_string();
+        }
+    }
+
+    /// Escape: the profile up goes first, and the axis stays; with none,
+    /// the axis goes. Whether either was up.
+    pub(super) fn revolve_escaped(&mut self) -> bool {
+        if !self.revolve.armed {
+            return false;
+        }
+        if self.sketch.purpose == Some(CutDrag::Revolve) && self.sketch_escaped() {
+            return true;
+        }
+        self.revolve_changed(RevolveMessage::Armed(false));
+        self.status = "revolve put away".to_string();
+        true
+    }
+
+    /// A press on the viewport: whether the revolve took it. A left press
+    /// off the navigation cube begins, or goes on with, the profile.
     pub(super) fn revolve_pressed(&mut self, button: PointerButton, pixel: Vec2) -> bool {
         if !self.revolve.armed || button != PointerButton::Left {
             return false;
@@ -126,43 +181,24 @@ impl Hani {
         if crate::navcube::pick(&self.camera, self.viewport_size, pixel).is_some() {
             return false;
         }
-        self.revolve.drawn = vec![pixel];
-        self.revolve.drawing = true;
-        true
-    }
-
-    /// The pointer moved: the line being drawn follows it.
-    pub(super) fn revolve_moved(&mut self, pixel: Vec2) {
-        if !self.revolve.drawing {
-            return;
-        }
-        let far_enough =
-            self.revolve.drawn.last().is_none_or(|last| last.distance(pixel) >= MIN_STEP_PX);
-        if far_enough {
-            self.revolve.drawn.push(pixel);
-        }
-    }
-
-    /// A release: the line drawn is spun into a body. Whether it was the
-    /// revolve's.
-    pub(super) fn revolve_released(&mut self, button: PointerButton) -> bool {
-        if !self.revolve.drawing || button != PointerButton::Left {
-            return false;
-        }
-        self.revolve.drawing = false;
-        let pixels = std::mem::take(&mut self.revolve.drawn);
-        self.revolve_drawn(&pixels);
+        self.sketch_pressed(pixel, CutDrag::Revolve);
+        self.drag = Some(Drag {
+            button,
+            kind: DragKind::Cutting(CutDrag::Revolve),
+            origin: pixel,
+            pivot: None,
+        });
         true
     }
 
     /// Where the axis is drawn across the viewport, in pixels.
-    fn revolve_axis_x(&self) -> Option<f32> {
+    pub(super) fn revolve_axis_x(&self) -> Option<f32> {
         to_pixels(&self.camera, self.camera.target, self.viewport_size).map(|at| at.x)
     }
 
     /// A pixel taken onto the plane through the target facing the camera, as
     /// millimetres across and along the axis.
-    fn on_revolve_plane(camera: &OrbitCamera, size: Vec2, pixel: Vec2) -> Option<Vec2> {
+    pub(super) fn on_revolve_plane(camera: &OrbitCamera, size: Vec2, pixel: Vec2) -> Option<Vec2> {
         let ndc = OrbitCamera::ndc_from_pixels(pixel, size);
         let (origin, direction) = camera.ray(ndc, size.x / size.y.max(1.0));
         let facing = (camera.target - camera.eye()).try_normalize()?;
@@ -175,11 +211,13 @@ impl Hani {
         Some(Vec2::new(offset.dot(camera.right()), offset.dot(camera.up())))
     }
 
-    /// Spin a drawn line into a body.
-    fn revolve_drawn(&mut self, pixels: &[Vec2]) {
+    /// A finished profile spun into a body, about the axis as the camera
+    /// has it now. One undo entry, as every body made is.
+    pub(super) fn revolve_sketch(&mut self, sketch: &Sketch) {
         let started = web_time::Instant::now();
         let voxel_size = self.doc.voxel_size();
-        let profile: Vec<Vec2> = pixels
+        let profile: Vec<Vec2> = sketch
+            .line()
             .iter()
             .filter_map(|pixel| Self::on_revolve_plane(&self.camera, self.viewport_size, *pixel))
             .collect();
@@ -188,15 +226,17 @@ impl Hani {
             origin: self.camera.target,
             axis: self.camera.up(),
             profile,
+            closed: sketch.closed,
         };
         match hani_core::revolve::revolve(voxel_size, &how) {
             Ok(volume) => {
                 let note = format!(
-                    "revolved a line of {} points into a body ({:.0} ms)",
+                    "revolved {} line of {} points into a body ({:.0} ms)",
+                    if how.closed { "a closed" } else { "a" },
                     how.profile.len(),
                     started.elapsed().as_secs_f64() * 1000.0
                 );
-                self.revolve.armed = false;
+                self.revolve = RevolveState::default();
                 self.add_made_body(None, "Revolved".to_string(), volume, note);
             }
             Err(why) => self.status = format!("nothing revolved: {why}"),
@@ -209,12 +249,46 @@ impl Hani {
             return None;
         }
         let axis_x = self.revolve_axis_x()?;
+        let (line, closed) = self
+            .revolve_profile_drawn()
+            .map(|sketch| (sketch.line(), sketch.closed))
+            .unwrap_or_default();
         Some(
-            canvas(AxisLayer { axis_x, drawn: self.revolve.drawn.clone() })
+            canvas(AxisLayer { axis_x, line, closed })
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into(),
         )
+    }
+
+    /// The profile drawn or up now, as the sketch's layer draws it.
+    pub(super) fn revolve_profile_drawn(&self) -> Option<Sketch> {
+        if self.sketch.purpose != Some(CutDrag::Revolve) {
+            return None;
+        }
+        self.sketch.sketcher.picture().map(|picture| picture.sketch)
+    }
+
+    /// The revolve's controls on the bar: its shape and Edit. Revolve and
+    /// Drop come after them, from `sketch_bar`, while a profile is up.
+    pub(super) fn revolve_sketch_bar(&self) -> Vec<Element<'_, Message>> {
+        let settings = self.sketch.settings;
+        vec![
+            container(crate::ui::segmented_tips(
+                Shape::ALL.map(|shape| (shape, shape.name(), revolve_shape_tip(shape))),
+                settings.revolve_shape,
+                |shape| Message::Sketch(SketchMessage::RevolveShape(shape)),
+            ))
+            .width(Length::Fixed(STRIP_WIDTH))
+            .into(),
+            bar_toggle(
+                "Edit",
+                settings.revolve_edit,
+                true,
+                Message::Sketch(SketchMessage::RevolveEdit(!settings.revolve_edit)),
+                "Keep the finished line up to move its points before it is spun",
+            ),
+        ]
     }
 
     /// A REVOLVED PROFILE, the group last on Transform's Pick tab.
@@ -233,6 +307,14 @@ impl Hani {
     }
 }
 
+/// What a shape on the revolve's strip says it does.
+fn revolve_shape_tip(shape: Shape) -> &'static str {
+    match shape {
+        Shape::Line => "A straight line from the press to the release, spun round the axis",
+        other => shape_tip(other),
+    }
+}
+
 /// The world axis a revolve would use with this camera: for tests.
 #[cfg(test)]
 pub(super) fn axis_of(camera: &OrbitCamera) -> (glam::Vec3, glam::Vec3) {
@@ -240,83 +322,4 @@ pub(super) fn axis_of(camera: &OrbitCamera) -> (glam::Vec3, glam::Vec3) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::message::PointerEvent;
-    use glam::Vec3;
-
-    const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
-
-    fn app() -> Hani {
-        Hani::with_tablet(crate::tablet::Tablet::inert())
-    }
-
-    fn at(x: f32, y: f32) -> iced::Vector {
-        iced::Vector::new(x, y)
-    }
-
-    fn draw(app: &mut Hani, pixels: &[(f32, f32)]) {
-        app.on_pointer(PointerEvent::Moved { position: at(pixels[0].0, pixels[0].1), size: SIZE });
-        app.on_pointer(PointerEvent::Pressed {
-            button: PointerButton::Left,
-            position: at(pixels[0].0, pixels[0].1),
-            size: SIZE,
-        });
-        for (x, y) in &pixels[1..] {
-            app.on_pointer(PointerEvent::Moved { position: at(*x, *y), size: SIZE });
-        }
-        app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
-    }
-
-    #[test]
-    fn a_line_beside_the_axis_becomes_a_body_round_it() {
-        let mut app = app();
-        let bodies = app.doc.body_count();
-        let before = app.doc.active_volume().sample_world(Vec3::ZERO);
-        drop(app.update(Message::Revolve(RevolveMessage::Armed(true))));
-        app.on_pointer(PointerEvent::Moved { position: at(400.0, 300.0), size: SIZE });
-        let axis_x = app.revolve_axis_x().expect("the target is on screen");
-        assert!(app.revolve_layer().is_some(), "the axis is drawn");
-        // An upright line 60 pixels right of the axis, from 150 down to 450.
-        let line: Vec<(f32, f32)> =
-            (0..=30).map(|step| (axis_x + 60.0, 150.0 + step as f32 * 10.0)).collect();
-        draw(&mut app, &line);
-        assert_eq!(app.doc.body_count(), bodies + 1, "{}", app.status);
-        assert!(!app.revolve.armed, "put away once it has made one");
-        let made = app.doc.volume(app.doc.active()).expect("a body");
-        let (target, up) = axis_of(&app.camera);
-        // Sixty pixels across, in millimetres on the plane.
-        let across = Hani::on_revolve_plane(
-            &app.camera,
-            Vec2::new(SIZE.x, SIZE.y),
-            Vec2::new(axis_x + 60.0, 300.0),
-        )
-        .expect("on the plane")
-        .x;
-        let right = app.camera.right();
-        let facing = (app.camera.target - app.camera.eye()).normalize();
-        assert!(made.sample_world(target + right * across * 0.9) < 0.0, "inside the drawn line");
-        assert!(made.sample_world(target + right * across * 1.1) > 0.0, "outside it");
-        assert!(made.sample_world(target - right * across * 0.9) < 0.0, "and on the far side");
-        assert!(made.sample_world(target + facing * across * 0.9) < 0.0, "and all the way round");
-        assert!(made.sample_world(target + up * across * 10.0) > 0.0, "it ends");
-        // The model it was drawn over is untouched: no stroke was made.
-        assert_eq!(
-            app.doc.volume(app.doc.nodes()[0].id).expect("a body").sample_world(Vec3::ZERO),
-            before
-        );
-        drop(app.revolve_panel());
-    }
-
-    #[test]
-    fn a_dot_makes_nothing_and_escape_puts_it_away() {
-        let mut app = app();
-        let bodies = app.doc.body_count();
-        drop(app.update(Message::Revolve(RevolveMessage::Armed(true))));
-        draw(&mut app, &[(500.0, 300.0)]);
-        assert_eq!(app.doc.body_count(), bodies);
-        assert!(app.status.starts_with("nothing revolved"), "{}", app.status);
-        assert!(app.revolve_escaped());
-        assert!(!app.revolve.armed);
-    }
-}
+mod tests;

@@ -113,6 +113,10 @@ pub const CUT: Offer = Offer { shapes: &Shape::ALL, closed: true };
 /// The mask's shapes: every shape, open or closed, as the cut's.
 pub const MASK: Offer = Offer { shapes: &Shape::ALL, closed: true };
 
+/// The revolve's profile: every shape, open or closed. An open one is
+/// closed to the axis, a closed one spun as a ring (issue 389).
+pub const REVOLVE: Offer = Offer { shapes: &Shape::ALL, closed: true };
+
 /// Part's Line: a parting is one plane.
 pub const PART_LINE: Offer = Offer { shapes: &[Shape::Line], closed: false };
 

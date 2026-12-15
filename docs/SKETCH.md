@@ -490,6 +490,52 @@ mirror as `AxisLayer` does. A closed sketch is spun as a ring: its own
 outline, with no caps to the axis, which is the "second line" the core's
 notes say it lacks.
 
+**Built**, 2026-12-14.
+
+As built (`app/revolve.rs`, `revolve.rs` in the core):
+
+- The revolve is the third user of the sketch, `CutDrag::Revolve` with
+  `Offer::REVOLVE` (all four shapes, closing), through the same state
+  machine, keys and Edit as the cut and the mask. Its own press, move and
+  release collection is gone. A Freehand line is fitted as every sketch's
+  is, within 6 px of the path drawn (`FIT_BOUND_PX`), so the profile spun
+  is the fitted line and not every point of the drag; a Freehand line let
+  go with its ends within the closing reach (28 px) closes, and is spun as
+  a ring.
+- The bar, while the axis is up: the four shapes and Edit, and with a
+  sketch up **Revolve** (Enter) and **Drop** (Escape). No Flip and no
+  Through. Freehand with Edit on to begin with; with Edit off the release
+  spins. The shape and Edit are kept in `sketch.conf` (`revolve_shape`,
+  `revolve_edit`), apart from the cut's, the mask's and Part's.
+- The layer draws the dashed axis and the line's mirror across it, faint,
+  closed if the line is. No region is shaded and there is no mirror twin.
+  Shift steps the revolve's Line by 15 degrees, as the cut's.
+- The line stays on the glass. Revolve maps it onto the plane through the
+  target facing the eye and spins it about the camera's up through the
+  target, as the camera has them when Revolve is pressed, so the view may
+  be turned, zoomed or the window resized while the line is up.
+- An open line is spun as before, folded and closed to the axis, to the
+  bit: the core's fingerprint test of three open profiles is unchanged.
+- A closed line is a ring (`Revolve::closed`): points within half a voxel
+  of the axis are put on it and the rest folded to one side, an edge lying
+  on the axis is left out of the distance (so a loop drawn against the
+  axis is filled to it, with no wall there), and the distance is tabled as
+  the open profile's is. One with points more than half a voxel either
+  side is refused (`CrossesAxis`), and one nowhere half a voxel deep is
+  `TooThin`.
+- When the axis goes: another tool, or leaving Transform, puts it away
+  with its line; putting it up drops another tool's sketch; Escape puts
+  away the line first and then the axis; a new or opened document drops
+  the line and leaves the axis up; a refused line is gone, as a refused
+  cut's is; undo leaves a line up where it is. The body made is one undo
+  entry, named "Revolved", the axis put down after it as before.
+
+Not done: a profile kept after the body is made, to edit and spin again;
+an axis placed or tilted by hand; a partial turn; a rectangle or an
+ellipse; a self-crossing closed line is spun by the even-odd rule, its
+alternate regions, which is what the core does and not something the
+layer shows; it was not seen on a screen.
+
 ### K5. A brush stroke along a sketch (issue 390)
 
 In Sculpt and Paint the bar gains **Stroke**: Drawn, as now, or Line,
