@@ -151,10 +151,10 @@ fn soft_join_and_held_off_are_place_s_alone() {
                 assert_eq!(app.rail_lit(), Rail::Place, "{what}");
             }
             // The bar is the name and the mirror planes with Place in hand,
-            // and the size, the greyed strength and falloff and the mirror
-            // planes in Sculpt.
+            // and the size, the greyed strength and falloff, the mirror
+            // planes and the greyed Stroke strip in Sculpt.
             let bar = app.context_bar_items().len();
-            let want = if now == Workspace::Transform { 2 } else { 5 };
+            let want = if now == Workspace::Transform { 2 } else { 6 };
             assert_eq!(bar, want, "the bar with {what} in {now:?}");
         }
     }
@@ -175,8 +175,9 @@ fn strength_and_falloff_are_greyed_over_a_part_in_sculpt() {
     assert!(app.weight().is_greyed(), "Strength is live with a shape in hand");
     assert!(app.weight_greyed(), "the falloff is live with a shape in hand");
     assert!(app.sized_now(), "the bar has no size with a shape in hand");
-    // Size, the greyed strength and falloff, the name and the mirror planes.
-    assert_eq!(app.context_bar_items().len(), 5);
+    // Size, the greyed strength and falloff, the name, the mirror planes
+    // and the greyed Stroke strip.
+    assert_eq!(app.context_bar_items().len(), 6);
     // The Space card, which Space and the pen's Menu button both open,
     // offers them as the bar does: by `weight_number` and
     // `falloff_choice`, so greyed.
