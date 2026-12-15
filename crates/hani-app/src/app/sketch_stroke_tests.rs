@@ -20,6 +20,7 @@
 //!   the brushes that lay no run of stamps; Edit kept.
 //! * The pixels a line is walked through, for any line.
 
+use super::part_tool::CutDrag;
 use super::sketch_cut_tests::v;
 use super::sketch_stroke::{STEP_PX, stroke_pixels};
 use super::test_support::{app, update};
@@ -197,7 +198,8 @@ const SETUPS: [Setup; 7] = [
 
 /// A new document set up for `setup`, with `shape` on the strip or Drawn.
 fn set_up(setup: Setup, shape: Option<Shape>) -> Hani {
-    let workspace = if matches!(setup, Setup::Paint) { Workspace::Paint } else { Workspace::Sculpt };
+    let workspace =
+        if matches!(setup, Setup::Paint) { Workspace::Paint } else { Workspace::Sculpt };
     let mut app = brushing(workspace);
     match setup {
         Setup::Brush | Setup::Paint => {}
@@ -251,7 +253,11 @@ fn a_sketched_line_is_bit_for_bit_the_drawn_stroke() {
         released(&mut sketched);
         assert!(!sketched.sketch.sketcher.is_up(), "{setup:?}: the line stayed up");
         let after = bytes_of(&sketched);
-        assert!(changed(setup, &before, &after), "{setup:?}: nothing was laid: {}", sketched.status);
+        assert!(
+            changed(setup, &before, &after),
+            "{setup:?}: nothing was laid: {}",
+            sketched.status
+        );
         assert_eq!(sketched.history.stats().undo_entries, entries + 1, "{setup:?}: one undo");
 
         let mut drawn = set_up(setup, None);
@@ -325,14 +331,21 @@ fn a_line_up_in_edit_is_laid_on_enter_as_one_drawn_stroke() {
         assert_eq!(bytes_of(&sketched), untouched, "{case}: Edit laid at once");
         let pixels = stroke_pixels(&sketch.line(), sketch.closed);
         if closed {
-            assert_eq!(pixels.first(), pixels.last(), "{case}: the loop does not end where it began");
+            assert_eq!(
+                pixels.first(),
+                pixels.last(),
+                "{case}: the loop does not end where it began"
+            );
         } else {
             let (middle, radius) = ball(&sketched);
             assert!(
                 pixels.iter().any(|at| at.distance(middle) > radius * 1.2),
                 "{case}: the line never leaves the model"
             );
-            assert!(sketched.surface_under(points[1]).is_none(), "{case}: the turn is on the model");
+            assert!(
+                sketched.surface_under(points[1]).is_none(),
+                "{case}: the turn is on the model"
+            );
         }
         let entries = sketched.history.stats().undo_entries;
         key(&mut sketched, Named::Enter);
@@ -367,6 +380,47 @@ fn a_line_up_in_edit_is_laid_on_enter_as_one_drawn_stroke() {
     }
 }
 
+/// **A sketched stroke is finished in its own message**, and not over the
+/// frames after it: with a row of stamps given no time a frame, which
+/// leaves all but one step of each frame owed, and with a sponge whose
+/// stamps wait for the shape read in the background, nothing is owed once
+/// the line is let go, and what is laid is the drawn stroke laid whole.
+/// Neither decides anything by the clock: a frame of no time is out of
+/// time after its first step, and the shape is read on this thread when
+/// it is finished.
+#[test]
+fn a_sketched_stroke_is_finished_in_its_own_message() {
+    use hani_core::paint::ball::set_relief_in_background;
+    for touch in [None, Some(PaintTouch::Sponge)] {
+        let setup = if touch.is_some() { Setup::Paint } else { Setup::Row };
+        let whole = |app: &mut Hani| {
+            if let Some(touch) = touch {
+                update(app, Message::PaintTouchChosen(touch));
+            }
+        };
+        let mut sketched = set_up(setup, Some(Shape::Line));
+        whole(&mut sketched);
+        let mut drawn = set_up(setup, None);
+        whole(&mut drawn);
+        let (from, to) = across(&sketched);
+
+        sketched.studio.rows.budget = Some(std::time::Duration::ZERO);
+        set_relief_in_background(touch.is_some());
+        pressed(&mut sketched, from);
+        moved(&mut sketched, to);
+        released(&mut sketched);
+        set_relief_in_background(false);
+        assert!(!sketched.rows_owed(), "{setup:?}: a row is owed after the line was let go");
+        assert!(sketched.painting.waiting.is_empty(), "{setup:?}: stamps wait after the line");
+        assert!(sketched.drag.is_none(), "{setup:?}: a drag is held");
+
+        drawn_along(&mut drawn, &stroke_pixels(&[from, to], false));
+        let laid = bytes_of(&sketched);
+        assert!(changed(setup, &bytes_of(&set_up(setup, None)), &laid), "{setup:?}: nothing laid");
+        assert!(laid == bytes_of(&drawn), "{setup:?}: not the drawn stroke laid whole");
+    }
+}
+
 // --- the pointer after --------------------------------------------------------
 
 /// **After a sketched stroke the pointer is as it was**: the lead, the
@@ -394,7 +448,10 @@ fn after_a_sketched_stroke_the_pointer_is_as_it_was() {
     released(&mut sketched);
     let laid = bytes_of(&sketched);
     assert_eq!(sketched.studio.lazy_px, 30.0, "the lead was left off");
-    assert!(sketched.pressure_enabled && sketched.tilt_enabled, "the pressure or lean was left off");
+    assert!(
+        sketched.pressure_enabled && sketched.tilt_enabled,
+        "the pressure or lean was left off"
+    );
     assert!(sketched.drag.is_none(), "a drag was left held");
     assert_eq!(sketched.cursor, Some(to), "the pointer is not where it was let go");
     assert!(sketched.hover.is_some(), "no ring under the pointer");
@@ -414,7 +471,8 @@ fn after_a_sketched_stroke_the_pointer_is_as_it_was() {
     // The next stroke drawn, Drawn on the strip, lead and all.
     update(&mut sketched, Message::Sketch(SketchMessage::StrokeShape(None)));
     let (middle, radius) = ball(&sketched);
-    let next: Vec<Vec2> = (0..40).map(|step| middle + v(0.0, radius * (-0.6 + step as f32 * 0.03))).collect();
+    let next: Vec<Vec2> =
+        (0..40).map(|step| middle + v(0.0, radius * (-0.6 + step as f32 * 0.03))).collect();
     for app in [&mut sketched, &mut drawn] {
         let entries = app.history.stats().undo_entries;
         drawn_along(app, &next);
@@ -423,6 +481,29 @@ fn after_a_sketched_stroke_the_pointer_is_as_it_was() {
     assert!(bytes_of(&sketched) == bytes_of(&drawn), "the next stroke is not what it would be");
     update(&mut sketched, Message::Undo);
     assert!(bytes_of(&sketched) == laid, "undo took more or less than the next stroke");
+}
+
+/// **The ring goes back where the pointer is**, and not where the line
+/// ended: a line up in Edit, the pointer moved off it to the middle of the
+/// ball, and Enter.
+#[test]
+fn after_enter_the_ring_is_where_the_pointer_is() {
+    let mut app = stroking(Workspace::Sculpt, Shape::Line);
+    update(&mut app, Message::Sketch(SketchMessage::StrokeEdit(true)));
+    let (from, to) = across(&app);
+    pressed(&mut app, from);
+    moved(&mut app, to);
+    released(&mut app);
+    the_sketch_up(&app);
+    let (middle, radius) = ball(&app);
+    let pointer = middle + v(0.0, radius * 0.5);
+    moved(&mut app, pointer);
+    key(&mut app, Named::Enter);
+    assert!(sketch_gone(&app), "the line was not laid");
+    assert_eq!(app.cursor, Some(pointer), "the pointer is not where it is");
+    let under = app.surface_under(pointer).expect("nothing under the pointer");
+    let hover = app.hover.expect("no ring under the pointer");
+    assert!(hover.distance(under) < 1.0e-3, "the ring is at {hover}, the pointer over {under}");
 }
 
 // --- the state machine --------------------------------------------------------
@@ -463,13 +544,14 @@ fn drop_and_escape_lay_nothing() {
 }
 
 /// **The line up is put down, and nothing laid, whatever takes the strip
-/// away under it**: Move in hand, Drawn on the strip, the other workspace, a
-/// new document, the cut taken up. After Drawn, a press is the brush's.
+/// away under it**: Move in hand, Drawn or another shape on the strip, the
+/// other workspace, a new document, the cut taken up. After Drawn, a press is the brush's.
 #[test]
 fn a_line_up_is_put_down_when_the_brush_strip_workspace_or_document_changes() {
-    let changes: [(&str, Message); 5] = [
+    let changes: [(&str, Message); 6] = [
         ("move", Message::BrushKindChanged(BrushKind::Move)),
         ("drawn", Message::Sketch(SketchMessage::StrokeShape(None))),
+        ("polyline", Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Polyline)))),
         ("workspace", Message::WorkspaceChosen(Workspace::Paint)),
         ("document", Message::NewSculpt),
         ("tool", Message::ToolChanged(Tool::Cut)),
@@ -520,7 +602,8 @@ fn another_stamping_brush_keeps_the_line_up_and_is_laid() {
 fn undo_leaves_the_line_up() {
     let mut app = brushing(Workspace::Sculpt);
     let (middle, radius) = ball(&app);
-    let first: Vec<Vec2> = (0..30).map(|step| middle + v(radius * (-0.5 + step as f32 * 0.03), 0.0)).collect();
+    let first: Vec<Vec2> =
+        (0..30).map(|step| middle + v(radius * (-0.5 + step as f32 * 0.03), 0.0)).collect();
     drawn_along(&mut app, &first);
     let untouched = {
         let fresh = brushing(Workspace::Sculpt);
@@ -542,8 +625,8 @@ fn undo_leaves_the_line_up() {
     assert!(bytes_of(&app) == bytes_of(&drawn), "the line was not laid on the undone body");
 }
 
-/// **No mirror twin is drawn**, with the mirror on: the brush mirrors what
-/// it lays, and the line is not a cut's.
+/// **No mirror twin is drawn, and no region shaded**, with the mirror on:
+/// the brush mirrors what it lays, and the line is not a cut's.
 #[test]
 fn no_mirror_twin_is_drawn() {
     let mut app = stroking(Workspace::Sculpt, Shape::Line);
@@ -557,6 +640,9 @@ fn no_mirror_twin_is_drawn() {
     released(&mut app);
     let up = the_sketch_up(&app);
     assert!(app.sketch_twins(&up.line(), false).is_empty(), "a twin is drawn of the line up");
+    let drawn = app.sketch_drawing().expect("the line up is not drawn");
+    assert!(drawn.twins.is_empty(), "the layer draws a twin");
+    assert!(drawn.region.is_empty(), "the layer shades a region");
 }
 
 /// **A right press while the line's button is down is not a stroke**, nor
@@ -635,7 +721,10 @@ fn the_strip_is_on_the_bar_in_sculpt_and_in_paint() {
     for workspace in [Workspace::Sculpt, Workspace::Paint] {
         let mut app = brushing(workspace);
         let tips = tips_of(|| app.context_bar_items());
-        assert!(tips.iter().any(|tip| tip == "The brush as the pointer draws it"), "{workspace:?}: {tips:?}");
+        assert!(
+            tips.iter().any(|tip| tip == "The brush as the pointer draws it"),
+            "{workspace:?}: {tips:?}"
+        );
         for shape in crate::sketch::STROKE.shapes {
             let tip = super::sketching::shape_tip(*shape);
             assert!(
@@ -644,11 +733,17 @@ fn the_strip_is_on_the_bar_in_sculpt_and_in_paint() {
                 shape.name()
             );
         }
-        assert!(!tips.iter().any(|tip| tip.contains("move its points")), "Edit with Drawn: {tips:?}");
+        assert!(
+            !tips.iter().any(|tip| tip.contains("move its points")),
+            "Edit with Drawn: {tips:?}"
+        );
         assert!(tips.iter().all(|tip| !tip.is_empty()));
         update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Curve))));
         let tips = tips_of(|| app.context_bar_items());
-        assert!(tips.iter().any(|tip| tip.contains("move its points")), "{workspace:?}: no Edit: {tips:?}");
+        assert!(
+            tips.iter().any(|tip| tip.contains("move its points")),
+            "{workspace:?}: no Edit: {tips:?}"
+        );
 
         update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Line))));
         let before = bytes_of(&app);
@@ -657,19 +752,23 @@ fn the_strip_is_on_the_bar_in_sculpt_and_in_paint() {
         assert!(app.sketch.sketcher.is_up(), "{workspace:?}: the press drew no line");
         moved(&mut app, to);
         released(&mut app);
-        assert!(changed(
-            if workspace == Workspace::Paint { Setup::Paint } else { Setup::Brush },
-            &before,
-            &bytes_of(&app)
-        ), "{workspace:?}: the line laid nothing: {}", app.status);
+        assert!(
+            changed(
+                if workspace == Workspace::Paint { Setup::Paint } else { Setup::Brush },
+                &before,
+                &bytes_of(&app)
+            ),
+            "{workspace:?}: the line laid nothing: {}",
+            app.status
+        );
     }
 }
 
 /// **The strip is greyed for a brush that lays no run of stamps**, and with
 /// a shape chosen a press is that brush's own: Move, a picture stamped
 /// once, the paint brush's Fill, Decal and Airbrush, and the eyedropper
-/// waiting for its press. A row of stamps and the paint brush's Loaded are
-/// live.
+/// waiting for its press, and a shape waiting to be placed. A row of stamps
+/// and the paint brush's Loaded are live.
 #[test]
 fn the_strip_is_greyed_for_a_brush_that_lays_no_run_of_stamps() {
     let mut app = stroking(Workspace::Sculpt, Shape::Line);
@@ -702,6 +801,81 @@ fn the_strip_is_greyed_for_a_brush_that_lays_no_run_of_stamps() {
     update(&mut app, Message::Painting(crate::message::PaintingMessage::PickArmed));
     assert!(app.painting.picking, "the eyedropper was not armed");
     assert!(!app.stroke_live(), "the strip is live while the eyedropper waits");
+
+    // A shape waiting to be placed: the press places it, and draws nothing.
+    let mut app = stroking(Workspace::Sculpt, Shape::Line);
+    let insert = super::adding::Insert::Shape(hani_core::solid::Form::Ball);
+    update(&mut app, Message::Add(crate::message::AddMessage::Chosen(Some(insert))));
+    assert!(app.inserting(), "nothing waits to be placed");
+    assert!(!app.stroke_live() && !app.stroke_sketches(), "the strip is live while placing");
+    pressed(&mut app, middle);
+    assert!(!app.sketch.sketcher.is_up(), "a press while placing drew a line");
+}
+
+/// **The strip is not on the bar where the left click is not the brush's**:
+/// with a measurement armed, with the revolve's axis up, and in Transform.
+/// A shape chosen there sketches nothing.
+#[test]
+fn the_strip_is_not_shown_where_the_click_is_not_the_brush_s() {
+    let strip = "The brush as the pointer draws it";
+    let cases: [(&str, Message); 3] = [
+        ("measure", Message::Measure(crate::message::MeasureMessage::Armed(true))),
+        ("revolve", Message::Revolve(crate::message::RevolveMessage::Armed(true))),
+        ("transform", Message::WorkspaceChosen(Workspace::Transform)),
+    ];
+    for (case, message) in cases {
+        let mut app = stroking(Workspace::Sculpt, Shape::Line);
+        update(&mut app, message);
+        // Transform takes the brush out of the hand (`keep_to_the_mode`),
+        // so its case holds whichever term of the strip's rule is taken out.
+        if case != "transform" {
+            assert_eq!(app.tool, Tool::Sculpt, "{case}: the brush was put down");
+        }
+        assert!(!app.stroke_strip_shown(), "{case}: the strip is shown");
+        assert!(!app.stroke_sketches(), "{case}: a press would sketch a stroke");
+        let tips = tips_of(|| app.context_bar_items());
+        assert!(!tips.iter().any(|tip| tip == strip), "{case}: the strip is on the bar: {tips:?}");
+        let (from, to) = across(&app);
+        pressed(&mut app, from);
+        assert_ne!(app.sketch.purpose, Some(CutDrag::Stroke), "{case}: the press drew a stroke");
+        moved(&mut app, to);
+        released(&mut app);
+    }
+}
+
+/// **A line whose brush went while its button was held is not laid**: Move
+/// chosen by its key mid-line, the release says so and leaves the body as
+/// it was.
+#[test]
+fn a_line_whose_brush_went_is_not_laid() {
+    let mut app = stroking(Workspace::Sculpt, Shape::Line);
+    let before = bytes_of(&app);
+    let (from, to) = across(&app);
+    pressed(&mut app, from);
+    moved(&mut app, to);
+    update(&mut app, Message::BrushKindChanged(BrushKind::Move));
+    assert!(app.sketch.sketcher.is_up(), "the line went while its button was held");
+    released(&mut app);
+    assert!(bytes_of(&app) == before, "Move was laid along the line");
+    assert!(app.drag.is_none(), "a drag is held");
+    assert!(sketch_gone(&app), "the line stayed up");
+    assert_eq!(app.status, "no stroke: the brush was put down");
+}
+
+/// **A shape chosen while the line's button is held keeps the line**, as
+/// the cut's does: the release lays what was drawn.
+#[test]
+fn a_shape_chosen_mid_line_keeps_the_line() {
+    let mut app = stroking(Workspace::Sculpt, Shape::Line);
+    let before = bytes_of(&app);
+    let (from, to) = across(&app);
+    pressed(&mut app, from);
+    moved(&mut app, from.lerp(to, 0.5));
+    update(&mut app, Message::Sketch(SketchMessage::StrokeShape(Some(Shape::Polyline))));
+    assert!(app.sketch.sketcher.is_up(), "the line went with the shape chosen");
+    moved(&mut app, to);
+    released(&mut app);
+    assert!(before.field != bytes_of(&app).field, "the line was not laid: {}", app.status);
 }
 
 // --- kept -----------------------------------------------------------------------

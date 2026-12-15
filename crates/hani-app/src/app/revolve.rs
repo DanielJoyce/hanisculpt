@@ -198,7 +198,7 @@ impl Hani {
                 let whose = match self.sketch.purpose {
                     Some(CutDrag::Line) => Some("Part's line"),
                     Some(CutDrag::Mask) => Some("the mask's line"),
-            Some(CutDrag::Stroke) => Some("the stroke's line"),
+                    Some(CutDrag::Stroke) => Some("the stroke's line"),
                     Some(CutDrag::Carve | CutDrag::Ring) => Some("the cut's line"),
                     Some(CutDrag::Revolve) | None => None,
                 }

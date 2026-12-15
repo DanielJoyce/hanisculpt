@@ -48,9 +48,7 @@ use iced::{Element, Length, Vector};
 
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
 use super::{Hani, Tool};
-use crate::message::{
-    Message, PaintTouch, PointerButton, PointerEvent, SketchMessage, Workspace,
-};
+use crate::message::{Message, PaintTouch, PointerButton, PointerEvent, SketchMessage, Workspace};
 use crate::sketch::{self, Sketch};
 use hani_core::BrushKind;
 
@@ -142,6 +140,15 @@ impl Hani {
     /// pointer pressed at its first pixel, moved through
     /// [`stroke_pixels`] and let go does, with full pressure, no lead and
     /// no lean. See the module's heading.
+    ///
+    /// What a press finds done is done here too: the press that began the
+    /// line finished the stroke before it, and nothing stamps while a line
+    /// is drawn; Enter and Apply are messages that `update` finishes the
+    /// moves, rows and stamps before.
+    #[contracts::debug_requires(
+        self.moves.is_empty() && !self.rows_owed() && self.painting.waiting.is_empty(),
+        "a stroke before the line is not finished"
+    )]
     pub(super) fn lay_stroke_along(&mut self, sketch: &Sketch) {
         // A key may have put the brush down while the line's button was
         // held: the release applies what the press began, and there is no
@@ -154,12 +161,6 @@ impl Hani {
         let Some(&first) = pixels.first() else {
             return;
         };
-        // What a press finds done: the moves before it handled, and the
-        // stroke before it finished (`update`).
-        self.handle_moves();
-        self.finish_owed_rows();
-        self.finish_waiting_stamps();
-
         let kept = (self.pressure_enabled, self.tilt_enabled, self.studio.lazy_px, self.cursor);
         self.pressure_enabled = false;
         self.tilt_enabled = false;
@@ -183,10 +184,9 @@ impl Hani {
         (self.pressure_enabled, self.tilt_enabled, self.studio.lazy_px) = (kept.0, kept.1, kept.2);
         // The ring back where the pointer is.
         match kept.3 {
-            Some(at) => self.on_pointer(PointerEvent::Moved {
-                position: Vector::new(at.x, at.y),
-                size,
-            }),
+            Some(at) => {
+                self.on_pointer(PointerEvent::Moved { position: Vector::new(at.x, at.y), size })
+            }
             None => self.cursor = None,
         }
     }
