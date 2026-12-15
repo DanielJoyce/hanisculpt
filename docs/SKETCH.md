@@ -591,12 +591,24 @@ As built (`app/sketch_stroke.rs`):
   the next message. The brush takes `surface_under` and spaces its stamps
   as it always does. So a sketched Line lays, to the byte, the field, the
   paint and the mask a drawn stroke along the same pixels lays, for a
-  sculpt brush, Shift's Smooth, Ctrl's carve, the paint brush, a mirror,
-  a masked patch and a row of a picture stamped; and it is one undo entry.
+  sculpt brush, the brush turned over with Ctrl, the paint brush, a
+  mirror, a masked patch and a row of a picture stamped, at whatever rate
+  the drawn stroke's frames come; and it is one undo entry.
+- Smooth is the exception, Shift's and the Smooth brush alike. It makes
+  its wider move once a frame, and the lay has no frames between its
+  moves, so its frame ends at the cap of 64 moves (`MOST_MOVES_KEPT`). A
+  sketched Smooth is to the byte a drawn one whose moves all come 64 to a
+  frame, and not one drawn slower: against a drag of 1 to 4 moves a frame
+  along a 147 px line over a ridge, the review of pull request 413
+  measured 17285 cells differing, the largest by 0.0694, where the stroke
+  moved 25750 cells by up to 0.2865. That a drawn Smooth follows its
+  frame rate was so on `main` before this. Laying the line over several
+  frames would make it a hand's Smooth (ticket 414).
 - While it is laid the pressure is full, the lazy lead off and the pen's
   lean nothing, and the three are put back after, with the ring where the
   pointer is. The keys are read at Apply as a press reads them: Shift
-  smooths, Ctrl, Alt or the eraser inverts. So Shift does not step a
+  smooths, Ctrl, Alt or the eraser turns the brush over (it carves, or
+  with the paint brush takes paint off). So Shift does not step a
   Line by 15 degrees here, as the mask's does not.
 - Off the model: as a drawn stroke, nothing is stamped where the pointer
   meets no surface, and the stroke goes on when the line comes back over

@@ -859,8 +859,8 @@ the cut's is drawn, and the brush is then laid along it as one stroke and
 one undo. It is not a stroke of its own kind: the line is walked in steps
 of at most 2 px through the same press, moves and release a pointer
 makes, at full pressure with the lead and the pen's lean off, so it lays
-the bytes a mouse dragged along those pixels lays, mirrored, masked and
-smoothed (Shift) as that would be. Move, a stamp pressed once, and the
+the bytes a mouse dragged along those pixels lays, mirrored and masked as
+that would be; a smooth (Shift) is laid as a drag 64 moves to a frame. Move, a stamp pressed once, and the
 paint brush's Fill, Decal and Airbrush grey it out.
 
 **How fast clay builds up is the strength's to say** (issue 179, since
