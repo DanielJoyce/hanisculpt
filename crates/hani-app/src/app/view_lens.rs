@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The view's lens: the field of view the user sets (issue 416).
+//! The view's lens: the field of view the user sets, and the switch
+//! between a perspective and an orthographic view (issue 416).
 //!
 //! Asked for by the maintainer on 2026-12-15: "We need a setting for
 //! perspective adjustment, and a toggle to turn it on / off (
@@ -19,6 +20,17 @@
 //! The camera moves along its axis by the ratio of the tangents of the half
 //! angles, so what is at the target keeps its size on the screen and only
 //! how much nearer things loom changes (`OrbitCamera::set_lens`).
+//!
+//! # Perspective off keeps the size at the target
+//!
+//! An orthographic view is as high as the perspective one is at its
+//! target, and the camera does not move: turned back on, the view is the
+//! one that was left. What is half drawn when it is thrown is ended as a
+//! change of workspace ends it (`Hani::end_an_open_stroke`): a stroke is
+//! finished as letting go finishes it, a line of a cut or of Part is
+//! dropped, since its points were taken through the other projection. A
+//! drag of the gizmo goes on, pinned again to where the pointer is
+//! (`Hani::publish_camera`); a turn or a pan goes on as it was.
 
 use iced::Element;
 
@@ -29,7 +41,7 @@ use crate::message::{LensMessage, Message};
 /// The setting's file.
 const FILE: &str = "view.conf";
 
-/// The lens as kept, or the default: 45 degrees.
+/// The lens as kept, or the default: 45 degrees, in perspective.
 pub(super) fn kept() -> Lens {
     if cfg!(test) {
         return Lens::default();
@@ -48,13 +60,22 @@ pub(super) fn from_setting(text: &str) -> Lens {
         {
             lens.fov_y = Lens::of_degrees(degrees).fov_y;
         }
+        if key == "perspective"
+            && let Ok(on) = value.parse::<bool>()
+        {
+            lens.orthographic = !on;
+        }
     }
     lens
 }
 
 /// The file's text for `lens`.
 pub(super) fn setting(lens: &Lens) -> String {
-    format!("field_of_view = {}\n", lens.degrees().round())
+    format!(
+        "field_of_view = {}\nperspective = {}\n",
+        lens.degrees().round(),
+        !lens.orthographic
+    )
 }
 
 fn keep(lens: &Lens) -> Result<(), String> {
@@ -68,12 +89,16 @@ fn keep(lens: &Lens) -> Result<(), String> {
     std::fs::write(path, setting(lens)).map_err(|why| why.to_string())
 }
 
+/// The switch's tip.
+pub(super) const PERSPECTIVE_TIP: &str =
+    "Farther things drawn smaller. Off: orthographic, every depth drawn the same size (O)";
+
 impl Hani {
     /// One message of the View menu's lens.
     pub(super) fn lens_changed(&mut self, message: LensMessage) {
         match message {
             LensMessage::FieldOfView(degrees) => {
-                let lens = Lens { fov_y: Lens::of_degrees(degrees).fov_y };
+                let lens = Lens { fov_y: Lens::of_degrees(degrees).fov_y, ..self.camera.lens() };
                 if lens == self.camera.lens() {
                     return;
                 }
@@ -81,17 +106,50 @@ impl Hani {
                 self.publish_camera();
                 self.refresh_overlay();
             }
-            LensMessage::Kept => {
-                if let Err(why) = keep(&self.camera.lens()) {
-                    self.status = format!("the field of view until the application closes: {why}");
-                }
-            }
+            LensMessage::Kept => self.keep_the_lens(),
+            LensMessage::Perspective(on) => self.project(!on),
+            LensMessage::Flipped => self.project(!self.camera.orthographic),
         }
     }
 
-    /// The View menu's lens: the field of view, in degrees.
+    fn keep_the_lens(&mut self) {
+        if let Err(why) = keep(&self.camera.lens()) {
+            self.status = format!("the view's lens until the application closes: {why}");
+        }
+    }
+
+    /// Orthographic or not. What is half drawn is ended first, while the
+    /// camera is still the one it was drawn through.
+    fn project(&mut self, orthographic: bool) {
+        if orthographic == self.camera.orthographic {
+            return;
+        }
+        self.end_an_open_stroke();
+        self.camera.set_lens(self.camera.lens().orthographic(orthographic));
+        self.publish_camera();
+        self.refresh_overlay();
+        self.keep_the_lens();
+    }
+
+    /// The View menu's lens: the switch, and the field of view in degrees,
+    /// greyed while the view is orthographic.
     pub(super) fn lens_controls(&self) -> Element<'_, Message> {
-        let degrees = self.camera.lens().degrees();
+        let lens = self.camera.lens();
+        let switch = crate::ui::tip(
+            iced::widget::checkbox(!lens.orthographic)
+                .label("Perspective")
+                .on_toggle(|on| Message::Lens(LensMessage::Perspective(on)))
+                .text_size(crate::theme::TEXT_SIZE_SMALL),
+            PERSPECTIVE_TIP,
+        );
+        iced::widget::column![switch, self.lens_angle()].spacing(crate::theme::S2).into()
+    }
+
+    /// The field of view's number, greyed while the view is orthographic:
+    /// it can be live again in this workspace (issue 333).
+    pub(super) fn lens_angle(&self) -> crate::ui::Number<'_> {
+        let lens = self.camera.lens();
+        let degrees = lens.degrees();
         crate::ui::number(
             &self.drafts,
             "view.field_of_view",
@@ -104,7 +162,7 @@ impl Hani {
         .on_release(Message::Lens(LensMessage::Kept))
         .shown(format!("{degrees:.0}\u{b0}"))
         .tip("How wide the view looks, top to bottom: wider looms more, narrower flattens")
-        .into()
+        .greyed(lens.orthographic)
     }
 }
 
@@ -128,6 +186,55 @@ mod tests {
         assert!((from_setting("field_of_view = 5\n").degrees() - 10.0).abs() < 1.0e-3);
         assert!((from_setting("field_of_view = 170\n").degrees() - 90.0).abs() < 1.0e-3);
         assert_eq!(Lens::of_degrees(f32::NAN), Lens::default());
+        for degrees in [10.0_f32, 45.0, 90.0] {
+            let lens = Lens::of_degrees(degrees).orthographic(true);
+            assert_eq!(from_setting(&setting(&lens)), lens);
+        }
+        assert!(!from_setting("perspective = maybe\n").orthographic);
+        assert!(from_setting("perspective = false\n").orthographic);
+    }
+
+    /// The switch and the key: Perspective off is an orthographic view the
+    /// size the perspective one was at its target, with the number greyed;
+    /// O turns it back on, and the view is the one that was left.
+    #[test]
+    fn perspective_off_and_on_by_the_switch_and_the_key() {
+        let mut app = app();
+        update(&mut app, Message::Lens(LensMessage::FieldOfView(30.0)));
+        let (before, height) = (app.camera.view_projection(1.5), app.camera.half_height());
+        assert!(!app.lens_angle().is_greyed());
+        update(&mut app, Message::Lens(LensMessage::Perspective(false)));
+        assert!(app.camera.orthographic && app.lens_angle().is_greyed());
+        assert_eq!(app.camera.half_height(), height);
+        assert!(matches!(
+            crate::viewport::shortcut("o", false, false, false),
+            Some(Message::Lens(LensMessage::Flipped))
+        ));
+        update(&mut app, Message::Lens(LensMessage::Flipped));
+        assert!(!app.camera.orthographic);
+        assert_eq!(app.camera.view_projection(1.5), before);
+        update(&mut app, Message::Lens(LensMessage::Flipped));
+        assert!(app.camera.orthographic);
+        assert!((app.camera.lens().degrees() - 30.0).abs() < 1.0e-3, "the angle was lost");
+    }
+
+    /// The switch thrown in the middle of a stroke finishes the stroke as
+    /// letting go would: what comes after is not a stroke drawn through
+    /// two projections.
+    #[test]
+    fn the_switch_thrown_mid_stroke_finishes_the_stroke() {
+        let mut app = app();
+        let middle = centre_of_viewport();
+        press(&mut app, middle);
+        app.on_pointer(crate::message::PointerEvent::Moved {
+            position: iced::Vector::new(middle.x + 20.0, middle.y),
+            size: SIZE,
+        });
+        assert!(app.drag.is_some(), "the press did not start a stroke");
+        update(&mut app, Message::Lens(LensMessage::Perspective(false)));
+        assert!(app.drag.is_none(), "the stroke went on through the other projection");
+        assert!(app.unsaved, "the stroke was not finished");
+        release(&mut app);
     }
 
     /// The View menu's number sets the field of view, and the camera
@@ -203,6 +310,7 @@ mod tests {
             tips.iter().any(|tip| tip.starts_with("How wide the view looks")),
             "no field of view in the View menu: {tips:?}"
         );
+        assert!(tips.iter().any(|tip| *tip == PERSPECTIVE_TIP), "no Perspective switch: {tips:?}");
         update(&mut app, Message::Lens(LensMessage::FieldOfView(30.0)));
         update(&mut app, Message::Lens(LensMessage::Kept));
         assert!(!app.status.contains("until the application closes"), "{}", app.status);

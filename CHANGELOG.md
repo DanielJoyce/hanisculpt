@@ -23,13 +23,20 @@ before it, see the
 
 ## Unreleased
 
-### Added: the view's field of view
+### Added: the view's field of view, and an orthographic view
 
 **Field of view**, in the **View** menu, sets how wide the view looks, from
 10 to 90 degrees; it was always 45. The camera moves in or out to match, so
 what you are looking at keeps its size and only how much the near looms over
 the far changes. The angle is kept between sessions and is not part of a
 project, so a file opens the same size whatever angle it is opened under.
+
+**Perspective**, above it, turns the perspective off: the view is then
+orthographic, everything drawn the same size however far away it is, and
+what is at the centre of the view keeps its size. **O** does the same.
+Every tool works in either. A stroke under way when it is switched is
+finished, and a line of the cut or of Part half drawn is dropped. The
+choice is kept between sessions.
 
 ### Added: a brush stroke laid along a line
 

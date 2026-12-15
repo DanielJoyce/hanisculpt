@@ -2224,6 +2224,7 @@ impl Hani {
         app.camera.distance =
             OrbitCamera::framing_through(app.camera.target, MODEL_RADIUS_MM, lens).distance;
         app.camera.fov_y = lens.fov_y;
+        app.camera.orthographic = lens.orthographic;
         app.publish_camera();
         // And the sketch's settings: `app/sketching.rs`.
         app.sketch.settings = sketching::SketchSettings::kept();

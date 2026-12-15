@@ -362,10 +362,14 @@ proptest! {
     /// any lean and turn, a C either way round with its gap from just over
     /// the closing reach, a hook of up to 20 px at any angle, and lines
     /// that cross themselves, drawn Freehand and released in a new
-    /// document's view. A point further than 8 px from every edge of the
-    /// region goes if it is shaded and stays if it is not.
+    /// document's view, in perspective and orthographic (issue 416). A
+    /// point further than 8 px from every edge of the region goes if it is
+    /// shaded and stays if it is not.
     #[test]
-    fn the_shading_is_the_cut_for_any_open_line((case, path) in any_open_line()) {
+    fn the_shading_is_the_cut_for_any_open_line(
+        (case, path) in any_open_line(),
+        orthographic in any::<bool>(),
+    ) {
         // Ends that meet close the line, which is then a loop and not open.
         let (first, last) = (pixels(&path[..1])[0], pixels(&path[path.len() - 1..])[0]);
         prop_assume!(first.distance(last) > crate::sketch::CLOSE_REACH_PX + 4.0);
@@ -374,9 +378,11 @@ proptest! {
         let (corner, side) = crate::navcube::corner_rect(Vec2::new(SIZE.x, SIZE.y));
         let on_cube = first.cmpge(corner).all() && first.cmple(corner + side).all();
         prop_assume!(!on_cube);
-        let (_, agreement, app) = shaded_and_cut(cut_armed(Shape::Freehand), &path);
-        prop_assert_eq!(agreement.left, 0, "{}: shaded and left: {:?} ({})", case, agreement, app.status);
-        prop_assert_eq!(agreement.lost, 0, "{}: not shaded and gone: {:?} ({})", case, agreement, app.status);
+        let mut app = cut_armed(Shape::Freehand);
+        update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
+        let (_, agreement, app) = shaded_and_cut(app, &path);
+        prop_assert_eq!(agreement.left, 0, "{} ortho {}: shaded and left: {:?} ({})", case, orthographic, agreement, app.status);
+        prop_assert_eq!(agreement.lost, 0, "{} ortho {}: not shaded and gone: {:?} ({})", case, orthographic, agreement, app.status);
     }
 }
 

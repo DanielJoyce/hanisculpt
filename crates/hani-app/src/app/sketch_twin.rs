@@ -97,14 +97,14 @@ impl Hani {
     }
 
     /// Where the cut of each of `line`'s points, [`thinned`], meets the
-    /// first surface of a drawn body: along the ray from the eye for an open
-    /// line, whose cut is swept from the eye, and along the view from the
+    /// first surface of a drawn body: along the sight line for an open
+    /// line, whose cut is carried along the sight lines, and along the view from the
     /// anchor's depth for a closed one, whose cut is swept along the view
     /// (see `Hani::closed_cutter`).
     fn cut_meets_surface(&self, axes: &ViewAxes, line: &[Vec2], closed: bool) -> Vec<Option<Vec3>> {
         let pixels = thinned(line);
         let bodies = self.drawn_bodies();
-        let reach = self.camera.far();
+        let reach = self.camera.reach();
         if !closed {
             return pixels
                 .iter()
@@ -120,9 +120,9 @@ impl Hani {
             .iter()
             .map(|pixel| {
                 let on_anchor = self.onto_facing_plane(axes, *pixel, anchor)?;
-                // From the eye's plane, so that the whole of the model in
-                // front of the anchor is on the ray.
-                let origin = on_anchor - axes.forward * anchor;
+                // From the plane sight lines start at, so that the whole of
+                // the model in front of the anchor is on the ray.
+                let origin = on_anchor - axes.forward * (anchor - axes.front);
                 let t = self.first_surface(&bodies, origin, axes.forward, reach)?;
                 Some(origin + axes.forward * t)
             })

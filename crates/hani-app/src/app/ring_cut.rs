@@ -497,7 +497,7 @@ impl Hani {
             return;
         };
         let (body, ring) = (proposal.body, proposal.ring);
-        let Some(hit) = self.doc.pick_body(body, origin, ray, self.camera.far()) else {
+        let Some(hit) = self.doc.pick_body(body, origin, ray, self.camera.reach()) else {
             return;
         };
         let height = (hit.position - ring.centre).dot(ring.normal);
@@ -586,10 +586,9 @@ impl Hani {
         self.refresh_overlay();
     }
 
-    /// World units a pixel spans at the depth of `at`.
+    /// World units a pixel spans at `at`.
     fn world_per_pixel(&self, at: Vec3) -> f32 {
-        let away = at.distance(self.camera.eye());
-        2.0 * away * (self.camera.fov_y * 0.5).tan() / self.viewport_size.y.max(1.0)
+        self.camera.world_per_pixel(at, self.viewport_size.y)
     }
 
     pub(super) fn ring_changed(&mut self, message: RingMessage) {
@@ -695,9 +694,7 @@ impl Hani {
             // it is a circle round the press on the screen: square to the
             // ray instead, it sat off to one side.
             let radius = self.ring_cut.radius_px * self.world_per_pixel(press.at);
-            let facing = (press.at - self.camera.eye()).normalize_or(press.along);
-            let forward = (self.camera.target - self.camera.eye()).normalize_or(facing);
-            let (u, v) = forward.any_orthonormal_pair();
+            let (u, v) = self.camera.forward().any_orthonormal_pair();
             circle(batch, press.at, u, v, radius, RING);
         }
         // The cut proposed, as a band on the surface where it would part
@@ -713,18 +710,17 @@ impl Hani {
             let rim = if proposal.disc.is_some() { RING } else { MISFIT };
             circle(batch, ring.centre, ring.across, ring.beside(), ring.radius, rim);
             batch.push_line(ring.centre, ring.handle(Handle::Slide), RING);
-            let toward_eye = (self.camera.eye() - ring.centre).normalize_or(ring.normal);
-            let (u, v) = toward_eye.any_orthonormal_pair();
+            let (u, v) = self.camera.toward_viewer(ring.centre).any_orthonormal_pair();
             for which in Handle::ALL {
                 let half = HANDLE_PX * self.world_per_pixel(ring.handle(which));
-                // Lifted toward the eye: on the rim they sit where it meets
+                // Lifted toward the viewer: on the rim they sit where it meets
                 // the surface, and the surface hid three of the four (seen
                 // on the screen).
                 // Along its own line of sight, so that it stays where it is
                 // on the screen: lifted along one shared direction, those
                 // off to the side of the view slid off the rim.
                 let point = ring.handle(which);
-                let at = point + (self.camera.eye() - point).normalize_or(toward_eye) * half * 3.0;
+                let at = point + self.camera.toward_viewer(point) * half * 3.0;
                 let corner = |a: f32, b: f32| at + (u * a + v * b) * half;
                 batch.push_triangle(
                     corner(-1.0, -1.0),
@@ -741,7 +737,6 @@ impl Hani {
             }
         }
         if let Some(proposal) = &self.ring_cut.proposal {
-            let ring = proposal.ring;
             // Each key on the cut face: its rim, and its middle to drag.
             for key in &proposal.keys {
                 if key.shape == hani_core::part::KeyShape::Square {
@@ -765,10 +760,9 @@ impl Hani {
                     circle(batch, key.centre, across, beside, key.radius_mm, HANDLE);
                 }
                 let half = HANDLE_PX * 0.6 * self.world_per_pixel(key.centre);
-                let lift = (self.camera.eye() - key.centre).normalize_or(ring.normal) * half * 3.0;
+                let lift = self.camera.toward_viewer(key.centre) * half * 3.0;
                 let at = key.centre + lift;
-                let (u, v) =
-                    (self.camera.eye() - at).normalize_or(ring.normal).any_orthonormal_pair();
+                let (u, v) = self.camera.toward_viewer(at).any_orthonormal_pair();
                 let corner = |a: f32, b: f32| at + (u * a + v * b) * half;
                 batch.push_triangle(corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), KEY);
                 batch.push_triangle(corner(-1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0), KEY);
@@ -777,7 +771,7 @@ impl Hani {
             // sight as the handles are.
             for (_, point) in &proposal.points {
                 let half = HANDLE_PX * 0.8 * self.world_per_pixel(*point);
-                let toward = (self.camera.eye() - *point).normalize_or(ring.normal);
+                let toward = self.camera.toward_viewer(*point);
                 let at = *point + toward * half * 3.0;
                 let (u, v) = toward.any_orthonormal_pair();
                 let corner = |a: f32, b: f32| at + (u * a + v * b) * half;

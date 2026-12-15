@@ -297,6 +297,10 @@ pub enum LensMessage {
     FieldOfView(f32),
     /// The number let go: the lens is kept.
     Kept,
+    /// The Perspective switch: on, a perspective view; off, orthographic.
+    Perspective(bool),
+    /// The key: the other projection.
+    Flipped,
 }
 
 /// How wide the dock is. See `app/dock_width.rs`.

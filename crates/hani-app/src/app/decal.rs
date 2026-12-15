@@ -353,10 +353,8 @@ impl Hani {
         if pulled.length() < CLICK_PX {
             return;
         }
-        // Pixels to the world at the depth of the point aimed at.
-        let away = gesture.dab.at.distance(self.camera.eye());
-        let per_pixel =
-            2.0 * away * (self.camera.fov_y * 0.5).tan() / self.viewport_size.y.max(1.0);
+        // Pixels to the world at the point aimed at.
+        let per_pixel = self.camera.world_per_pixel(gesture.dab.at, self.viewport_size.y);
         let dab = Dab {
             size: (pulled.length() * per_pixel * 2.0).max(self.doc.voxel_size()),
             turn: (-pulled.y).atan2(pulled.x),

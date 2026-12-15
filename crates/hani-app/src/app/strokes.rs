@@ -174,9 +174,7 @@ impl Hani {
     /// is exactly when a grab is most useful.
     fn view_plane_point(&self, pixel: Vec2, through: Vec3) -> Vec3 {
         let (origin, ray) = self.ray_through(pixel);
-        let Some(facing) = (self.camera.target - self.camera.eye()).try_normalize() else {
-            return through;
-        };
+        let facing = self.camera.forward();
         let denominator = ray.dot(facing);
         // The ray is parallel to the plane, which cannot happen for a pointer
         // inside the viewport but is cheap to refuse.

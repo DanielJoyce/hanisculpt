@@ -143,6 +143,13 @@ Rest the pointer on a button to see what it does.
   Changing it moves the camera in or out to match, so what is at the
   centre of the view stays the same size. The angle is kept for the next
   time the application opens, and is not saved in a project.
+- **Perspective**, above it, and the key **O**: off, the view is
+  orthographic, and everything is drawn the same size however far away it
+  is, as in a technical drawing. What is at the centre of the view keeps
+  its size, and turning it back on gives back the view you left. The field
+  of view is greyed while it is off. A stroke under way when it is
+  switched is finished, and a line of the cut or of Part half drawn is
+  dropped. Kept for the next time, as the angle is.
 
 ## Sculpting
 

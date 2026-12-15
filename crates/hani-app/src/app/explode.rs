@@ -354,7 +354,7 @@ impl Hani {
         let travelled = eased(self.explode.apart);
         for &(body, offset) in &self.explode.spread {
             let offset = offset * travelled;
-            let reach = best.map_or(self.camera.far(), |(_, hit)| hit.distance);
+            let reach = best.map_or(self.camera.reach(), |(_, hit)| hit.distance);
             if let Some(hit) = self.doc.pick_body(body, origin - offset, ray, reach) {
                 best = Some((body, hit));
             }

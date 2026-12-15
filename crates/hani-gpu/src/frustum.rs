@@ -157,4 +157,28 @@ mod tests {
         let behind = Frustum::from_view_projection(projection * view);
         assert!(!behind.intersects(near_side.0, near_side.1));
     }
+
+    /// An orthographic view zoomed in close (issue 416): its box is a
+    /// millimetre high and wide at every depth, and its near plane is
+    /// behind the point the view is built from, so that the content in
+    /// front of it is still drawn. A brick behind that point and inside
+    /// the box is kept; one off to the side by more than the box is not,
+    /// at any depth, near or far.
+    #[test]
+    fn an_orthographic_box_with_its_near_plane_behind_the_eye_culls_by_its_sides() {
+        let view = glam::camera::rh::view::look_at_mat4(Vec3::new(0.0, 0.0, 2.0), Vec3::ZERO, Vec3::Y);
+        let projection =
+            glam::camera::rh::proj::directx::orthographic(-0.5, 0.5, -0.5, 0.5, -160.0, 162.0);
+        let frustum = Frustum::from_view_projection(projection * view);
+        for depth in [-150.0, -40.0, 0.0, 1.9, 2.5, 60.0, 150.0] {
+            let (minimum, maximum) = cube(Vec3::new(0.0, 0.0, depth), 0.1);
+            assert!(frustum.intersects(minimum, maximum), "culled at z {depth}");
+            let (minimum, maximum) = cube(Vec3::new(1.0, 0.0, depth), 0.1);
+            assert!(!frustum.intersects(minimum, maximum), "kept beside the box at z {depth}");
+        }
+        let (minimum, maximum) = cube(Vec3::new(0.0, 0.0, 170.0), 1.0);
+        assert!(!frustum.intersects(minimum, maximum), "kept in front of the near plane");
+        let (minimum, maximum) = cube(Vec3::new(0.0, 0.0, -170.0), 1.0);
+        assert!(!frustum.intersects(minimum, maximum), "kept beyond the far plane");
+    }
 }

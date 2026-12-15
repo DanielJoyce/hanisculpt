@@ -41,22 +41,35 @@ pub struct Lens {
     /// The field of view, from the top of the view to the bottom, in
     /// radians.
     pub fov_y: f32,
+    /// Orthographic and not perspective: sight lines parallel, along the
+    /// view, and nothing drawn smaller for being further away. The field
+    /// of view is kept and still sets how high the view is at the target,
+    /// so that turning it off gives back the view that was left.
+    pub orthographic: bool,
 }
 
 impl Default for Lens {
     fn default() -> Self {
-        Self { fov_y: REFERENCE_FOV_DEGREES.to_radians() }
+        Self { fov_y: REFERENCE_FOV_DEGREES.to_radians(), orthographic: false }
     }
 }
 
 impl Lens {
-    /// A lens of `degrees`, held to [`FOV_DEGREES`]; the default for what
-    /// is not a number.
+    /// A perspective lens of `degrees`, held to [`FOV_DEGREES`]; the
+    /// default for what is not a number.
     pub fn of_degrees(degrees: f32) -> Self {
         if !degrees.is_finite() {
             return Self::default();
         }
-        Self { fov_y: degrees.clamp(*FOV_DEGREES.start(), *FOV_DEGREES.end()).to_radians() }
+        Self {
+            fov_y: degrees.clamp(*FOV_DEGREES.start(), *FOV_DEGREES.end()).to_radians(),
+            orthographic: false,
+        }
+    }
+
+    /// This lens, orthographic or not.
+    pub fn orthographic(self, orthographic: bool) -> Self {
+        Self { orthographic, ..self }
     }
 
     /// The field of view in degrees.
@@ -94,6 +107,10 @@ pub struct OrbitCamera {
     /// radians. Changed through [`OrbitCamera::set_lens`], which keeps what
     /// is at the target the size it was.
     pub fov_y: f32,
+    /// An orthographic view and not a perspective one; see [`Lens`]. Read
+    /// in this module only: everything else asks the camera for a sight
+    /// line, a depth or a size, which is where the two differ.
+    pub orthographic: bool,
     /// The lattice the model is stored on. Sets how close the camera may get.
     ///
     /// Kept on the camera rather than asked of the document per gesture
@@ -114,6 +131,7 @@ impl Default for OrbitCamera {
             pitch: 0.35,
             roll: 0.0,
             fov_y: Lens::default().fov_y,
+            orthographic: false,
             voxel_size: 0.25,
             content_radius: 1.0,
         }
@@ -135,7 +153,12 @@ impl OrbitCamera {
     /// tangent, so that the near side of the sphere, which a wide angle
     /// draws larger, still fits.
     pub fn framing_through(target: Vec3, radius: f32, lens: Lens) -> Self {
-        let mut camera = Self { target, fov_y: lens.fov_y, ..Default::default() };
+        let mut camera = Self {
+            target,
+            fov_y: lens.fov_y,
+            orthographic: lens.orthographic,
+            ..Default::default()
+        };
         camera.distance = radius / (camera.fov_y * 0.5).sin() * 1.15;
         camera.content_radius = radius.max(1.0e-4);
         camera
@@ -143,18 +166,25 @@ impl OrbitCamera {
 
     /// How the view is projected.
     pub fn lens(&self) -> Lens {
-        Lens { fov_y: self.fov_y }
+        Lens { fov_y: self.fov_y, orthographic: self.orthographic }
     }
 
-    /// Look through `lens`, keeping what is at the target the size it was:
-    /// the camera dollies, closer for a wider angle and further for a
-    /// narrower one, by the ratio of the tangents of the half angles.
+    /// Look through `lens`, keeping what is at the target the size it was.
+    ///
+    /// A change of angle dollies the camera, closer for a wider angle and
+    /// further for a narrower one, by the ratio of the tangents of the half
+    /// angles. A change of projection moves nothing: the orthographic view
+    /// is [`Self::half_height`] high, which is the perspective view's height
+    /// at the target, so the two show the target the same size and going
+    /// back gives the view that was left.
     pub fn set_lens(&mut self, lens: Lens) {
         let (before, after) = ((self.fov_y * 0.5).tan(), (lens.fov_y * 0.5).tan());
-        // The same lens is nothing, not a rounding of the distance.
-        if lens == self.lens()
-            || !(before.is_finite() && after.is_finite() && before > 0.0 && after > 0.0)
-        {
+        if !(before.is_finite() && after.is_finite() && before > 0.0 && after > 0.0) {
+            return;
+        }
+        self.orthographic = lens.orthographic;
+        // The same angle is nothing, not a rounding of the distance.
+        if lens.fov_y == self.fov_y {
             return;
         }
         // The same height at the target before and after, which is what
@@ -255,21 +285,112 @@ impl OrbitCamera {
     /// than merely no worse: at a framed distance the ratio is about 230,
     /// because `far` is now `distance + 4r` where it used to be
     /// `distance + 20r`.
+    ///
+    /// # Orthographic, it is in front of the content
+    ///
+    /// The same allowance in front of the target as the far plane has
+    /// behind it, `4 r`, and so behind [`Self::eye`] when the camera is
+    /// closer than that: an orthographic view has no point its sight lines
+    /// meet, so nothing is gained by starting them at one, and a view zoomed
+    /// in to a detail still holds the whole model along the view. The depth
+    /// buffer then spans `8 r` at every zoom, a ratio of nothing.
     pub fn near(&self) -> f32 {
+        if self.orthographic {
+            return self.distance - self.content_radius * 4.0;
+        }
         (self.distance * 0.01).max(self.content_radius * 1.0e-4).max(1.0e-5)
     }
 
-    /// The far plane, and also the length of every pick ray.
-    ///
-    /// Eye to target plus a generous allowance for the content around it. The
-    /// two uses must not be split apart: a pick ray shorter than the far plane
-    /// would fail to find surface the user can plainly see.
+    /// The far plane: eye to target plus a generous allowance for the
+    /// content around it, in either projection.
     pub fn far(&self) -> f32 {
         self.distance + self.content_radius * 4.0
     }
 
+    /// The depth along the view at which sight lines start: the eye in
+    /// perspective, where they all meet, and the near plane orthographic,
+    /// in front of all the content.
+    pub fn front(&self) -> f32 {
+        if self.orthographic { self.near() } else { 0.0 }
+    }
+
+    /// How far a pick ray goes from where [`Self::ray`] starts it, which is
+    /// as far as the far plane. The two must not be split apart: a pick ray
+    /// shorter than the far plane would fail to find surface the user can
+    /// plainly see.
+    pub fn reach(&self) -> f32 {
+        self.far() - self.front()
+    }
+
+    /// The point the view is built from: on the view's axis, [`Self::distance`]
+    /// from the target. In perspective it is where every sight line meets.
+    /// Orthographic, sight lines meet nowhere and it is only the origin of
+    /// depths: what wants a sight line asks [`Self::sight`], a depth
+    /// [`Self::depth`], a size [`Self::world_per_pixel`], and the picture
+    /// [`Self::frame`].
     pub fn eye(&self) -> Vec3 {
         self.target + self.forward_from_target() * self.distance
+    }
+
+    /// The direction the camera looks, a unit vector.
+    pub fn forward(&self) -> Vec3 {
+        -self.forward_from_target()
+    }
+
+    /// The direction back out of the view, toward the viewer, a unit
+    /// vector: the opposite of [`Self::forward`].
+    pub fn backward(&self) -> Vec3 {
+        self.forward_from_target()
+    }
+
+    /// The direction of the sight line through `point`, into the view, a
+    /// unit vector: from the eye in perspective, and the view's own
+    /// direction orthographic. The view's direction for a point at the
+    /// eye.
+    pub fn sight(&self, point: Vec3) -> Vec3 {
+        if self.orthographic {
+            return self.forward();
+        }
+        (point - self.eye()).try_normalize().unwrap_or_else(|| self.forward())
+    }
+
+    /// The direction from `point` toward whoever is looking at it, a unit
+    /// vector: the opposite of [`Self::sight`].
+    pub fn toward_viewer(&self, point: Vec3) -> Vec3 {
+        -self.sight(point)
+    }
+
+    /// How far `point` is along the view from the eye's plane, in
+    /// millimetres; negative behind it.
+    pub fn depth(&self, point: Vec3) -> f32 {
+        (point - self.eye()).dot(self.forward())
+    }
+
+    /// How many millimetres a pixel spans at `point`, across the view, in a
+    /// view `viewport_height` pixels high: as at its depth in perspective,
+    /// taken no nearer than the near plane, and the same at every depth
+    /// orthographic.
+    pub fn world_per_pixel(&self, point: Vec3, viewport_height: f32) -> f32 {
+        let half = if self.orthographic {
+            self.half_height()
+        } else {
+            self.depth(point).max(self.near()) * (self.fov_y * 0.5).tan()
+        };
+        2.0 * half / viewport_height.max(1.0)
+    }
+
+    /// The camera's frame for drawing on the picture, or nothing for a
+    /// camera with no direction. See [`ViewFrame`].
+    pub fn frame(&self) -> Option<ViewFrame> {
+        let forward = self.forward();
+        forward.is_finite().then(|| ViewFrame {
+            eye: self.eye(),
+            right: self.right(),
+            up: self.up(),
+            forward,
+            orthographic: self.orthographic,
+            front: self.front(),
+        })
     }
 
     /// Unit vector from the target toward the eye.
@@ -327,7 +448,23 @@ impl OrbitCamera {
     /// wgpu normalises to depth 0 to 1 with Y up, which is glam's `directx`
     /// convention. The `vulkan` one looks like the obvious choice given the
     /// backend, but it is Y down and would render the scene upside down.
+    ///
+    /// Orthographic, a true orthographic matrix and not a narrow perspective
+    /// one: [`Self::half_height`] high at every depth, between the planes
+    /// [`Self::near`] gives it.
     pub fn projection(&self, aspect: f32) -> Mat4 {
+        let aspect = aspect.max(1.0e-3);
+        if self.orthographic {
+            let half = self.half_height();
+            return glam::camera::rh::proj::directx::orthographic(
+                -half * aspect,
+                half * aspect,
+                -half,
+                half,
+                self.near(),
+                self.far(),
+            );
+        }
         glam::camera::rh::proj::directx::perspective(
             self.fov_y,
             aspect.max(1.0e-3),
@@ -477,6 +614,97 @@ impl OrbitCamera {
     }
 }
 
+/// The farthest from the middle of a perspective picture an outline is
+/// carried, in units of the plane one millimetre in front of the eye: 1000
+/// is 89.94 degrees off the view's axis (arithmetic). Reached only when a
+/// drawn body comes within a near plane of the eye, where its extent on the
+/// picture runs away. An orthographic picture is in millimetres and has no
+/// such runaway.
+const FARTHEST_PICTURE: f32 = 1.0e3;
+
+/// The camera's frame, for what is drawn on the picture and carried into
+/// the scene: the sketch's outlines, and the cuts and masks made of them
+/// (issue 416).
+///
+/// The picture is a plane square to the view with the camera's right and
+/// up as its axes, and a point of it stands for one sight line. In
+/// perspective it is the plane one millimetre in front of the eye, and the
+/// point's sight line runs from the eye through it; orthographic it is the
+/// eye's own plane, the point is in millimetres, and its sight line runs
+/// through it along the view. The one place, with [`OrbitCamera`], that
+/// knows which.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewFrame {
+    pub eye: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+    pub forward: Vec3,
+    pub orthographic: bool,
+    /// The depth along the view sight lines start at: see
+    /// [`OrbitCamera::front`].
+    pub front: f32,
+}
+
+impl ViewFrame {
+    /// Where the sight line from `origin` along `direction` is on the
+    /// picture, or nothing for one that does not go into the view.
+    pub fn picture(&self, origin: Vec3, direction: Vec3) -> Option<Vec2> {
+        if self.orthographic {
+            let from = origin - self.eye;
+            return Some(Vec2::new(from.dot(self.right), from.dot(self.up)));
+        }
+        let depth = direction.dot(self.forward);
+        (depth > 1.0e-6)
+            .then(|| Vec2::new(direction.dot(self.right), direction.dot(self.up)) / depth)
+    }
+
+    /// Where `point` is on the picture, taken in perspective as though it
+    /// were no nearer the eye than `nearest`.
+    pub fn picture_of_point(&self, point: Vec3, nearest: f32) -> Vec2 {
+        let from = point - self.eye;
+        let across = Vec2::new(from.dot(self.right), from.dot(self.up));
+        if self.orthographic { across } else { across / from.dot(self.forward).max(nearest) }
+    }
+
+    /// How a sweep carries an outline on the picture into the scene: from
+    /// the eye in perspective, along the view orthographic.
+    pub fn projection(&self) -> hani_core::Projection {
+        if self.orthographic {
+            hani_core::Projection::Swept
+        } else {
+            hani_core::Projection::FromEye
+        }
+    }
+
+    /// The farthest from the middle of the picture an outline is carried,
+    /// in the picture's units: [`FARTHEST_PICTURE`] in perspective, and no
+    /// bound orthographic.
+    pub fn farthest_picture(&self) -> f32 {
+        if self.orthographic { f32::INFINITY } else { FARTHEST_PICTURE }
+    }
+
+    /// The plane holding two sight lines, each an origin and a direction:
+    /// a point of it and its normal, the second direction crossed with the
+    /// first in perspective, where the plane is through the eye, and the
+    /// way from the first to the second crossed with the view
+    /// orthographic, which faces the same way for the same two pixels.
+    pub fn plane_through(&self, first: (Vec3, Vec3), second: (Vec3, Vec3)) -> (Vec3, Vec3) {
+        if self.orthographic {
+            (first.0, (second.0 - first.0).cross(self.forward))
+        } else {
+            (self.eye, second.1.cross(first.1))
+        }
+    }
+
+    /// The point `across` the view's axis on the plane where sight lines
+    /// start, in millimetres along the camera's right and up: where a
+    /// probe along the view starts so as to have all the content in front
+    /// of it.
+    pub fn on_front(&self, across: Vec2) -> Vec3 {
+        self.eye + self.forward * self.front + self.right * across.x + self.up * across.y
+    }
+}
+
 /// Bring an angle back into -pi..pi.
 ///
 /// Moved here from the SpaceMouse, which wanted it for roll, because with the
@@ -494,6 +722,9 @@ pub fn wrap_angle(angle: f32) -> f32 {
         wrapped
     }
 }
+
+#[cfg(test)]
+mod projection_tests;
 
 #[cfg(test)]
 mod tests {

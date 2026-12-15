@@ -190,11 +190,15 @@ proptest! {
 
     /// **What is shaded is what is masked, for any open line**, the lines
     /// the cut's property test draws, drawn Freehand with the mask, with
-    /// Flip on or off. A point of the shell further than 8 px from every
-    /// edge of the region is masked outright if it is shaded and is free if
-    /// it is not.
+    /// Flip on or off, in perspective and orthographic (issue 416). A
+    /// point of the shell further than 8 px from every edge of the region
+    /// is masked outright if it is shaded and is free if it is not.
     #[test]
-    fn the_shading_is_the_mask_for_any_open_line((case, path) in any_open_line(), flip in any::<bool>()) {
+    fn the_shading_is_the_mask_for_any_open_line(
+        (case, path) in any_open_line(),
+        flip in any::<bool>(),
+        orthographic in any::<bool>(),
+    ) {
         let (first, last) = (pixels(&path[..1])[0], pixels(&path[path.len() - 1..])[0]);
         prop_assume!(first.distance(last) > crate::sketch::CLOSE_REACH_PX + 4.0);
         let (corner, side) = crate::navcube::corner_rect(Vec2::new(SIZE.x, SIZE.y));
@@ -202,10 +206,11 @@ proptest! {
         prop_assume!(!on_cube);
         let mut app = mask_armed(Some(Shape::Freehand));
         update(&mut app, Message::Sketch(SketchMessage::MaskFlip(flip)));
+        update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
         let field = field_of(&app);
         let (agreement, app) = shaded_and_masked(app, &path);
-        prop_assert_eq!(agreement.bare, 0, "{} flip {}: shaded and not masked: {:?} ({})", case, flip, agreement, app.status);
-        prop_assert_eq!(agreement.stray, 0, "{} flip {}: masked and not shaded: {:?} ({})", case, flip, agreement, app.status);
+        prop_assert_eq!(agreement.bare, 0, "{} flip {} ortho {}: shaded and not masked: {:?} ({})", case, flip, orthographic, agreement, app.status);
+        prop_assert_eq!(agreement.stray, 0, "{} flip {} ortho {}: masked and not shaded: {:?} ({})", case, flip, orthographic, agreement, app.status);
         prop_assert_eq!(field_of(&app), field, "{}: the mask changed the body", case);
     }
 }

@@ -156,12 +156,15 @@ impl Hani {
         let (origin, ray) = self.ray_through(pixel);
         let Some(at) = self
             .doc
-            .pick_body(self.doc.active(), origin, ray, self.camera.far())
+            .pick_body(self.doc.active(), origin, ray, self.camera.reach())
             .map(|hit| hit.position)
         else {
             return;
         };
-        let away = at.distance(origin);
+        // How far in front of the viewer, along the view: the ray's own
+        // origin is on the near plane, which in an orthographic view is no
+        // nearer the viewer than the content's own front.
+        let away = self.camera.depth(at);
         let spread = (away / self.camera.distance.max(1e-3)).clamp(*SPREAD.start(), *SPREAD.end());
         let pressure = self.tablet.stamp_pressure(self.pressure_enabled, self.pressure_curve);
         let spray = Spray {

@@ -168,7 +168,7 @@ impl Hani {
         let (origin, ray) = self.ray_through(pixel);
         let timed = self.phases.enter(phases::Phase::Pick);
         // Less the bodies drawn see-through. See `app/explode.rs`.
-        let hit = self.doc.pick(origin, ray, self.camera.far(), self.pick_mask());
+        let hit = self.doc.pick(origin, ray, self.camera.reach(), self.pick_mask());
         self.phases.leave(timed);
         hit
     }
@@ -227,7 +227,7 @@ impl Hani {
         let timed = self.phases.enter(phases::Phase::Pick);
         let hit = self
             .doc
-            .pick_body(self.doc.active(), origin, ray, camera.far())
+            .pick_body(self.doc.active(), origin, ray, camera.reach())
             .map(|hit| hit.position);
         self.phases.leave(timed);
         hit
