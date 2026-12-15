@@ -171,9 +171,9 @@ Rest the pointer on a button to see what it does.
   bar over the view offers **Brush**, **Line**, **Polyline**, **Curve**
   and **Freehand**. Brush paints the mask as always. The others are drawn
   as the cut is (see *Drawing a line*, below) and mask what the cut would
-  take: an open line the whole of its left, all the way through, and a
-  closed shape what it circles, as deep as the model it circles, or all
-  the way through with **Through** on. **Flip** masks the other side, and
+  take: an open line the whole of its left, and a closed shape what it
+  circles, all the way through, or as deep as the model it circles with
+  **Through** turned off. **Flip** masks the other side, and
   **Edit** keeps the line up until **Apply**. The edge is softened over
   two voxels.
   - Held when the line is used: **Ctrl** or **Alt** unmasks; **Shift**
@@ -239,11 +239,11 @@ Rest the pointer on a button to see what it does.
     between them.
     A line that crosses itself takes alternate regions, and the shading
     shows which.
-  - A **closed** shape takes what it circles. It goes as deep as the
-    model it circles and no deeper, so a wall behind a lump is left
-    alone; if there is not room behind to stop short of the wall, it
-    goes all the way through and the status line says so. With
-    **Through** on it always goes all the way through.
+  - A **closed** shape takes what it circles, all the way through, as a
+    cylinder straight along the view. With **Through** turned off it goes
+    as deep as the model it circles and no deeper, so a wall behind a
+    lump is left alone; if there is not room behind to stop short of the
+    wall, it goes all the way through and the status line says so.
   - **Flip** takes the other side: the right of an open line, or the
     outside of a closed shape, which always goes through. Flip is off
     each time the cut is taken up.

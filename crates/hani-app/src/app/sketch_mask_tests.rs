@@ -618,7 +618,9 @@ fn the_mask_s_settings_are_kept_beside_the_cut_s() {
     let mut app = mask_armed(Some(Shape::Polyline));
     let cut = app.sketch.settings;
     update(&mut app, Message::Sketch(SketchMessage::MaskEdit(true)));
-    update(&mut app, Message::Sketch(SketchMessage::MaskThrough(true)));
+    // Off, since it is on by default: a change, for the cut's to be
+    // compared across.
+    update(&mut app, Message::Sketch(SketchMessage::MaskThrough(false)));
     update(&mut app, Message::Sketch(SketchMessage::MaskFlip(true)));
     let now = app.sketch.settings;
     assert_eq!(
@@ -629,7 +631,7 @@ fn the_mask_s_settings_are_kept_beside_the_cut_s() {
     assert!(!app.sketch.flip, "the mask's Flip flipped the cut");
     assert_eq!(
         (now.mask_shape, now.mask_edit, now.mask_through),
-        (Some(Shape::Polyline), true, true)
+        (Some(Shape::Polyline), true, false)
     );
 }
 

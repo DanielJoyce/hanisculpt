@@ -79,16 +79,18 @@ pub(super) struct SketchSettings {
 
 impl Default for SketchSettings {
     /// The lead's decisions on issues 387 and 388: the cut a Line, the mask
-    /// Brush, and Edit and Through off for both.
+    /// Brush, Edit off for both, and Through on for both. The maintainer, on
+    /// 2026-12-14: "A closed shape should be a "cylinder" that punches
+    /// through."
     fn default() -> Self {
         Self {
             cut_shape: Shape::Line,
             cut_edit: false,
-            cut_through: false,
+            cut_through: true,
             part_edit: false,
             mask_shape: None,
             mask_edit: false,
-            mask_through: false,
+            mask_through: true,
         }
     }
 }

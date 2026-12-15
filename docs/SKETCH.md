@@ -266,8 +266,17 @@ keeps bricks, and replay keeps the pointer.
 
 ### 5.3 The depth of a closed cut
 
-**Through**, a toggle on the bar, kept, greyed while the shape cannot close
-(Line). Off, as today: the cut stops a band behind what the outline encloses
+The maintainer, on 2026-12-14, after K2 landed: "A closed shape should be
+a "cylinder" that punches through. Same with a line ( curved or straight ).
+It should be a "infinite" surface that cuts through." So a closed shape is
+a cylinder along the view, the sweep of 5.1 and not a cone from the eye,
+and it **goes through unless Through is turned off**, for the cut and the
+mask alike (K3's pull request, issue 388). A `sketch.conf` that already
+holds a value keeps it. An open line was already an endless surface
+through the eye.
+
+**Through**, a toggle on the bar, kept, on unless turned off, greyed while
+the shape cannot close (Line). Off: the cut stops a band behind what the outline encloses
 and a band short of what stands behind that, or says there was nothing behind
 to spare. On: all the way through. Shift at the release, which was the only
 way to ask and could not be seen until it was held, goes; Shift is the Line's
@@ -449,8 +458,8 @@ As built (`app/sketch_mask.rs`, `volume/mask_region.rs`):
   (or the pen's Smooth) softens. So the mask's Line has no 15 degree steps:
   Shift cannot be both, and the mask's own meaning was kept. Ctrl with the
   cut still masks, unchanged.
-- Through and depth are the cut's: a closed shape to the depth the cut
-  would stop at, or through. Flip, Through and Edit are greyed as the
+- Through and depth are the cut's: a closed shape through, or with
+  Through off to the depth the cut would stop at. Flip, Through and Edit are greyed as the
   cut's. The shape, Edit and Through are kept in `sketch.conf`
   (`mask_shape = brush` for Brush); Flip is not.
 - The brush's radius, strength and falloff are greyed while a shape is
