@@ -38,6 +38,10 @@ Every tool works in either. A stroke under way when it is switched is
 finished, and a line of the cut or of Part half drawn is dropped. The
 choice is kept between sessions.
 
+The ring cut's handles and a decal are now sized by how deep they are in
+the view, as the gizmo always was, and not by how far they are from the
+eye. Near a corner of a wide view they are a little smaller than before.
+
 ### Added: a brush stroke laid along a line
 
 In Sculpt and Paint, with a brush in hand, the bar over the view offers
