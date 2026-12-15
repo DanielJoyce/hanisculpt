@@ -567,3 +567,318 @@ fn the_revolves_settings_are_kept_apart_from_the_others() {
     let last = app.sketch.settings;
     assert_eq!((last.revolve_shape, last.revolve_edit), (after.revolve_shape, after.revolve_edit));
 }
+
+// --- at the axis (the review of pull request 408) ---------------------------
+
+/// The axis up, with Edit as `edit`.
+fn armed_with(edit: bool) -> (Hani, f32) {
+    let (mut app, axis_x) = armed();
+    update(&mut app, Message::Sketch(SketchMessage::RevolveEdit(edit)));
+    (app, axis_x)
+}
+
+/// A ball's outline as a hand draws it: an arc of 41 points from the top of
+/// the axis round to the right and back to its foot, the circle's middle
+/// at (`axis_x`, 300), `off_top` and `off_bottom` pixels right of the axis
+/// at its two ends, and the arc between them leaning from one to the other.
+fn ball(axis_x: f32, radius: f32, off_top: f32, off_bottom: f32) -> Vec<(f32, f32)> {
+    (0..=40)
+        .map(|step| {
+            let t = step as f32 / 40.0;
+            let turn = std::f32::consts::PI * t;
+            let off = off_top + (off_bottom - off_top) * t;
+            (axis_x + off + radius * turn.sin(), 300.0 - radius * turn.cos())
+        })
+        .collect()
+}
+
+/// A half disc against the axis: down the axis `off` pixels right of it,
+/// from 300 - `radius` to 300 + `radius`, then a half circle out to the right
+/// and back to the first point.
+fn half_disc(axis_x: f32, off: f32, radius: f32) -> Vec<(f32, f32)> {
+    let mut pixels = Vec::new();
+    for step in 0..=20 {
+        pixels.push((axis_x + off, 300.0 - radius + 2.0 * radius * step as f32 / 20.0));
+    }
+    for step in 1..=40 {
+        let turn = std::f32::consts::PI * step as f32 / 40.0;
+        pixels.push((axis_x + off + radius * turn.sin(), 300.0 + radius * turn.cos()));
+    }
+    pixels
+}
+
+/// A click at (`x`, `y`).
+fn click(app: &mut Hani, x: f32, y: f32) {
+    moved(app, x, y);
+    press(app, at(x, y));
+    release(app);
+}
+
+/// A Polyline through `points`, closed by a click on the first.
+fn closed_polyline(app: &mut Hani, points: &[(f32, f32)]) {
+    update(app, Message::Sketch(SketchMessage::RevolveShape(Shape::Polyline)));
+    for (x, y) in points.iter().chain(&points[..1]) {
+        click(app, *x, *y);
+    }
+}
+
+/// Spun with Edit off, or with Edit on and then Enter; whether a body was
+/// made, and what the status line said.
+fn spun(app: &mut Hani, edit: bool, bodies: usize) -> Result<(), String> {
+    if edit {
+        key(app, Named::Enter);
+    }
+    if app.doc.body_count() == bodies + 1 { Ok(()) } else { Err(app.status.clone()) }
+}
+
+/// **A ball drawn from the axis round and back to it is solid.** Its ends
+/// are a ball's width apart, within the reach that closes a Freehand line
+/// for a small one, and closed by the chord between them it was spun into
+/// a ring round a hole down the axis, or refused as too thin (the review of
+/// pull request 408, *ball r 12 with Edit on* and the rest). An end within
+/// [`AXIS_SNAP_PX`] of the axis keeps the line open for the axis to close.
+/// Each of the radii the review drew, each end 0, 1 and 2 pixels either
+/// side and 3 on the near side, with Edit on and off: inside at the ball's
+/// middle, on the axis.
+#[test]
+fn a_ball_drawn_from_the_axis_and_back_is_solid() {
+    let mut faults = Vec::new();
+    for radius in [8.0f32, 12.0, 13.5] {
+        for off in [0.0f32, 1.0, -1.0, 2.0, -2.0, 3.0] {
+            for edit in [true, false] {
+                let (mut app, axis_x) = armed_with(edit);
+                let bodies = app.doc.body_count();
+                draw(&mut app, &ball(axis_x, radius, off, off));
+                if edit {
+                    let up = app.revolve_profile_drawn().expect("the arc is up");
+                    if up.closed {
+                        faults.push(format!("r {radius} off {off}: the arc closed"));
+                    }
+                }
+                let case = format!("r {radius} off {off} edit {edit}");
+                if let Err(why) = spun(&mut app, edit, bodies) {
+                    faults.push(format!("{case}: nothing made: {why}"));
+                    continue;
+                }
+                let middle = made(&app).sample_world(app.camera.target);
+                if middle >= 0.0 {
+                    faults.push(format!("{case}: outside at the middle, {middle:.2}"));
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// The cut's Freehand line still closes on its ends wherever it is drawn:
+/// the axis keeps only the revolve's open.
+#[test]
+fn the_axis_keeps_only_the_revolves_line_open() {
+    let mut app = app();
+    update(&mut app, Message::ToolChanged(Tool::Cut));
+    update(&mut app, Message::Sketch(SketchMessage::Shape(Shape::Freehand)));
+    update(&mut app, Message::Sketch(SketchMessage::Edit(true)));
+    moved(&mut app, 400.0, 300.0);
+    let axis_x = app.revolve_axis_x().expect("the target is on screen");
+    draw(&mut app, &ball(axis_x, 12.0, 0.0, 0.0));
+    let up = app.sketch.sketcher.picture().expect("the cut's line is up");
+    assert!(up.sketch.closed, "the cut's arc, ends 24 pixels apart, did not close");
+}
+
+/// **A half disc drawn against the axis is solid on the axis.** A line down
+/// the axis by hand is a pixel or three off it, and the core's snap, half a
+/// voxel, is a pixel at the first view: drawn 2 or 3 pixels right, or 2
+/// left, the half disc was spun round a hole, or refused as crossing the
+/// axis (the review of pull request 408). Points within [`AXIS_SNAP_PX`] are
+/// put on the axis. Its ends are on the axis, so it is left open, and its
+/// run down the axis is not taken for surface.
+#[test]
+fn a_half_disc_against_the_axis_is_solid_on_it() {
+    let mut faults = Vec::new();
+    for off in [0.0f32, 1.0, 2.0, 3.0, -1.0, -2.0, -3.0] {
+        for edit in [true, false] {
+            let (mut app, axis_x) = armed_with(edit);
+            let bodies = app.doc.body_count();
+            draw(&mut app, &half_disc(axis_x, off, 60.0));
+            let case = format!("off {off} edit {edit}");
+            if let Err(why) = spun(&mut app, edit, bodies) {
+                faults.push(format!("{case}: nothing made: {why}"));
+                continue;
+            }
+            let (target, up) = axis_of(&app.camera);
+            let half = across_mm(&app, Vec2::new(axis_x, 270.0)).y;
+            for (name, at) in [("middle", target), ("above", target + up * half)] {
+                let inside = made(&app).sample_world(at);
+                if inside >= 0.0 {
+                    faults.push(format!("{case}: outside on the axis, {name}, {inside:.2}"));
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// **A closed profile a little off the axis meshes whole.** A rectangle
+/// whose near side was more than half a voxel off the axis (0.125 mm) and
+/// less than a voxel and a bit was spun round a hole a voxel or two wide,
+/// whose mesh had non-manifold edges (the review of pull request 408,
+/// `probe_snap_and_crossing_meet`). Within [`AXIS_SNAP_PX`] the near side is
+/// put on the axis: solid on it, and no edge of the mesh open or shared by
+/// more than two triangles.
+///
+/// Looked at level, so that the axis is the grid's: at the opening view's
+/// slant even a line 40 pixels from the axis meshes with non-manifold
+/// edges, which is not the axis' doing (said in the pull request).
+#[test]
+fn a_rectangle_a_little_off_the_axis_meshes_whole() {
+    for near_mm in [0.1251f32, 0.2, 0.3] {
+        let (mut app, _) = armed_with(false);
+        app.camera.yaw = 0.0;
+        app.camera.pitch = 0.0;
+        moved(&mut app, 400.0, 300.0);
+        let axis_x = app.revolve_axis_x().expect("the axis is up");
+        let per_px = across_mm(&app, Vec2::new(axis_x + 100.0, 300.0)).x / 100.0;
+        let near = axis_x + near_mm / per_px;
+        assert!(near - axis_x <= AXIS_SNAP_PX, "{near_mm} mm is past the snap at {per_px} mm");
+        let bodies = app.doc.body_count();
+        closed_polyline(
+            &mut app,
+            &[(near, 220.0), (near + 40.0, 220.0), (near + 40.0, 380.0), (near, 380.0)],
+        );
+        assert_eq!(app.doc.body_count(), bodies + 1, "{near_mm} mm: {}", app.status);
+        let made = made(&app);
+        assert!(made.sample_world(app.camera.target) < 0.0, "{near_mm} mm: hollow on the axis");
+        let (_, report) = made.export_mesh();
+        assert_eq!(
+            (report.non_manifold_edges, report.boundary_edges),
+            (0, 0),
+            "{near_mm} mm: {}",
+            report.summary()
+        );
+    }
+}
+
+/// Past the snap on the far side a closed profile still crosses the axis,
+/// and is refused.
+#[test]
+fn a_closed_profile_past_the_snap_across_the_axis_is_refused() {
+    let (mut app, axis_x) = armed_with(false);
+    let bodies = app.doc.body_count();
+    let far = axis_x - AXIS_SNAP_PX - 2.0;
+    closed_polyline(
+        &mut app,
+        &[(far, 220.0), (axis_x + 60.0, 220.0), (axis_x + 60.0, 380.0), (far, 380.0)],
+    );
+    assert_eq!(app.doc.body_count(), bodies);
+    assert_eq!(app.status, "nothing revolved: a closed line must stay on one side of the axis");
+}
+
+/// **A profile refused with Edit on stays up**, with the status line that
+/// says why, to be mended by its knots; with Edit off it goes, as before.
+/// Both refusals a drawn profile meets: across the axis, and too thin.
+#[test]
+fn a_profile_refused_in_edit_stays_up() {
+    let across = |app: &mut Hani, axis_x: f32| draw(app, &round(axis_x + 20.0, 300.0, 60.0));
+    let thin = |app: &mut Hani, axis_x: f32| {
+        // A sliver: 140 pixels long and 1 high, half a pixel deep at most.
+        closed_polyline(
+            app,
+            &[(axis_x + 60.0, 300.0), (axis_x + 200.0, 300.0), (axis_x + 130.0, 301.0)],
+        )
+    };
+    type Drawing<'a> = &'a dyn Fn(&mut Hani, f32);
+    let cases: [(&str, Drawing, &str); 2] = [
+        ("across", &across, "nothing revolved: a closed line must stay on one side of the axis"),
+        ("thin", &thin, "nothing revolved: the line is too thin"),
+    ];
+    for (name, draw_it, said) in cases {
+        let (mut app, axis_x) = armed_with(true);
+        let bodies = app.doc.body_count();
+        draw_it(&mut app, axis_x);
+        let drawn = app.revolve_profile_drawn().expect("the profile is up");
+        key(&mut app, Named::Enter);
+        assert_eq!(app.doc.body_count(), bodies, "{name}");
+        assert!(app.status.starts_with(said), "{name}: {}", app.status);
+        assert!(app.sketch.sketcher.editing(), "{name}: the refused profile went");
+        assert_eq!(app.revolve_profile_drawn(), Some(drawn), "{name}: not as it was drawn");
+        assert!(app.revolve.armed, "{name}");
+
+        let (mut app, axis_x) = armed_with(false);
+        draw_it(&mut app, axis_x);
+        assert_eq!(app.doc.body_count(), bodies, "{name}");
+        assert!(app.status.starts_with(said), "{name}: {}", app.status);
+        assert!(!app.sketch.sketcher.is_up(), "{name}: up with Edit off");
+    }
+}
+
+/// **The revolve armed in Transform makes a body**, where its button is,
+/// with a body to move and with none. With the active body hidden the
+/// gizmo is refused, Transform falls back to measuring, and measuring had
+/// the press before the axis: the profile drawn was taken for the two
+/// points of a measurement and nothing was made. The axis put up puts
+/// measuring down, and measuring put up puts the axis away.
+#[test]
+fn the_revolve_armed_in_transform_makes_a_body() {
+    for hidden in [false, true] {
+        let mut app = app();
+        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        if hidden {
+            // A second body, so that the first may be hidden, and the
+            // hidden one chosen: there is then nothing for the gizmo.
+            update(&mut app, Message::Revolve(RevolveMessage::Armed(true)));
+            update(&mut app, Message::Sketch(SketchMessage::RevolveEdit(false)));
+            moved(&mut app, 400.0, 300.0);
+            let axis_x = app.revolve_axis_x().expect("on screen");
+            draw(&mut app, &upright(axis_x, 60.0));
+            let second = app.doc.active();
+            update(&mut app, Message::ActiveBodyVisibilityToggled);
+            update(&mut app, Message::BodySelected(second));
+            update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
+            update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+            assert!(app.gizmo.is_none(), "the fixture left the gizmo up");
+            assert!(app.measure.armed, "the fixture did not fall back to measuring");
+        } else {
+            assert!(app.gizmo.is_some(), "the fixture has no gizmo up");
+        }
+        update(&mut app, Message::Revolve(RevolveMessage::Armed(true)));
+        update(&mut app, Message::Sketch(SketchMessage::RevolveEdit(false)));
+        assert!(!app.measure.armed, "hidden {hidden}: measuring stayed up under the axis");
+        moved(&mut app, 400.0, 300.0);
+        let axis_x = app.revolve_axis_x().expect("on screen");
+        let bodies = app.doc.body_count();
+        draw(&mut app, &upright(axis_x, 90.0));
+        assert_eq!(app.doc.body_count(), bodies + 1, "hidden {hidden}: {}", app.status);
+    }
+    let (mut app, _) = armed();
+    update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
+    assert!(!app.revolve.armed, "measuring and the axis were up together");
+}
+
+/// The axis put up over another tool's sketch says that sketch went.
+#[test]
+fn the_axis_put_up_says_another_tools_sketch_went() {
+    let mut app = app();
+    update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+    update(&mut app, Message::RailChosen(crate::message::Rail::Part));
+    update(&mut app, Message::Ring(crate::message::RingMessage::Way(CutWay::Line)));
+    update(&mut app, Message::Sketch(SketchMessage::PartEdit(true)));
+    draw(&mut app, &[(100.0, 300.0), (700.0, 300.0)]);
+    assert_eq!(app.sketch.purpose, Some(CutDrag::Line), "the fixture drew no Line: {}", app.status);
+    update(&mut app, Message::Revolve(RevolveMessage::Armed(true)));
+    assert_eq!(app.status, "revolve: Part's line put away; draw beside the axis");
+    update(&mut app, Message::Revolve(RevolveMessage::Armed(false)));
+    update(&mut app, Message::Revolve(RevolveMessage::Armed(true)));
+    assert_eq!(app.status, "revolve: draw a line beside the axis");
+}
+
+/// The ends of an open profile on the axis: all but the innermost of each
+/// run go, and a profile all on the axis is one point.
+#[test]
+fn an_open_profile_loses_its_runs_on_the_axis_at_its_ends() {
+    let v = |x: f32, y: f32| Vec2::new(x, y);
+    let line = vec![v(0.0, 0.0), v(0.0, 1.0), v(0.0, 2.0), v(1.0, 3.0), v(0.0, 4.0), v(0.0, 5.0)];
+    assert_eq!(off_the_axis_at_the_ends(line), vec![v(0.0, 2.0), v(1.0, 3.0), v(0.0, 4.0)]);
+    let middle = vec![v(1.0, 0.0), v(0.0, 1.0), v(0.0, 2.0), v(1.0, 3.0)];
+    assert_eq!(off_the_axis_at_the_ends(middle.clone()), middle);
+    assert_eq!(off_the_axis_at_the_ends(vec![v(0.0, 0.0), v(0.0, 1.0)]), vec![v(0.0, 0.0)]);
+}

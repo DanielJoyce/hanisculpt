@@ -314,6 +314,8 @@ impl Hani {
     ///   Mask, Sculpt, Paint, Mask, by the messages on `e3a8520`). Whatever
     ///   leaves a tool in hand that is not Paint's, the paint brush is
     ///   taken up.
+    /// - None of this while the revolve's axis is up: a drag draws its
+    ///   profile, whatever is in hand (issue 389).
     pub(super) fn keep_to_the_mode(&mut self) -> iced::Task<Message> {
         if self.keeping {
             return iced::Task::none();
@@ -326,7 +328,10 @@ impl Hani {
         if now == Workspace::Transform && self.inserting() && self.tool != Tool::Sculpt {
             task = self.update(Message::ToolChanged(Tool::Sculpt));
         }
+        // Not while the revolve's axis is up: a drag draws its profile,
+        // and measuring taken up would have the press first.
         if matches!(now, Workspace::Transform | Workspace::Print | Workspace::Paint)
+            && !self.revolve.armed
             && !now.tools().contains(&self.rail_lit())
         {
             task = iced::Task::batch([task, self.rail_chosen_in(now.first_tool())]);

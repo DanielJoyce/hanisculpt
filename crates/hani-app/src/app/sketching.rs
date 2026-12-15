@@ -414,6 +414,8 @@ impl Hani {
         let shape = if offered.shapes.contains(&kept) { kept } else { offered.shapes[0] };
         let edit = self.sketch_edit(what);
         let now = self.sketch_now();
+        let beside = self.sketch_open_beside(what);
+        self.sketch.sketcher.set_open_beside(beside);
         let event = self.sketch.sketcher.press(at, now, shape, edit, CLICK_SLOP_PX);
         self.sketch_event(event, what);
     }
@@ -444,6 +446,8 @@ impl Hani {
         let closes = offer(what).closed;
         let now = self.sketch_now();
         let steps = self.sketch_steps(what);
+        let beside = self.sketch_open_beside(what);
+        self.sketch.sketcher.set_open_beside(beside);
         let event = self.sketch.sketcher.release(at, now, steps, edit, closes, CLICK_SLOP_PX);
         self.sketch_event(event, what);
     }
@@ -526,7 +530,15 @@ impl Hani {
             Event::Apply(sketch) => {
                 self.sketch.purpose = None;
                 if what == CutDrag::Revolve {
-                    self.revolve_sketch(&sketch);
+                    // A profile refused in Edit stays up, to be mended; the
+                    // status line says why it was refused.
+                    if !self.revolve_sketch(&sketch)
+                        && self.revolve.armed
+                        && self.sketch_edit(CutDrag::Revolve)
+                    {
+                        self.sketch.sketcher.put_up(sketch);
+                        self.sketch.purpose = Some(CutDrag::Revolve);
+                    }
                 } else {
                     self.apply_sketch(sketch, what);
                 }

@@ -3041,10 +3041,14 @@ agents' builds; load (`uptime`) 3.85 before the branch's first run and
 | Closed, a loop of 64 points 8 mm round, 15 mm out, 120 bricks | | 46.7, 40.2 ms |
 
 The open profile makes the same field to the bit (the core's
-fingerprint test is unchanged). The third row is faster on the branch in
-both runs; its table is now filled through a closure (`Table::from_fn`)
-where main called the distance directly, and why that is faster was not
-looked into. A ring reads the same table as an open profile, so it costs
+fingerprint test is unchanged). The third row is not as clean as these
+two runs make it. The review of pull request 408 ran it again, main and
+the branch interleaved, five rounds, in release, at a load of about 2.6
+to 3.3 (`probe_the_23mm_line_timed`): main took 48.1 to 63.2 ms and the
+branch 34.5 to 54.5 ms, the branch the quicker in four rounds of five,
+and the field the same to the bit in every round. So the branch is no
+slower, and quicker within this machine's noise at that load; no more
+than that is claimed. A ring reads the same table as an open profile, so it costs
 what an open one of as many bricks does; filling its table walks every
 edge for each cell, as the open one does.
 

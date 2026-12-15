@@ -20,7 +20,20 @@
 //! profile is folded onto one side of the axis and closed to it; a closed
 //! one is spun as it is drawn, a ring, and refused if it crosses the axis.
 //! The sketch's layer draws the line; nothing is shaded, for nothing is
-//! taken.
+//! taken. A profile refused with Edit on stays up, to be mended.
+//!
+//! # The axis is sticky
+//!
+//! Within [`AXIS_SNAP_PX`] of the axis on the glass, either side, a knot
+//! of the profile and a point of its flattened line are put on the axis
+//! before it is spun, and a span between two knots on it is made straight,
+//! so a line drawn along the axis by hand, which never lies on it to the
+//! pixel, spins into a solid with no hole down its middle
+//! ([`stuck_to_the_axis`]); and a Freehand line with
+//! either end that near the axis is left open, however near its ends are,
+//! for the axis to close (`crate::sketch::OpenBeside`). The core's own
+//! snap, half a voxel, is the floor under this one when the view is far
+//! out.
 //!
 //! # Where the axis is in the world
 //!
@@ -51,9 +64,18 @@ use super::part_tool::CutDrag;
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
 use super::{Drag, DragKind, Hani, Tool};
 use crate::camera::OrbitCamera;
-use crate::message::{Message, PointerButton, RevolveMessage, SketchMessage};
-use crate::sketch::{Shape, Sketch};
+use crate::message::{MeasureMessage, Message, PointerButton, RevolveMessage, SketchMessage};
+use crate::sketch::{OpenBeside, Shape, Sketch};
 use crate::theme;
+
+/// How near the axis on the glass, either side, a point of a profile is
+/// put on the axis before it is spun, and an end of a Freehand line keeps
+/// it open. See the module's notes. Four pixels, half a millimetre at the
+/// first view (0.1245 mm a pixel, arithmetic): the hand-drawn cases of
+/// the review of pull request 408 came to three pixels off, and a pixel to
+/// spare. A Freehand knot is a point of the path drawn, so the fit adds
+/// nothing at a knot; between knots [`stuck_to_the_axis`] straightens.
+pub(super) const AXIS_SNAP_PX: f32 = 4.0;
 
 /// What the application remembers of a revolve.
 #[derive(Debug, Default, Clone)]
@@ -118,6 +140,49 @@ impl<Message> canvas::Program<Message> for AxisLayer {
     }
 }
 
+/// A sketch with its knots within [`AXIS_SNAP_PX`] of the axis at `axis_x`
+/// put on it, and a span with both knots on the axis made straight. A
+/// smooth span between two knots on the axis bows off it by the turn at its
+/// ends: a half disc drawn down the axis, fitted, bowed 5.3 pixels off it
+/// beside its run, measured by the test of it, which the fit allows
+/// (`FIT_BOUND_PX`, six pixels from the path drawn).
+pub(super) fn stuck_to_the_axis(sketch: &Sketch, axis_x: f32) -> Sketch {
+    let mut stuck = sketch.clone();
+    for knot in &mut stuck.knots {
+        if (knot.at.x - axis_x).abs() <= AXIS_SNAP_PX {
+            knot.at.x = axis_x;
+        }
+    }
+    let count = stuck.knots.len();
+    let on = |index: usize, knots: &[hani_core::outline::Knot]| knots[index].at.x == axis_x;
+    for index in 0..hani_core::outline::segments(count, stuck.closed) {
+        let next = (index + 1) % count;
+        if on(index, &stuck.knots) && on(next, &stuck.knots) {
+            stuck.knots[index].smooth = false;
+            stuck.knots[next].smooth = false;
+        }
+    }
+    stuck
+}
+
+/// An open profile, in millimetres, without the points on the axis at its
+/// ends but the one of each run that is nearest its middle. An open profile
+/// is closed to the axis from its ends, and a stretch of it along the axis
+/// at an end, as a half disc drawn down the axis and round, would be an
+/// edge on the axis, which the open profile's outline counts as surface:
+/// a hairline down the middle of the solid.
+pub(super) fn off_the_axis_at_the_ends(profile: Vec<Vec2>) -> Vec<Vec2> {
+    let off = |p: &Vec2| p.x != 0.0;
+    let (Some(first), Some(last)) = (profile.iter().position(off), profile.iter().rposition(off))
+    else {
+        // All on the axis: one point of it, which makes nothing.
+        return profile.into_iter().take(1).collect();
+    };
+    let from = first.saturating_sub(1);
+    let to = (last + 1).min(profile.len() - 1);
+    profile[from..=to].to_vec()
+}
+
 /// A line on the glass reflected across the upright axis at `axis_x`.
 pub(super) fn mirrored(line: &[Vec2], axis_x: f32) -> Vec<Vec2> {
     line.iter().map(|pixel| Vec2::new(2.0 * axis_x - pixel.x, pixel.y)).collect()
@@ -128,13 +193,28 @@ impl Hani {
         match message {
             RevolveMessage::Armed(armed) => {
                 // Whatever sketch is up, the revolve's or another tool's,
-                // is not the axis's to go on with.
+                // is not the axis's to go on with; another tool's is named
+                // on the status line, for it went without a key pressed.
+                let whose = match self.sketch.purpose {
+                    Some(CutDrag::Line) => Some("Part's line"),
+                    Some(CutDrag::Mask) => Some("the mask's line"),
+                    Some(CutDrag::Carve | CutDrag::Ring) => Some("the cut's line"),
+                    Some(CutDrag::Revolve) | None => None,
+                }
+                .filter(|_| self.sketch.sketcher.is_up());
                 if self.sketch.purpose.is_some() {
                     self.revolve_put_down_sketch();
                 }
+                // A measurement being taken would have the press first.
+                if armed && self.measure.armed {
+                    self.measure_changed(MeasureMessage::Armed(false));
+                }
                 self.revolve = RevolveState { armed, with: armed.then_some(self.tool) };
                 if armed {
-                    self.status = "revolve: draw a line beside the axis".to_string();
+                    self.status = match whose {
+                        Some(whose) => format!("revolve: {whose} put away; draw beside the axis"),
+                        None => "revolve: draw a line beside the axis".to_string(),
+                    };
                 }
             }
         }
@@ -211,16 +291,36 @@ impl Hani {
         Some(Vec2::new(offset.dot(camera.right()), offset.dot(camera.up())))
     }
 
+    /// What keeps a Freehand line open while `what` is drawn: the axis,
+    /// for the revolve. See [`AXIS_SNAP_PX`].
+    pub(super) fn sketch_open_beside(&self, what: CutDrag) -> Option<OpenBeside> {
+        if what != CutDrag::Revolve {
+            return None;
+        }
+        self.revolve_axis_x().map(|x| OpenBeside { x, reach: AXIS_SNAP_PX })
+    }
+
     /// A finished profile spun into a body, about the axis as the camera
-    /// has it now. One undo entry, as every body made is.
-    pub(super) fn revolve_sketch(&mut self, sketch: &Sketch) {
+    /// has it now. One undo entry, as every body made is. Whether it was
+    /// made; the status line says why not.
+    pub(super) fn revolve_sketch(&mut self, sketch: &Sketch) -> bool {
         let started = web_time::Instant::now();
         let voxel_size = self.doc.voxel_size();
-        let profile: Vec<Vec2> = sketch
+        let axis_x = self.revolve_axis_x();
+        let stuck = axis_x.map(|x| stuck_to_the_axis(sketch, x));
+        let profile: Vec<Vec2> = stuck
+            .as_ref()
+            .unwrap_or(sketch)
             .line()
             .iter()
-            .filter_map(|pixel| Self::on_revolve_plane(&self.camera, self.viewport_size, *pixel))
+            .filter_map(|pixel| {
+                let on = Self::on_revolve_plane(&self.camera, self.viewport_size, *pixel)?;
+                // The axis is sticky: see the module's notes.
+                let sticks = axis_x.is_some_and(|x| (pixel.x - x).abs() <= AXIS_SNAP_PX);
+                Some(if sticks { Vec2::new(0.0, on.y) } else { on })
+            })
             .collect();
+        let profile = if sketch.closed { profile } else { off_the_axis_at_the_ends(profile) };
         let profile = hani_core::revolve::thinned(&profile, voxel_size);
         let how = hani_core::revolve::Revolve {
             origin: self.camera.target,
@@ -238,8 +338,12 @@ impl Hani {
                 );
                 self.revolve = RevolveState::default();
                 self.add_made_body(None, "Revolved".to_string(), volume, note);
+                true
             }
-            Err(why) => self.status = format!("nothing revolved: {why}"),
+            Err(why) => {
+                self.status = format!("nothing revolved: {why}");
+                false
+            }
         }
     }
 

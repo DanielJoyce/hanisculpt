@@ -28,8 +28,12 @@
 //! side is refused ([`RevolveError::CrossesAxis`]), since its fold would be
 //! a shape nobody drew. A point within half a voxel of the axis is put on it,
 //! and an edge with both ends on the axis is not surface: it is the inside of
-//! the solid, so a loop drawn against the axis spins into a solid with no
-//! hole down its middle. The distance is the same exact one as an open
+//! the solid, so a loop with a side on the axis, or within half a voxel of
+//! it, spins into a solid with no hole down its middle. Half a voxel is the
+//! floor: a loop a little further off spins round a hole a voxel or two
+//! wide, so a caller drawing by hand puts points within a reach of its own
+//! on the axis first (the application's is four pixels on the glass). The
+//! distance is the same exact one as an open
 //! profile's, to the ring's own edges in the half plane `r >= 0`, and the
 //! inside is the even-odd rule, so a loop that crosses itself still gives a
 //! solid. A ring whose deepest point inside is less than half a voxel deep
@@ -472,10 +476,11 @@ mod tests {
         same_field(&one, &other, 1e-4);
     }
 
-    /// A loop drawn against the axis spins into a solid with no hairline
+    /// A loop with a side on the axis spins into a solid with no hairline
     /// down its middle: a rectangle with one side on the axis is the
     /// cylinder the open line of its far side makes, and so it is with that
-    /// side drawn a little off the axis, within half a voxel of it.
+    /// side within half a voxel of the axis, and no further: past that it
+    /// is a hole, and the caller's to put on the axis first.
     #[test]
     fn a_loop_against_the_axis_has_no_hole_down_its_middle() {
         let open = Revolve {
@@ -633,6 +638,86 @@ mod tests {
                     // Beyond the band the field is saturated, or the brick
                     // left out, on the side the truth says.
                     prop_assert!(got.signum() == truth.signum(), "{got} against {truth} at {at}");
+                }
+            }
+        }
+
+        /// **Any loop is as far as an independent distance says**: points in
+        /// any order (so concave and self-crossing loops, of either winding),
+        /// on either side, some on the axis or within the half-voxel snap of
+        /// it, against a distance worked in `f64` that shares nothing with
+        /// the revolve but [`contains`]: the nearest edge off the axis, signed
+        /// by even and odd. Within one voxel in the band, and on the side it
+        /// says beyond. From the review of pull request 408, whose own run of
+        /// it found 0.199 of a voxel at worst.
+        #[test]
+        fn any_loop_is_as_far_as_an_independent_distance_says(
+            points in prop::collection::vec((0u8..6, 0.0f32..1.0, -5.0f32..5.0), 3..10),
+            left in any::<bool>(),
+            around in prop::option::of((2.0f32..5.0, -1.0f32..1.0)),
+            picks in prop::collection::vec((0.0f32..1.0, -6.5f32..6.5, 0.0f32..1.0), 40),
+        ) {
+            let voxel = 0.25f32;
+            let mut profile: Vec<Vec2> = points
+                .iter()
+                .map(|&(kind, along, y)| {
+                    let x = match kind {
+                        0 => 0.0,
+                        1 => -0.12 + 0.24 * along,
+                        _ => 0.5 + 7.5 * along,
+                    };
+                    Vec2::new(if left { -x } else { x }, y)
+                })
+                .collect();
+            if let Some((mx, my)) = around {
+                // Sorted by their angle about a middle point: a star, often
+                // concave, never crossing itself.
+                let angle = |p: &Vec2| (p.y - my).atan2(p.x.abs() - mx);
+                profile.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
+            }
+            let Ok(volume) = revolve(voxel, &ring_of(profile.clone())) else {
+                // Refused: too thin, or folded onto the axis.
+                return Ok(());
+            };
+            let half = f64::from(voxel) * 0.5;
+            let truth_ring: Vec<(f64, f64)> = profile
+                .iter()
+                .map(|p| {
+                    let x = f64::from(p.x).abs();
+                    (if x <= half { 0.0 } else { x }, f64::from(p.y))
+                })
+                .collect();
+            let as_f32: Vec<Vec2> =
+                truth_ring.iter().map(|&(x, y)| Vec2::new(x as f32, y as f32)).collect();
+            let truth = |r: f64, h: f64| -> f64 {
+                let mut best = f64::INFINITY;
+                for i in 0..truth_ring.len() {
+                    let (a, b) = (truth_ring[i], truth_ring[(i + 1) % truth_ring.len()]);
+                    if a.0 == 0.0 && b.0 == 0.0 {
+                        continue;
+                    }
+                    let (ex, ey) = (b.0 - a.0, b.1 - a.1);
+                    let t = (((r - a.0) * ex + (h - a.1) * ey) / (ex * ex + ey * ey).max(1e-18))
+                        .clamp(0.0, 1.0);
+                    best = best.min((r - a.0 - ex * t).hypot(h - a.1 - ey * t));
+                }
+                if contains(&as_f32, Vec2::new(r as f32, h as f32)) { -best } else { best }
+            };
+            let reach = truth_ring.iter().fold(0.0f64, |most, p| most.max(p.0)) + 1.5;
+            for (fr, h, ft) in picks {
+                let r = f64::from(fr).powi(2) * reach;
+                let angle = f64::from(ft) * std::f64::consts::TAU;
+                let voxel_at = (Vec3::new((r * angle.cos()) as f32, h, (r * angle.sin()) as f32)
+                    / voxel)
+                    .round();
+                let at = voxel_at * voxel;
+                let across = f64::from(at.x).hypot(f64::from(at.z));
+                let want = truth(across, f64::from(at.y)) / f64::from(voxel);
+                let got = f64::from(volume.sample_voxel(voxel_at.as_ivec3()));
+                if want.abs() < f64::from(NARROW_BAND - 1.0) {
+                    prop_assert!((got - want).abs() <= 1.0, "{got} against {want} at {at}");
+                } else {
+                    prop_assert!(got.signum() == want.signum(), "{got} against {want} at {at}");
                 }
             }
         }

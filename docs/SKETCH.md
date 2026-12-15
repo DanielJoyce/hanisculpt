@@ -501,7 +501,11 @@ As built (`app/revolve.rs`, `revolve.rs` in the core):
   is, within 6 px of the path drawn (`FIT_BOUND_PX`), so the profile spun
   is the fitted line and not every point of the drag; a Freehand line let
   go with its ends within the closing reach (28 px) closes, and is spun as
-  a ring.
+  a ring, unless either end is within the axis' snap (`AXIS_SNAP_PX`,
+  4 px), when it stays open whatever the distance between its ends: the
+  axis closes it, and a ball's outline drawn from the axis and back is a
+  ball (`Sketcher::set_open_beside`). The cut's and the mask's Freehand
+  lines close as before.
 - The bar, while the axis is up: the four shapes and Edit, and with a
   sketch up **Revolve** (Enter) and **Drop** (Escape). No Flip and no
   Through. Freehand with Edit on to begin with; with Edit off the release
@@ -518,16 +522,34 @@ As built (`app/revolve.rs`, `revolve.rs` in the core):
   bit: the core's fingerprint test of three open profiles is unchanged.
 - A closed line is a ring (`Revolve::closed`): points within half a voxel
   of the axis are put on it and the rest folded to one side, an edge lying
-  on the axis is left out of the distance (so a loop drawn against the
+  on the axis is left out of the distance (so a loop with a side on the
   axis is filled to it, with no wall there), and the distance is tabled as
   the open profile's is. One with points more than half a voxel either
   side is refused (`CrossesAxis`), and one nowhere half a voxel deep is
   `TooThin`.
+- The axis is sticky by pixels. Half a voxel is 1 px at the opening view
+  (0.125 mm at 0.1245 mm a pixel, arithmetic), which no hand holds: a half
+  disc drawn 1 to 5 px off the axis spun round a hole, and 2 px across it
+  was refused (the review of pull request 408). So before the line is
+  spun, its knots within `AXIS_SNAP_PX` (4 px on the glass) of the axis
+  are put on it, a span between two such knots made straight (a smooth
+  one bowed 5.3 px off the axis, measured, which the fit allows), and
+  every point of the flattened line within 4 px is put on the axis. The
+  core's half voxel stays as the floor beneath it. Past 4 px on the far
+  side a closed line is `CrossesAxis`. Four is the review's cases, a hand
+  3 px either side, and a pixel to spare; a knot is a point of the path
+  drawn, so the fit adds nothing to it.
+- A line refused with Edit on stays up with its status line
+  (`CrossesAxis`, `TooThin`), to be mended by its knots; with Edit off it
+  goes, as a refused cut's does.
 - When the axis goes: another tool, or leaving Transform, puts it away
-  with its line; putting it up drops another tool's sketch; Escape puts
-  away the line first and then the axis; a new or opened document drops
-  the line and leaves the axis up; a refused line is gone, as a refused
-  cut's is; undo leaves a line up where it is. The body made is one undo
+  with its line, and so does taking up measuring; putting it up drops
+  another tool's sketch, named on the status line, and puts measuring
+  down; while it is up Transform does not take up measuring of itself
+  when the gizmo is refused (the body selected hidden), which had the
+  press first; Escape puts away the line first and then the axis; a new or
+  opened document drops the line and leaves the axis up; undo leaves a
+  line up where it is. The body made is one undo
   entry, named "Revolved", the axis put down after it as before.
 
 Not done: a profile kept after the body is made, to edit and spin again;

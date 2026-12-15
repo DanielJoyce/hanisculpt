@@ -195,6 +195,34 @@ pub fn ends_meet(path: &[Vec2]) -> bool {
     }
 }
 
+/// An upright line on the glass at `x`: a Freehand line with either end
+/// within `reach` of it stays open, however near its ends are to each
+/// other. The revolve's axis, which closes an open line itself: a ball's
+/// arc drawn from the axis round and back to it has its ends a ball's
+/// width apart, within [`CLOSE_REACH_PX`] for a small one, and closed by
+/// its chord it would spin into a ring round a hole (issue 389).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OpenBeside {
+    pub x: f32,
+    pub reach: f32,
+}
+
+impl OpenBeside {
+    /// Whether either end of `path` is within the reach.
+    fn holds_open(&self, path: &[Vec2]) -> bool {
+        [path.first(), path.last()]
+            .into_iter()
+            .flatten()
+            .any(|end| (end.x - self.x).abs() <= self.reach)
+    }
+}
+
+/// Whether a Freehand path closes: its ends meet, and neither is held open
+/// by `beside`.
+fn freehand_closes(path: &[Vec2], beside: Option<OpenBeside>) -> bool {
+    ends_meet(path) && !beside.is_some_and(|beside| beside.holds_open(path))
+}
+
 /// An open line closed into a region, by the straight line through its two
 /// ends: carried on `far` past its first point away from its last, and
 /// `far` past its last away from its first, then closed round the half of
@@ -357,6 +385,8 @@ enum State {
 pub struct Sketcher {
     state: State,
     last_click: Option<(Vec2, Instant)>,
+    /// What keeps a Freehand line open: see [`OpenBeside`].
+    open_beside: Option<OpenBeside>,
 }
 
 /// What the layer draws.
@@ -385,6 +415,19 @@ impl Sketcher {
     /// Drop whatever is drawn.
     pub fn drop_it(&mut self) {
         self.state = State::Idle;
+        self.last_click = None;
+    }
+
+    /// What keeps a Freehand line open from now on, or nothing.
+    pub fn set_open_beside(&mut self, beside: Option<OpenBeside>) {
+        self.open_beside = beside;
+    }
+
+    /// A finished sketch put back up in Edit, as a release in Edit leaves
+    /// one: a sketch its tool would not apply, kept for the user to mend.
+    pub fn put_up(&mut self, sketch: Sketch) {
+        let pointer = sketch.knots.last().map_or(Vec2::ZERO, |knot| knot.at);
+        self.state = State::Up { sketch, grab: None, pointer };
         self.last_click = None;
     }
 
@@ -519,7 +562,7 @@ impl Sketcher {
                 // Ends within the reach close it, whether or not the pointer
                 // ever left the reach: a small loop is a small loop, and its
                 // chord of a few pixels says no side.
-                let closed = closes && ends_meet(&path);
+                let closed = closes && freehand_closes(&path, self.open_beside);
                 let sketch =
                     Sketch { shape: Shape::Freehand, knots: fitted(&path, closed), closed };
                 self.finished(sketch, edit, slop)
@@ -676,7 +719,7 @@ impl Sketcher {
                 if path.last() != Some(pointer) {
                     path.push(*pointer);
                 }
-                let closing = ends_meet(&path);
+                let closing = freehand_closes(&path, self.open_beside);
                 Some(Picture {
                     sketch: Sketch {
                         shape: Shape::Freehand,

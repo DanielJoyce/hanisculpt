@@ -276,6 +276,11 @@ impl Hani {
     pub(super) fn measure_changed(&mut self, message: MeasureMessage) {
         match message {
             MeasureMessage::Armed(true) => {
+                // The revolve's axis takes the left press too: one of the
+                // two at a time. See `app/revolve.rs`.
+                if self.revolve.armed {
+                    self.revolve_changed(crate::message::RevolveMessage::Armed(false));
+                }
                 self.measure = MeasureState { armed: true, ..MeasureState::default() };
                 self.status = "measure: click two points on the model".to_string();
             }

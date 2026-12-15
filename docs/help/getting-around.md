@@ -318,10 +318,23 @@ the same way.
 - A **closed** line is spun as it is, with no caps to the axis, into a
   ring: a loop beside the axis makes a doughnut. A closed line that
   crosses the axis is refused, and so is one too thin to make a solid.
+- The axis is **sticky**: whatever of the line is drawn within a few
+  pixels of it, on either side, is taken as on it. A loop drawn down the
+  axis and out round one side spins into a solid with no hole down its
+  middle, though the hand wandered a little either side of the axis.
+  Further across than that, a closed line crosses the axis.
+- A Freehand line begun or ended at the axis stays **open**, however near
+  its two ends come: the axis closes it. Draw a ball's outline from the
+  top of the axis round to its foot, and it spins into a ball. Away from
+  the axis, ends let go near each other close the line, as elsewhere.
+- With Edit on, a line refused stays up, with the reason on the status
+  line: drag its points to mend it and press **Revolve** again. With Edit
+  off it goes.
 - The new body is one undo. Escape puts away the line, and a second
   Escape the axis. Taking up another tool, or leaving Transform, puts the
-  axis away; starting or opening a document drops the line and leaves the
-  axis up.
+  axis away, and so does taking up measuring; putting the axis up puts
+  away another tool's line, which the status line says. Starting or
+  opening a document drops the line and leaves the axis up.
 
 ## Bodies
 
