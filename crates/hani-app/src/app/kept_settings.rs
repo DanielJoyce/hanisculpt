@@ -614,7 +614,7 @@ mod tests {
             crate::printer::configured(crate::printer::config_path().as_deref()).is_none(),
             "the tests' settings folder has a printer in it"
         );
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        let mut app = app();
         for asked in [Message::PrinterChecked, Message::PaletteSyncRequested] {
             app.status.clear();
             update(&mut app, asked.clone());
@@ -643,7 +643,7 @@ mod tests {
     /// The recent files are cleared from the File menu.
     #[test]
     fn the_recent_files_can_be_cleared() {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        let mut app = app();
         let scratch = std::env::temp_dir().join(format!("hani-kept-recent-{}", std::process::id()));
         std::fs::create_dir_all(&scratch).unwrap();
         app.recent = crate::recent::Recent::load_from(Some(scratch.join("recent")));
@@ -658,7 +658,7 @@ mod tests {
     /// there only while one is skipped.
     #[test]
     fn a_skipped_build_can_be_offered_again() {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        let mut app = app();
         assert!(app.skipped_build_row().is_none(), "a row with no build skipped");
         app.update_settings.skip_build = Some(42);
         assert!(app.skipped_build_row().is_some(), "no row with a build skipped");
