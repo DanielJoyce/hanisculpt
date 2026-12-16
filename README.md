@@ -947,7 +947,7 @@ Neither iced 0.14 nor winit 0.30 carries a pen: iced's touch events hold only
 a position, and winit never had force for pens at all. So the pen is read
 round them, by one of two ways.
 
-**Under Wayland, from the compositor** (`src/pen.rs`, since 2026-11-27). The
+**Under Wayland, from the compositor** (`src/devices/pen.rs`, since 2026-11-27). The
 compositor has the pen and tells a window that asks, over the tablet protocol,
 where it is, how hard it presses, how it leans, which end is down and which
 button is held. [`octotablet`](https://github.com/Fuzzyzilla/octotablet) asks,
@@ -969,7 +969,7 @@ row and does nothing else. The choice is kept in `pen.conf` in the settings
 directory. Under X11, Windows and macOS the pen's buttons are still the
 system's.
 
-**Under X11, from the kernel** (`src/tablet.rs`). The X server makes the pen a
+**Under X11, from the kernel** (`src/devices/tablet.rs`). The X server makes the pen a
 mouse itself, and the pressure is read straight from evdev: a stylus is any
 input device reporting both `ABS_PRESSURE` and `BTN_TOOL_PEN`, and each
 device's own range is read from the device, so a Huion reporting 8191 levels

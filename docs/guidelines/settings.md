@@ -9,8 +9,8 @@ paths:
   - crates/hani-app/src/welcome.rs
   - crates/hani-app/src/update.rs
   - crates/hani-app/src/update/
-  - crates/hani-app/src/spacemouse.rs
-  - crates/hani-app/src/pen/buttons.rs
+  - crates/hani-app/src/devices/spacemouse.rs
+  - crates/hani-app/src/devices/pen/buttons.rs
   - crates/hani-app/src/app/preferences.rs
   - crates/hani-app/src/app/preferences/
   - crates/hani-app/src/app/kept_settings.rs
