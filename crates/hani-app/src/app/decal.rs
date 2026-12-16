@@ -198,16 +198,23 @@ fn stem_of(file_name: &str) -> Option<String> {
 }
 
 /// The bytes of the picture file called `file_name` as a picture, and the
-/// name it goes by: its file's name without the extension.
+/// name it goes by: its file's name without the extension. Why not, under
+/// the file's name ([`crate::files::decoded`]).
 fn picture_of(file_name: &str, bytes: &[u8]) -> Result<(String, Arc<Picture>), String> {
+    let picture = crate::files::decoded(file_name, bytes, decode).map_err(|why| why.to_string())?;
+    let name = stem_of(file_name).unwrap_or_else(|| "picture".to_string());
+    Ok((name, Arc::new(picture)))
+}
+
+/// A picture file's bytes as a decal's picture.
+fn decode(bytes: &[u8]) -> Result<Picture, String> {
     let image = image::load_from_memory(bytes).map_err(|error| error.to_string())?.into_rgba8();
     let (width, height) = (image.width() as usize, image.height() as usize);
     if width == 0 || height == 0 {
         return Err("the picture is empty".to_string());
     }
     let rgba = image.pixels().map(|pixel| pixel.0).collect();
-    let name = stem_of(file_name).unwrap_or_else(|| "picture".to_string());
-    Ok((name, Arc::new(Picture { width, height, rgba })))
+    Ok(Picture { width, height, rgba })
 }
 
 /// Every picture in `directory`, by name, each with its slots as its slot

@@ -162,10 +162,10 @@ pub(super) fn simple_shapes() -> Vec<Model> {
 /// `extension`, may not be kept, if it is too big to be: its size and the
 /// limit, as the status line says them.
 pub(super) fn too_big(name: &str, bytes: u64, extension: &str) -> Option<String> {
-    use crate::files::megabytes;
     let most = most_bytes(extension);
     (bytes > most).then(|| {
-        format!("{name} is {}, over the {} a model may be", megabytes(bytes), megabytes(most))
+        let (size, most) = crate::files::size_and_most(bytes, most);
+        format!("{name} is {size}, over the {most} a model may be")
     })
 }
 

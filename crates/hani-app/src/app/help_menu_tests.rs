@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Help's *Open the issue tracker* (issue 433): it asks the opener for the
-//! one address, and where nothing opens it the status line gives the
-//! address instead. The opener under test opens nothing (`links.rs`).
+//! one address, and the status line gives the address whether it opened
+//! or not. The opener under test opens nothing (`links.rs`).
 
 use super::test_support::*;
 use super::*;
@@ -16,7 +16,9 @@ fn the_issue_tracker_is_handed_to_the_opener() {
     update(&mut app, Message::TopMenuToggled(TopMenu::Help));
     update(&mut app, Message::IssueOpened);
     assert_eq!(crate::links::opened(), [crate::links::ISSUES]);
-    assert_eq!(app.status, "opened the issue tracker");
+    // The opener cannot say whether a browser came up, so the address is
+    // given even when it is opened.
+    assert_eq!(app.status, format!("opened the issue tracker at {}", crate::links::ISSUES));
     assert_eq!(app.top_menu, None);
 }
 

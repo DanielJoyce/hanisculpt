@@ -3378,13 +3378,14 @@ impl Hani {
                 self.top_menu = None;
                 return iced::clipboard::write(report);
             }
-            // Opened in the browser. Where nothing opens it, the address is
-            // on the status line instead, to be typed.
+            // Opened in the browser, and its address on the status line
+            // either way: the opener cannot tell whether a browser came up
+            // (a desktop opener with no handler, a blocked pop-up).
             Message::IssueOpened => {
                 self.top_menu = None;
                 let issues = crate::links::ISSUES;
                 self.status = match crate::links::open_in_browser(issues) {
-                    Ok(()) => "opened the issue tracker".to_string(),
+                    Ok(()) => format!("opened the issue tracker at {issues}"),
                     Err(why) => {
                         format!("could not open the issue tracker: {why}; it is at {issues}")
                     }

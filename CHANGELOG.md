@@ -25,10 +25,9 @@ before it, see the
 
 ### Fixed: Help's issue tracker opened nothing, and a decal could not be picked in a browser
 
-*Help > Open the issue tracker* opens it in your browser (or says its address
-when nothing will open it), a picture for a decal can be picked in the web
-version, and a picture over 64 MB is refused before it is read, wherever it is
-picked.
+*Help > Open the issue tracker* opens it in your browser and says its address,
+a picture for a decal can be picked in the web version, and a picture over
+64 MB is refused before it is read, wherever it is picked.
 
 ### Fixed: a comma in a filament slot's name broke the slot at the next start
 

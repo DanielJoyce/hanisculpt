@@ -75,7 +75,7 @@ pub(super) fn taken_from(
     picked: Result<crate::files::Picked, crate::files::PictureRefused>,
 ) -> Result<Taken, String> {
     let crate::files::Picked { name, bytes } = picked.map_err(|refused| refused.to_string())?;
-    let picture = decode(&bytes)?;
+    let picture = crate::files::decoded(&name, &bytes, decode).map_err(|why| why.to_string())?;
     Ok((name, Arc::from(bytes), Arc::new(picture)))
 }
 

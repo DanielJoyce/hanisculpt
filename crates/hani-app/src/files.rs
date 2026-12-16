@@ -99,8 +99,8 @@ pub struct Picked {
     pub bytes: Vec<u8>,
 }
 
-/// Why a picture file picked was not read. Said the same way wherever it
-/// was picked.
+/// Why a picture file picked was not read, or not taken as a picture. Said
+/// the same way wherever it was picked, under the file's name.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PictureRefused {
     /// Larger than the most a picture may be. `bytes` is as much of it as
@@ -109,27 +109,46 @@ pub enum PictureRefused {
     TooLarge { name: String, bytes: u64, most: u64 },
     /// The file could not be read.
     Unread { name: String, why: String },
+    /// The file was read, and its bytes are not a picture its taker can use
+    /// ([`decoded`]).
+    Undecoded { name: String, why: String },
 }
 
 impl std::fmt::Display for PictureRefused {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::TooLarge { name, bytes, most } => {
-                write!(
-                    out,
-                    "{name} is {}, over the {} a picture may be",
-                    megabytes(*bytes),
-                    megabytes(*most)
-                )
+                let (size, most) = size_and_most(*bytes, *most);
+                write!(out, "{name} is {size}, over the {most} a picture may be")
             }
-            Self::Unread { name, why } => write!(out, "{name}: {why}"),
+            Self::Unread { name, why } | Self::Undecoded { name, why } => {
+                write!(out, "{name}: {why}")
+            }
         }
     }
 }
 
-/// A number of bytes as megabytes, to one place, as a status line says it.
-pub fn megabytes(bytes: u64) -> String {
-    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+/// The bytes of the picture file called `name`, decoded by its taker's
+/// `decode`; or why not, under the file's name, worded as every refusal of
+/// a picture is.
+pub fn decoded<T>(
+    name: &str,
+    bytes: &[u8],
+    decode: impl FnOnce(&[u8]) -> Result<T, String>,
+) -> Result<T, PictureRefused> {
+    decode(bytes).map_err(|why| PictureRefused::Undecoded { name: name.to_string(), why })
+}
+
+/// A size over a most, both as a status line says them: in megabytes to one
+/// place, or in bytes where the two would read the same in megabytes (the
+/// most and a byte), so that a refusal never says one number twice.
+pub fn size_and_most(bytes: u64, most: u64) -> (String, String) {
+    let megabytes = |bytes: u64| format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0));
+    let (size, said_most) = (megabytes(bytes), megabytes(most));
+    match size == said_most {
+        true => (format!("{bytes} bytes"), format!("{most} bytes")),
+        false => (size, said_most),
+    }
 }
 
 /// Ask for a picture file, under the dialog's `title`, and read it: its
@@ -505,6 +524,23 @@ mod tests {
         assert_eq!(refused.to_string(), "Moon.png is 80.0 MB, over the 64.0 MB a picture may be");
     }
 
+    /// A picture a byte over the most would read as the most in megabytes,
+    /// so it is said in bytes: a refusal never says one number twice.
+    #[test]
+    fn a_refusal_a_byte_over_says_two_numbers() {
+        let refused = PictureRefused::TooLarge {
+            name: "m.png".into(),
+            bytes: MOST_PICTURE_BYTES + 1,
+            most: MOST_PICTURE_BYTES,
+        };
+        assert_eq!(
+            refused.to_string(),
+            "m.png is 67108865 bytes, over the 67108864 bytes a picture may be"
+        );
+        // A small most, as the tests give: a byte over is still two numbers.
+        assert_eq!(size_and_most(1001, 1000), ("1001 bytes".into(), "1000 bytes".into()));
+    }
+
     /// A read that fails is refused with the reason, under the file's name.
     #[test]
     fn a_picture_that_cannot_be_read_says_why() {
@@ -541,6 +577,17 @@ mod tests {
                 let refused = matches!(answer, Err(PictureRefused::TooLarge { .. }));
                 proptest::prop_assert!(refused);
             }
+        }
+
+        /// Whatever is over the most, its size and the most never read the
+        /// same.
+        #[test]
+        fn a_size_over_the_most_never_reads_as_the_most(
+            most in 0u64..1 << 40,
+            over in 1u64..1 << 24,
+        ) {
+            let (size, said_most) = size_and_most(most + over, most);
+            proptest::prop_assert_ne!(size, said_most);
         }
 
         /// Two processes, or two threads of one, have two parts for any

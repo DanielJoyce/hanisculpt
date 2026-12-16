@@ -82,7 +82,8 @@ pub(super) fn name_for(file_name: &str) -> Result<MapName, String> {
 /// what its file ends in.
 fn read(file_name: &str, bytes: &[u8]) -> Result<(MapName, Arc<Alpha>, String), String> {
     let name = name_for(file_name)?;
-    let alpha = Arc::new(decode(bytes).map_err(|why| format!("{file_name}: {why}"))?);
+    let alpha = crate::files::decoded(file_name, bytes, decode).map_err(|why| why.to_string())?;
+    let alpha = Arc::new(alpha);
     let extension = Path::new(file_name)
         .extension()
         .map(|extension| extension.to_string_lossy().to_ascii_lowercase())

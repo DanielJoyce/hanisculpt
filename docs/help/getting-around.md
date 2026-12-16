@@ -235,12 +235,12 @@ Rest the pointer on a button to see what it does.
   your brushes that add, a part kept there among them; your sculpting
   brushes are under it in Sculpt.
 - A brush can lay a picture across its tip, or press one as a stamp. *Add a
-  picture…* takes in a PNG or JPEG of your own, up to 64 MB: bright is high. It is kept
-  and listed with the others from then on, and a brush you keep with it in
-  hand takes it up again when you choose the brush. The picture in hand is
-  the brush's, and picking one in Paint leaves Sculpt's as it was. *Stamp*
-  is in Sculpt only: the paint brush never presses one, and STROKE in
-  Paint has *Lazy* and *Size from pressure*.
+  picture…* takes in a PNG or JPEG of your own, up to 64 MB: bright is
+  high. It is kept and listed with the others from then on, and a brush
+  you keep with it in hand takes it up again when you choose the brush.
+  The picture in hand is the brush's, and picking one in Paint leaves
+  Sculpt's as it was. *Stamp* is in Sculpt only: the paint brush never
+  presses one, and STROKE in Paint has *Lazy* and *Size from pressure*.
 - **Each workspace finds the brush you left it with**, whole: the brush,
   its size, strength and falloff, what you changed of it, Stamp, the
   picture and whether it is across the tip, the part in hand, and the
