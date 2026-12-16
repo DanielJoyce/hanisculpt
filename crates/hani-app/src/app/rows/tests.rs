@@ -11,7 +11,7 @@ use super::super::row_tests::{
     update,
 };
 use super::*;
-use crate::message::{PointerButton, StudioMessage};
+use crate::message::{PointerButton, PointerEvent, StudioMessage};
 use crate::spacemouse::ButtonAction;
 
 /// No time at all: a frame lays the one stamp every frame lays, which is
