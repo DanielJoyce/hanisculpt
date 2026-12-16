@@ -3495,7 +3495,7 @@ impl Hani {
                         container(text(""))
                             .width(14)
                             .height(14)
-                            .style(theme::swatch(slot.swatch())),
+                            .style(theme::swatch(self.kept.slot_swatch(index, slot))),
                         // Each field edits the slot and Enter keeps them all:
                         // `app/kept_settings.rs`.
                         text(format!("{}.", index + 1)).size(theme::LABEL_SIZE).color(theme::TEXT),

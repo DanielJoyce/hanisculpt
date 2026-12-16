@@ -354,8 +354,14 @@ impl Slot {
     /// failure here means a bug elsewhere and should be visible without taking
     /// the window down.
     pub fn swatch(&self) -> iced::Color {
-        parse_rgb(&self.colour).unwrap_or(iced::Color::from_rgb(0.5, 0.5, 0.5))
+        swatch_of(&self.colour)
     }
+}
+
+/// `#RRGGBB` as a swatch's colour, mid grey when it is not one: the rule
+/// [`Slot::swatch`] gives, for a colour that is typed and not yet kept.
+pub fn swatch_of(colour: &str) -> iced::Color {
+    parse_rgb(colour).unwrap_or(iced::Color::from_rgb(0.5, 0.5, 0.5))
 }
 
 /// `#RRGGBB` to a colour, for the panel.

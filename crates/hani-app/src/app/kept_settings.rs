@@ -22,7 +22,7 @@ use iced::{Alignment, Element, Length};
 
 use super::Hani;
 use crate::message::Message;
-use crate::palette::{Slot, SlotText, normalise_colour};
+use crate::palette::{Slot, SlotText, normalise_colour, swatch_of};
 use crate::theme;
 
 /// What *Check the printer* and *Sync filaments from printer* say with no
@@ -148,6 +148,18 @@ impl KeptSettings {
             shown(draft.map(|draft| &draft.material), slot.material.as_str()),
         ]
     }
+
+    /// The colour slot `index`'s swatch shows: what is typed in its colour
+    /// field once that is a whole `#RRGGBB`, or the colour the slot holds.
+    /// The swatch is the one reader of a draft besides the fields; the
+    /// sculpt, a sync and an export read only what was kept.
+    pub(super) fn slot_swatch(&self, index: usize, slot: &Slot) -> iced::Color {
+        let typed = self.slots.get(index).and_then(|draft| draft.colour.as_deref());
+        match typed.and_then(normalise_colour) {
+            Some(whole) => swatch_of(&whole),
+            None => slot.swatch(),
+        }
+    }
 }
 
 /// The slicer's settings file: `slicer.rs` reads `datadir` out of it.
@@ -226,10 +238,6 @@ impl Hani {
                 self.kept.slot_draft(index).name = Some(name);
             }
             KeptMessage::SlotColour(index, colour) if index < self.palette.slots.len() => {
-                // A colour shows on the sculpt as it is typed, once it is one.
-                if let Some(whole) = normalise_colour(&colour) {
-                    self.palette.slots[index].colour = whole;
-                }
                 self.kept.slot_draft(index).colour = Some(colour);
             }
             KeptMessage::SlotMaterial(index, material) if index < self.palette.slots.len() => {
@@ -483,6 +491,72 @@ mod tests {
         assert_eq!(read_back(&app), app.palette, "the synced slots were not what was written");
     }
 
+    /// A colour typed and not kept waits as the name and material do: a
+    /// sync, which saves, writes the colour the printer gave or the one
+    /// kept, never the one typed, and the field then shows what was
+    /// written. The colour once went into the palette as it was typed, so
+    /// a sync wrote it beside a name and material it had dropped.
+    #[test]
+    fn a_colour_typed_and_not_kept_is_not_written_by_a_sync() {
+        let mut app = app();
+        let kept = app.palette.slots[1].colour.clone();
+        assert_ne!(kept, "#ABCDEF", "the fixture needs a colour other than the typed one");
+        type_slot(&mut app, 0, "Bone", "#abcdef", "PLA");
+        type_slot(&mut app, 1, "Ink", "#abcdef", "PETG");
+        assert_eq!(app.palette.slots[1].colour, kept, "a typed colour reached the palette");
+        let filament = |colour: &str, present| crate::printer::Filament {
+            vendor: "Polymaker".to_string(),
+            material: "PETG".to_string(),
+            sub_type: String::new(),
+            colour: colour.to_string(),
+            present,
+        };
+        let reported = vec![filament("#123456", true), filament("", false)];
+        update(&mut app, Message::PaletteSynced(Ok(Some(reported))));
+        let read = read_back(&app);
+        assert_eq!(read, app.palette, "the file and the palette differ");
+        assert_eq!(read.slots[0].colour, "#123456");
+        assert_eq!(read.slots[1].colour, kept, "a colour typed and not kept was written");
+        assert_eq!(shown(&app, 1)[1], kept);
+    }
+
+    /// A keep refused for one field of a slot leaves its kept colour in the
+    /// palette, in what an export takes and in the file alike, while the
+    /// field and the swatch still show what was typed for it to be put
+    /// right.
+    #[test]
+    fn a_refused_keep_leaves_the_kept_colour_everywhere() {
+        let mut app = app();
+        type_slot(&mut app, 0, "Bone", "#102030", "PLA");
+        update(&mut app, Message::Kept(KeptMessage::SlotsKept));
+        assert_eq!(app.status, "filaments kept");
+        type_slot(&mut app, 0, "", "#abcdef", "PLA");
+        update(&mut app, Message::Kept(KeptMessage::SlotsKept));
+        assert!(app.status.starts_with("slot 1: a name"), "{}", app.status);
+        assert_eq!(app.palette.slots[0].colour, "#102030");
+        assert_eq!(app.palette.as_filaments().colours[0], "#102030");
+        assert_eq!(read_back(&app).slots[0].colour, "#102030");
+        assert_eq!(shown(&app, 0)[1], "#abcdef");
+        let swatch = app.kept.slot_swatch(0, &app.palette.slots[0]);
+        assert_eq!(swatch, crate::palette::swatch_of("#ABCDEF"));
+    }
+
+    /// Enter keeps every slot's drafts together, in whichever field it is
+    /// pressed: a colour typed in slot 2 is kept by an Enter in slot 4.
+    #[test]
+    fn a_colour_typed_in_one_slot_is_kept_by_enter_in_another() {
+        let mut app = app();
+        update(&mut app, Message::Kept(KeptMessage::SlotColour(1, "#abcdef".into())));
+        update(&mut app, Message::Kept(KeptMessage::SlotName(3, "Ink".into())));
+        update(&mut app, Message::Kept(KeptMessage::SlotsKept));
+        assert_eq!(app.status, "filaments kept");
+        let read = read_back(&app);
+        assert_eq!(read, app.palette, "the file and the palette differ");
+        assert_eq!(read.slots[1].colour, "#ABCDEF");
+        assert_eq!(read.slots[3].name.as_str(), "Ink");
+        assert_eq!(shown(&app, 1)[1], "#ABCDEF");
+    }
+
     /// Text with each character the reader gives meaning to among others,
     /// often enough that most cases hold one.
     fn typed() -> impl Strategy<Value = String> {
@@ -529,7 +603,8 @@ mod tests {
         /// Any name and material typed in a slot, kept and read back at the
         /// next start, are their cleaned forms, the colour is untouched, the
         /// other slots are as they were, and the fields show what was read.
-        /// What cleans to nothing is refused and writes nothing.
+        /// What cleans to nothing is refused and changes nothing. After
+        /// every case the palette is the file, colour and all.
         #[test]
         fn any_slot_kept_is_read_back_as_its_cleaned_form(
             index in 0usize..4,
@@ -549,11 +624,11 @@ mod tests {
                     let refused = format!("slot {}: a ", index + 1);
                     prop_assert!(app.status.starts_with(&refused), "{:?}", app.status);
                     prop_assert_eq!(&read, &before, "a refused slot was written");
-                    // The next case starts from the slots as kept: what was
-                    // typed here, the colour already on the swatch among it,
-                    // would otherwise be kept by the next case's Enter.
+                    prop_assert_eq!(&read, &app.palette, "the file and the palette differ");
+                    // What was typed here waits for an Enter that would be
+                    // refused again: the next case starts with the fields
+                    // left, as a user who gives up on them does.
                     app.kept.slots.clear();
-                    app.palette = read;
                     return Ok(());
                 };
                 prop_assert_eq!(&app.status, "filaments kept");
@@ -622,8 +697,9 @@ mod tests {
         }
     }
 
-    /// A slot's fields change the palette as they are typed; a colour that
-    /// is not #RRGGBB is not kept, and one in lower case is kept in upper.
+    /// A slot's fields change the palette when Enter keeps them; a colour
+    /// that is not #RRGGBB is refused, and one in lower case is kept in
+    /// upper.
     #[test]
     fn a_filament_slot_is_edited_in_its_fields() {
         let mut app = app();
