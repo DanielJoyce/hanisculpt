@@ -41,7 +41,7 @@ paths:
 - **One rule for when:** written when a change is finished (a release, Enter, a choice), not at every step of a drag, and flushed at quit. There are five rules today and nothing is flushed (issues 451, 374).
 - **A value has one range,** applied the same on read and on change. `stale_ms` is 20 to 1000 on change and only at least 1 on read today.
 - **A write that fails says so on the status line.** Three files fail silently and two only to the log.
-- **No early return under `cfg!(test)`.** Fourteen modules have one, so no test runs their write paths. The store is to have an in-memory backend for tests.
+- **No early return under `cfg!(test)`.** Thirteen modules have one, so no test runs their write paths. The filament slots (`palette.rs`) are written to the test's own `Places` instead, which is the way for the rest until the store comes. The store is to have an in-memory backend for tests.
 - **Nothing old is read.** The maintainer, 2026-12-15: "we have no users, no customers ... totally greenfield." No legacy file names, no migration of an old key, no reader of an old layout (issue 436). A key that changes meaning changes name.
 - **A preset** (`app/presets.rs`) has no version and ignores unknown keys, so a renamed key silently becomes its default; radius and falloff are global where strength is per kind; pattern is in neither. One struct of what a preset holds is issue 445.
 - **The browser keeps nothing but saved sculpts:** every directory is `None` there (issues 453, 420). A control that cannot keep its value in the browser is not drawn there (`app/in_browser.rs`).
