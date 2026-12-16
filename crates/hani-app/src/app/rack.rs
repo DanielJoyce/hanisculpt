@@ -1267,4 +1267,41 @@ mod tests {
         rack(&mut app, RackMessage::KindFilter(Some(Kind::Wash)));
         drop(app.rack_panel());
     }
+    fn repro_dir(tag: &str) -> PathBuf {
+        let d = crate::paths::test_root().join(format!("repro-423-{tag}"));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn repro_423_unparsed_rack_file_survives_a_save() {
+        let d = repro_dir("unparsed");
+        std::fs::write(d.join("Broken.rack"), "paint = base\t000000\tX\tY\n").unwrap();
+        std::fs::write(d.join("Mine.rack"), Rack { name: "Mine".into(), paints: vec![] }.to_text()).unwrap();
+        let racks = load_all(d.clone());
+        save_all(&d, &racks).unwrap();
+        assert!(d.join("Broken.rack").exists(), "the file that did not parse was deleted");
+    }
+
+    #[test]
+    fn repro_423_rack_made_after_load_survives_a_save() {
+        let d = repro_dir("after");
+        std::fs::write(d.join("Mine.rack"), Rack { name: "Mine".into(), paints: vec![] }.to_text()).unwrap();
+        let racks = load_all(d.clone());
+        std::fs::write(d.join("Other.rack"), Rack { name: "Other".into(), paints: vec![] }.to_text()).unwrap();
+        save_all(&d, &racks).unwrap();
+        assert!(d.join("Other.rack").exists(), "another window's rack was deleted");
+    }
+
+    #[test]
+    fn repro_423_two_names_one_file() {
+        let d = repro_dir("names");
+        let racks = vec![
+            Rack { name: "a/b".into(), paints: vec![] },
+            Rack { name: "a_b".into(), paints: Rack::starter().paints },
+        ];
+        save_all(&d, &racks).unwrap();
+        assert_eq!(load_all(d.clone()).len(), 2, "two racks came to one file");
+    }
 }

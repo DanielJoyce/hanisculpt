@@ -1249,6 +1249,18 @@ fn first_there(here: Option<PathBuf>, before: Option<PathBuf>) -> Option<PathBuf
 mod tests {
     use super::*;
 
+    #[test]
+    fn repro_423_a_brush_whose_write_fails_is_still_on_disk() {
+        let directory = scratch("repro-423-brush");
+        let long = "b".repeat(300);
+        let pack = Presets { list: vec![full(&long), full("Other")] };
+        std::fs::write(directory.join("pack.brush"), pack.to_config()).unwrap();
+        let written = write_in(&directory, &full(&long));
+        assert!(written.is_err(), "a 300 letter file name was written");
+        let back = Presets::load_from(Some(&directory), None, false);
+        assert!(back.list.iter().any(|preset| preset.name == long), "the brush was lost");
+    }
+
     /// A directory of this test's own, empty.
     fn scratch(name: &str) -> PathBuf {
         let directory = std::env::temp_dir().join(format!("hani-{name}-{}", std::process::id()));
