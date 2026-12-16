@@ -807,12 +807,17 @@ mod free_camera_tests {
     ///
     /// **So this test resamples first, and that is the whole point of it.**
     /// The fixture it sits beside runs at 0.25 and therefore proves nothing.
+    ///
+    /// To 0.125 mm, not the 0.05 it was found at: the floor is then 0.25 mm,
+    /// under the old 0.5 all the same, and the lattice has a sixth of the
+    /// surface voxels to fill (arithmetic: (0.05 / 0.125)^2 = 0.16; issue
+    /// 195).
     #[test]
     fn a_close_in_view_survives_a_reopen_on_a_lattice_finer_than_the_default() {
         let mut app = app();
-        update(&mut app, Message::Resample(0.05));
+        update(&mut app, Message::Resample(0.125));
         assert!(
-            (app.doc.voxel_size() - 0.05).abs() < 1.0e-6,
+            (app.doc.voxel_size() - 0.125).abs() < 1.0e-6,
             "the resample did not take: {}",
             app.doc.voxel_size()
         );
@@ -886,13 +891,23 @@ mod free_camera_tests {
     /// deserves. The second is `far()`, which is the far plane AND the length
     /// of every pick ray, so on a large model the far half of it went both
     /// unclipped-into-nothing and silently unpickable.
+    ///
+    /// On a 0.5 mm lattice, not the 0.05 it was found on: any lattice but
+    /// the default puts the floor where a fresh framing does not (1 mm
+    /// against its 0.5), and a coarser one is a hundredth of the surface
+    /// voxels to fill (arithmetic: (0.05 / 0.5)^2; issue 195).
     #[test]
     fn the_spacemouse_camera_buttons_keep_the_lattice_the_document_is_on() {
         use crate::spacemouse::ButtonAction;
 
         for action in [ButtonAction::FrameModel, ButtonAction::ResetView] {
             let mut app = app();
-            update(&mut app, Message::Resample(0.05));
+            update(&mut app, Message::Resample(0.5));
+            assert!(
+                (app.camera.min_distance() - 1.0).abs() < 1.0e-6,
+                "the floor on a 0.5 mm lattice is {}",
+                app.camera.min_distance()
+            );
             let floor = app.camera.min_distance();
             let reach = app.camera.content_radius;
 

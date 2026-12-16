@@ -224,9 +224,12 @@ mod tests {
 
     /// The plate follows the model: found again after an edit that moves
     /// the bottom of it, and not found again when nothing has changed.
+    ///
+    /// On a 10 mm ball: the bulk below is a redistance of the whole body,
+    /// and where the plate goes is measured from where it was (issue 195).
     #[test]
     fn the_plate_is_found_again_when_the_model_changes_and_only_then() {
-        let mut app = app();
+        let mut app = crate::app::test_support::with_ball(10.0);
         set(&mut app, OverhangMessage::Shown(true));
         let before = published(&mut app)[1];
         let kept = app.overhang.plate;

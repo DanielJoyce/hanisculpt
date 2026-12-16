@@ -215,6 +215,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::same_field;
     use crate::message::{PointerButton, PointerEvent};
     use glam::Vec3;
 
@@ -224,8 +225,10 @@ mod tests {
         drop(app.update(message));
     }
 
+    /// A 15 mm ball: a bulk and a slim are the same offset at any size, and
+    /// `radius_along` walks out from 10 mm (issue 195).
     fn app() -> Hani {
-        Hani::with_tablet(crate::tablet::Tablet::inert())
+        crate::app::test_support::with_ball(15.0)
     }
 
     fn set(app: &mut Hani, message: FormMessage) {
@@ -272,23 +275,6 @@ mod tests {
         app().camera.eye().normalize()
     }
 
-    /// Whether two applications' active bodies hold the same values.
-    fn same_values(one: &Hani, other: &Hani) -> bool {
-        let (a, b) = (one.doc.active_volume(), other.doc.active_volume());
-        let (lo, hi) = a.voxel_bounds(Vec3::splat(-40.0), Vec3::splat(40.0));
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    let voxel = glam::IVec3::new(x, y, z);
-                    if a.sample_voxel(voxel).to_bits() != b.sample_voxel(voxel).to_bits() {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
-    }
-
     /// A bulk through the application: the body is that much bigger all
     /// round, a negative one that much smaller, each is one undo back to
     /// exactly what it was, and the status line says what was done.
@@ -315,7 +301,7 @@ mod tests {
             assert_eq!(app.doc.active_volume().dirty_count(), 0, "the remesh left bricks dirty");
 
             update(&mut app, Message::Undo);
-            assert!(same_values(&app, &fresh), "undoing a bulk did not put the body back");
+            assert!(same_field(&app, &fresh), "undoing a bulk did not put the body back");
             update(&mut app, Message::Redo);
             assert!((radius_along(&app, Vec3::X) - radius - amount).abs() < 0.06, "redo");
         }
@@ -333,7 +319,7 @@ mod tests {
         set(&mut app, FormMessage::BulkApplied);
         assert!(app.status.starts_with("not done"), "{}", app.status);
         assert!(app.status.contains("mm at most"), "{}", app.status);
-        assert!(same_values(&app, &fresh), "a refused bulk changed the body");
+        assert!(same_field(&app, &fresh), "a refused bulk changed the body");
         assert_eq!(app.history.stats(), undo_before, "a refused bulk reached the history");
         assert!(!app.unsaved, "a refused bulk dirtied the document");
     }

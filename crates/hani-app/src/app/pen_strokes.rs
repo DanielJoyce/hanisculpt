@@ -116,6 +116,7 @@ mod tests {
     use glam::{Vec2, Vec3};
     use iced::Vector;
 
+    use crate::app::test_support::same_field;
     use crate::app::{Hani, MODEL_RADIUS_MM};
     use crate::message::{Message, PointerButton, PointerEvent, StudioMessage};
     use crate::tablet::{PenState, Tablet};
@@ -257,17 +258,6 @@ mod tests {
                 Vec2::new(400.0 + 40.0 * t, 300.0) + shake
             })
             .collect()
-    }
-
-    /// Whether two strokes left the same field, to the bit, where either
-    /// could have reached.
-    fn same_field(one: &Hani, other: &Hani) -> bool {
-        (240..=360).step_by(3).all(|y| {
-            (240..=560).step_by(3).all(|x| {
-                let pixel = Vec2::new(x as f32, y as f32);
-                one.surface_under(pixel) == other.surface_under(pixel)
-            })
-        })
     }
 
     /// The fault as it was found: Clay strips, one layer, under a pen held

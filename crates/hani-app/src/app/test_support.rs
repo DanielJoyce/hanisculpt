@@ -27,6 +27,41 @@ pub(super) fn app() -> Hani {
     Hani::with_tablet(crate::tablet::Tablet::inert())
 }
 
+/// An application whose document is a ball `radius_mm` across from its
+/// middle, framed as the starting ball is, in place of the 30 mm one.
+///
+/// For a test that holds whatever the size of the body (issue 195): a
+/// 10 mm ball is about a tenth of the starting ball's dense bricks
+/// (arithmetic: the surface goes as the square of the radius), and every
+/// redistance, bake and remesh over it a tenth of the work. Not for a test
+/// that aims at pixels where the 30 mm ball is.
+///
+/// The document is swapped as `reset_sculpt` (`app/document_io.rs`) swaps
+/// it, so the camera, the history and the meshes are this ball's.
+pub(super) fn with_ball(radius_mm: f32) -> Hani {
+    let mut app = app();
+    let mut volume = Volume::new(app.doc.voxel_size());
+    volume.seed_sphere(Vec3::ZERO, radius_mm);
+    volume.mark_everything_dirty();
+    app.doc = Document::from_volume(volume);
+    app.document_replaced();
+    app.history.clear();
+    app.history_stats = app.history.stats();
+    app.camera = app.framed(Vec3::ZERO, radius_mm);
+    app.refresh_camera_lattice();
+    app.publish_camera();
+    app.rebuild_everything();
+    app.refresh_detail_advice();
+    app.refresh_overlay();
+    app
+}
+
+/// Whether two applications' active bodies hold the same field, to the bit,
+/// however their bricks are kept: [`hani_core::testing::same_field`].
+pub(super) fn same_field(one: &Hani, other: &Hani) -> bool {
+    hani_core::testing::same_field(one.doc.active_volume(), other.doc.active_volume())
+}
+
 pub(super) fn press(app: &mut Hani, at: Vector) {
     app.on_pointer(PointerEvent::Pressed { button: PointerButton::Left, position: at, size: SIZE });
 }
