@@ -773,6 +773,7 @@ fn every_brush_leaves_a_visible_mark() {
         let mut coat = PaintStroke::new();
         coat.begin();
         let red = Lay::loaded(Pigment { colour: [220, 20, 20], ..Pigment::default() });
+        volume.begin_stroke();
         for step in -3..=3 {
             let at = front + Vec3::new(0.0, step as f32 * 3.0, 0.0);
             let normal = volume.gradient_world(at);
@@ -787,6 +788,7 @@ fn every_brush_leaves_a_visible_mark() {
                 }
             }
         }
+        drop(volume.end_stroke());
 
         let dirty = upload_dirty(&mut renderer, &harness.device, &harness.queue, &mut volume);
         assert!(dirty > 0, "{kind} dirtied nothing");

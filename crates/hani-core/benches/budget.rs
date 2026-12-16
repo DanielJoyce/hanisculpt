@@ -561,6 +561,11 @@ fn main() {
     for kind in BrushKind::ALL {
         let each = Brush { kind, ..brush };
         let mut samples = Samples::new();
+        // A coat is laid inside an undo stroke, as the application lays it.
+        let painting = kind == BrushKind::Paint;
+        if painting {
+            volume.begin_stroke();
+        }
         for step in 0..60 {
             let angle = step as f32 / 60.0 * std::f32::consts::TAU;
             let at = centre + Vec3::new(angle.cos(), 0.0, angle.sin()) * radius;
@@ -615,6 +620,9 @@ fn main() {
             samples.0.push(started.elapsed());
             volume.take_dirty(&mut dirty);
         }
+        if painting {
+            drop(volume.end_stroke());
+        }
         passed &= report(&format!("  {kind}"), &mut samples, EDIT_BUDGET);
     }
     println!();
@@ -633,6 +641,9 @@ fn main() {
             let mut fresh = Volume::new(voxel_size);
             fresh.seed_sphere(centre, radius);
             fresh.take_dirty(&mut dirty);
+            if kind == BrushKind::Paint {
+                fresh.begin_stroke();
+            }
 
             let mut samples = Samples::new();
             for step in 0..SWEEP_STAMPS {
