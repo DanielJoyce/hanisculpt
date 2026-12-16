@@ -539,7 +539,11 @@ slot3 = Green, #00B050, PLA
         ]);
         assert_eq!(palette.slots[0].colour, "#00FF00");
         assert_eq!(palette.slots[0].name.as_str(), "Snapmaker PLA");
-        assert_eq!(palette.slots[1].name.as_str(), "My Own Black", "an empty head overwrote a named slot");
+        assert_eq!(
+            palette.slots[1].name.as_str(),
+            "My Own Black",
+            "an empty head overwrote a named slot"
+        );
         assert_eq!(skipped, vec![2], "the skipped slot was not reported");
     }
 
@@ -563,7 +567,11 @@ slot3 = Green, #00B050, PLA
             "a comma in the vendor name shifted every field along by one"
         );
         assert_eq!(reloaded.slots[0].colour, "#E8E8E8", "the synced colour was lost");
-        assert_eq!(reloaded.slots[0].material.as_str(), "PLA", "the colour was read as the material");
+        assert_eq!(
+            reloaded.slots[0].material.as_str(),
+            "PLA",
+            "the colour was read as the material"
+        );
     }
 
     /// A printer answering with a newline used to write extra lines into the
@@ -586,7 +594,11 @@ slot3 = Green, #00B050, PLA
         assert!(!palette.slots[0].name.as_str().contains('\n'));
 
         let reloaded = Palette::parse(&config);
-        assert_eq!(reloaded.slots[1].name.as_str(), "Slot 2", "an injected line became a real slot");
+        assert_eq!(
+            reloaded.slots[1].name.as_str(),
+            "Slot 2",
+            "an injected line became a real slot"
+        );
     }
 
     /// A head that claims to be present but says nothing is empty, and must not
@@ -618,8 +630,16 @@ slot3 = Green, #00B050, PLA
             blank(true),
         ]);
 
-        assert_eq!(palette.slots[1].name.as_str(), "My Own Black", "a blank head overwrote a named slot");
-        assert_eq!(palette.slots[1].material.as_str(), "PETG", "an empty material became the stored one");
+        assert_eq!(
+            palette.slots[1].name.as_str(),
+            "My Own Black",
+            "a blank head overwrote a named slot"
+        );
+        assert_eq!(
+            palette.slots[1].material.as_str(),
+            "PETG",
+            "an empty material became the stored one"
+        );
         assert_eq!(skipped, vec![2], "the blank head was not reported as skipped");
     }
 
