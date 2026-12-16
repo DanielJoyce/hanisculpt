@@ -215,6 +215,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::same_field;
     use crate::message::{PointerButton, PointerEvent};
     use glam::Vec3;
 
@@ -224,7 +225,17 @@ mod tests {
         drop(app.update(message));
     }
 
+    /// A 15 mm ball: a bulk and a slim are the same offset at any size, and
+    /// `radius_along` walks out from 10 mm (issue 195).
     fn app() -> Hani {
+        crate::app::test_support::with_ball(15.0)
+    }
+
+    /// The application's own 30 mm ball, for the detail gain: its bump is
+    /// sculpted through the camera with a 1 mm brush, and on the 15 mm ball,
+    /// framed closer, it comes out 0.14 mm high where the test needs more
+    /// than 0.25.
+    fn full_app() -> Hani {
         Hani::with_tablet(crate::tablet::Tablet::inert())
     }
 
@@ -268,25 +279,8 @@ mod tests {
         update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
     }
 
-    fn toward_camera() -> Vec3 {
-        app().camera.eye().normalize()
-    }
-
-    /// Whether two applications' active bodies hold the same values.
-    fn same_values(one: &Hani, other: &Hani) -> bool {
-        let (a, b) = (one.doc.active_volume(), other.doc.active_volume());
-        let (lo, hi) = a.voxel_bounds(Vec3::splat(-40.0), Vec3::splat(40.0));
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    let voxel = glam::IVec3::new(x, y, z);
-                    if a.sample_voxel(voxel).to_bits() != b.sample_voxel(voxel).to_bits() {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
+    fn toward_camera(app: &Hani) -> Vec3 {
+        app.camera.eye().normalize()
     }
 
     /// A bulk through the application: the body is that much bigger all
@@ -315,7 +309,7 @@ mod tests {
             assert_eq!(app.doc.active_volume().dirty_count(), 0, "the remesh left bricks dirty");
 
             update(&mut app, Message::Undo);
-            assert!(same_values(&app, &fresh), "undoing a bulk did not put the body back");
+            assert!(same_field(&app, &fresh), "undoing a bulk did not put the body back");
             update(&mut app, Message::Redo);
             assert!((radius_along(&app, Vec3::X) - radius - amount).abs() < 0.06, "redo");
         }
@@ -333,7 +327,7 @@ mod tests {
         set(&mut app, FormMessage::BulkApplied);
         assert!(app.status.starts_with("not done"), "{}", app.status);
         assert!(app.status.contains("mm at most"), "{}", app.status);
-        assert!(same_values(&app, &fresh), "a refused bulk changed the body");
+        assert!(same_field(&app, &fresh), "a refused bulk changed the body");
         assert_eq!(app.history.stats(), undo_before, "a refused bulk reached the history");
         assert!(!app.unsaved, "a refused bulk dirtied the document");
     }
@@ -343,12 +337,12 @@ mod tests {
     /// the size it was.
     #[test]
     fn the_detail_gain_flattens_or_raises_a_bump_and_leaves_the_ball_its_size() {
-        let fresh = app();
+        let fresh = full_app();
         let ball = radius_along(&fresh, Vec3::X);
         let with_gain = |gain: f32| {
-            let mut app = app();
+            let mut app = full_app();
             bump(&mut app);
-            let before = radius_along(&app, toward_camera());
+            let before = radius_along(&app, toward_camera(&app));
             // A detail size over the bump's own, so the bump is detail,
             // and well under the ball's, so the ball is form.
             set(&mut app, FormMessage::DetailSizeChanged(4.0));
@@ -361,12 +355,12 @@ mod tests {
             let drift = app.doc.active_volume().gradient_drift();
             assert!(drift < 1.0, "a gain of {gain} left the gradient off by {drift}");
             // Away from the bump, on the far side, the ball has not moved.
-            let far = radius_along(&app, -toward_camera()) - ball;
+            let far = radius_along(&app, -toward_camera(&app)) - ball;
             // By no more than the pyramid's own grain at this detail size:
             // measured at 0.104 mm at worst, in `hani_core::form`. Without
             // the correction there it is 0.22 mm on average.
             assert!(far.abs() < 0.12, "a gain of {gain} moved the ball's far side by {far} mm");
-            (before - ball, radius_along(&app, toward_camera()) - ball)
+            (before - ball, radius_along(&app, toward_camera(&app)) - ball)
         };
         let (bump_height, flattened) = with_gain(0.0);
         assert!(bump_height > 0.25, "the fixture's bump is only {bump_height} mm high");
@@ -381,14 +375,18 @@ mod tests {
         );
 
         // And it is one undo.
-        let mut app = app();
+        let mut app = full_app();
         bump(&mut app);
-        let bumped = radius_along(&app, toward_camera());
+        let bumped = radius_along(&app, toward_camera(&app));
         set(&mut app, FormMessage::GainChanged(0.0));
         set(&mut app, FormMessage::DetailSizeChanged(4.0));
         set(&mut app, FormMessage::DetailGainApplied);
         update(&mut app, Message::Undo);
-        assert_eq!(radius_along(&app, toward_camera()), bumped, "a detail gain was not one undo");
+        assert_eq!(
+            radius_along(&app, toward_camera(&app)),
+            bumped,
+            "a detail gain was not one undo"
+        );
     }
 
     #[test]

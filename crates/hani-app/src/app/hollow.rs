@@ -304,8 +304,10 @@ mod tests {
         drop(app.update(message));
     }
 
+    /// A 10 mm ball: a wall, a cap and a plate are measured from the surface
+    /// these find, whatever its size (issue 195).
     fn app() -> Hani {
-        Hani::with_tablet(crate::tablet::Tablet::inert())
+        crate::app::test_support::with_ball(10.0)
     }
 
     /// How far out the surface is along a direction from the middle of the

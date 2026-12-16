@@ -46,6 +46,32 @@ pub(super) fn app_over(places: crate::paths::Places) -> Hani {
     Hani::with_devices(crate::tablet::Tablet::inert(), SpaceMouse::inert(), places)
 }
 
+/// An application whose document is a ball `radius_mm` across from its
+/// middle, framed as the starting ball is, in place of the 30 mm one.
+///
+/// For a test that holds whatever the size of the body (issue 195): a
+/// 10 mm ball is about a tenth of the starting ball's dense bricks
+/// (arithmetic: the surface goes as the square of the radius), and every
+/// redistance, bake and remesh over it a tenth of the work. Not for a test
+/// that aims at pixels where the 30 mm ball is.
+///
+/// The document is swapped by `reset_sculpt_to` (`app/document_io.rs`),
+/// the path File > New takes, so the camera, the history and the meshes are
+/// this ball's. The application is built on the 30 mm ball first: a test
+/// that builds it and asks one thing took 0.06 to 0.07 s in the dev
+/// profile, measured with `/usr/bin/time` (issue 195).
+pub(super) fn with_ball(radius_mm: f32) -> Hani {
+    let mut app = app();
+    app.reset_sculpt_to(radius_mm);
+    app
+}
+
+/// Whether two applications' active bodies hold the same field, to the bit,
+/// however their bricks are kept: [`hani_core::testing::same_field`].
+pub(super) fn same_field(one: &Hani, other: &Hani) -> bool {
+    hani_core::testing::same_field(one.doc.active_volume(), other.doc.active_volume())
+}
+
 pub(super) fn press(app: &mut Hani, at: Vector) {
     app.on_pointer(PointerEvent::Pressed { button: PointerButton::Left, position: at, size: SIZE });
 }

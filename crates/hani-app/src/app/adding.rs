@@ -1319,6 +1319,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::same_field;
     use crate::message::{PointerButton, PointerEvent, Workspace};
 
     const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
@@ -1377,20 +1378,6 @@ mod tests {
     }
 
     const MIDDLE: Vec2 = Vec2::new(400.0, 300.0);
-
-    /// Whether the active body of two applications holds the same values.
-    fn same_field(one: &Hani, other: &Hani) -> bool {
-        let (a, b) = (one.doc.active_volume(), other.doc.active_volume());
-        let reach = glam::IVec3::splat(190);
-        (-reach.z..=reach.z).step_by(1).all(|z| {
-            (-reach.y..=reach.y).step_by(3).all(|y| {
-                (-reach.x..=reach.x).step_by(3).all(|x| {
-                    let voxel = glam::IVec3::new(x, y, z);
-                    a.sample_voxel(voxel).to_bits() == b.sample_voxel(voxel).to_bits()
-                })
-            })
-        })
-    }
 
     /// The point of the fresh ball's surface under a pixel, and the way
     /// out from the ball there.
@@ -1603,6 +1590,14 @@ mod tests {
     /// largest an insert may be, of every form. Unbounded, a drag of three
     /// thousand pixels asked for a ball hundreds of millimetres across, and
     /// the memory it took down the application: reported by the maintainer.
+    ///
+    /// What is held is the seat the drag asks for, which is what the
+    /// release sets down. The release is not made here: it built five
+    /// shapes of the largest size there is, 1.9 GB at the peak and three
+    /// quarters of the test's time, after the assertion had passed (issue
+    /// 195). One release of a ball alone at that size, by a test of its
+    /// own, measured 2.3 s and 1.39 GB at the peak in the dev profile, and
+    /// was left out as well: no test sets a shape down at the largest size.
     #[test]
     fn a_drag_far_past_the_model_is_held_to_the_largest_shape() {
         for form in Form::ALL {
@@ -1618,7 +1613,6 @@ mod tests {
                 half <= app.largest_insert_mm() + 1e-3,
                 "{form:?} is {half} mm from its middle"
             );
-            release(&mut app);
         }
     }
 

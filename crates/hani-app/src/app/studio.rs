@@ -1837,6 +1837,7 @@ impl Hani {
 mod tests {
     use super::super::rows::ROW_AT_ITS_LARGEST;
     use super::*;
+    use crate::app::test_support::same_field;
     use crate::message::{PointerButton, PointerEvent};
     use glam::Vec3;
     use hani_core::BrushKind;
@@ -2112,25 +2113,6 @@ mod tests {
             narrow * 2 < wide,
             "with size following pressure the stroke moved {narrow} voxels against {wide}"
         );
-    }
-
-    /// Whether two applications' active bodies hold the same field, to the
-    /// bit.
-    fn same_field(one: &Hani, other: &Hani) -> bool {
-        let (a, b) = (one.doc.active_volume(), other.doc.active_volume());
-        let (low, high) = a.world_bounds().expect("the body has bricks");
-        let (lo, hi) = a.voxel_bounds(low - Vec3::splat(8.0), high + Vec3::splat(8.0));
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    let voxel = glam::IVec3::new(x, y, z);
-                    if a.sample_voxel(voxel).to_bits() != b.sample_voxel(voxel).to_bits() {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
     }
 
     /// How far the surface under the middle of the viewport is from where a
@@ -2968,17 +2950,46 @@ mod tests {
 
     /// Every brush that comes with the application does something to the
     /// model when it is dragged across it, and what it did is one undo.
+    ///
+    /// In four tests of a quarter of the palette each, so that no one of
+    /// them is the end of the suite's run (issue 195).
     #[test]
-    fn every_brush_on_the_palette_does_something_and_is_one_undo() {
+    fn every_brush_on_the_palette_does_something_and_is_one_undo_first_quarter() {
+        every_brush_on_the_palette_does_something_and_is_one_undo(0);
+    }
+
+    #[test]
+    fn every_brush_on_the_palette_does_something_and_is_one_undo_second_quarter() {
+        every_brush_on_the_palette_does_something_and_is_one_undo(1);
+    }
+
+    #[test]
+    fn every_brush_on_the_palette_does_something_and_is_one_undo_third_quarter() {
+        every_brush_on_the_palette_does_something_and_is_one_undo(2);
+    }
+
+    #[test]
+    fn every_brush_on_the_palette_does_something_and_is_one_undo_fourth_quarter() {
+        every_brush_on_the_palette_does_something_and_is_one_undo(3);
+    }
+
+    /// The brushes of the palette's `quarter` (0 to 3), each dragged across
+    /// a ridge: it changed the field, and one undo is the ridge again.
+    fn every_brush_on_the_palette_does_something_and_is_one_undo(quarter: usize) {
+        let core = super::super::presets::core();
+        let each = core.len().div_ceil(4);
         let names: Vec<String> =
-            super::super::presets::core().iter().map(|preset| preset.name.clone()).collect();
+            core.iter().skip(quarter * each).take(each).map(|preset| preset.name.clone()).collect();
+        assert!(!names.is_empty(), "quarter {quarter} of {} brushes is empty", core.len());
+        // A ridge across the middle, for the brushes that take material off
+        // or level it to have something to work on. Made once: a stroke is
+        // the same field every time it is made.
+        let mut ridge = app();
+        stroke(&mut ridge);
         for name in names {
-            // A ridge across the middle, for the brushes that take
-            // material off or level it to have something to work on.
             let mut app = app();
             stroke(&mut app);
-            let mut ridge = self::app();
-            stroke(&mut ridge);
+            assert!(same_field(&app, &ridge), "the ridge came out another way");
             choose(&mut app, &name);
             // A long enough drag for the lazy brushes to outrun their
             // lead and for a row of stamps to lay one.

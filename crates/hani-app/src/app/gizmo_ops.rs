@@ -521,8 +521,12 @@ mod gizmo_tests {
         drop(app.update(message));
     }
 
+    /// A 10 mm ball, not the 30 mm one: what these hold is the count of
+    /// bakes, where they come from and where the handles are on screen, and
+    /// none of it is the body's size. The large ball made the thirty turns
+    /// below a redistance of 320 dense bricks each (issue 195).
     fn app() -> Hani {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        let mut app = crate::app::test_support::with_ball(10.0);
         // Every gesture below is measured in widget pixels, so the application
         // has to know how big the widget is before the first one.
         app.viewport_size = Vec2::new(SIZE.x, SIZE.y);
@@ -1086,10 +1090,16 @@ mod gizmo_tests {
     /// trilinear passes -- detail the user sculpted, gone, with nothing having
     /// said so, discovered at the printer. Baking from the field the gizmo
     /// ARMED on is one pass however many gestures there were.
+    ///
+    /// On the 10 mm ball of this module's `app`: each of the thirty bakes is
+    /// a trilinear pass over the whole body, and on the 30 mm ball they were
+    /// most of the time this test took (issue 195).
     #[test]
     fn thirty_adjustments_cost_exactly_one_resample_pass() {
         let mut app = app();
         arm(&mut app);
+        // The field the gizmo armed on, as it was.
+        let armed = app.doc.active_volume().shifted(glam::IVec3::ZERO);
         let before = warps_made_on_this_thread();
 
         // Free-angle turns, so every one of them genuinely takes the lossy
@@ -1109,7 +1119,16 @@ mod gizmo_tests {
         // field, so the body has been through one pass, not thirty. Undoing the
         // session puts back a field that was never resampled at all.
         let placement = app.gizmo.expect("armed").placement;
-        assert!(placement.route(app.doc.voxel_size()).is_lossy(), "the fixture snapped");
+        let route = placement.route(app.doc.voxel_size());
+        assert!(route.is_lossy(), "the fixture snapped");
+        // The body is one bake of the armed field at the last placement, to
+        // the bit: thirty bakes each off the one before would have blurred
+        // it thirty times over, and counting them does not see that.
+        let once = super::super::bake_placed(&armed, placement, route);
+        assert!(
+            hani_core::testing::same_field(app.doc.active_volume(), &once),
+            "the body is not one pass off the field the gizmo armed on"
+        );
         update(&mut app, Message::ToolChanged(Tool::Sculpt));
         assert!(app.gizmo.is_none(), "the gizmo did not disarm");
         assert!(app.history.can_undo(), "the session pushed no entry");
@@ -1175,9 +1194,14 @@ mod gizmo_tests {
     fn a_snapped_move_actually_moves_the_body() {
         let mut app = app();
         arm(&mut app);
-        let before = app.doc.active_volume().world_bounds().expect("a body");
+        // The surface's bounds, not the bricks': those round out to whole
+        // bricks of 32 voxels, so a rigid move that adds a column of bricks
+        // on one side and drops none on the other grows them by 8 mm. On the
+        // 30 mm ball this drag happened to keep the count; on the 10 mm one
+        // it does not.
+        let before = app.doc.active_volume().surface_bounds().expect("a body");
         drag_the_x_arrow(&mut app, 120.0);
-        let after = app.doc.active_volume().world_bounds().expect("a body");
+        let after = app.doc.active_volume().surface_bounds().expect("a body");
         assert!(
             (after.0.x - before.0.x).abs() > app.doc.voxel_size(),
             "the body did not move: {before:?} then {after:?}"

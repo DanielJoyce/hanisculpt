@@ -35,6 +35,12 @@ fast-surface-nets.workspace = true
 glam.workspace = true
 proptest.workspace = true
 
+# What the tests of another crate may use of this one's: the field
+# comparisons and the seeded noise of `src/testing.rs`. `hani-app` turns it
+# on in its `dev-dependencies`, so no build of the application carries it.
+[features]
+test-support = []
+
 [[bench]]
 name = "budget"
 harness = false
