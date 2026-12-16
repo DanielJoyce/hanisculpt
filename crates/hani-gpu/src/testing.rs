@@ -32,8 +32,12 @@
 //! The five core dumps read all had the faulting thread in the loader below
 //! `wgpu_hal::vulkan::DeviceShared::set_object_name`, and four had another
 //! test's thread closing a driver's library inside
-//! `vkEnumeratePhysicalDevices`. The loader's 1.4.345 walks the list under
-//! `loader_lock`; a machine with that loader never showed it (440 runs).
+//! `vkEnumeratePhysicalDevices`; a sixth, of this crate's mesh pool tests
+//! and read with the loader's symbols, has both functions by name. The
+//! loader's 1.4.345 walks the list under `loader_lock`; a machine with that
+//! loader never showed it (440 runs). With the turn, the same loop on the
+//! runner: not once of 600 for the viewport's tests, at two threads and at
+//! four, where 46 of 600 had ended so without it.
 //!
 //! Making a device and destroying one change the same lists, so one
 //! instance shared among the tests would leave part of that.
@@ -48,8 +52,8 @@
 //! inside the driver's `vk_icdNegotiateLoaderICDInterfaceVersion` and
 //! opening its display, and the faulting thread under the other scan,
 //! having jumped to a null pointer. The mesh pool's seven
-//! tests ended so 26 times of 100 at four threads, and not once of 100 with
-//! the turn (a loop of the test binary on that machine, load 4 to 15).
+//! tests ended so 26 times of 100 at four threads, and not once of 400 with
+//! the turn (a loop of the test binary on that machine, load 4 to 16).
 //!
 //! With a turn, held from before the instance is made until after the
 //! device and its instance are gone, a test's calls into the loader have
@@ -61,7 +65,10 @@
 //! **What it costs.** The tests that draw run one after another within a
 //! binary. `tests/offscreen.rs` has done so since 2026-11-28, when its 36
 //! tests took 35 to 39 s with its lock against 13 s without (three runs
-//! each, on a four-core container).
+//! each, on a four-core container). The application's ten viewport tests
+//! take 2.8 s for 0.8 s at four threads on the CI runner, and its tests
+//! outside `app::` 4.7 s for 3.1 s (the mean of the clean runs of the loop
+//! above).
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -165,8 +172,18 @@ mod tests {
 
     /// The rule the rest stands on: a test's device has the turn for as
     /// long as it lives, so no other test is in the loader meanwhile.
+    ///
+    /// One test and not two. Nothing else in this binary takes the turn but
+    /// through a device, so with the turn taken out of [`device`] nobody
+    /// has it here and this fails every time, not only when no other test
+    /// happened to hold it.
     #[test]
     fn a_device_holds_the_turn_for_as_long_as_it_lives() {
+        // A turn asked for by itself is a turn, and is given back.
+        let mine = turn();
+        assert!(turn_is_taken());
+        drop(mine);
+
         let Some(gpu) = device_or_skip("one device at a time") else {
             return;
         };
@@ -174,13 +191,5 @@ mod tests {
         drop(gpu);
         // And it is given back: this would wait for ever otherwise.
         let _mine = turn();
-    }
-
-    /// A turn asked for by itself is a turn.
-    #[test]
-    fn a_turn_is_held_until_it_is_dropped() {
-        let mine = turn();
-        assert!(turn_is_taken());
-        drop(mine);
     }
 }
