@@ -746,6 +746,8 @@ mod tests {
                 from.edit_mask(IVec3::new(0, -40, -40), hi, |_, _, _| PROTECTED);
             }
             let before = bytes(&into);
+            let mut dirty = Vec::new();
+            into.take_dirty(&mut dirty);
 
             into.begin_stroke();
             into.union_from(&from);
@@ -754,8 +756,26 @@ mod tests {
             assert_ne!(before, after, "inverted={inverted}: the merge raised no protection");
             assert!(edit.mask_len() > 0, "inverted={inverted}: the entry holds no mask brick");
 
+            // Every brick whose mask the merge changed is marked, so the
+            // overlay is drawn again, after the merge and after its undo. The
+            // source's mask reaches bricks its field does not, so the field's
+            // own marking does not cover these.
+            let changed: std::collections::HashSet<crate::BrickCoord> = voxels(lo, hi)
+                .zip(before.iter().zip(&after))
+                .filter(|(_, (was, now))| was != now)
+                .map(|(voxel, _)| crate::BrickCoord::containing(voxel))
+                .collect();
+            let unmarked = |into: &mut Volume, when: &str| {
+                let mut dirty = Vec::new();
+                into.take_dirty(&mut dirty);
+                let missing = changed.iter().filter(|coord| !dirty.contains(coord)).count();
+                assert_eq!(missing, 0, "inverted={inverted}: {missing} changed mask bricks not marked {when}");
+            };
+            unmarked(&mut into, "after the merge");
+
             let redo = into.apply_edit(edit);
             assert!(bytes(&into) == before, "inverted={inverted}: undo left the merged mask");
+            unmarked(&mut into, "after the undo");
             into.apply_edit(redo);
             assert!(bytes(&into) == after, "inverted={inverted}: redo did not merge it again");
         }
