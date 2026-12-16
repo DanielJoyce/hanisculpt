@@ -75,6 +75,9 @@ pub const THUMBNAIL_SIZE: u32 = 84;
 /// delivers the placeholder free: an unrendered cell blits a flat swatch with
 /// no bitmask and no shader branch.
 pub const THUMBNAIL_BACKGROUND: [u8; 4] = [0x0b, 0x0d, 0x10, 0xff];
+// Held by every build of this crate: a cell left the background must stay
+// opaque, for the reason above.
+const _: () = assert!(THUMBNAIL_BACKGROUND[3] == 0xff, "the thumbnail background is not opaque");
 
 /// Depth format for the thumbnail pass. Must match the sculpt pipeline's, since
 /// every pipeline in a pass has to agree with the pass's depth attachment.

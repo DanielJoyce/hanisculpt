@@ -3827,7 +3827,10 @@ mod body_panel_tests {
 
         for rows in [1usize, 2, 12, 64] {
             for thumbnails in [true, false] {
-                let mut app = app();
+                // A 10 mm ball: the tree is the same whatever the body's
+                // size, and two thirds of this test was remeshing the 30 mm
+                // one after merges and undos (issue 195).
+                let mut app = crate::app::test_support::with_ball(10.0);
                 app.thumbnails = thumbnails;
                 while app.doc.node_count() < rows {
                     let name = format!("Body {}", app.doc.node_count() + 1);
