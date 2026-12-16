@@ -4,3 +4,4 @@
 #
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
+cc f3d132fa90103d2eb02207e117d7ac0190f6b94f0b67ad453b6e6178790dbe34 # shrinks to (a, b) = ([Absent, Absent, Dense(0.0, []), Absent], [Absent, Absent, Dense(0.0, [(0, -0.0)]), Absent])
