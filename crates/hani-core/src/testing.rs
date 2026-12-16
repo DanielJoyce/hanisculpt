@@ -29,6 +29,10 @@ impl Noise {
         Self((seed | 1).wrapping_mul(0x9E37_79B9_7F4A_7C15))
     }
 
+    /// The next 64 bits of the stream. Never runs out, so not an
+    /// [`Iterator`]; the lint sees the name now the module is exported to the
+    /// application's tests.
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
@@ -126,10 +130,12 @@ fn same_brick(x: Option<&Brick>, y: Option<&Brick>) -> bool {
         Some(Brick::Uniform(value)) => Some(value.to_bits()),
         Some(Brick::Dense(_)) => None,
     };
-    let dense = |brick: Option<&Brick>| match brick {
-        Some(Brick::Dense(values)) => Some(&values[..]),
-        _ => None,
-    };
+    fn dense(brick: Option<&Brick>) -> Option<&[f32]> {
+        match brick {
+            Some(Brick::Dense(values)) => Some(&values[..]),
+            _ => None,
+        }
+    }
     match (tile(x), tile(y)) {
         (Some(x), Some(y)) => x == y,
         (Some(x), None) => dense(y).is_some_and(|y| y.iter().all(|v| v.to_bits() == x)),
