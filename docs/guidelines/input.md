@@ -1,0 +1,23 @@
+---
+title: pens, tablets and the SpaceMouse
+paths:
+  - crates/hani-evdev/
+  - crates/hani-app/src/devices.rs
+  - crates/hani-app/src/devices/
+  - crates/hani-app/src/app/input.rs
+  - crates/hani-app/src/app/pen.rs
+  - crates/hani-app/src/app/pen_buttons.rs
+  - crates/hani-app/src/app/pen_strokes.rs
+  - crates/hani-app/src/app/touch.rs
+---
+# Pens, tablets and the SpaceMouse
+
+- **Three platforms, one file a device.** The readers are the application's `devices/`. `devices/tablet.rs` and `devices/spacemouse.rs` each hold a Linux, a Windows and a macOS reader behind `cfg(target_os)`. A pull request's CI builds Linux only; the other two build on a push to `release/**` (the maintainer, 2026-11-30). A change to a Windows or macOS section says in the pull request that it was not built.
+- **A change to what a reader gives the application is made in all three,** or the pull request says which were left and files a ticket.
+- **`hani-evdev` is the little of evdev and uinput that is used, over `libc`.** It replaced the `evdev` crate on 2026-11-27 (`docs/DEPENDENCIES.md`). It is extended by what a reader needs and no further.
+- **A device's tests make a virtual device** through `/dev/uinput` and write events to it. On a desktop those are real devices that the compositor and a running copy of the application see, so they run only when asked for, with `HANI_TEST_UINPUT=1` (`devices/uinput_opt_in.rs`, issue 194).
+- **A press goes down a chain of handlers and then a match on the tool** (`app/input.rs`); `self.tool` is compared at 35 places in 13 files (issue 461). A new tool joins the chain where its nearest relative is, and its press, move and release live in its own module.
+- **Pressure, the curve and tilt are not kept between runs** (issue 268), though each has a control. What a pen setting drives is asked of every tool: the airbrush's pressure drives flow, not size, and the panel should say so by greying (issue 333).
+- **The pen's and the tablet's buttons are `pen.conf`** (`devices/pen/buttons.rs`, `app/pen_buttons.rs`); the SpaceMouse's settings are `spacemouse.conf`. Both follow the settings guide.
+- **A stroke's samples are spaced by `stroke_spacing`** (`app/studio.rs`) and sized by `studio.sized`: an input path that makes stamps of its own skips both.
+- **In a container, Xvfb and `xdotool` move the pointer and the wheel and pass no keys** (`docs/DRIVING-THE-APP.md`). What needs a key or a pen is tried on the maintainer's machine, and the pull request says what was not tried.
