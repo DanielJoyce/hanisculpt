@@ -14,7 +14,7 @@ directory."*
 |---|---|
 | [`core.md`](core.md) | `crates/hani-core/` |
 | [`brush.md`](brush.md) | the sculpt brushes and the mask: the engine's `brush/` and `mask/`, and the application's `app/strokes.rs` and `app/studio.rs` |
-| [`paint.md`](paint.md) | `paint.rs`, `paint/`, `colour.rs`, and the application's paint tools |
+| [`paint.md`](paint.md) | `paint.rs`, `paint/`, and the application's paint tools |
 | [`formats.md`](formats.md) | the engine's `io/` (the project file, import, export), and the application's opening and saving |
 | [`app.md`](app.md) | `crates/hani-app/` |
 | [`ui.md`](ui.md) | `ui.rs`, the panels, the tabs, Preferences, Help |

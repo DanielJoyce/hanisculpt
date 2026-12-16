@@ -176,6 +176,9 @@ mod brush_in_hand;
 // What an action said, over the prompt of the tool in hand. See
 // `app/said.rs`.
 mod said;
+// What the guards of `update` ask of a message, for every message, in one
+// place. See `app/message_class.rs`.
+mod message_class;
 mod studio;
 mod swatch;
 mod workbench;
@@ -915,7 +918,7 @@ pub struct Hani {
     welcome_on_startup: bool,
     /// The filament loaded in each of the printer's slots. See
     /// [`crate::palette`] for why this is machine state rather than part of the
-    /// document: a sculpt stores a slot NUMBER, and which filament that is
+    /// document: a sculpt stores colour, and which filament is in which head
     /// belongs to the machine in front of you.
     ///
     /// Loaded once into state for the same reason `welcome_on_startup` is --
@@ -1050,11 +1053,11 @@ pub struct Hani {
     /// tint it replaces. Revisit on the first report of a stroke that "did
     /// nothing" while the tint was off.
     show_mask: bool,
-    /// Whether painted slots are drawn in their filament colours.
+    /// Whether paint is drawn at all.
     ///
     /// View state: see [`hani_gpu::Uniforms::paint_shown`]. Nothing about it
     /// changes what a stroke writes, and a document saved with it off carries
-    /// every slot it was painted with.
+    /// all the paint it was given.
     show_paint: bool,
     /// Whether creases are drawn darker and edges lighter.
     ///
@@ -2100,17 +2103,7 @@ fn bake_placed(
 /// session is ABANDONED, and committing on the way past would be the opposite
 /// of what was pressed.
 fn keeps_the_gizmo_armed(message: &Message) -> bool {
-    match message {
-        // The gesture itself, and the camera moves that happen around it.
-        Message::Pointer(_) | Message::Frame => true,
-        Message::KeyPressed { .. } | Message::MenuClosed => true,
-        Message::ToolChanged(_) => true,
-        Message::SizingEnded | Message::MaskPeekEnded => true,
-        // Framing the active body is how a user gets back to what they are
-        // placing; it changes no document state at all.
-        Message::CameraFramedOnActive => true,
-        _ => false,
-    }
+    message.class().keeps_the_gizmo_armed
 }
 
 /// Whether a message is one of the welcome screen's own actions, and so
@@ -2137,45 +2130,16 @@ fn keeps_the_gizmo_armed(message: &Message) -> bool {
 /// while it is up nothing else on screen can produce a message at all, and
 /// these are exactly the controls it offers.
 fn dismisses_the_welcome(message: &Message) -> bool {
-    matches!(
-        message,
-        Message::WelcomeClosed
-            | Message::NewSculpt
-            | Message::OpenRequested
-            | Message::ImportRequested
-            | Message::OpenRecent(_)
-            // The sculpts a browser keeps. See `app/shelf.rs`.
-            | Message::Shelf(crate::message::ShelfMessage::Opened)
-    )
+    message.class().dismisses_the_welcome
 }
 
 /// What the File menu's entries send. Choosing one is done with the menu.
 fn closes_the_file_menu(message: &Message) -> bool {
-    matches!(
-        message,
-        Message::NewSculpt
-            | Message::OpenRequested
-            | Message::ImportRequested
-            | Message::OpenRecent(_)
-            | Message::RecoverAutosave
-            | Message::SaveRequested
-            | Message::SaveAsRequested
-            | Message::ExportRequested(_)
-            | Message::OpenInSlicer
-            | Message::PrinterChecked
-            | Message::Shelf(crate::message::ShelfMessage::ToComputer)
-    )
+    message.class().closes_the_file_menu
 }
 
 fn keeps_the_rename_open(message: &Message) -> bool {
-    match message {
-        Message::BodyRenameEdited(_) => true,
-        Message::KeyPressed { .. } | Message::MenuClosed => true,
-        Message::SizingEnded | Message::MaskPeekEnded => true,
-        Message::Frame => true,
-        Message::Pointer(event) => !matches!(event, PointerEvent::Pressed { .. }),
-        _ => false,
-    }
+    message.class().keeps_the_rename_open
 }
 
 impl Hani {
@@ -3975,15 +3939,10 @@ impl Hani {
                 // again, so the change shows. See `app/ring_cut.rs`.
                 self.replan_ring_keys();
             }
-            // With paints in use the meshes carry the signal whatever this
-            // says, because a wash reads it, and then this is the view toggle
-            // it looks like and there is nothing to remesh.
             Message::ShowCavityToggled => {
                 self.show_cavity = !self.show_cavity;
-                if self.doc.paints().is_empty() {
-                    self.doc.mark_everything_dirty();
-                    self.remesh_dirty();
-                }
+                self.doc.mark_everything_dirty();
+                self.remesh_dirty();
             }
             Message::Overhang(message) => self.overhang_changed(message),
             Message::Painting(message) => self.painting_changed(message),
@@ -4347,6 +4306,10 @@ mod ghost_tests;
 mod import_tests;
 #[cfg(test)]
 mod join_tests;
+// What each guard of `update` answers for every message (issue 426). See
+// `app/message_class_tests.rs`.
+#[cfg(test)]
+mod message_class_tests;
 #[cfg(test)]
 mod paint_tabs_tests;
 #[cfg(test)]

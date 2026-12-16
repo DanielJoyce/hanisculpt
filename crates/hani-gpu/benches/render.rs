@@ -287,8 +287,6 @@ fn main() {
             ghost_keep: [0.0; 4],
             ghost: [0.0; 4],
             sparkle: Uniforms::default().sparkle,
-            palette: Uniforms::default().palette,
-            paints: hani_gpu::PaintBlock::default(),
             lights: hani_gpu::LightBlock::default(),
         };
         renderer.write_uniforms(&queue, &uniforms);

@@ -9,7 +9,7 @@
 //! here, at the vertices of each brick as it is meshed, from the rows: the
 //! base's paint, then each added row's where that row has material, which
 //! is what [`crate::Document::bake_boolean`] does to the voxels (a merge's
-//! `union_colour_from` and `union_paint_from`); a cut or a kept face is
+//! `union_paint_from`); a cut or a kept face is
 //! bare, as a bake leaves it. A nested combining folder stands for its own
 //! result's paint, worked out the same way; a plain folder for the union of
 //! its shown children's.
@@ -31,21 +31,19 @@ use crate::paint::field::Rgba;
 
 /// What a row paints at each cell, and whether it has material there.
 struct RowPaint {
-    slots: Vec<u8>,
     rgba: Vec<Rgba>,
     material: Vec<bool>,
 }
 
 impl RowPaint {
     fn bare(cells: usize) -> Self {
-        Self { slots: vec![0; cells], rgba: vec![[0; 4]; cells], material: vec![false; cells] }
+        Self { rgba: vec![[0; 4]; cells], material: vec![false; cells] }
     }
 
     /// Where `row` has material, its paint over this.
     fn add(&mut self, row: RowPaint) {
         for index in 0..self.material.len() {
             if row.material[index] {
-                self.slots[index] = row.slots[index];
                 self.rgba[index] = row.rgba[index];
                 self.material[index] = true;
             }
@@ -70,12 +68,6 @@ impl Document {
         if out.vertices.is_empty() {
             return;
         }
-        // The slots first, as `Volume::mesh_brick` lays them, so the cut at a
-        // boundary between two slots is made; then the paint, at every
-        // vertex the cut left.
-        out.colour = self.row_paint(folder, coord, &out.cells).slots;
-        out.paint.clear();
-        crate::mesh::split_paint_boundaries(out);
         out.paint = self.row_paint(folder, coord, &out.cells).rgba;
         debug_assert_eq!(out.paint.len(), out.vertices.len());
     }
@@ -88,12 +80,10 @@ impl Document {
             return RowPaint::bare(cells.len());
         };
         if let Some(volume) = node.volume() {
-            let mut slots = Vec::with_capacity(cells.len());
-            volume.colour().slots_at_cells(coord, cells, &mut slots);
             let mut rgba = Vec::with_capacity(cells.len());
             volume.display_paint().rgba_blended_at_cells(coord, cells, &mut rgba);
             let material = cells.iter().map(|cell| volume.has_material_at(*cell)).collect();
-            return RowPaint { slots, rgba, material };
+            return RowPaint { rgba, material };
         }
         let rows: Vec<(NodeId, BoolOp)> = if self.combines(id) {
             self.operands(id)
@@ -169,7 +159,6 @@ mod tests {
             let mut out = BrickMesh::default();
             mesh(*coord, &mut scratch, &mut out);
             assert_eq!(out.paint.len(), out.vertices.len());
-            assert_eq!(out.colour.len(), out.vertices.len());
             for (vertex, paint) in out.vertices.iter().zip(&out.paint) {
                 let distance = Vec3::from(vertex.position).distance(at);
                 if distance < best.0 {

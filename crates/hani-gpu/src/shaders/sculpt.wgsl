@@ -41,8 +41,8 @@ struct Uniforms {
     // changes what a stroke does. Zero is the `show mask` toggle switched off,
     // and it draws the body exactly as an unmasked one.
     mask_tint: f32,
-    // Non zero when painted slots are drawn in their filament colours. A VIEW
-    // toggle like the tint: zero draws every body as bare clay.
+    // Non zero when the body's paint is drawn: 1 lit, 2 flat. A VIEW toggle
+    // like the tint: zero draws every body as bare clay.
     paint_shown: u32,
     // How the creases and edges are drawn. A VIEW setting like the two above:
     // nothing about it changes what a stroke does.
@@ -71,28 +71,6 @@ struct Uniforms {
     // A metallic paint's sparkle: in x, how big each flake is, in millimetres
     // of the model. The rest spare. `hani_gpu::Uniforms::sparkle`.
     sparkle: vec4<f32>,
-    // Linear RGB per filament slot, indexed by the stored slot byte. Slot 0 is
-    // never read. Sixteen entries of 16 bytes, which keeps the struct's size a
-    // multiple of 16 without a padding word; the Rust type asserts the total,
-    // and `renderer::tests::the_shader_palette_is_sized_to_palette_slots`
-    // reads this literal and the clamp below out of the source, because a
-    // Rust-side change to PALETTE_SLOTS would otherwise pass validation with
-    // the shader indexing past what it was given.
-    palette: array<vec4<f32>, 16>,
-    // The document's paints, by slot: what `hani_gpu::PaintBlock` lays out.
-    // A paint is a base coat, a wash over it and a highlight on its edges,
-    // and where `paint_base[slot].w` is non zero the slot names one and the
-    // filament palette above is not consulted. All zeros is "no paints", and
-    // draws every slot as the filament it always was.
-    paint_base: array<vec4<f32>, 64>,
-    // The wash's pigment, and in w its stain: the film's thickness on a flat.
-    paint_wash: array<vec4<f32>, 64>,
-    // x: how much more film a full crease holds. y: how much a full edge
-    // sheds. z: how opaque the highlight is at a full edge. w: how sharp an
-    // edge has to be before any highlight lands.
-    paint_film: array<vec4<f32>, 64>,
-    // The highlight's colour.
-    paint_light: array<vec4<f32>, 64>,
     // The lights and the model's material. See `Lights` above.
     lights: Lights,
 }
@@ -116,11 +94,11 @@ struct Surface {
 // Luminance of the matcap's BASE clay colour in linear light, which is what a
 // painted pixel divides its shading by: `luma / MATCAP_BASE_LUMA` recovers the
 // lighting term the matcap multiplied into the clay, near enough, and the
-// filament colour is then lit the way the clay was. One fact in two places;
+// paint's colour is then lit the way the clay was. One fact in two places;
 // `matcap::tests::the_base_luma_the_shader_divides_by_is_the_clays` pins it.
 const MATCAP_BASE_LUMA: f32 = 0.384;
-// Filament colours are drawn a little under their full value. The lit side of
-// the matcap runs to about 1.4x BASE's luminance, so a white filament still
+// A paint's colour is drawn a little under its full value. The lit side of
+// the matcap runs to about 1.4x BASE's luminance, so a white paint still
 // clips at the specular peak -- as white plastic does -- while the rest of the
 // lit quarter keeps its gradient rather than flattening to one value. Only
 // the matcap path reads this; the lit path has `lights.paint.x`, the same
@@ -147,15 +125,6 @@ const FLAKE_TILT: f32 = 0.35;
 // the other copy, and `lights::tests` reads these lines.
 const METALLIC_ROUGHNESS: f32 = 0.5;
 const CHROME_ROUGHNESS: f32 = 0.05;
-// The least light a wash's pigment is taken to pass, so that pure black on an
-// edge is `floor^0` and not `0^0`. `hani_core::paint::WASH_FLOOR` is the
-// other copy and `paints::tests` reads this line.
-const WASH_FLOOR: f32 = 0.003;
-// How far a paint's zenithal undercoat lifts a surface facing straight up and
-// darkens one facing straight down. `hani_core::paint` has the other copy
-// of both and the reason they are uneven, and `paints::tests` reads these.
-const ZENITH_LIFT: f32 = 0.35;
-const ZENITH_SHADE: f32 = 0.55;
 // The largest curvature the cavity byte carries, in 1/voxel. One fact in two
 // places: `hani_core::signals::CAVITY_RANGE` is the other, and
 // `renderer::tests::the_shader_decodes_cavity_the_way_the_engine_encodes_it`
@@ -187,20 +156,10 @@ struct VertexOutput {
     // The STORED protection at this vertex's own lattice cell, 0..1. Byte 0 of
     // the pool's attribute buffer.
     @location(1) mask: f32,
-    // The painted filament slot at that cell, byte 1 of the attribute buffer.
-    // FLAT, never interpolated: a slot is categorical, and a triangle whose
-    // three corners disagree prints in ONE filament. Interpolating would draw
-    // a blend of two that no printer can make. On Vulkan, Metal and DX12 the
-    // flat value is the FIRST vertex's, which is the rule the 3MF export uses
-    // for the same triangle, so what is drawn is what will be printed; wgpu's
-    // GL backend takes the LAST vertex, so on that one backend a boundary
-    // triangle can draw in the other filament. One triangle wide, at most.
-    @location(2) @interpolate(flat) slot: u32,
     // How concave the surface is here, in 1/voxel: positive in a crease,
     // negative on an edge, zero on a flat and on a mesh that was made without
     // the signal. Byte 2 of the attribute buffer, decoded in the vertex stage
-    // and interpolated, which is right for a continuous quantity where it
-    // would be wrong for the slot.
+    // and interpolated: a continuous quantity.
     @location(3) cavity: f32,
     // The normal in the model's own space, where down is down whichever way
     // the camera is turned, and the vertex's height there. For overhangs.
@@ -491,8 +450,6 @@ fn vertex_main(
     out.world = drawn - vec3<f32>(turn_x.w, turn_y.w, turn_z.w);
     out.height = out.world.y;
     out.mask = attributes.r;
-    // `Unorm8x4` hands the byte back as `n / 255`; the round undoes it exactly.
-    out.slot = u32(round(attributes.g * 255.0));
     // Byte 0 means "not measured" and draws as flat. Anything else is 128 for
     // flat on a square root curve either side, which the product with its own
     // magnitude undoes.
@@ -548,42 +505,8 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
     // what the global light lights by.
     let world_normal = select(-1.0, 1.0, front_facing) * normalize(in.world_normal);
 
-    // The slot's colour, BEFORE the mask so protection still reads on a
-    // painted surface: a filament's, or a paint's recipe. A slot past the
-    // palette clamps to the last entry, which the application fills with a
-    // colour no filament is.
-    let slotted = uniforms.paint_shown != 0u && in.slot != 0u;
-    var albedo = vec3<f32>(0.0);
-    if (slotted) {
-        albedo = uniforms.palette[min(in.slot, 15u)].rgb;
-        let base = uniforms.paint_base[min(in.slot, 63u)];
-        if (base.w > 0.5) {
-            // A paint, and not a filament: a recipe shaded from how concave
-            // the surface is here. This is `hani_core::paint::Paint::shade`
-            // line for line, and `paints::tests` reads these lines out of
-            // this file to hold the two together.
-            let wash = uniforms.paint_wash[min(in.slot, 63u)];
-            let film = uniforms.paint_film[min(in.slot, 63u)];
-            let light = uniforms.paint_light[min(in.slot, 63u)];
-            let s = clamp(in.cavity * uniforms.cavity.y, -1.0, 1.0);
-            let recess = max(s, 0.0);
-            let edge = max(-s, 0.0);
-            // The undercoat first, under everything: lighter where the
-            // surface faces up, darker where it faces down, in the model's
-            // own space and not the camera's.
-            let up = normalize(in.world_normal).y;
-            let undercoat = 1.0 + light.w * (ZENITH_LIFT * max(up, 0.0) - ZENITH_SHADE * max(-up, 0.0));
-            albedo = base.rgb * undercoat;
-            // The wash is a film of pigment, by Beer and Lambert: thin on an
-            // edge, `stain` thick on a flat, pooled in a crease.
-            let thickness = max(wash.w + film.x * recess - film.y * edge, 0.0);
-            albedo = albedo * pow(max(wash.rgb, vec3<f32>(WASH_FLOOR)), vec3<f32>(thickness));
-            let caught = clamp(smoothstep(film.w, 1.0, edge) * film.z, 0.0, 1.0);
-            albedo = mix(albedo, light.rgb, caught);
-        }
-    }
-    // The body's own paint, over the clay or over the slot's recipe, by its
-    // coverage: a colour in linear light already multiplied by it.
+    // The body's own paint, over the clay by its coverage: a colour in
+    // linear light already multiplied by it.
     let coated = uniforms.paint_shown != 0u && in.paint.a > 0.0;
 
     var colour = vec3<f32>(0.0);
@@ -596,32 +519,22 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
         let uv = vec2<f32>(normal.x * 0.5 + 0.5, 0.5 - normal.y * 0.5);
         colour = textureSample(matcap_texture, matcap_sampler, uv).rgb;
         let brightness = dot(colour, vec3<f32>(0.2126, 0.7152, 0.0722)) / MATCAP_BASE_LUMA;
-        if (slotted) {
-            colour = select(albedo * brightness * PAINT_EXPOSURE, albedo, uniforms.paint_shown == 2u);
-        }
         if (coated) {
             let coat = select(in.paint.rgb * brightness * PAINT_EXPOSURE, in.paint.rgb, uniforms.paint_shown == 2u);
             colour = colour * (1.0 - in.paint.a) + coat;
         }
     } else if (uniforms.paint_shown == 2u) {
-        // Flat: the paint as it is, with no light on it. A wash is shading,
-        // and it cannot be judged with the viewport's own shading on top.
+        // Flat: the paint as it is, with no light on it, for judging a colour
+        // without the viewport's own shading on top.
         // What is not painted is the model, lit.
         colour = shade(material(), normal, world_normal, normal, 0.0);
-        if (slotted) {
-            colour = albedo;
-        }
         if (coated) {
             colour = colour * (1.0 - in.paint.a) + in.paint.rgb;
         }
     } else {
-        // Lit: the model's material, the slot's colour as paint in its
-        // place, the body's paint over either by its coverage, and over all
-        // of it the finish a varnish or a metal laid.
+        // Lit: the model's material, the body's paint over it by its
+        // coverage, and over all of it the finish a varnish or a metal laid.
         var surface = material();
-        if (slotted) {
-            surface = paint_surface(albedo);
-        }
         // The paint, kept apart from what is under it until both are
         // finished: a coat lies over each, and a surface part metal and part
         // paint is finished as the two parts (`painted_shade`).

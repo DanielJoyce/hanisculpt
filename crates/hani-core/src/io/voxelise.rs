@@ -2025,8 +2025,14 @@ mod tests {
     /// voxel size instead of flipping. That is what the real models look like
     /// too: a car body is not one thickness, which is why it loses 2.42% rather
     /// than everything or nothing.
+    ///
+    /// 200 mm along the taper, which is the size the importer refits to, and
+    /// 20 mm across it. It was 200 across too, which was ten times the
+    /// surface to build at a quarter of the voxel for the same answer: the
+    /// wedge is one thickness all the way across, and what is lost is
+    /// counted at its triangles' middles (issue 197).
     fn thin_wedge() -> ExportMesh {
-        let mut mesh = cube(Vec3::new(-100.0, -100.0, -0.6), Vec3::new(100.0, 100.0, 0.6));
+        let mut mesh = cube(Vec3::new(-100.0, -10.0, -0.6), Vec3::new(100.0, 10.0, 0.6));
         for p in &mut mesh.positions {
             let along = (p.x + 100.0) / 200.0;
             p.z *= 0.05 + 0.95 * along;

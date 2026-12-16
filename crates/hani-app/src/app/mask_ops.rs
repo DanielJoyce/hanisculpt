@@ -60,8 +60,6 @@ impl Hani {
         self.shared.set_paint_view(crate::viewport::PaintView {
             shown: self.show_paint,
             flat: self.flat_paint,
-            palette: self.palette.shader_palette(),
-            paints: hani_gpu::PaintBlock::from(self.doc.paints()),
             sparkle: self.painting.sparkle,
         });
         // The gain is what makes the setting a size in millimetres: a feature

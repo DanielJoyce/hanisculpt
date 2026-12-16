@@ -3486,9 +3486,10 @@ impl Hani {
 
     /// The filament loaded in each slot, and a way to ask the printer.
     ///
-    /// **This is what the sculpt's slot numbers MEAN**, which is why it is
-    /// on Print's Export tab, last: it is read at the moment somebody sends
-    /// a model to a printer, not while they sculpt.
+    /// **This is what a 3MF's painted colours are printed in**, the nearest
+    /// filament to each, which is why it is on Print's Export tab, last: it
+    /// is read at the moment somebody sends a model to a printer, not while
+    /// they sculpt.
     ///
     /// Each slot's name, colour and material are fields, Enter keeping them
     /// in `filaments.conf` (`app/kept_settings.rs`), as the settings rule of

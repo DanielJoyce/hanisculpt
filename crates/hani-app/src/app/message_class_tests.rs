@@ -1,0 +1,553 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What each guard of `update` answers for every message there is (issue
+//! 426).
+//!
+//! `update_once` asks eleven questions of a message before it does what
+//! the message says: whether it keeps an armed gizmo, closes the welcome
+//! card or the File menu, keeps a rename open, is somebody's action, is a
+//! press or a release, lets owed rows or waiting stamps wait, reads the
+//! films, leaves the workbench, may add a row. Each is pinned here, for
+//! every variant of [`Message`], against what it is meant to answer.
+//!
+//! # Every variant, kept whole by the compiler
+//!
+//! [`walk!`] is given each variant once, as a pattern and a message that
+//! matches it. Out of the one list it makes the messages the pins walk
+//! and a `match` of the patterns with no wildcard. A variant added to
+//! [`Message`] and not to the list is a `match` that does not compile;
+//! one named twice is an unreachable pattern, which the gate's clippy
+//! refuses. A message that does not match its own pattern is caught by
+//! [`each_message_is_the_variant_it_stands_for`]. So the walk cannot lose
+//! a variant the way a list kept by hand did.
+//!
+//! The pointer's events, a finger's phases and the shelf's messages are
+//! walked one by one, because the answers differ inside them. Every other
+//! message that carries a message of its own is walked once: each guard
+//! answers the same for everything inside it.
+
+use super::*;
+use crate::message::{
+    AddMessage, AirbrushMessage, CoatsMessage, ConfirmChoice, CoresMessage, DecalMessage,
+    DeformMessage, DesignerMessage, DockTab, DockWidthMessage, ExportDetail, ExportFormat,
+    FacingMessage, FormMessage, HelpMessage, HollowMessage, ImportPayload, KeepMessage, KeySetting,
+    LayersMessage, LensMessage, MapsMessage, MaskGenerator, MeasureMessage, ModelsMessage,
+    OverhangMessage, PaintTouch, PaintingMessage, PanelSection, PointerButton, PointerEvent,
+    RackMessage, Rail, ReferenceMessage, RevolveMessage, RingMessage, ScaleMessage, ShelfMessage,
+    SketchMessage, SmoothBodyMessage, SnipMessage, SpaceMouseSetting, StudioMessage, TopMenu,
+    TouchPhase, TouchSetting, TurnMessage, WorkbenchMessage, Workspace,
+};
+use iced::Vector;
+
+const AT: Vector = Vector { x: 400.0, y: 300.0 };
+const SIZE: Vector = Vector { x: 800.0, y: 600.0 };
+
+/// Each variant as a pattern and a message of it. Makes [`every_message`],
+/// [`stands_for`] and [`named`].
+macro_rules! walk {
+    ($($pattern:pat => $message:expr,)*) => {
+        /// One message of each variant, and of each event, phase and shelf
+        /// message inside the ones that are walked one by one.
+        fn every_message() -> Vec<Message> {
+            vec![$($message),*]
+        }
+
+        /// Whether `message` matches the pattern `index` of the walk.
+        fn stands_for(index: usize, message: &Message) -> bool {
+            let patterns: &[fn(&Message) -> bool] = &[$(|message| matches!(message, $pattern)),*];
+            patterns[index](message)
+        }
+
+        /// The compiler's half: every pattern of the walk, and no
+        /// wildcard. Not called; it is here to be compiled.
+        #[allow(dead_code)]
+        fn named(message: &Message) {
+            match message {
+                $($pattern => {})*
+            }
+        }
+    };
+}
+
+walk! {
+    Message::Pointer(PointerEvent::Moved { .. }) =>
+        Message::Pointer(PointerEvent::Moved { position: AT, size: SIZE }),
+    Message::Pointer(PointerEvent::Pressed { .. }) =>
+        Message::Pointer(PointerEvent::Pressed {
+            button: PointerButton::Left,
+            position: AT,
+            size: SIZE,
+        }),
+    Message::Pointer(PointerEvent::Released { .. }) =>
+        Message::Pointer(PointerEvent::Released { button: PointerButton::Left }),
+    Message::Pointer(PointerEvent::Scrolled { .. }) =>
+        Message::Pointer(PointerEvent::Scrolled { amount: 1.0, position: AT, size: SIZE }),
+    Message::Pointer(PointerEvent::Modifiers { .. }) =>
+        Message::Pointer(PointerEvent::Modifiers { shift: true, control: false, alt: false }),
+    Message::Pointer(PointerEvent::Touch { phase: TouchPhase::Down, .. }) =>
+        Message::Pointer(PointerEvent::Touch {
+            finger: 1,
+            phase: TouchPhase::Down,
+            position: AT,
+            size: SIZE,
+        }),
+    Message::Pointer(PointerEvent::Touch { phase: TouchPhase::Moved, .. }) =>
+        Message::Pointer(PointerEvent::Touch {
+            finger: 1,
+            phase: TouchPhase::Moved,
+            position: AT,
+            size: SIZE,
+        }),
+    Message::Pointer(PointerEvent::Touch { phase: TouchPhase::Up, .. }) =>
+        Message::Pointer(PointerEvent::Touch {
+            finger: 1,
+            phase: TouchPhase::Up,
+            position: AT,
+            size: SIZE,
+        }),
+    Message::OpenInSlicer => Message::OpenInSlicer,
+    Message::PrinterChecked => Message::PrinterChecked,
+    Message::PrinterAnswered(_) => Message::PrinterAnswered(Ok(String::new())),
+    Message::PaletteSyncRequested => Message::PaletteSyncRequested,
+    Message::PaletteSynced(_) => Message::PaletteSynced(Ok(None)),
+    Message::BugReportOpened => Message::BugReportOpened,
+    Message::BugReportEdited(_) =>
+        Message::BugReportEdited(iced::widget::text_editor::Action::SelectAll),
+    Message::BugReportDetailToggled(_) => Message::BugReportDetailToggled(true),
+    Message::BugReportSubmitted => Message::BugReportSubmitted,
+    Message::BugReportCopied => Message::BugReportCopied,
+    Message::BugReportDismissed => Message::BugReportDismissed,
+    Message::Frame => Message::Frame,
+    Message::Wake => Message::Wake,
+    Message::BrushKindChanged(_) => Message::BrushKindChanged(hani_core::BrushKind::Clay),
+    Message::BrushRadiusChanged(_) => Message::BrushRadiusChanged(10.0),
+    Message::BrushStrengthChanged(_) => Message::BrushStrengthChanged(0.5),
+    Message::FalloffChanged(_) => Message::FalloffChanged(hani_core::FalloffCurve::Smooth),
+    Message::PatternChanged(_) => Message::PatternChanged(hani_core::PatternKind::None),
+    Message::PatternScaleChanged(_) => Message::PatternScaleChanged(1.0),
+    Message::PatternDepthChanged(_) => Message::PatternDepthChanged(1.0),
+    Message::SymmetryAxisToggled(_) => Message::SymmetryAxisToggled(hani_core::MirrorAxis::X),
+    Message::Radial(_) => Message::Radial(RadialMessage::Copies(4.0)),
+    Message::BrushRadiusScaled(_) => Message::BrushRadiusScaled(1.1),
+    Message::SizingStarted(_) => Message::SizingStarted(SizingTarget::Radius),
+    Message::SizingEnded => Message::SizingEnded,
+    Message::DynamicRadiusToggled(_) => Message::DynamicRadiusToggled(true),
+    Message::KeyPressed { .. } => Message::KeyPressed {
+        key: iced::keyboard::Key::Unidentified,
+        modifiers: iced::keyboard::Modifiers::empty(),
+    },
+    Message::PressedNothing => Message::PressedNothing,
+    Message::MenuClosed => Message::MenuClosed,
+    Message::OrientFace(_) => Message::OrientFace(hani_core::Facing::Right),
+    Message::Facing(_) => Message::Facing(FacingMessage::From(hani_core::Facing::Right)),
+    Message::OrientPromptAnswered(_) => Message::OrientPromptAnswered(true),
+    Message::TopMenuToggled(_) => Message::TopMenuToggled(TopMenu::File),
+    Message::DiagnosticsCopied => Message::DiagnosticsCopied,
+    Message::IssueOpened => Message::IssueOpened,
+    Message::FieldEdited(..) => Message::FieldEdited("radius", String::new()),
+    Message::FieldSet(..) => Message::FieldSet("radius", Box::new(Message::Undo), crate::ui::Release::Nothing),
+    Message::FieldReleased(_) => Message::FieldReleased("radius"),
+    Message::FieldDropped(_) => Message::FieldDropped("radius"),
+    Message::RailChosen(_) => Message::RailChosen(Rail::Brush),
+    Message::WorkspaceChosen(_) => Message::WorkspaceChosen(Workspace::Sculpt),
+    Message::WorkspaceBack => Message::WorkspaceBack,
+    Message::DockTabChosen(_) => Message::DockTabChosen(DockTab::Pick),
+    Message::LibraryKey(_) => Message::LibraryKey(0),
+    Message::KeyMenuOpened(_) => Message::KeyMenuOpened(0),
+    Message::KeyPut(_) => Message::KeyPut(0),
+    Message::KeyMenuClosed => Message::KeyMenuClosed,
+    Message::PreferencesOpened => Message::PreferencesOpened,
+    Message::PreferencesClosed => Message::PreferencesClosed,
+    Message::ShortcutsOpened => Message::ShortcutsOpened,
+    Message::ShortcutsClosed => Message::ShortcutsClosed,
+    Message::Help(_) => Message::Help(HelpMessage::Opened),
+    Message::About(_) => Message::About(true),
+    Message::Boolean(_) => Message::Boolean(BooleanMessage::SoftDone),
+    Message::GraphicsNamed(_) => Message::GraphicsNamed(String::new()),
+    Message::Kept(_) => Message::Kept(KeptMessage::Host(String::new())),
+    Message::Lighting(_) => Message::Lighting(LightingMessage::Shown(true)),
+    Message::Shelf(ShelfMessage::Opened) => Message::Shelf(ShelfMessage::Opened),
+    Message::Shelf(ShelfMessage::Closed) => Message::Shelf(ShelfMessage::Closed),
+    Message::Shelf(ShelfMessage::Listed(_)) => Message::Shelf(ShelfMessage::Listed(Ok(Vec::new()))),
+    Message::Shelf(ShelfMessage::NameTyped(_)) =>
+        Message::Shelf(ShelfMessage::NameTyped(String::new())),
+    Message::Shelf(ShelfMessage::SaveHere) => Message::Shelf(ShelfMessage::SaveHere),
+    Message::Shelf(ShelfMessage::Saved { .. }) => Message::Shelf(ShelfMessage::Saved {
+        name: String::new(),
+        result: Ok(()),
+        then: crate::message::AfterSave::Stay,
+    }),
+    Message::Shelf(ShelfMessage::Open(_)) => Message::Shelf(ShelfMessage::Open(String::new())),
+    Message::Shelf(ShelfMessage::Download(_)) =>
+        Message::Shelf(ShelfMessage::Download(String::new())),
+    Message::Shelf(ShelfMessage::Fetched { .. }) => Message::Shelf(ShelfMessage::Fetched {
+        name: String::new(),
+        result: Ok(None),
+        then: crate::message::AfterFetch::Open,
+    }),
+    Message::Shelf(ShelfMessage::Delete(_)) => Message::Shelf(ShelfMessage::Delete(String::new())),
+    Message::Shelf(ShelfMessage::Deleted { .. }) =>
+        Message::Shelf(ShelfMessage::Deleted { name: String::new(), result: Ok(()) }),
+    Message::Shelf(ShelfMessage::ToComputer) => Message::Shelf(ShelfMessage::ToComputer),
+    Message::Snip(_) => Message::Snip(SnipMessage::Started),
+    Message::PenSample(_) => Message::PenSample(crate::tablet::PenState {
+        in_proximity: true,
+        pressure: 0.5,
+        eraser: false,
+        tilt: glam::Vec2::ZERO,
+    }),
+    Message::PenButton(..) => Message::PenButton(crate::pen::PenButton::Lower, true),
+    Message::PenButtonSet(..) =>
+        Message::PenButtonSet(crate::pen::PenButton::Lower, crate::pen::PenAction::Right),
+    Message::PressureToggled(_) => Message::PressureToggled(true),
+    Message::PressureCurveChanged(_) => Message::PressureCurveChanged(1.0),
+    Message::TiltToggled(_) => Message::TiltToggled(true),
+    Message::ResetPressurePeak => Message::ResetPressurePeak,
+    Message::Undo => Message::Undo,
+    Message::Redo => Message::Redo,
+    Message::ResetSphere => Message::ResetSphere,
+    Message::Export(_) => Message::Export(ExportFormat::Stl),
+    Message::NewSculpt => Message::NewSculpt,
+    Message::OpenRequested => Message::OpenRequested,
+    Message::OpenChosen(_) => Message::OpenChosen(None),
+    Message::OpenRecent(_) => Message::OpenRecent(std::path::PathBuf::new()),
+    Message::RecentCleared => Message::RecentCleared,
+    Message::RecoverAutosave => Message::RecoverAutosave,
+    Message::WelcomeOpened => Message::WelcomeOpened,
+    Message::WelcomeClosed => Message::WelcomeClosed,
+    Message::UpdateChecked(_) => Message::UpdateChecked(None),
+    Message::UpdateDownloadRequested => Message::UpdateDownloadRequested,
+    Message::UpdateRevertRequested => Message::UpdateRevertRequested,
+    Message::UpdateInstallPressed => Message::UpdateInstallPressed,
+    Message::UpdateInstallRequested(_) =>
+        Message::UpdateInstallRequested(iced::window::Id::unique()),
+    Message::UpdateInstalled(..) => Message::UpdateInstalled(iced::window::Id::unique(), Ok(1)),
+    Message::UpdateDownloaded(_) => Message::UpdateDownloaded(Ok(std::path::PathBuf::new())),
+    Message::UpdateCheckSet(_) => Message::UpdateCheckSet(true),
+    Message::LinkOpened(_) => Message::LinkOpened(String::new()),
+    Message::WelcomeOnStartupSet(_) => Message::WelcomeOnStartupSet(true),
+    Message::ImportRequested => Message::ImportRequested,
+    Message::ImportChosen(_) => Message::ImportChosen(None),
+    Message::ImportLoaded(_) => Message::ImportLoaded(ImportPayload::new(Err(
+        hani_core::import::ImportError::Empty,
+    ))),
+    Message::SaveRequested => Message::SaveRequested,
+    Message::SaveAsRequested => Message::SaveAsRequested,
+    Message::SaveChosen(_) => Message::SaveChosen(None),
+    Message::ExportRequested(_) => Message::ExportRequested(ExportFormat::Stl),
+    Message::ExportChosen(..) => Message::ExportChosen(ExportFormat::Stl, None),
+    Message::FitTestRequested => Message::FitTestRequested,
+    Message::FitTestChosen(_) => Message::FitTestChosen(None),
+    Message::Resample(_) => Message::Resample(0.5),
+    Message::WorkingSizeTyped(_) => Message::WorkingSizeTyped(String::new()),
+    Message::WorkingSizeCommitted => Message::WorkingSizeCommitted,
+    Message::TitleBarDragged => Message::TitleBarDragged,
+    Message::TitleBarDoubleClicked => Message::TitleBarDoubleClicked,
+    Message::WindowMinimise => Message::WindowMinimise,
+    Message::WindowClose => Message::WindowClose,
+    Message::ResizeStarted(_) => Message::ResizeStarted(iced::window::Direction::North),
+    Message::CloseRequested(_) => Message::CloseRequested(iced::window::Id::unique()),
+    Message::ConfirmAnswered(_) => Message::ConfirmAnswered(ConfirmChoice::Cancel),
+    Message::SavedThenContinue(_) => Message::SavedThenContinue(None),
+    Message::SpaceMouse(_) => Message::SpaceMouse(SpaceMouseSetting::Deadzone(0.1)),
+    Message::SectionToggled(_) => Message::SectionToggled(PanelSection::Bodies),
+    Message::PreferencesFolded(_) => Message::PreferencesFolded(PreferencesPanel::Pen),
+    Message::StatsToggled => Message::StatsToggled,
+    Message::ViewRebuilt => Message::ViewRebuilt,
+    Message::ToolChanged(_) => Message::ToolChanged(Tool::Sculpt),
+    Message::BodySelected(_) => Message::BodySelected(hani_core::NodeId(1)),
+    Message::BodyVisibilityToggled(_) => Message::BodyVisibilityToggled(hani_core::NodeId(1)),
+    Message::ActiveBodyVisibilityToggled => Message::ActiveBodyVisibilityToggled,
+    Message::EveryBodyShown => Message::EveryBodyShown,
+    Message::PrimitiveMenuToggled => Message::PrimitiveMenuToggled,
+    Message::PrimitiveAdded(_) => Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube),
+    Message::BodyDeleted => Message::BodyDeleted,
+    Message::BodyDeleteConfirmed => Message::BodyDeleteConfirmed,
+    Message::BodyDeleteCancelled => Message::BodyDeleteCancelled,
+    Message::BodyRenameBegan(_) => Message::BodyRenameBegan(hani_core::NodeId(1)),
+    Message::BodyRenameEdited(_) => Message::BodyRenameEdited(String::new()),
+    Message::BodyRenameSubmitted => Message::BodyRenameSubmitted,
+    Message::BodyDuplicated => Message::BodyDuplicated,
+    Message::BodyMergedDown => Message::BodyMergedDown,
+    Message::BodyMergeConfirmed => Message::BodyMergeConfirmed,
+    Message::BodyMergeCancelled => Message::BodyMergeCancelled,
+    Message::BodySplit => Message::BodySplit,
+    Message::BodySplitConfirmed => Message::BodySplitConfirmed,
+    Message::BodySplitCancelled => Message::BodySplitCancelled,
+    Message::BodyGrouped => Message::BodyGrouped,
+    Message::BodyUngrouped => Message::BodyUngrouped,
+    Message::BodyRowDragged { .. } => Message::BodyRowDragged { over: 0, fraction: 0.5 },
+    Message::FolderCollapseToggled(_) => Message::FolderCollapseToggled(hani_core::NodeId(1)),
+    Message::FolderDeleted(_) => Message::FolderDeleted(hani_core::NodeId(1)),
+    Message::SoloEntered(_) => Message::SoloEntered(hani_core::NodeId(1)),
+    Message::SoloExited => Message::SoloExited,
+    Message::ExplodeToggled => Message::ExplodeToggled,
+    Message::SoloActiveToggled => Message::SoloActiveToggled,
+    Message::OthersSeeThroughToggled => Message::OthersSeeThroughToggled,
+    Message::ThumbnailsToggled => Message::ThumbnailsToggled,
+    Message::ShowMaskToggled => Message::ShowMaskToggled,
+    Message::MaskTintChanged(_) => Message::MaskTintChanged(0.5),
+    Message::MaskPeekStarted => Message::MaskPeekStarted,
+    Message::MaskPeekEnded => Message::MaskPeekEnded,
+    Message::Studio(_) => Message::Studio(StudioMessage::RoundChosen),
+    Message::Form(_) => Message::Form(FormMessage::DetailSizeChanged(1.0)),
+    Message::Hollow(_) => Message::Hollow(HollowMessage::WallChanged(1.0)),
+    Message::Deform(_) => Message::Deform(DeformMessage::Applied),
+    Message::SmoothBody(_) => Message::SmoothBody(SmoothBodyMessage::Strength(0.5)),
+    Message::Reference(_) => Message::Reference(ReferenceMessage::Load),
+    Message::Keep(_) => Message::Keep(KeepMessage::Save),
+    Message::Scale(_) => Message::Scale(ScaleMessage::MonitorMeasured(None)),
+    Message::Lens(_) => Message::Lens(LensMessage::FieldOfView(40.0)),
+    Message::DockWidth(_) => Message::DockWidth(DockWidthMessage::Grabbed),
+    Message::Turn(_) => Message::Turn(TurnMessage::Reset),
+    Message::Revolve(_) => Message::Revolve(RevolveMessage::Armed(true)),
+    Message::Add(_) => Message::Add(AddMessage::Chosen(None)),
+    Message::Models(_) => Message::Models(ModelsMessage::NewBrush),
+    Message::Maps(_) => Message::Maps(MapsMessage::Requested),
+    Message::Workbench(_) => Message::Workbench(WorkbenchMessage::Fresh),
+    Message::Measure(_) => Message::Measure(MeasureMessage::Armed(true)),
+    Message::TextureSizeChanged(_) => Message::TextureSizeChanged(1024),
+    Message::FlatPaintToggled => Message::FlatPaintToggled,
+    Message::ShowPaintToggled => Message::ShowPaintToggled,
+    Message::ShowCavityToggled => Message::ShowCavityToggled,
+    Message::ExportDetailChanged(_) => Message::ExportDetailChanged(ExportDetail::Full),
+    Message::KeySettingChanged(_) => Message::KeySettingChanged(KeySetting::Radius(1.0)),
+    Message::Overhang(_) => Message::Overhang(OverhangMessage::Shown(true)),
+    Message::Painting(_) => Message::Painting(PaintingMessage::Colour([1, 2, 3])),
+    Message::Layers(_) => Message::Layers(LayersMessage::Added),
+    Message::Rack(_) => Message::Rack(RackMessage::New),
+    Message::Designer(_) => Message::Designer(DesignerMessage::New),
+    Message::Cores(_) => Message::Cores(CoresMessage::Measure),
+    Message::Ring(_) => Message::Ring(RingMessage::Split),
+    Message::Sketch(_) => Message::Sketch(SketchMessage::Edit(true)),
+    Message::Airbrush(_) => Message::Airbrush(AirbrushMessage::Flow(0.5)),
+    Message::Coats(_) => Message::Coats(CoatsMessage::Above),
+    Message::Decal(_) => Message::Decal(DecalMessage::AsStamp(true)),
+    Message::PaintTouchChosen(_) => Message::PaintTouchChosen(PaintTouch::Loaded),
+    Message::PaintTouchChanged(_) => Message::PaintTouchChanged(TouchSetting::DryCatch(0.5)),
+    Message::CameraFramedOnActive => Message::CameraFramedOnActive,
+    Message::MaskCleared => Message::MaskCleared,
+    Message::MaskInverted => Message::MaskInverted,
+    Message::MaskAllApplied => Message::MaskAllApplied,
+    Message::MaskFilterChosen(_) => Message::MaskFilterChosen(hani_core::MaskFilter::Blur),
+    Message::MaskAmountChanged(_) => Message::MaskAmountChanged(0.5),
+    Message::MaskAmountReleased => Message::MaskAmountReleased,
+    Message::MaskGenerated(_) => Message::MaskGenerated(MaskGenerator::Cavity),
+    Message::MaskFeatureChanged(_) => Message::MaskFeatureChanged(1.0),
+    Message::MaskThicknessChanged(_) => Message::MaskThicknessChanged(1.0),
+    Message::BodySplitMasked => Message::BodySplitMasked,
+}
+
+/// Each message of the walk matches the pattern it was given with, so
+/// that a pattern cannot stand in the `match` for a variant the walk
+/// never sends.
+#[test]
+fn each_message_is_the_variant_it_stands_for() {
+    for (index, message) in every_message().iter().enumerate() {
+        assert!(stands_for(index, message), "entry {index} of the walk is {message:?}");
+    }
+}
+
+/// The messages of the walk for which `asked` is not `meant`, by name.
+fn wrong(asked: fn(&Message) -> bool, meant: fn(&Message) -> bool) -> Vec<String> {
+    every_message()
+        .iter()
+        .filter(|message| asked(message) != meant(message))
+        .map(|message| format!("{message:?}: answered {}", asked(message)))
+        .collect()
+}
+
+/// Asserts that a guard answers, for every message, what it is meant to.
+fn pin(guard: &str, asked: fn(&Message) -> bool, meant: fn(&Message) -> bool) {
+    let wrong = wrong(asked, meant);
+    assert!(wrong.is_empty(), "{guard} answers otherwise than meant for:\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn what_keeps_the_gizmo_armed() {
+    pin("keeps_the_gizmo_armed", keeps_the_gizmo_armed, |message| {
+        matches!(
+            message,
+            Message::Pointer(_)
+                | Message::Frame
+                | Message::KeyPressed { .. }
+                | Message::MenuClosed
+                | Message::ToolChanged(_)
+                | Message::SizingEnded
+                | Message::MaskPeekEnded
+                | Message::CameraFramedOnActive
+        )
+    });
+}
+
+#[test]
+fn what_dismisses_the_welcome() {
+    pin("dismisses_the_welcome", dismisses_the_welcome, |message| {
+        matches!(
+            message,
+            Message::WelcomeClosed
+                | Message::NewSculpt
+                | Message::OpenRequested
+                | Message::ImportRequested
+                | Message::OpenRecent(_)
+                | Message::Shelf(ShelfMessage::Opened)
+        )
+    });
+}
+
+#[test]
+fn what_closes_the_file_menu() {
+    pin("closes_the_file_menu", closes_the_file_menu, |message| {
+        matches!(
+            message,
+            Message::NewSculpt
+                | Message::OpenRequested
+                | Message::ImportRequested
+                | Message::OpenRecent(_)
+                | Message::RecoverAutosave
+                | Message::SaveRequested
+                | Message::SaveAsRequested
+                | Message::ExportRequested(_)
+                | Message::OpenInSlicer
+                | Message::PrinterChecked
+                | Message::Shelf(ShelfMessage::ToComputer)
+        )
+    });
+}
+
+#[test]
+fn what_keeps_the_rename_open() {
+    pin("keeps_the_rename_open", keeps_the_rename_open, |message| {
+        matches!(
+            message,
+            Message::BodyRenameEdited(_)
+                | Message::KeyPressed { .. }
+                | Message::MenuClosed
+                | Message::SizingEnded
+                | Message::MaskPeekEnded
+                | Message::Frame
+                | Message::Pointer(
+                    PointerEvent::Moved { .. }
+                        | PointerEvent::Released { .. }
+                        | PointerEvent::Scrolled { .. }
+                        | PointerEvent::Modifiers { .. }
+                        | PointerEvent::Touch { .. }
+                )
+        )
+    });
+}
+
+#[test]
+fn what_is_an_action() {
+    pin("is_an_action", said::is_an_action, |message| {
+        !matches!(
+            message,
+            Message::Frame
+                | Message::Wake
+                | Message::PenSample(_)
+                | Message::UpdateChecked(_)
+                | Message::GraphicsNamed(_)
+                | Message::ViewRebuilt
+                | Message::Pointer(
+                    PointerEvent::Moved { .. }
+                        | PointerEvent::Scrolled { .. }
+                        | PointerEvent::Modifiers { .. }
+                        | PointerEvent::Touch { phase: TouchPhase::Moved, .. }
+                )
+        )
+    });
+}
+
+#[test]
+fn what_is_a_press_or_release() {
+    pin("is_a_press_or_release", said::is_a_press_or_release, |message| {
+        matches!(
+            message,
+            Message::Pointer(
+                PointerEvent::Pressed { .. }
+                    | PointerEvent::Released { .. }
+                    | PointerEvent::Touch { .. }
+            )
+        )
+    });
+}
+
+#[test]
+fn what_lets_rows_wait() {
+    pin("lets_rows_wait", rows::lets_rows_wait, |message| {
+        matches!(
+            message,
+            Message::Frame
+                | Message::Pointer(
+                    PointerEvent::Moved { .. }
+                        | PointerEvent::Released { .. }
+                        | PointerEvent::Modifiers { .. }
+                )
+        )
+    });
+}
+
+#[test]
+fn what_lets_stamps_wait() {
+    pin("lets_stamps_wait", shape_reading::lets_stamps_wait, |message| {
+        matches!(
+            message,
+            Message::Frame
+                | Message::PenSample(_)
+                | Message::Pointer(PointerEvent::Moved { .. } | PointerEvent::Released { .. })
+        )
+    });
+}
+
+#[test]
+fn what_reads_the_films() {
+    pin("reads_the_films", shape_reading::reads_the_films, |message| {
+        matches!(
+            message,
+            Message::ExportRequested(_) | Message::ExportChosen(..) | Message::OpenInSlicer
+        )
+    });
+}
+
+#[test]
+fn what_leaves_the_bench() {
+    pin("leaves_the_bench", workbench::leaves_the_bench, |message| {
+        matches!(
+            message,
+            Message::SaveRequested
+                | Message::SaveAsRequested
+                | Message::SaveChosen(_)
+                | Message::SavedThenContinue(_)
+                | Message::ExportRequested(_)
+                | Message::ExportChosen(..)
+                | Message::Export(_)
+                | Message::OpenInSlicer
+                | Message::FitTestRequested
+                | Message::NewSculpt
+                | Message::ResetSphere
+                | Message::OpenRequested
+                | Message::OpenChosen(_)
+                | Message::OpenRecent(_)
+                | Message::ImportRequested
+                | Message::ImportChosen(_)
+                | Message::ImportLoaded(_)
+                | Message::WindowClose
+                | Message::CloseRequested(_)
+                | Message::RecoverAutosave
+                | Message::UpdateInstallRequested(_)
+                | Message::Shelf(
+                    ShelfMessage::Opened
+                        | ShelfMessage::SaveHere
+                        | ShelfMessage::ToComputer
+                        | ShelfMessage::Open(_)
+                )
+        )
+    });
+}
+
+#[test]
+fn what_may_add_rows() {
+    pin("may_add_rows", folds::may_add_rows, |message| {
+        !matches!(message, Message::Frame | Message::Pointer(PointerEvent::Moved { .. }))
+    });
+}

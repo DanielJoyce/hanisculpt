@@ -46,7 +46,7 @@
 use glam::{Mat4, Vec3};
 use hani_core::MAX_BODIES;
 
-use crate::renderer::{PALETTE_SLOTS, Uniforms};
+use crate::renderer::Uniforms;
 
 /// The side of one cell, in physical pixels.
 ///
@@ -460,16 +460,11 @@ impl ThumbnailAtlas {
     /// the user did to the model on screen. The off-screen mask signal is the
     /// standing card's `+2 masked, hidden` count, and the badge the plan
     /// reserves for a cell, neither of which is this.
-    // The viewport's palette, paints, lights and gain, each its own
-    // argument as the first three were before the lights joined them.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn write_uniforms(
         &self,
         queue: &wgpu::Queue,
         bounds: (Vec3, Vec3),
         srgb_target: bool,
-        palette: &[[f32; 4]; PALETTE_SLOTS],
-        paints: &crate::PaintBlock,
         lights: &crate::LightBlock,
         crease_gain: f32,
     ) {
@@ -485,8 +480,8 @@ impl ThumbnailAtlas {
             paint_shown: 1,
             // Off as a view: a thumbnail is of the body, and drawn creases
             // are how the viewport happens to be showing it. But the gain is
-            // the viewport's, because a paint's wash is shaded from the same
-            // signal and a paint is what a body IS. A thumbnail's mesh
+            // the viewport's, because a resin's thin edges are found from the
+            // same signal and a finish is what a body IS. A thumbnail's mesh
             // carries the signal only if the viewport's does, so this costs
             // nothing when it does not.
             cavity: [0.0, crease_gain, 0.0, 0.0],
@@ -497,8 +492,6 @@ impl ThumbnailAtlas {
             // Flakes are smaller than a thumbnail's pixel and fade out:
             // today's size, whatever the viewport's.
             sparkle: Uniforms::default().sparkle,
-            palette: *palette,
-            paints: *paints,
             // The viewport's lights and material, so that a body looks the
             // same in the list as on screen; lights with the camera are
             // with the thumbnail's.

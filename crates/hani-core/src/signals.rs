@@ -180,9 +180,7 @@ impl Volume {
     /// mesh that is not empty. An empty mesh gets an empty `cavity` and the
     /// apron is not looked at.
     ///
-    /// A vertex surface nets made reads its own cell. A midpoint that
-    /// [`crate::mesh`] added on a paint boundary sits between two cells and
-    /// takes the mean of their bytes, which is the rule its mask byte follows.
+    /// Each vertex reads its own cell.
     pub fn cavity_at_vertices(&self, coord: BrickCoord, apron: &ApronBuffer, out: &mut BrickMesh) {
         out.cavity.clear();
         if out.vertices.is_empty() {
@@ -215,14 +213,8 @@ impl Volume {
         };
 
         out.cavity.reserve(out.vertices.len());
-        for (cell, partner) in out.cells.iter().zip(out.partners.iter()) {
-            let here = byte_at(*cell);
-            let byte = if partner == cell {
-                here
-            } else {
-                ((u16::from(here) + u16::from(byte_at(*partner))) / 2) as u8
-            };
-            out.cavity.push(byte);
+        for cell in &out.cells {
+            out.cavity.push(byte_at(*cell));
         }
     }
 }
@@ -428,14 +420,14 @@ mod tests {
             }
         }
 
-        let mut seen: FxHashMap<(IVec3, IVec3), (u8, BrickCoord)> = FxHashMap::default();
+        let mut seen: FxHashMap<IVec3, (u8, BrickCoord)> = FxHashMap::default();
         let mut shared = 0;
         let mut distinct: FxHashMap<u8, ()> = FxHashMap::default();
         for (coord, mesh) in meshed(&volume) {
             for index in 0..mesh.vertices.len() {
                 let byte = mesh.cavity[index];
                 distinct.insert(byte, ());
-                if let Some((other, from)) = seen.insert(mesh.weld_key(index), (byte, coord)) {
+                if let Some((other, from)) = seen.insert(mesh.cells[index], (byte, coord)) {
                     shared += 1;
                     assert_eq!(
                         other, byte,
@@ -502,7 +494,7 @@ mod tests {
             assert_eq!(a.indices, b.indices);
             assert_eq!(a.cells, b.cells);
             assert_eq!(a.mask, b.mask);
-            assert_eq!(a.colour, b.colour);
+            assert_eq!(a.paint, b.paint);
             assert!(a.cavity.is_empty(), "the plain path grew a cavity");
             assert_eq!(b.cavity.len(), b.vertices.len());
             vertices += b.vertices.len();

@@ -41,7 +41,7 @@
 //!          brick_count u64 LE, then that many brick records
 //!          then, at field version 2 and later ONLY, that body's mask stream
 //!          mask_flags u8, mask_count u64 LE, then that many mask records
-//! --- then the optional tagged sections (paints, paint, layers), each
+//! --- then the optional tagged sections (paint, layers), each
 //!          behind a tag of its own, and only where the document has some
 //! ```
 //!
@@ -97,7 +97,6 @@ use glam::{IVec3, Vec3};
 
 use crate::body::{Document, MAX_BODIES, MAX_DEPTH, MAX_NODES, Node, NodeId, NodeMeta};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE};
-use crate::colour::{ColourBrick, ColourField};
 use crate::mask::{MaskBrick, MaskField};
 use crate::volume::Volume;
 
@@ -126,30 +125,22 @@ const LEGACY_MAGIC: &[u8; 8] = b"BROKKR\x00\x01";
 /// those two bytes are reserved rather than absent.
 const CONTAINER_VERSION: u16 = 4;
 
-/// What marks a paint table after the last body's streams.
+/// What marked a paint table after the last body's streams: what each
+/// filament slot of an older file's voxels meant as a paint.
 ///
-/// **The table is not part of the container's layout and does not bump its
-/// version**, and that is a decision made the hard way. The first attempt
-/// made it section five of a version 4 container, and 28 of this file's own
-/// tests failed: they build files byte by byte, and every one of them had its
-/// length and its trailer moved under it for a feature none of them use.
-///
-/// So the table is an OPTIONAL tail, present only in a document that has
-/// paints, behind a tag of its own. A document without paints is written
-/// byte for byte as it always was. A file from before paints has nothing
-/// after its geometry (and, at versions 2 and 3, its keys), which this reader
-/// takes as no table.
+/// Neither the slots nor the table are kept any more (issue 190). A file
+/// that has a table is read past it, and the table is dropped. Nothing
+/// writes one.
 const PAINT_TAG: &[u8; 8] = b"HANPAINT";
 
-/// The tag a paint table had before the name was HaniSculpt. Read, never
-/// written, as [`LEGACY_MAGIC`] is.
+/// The tag a paint table had before the name was HaniSculpt. Read past, as
+/// [`PAINT_TAG`] is.
 const LEGACY_PAINT_TAG: &[u8; 8] = b"BRKPAINT";
 
-/// The most bytes a paint table may claim to be.
-///
-/// A table is at most [`crate::paint::MAX_PAINTS`] paints of under a hundred
-/// bytes each. The length in the file is checked against this before anything
-/// is allocated for it, like every other count the reader meets.
+/// The most bytes a paint table may claim to be: 63 paints of under a
+/// hundred bytes each, as they were written. The length in the file is
+/// checked against this before anything is read past, like every other
+/// count the reader meets.
 const MAX_PAINT_TABLE_BYTES: u32 = 16 * 1024;
 
 /// The oldest layout this build still reads.
@@ -188,14 +179,12 @@ const FIELD_VERSION: u16 = 3;
 /// the day a colour makes it 3 those four have to keep meaning *mask*.
 const FIELD_VERSION_WITH_MASK: u16 = 2;
 
-/// The field version that first carried a painted filament slot per voxel.
+/// The field version that carried a painted filament slot per voxel.
 ///
-/// A THIRD stream per body, appended after the mask's, for the reason the
-/// module header gives: adding a per-voxel channel is a field version change
-/// and never a container one. A document that has never been painted still
-/// stamps 2, or 1 if it has no mask either -- see [`lowest_field_version`], and
-/// see `tests/fixtures/field-v2.hani` for the artefact that keeps the older
-/// encoding readable.
+/// A THIRD stream per body, after the mask's. The slots are not kept any
+/// more (issue 190): a file at this version is read with the stream stepped
+/// over ([`skip_colour`]), and nothing writes it, so [`FIELD_VERSION`] stays
+/// at this only for the reading.
 const FIELD_VERSION_WITH_COLOUR: u16 = 3;
 
 /// The oldest field encoding this build still reads.
@@ -229,11 +218,7 @@ const OLDEST_FIELD_VERSION: u16 = 1;
 /// where the whole model is protected and not one byte is stored -- and
 /// dropping the polarity would reopen the file with the protection gone.
 fn lowest_field_version(doc: &Document) -> u16 {
-    // Asked highest first: a painted document needs the newest encoding
-    // whether or not it is also masked.
-    if doc.bodies().any(|(_, volume)| !volume.colour().is_empty()) {
-        FIELD_VERSION_WITH_COLOUR
-    } else if doc.bodies().any(|(_, volume)| !volume.mask().is_free()) {
+    if doc.bodies().any(|(_, volume)| !volume.mask().is_free()) {
         FIELD_VERSION_WITH_MASK
     } else {
         OLDEST_FIELD_VERSION
@@ -468,7 +453,8 @@ const TAG_MASK_UNIFORM: u8 = 0;
 /// Tag for a mask brick stored as a full byte array.
 const TAG_MASK_DENSE: u8 = 1;
 
-/// Bytes a dense colour brick occupies in the file: one slot index per voxel.
+/// Bytes a dense colour brick occupied in the file: one slot index per
+/// voxel. Read past, never written.
 const COLOUR_BRICK_BYTES: usize = BRICK_VOXELS;
 
 /// Tag for a colour brick stored as a single slot.
@@ -544,14 +530,6 @@ impl Default for View {
 pub struct ProjectState {
     /// Where things were when the file was saved.
     pub view: View,
-    /// The document's paints: what each painted slot means. See
-    /// [`crate::paint`]. Empty for a document that only uses filaments.
-    ///
-    /// Here and not in [`Document`] because it is read by the shell and the
-    /// renderer and by nothing in the engine's own operations: no brush, cut
-    /// or transform consults it. The slot NUMBERS are in the voxels and are
-    /// carried by all of those.
-    pub paints: crate::paint::PaintTable,
     /// The reference pictures and the floor. See [`crate::reference`].
     pub references: crate::reference::References,
     /// The session's radial copies as a file from before each body had its
@@ -997,20 +975,11 @@ fn write_head(
     Ok(())
 }
 
-/// Everything after the last body's streams: the paints where there are
-/// any. Since version 4 there is no key trailer before them.
+/// Everything after the last body's streams: the paint where there is
+/// some. Since version 4 there is no key trailer before it.
 fn write_tail(out: &mut impl Write, doc: &Document, state: &ProjectState) -> Result<()> {
-    // The paint table, only where there is one. See `PAINT_TAG` for why a
-    // document without paints must not gain a byte here.
-    if !state.paints.is_empty() {
-        let paints = state.paints.encode();
-        out.write_all(PAINT_TAG)?;
-        write_u32(out, paints.len() as u32)?;
-        out.write_all(&paints)?;
-    }
-
-    // The paint itself, only where a body has some, behind a tag of its
-    // own, after the table's. See `paint/file.rs`.
+    // The paint, only where a body has some, behind a tag of its own. See
+    // `paint/file.rs`.
     // Each body's paint as it is seen, every layer put together, so that a
     // reader from before layers opens it looking as it did.
     let painted = doc.nodes().iter().filter_map(|node| node.volume()).map(Volume::display_paint);
@@ -1581,10 +1550,11 @@ fn read_understanding_field_versions_to(
         if header.field >= FIELD_VERSION_WITH_MASK {
             read_mask(input, volume.mask_mut(), &mut bytes)?;
         }
-        // And the colour, after the mask, for the same reason in the same
-        // order: one forward pass, one section per body.
+        // And an older file's filament slots, after the mask, stepped over:
+        // they are not kept (issue 190), and the stream has no length in
+        // front of it to jump by.
         if header.field >= FIELD_VERSION_WITH_COLOUR {
-            read_colour(input, volume.colour_mut(), &mut bytes)?;
+            skip_colour(input, &mut bytes)?;
         }
         loaded.push((row.meta, Some(volume)));
     }
@@ -1605,12 +1575,12 @@ fn read_understanding_field_versions_to(
         }
     }
 
-    // The paint table, if the file goes on. Everything here is forgiving, on
-    // purpose: the geometry has been read in full by this point, and nothing
-    // about a colour chart is worth losing it for. Too short to be a tag, a
-    // tag that is not this one, a length past the cap, bytes that will not
-    // decode: each leaves the document with no paints, its slots drawn as
-    // filaments, and the sculpt intact.
+    // The tagged sections, if the file goes on. Everything here is
+    // forgiving, on purpose: the geometry has been read in full by this
+    // point, and nothing after it is worth losing it for. An older file's
+    // paint table is first, and is read past and dropped (issue 190); a
+    // length past its cap, or one the file does not meet, ends the reading
+    // there with the sculpt intact.
     if header.container >= 2 {
         // A tag, or nothing where the file ends or will not give eight
         // bytes more.
@@ -1633,10 +1603,9 @@ fn read_understanding_field_versions_to(
             if input.read_exact(&mut length).is_ok() {
                 let length = u32::from_le_bytes(length);
                 if length <= MAX_PAINT_TABLE_BYTES {
-                    let mut bytes = vec![0u8; length as usize];
-                    if input.read_exact(&mut bytes).is_ok() {
-                        state.paints = crate::paint::PaintTable::decode(&bytes).unwrap_or_default();
-                    }
+                    // Read and dropped. A claim the file does not meet is a
+                    // short read, and the next tag is then nothing.
+                    let _ = std::io::copy(&mut input.take(u64::from(length)), &mut std::io::sink());
                 }
             }
             tag = next_tag(input);
@@ -1907,51 +1876,37 @@ fn read_mask(input: &mut impl Read, mask: &mut MaskField, document_bytes: &mut u
     Ok(())
 }
 
-/// One body's painted slots, back off the disk.
+/// Steps over one body's painted slots in an older file, which are not
+/// kept (issue 190).
 ///
-/// **There is no `checked_slot`, and that is deliberate rather than missed.**
-/// A distance is refused when it is not finite or falls outside the band
-/// because those are corrupt states a reader must not propagate. Every byte in
-/// `0..=255` is a legal slot index, so there is nothing here to refuse or
-/// repair -- the same reasoning `read_mask` states for protection values, and
-/// the reason this stream has one refusal rather than two.
-///
-/// A slot beyond what the 3MF writer can encode is still legal here. It simply
-/// exports as unpainted, which is an export concern and not a file-integrity
-/// one; refusing it would make a file this build wrote unreadable by a build
-/// that later widened the palette.
-fn read_colour(
-    input: &mut impl Read,
-    colour: &mut ColourField,
-    document_bytes: &mut u64,
-) -> Result<()> {
+/// Every record is charged to the running document total before it is read
+/// past, as when the slots were kept: a hostile count or a run of dense
+/// records is refused at the cap and never read to its end. Every byte in
+/// `0..=255` was a legal slot, so there is nothing in one to refuse; a tag
+/// that is neither of the two is refused, because what follows it cannot be
+/// found.
+fn skip_colour(input: &mut impl Read, document_bytes: &mut u64) -> Result<()> {
     let count = read_u64(input)?;
     // The claim at its floor, before anything is read from it, exactly as the
     // mask's stream does: a count of a billion is refused here rather than
-    // after a billion map insertions.
+    // after a billion records.
     let floor = document_bytes.saturating_add(count.saturating_mul(colour_brick_bytes(false)));
     if floor > MAX_DOCUMENT_BYTES {
         return Err(ProjectError::TooMuchData { bytes: floor, limit: MAX_DOCUMENT_BYTES });
     }
 
+    let mut slots = vec![0u8; COLOUR_BRICK_BYTES];
     for _ in 0..count {
-        let coord = read_brick_coord(input)?;
+        read_brick_coord(input)?;
         let tag: [u8; 1] = read_exact(input)?;
         charge(document_bytes, colour_brick_bytes(tag[0] == TAG_COLOUR_DENSE), MAX_DOCUMENT_BYTES)?;
-        let brick = match tag[0] {
-            TAG_COLOUR_UNIFORM => ColourBrick::Uniform(read_exact::<1>(input)?[0]),
-            TAG_COLOUR_DENSE => {
-                let mut slots = vec![0u8; COLOUR_BRICK_BYTES];
-                input.read_exact(&mut slots)?;
-                let boxed: Box<[u8; BRICK_VOXELS]> = slots
-                    .into_boxed_slice()
-                    .try_into()
-                    .expect("the vector was built at exactly BRICK_VOXELS");
-                ColourBrick::Dense(boxed)
+        match tag[0] {
+            TAG_COLOUR_UNIFORM => {
+                read_exact::<1>(input)?;
             }
+            TAG_COLOUR_DENSE => input.read_exact(&mut slots)?,
             other => return Err(ProjectError::UnknownColourTag(other)),
-        };
-        colour.insert(coord, brick);
+        }
     }
     Ok(())
 }
@@ -2762,48 +2717,44 @@ mod tests {
     }
 
     /// A version 3 file, the layout before the timeline came out, opens with
-    /// its keys stepped over and the paint table after them still read.
+    /// its keys stepped over, the paint table after them read past, and the
+    /// body's paint after that still read.
     ///
-    /// Made from this build's own output with the stamp set back to 3 and a
-    /// two-key trailer put where version 3 had it, between the last body's
-    /// streams and the paint table's tag.
+    /// Made from this build's own output with the stamp set back to 3, and a
+    /// two-key trailer and a paint table put where version 3 had them,
+    /// between the last body's streams and the paint's tag.
     #[test]
-    fn a_version_3_file_with_keys_and_paints_opens_without_the_keys() {
-        let mut paints = crate::paint::PaintTable::default();
-        paints.add(crate::paint::Paint::flat("Ochre", [200, 140, 60]));
+    fn a_version_3_file_with_keys_and_a_paint_table_opens_without_either() {
         let state = ProjectState {
             view: View { camera_yaw: 1.5, ..View::default() },
-            paints,
             ..ProjectState::default()
         };
-        let doc = sculpted_doc();
+        let doc = painted_doc();
         let mut bytes = Vec::new();
         write(&mut bytes, &doc, &state).expect("write failed");
 
-        let tag_at = bytes
-            .windows(PAINT_TAG.len())
-            .position(|window| window == PAINT_TAG)
-            .expect("a document with paints wrote no paint table");
+        let at = tail_at(&bytes, &doc, &state);
         let keys = [
             (0.25, View { camera_distance: 10.0, ..View::default() }),
             (0.75, View { camera_target: Vec3::splat(f32::NAN), ..View::default() }),
         ];
-        bytes.splice(tag_at..tag_at, key_trailer(&keys));
+        let mut old = key_trailer(&keys);
+        old.extend(old_paint_table(PAINT_TAG, 300));
+        bytes.splice(at..at, old);
         bytes[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&3u16.to_le_bytes());
 
         let (loaded, loaded_state) =
             read(&mut bytes.as_slice()).expect("a version 3 file with keys was refused");
-        assert_eq!(loaded_state, state, "the view or the paints did not come back past the keys");
+        assert_eq!(loaded_state, state, "the view did not come back past the keys");
         assert_same_document(&doc, &loaded);
+        assert_same_paint(&doc, &loaded, "past the keys and the table");
     }
 
     /// Reference pictures and the floor come back with the sculpt, after the
-    /// paint table, and a document without them gains no bytes.
+    /// body's paint, and a document without them gains no bytes.
     #[test]
-    fn references_and_the_floor_survive_a_round_trip_beside_paints() {
+    fn references_and_the_floor_survive_a_round_trip_beside_paint() {
         use crate::reference::{Plane, Reference, References};
-        let mut paints = crate::paint::PaintTable::default();
-        paints.add(crate::paint::Paint::flat("Ochre", [200, 140, 60]));
         let mut references = References { floor: true, ..References::default() };
         let mut side = Reference::new(
             "side.jpg".to_string(),
@@ -2813,9 +2764,11 @@ mod tests {
         );
         side.flipped = true;
         references.planes[Plane::Side.index()] = Some(side);
-        let state = ProjectState { paints, references, ..ProjectState::default() };
-        let (_, loaded) = round_trip(&sculpted_doc(), &state);
+        let state = ProjectState { references, ..ProjectState::default() };
+        let doc = painted_doc();
+        let (read_doc, loaded) = round_trip(&doc, &state);
         assert_eq!(loaded, state);
+        assert_same_paint(&doc, &read_doc, "beside references");
 
         let mut plain = Vec::new();
         write(&mut plain, &sculpted_doc(), &ProjectState::default()).expect("write failed");
@@ -3813,102 +3766,231 @@ mod tests {
         assert_eq!(differs, None, "write, read and write again differ at byte {differs:?}");
     }
 
-    /// A masked but unpainted document still stamps field version 2.
-    ///
-    /// **The same protection the mask's own bump needed, one version on.** The
-    /// range check lets a new build read an old file; this is what lets an OLD
-    /// build read a new one, and without it every save from the day painting
-    /// shipped would stamp 3 and be refused by every build that predates it --
-    /// including the one a rolled-back updater puts back.
+    /// A masked document stamps field version 2, painted in colour or not:
+    /// version 3 carried filament slots, which nothing writes (issue 190),
+    /// and a build from before the slots went must go on reading what this
+    /// one writes.
     #[test]
-    fn a_masked_but_unpainted_document_still_writes_field_version_2() {
-        let doc = Document::from_volume(masked_fixture_volume());
-        assert!(doc.active_volume().colour().is_empty(), "the fixture arrived painted");
-
-        let mut bytes = Vec::new();
-        write(&mut bytes, &doc, &ProjectState::default()).expect("write failed");
-        assert_eq!(
-            u16::from_le_bytes([bytes[10], bytes[11]]),
-            2,
-            "an unpainted document was stamped with the colour encoding"
-        );
+    fn a_masked_document_writes_field_version_2_painted_or_not() {
+        let mut volume = masked_fixture_volume();
+        for painted in [false, true] {
+            if painted {
+                volume.edit_paint(IVec3::splat(-60), IVec3::splat(60), |_, _, _, _| {
+                    [200, 30, 20, 255]
+                });
+                assert!(!volume.paint().is_empty(), "the fixture took no paint");
+            }
+            let doc = Document::from_volume(volume.duplicated(IVec3::ZERO));
+            let mut bytes = Vec::new();
+            write(&mut bytes, &doc, &ProjectState::default()).expect("write failed");
+            assert_eq!(
+                u16::from_le_bytes([bytes[10], bytes[11]]),
+                FIELD_VERSION_WITH_MASK,
+                "painted {painted}: not stamped with the mask's encoding"
+            );
+        }
     }
 
-    /// Painting one voxel is what moves the stamp, and the slots come back.
+    /// An older file's filament slots and paint table are read past and
+    /// dropped, and everything round them comes back: the geometry, the
+    /// mask, and the body's colour paint after them. Read again and written,
+    /// it is this build's own file for the same document, byte for byte.
     #[test]
-    fn a_painted_document_writes_field_version_3_and_round_trips_its_slots() {
-        let mut volume = fixture_volume();
-        for (cell, slot) in [
-            (IVec3::new(0, 0, 0), 1u8),
-            (IVec3::new(1, 2, 3), 4),
-            (IVec3::new(-5, -5, -5), 16),
-            // Outside every field brick: paint over empty space, the case that
-            // could not exist if colour lived inside `Brick`.
-            (IVec3::new(400, 400, 400), 9),
-        ] {
-            volume.colour_mut().write(cell, slot);
+    fn an_old_files_slots_and_paint_table_are_read_past_and_its_paint_kept() {
+        for (doc, what) in [(painted_doc(), "unmasked"), (painted_masked_doc(), "masked")] {
+            let state = ProjectState::default();
+            let mut plain = Vec::new();
+            write(&mut plain, &doc, &state).expect("write failed");
+            let side = BRICK_DIM as i32;
+            let slots = old_slots(&[
+                (BrickCoord::new(0, 0, 0), None),
+                (BrickCoord::new(1, 0, 0), Some(4)),
+                // Over empty space, as a slot could be.
+                (BrickCoord::new(400 / side, 400 / side, 400 / side), Some(9)),
+            ]);
+            for (tag, table) in [(PAINT_TAG, 300), (LEGACY_PAINT_TAG, 2_000), (PAINT_TAG, 0)] {
+                let bytes = as_field_3(&plain, &doc, &state, &slots, &old_paint_table(tag, table));
+                let (read_doc, _) = read(&mut bytes.as_slice())
+                    .unwrap_or_else(|error| panic!("{what}, a table of {table}: {error}"));
+                assert_same_document(&doc, &read_doc);
+                assert_same_paint(&doc, &read_doc, what);
+                let mut again = Vec::new();
+                write(&mut again, &read_doc, &state).expect("write failed");
+                assert!(
+                    again == plain,
+                    "{what}, a table of {table}: written back, not the same file"
+                );
+            }
+            // And with no table at all.
+            let bytes = as_field_3(&plain, &doc, &state, &slots, &[]);
+            let (read_doc, _) = read(&mut bytes.as_slice()).expect("slots and no table");
+            assert_same_paint(&doc, &read_doc, what);
         }
-        let doc = Document::from_volume(volume);
-
-        let mut bytes = Vec::new();
-        write(&mut bytes, &doc, &ProjectState::default()).expect("write failed");
-        assert_eq!(
-            u16::from_le_bytes([bytes[10], bytes[11]]),
-            3,
-            "a painted document was not stamped with the colour encoding"
-        );
-
-        let (reread, _) = read(&mut bytes.as_slice()).expect("a painted file was refused");
-        let colour = reread.active_volume().colour();
-        for (cell, slot) in [
-            (IVec3::new(0, 0, 0), 1u8),
-            (IVec3::new(1, 2, 3), 4),
-            (IVec3::new(-5, -5, -5), 16),
-            (IVec3::new(400, 400, 400), 9),
-        ] {
-            assert_eq!(colour.at(cell), slot, "the slot at {cell:?} did not survive the read");
-        }
-        assert_eq!(
-            colour.at(IVec3::new(9, 9, 9)),
-            crate::colour::UNPAINTED,
-            "the reader smeared a slot across the brick it landed in"
-        );
-
-        // Deterministic, like every other stream here.
-        let mut again = Vec::new();
-        write(&mut again, &reread, &ProjectState::default()).expect("write failed");
-        assert_eq!(bytes, again, "write, read and write again differ for a painted document");
     }
 
-    /// A colour tag from the future is refused rather than read as something
-    /// else, the way an unknown mask tag is.
+    /// What is read past is still charged and still bounded: a hostile count
+    /// of slot records is refused before it is read, a table that claims
+    /// more than its cap or more than the file holds costs what is after it
+    /// and never the sculpt, and nothing panics.
+    #[test]
+    fn a_hostile_old_slot_stream_or_paint_table_is_refused_or_cut_and_never_panics() {
+        let doc = painted_doc();
+        let state = ProjectState::default();
+        let mut plain = Vec::new();
+        write(&mut plain, &doc, &state).expect("write failed");
+
+        // A count of slot records far past the document's cap.
+        let mut huge = Vec::new();
+        write_u64(&mut huge, u64::MAX / 2).unwrap();
+        let bytes = as_field_3(&plain, &doc, &state, &huge, &[]);
+        match read(&mut bytes.as_slice()) {
+            Err(ProjectError::TooMuchData { .. }) => {}
+            Err(other) => panic!("refused for the wrong reason: {other}"),
+            Ok(_) => panic!("a count of {} slot records was read", u64::MAX / 2),
+        }
+        // A count that claims records the file does not have.
+        let mut short = Vec::new();
+        write_u64(&mut short, 3).unwrap();
+        let bytes = as_field_3(&plain, &doc, &state, &short, &[]);
+        assert!(read(&mut bytes.as_slice()).is_err(), "a slot stream cut short was read");
+
+        // A table whose length is past its cap: the sculpt opens, and what
+        // was after the table is not taken.
+        let slots = old_slots(&[(BrickCoord::new(0, 0, 0), Some(1))]);
+        let mut absurd = old_paint_table(PAINT_TAG, 64);
+        absurd[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        let bytes = as_field_3(&plain, &doc, &state, &slots, &absurd);
+        let (read_doc, _) = read(&mut bytes.as_slice()).expect("an absurd table cost the sculpt");
+        assert_same_document(&doc, &read_doc);
+        // A table that claims more than the file holds, at the end of it.
+        let mut cut = old_paint_table(PAINT_TAG, 64);
+        cut[8..12].copy_from_slice(&MAX_PAINT_TABLE_BYTES.to_le_bytes());
+        let mut bytes = as_field_3(&plain, &doc, &state, &slots, &[]);
+        bytes.truncate(tail_at(&plain, &doc, &state) + (bytes.len() - plain.len()));
+        bytes.extend(cut);
+        let (read_doc, _) = read(&mut bytes.as_slice()).expect("a table cut short cost the sculpt");
+        assert_same_document(&doc, &read_doc);
+
+        // Every cut through the slot stream and the table is an answer.
+        let table = old_paint_table(LEGACY_PAINT_TAG, 40);
+        let whole = as_field_3(&plain, &doc, &state, &slots, &table);
+        let from = tail_at(&plain, &doc, &state);
+        for end in from..from + slots.len() + table.len() {
+            let _ = read(&mut &whole[..end]);
+        }
+    }
+
+    /// A slot record's tag that is neither of the two is refused rather than
+    /// read past as something else, the way an unknown mask tag is: what
+    /// follows it cannot be found.
     #[test]
     fn an_unknown_colour_tag_is_refused() {
-        let mut volume = fixture_volume();
-        volume.colour_mut().write(IVec3::new(0, 0, 0), 3);
-        let doc = Document::from_volume(volume);
-        let mut bytes = Vec::new();
-        write(&mut bytes, &doc, &ProjectState::default()).expect("write failed");
-
-        // The colour stream's single brick record: 12 bytes of coordinate then
-        // the tag. Found by searching rather than by a literal offset, so this
-        // does not rot the next time the header grows.
-        let tag_at = bytes
-            .windows(1)
-            .len()
-            .checked_sub(1)
-            .and_then(|_| {
-                // The dense tag is the last byte before 32,768 slot bytes.
-                bytes.len().checked_sub(COLOUR_BRICK_BYTES + 1)
-            })
-            .expect("the file is shorter than one dense colour brick");
-        assert_eq!(bytes[tag_at], TAG_COLOUR_DENSE, "the tag is not where this test looked");
-
-        bytes[tag_at] = 7;
+        let doc = painted_doc();
+        let state = ProjectState::default();
+        let mut plain = Vec::new();
+        write(&mut plain, &doc, &state).expect("write failed");
+        let mut slots = old_slots(&[(BrickCoord::new(0, 0, 0), Some(3))]);
+        // The count, the coordinate, then the tag.
+        let tag_at = 8 + 12;
+        assert_eq!(slots[tag_at], TAG_COLOUR_UNIFORM, "the tag is not where this test looked");
+        slots[tag_at] = 7;
+        let bytes = as_field_3(&plain, &doc, &state, &slots, &[]);
         match read(&mut bytes.as_slice()) {
             Err(ProjectError::UnknownColourTag(tag)) => assert_eq!(tag, 7),
             Err(other) => panic!("refused for the wrong reason: {other}"),
             Ok(_) => panic!("an unknown colour tag was read as something else"),
+        }
+    }
+
+    /// A one-body document painted in colour: a coat over half the ball.
+    fn painted_doc() -> Document {
+        let mut volume = sculpted();
+        volume.edit_paint(IVec3::splat(-60), IVec3::splat(60), |_, at, _, _| {
+            if at.x > 2.0 { [200, 30, 20, 255] } else { crate::paint::field::BARE }
+        });
+        assert!(!volume.paint().is_empty(), "the fixture took no paint");
+        Document::from_volume(volume)
+    }
+
+    /// [`painted_doc`], masked as well, so that it stamps field version 2.
+    fn painted_masked_doc() -> Document {
+        let mut doc = painted_doc();
+        let volume = doc.active_volume_mut();
+        volume.mask_mut().write(IVec3::new(3, 1, 2), 200);
+        doc
+    }
+
+    /// Where `bytes`, this build's file of `doc` and `state`, has its tail:
+    /// the end of the last body's streams.
+    fn tail_at(bytes: &[u8], doc: &Document, state: &ProjectState) -> usize {
+        let mut tail = Vec::new();
+        write_tail(&mut tail, doc, state).expect("the tail writes");
+        bytes.len() - tail.len()
+    }
+
+    /// One body's stream of filament slots as a field version 3 file had
+    /// it: a count, then each record's coordinate, its tag, and one slot or
+    /// a slot a voxel. `None` is a dense record, of slots that run 0, 1, 2.
+    fn old_slots(records: &[(BrickCoord, Option<u8>)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        write_u64(&mut out, records.len() as u64).unwrap();
+        for (coord, slot) in records {
+            for component in coord.0.to_array() {
+                out.extend_from_slice(&component.to_le_bytes());
+            }
+            match slot {
+                Some(slot) => out.extend_from_slice(&[TAG_COLOUR_UNIFORM, *slot]),
+                None => {
+                    out.push(TAG_COLOUR_DENSE);
+                    out.extend((0..COLOUR_BRICK_BYTES).map(|at| at as u8));
+                }
+            }
+        }
+        out
+    }
+
+    /// A paint table as an older file had it: its tag, a length, and that
+    /// many bytes, which are never decoded and so may be anything.
+    fn old_paint_table(tag: &[u8; 8], length: usize) -> Vec<u8> {
+        let mut out = tag.to_vec();
+        write_u32(&mut out, length as u32).unwrap();
+        out.extend((0..length).map(|at| (at * 7) as u8));
+        out
+    }
+
+    /// `plain`, this build's file of a one-body `doc`, as a field version 3
+    /// file: the body's slot stream after its mask (and an empty mask where
+    /// it had none), then `table`, then the tail as it was.
+    fn as_field_3(
+        plain: &[u8],
+        doc: &Document,
+        state: &ProjectState,
+        slots: &[u8],
+        table: &[u8],
+    ) -> Vec<u8> {
+        assert_eq!(doc.body_count(), 1, "the slot stream goes after the one body's mask");
+        let at = tail_at(plain, doc, state);
+        let mut old = Vec::new();
+        if u16::from_le_bytes([plain[10], plain[11]]) < FIELD_VERSION_WITH_MASK {
+            old.push(0);
+            write_u64(&mut old, 0).unwrap();
+        }
+        old.extend_from_slice(slots);
+        old.extend_from_slice(table);
+        let mut bytes = plain.to_vec();
+        bytes.splice(at..at, old);
+        bytes[10..12].copy_from_slice(&FIELD_VERSION_WITH_COLOUR.to_le_bytes());
+        bytes
+    }
+
+    /// Whether `found` has the colour paint `expected` has, body for body,
+    /// by the bytes this build writes for it.
+    fn assert_same_paint(expected: &Document, found: &Document, what: &str) {
+        for ((_, before), (_, after)) in expected.bodies().zip(found.bodies()) {
+            let encoded =
+                |volume: &Volume| crate::paint::file::encode(std::iter::once(volume.paint()));
+            assert!(encoded(before) == encoded(after), "{what}: the paint did not come back");
+            assert!(!after.paint().is_empty(), "{what}: the paint came back empty");
         }
     }
 
