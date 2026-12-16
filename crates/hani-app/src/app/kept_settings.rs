@@ -22,6 +22,7 @@ use iced::{Alignment, Element, Length};
 
 use super::Hani;
 use crate::message::Message;
+use crate::palette::{Slot, SlotText, normalise_colour};
 use crate::theme;
 
 /// What *Check the printer* and *Sync filaments from printer* say with no
@@ -57,6 +58,48 @@ pub(super) struct KeptSettings {
     pub host: String,
     pub port: String,
     pub datadir: String,
+    /// What is typed in each filament slot's fields and not yet kept, by
+    /// slot. A slot holds only what its line in the file gives back
+    /// ([`SlotText`]), so what is typed waits here until Enter cleans it
+    /// into the slot (issue 429).
+    pub slots: Vec<SlotDraft>,
+}
+
+/// One slot's fields as typed. A field with nothing typed shows what the
+/// slot holds.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct SlotDraft {
+    pub name: Option<String>,
+    pub colour: Option<String>,
+    pub material: Option<String>,
+}
+
+/// The slots as Enter keeps them: each field typed, cleaned into what its
+/// line in the file gives back, and each not typed as it was. Or the first
+/// field that cannot be kept, by slot, for the status line.
+///
+/// A name or a material that cleans to nothing is refused, as a colour that
+/// is not `#RRGGBB` is: the reader leaves a slot with an empty field at its
+/// default, so the field would show one thing and the next start another.
+pub(super) fn slots_kept(slots: &[Slot], drafts: &[SlotDraft]) -> Result<Vec<Slot>, String> {
+    slots
+        .iter()
+        .enumerate()
+        .map(|(index, slot)| {
+            let draft = drafts.get(index).cloned().unwrap_or_default();
+            let refused = |what: &str| format!("slot {}: {what}", index + 1);
+            let text = |typed: Option<String>, held: &SlotText, what: &str| match typed {
+                Some(typed) => SlotText::clean(&typed).ok_or_else(|| refused(what)),
+                None => Ok(held.clone()),
+            };
+            Ok(Slot {
+                name: text(draft.name, &slot.name, "a name is needed")?,
+                colour: normalise_colour(draft.colour.as_deref().unwrap_or(&slot.colour))
+                    .ok_or_else(|| refused("a colour is #RRGGBB"))?,
+                material: text(draft.material, &slot.material, "a material is needed")?,
+            })
+        })
+        .collect()
 }
 
 impl KeptSettings {
@@ -80,7 +123,30 @@ impl KeptSettings {
                         .map(|(_, value)| value.to_string())
                 })
                 .unwrap_or_default(),
+            slots: Vec::new(),
         }
+    }
+
+    /// Slot `index`'s draft, made when its first field is typed in.
+    fn slot_draft(&mut self, index: usize) -> &mut SlotDraft {
+        if self.slots.len() <= index {
+            self.slots.resize_with(index + 1, SlotDraft::default);
+        }
+        &mut self.slots[index]
+    }
+
+    /// What slot `index`'s name, colour and material fields show: what is
+    /// typed in each, or what the slot holds.
+    pub(super) fn slot_shown<'a>(&'a self, index: usize, slot: &'a Slot) -> [&'a str; 3] {
+        let draft = self.slots.get(index);
+        let shown = |typed: Option<&'a Option<String>>, held: &'a str| {
+            typed.and_then(Option::as_deref).unwrap_or(held)
+        };
+        [
+            shown(draft.map(|draft| &draft.name), slot.name.as_str()),
+            shown(draft.map(|draft| &draft.colour), &slot.colour),
+            shown(draft.map(|draft| &draft.material), slot.material.as_str()),
+        ]
     }
 }
 
@@ -156,41 +222,34 @@ impl Hani {
                 crate::update::store(&self.update_settings);
                 self.status = "a skipped build will be offered again".to_string();
             }
-            KeptMessage::SlotName(slot, name) => {
-                if let Some(slot) = self.palette.slots.get_mut(slot) {
-                    slot.name = name;
-                }
+            KeptMessage::SlotName(index, name) if index < self.palette.slots.len() => {
+                self.kept.slot_draft(index).name = Some(name);
             }
-            KeptMessage::SlotColour(slot, colour) => {
-                if let Some(slot) = self.palette.slots.get_mut(slot) {
-                    slot.colour = colour;
+            KeptMessage::SlotColour(index, colour) if index < self.palette.slots.len() => {
+                // A colour shows on the sculpt as it is typed, once it is one.
+                if let Some(whole) = normalise_colour(&colour) {
+                    self.palette.slots[index].colour = whole;
                 }
+                self.kept.slot_draft(index).colour = Some(colour);
             }
-            KeptMessage::SlotMaterial(slot, material) => {
-                if let Some(slot) = self.palette.slots.get_mut(slot) {
-                    slot.material = material;
-                }
+            KeptMessage::SlotMaterial(index, material) if index < self.palette.slots.len() => {
+                self.kept.slot_draft(index).material = Some(material);
             }
-            KeptMessage::SlotsKept => {
-                let bad = self
-                    .palette
-                    .slots
-                    .iter()
-                    .position(|slot| crate::palette::normalise_colour(&slot.colour).is_none());
-                if let Some(bad) = bad {
-                    self.status = format!("slot {}: a colour is #RRGGBB", bad + 1);
-                    return;
+            KeptMessage::SlotName(..)
+            | KeptMessage::SlotColour(..)
+            | KeptMessage::SlotMaterial(..) => {}
+            KeptMessage::SlotsKept => match slots_kept(&self.palette.slots, &self.kept.slots) {
+                Err(why) => self.status = why,
+                Ok(slots) => {
+                    // The fields show what was kept, cleaned, from here on.
+                    self.palette.slots = slots;
+                    self.kept.slots.clear();
+                    self.status = match self.palette.save(&self.places) {
+                        Ok(()) => "filaments kept".to_string(),
+                        Err(why) => format!("the filaments were not kept: {why}"),
+                    };
                 }
-                for slot in &mut self.palette.slots {
-                    if let Some(colour) = crate::palette::normalise_colour(&slot.colour) {
-                        slot.colour = colour;
-                    }
-                }
-                self.status = match self.palette.save() {
-                    Ok(()) => "filaments kept".to_string(),
-                    Err(why) => format!("the filaments were not kept: {why}"),
-                };
-            }
+            },
         }
     }
 
@@ -300,9 +359,221 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::{app, update};
+    use crate::palette::Palette;
+    use proptest::prelude::*;
+    use proptest::strategy::ValueTree;
 
-    fn update(app: &mut Hani, message: Message) {
-        drop(app.update(message));
+    /// Type `name`, `colour` and `material` in slot `index`'s fields.
+    fn type_slot(app: &mut Hani, index: usize, name: &str, colour: &str, material: &str) {
+        update(app, Message::Kept(KeptMessage::SlotName(index, name.into())));
+        update(app, Message::Kept(KeptMessage::SlotColour(index, colour.into())));
+        update(app, Message::Kept(KeptMessage::SlotMaterial(index, material.into())));
+    }
+
+    /// What the next start reads: the file in the application's places.
+    fn read_back(app: &Hani) -> Palette {
+        Palette::load(&app.places)
+    }
+
+    /// What slot `index`'s three fields show.
+    fn shown(app: &Hani, index: usize) -> [String; 3] {
+        app.kept.slot_shown(index, &app.palette.slots[index]).map(str::to_string)
+    }
+
+    /// Issue 429: a comma typed in a slot's name or material became a field
+    /// boundary in `filaments.conf`, so at the next start "Bone, white"
+    /// came back as the name "Bone", the colour fell to its default and the
+    /// material was the hex digits. A comma is kept as a space: the name is
+    /// still legible, and is what the next start reads. The fields show what
+    /// was kept from Enter on.
+    #[test]
+    fn a_comma_in_a_slot_is_kept_as_a_space_and_read_back() {
+        let mut app = app();
+        type_slot(&mut app, 0, "Bone, white", "#e8e0d0", "PLA, matte");
+        update(&mut app, Message::Kept(KeptMessage::SlotsKept));
+        assert_eq!(app.status, "filaments kept");
+        let read = read_back(&app);
+        let slot = &read.slots[0];
+        assert_eq!(
+            (slot.name.as_str(), slot.colour.as_str(), slot.material.as_str()),
+            ("Bone white", "#E8E0D0", "PLA matte"),
+            "the slot read back is not the slot typed"
+        );
+        assert_eq!(read, app.palette, "the file holds other slots than the panel");
+        assert_eq!(shown(&app, 0), ["Bone white", "#E8E0D0", "PLA matte"]);
+    }
+
+    /// Each character the file's reader gives meaning to, typed in a name
+    /// and a material, is kept as a space, or trimmed off at an end, and
+    /// read back as kept, with the colour untouched and no other slot
+    /// changed. The reader: lines split at `\n` (a `\r` before one is
+    /// dropped), each line trimmed, `#` at its start a comment, the key
+    /// before its first `=`, the fields split at `,` and each trimmed, an
+    /// empty field left at its default.
+    #[test]
+    fn every_character_the_reader_gives_meaning_to_is_kept_as_read() {
+        let cases = [
+            ("Bone\nwhite", "Bone white"),
+            ("Bone\r\nwhite", "Bone white"),
+            ("Bone\rwhite", "Bone white"),
+            ("Bone\u{85}white", "Bone white"),
+            ("Bone\u{2028}white", "Bone white"),
+            ("#1 Bone", "1 Bone"),
+            ("Bone = white", "Bone white"),
+            ("=Bone", "Bone"),
+            ("  Bone\twhite  ", "Bone white"),
+            ("Bone,,, white", "Bone white"),
+            ("Acme\nslot2 = Pwned, #000000, ABS", "Acme slot2 Pwned 000000 ABS"),
+        ];
+        for (typed, kept) in cases {
+            let mut app = app();
+            let before = read_back(&app);
+            type_slot(&mut app, 0, typed, "#123456", typed);
+            update(&mut app, Message::Kept(KeptMessage::SlotsKept));
+            assert_eq!(app.status, "filaments kept", "{typed:?}");
+            let read = read_back(&app);
+            let slot = &read.slots[0];
+            assert_eq!(
+                (slot.name.as_str(), slot.colour.as_str(), slot.material.as_str()),
+                (kept, "#123456", kept),
+                "{typed:?}"
+            );
+            assert_eq!(read.slots[1..], before.slots[1..], "{typed:?} changed another slot");
+            assert_eq!(read, app.palette, "{typed:?}: the file and the panel differ");
+            assert_eq!(shown(&app, 0), [kept, "#123456", kept], "{typed:?}");
+        }
+    }
+
+    /// A name or a material that is nothing once it is cleaned is refused,
+    /// as a colour that is not one is, and nothing is written: the reader
+    /// would leave the slot at its default, so the field would show one
+    /// thing and the next start another. What was typed stays in the field.
+    #[test]
+    fn a_field_that_is_nothing_once_cleaned_is_refused() {
+        for (name, material, said) in [
+            (" ,, ", "PETG", "slot 2: a name is needed"),
+            ("Bone", "\n=#", "slot 2: a material is needed"),
+        ] {
+            let mut app = app();
+            let before = read_back(&app);
+            type_slot(&mut app, 1, name, "#123456", material);
+            update(&mut app, Message::Kept(KeptMessage::SlotsKept));
+            assert_eq!(app.status, said);
+            assert_eq!(read_back(&app), before, "a refused slot was written");
+            assert_eq!(shown(&app, 1), [name, "#123456", material]);
+        }
+    }
+
+    /// Sync filaments from printer replaces what the slots hold, and the
+    /// fields show what it gave, not what was typed in them and not kept.
+    #[test]
+    fn a_sync_shows_what_the_printer_gave_and_not_what_was_typed() {
+        let mut app = app();
+        type_slot(&mut app, 0, "Bone, white", "#e8e0d0", "PLA");
+        let reported = vec![crate::printer::Filament {
+            vendor: "Polymaker, Inc.".to_string(),
+            material: "PETG".to_string(),
+            sub_type: String::new(),
+            colour: "#123456".to_string(),
+            present: true,
+        }];
+        update(&mut app, Message::PaletteSynced(Ok(Some(reported))));
+        assert_eq!(shown(&app, 0), ["Polymaker Inc. PETG", "#123456", "PETG"]);
+        assert_eq!(read_back(&app), app.palette, "the synced slots were not what was written");
+    }
+
+    /// Text with each character the reader gives meaning to among others,
+    /// often enough that most cases hold one.
+    fn typed() -> impl Strategy<Value = String> {
+        let character = prop_oneof![
+            4 => prop::char::range('a', 'z'),
+            1 => Just(','),
+            1 => Just('\n'),
+            1 => Just('\r'),
+            1 => Just('='),
+            1 => Just('#'),
+            1 => Just(' '),
+            1 => Just('\t'),
+            1 => Just('\u{85}'),
+            1 => Just('\u{a0}'),
+            1 => Just('\u{2028}'),
+            2 => any::<char>(),
+        ];
+        prop::collection::vec(character, 0..16).prop_map(String::from_iter)
+    }
+
+    /// The generator of the property below does make commas and line
+    /// breaks, and does make text that cleans to nothing: a property over
+    /// text that never held one would pass with the mend taken out.
+    #[test]
+    fn the_typed_text_holds_what_the_reader_gives_meaning_to() {
+        let mut runner = proptest::test_runner::TestRunner::deterministic();
+        let samples: Vec<String> =
+            (0..256).map(|_| typed().new_tree(&mut runner).unwrap().current()).collect();
+        let share = |held: &dyn Fn(&String) -> bool| samples.iter().filter(|s| held(s)).count();
+        assert!(share(&|s| s.contains(',')) > 64, "too few commas");
+        assert!(share(&|s| s.contains('\n')) > 64, "too few line breaks");
+        assert!(share(&|s| SlotText::clean(s).is_none()) > 4, "nothing that cleans to nothing");
+    }
+
+    thread_local! {
+        /// One application for every case of the property below: building
+        /// one is most of what a case would cost.
+        static KEPT: std::cell::RefCell<Hani> = std::cell::RefCell::new(app());
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+        /// Any name and material typed in a slot, kept and read back at the
+        /// next start, are their cleaned forms, the colour is untouched, the
+        /// other slots are as they were, and the fields show what was read.
+        /// What cleans to nothing is refused and writes nothing.
+        #[test]
+        fn any_slot_kept_is_read_back_as_its_cleaned_form(
+            index in 0usize..4,
+            name in typed(),
+            material in typed(),
+            colour in "[0-9a-fA-F]{6}",
+        ) {
+            KEPT.with_borrow_mut(|app| -> Result<(), TestCaseError> {
+                let before = read_back(app);
+                let colour = format!("#{colour}");
+                type_slot(app, index, &name, &colour, &material);
+                update(app, Message::Kept(KeptMessage::SlotsKept));
+                let read = read_back(app);
+                let (Some(kept_name), Some(kept_material)) =
+                    (SlotText::clean(&name), SlotText::clean(&material))
+                else {
+                    let refused = format!("slot {}: a ", index + 1);
+                    prop_assert!(app.status.starts_with(&refused), "{:?}", app.status);
+                    prop_assert_eq!(&read, &before, "a refused slot was written");
+                    app.kept.slots.clear();
+                    return Ok(());
+                };
+                prop_assert_eq!(&app.status, "filaments kept");
+                let slot = &read.slots[index];
+                prop_assert_eq!(slot.name.as_str(), kept_name.as_str());
+                prop_assert_eq!(slot.material.as_str(), kept_material.as_str());
+                prop_assert_eq!(&slot.colour, &colour.to_ascii_uppercase());
+                for field in [slot.name.as_str(), slot.material.as_str()] {
+                    prop_assert!(!field.contains([',', '\n', '\r', '=', '#']), "{field:?}");
+                    prop_assert_eq!(field, field.trim());
+                }
+                for (at, (now, was)) in read.slots.iter().zip(&before.slots).enumerate() {
+                    prop_assert!(at == index || now == was, "slot {} changed", at + 1);
+                }
+                prop_assert_eq!(&read, &app.palette, "the file and the panel differ");
+                let fields = shown(app, index);
+                prop_assert_eq!(
+                    fields,
+                    [slot.name.as_str(), slot.colour.as_str(), slot.material.as_str()]
+                        .map(str::to_string)
+                );
+                Ok(())
+            })?;
+        }
     }
 
     /// What the printer's and the slicer's fields keep is what their
@@ -351,7 +622,7 @@ mod tests {
     /// is not #RRGGBB is not kept, and one in lower case is kept in upper.
     #[test]
     fn a_filament_slot_is_edited_in_its_fields() {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        let mut app = app();
         update(&mut app, Message::Kept(KeptMessage::SlotName(0, "Bone".into())));
         update(&mut app, Message::Kept(KeptMessage::SlotMaterial(0, "PETG".into())));
         update(&mut app, Message::Kept(KeptMessage::SlotColour(0, "#e0d8c0".into())));
