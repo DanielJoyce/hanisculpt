@@ -2680,7 +2680,7 @@ impl Volume {
                 {
                     // TEMP356: a writer that marks beyond its box.
                     let wide = if std::env::var("HANI_356_OUT").as_deref() == Ok("wide") { 40 } else { 0 };
-                    self.mark_dirty_voxel_range(visit.lo - IVec3::splat(wide), visit.hi + IVec3::splat(wide));
+                    if std::env::var("HANI_356_OUT").as_deref() != Ok("none") { self.mark_dirty_voxel_range(visit.lo - IVec3::splat(wide), visit.hi + IVec3::splat(wide)); }
                 }
                 self.field_written_in(coord, visit.lo, visit.hi);
             } else {
@@ -2801,7 +2801,7 @@ impl Volume {
                 {
                     // TEMP356: a writer that marks beyond its box.
                     let wide = if std::env::var("HANI_356_OUT").as_deref() == Ok("wide") { 40 } else { 0 };
-                    self.mark_dirty_voxel_range(entry.lo - IVec3::splat(wide), entry.hi + IVec3::splat(wide));
+                    if std::env::var("HANI_356_OUT").as_deref() != Ok("none") { self.mark_dirty_voxel_range(entry.lo - IVec3::splat(wide), entry.hi + IVec3::splat(wide)); }
                 }
                 self.field_written_in(entry.coord, entry.lo, entry.hi);
             } else {
