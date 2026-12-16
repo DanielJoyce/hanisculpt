@@ -10,8 +10,8 @@
 //! # What a drag does
 //!
 //! A press starts a stroke, and the stroke lays one coat however many times
-//! it crosses itself. Ctrl or alt, which unpaints a slot, takes paint off
-//! here too, by the brush's own opacity and with its own soft edge. With
+//! it crosses itself. Ctrl or alt takes paint off, by the brush's own
+//! opacity and with its own soft edge. With
 //! the eyedropper armed, a press takes the colour under the pointer and
 //! nothing is painted until the next press.
 
@@ -139,16 +139,6 @@ fn swatch_colour(colour: [u8; 3]) -> iced::Color {
 }
 
 impl Hani {
-    /// A document painted by filament slot, from before slot painting was
-    /// taken out, laid into colour paint as the colours its slots showed.
-    /// See `hani_core::paint::old_slots`.
-    pub(super) fn lay_old_slots(&mut self) {
-        let filaments = self.filament_colours();
-        if self.doc.lay_slots_into_paint(&filaments) {
-            self.status = format!("{} (its filament paint is now colour paint)", self.status);
-        }
-    }
-
     pub(super) fn painting_changed(&mut self, message: PaintingMessage) {
         match message {
             PaintingMessage::Colour(colour) => {
@@ -313,8 +303,8 @@ impl Hani {
     }
 
     /// Lay one stamp of the stroke in colour. `coat` is the stroke's own
-    /// count of itself, which the slots' brush keeps: its seed, where it
-    /// began and how much is left on a dry brush. `first` is whether this
+    /// count of itself: its seed, where it began and how much is left on a
+    /// dry brush. `first` is whether this
     /// is the first stamp of the stroke.
     pub(super) fn lay_colour(
         &mut self,
@@ -364,17 +354,17 @@ impl Hani {
     /// paint under it is no longer like the paint where it began.
     ///
     /// Called for every pointer event of a drag with the Fill touch
-    /// chosen, as a slot's fill is, so that dragging across several panels
+    /// chosen, so that dragging across several panels
     /// fills each as the pointer reaches it. The drag is one undo entry.
     pub(super) fn pour_colour(&mut self, point: Vec3, direction: BrushDirection) {
-        let lines = self.fill_lines(0);
+        let lines = self.fill_lines();
         let pigment = self.pigment(direction);
         let like = self.painting.fill_like;
         let filled = self.doc.active_volume_mut().fill_colour(point, pigment, like, lines);
         self.say_what_was_filled(filled);
     }
 
-    /// The one setting a fill of colour has that a fill of a slot has not,
+    /// How alike to where it began the paint a fill runs through must be,
     /// added to the fill's block of the panel.
     pub(super) fn fill_likeness<'a>(
         &'a self,
@@ -685,7 +675,6 @@ mod tests {
         assert!(app.unsaved, "a stroke of paint did not mark the document unsaved");
         let stats = app.doc.active_volume().stats();
         assert_eq!(stats.dense_bricks, field_before, "paint changed the field");
-        assert_eq!(stats.colour_bricks, 0, "colour was laid as a filament slot");
         assert!(app.perf.dirty_bricks > 0, "nothing was made again to be drawn");
 
         update(&mut app, Message::Undo);
@@ -710,7 +699,7 @@ mod tests {
         assert_eq!(twice, 192, "a second half coat over the first is {twice}");
     }
 
-    /// Ctrl takes paint off, as it unpaints a slot, and so does the Erase
+    /// Ctrl takes paint off, and so does the Erase
     /// mode with nothing held. Neither leaves another colour behind.
     #[test]
     fn ctrl_and_the_erase_mode_take_paint_off() {
@@ -1120,25 +1109,6 @@ mod tests {
         click(&mut app);
         let green = painted(&app).iter().filter(|rgba| **rgba == [20, 160, 40, 255]).count();
         assert!(green > 100_000, "a fill over anything painted {green} voxels");
-    }
-
-    /// A document painted by filament slot, from before slot painting was
-    /// taken out, comes in with its slots as colour paint in the machine's
-    /// filament colours, and its slots let go.
-    #[test]
-    fn old_slot_paint_comes_in_as_colour() {
-        let mut app = app();
-        let volume = app.doc.active_volume_mut();
-        let (low, high) = volume.world_bounds().expect("a body");
-        let (lo, hi) = volume.voxel_bounds(low, high);
-        volume.edit_colour(lo, hi, |_, _, _, _| 2);
-        app.lay_old_slots();
-        let volume = app.doc.active_volume();
-        assert!(volume.colour().is_empty(), "the slots were kept");
-        let second = app.palette.slots[1].swatch().into_rgba8();
-        let laid = painted(&app);
-        assert!(!laid.is_empty(), "nothing was laid");
-        assert!(laid.iter().all(|rgba| rgba[..3] == second[..3] && rgba[3] == 255));
     }
 
     fn scratch(name: &str) -> std::path::PathBuf {

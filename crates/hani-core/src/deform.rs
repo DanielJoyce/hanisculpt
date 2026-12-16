@@ -351,7 +351,6 @@ impl Volume {
         let source_of = |cell: IVec3| {
             (frame.inverse(cell.as_vec3() * voxel_size) / voxel_size).round().as_ivec3()
         };
-        *out.colour_mut() = self.colour().gathered_through(wanted.clone(), source_of);
         out.carry_layers_from(self, |paint| paint.gathered_through(wanted.clone(), source_of));
         out.mark_everything_dirty();
         Some(out)
@@ -361,6 +360,7 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paint::field::tone;
     use crate::primitive::{PrimitiveKind, build};
     use proptest::prelude::*;
 
@@ -411,7 +411,7 @@ mod tests {
         for z in -1..=1 {
             for y in -1..=1 {
                 for x in -1..=1 {
-                    volume.colour_mut().write(on_top + IVec3::new(x, y, z), 5);
+                    volume.paint_mut().write(on_top + IVec3::new(x, y, z), tone(5));
                 }
             }
         }
@@ -421,7 +421,7 @@ mod tests {
         let (low, high) = volume.surface_bounds().expect("a surface");
         let frame = Frame::new(how, low, high);
         let moved = (frame.forward(on_top.as_vec3() * 0.25) / 0.25).round().as_ivec3();
-        assert_eq!(twisted.colour().at(moved), 5);
+        assert_eq!(twisted.paint().at(moved), tone(5));
     }
 
     /// A bend too slight to see still comes back to where it started.

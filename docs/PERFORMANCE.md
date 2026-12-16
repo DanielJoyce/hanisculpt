@@ -101,6 +101,12 @@ fixture against budgets set on upstream's machine, and exits non-zero over
 budget, which on this machine it does. `cargo bench -p hani-gpu` times the
 sculpt pass on a generated ball.
 
+On 2026-12-15 (issue 190) the budget's Paint rows and its painted fixture
+changed what they time: they laid a filament slot, which nothing in the
+application writes any more, and they lay a coat of colour through
+`PaintStroke` now, as the paint brush does. A Paint row from before that
+date is not comparable with one after it.
+
 ### A paint stamp for a profiler
 
 ```bash

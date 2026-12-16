@@ -190,7 +190,9 @@ fn a_body_added_to_a_new_insert_brush_is_set_down_in_a_new_document() {
     update(&mut app, Message::BodyRenameEdited(body_name.to_string()));
     update(&mut app, Message::BodyRenameSubmitted);
     assert_eq!(app.doc.node(body).map(|node| node.name.as_str()), Some(body_name));
-    app.doc.active_volume_mut().colour_mut().write(glam::IVec3::new(0, 0, 120), 4);
+    let everywhere = glam::IVec3::splat(400);
+    app.doc.active_volume_mut().edit_paint(-everywhere, everywhere, |_, _, _, _| [200, 10, 10, 255]);
+    assert!(!app.doc.active_volume().paint().is_empty(), "the body was not painted");
     send(&mut app, ModelsMessage::BodyAdded);
     let model = match app.inserts.what {
         Some(Insert::Model(model)) => model,
@@ -206,7 +208,7 @@ fn a_body_added_to_a_new_insert_brush_is_set_down_in_a_new_document() {
     assert_eq!(item.extension, models::HANI);
     let ready = models::ready(model, Fineness::Preview).expect("made ready");
     assert!(same_field(&ready.volume, app.doc.active_volume()), "the field was not kept exactly");
-    assert!(ready.volume.colour().is_empty(), "the paint was kept");
+    assert!(ready.volume.paint().is_empty(), "the paint was kept");
 
     // A new document: the model goes on being there to set down, and is
     // set down there, placed and then baked in.
@@ -223,9 +225,9 @@ fn a_body_added_to_a_new_insert_brush_is_set_down_in_a_new_document() {
     take(&mut app, "Draw");
     take(&mut app, name);
     assert_eq!(app.inserts.what, Some(Insert::Model(model)));
-    let painted = app.doc.active_volume().colour().is_empty();
+    let painted = app.doc.active_volume().paint().is_empty();
     drag(&mut app, MIDDLE, MIDDLE + Vec2::new(30.0, 0.0));
-    assert_eq!(app.doc.active_volume().colour().is_empty(), painted, "paint came with it");
+    assert_eq!(app.doc.active_volume().paint().is_empty(), painted, "paint came with it");
     // The exemplar is the bytes that were kept, whatever was made of it.
     let located = library::library().locate(library::Kind::Shape, model).expect("there");
     assert_eq!(Hash::of(&located.at.bytes().expect("bytes")), item.hash);

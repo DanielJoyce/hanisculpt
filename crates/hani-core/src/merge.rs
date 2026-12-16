@@ -38,16 +38,16 @@
 //! voxel on each side, which is precisely the 26 neighbours. Mark only what was
 //! written and there is a crack along the join that no slicer will accept.
 //!
-//! # Whose filament slot survives
+//! # Whose paint survives
 //!
 //! **The incoming body's, wherever it is painted AND has material in band;
 //! the target's everywhere else.** An earlier draft of this header planned the
-//! argmin -- the slot of whichever distance won the `min` -- and that is not
-//! what landed, for a reason the argmin cannot see: a slot is written only in
+//! argmin -- the paint of whichever distance won the `min` -- and that is not
+//! what landed, for a reason the argmin cannot see: paint is written only in
 //! the band and can be left behind outside it, so "the incoming body is
-//! painted here" has to be checked against the incoming FIELD, not the colour
-//! map alone. `ColourField::union_from` takes that predicate from
-//! [`Volume::union_colour_from`]. Where both bodies are painted in band the
+//! painted here" has to be checked against the incoming FIELD, not the paint
+//! alone. `PaintField::union_from` takes that predicate from
+//! `Volume::union_paint_from`. Where both bodies are painted in band the
 //! incoming one wins, because its material is what the merge is adding.
 //! Neither rule can unpaint anything. The bricks it overwrites go into the
 //! open stroke's recorder, so undoing a merge puts the target's own paint
@@ -57,7 +57,7 @@
 //! argmin's mask.** Protection is a veto and vetoes union; a rule that let the
 //! incoming body win would let an unmasked source strip protection along the
 //! exact seam the merge just created. That half is live -- see the end of
-//! [`Volume::union_from`] -- and unlike the field and colour halves it is not
+//! [`Volume::union_from`] -- and unlike the field and paint halves it is not
 //! in the undo entry yet. `StrokeEdit` gained a mask list in increment 21, so
 //! the shape now exists; what is missing is `union_max_from` handing back the
 //! bricks it overwrote. Revisit when a merge's undo is next touched.
@@ -75,16 +75,16 @@ use crate::volume::Volume;
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Fold {
     /// The target already wins every voxel. Nothing is recorded and nothing is
-    /// written, which is also why a tie belongs here: the target's value, and
-    /// with it the target's filament slot, stays exactly as it was.
+    /// written, which is also why a tie belongs here: the target's value
+    /// stays exactly as it was.
     Keeps,
     /// The source wins every voxel and holds one value everywhere, so the brick
     /// becomes that tile whatever the target held. The whole brick is the
-    /// source's, slot included.
+    /// source's.
     Tile(f32),
     /// The target holds nothing here, so the union IS the source's brick and it
     /// is adopted whole. Ties can only happen at `OUTSIDE`, where there is no
-    /// surface and so no slot to lose.
+    /// surface to lose.
     Adopts,
     /// Both carry detail. The `min` has to be taken voxel by voxel, and the
     /// argmin with it.
@@ -115,7 +115,7 @@ fn fold(target: Option<&Brick>, source: Option<&Brick>) -> Fold {
     match target {
         None => Fold::Adopts,
         // Solid interior. `min(INSIDE, anything in band)` is `INSIDE`, so the
-        // target wins or ties every voxel and keeps its own slot. This is the
+        // target wins or ties every voxel and keeps its own value. This is the
         // "merging into solid interior is free" case: one compare per brick.
         Some(Brick::Uniform(held)) if *held <= INSIDE => Fold::Keeps,
         Some(Brick::Uniform(held)) => match source {
@@ -147,13 +147,11 @@ fn fold(target: Option<&Brick>, source: Option<&Brick>) -> Fold {
 /// uniform mid-band values is surface adjacent and about to be written again, so
 /// releasing its allocation only buys re-allocating it.
 ///
-/// # The strict `<` is the filament-slot rule
+/// # The strict `<` is the tie rule
 ///
 /// The source has to BEAT the target to win, so a tie leaves the target's value
-/// -- and, when colour lands, the target's slot -- exactly where it was. That
-/// branch is the argmin, and it is the one place a slot write goes. Written this
-/// way rather than as `f32::min`, which computes the same number and erases
-/// which side produced it.
+/// exactly where it was. Written this way rather than as `f32::min`, which
+/// computes the same number and erases which side produced it.
 fn lower_in_place(
     data: &mut [f32; BRICK_VOXELS],
     incoming: impl Iterator<Item = f32>,
@@ -275,9 +273,8 @@ impl Volume {
         // that a reader would otherwise assume was covered.
         let mask = other.mask();
         self.mask_mut().union_max_from(mask, other.brick_coords());
-        // And the paint: the incoming body's material brings its own slot,
+        // And the paint: the incoming body's material brings its own paint,
         // where it really has material. Recorded, unlike the mask above.
-        self.union_colour_from(other);
         self.union_paint_from(other);
 
         written
@@ -479,6 +476,7 @@ mod tests {
     use glam::{IVec3, Vec3};
 
     use super::*;
+    use crate::paint::field::tone;
     use crate::brick::{BRICK_DIM, BrickCoord};
     use crate::undo::History;
     use crate::undo::prior_bytes;
@@ -615,10 +613,8 @@ mod tests {
         );
     }
 
-    /// The tie rule, at the only place it is observable before colour exists: a
-    /// source that merely equals the target does not beat it, so the brick is
-    /// not recorded, not written, and not promoted. When a filament slot rides
-    /// along, this is the case where the target keeps its own.
+    /// The tie rule: a source that merely equals the target does not beat
+    /// it, so the brick is not recorded, not written, and not promoted.
     #[test]
     fn a_source_that_ties_the_target_everywhere_changes_nothing() {
         let coord = BrickCoord::new(0, 0, 0);
@@ -741,11 +737,11 @@ mod tests {
     /// The incoming body's paint arrives where it has material, the target's
     /// own paint stands where it has none, and the stroke that brackets the
     /// merge puts the target's paint back on undo -- the entry is APPLIED
-    /// here, because a first version that discarded it passed with the colour
+    /// here, because a first version that discarded it passed with the paint
     /// union unrecorded and undo destroying paint.
     #[test]
     fn a_merged_body_brings_its_paint_leaves_ours_and_undoes_cleanly() {
-        use crate::colour::UNPAINTED;
+        use crate::paint::field::BARE;
 
         let coord = BrickCoord::new(0, 0, 0);
         let mut into = Volume::new(VOXEL);
@@ -753,33 +749,33 @@ mod tests {
         let ours = coord.origin() + IVec3::new(1, 1, 1);
         let shared = coord.origin() + IVec3::new(3, 3, 3);
         let theirs = coord.origin() + IVec3::new(5, 5, 5);
-        into.colour_mut().write(ours, 1);
-        into.colour_mut().write(shared, 1);
+        into.paint_mut().write(ours, tone(1));
+        into.paint_mut().write(shared, tone(1));
 
         let mut from = Volume::new(VOXEL);
-        // In band throughout, so every incoming slot is admitted.
+        // In band throughout, so all the incoming paint is admitted.
         from.insert_brick(coord, Brick::Uniform(-0.5));
-        from.colour_mut().write(theirs, 3);
-        from.colour_mut().write(shared, 3);
+        from.paint_mut().write(theirs, tone(3));
+        from.paint_mut().write(shared, tone(3));
 
         into.begin_stroke();
         into.union_from(&from);
         let edit = into.end_stroke().expect("a merge that changed the field recorded nothing");
 
-        assert_eq!(into.colour().at(theirs), 3, "the incoming body's paint did not arrive");
-        assert_eq!(into.colour().at(shared), 3, "where both are painted the incoming one wins");
-        assert_eq!(into.colour().at(ours), 1, "the incoming body's unpainted voxel erased ours");
-        assert_eq!(into.colour().at(coord.origin()), UNPAINTED);
-        assert!(edit.colour_len() > 0, "the merge recorded no colour brick");
+        assert_eq!(into.paint().at(theirs), tone(3), "the incoming body's paint did not arrive");
+        assert_eq!(into.paint().at(shared), tone(3), "where both are painted the incoming one wins");
+        assert_eq!(into.paint().at(ours), tone(1), "the incoming body's unpainted voxel erased ours");
+        assert_eq!(into.paint().at(coord.origin()), BARE);
+        assert!(edit.paint_len() > 0, "the merge recorded no paint brick");
 
         let redo = into.apply_edit(edit);
-        assert_eq!(into.colour().at(shared), 1, "undo did not put the target's own paint back");
-        assert_eq!(into.colour().at(theirs), UNPAINTED, "undo left the incoming paint behind");
+        assert_eq!(into.paint().at(shared), tone(1), "undo did not put the target's own paint back");
+        assert_eq!(into.paint().at(theirs), BARE, "undo left the incoming paint behind");
         into.apply_edit(redo);
-        assert_eq!(into.colour().at(shared), 3, "redo did not re-merge the paint");
+        assert_eq!(into.paint().at(shared), tone(3), "redo did not re-merge the paint");
     }
 
-    /// A slot the incoming body left behind outside its band -- carved away
+    /// Paint the incoming body left behind outside its band -- carved away
     /// under it, or dragged out from under it -- is not material and must not
     /// arrive.
     #[test]
@@ -788,18 +784,18 @@ mod tests {
         let mut into = Volume::new(VOXEL);
         into.insert_brick(coord, Brick::Uniform(0.5));
         let cell = coord.origin() + IVec3::new(2, 2, 2);
-        into.colour_mut().write(cell, 1);
+        into.paint_mut().write(cell, tone(1));
 
         let mut from = Volume::new(VOXEL);
         // Solid throughout: saturated, so nothing in this brick is in band.
         from.insert_brick(coord, Brick::Uniform(INSIDE));
-        from.colour_mut().write(cell, 3);
+        from.paint_mut().write(cell, tone(3));
 
         into.begin_stroke();
         into.union_from(&from);
         let edit = into.end_stroke().expect("the field changed");
-        assert_eq!(into.colour().at(cell), 1, "a stale incoming slot overwrote fresh paint");
-        assert_eq!(edit.colour_len(), 0, "nothing changed, so nothing should be recorded");
+        assert_eq!(into.paint().at(cell), tone(1), "stale incoming paint overwrote fresh paint");
+        assert_eq!(edit.paint_len(), 0, "nothing changed, so nothing should be recorded");
     }
 
     #[test]

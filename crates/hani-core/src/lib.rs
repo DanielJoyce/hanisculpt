@@ -28,7 +28,6 @@ pub mod brush;
 pub mod calibrate;
 pub mod cavity;
 pub mod clip;
-pub mod colour;
 // Boolean groups. See `combine.rs`.
 pub mod combine;
 // A boolean result drawn in its rows' paint. See `result_paint.rs`.

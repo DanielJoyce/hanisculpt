@@ -3,9 +3,8 @@
 //! Paint in a project file: one optional section at the file's tail.
 //!
 //! The paint of every body ([`super::field`]), written after everything
-//! the container already holds, behind a tag of its own, as the paint
-//! table is and for the reason `project.rs` gives for that: a document
-//! with no paint is written byte for byte as it always was, a reader from
+//! the container already holds, behind a tag of its own, for the reason
+//! `project.rs` gives for its optional tails: a document with no paint is written byte for byte as it always was, a reader from
 //! before paint stops where it always stopped and opens the sculpt, and a
 //! file from before paint has nothing here to find.
 //!
@@ -47,8 +46,8 @@ use glam::IVec3;
 use super::field::{BARE, PaintBrick, PaintField, Rgba, stored};
 use crate::brick::{BRICK_VOXELS, BrickCoord};
 
-/// What marks the section, after the paint table's own tail if there is
-/// one. The digit is the layout's version: a different layout is a
+/// What marks the section. An older file's paint table, if it has one,
+/// comes before it and is read past. The digit is the layout's version: a different layout is a
 /// different tag, which an older reader skips.
 pub(crate) const TAG: &[u8; 8] = b"BRKRGBA1";
 
@@ -460,8 +459,7 @@ mod tests {
     }
 
     /// A painted document saved and opened has its paint, body for body.
-    /// One with no paint is the file it always was, to the byte. And with
-    /// a paint table as well, both tails come back.
+    /// One with no paint is the file it always was, to the byte.
     #[test]
     fn a_documents_paint_is_saved_with_it_and_costs_one_without_it_nothing() {
         use crate::body::Document;
@@ -536,18 +534,6 @@ mod tests {
         assert!(!back.volume(ids[0]).expect("first").paint().is_empty());
         assert!(back.volume(ids[1]).expect("second").paint().is_empty());
         assert!(doc.volume(second).expect("second").paint().is_empty());
-
-        // With a paint table too: its tail first, then this one, and both
-        // read.
-        let mut table = crate::paint::PaintTable::default();
-        table.add(crate::paint::Paint::flat("bone", [222, 208, 170]));
-        let state = ProjectState { paints: table.clone(), ..ProjectState::default() };
-        let both = saved(&doc, &state);
-        assert!(ends_with_paint(&both, section.len()));
-        let (back, state_back) = read(&mut &both[..]).expect("a file just written");
-        assert_eq!(state_back.paints, table);
-        let first_back = back.nodes()[0].id;
-        same(back.volume(first_back).expect("first"), doc.volume(first).expect("first"));
     }
 
     /// A damaged paint tail costs the paint and never the sculpt: cut

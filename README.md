@@ -672,9 +672,7 @@ true of it too, and what it adds is this.
   paint's flakes are drawn, from 0.05 mm (a fine grain) to 1 mm (a coarse
   glitter); 0.2 mm unless set.
 - **Filaments.** Painting by filament slot is gone: paint is colour, and
-  a 3MF prints each part in the loaded filament nearest its colour. A
-  document painted by slot opens with its slots laid into colour paint, in
-  the colours they showed.
+  a 3MF prints each part in the loaded filament nearest its colour.
 - **A palette of brushes.** Each button shows a picture of a stroke of
   its brush, made by the brush itself. Thirty-six come with it: Draw,
   Clay, Inflate, Smooth and Flatten, and *Pinch*, *Widen*, *Deflate*,

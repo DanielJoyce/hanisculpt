@@ -16,12 +16,13 @@
 //! PPM for a human to look at.
 
 use glam::{IVec3, Vec3};
+use hani_core::paint::stroke::{Lay, PaintStroke, Pigment};
 use hani_core::{
     BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, INSIDE, MeshScratch,
     NARROW_BAND, OUTSIDE, Pattern, PatternKind, Stamp, Volume,
 };
 use hani_gpu::{
-    Frustum, NodeId, OverlayBatch, PALETTE_SLOTS, PixelRect, SculptRenderer, SlotKey,
+    Frustum, NodeId, OverlayBatch, PixelRect, SculptRenderer, SlotKey,
     THE_ONLY_BODY, THUMBNAIL_BACKGROUND, THUMBNAIL_SIZE, Uniforms, background_texel,
 };
 
@@ -458,18 +459,8 @@ fn uniforms(distance: f32) -> Uniforms {
         ghost_keep: [0.0; 4],
         ghost: [0.0; 4],
         sparkle: Uniforms::default().sparkle,
-        palette: red_palette(),
-        paints: hani_gpu::PaintBlock::default(),
         lights: hani_gpu::LightBlock::default(),
     }
-}
-
-/// Slot 1 is a pure red, which the clay's warm grey never reaches; every
-/// other slot is the default's unknown-filament magenta.
-fn red_palette() -> [[f32; 4]; PALETTE_SLOTS] {
-    let mut palette = Uniforms::default().palette;
-    palette[1] = [1.0, 0.0, 0.0, 1.0];
-    palette
 }
 
 /// How warm a pixel is: red minus blue, in sRGB levels. The paint test's
@@ -483,78 +474,26 @@ fn warmth(pixels: &[u8]) -> Vec<i32> {
         .collect()
 }
 
-/// Paint every in-band voxel of the model slot 1, or only the half of it at x
-/// below zero. The half is the one turned AWAY from the camera, exactly as
-/// `protect` arranges, so the boundary is on screen.
+/// Paint every in-band voxel of the model a full coat of pure red, or only
+/// the half of it at x below zero. The half is the one turned AWAY from the
+/// camera, exactly as `protect` arranges, so the boundary is on screen.
 fn paint(volume: &mut Volume, half: bool) {
     let reach = (MODEL_RADIUS / VOXEL_SIZE) as i32 + 4;
     let high = IVec3::new(if half { 0 } else { reach }, reach, reach);
-    volume.edit_colour(IVec3::splat(-reach), high, |_, _, _, _| 1);
+    volume.edit_paint(IVec3::splat(-reach), high, |_, _, _, _| [255, 0, 0, 255]);
 }
 
-/// The thumbnail pass draws paint through the palette the VIEWPORT was last
-/// given, and draws it whether or not the viewport is showing paint: paint is
-/// what a body is, the toggle is how the viewport shows it. Nothing else
-/// exercises `SculptRenderer::palette`, the relay between the two passes.
-#[test]
-fn a_thumbnail_shows_the_paint_in_the_viewports_palette_whatever_the_toggle_says() {
-    const CELL: u32 = 2;
-    const BODY: NodeId = NodeId(1);
-    let Some(harness) = Harness::in_format(TARGET_FORMAT) else {
-        eprintln!("no usable wgpu adapter, skipping the thumbnail paint test");
-        return;
-    };
-    let distance = MODEL_RADIUS * 3.0;
-    let mut renderer = SculptRenderer::new(&harness.device, &harness.queue, TARGET_FORMAT);
-    renderer.resize(&harness.device, WIDTH, HEIGHT);
-
-    let mut sphere = Volume::new(VOXEL_SIZE);
-    sphere.seed_sphere(Vec3::ZERO, MODEL_RADIUS);
-    let bounds = sphere.world_bounds().expect("a seeded sphere has bricks");
-    upload_body(&mut renderer, &harness.device, &harness.queue, &mut sphere, BODY);
-    renderer.write_uniforms(&harness.queue, &uniforms(distance));
-    renderer.render_thumbnail(&harness.device, &harness.queue, CELL, BODY, bounds);
-    let bare = harness.cell(&renderer, CELL);
-    let bare_warmest = warmth(&bare).into_iter().max().expect("a cell has texels");
-
-    paint(&mut sphere, false);
-    upload_dirty_as(&mut renderer, &harness.device, &harness.queue, &mut sphere, BODY);
-    // The viewport has paint HIDDEN; the thumbnail must show it regardless,
-    // in the red the viewport's palette names for slot 1.
-    renderer.write_uniforms(&harness.queue, &Uniforms { paint_shown: 0, ..uniforms(distance) });
-    renderer.render_thumbnail(&harness.device, &harness.queue, CELL, BODY, bounds);
-    let painted = harness.cell(&renderer, CELL);
-    let red = warmth(&painted).into_iter().filter(|w| *w > bare_warmest).count();
-    let total = (THUMBNAIL_SIZE * THUMBNAIL_SIZE) as usize;
-    assert!(
-        red * 8 > total,
-        "only {red} of {total} thumbnail texels are warmer than the bare cell's warmest \
-         ({bare_warmest}); the thumbnail pass is not drawing the paint"
-    );
-
-    // And through the palette, not a colour of its own: hand the viewport a
-    // palette with slot 1 blue and the same cell turns cool.
-    let mut blue = uniforms(distance);
-    blue.palette[1] = [0.0, 0.0, 1.0, 1.0];
-    renderer.write_uniforms(&harness.queue, &blue);
-    renderer.render_thumbnail(&harness.device, &harness.queue, CELL, BODY, bounds);
-    let recoloured = harness.cell(&renderer, CELL);
-    let cool = chroma(&recoloured).into_iter().filter(|c| *c > 40).count();
-    assert!(cool * 8 > total, "the thumbnail did not follow the viewport's palette ({cool} cool)");
-}
-
-/// A painted body is drawn in its filament's colour where it is painted, keeps
+/// A painted body is drawn in its paint's colour where it is painted, keeps
 /// its shape, and is bare clay where it is not.
 ///
 /// The mask tint test's shape, measured the other way round the colour wheel:
-/// slot 1 is pure red, the clay's warm grey never gets past a rim of +28
+/// the paint is pure red, the clay's warm grey never gets past a rim of +28
 /// levels of red over blue, so "warmer than anything the bare body reaches"
-/// is the claim. The unpainted half must not change by a byte, which is the
-/// GPU-side leak this exists to catch -- a `@location` slip, an interpolated
-/// slot, a stride mistake in the attribute buffer -- none of which the core
-/// tests can see.
+/// is the claim. Most of the unpainted half must not change by a byte, which
+/// is the GPU-side leak this exists to catch -- a `@location` slip, a stride
+/// mistake in the attribute buffer -- none of which the core tests can see.
 #[test]
-fn a_painted_body_is_drawn_in_its_filament_where_it_is_painted_and_nowhere_else() {
+fn a_painted_body_is_drawn_in_its_paint_where_it_is_painted_and_nowhere_else() {
     let Some(harness) = Harness::new() else {
         eprintln!("no usable wgpu adapter, skipping the paint render test");
         return;
@@ -620,13 +559,11 @@ fn a_painted_body_is_drawn_in_its_filament_where_it_is_painted_and_nowhere_else(
 
     // The toggle, and nothing but the toggle: one uniform write, no upload.
     //
-    // Within rounding rather than pixel-identical, unlike the mask's toggle
-    // test: painting CUTS the boundary triangles, so the same surface is
-    // rasterised as different triangles whose barycentric interpolation
-    // differs in the last float bits, and an 8-bit channel near a rounding
-    // boundary can move by one. The shape has to be identical, and no channel
-    // may move by more than a couple of levels; a Windows adapter caught a
-    // real level of shading here that the Linux one rounded away.
+    // Within rounding rather than pixel-identical, as it was when a painted
+    // filament slot cut the boundary triangles: the shape has to be
+    // identical, and no channel may move by more than a couple of levels; a
+    // Windows adapter caught a real level of shading here that the Linux one
+    // rounded away.
     let slots = renderer.stats();
     renderer.write_uniforms(&harness.queue, &Uniforms { paint_shown: 0, ..uniforms(distance) });
     let hidden = harness.frame(&renderer);
@@ -831,6 +768,11 @@ fn every_brush_leaves_a_visible_mark() {
         let before = harness.frame(&renderer);
 
         let brush = Brush { kind, radius: 10.0, strength: 0.7, ..Brush::default() };
+        // Paint has no field path; its mark is a coat of colour, laid as the
+        // application lays it. See `BrushKind::Paint`.
+        let mut coat = PaintStroke::new();
+        coat.begin();
+        let red = Lay::loaded(Pigment { colour: [220, 20, 20], ..Pigment::default() });
         for step in -3..=3 {
             let at = front + Vec3::new(0.0, step as f32 * 3.0, 0.0);
             let normal = volume.gradient_world(at);
@@ -838,10 +780,8 @@ fn every_brush_leaves_a_visible_mark() {
                 // The drag that move follows. Every other brush ignores it
                 // unless it is running a comb pattern, and none is here.
                 let stamp = Stamp::new(at, normal, BrushDirection::Add).with_tangent(Vec3::Y);
-                // Paint has no field path; its mark is the slot, drawn through
-                // the palette `uniforms` sets up. See `BrushKind::Paint`.
                 if kind == BrushKind::Paint {
-                    brush.apply_paint(&mut volume, &stamp, 1, &mut brush_scratch);
+                    coat.stamp(&mut volume, &brush, &stamp, &red);
                 } else {
                     brush.apply(&mut volume, &stamp, &mut brush_scratch);
                 }
@@ -2640,319 +2580,6 @@ fn creases_are_drawn_darker_and_edges_lighter_and_flats_are_left_alone() {
     );
 }
 
-/// How saturated each pixel is, in thousandths: `1 - min / max` of its three
-/// channels. A light multiplies all three alike, so this is nearly the same
-/// for one colour in the light and in the shade, which luma is not; and a
-/// wash of pigment raises it where the wash is thick, which a wash of grey
-/// does not.
-fn saturation(pixels: &[u8]) -> Vec<i32> {
-    pixels
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|p| {
-            let high = i32::from(p[0].max(p[1]).max(p[2]));
-            let low = i32::from(p[0].min(p[1]).min(p[2]));
-            if high == 0 { 0 } else { 1000 * (high - low) / high }
-        })
-        .collect()
-}
-
-/// A paint is drawn as its recipe says, on the real mesh, by the real shader.
-///
-/// `the_shader_shades_a_paint_the_way_the_engine_does` holds the shader's
-/// arithmetic to the engine's line by line. This is the half that cannot be
-/// read off the source: that the table reaches the right binding, that slot
-/// `n` reads row `n` of it, that the crease signal the wash reads is the one
-/// in the mesh with its sign the right way up, and that a plain paint is
-/// exactly a filament of the same colour.
-#[test]
-fn a_paint_is_drawn_with_its_wash_in_the_creases_and_its_highlight_on_the_edges() {
-    use hani_core::paint::{Highlight, Paint, PaintTable, Wash, linear};
-    use hani_gpu::PaintBlock;
-
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the paint recipe test");
-        return;
-    };
-
-    let distance = MODEL_RADIUS * 3.0;
-    let mut renderer = SculptRenderer::new(&harness.device, &harness.queue, TARGET_FORMAT);
-    renderer.resize(&harness.device, WIDTH, HEIGHT);
-
-    let mut volume = slotted_cube();
-    paint(&mut volume, false);
-    let measured =
-        upload_all_with_cavity(&mut renderer, &harness.device, &harness.queue, &mut volume);
-    assert!(measured > 1000, "the fixture measured cavity at only {measured} vertices");
-
-    // Creases are NOT shown, and the gain is on: what the application
-    // publishes for a painted document with the crease view switched off.
-    let pale = [232, 226, 214];
-    let table = |paint: Paint| {
-        let mut table = PaintTable::default();
-        table.add(paint).expect("an empty table took no paint");
-        PaintBlock::from(&table)
-    };
-    let with = |paints: PaintBlock, palette: [[f32; 4]; PALETTE_SLOTS]| Uniforms {
-        cavity: [0.0, 1.0, 0.0, 0.0],
-        ghost_plane: [0.0; 4],
-        ghost_keep: [0.0; 4],
-        ghost: [0.0; 4],
-        paints,
-        palette,
-        ..uniforms(distance)
-    };
-    let mut frame = |uniforms: Uniforms| {
-        renderer.write_uniforms(&harness.queue, &uniforms);
-        harness.frame(&renderer)
-    };
-
-    // 1. A plain paint is a filament of its colour, to the byte.
-    let mut as_filament = red_palette();
-    let base = linear(pale);
-    as_filament[1] = [base[0], base[1], base[2], 1.0];
-    let filament = frame(with(PaintBlock::default(), as_filament));
-    let plain = frame(with(table(Paint::flat("plain", pale)), red_palette()));
-    assert_eq!(
-        plain, filament,
-        "a paint with no wash and no highlight is not drawn as a filament of the same colour"
-    );
-    // The control for that: the palette under a paint is not what is drawn,
-    // so the two frames agreeing was the paint's doing.
-    let filament_red = frame(with(PaintBlock::default(), red_palette()));
-    assert_ne!(
-        filament_red, plain,
-        "the paint table changed nothing: slot 1 is still the palette's"
-    );
-
-    // 2. Slot 1 reads row 1 and no other: a table whose only paint is slot 2
-    // leaves a body painted slot 1 on its filament.
-    let mut second = PaintTable::default();
-    second.add(Paint::flat("first", pale)).unwrap();
-    second.add(Paint::flat("second", [10, 200, 30])).unwrap();
-    let both = frame(with(PaintBlock::from(&second), red_palette()));
-    assert_eq!(both, plain, "slot 1 was drawn with another slot's paint");
-
-    let drawn = mask(&plain);
-    let half = MODEL_RADIUS * 0.6;
-    // The mean of a measure over the drawn pixels within three of a point
-    // projected to the screen.
-    let near = |values: &[i32], point: Vec3| -> i32 {
-        let clip = view_projection(distance) * point.extend(1.0);
-        let ndc = clip.truncate() / clip.w;
-        let px = ((ndc.x * 0.5 + 0.5) * WIDTH as f32).round() as i32;
-        let py = ((0.5 - ndc.y * 0.5) * HEIGHT as f32).round() as i32;
-        let (mut sum, mut count) = (0, 0);
-        for dy in -3..=3 {
-            for dx in -3..=3 {
-                let (x, y) = (px + dx, py + dy);
-                if x < 0 || y < 0 || x >= WIDTH as i32 || y >= HEIGHT as i32 {
-                    continue;
-                }
-                let index = (y * WIDTH as i32 + x) as usize;
-                if drawn[index] {
-                    sum += values[index];
-                    count += 1;
-                }
-            }
-        }
-        assert!(count > 8, "only {count} drawn pixels near {point}");
-        sum / count
-    };
-    // The same three places the crease test reads: the slot's inside corner,
-    // the cube's edge between the two faces the camera sees, and the middle
-    // of the big flat beside the slot.
-    let crease = Vec3::new(-3.0, 0.0, half - 5.0);
-    let edge = Vec3::new(half, 0.0, half);
-    let flat = Vec3::new(-half * 0.55, 0.0, half);
-
-    // 3. A shade: a dark film in the recesses and nowhere else. No stain and
-    // no run-off, so the flat and the edge must not move at all.
-    let shade = Wash { colour: [70, 30, 20], stain: 0.0, flow: 2.0, edge: 0.0 };
-    let shaded =
-        frame(with(table(Paint { wash: shade, ..Paint::flat("shaded", pale) }), red_palette()));
-    dump("paint-plain", &plain);
-    dump("paint-shade", &shaded);
-    // Not "the same silhouette": `mask` is a brightness threshold, and a
-    // shade is allowed to take a crease below it. Nothing may appear, though.
-    assert!(
-        mask(&shaded).iter().zip(&drawn).all(|(now, was)| *was || !*now),
-        "a wash drew something where there was no body"
-    );
-    let (was, now) = (luma(&plain), luma(&shaded));
-    assert!(
-        near(&now, crease) < near(&was, crease) - 10,
-        "a shade did not darken the crease: {} against {}",
-        near(&now, crease),
-        near(&was, crease)
-    );
-    assert_eq!(near(&now, flat), near(&was, flat), "a wash with no stain tinted the flat");
-    assert_eq!(near(&now, edge), near(&was, edge), "a wash with no run-off changed the edge");
-
-    // 4. A contrast paint: one pigment, thick in the crease, thinner on the
-    // flat, nearly gone on the edge. Saturation orders the three, which is
-    // the thing a film of pigment does and a darkening by grey cannot.
-    let contrast = Wash::contrast([190, 32, 36]);
-    let coated = frame(with(
-        table(Paint { wash: contrast, ..Paint::flat("contrast", pale) }),
-        red_palette(),
-    ));
-    dump("paint-contrast", &coated);
-    let rich = saturation(&coated);
-    let (in_crease, on_flat, on_edge) = (near(&rich, crease), near(&rich, flat), near(&rich, edge));
-    assert!(
-        in_crease > on_flat + 30 && on_flat > on_edge + 100,
-        "a contrast paint's saturation is {in_crease} in the crease, {on_flat} on the flat and \
-         {on_edge} on the edge, in thousandths; it must fall in that order"
-    );
-    let bare = saturation(&plain);
-    assert!(
-        on_flat > near(&bare, flat) + 200,
-        "a contrast paint did not tint the flat: {on_flat} against {}",
-        near(&bare, flat)
-    );
-
-    // 5. A highlight: a light colour on the edges and nowhere else. Blue, so
-    // that it is told from the pale base by more than brightness.
-    let light = Highlight { colour: [40, 90, 255], amount: 1.0, start: 0.2 };
-    let lit =
-        frame(with(table(Paint { highlight: light, ..Paint::flat("edged", pale) }), red_palette()));
-    dump("paint-highlight", &lit);
-    let (cool_before, cool_after) = (warmth(&plain), warmth(&lit));
-    assert!(
-        near(&cool_after, edge) < near(&cool_before, edge) - 30,
-        "a blue highlight did not reach the edge: warmth {} against {}",
-        near(&cool_after, edge),
-        near(&cool_before, edge)
-    );
-    assert_eq!(near(&cool_after, flat), near(&cool_before, flat), "a highlight landed on the flat");
-    assert_eq!(
-        near(&cool_after, crease),
-        near(&cool_before, crease),
-        "a highlight landed in the crease"
-    );
-
-    // 6. Flat: the paint's own colour with no light on it. A plain paint
-    // drawn flat is one colour over the whole body, the colour the engine
-    // says it is, where the lit frame of the same paint is hundreds.
-    let flat_frame = frame(Uniforms {
-        paint_shown: 2,
-        ..with(table(Paint::flat("plain", pale)), red_palette())
-    });
-    dump("paint-flat", &flat_frame);
-    let levels = |pixels: &[u8]| -> std::collections::BTreeSet<[u8; 3]> {
-        pixels
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(&drawn)
-            .filter(|(_, drawn)| **drawn)
-            .map(|(pixel, _)| [pixel[0], pixel[1], pixel[2]])
-            .collect()
-    };
-    let flat_levels = levels(&flat_frame);
-    assert_eq!(
-        flat_levels.into_iter().collect::<Vec<_>>(),
-        [pale],
-        "a plain paint drawn flat is not one colour, or not its own"
-    );
-    assert!(levels(&plain).len() > 50, "the lit control is flat too");
-    // And a wash still shows, which is what the view is for: the crease is
-    // darker than the flat with no light anywhere in the picture.
-    let flat_shade = frame(Uniforms {
-        paint_shown: 2,
-        ..with(table(Paint { wash: shade, ..Paint::flat("shaded", pale) }), red_palette())
-    });
-    let flat_luma = luma(&flat_shade);
-    assert!(
-        near(&flat_luma, crease) < near(&flat_luma, flat) - 10,
-        "a wash does not show in the flat view"
-    );
-
-    // 7. And a paint is paint: with paint hidden the body is clay, whatever
-    // the table says.
-    let hidden = frame(Uniforms {
-        paint_shown: 0,
-        ..with(table(Paint { wash: contrast, ..Paint::flat("contrast", pale) }), red_palette())
-    });
-    let clay = frame(Uniforms { paint_shown: 0, ..with(PaintBlock::default(), red_palette()) });
-    assert_eq!(hidden, clay, "paints were drawn with paint switched off");
-}
-
-/// A thumbnail draws a paint as the viewport does: from the table the
-/// viewport was last given, with the wash pooling at the viewport's gain.
-///
-/// The twin of the palette relay test above, for the two things this adds to
-/// that relay, `SculptRenderer::paints` and `SculptRenderer::crease_gain`.
-/// Nothing else reads either, so without this a thumbnail of a washed body
-/// could go on showing a plain one and no test would say.
-#[test]
-fn a_thumbnail_shows_a_paint_with_its_wash_at_the_viewports_gain() {
-    use hani_core::paint::{Paint, PaintTable, Wash, linear};
-    use hani_gpu::PaintBlock;
-
-    const CELL: u32 = 1;
-    let Some(harness) = Harness::in_format(TARGET_FORMAT) else {
-        eprintln!("no usable wgpu adapter, skipping the thumbnail paint recipe test");
-        return;
-    };
-    let distance = MODEL_RADIUS * 3.0;
-    let mut renderer = SculptRenderer::new(&harness.device, &harness.queue, TARGET_FORMAT);
-    renderer.resize(&harness.device, WIDTH, HEIGHT);
-
-    let mut volume = slotted_cube();
-    paint(&mut volume, false);
-    let bounds = volume.world_bounds().expect("the fixture has bricks");
-    upload_all_with_cavity(&mut renderer, &harness.device, &harness.queue, &mut volume);
-
-    let pale = [232, 226, 214];
-    let base = linear(pale);
-    let mut palette = red_palette();
-    palette[1] = [base[0], base[1], base[2], 1.0];
-    // No stain and no run-off: with no gain there is no film anywhere, and
-    // the paint is its base coat.
-    let wash = Wash { colour: [70, 30, 20], stain: 0.0, flow: 3.0, edge: 0.0 };
-    let mut table = PaintTable::default();
-    table.add(Paint { wash, ..Paint::flat("shaded", pale) }).unwrap();
-    let paints = PaintBlock::from(&table);
-
-    let mut cell = |paints: PaintBlock, gain: f32| {
-        // The viewport's own strength stays at zero throughout: creases are
-        // not shown, and a thumbnail does not show them either.
-        let uniforms =
-            Uniforms { cavity: [0.0, gain, 0.0, 0.0], paints, palette, ..uniforms(distance) };
-        renderer.write_uniforms(&harness.queue, &uniforms);
-        renderer.render_thumbnail(&harness.device, &harness.queue, CELL, THE_ONLY_BODY, bounds);
-        harness.cell(&renderer, CELL)
-    };
-
-    let filament = cell(PaintBlock::default(), 1.0);
-    let no_gain = cell(paints, 0.0);
-    assert_eq!(
-        no_gain, filament,
-        "a wash with no stain, at no gain, is not its base coat in the thumbnail"
-    );
-    let washed = cell(paints, 1.0);
-    assert_ne!(
-        washed, filament,
-        "the thumbnail drew a washed paint as a plain filament: the table or the gain was not relayed"
-    );
-    let darker =
-        luma(&washed).iter().zip(luma(&filament)).filter(|(now, was)| **now + 6 <= *was).count();
-    let lighter =
-        luma(&washed).iter().zip(luma(&filament)).filter(|(now, was)| **now >= *was + 6).count();
-    assert!(darker > 4, "only {darker} thumbnail texels got darker under a shade");
-    assert_eq!(lighter, 0, "{lighter} thumbnail texels got LIGHTER under a shade");
-    // And it is the viewport's gain, not a fixed one: more gain, more pooling.
-    let stronger = cell(paints, 3.0);
-    let sum = |frame: &[u8]| luma(frame).iter().map(|l| i64::from(*l)).sum::<i64>();
-    assert!(
-        sum(&stronger) < sum(&washed),
-        "three times the gain did not pool more wash into the thumbnail's creases"
-    );
-}
-
 /// The point of a ball of the model's radius that a pixel shows, worked out
 /// from the ball and not from the renderer: where the ray through the pixel
 /// first meets the sphere. `None` for a pixel that misses it.
@@ -2969,112 +2596,6 @@ fn on_the_ball(view_projection: glam::Mat4, x: u32, y: u32) -> Option<Vec3> {
     let miss = (near + along * middle).length_squared();
     let half = MODEL_RADIUS * MODEL_RADIUS - miss;
     (half > 0.0).then(|| near + along * (middle - half.sqrt()))
-}
-
-/// A paint's zenithal undercoat is drawn by the way the MODEL faces: on a
-/// ball in one paint, drawn flat, every pixel is the colour the recipe
-/// gives for the normal of the point of the ball it shows. And a paint with
-/// no undercoat is one colour all over.
-#[test]
-fn a_paints_undercoat_is_drawn_lighter_from_above_and_darker_from_below() {
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the undercoat test");
-        return;
-    };
-    use hani_core::paint::{Paint, PaintTable, srgb};
-
-    let distance = MODEL_RADIUS * 3.0;
-    let mut renderer = SculptRenderer::new(&harness.device, &harness.queue, TARGET_FORMAT);
-    renderer.resize(&harness.device, WIDTH, HEIGHT);
-    let mut volume = Volume::new(VOXEL_SIZE);
-    volume.seed_sphere(Vec3::ZERO, MODEL_RADIUS);
-    volume.edit_colour(IVec3::splat(-200), IVec3::splat(200), |_, _, _, _| 1);
-    upload_all(&mut renderer, &harness.device, &harness.queue, &mut volume);
-
-    // From a little below the middle, so that the picture runs from faces
-    // looking well up to faces looking well down.
-    let eye = Vec3::new(0.5, -0.25, 1.0).normalize() * distance;
-    let view = glam::camera::rh::view::look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
-    let projection = glam::camera::rh::proj::directx::perspective(
-        45f32.to_radians(),
-        WIDTH as f32 / HEIGHT as f32,
-        0.1,
-        distance * 4.0,
-    );
-    let view_projection = projection * view;
-    harness.view_projection = view_projection;
-
-    let base = [150, 120, 90];
-    let table_of = |zenith: f32| {
-        let mut table = PaintTable::default();
-        table.add(Paint { zenith, ..Paint::flat("ochre", base) });
-        table
-    };
-    let drawn = |renderer: &mut SculptRenderer, table: &PaintTable| {
-        renderer.write_uniforms(
-            &harness.queue,
-            &Uniforms {
-                view_projection: view_projection.to_cols_array_2d(),
-                view: view.to_cols_array_2d(),
-                // Flat: the paint as it is, with no light of the viewport's
-                // on it, which is what an export writes.
-                paint_shown: 2,
-                paints: hani_gpu::PaintBlock::from(table),
-                ..uniforms(distance)
-            },
-        );
-        harness.frame(renderer)
-    };
-
-    // No undercoat: one colour, whichever way the surface faces.
-    let plain = drawn(&mut renderer, &table_of(0.0));
-    let primed_table = table_of(1.0);
-    let primed = drawn(&mut renderer, &primed_table);
-    dump("undercoat-none", &plain);
-    dump("undercoat-full", &primed);
-    let paint = &primed_table.paints()[0];
-
-    let (mut compared, mut lifted, mut darkened) = (0, 0, 0);
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
-            let Some(point) = on_the_ball(view_projection, x, y) else {
-                continue;
-            };
-            // Not the silhouette, where a pixel is half the background.
-            if point.normalize().dot((eye - point).normalize()) < 0.25 {
-                continue;
-            }
-            let at = ((y * WIDTH + x) * 4) as usize;
-            let close = |pixel: &[u8], wanted: [u8; 3]| {
-                (0..3).all(|channel| {
-                    (i32::from(pixel[channel]) - i32::from(wanted[channel])).abs() <= 4
-                })
-            };
-            assert!(
-                close(&plain[at..at + 3], base),
-                "with no undercoat the pixel at {x}, {y} is {:?} and the paint is {base:?}",
-                &plain[at..at + 3]
-            );
-            let up = point.normalize().y;
-            let wanted = srgb(paint.shade_facing(0.0, up));
-            assert!(
-                close(&primed[at..at + 3], wanted),
-                "facing {up} up, the pixel at {x}, {y} is {:?} and the recipe gives {wanted:?}",
-                &primed[at..at + 3]
-            );
-            compared += 1;
-            lifted += usize::from(up > 0.5);
-            darkened += usize::from(up < -0.5);
-        }
-    }
-    // Controls: the picture held faces looking well up and well down, and
-    // those two are different colours by more than the comparison allows.
-    assert!(
-        compared > 20_000 && lifted > 1500 && darkened > 3000,
-        "{compared} {lifted} {darkened}"
-    );
-    let (top, bottom) = (srgb(paint.shade_facing(0.0, 1.0)), srgb(paint.shade_facing(0.0, -1.0)));
-    assert!(i32::from(top[0]) - i32::from(bottom[0]) > 60, "{top:?} and {bottom:?}");
 }
 
 /// Overhangs are tinted where the surface faces down past the limit, above
@@ -3198,20 +2719,18 @@ fn overhangs_are_tinted_where_the_rule_says_and_nowhere_else() {
     assert_eq!(clear_raised_tinted, 0, "{clear_raised_tinted} of {clear_raised} under the plate");
 }
 
-/// The body's own paint is drawn over what is under it, by its coverage:
-/// a full coat is the paint, half a coat is half way to it in linear light,
-/// over clay or over a slot's recipe alike. Drawn flat it is the colour that
-/// was painted, drawn lit it is lit as a filament of that colour is, and with
-/// the paint view off it is not drawn.
+/// The body's own paint is drawn over the clay by its coverage: a full coat
+/// is the paint, half a coat is half way to it in linear light. Drawn flat
+/// it is the colour that was painted, drawn lit it is shaded, and with the
+/// paint view off it is not drawn.
 #[test]
 fn a_bodys_paint_is_drawn_over_what_is_under_it_by_its_coverage() {
     let Some(mut harness) = Harness::new() else {
         eprintln!("no usable wgpu adapter, skipping the paint coverage test");
         return;
     };
-    use hani_core::paint::{Paint, PaintTable, linear, srgb};
+    use hani_core::paint::{linear, srgb};
 
-    const UNDER: [u8; 3] = [40, 90, 200];
     const COAT: [u8; 3] = [150, 120, 90];
     let distance = MODEL_RADIUS * 3.0;
     // The undercoat test's camera: the plane x = 0 crosses the picture.
@@ -3227,14 +2746,13 @@ fn a_bodys_paint_is_drawn_over_what_is_under_it_by_its_coverage() {
     harness.view_projection = view_projection;
 
     let reach = (MODEL_RADIUS / VOXEL_SIZE) as i32 + 4;
-    let ball = |slot: u8, paint: &dyn Fn(Vec3) -> [u8; 4]| {
+    let ball = |paint: &dyn Fn(Vec3) -> [u8; 4]| {
         let mut volume = Volume::new(VOXEL_SIZE);
         volume.seed_sphere(Vec3::ZERO, MODEL_RADIUS);
-        volume.edit_colour(IVec3::splat(-reach), IVec3::splat(reach), |_, _, _, _| slot);
         volume.edit_paint(IVec3::splat(-reach), IVec3::splat(reach), |_, at, _, _| paint(at));
         volume
     };
-    let drawn = |mut volume: Volume, shown: u32, table: &PaintTable, palette| {
+    let drawn = |mut volume: Volume, shown: u32| {
         let mut renderer = SculptRenderer::new(&harness.device, &harness.queue, TARGET_FORMAT);
         renderer.resize(&harness.device, WIDTH, HEIGHT);
         upload_all(&mut renderer, &harness.device, &harness.queue, &mut volume);
@@ -3244,8 +2762,6 @@ fn a_bodys_paint_is_drawn_over_what_is_under_it_by_its_coverage() {
                 view_projection: view_projection.to_cols_array_2d(),
                 view: view.to_cols_array_2d(),
                 paint_shown: shown,
-                paints: hani_gpu::PaintBlock::from(table),
-                palette,
                 ..uniforms(distance)
             },
         );
@@ -3272,14 +2788,10 @@ fn a_bodys_paint_is_drawn_over_what_is_under_it_by_its_coverage() {
     let close = |pixel: [u8; 3], wanted: [u8; 3], by: i32| {
         (0..3).all(|channel| (i32::from(pixel[channel]) - i32::from(wanted[channel])).abs() <= by)
     };
-    let none = PaintTable::default();
-    let mut blue = PaintTable::default();
-    blue.add(Paint::flat("blue", UNDER));
-    let clay = uniforms(distance).palette;
     let coat = |coverage: u8| [COAT[0], COAT[1], COAT[2], coverage];
 
     // A full coat over clay, flat: the colour that was painted.
-    let full = drawn(ball(0, &|_| coat(255)), 2, &none, clay);
+    let full = drawn(ball(&|_| coat(255)), 2);
     dump("paint-full-flat", &full);
     let seen = pixels(&full);
     assert!(seen.len() > 20_000, "only {} pixels of the ball to judge by", seen.len());
@@ -3290,73 +2802,64 @@ fn a_bodys_paint_is_drawn_over_what_is_under_it_by_its_coverage() {
     // A dark one, where the engine's curve and a plain power of 2.2 are
     // eight levels apart.
     const DARK: [u8; 3] = [20, 24, 16];
-    let dark = drawn(ball(0, &|_| [DARK[0], DARK[1], DARK[2], 255]), 2, &none, clay);
+    let dark = drawn(ball(&|_| [DARK[0], DARK[1], DARK[2], 255]), 2);
     for (pixel, point) in pixels(&dark) {
         assert!(close(pixel, DARK, 2), "a dark coat drew {pixel:?} at {point}, not {DARK:?}");
     }
 
     // The paint view off: the clay, exactly as a ball never painted.
-    let hidden = drawn(ball(0, &|_| coat(255)), 0, &none, clay);
-    let bare = drawn(ball(0, &|_| [0; 4]), 0, &none, clay);
+    let hidden = drawn(ball(&|_| coat(255)), 0);
+    let bare = drawn(ball(&|_| [0; 4]), 0);
     assert!(hidden == bare, "paint was drawn with the paint view off");
     assert!(full != bare);
 
-    // Half a coat over a slot's recipe, flat: half way between the two in
-    // linear light, which is neither and is not the average of the bytes.
+    // Half a coat, flat: half way from the clay under it to the paint, in
+    // linear light, a pixel at a time. Flat draws what is not painted as the
+    // model, lit, so what is under the paint differs over the ball, and is
+    // read off the same ball drawn flat with no paint on it.
     let half = 128;
     let amount = f32::from(half) / 255.0;
-    let (under, over) = (linear(UNDER), linear(COAT));
-    let wanted = srgb(std::array::from_fn(|c| under[c] * (1.0 - amount) + over[c] * amount));
-    let averaged: [u8; 3] =
-        std::array::from_fn(|c| ((u16::from(UNDER[c]) + u16::from(COAT[c])) / 2) as u8);
-    assert!(!close(wanted, UNDER, 20) && !close(wanted, COAT, 20) && !close(wanted, averaged, 8));
-    let thin = drawn(ball(1, &|_| coat(half)), 2, &blue, clay);
+    let over = linear(COAT);
+    let clay = drawn(ball(&|_| [0; 4]), 2);
+    let thin = drawn(ball(&|_| coat(half)), 2);
     dump("paint-half-flat", &thin);
-    for (pixel, point) in pixels(&thin) {
+    let mut apart = 0;
+    for ((pixel, point), (under, _)) in pixels(&thin).into_iter().zip(pixels(&clay)) {
+        let below = linear(under);
+        let wanted = srgb(std::array::from_fn(|c| below[c] * (1.0 - amount) + over[c] * amount));
         assert!(close(pixel, wanted, 4), "half a coat drew {pixel:?} at {point}, not {wanted:?}");
+        // Control: linear light, not the average of the bytes.
+        let averaged: [u8; 3] =
+            std::array::from_fn(|c| ((u16::from(under[c]) + u16::from(COAT[c])) / 2) as u8);
+        apart += usize::from(!close(wanted, averaged, 6));
     }
+    assert!(apart > 1_000, "only {apart} pixels tell linear light from an average of bytes");
 
-    // Paint of the recipe's own colour on one side of the ball only, flat:
-    // one colour all over. The triangles that run from paint to bare fade
-    // from the paint to what is under it, and never through a darker paint.
-    let mut same = PaintTable::default();
-    same.add(Paint::flat("the coat", COAT));
-    let edge = drawn(ball(1, &|at| if at.x < 0.0 { coat(255) } else { [0; 4] }), 2, &same, clay);
+    // Paint on one side of the ball only, flat. The triangles that run from
+    // paint to bare fade from the paint to the clay under it, and never
+    // through a darker paint: each channel stays between the two.
+    let edge = drawn(ball(&|at| if at.x < 0.0 { coat(255) } else { [0; 4] }), 2);
     dump("paint-edge-flat", &edge);
     let mut on_the_edge = 0;
-    for (pixel, point) in pixels(&edge) {
-        assert!(close(pixel, COAT, 4), "the edge of the paint drew {pixel:?} at {point}");
+    for ((pixel, point), (under, _)) in pixels(&edge).into_iter().zip(pixels(&clay)) {
+        let between = (0..3).all(|c| {
+            let (low, high) = (under[c].min(COAT[c]), under[c].max(COAT[c]));
+            i32::from(pixel[c]) >= i32::from(low) - 4 && i32::from(pixel[c]) <= i32::from(high) + 4
+        });
+        assert!(between, "the edge of the paint drew {pixel:?} at {point}, over {under:?}");
         on_the_edge += usize::from(point.x.abs() < VOXEL_SIZE);
     }
     assert!(on_the_edge > 150, "only {on_the_edge} pixels of the paint's edge were on screen");
 
-    // Lit: as a filament of the same colour is.
-    let mut palette = clay;
-    let filament = linear(COAT);
-    palette[1] = [filament[0], filament[1], filament[2], 1.0];
-    let lit = drawn(ball(0, &|_| coat(255)), 1, &none, clay);
-    let as_filament = drawn(ball(1, &|_| [0; 4]), 1, &none, palette);
+    // Lit: shaded, so that most of the ball is some other brightness than
+    // the paint's own.
+    let lit = drawn(ball(&|_| coat(255)), 1);
     dump("paint-full-lit", &lit);
-    let mut shaded = 0;
-    for ((pixel, point), (other, _)) in pixels(&lit).into_iter().zip(pixels(&as_filament)) {
-        assert!(
-            close(pixel, other, 2),
-            "lit paint is {pixel:?} and the filament {other:?} at {point}"
-        );
-        shaded += usize::from(!close(pixel, COAT, 12));
-    }
-    // Control: lit is not flat. Most of the ball is some other brightness
-    // than the paint's own.
+    let shaded = pixels(&lit).into_iter().filter(|(pixel, _)| !close(*pixel, COAT, 12)).count();
     assert!(shaded > 10_000, "only {shaded} lit pixels differ from the flat colour");
-    // And lit by the light on the clay, whatever is between the two: a full
-    // coat over a slot's blue is the same picture as one over clay.
-    let over_blue = drawn(ball(1, &|_| coat(255)), 1, &blue, clay);
-    for ((pixel, point), (other, _)) in pixels(&over_blue).into_iter().zip(pixels(&lit)) {
-        assert!(close(pixel, other, 2), "over a slot {pixel:?}, over clay {other:?}, at {point}");
-    }
 
-    // And in a thumbnail whatever the viewport's toggle says, as a slot is:
-    // paint is what a body is, and the toggle is how the viewport shows it.
+    // And in a thumbnail whatever the viewport's toggle says: paint is what
+    // a body is, and the toggle is how the viewport shows it.
     const CELL: u32 = 2;
     const BODY: NodeId = NodeId(1);
     let thumbnail = |mut volume: Volume| {
@@ -3369,8 +2872,8 @@ fn a_bodys_paint_is_drawn_over_what_is_under_it_by_its_coverage() {
         harness.cell(&renderer, CELL)
     };
     let bare_warmest =
-        warmth(&thumbnail(ball(0, &|_| [0; 4]))).into_iter().max().expect("a cell has texels");
-    let painted = thumbnail(ball(0, &|_| [220, 20, 20, 255]));
+        warmth(&thumbnail(ball(&|_| [0; 4]))).into_iter().max().expect("a cell has texels");
+    let painted = thumbnail(ball(&|_| [220, 20, 20, 255]));
     let red = warmth(&painted).into_iter().filter(|w| *w > bare_warmest).count();
     let total = (THUMBNAIL_SIZE * THUMBNAIL_SIZE) as usize;
     assert!(red * 8 > total, "only {red} of {total} thumbnail texels show the paint");
@@ -4081,17 +3584,10 @@ fn flat_colour_is_untouched_to_the_byte() {
         harness.frame(&renderer)
     };
     let painted = || coated(smooth_ball(), Coat::Paint([150, 120, 90]));
-    let slotted = || {
-        let mut volume = smooth_ball();
-        volume.edit_colour(IVec3::splat(-80), IVec3::splat(80), |_, _, _, _| 1);
-        volume
-    };
-    for (name, volume) in [("body paint", painted as fn() -> Volume), ("slot", slotted)] {
-        let old = flat(&mut harness, volume(), hani_gpu::LightBlock::matcap());
-        let new = flat(&mut harness, volume(), hani_gpu::LightBlock::default());
-        assert!(mask(&new).iter().filter(|drawn| **drawn).count() > 40_000);
-        assert!(old == new, "{name}: flat colour changed");
-    }
+    let old = flat(&mut harness, painted(), hani_gpu::LightBlock::matcap());
+    let new = flat(&mut harness, painted(), hani_gpu::LightBlock::default());
+    assert!(mask(&new).iter().filter(|drawn| **drawn).count() > 40_000);
+    assert!(old == new, "body paint: flat colour changed");
 }
 
 /// The shader's model is `hani_gpu::lights::shade`: a smooth ball in each

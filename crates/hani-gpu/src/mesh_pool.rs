@@ -40,13 +40,12 @@ pub const INDEX_CAPACITY: u64 = 66_000_000;
 
 /// Bytes of per-vertex attributes, in the pool's THIRD buffer.
 ///
-/// **Four: one byte of mask, one of painted filament slot, two not spent
-/// yet.** `Unorm8x4` is the narrowest format that fits: a vertex buffer's
-/// `array_stride` must be a multiple of 4 and wgpu rejects anything else at
-/// pipeline creation, so a one-byte attribute would cost the same four bytes
-/// with nothing to show for it. Byte 0 is the mask, byte 1 the painted slot,
-/// byte 2 reserved for an imported slot, byte 3 spare -- which is why paint
-/// cost the pool no capacity at all when it landed.
+/// **Four: one byte of mask, one of cavity, two not spent.** `Unorm8x4` is
+/// the narrowest format that fits: a vertex buffer's `array_stride` must be
+/// a multiple of 4 and wgpu rejects anything else at pipeline creation, so a
+/// one-byte attribute would cost the same four bytes with nothing to show
+/// for it. Byte 0 is the mask, byte 2 the cavity, bytes 1 and 3 spare. Byte
+/// 1 held a painted filament slot until slot painting went (issue 190).
 ///
 /// **And four more for the body's paint**: a colour and a coverage, as
 /// `hani_core::paint::field` stores them. A second `Unorm8x4` in the same
@@ -276,8 +275,8 @@ impl BlockAllocator {
 struct BufferPair {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
-    /// Three `Unorm8x4` per vertex: the mask, the slot and the cavity,
-    /// then the paint, then the finish. See [`ATTRIBUTE_BYTES`].
+    /// Three `Unorm8x4` per vertex: the mask and the cavity, then the
+    /// paint, then the finish. See [`ATTRIBUTE_BYTES`].
     attributes: wgpu::Buffer,
     vertex_allocator: BlockAllocator,
     index_allocator: BlockAllocator,
@@ -731,10 +730,6 @@ impl MeshPool {
              attributes"
         );
         debug_assert!(
-            mesh.colour.is_empty() || mesh.colour.len() == mesh.vertices.len(),
-            "colour must be one byte per vertex or absent entirely"
-        );
-        debug_assert!(
             mesh.cavity.is_empty() || mesh.cavity.len() == mesh.vertices.len(),
             "cavity must be one byte per vertex or absent entirely"
         );
@@ -745,7 +740,7 @@ impl MeshPool {
         // Widened into the kept buffer before anything else is borrowed, so
         // that the three writes below can share `&self`. See `staging`.
         self.staging.clear();
-        // Byte 0 the mask, byte 1 the painted slot, byte 2 the cavity -- the
+        // Byte 0 the mask, byte 2 the cavity, bytes 1 and 3 spare: the
         // layout `ATTRIBUTE_BYTES` reserved. Zipped rather than a second pass:
         // `upload` runs inside `prepare` on the frame path, and `staging` is a
         // kept buffer precisely so this allocates nothing.
@@ -757,18 +752,17 @@ impl MeshPool {
         // mesh with none uploads zeros, which is bare and draws as clay.
         //
         // Bytes 8 to 11 the finish, as amounts (`paint/finish.rs`). A mesh
-        // with none uploads zeros, which is no finish. Byte 3 is spare.
+        // with none uploads zeros, which is no finish.
         self.staging.extend(
             mesh.mask
                 .iter()
-                .zip(mesh.colour.iter().chain(std::iter::repeat(&0)))
                 .zip(mesh.cavity.iter().chain(std::iter::repeat(&0)))
                 .zip(mesh.paint.iter().chain(std::iter::repeat(&[0; 4])))
                 .zip(mesh.finish.iter().chain(std::iter::repeat(&[0; 4])))
-                .map(|((((mask, slot), cavity), paint), finish)| {
+                .map(|(((mask, cavity), paint), finish)| {
                     let [r, g, b, a] = *paint;
                     let [metal, flake, coat, rough] = *finish;
-                    [*mask, *slot, *cavity, 0, r, g, b, a, metal, flake, coat, rough]
+                    [*mask, 0, *cavity, 0, r, g, b, a, metal, flake, coat, rough]
                 }),
         );
 
@@ -1397,7 +1391,6 @@ mod tests {
             cells: Vec::new(),
             partners: Vec::new(),
             mask: vec![0; vertices],
-            colour: vec![0; vertices],
             cavity: Vec::new(),
             paint: Vec::new(),
             finish: Vec::new(),

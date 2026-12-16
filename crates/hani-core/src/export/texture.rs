@@ -265,22 +265,20 @@ mod tests {
     use crate::clip::ClipPlane;
     use crate::export::decimate::DecimateSpec;
     use crate::export::unwrap::{UnwrapSpec, strictly_inside};
-    use crate::paint::{Paint, PaintTable, Wash};
+    use crate::paint::field::{BARE, Rgba};
     use glam::IVec3;
 
     const RED: [u8; 3] = [200, 40, 30];
     const BLUE: [u8; 3] = [30, 60, 190];
     const CLAY: [u8; 3] = [150, 140, 130];
 
-    fn two_paints() -> PaintTable {
-        let mut table = PaintTable::default();
-        table.add(Paint::flat("red", RED));
-        table.add(Paint::flat("blue", BLUE));
-        table
+    fn bake() -> Bake<'static> {
+        Bake { filaments: &[], unpainted: CLAY }
     }
 
-    fn bake(table: &PaintTable) -> Bake<'_> {
-        Bake { table, filaments: &[], unpainted: CLAY, crease_gain: 1.0 }
+    /// A colour laid at full coverage.
+    fn laid([r, g, b]: [u8; 3]) -> Rgba {
+        [r, g, b, 255]
     }
 
     fn texel(texture: &Texture, x: usize, y: usize) -> [u8; 4] {
@@ -293,13 +291,13 @@ mod tests {
     fn painted_ball() -> Volume {
         let mut volume = Volume::new(0.5);
         volume.seed_sphere(Vec3::ZERO, 12.0);
-        volume.edit_colour(IVec3::splat(-40), IVec3::splat(40), |_, at, _, _| {
+        volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, at, _, _| {
             if at.z > 2.0 {
-                1
+                laid(RED)
             } else if at.z < -2.0 {
-                2
+                laid(BLUE)
             } else {
-                0
+                BARE
             }
         });
         volume
@@ -314,8 +312,7 @@ mod tests {
         let (mesh, _) = volume.export_mesh();
         let spec = UnwrapSpec { size: 512, ..UnwrapSpec::default() };
         let unwrap = mesh.unwrapped(spec);
-        let table = two_paints();
-        let texture = unwrap.baked(&mesh, &volume, &bake(&table), spec.margin);
+        let texture = unwrap.baked(&mesh, &volume, &bake(), spec.margin);
         assert_eq!(texture.size, 512);
         assert_eq!(texture.rgba.len(), 512 * 512 * 4);
         assert!(
@@ -366,14 +363,13 @@ mod tests {
     fn the_margin_takes_the_edge_colours_and_the_rest_is_background() {
         let mut volume = Volume::new(0.5);
         volume.seed_sphere(Vec3::ZERO, 12.0);
-        volume.edit_colour(IVec3::splat(-40), IVec3::splat(40), |_, _, _, _| 1);
+        volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, _, _, _| laid(RED));
         let (mesh, _) = volume.export_mesh();
-        let table = two_paints();
         let spec = UnwrapSpec { size: 256, margin: 3, ..UnwrapSpec::default() };
         let unwrap = mesh.unwrapped(spec);
 
-        let none = unwrap.baked(&mesh, &volume, &bake(&table), 0);
-        let some = unwrap.baked(&mesh, &volume, &bake(&table), 3);
+        let none = unwrap.baked(&mesh, &volume, &bake(), 0);
+        let some = unwrap.baked(&mesh, &volume, &bake(), 3);
         let count = |texture: &Texture, colour: [u8; 3]| {
             texture.rgba.as_chunks::<4>().0.iter().filter(|texel| texel[..3] == colour).count()
         };
@@ -402,13 +398,13 @@ mod tests {
         assert!(count(&some, BACKGROUND) > 1000, "nothing of the atlas is background");
     }
 
-    /// What a texture is for. A cube with a slot in it, a wash that pools
-    /// in the slot's corners, and the mesh decimated until a few hundred
-    /// triangles are left: the picture still has the wash in the corners,
-    /// texel by texel, where a colour a vertex has almost no vertices to
-    /// put it on.
+    /// What a texture is for. A cube with a slot in it, dark paint laid
+    /// along the slot's two inner corners over a pale coat, and the mesh
+    /// decimated until a few hundred triangles are left: the picture still
+    /// has the dark paint in the corners, texel by texel, where a colour a
+    /// vertex has almost no vertices to put it on.
     #[test]
-    fn a_wash_survives_decimation_in_a_texture() {
+    fn fine_paint_survives_decimation_in_a_texture() {
         let half = 12.0;
         let mut volume = Volume::new(0.5);
         let reach = Vec3::splat(half + NARROW_BAND);
@@ -422,12 +418,11 @@ mod tests {
             ClipPlane { point: Vec3::new(3.0, 0.0, 0.0), normal: -Vec3::X },
             ClipPlane { point: Vec3::new(0.0, 0.0, half - 5.0), normal: Vec3::Z },
         ]);
-        volume.edit_colour(IVec3::splat(-40), IVec3::splat(40), |_, _, _, _| 1);
         let bone = [222, 208, 170];
-        let mut table = PaintTable::default();
-        table.add(Paint {
-            wash: Wash { colour: [70, 30, 20], stain: 0.0, flow: 2.0, edge: 0.0 },
-            ..Paint::flat("bone", bone)
+        let floor = half - 5.0;
+        volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, at, _, _| {
+            let corner = Vec2::new(at.x.abs() - 3.0, at.z - floor).length();
+            if corner < 1.5 { laid([70, 30, 20]) } else { laid(bone) }
         });
 
         let (dense, _) = volume.export_mesh();
@@ -439,13 +434,13 @@ mod tests {
         );
         let spec = UnwrapSpec { size: 1024, ..UnwrapSpec::default() };
         let unwrap = mesh.unwrapped(spec);
-        let texture = unwrap.baked(&mesh, &volume, &bake(&table), spec.margin);
+        let texture = unwrap.baked(&mesh, &volume, &bake(), spec.margin);
 
         // Texels that are the plain base coat, and texels a good deal
         // darker than it: the flats and the corners. Not counting the
         // background, which is darker than bone too: counted, it was
-        // every dark texel there was, and this test passed with the wash
-        // switched off.
+        // every dark texel there was, and the slot brush's version of this
+        // test passed with its wash switched off.
         let luma = |texel: &[u8]| {
             (2126 * i32::from(texel[0]) + 7152 * i32::from(texel[1]) + 722 * i32::from(texel[2]))
                 / 10000
@@ -461,16 +456,16 @@ mod tests {
             .filter(|texel| texel[..3] != BACKGROUND && luma(&texel[..]) < base - 60)
             .count();
         assert!(flats > 100_000, "only {flats} texels are the base coat");
-        assert!(pooled > 5_000, "only {pooled} texels hold the wash");
+        assert!(pooled > 5_000, "only {pooled} texels hold the dark paint");
 
-        // The control: the same wash as a colour a vertex, on the same
+        // The control: the same paint as a colour a vertex, on the same
         // decimated mesh, lands on a handful of vertices at best.
-        let colours = bake(&table).vertex_colours(&volume, &mesh);
+        let colours = bake().vertex_colours(&volume, &mesh);
         let dark_vertices = colours.iter().filter(|colour| luma(&colour[..]) < base - 60).count();
         assert!(
             dark_vertices * 10 < pooled,
-            "{dark_vertices} vertices hold the wash against {pooled} texels: the control shows \
-             nothing"
+            "{dark_vertices} vertices hold the dark paint against {pooled} texels: the control \
+             shows nothing"
         );
     }
 
@@ -527,9 +522,14 @@ mod tests {
 
     /// A texel is coloured from ITS point of its triangle. On a cube
     /// decimated down to a few big triangles and painted in stripes a
-    /// millimetre wide, a point picked off-centre in each triangle has the
-    /// stripe of that point in the picture, and not the stripe of the point
-    /// some other mixing of the three corners would give.
+    /// millimetre wide, the texel under a point picked off-centre in each
+    /// triangle has the colour of the surface under the texel's own middle,
+    /// and not the colour some other mixing of the three corners would give.
+    ///
+    /// Read at the texel's middle and not at the point picked: paint is
+    /// blended between voxels, so across a stripe's edge it changes by tens
+    /// of levels inside one texel. A slot was one voxel's, and the slot
+    /// brush's version of this test could read it at the point.
     #[test]
     fn a_texel_is_coloured_from_its_own_point_of_a_big_triangle() {
         let half = 10.0;
@@ -540,21 +540,22 @@ mod tests {
             let distance = outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
             (distance / 0.5).clamp(INSIDE, OUTSIDE)
         });
-        // Decimated BEFORE it is painted. The decimator keeps every vertex
-        // on a boundary between two paints, rightly, and under stripes a
-        // millimetre wide that is all of them. The geometry is the same
-        // either way, and a texture is baked from the model and not from
+        // Decimated before it is painted, so that the stripes cannot have
+        // shaped the mesh. A texture is baked from the model and not from
         // the mesh's own idea of its paint.
         let (mesh, _, report) = volume.export_mesh_decimated(DecimateSpec::within(0.2));
         assert!(mesh.triangles.len() < 4000, "the cube is not decimated: {}", report.summary());
         // Stripes across every face, running at an angle to all of them.
-        volume.edit_colour(IVec3::splat(-40), IVec3::splat(40), |_, at, _, _| {
-            if ((at.x + 2.0 * at.y + 3.0 * at.z) / 2.0).floor() as i64 % 2 == 0 { 1 } else { 2 }
+        volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, at, _, _| {
+            if ((at.x + 2.0 * at.y + 3.0 * at.z) / 2.0).floor() as i64 % 2 == 0 {
+                laid(RED)
+            } else {
+                laid(BLUE)
+            }
         });
-        let table = two_paints();
         let spec = UnwrapSpec { size: 1024, ..UnwrapSpec::default() };
         let unwrap = mesh.unwrapped(spec);
-        let texture = unwrap.baked(&mesh, &volume, &bake(&table), spec.margin);
+        let texture = unwrap.baked(&mesh, &volume, &bake(), spec.margin);
 
         let (mut right, mut wrong, mut big) = (0, 0, 0);
         for (triangle, corners) in unwrap.corners.iter().enumerate() {
@@ -568,13 +569,21 @@ mod tests {
             // Several points, none of them the middle, and each given by
             // three different shares so that no two corners can be swapped
             // unnoticed.
+            let area = (flat[1] - flat[0]).perp_dot(flat[2] - flat[0]);
             for shares in [[0.6, 0.3, 0.1], [0.15, 0.25, 0.6], [0.2, 0.7, 0.1]] {
                 let place = flat[0] * shares[0] + flat[1] * shares[1] + flat[2] * shares[2];
-                let point = solid[0] * shares[0] + solid[1] * shares[1] + solid[2] * shares[2];
+                let (x, y) = (place.x as usize, place.y as usize);
+                let middle = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let own = [
+                    (flat[1] - middle).perp_dot(flat[2] - middle) / area,
+                    (flat[2] - middle).perp_dot(flat[0] - middle) / area,
+                    (flat[0] - middle).perp_dot(flat[1] - middle) / area,
+                ];
+                let point = solid[0] * own[0] + solid[1] * own[1] + solid[2] * own[2];
                 let expected =
-                    bake(&table).surface_colour(&volume, onto_surface(&volume, point, 0.5));
-                let got = texel(&texture, place.x as usize, place.y as usize);
-                if got[..3] == expected {
+                    bake().surface_colour(&volume, onto_surface(&volume, point, 0.5));
+                let got = texel(&texture, x, y);
+                if (0..3).all(|c| got[c].abs_diff(expected[c]) <= 2) {
                     right += 1;
                 } else {
                     wrong += 1;
@@ -582,8 +591,9 @@ mod tests {
             }
         }
         assert!(big > 10, "only {big} triangles are big enough to tell");
-        // Not every one: a point within half a texel of a stripe's edge can
-        // fairly be either colour.
+        // Not every one: the sums of the bake and of this test differ in
+        // their last bits, and across a stripe's edge that can be more than
+        // a couple of levels.
         assert!(
             right > (right + wrong) * 9 / 10,
             "{right} of {} points have their own stripe in the picture",

@@ -65,7 +65,8 @@ fn painted_ball() -> Volume {
     volume.seed_sphere(Vec3::ZERO, 6.0);
     let cell = glam::IVec3::new(0, 0, 12);
     volume.mask_mut().write(cell, hani_core::PROTECTED);
-    volume.colour_mut().write(cell, 2);
+    volume.edit_paint(cell, cell, |_, _, _, _| [200, 10, 10, 255]);
+    assert!(!volume.paint().is_empty(), "the ball was not painted");
     volume
 }
 
@@ -98,7 +99,7 @@ fn a_body_is_kept_as_its_field_and_not_its_paint() {
     assert!(same_field(&ready.volume, &ball), "the field changed on the way");
     let cell = glam::IVec3::new(0, 0, 12);
     assert_eq!(ready.volume.mask().at(cell), 0, "the mask was kept");
-    assert!(ready.volume.colour().is_empty(), "the paint was kept");
+    assert!(ready.volume.paint().is_empty(), "the paint was kept");
     // Made again from the same bytes, at any fineness, it is the same.
     let again = make(&bytes, HANI, Fineness::Voxel(0.123)).expect("read");
     assert!(same_field(&again.volume, &ready.volume));

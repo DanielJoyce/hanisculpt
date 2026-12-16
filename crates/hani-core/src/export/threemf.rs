@@ -828,13 +828,15 @@ mod tests {
         assert_eq!(painted, mesh.triangles.len(), "some assigned triangles came out unpainted");
     }
 
-    /// A painted body, through the real writer, to real `paint_color` codes.
+    /// A painted body, through the bake Print uses and the real writer, to
+    /// real `paint_color` codes.
     ///
     /// End to end and deliberately not through a hand-built `ExportMesh`: the
     /// writer has been able to emit paint since the day it shipped, and what
     /// was missing was anything upstream that filled `slots`. A test that
     /// supplies its own slots would still have passed on the day no user could
-    /// get one.
+    /// get one. The slots are what [`crate::paint::bake::Bake::printed_slots`]
+    /// gives the colour paint, the nearest filament to each vertex.
     #[test]
     fn a_painted_volume_exports_triangles_on_the_right_filaments() {
         let mut volume = crate::Volume::new(0.5);
@@ -842,21 +844,21 @@ mod tests {
         volume.mark_everything_dirty();
 
         // Paint the upper half by cell, over a box that comfortably contains
-        // the sphere. Written straight into the field rather than through a
-        // brush: this test is about the writer, and a cell that carries no
-        // vertex simply contributes nothing.
+        // the sphere, in the second filament's colour. Written straight into
+        // the field rather than through a brush: this test is about the
+        // writer, and a cell that carries no vertex simply contributes nothing.
+        let filaments = [[240, 240, 240], [200, 30, 20], [20, 40, 210], [10, 10, 10]];
+        let [r, g, b] = filaments[1];
         let reach = (6.0 / 0.5) as i32 + 2;
-        for x in -reach..=reach {
-            for y in 1..=reach {
-                for z in -reach..=reach {
-                    volume.colour_mut().write(glam::IVec3::new(x, y, z), 2);
-                }
-            }
-        }
+        volume.edit_paint(glam::IVec3::splat(-reach), glam::IVec3::splat(reach), |cell, _, held, _| {
+            if cell.y >= 1 { [r, g, b, 255] } else { held }
+        });
         volume.mark_everything_dirty();
 
-        let (mesh, report) = volume.export_mesh();
+        let (mut mesh, report) = volume.export_mesh();
         assert!(report.is_printable());
+        let bake = crate::paint::bake::Bake { filaments: &filaments, unpainted: [128, 128, 128] };
+        mesh.slots = bake.printed_slots(&volume, &mesh);
         assert!(!mesh.slots.is_empty(), "the export carried no slots");
 
         let mut bytes = Vec::new();

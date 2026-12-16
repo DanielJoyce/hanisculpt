@@ -85,14 +85,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
 
-use crate::colour::ColourField;
 use crate::mask::PROTECTED;
-use crate::paint::field::Rgba;
+use crate::paint::field::{PaintField, Rgba};
 use crate::paint::stroke::{Pigment, laid};
 use crate::volume::Volume;
 
-/// A voxel at least this protected takes no paint. The line every paint
-/// stamp draws: see [`super::touch`], which holds its own copy to upstream's.
+/// A voxel at least this protected takes no paint: half protected and more.
 const PAINT_PROTECTED: u8 = PROTECTED / 2 + 1;
 
 /// How many voxels into a line that stopped it a fill goes on painting.
@@ -130,11 +128,9 @@ fn ghosts_kept() -> bool {
     false
 }
 
-/// What a fill is asked to do.
+/// What stops a fill, and how much it may take.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Fill {
-    /// The paint to pour, or 0 to strip the area back to unpainted.
-    pub slot: u8,
     /// Stop at a recess at least this deep, as a share of a full crease,
     /// 0..=1. `None` to run across creases.
     pub stop_at_creases: Option<f32>,
@@ -167,55 +163,26 @@ impl Filled {
 }
 
 impl Volume {
-    /// Pour `fill.slot` from the surface nearest `seed`, a world position.
+    /// Pour a colour from the surface nearest `seed`, a world position: the
+    /// colour brush's fill ([`crate::paint::stroke`]).
     ///
-    /// Nothing happens, and `Filled::NOTHING` comes back, when the seed is
-    /// not on the model, is protected by the mask, or already holds the
-    /// paint. One call is one edit: with an undo recorder armed it is one
-    /// entry, like a stroke.
+    /// It runs over the surface until the model's own lines stop it, and
+    /// over paint LIKE the paint where it began: within `tolerance` levels
+    /// of it, in colour and in coverage. A colour is more or less like
+    /// another, so a fill has to be told how alike is alike. Bare clay is
+    /// like bare clay, whatever colour it last was.
+    ///
+    /// What it reaches takes the pigment at full strength, by the
+    /// pigment's own opacity and in its own mode, less what the mask holds
+    /// off. `lines` gives the lines to stop at and the limit.
+    ///
+    /// Nothing happens when the seed is not on the model, is protected, or
+    /// would not be changed by the pigment. One call is one edit: with an
+    /// undo recorder armed it is one entry, like a stroke.
     ///
     /// [`Fill::limit`] counts the voxels of the shell, which is what the
     /// flood costs. [`Filled::voxels`] counts every voxel painted, through
     /// the band.
-    pub fn fill_paint(&mut self, seed: Vec3, fill: Fill) -> Filled {
-        let seed = (seed / self.voxel_size()).round().as_ivec3();
-        let replacing = self.colour().at(seed);
-        if replacing == fill.slot {
-            return Filled::NOTHING;
-        }
-        let same = |volume: &Volume, voxel: IVec3| volume.colour().at(voxel) == replacing;
-        let Some(flood) = self.flooded(seed, fill, &same) else {
-            return Filled::NOTHING;
-        };
-        let slot = fill.slot;
-        let reached = &flood.reached;
-        self.edit_colour(
-            flood.lo,
-            flood.hi,
-            |voxel, _, held, _| {
-                if reached.contains(&voxel) { slot } else { held }
-            },
-        );
-        Filled { voxels: flood.reached.len(), reached_the_limit: flood.reached_the_limit }
-    }
-
-    /// Pour a colour from the surface nearest `seed`, a world position: the
-    /// colour brush's fill ([`crate::paint::stroke`]).
-    ///
-    /// It runs as [`Volume::fill_paint`] runs, over the surface until the
-    /// model's own lines stop it, and over paint LIKE the paint where it
-    /// began: within `tolerance` levels of it, in colour and in coverage.
-    /// A slot is the same as another or it is not, and a colour is more or
-    /// less like another, so a fill of colour has to be told how alike is
-    /// alike. Bare clay is like bare clay, whatever colour it last was.
-    ///
-    /// What it reaches takes the pigment at full strength, by the
-    /// pigment's own opacity and in its own mode, less what the mask holds
-    /// off. `lines` gives the lines to stop at and the limit; its slot is
-    /// not read.
-    ///
-    /// Nothing happens when the seed is not on the model, is protected, or
-    /// would not be changed by the pigment.
     #[debug_ensures(ret.voxels > 0 || !ret.reached_the_limit, "a fill that reached its limit reached something")]
     pub fn fill_colour(
         &mut self,
@@ -421,7 +388,7 @@ impl Judge<'_> {
     /// Whether a voxel can be painted by this fill at all: it is in the
     /// band, it holds the paint being replaced, and the mask leaves it free.
     fn takes(&self, voxel: IVec3) -> bool {
-        ColourField::paintable(self.volume.sample_voxel(voxel))
+        PaintField::paintable(self.volume.sample_voxel(voxel))
             && (self.same)(self.volume, voxel)
             && self.volume.mask().at(voxel) < PAINT_PROTECTED
     }
@@ -446,7 +413,7 @@ impl Judge<'_> {
     fn normal(&mut self, voxel: IVec3) -> Option<Vec3> {
         let volume = self.volume;
         *self.normals.entry(voxel).or_insert_with(|| {
-            if !ColourField::paintable(volume.sample_voxel(voxel)) {
+            if !PaintField::paintable(volume.sample_voxel(voxel)) {
                 return None;
             }
             Vec3::new(
@@ -504,6 +471,7 @@ mod tests {
     use super::*;
     use crate::brick::{INSIDE, NARROW_BAND, OUTSIDE};
     use crate::clip::ClipPlane;
+    use crate::paint::field::BARE;
 
     const VOXEL: f32 = 0.5;
     const HALF: f32 = 12.0;
@@ -527,15 +495,23 @@ mod tests {
         volume
     }
 
-    fn fill(slot: u8) -> Fill {
+    /// Nothing to stop a fill, and no limit.
+    fn plain() -> Fill {
         Fill {
-            slot,
             stop_at_creases: None,
             stop_at_edges: None,
             crease_gain: 1.0,
             limit: usize::MAX,
             into_the_line: INTO_THE_LINE,
         }
+    }
+
+    /// What every fill here pours, at full strength over bare clay.
+    const POURED: Rgba = [200, 30, 20, 255];
+
+    /// Pour [`POURED`] from `seed`, over paint exactly like the paint there.
+    fn pour(volume: &mut Volume, seed: Vec3, how: Fill) -> Filled {
+        volume.fill_colour(seed, paint(RED, 1.0), 0, how)
     }
 
     /// Issue 240. A fill poured on one of two rods set side by side a
@@ -551,11 +527,11 @@ mod tests {
             for soft in [0.0_f32, 3.0] {
                 let mut rods = crate::surface::soft_rods(gap, soft);
                 let centre = 2.6 + gap * VOXEL * 0.5;
-                let filled = rods.fill_paint(Vec3::new(-centre, 2.6, 0.0), fill(5));
+                let filled = pour(&mut rods, Vec3::new(-centre, 2.6, 0.0), plain());
                 assert!(filled.voxels > 1000, "gap {gap}, soft {soft}: {filled:?}");
                 let across = voxels(&rods)
                     .into_iter()
-                    .filter(|(at, slot)| *slot == 5 && at.x > VOXEL)
+                    .filter(|(at, rgba)| *rgba == POURED && at.x > VOXEL)
                     .count();
                 eprintln!("gap {gap}, soft {soft}: {across} voxels of the far rod filled");
                 assert_eq!(across, 0, "gap {gap}, soft {soft}: the fill crossed the gap");
@@ -603,8 +579,8 @@ mod tests {
     /// none elsewhere.
     #[test]
     fn a_fill_on_a_distance_is_the_fill_it_was() {
-        let lines = Fill { stop_at_creases: Some(0.3), stop_at_edges: Some(0.3), ..fill(4) };
-        let creases = Fill { stop_at_creases: Some(0.3), ..fill(4) };
+        let lines = Fill { stop_at_creases: Some(0.3), stop_at_edges: Some(0.3), ..plain() };
+        let creases = Fill { stop_at_creases: Some(0.3), ..plain() };
         let cut = |half: f32| {
             let mut volume = slotted_cube_at(half);
             volume.clip_convex(&[
@@ -621,7 +597,7 @@ mod tests {
         // What is filled, the body it is poured on, where, and how.
         type Case<'a> = (String, Box<dyn Fn() -> Volume + 'a>, Vec3, Fill);
         let cases: Vec<Case> = vec![
-            ("top, nothing".into(), Box::new(|| slotted_cube_at(12.0)), ON_THE_TOP, fill(4)),
+            ("top, nothing".into(), Box::new(|| slotted_cube_at(12.0)), ON_THE_TOP, plain()),
             ("top, lines".into(), Box::new(|| slotted_cube_at(12.0)), ON_THE_TOP, lines),
             ("corner".into(), Box::new(|| slotted_cube_at(12.0)), IN_THE_CORNER, creases),
             ("floor".into(), Box::new(|| slotted_cube_at(12.0)), ON_THE_FLOOR, lines),
@@ -640,7 +616,7 @@ mod tests {
             ("ball".into(), Box::new(ball), Vec3::new(0.13, 9.31, 0.07), lines),
             // The cut takes out what is both under y = 3 and under x = 0.
             ("cut".into(), Box::new(|| cut(12.0)), Vec3::new(-8.0, 6.0, 12.0), lines),
-            ("cut, nothing".into(), Box::new(|| cut(12.0)), Vec3::new(8.0, 0.0, 12.0), fill(4)),
+            ("cut, nothing".into(), Box::new(|| cut(12.0)), Vec3::new(8.0, 0.0, 12.0), plain()),
         ];
         // The thinnest shapes a distance holds, where every voxel near the
         // surface is a corner of a cell the mesher draws through (the second
@@ -654,14 +630,14 @@ mod tests {
             "a plate half a voxel thick".into(),
             Box::new(|| shapes::thin_plate(0.5)),
             off + turn * Vec3::new(1.0, 1.0, 0.125),
-            fill(4),
+            plain(),
         ));
         for radius in [0.6_f32, 1.0, 1.6] {
             cases.push((
                 format!("a ball of {radius} voxels"),
                 Box::new(move || shapes::ball(off, radius * VOXEL)),
                 off + Vec3::Y * radius * VOXEL,
-                fill(4),
+                plain(),
             ));
         }
         let apex = Vec3::new(0.13, 3.31, 0.07);
@@ -672,13 +648,13 @@ mod tests {
                 format!("a wedge of {angle} degrees"),
                 Box::new(move || shapes::wedge(angle)),
                 apex + down_the_side,
-                fill(4),
+                plain(),
             ));
             cases.push((
                 format!("the tip of a cone of {angle} degrees"),
                 Box::new(move || shapes::cone(angle)),
                 apex + down_the_side * 0.3,
-                fill(4),
+                plain(),
             ));
         }
         // The wedge of 20 degrees at a quarter of a millimetre, its creases
@@ -697,9 +673,9 @@ mod tests {
             let poured = |keep: bool| {
                 KEEP_GHOSTS.with(|kept| kept.set(keep));
                 let mut volume = make();
-                let filled = volume.fill_paint(seed, how);
+                let filled = pour(&mut volume, seed, how);
                 KEEP_GHOSTS.with(|kept| kept.set(false));
-                (filled, painted(&volume, 4), drawn_pieces(&volume))
+                (filled, painted(&volume), drawn_pieces(&volume))
             };
             let (before, painted_before, drawn_before) = poured(true);
             let (now, painted_now, drawn_now) = poured(false);
@@ -767,7 +743,7 @@ mod tests {
             let poured = |keep: bool| {
                 KEEP_GHOSTS.with(|kept| kept.set(keep));
                 let mut volume = make();
-                volume.fill_paint(seed, fill(4));
+                pour(&mut volume, seed, plain());
                 KEEP_GHOSTS.with(|kept| kept.set(false));
                 drawn_pieces(&volume)
             };
@@ -781,13 +757,10 @@ mod tests {
                 .map(|cell| main[cell].0)
                 .expect("the plate is drawn");
             let mut bare = 0;
-            for (cell, (piece, slot)) in &main {
-                let slot_now = now[cell].1;
-                assert!(
-                    slot_now != 4 || *slot == 4,
-                    "{normal}: {cell} painted where main's was not"
-                );
-                if *slot == 4 && slot_now != 4 {
+            for (cell, (piece, was)) in &main {
+                let painted_now = now[cell].1;
+                assert!(!painted_now || *was, "{normal}: {cell} painted where main's was not");
+                if *was && !painted_now {
                     assert_ne!(*piece, home, "{normal}: {cell} of the seed's own piece left bare");
                     bare += 1;
                 }
@@ -818,8 +791,8 @@ mod tests {
         volume
     }
 
-    /// Every voxel of `volume` that can be painted and holds `slot`.
-    fn painted(volume: &Volume, slot: u8) -> HashSet<IVec3> {
+    /// Every voxel of `volume` that can be painted and holds [`POURED`].
+    fn painted(volume: &Volume) -> HashSet<IVec3> {
         let side = crate::brick::BRICK_DIM as i32;
         let mut out = HashSet::new();
         for coord in volume.brick_coords() {
@@ -827,8 +800,8 @@ mod tests {
             for index in 0..side * side * side {
                 let voxel =
                     origin + IVec3::new(index % side, index / side % side, index / (side * side));
-                if ColourField::paintable(volume.sample_voxel(voxel))
-                    && volume.colour().at(voxel) == slot
+                if PaintField::paintable(volume.sample_voxel(voxel))
+                    && volume.paint().at(voxel) == POURED
                 {
                     out.insert(voxel);
                 }
@@ -838,9 +811,9 @@ mod tests {
     }
 
     /// The drawn surface's pieces, as joined by its triangles: for each
-    /// drawn vertex's cell, which piece, and the filament slot the mesh
-    /// shows there.
-    fn drawn_pieces(volume: &Volume) -> HashMap<IVec3, (usize, u8)> {
+    /// drawn vertex's cell, which piece, and whether the mesh shows paint
+    /// there.
+    fn drawn_pieces(volume: &Volume) -> HashMap<IVec3, (usize, bool)> {
         let coords: Vec<_> = volume.brick_coords().collect();
         let mut meshes = vec![crate::BrickMesh::default(); coords.len()];
         volume.mesh_bricks(&coords, &mut meshes);
@@ -855,13 +828,13 @@ mod tests {
             }
             at
         }
-        let mut slots = HashMap::new();
+        let mut shown = HashMap::new();
         for mesh in &meshes {
             for triangle in mesh.indices.as_chunks::<3>().0 {
                 let cells = triangle.map(|index| mesh.cells[index as usize]);
                 for (index, cell) in triangle.iter().zip(cells) {
                     parent.entry(cell).or_insert(cell);
-                    slots.insert(cell, mesh.colour[*index as usize]);
+                    shown.insert(cell, mesh.paint[*index as usize][3] > 0);
                 }
                 for other in &cells[1..] {
                     let (a, b) = (root(&mut parent, cells[0]), root(&mut parent, *other));
@@ -878,21 +851,22 @@ mod tests {
             let top = root(&mut parent, cell);
             let next = names.len();
             let name = *names.entry(top).or_insert(next);
-            out.insert(cell, (name, slots[&cell]));
+            out.insert(cell, (name, shown[&cell]));
         }
         out
     }
 
-    /// Every paintable voxel of the fixture, with where it is and its slot.
-    fn voxels(volume: &Volume) -> Vec<(Vec3, u8)> {
+    /// Every paintable voxel of the fixture, with where it is and its
+    /// paint.
+    fn voxels(volume: &Volume) -> Vec<(Vec3, Rgba)> {
         let reach = ((HALF / VOXEL) as i32) + 8;
         let mut out = Vec::new();
         for z in -reach..=reach {
             for y in -reach..=reach {
                 for x in -reach..=reach {
                     let voxel = IVec3::new(x, y, z);
-                    if ColourField::paintable(volume.sample_voxel(voxel)) {
-                        out.push((voxel.as_vec3() * VOXEL, volume.colour().at(voxel)));
+                    if PaintField::paintable(volume.sample_voxel(voxel)) {
+                        out.push((voxel.as_vec3() * VOXEL, volume.paint().at(voxel)));
                     }
                 }
             }
@@ -923,14 +897,14 @@ mod tests {
     fn a_fill_with_nothing_to_stop_it_takes_the_body_or_its_limit() {
         let mut volume = slotted_cube();
         let all = voxels(&volume).len();
-        let filled = volume.fill_paint(ON_THE_TOP, fill(4));
+        let filled = pour(&mut volume, ON_THE_TOP, plain());
         assert_eq!(filled, Filled { voxels: all, reached_the_limit: false });
-        assert!(voxels(&volume).iter().all(|(_, slot)| *slot == 4));
+        assert!(voxels(&volume).iter().all(|(_, rgba)| *rgba == POURED));
 
         // The limit is on the shell, which is what the flood costs, and the
         // band under what was reached is painted with it.
         let mut volume = slotted_cube();
-        let filled = volume.fill_paint(ON_THE_TOP, Fill { limit: 1000, ..fill(4) });
+        let filled = pour(&mut volume, ON_THE_TOP, Fill { limit: 1000, ..plain() });
         assert!(filled.reached_the_limit, "a fill of a thousand took the whole body");
         assert!(
             filled.voxels >= 1000 && filled.voxels < 4000,
@@ -940,10 +914,10 @@ mod tests {
         let on_the_shell = voxels(&volume)
             .iter()
             .zip(shell_of(&volume))
-            .filter(|((_, slot), shell)| *slot == 4 && *shell)
+            .filter(|((_, rgba), shell)| *rgba == POURED && *shell)
             .count();
         assert_eq!(on_the_shell, 1000, "the limit is not a count of the shell");
-        let painted = voxels(&volume).iter().filter(|(_, slot)| *slot == 4).count();
+        let painted = voxels(&volume).iter().filter(|(_, rgba)| *rgba == POURED).count();
         assert_eq!(painted, filled.voxels, "what was reached before the limit was not kept");
     }
 
@@ -953,11 +927,11 @@ mod tests {
     #[test]
     fn a_fill_stops_at_the_lines_the_model_has() {
         let mut volume = slotted_cube();
-        let bounded = Fill { stop_at_creases: Some(0.3), stop_at_edges: Some(0.3), ..fill(4) };
-        let filled = volume.fill_paint(ON_THE_FLOOR, bounded);
+        let bounded = Fill { stop_at_creases: Some(0.3), stop_at_edges: Some(0.3), ..plain() };
+        let filled = pour(&mut volume, ON_THE_FLOOR, bounded);
         assert!(!filled.reached_the_limit);
         let painted: Vec<Vec3> =
-            voxels(&volume).into_iter().filter(|(_, slot)| *slot == 4).map(|(at, _)| at).collect();
+            voxels(&volume).into_iter().filter(|(_, rgba)| *rgba == POURED).map(|(at, _)| at).collect();
         assert_eq!(painted.len(), filled.voxels);
         // The floor is 6 mm by 24 mm: 12 by 48 voxels, less the lines it
         // stops short of, through a band 6 deep.
@@ -991,7 +965,7 @@ mod tests {
 
         // The control: the same pour with nothing asked runs everywhere.
         let mut open = slotted_cube();
-        let everywhere = open.fill_paint(ON_THE_FLOOR, fill(4));
+        let everywhere = pour(&mut open, ON_THE_FLOOR, plain());
         assert!(everywhere.voxels > painted.len() * 10, "the unbounded control did not spread");
     }
 
@@ -1000,14 +974,14 @@ mod tests {
     /// a line, and the pour that painted the floor paints the body.
     #[test]
     fn the_gain_decides_what_is_sharp_enough_to_stop_at() {
-        let bounded = Fill { stop_at_creases: Some(0.3), stop_at_edges: Some(0.3), ..fill(4) };
+        let bounded = Fill { stop_at_creases: Some(0.3), stop_at_edges: Some(0.3), ..plain() };
         let mut volume = slotted_cube();
         let all = voxels(&volume).len();
-        let floor = volume.fill_paint(ON_THE_FLOOR, bounded).voxels;
+        let floor = pour(&mut volume, ON_THE_FLOOR, bounded).voxels;
         assert!(floor * 10 < all, "the floor is {floor} of {all} voxels");
 
         let mut volume = slotted_cube();
-        let dull = volume.fill_paint(ON_THE_FLOOR, Fill { crease_gain: 0.1, ..bounded });
+        let dull = pour(&mut volume, ON_THE_FLOOR, Fill { crease_gain: 0.1, ..bounded });
         assert_eq!(dull.voxels, all, "at a tenth of the gain something still stopped the fill");
     }
 
@@ -1020,10 +994,10 @@ mod tests {
             stop_at_creases: Some(0.3),
             stop_at_edges: Some(0.3),
             into_the_line: 6,
-            ..fill(4)
+            ..plain()
         };
         let mut volume = slotted_cube();
-        let further = volume.fill_paint(ON_THE_FLOOR, deep).voxels;
+        let further = pour(&mut volume, ON_THE_FLOOR, deep).voxels;
         let highest = voxels(&volume)
             .iter()
             .zip(shell_of(&volume))
@@ -1037,8 +1011,8 @@ mod tests {
             // go six voxels into a line does go six voxels along those:
             // measured, to z = 9.5. That is the line, and is why two is the
             // default.
-            .filter(|(at, slot)| {
-                *slot == 4 && at.x.abs() > SLOT_HALF - BAND && at.y.abs() < HALF / 2.0
+            .filter(|(at, rgba)| {
+                *rgba == POURED && at.x.abs() > SLOT_HALF - BAND && at.y.abs() < HALF / 2.0
             })
             .map(|(at, _)| at.z)
             .fold(f32::MIN, f32::max);
@@ -1050,7 +1024,7 @@ mod tests {
         );
         // And it is more than none: the control that the setting is read.
         let mut volume = slotted_cube();
-        let none = volume.fill_paint(ON_THE_FLOOR, Fill { into_the_line: 0, ..deep }).voxels;
+        let none = pour(&mut volume, ON_THE_FLOOR, Fill { into_the_line: 0, ..deep }).voxels;
         assert!(further > none, "going into the line painted nothing more ({further}, {none})");
     }
 
@@ -1062,14 +1036,14 @@ mod tests {
         let on_top = |volume: &Volume| {
             voxels(volume)
                 .iter()
-                .filter(|(at, slot)| *slot == 4 && at.z > HALF - BAND && at.x < -SLOT_HALF - 2.0)
+                .filter(|(at, rgba)| *rgba == POURED && at.z > HALF - BAND && at.x < -SLOT_HALF - 2.0)
                 .count()
         };
         let on_a_wall = |volume: &Volume| {
             voxels(volume)
                 .iter()
-                .filter(|(at, slot)| {
-                    *slot == 4
+                .filter(|(at, rgba)| {
+                    *rgba == POURED
                         && (at.x + SLOT_HALF).abs() < BAND
                         && at.z > FLOOR + 2.0
                         && at.z < HALF - 2.0
@@ -1078,11 +1052,11 @@ mod tests {
         };
 
         let mut creases = slotted_cube();
-        creases.fill_paint(ON_THE_FLOOR, Fill { stop_at_creases: Some(0.3), ..fill(4) });
+        pour(&mut creases, ON_THE_FLOOR, Fill { stop_at_creases: Some(0.3), ..plain() });
         assert!(on_top(&creases) > 500, "with edges open the fill did not get round to the top");
 
         let mut edges = slotted_cube();
-        edges.fill_paint(ON_THE_FLOOR, Fill { stop_at_edges: Some(0.3), ..fill(4) });
+        pour(&mut edges, ON_THE_FLOOR, Fill { stop_at_edges: Some(0.3), ..plain() });
         assert!(on_a_wall(&edges) > 200, "with creases open the fill did not climb the wall");
         assert_eq!(on_top(&edges), 0, "with edges stopping it the fill got onto the top");
     }
@@ -1092,10 +1066,10 @@ mod tests {
     #[test]
     fn a_fill_begun_in_a_crease_lines_the_crease() {
         let mut volume = slotted_cube();
-        let lining = Fill { stop_at_creases: Some(0.3), ..fill(7) };
-        let filled = volume.fill_paint(IN_THE_CORNER, lining);
+        let lining = Fill { stop_at_creases: Some(0.3), ..plain() };
+        let filled = pour(&mut volume, IN_THE_CORNER, lining);
         let painted: Vec<Vec3> =
-            voxels(&volume).into_iter().filter(|(_, slot)| *slot == 7).map(|(at, _)| at).collect();
+            voxels(&volume).into_iter().filter(|(_, rgba)| *rgba == POURED).map(|(at, _)| at).collect();
         assert_eq!(painted.len(), filled.voxels);
         assert!(painted.len() > 100, "the line took only {} voxels", painted.len());
         for at in &painted {
@@ -1112,34 +1086,32 @@ mod tests {
     }
 
     /// A fill replaces the paint it started on and spreads through that
-    /// paint only. Poured where the paint already is, it does nothing.
+    /// paint only. Poured where the paint already is, it does nothing, and
+    /// an eraser poured on what it laid strips that back, on the same rules.
     #[test]
     fn a_fill_spreads_through_the_paint_it_started_on_and_no_other() {
+        const GREEN: Rgba = [30, 160, 40, 255];
         let mut volume = slotted_cube();
-        volume.edit_colour(
-            IVec3::splat(-40),
-            IVec3::splat(40),
-            |_, at, _, _| {
-                if at.y < 0.0 { 2 } else { 0 }
-            },
-        );
+        volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, at, _, _| {
+            if at.y < 0.0 { GREEN } else { BARE }
+        });
         let before = voxels(&volume);
-        let filled = volume.fill_paint(Vec3::new(-8.0, 6.0, HALF), fill(3));
+        let filled = pour(&mut volume, Vec3::new(-8.0, 6.0, HALF), plain());
         let after = voxels(&volume);
         let mut changed = 0;
         for ((at, was), (_, now)) in before.iter().zip(&after) {
             if at.y < 0.0 {
-                assert_eq!((*was, *now), (2, 2), "the fill crossed into another paint at {at}");
+                assert_eq!((*was, *now), (GREEN, GREEN), "the fill crossed into another paint at {at}");
             } else {
-                assert_eq!((*was, *now), (0, 3), "the fill missed {at}");
+                assert_eq!((*was, *now), (BARE, POURED), "the fill missed {at}");
                 changed += 1;
             }
         }
         assert_eq!(filled.voxels, changed);
 
-        assert_eq!(volume.fill_paint(Vec3::new(-8.0, 6.0, HALF), fill(3)), Filled::NOTHING);
-        // And slot 0 strips an area back, on the same rules.
-        let stripped = volume.fill_paint(Vec3::new(-8.0, 6.0, HALF), fill(0));
+        assert_eq!(pour(&mut volume, Vec3::new(-8.0, 6.0, HALF), plain()), Filled::NOTHING);
+        let eraser = Pigment { colour: RED, opacity: 1.0, mode: crate::paint::stroke::Mode::Erase };
+        let stripped = volume.fill_colour(Vec3::new(-8.0, 6.0, HALF), eraser, 0, plain());
         assert_eq!(stripped.voxels, changed);
         assert_eq!(voxels(&volume), before);
     }
@@ -1152,14 +1124,14 @@ mod tests {
         volume.edit_mask(IVec3::splat(-40), IVec3::splat(40), |_, at, _| {
             if at.y < 0.0 { PROTECTED } else { 0 }
         });
-        let filled = volume.fill_paint(Vec3::new(-8.0, 6.0, HALF), fill(3));
+        let filled = pour(&mut volume, Vec3::new(-8.0, 6.0, HALF), plain());
         assert!(filled.voxels > 5000);
-        for (at, slot) in voxels(&volume) {
-            assert_eq!(slot == 3, at.y >= 0.0, "at {at}");
+        for (at, rgba) in voxels(&volume) {
+            assert_eq!(rgba == POURED, at.y >= 0.0, "at {at}");
         }
-        assert_eq!(volume.fill_paint(Vec3::new(-8.0, -6.0, HALF), fill(5)), Filled::NOTHING);
-        assert_eq!(volume.fill_paint(Vec3::splat(40.0), fill(5)), Filled::NOTHING);
-        assert_eq!(volume.fill_paint(Vec3::ZERO, fill(5)), Filled::NOTHING, "deep inside");
+        assert_eq!(pour(&mut volume, Vec3::new(-8.0, -6.0, HALF), plain()), Filled::NOTHING);
+        assert_eq!(pour(&mut volume, Vec3::splat(40.0), plain()), Filled::NOTHING);
+        assert_eq!(pour(&mut volume, Vec3::ZERO, plain()), Filled::NOTHING, "deep inside");
     }
 
     /// A smooth ball has no lines on it, so a fill asked to stop at lines
@@ -1169,11 +1141,11 @@ mod tests {
     fn a_ball_has_no_lines_and_a_bounded_fill_takes_all_of_it() {
         let mut volume = Volume::new(VOXEL);
         volume.seed_sphere(Vec3::ZERO, 12.0);
-        let bounded = Fill { stop_at_creases: Some(0.3), stop_at_edges: Some(0.3), ..fill(4) };
-        let filled = volume.fill_paint(Vec3::new(0.0, 0.0, 12.0), bounded);
+        let bounded = Fill { stop_at_creases: Some(0.3), stop_at_edges: Some(0.3), ..plain() };
+        let filled = pour(&mut volume, Vec3::new(0.0, 0.0, 12.0), bounded);
         assert!(!filled.reached_the_limit);
         let all = voxels(&volume);
-        let bare = all.iter().filter(|(_, slot)| *slot != 4).count();
+        let bare = all.iter().filter(|(_, rgba)| *rgba != POURED).count();
         assert!(all.len() > 40_000, "the ball is only {} voxels", all.len());
         assert_eq!(bare, 0, "{bare} of {} voxels of a smooth ball were left bare", all.len());
         assert_eq!(filled.voxels, all.len());
@@ -1184,9 +1156,9 @@ mod tests {
     fn a_fill_never_moves_the_field() {
         let untouched = slotted_cube();
         let mut volume = slotted_cube();
-        volume.fill_paint(
+        pour(&mut volume, 
             ON_THE_FLOOR,
-            Fill { stop_at_creases: Some(0.3), stop_at_edges: Some(0.3), ..fill(4) },
+            Fill { stop_at_creases: Some(0.3), stop_at_edges: Some(0.3), ..plain() },
         );
         crate::testing::assert_same_field(&volume, &untouched, "a fill moved the field");
     }
@@ -1195,41 +1167,6 @@ mod tests {
 
     fn paint(colour: [u8; 3], opacity: f32) -> Pigment {
         Pigment { colour, opacity, mode: crate::paint::stroke::Mode::Paint }
-    }
-
-    /// Every paintable voxel of the fixture, with where it is and its
-    /// paint.
-    fn paints(volume: &Volume) -> Vec<(Vec3, Rgba)> {
-        voxels(volume)
-            .iter()
-            .map(|(at, _)| (*at, volume.paint().at((*at / VOXEL).round().as_ivec3())))
-            .collect()
-    }
-
-    /// A fill of colour runs exactly where a fill of a slot runs, on a body
-    /// with nothing painted on it: the same flood, laying something else.
-    #[test]
-    fn a_fill_of_colour_goes_where_a_fill_of_a_slot_goes() {
-        for (seed, creases, edges) in [
-            (ON_THE_FLOOR, Some(0.3), Some(0.3)),
-            (ON_THE_TOP, Some(0.3), None),
-            (IN_THE_CORNER, Some(0.3), Some(0.3)),
-            (ON_THE_TOP, None, None),
-        ] {
-            let lines = Fill { stop_at_creases: creases, stop_at_edges: edges, ..fill(4) };
-            let mut by_slot = slotted_cube();
-            let poured = by_slot.fill_paint(seed, lines);
-            let mut by_colour = slotted_cube();
-            let coloured = by_colour.fill_colour(seed, paint(RED, 1.0), 0, lines);
-            assert_eq!(coloured, poured, "from {seed}");
-            assert!(poured.voxels > 100, "the fixture filled {} voxels", poured.voxels);
-            for ((at, slot), (_, rgba)) in voxels(&by_slot).iter().zip(paints(&by_colour)) {
-                let wanted = if *slot == 4 { [200, 30, 20, 255] } else { [0; 4] };
-                assert_eq!(rgba, wanted, "at {at}, from {seed}");
-            }
-            // It moved no clay and painted no slot.
-            assert!(voxels(&by_colour).iter().all(|(_, slot)| *slot == 0));
-        }
     }
 
     /// It spreads over paint like the paint it began on and stops at paint
@@ -1247,16 +1184,16 @@ mod tests {
         };
         let from_green = Vec3::new(-8.0, -6.0, HALF);
         let mut volume = two();
-        let filled = volume.fill_colour(from_green, paint(RED, 1.0), 10, fill(0));
+        let filled = volume.fill_colour(from_green, paint(RED, 1.0), 10, plain());
         assert!(filled.voxels > 5000, "{filled:?}");
-        for (at, rgba) in paints(&volume) {
+        for (at, rgba) in voxels(&volume) {
             let wanted = if at.y < 0.0 { [200, 30, 20, 255] } else { BLUE };
             assert_eq!(rgba, wanted, "at {at}");
         }
         // Told that anything is alike, it takes everything.
         let mut volume = two();
-        volume.fill_colour(from_green, paint(RED, 1.0), 255, fill(0));
-        assert!(paints(&volume).iter().all(|(_, rgba)| *rgba == [200, 30, 20, 255]));
+        volume.fill_colour(from_green, paint(RED, 1.0), 255, plain());
+        assert!(voxels(&volume).iter().all(|(_, rgba)| *rgba == [200, 30, 20, 255]));
 
         // Across a shade that changes evenly, it goes as far as the shade
         // is alike and no further: a level a voxel along x, from 100.
@@ -1265,8 +1202,8 @@ mod tests {
             [(100 + voxel.x) as u8, 50, 50, 255]
         });
         // From the slot's floor, where x is nothing.
-        volume.fill_colour(ON_THE_FLOOR, paint(RED, 1.0), 6, fill(0));
-        for (at, rgba) in paints(&volume) {
+        volume.fill_colour(ON_THE_FLOOR, paint(RED, 1.0), 6, plain());
+        for (at, rgba) in voxels(&volume) {
             let along = (at.x / VOXEL).round() as i32;
             let wanted = if along.abs() <= 6 {
                 [200, 30, 20, 255]
@@ -1285,19 +1222,19 @@ mod tests {
         use crate::paint::stroke::Mode;
         let mut volume = slotted_cube();
         volume.begin_stroke();
-        let half = volume.fill_colour(ON_THE_TOP, paint(RED, 0.5), 0, fill(0));
+        let half = volume.fill_colour(ON_THE_TOP, paint(RED, 0.5), 0, plain());
         let edit = volume.end_stroke().expect("a fill that painted");
         assert!(half.voxels > 10_000);
-        assert!(paints(&volume).iter().all(|(_, rgba)| *rgba == [200, 30, 20, 128]));
+        assert!(voxels(&volume).iter().all(|(_, rgba)| *rgba == [200, 30, 20, 128]));
         // A full coat of grey over that covers it, the red and the clay
         // the red left bare alike; an eraser takes all of it off again.
         let grey = Pigment { colour: [128, 128, 128], opacity: 1.0, mode: Mode::Paint };
-        volume.fill_colour(ON_THE_TOP, grey, 0, fill(0));
-        assert!(paints(&volume).iter().all(|(_, rgba)| *rgba == [128, 128, 128, 255]));
+        volume.fill_colour(ON_THE_TOP, grey, 0, plain());
+        assert!(voxels(&volume).iter().all(|(_, rgba)| *rgba == [128, 128, 128, 255]));
         let eraser = Pigment { colour: RED, opacity: 1.0, mode: Mode::Erase };
-        volume.fill_colour(ON_THE_TOP, eraser, 0, fill(0));
+        volume.fill_colour(ON_THE_TOP, eraser, 0, plain());
         assert!(
-            paints(&volume).iter().all(|(_, rgba)| *rgba == [0; 4]),
+            voxels(&volume).iter().all(|(_, rgba)| *rgba == [0; 4]),
             "an eraser poured over everything left paint"
         );
         volume.apply_edit(edit);
@@ -1314,9 +1251,9 @@ mod tests {
                 0
             }
         });
-        volume.fill_colour(Vec3::new(8.0, 0.0, HALF), paint(RED, 1.0), 0, fill(0));
+        volume.fill_colour(Vec3::new(8.0, 0.0, HALF), paint(RED, 1.0), 0, plain());
         let (mut held, mut part, mut free) = (0, 0, 0);
-        for (at, rgba) in paints(&volume) {
+        for (at, rgba) in voxels(&volume) {
             if at.x < -4.0 {
                 assert_eq!(rgba, [0; 4], "paint under the mask at {at}");
                 held += 1;
@@ -1337,16 +1274,16 @@ mod tests {
     fn a_fill_of_colour_with_nothing_to_do_does_nothing() {
         let mut volume = slotted_cube();
         let red = paint(RED, 1.0);
-        assert_eq!(volume.fill_colour(Vec3::splat(40.0), red, 0, fill(0)), Filled::NOTHING);
-        assert_eq!(volume.fill_colour(Vec3::ZERO, red, 0, fill(0)), Filled::NOTHING);
+        assert_eq!(volume.fill_colour(Vec3::splat(40.0), red, 0, plain()), Filled::NOTHING);
+        assert_eq!(volume.fill_colour(Vec3::ZERO, red, 0, plain()), Filled::NOTHING);
         assert!(volume.paint().is_empty());
-        volume.fill_colour(ON_THE_TOP, red, 0, fill(0));
+        volume.fill_colour(ON_THE_TOP, red, 0, plain());
         // Red over red changes nothing, and is not done.
         volume.begin_stroke();
-        assert_eq!(volume.fill_colour(ON_THE_TOP, red, 0, fill(0)), Filled::NOTHING);
+        assert_eq!(volume.fill_colour(ON_THE_TOP, red, 0, plain()), Filled::NOTHING);
         assert!(volume.end_stroke().is_none());
         volume.mask_mut().write((ON_THE_TOP / VOXEL).round().as_ivec3(), PROTECTED);
         let blue = paint([20, 40, 210], 1.0);
-        assert_eq!(volume.fill_colour(ON_THE_TOP, blue, 0, fill(0)), Filled::NOTHING);
+        assert_eq!(volume.fill_colour(ON_THE_TOP, blue, 0, plain()), Filled::NOTHING);
     }
 }

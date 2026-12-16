@@ -23,6 +23,13 @@ before it, see the
 
 ## Unreleased
 
+### Changed: a document painted by filament slot opens without the slots
+
+A document saved before 2026-11-25 with paint laid by filament slot opens
+with its colour paint and its layers, and without the slots, which were no
+longer laid into colour when it opened. Painting by filament slot went on
+2026-11-25.
+
 ### Added: the view's field of view, and an orthographic view
 
 **Field of view**, in the **View** menu, sets how wide the view looks, from

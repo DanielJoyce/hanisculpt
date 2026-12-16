@@ -91,7 +91,6 @@ impl Volume {
         // space -- that is what stops Draw growing material there -- so a body
         // with no bricks at all can still have one to carry.
         *resampled.mask_mut() = self.mask().resampled(self.voxel_size(), voxel_size);
-        *resampled.colour_mut() = self.colour().resampled(self.voxel_size(), voxel_size);
         resampled.carry_layers_from(self, |paint| paint.resampled(self.voxel_size(), voxel_size));
         let Some((world_min, world_max)) = self.world_bounds() else {
             return resampled;
@@ -189,6 +188,7 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paint::field::tone;
     use crate::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
 
     const RADIUS: f32 = 20.0;
@@ -246,21 +246,21 @@ mod tests {
 
     #[test]
     fn resampling_carries_the_paint_to_the_same_world_point() {
-        use crate::colour::UNPAINTED;
+        use crate::paint::field::BARE;
         use glam::IVec3;
 
         let mut coarse = sphere(1.0);
         let world = Vec3::new(RADIUS, 0.0, 0.0);
         let cell = (world / coarse.voxel_size()).round().as_ivec3();
-        coarse.colour_mut().write(cell, 3);
+        coarse.paint_mut().write(cell, tone(3));
 
         let fine = coarse.resampled(0.5);
 
         let fine_cell = (world / 0.5).round().as_ivec3();
-        assert_eq!(fine.colour().at(fine_cell), 3, "the paint is not on the world point it was on");
+        assert_eq!(fine.paint().at(fine_cell), tone(3), "the paint is not on the world point it was on");
         assert_eq!(
-            fine.colour().at(fine_cell + IVec3::new(0, 0, 40)),
-            UNPAINTED,
+            fine.paint().at(fine_cell + IVec3::new(0, 0, 40)),
+            BARE,
             "the paint spread"
         );
     }
@@ -274,12 +274,12 @@ mod tests {
 
         let mut coarse = Volume::new(1.0);
         coarse.mask_mut().write(IVec3::new(63, 0, 0), 200);
-        coarse.colour_mut().write(IVec3::new(63, 0, 0), 3);
+        coarse.paint_mut().write(IVec3::new(63, 0, 0), tone(3));
         let fine = coarse.resampled(0.104);
         // 608 * 0.104 = 63.2, which rounds to source cell 63.
         let far = IVec3::new(608, 0, 0);
         assert_eq!(fine.mask().at(far), 200, "the mask fell off the brick's far face");
-        assert_eq!(fine.colour().at(far), 3, "the paint fell off the brick's far face");
+        assert_eq!(fine.paint().at(far), tone(3), "the paint fell off the brick's far face");
     }
 
     /// A mask over empty space is real -- it is what stops Draw growing
