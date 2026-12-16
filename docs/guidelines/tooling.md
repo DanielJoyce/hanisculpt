@@ -9,7 +9,7 @@ paths:
 ---
 # Scripts, CI and the agents' tools
 
-- **One build at a time on the machine, with one check beside it.** Every cargo build, test or bench goes through `scripts/cargo-serial.sh`, which holds a lock across every worktree and shares one build directory between them; `check` and `clippy` have a lock and a directory of their own. `.claude/hooks/guard-bash.py` refuses cargo called any other way.
+- **One build at a time on the machine, with one check beside it.** Every cargo build, test or bench goes through `scripts/cargo-serial.sh`, which holds a lock across every worktree and shares one build directory between them; `check` and `clippy` have a lock and a directory of their own. A shared directory is one checkout's at a time: the script records which built there last and makes the next one build the workspace's crates again, because cargo would otherwise run another worktree's code. So set no `CARGO_TARGET_DIR` of your own to another checkout's directory, and call cargo through the script. `.claude/hooks/guard-bash.py` refuses cargo called any other way.
 - **The gate is one script and CI says the same thing.** `scripts/gate.sh` is what is run before a merge and `.github/workflows/ci.yml` is what GitHub runs. A step added to one is added to the other in the same pull request.
 - **A merge into `main` that changes code publishes the rolling `beta`** to every installed copy (`release.yml`). So a pull request is one finished piece of work.
 - **CI is Linux on a pull request.** macOS and Windows run on `release/**` and by hand (the maintainer, 2026-11-30: they cost 10 and 5 times the minutes). A step that would only fail there is not assumed green.

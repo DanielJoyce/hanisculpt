@@ -31,6 +31,17 @@
 #   worktree has a shared directory of its own (`target-agents-check/`):
 #   cargo locks a build directory for as long as it uses it, so in one
 #   directory the check would wait for the test run all the same.
+# * A build directory used by one checkout at a time, and forgotten by the
+#   next. cargo names what it builds of the workspace after the crate's place
+#   in the workspace, not after where the workspace is, and calls it fresh
+#   when no source file is newer than it. So in a shared directory a worktree
+#   whose files were last edited before another worktree's build ran that
+#   other worktree's code, and a check passed on code that does not compile
+#   (found by the fixer of issue 197 on 2026-12-15; shown that day in a toy
+#   workspace of two worktrees). Now each build directory records which
+#   checkout built in it last, and a different checkout first removes the
+#   fingerprints of the workspace's own crates there, so cargo builds them
+#   again from this checkout's files. What the dependencies built is kept.
 # * For `cargo test`, the state, data and configuration directories pointed
 #   at a fresh temporary folder, so that no test reads or writes the real
 #   ones (issue 194), unless the caller has pointed all three elsewhere.
@@ -113,6 +124,47 @@ if [ -z "${HANI_CARGO_NO_LOCK:-}" ]; then
     if ! flock --nonblock 9; then
         echo "cargo-serial: $waiting is running here or in a worktree; waiting for it" >&2
         flock 9
+    fi
+fi
+
+# Whose code is in the build directory: see the head of this file. The lock
+# is the directory's own and is taken whatever HANI_CARGO_NO_LOCK says, since
+# the gate holds the build lock alone and runs clippy in the check lane's
+# directory too. Nothing that holds it waits for either lock above.
+target_dir="${CARGO_TARGET_DIR:-$here/target}"
+if [ ! -d "$target_dir" ]; then
+    mkdir -p "$target_dir"
+    # cargo writes this only into a directory it makes itself.
+    printf 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n# For information about cache directory tags see https://bford.info/cachedir/\n' \
+        >"$target_dir/CACHEDIR.TAG"
+fi
+exec 8>"$target_dir/.hani-owner.lock"
+if ! flock --nonblock 8; then
+    echo "cargo-serial: another cargo is using $(basename "$target_dir"); waiting for it" >&2
+    flock 8
+fi
+owner=""
+if [ -f "$target_dir/.hani-owner" ]; then
+    owner=$(cat "$target_dir/.hani-owner")
+fi
+if [ "$owner" != "$here" ]; then
+    # The names of the workspace's own crates. If cargo cannot say, the
+    # owner is left as it was, so the next call asks again.
+    names=$(cargo metadata --no-deps --format-version 1 2>/dev/null |
+        python3 -I -c 'import json, sys
+for package in json.load(sys.stdin)["packages"]:
+    print(package["name"])' 2>/dev/null) || names=""
+    if [ -n "$names" ]; then
+        # <directory>/<profile>/.fingerprint/<crate>-<hash>, and the same
+        # under a target's name for a cross build.
+        while IFS= read -r -d '' fingerprint; do
+            crate=$(basename "$fingerprint")
+            crate="${crate%-*}"
+            if grep -qxF -- "$crate" <<<"$names"; then
+                rm -rf "$fingerprint"
+            fi
+        done < <(find "$target_dir" -mindepth 3 -maxdepth 4 -type d -path '*/.fingerprint/*' -print0)
+        printf '%s\n' "$here" >"$target_dir/.hani-owner"
     fi
 fi
 
