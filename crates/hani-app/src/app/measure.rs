@@ -414,6 +414,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::same_field;
     use crate::message::PointerEvent;
 
     const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
@@ -441,20 +442,6 @@ mod tests {
         let position = iced::Vector::new(pixel.x, pixel.y);
         update(app, Message::Pointer(PointerEvent::Pressed { button, position, size: SIZE }));
         update(app, Message::Pointer(PointerEvent::Released { button }));
-    }
-
-    fn same_field(one: &Hani, other: &Hani) -> bool {
-        let (a, b) = (one.doc.active_volume(), other.doc.active_volume());
-        let (low, high) = a.world_bounds().expect("the body has bricks");
-        let (lo, hi) = a.voxel_bounds(low - Vec3::splat(4.0), high + Vec3::splat(4.0));
-        (lo.z..=hi.z).all(|z| {
-            (lo.y..=hi.y).all(|y| {
-                (lo.x..=hi.x).all(|x| {
-                    let voxel = glam::IVec3::new(x, y, z);
-                    a.sample_voxel(voxel).to_bits() == b.sample_voxel(voxel).to_bits()
-                })
-            })
-        })
     }
 
     /// Two clicks on the model with the measure armed are the two ends of
