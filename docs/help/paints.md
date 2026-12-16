@@ -80,6 +80,12 @@ Varnish layer:
   layer, as no paint taken up does, and is in hand when *Paint* is chosen.
   Choosing a Varnish layer in LAYERS puts its varnish in hand too.
 
+Each point of a Varnish layer holds one finish. Brushed over another, a
+varnish takes a point where there is more of it than is left of the one
+under, so the soft edge of a stroke of gloss over matte is gloss or matte,
+never satin. A fill of a varnish runs over the finish it starts on and
+stops at another, unless *Runs over paint within* is at its most, 255.
+
 With a varnish in hand on its Varnish layer, the *Decal* touch's stamps
 stamp the varnish's finish in the stamp's shape on that layer, as a gloss
 stencil goes on a matte model; it is drawn pale while it is dragged. With

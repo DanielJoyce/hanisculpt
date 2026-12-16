@@ -62,7 +62,7 @@ struct Gesture {
 }
 
 /// What a stamp of a finish is drawn in while it is dragged: a pale sheen,
-/// and not the finish's code, which as a colour is near black.
+/// for a finish has no colour of its own.
 const FINISH_SHOWN: [u8; 3] = [226, 232, 238];
 
 /// The dab as it is drawn while dragged: a finish's stamp in
@@ -70,7 +70,10 @@ const FINISH_SHOWN: [u8; 3] = [226, 232, 238];
 fn shown(dab: Dab, finish: bool) -> Dab {
     match dab.stamp {
         Some(pigment) if finish => Dab {
-            stamp: Some(hani_core::paint::stroke::Pigment { colour: FINISH_SHOWN, ..pigment }),
+            stamp: Some(hani_core::paint::stroke::Pigment {
+                lays: hani_core::paint::stroke::Lays::Colour(FINISH_SHOWN),
+                ..pigment
+            }),
             ..dab
         },
         _ => dab,

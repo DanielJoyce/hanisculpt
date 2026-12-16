@@ -23,6 +23,15 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: the soft edge of a varnish made a third finish
+
+A stroke of gloss varnish feathered over matte left a band of satin along
+its edge, and over a metal's finish read from a file, a band of metallic:
+the finish was mixed as if it were a colour. Each point of a Varnish layer
+now keeps one of the finishes laid there, the one there is more of. A fill
+of a varnish ran over every other finish as if it were alike; it now stops
+at a finish that is not its own, short of the most *Runs over paint within*.
+
 ### Fixed: a number typed in was not kept, and a quick quit lost settings
 
 A value typed into a number and entered now does what letting go of its slider

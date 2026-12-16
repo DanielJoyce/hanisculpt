@@ -16,7 +16,7 @@
 //! PPM for a human to look at.
 
 use glam::{IVec3, Vec3};
-use hani_core::paint::stroke::{Lay, PaintStroke, Pigment};
+use hani_core::paint::stroke::{Lay, Lays, PaintStroke, Pigment};
 use hani_core::{
     BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, INSIDE, MeshScratch,
     NARROW_BAND, OUTSIDE, Pattern, PatternKind, Stamp, Volume,
@@ -773,7 +773,7 @@ fn every_brush_leaves_a_visible_mark() {
         // application lays it. See `BrushKind::Paint`.
         let mut coat = PaintStroke::new();
         coat.begin();
-        let red = Lay::loaded(Pigment { colour: [220, 20, 20], ..Pigment::default() });
+        let red = Lay::loaded(Pigment { lays: Lays::Colour([220, 20, 20]), ..Pigment::default() });
         volume.begin_stroke();
         for step in -3..=3 {
             let at = front + Vec3::new(0.0, step as f32 * 3.0, 0.0);

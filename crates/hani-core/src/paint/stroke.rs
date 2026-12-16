@@ -1909,7 +1909,7 @@ mod timing {
             // One undo stroke for all that follows, so that every round
             // lays its paint over the same thing: what was there before.
             volume.begin_stroke();
-            let mut time = |catch: Catch| {
+            let mut time_of = |pigment: Pigment, catch: Catch| {
                 let rounds = 20;
                 let mut stroke = PaintStroke::new();
                 let lay = Lay { catch, seed: 1, ..Lay::loaded(pigment) };
@@ -1923,13 +1923,17 @@ mod timing {
                 }
                 started.elapsed().as_secs_f64() * 1000.0 / f64::from(rounds)
             };
-            let loaded = time(Catch::All);
-            let wash = time(Catch::Recesses);
-            let dry = time(Catch::Raised(Drybrush::default()));
-            let sponge = time(Catch::Specks(Sponge::default()));
+            let loaded = time_of(pigment, Catch::All);
+            let wash = time_of(pigment, Catch::Recesses);
+            let dry = time_of(pigment, Catch::Raised(Drybrush::default()));
+            let sponge = time_of(pigment, Catch::Specks(Sponge::default()));
+            // A varnish's finish over the colour the rounds above left.
+            let varnish = Pigment { colour: [3, 0, 0], opacity: 1.0, mode: Mode::Paint };
+            let varnish = time_of(varnish, Catch::All);
             eprintln!(
                 "{:.0} voxels of radius at {voxel} mm: loaded {loaded:.2} ms, along a stroke \
-                 {along:.2}, wash {wash:.2}, drybrush {dry:.2}, sponge {sponge:.2}",
+                 {along:.2}, wash {wash:.2}, drybrush {dry:.2}, sponge {sponge:.2}, \
+                 varnish {varnish:.2}",
                 radius / voxel
             );
         }
