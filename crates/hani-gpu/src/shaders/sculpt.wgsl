@@ -94,11 +94,11 @@ struct Surface {
 // Luminance of the matcap's BASE clay colour in linear light, which is what a
 // painted pixel divides its shading by: `luma / MATCAP_BASE_LUMA` recovers the
 // lighting term the matcap multiplied into the clay, near enough, and the
-// filament colour is then lit the way the clay was. One fact in two places;
+// paint's colour is then lit the way the clay was. One fact in two places;
 // `matcap::tests::the_base_luma_the_shader_divides_by_is_the_clays` pins it.
 const MATCAP_BASE_LUMA: f32 = 0.384;
-// Filament colours are drawn a little under their full value. The lit side of
-// the matcap runs to about 1.4x BASE's luminance, so a white filament still
+// A paint's colour is drawn a little under its full value. The lit side of
+// the matcap runs to about 1.4x BASE's luminance, so a white paint still
 // clips at the specular peak -- as white plastic does -- while the rest of the
 // lit quarter keeps its gradient rather than flattening to one value. Only
 // the matcap path reads this; the lit path has `lights.paint.x`, the same

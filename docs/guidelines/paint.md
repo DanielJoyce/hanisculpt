@@ -22,7 +22,7 @@ paths:
 - **The mask leaves a share free, in proportion:** `1 - protection / PROTECTED`, the one rule for a stroke, a spray, a decal, a coat and what a Fill lays (issue 431 makes a Fill's flood follow it too).
 - **Paint is written through `edit_paint` and `edit_paint_over`**, which record for undo and mark the bricks. One stroke, one hold of the airbrush, one Fill, one coat, one dab of a decal: one undo entry each.
 - **The walk over the paintable voxels of a brick** (the paintable test, a normal by central difference, facing) is written in `paint/spray.rs`, in `dab_takes` of `paint/decal.rs` and in `surface_at` of `paint/coats.rs`. Use one of them, not a fourth (issue 449).
-- **A crease is what the composite says it is:** rolling-ball occlusion, `crease_of` in `paint/occlusion.rs`. Two other measures exist (a one-cell `crease_from`, a Laplacian in `paint/bake.rs`) and are to go (issue 449).
+- **A crease is what the composite says it is:** rolling-ball occlusion, `crease_of` in `paint/occlusion.rs`. One other measure exists, a one-cell `crease_from` in `paint/layers.rs`, and is to go (issue 449); the bake's, the viewport's cavity (`Volume::cavity_at_cell`), went with the slot channel (issue 190).
 - **A finish code is a category.** Codes are not mixed like colours at a soft edge: blend the amount and keep the code (issue 434).
 - **A preview asks the function the stroke asks:** `drybrush_would_catch` and `sponge_would_catch` in `paint/touch.rs`. Where the two part is issue 261.
 - **In the application** the weight and the finish of what is laid come from `Hani::pigment` (`app/coats.rs`); a brush's size under pressure from `studio.sized`; spacing from `stroke_spacing`.

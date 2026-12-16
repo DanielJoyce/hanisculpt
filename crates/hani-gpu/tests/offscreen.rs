@@ -559,11 +559,12 @@ fn a_painted_body_is_drawn_in_its_paint_where_it_is_painted_and_nowhere_else() {
 
     // The toggle, and nothing but the toggle: one uniform write, no upload.
     //
-    // Within rounding rather than pixel-identical, as it was when a painted
-    // filament slot cut the boundary triangles: the shape has to be
-    // identical, and no channel may move by more than a couple of levels; a
-    // Windows adapter caught a real level of shading here that the Linux one
-    // rounded away.
+    // Pixel-identical: a coat of colour paint changes a vertex's paint bytes
+    // and never the mesh, and with `paint_shown` at 0 the shader reads none
+    // of them, so the hidden frame is the bare frame to the byte. (Until
+    // 2026-12-15 a painted filament slot cut the boundary triangles, and this
+    // was held within two levels, after a Windows adapter showed a level of
+    // shading there that the Linux one rounded away.)
     let slots = renderer.stats();
     renderer.write_uniforms(&harness.queue, &Uniforms { paint_shown: 0, ..uniforms(distance) });
     let hidden = harness.frame(&renderer);
@@ -574,8 +575,8 @@ fn a_painted_body_is_drawn_in_its_paint_where_it_is_painted_and_nowhere_else() {
         .map(|(one, other)| (i32::from(*one) - i32::from(*other)).abs())
         .max()
         .unwrap_or(0);
-    assert!(
-        worst <= 2,
+    assert_eq!(
+        worst, 0,
         "with paint hidden a painted body must draw as bare clay; a channel moved by {worst}"
     );
     assert_eq!(renderer.stats().bricks, slots.bricks, "the toggle moved pool slots");
@@ -3557,9 +3558,9 @@ fn the_default_rig_draws_todays_picture() {
     eprintln!("the largest difference of all: {worst_overall} levels");
 }
 
-/// Flat colour is the paint as it is, with no light on it, and is the same
-/// to the byte as it was: a ball in a body paint and one in a slot's
-/// filament, drawn flat by the matcap path and by the lights.
+/// Flat colour is the paint as it is, with no light on it: a ball in a body
+/// paint is the same to the byte drawn flat by the matcap path and by the
+/// lights.
 #[test]
 fn flat_colour_is_untouched_to_the_byte() {
     let Some(mut harness) = Harness::new() else {

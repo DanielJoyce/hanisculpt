@@ -261,7 +261,9 @@ the things that do.
   and are kept in `printer.conf`. Verified against real hardware on
   firmware 1.3.0.168.
 
-Nothing paints those slots by hand yet: that part is designed and not built.
+The slots are not painted by hand: painting by filament slot was removed
+on 2026-11-25, and each painted triangle takes the loaded filament nearest
+its colour.
 
 <details>
 <summary>Why the 3MF colour is written the "wrong" way</summary>
@@ -317,8 +319,7 @@ Milestones M0 through M3 of [docs/BUILD-SPEC.md](docs/BUILD-SPEC.md) are
 complete, and a good deal beyond them. **1411 tests pass**, clippy is at zero
 warnings, and three performance gates fail the build if a budget is blown.
 
-**Not there yet:** procedural primitives, painting filament slots by hand, and
-signed installers. All on the list rather than ruled out.
+**Not there yet:** procedural primitives and signed installers. All on the list rather than ruled out.
 
 ### What works on which platform
 
@@ -671,8 +672,9 @@ true of it too, and what it adds is this.
   *Sparkle*, in FILM beside it, sets how big a metallic
   paint's flakes are drawn, from 0.05 mm (a fine grain) to 1 mm (a coarse
   glitter); 0.2 mm unless set.
-- **Filaments.** Painting by filament slot is gone: paint is colour, and
-  a 3MF prints each part in the loaded filament nearest its colour.
+- **Filaments.** Painting by filament slot was removed on 2026-11-25:
+  paint is colour, and a 3MF prints each painted triangle in the loaded
+  filament nearest its colour.
 - **A palette of brushes.** Each button shows a picture of a stroke of
   its brush, made by the brush itself. Thirty-six come with it: Draw,
   Clay, Inflate, Smooth and Flatten, and *Pinch*, *Widen*, *Deflate*,

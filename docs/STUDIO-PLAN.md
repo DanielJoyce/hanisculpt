@@ -17,7 +17,7 @@ was built and what was measured.
 | S1a Decimated export | **Done**, 2026-11-22 (section 7.1) | A *Detail* choice on export: Full, Fine, Standard, Draft |
 | S1b Parting with keys | **Done but for a preview**, 2026-11-23 (section 7.2) | Cut tool with **alt** held (Print's cut, then Transform's Part with its *Line* way since issue 270, piece 3c): the body becomes two, with pegs and sockets. *Print a fit test…* (in PARTING KEY since piece 3c) writes a plate of sockets and a peg, to find the clearance a printer needs |
 | S1c Overhang view | **Done**, 2026-11-23 (section 7.3). Not in the first plan | *show overhangs* on the export panel (CHECK, on Print's Export tab, since issue 270, piece 5): what leans past the angle a printer manages is tinted, and an export says how much |
-| S2 Mini painting | **Done but for broad occlusion**, 2026-11-23 (section 8), which waits for S4. Its painting by filament slot and *Mix paints* were removed on 2026-11-25 at the maintainer's word; the colour paint and the paint rack (`PAINT-RACK.md`) are what paints now, and the slot channel under them went on 2026-12-15 (issue 190) | Paint brush: *Mix paints* (removed), then a rack of paints; *Loaded*, *Drybrush*, *Sponge* and *Fill*; a flat view; export as PLY in colour, and 3MF by the filament nearest each body's colour |
+| S2 Mini painting | **Done but for broad occlusion**, 2026-11-23 (section 8), which waits for S4. Its painting by filament slot and *Mix paints* were removed on 2026-11-25 at the maintainer's word; the colour paint and the paint rack (`PAINT-RACK.md`) are what paints now, and the slot channel under them went on 2026-12-15 (issue 190) | Paint brush: *Mix paints* (removed), then a rack of paints; *Loaded*, *Drybrush*, *Sponge* and *Fill*; a flat view; export as PLY in colour, and 3MF with each painted triangle on the loaded filament nearest its colour |
 | S3 Brush engine, surfaced | **Mostly done**, 2026-11-23 (section 6.3). A textured tip and the gesture warps remain. Its Crease button and PRESETS block became the palette of milestone B | *Stamp* with six images or any picture, one at a time or in a row *Along the stroke*, *Lazy*, *Size from pressure* |
 | S4 Form tools | **Begun**, 2026-11-23 (section 9): bulk the body and the detail gain. The bulk brush and form smooth remain. Posing is not planned (section 9.3) | A FORM block (RESHAPE on the Model tab since issue 270, piece 2): thicken or thin a body by millimetres, soften or exaggerate its detail, with the surface texture kept |
 | S5 Unwrap and bake | **Done**, 2026-11-23 (sections 10.4 and 10.5), and the occlusion and normal maps on 2026-11-26 (10.6 and 10.7): unwrap, the base colour bake, OBJ with a picture, and GLB with occlusion, roughness, metal and normals | Export as *OBJ+PNG* or *GLB*: the paint, washes and all, as a texture that stays sharp however far the mesh is decimated |
@@ -1228,7 +1228,9 @@ back to accumulated quadric error and **the report says "estimated" instead of
 - **Filament slot boundaries do not move.** A painted boundary is already cut
   exactly by `split_paint_boundaries` (`mesh.rs:255`). Its edges get boundary
   quadrics and its vertices may only collapse along it. A slot is an index:
-  a boundary that drifts prints in the wrong filament.
+  a boundary that drifts prints in the wrong filament. (So until pull
+  request 485 removed the slot channel, 2026-12-15: a 3MF's slots come from
+  the colour paint now, and decimation locks no paint boundary.)
 - No collapse may create a degenerate or flipped triangle. The build spec names
   this failure from SindriCAD's history (`BUILD-SPEC.md:177`) and the
   post-decimation `validate` is the gate that proves it did not recur.
@@ -1658,7 +1660,10 @@ remedy is used: `the_shader_shades_a_paint_the_way_the_engine_does` pins the
 shader's lines and evaluates a Rust transcription of them against
 `Paint::shade` over a table of paints and creases, in the manner of
 `the_base_luma_the_shader_divides_by_is_the_clays`. An export bakes with the
-CPU copy, so what is exported is what was on screen.
+CPU copy, so what is exported is what was on screen. (Removed in pull
+request 485, 2026-12-15, with `Paint::shade`, the shader's recipes and the
+slot channel they drew; what holds the shader to the engine now is named
+in `docs/guidelines/gpu.md`.)
 
 ### 8.5 The paint view
 
@@ -1964,6 +1969,10 @@ path, per voxel, single threaded, and has not been optimised.
 - `hani-app/src/app/paints.rs`: the rack, the editor, the handlers. Upstream
   files received two fields, four message arms, two call sites and three
   one-line hooks.
+
+`Paint`, `PaintTable`, `PaintBlock` and the shader's paint branch were
+removed in pull request 485 (2026-12-15). The trailer is no longer
+written, and a reader steps over an old one.
 
 **Measured in pixels, on the real shader** (`tests/offscreen.rs`, a cube with
 a slot cut in it, drawn by lavapipe): a plain paint is a filament of its

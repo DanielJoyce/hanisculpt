@@ -83,9 +83,9 @@ pub struct Uniforms {
     /// the application's standing mask card is unconditional -- so "a mask is
     /// active and nothing on screen says so" is still unreachable.
     pub mask_tint: f32,
-    /// Non zero when painted slots are drawn in their filament colours: 1
-    /// lit like the clay, 2 flat, as the paint's own colour with no light on
-    /// it, for judging a wash without the viewport's shading on top.
+    /// Non zero when a body's colour paint is drawn: 1 lit like the clay, 2
+    /// flat, as the paint's own colour with no light on it, for judging a
+    /// colour without the viewport's shading on top.
     ///
     /// A VIEW toggle on the same terms as [`Uniforms::mask_tint`]: nothing
     /// downstream of this word can change what a stroke writes, and zero draws
@@ -1047,6 +1047,77 @@ pub struct PixelRect {
 
 #[cfg(test)]
 mod tests {
+    /// A uniform struct of `sculpt.wgsl` as naga lays it out: its size, and
+    /// each member's name and offset, in order.
+    fn wgsl_layout(name: &str) -> (usize, Vec<(String, usize)>) {
+        let module = naga::front::wgsl::parse_str(include_str!("shaders/sculpt.wgsl"))
+            .expect("sculpt.wgsl parses");
+        module
+            .types
+            .iter()
+            .find_map(|(_, ty)| match &ty.inner {
+                naga::TypeInner::Struct { members, span } if ty.name.as_deref() == Some(name) => {
+                    Some((
+                        *span as usize,
+                        members
+                            .iter()
+                            .map(|member| {
+                                (member.name.clone().unwrap_or_default(), member.offset as usize)
+                            })
+                            .collect(),
+                    ))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("sculpt.wgsl declares no struct {name}"))
+    }
+
+    /// What the renderer writes is what the shader reads: `Uniforms` and the
+    /// `LightBlock` in it are laid out byte for byte as naga lays out
+    /// `sculpt.wgsl`'s `Uniforms` and `Lights`. A field taken out of, or put
+    /// into, one side alone shifts every member after it, which only a
+    /// screen would otherwise show.
+    #[test]
+    fn the_uniforms_are_laid_out_as_the_shader_reads_them() {
+        use super::Uniforms;
+        use crate::LightBlock;
+        use std::mem::{offset_of, size_of};
+        let named = |fields: &[(&str, usize)]| -> Vec<(String, usize)> {
+            fields.iter().map(|(name, at)| (name.to_string(), *at)).collect()
+        };
+        let uniforms = named(&[
+            ("view_projection", offset_of!(Uniforms, view_projection)),
+            ("view", offset_of!(Uniforms, view)),
+            ("srgb_target", offset_of!(Uniforms, srgb_target)),
+            ("mask_inverted", offset_of!(Uniforms, mask_inverted)),
+            ("mask_tint", offset_of!(Uniforms, mask_tint)),
+            ("paint_shown", offset_of!(Uniforms, paint_shown)),
+            ("cavity", offset_of!(Uniforms, cavity)),
+            ("ghost_plane", offset_of!(Uniforms, ghost_plane)),
+            ("ghost_keep", offset_of!(Uniforms, ghost_keep)),
+            ("ghost", offset_of!(Uniforms, ghost)),
+            ("sparkle", offset_of!(Uniforms, sparkle)),
+            ("lights", offset_of!(Uniforms, lights)),
+        ]);
+        assert_eq!(wgsl_layout("Uniforms"), (size_of::<Uniforms>(), uniforms));
+        let lights = named(&[
+            ("direction", offset_of!(LightBlock, direction)),
+            ("colour", offset_of!(LightBlock, colour)),
+            ("wrap", offset_of!(LightBlock, wrap)),
+            ("falloff", offset_of!(LightBlock, falloff)),
+            ("sky", offset_of!(LightBlock, sky)),
+            ("ground", offset_of!(LightBlock, ground)),
+            ("key", offset_of!(LightBlock, key)),
+            ("shade", offset_of!(LightBlock, shade)),
+            ("f0", offset_of!(LightBlock, f0)),
+            ("rim", offset_of!(LightBlock, rim)),
+            ("through", offset_of!(LightBlock, through)),
+            ("paint", offset_of!(LightBlock, paint)),
+            ("matcap", offset_of!(LightBlock, matcap)),
+        ]);
+        assert_eq!(wgsl_layout("Lights"), (size_of::<LightBlock>(), lights));
+    }
+
     #[test]
     fn the_shader_decodes_cavity_the_way_the_engine_encodes_it() {
         use hani_core::signals::{CAVITY_ABSENT, CAVITY_FLAT, CAVITY_RANGE, decode_cavity};

@@ -1138,8 +1138,9 @@ Readers, asked whether a ghost could mislead them:
   (`paint/touch.rs`: every voxel along a line through the band gets the
   answer its surface point gets).
 * where paint on a ghost shows: a vertex of the mesh is coloured from the
-  eight corners of its cell (`PaintField::rgba_weighted_at_cells`), and its
-  slot from the cell's lowest corner (`ColourField::slots_at_cells`), so
+  eight corners of its cell (`PaintField::rgba_weighted_at_cells`), and
+  (until pull request 485 removed the slot channel, 2026-12-15) its slot
+  from the cell's lowest corner (`ColourField::slots_at_cells`), so
   paint on a voxel shows only where the voxel is a corner of a cell the
   mesher draws through, which a ghost now never is. It can show later if a
   stroke brings the surface to it, as any paint in the band does, or by
