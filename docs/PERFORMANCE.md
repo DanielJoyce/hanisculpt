@@ -101,6 +101,28 @@ fixture against budgets set on upstream's machine, and exits non-zero over
 budget, which on this machine it does. `cargo bench -p hani-gpu` times the
 sculpt pass on a generated ball.
 
+On 2026-12-15 (issue 190) the budget's Paint rows and its painted fixture
+changed what they time: they laid a filament slot, which nothing in the
+application writes any more, and they lay a coat of colour through
+`PaintStroke` now, as the paint brush does. A Paint row from before that
+date is not comparable with one after it. Both sides timed with
+`cargo bench -p hani-core --bench budget` on this machine while other
+worktrees were building, so the load ran high: from 6.40 to 8.49 over the
+run before (at d4245ae) and from 8.49 to 5.26 over the run after. Medians,
+before then after:
+
+| Row | Before (a slot) | After (a coat of colour) |
+|---|---|---|
+| Paint | 0.129 ms | 0.256 ms |
+| Paint r12 | 0.169 ms | 0.254 ms |
+| Paint r40 | 1.290 ms | 1.192 ms |
+| Paint r80 | 8.340 ms | 4.551 ms |
+| fast drag, painted: brush edit | 1.826 ms | 0.945 ms |
+| fast drag, painted: dirty remesh | 1.653 ms | 0.659 ms |
+
+The painted fixture held 325 dense colour bricks (10.2 MB) before; after,
+its coat dirties 1000 bricks of the body's paint.
+
 ### The brush matrix in full
 
 `one_action_is_the_classic_brush_of_that_name` holds the compound brush of
@@ -3126,6 +3148,84 @@ one hitch at Apply for the whole line, where a drawn stroke spreads the
 same work over the frames it is drawn in: within 15 to 20 ms at the
 default brush, about twice that at 12 mm. Laying a long line over several
 frames is not done here; it is a ticket for the lead.
+
+### Test time in the core (2026-12-15, issue 197)
+
+Not a change to the engine: the slowest tests of `hani-core` cut to what
+they assert, and costly fixtures built once. Each cut test was seen to
+fail with its rule taken out by hand before it was kept; the pull request
+says which.
+
+- **`pyramid::tests::a_flat_face_reads_zero_at_every_level_whatever_its_phase_and_tilt`**:
+  six slabs of the twenty, chosen from what the full sweep read (the
+  face square to an axis at the phases where it reads most when the exact
+  values are not restored, whole or at the first level alone, and the
+  slabs where it reads its worst), against a bound of 0.025 where it was
+  0.03. The
+  full sweep is kept, ignored, as
+  `a_flat_face_reads_zero_at_every_tilt_at_every_phase`; run it by hand
+  after a change to `pyramid.rs`'s coarsening, with
+  `scripts/cargo-serial.sh test --release -p hani-core -- --ignored every_tilt_at_every_phase`.
+- **`form.rs`'s tests**: `rippled_ball()` and the `FormPyramid` built from
+  it are each built once (`LazyLock`) and cloned or borrowed; no test
+  writes to the shared ones. `a_ripple_survives_a_bulk_and_not_an_inflation`
+  bulks three times where it bulked five, and its control is taken to 6
+  voxels and not on to 9.
+- **`solid::tests::asking_a_block_first_leaves_what_asking_every_voxel_leaves`**:
+  twenty rounds where there were forty. Twenty reach 20 of the (form,
+  blend, cut) cases and forty reached 33; halving either margin of
+  `Blocks::of` fails both alike, and 0.6 to 0.9 of a margin passes both
+  alike.
+- **`voxelise::tests::a_wall_thinner_than_a_voxel_makes_the_import_refine_itself`**:
+  a wedge a tenth of the size it was across, for the same two halvings.
+- **`tests/hostile_meshes.rs`**: a test a format, so that the four run side
+  by side.
+
+Measured with `/usr/bin/time` round `scripts/cargo-serial.sh test -p hani-core`
+(the dev profile), on the i7-10850H shared with other agents, each tree
+built in a target directory of its own: the shared one can hand one
+worktree's `cargo test` another worktree's test binary, which happened
+here once. Before is `d4245ae`, after `768785d`. Load (`uptime`, one
+minute) 6.00 before the whole run and 9.77 after it for the before, 5.53
+and 8.50 for the after.
+
+| | Before | After |
+|---|---:|---:|
+| Whole `test -p hani-core`, wall | 199.9 s | 174.2 s |
+| Whole, user time | 1920 s | 1667 s |
+| The library's tests, as libtest reports | 186.8 s | 164.4 s |
+
+Each run alone by name, as libtest reports it:
+
+| Test | Before | After |
+|---|---:|---:|
+| The pyramid's flat face | 14.23 s | 3.58 s |
+| The ripple and the inflation | 7.75 s | 4.98 s |
+| The solid's blocks | 3.57 s | 1.66 s |
+| The thin wall's refinement | 8.49 s | 1.27 s |
+| Sum of the four | 34.04 s | 11.49 s |
+| The filter `form::tests`: `form.rs`'s 9 tests, and `transform.rs`'s 23 and `deform.rs`'s 7, unchanged, which it also matches | 14.48 s | 9.31 s |
+| `tests/hostile_meshes.rs` (3 tests, then 7) | 11.75 s | 8.39 s |
+
+The whole run falls by less than the sum, since a run on every core ends
+with its longest tests and the cut ones were not alone among them; the
+brush matrices are issue 428. In `hostile_meshes` the binary STL's test
+now sets the file's time.
+
+The table's two rows that run more than one test name what was run: the
+filter `form::tests` is a substring and also takes `transform.rs`'s and
+`deform.rs`'s tests, whose code did not change, so the fall in that row
+is `form.rs`'s. After the review the pyramid's test reads a sixth slab,
+(0, 1), against a bound of 0.025: 3.98 s alone as libtest reports it
+(load 6.88), where the five read in 3.58 s at the lower load above.
+
+The two contracts of `paint/field.rs` on hot paths, `write`'s
+`debug_ensures(self.at(cell) == rgba)` and `collapse`'s check over every
+brick, were measured by commenting both out on the after tree: the whole
+run 178.6 s wall and 1710 s user without them (load 5.04 and 9.67), 174.2
+s and 1667 s with them; `paint::` alone 67.69 s without, 68.61 s with.
+Their cost is under what this machine resolves at this load, nowhere near
+seconds, and they are kept as they are.
 
 ## The renderer: looked at, and not built
 

@@ -78,7 +78,7 @@ use web_time::Instant;
 use super::Hani;
 use super::phases::Phase;
 use crate::camera::OrbitCamera;
-use crate::message::{Message, PointerEvent};
+use crate::message::Message;
 
 /// How many times the pointer's line is halved to find where a step ends.
 /// Twelve is a four thousandth of the line: under a hundredth of a
@@ -170,16 +170,7 @@ enum Step {
 /// and the pointer moving, coming up or changing its keys. Anything else
 /// has them laid first.
 pub(super) fn lets_rows_wait(message: &Message) -> bool {
-    match message {
-        Message::Frame => true,
-        Message::Pointer(event) => matches!(
-            event,
-            PointerEvent::Moved { .. }
-                | PointerEvent::Released { .. }
-                | PointerEvent::Modifiers { .. }
-        ),
-        _ => false,
-    }
+    message.class().lets_rows_wait
 }
 
 impl Hani {

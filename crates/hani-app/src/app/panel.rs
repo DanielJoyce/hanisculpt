@@ -3471,9 +3471,10 @@ impl Hani {
 
     /// The filament loaded in each slot, and a way to ask the printer.
     ///
-    /// **This is what the sculpt's slot numbers MEAN**, which is why it is
-    /// on Print's Export tab, last: it is read at the moment somebody sends
-    /// a model to a printer, not while they sculpt.
+    /// **This is what a 3MF's painted colours are printed in**, the nearest
+    /// filament to each, which is why it is on Print's Export tab, last: it
+    /// is read at the moment somebody sends a model to a printer, not while
+    /// they sculpt.
     ///
     /// Each slot's name, colour and material are fields, Enter keeping them
     /// in `filaments.conf` (`app/kept_settings.rs`), as the settings rule of
@@ -3485,6 +3486,7 @@ impl Hani {
         let rows = self.palette.slots.iter().enumerate().fold(
             column![].spacing(theme::S1),
             |assembled, (index, slot)| {
+                let [name, colour, material] = self.kept.slot_shown(index, slot);
                 assembled.push(
                     row![
                         // A fixed square rather than a Fill: this sits inside a
@@ -3493,12 +3495,12 @@ impl Hani {
                         container(text(""))
                             .width(14)
                             .height(14)
-                            .style(theme::swatch(slot.swatch())),
+                            .style(theme::swatch(self.kept.slot_swatch(index, slot))),
                         // Each field edits the slot and Enter keeps them all:
                         // `app/kept_settings.rs`.
                         text(format!("{}.", index + 1)).size(theme::LABEL_SIZE).color(theme::TEXT),
                         crate::ui::tip(
-                            text_input("name", &slot.name)
+                            text_input("name", name)
                                 .on_input(move |typed| Message::Kept(
                                     crate::app::KeptMessage::SlotName(index, typed)
                                 ))
@@ -3508,7 +3510,7 @@ impl Hani {
                             "What to call this filament; Enter keeps the slots",
                         ),
                         crate::ui::tip(
-                            text_input("#RRGGBB", &slot.colour)
+                            text_input("#RRGGBB", colour)
                                 .on_input(move |typed| Message::Kept(
                                     crate::app::KeptMessage::SlotColour(index, typed)
                                 ))
@@ -3519,7 +3521,7 @@ impl Hani {
                             "Its colour, #RRGGBB; Enter keeps the slots",
                         ),
                         crate::ui::tip(
-                            text_input("PLA", &slot.material)
+                            text_input("PLA", material)
                                 .on_input(move |typed| Message::Kept(
                                     crate::app::KeptMessage::SlotMaterial(index, typed)
                                 ))

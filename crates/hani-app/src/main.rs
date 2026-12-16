@@ -67,6 +67,7 @@ mod paths;
 mod printer;
 mod recent;
 mod report;
+mod sha256;
 mod sketch;
 mod slicer;
 mod theme;

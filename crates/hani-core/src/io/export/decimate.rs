@@ -103,14 +103,6 @@
 //! closed manifold with the same number of handles, and
 //! `a_through_hole_is_still_a_through_hole` counts them.
 //!
-//! **Paint boundaries.** A filament slot is an index: a boundary that moves
-//! prints in the wrong filament. Every vertex that touches triangles of more
-//! than one slot is locked. It is never moved and never removed, so a boundary
-//! [`crate::mesh`] cut at half-triangle precision keeps every vertex it was
-//! cut with, and triangles either side of it are simplified up to it.
-//! Simplifying ALONG a boundary is not attempted; it costs a strip of dense
-//! triangles the length of the boundary, which is small.
-//!
 //! **Printability.** Nothing here weakens the gate. The caller validates the
 //! result exactly as it validates an undecimated mesh, and
 //! [`Volume::export_mesh_decimated`] hands back the dense mesh, with the
@@ -332,8 +324,6 @@ pub struct DecimateReport {
     /// Collapses refused because they would have flipped or flattened a
     /// triangle.
     pub refused_by_shape: usize,
-    /// Collapses refused to keep a paint boundary where it is.
-    pub refused_by_paint: usize,
     /// True when the decimated mesh failed validation and the dense one was
     /// returned in its place. See [`Volume::export_mesh_decimated`].
     pub fell_back: bool,
@@ -445,7 +435,6 @@ impl DecimateReport {
             total.refused_by_field += report.refused_by_field;
             total.refused_by_topology += report.refused_by_topology;
             total.refused_by_shape += report.refused_by_shape;
-            total.refused_by_paint += report.refused_by_paint;
             total.fell_back |= report.fell_back;
         }
         total
@@ -640,8 +629,7 @@ enum Refusal {
     Field,
     Topology,
     Shape,
-    Paint,
-    /// Nothing to report: both ends locked, or the edge is no longer an edge.
+    /// Nothing to report: the edge is no longer an edge.
     Quiet,
 }
 
@@ -669,12 +657,6 @@ struct Simplifier<'a> {
     next: Vec<u32>,
     /// The sweep in which each vertex's neighbourhood last changed.
     changed: Vec<i32>,
-    /// Per vertex slot, and per triangle slot, when the mesh is painted.
-    vertex_slot: Vec<u8>,
-    triangle_slot: Vec<u8>,
-    /// Vertices that touch more than one slot, or whose own slot is not their
-    /// triangles'. Never moved and never removed.
-    locked: Vec<bool>,
     /// For each vertex, the points of the sculpt that the collapses merged
     /// into it have left furthest from the mesh. Each starts as the vertex's
     /// own position, which is on its own triangles and so costs nothing to
@@ -691,7 +673,6 @@ struct Simplifier<'a> {
 impl<'a> Simplifier<'a> {
     fn new(mesh: &ExportMesh, volume: &'a Volume, tolerance: f32) -> Self {
         let vertices = mesh.positions.len();
-        let painted = !mesh.slots.is_empty();
         let mut work = Self {
             sampler: Sampler::new(volume),
             tolerance,
@@ -701,9 +682,6 @@ impl<'a> Simplifier<'a> {
             head: vec![NONE; vertices],
             next: vec![NONE; mesh.triangles.len() * 3],
             changed: vec![i32::MIN / 2; vertices],
-            vertex_slot: if painted { mesh.slots.clone() } else { Vec::new() },
-            triangle_slot: Vec::new(),
-            locked: vec![false; vertices],
             witness: Vec::new(),
             alive_triangles: mesh.triangles.len(),
             alive_vertices: vertices,
@@ -713,20 +691,6 @@ impl<'a> Simplifier<'a> {
         };
         work.link_corners();
 
-        if painted {
-            // The slot a triangle prints in is its FIRST vertex's: the rule
-            // the shader and the 3MF writer both read, and the one
-            // `split_paint_boundaries` arranges every triangle to satisfy.
-            work.triangle_slot =
-                mesh.triangles.iter().map(|triangle| mesh.slots[triangle[0] as usize]).collect();
-            for (triangle, slot) in work.triangles.iter().zip(&work.triangle_slot) {
-                for vertex in triangle {
-                    if work.vertex_slot[*vertex as usize] != *slot {
-                        work.locked[*vertex as usize] = true;
-                    }
-                }
-            }
-        }
         work
     }
 
@@ -774,13 +738,10 @@ impl<'a> Simplifier<'a> {
     ///
     /// So the mesh is first put where the judge is looking. One Newton step
     /// along the gradient, and not taken where it would flip or flatten a
-    /// triangle. Locked vertices stay: a paint boundary does not move.
+    /// triangle.
     fn settle_onto_the_field(&mut self) {
         let mut around = std::mem::take(&mut self.around_keep);
         for vertex in 0..self.positions.len() as u32 {
-            if self.locked[vertex as usize] {
-                continue;
-            }
             self.around(vertex, &mut around);
             // A few steps and not one. On a smooth surface the first lands;
             // at a corner the gradient turns within a voxel, and a single
@@ -933,7 +894,6 @@ impl<'a> Simplifier<'a> {
                             Refusal::Field => report.refused_by_field += 1,
                             Refusal::Topology => report.refused_by_topology += 1,
                             Refusal::Shape => report.refused_by_shape += 1,
-                            Refusal::Paint => report.refused_by_paint += 1,
                             Refusal::Quiet => {}
                         },
                         Err(_) => {}
@@ -955,30 +915,13 @@ impl<'a> Simplifier<'a> {
 
     /// Whether the edge `a`-`b` may be collapsed at `threshold`, and to where.
     fn consider(&mut self, a: u32, b: u32, threshold: f32) -> Result<Collapse, Refusal> {
-        let painted = !self.vertex_slot.is_empty();
-        // A locked vertex is never removed, so it is the one kept, and the
-        // merged vertex goes exactly where it already is.
-        let (remove, keep, fixed) = match (self.locked[a as usize], self.locked[b as usize]) {
-            (true, true) => return Err(Refusal::Quiet),
-            (true, false) => (b, a, true),
-            (false, true) => (a, b, true),
-            (false, false) => (a, b, false),
-        };
-        if painted && !fixed && self.vertex_slot[remove as usize] != self.vertex_slot[keep as usize]
-        {
-            // Two unlocked vertices of different slots cannot share an edge
-            // in a mesh that obeys the first vertex rule, but nothing here
-            // should be the thing that depends on it.
-            return Err(Refusal::Paint);
-        }
-
+        let (remove, keep) = (a, b);
         let mut around_remove = std::mem::take(&mut self.around_remove);
         let mut around_keep = std::mem::take(&mut self.around_keep);
         let mut ring = std::mem::take(&mut self.ring);
         self.around(remove, &mut around_remove);
         self.around(keep, &mut around_keep);
-        let verdict =
-            self.judge(remove, keep, fixed, threshold, &around_remove, &around_keep, &mut ring);
+        let verdict = self.judge(remove, keep, threshold, &around_remove, &around_keep, &mut ring);
         self.around_remove = around_remove;
         self.around_keep = around_keep;
         self.ring = ring;
@@ -990,7 +933,6 @@ impl<'a> Simplifier<'a> {
         &mut self,
         remove: u32,
         keep: u32,
-        fixed: bool,
         threshold: f32,
         around_remove: &[u32],
         around_keep: &[u32],
@@ -1053,30 +995,19 @@ impl<'a> Simplifier<'a> {
         }
 
         // ---- where the merged vertex goes
-        let position = if fixed {
-            self.positions[keep as usize]
-        } else {
-            self.best_position(remove, keep, around_remove, around_keep)
-        };
-        if !fixed {
-            let reading = self.sampler.read(position);
-            if reading.deviation > threshold {
-                return Err(Refusal::Field);
-            }
+        let position = self.best_position(remove, keep, around_remove, around_keep);
+        if self.sampler.read(position).deviation > threshold {
+            return Err(Refusal::Field);
         }
 
-        // ---- every triangle the collapse reshapes: its shape, and its paint
+        // ---- every triangle the collapse reshapes: its shape
         //
-        // In this order on purpose. These two are arithmetic on a few
+        // In this order on purpose. This is arithmetic on a few
         // corners; the reverse check below is a handful of distances; the
         // field's verdict at the end reads the field across every reshaped
         // triangle at half voxel spacing, and is most of what a collapse
         // costs. So everything that can refuse cheaply refuses first.
         for (list, moved) in [(around_remove, remove), (around_keep, keep)] {
-            // A kept vertex that does not move reshapes nothing of its own.
-            if fixed && moved == keep {
-                continue;
-            }
             for triangle in list {
                 let corners = self.triangles[*triangle as usize];
                 if corners.contains(&remove) && corners.contains(&keep) {
@@ -1098,20 +1029,6 @@ impl<'a> Simplifier<'a> {
                 let quality = quality(new, new_length);
                 if quality < MIN_QUALITY && quality < quality_of(old, old_normal.length()) {
                     return Err(Refusal::Shape);
-                }
-
-                // The first vertex rule has to survive: after the collapse
-                // this triangle must still have a vertex of its own slot to
-                // lead with.
-                if !self.vertex_slot.is_empty() {
-                    let slot = self.triangle_slot[*triangle as usize];
-                    let leads = corners.iter().any(|vertex| {
-                        let vertex = if *vertex == remove { keep } else { *vertex };
-                        self.vertex_slot[vertex as usize] == slot
-                    });
-                    if !leads {
-                        return Err(Refusal::Paint);
-                    }
                 }
             }
         }
@@ -1152,11 +1069,7 @@ impl<'a> Simplifier<'a> {
         for point in self.witness[remove as usize] {
             ask(self, point, 0)?;
         }
-        // A kept vertex that does not move is still on its own triangles,
-        // but what it answers for may have had a reshaped triangle nearest.
-        if !fixed {
-            ask(self, here[1], 1)?;
-        }
+        ask(self, here[1], 1)?;
         for point in self.witness[keep as usize] {
             ask(self, point, 1)?;
         }
@@ -1214,9 +1127,6 @@ impl<'a> Simplifier<'a> {
         // the way the sculpt faces there, and every other sample across it
         // within the threshold too.
         for (list, moved) in [(around_remove, remove), (around_keep, keep)] {
-            if fixed && moved == keep {
-                continue;
-            }
             for triangle in list {
                 let corners = self.triangles[*triangle as usize];
                 if corners.contains(&remove) && corners.contains(&keep) {
@@ -1384,36 +1294,22 @@ impl<'a> Simplifier<'a> {
 
     /// Pack what is left into a mesh, and measure it.
     fn finish(mut self, report: &mut DecimateReport) -> ExportMesh {
-        let painted = !self.vertex_slot.is_empty();
         let mut remap = vec![NONE; self.positions.len()];
         let mut mesh = ExportMesh::default();
         let mut normal_sums: Vec<Vec3> = Vec::new();
         let (worst, measured) = self.measure();
 
-        for (index, triangle) in self.triangles.iter().enumerate() {
+        for triangle in &self.triangles {
             if triangle[0] == DEAD {
                 continue;
             }
-            let mut corners = *triangle;
-            if painted {
-                // Lead with a vertex of the triangle's own slot. `judge`
-                // refused every collapse that would have left none.
-                let slot = self.triangle_slot[index];
-                if let Some(first) =
-                    corners.iter().position(|vertex| self.vertex_slot[*vertex as usize] == slot)
-                {
-                    corners.rotate_left(first);
-                }
-            }
+            let corners = *triangle;
             let points = corners.map(|vertex| self.positions[vertex as usize]);
             let face = (points[1] - points[0]).cross(points[2] - points[0]);
             let packed = corners.map(|vertex| {
                 if remap[vertex as usize] == NONE {
                     remap[vertex as usize] = mesh.positions.len() as u32;
                     mesh.positions.push(self.positions[vertex as usize]);
-                    if painted {
-                        mesh.slots.push(self.vertex_slot[vertex as usize]);
-                    }
                     normal_sums.push(Vec3::ZERO);
                 }
                 remap[vertex as usize]
@@ -2158,92 +2054,6 @@ mod tests {
              ({} field refusals)",
             report.refused_by_field
         );
-    }
-
-    #[test]
-    fn a_paint_boundary_keeps_every_vertex_it_had() {
-        use crate::colour::ColourField;
-
-        let mut volume = ball(24.0, 1.0);
-        // Half the ball in slot 2, written where the paint brush writes it.
-        let (lo, hi) = volume.voxel_bounds(Vec3::splat(8.0), Vec3::splat(72.0));
-        let mut region = crate::region::FieldRegion::new();
-        volume.snapshot(lo, hi, &mut region);
-        volume.edit_colour(lo, hi, |voxel, position, _, slot| {
-            if position.x > CENTRE.x + 0.3 && ColourField::paintable(region.get(voxel)) {
-                2
-            } else {
-                slot
-            }
-        });
-        let (dense, dense_report) = volume.export_mesh();
-        assert!(dense_report.is_printable());
-        assert!(!dense.slots.is_empty(), "the fixture is not painted");
-
-        let slot_of = |mesh: &ExportMesh, triangle: &[u32; 3]| mesh.slots[triangle[0] as usize];
-        let area_by_slot = |mesh: &ExportMesh| {
-            let mut areas = [0.0f64; 3];
-            for triangle in &mesh.triangles {
-                let [a, b, c] = triangle.map(|v| mesh.positions[v as usize]);
-                areas[slot_of(mesh, triangle) as usize] +=
-                    f64::from((b - a).cross(c - a).length()) * 0.5;
-            }
-            areas
-        };
-        // The vertices that sit on the boundary: those used by triangles of
-        // both slots.
-        let boundary = |mesh: &ExportMesh| {
-            let mut seen: FxHashMap<u32, u8> = FxHashMap::default();
-            let mut on: Vec<[u32; 3]> = Vec::new();
-            for triangle in &mesh.triangles {
-                let slot = slot_of(mesh, triangle);
-                for vertex in triangle {
-                    match seen.insert(*vertex, slot) {
-                        Some(other) if other != slot => {
-                            on.push(mesh.positions[*vertex as usize].to_array().map(f32::to_bits));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            on.sort();
-            on.dedup();
-            on
-        };
-
-        let (mesh, mesh_report, report) = volume.export_mesh_decimated(DecimateSpec::within(0.3));
-        assert!(mesh_report.is_printable(), "{}", mesh_report.summary());
-        assert!(
-            mesh.triangles.len() * 2 < dense.triangles.len(),
-            "painting stopped the decimation"
-        );
-        assert_eq!(mesh.slots.len(), mesh.positions.len());
-
-        let before = boundary(&dense);
-        assert!(before.len() > 50, "the fixture's boundary is {} vertices", before.len());
-        assert_eq!(boundary(&mesh), before, "the paint boundary's vertices moved or went");
-
-        // And each filament still covers what it covered, to within the
-        // surface the tolerance lets the triangles either side flatten.
-        let (was, now) = (area_by_slot(&dense), area_by_slot(&mesh));
-        assert!(was[0] > 100.0 && was[2] > 100.0, "the fixture is not painted in two");
-        // Each alone moves by a percent or so: flattening a ball's facets
-        // loses area in proportion to the sag over the radius. What must not
-        // move is the SHARE each has, which is where a boundary that had
-        // drifted would show.
-        for slot in [0, 2] {
-            let change = (now[slot] - was[slot]).abs() / was[slot];
-            assert!(change < 0.03, "slot {slot} covers {:.2}% more or less", change * 100.0);
-        }
-        let share = |areas: [f64; 3]| areas[2] / (areas[0] + areas[2]);
-        assert!(
-            (share(now) - share(was)).abs() < 0.002,
-            "slot 2 had {:.3} of the surface and now has {:.3}",
-            share(was),
-            share(now)
-        );
-        assert_eq!(now[1], 0.0, "a slot nothing was painted in appeared");
-        let _ = report;
     }
 
     #[test]

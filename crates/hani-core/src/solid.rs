@@ -996,6 +996,11 @@ mod tests {
     /// The same holds, and is held here, of the other things a join does
     /// not ask: a block deep inside the solid, a voxel already at the end
     /// of the band the join moves toward, and a brick that is all there.
+    ///
+    /// Twenty rounds, which is every form at every blend once, and each form
+    /// both added and cut. There were forty, which reached 13 more of the
+    /// (form, blend, cut) cases; halving either margin of `Blocks::of` fails
+    /// both alike, and 0.6 to 0.9 of a margin passes both alike (issue 197).
     #[test]
     fn asking_a_block_first_leaves_what_asking_every_voxel_leaves() {
         use crate::testing::Noise;
@@ -1006,9 +1011,10 @@ mod tests {
             &[&Placed::on(Form::Box, CENTRE, Vec3::Y, Vec3::X, 9.0, 0.0).expect("a box")],
         );
         let extent = lender.surface_bounds().expect("a body with a surface");
+        let untouched = ball();
 
         let mut differing = 0;
-        for round in 0..40 {
+        for round in 0..20 {
             let towards =
                 Vec3::new(unit(&mut random), unit(&mut random), unit(&mut random)).normalize();
             let toward = Vec3::new(unit(&mut random), unit(&mut random), unit(&mut random));
@@ -1046,10 +1052,10 @@ mod tests {
                 let (voxels, voxels_undo) = crate::volume::without_settled(run);
                 crate::testing::assert_same_field(&blocks, &voxels, &format!("round {round}"));
                 assert_eq!(blocks_undo, voxels_undo, "round {round}: the undo entry differs");
-                differing += usize::from(!same_values(&blocks, &ball()));
+                differing += usize::from(!same_values(&blocks, &untouched));
             }
         }
-        assert!(differing > 60, "only {differing} of the joins changed the ball at all");
+        assert!(differing > 30, "only {differing} of the joins changed the ball at all");
     }
 
     /// A join taken a slab of its box at a time is the join taken whole, to

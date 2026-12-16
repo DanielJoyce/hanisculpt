@@ -124,22 +124,14 @@ impl Default for MaskView {
 /// What the sculpt shader is told about paint this frame.
 ///
 /// View state, on the same terms as [`MaskView`]: the toggle hides paint and
-/// changes no slot, and the palette is the machine's filament colours, which
-/// are not the document's either. Slot NUMBERS are document state and they
-/// travel in the mesh; this is only what each number looks like today.
+/// changes none of it. The paint itself is document state and travels in the
+/// mesh; this is only how it is shown today.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PaintView {
-    /// Whether painted slots are drawn at all.
+    /// Whether paint is drawn at all.
     pub shown: bool,
     /// Whether paint is drawn as its own colour, with no light on it.
     pub flat: bool,
-    /// Linear RGB per slot. See [`hani_gpu::Uniforms::palette`].
-    pub palette: [[f32; 4]; hani_gpu::PALETTE_SLOTS],
-    /// The document's paints, as the shader reads them. Unlike the palette
-    /// this IS the document's: it is here because this is the one road from
-    /// the application to the uniform, and it is all zeros for a document
-    /// that has no paints, which leaves every slot a filament.
-    pub paints: hani_gpu::PaintBlock,
     /// How big a metallic paint's flakes are drawn, in millimetres: the
     /// *Sparkle* setting (`app/pooling.rs`). See
     /// [`hani_gpu::Uniforms::sparkle`].
@@ -147,16 +139,10 @@ pub struct PaintView {
 }
 
 impl Default for PaintView {
-    /// Shown, in the unknown-filament colour, for the reason [`MaskView`]'s
-    /// default is tinted: the default has to fail visibly.
+    /// Shown, for the reason [`MaskView`]'s default is tinted: the default
+    /// has to fail visibly.
     fn default() -> Self {
-        Self {
-            shown: true,
-            flat: false,
-            palette: Uniforms::default().palette,
-            paints: hani_gpu::PaintBlock::default(),
-            sparkle: hani_gpu::lights::FLAKE_SIZE,
-        }
+        Self { shown: true, flat: false, sparkle: hani_gpu::lights::FLAKE_SIZE }
     }
 }
 
@@ -1325,8 +1311,6 @@ impl shader::Primitive for SculptPrimitive {
             ghost_keep: ghost.keep,
             ghost: [ghost.amount, ghost.kept_amount, 0.0, 0.0],
             sparkle: [paint.sparkle, 0.0, 0.0, 0.0],
-            palette: paint.palette,
-            paints: paint.paints,
             // The Lighting block's rig and material: `app/lighting.rs`.
             lights,
         };
@@ -1754,9 +1738,7 @@ mod apply_tests {
             vertices: vec![Vertex { position: [0.0; 3], normal: [0.0, 1.0, 0.0] }; 64],
             indices: (0..64).collect(),
             cells: Vec::new(),
-            partners: Vec::new(),
             mask: vec![0; 64],
-            colour: vec![0; 64],
             cavity: Vec::new(),
             paint: Vec::new(),
             finish: Vec::new(),
@@ -1798,9 +1780,7 @@ mod apply_tests {
             ],
             indices: vec![0, 1, 2, 0, 2, 3],
             cells: Vec::new(),
-            partners: Vec::new(),
             mask: vec![0; 4],
-            colour: vec![0; 4],
             cavity: Vec::new(),
             paint: Vec::new(),
             finish: Vec::new(),

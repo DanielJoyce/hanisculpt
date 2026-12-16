@@ -155,7 +155,6 @@ impl Hani {
     pub(super) fn project_state(&self) -> hani_core::ProjectState {
         hani_core::ProjectState {
             view: self.current_view(),
-            paints: self.doc.paints().clone(),
             // See `app/references.rs`.
             references: self.references.clone(),
             // See `app/symmetry_frame.rs`.
@@ -439,13 +438,8 @@ impl Hani {
         // A file from before each body had its own radial copies. See
         // `app/symmetry_frame.rs`.
         self.adopt_session_radial(state.radial);
-        self.doc.replace_paints(state.paints);
         // The pictures and the floor. See `app/references.rs`.
         self.adopt_references(state.references);
-        // Painted by filament slot, from before slot painting was taken
-        // out: its slots laid into its colour paint. See
-        // `hani_core::paint::old_slots`.
-        self.lay_old_slots();
 
         // History belongs to the model that just went away.
         self.history.clear();
@@ -1296,7 +1290,7 @@ mod export_tests {
         let path = directory.join("painted.3mf");
         let mut app = app();
         app.palette.slots[0].colour = "#123456".to_string();
-        app.palette.slots[1].material = "PETG".to_string();
+        app.palette.slots[1].material = crate::palette::SlotText::clean("PETG").unwrap();
 
         app.export(ExportFormat::ThreeMf, &path);
         let written =

@@ -1123,10 +1123,9 @@ impl Presets {
 
     /// Write a brush to its file on this machine.
     ///
-    /// **Inert under `cfg(test)`**, as `Palette::save` is and for its
-    /// reason: an application test that keeps a brush goes through the
-    /// real `update`, and would otherwise write into the brushes of
-    /// whoever ran the tests.
+    /// **Inert under `cfg(test)`**: an application test that keeps a brush
+    /// goes through the real `update`, and would otherwise write into the
+    /// brushes of whoever ran the tests.
     pub fn write(preset: &Preset) -> Result<(), String> {
         if cfg!(test) {
             return Ok(());

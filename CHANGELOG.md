@@ -23,6 +23,33 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: a comma in a filament slot's name broke the slot at the next start
+
+A comma typed in a filament slot's name or material split the slot when it
+was read back: "Bone, white" came back as the name "Bone", with its colour lost
+and a material of hex digits. A comma, a line break, `=` and `#` in those
+fields are now kept as spaces, the fields show what was kept once Enter is
+pressed, and a field left with nothing in it is refused with a status line.
+What is typed in a slot, its colour included, is kept only by Enter: a sync
+from the printer or an export before it uses what was kept.
+
+### Fixed: with the workbench out, some commands acted on the test piece
+
+While the workbench was out, some commands took its test piece for the
+sculpt:
+
+- On the desktop, Install the update and restart restarted without asking,
+  and the sculpt's unsaved work was lost.
+- On the desktop, Recover autosave put the recovered work in place of the
+  test piece, not the sculpt.
+- In the browser, saving from the shelf saved the test piece under the
+  sculpt's name and marked the sculpt's own work saved, and saving to the
+  computer did the same.
+- In the browser, opening a kept sculpt from the shelf did not ask about the
+  sculpt's unsaved work.
+
+Each of these now puts the sculpt back on the view first, as Save does.
+
 ### Fixed: changing a rack deleted rack files it had not read
 
 Any change to a rack wrote every rack and then deleted every rack file it had
@@ -42,6 +69,14 @@ without a word; it is now kept with a number after its name, and one that
 could not be copied says so. Racks, brushes and pictures are each written
 whole beside the old file and then put in its place, so that a crash leaves
 the old file or the new one.
+
+### Changed: a document painted by filament slot opens without the slots
+
+A document saved before 2026-11-25 with paint laid by filament slot opens
+with its colour paint and its layers, and without the slot paint. Until
+this build the slots were laid into colour paint as the document opened,
+and the status line said so; now they are let go, and nothing on screen
+says so. Painting by filament slot went on 2026-11-25.
 
 ### Added: the view's field of view, and an orthographic view
 

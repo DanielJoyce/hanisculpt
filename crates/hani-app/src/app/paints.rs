@@ -3,15 +3,9 @@
 //! How the paint brush touches the model (loaded, a wash, a drybrush, a
 //! sponge, a fill), the brush's settings for each, and the exports that
 //! carry colour.
-//!
-//! Painting by filament slot, and the recipes it was mixed from, were
-//! here until the maintainer removed them on 2026-11-25. A document
-//! painted that way opens with its slots laid into colour paint
-//! (`hani_core::paint::old_slots`); the document's paint table is still
-//! read from a file for that and nothing else.
 
 use glam::Vec3;
-use hani_core::paint::touch::{Coat, Drybrush, Sponge, Touch};
+use hani_core::paint::touch::{Coat, Drybrush, Sponge};
 use iced::widget::{button, checkbox, column, row, text};
 use iced::{Element, Length};
 
@@ -170,25 +164,12 @@ impl TouchState {
         }
         self.last = centre;
 
-        let touch = match self.kind {
-            PaintTouch::Loaded => Touch::Loaded,
-            PaintTouch::Drybrush => Touch::Drybrush(self.dry),
-            PaintTouch::Sponge => Touch::Sponge(self.sponge),
-            // A fill lays no stamps, so this is never asked for one. A
-            // loaded coat is the answer that does least if it ever is. And
-            // a wash is the colour brush's, which reads the kind itself.
-            PaintTouch::Fill
-            | PaintTouch::Wash
-            | PaintTouch::Contrast
-            | PaintTouch::Airbrush
-            | PaintTouch::Decal => Touch::Loaded,
-        };
         let load = if self.load_mm.0 > 0.0 {
             (1.0 - self.travelled / self.load_mm.0).clamp(0.0, 1.0)
         } else {
             1.0
         };
-        Coat { touch, seed: self.seed, origin: self.origin, load }
+        Coat { seed: self.seed, origin: self.origin, load }
     }
 }
 
@@ -208,14 +189,9 @@ impl Hani {
     /// What the paints have to become for a file of this format.
     ///
     /// For a PLY, one colour a vertex of each body, in the bodies' order.
-    /// For a 3MF, nothing is returned and each body's slots are rewritten in
-    /// place from paint numbers to the filaments the paints print in. A
-    /// slot with no paint is a filament slot already and maps to itself, so
-    /// a document with no paints comes through exactly as it was. STL and
-    /// OBJ carry neither.
-    ///
-    /// A wash is baked at the viewport's gain, so it pools in the file where
-    /// it pooled on screen.
+    /// For a 3MF, nothing is returned and each body's triangles are given
+    /// the filament nearest the colour painted on them; a body nobody
+    /// painted names none. STL and OBJ carry neither.
     pub(super) fn bake_for(
         &self,
         format: crate::message::ExportFormat,
@@ -223,12 +199,7 @@ impl Hani {
     ) -> Vec<Vec<[u8; 3]>> {
         use crate::message::ExportFormat;
         let filaments = self.filament_colours();
-        let bake = hani_core::paint::bake::Bake {
-            table: self.doc.paints(),
-            filaments: &filaments,
-            unpainted: UNPAINTED,
-            crease_gain: super::CAVITY_FEATURE_MM / self.doc.voxel_size() / 4.0,
-        };
+        let bake = hani_core::paint::bake::Bake { filaments: &filaments, unpainted: UNPAINTED };
         match format {
             ExportFormat::Ply => bodies
                 .iter()
@@ -240,20 +211,15 @@ impl Hani {
                 })
                 .collect(),
             ExportFormat::ThreeMf => {
-                // With no paints every slot is a filament slot already and
-                // maps to itself, so this needs no "if there are paints".
-                // And what is painted in colour prints in the filament
-                // nearest it.
+                // What is painted prints in the filament nearest it.
                 for (meta, mesh, _) in bodies.iter_mut() {
-                    mesh.slots = match self.doc.volume(meta.id) {
-                        Some(volume) => bake.printed_slots(volume, mesh),
-                        None => bake.filament_slots(mesh),
-                    };
+                    if let Some(volume) = self.doc.volume(meta.id) {
+                        mesh.slots = bake.printed_slots(volume, mesh);
+                    }
                 }
                 Vec::new()
             }
-            // A texture is baked from the model and not from the mesh's
-            // slots, by `textures_for`.
+            // A texture is baked from the model, by `textures_for`.
             ExportFormat::Stl | ExportFormat::Obj | ExportFormat::Textured | ExportFormat::Glb => {
                 Vec::new()
             }
@@ -265,7 +231,7 @@ impl Hani {
     /// Each body is unwrapped and baked here, from the mesh that is being
     /// written, whatever detail it was exported at: the texture is read off
     /// the model and not off the mesh, so a decimated export keeps its
-    /// washes. See `hani_core::export::texture`.
+    /// fine paint. See `hani_core::export::texture`.
     fn textures_for(
         &self,
         bodies: &[hani_core::ExportedBody],
@@ -274,12 +240,7 @@ impl Hani {
         use hani_core::export::unwrap::UnwrapSpec;
 
         let filaments = self.filament_colours();
-        let bake = hani_core::paint::bake::Bake {
-            table: self.doc.paints(),
-            filaments: &filaments,
-            unpainted: UNPAINTED,
-            crease_gain: super::CAVITY_FEATURE_MM / self.doc.voxel_size() / 4.0,
-        };
+        let bake = hani_core::paint::bake::Bake { filaments: &filaments, unpainted: UNPAINTED };
         let spec = UnwrapSpec { size: self.texture_size, ..UnwrapSpec::default() };
         bodies
             .iter()
@@ -468,11 +429,10 @@ impl Hani {
     }
 
     /// The lines a fill stops at and how far it may run, as the panel has
-    /// them set, for pouring `slot`.
-    pub(super) fn fill_lines(&self, slot: u8) -> hani_core::paint::fill::Fill {
+    /// them set.
+    pub(super) fn fill_lines(&self) -> hani_core::paint::fill::Fill {
         let sharpness = Some(self.touch.fill_sharpness);
         hani_core::paint::fill::Fill {
-            slot,
             stop_at_creases: sharpness.filter(|_| self.touch.fill_stops_at_creases),
             stop_at_edges: sharpness.filter(|_| self.touch.fill_stops_at_edges),
             crease_gain: super::CAVITY_FEATURE_MM / self.doc.voxel_size() / 4.0,
@@ -957,8 +917,7 @@ mod tests {
     }
 
     /// A painted body exported as PLY: the stroke is in the file in the
-    /// paint's own colour, the rest is clay, and a paint with a wash bakes
-    /// something other than its flat colour somewhere.
+    /// paint's own colour, and the rest is clay.
     #[test]
     fn a_painted_body_exports_as_a_ply_in_its_paints_colours() {
         let directory = scratch("ply");
@@ -974,8 +933,7 @@ mod tests {
         app.export(crate::message::ExportFormat::Ply, &path);
         assert!(app.status.starts_with("exported"), "{}", app.status);
         let colours = ply_colours(&std::fs::read(&path).expect("the file should be there"));
-        // Near the paint's colour, not exactly it: a colour stroke has a
-        // soft edge, where slot paint had none.
+        // Near the paint's colour, not exactly it: a stroke has a soft edge.
         let painted = colours.iter().filter(|c| near(**c, colour)).count();
         let clay = colours.iter().filter(|c| **c == UNPAINTED).count();
         assert!(painted > 100, "only {painted} vertices of the PLY are the paint's colour");
