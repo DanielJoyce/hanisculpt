@@ -1579,6 +1579,47 @@ mod mask_verb_tests {
         assert_ne!(mask_of(&app), filtered, "the committed orphan is not undoable");
     }
 
+    /// **An amount typed and entered is one undo entry**, as a drag of the
+    /// slider let go is (issue 425: entering sent only the amount, which
+    /// left the filter applied and no entry for it).
+    #[test]
+    fn an_amount_entered_is_one_entry() {
+        let mut app = masked();
+        let before = mask_of(&app);
+        let entries = app.history.stats().undo_entries;
+        update(&mut app, Message::FieldEdited("mask.amount", "0.6".to_string()));
+        let entered = app.mask_amount_number().submitted();
+        update(&mut app, entered);
+        assert!(app.mask_grab.is_none(), "the amount entered left the filter open");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry for the amount");
+        update(&mut app, Message::Undo);
+        assert_eq!(mask_of(&app), before, "the entry did not take the filter back");
+    }
+
+    /// **A close with the slider still held makes its entry, and asks.**
+    /// What the drag owed is paid before unsaved work is asked about, so a
+    /// saved document filtered and closed mid-drag is asked about.
+    #[test]
+    fn a_close_mid_drag_makes_the_entry_and_asks() {
+        let mut app = masked();
+        app.unsaved = false;
+        let entries = app.history.stats().undo_entries;
+        // What the slider sends for a step (`ui.rs`).
+        update(
+            &mut app,
+            Message::FieldSet(
+                "mask.amount",
+                Box::new(Message::MaskAmountChanged(0.6)),
+                crate::ui::Release::Owed(Box::new(Message::MaskAmountReleased)),
+            ),
+        );
+        assert!(!app.unsaved, "a step alone marked the work unsaved: the order is not tested");
+        let id = iced::window::Id::unique();
+        update(&mut app, Message::CloseRequested(id));
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "the drag's entry was lost");
+        assert_eq!(app.confirm, Some(PendingAction::Quit(id)), "closed without asking");
+    }
+
     /// **Blur at 0.0 is a no-op: no change, and no entry.**
     ///
     /// Literally rather than approximately: dragging back to zero moves the

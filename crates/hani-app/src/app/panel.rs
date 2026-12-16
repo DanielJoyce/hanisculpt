@@ -2046,6 +2046,24 @@ impl Hani {
         block.into()
     }
 
+    /// The amount of the last mask filter. `on_release` is what makes the
+    /// whole drag ONE undo entry, and an amount entered one too: every
+    /// step re-applies from the same snapshot, and the release is where
+    /// that snapshot goes into history.
+    pub(super) fn mask_amount_number(&self) -> crate::ui::Number<'_> {
+        crate::ui::number(
+            &self.drafts,
+            "mask.amount",
+            "Amount",
+            self.mask_amount,
+            0.0..=1.0,
+            Message::MaskAmountChanged,
+        )
+        .step(0.05)
+        .shown(format!("{:.2}", self.mask_amount))
+        .on_release(Message::MaskAmountReleased)
+    }
+
     /// The mask's controls, one wiring for both places they are drawn: the
     /// Space card's mask block above, and the dock's MASK on the Tool tab
     /// (issue 270, piece 3a). The card has *Show mask* among them
@@ -2104,21 +2122,7 @@ impl Hani {
             verb("Mask all", "Protect the whole body", Message::MaskAllApplied),
             row![filter(MaskFilter::Blur), filter(MaskFilter::Sharpen)].spacing(theme::S1).into(),
             row![filter(MaskFilter::Grow), filter(MaskFilter::Shrink)].spacing(theme::S1).into(),
-            // `on_release` is what makes the whole drag ONE undo entry: every
-            // step of it re-applies from the same snapshot, and the release is
-            // where that snapshot goes into history.
-            crate::ui::number(
-                &self.drafts,
-                "mask.amount",
-                "Amount",
-                self.mask_amount,
-                0.0..=1.0,
-                Message::MaskAmountChanged,
-            )
-            .step(0.05)
-            .shown(format!("{:.2}", self.mask_amount))
-            .on_release(Message::MaskAmountReleased)
-            .into(),
+            self.mask_amount_number().into(),
             // Not disabled when the tint is off: the slider is where a user who
             // turned it off finds out what they turned off, and moving it is
             // the obvious way to ask for it back.
@@ -2313,21 +2317,7 @@ impl Hani {
             },
         );
 
-        // Sensitivities are shown as a multiple of the ported default rather
-        // than as 6e-7, which is a number nobody can reason about.
-        let sensitivity =
-            |label: &'static str, value: f32, default: f32, make: fn(f32) -> SpaceMouseSetting| {
-                let multiple = value / default;
-                // The label is the key: there is one of each.
-                crate::ui::number(&self.drafts, label, label, multiple, 0.1..=5.0, move |m| {
-                    Message::SpaceMouse(make(m * default))
-                })
-                .step(0.05)
-                .shown(format!("x {multiple:.2}"))
-                .on_release(Message::SpaceMouse(SpaceMouseSetting::Save))
-            };
-
-        let defaults = SpaceMouseConfig::default();
+        let [deadzone, still, pan, zoom, rotate] = self.spacemouse_numbers();
 
         column![
             header,
@@ -2336,7 +2326,7 @@ impl Hani {
             // and paths are not what a panel says (`docs/WORKSPACES.md`).
             // Only the case where they cannot be kept at all is said.
             {
-                let unkept: Element<'_, Message> = if spacemouse::Config::path().is_none() {
+                let unkept: Element<'_, Message> = if spacemouse::Config::path(&self.places).is_none() {
                     text("Settings cannot be saved: no config directory")
                         .size(theme::LABEL_SIZE)
                         .color(theme::WARN)
@@ -2375,47 +2365,66 @@ impl Hani {
             ]
             .spacing(theme::S2)
             .align_y(Alignment::Center),
-            column![
-                crate::ui::number(
-                    &self.drafts,
-                    "spacemouse.deadzone",
-                    "Deadzone",
-                    config.deadzone,
-                    0.0..=120.0,
-                    |value| Message::SpaceMouse(SpaceMouseSetting::Deadzone(value))
-                )
-                .step(1.0)
-                .shown(format!("{:.0}", config.deadzone))
-                .on_release(Message::SpaceMouse(SpaceMouseSetting::Save)),
-                // Kept in `spacemouse.conf` and had no control: the
-                // settings rule of 2026-11-28 (`app/kept_settings.rs`).
-                crate::ui::number(
-                    &self.drafts,
-                    "spacemouse.stale_ms",
-                    "Still after",
-                    config.stale_ms as f32,
-                    20.0..=1000.0,
-                    |value| Message::SpaceMouse(SpaceMouseSetting::StaleMs(value))
-                )
-                .step(10.0)
-                .shown(format!("{} ms", config.stale_ms))
-                .tip("How long the puck reports nothing before it is taken to be let go")
-                .on_release(Message::SpaceMouse(SpaceMouseSetting::Save)),
-            ]
-            .spacing(theme::S1),
-            sensitivity("Pan", config.pan_sens, defaults.pan_sens, SpaceMouseSetting::PanSens),
-            sensitivity("Zoom", config.zoom_sens, defaults.zoom_sens, SpaceMouseSetting::ZoomSens),
-            sensitivity(
-                "Rotate",
-                config.orbit_sens,
-                defaults.orbit_sens,
-                SpaceMouseSetting::OrbitSens
-            ),
+            column![deadzone, still].spacing(theme::S1),
+            pan,
+            zoom,
+            rotate,
             bindings,
             buttons,
         ]
         .spacing(theme::S2)
         .into()
+    }
+
+    /// The puck's numbers: Deadzone, Still after, and the Pan, Zoom and
+    /// Rotate sensitivities. Each keeps the settings when it is let go or
+    /// entered (`SpaceMouseSetting::Save`).
+    pub(super) fn spacemouse_numbers(&self) -> [crate::ui::Number<'_>; 5] {
+        let config = &self.spacemouse.config;
+        // Sensitivities are shown as a multiple of the ported default rather
+        // than as 6e-7, which is a number nobody can reason about.
+        let sensitivity =
+            |label: &'static str, value: f32, default: f32, make: fn(f32) -> SpaceMouseSetting| {
+                let multiple = value / default;
+                // The label is the key: there is one of each.
+                crate::ui::number(&self.drafts, label, label, multiple, 0.1..=5.0, move |m| {
+                    Message::SpaceMouse(make(m * default))
+                })
+                .step(0.05)
+                .shown(format!("x {multiple:.2}"))
+                .on_release(Message::SpaceMouse(SpaceMouseSetting::Save))
+            };
+        let defaults = SpaceMouseConfig::default();
+        [
+            crate::ui::number(
+                &self.drafts,
+                "spacemouse.deadzone",
+                "Deadzone",
+                config.deadzone,
+                0.0..=120.0,
+                |value| Message::SpaceMouse(SpaceMouseSetting::Deadzone(value)),
+            )
+            .step(1.0)
+            .shown(format!("{:.0}", config.deadzone))
+            .on_release(Message::SpaceMouse(SpaceMouseSetting::Save)),
+            // Kept in `spacemouse.conf` and had no control: the
+            // settings rule of 2026-11-28 (`app/kept_settings.rs`).
+            crate::ui::number(
+                &self.drafts,
+                "spacemouse.stale_ms",
+                "Still after",
+                config.stale_ms as f32,
+                20.0..=1000.0,
+                |value| Message::SpaceMouse(SpaceMouseSetting::StaleMs(value)),
+            )
+            .step(10.0)
+            .shown(format!("{} ms", config.stale_ms))
+            .tip("How long the puck reports nothing before it is taken to be let go")
+            .on_release(Message::SpaceMouse(SpaceMouseSetting::Save)),
+            sensitivity("Pan", config.pan_sens, defaults.pan_sens, SpaceMouseSetting::PanSens),
+            sensitivity("Zoom", config.zoom_sens, defaults.zoom_sens, SpaceMouseSetting::ZoomSens),
+            sensitivity("Rotate", config.orbit_sens, defaults.orbit_sens, SpaceMouseSetting::OrbitSens),
+        ]
     }
 
     /// A collapsible block: a clickable heading, and a body built only when it
@@ -3855,6 +3864,7 @@ mod tests {
             app.update(Message::FieldSet(
                 "brush.radius",
                 Box::new(Message::BrushRadiusChanged(4.0)),
+                crate::ui::Release::Nothing,
             )),
         );
         assert_eq!(app.brush.radius, 4.0);
@@ -3863,6 +3873,7 @@ mod tests {
         drop(app.update(Message::FieldSet(
             "brush.radius",
             Box::new(Message::FieldDropped("brush.radius")),
+            crate::ui::Release::Nothing,
         )));
         assert_eq!(app.brush.radius, 4.0);
         assert!(app.drafts.is_empty());

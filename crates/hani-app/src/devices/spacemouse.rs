@@ -294,7 +294,7 @@ impl Default for Config {
             // These are a starting point to tune from, not a finished answer:
             // the two conventions differ per axis rather than uniformly, so
             // the flags below will not all be right. Flip them in the
-            // settings panel, then the file at `Config::path()` is what
+            // settings panel, then the file at `Config::path` is what
             // should be pasted back in here to lock the defaults in.
             bind: [
                 bind(Axis::Tx, true),  // pan x
@@ -625,18 +625,16 @@ pub struct SpaceMouse {
 }
 
 impl SpaceMouse {
+    /// The scanner started, with the default settings: the application
+    /// reads what is kept from its places when it is built (`Config::load`).
     pub fn start() -> Self {
         let shared = Arc::new(Shared::new());
         backend::spawn(Arc::clone(&shared));
-        Self { acknowledged: shared.press_counts(), shared, config: Config::load() }
+        Self { acknowledged: shared.press_counts(), shared, config: Config::default() }
     }
 
     /// A handle with no scanner behind it, so tests do not go looking through
     /// `/dev/input` or spawn reader threads.
-    ///
-    /// Deliberately uses the default settings rather than [`Config::load`]:
-    /// a test that read the developer's own config file would pass or fail
-    /// depending on how they had tuned their puck.
     #[cfg(test)]
     pub fn inert() -> Self {
         let shared = Arc::new(Shared::new());
@@ -760,9 +758,9 @@ pub fn report() -> String {
 // --- configuration file ----------------------------------------------------
 
 impl Config {
-    /// Where the puck's settings live.
-    pub fn path() -> Option<std::path::PathBuf> {
-        crate::paths::config_file("spacemouse.conf")
+    /// Where the puck's settings live, in `places`.
+    pub fn path(places: &crate::paths::Places) -> Option<std::path::PathBuf> {
+        places.config_file("spacemouse.conf")
     }
 
     /// Read the settings, falling back to the defaults for anything missing or
@@ -771,8 +769,8 @@ impl Config {
     /// A broken config file must never stop the application starting, and must
     /// never leave an action unbound: an unbound action would be a hole in the
     /// motion loop rather than a setting.
-    pub fn load() -> Config {
-        let Some(path) = Self::path() else {
+    pub fn load(places: &crate::paths::Places) -> Config {
+        let Some(path) = Self::path(places) else {
             return Config::default();
         };
         let Ok(text) = std::fs::read_to_string(&path) else {
@@ -855,8 +853,8 @@ impl Config {
 
     /// Write the settings out. Best effort: failing to save a preference must
     /// not interrupt sculpting.
-    pub fn save(&self) {
-        let Some(path) = Self::path() else {
+    pub fn save(&self, places: &crate::paths::Places) {
+        let Some(path) = Self::path(places) else {
             return;
         };
         if let Some(parent) = path.parent()

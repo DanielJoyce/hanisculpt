@@ -1437,7 +1437,7 @@ fn changing_the_active_body_does_not_resize_the_dynamic_brush() {
 fn a_typed_radius_arrives_on_enter_and_still_clamps() {
     let mut app = app();
     let set = |app: &mut Hani, carried: Message| {
-        update(app, Message::FieldSet("brush.radius", Box::new(carried)));
+        update(app, Message::FieldSet("brush.radius", Box::new(carried), crate::ui::Release::Nothing));
     };
     for typed in ["", "2", "2.", "2.5"] {
         update(&mut app, Message::FieldEdited("brush.radius", typed.to_string()));

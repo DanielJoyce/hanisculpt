@@ -744,14 +744,9 @@ pub(super) struct LightingState {
 }
 
 impl LightingState {
-    /// The kept setting, or the defaults. Never read by a test, which must
-    /// not depend on the user's files.
-    pub(super) fn kept() -> Self {
-        let setting = if cfg!(test) {
-            Setting::default()
-        } else {
-            Setting::read_from(crate::paths::config_file(FILE).as_deref())
-        };
+    /// The setting kept in `places`, or the defaults.
+    pub(super) fn kept(places: &crate::paths::Places) -> Self {
+        let setting = Setting::read_from(places.config_file(FILE).as_deref());
         Self { setting, ..Self::default() }
     }
 }
@@ -915,12 +910,16 @@ impl Hani {
         if changed.elapsed().as_secs_f32() < STILL_FOR {
             return;
         }
-        self.lighting.changed = None;
-        if cfg!(test) {
+        self.keep_lighting();
+    }
+
+    /// Keep the setting now, if it has changed and not been kept: once it
+    /// is still, and at a close (`app/flush.rs`, issue 425).
+    pub(super) fn keep_lighting(&mut self) {
+        if self.lighting.changed.take().is_none() {
             return;
         }
-        if let Err(why) = self.lighting.setting.keep_in(crate::paths::config_file(FILE).as_deref())
-        {
+        if let Err(why) = self.lighting.setting.keep_in(self.places.config_file(FILE).as_deref()) {
             self.status = format!("the lighting was not kept: {why}");
         }
     }
@@ -1190,8 +1189,11 @@ mod tests {
         update(app, Message::Lighting(message));
     }
 
+    /// Folders of its own: the lights changed are kept once still or at a
+    /// close, and an application built after it on the thread would read
+    /// them.
     fn app() -> Hani {
-        Hani::with_tablet(crate::tablet::Tablet::inert())
+        crate::app::test_support::app_of_its_own()
     }
 
     /// What the renderer was handed.

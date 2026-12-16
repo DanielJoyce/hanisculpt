@@ -62,6 +62,15 @@
 //! guards that look at what a message is, so the carried message meets them
 //! exactly as it would have without the wrapper.
 //!
+//! A number given an [`Number::on_release`] (one undo entry for a drag, or
+//! one write of a settings file) ends the same way whether it was dragged
+//! or typed (issue 425). `FieldSet` says what its change owes ([`Release`]):
+//! a step of the slider leaves the release owed until the slider is let go
+//! ([`Message::FieldReleased`]), and a value entered in the field is let go
+//! of at once, after it is set. A release still owed when the window is
+//! asked to close is paid then (`app/flush.rs`). A slider pressed and let go
+//! without moving owes nothing and sends nothing.
+//!
 //! A number can be greyed ([`Number::greyed`]): shown where it always is,
 //! with its value, and taking nothing. Its label and field are drawn as a
 //! button with nothing to do is (`theme::tool_button`, disabled), and in
@@ -70,7 +79,7 @@
 //! the value, that takes no event. [`segmented_greyed`] is the same for
 //! a choice of a few (issue 333).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 
 use iced::widget::{
@@ -87,6 +96,24 @@ pub mod named;
 
 /// What is being typed into number fields, by key.
 pub type Drafts = HashMap<&'static str, String>;
+
+/// What the numbers whose slider is held owe when it is let go, by key: the
+/// `on_release` of each. See [`Release`].
+pub type Owed = BTreeMap<&'static str, Message>;
+
+/// What a number's change owes when the hand lets go of it: its
+/// [`Number::on_release`], if it was given one (issue 425).
+#[derive(Debug, Clone)]
+pub enum Release {
+    /// Nothing: the number has no `on_release`, or what was typed was not a
+    /// number and changed nothing.
+    Nothing,
+    /// A step of the slider: owed until the slider is let go, or the window
+    /// is closed.
+    Owed(Box<Message>),
+    /// Entered from the field: let go of at once, after the value is set.
+    Now(Box<Message>),
+}
 
 /// The width of a number's typed field.
 const FIELD_WIDTH: f32 = 68.0;
@@ -805,8 +832,9 @@ impl<'a> Number<'a> {
         self
     }
 
-    /// What is sent when the slider is let go, for a number whose drag is
-    /// one undo entry or one save.
+    /// What is sent when the slider is let go after it moved, or a value is
+    /// entered in the field, for a number whose change is one undo entry or
+    /// one save. See [`Release`].
     pub fn on_release(mut self, message: Message) -> Self {
         self.on_release = Some(message);
         self
@@ -846,17 +874,27 @@ impl Number<'_> {
         self.greyed
     }
 
+    /// The key its draft is kept under (`Message::FieldEdited`).
+    pub fn key(&self) -> &'static str {
+        self.key
+    }
+
     /// What pressing enter in the field sends: what is typed, held to the
-    /// range, through the same message the slider sends; or, when what is
-    /// typed is not a number, the draft let go and the value left alone.
+    /// range, through the same message the slider sends, and then what
+    /// letting go of the slider sends; or, when what is typed is not a
+    /// number, the draft let go and the value left alone.
     pub fn submitted(&self) -> Message {
-        let carried = self
-            .drafts
-            .get(self.key)
-            .and_then(|typed| parse_number(typed))
-            .map(|typed| (self.on_change)(typed.clamp(*self.range.start(), *self.range.end())))
-            .unwrap_or(Message::FieldDropped(self.key));
-        Message::FieldSet(self.key, Box::new(carried))
+        let typed = self.drafts.get(self.key).and_then(|typed| parse_number(typed));
+        let Some(typed) = typed else {
+            let dropped = Message::FieldDropped(self.key);
+            return Message::FieldSet(self.key, Box::new(dropped), Release::Nothing);
+        };
+        let carried = (self.on_change)(typed.clamp(*self.range.start(), *self.range.end()));
+        let release = match &self.on_release {
+            Some(released) => Release::Now(Box::new(released.clone())),
+            None => Release::Nothing,
+        };
+        Message::FieldSet(self.key, Box::new(carried), release)
     }
 }
 
@@ -922,13 +960,20 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
             .center_y(Length::Fixed(slider::Slider::<f32, Message>::DEFAULT_HEIGHT))
             .into()
         } else {
+            // The release is owed by each step and paid when the slider is
+            // let go, so a press that moves nothing sends nothing.
+            let held = on_release.is_some();
+            let owed = move || match &on_release {
+                Some(released) => Release::Owed(Box::new(released.clone())),
+                None => Release::Nothing,
+            };
             let mut slide = slider(range, value, move |moved| {
-                Message::FieldSet(key, Box::new(on_change(moved)))
+                Message::FieldSet(key, Box::new(on_change(moved)), owed())
             })
             .step(step)
             .width(length);
-            if let Some(released) = on_release {
-                slide = slide.on_release(released);
+            if held {
+                slide = slide.on_release(Message::FieldReleased(key));
             }
             slide.into()
         };
@@ -1555,8 +1600,8 @@ mod tests {
             let number =
                 number(drafts, "k", "Radius", 1.0, 0.5..=20.0, Message::BrushRadiusChanged);
             match number.submitted() {
-                Message::FieldSet("k", carried) => format!("{carried:?}"),
-                other => panic!("not a FieldSet under its own key: {other:?}"),
+                Message::FieldSet("k", carried, Release::Nothing) => format!("{carried:?}"),
+                other => panic!("not a FieldSet under its own key, owing nothing: {other:?}"),
             }
         };
         let mut drafts = Drafts::new();
@@ -1567,6 +1612,40 @@ mod tests {
         assert_eq!(carried(&drafts), format!("{:?}", Message::BrushRadiusChanged(20.0)));
         drafts.insert("k", "big".into());
         assert_eq!(carried(&drafts), format!("{:?}", Message::FieldDropped("k")));
+    }
+
+    /// A number given an `on_release` sends it when a value is entered, as
+    /// letting go of its slider does, and only when what was typed set
+    /// something (issue 425).
+    #[test]
+    fn an_entered_number_is_let_go_of() {
+        let released = |drafts: &Drafts| {
+            let number =
+                number(drafts, "k", "Amount", 0.0, 0.0..=1.0, Message::MaskAmountChanged)
+                    .on_release(Message::MaskAmountReleased);
+            match number.submitted() {
+                Message::FieldSet("k", carried, release) => {
+                    let release = match release {
+                        Release::Nothing => None,
+                        Release::Now(released) => Some(format!("{released:?}")),
+                        Release::Owed(owed) => panic!("owed, not let go of: {owed:?}"),
+                    };
+                    (format!("{carried:?}"), release)
+                }
+                other => panic!("not a FieldSet under its own key: {other:?}"),
+            }
+        };
+        let mut drafts = Drafts::new();
+        drafts.insert("k", "0.4".into());
+        assert_eq!(
+            released(&drafts),
+            (
+                format!("{:?}", Message::MaskAmountChanged(0.4)),
+                Some(format!("{:?}", Message::MaskAmountReleased))
+            )
+        );
+        drafts.insert("k", "none".into());
+        assert_eq!(released(&drafts), (format!("{:?}", Message::FieldDropped("k")), None));
     }
 
     proptest! {

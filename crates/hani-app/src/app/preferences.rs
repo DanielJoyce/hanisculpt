@@ -163,7 +163,7 @@ impl Hani {
                     space().width(Length::Fill),
                     crate::ui::tip(
                         crate::ui::button_secondary("Close", Some(Message::PreferencesClosed)),
-                        "Back to the sculpt; every setting is kept as it is changed"
+                        "Back to the sculpt"
                     ),
                 ]
                 .align_y(Alignment::Center),

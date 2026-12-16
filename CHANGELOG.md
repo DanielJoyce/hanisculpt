@@ -23,6 +23,15 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: a number typed in was not kept, and a quick quit lost settings
+
+A value typed into a number and entered now does what letting go of its slider
+does. Pooling, Pooling reach, Sparkle and the SpaceMouse's numbers typed in are
+kept for the next start, and a mask Amount, a Soft join or Radial copies typed
+in is one step of undo. Closing the window, or restarting for an update, now
+first keeps the lights changed in the last half second, the side bar's width
+while its edge is still being dragged, and a slider still held.
+
 ### Fixed: changing a rack deleted rack files it had not read
 
 Any change to a rack wrote every rack and then deleted every rack file it had

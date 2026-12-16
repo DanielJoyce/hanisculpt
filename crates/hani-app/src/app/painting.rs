@@ -113,9 +113,11 @@ impl Default for PaintingState {
             coats: Default::default(),
             decal: Default::default(),
             designer: None,
-            pooling: super::pooling::kept(),
-            pooling_reach: super::pooling::kept_reach(),
-            sparkle: super::pooling::kept_sparkle(),
+            // The usual: what the settings hold is read when the application
+            // is built, from its places (`Hani::read_pooling`).
+            pooling: hani_core::paint::occlusion::POOLING,
+            pooling_reach: hani_core::paint::occlusion::POOLING_REACH,
+            sparkle: hani_gpu::lights::FLAKE_SIZE,
         }
     }
 }
