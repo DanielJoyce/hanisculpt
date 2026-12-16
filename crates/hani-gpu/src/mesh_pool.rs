@@ -1352,23 +1352,19 @@ mod tests {
     ///
     /// The rest of this repo handles the adapter-less case by printing
     /// "skipping the ... test" and returning, and CI catches a runner that
-    /// really has no adapter by running `tests/offscreen.rs` with `--nocapture`
-    /// and grepping that phrase out of the output. That guard covers exactly
-    /// one test binary. These two tests live in the LIB binary, which CI runs
-    /// as part of `cargo test --workspace` -- without `--nocapture`, so the
-    /// message is captured and thrown away, and nothing greps it either way.
-    /// Printing and returning here would therefore report `ok` having asserted
-    /// nothing, on the half of the increment (reserve-before-release) that
-    /// `tests/offscreen.rs` does not exercise at all: someone could put the
-    /// release back above the reserve, or collapse the bucket key back to the
-    /// bare coordinate, and the job would stay green.
+    /// really has no adapter by running this crate's tests with `--nocapture`
+    /// and grepping that phrase out of the output (since issue 427 that grep
+    /// reads this LIB binary as well as `tests/offscreen.rs`; before, it read
+    /// the offscreen binary alone). Printing and returning would report `ok`
+    /// having asserted nothing, on the half of the increment
+    /// (reserve-before-release) that `tests/offscreen.rs` does not exercise at
+    /// all: someone could put the release back above the reserve, or collapse
+    /// the bucket key back to the bare coordinate, and only that grep would
+    /// say so.
     ///
-    /// So the check is made by the test rather than by a grep in the workflow,
-    /// which also means it holds however CI decides to invoke `cargo test`.
-    /// `CI` is set to `true` by GitHub Actions for every step, and by every
-    /// other runner worth naming. The message is still printed, so widening the
-    /// workflow's grep to the lib binary would work too and would be belt and
-    /// braces rather than a duplicate.
+    /// So the check is also made by the test, which holds however CI decides
+    /// to invoke `cargo test`. `CI` is set to `true` by GitHub Actions for
+    /// every step, and by every other runner worth naming.
     fn device_or_skip(what: &str) -> Option<(wgpu::Device, wgpu::Queue)> {
         if let Some(device) = open_device() {
             return Some(device);

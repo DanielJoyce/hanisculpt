@@ -175,25 +175,32 @@ README current in the same pull request as the code.
 
 ## The gate before a merge
 
+- `python3 .claude/hooks/guide-on-read.py --check` (every guide under
+  `docs/guidelines/` still names files that exist)
 - `cargo fmt --all -- --check`
 - `RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets`
 - `RUSTFLAGS="-D warnings" cargo clippy --workspace --target wasm32-unknown-unknown`
   (the browser build; `rustup target add wasm32-unknown-unknown` once)
 - `cargo test -p hani-core` (the dev profile, where contracts and debug
   assertions are live)
-- `cargo test -p hani-gpu`
+- `cargo test -p hani-gpu -- --nocapture`, which fails if a render test
+  printed that it skipped for want of a graphics adapter, or if no test of
+  `tests/offscreen.rs` ran
 - `cargo test -p hani-app`
 
 `scripts/gate.sh` runs all of it in order, with a release check of the
-tests besides, and prints the counts. In a Claude session cargo builds and
+tests besides, and prints the counts. A test step that ran no test at all
+fails. In a Claude session cargo builds and
 tests go through `scripts/cargo-serial.sh` (the same arguments), which keeps
 the machine to one build at a time, with one check or clippy beside it; a
 hook refuses them otherwise. How work
 is handed to agents, reviewed, landed and tidied away is in
 [`docs/AGENT-WORKFLOW.md`](docs/AGENT-WORKFLOW.md).
 
-Two `update::apply` tests in the application fail when the tests are run
-as root, which a cloud container does. They are not this work's.
+One `update::apply` test in the application
+(`a_read_only_directory_is_refused_with_something_a_user_can_act_on`)
+fails when the tests are run as root, which a cloud container does. It is
+not this work's.
 
 CI runs Linux only on a pull request and on `main`. Said by the maintainer
 on 2026-11-30: *"We are probably running out of mac runner minutes. Same

@@ -9,6 +9,12 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+# Every fenced block in this crate's doc comments is `text`, so rustdoc finds no
+# tests here and each `cargo test` paid a pass for nothing (issue 427). A
+# Rust example written into a doc comment would not be run.
+[lib]
+doctest = false
+
 # Nothing in this crate may depend on a UI, windowing or GPU crate. That is
 # what keeps the Iced choice reversible: swapping the shell touches hani-app
 # only. CI enforces this with a dependency check.
@@ -28,6 +34,12 @@ web-time.workspace = true
 fast-surface-nets.workspace = true
 glam.workspace = true
 proptest.workspace = true
+
+# What the tests of another crate may use of this one's: the field
+# comparisons and the seeded noise of `src/testing.rs`. `hani-app` turns it
+# on in its `dev-dependencies`, so no build of the application carries it.
+[features]
+test-support = []
 
 [[bench]]
 name = "budget"
