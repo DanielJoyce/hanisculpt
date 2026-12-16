@@ -188,34 +188,36 @@ fn voxelise_it(mesh: &ExportMesh, what: &str) {
 /// file every time that number is retuned.
 const RESCALED_CEILING_MM: f32 = 10_000.0;
 
-// One test a format, so that the four run side by side: as one test they
-// were the slowest of the core's suite, on one thread (issue 197).
-
-#[test]
-fn a_corrupted_binary_stl_is_answered_rather_than_survived() {
-    corrupted("binary stl");
+/// One test a format, so that the four run side by side: as one test they
+/// were the slowest of the core's suite, on one thread (issue 197). Each
+/// line makes a test and puts its format in `FORMATS`, so a test taken out
+/// takes its format out too, and the check below sees it.
+macro_rules! a_test_a_format {
+    ($($test:ident: $format:literal),* $(,)?) => {
+        /// The formats that have a test of their own, as [`readers`] lists them.
+        const FORMATS: &[&str] = &[$($format),*];
+        $(
+            #[test]
+            fn $test() {
+                corrupted($format);
+            }
+        )*
+    };
 }
 
-#[test]
-fn a_corrupted_ascii_stl_is_answered_rather_than_survived() {
-    corrupted("ascii stl");
+a_test_a_format! {
+    a_corrupted_binary_stl_is_answered_rather_than_survived: "binary stl",
+    a_corrupted_ascii_stl_is_answered_rather_than_survived: "ascii stl",
+    a_corrupted_obj_is_answered_rather_than_survived: "obj",
+    a_corrupted_3mf_is_answered_rather_than_survived: "3mf",
 }
 
-#[test]
-fn a_corrupted_obj_is_answered_rather_than_survived() {
-    corrupted("obj");
-}
-
-#[test]
-fn a_corrupted_3mf_is_answered_rather_than_survived() {
-    corrupted("3mf");
-}
-
-/// No reader is left without a test of its own above.
+/// No reader is left without a test of its own above, and no test is left
+/// without its reader.
 #[test]
 fn every_reader_is_corrupted_by_a_test_of_its_own() {
     let formats: Vec<&str> = readers().into_iter().map(|(format, ..)| format).collect();
-    assert_eq!(formats, ["binary stl", "ascii stl", "obj", "3mf"]);
+    assert_eq!(formats, FORMATS, "readers() against the formats a_test_a_format! makes tests of");
 }
 
 /// Five ways of spoiling the seed file of `format`, [`MUTANTS`] of each,

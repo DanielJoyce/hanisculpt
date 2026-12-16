@@ -998,8 +998,9 @@ mod tests {
     /// of the band the join moves toward, and a brick that is all there.
     ///
     /// Twenty rounds, which is every form at every blend once, and each form
-    /// both added and cut. There were forty, the second twenty the first
-    /// over again at other places (issue 197).
+    /// both added and cut. There were forty, which reached 13 more of the
+    /// (form, blend, cut) cases; halving either margin of `Blocks::of` fails
+    /// both alike, and 0.6 to 0.9 of a margin passes both alike (issue 197).
     #[test]
     fn asking_a_block_first_leaves_what_asking_every_voxel_leaves() {
         use crate::testing::Noise;
