@@ -4,6 +4,7 @@ use super::*;
 use crate::message::{PointerButton, PointerEvent};
 use glam::{Vec2, Vec3};
 use hani_core::solid::Form;
+use hani_core::testing::same_field;
 use proptest::prelude::*;
 
 const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
@@ -91,23 +92,6 @@ fn solid_voxels(app: &Hani) -> usize {
         }
     }
     count
-}
-
-/// Whether two volumes hold the same values to the bit over either's box.
-fn same_field(one: &hani_core::Volume, other: &hani_core::Volume) -> bool {
-    let (Some((low, high)), Some((low_2, high_2))) = (one.world_bounds(), other.world_bounds())
-    else {
-        return false;
-    };
-    let (lo, hi) = one.voxel_bounds(low.min(low_2), high.max(high_2));
-    (lo.z..=hi.z).all(|z| {
-        (lo.y..=hi.y).all(|y| {
-            (lo.x..=hi.x).all(|x| {
-                let at = glam::IVec3::new(x, y, z);
-                one.sample_voxel(at).to_bits() == other.sample_voxel(at).to_bits()
-            })
-        })
-    })
 }
 
 /// The five shapes are *Simple shapes*, one button with a row of five,

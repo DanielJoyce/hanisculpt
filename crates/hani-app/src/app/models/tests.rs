@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
+use hani_core::testing::same_field;
 use proptest::prelude::*;
 
 /// A directory of this test's own, empty, and gone when it is dropped.
@@ -67,24 +68,6 @@ fn painted_ball() -> Volume {
     volume.mask_mut().write(cell, hani_core::PROTECTED);
     volume.colour_mut().write(cell, 2);
     volume
-}
-
-/// Whether two fields hold the same values, to the bit, over the box of
-/// either.
-fn same_field(one: &Volume, other: &Volume) -> bool {
-    let (Some((low, high)), Some((low_2, high_2))) = (one.world_bounds(), other.world_bounds())
-    else {
-        return false;
-    };
-    let (lo, hi) = one.voxel_bounds(low.min(low_2), high.max(high_2));
-    (lo.z..=hi.z).all(|z| {
-        (lo.y..=hi.y).all(|y| {
-            (lo.x..=hi.x).all(|x| {
-                let at = glam::IVec3::new(x, y, z);
-                one.sample_voxel(at).to_bits() == other.sample_voxel(at).to_bits()
-            })
-        })
-    })
 }
 
 /// A body kept as a model is a `.hani` of its shape alone: read back, the

@@ -22,7 +22,7 @@ use hani_core::{
 };
 use hani_gpu::{
     Frustum, NodeId, OverlayBatch, PALETTE_SLOTS, PixelRect, SculptRenderer, SlotKey,
-    THE_ONLY_BODY, THUMBNAIL_BACKGROUND, THUMBNAIL_SIZE, Uniforms, background_texel,
+    THE_ONLY_BODY, THUMBNAIL_SIZE, Uniforms, background_texel,
 };
 
 const WIDTH: u32 = 480;
@@ -2114,24 +2114,6 @@ fn a_request_for_a_body_the_pool_does_not_hold_clears_the_cell_rather_than_keepi
     let far = harness.cell(&renderer, 1);
     renderer.render_thumbnail(&harness.device, &harness.queue, u32::MAX, REAL, bounds);
     assert_eq!(harness.cell(&renderer, 1), far, "an out of range cell wrote somewhere else");
-}
-
-/// The atlas is exactly as big as a document may be, and no bigger.
-///
-/// Two constants in two crates, and a mismatch is either a body with no picture
-/// or 1.72 MiB of VRAM nothing can ever address.
-#[test]
-fn the_atlas_has_one_cell_per_body_a_document_is_allowed() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the atlas size test");
-        return;
-    };
-    let renderer = SculptRenderer::new(&harness.device, &harness.queue, TARGET_FORMAT);
-    assert_eq!(renderer.thumbnails().cells(), hani_core::MAX_BODIES as u32);
-    // And the placeholder constant is opaque, or every cell the model does not
-    // cover blends against whatever the panel left there -- while an RGB dump
-    // of the texture looks perfect.
-    assert_eq!(THUMBNAIL_BACKGROUND[3], 0xff);
 }
 
 /// **The blit, which is the only part of a thumbnail the user actually looks

@@ -126,7 +126,12 @@ mod tests {
     /// A coated ball, its surface under the middle of the view and the paint
     /// shown there.
     fn coated() -> (Hani, Vec3, [u8; 4]) {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        coated_on(Hani::with_tablet(crate::tablet::Tablet::inert()))
+    }
+
+    /// `app`'s ball coated, its surface under the middle of the view and the
+    /// paint shown there.
+    fn coated_on(mut app: Hani) -> (Hani, Vec3, [u8; 4]) {
         app.viewport_size = glam::Vec2::new(SIZE.x, SIZE.y);
         update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
         update(&mut app, Message::Painting(PaintingMessage::Colour([200, 0, 0])));
@@ -138,10 +143,14 @@ mod tests {
     /// Bulk keeps the coat on the surface it moves, past the band's depth.
     /// It always did (`hani_core::form`, which pulls each new surface voxel's
     /// paint from where it came from); this holds it from the application.
+    ///
+    /// On a 10 mm ball: the bulk is the same 2 mm out at any size, and the
+    /// coat, the bulk and its redistance are each over the whole body
+    /// (issue 195).
     #[test]
     fn a_bulk_keeps_the_paint_on_what_it_moves() {
         use crate::message::FormMessage;
-        let (mut app, before, painted) = coated();
+        let (mut app, before, painted) = coated_on(crate::app::test_support::with_ball(10.0));
         update(&mut app, Message::Form(FormMessage::AmountChanged(2.0)));
         update(&mut app, Message::Form(FormMessage::BulkApplied));
         let (after, shown) = under_the_middle(&app);

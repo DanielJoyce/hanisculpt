@@ -1796,8 +1796,14 @@ mod uinput_tests {
     /// Poll until `predicate` holds, up to roughly twelve seconds. The scanner
     /// rescans every two, and udev takes a moment to apply permissions to a
     /// freshly created node.
-    fn wait_for(mut predicate: impl FnMut() -> bool) -> bool {
-        for _ in 0..120 {
+    fn wait_for(predicate: impl FnMut() -> bool) -> bool {
+        polled(120, predicate)
+    }
+
+    /// Poll until `predicate` holds, up to `times` polls a tenth of a second
+    /// apart.
+    fn polled(times: u32, mut predicate: impl FnMut() -> bool) -> bool {
+        for _ in 0..times {
             if predicate() {
                 return true;
             }
@@ -1848,22 +1854,24 @@ mod uinput_tests {
         // adopted, every touch would drive the brush.
         let _touchscreen = build("HaniSculpt test touchscreen", false);
 
+        // Asked first, and not after twelve seconds of waiting for a scanner
+        // that could never have seen the device (issue 195). Three seconds
+        // for udev to give the new node its permissions.
+        if !polled(30, || can_read_own_node(&mut stylus)) {
+            eprintln!(
+                "skipping: the virtual stylus was created but its /dev/input node cannot be opened by \
+                 this process, so nothing could have seen it. That needs udev and \
+                 membership of the input group, which a CI container has not got."
+            );
+            return;
+        }
+
         let tablet = Tablet::start();
 
         let found = wait_for(|| {
             tablet.devices().iter().any(|device| device.name == "HaniSculpt test stylus")
         });
-        if !found {
-            if !can_read_own_node(&mut stylus) {
-                eprintln!(
-                    "skipping: the virtual stylus was created but its /dev/input node cannot be opened by \
-                     this process, so nothing could have seen it. That needs udev and \
-                     membership of the input group, which a CI container has not got."
-                );
-                return;
-            }
-            panic!("the scanner never picked up the virtual stylus");
-        }
+        assert!(found, "the scanner never picked up the virtual stylus");
 
         let devices = tablet.devices();
         let stylus_info = devices
