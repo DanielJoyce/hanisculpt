@@ -382,7 +382,11 @@ mod tests {
         set(&mut app, FormMessage::DetailSizeChanged(4.0));
         set(&mut app, FormMessage::DetailGainApplied);
         update(&mut app, Message::Undo);
-        assert_eq!(radius_along(&app, toward_camera(&app)), bumped, "a detail gain was not one undo");
+        assert_eq!(
+            radius_along(&app, toward_camera(&app)),
+            bumped,
+            "a detail gain was not one undo"
+        );
     }
 
     #[test]
