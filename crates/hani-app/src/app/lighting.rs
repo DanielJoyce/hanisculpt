@@ -1214,6 +1214,16 @@ mod tests {
             })
     }
 
+    /// The block handed is `wanted`, a light's direction to within rounding.
+    fn assert_handed(got: &LightBlock, wanted: &LightBlock) {
+        for at in 0..MAX_LIGHTS {
+            for c in 0..4 {
+                assert!((got.direction[at][c] - wanted.direction[at][c]).abs() < 1.0e-5);
+            }
+        }
+        assert_eq!((got.colour, got.sky, got.ground), (wanted.colour, wanted.sky, wanted.ground));
+    }
+
     /// Each preset gives the rig it says, and the renderer is handed it;
     /// the start is Studio, which is the default rig, and the clay.
     #[test]
@@ -1221,23 +1231,14 @@ mod tests {
         let mut app = app();
         assert_eq!(app.lighting.setting.preset, Preset::Studio);
         assert!(same_rig(&app.lighting.setting.rig(), &Rig::default()));
-        assert_eq!(handed(&app), LightBlock::default());
+        // Handed at the start, through the setting (`with_devices`).
+        assert_handed(&handed(&app), &LightBlock::default());
         for preset in [Preset::Lightbox, Preset::Overhead, Preset::Sky, Preset::Studio] {
             light(&mut app, LightingMessage::Preset(preset));
             let setting = &app.lighting.setting;
             assert_eq!(setting.preset, preset);
             assert!(same_rig(&setting.rig(), &preset.rig()), "{preset:?}");
-            let wanted = LightBlock::new(&preset.rig(), Material::Clay);
-            let got = handed(&app);
-            for at in 0..MAX_LIGHTS {
-                for c in 0..4 {
-                    assert!((got.direction[at][c] - wanted.direction[at][c]).abs() < 1.0e-5);
-                }
-            }
-            assert_eq!(
-                (got.colour, got.sky, got.ground),
-                (wanted.colour, wanted.sky, wanted.ground)
-            );
+            assert_handed(&handed(&app), &LightBlock::new(&preset.rig(), Material::Clay));
         }
         assert!(app.lighting.setting.rig().lights.iter().all(|light| light.with_camera));
         light(&mut app, LightingMessage::Preset(Preset::Lightbox));
