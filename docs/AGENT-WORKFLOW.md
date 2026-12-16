@@ -89,10 +89,27 @@ standing as a comment on either. A new session can pick up from there.
   i7-10850H with `cargo test --workspace --no-run`: a second fresh worktree
   built in 171 s at a load average of 5, compiling the four crates of the
   workspace and nothing else, and took 18 MB of disk; the shared directory
-  grew by about 2 GB. The crates of the workspace are still built once for
-  each worktree's path, and `trees.sh --prune` sweeps those when they are a
-  week old. The main checkout keeps `target/`, so an editor's own checks
-  there are not disturbed.
+  grew by about 2 GB. The main checkout keeps `target/`, so an editor's own
+  checks there are not disturbed.
+- **A shared build directory is one checkout's at a time.** The paragraph
+  above used to end "the crates of the workspace are still built once for
+  each worktree's path". With cargo 1.98 they are not: cargo names what it
+  builds of the workspace after the crate's place in the workspace, and
+  calls it fresh when no source file is newer than it. On 2026-12-15, with
+  six agents taking turns in one directory, the fixer of issue 197 found its
+  test run executing a test binary built from another worktree, so that
+  every fault it planted seemed to go unnoticed. Shown the same day in a toy
+  workspace of two worktrees: a worktree edited before the other one's build
+  ran the other's code, and its `check` passed on code that did not compile.
+  A gate run in that state says nothing about the branch it was run on; CI
+  on the pull request was the only run that could be believed. So
+  `cargo-serial.sh` now writes into each build directory which checkout
+  built there last, under a lock of the directory's own, and a different
+  checkout first removes the fingerprints of the workspace's own crates, so
+  that cargo builds them again from its own files. The dependencies' output
+  is kept, which is what the shared directory is for. What it costs: every
+  change of checkout builds the workspace's crates again, which until then
+  happened only when it happened to.
 - **A reviewer has a worktree of its own.** While a worktree cost 20 GB and
   twenty minutes, reviewers borrowed the author's and had to leave it as
   they found it.
