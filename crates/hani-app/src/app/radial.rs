@@ -169,4 +169,39 @@ mod tests {
         update(&mut app, Message::Radial(RadialMessage::Copies(1.0)));
         assert!(app.symmetry_settings().is_off());
     }
+
+    /// Radial copies stepped on the workbench and the window closed with
+    /// the release owed: the drag ends on the piece, and the model keeps its
+    /// own planes, history and saved state. Before, the close paid it onto
+    /// the model as a step back to the piece's settings (the review of pull
+    /// request 495, H1).
+    #[test]
+    fn copies_owed_on_the_bench_do_not_cross() {
+        use crate::app::workbench::Piece;
+        use crate::message::WorkbenchMessage;
+        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        update(&mut app, Message::SymmetryAxisToggled(MirrorAxis::X));
+        let planes = app.symmetry_settings();
+        assert!(!planes.is_off());
+        app.unsaved = false;
+        let entries = app.history_stats.undo_entries;
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        // What the copies' slider sends for a step (`ui.rs`).
+        update(
+            &mut app,
+            Message::FieldSet(
+                "symmetry.radial",
+                Box::new(Message::Radial(RadialMessage::Copies(6.0))),
+                crate::ui::Release::Owed(Box::new(Message::Radial(RadialMessage::CopiesDone))),
+            ),
+        );
+        update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+        assert!(!app.on_the_bench());
+        assert_eq!(app.history_stats.undo_entries, entries, "an entry crossed");
+        assert!(!app.unsaved, "the close marked a saved sculpt unsaved");
+        assert_eq!(app.confirm, None, "the close asked about a saved sculpt");
+        assert_eq!(app.symmetry_settings(), planes);
+        update(&mut app, Message::Undo);
+        assert_eq!(app.symmetry_settings(), Symmetry::default(), "Undo is not the model's own");
+    }
 }

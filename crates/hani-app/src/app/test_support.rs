@@ -27,6 +27,25 @@ pub(super) fn app() -> Hani {
     Hani::with_tablet(crate::tablet::Tablet::inert())
 }
 
+/// An application whose files are kept in folders no other application of
+/// the run is given, and empty: for a test that writes a settings file, so
+/// that what it writes is not read by the next test to build an
+/// application on its thread, as [`app`]'s folders are
+/// (`Places::of_this_test`).
+pub(super) fn app_of_its_own() -> Hani {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root = crate::paths::test_root().join(format!("own-{next}"));
+    let _ = std::fs::remove_dir_all(&root);
+    app_over(crate::paths::Places::under(&root))
+}
+
+/// An application built over `places`, as the application started again
+/// over the same folders would be.
+pub(super) fn app_over(places: crate::paths::Places) -> Hani {
+    Hani::with_devices(crate::tablet::Tablet::inert(), SpaceMouse::inert(), places)
+}
+
 /// An application whose document is a ball `radius_mm` across from its
 /// middle, framed as the starting ball is, in place of the 30 mm one.
 ///

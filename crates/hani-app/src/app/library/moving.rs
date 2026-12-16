@@ -33,10 +33,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::hash::{self, Hash};
 use super::{Kind, Library, Source, refused};
 use crate::app::MapName;
 use crate::files::write_replacing;
+use crate::sha256::{self, Hash};
 
 /// The note's file, in the library's directory.
 const NOTE: &str = "taken-in.conf";
@@ -327,7 +327,7 @@ impl Library {
         file: &OldFile,
         name: MapName,
     ) -> Result<(Hash, Vec<super::Item>), String> {
-        let hash = hash::of_file(&file.path).map_err(|why| why.to_string())?;
+        let hash = sha256::of_file(&file.path).map_err(|why| why.to_string())?;
         let (taken, gone) =
             self.keep(folder.kind, name, hash, &file.extension, Source::File(&file.path))?;
         Ok((taken.hash, gone))
@@ -348,7 +348,7 @@ pub(super) fn copy_hashing(from: &Path, to: &Path) -> Result<Hash, String> {
     use std::io::{Read, Write};
     let mut source = std::fs::File::open(from).map_err(|why| why.to_string())?;
     let mut target = std::fs::File::create(to).map_err(|why| why.to_string())?;
-    let mut hashing = hash::Hashing::new();
+    let mut hashing = sha256::Hashing::new();
     let mut buffer = vec![0; 256 * 1024];
     loop {
         let read = match source.read(&mut buffer) {

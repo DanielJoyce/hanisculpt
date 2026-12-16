@@ -29,6 +29,30 @@ Undo after a Move under a mask now puts the mask back with the shape, and
 redo carries it again. Undoing a merge of two bodies now puts back the mask
 of the body merged into.
 
+### Fixed: a number typed in was not kept, and a quick quit lost settings
+
+A value typed into a number and entered now does what letting go of its slider
+does. Pooling, Pooling reach, Sparkle and the SpaceMouse's numbers typed in are
+kept for the next start, and a mask Amount, a Soft join or Radial copies typed
+in is one step of undo. Closing the window, or restarting for an update, now
+first keeps the lights changed in the last half second, the side bar's width
+while its edge is still being dragged, and a slider still held. A value changed
+by the arrow keys or by Ctrl and the wheel over a number is kept at the close,
+or when that slider is next dragged and let go, and not at once; before, it was
+not kept at all. Opening or leaving the workbench, closing the window from it
+included, first ends a mask Amount, Soft join or Radial copies change still in
+progress on the side being left, so it is never a step of undo on the other.
+
+### Fixed: a comma in a filament slot's name broke the slot at the next start
+
+A comma typed in a filament slot's name or material split the slot when it
+was read back: "Bone, white" came back as the name "Bone", with its colour lost
+and a material of hex digits. A comma, a line break, `=` and `#` in those
+fields are now kept as spaces, the fields show what was kept once Enter is
+pressed, and a field left with nothing in it is refused with a status line.
+What is typed in a slot, its colour included, is kept only by Enter: a sync
+from the printer or an export before it uses what was kept.
+
 ### Fixed: with the workbench out, some commands acted on the test piece
 
 While the workbench was out, some commands took its test piece for the

@@ -35,7 +35,7 @@
 use glam::Vec3;
 use hani_core::{Document, History, Volume};
 use iced::widget::{button, column, container, row, text};
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element, Length, Task};
 
 use super::{Hani, MODEL_RADIUS_MM};
 use crate::camera::OrbitCamera;
@@ -79,14 +79,13 @@ impl Hani {
         self.bench.is_some()
     }
 
-    pub(super) fn workbench_changed(&mut self, message: WorkbenchMessage) {
+    pub(super) fn workbench_changed(&mut self, message: WorkbenchMessage) -> Task<Message> {
         match message {
             WorkbenchMessage::Opened(piece) => self.enter_workbench(piece),
-            WorkbenchMessage::Fresh => {
-                if let Some(piece) = self.bench.as_ref().map(|bench| bench.piece) {
-                    self.enter_workbench(piece);
-                }
-            }
+            WorkbenchMessage::Fresh => match self.bench.as_ref().map(|bench| bench.piece) {
+                Some(piece) => self.enter_workbench(piece),
+                None => Task::none(),
+            },
             WorkbenchMessage::Left => self.leave_workbench(),
         }
     }
@@ -112,11 +111,12 @@ impl Hani {
     /// Put a test piece where the document is, setting the document aside
     /// if it is not aside already: with the workbench up, this is a fresh
     /// piece and the old one is thrown away.
-    fn enter_workbench(&mut self, piece: Piece) {
-        // Whatever gesture is in flight is on the piece that is about to
-        // go.
+    fn enter_workbench(&mut self, piece: Piece) -> Task<Message> {
+        // Whatever gesture is in flight is on the document being set aside
+        // (or the piece about to go), and ends there (`app/flush.rs`).
         self.finish_stroke();
         self.drag = None;
+        let paid = self.end_gestures();
         let volume = self.test_piece(piece);
         let on_the_bench = Document::from_volume(volume);
         match &mut self.bench {
@@ -149,16 +149,23 @@ impl Hani {
         }
         self.swapped();
         self.status = "on the workbench: nothing done here is kept, but the brush is".to_string();
+        paid
     }
 
     /// Put the document back as it was, and throw the test piece away. The
     /// brush in hand stays in hand: making it was what this was for.
-    pub(super) fn leave_workbench(&mut self) {
-        let Some(bench) = self.bench.take() else {
-            return;
-        };
+    pub(super) fn leave_workbench(&mut self) -> Task<Message> {
+        if self.bench.is_none() {
+            return Task::none();
+        }
+        // A gesture in flight is the piece's, and ends on the piece, whose
+        // history goes with it (`app/flush.rs`).
         self.finish_stroke();
         self.drag = None;
+        let paid = self.end_gestures();
+        let Some(bench) = self.bench.take() else {
+            return paid;
+        };
         let bench = *bench;
         self.doc = bench.doc;
         self.history = bench.history;
@@ -172,6 +179,7 @@ impl Hani {
         self.project_path = bench.project_path;
         self.swapped();
         self.status = "back at the model, with the brush in hand".to_string();
+        paid
     }
 
     /// What every swap of the document owes the rest of the application.

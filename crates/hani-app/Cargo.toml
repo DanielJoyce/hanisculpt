@@ -56,6 +56,21 @@ wgpu.workspace = true
 # on 2026-11-27 (`docs/DEPENDENCIES.md`, proposal 6); `exr` stays as a
 # dev-dependency, below, to write the test files.
 miniz_oxide = "0.8"
+# SHA-256 (`src/sha256.rs`), on the desktop and in a browser: the update
+# payload's check against its signed hash, and the name of an item of the
+# library. One crate and no dependencies of its own: a single file by the
+# author of `minisign-verify`, ISC. It took the place of `ring` 0.17, which
+# was kept for this alone and brought its C and assembly, `untrusted`, a
+# second `getrandom` and an old `wasi` (issue 467). `sha2` was measured and dropped: six
+# crates (digest, block-buffer, crypto-common, hybrid-array, typenum and
+# itself). Pinned exactly, as `minisign-verify` is, so that its lockfile
+# diff is read by hand. See `docs/DEPENDENCIES.md`.
+#
+# Hand-rolling SHA-256 here is forbidden. This tree has form for hand-rolling
+# (FNV-1a in `report.rs`, the 3MF ZIP writer, the IOKit externs) and this is the
+# single worst place in the codebase to be clever: it is the check that decides
+# whether network bytes get the execute bit.
+hmac-sha256 = "=1.1.15"
 web-time.workspace = true
 
 # Native only: the folders settings live in, the updater, the bug report's
@@ -81,19 +96,6 @@ arboard = { version = "3.6", default-features = false, features = ["image-data",
 # all have to be reinvented here, badly, in the one code path whose output gets
 # made executable.
 minisign-verify = "=0.2.5"
-# SHA-256 for the update payload. **+0 compiled crates**: `ring 0.17.14` is
-# already in the graph as rustls' backend (Cargo.lock:3040), so this is a
-# declaration rather than a dependency -- but it IS a new direct line, because
-# being in the lockfile does not let you `use` it.
-#
-# Hand-rolling SHA-256 here is forbidden. This tree has form for hand-rolling
-# (FNV-1a in `report.rs`, the 3MF ZIP writer, the IOKit externs) and this is the
-# single worst place in the codebase to be clever: it is the check that decides
-# whether network bytes get the execute bit.
-#
-# Also what names an item of the library (`app/library/hash.rs`): the
-# SHA-256 of its bytes, on the desktop. No more of `ring` is used for it.
-ring = "0.17"
 # No HTTP library: the printer is asked over a socket of our own and the
 # updater runs the system's `curl` (`src/net.rs`). `ureq`, rustls and its
 # root certificates went on 2026-11-27 with the TinkerAtlas bug report, its
@@ -113,14 +115,6 @@ web-sys = { version = "0.3", features = ["console"] }
 # Opening and saving in a browser: its promises, awaited. See `web.rs`.
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
-# SHA-256 for the library (`app/library/hash.rs`) in a browser, where
-# `ring`, which gives it on the desktop, is not built. One crate and no
-# dependencies of its own: a single file by the author of
-# `minisign-verify`, ISC. `sha2` was measured and dropped: six crates in
-# the browser build (digest, block-buffer, crypto-common, hybrid-array,
-# typenum and itself). Pinned exactly, as `minisign-verify` is, so that
-# its lockfile diff is read by hand. See `docs/DEPENDENCIES.md`.
-hmac-sha256 = "=1.1.15"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation.workspace = true
@@ -179,10 +173,6 @@ iced_runtime = "0.14"
 # Property tests, as in `hani-core`: what a brush kept in a file comes back
 # as, whatever the brush. Zero new crates, for the same reason as above.
 proptest.workspace = true
-# The browser's SHA-256 (above), here so that the tests hold it to the
-# desktop's `ring` on any bytes: the same picture is the same item in both
-# builds (`app/library/hash.rs`). One crate, tests only, on the desktop.
-hmac-sha256 = "=1.1.15"
 
 # `poke` is nothing but evdev: it writes synthetic pointer and key events to
 # `/dev/uinput`. Opt-in rather than a `cfg` on each of its ten items, which

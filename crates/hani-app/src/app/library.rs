@@ -50,7 +50,6 @@
 //! leaves at most a file nothing names, which [`Library::open`] sweeps away
 //! once it is an hour old.
 
-mod hash;
 mod index;
 mod moving;
 
@@ -62,10 +61,10 @@ use contracts::debug_ensures;
 use hani_core::brush::alpha::BuiltIn;
 use hani_core::solid::{BuiltInMap, Form};
 
-pub use hash::Hash;
 pub use index::{Item, Kind};
 
 use crate::app::MapName;
+use crate::sha256::Hash;
 use index::Index;
 
 /// The library's directory, under the data directory.

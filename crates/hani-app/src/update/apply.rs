@@ -44,6 +44,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::Refusal;
+use crate::sha256::Hash;
 
 /// The name the superseded binary is parked under, beside the target.
 ///
@@ -259,7 +260,7 @@ fn is_translocated(path: &Path) -> bool {
 fn swap_bundle(
     bundle: &Path,
     staged_zip: &Path,
-    previous_sha256: &str,
+    previous_sha256: &Hash,
     expand: &dyn Fn(&Path, &Path) -> Result<(), Refusal>,
 ) -> Result<(), Refusal> {
     if is_translocated(bundle) {
@@ -548,7 +549,7 @@ impl Lock {
 ///
 /// The order is the whole design. Everything before the final `rename` is
 /// non-destructive, and the `rename` is the only irreversible step.
-pub fn install(target: &Target, staged: &Path, previous_sha256: &str) -> Result<(), Refusal> {
+pub fn install(target: &Target, staged: &Path, previous_sha256: &Hash) -> Result<(), Refusal> {
     if self_update_disabled() {
         return Err(Refusal::HandOverOnly);
     }
@@ -565,7 +566,8 @@ pub fn install(target: &Target, staged: &Path, previous_sha256: &str) -> Result<
     // wrote the macOS case as `|| cfg!(target_os = "macos")` on the line above
     // and let both arms below be compiled out -- which on macOS left the
     // function falling off its end with no value, and only CI said so, because
-    // `ring` will not cross-build its C for darwin from a Linux host.
+    // `ring`, a dependency then, would not cross-build its C for darwin from a
+    // Linux host.
     #[cfg(target_os = "macos")]
     {
         let bundle = app_bundle_root(&target.path).ok_or_else(|| {
@@ -648,7 +650,7 @@ fn exclusive_probe(path: &Path) -> Result<(), Refusal> {
 fn swap_windows(
     target: &Target,
     staged: &Path,
-    previous_sha256: &str,
+    previous_sha256: &Hash,
     probe: &dyn Fn(&Path) -> Result<(), Refusal>,
 ) -> Result<(), Refusal> {
     // 1. Wait for the scanner, with backoff, BEFORE anything moves. If this
@@ -736,8 +738,9 @@ fn swap_windows(
             )));
         }
     };
-    let expected = sha256_of(staged).unwrap_or_default();
-    if !expected.is_empty() && installed != expected {
+    if let Ok(expected) = sha256_of(staged)
+        && installed != expected
+    {
         return Err(restore(
             "the installed file did not match what was verified, so the old build was put back"
                 .into(),
@@ -872,7 +875,7 @@ fn retry<T>(
 
 /// The Unix swap: hard-link aside, then one atomic rename.
 #[cfg(all(not(windows), not(target_os = "macos")))]
-fn install_unix(target: &Target, staged: &Path, previous_sha256: &str) -> Result<(), Refusal> {
+fn install_unix(target: &Target, staged: &Path, previous_sha256: &Hash) -> Result<(), Refusal> {
     // A staged file that has vanished between verifying it and installing it is
     // worth its own answer on every platform: on Windows that is antivirus
     // quarantine, on Linux it is a tmp cleaner or a second instance, and in
@@ -940,10 +943,10 @@ fn install_unix(target: &Target, staged: &Path, previous_sha256: &str) -> Result
 /// **The digest check is not ceremony.** Reverting means executing a file with a
 /// predictable name in a directory, and a revert path that runs whatever is
 /// sitting there is a code-execution path.
-pub fn revert(target: &Target, expected_sha256: &str) -> Result<(), Refusal> {
+pub fn revert(target: &Target, expected_sha256: &Hash) -> Result<(), Refusal> {
     let old = target.old();
     let actual = sha256_of(&old)?;
-    if actual != expected_sha256 {
+    if actual != *expected_sha256 {
         return Err(Refusal::CannotReplace(
             "the kept copy is not the build it should be, so it was left alone".into(),
         ));
@@ -956,30 +959,17 @@ pub fn revert(target: &Target, expected_sha256: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// SHA-256 of a file on disk.
+/// SHA-256 of a file on disk, read a piece at a time ([`crate::sha256::of_file`]),
+/// with a failure to read it said as a refusal to replace.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn sha256_of(path: &Path) -> Result<String, Refusal> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path).map_err(|why| {
-        Refusal::CannotReplace(format!("could not read {} ({why})", path.display()))
-    })?;
-    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer).map_err(|why| {
-            Refusal::CannotReplace(format!("could not read {} ({why})", path.display()))
-        })?;
-        if read == 0 {
-            break;
-        }
-        context.update(&buffer[..read]);
-    }
-    Ok(context.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect())
+pub fn sha256_of(path: &Path) -> Result<Hash, Refusal> {
+    crate::sha256::of_file(path)
+        .map_err(|why| Refusal::CannotReplace(format!("could not read {} ({why})", path.display())))
 }
 
 /// In a browser there is no file to hash.
 #[cfg(target_arch = "wasm32")]
-pub fn sha256_of(_path: &Path) -> Result<String, Refusal> {
+pub fn sha256_of(_path: &Path) -> Result<Hash, Refusal> {
     Err(Refusal::UnsupportedPlatform)
 }
 
@@ -1124,10 +1114,9 @@ pub fn finish_staging(file: &std::fs::File) -> Result<(), Refusal> {
 /// makes the collision impossible rather than merely checked.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn marker_path(target: &Target) -> Option<PathBuf> {
-    let digest =
-        ring::digest::digest(&ring::digest::SHA256, target.path.as_os_str().as_encoded_bytes());
-    let key: String = digest.as_ref()[..8].iter().map(|byte| format!("{byte:02x}")).collect();
-    crate::paths::state_file(&format!("update-pending-{key}"))
+    // The first 8 bytes of the hash, as 16 digits.
+    let digest = Hash::of(target.path.as_os_str().as_encoded_bytes()).hex();
+    crate::paths::state_file(&format!("update-pending-{}", &digest[..16]))
 }
 
 /// In a browser there is no install to mark.
@@ -1320,7 +1309,7 @@ mod tests {
         let staged = dir.join("staged");
         std::fs::write(&staged, b"the new build").expect("writable");
 
-        install(&target, &staged, "irrelevant-for-this-test").expect("install works");
+        install(&target, &staged, &Hash::of(b"irrelevant-for-this-test")).expect("install works");
 
         // Both names exist and hold what they should.
         assert!(target.path.exists(), "the target must never be absent");
@@ -1344,7 +1333,7 @@ mod tests {
         for (n, bytes) in [(1u8, &b"build two"[..]), (2, &b"build three"[..])] {
             let staged = dir.join(format!("staged{n}"));
             std::fs::write(&staged, bytes).expect("writable");
-            install(&target, &staged, "x")
+            install(&target, &staged, &Hash::of(b"x"))
                 .unwrap_or_else(|why| panic!("install {n} failed: {why:?}"));
             assert_eq!(std::fs::read(&target.path).unwrap(), bytes);
         }
@@ -1718,11 +1707,10 @@ mod tests {
         let before = std::fs::read(&target.path).unwrap();
 
         let bytes = vec![7u8; 200_000];
-        let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
         let payload = super::super::Payload {
             name: "hanisculpt-1018-linux-x86_64".to_string(),
             size: bytes.len() as u64,
-            sha256: digest.as_ref().iter().map(|b| format!("{b:02x}")).collect(),
+            sha256: Hash::of(&bytes),
         };
         let mut full = FullDisk(1000);
         let refusal = super::super::check_payload(&bytes[..], &payload, &mut full)
@@ -1751,7 +1739,7 @@ mod tests {
         let staged = dir.join("staged.exe");
         std::fs::write(&staged, b"the new build").expect("writable");
 
-        swap_windows(&target, &staged, "digest", &|_| Ok(())).expect("the swap works");
+        swap_windows(&target, &staged, &Hash::of(b"digest"), &|_| Ok(())).expect("the swap works");
 
         assert_eq!(std::fs::read(&target.path).unwrap(), b"the new build");
         assert_eq!(std::fs::read(target.old()).unwrap(), old_bytes, "the old build is parked");
@@ -1769,7 +1757,7 @@ mod tests {
         let target = fake_target(&dir);
         let staged = dir.join("staged.exe");
         std::fs::write(&staged, b"new").expect("writable");
-        swap_windows(&target, &staged, "digest", &|_| Ok(())).expect("swap works");
+        swap_windows(&target, &staged, &Hash::of(b"digest"), &|_| Ok(())).expect("swap works");
 
         let note = std::fs::read_to_string(target.recovery_note()).unwrap();
         let parked = target.old();
@@ -1800,7 +1788,8 @@ mod tests {
                 Ok(())
             }
         };
-        swap_windows(&target, &staged, "digest", &probe).expect("it should wait and then succeed");
+        swap_windows(&target, &staged, &Hash::of(b"digest"), &probe)
+            .expect("it should wait and then succeed");
         assert_eq!(tries.get(), 3, "it must retry rather than give up on the first refusal");
         assert_eq!(std::fs::read(&target.path).unwrap(), b"the new build");
     }
@@ -1817,7 +1806,7 @@ mod tests {
         // Never written: the scanner took it.
 
         let started = web_time::Instant::now();
-        let refusal = swap_windows(&target, &staged, "digest", &exclusive_probe)
+        let refusal = swap_windows(&target, &staged, &Hash::of(b"digest"), &exclusive_probe)
             .expect_err("a vanished payload must refuse");
         assert_eq!(refusal, Refusal::Quarantined);
         assert!(
@@ -1840,7 +1829,7 @@ mod tests {
         let staged = dir.join("staged.exe");
         std::fs::create_dir_all(staged.join("blocker")).expect("writable");
 
-        let refusal = swap_windows(&target, &staged, "digest", &|_| Ok(()))
+        let refusal = swap_windows(&target, &staged, &Hash::of(b"digest"), &|_| Ok(()))
             .expect_err("a directory landing at the target must be caught");
         assert!(matches!(refusal, Refusal::CannotReplace(_)), "got {refusal:?}");
         // **The install survived intact.** This is the whole point: whatever
@@ -1859,10 +1848,10 @@ mod tests {
         let target = fake_target(&dir);
         let staged = dir.join("staged.exe");
         std::fs::write(&staged, b"the new build").expect("writable");
-        swap_windows(&target, &staged, "digest", &|_| Ok(())).expect("swap works");
+        swap_windows(&target, &staged, &Hash::of(b"digest"), &|_| Ok(())).expect("swap works");
         // The post-swap hash is taken from the file that landed; if the rename
         // had silently produced something else this is where it would be caught.
-        assert_eq!(sha256_of(&target.path).unwrap().len(), 64);
+        assert_eq!(sha256_of(&target.path).unwrap(), Hash::of(b"the new build"));
     }
 
     #[test]
@@ -1994,7 +1983,8 @@ mod tests {
         let zip = dir.join("payload.zip");
         std::fs::write(&zip, b"pretend ditto archive").expect("writable");
 
-        swap_bundle(&bundle, &zip, "digest", &stub_expand(b"the new build")).expect("swap works");
+        swap_bundle(&bundle, &zip, &Hash::of(b"digest"), &stub_expand(b"the new build"))
+            .expect("swap works");
 
         let exe = bundle.join("Contents").join("MacOS").join("HaniSculpt");
         assert_eq!(std::fs::read(&exe).unwrap(), b"the new build", "the bundle was replaced");
@@ -2033,7 +2023,7 @@ mod tests {
             Ok(())
         };
         // Put something at the bundle path that a rename cannot replace.
-        let refusal = swap_bundle(&bundle, &zip, "digest", &sabotage);
+        let refusal = swap_bundle(&bundle, &zip, &Hash::of(b"digest"), &sabotage);
         // Either it worked (an empty .app is renameable) or it restored. What
         // must never happen is the application being absent.
         let _ = refusal;
@@ -2049,7 +2039,7 @@ mod tests {
         let zip = dir.join("payload.zip");
         std::fs::write(&zip, b"archive").expect("writable");
 
-        let refusal = swap_bundle(&bundle, &zip, "digest", &stub_expand(b"new"))
+        let refusal = swap_bundle(&bundle, &zip, &Hash::of(b"digest"), &stub_expand(b"new"))
             .expect_err("a read-only translocated copy cannot be replaced");
         let said = refusal.to_string();
         // `mv` does NOT clear translocation; only a Finder move does, and that
@@ -2135,7 +2125,7 @@ mod tests {
         let staged = dir.join("staged");
         std::fs::write(&staged, b"a new build").expect("writable");
 
-        assert_eq!(install(&target, &staged, "digest"), Err(Refusal::HandOverOnly));
+        assert_eq!(install(&target, &staged, &Hash::of(b"digest")), Err(Refusal::HandOverOnly));
         assert_eq!(std::fs::read(&target.path).unwrap(), before, "the bundle was not touched");
         assert!(!target.old().exists(), "nothing was parked inside the bundle");
     }
