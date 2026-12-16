@@ -29,8 +29,10 @@
 # with `--nocapture`, and failed when a test printed "skipping the ... test",
 # which a render test does when it finds no graphics adapter and so checked
 # nothing. A test step (core, gpu, app) also fails when no test ran: cargo
-# can exit 0 having run nothing, a filter that matches nothing or a target
-# that has gone.
+# can exit 0 having run nothing, a filter that matches nothing for one. And
+# the gpu step fails when no test of `tests/offscreen.rs` ran: the library's
+# tests passing say nothing of the render tests, which could be gone or all
+# ignored.
 #
 # The guides step is `.claude/hooks/guide-on-read.py --check`: each guide
 # under docs/guidelines/ is short enough to be shown whole, has paths that
@@ -80,6 +82,14 @@ counts() {
          END { if (suites) printf "%d passed, %d failed, %d ignored in %d suites", passed, failed, ignored, suites }' "$1"
 }
 
+# Whether the suite that follows cargo's "Running tests/offscreen.rs" line in a
+# log passed at least one test.
+ran_offscreen() {
+    awk '/Running tests\/offscreen\.rs/ { following = 1 }
+         /^test result:/ { if (following && $4 > 0) ran = 1; following = 0 }
+         END { exit !ran }' "$1"
+}
+
 run() {
     local step=$1
     shift
@@ -99,6 +109,10 @@ run() {
     if [ "$step" = gpu ] && [ "$status" -eq 0 ] && grep -qE "skipping the .* test" "$log"; then
         status=1
         note="$note (a render test found no graphics adapter and skipped)"
+    fi
+    if [ "$step" = gpu ] && [ "$status" -eq 0 ] && ! ran_offscreen "$log"; then
+        status=1
+        note="$note (no test of tests/offscreen.rs ran)"
     fi
     case "$step" in
         core | gpu | app)
