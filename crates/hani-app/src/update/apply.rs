@@ -963,9 +963,8 @@ pub fn revert(target: &Target, expected_sha256: &Hash) -> Result<(), Refusal> {
 /// with a failure to read it said as a refusal to replace.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn sha256_of(path: &Path) -> Result<Hash, Refusal> {
-    crate::sha256::of_file(path).map_err(|why| {
-        Refusal::CannotReplace(format!("could not read {} ({why})", path.display()))
-    })
+    crate::sha256::of_file(path)
+        .map_err(|why| Refusal::CannotReplace(format!("could not read {} ({why})", path.display())))
 }
 
 /// In a browser there is no file to hash.
@@ -1789,7 +1788,8 @@ mod tests {
                 Ok(())
             }
         };
-        swap_windows(&target, &staged, &Hash::of(b"digest"), &probe).expect("it should wait and then succeed");
+        swap_windows(&target, &staged, &Hash::of(b"digest"), &probe)
+            .expect("it should wait and then succeed");
         assert_eq!(tries.get(), 3, "it must retry rather than give up on the first refusal");
         assert_eq!(std::fs::read(&target.path).unwrap(), b"the new build");
     }
@@ -1983,7 +1983,8 @@ mod tests {
         let zip = dir.join("payload.zip");
         std::fs::write(&zip, b"pretend ditto archive").expect("writable");
 
-        swap_bundle(&bundle, &zip, &Hash::of(b"digest"), &stub_expand(b"the new build")).expect("swap works");
+        swap_bundle(&bundle, &zip, &Hash::of(b"digest"), &stub_expand(b"the new build"))
+            .expect("swap works");
 
         let exe = bundle.join("Contents").join("MacOS").join("HaniSculpt");
         assert_eq!(std::fs::read(&exe).unwrap(), b"the new build", "the bundle was replaced");

@@ -55,11 +55,11 @@ use iced::{Element, Length};
 use super::adding::{AddState, Insert, Setup};
 use super::insert_turn::{Pictured, Sheet};
 use super::library;
-use crate::sha256::Hash;
 use super::models::{self, Fineness, MOST_MODELS, Model, SIMPLE_SHAPES};
 use super::presets::{Preset, Presets};
 use super::{Hani, MapName};
 use crate::message::{AddMessage, Message, ModelsMessage, StudioMessage};
+use crate::sha256::Hash;
 use crate::theme;
 
 /// A model's picture, in pixels.

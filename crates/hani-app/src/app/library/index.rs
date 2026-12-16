@@ -34,8 +34,8 @@
 
 use contracts::{debug_ensures, debug_requires};
 
-use crate::sha256::Hash;
 use crate::app::MapName;
+use crate::sha256::Hash;
 
 /// The format this build writes. One that says a higher number was
 /// written by a later build, and is read but not written over.

@@ -37,8 +37,8 @@ use hani_core::brush::alpha::Alpha;
 #[cfg(test)]
 use super::library::Library;
 use super::library::{self, Kind, Located, Taken};
-use crate::sha256::Hash;
 use super::maps::MapName;
+use crate::sha256::Hash;
 
 /// What a picture's file may be called after its name.
 const EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];

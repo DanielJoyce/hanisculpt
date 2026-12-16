@@ -42,8 +42,8 @@ use hani_core::solid::Form;
 
 use super::adding::Kind;
 use super::library::{self, BuiltInItem, Library};
-use crate::sha256::Hash;
 use super::maps::MapName;
+use crate::sha256::Hash;
 
 /// The insert brush that comes with the application, holding the five
 /// shapes there are.

@@ -33,10 +33,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::sha256::{self, Hash};
 use super::{Kind, Library, Source, refused};
 use crate::app::MapName;
 use crate::files::write_replacing;
+use crate::sha256::{self, Hash};
 
 /// The note's file, in the library's directory.
 const NOTE: &str = "taken-in.conf";
