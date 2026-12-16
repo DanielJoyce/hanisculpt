@@ -9,6 +9,12 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+# This crate's doc comments have no fenced blocks, so rustdoc finds no
+# tests here and each `cargo test` paid a pass for nothing (issue 427). A
+# Rust example written into a doc comment would not be run.
+[lib]
+doctest = false
+
 [dependencies]
 hani-core.workspace = true
 bytemuck.workspace = true

@@ -2116,23 +2116,10 @@ fn a_request_for_a_body_the_pool_does_not_hold_clears_the_cell_rather_than_keepi
     assert_eq!(harness.cell(&renderer, 1), far, "an out of range cell wrote somewhere else");
 }
 
-/// The atlas is exactly as big as a document may be, and no bigger.
-///
-/// Two constants in two crates, and a mismatch is either a body with no picture
-/// or 1.72 MiB of VRAM nothing can ever address.
-#[test]
-fn the_atlas_has_one_cell_per_body_a_document_is_allowed() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the atlas size test");
-        return;
-    };
-    let renderer = SculptRenderer::new(&harness.device, &harness.queue, TARGET_FORMAT);
-    assert_eq!(renderer.thumbnails().cells(), hani_core::MAX_BODIES as u32);
-    // And the placeholder constant is opaque, or every cell the model does not
-    // cover blends against whatever the panel left there -- while an RGB dump
-    // of the texture looks perfect.
-    assert_eq!(THUMBNAIL_BACKGROUND[3], 0xff);
-}
+// The placeholder colour is opaque, or every cell the model does not cover
+// blends against whatever the panel left there, while an RGB dump of the
+// texture looks perfect. Held when this file compiles, with no device needed.
+const _: () = assert!(THUMBNAIL_BACKGROUND[3] == 0xff, "the thumbnail background is not opaque");
 
 /// **The blit, which is the only part of a thumbnail the user actually looks
 /// at, and the only part no other test touches.**

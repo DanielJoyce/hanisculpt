@@ -20,6 +20,11 @@
 # `cargo test -p hani-gpu` now and then ends in SIGSEGV in the graphics
 # driver (issue 247). It is run once more when it does, and the summary
 # says so.
+#
+# The gpu step runs as CI's does (`.github/workflows/ci.yml`, issue 427):
+# with `--nocapture`, and failed when a test printed "skipping the ... test",
+# which a render test does when it finds no graphics adapter and so checked
+# nothing.
 
 set -uo pipefail
 
@@ -75,6 +80,10 @@ run() {
         "$@" >"$log" 2>&1 || status=$?
         note=" (second run, the first ended in SIGSEGV: issue 247)"
     fi
+    if [ "$step" = gpu ] && [ "$status" -eq 0 ] && grep -qE "skipping the .* test" "$log"; then
+        status=1
+        note="$note (a render test found no graphics adapter and skipped)"
+    fi
     local took=$((SECONDS - started))
     local tests
     tests=$(counts "$log")
@@ -92,7 +101,7 @@ for step in $steps; do
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;
         wasm) RUSTFLAGS="-D warnings" run wasm "$serial" clippy --workspace --target wasm32-unknown-unknown ;;
         core) run core "$serial" test -p hani-core ;;
-        gpu) run gpu "$serial" test -p hani-gpu ;;
+        gpu) run gpu "$serial" test -p hani-gpu -- --nocapture ;;
         app) run app "$serial" test -p hani-app ;;
         release) RUSTFLAGS="-D warnings" run release "$serial" check --release --workspace --tests ;;
     esac
@@ -106,6 +115,6 @@ if [ "$failed" -eq 0 ]; then
     rm -rf "$logs"
 else
     echo "gate: $failed step(s) FAILED"
-    grep -h -E "^test .* FAILED$|panicked at|^error" "$logs"/*.log | sort -u | head -20
+    grep -h -E "^test .* FAILED$|panicked at|^error|skipping the .* test" "$logs"/*.log | sort -u | head -20
 fi
 exit "$failed"
