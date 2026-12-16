@@ -123,8 +123,11 @@ impl Hani {
     /// The slider let go, or a number entered: keep the setting.
     pub(super) fn pooling_kept(&mut self) {
         let painting = &self.painting;
-        let kept =
-            Kept { pooling: painting.pooling, reach: painting.pooling_reach, sparkle: painting.sparkle };
+        let kept = Kept {
+            pooling: painting.pooling,
+            reach: painting.pooling_reach,
+            sparkle: painting.sparkle,
+        };
         if let Err(why) = keep(&self.places, kept) {
             self.status = format!("the pooling was not kept: {why}");
         }

@@ -2326,14 +2326,15 @@ impl Hani {
             // and paths are not what a panel says (`docs/WORKSPACES.md`).
             // Only the case where they cannot be kept at all is said.
             {
-                let unkept: Element<'_, Message> = if spacemouse::Config::path(&self.places).is_none() {
-                    text("Settings cannot be saved: no config directory")
-                        .size(theme::LABEL_SIZE)
-                        .color(theme::WARN)
-                        .into()
-                } else {
-                    column![].into()
-                };
+                let unkept: Element<'_, Message> =
+                    if spacemouse::Config::path(&self.places).is_none() {
+                        text("Settings cannot be saved: no config directory")
+                            .size(theme::LABEL_SIZE)
+                            .color(theme::WARN)
+                            .into()
+                    } else {
+                        column![].into()
+                    };
                 unkept
             },
             row![
@@ -2423,7 +2424,12 @@ impl Hani {
             .on_release(Message::SpaceMouse(SpaceMouseSetting::Save)),
             sensitivity("Pan", config.pan_sens, defaults.pan_sens, SpaceMouseSetting::PanSens),
             sensitivity("Zoom", config.zoom_sens, defaults.zoom_sens, SpaceMouseSetting::ZoomSens),
-            sensitivity("Rotate", config.orbit_sens, defaults.orbit_sens, SpaceMouseSetting::OrbitSens),
+            sensitivity(
+                "Rotate",
+                config.orbit_sens,
+                defaults.orbit_sens,
+                SpaceMouseSetting::OrbitSens,
+            ),
         ]
     }
 
@@ -3860,13 +3866,11 @@ mod tests {
         drop(app.update(Message::FieldEdited("brush.radius", "4.".into())));
         assert_eq!(app.drafts.get("brush.radius").map(String::as_str), Some("4."));
         assert_eq!(app.brush.radius, before, "typing alone set the radius");
-        drop(
-            app.update(Message::FieldSet(
-                "brush.radius",
-                Box::new(Message::BrushRadiusChanged(4.0)),
-                crate::ui::Release::Nothing,
-            )),
-        );
+        drop(app.update(Message::FieldSet(
+            "brush.radius",
+            Box::new(Message::BrushRadiusChanged(4.0)),
+            crate::ui::Release::Nothing,
+        )));
         assert_eq!(app.brush.radius, 4.0);
         assert!(app.drafts.is_empty(), "the draft outlived the value it was typed against");
         drop(app.update(Message::FieldEdited("brush.radius", "nonsense".into())));

@@ -1620,9 +1620,8 @@ mod tests {
     #[test]
     fn an_entered_number_is_let_go_of() {
         let released = |drafts: &Drafts| {
-            let number =
-                number(drafts, "k", "Amount", 0.0, 0.0..=1.0, Message::MaskAmountChanged)
-                    .on_release(Message::MaskAmountReleased);
+            let number = number(drafts, "k", "Amount", 0.0, 0.0..=1.0, Message::MaskAmountChanged)
+                .on_release(Message::MaskAmountReleased);
             match number.submitted() {
                 Message::FieldSet("k", carried, release) => {
                     let release = match release {
