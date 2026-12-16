@@ -104,7 +104,7 @@ screen.
 
 ## Stage 1, as built (2026-11-26)
 
-**The engine** (`hani-core/src/sever.rs`). `Volume::disc_across` takes
+**The engine** (`hani-core/src/cut/sever.rs`). `Volume::disc_across` takes
 the point under the ring's middle, the view's direction and the ring's
 radius, walks the view's line through the solid to its far side, samples
 the solid within the radius of the middle on a grid of about forty a

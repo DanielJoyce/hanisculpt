@@ -58,7 +58,7 @@ screenshot you did not read is not evidence.
 
 The `pen` commands of `drive.py` make a second device, a tablet with one pen,
 which the compositor hands to the window over the tablet protocol as it does
-a real one. It is the only way to drive `src/pen.rs`.
+a real one. It is the only way to drive `src/devices/pen.rs`.
 
 ```bash
 cat > /tmp/pen.txt <<'SCRIPT'

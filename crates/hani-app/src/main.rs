@@ -31,19 +31,28 @@ mod crash;
 mod cursor;
 mod curve;
 mod desktop_entry;
+// The pen, the tablet and the SpaceMouse, and what reads them on each
+// platform. See `devices.rs`.
+mod devices;
+// A module that moved into `devices` keeps its old path here, so that nothing
+// that names it had to change in the pull request that moved it. Issue 470
+// rewrites the paths and takes these out.
+#[cfg(target_os = "linux")]
+use devices::input_watch;
+#[cfg(target_os = "macos")]
+use devices::raw_hid;
+#[cfg(target_os = "windows")]
+use devices::raw_input;
+#[cfg(all(test, target_os = "linux"))]
+use devices::uinput_opt_in;
+use devices::{pen, spacemouse, tablet};
 mod files;
 mod gizmo;
 mod icon;
 mod links;
+mod logo;
 #[cfg(test)]
 mod mesh_truth;
-// `/dev/input` and the evdev crate are Linux only, and so is everything that
-// reads them: the stylus in `tablet` and the puck in `spacemouse` both sit
-// behind the same gate. Windows and macOS need Pointer Input, Wintab or IOKit
-// instead, which is separate work rather than a port of this.
-#[cfg(target_os = "linux")]
-mod input_watch;
-mod logo;
 // Vector displacement maps' OpenEXR files, read without the `exr` crate.
 mod message;
 mod openexr;
@@ -55,28 +64,14 @@ mod net;
 mod paint_index;
 mod palette;
 mod paths;
-// The pen from the compositor, as a pointer for the whole interface. See
-// `pen.rs`.
-mod pen;
 mod printer;
-// Reading HID devices on macOS and on Windows, the way `input_watch` reads
-// them on Linux. Both the pen and the puck come through whichever applies.
-#[cfg(target_os = "macos")]
-mod raw_hid;
-#[cfg(target_os = "windows")]
-mod raw_input;
 mod recent;
 mod report;
 mod sketch;
 mod slicer;
-mod spacemouse;
-mod tablet;
 mod theme;
 mod thumbnails;
 mod ui;
-// Whether the tests that make virtual pens and pucks may run (issue 194).
-#[cfg(all(test, target_os = "linux"))]
-mod uinput_opt_in;
 mod update;
 mod viewport;
 mod web;
