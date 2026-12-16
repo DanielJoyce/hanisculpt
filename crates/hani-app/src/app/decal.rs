@@ -17,7 +17,8 @@
 //!
 //! Pictures are the six that come with the application, and any picture
 //! taken in, which is kept in `decals/` in the data directory as the
-//! brushes are. Any picture can go on as a decal, in its own colours, or
+//! brushes are: under its own name, or with a number after it where a
+//! different picture has that name, and never written over. Any picture can go on as a decal, in its own colours, or
 //! as a stamp, a stencil in the paint in hand. A decal of a few flat
 //! colours goes on in its slots, each in the paint it was given: see
 //! `app/decal_slots.rs`.
@@ -37,7 +38,7 @@ use iced::{Element, Length, Task};
 use super::Hani;
 use super::decal_slots::{Held, KeptAt};
 use super::layers::Before;
-use crate::message::{DecalMessage, DecalPick, Message, PaintTouch};
+use crate::message::{DecalMessage, DecalPick, Message, PaintTouch, TakenPicture};
 use crate::theme;
 
 /// The directory of the user's own pictures, in the data directory.
@@ -91,6 +92,9 @@ pub(super) struct DecalState {
     built_in: Vec<Held>,
     /// The user's own pictures, by name.
     pub own: Vec<Held>,
+    /// The folder they are kept in. `None` where there is none, as in a
+    /// browser, or before [`DecalState::kept`] has read it.
+    directory: Option<PathBuf>,
     gesture: Option<Gesture>,
     /// The stack before a dab made its decal layer, for the one entry.
     made_layer: Option<Before>,
@@ -100,9 +104,8 @@ pub(super) struct DecalState {
 }
 
 impl Default for DecalState {
+    /// The six that come with the application, and none of the user's own.
     fn default() -> Self {
-        let own =
-            if cfg!(test) { Vec::new() } else { directory().map(load_all).unwrap_or_default() };
         let kept = super::decal_slots::built_in_kept();
         let built_in = BuiltInPicture::ALL
             .into_iter()
@@ -124,7 +127,8 @@ impl Default for DecalState {
             as_stamp: false,
             soft: 0.0,
             built_in,
-            own,
+            own: Vec::new(),
+            directory: None,
             gesture: None,
             made_layer: None,
             #[cfg(test)]
@@ -134,6 +138,13 @@ impl Default for DecalState {
 }
 
 impl DecalState {
+    /// The user's own pictures, from their folder in `places`.
+    pub(super) fn kept(places: &crate::paths::Places) -> Self {
+        let directory = places.data_file(DIRECTORY);
+        let own = directory.clone().map(load_all).unwrap_or_default();
+        Self { own, directory, ..Self::default() }
+    }
+
     /// The picture chosen: the star when what was chosen is not there.
     pub(super) fn held(&self) -> &Held {
         match self.chosen {
@@ -224,21 +235,73 @@ fn held_own(directory: &Path, name: String, picture: Arc<Picture>) -> Held {
     Held::new(name.clone(), picture, KeptAt::Own(name), &kept)
 }
 
-/// Ask for a picture, read it, and keep a copy among the user's own.
-async fn take_in() -> Option<Result<(String, Arc<Picture>), String>> {
+/// Ask for a picture, read it, and keep a copy among the user's own, in
+/// `directory`.
+async fn take_in(directory: Option<PathBuf>) -> Option<Result<TakenPicture, String>> {
     let handle = rfd::AsyncFileDialog::new()
         .set_title("Decal picture")
         .add_filter("Picture", &["png", "jpg", "jpeg"])
         .pick_file()
         .await?;
-    let read = read_picture(handle.path());
-    if read.is_ok()
-        && let (Some(directory), Some(name)) = (directory(), handle.path().file_name())
-    {
-        let _ = std::fs::create_dir_all(&directory);
-        let _ = std::fs::copy(handle.path(), directory.join(name));
+    Some(taken_from(handle.path(), directory.as_deref()))
+}
+
+/// The picture at `source`, read, and kept in `directory` by
+/// [`keep_picture`]. Nothing is kept where there is no directory, or no
+/// file name, as for a picture picked in a browser.
+fn taken_from(source: &Path, directory: Option<&Path>) -> Result<TakenPicture, String> {
+    let (name, picture) = read_picture(source)?;
+    Ok(match directory.filter(|_| source.file_name().is_some()) {
+        Some(directory) => {
+            let (name, kept) = keep_picture(directory, source, &name);
+            TakenPicture { name, picture, kept }
+        }
+        None => TakenPicture { name, picture, kept: Ok(()) },
+    })
+}
+
+/// Keep a copy of the picture file at `source`, whose name is `stem`, in
+/// `directory`; the name it is kept under, and whether it was written.
+///
+/// Under its own name, unless a file of that name (of any extension, its
+/// slot file too, in any case) is there: then, if one of them is this same
+/// picture, byte for byte, it is that one again and is not written, and
+/// keeps its slots; otherwise the name with a number after it that no
+/// file has. A picture of the same name is never written over (issue 423).
+fn keep_picture(directory: &Path, source: &Path, stem: &str) -> (String, Result<(), String>) {
+    let bytes = match std::fs::read(source) {
+        Ok(bytes) => bytes,
+        Err(why) => return (stem.to_string(), Err(why.to_string())),
+    };
+    let extension = source.extension().map_or("png".into(), |of| of.to_string_lossy());
+    let there: Vec<(String, PathBuf)> = std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| !path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.')))
+        .filter_map(|path| Some((path.file_stem()?.to_string_lossy().to_lowercase(), path)))
+        .collect();
+    for n in 1.. {
+        let name = if n == 1 { stem.to_string() } else { format!("{stem} {n}") };
+        let lower = name.to_lowercase();
+        let named: Vec<&PathBuf> =
+            there.iter().filter(|(of, _)| *of == lower).map(|(_, path)| path).collect();
+        if let Some(same) =
+            named.iter().find(|path| std::fs::read(path).is_ok_and(|was| was == bytes))
+        {
+            let of = same.file_stem().map(|of| of.to_string_lossy().into_owned());
+            return (of.unwrap_or(name), Ok(()));
+        }
+        if named.is_empty() {
+            let written = crate::files::write_replacing(
+                &directory.join(format!("{name}.{extension}")),
+                &bytes,
+            );
+            return (name, written);
+        }
     }
-    Some(read)
+    unreachable!("a free name")
 }
 
 impl Hani {
@@ -256,7 +319,7 @@ impl Hani {
                 decal.soft = soft.clamp(*SOFT_RANGE.start(), *SOFT_RANGE.end())
             }
             DecalMessage::TakeIn => {
-                return Task::perform(take_in(), |taken| {
+                return Task::perform(take_in(decal.directory.clone()), |taken| {
                     Message::Decal(DecalMessage::TakenIn(taken))
                 });
             }
@@ -264,21 +327,22 @@ impl Hani {
             DecalMessage::TakenIn(Some(Err(why))) => {
                 self.status = format!("the picture could not be read: {why}");
             }
-            DecalMessage::TakenIn(Some(Ok((name, picture)))) => {
+            DecalMessage::TakenIn(Some(Ok(TakenPicture { name, picture, kept }))) => {
                 decal.own.retain(|held| held.name != name);
-                // Its slots as a slot file of the same name holds them: a
-                // picture taken in again over one kept before keeps them.
-                let held = match directory() {
-                    Some(directory) if !cfg!(test) => held_own(&directory, name.clone(), picture),
-                    _ => Held::new(name.clone(), picture, KeptAt::Own(name.clone()), ""),
+                // Its slots as a slot file of the same name holds them: the
+                // same picture taken in again keeps them.
+                let held = match &decal.directory {
+                    Some(directory) => held_own(directory, name.clone(), picture),
+                    None => Held::new(name.clone(), picture, KeptAt::Own(name.clone()), ""),
                 };
                 let slots = held.paints.len();
                 decal.own.push(held);
                 decal.chosen = DecalPick::Own(decal.own.len() - 1);
-                self.status = match slots {
-                    0 => format!("took in {name}, in its own colours"),
-                    1 => format!("took in {name}, one slot"),
-                    n => format!("took in {name}, {n} slots"),
+                self.status = match (kept, slots) {
+                    (Err(why), _) => format!("took in {name}, not kept: {why}"),
+                    (Ok(()), 0) => format!("took in {name}, in its own colours"),
+                    (Ok(()), 1) => format!("took in {name}, one slot"),
+                    (Ok(()), n) => format!("took in {name}, {n} slots"),
                 };
             }
             DecalMessage::SlotGiven(_) | DecalMessage::SlotsReset => {
@@ -614,6 +678,9 @@ impl Hani {
 }
 
 #[cfg(test)]
+mod taking_in_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::message::{PointerButton, PointerEvent};
@@ -695,7 +762,11 @@ mod tests {
         let picture = Arc::new(Picture::from_fn(4, 4, |_, _| [1, 2, 3, 255]));
         update(
             &mut app,
-            Message::Decal(DecalMessage::TakenIn(Some(Ok(("Aquila".to_string(), picture))))),
+            Message::Decal(DecalMessage::TakenIn(Some(Ok(TakenPicture {
+                name: "Aquila".to_string(),
+                picture,
+                kept: Ok(()),
+            })))),
         );
         assert_eq!(app.painting.decal.chosen, DecalPick::Own(0));
         assert_eq!(app.painting.decal.held().name, "Aquila");

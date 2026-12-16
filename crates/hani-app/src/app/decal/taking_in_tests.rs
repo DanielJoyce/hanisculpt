@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A picture taken in for a decal is copied whole into the user's own and
+//! never takes the place of another (issue 423), in a folder of the test's
+//! own.
+
+use super::*;
+use crate::paths::Places;
+
+/// The test's own pictures folder, made, and a folder of the test's own to
+/// take pictures in from.
+fn folders() -> (PathBuf, PathBuf) {
+    let places = Places::of_this_test();
+    let kept = places.data_file("decals").expect("a test's data folder");
+    let from = places.data_file("from").expect("a test's data folder");
+    for folder in [&kept, &from] {
+        std::fs::create_dir_all(folder).expect("a test folder");
+    }
+    (kept, from)
+}
+
+/// A PNG of one colour at `path`.
+fn png(path: &Path, colour: [u8; 4]) {
+    image::RgbaImage::from_pixel(3, 2, image::Rgba(colour)).save(path).expect("a test picture");
+}
+
+fn files(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .expect("the folder")
+        .map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A different picture of a name already kept is kept beside it, with a
+/// number after its name, and the one kept before is as it was.
+#[test]
+fn a_picture_of_a_name_kept_is_kept_beside_it() {
+    let (kept, from) = folders();
+    png(&kept.join("Aquila.png"), [200, 0, 0, 255]);
+    let before = std::fs::read(kept.join("Aquila.png")).expect("the kept picture");
+    png(&from.join("Aquila.png"), [0, 0, 200, 255]);
+    let taken = taken_from(&from.join("Aquila.png"), Some(&kept)).expect("read");
+    assert_eq!(taken.name, "Aquila 2");
+    assert!(taken.kept.is_ok(), "{:?}", taken.kept);
+    assert_eq!(std::fs::read(kept.join("Aquila.png")).expect("the kept picture"), before);
+    assert_eq!(
+        std::fs::read(kept.join("Aquila 2.png")).expect("the new picture"),
+        std::fs::read(from.join("Aquila.png")).expect("the source"),
+    );
+    // A name of another case is the same name on macOS and Windows.
+    png(&from.join("AQUILA.png"), [0, 200, 0, 255]);
+    let taken = taken_from(&from.join("AQUILA.png"), Some(&kept)).expect("read");
+    assert_eq!(taken.name, "AQUILA 3");
+    assert_eq!(files(&kept), ["AQUILA 3.png", "Aquila 2.png", "Aquila.png"]);
+}
+
+/// The same picture taken in again is the one kept, under its name, and
+/// nothing is written.
+#[test]
+fn the_same_picture_taken_in_again_is_the_one_kept() {
+    let (kept, from) = folders();
+    png(&from.join("Eagle.png"), [10, 20, 30, 255]);
+    assert_eq!(taken_from(&from.join("Eagle.png"), Some(&kept)).expect("read").name, "Eagle");
+    std::fs::write(kept.join("Eagle.slots"), "slot = 1\n").expect("a slot file");
+    let taken = taken_from(&from.join("Eagle.png"), Some(&kept)).expect("read");
+    assert_eq!(taken.name, "Eagle");
+    assert!(taken.kept.is_ok());
+    assert_eq!(files(&kept), ["Eagle.png", "Eagle.slots"]);
+}
+
+/// A copy that fails is said, the picture is still taken in for the
+/// session, and nothing is left half written.
+#[test]
+fn a_copy_that_fails_is_said() {
+    let (kept, from) = folders();
+    png(&from.join("Wolf.png"), [90, 90, 90, 255]);
+    // Where the copy would be written whole before it is put in place.
+    std::fs::create_dir_all(kept.join(format!(".Wolf.png.{}.part", std::process::id())))
+        .expect("a folder in the way");
+    let taken = taken_from(&from.join("Wolf.png"), Some(&kept)).expect("read");
+    let why = taken.kept.clone().expect_err("the copy did not fail");
+    assert!(why.starts_with("Wolf.png: "), "{why}");
+    assert!(!kept.join("Wolf.png").exists(), "a copy that failed was left");
+
+    let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+    drop(app.update(Message::Decal(DecalMessage::TakenIn(Some(Ok(taken))))));
+    assert!(app.status.starts_with("took in Wolf, not kept: Wolf.png: "), "{}", app.status);
+    assert_eq!(app.painting.decal.held().name, "Wolf");
+}

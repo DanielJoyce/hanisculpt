@@ -15,6 +15,10 @@
 //!   hands them to the browser as a download of that name when it is
 //!   flushed. On the desktop it is `File::create`.
 //!
+//! - What the application keeps of its own in the data directory is
+//!   written by [`write_replacing`], so that a crash or a failed write
+//!   leaves the old file whole.
+//!
 //! The store of sculpts kept inside the browser is `app/shelf.rs`. See
 //! `docs/WEB.md`.
 
@@ -104,6 +108,36 @@ pub fn size(path: &Path) -> u64 {
     }
 }
 
+/// Write `bytes` to `path` by way of a file beside it, so that what is
+/// there is always the old file or the new one, whole: the new one is
+/// written under another name, flushed to the disk, and renamed over the
+/// old. The library, the racks, the brushes and the pictures taken in for
+/// decals are written so (issue 423). A failure leaves the old file as it
+/// was and takes away the one beside it. What it says of a failure names
+/// the file, not its folder, for a status line.
+///
+/// The file beside it is `.<name>.<process>.part`: hidden, and of an
+/// extension none of those readers takes, so that one a crash leaves is
+/// read as nothing; and named for the process, so that two windows writing
+/// one file at once never write into one file beside it.
+pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory).map_err(|why| format!("{name}: {why}"))?;
+    }
+    let part = path.with_file_name(format!(".{name}.{}.part", std::process::id()));
+    let written = std::fs::File::create(&part)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&part, path));
+    written.map_err(|why| {
+        let _ = std::fs::remove_file(&part);
+        format!("{name}: {why}")
+    })
+}
+
 /// The sizes of the downloads made, by name, for [`size`].
 #[cfg(target_arch = "wasm32")]
 static SIZES: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
@@ -170,5 +204,51 @@ mod tests {
         let path = hold("held-mesh.stl", ascii.to_vec());
         let mesh = read_mesh(&path).unwrap();
         assert_eq!(mesh.triangles.len(), 1);
+    }
+
+    /// The file beside it for `path`, as [`write_replacing`] names it.
+    fn part_of(path: &Path) -> PathBuf {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        path.with_file_name(format!(".{name}.{}.part", std::process::id()))
+    }
+
+    /// A folder of this test's own, empty.
+    fn folder(name: &str) -> PathBuf {
+        let folder = crate::paths::test_root().join(format!("files-{name}"));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    /// A file written in place of one there is the new one, whole, and
+    /// nothing is left beside it; one written where there was none, in a
+    /// folder not made yet, is there.
+    #[test]
+    fn a_file_written_replacing_is_the_new_one_whole() {
+        let folder = folder("replacing");
+        let path = folder.join("Inks.rack");
+        std::fs::write(&path, "the old one").unwrap();
+        write_replacing(&path, b"the new one").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "the new one");
+        let deeper = folder.join("not yet").join("Skin.rack");
+        write_replacing(&deeper, b"made").unwrap();
+        assert_eq!(std::fs::read_to_string(&deeper).unwrap(), "made");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2, "something was left beside");
+    }
+
+    /// A write that fails leaves the old file as it was, and says which
+    /// file by its name and not its folder. It is made to fail by a folder
+    /// where the file beside it would go, which fails for root as it does
+    /// for anyone, as a folder made read-only would not.
+    #[test]
+    fn a_write_that_fails_leaves_the_old_file_whole() {
+        let folder = folder("failing");
+        let path = folder.join("Inks.rack");
+        std::fs::write(&path, "the old one").unwrap();
+        std::fs::create_dir_all(part_of(&path)).unwrap();
+        let why = write_replacing(&path, b"the new one").unwrap_err();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "the old one");
+        assert!(why.starts_with("Inks.rack: "), "{why}");
+        assert!(!why.contains(&*folder.to_string_lossy()), "{why}");
     }
 }
