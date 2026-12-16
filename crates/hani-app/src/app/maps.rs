@@ -34,7 +34,8 @@ use hani_core::solid::{BuiltInMap, MAX_MAP_SIZE, Relief, VectorMap};
 
 #[cfg(test)]
 use super::library::Library;
-use super::library::{self, BuiltInItem, Hash, Kind, Located};
+use super::library::{self, BuiltInItem, Kind, Located};
+use crate::sha256::Hash;
 
 /// The longest a map's name is, in bytes.
 pub(super) const LONGEST_NAME: usize = 32;
