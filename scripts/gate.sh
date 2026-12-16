@@ -9,12 +9,16 @@
 #
 # Steps: guides fmt clippy wasm core gpu app release
 #
-# The whole run holds the machine's cargo lock (scripts/cargo-serial.sh), so
-# nothing else that builds through it starts until the gate is done. Each
-# step's output is kept in a folder printed at the start, which is removed
-# when every step has passed. The whole gate takes about fifteen minutes on
-# the maintainer's laptop. A step that fails
-# does not stop the ones after it: the summary says which failed, and the
+# From its first step that builds to its end, the gate holds the machine's
+# cargo lock (scripts/cargo-serial.sh), so nothing else that builds through
+# it starts until the gate is done: a build of another worktree between two
+# steps would make the next one build the workspace's crates again. The
+# guides and fmt steps build nothing and do not take it, so
+# `scripts/gate.sh guides fmt` never waits behind another worktree's build.
+# Each step's output is kept in a folder printed at the start, which is
+# removed when every step has passed. The whole gate takes about fifteen
+# minutes on the maintainer's laptop. A step that fails does not stop the
+# ones after it: the summary says which failed, and the
 # exit status is the number of steps that did.
 #
 # `cargo test -p hani-gpu` now and then ends in SIGSEGV in the graphics
@@ -24,7 +28,9 @@
 # The gpu step runs as CI's does (`.github/workflows/ci.yml`, issue 427):
 # with `--nocapture`, and failed when a test printed "skipping the ... test",
 # which a render test does when it finds no graphics adapter and so checked
-# nothing.
+# nothing. A test step (core, gpu, app) also fails when no test ran: cargo
+# can exit 0 having run nothing, a filter that matches nothing or a target
+# that has gone.
 #
 # The guides step is `.claude/hooks/guide-on-read.py --check`: each guide
 # under docs/guidelines/ is short enough to be shown whole, has paths that
@@ -52,13 +58,18 @@ done
 logs=$(mktemp -d "${TMPDIR:-/tmp}/hani-gate.XXXXXX")
 echo "gate: $(git rev-parse --short HEAD) on $(git branch --show-current), output in $logs"
 
-# One lock for the whole gate.
-exec 9>"$common/hani-cargo.lock"
-if ! flock --nonblock 9; then
-    echo "gate: another cargo is running here or in a worktree; waiting for it" >&2
-    flock 9
-fi
-export HANI_CARGO_NO_LOCK=1
+# One lock for the rest of the gate, taken before its first step that builds.
+locked=""
+take_the_lock() {
+    [ -n "$locked" ] && return
+    exec 9>"$common/hani-cargo.lock"
+    if ! flock --nonblock 9; then
+        echo "gate: another cargo is running here or in a worktree; waiting for it" >&2
+        flock 9
+    fi
+    export HANI_CARGO_NO_LOCK=1
+    locked=yes
+}
 
 summary=()
 failed=0
@@ -89,6 +100,14 @@ run() {
         status=1
         note="$note (a render test found no graphics adapter and skipped)"
     fi
+    case "$step" in
+        core | gpu | app)
+            if [ "$status" -eq 0 ] && ! awk '/^test result:/ && $4 > 0 { ran = 1 } END { exit !ran }' "$log"; then
+                status=1
+                note="$note (no test ran)"
+            fi
+            ;;
+    esac
     local took=$((SECONDS - started))
     local tests
     tests=$(counts "$log")
@@ -101,6 +120,10 @@ run() {
 }
 
 for step in $steps; do
+    case "$step" in
+        guides | fmt) ;;
+        *) take_the_lock ;;
+    esac
     case "$step" in
         guides) run guides python3 .claude/hooks/guide-on-read.py --check ;;
         fmt) run fmt cargo fmt --all -- --check ;;

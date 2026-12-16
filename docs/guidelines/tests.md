@@ -22,6 +22,7 @@ Decided by the maintainer on 2026-11-23: **no mutation testing.** What there is:
 - **A property test that states the same rule as a contract is kept:** a contract fires only when something calls it.
 - **An exact status-line assertion is fine:** the words are part of what is promised.
 - **Nothing writes outside its scratch folder.** `scripts/cargo-serial.sh` points the XDG directories at scratch, and a test hands what it builds a `Places` of its own (issue 194).
+- **Doc examples in `hani-core` and `hani-gpu` are not compiled or run** (`doctest = false` in their `Cargo.toml`, issue 427). A fenced block in a doc comment there is `text`; an example that has to run is a unit test.
 - **Ignored tests are instruments** and are cited by a document or a ticket that says when to run them; fifteen are cited by nothing (issue 465, the maintainer's to decide).
 - **Large test modules are moving out of the files they test** (issue 464): a new one of any size starts in a file of its own (`*_tests.rs`).
-- **Run narrow, then the gate once.** `scripts/cargo-serial.sh check` to see that it compiles (it does not wait for the build lock), a test by name while working, `scripts/gate.sh` at the end. Two `update::apply` tests fail when run as root; they are not yours.
+- **Run narrow, then the gate once.** `scripts/cargo-serial.sh check` to see that it compiles (it does not wait for the build lock), a test by name while working, `scripts/gate.sh` at the end. One `update::apply` test, `a_read_only_directory_is_refused_with_something_a_user_can_act_on`, fails when run as root; it is not yours.

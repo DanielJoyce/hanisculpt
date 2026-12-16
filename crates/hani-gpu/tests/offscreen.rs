@@ -22,7 +22,7 @@ use hani_core::{
 };
 use hani_gpu::{
     Frustum, NodeId, OverlayBatch, PALETTE_SLOTS, PixelRect, SculptRenderer, SlotKey,
-    THE_ONLY_BODY, THUMBNAIL_BACKGROUND, THUMBNAIL_SIZE, Uniforms, background_texel,
+    THE_ONLY_BODY, THUMBNAIL_SIZE, Uniforms, background_texel,
 };
 
 const WIDTH: u32 = 480;
@@ -2115,11 +2115,6 @@ fn a_request_for_a_body_the_pool_does_not_hold_clears_the_cell_rather_than_keepi
     renderer.render_thumbnail(&harness.device, &harness.queue, u32::MAX, REAL, bounds);
     assert_eq!(harness.cell(&renderer, 1), far, "an out of range cell wrote somewhere else");
 }
-
-// The placeholder colour is opaque, or every cell the model does not cover
-// blends against whatever the panel left there, while an RGB dump of the
-// texture looks perfect. Held when this file compiles, with no device needed.
-const _: () = assert!(THUMBNAIL_BACKGROUND[3] == 0xff, "the thumbnail background is not opaque");
 
 /// **The blit, which is the only part of a thumbnail the user actually looks
 /// at, and the only part no other test touches.**

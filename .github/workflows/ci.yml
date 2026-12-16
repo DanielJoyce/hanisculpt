@@ -100,7 +100,10 @@ jobs:
       # and the guard has to cover it without anyone remembering to widen this.
       #
       # `shell: bash` runs this with `-o pipefail`, so a failing test fails the
-      # step through `tee`; the output streams as it runs.
+      # step through `tee`; the output streams as it runs. cargo can also exit
+      # 0 having run nothing (a filter that matches nothing, a target that has
+      # gone), so a suite that passed at least one test is required as well;
+      # `scripts/gate.sh` asks the same.
       - name: Test the renderer, and confirm the offscreen render tests really ran
         shell: bash
         run: |
@@ -108,6 +111,10 @@ jobs:
           cargo test -p hani-gpu -- --nocapture 2>&1 | tee "$log"
           if grep -qE "skipping the .* test" "$log"; then
             echo "No Vulkan adapter was available, so the end to end tests did not run."
+            exit 1
+          fi
+          if ! grep -qE "^test result: ok\. [1-9]" "$log"; then
+            echo "No test of the renderer ran."
             exit 1
           fi
 
