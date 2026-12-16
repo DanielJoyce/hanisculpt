@@ -60,9 +60,10 @@ fn black() -> usize {
         .expect("in the index")
 }
 
-/// The file beside `file` that `files::write_replacing` writes first.
-fn part_of(file: &str) -> String {
-    format!(".{file}.{}.part", std::process::id())
+/// The file beside `file` that the next `files::write_replacing` on this
+/// thread writes first.
+fn part_of(file: &str) -> PathBuf {
+    crate::files::part_of(&folder().join(file))
 }
 
 /// A rack file that does not read as a rack is left as it is, whatever is
@@ -130,7 +131,8 @@ fn a_rack_deleted_takes_away_its_own_file_and_not_its_names() {
     rack(&mut app, RackMessage::Renamed("Other".to_string()));
     assert_eq!(files(), ["Other 2.rack", "Other.rack"]);
     rack(&mut app, RackMessage::Deleted);
-    assert_eq!(files(), ["Other.rack"], "deleted by its name and not its file");
+    // The starter, in hand after it, is kept in its place.
+    assert_eq!(files(), ["Other.rack", "Starter.rack"], "deleted by its name and not its file");
     assert_eq!(read("Other.rack"), Some(empty("Other")));
 }
 
@@ -227,7 +229,7 @@ fn choosing_a_rack_writes_only_which_is_in_hand() {
 fn a_rename_writes_the_new_file_before_it_takes_the_old_away() {
     plant("Inks.rack", &empty("Inks"));
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-    let blocked = folder().join(part_of("Skin.rack"));
+    let blocked = part_of("Skin.rack");
     std::fs::create_dir_all(&blocked).unwrap();
     rack(&mut app, RackMessage::Renamed("Skin".to_string()));
     assert!(
@@ -247,7 +249,7 @@ fn a_rename_writes_the_new_file_before_it_takes_the_old_away() {
 fn a_rack_whose_write_fails_is_whole() {
     plant("Inks.rack", &empty("Inks"));
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-    std::fs::create_dir_all(folder().join(part_of("Inks.rack"))).unwrap();
+    std::fs::create_dir_all(part_of("Inks.rack")).unwrap();
     rack(&mut app, RackMessage::Added(black()));
     assert!(app.status.starts_with("the racks were not saved: Inks.rack: "), "{}", app.status);
     assert_eq!(read("Inks.rack"), Some(empty("Inks")));

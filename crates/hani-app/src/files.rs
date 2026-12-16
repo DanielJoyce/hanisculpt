@@ -15,9 +15,11 @@
 //!   hands them to the browser as a download of that name when it is
 //!   flushed. On the desktop it is `File::create`.
 //!
-//! - What the application keeps of its own in the data directory is
-//!   written by [`write_replacing`], so that a crash or a failed write
-//!   leaves the old file whole.
+//! - The racks, the brushes, the pictures taken in for decals and the
+//!   library's index and notes are written by [`write_replacing`], so that
+//!   a crash or a failed write leaves the old file whole. A decal's
+//!   `.slots` file is not yet, and the library's items have a writer of
+//!   their own (`app/library.rs`) that does not flush to the disk.
 //!
 //! The store of sculpts kept inside the browser is `app/shelf.rs`. See
 //! `docs/WEB.md`.
@@ -111,26 +113,18 @@ pub fn size(path: &Path) -> u64 {
 /// Write `bytes` to `path` by way of a file beside it, so that what is
 /// there is always the old file or the new one, whole: the new one is
 /// written under another name, flushed to the disk, and renamed over the
-/// old. The library, the racks, the brushes and the pictures taken in for
-/// decals are written so (issue 423). A failure leaves the old file as it
-/// was and takes away the one beside it. What it says of a failure names
-/// the file, not its folder, for a status line.
-///
-/// The file beside it is `.<name>.<process>.part`: hidden, and of an
-/// extension none of those readers takes, so that one a crash leaves is
-/// read as nothing; and named for the process, so that two windows writing
-/// one file at once never write into one file beside it.
-pub(crate) fn part_of(path: &Path) -> PathBuf {
-    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    path.with_file_name(format!(".{name}.{}.part", std::process::id()))
-}
-
+/// old, under the name [`part_of`] gives it. The library's index and
+/// notes, the racks, the brushes and the pictures taken in for decals are
+/// written so (issue 423). A failure leaves the old file as it was and
+/// takes away the one beside it. What it says of a failure names the file,
+/// not its folder, for a status line.
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory).map_err(|why| format!("{name}: {why}"))?;
     }
-    let part = path.with_file_name(format!(".{name}.{}.part", std::process::id()));
+    let part = part_of(path);
+    WRITER.with(|(_, writes)| writes.set(writes.get() + 1));
     let written = std::fs::File::create(&part)
         .and_then(|mut file| {
             file.write_all(bytes)?;
@@ -140,6 +134,32 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
     written.map_err(|why| {
         let _ = std::fs::remove_file(&part);
         format!("{name}: {why}")
+    })
+}
+
+/// The threads that have written by [`write_replacing`], counted.
+static WRITERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+thread_local! {
+    /// This thread's number among the writers, and how many writes it has
+    /// begun.
+    static WRITER: (u64, std::cell::Cell<u64>) = (
+        WRITERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        std::cell::Cell::new(0),
+    );
+}
+
+/// The file beside `path` that the next [`write_replacing`] on this thread
+/// writes first: `.<process>-<thread>-<write>.part`. Hidden, and of an
+/// extension no reader of the data directory takes, so that one a crash
+/// leaves is read as nothing. Named for the process, the thread and the
+/// write, so that two writers of one file, in two windows or on two
+/// threads, never write into one file beside it; and not for the file, so
+/// that a file whose name fits the file system is not refused for the
+/// length of its part's.
+pub(crate) fn part_of(path: &Path) -> PathBuf {
+    WRITER.with(|(thread, writes)| {
+        path.with_file_name(format!(".{}-{thread}-{}.part", std::process::id(), writes.get()))
     })
 }
 
@@ -209,12 +229,6 @@ mod tests {
         let path = hold("held-mesh.stl", ascii.to_vec());
         let mesh = read_mesh(&path).unwrap();
         assert_eq!(mesh.triangles.len(), 1);
-    }
-
-    /// The file beside it for `path`, as [`write_replacing`] names it.
-    fn part_of(path: &Path) -> PathBuf {
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        path.with_file_name(format!(".{name}.{}.part", std::process::id()))
     }
 
     /// A folder of this test's own, empty.

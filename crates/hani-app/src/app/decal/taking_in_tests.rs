@@ -76,7 +76,7 @@ fn a_copy_that_fails_is_said() {
     let (kept, from) = folders();
     png(&from.join("Wolf.png"), [90, 90, 90, 255]);
     // Where the copy would be written whole before it is put in place.
-    std::fs::create_dir_all(kept.join(format!(".Wolf.png.{}.part", std::process::id())))
+    std::fs::create_dir_all(crate::files::part_of(&kept.join("Wolf.png")))
         .expect("a folder in the way");
     let taken = taken_from(&from.join("Wolf.png"), Some(&kept)).expect("read");
     let why = taken.kept.clone().expect_err("the copy did not fail");

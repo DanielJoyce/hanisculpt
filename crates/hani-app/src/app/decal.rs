@@ -190,7 +190,13 @@ pub(super) fn directory() -> Option<PathBuf> {
 
 /// A picture file as a picture, and its name.
 fn read_picture(path: &Path) -> Result<(String, Arc<Picture>), String> {
-    let image = image::open(path).map_err(|error| error.to_string())?.into_rgba8();
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    picture_of(path, &bytes)
+}
+
+/// The bytes of the picture file at `path` as a picture, and its name.
+fn picture_of(path: &Path, bytes: &[u8]) -> Result<(String, Arc<Picture>), String> {
+    let image = image::load_from_memory(bytes).map_err(|error| error.to_string())?.into_rgba8();
     let (width, height) = (image.width() as usize, image.height() as usize);
     if width == 0 || height == 0 {
         return Err("the picture is empty".to_string());
@@ -250,30 +256,35 @@ async fn take_in(directory: Option<PathBuf>) -> Option<Result<TakenPicture, Stri
 /// [`keep_picture`]. Nothing is kept where there is no directory, or no
 /// file name, as for a picture picked in a browser.
 fn taken_from(source: &Path, directory: Option<&Path>) -> Result<TakenPicture, String> {
-    let (name, picture) = read_picture(source)?;
+    // Read once: what is kept is what was read, whatever happens to the
+    // file after.
+    let bytes = std::fs::read(source).map_err(|error| error.to_string())?;
+    let (name, picture) = picture_of(source, &bytes)?;
     Ok(match directory.filter(|_| source.file_name().is_some()) {
         Some(directory) => {
-            let (name, kept) = keep_picture(directory, source, &name);
+            let extension = source.extension().map_or("png".into(), |of| of.to_string_lossy());
+            let (name, kept) = keep_picture(directory, &bytes, &extension, &name);
             TakenPicture { name, picture, kept }
         }
         None => TakenPicture { name, picture, kept: Ok(()) },
     })
 }
 
-/// Keep a copy of the picture file at `source`, whose name is `stem`, in
-/// `directory`; the name it is kept under, and whether it was written.
+/// Keep a copy of the bytes of a picture file, whose name is `stem` and
+/// extension `extension`, in `directory`; the name it is kept under, and
+/// whether it was written. A copy that fails is under a name no file has.
 ///
 /// Under its own name, unless a file of that name (of any extension, its
 /// slot file too, in any case) is there: then, if one of them is this same
 /// picture, byte for byte, it is that one again and is not written, and
 /// keeps its slots; otherwise the name with a number after it that no
 /// file has. A picture of the same name is never written over (issue 423).
-fn keep_picture(directory: &Path, source: &Path, stem: &str) -> (String, Result<(), String>) {
-    let bytes = match std::fs::read(source) {
-        Ok(bytes) => bytes,
-        Err(why) => return (stem.to_string(), Err(why.to_string())),
-    };
-    let extension = source.extension().map_or("png".into(), |of| of.to_string_lossy());
+fn keep_picture(
+    directory: &Path,
+    bytes: &[u8],
+    extension: &str,
+    stem: &str,
+) -> (String, Result<(), String>) {
     let there: Vec<(String, PathBuf)> = std::fs::read_dir(directory)
         .into_iter()
         .flatten()
@@ -290,7 +301,7 @@ fn keep_picture(directory: &Path, source: &Path, stem: &str) -> (String, Result<
         let named: Vec<&PathBuf> =
             there.iter().filter(|(of, _)| *of == lower).map(|(_, path)| path).collect();
         if let Some(same) =
-            named.iter().find(|path| std::fs::read(path).is_ok_and(|was| was == bytes))
+            named.iter().find(|path| std::fs::read(path).is_ok_and(|was| was == *bytes))
         {
             let of = same.file_stem().map(|of| of.to_string_lossy().into_owned());
             return (of.unwrap_or(name), Ok(()));
@@ -298,7 +309,7 @@ fn keep_picture(directory: &Path, source: &Path, stem: &str) -> (String, Result<
         if named.is_empty() {
             let written = crate::files::write_replacing(
                 &directory.join(format!("{name}.{extension}")),
-                &bytes,
+                bytes,
             );
             return (name, written);
         }

@@ -277,6 +277,10 @@ pub(crate) struct RackState {
     /// Whether the index search is open.
     pub searching: bool,
     pub query: String,
+    /// What is typed in the rack in hand's name field that is not its name:
+    /// a blank, or the name of another rack. `None` while the field shows
+    /// the rack's name.
+    typed: Option<String>,
     pub by: SearchBy,
     pub kind: Option<Kind>,
     pub brand: Option<&'static str>,
@@ -334,6 +338,7 @@ impl RackState {
             chosen: None,
             searching: false,
             query: String::new(),
+            typed: None,
             by: SearchBy::Name,
             kind: None,
             brand: None,
@@ -372,8 +377,10 @@ impl RackState {
         (state, said)
     }
 
+    /// What the name field shows: what was typed, until it is a name the
+    /// rack can have, and the rack's name after.
     pub(crate) fn name_field(&self) -> &str {
-        &self.rack().name
+        self.typed.as_deref().unwrap_or(&self.rack().name)
     }
 
     pub(crate) fn rack(&self) -> &Rack {
@@ -638,6 +645,7 @@ impl Hani {
                 }
                 state.in_hand = at;
                 state.chosen = None;
+                state.typed = None;
                 Keep::InHand
             }
             RackMessage::New => {
@@ -646,6 +654,7 @@ impl Hani {
                 state.in_hand = state.racks.len() - 1;
                 state.chosen = None;
                 state.searching = true;
+                state.typed = None;
                 self.status = format!("made the rack {name}");
                 Keep::Made
             }
@@ -655,6 +664,7 @@ impl Hani {
                 copy.file = None;
                 state.racks.push(copy);
                 state.in_hand = state.racks.len() - 1;
+                state.typed = None;
                 Keep::Made
             }
             RackMessage::Deleted => {
@@ -668,23 +678,30 @@ impl Hani {
                 }
                 state.in_hand = state.in_hand.min(state.racks.len() - 1);
                 state.chosen = None;
+                state.typed = None;
                 self.status = format!("deleted the rack {}", gone.name);
                 Keep::Deleted(gone.file)
             }
             RackMessage::Renamed(name) => {
-                // The field shows what is typed; it is written once it is a
-                // name, and not one another rack has.
+                // The rack takes what is typed once it is a name, and not
+                // one another rack has; until then the field shows it and
+                // the rack is as it was, in memory as on disk.
                 let taken = state
                     .racks
                     .iter()
                     .enumerate()
                     .any(|(at, rack)| at != state.in_hand && rack.name == name);
-                let empty = name.trim().is_empty();
                 if taken {
                     self.status = format!("another rack is called {name}");
                 }
-                state.rack_mut().name = name;
-                if taken || empty { Keep::Nothing } else { Keep::Renamed }
+                if taken || name.trim().is_empty() {
+                    state.typed = Some(name);
+                    Keep::Nothing
+                } else {
+                    state.typed = None;
+                    state.rack_mut().name = name;
+                    Keep::Renamed
+                }
             }
             RackMessage::Picked(at) => {
                 let Some(paint) = state.rack().paints.get(at).cloned() else {
@@ -936,7 +953,7 @@ impl Hani {
         ]
         .spacing(theme::S1)
         .align_y(Alignment::Center);
-        let name = text_input("Rack name", &state.rack().name)
+        let name = text_input("Rack name", state.name_field())
             .on_input(|name| Message::Rack(RackMessage::Renamed(name)))
             .size(theme::LABEL_SIZE)
             .padding(theme::PAD_FIELD);
