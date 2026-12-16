@@ -27,9 +27,11 @@ use hani_core::voxelise::{VoxeliseOptions, voxelise};
 
 /// Mutants generated per seed file per strategy.
 ///
-/// Sized so the whole file stays around a second in a debug build, which is
-/// what `cargo test` runs. Raising it explores more and is the first thing to
-/// try when hardening this further.
+/// Each format has a test of its own, so the formats run side by side; the
+/// slowest of them sets the file's time in a debug build, which is what
+/// `cargo test` runs (docs/PERFORMANCE.md, "Test time in the core"). Raising
+/// it explores more and is the first thing to try when hardening this
+/// further.
 const MUTANTS: usize = 400;
 
 /// A seeded xorshift, so a failure is reproducible from the seed alone.
@@ -223,77 +225,76 @@ fn corrupted(format: &str) {
         .into_iter()
         .find(|(name, ..)| *name == format)
         .unwrap_or_else(|| panic!("no reader named {format}"));
-        // The seed itself has to read, or the mutations below are all
-        // measuring the same rejection.
-        let mesh = read(&valid).unwrap_or_else(|error| panic!("the {format} seed is bad: {error}"));
-        check(&mesh, format);
+    // The seed itself has to read, or the mutations below are all
+    // measuring the same rejection.
+    let mesh = read(&valid).unwrap_or_else(|error| panic!("the {format} seed is bad: {error}"));
+    check(&mesh, format);
 
-        let mut accepted = 0usize;
-        let mut tried = 0usize;
-        for strategy in 0..5 {
-            for run in 0..MUTANTS {
-                let seed = (strategy as u64) << 32 | run as u64 | 1;
-                let mut noise = Noise(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-                let mut bytes = valid.clone();
-                let what = &format!("{format}, strategy {strategy}, seed {seed}");
+    let mut accepted = 0usize;
+    let mut tried = 0usize;
+    for strategy in 0..5 {
+        for run in 0..MUTANTS {
+            let seed = (strategy as u64) << 32 | run as u64 | 1;
+            let mut noise = Noise(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let mut bytes = valid.clone();
+            let what = &format!("{format}, strategy {strategy}, seed {seed}");
 
-                match strategy {
-                    // A handful of flipped bits, which is what a bad download
-                    // or a failing disk actually produces.
-                    0 => {
-                        for _ in 0..1 + noise.below(8) {
-                            let at = noise.below(bytes.len());
-                            bytes[at] ^= 1 << noise.below(8);
-                        }
-                    }
-                    // Cut short. The one every length field and every fixed
-                    // size record has to survive.
-                    1 => {
-                        let keep = noise.below(bytes.len());
-                        bytes.truncate(keep);
-                    }
-                    // Whole runs replaced, which is how a header's counts and
-                    // sizes end up describing something that is not there.
-                    2 => {
+            match strategy {
+                // A handful of flipped bits, which is what a bad download
+                // or a failing disk actually produces.
+                0 => {
+                    for _ in 0..1 + noise.below(8) {
                         let at = noise.below(bytes.len());
-                        let run = noise.below(64).min(bytes.len() - at);
-                        for slot in &mut bytes[at..at + run] {
-                            *slot = noise.byte();
-                        }
-                    }
-                    // Bytes inserted, which shifts every offset after them.
-                    3 => {
-                        let at = noise.below(bytes.len());
-                        let extra: Vec<u8> =
-                            (0..1 + noise.below(32)).map(|_| noise.byte()).collect();
-                        bytes.splice(at..at, extra);
-                    }
-                    // Not the format at all.
-                    _ => {
-                        bytes = (0..noise.below(4096)).map(|_| noise.byte()).collect();
+                        bytes[at] ^= 1 << noise.below(8);
                     }
                 }
-
-                accepted += usize::from(feed(read, &bytes, what));
-                tried += 1;
+                // Cut short. The one every length field and every fixed
+                // size record has to survive.
+                1 => {
+                    let keep = noise.below(bytes.len());
+                    bytes.truncate(keep);
+                }
+                // Whole runs replaced, which is how a header's counts and
+                // sizes end up describing something that is not there.
+                2 => {
+                    let at = noise.below(bytes.len());
+                    let run = noise.below(64).min(bytes.len() - at);
+                    for slot in &mut bytes[at..at + run] {
+                        *slot = noise.byte();
+                    }
+                }
+                // Bytes inserted, which shifts every offset after them.
+                3 => {
+                    let at = noise.below(bytes.len());
+                    let extra: Vec<u8> = (0..1 + noise.below(32)).map(|_| noise.byte()).collect();
+                    bytes.splice(at..at, extra);
+                }
+                // Not the format at all.
+                _ => {
+                    bytes = (0..noise.below(4096)).map(|_| noise.byte()).collect();
+                }
             }
-        }
 
-        // The control, in the spirit of the seam test's: a reader that
-        // rejected every mutant at its first length check would pass
-        // everything above without the parser having run, and this file would
-        // be measuring the guard rather than the reader. One in fifty is a
-        // floor and not a target -- the rates when this was written were 37%
-        // for binary STL, 10% ASCII, 5% OBJ and 6% 3MF, the last being low
-        // because a deflate stream under a CRC catches most byte changes at
-        // the container. The XML underneath it is fuzzed separately, where it
-        // can be reached, in `import::threemf`'s own tests.
-        let floor = tried / 50;
-        assert!(
-            accepted >= floor,
-            "{format}: only {accepted} of {tried} mutants got as far as the parser, \
+            accepted += usize::from(feed(read, &bytes, what));
+            tried += 1;
+        }
+    }
+
+    // The control, in the spirit of the seam test's: a reader that
+    // rejected every mutant at its first length check would pass
+    // everything above without the parser having run, and this file would
+    // be measuring the guard rather than the reader. One in fifty is a
+    // floor and not a target -- the rates when this was written were 37%
+    // for binary STL, 10% ASCII, 5% OBJ and 6% 3MF, the last being low
+    // because a deflate stream under a CRC catches most byte changes at
+    // the container. The XML underneath it is fuzzed separately, where it
+    // can be reached, in `import::threemf`'s own tests.
+    let floor = tried / 50;
+    assert!(
+        accepted >= floor,
+        "{format}: only {accepted} of {tried} mutants got as far as the parser, \
              so this test is measuring the length check and not the reader"
-        );
+    );
 }
 
 #[test]

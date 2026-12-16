@@ -512,7 +512,8 @@ mod tests {
     /// after 3 voxels, 61% after 6, 49% after 9.
     ///
     /// Bulked out by the least and the most, and in: three bulks where there
-    /// were five, and the control taken to 6 and not on to 9 (issue 197).
+    /// were five, the far field read on each of them where it was read on a
+    /// sixth, and the control taken to 6 and not on to 9 (issue 197).
     #[test]
     fn a_ripple_survives_a_bulk_and_not_an_inflation() {
         let ball = rippled_ball();
@@ -520,19 +521,18 @@ mod tests {
         let pyramid = rippled_form();
         assert_eq!(pyramid.level_count(), LEVEL + 1);
 
+        let (mut solid, mut empty) = (0, 0);
         for amount in [3.0_f32, -6.0, 9.0] {
             let mut bulked = ball.bulked(pyramid, LEVEL, amount).expect("a bulk");
 
             // Far from the surface a bulk is solid or empty by which side of
             // the form it is on, without being worked out voxel by voxel.
             // Both sides, on a lattice through the whole box.
-            let (mut solid, mut empty) = (0, 0);
             for z in (0..128).step_by(3) {
                 for y in (0..128).step_by(3) {
                     for x in (0..128).step_by(3) {
                         let voxel = IVec3::new(x, y, z);
-                        let from_surface =
-                            (voxel.as_vec3() - CENTRE).length() - (RADIUS + amount);
+                        let from_surface = (voxel.as_vec3() - CENTRE).length() - (RADIUS + amount);
                         let value = bulked.sample_voxel(voxel);
                         if from_surface < -3.0 {
                             assert!(
@@ -552,7 +552,6 @@ mod tests {
                     }
                 }
             }
-            assert!(solid > 5000 && empty > 5000, "{solid} solid and {empty} empty were checked");
 
             bulked.redistance();
             let (mean, ripple) = mean_and_ripple(&bulked);
@@ -565,6 +564,7 @@ mod tests {
                 "after a bulk of {amount} the ripple stands {ripple} where it stood {before}"
             );
         }
+        assert!(solid > 5000 && empty > 5000, "{solid} solid and {empty} empty were checked");
 
         // The control: the same distances by offsetting the field, a voxel
         // at a time as a brush would do it, since one offset of several

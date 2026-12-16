@@ -492,11 +492,13 @@ mod tests {
 
     #[test]
     fn a_flat_face_reads_zero_at_every_level_whatever_its_phase_and_tilt() {
-        // The property the coverage pyramid did not have. Five slabs, each
-        // tilt at a phase of its own and the face square to an axis at two:
-        // the full sweep of twenty below took 35 s of the suite's time alone
-        // (issue 197).
-        let slabs = [(0, 0), (1, 1), (2, 2), (3, 3), (0, 4)];
+        // The property the coverage pyramid did not have. Five slabs of the
+        // twenty below, every tilt and four phases (issue 197), chosen from
+        // what the full sweep read: the face square to an axis at the two
+        // phases where it reads most once the exact values are not restored
+        // (0.044 and 0.046, against 0.019 and 0.005 with them), and the
+        // slabs where the full sweep reads its worst (0.020 and 0.019).
+        let slabs = [(0, 2), (0, 3), (1, 3), (2, 0), (3, 1)];
         let worst = worst_relief_on_flat_faces(&slabs);
         assert!(worst < FLAT_ENOUGH, "a flat face read {worst} voxels of relief at its worst");
     }
