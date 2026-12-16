@@ -990,8 +990,11 @@ mod tests {
                 assert_eq!(laid(BARE, brush, 0.0), BARE, "nothing over nothing, {mode:?}");
             }
             // Half of it taken off again: the colour is kept as it was.
-            let erased =
-                laid(before, Pigment { lays: Lays::Colour(RED), opacity: 1.0, mode: Mode::Erase }, 0.5);
+            let erased = laid(
+                before,
+                Pigment { lays: Lays::Colour(RED), opacity: 1.0, mode: Mode::Erase },
+                0.5,
+            );
             assert_eq!(erased, [byte, 255 - byte, byte / 2, 100]);
         }
     }
@@ -1960,7 +1963,8 @@ mod timing {
             let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
             let stamp = Stamp::new(Vec3::new(0.0, 0.0, 30.0), Vec3::Z, BrushDirection::Add)
                 .with_tangent(Vec3::X);
-            let pigment = Pigment { lays: Lays::Colour([200, 30, 20]), opacity: 0.8, mode: Mode::Paint };
+            let pigment =
+                Pigment { lays: Lays::Colour([200, 30, 20]), opacity: 0.8, mode: Mode::Paint };
             // As a stroke lays them: twenty stamps a quarter of a radius
             // apart, where most of what a stamp covers the one before it has
             // covered already.
@@ -2000,7 +2004,8 @@ mod timing {
             let dry = time_of(pigment, Catch::Raised(Drybrush::default()));
             let sponge = time_of(pigment, Catch::Specks(Sponge::default()));
             // A varnish's finish over the colour the rounds above left.
-            let varnish = Pigment { lays: Lays::Finish(Finish::Gloss), opacity: 1.0, mode: Mode::Paint };
+            let varnish =
+                Pigment { lays: Lays::Finish(Finish::Gloss), opacity: 1.0, mode: Mode::Paint };
             let varnish = time_of(varnish, Catch::All);
             eprintln!(
                 "{:.0} voxels of radius at {voxel} mm: loaded {loaded:.2} ms, along a stroke \

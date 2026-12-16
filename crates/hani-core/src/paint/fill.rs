@@ -86,8 +86,8 @@ use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
 
 use crate::mask::PROTECTED;
-use crate::paint::field::{PaintField, Rgba};
 use crate::paint::Finish;
+use crate::paint::field::{PaintField, Rgba};
 use crate::paint::stroke::{Lays, Pigment, laid};
 use crate::volume::Volume;
 
@@ -1130,7 +1130,11 @@ mod tests {
         assert_eq!(filled.voxels, changed);
 
         assert_eq!(pour(&mut volume, Vec3::new(-8.0, 6.0, HALF), plain()), Filled::NOTHING);
-        let eraser = Pigment { lays: Lays::Colour(RED), opacity: 1.0, mode: crate::paint::stroke::Mode::Erase };
+        let eraser = Pigment {
+            lays: Lays::Colour(RED),
+            opacity: 1.0,
+            mode: crate::paint::stroke::Mode::Erase,
+        };
         let stripped = volume.fill_colour(Vec3::new(-8.0, 6.0, HALF), eraser, 0, plain());
         assert_eq!(stripped.voxels, changed);
         assert_eq!(voxels(&volume), before);

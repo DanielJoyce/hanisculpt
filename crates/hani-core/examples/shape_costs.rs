@@ -187,7 +187,8 @@ fn main() {
         );
 
         // Gated paint stamps on the body, the live path.
-        let pigment = Pigment { lays: Lays::Colour([240, 235, 220]), opacity: 1.0, mode: Mode::Paint };
+        let pigment =
+            Pigment { lays: Lays::Colour([240, 235, 220]), opacity: 1.0, mode: Mode::Paint };
         for (name, catch) in [
             ("drybrush", Catch::Raised(Drybrush::default())),
             ("sponge", Catch::Specks(Sponge::default())),

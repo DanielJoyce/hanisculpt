@@ -165,9 +165,9 @@ impl Dab {
         }
     }
 
-    /// The colour a point of the picture at `uv` shows and how much of it,
-    /// face on: what a preview of the dab draws there. See `app/decal.rs`.
-    pub fn shows(&self, picture: &Picture, uv: Vec2) -> ([u8; 3], f32) {
+    /// What a point of the picture at `uv` lays and how much of it, face
+    /// on: what a preview of the dab draws there. See `app/decal.rs`.
+    pub fn shows(&self, picture: &Picture, uv: Vec2) -> (Lays, f32) {
         self.take(picture, uv, 1.0)
     }
 
@@ -243,11 +243,16 @@ impl Volume {
         also: Option<(IVec3, IVec3)>,
     ) -> (IVec3, IVec3) {
         let (lo, hi) = dab.reach(picture, self.voxel_size());
-        let takes =
-            self.dab_takes(dab, picture.aspect(), (lo, hi), (Lays::Colour([0; 3]), 0.0), |uv, facing| {
+        let takes = self.dab_takes(
+            dab,
+            picture.aspect(),
+            (lo, hi),
+            (Lays::Colour([0; 3]), 0.0),
+            |uv, facing| {
                 let laid_here = dab.take(picture, uv, facing);
                 (laid_here.1 > 1e-3).then_some(laid_here)
-            });
+            },
+        );
         let opacity = dab.stamp.map_or(1.0, |pigment| pigment.opacity);
         let mode = dab.stamp.map_or(Mode::Paint, |pigment| pigment.mode);
         let done = self.lay_takes((lo, hi), takes, |(lays, take), before, free| {
@@ -324,7 +329,8 @@ impl Volume {
                 }
                 let left = 1.0 - above * free;
                 let take = if left > 1e-4 { here * free / left } else { 1.0 };
-                let pigment = Pigment { lays: Lays::Colour(colour), opacity: 1.0, mode: Mode::Paint };
+                let pigment =
+                    Pigment { lays: Lays::Colour(colour), opacity: 1.0, mode: Mode::Paint };
                 laid(before, pigment, take.clamp(0.0, 1.0))
             };
             if *place == self.layers().active() {
