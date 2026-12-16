@@ -73,7 +73,6 @@ pub mod alpha;
 // Where a stroke that builds up holds its plane. See `brush/build_up.rs`.
 mod build_up;
 pub mod compound;
-pub mod engine;
 // How far a smooth reaches. See `brush/reach.rs`.
 pub mod reach;
 // A brush's arithmetic, a run of voxels at a time. See `brush/runs.rs`.

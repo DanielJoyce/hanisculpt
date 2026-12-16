@@ -123,6 +123,56 @@ before then after:
 The painted fixture held 325 dense colour bricks (10.2 MB) before; after,
 its coat dirties 1000 bricks of the body's paint.
 
+### The brush matrix in full
+
+`one_action_is_the_classic_brush_of_that_name` holds the compound brush of
+each one action to the classic brush of that name over 145 of the 1,728
+cases of six brushes, six patterns, four falloffs, three ways of masking,
+two directions and two pressures: a set in which every combination of
+values of any three of those axes comes at least once (issues 197 and
+428). The whole matrix is an ignored test, to run by hand after a change
+to a brush's arithmetic:
+
+```bash
+cargo test -p hani-core --lib -- --ignored --exact \
+  brush::compound::tests::one_action_is_the_classic_brush_of_that_name_in_every_case
+```
+
+Measured with `time` round the test binary run by that one name, alone, on
+the maintainer's laptop (12 threads of an i7-10850H, 2026-12-15) with
+other builds running (load 6.5 to 7.5):
+14.8 s for the whole matrix in the test profile, and 2.1 s for the 145
+cases (load 5.4). Before issue 428 the test ran the whole matrix against
+the brush engine, in 18.2 s (load 4.5 to 5.3).
+
+The compound side of each case strokes with the shortcuts off
+(`crate::volume::without_settled`), a voxel at a time, so that where a
+brick offers runs the classic brush's SIMD kernel is held to the per-voxel
+closure and not to itself. Retaken with that, by libtest's "finished in"
+(not the same measure as `time` above): 0.99 s for the 145 cases (load
+4.6) and 7.47 s for the whole matrix (load 4.1); the review of pull
+request 472 had 0.99 s and 10.96 s without it, at loads of 8 to 12, so the
+voxel-at-a-time side costs nothing these runs can tell apart.
+
+### The generic brush beside the classic one
+
+```bash
+cargo test --release -p hani-core --lib -- --ignored --nocapture \
+  what_a_generic_stamp_costs_beside_a_classic_one
+```
+
+A stamp of each classic brush against the compound brush of its one
+action, on a ball of radius 40 voxels at radii of 8 and 24, the best of
+five runs of 200 stamps. It is why the application stamps a classic brush
+with the classic code (`app/studio.rs`). Measured in release on the
+maintainer's laptop (12 threads of an i7-10850H, 2026-12-15, load 4.2 to
+4.9, one run), compound against classic, at 8 voxels and at 24: Draw -16%
+and +8%, Clay +1% and 0%, Smooth +6% and +19%, Inflate -11% and +2%, Pinch
++1% and +7%, Flatten +6% and 0%. Runs differ by several percent, so the
+small ones are not told apart from nothing. Until issue 428 the same test
+timed the compound against the brush engine's copy of the kernels (STUDIO-PLAN
+section 16 has what it found then).
+
 ### A paint stamp for a profiler
 
 ```bash
@@ -504,8 +554,9 @@ neighbours.
 is the closure's, in the closure's order, done to four numbers where the
 closure does it to one. Nothing is reordered and nothing is fused. With the
 brush's shortcuts off no run is offered, so the tests that run every brush
-both ways compare the two, and so do the tests that hold the brush engine's
-Draw to the classic one, since the engine is still a voxel at a time.
+both ways compare the two, and so did the tests that held the brush engine's
+Draw to the classic one, since the engine was a voxel at a time (it was
+deleted in issue 428).
 
 What was tried on the way, by instructions of `stroke_profile draw 48` on one
 core, in thousands of millions:
@@ -614,8 +665,6 @@ Not done:
 - **Only x86-64.** Elsewhere no run is offered and the brush is as it was.
   The same four-at-a-time arithmetic exists on Apple silicon and was not
   written: this machine cannot run it.
-- **The brush engine** (`brush/engine.rs`) is a voxel at a time. Nothing in
-  the application stamps with it.
 - **On every core** the gain was not measured brush by brush.
 
 ### A shape's set-down, profiled at last, and a crash it found

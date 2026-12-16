@@ -509,6 +509,14 @@ calling `Brush` for the classic brushes; new operators, gates and tips exist
 only in the engine. Move and Paint have no engine form: Move is a gesture, and
 Paint writes another channel that arrives with S2.
 
+**Amended 2026-12-15: the engine is gone (issue 428).** The compound brush of
+section 16 took its place, and nothing outside its own tests and its
+benchmark called `brush/engine.rs` after that. Both are deleted, and the
+crease's depth (`CREASE_DEPTH`) now lives in `brush/compound.rs`. The live
+oracle is the same one: `Brush`, which the application still calls for a
+classic brush, and `one_action_is_the_classic_brush_of_that_name` holds the
+compound of each one action to it, to the bit. See section 16.
+
 ---
 
 ## 6. The brush engine (S0 seam, S3 surface)
@@ -570,7 +578,9 @@ pub struct BrushDef {
 
 The existing `Brush` struct stays as it is and converts into a `BrushDef`. The
 application, the benchmarks and every test in the 5,568 line `brush.rs` keep
-calling what they call today.
+calling what they call today. (As built, the `BrushDef` of `brush/engine.rs`
+was replaced by the compound brush of section 16 and deleted in issue 428;
+`Actions::of` is what a classic kind converts into now.)
 
 ### 6.2 The rules new operators must obey
 
@@ -3650,6 +3660,19 @@ written, which is what arranging the arithmetic for it was for.
 A crease is the classic Crease to within 0.0001 of a voxel and not to the
 bit: the classic multiplies its depth in at another place in the product.
 
+**Amended 2026-12-15 (issues 428 and 197).** The "classic operators" above
+were the engine's (`brush/engine.rs`), a second copy of the six classic
+brushes that only tests reached. The engine is deleted, and the oracle is
+now the classic `Brush` the application calls. The test no longer runs all
+1,728 cases: it runs 145 of them, a set in which every combination of
+values of any three of the six axes comes at least once, made in the test
+by a fixed rule and checked by `the_covering_cases_hold_every_combination`. The
+whole matrix is kept as an ignored test,
+`one_action_is_the_classic_brush_of_that_name_in_every_case`, run by hand
+(`docs/PERFORMANCE.md`, "The brush matrix in full"). With no classic Crease
+left, a crease is held to its definition read the slow way, to within
+0.00001 of a voxel, and to the rules the engine held its own crease to.
+
 **What is new, and held by its own tests**: two actions at once do what
 neither does alone; half a push moves the surface less than a whole one
 and a negative one cuts; a scraper takes off what stands proud of its
@@ -3686,6 +3709,12 @@ The last row by brush, at 8 voxels and at 24: Draw 8% and 0%, Clay 20% and
 and 6%. Runs of the same measurement differ by several percent, so the
 small ones are not distinguishable from nothing. The bit-for-bit tests
 passed unchanged after each step.
+
+`what_a_generic_stamp_costs_beside_a_classic_one` timed the compound
+brush against the engine's kernels, and the table is what it measured
+then. With the engine deleted in issue 428 (2026-12-15) it times the
+compound against the classic `Brush` itself: from 16% less to 19% more a
+stamp, on another machine, in `docs/PERFORMANCE.md`.
 
 #### Built, 2026-11-23 (B3): the palette
 
@@ -5307,7 +5336,7 @@ The same stamp is what Shift does and what a pen button set to *Smooth
 while held* does: a test strokes with the Smooth brush, with Shift and
 with the pen button, and compares the fields to the bit. A brush made
 with a Smooth amount takes the same wider smoothing for its share
-(`brush/engine.rs`, `brush/compound.rs`). So a kept brush or a preset
+(`brush/compound.rs`). So a kept brush or a preset
 with Smooth in it, Polish among them, smooths harder now, as the plain
 brush does, when it is big or strong enough to reach.
 
