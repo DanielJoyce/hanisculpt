@@ -681,6 +681,17 @@ pub enum DecalPick {
     Own(usize),
 }
 
+/// A picture taken in for a decal: the name it is kept under, which is its
+/// file's, or that with a number after it where a different picture has
+/// the name already; the picture; and whether its copy was kept, or why
+/// not (issue 423).
+#[derive(Debug, Clone)]
+pub struct TakenPicture {
+    pub name: String,
+    pub picture: std::sync::Arc<hani_core::paint::decal::Picture>,
+    pub kept: Result<(), String>,
+}
+
 /// A change to the Decal touch. See `app/decal.rs`.
 #[derive(Debug, Clone)]
 pub enum DecalMessage {
@@ -690,7 +701,9 @@ pub enum DecalMessage {
     Soft(f32),
     /// Ask for a picture.
     TakeIn,
-    TakenIn(Option<Result<(String, std::sync::Arc<hani_core::paint::decal::Picture>), String>>),
+    /// A picture picked, read, and copied among the user's own; or why it
+    /// could not be read; or nothing picked.
+    TakenIn(Option<Result<TakenPicture, String>>),
     /// The chosen picture's slot, counted from nought, given the paint in
     /// hand. See `app/decal_slots.rs`.
     SlotGiven(usize),

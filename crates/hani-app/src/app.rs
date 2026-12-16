@@ -2598,6 +2598,16 @@ impl Hani {
         // Before the first message, so the renderer is never acting on an empty
         // hidden set it was never given.
         app.publish_visibility();
+        // The racks and the decals' own pictures, from this session's
+        // places. A rack file that did not read is said; an autosave or a
+        // crash below outranks it, and the log keeps it.
+        let (racks, unread) = rack::RackState::kept(&app.places);
+        app.painting.rack = racks;
+        app.painting.decal = decal::DecalState::kept(&app.places);
+        if let Some(said) = unread {
+            log::warn!("{said}");
+            app.status = said;
+        }
         // A crash net left by a previous session is worth nothing if nobody
         // knows it is there, and the File menu is not somewhere you look
         // unprompted.

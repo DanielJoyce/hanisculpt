@@ -93,7 +93,7 @@ gloss one glossy, a matte one flat.
 
 A rack kept before varnishes were a kind of their own has each varnish from
 the index as the white or grey paint the index called it. It is read as the
-varnish it is, and written as one the next time the rack is kept. A paint
+varnish it is, and written as one the next time that rack is changed. A paint
 you made yourself and named a varnish stays what you made it: open it in
 the paint card and choose *Varnish*. Paint already laid on a model by such a
 "varnish" is white paint on its layer (usually a layer named for the

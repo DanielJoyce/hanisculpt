@@ -46,8 +46,8 @@
 #   at a fresh temporary folder, so that no test reads or writes the real
 #   ones (issue 194), unless the caller has pointed all three elsewhere.
 #
-# Set HANI_CARGO_NO_LOCK=1 to skip the lock (the gate takes it once for the
-# whole run and calls cargo under it).
+# Set HANI_CARGO_NO_LOCK=1 to skip the lock (the gate takes it once, before
+# its first step that builds, holds it to the end and calls cargo under it).
 
 set -euo pipefail
 

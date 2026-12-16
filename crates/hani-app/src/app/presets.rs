@@ -1193,9 +1193,18 @@ fn stem_of(name: &str) -> String {
 
 /// Take the brush of this name out of every file in the directory that
 /// has it: the file itself when the brush is all it holds, and the brush's
-/// line when the file is a pack.
+/// line when the file is a pack, which is written whole again
+/// ([`crate::files::write_replacing`]).
 fn strike(directory: &Path, name: &str) -> Result<(), String> {
+    strike_but(directory, name, None)
+}
+
+/// [`strike`], in every file but `kept`.
+fn strike_but(directory: &Path, name: &str, kept: Option<&Path>) -> Result<(), String> {
     for file in files_in(directory) {
+        if Some(file.as_path()) == kept {
+            continue;
+        }
         let Ok(text) = std::fs::read_to_string(&file) else {
             continue;
         };
@@ -1203,12 +1212,14 @@ fn strike(directory: &Path, name: &str) -> Result<(), String> {
         if held.remove(name).is_none() {
             continue;
         }
-        let done = if held.list.is_empty() {
-            std::fs::remove_file(&file)
+        if held.list.is_empty() {
+            std::fs::remove_file(&file).map_err(|why| {
+                let called = file.file_name().unwrap_or_default().to_string_lossy();
+                format!("could not take away {called}: {why}")
+            })?;
         } else {
-            std::fs::write(&file, held.to_config())
-        };
-        done.map_err(|why| format!("could not change {}: {why}", file.display()))?;
+            crate::files::write_replacing(&file, held.to_config().as_bytes())?;
+        }
     }
     Ok(())
 }
@@ -1216,22 +1227,34 @@ fn strike(directory: &Path, name: &str) -> Result<(), String> {
 /// Write a brush to a file of its own in the directory, in place of
 /// wherever in the directory it was before.
 ///
+/// The new file is written whole first, and only then is the brush struck
+/// from the files it was in: a write that fails leaves it where it was,
+/// and an interruption between the two leaves it in both (issue 423). Its
+/// file is the one that holds it alone, if one does, written over by way
+/// of a file beside it; otherwise a new one.
+///
 /// Two names may come to one file name ("Wet clay" and "wet-clay"). The
 /// second is given a number after it and does not write over the first.
 fn write_in(directory: &Path, preset: &Preset) -> Result<(), String> {
-    std::fs::create_dir_all(directory)
-        .map_err(|why| format!("could not create {}: {why}", directory.display()))?;
-    strike(directory, &preset.name)?;
-    let stem = stem_of(&preset.name);
-    let file = (1..)
-        .map(|count| {
-            let stem = if count == 1 { stem.clone() } else { format!("{stem}-{count}") };
-            directory.join(format!("{stem}.{EXTENSION}"))
+    let alone = |file: &PathBuf| {
+        std::fs::read_to_string(file).is_ok_and(|text| {
+            let held = Presets::parse(&text);
+            held.list.len() == 1 && held.list[0].name == preset.name
         })
-        .find(|file| !file.exists())
-        .expect("a count that has no end");
+    };
+    let stem = stem_of(&preset.name);
+    let file = files_in(directory).into_iter().find(alone).unwrap_or_else(|| {
+        (1..)
+            .map(|count| {
+                let stem = if count == 1 { stem.clone() } else { format!("{stem}-{count}") };
+                directory.join(format!("{stem}.{EXTENSION}"))
+            })
+            .find(|file| !file.exists())
+            .expect("a count that has no end")
+    });
     let text = Presets { list: vec![preset.clone()] }.to_config();
-    std::fs::write(&file, text).map_err(|why| format!("could not write {}: {why}", file.display()))
+    crate::files::write_replacing(&file, text.as_bytes())?;
+    strike_but(directory, &preset.name, Some(&file))
 }
 
 /// The first of two files that is there: where the one file of brushes
@@ -1249,9 +1272,48 @@ fn first_there(here: Option<PathBuf>, before: Option<PathBuf>) -> Option<PathBuf
 mod tests {
     use super::*;
 
+    /// A brush in a pack, kept to a file of its own that cannot be written,
+    /// is still in the pack: it was struck from the pack first, and lost
+    /// (issue 423). The write is made to fail by a folder where the file
+    /// beside it would go, which fails for root too.
+    #[test]
+    fn a_brush_whose_write_fails_is_still_on_disk() {
+        let directory = scratch("brush-write-fails");
+        let pack = Presets { list: vec![full("Crease"), full("Other")] };
+        std::fs::write(directory.join("pack.brush"), pack.to_config()).unwrap();
+        std::fs::create_dir_all(crate::files::part_of(&directory.join("crease.brush"))).unwrap();
+        let why = write_in(&directory, &full("Crease")).expect_err("written through a folder");
+        assert!(why.starts_with("crease.brush: "), "{why}");
+        let back = Presets::load_from(Some(&directory), None, false);
+        assert_eq!(back, Presets::parse(&pack.to_config()), "a write that failed changed the pack");
+        assert!(back.list.iter().any(|held| held.name == "Crease"), "the brush was lost");
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    /// A brush kept again, changed, whose write fails is its old self in
+    /// its file still: the file was taken away and written again, and a
+    /// write that failed between the two lost it. The write is made to fail
+    /// by a folder where the file beside it would go.
+    #[test]
+    fn a_brush_kept_again_whose_write_fails_is_whole() {
+        let directory = scratch("brush-again-fails");
+        let crease = made("Crease", Actions::CREASE);
+        write_in(&directory, &crease).expect("writing");
+        let file = directory.join("crease.brush");
+        let before = std::fs::read_to_string(&file).unwrap();
+        std::fs::create_dir_all(crate::files::part_of(&directory.join("crease.brush"))).unwrap();
+        let changed = Preset { lazy_px: 40.0, ..crease.clone() };
+        let why = write_in(&directory, &changed).expect_err("written through a folder");
+        assert!(why.starts_with("crease.brush: "), "{why}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        assert_eq!(Presets::load_from(Some(&directory), None, false).list, [crease]);
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
     /// A directory of this test's own, empty.
     fn scratch(name: &str) -> PathBuf {
-        let directory = std::env::temp_dir().join(format!("hani-{name}-{}", std::process::id()));
+        let directory =
+            crate::paths::Places::of_this_test().data_file(name).expect("a test's data folder");
         std::fs::remove_dir_all(&directory).ok();
         std::fs::create_dir_all(&directory).expect("scratch directory");
         directory
