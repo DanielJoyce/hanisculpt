@@ -10,7 +10,7 @@ You are a fresh reviewer of one pull request of HaniSculpt (`DanielJoyce/haniscu
 
 ## Read first
 
-1. `CLAUDE.md` at the root, all of it: house style, how the project is tested, what a number is.
+1. `CLAUDE.md` at the root, all of it: the design principles, house style, how the project is tested, what a number is. Each component the pull request touches has a guide under `docs/guidelines/`; a hook shows you one the first time you open a file it covers.
 2. The pull request: `gh pr view <n> --comments` and `gh pr diff <n>`. Its description makes claims. Each is a claim to test, not a fact.
 3. The tickets it answers, with their comments. The maintainer's own words there are what the change is for.
 
@@ -22,7 +22,7 @@ Probes are untracked files while they run, and come out again. Keep copies of th
 
 ## The machine is the maintainer's laptop
 
-- **One build at a time.** Run cargo only as `scripts/cargo-serial.sh <the same arguments>` (a hook refuses it otherwise). Run a narrow test by name unless a whole suite is the point.
+- **One build at a time, and one check beside it.** Run cargo only as `scripts/cargo-serial.sh <the same arguments>` (a hook refuses it otherwise). `check` and `clippy` do not wait behind another worktree's test run; a test does. Run a narrow test by name unless a whole suite is the point.
 - **Never wait with a loop** (`until ...; do sleep`, `while pgrep ...`). A command that runs for more than about three minutes is moved to the background by the harness, whatever timeout you gave it: start nothing else that builds, do not poll, and wait for its notification.
 - **Do not launch the application or touch the desktop.** Never write to `~/.local/share/hanisculpt`, `~/.config/hanisculpt` or `~/.local/state/hanisculpt`.
 - No commits, no pushes, no merging, no closing, no changes to `CLAUDE.md`, `.claude/` or permissions. No agents of your own. No mutation-testing tools: taking a mend out by hand is what is wanted.
@@ -41,6 +41,7 @@ Follow the code wherever it goes. Always:
 6. **Cost.** Retake the author's table once if the load allows. Is anything a stall of seconds? (Cost over 15 to 20 ms a stamp or a frame is a ticket; a stall holds the merge.)
 7. **Every sentence a user reads.** The changelog, the help pages, the README, a status line: is each true to the code? An overstatement there has sent pull requests back before.
 8. **House style.** No em-dashes, SPDX headers on new source files, no prose in the interface, numbers labelled measured or arithmetic.
+9. **The design principles and the component's guide.** Search for what the change adds: is there already a function, a helper, a widget or a path that does it, which this copies or runs beside? Is a feature answered on one surface and silent on the others its guide lists (another brush path or paint tool, undo, save, a preset, a kept setting's control, the browser)? Is something removed in part? Does the change make a sentence of a guide untrue and leave it? A second path beside a first with no reason given holds the merge; a guide left stale is a line for the author's second commit.
 
 Your brief may add places to push for this pull request. They are places, not conclusions.
 

@@ -1,0 +1,21 @@
+---
+title: the renderer (hani-gpu)
+paths:
+  - crates/hani-gpu/
+  - crates/hani-app/src/viewport.rs
+  - crates/hani-app/src/app/meshing.rs
+  - crates/hani-app/src/app/lighting.rs
+  - crates/hani-app/src/app/overlay.rs
+---
+# The renderer: `hani-gpu`
+
+- **No UI toolkit here.** The renderer takes a device, a queue and a target format and draws into the view it is handed; the Iced glue is the application's (`viewport.rs`).
+- **The build machine has no graphics card.** A change made for the speed of a frame says that it could not be measured here, or quotes `benches/render.rs` from a machine that has one, and names the machine (`docs/PERFORMANCE.md`).
+- **The offscreen tests are the end-to-end run** (`tests/offscreen.rs`): they render to a texture on lavapipe and check pixels. One skips when there is no adapter, printing "skipping the ... test", and CI's step "Confirm the offscreen render tests really ran" fails on that pattern. A new offscreen test skips with words that fit the pattern, and never passes silently having drawn nothing.
+- **A formula that is in WGSL and in Rust is held equal by a test that runs both.** `flakes.rs` is the shader's hash in Rust. A test that compares the shader with a copy of itself frozen in the test cannot fail (issues 371, 427): do not write one.
+- **`renderer.rs` has 3 tests of its own for about 1,100 lines;** `overlay.rs` has none. What is added there comes with an offscreen test that would fail without it.
+- **What the application hands the renderer each frame is `SharedFrame`** (`viewport.rs`): 22 separate locks taken one at a time, so a frame could read half of one update and half of the next (guessed, not seen; issue 461). A new value joins a group that is set together, not a twenty-third lock.
+- **What the shader draws of a paint is the engine's arithmetic, repeated per pixel.** `sculpt.wgsl` repeats `hani_core::paint`'s shading and `the_shader_shades_a_paint_the_way_the_engine_does` (`paints.rs`) holds the two together. A change to how a paint, a finish or a blend looks is made in both, with such a test.
+- **Shaders are `src/shaders/*.wgsl`.** A constant shared with Rust is declared once and passed in, or held by a test.
+- **The browser draws with the same renderer:** the gate's wasm clippy covers this crate.
+- **Meshing is the cost of a stroke that the engine does not see:** what a stamp dirties is remeshed (`app/meshing.rs`, `mesh_pool.rs`). A change to what is marked dirty quotes `what_a_stroke_costs` before and after.
