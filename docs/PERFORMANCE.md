@@ -3086,9 +3086,11 @@ fail with its rule taken out by hand before it was kept; the pull request
 says which.
 
 - **`pyramid::tests::a_flat_face_reads_zero_at_every_level_whatever_its_phase_and_tilt`**:
-  five slabs of the twenty, chosen from what the full sweep read (the
+  six slabs of the twenty, chosen from what the full sweep read (the
   face square to an axis at the phases where it reads most when the exact
-  values are not restored, and the slabs where it reads its worst). The
+  values are not restored, whole or at the first level alone, and the
+  slabs where it reads its worst), against a bound of 0.025 where it was
+  0.03. The
   full sweep is kept, ignored, as
   `a_flat_face_reads_zero_at_every_tilt_at_every_phase`; run it by hand
   after a change to `pyramid.rs`'s coarsening, with
@@ -3099,8 +3101,10 @@ says which.
   bulks three times where it bulked five, and its control is taken to 6
   voxels and not on to 9.
 - **`solid::tests::asking_a_block_first_leaves_what_asking_every_voxel_leaves`**:
-  twenty rounds where there were forty, the second twenty the first over
-  again at other places.
+  twenty rounds where there were forty. Twenty reach 20 of the (form,
+  blend, cut) cases and forty reached 33; halving either margin of
+  `Blocks::of` fails both alike, and 0.6 to 0.9 of a margin passes both
+  alike.
 - **`voxelise::tests::a_wall_thinner_than_a_voxel_makes_the_import_refine_itself`**:
   a wedge a tenth of the size it was across, for the same two halvings.
 - **`tests/hostile_meshes.rs`**: a test a format, so that the four run side
@@ -3129,13 +3133,20 @@ Each run alone by name, as libtest reports it:
 | The solid's blocks | 3.57 s | 1.66 s |
 | The thin wall's refinement | 8.49 s | 1.27 s |
 | Sum of the four | 34.04 s | 11.49 s |
-| `form::tests`, 39 tests | 14.48 s | 9.31 s |
+| The filter `form::tests`: `form.rs`'s 9 tests, and `transform.rs`'s 23 and `deform.rs`'s 7, unchanged, which it also matches | 14.48 s | 9.31 s |
 | `tests/hostile_meshes.rs` (3 tests, then 7) | 11.75 s | 8.39 s |
 
 The whole run falls by less than the sum, since a run on every core ends
 with its longest tests and the cut ones were not alone among them; the
 brush matrices are issue 428. In `hostile_meshes` the binary STL's test
 now sets the file's time.
+
+The table's two rows that run more than one test name what was run: the
+filter `form::tests` is a substring and also takes `transform.rs`'s and
+`deform.rs`'s tests, whose code did not change, so the fall in that row
+is `form.rs`'s. After the review the pyramid's test reads a sixth slab,
+(0, 1), against a bound of 0.025: 3.98 s alone as libtest reports it
+(load 6.88), where the five read in 3.58 s at the lower load above.
 
 The two contracts of `paint/field.rs` on hot paths, `write`'s
 `debug_ensures(self.at(cell) == rgba)` and `collapse`'s check over every

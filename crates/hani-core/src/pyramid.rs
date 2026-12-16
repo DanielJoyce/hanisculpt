@@ -448,11 +448,11 @@ mod tests {
 
     /// The worst relief read at points on each slab's own face, over every
     /// level, for slabs of `tilts()[tilt]` slid `step` steps of 0.37 of a
-    /// voxel. Asserts that every slab carries three levels and that the
-    /// sweep read something.
+    /// voxel. Asserts that every slab carries three levels and that every
+    /// read is a number: `f32::max` passes over a NaN, so the worst alone
+    /// would not show one.
     fn worst_relief_on_flat_faces(slabs: &[(usize, usize)]) -> f32 {
         let mut worst: f32 = 0.0;
-        let mut read = 0;
         for &(tilt, step) in slabs {
             let normal = tilts()[tilt];
             let point = Vec3::splat(32.0) + normal * (step as f32 * 0.37);
@@ -468,13 +468,15 @@ mod tests {
                     let on_face = point + across * (a as f32 * 5.3) + along * (b as f32 * 4.1);
                     for level in 0..pyramid.level_count() {
                         let relief = pyramid.relief(level, on_face);
+                        assert!(
+                            relief.is_finite(),
+                            "slab ({tilt}, {step}) read {relief} at level {level}, {on_face}"
+                        );
                         worst = worst.max(relief.abs());
-                        read += 1;
                     }
                 }
             }
         }
-        assert!(read >= slabs.len() * 49 * 3, "the sweep read almost nothing");
         worst
     }
 
@@ -488,17 +490,24 @@ mod tests {
     /// solution and not the mean; and because each level is built from the
     /// band of the one below, which carries that. The coverage pyramid this
     /// replaced would have read 0.125 here by construction.
-    const FLAT_ENOUGH: f32 = 0.03;
+    ///
+    /// It was 0.03, which let through a restore skipped at the first level
+    /// alone (0.0297 at slab (0, 1)) and every coarse value trusted (0.0270)
+    /// (issue 197).
+    const FLAT_ENOUGH: f32 = 0.025;
 
     #[test]
     fn a_flat_face_reads_zero_at_every_level_whatever_its_phase_and_tilt() {
-        // The property the coverage pyramid did not have. Five slabs of the
+        // The property the coverage pyramid did not have. Six slabs of the
         // twenty below, every tilt and four phases (issue 197), chosen from
-        // what the full sweep read: the face square to an axis at the two
-        // phases where it reads most once the exact values are not restored
-        // (0.044 and 0.046, against 0.019 and 0.005 with them), and the
-        // slabs where the full sweep reads its worst (0.020 and 0.019).
-        let slabs = [(0, 2), (0, 3), (1, 3), (2, 0), (3, 1)];
+        // what the full sweep read: the face square to an axis at the three
+        // phases where it reads most once the exact values are not restored,
+        // whole (0.044 and 0.046 at steps 2 and 3, against 0.019 and 0.005
+        // with them) or at the first level alone (0.030 at step 1), and the
+        // slabs where the full sweep reads its worst (0.020 and 0.019). The
+        // faults tried showed only at tilt 0; the other tilts are kept, one
+        // slab each, for a fault in the tilt itself.
+        let slabs = [(0, 1), (0, 2), (0, 3), (1, 3), (2, 0), (3, 1)];
         let worst = worst_relief_on_flat_faces(&slabs);
         assert!(worst < FLAT_ENOUGH, "a flat face read {worst} voxels of relief at its worst");
     }
