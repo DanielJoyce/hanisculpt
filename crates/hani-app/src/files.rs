@@ -157,11 +157,17 @@ async fn read_picked(handle: &rfd::FileHandle, most: u64) -> Result<Picked, Pict
 async fn read_picked(handle: &rfd::FileHandle, most: u64) -> Result<Picked, PictureRefused> {
     let name = handle.file_name();
     let size = handle.inner().size() as u64;
-    if size > most {
-        return Err(PictureRefused::TooLarge { name, bytes: size, most });
-    }
+    within(&name, size, most)?;
     let bytes = handle.read().await;
     read_capped(&name, size, bytes.as_slice(), most)
+}
+
+/// Refused, when a file called `name` of `bytes` is over `most`.
+fn within(name: &str, bytes: u64, most: u64) -> Result<(), PictureRefused> {
+    match bytes > most {
+        true => Err(PictureRefused::TooLarge { name: name.to_string(), bytes, most }),
+        false => Ok(()),
+    }
 }
 
 /// The bytes of a file called `name`, whose size is said to be `size`, from
@@ -174,18 +180,13 @@ fn read_capped(
     source: impl Read,
     most: u64,
 ) -> Result<Picked, PictureRefused> {
-    let too_large = |bytes: u64| PictureRefused::TooLarge { name: name.to_string(), bytes, most };
-    if size > most {
-        return Err(too_large(size));
-    }
+    within(name, size, most)?;
     let mut bytes = Vec::with_capacity(size as usize);
     source.take(most + 1).read_to_end(&mut bytes).map_err(|why| PictureRefused::Unread {
         name: name.to_string(),
         why: why.to_string(),
     })?;
-    if bytes.len() as u64 > most {
-        return Err(too_large(bytes.len() as u64));
-    }
+    within(name, bytes.len() as u64, most)?;
     Ok(Picked { name: name.to_string(), bytes })
 }
 
