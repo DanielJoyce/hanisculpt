@@ -280,7 +280,8 @@ fn the_model_in_hand_is_chosen_from_the_row_and_taken_out() {
 }
 
 /// A model over the limit is refused with its size and the limit on the
-/// status line, and nothing is added.
+/// status line, and nothing is added. A byte over, the two are said in
+/// bytes, since in megabytes they would read alike.
 #[test]
 fn a_model_over_the_limit_is_refused_on_the_status_line() {
     let mut app = app();
@@ -291,7 +292,7 @@ fn a_model_over_the_limit_is_refused_on_the_status_line() {
     send(&mut app, ModelsMessage::FileTaken(Some(refused.map(|_| unreachable!()))));
     assert_eq!(
         app.status,
-        "that file cannot be a model: Huge thing is 64.0 MB, over the 64.0 MB a model may be"
+        "that file cannot be a model: Huge thing is 67108865 bytes, over the 67108864 bytes a model may be"
     );
     assert!(kept(&app, name).models.is_empty());
     assert_eq!(app.inserts.what, Some(Insert::Nothing));
