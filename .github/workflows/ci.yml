@@ -26,6 +26,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # Each guide under docs/guidelines/ is short enough to be shown whole, has
+      # paths that something falls under, and names only files that are there.
+      # The gate's `guides` step is the same command.
+      - name: Design guides
+        run: python3 .claude/hooks/guide-on-read.py --check
+
       - name: Install toolchain
         run: rustup component add rustfmt clippy
 

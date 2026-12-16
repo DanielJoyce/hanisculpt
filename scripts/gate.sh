@@ -7,7 +7,7 @@
 #   scripts/gate.sh                 the whole gate
 #   scripts/gate.sh fmt clippy      only the steps named
 #
-# Steps: fmt clippy wasm core gpu app release
+# Steps: guides fmt clippy wasm core gpu app release
 #
 # The whole run holds the machine's cargo lock (scripts/cargo-serial.sh), so
 # nothing else that builds through it starts until the gate is done. Each
@@ -25,6 +25,11 @@
 # with `--nocapture`, and failed when a test printed "skipping the ... test",
 # which a render test does when it finds no graphics adapter and so checked
 # nothing.
+#
+# The guides step is `.claude/hooks/guide-on-read.py --check`: each guide
+# under docs/guidelines/ is short enough to be shown whole, has paths that
+# something falls under, and names only files that are there. It needs no
+# cargo and takes well under a second.
 
 set -uo pipefail
 
@@ -32,7 +37,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 70
 serial="$(pwd)/scripts/cargo-serial.sh"
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 
-all_steps="fmt clippy wasm core gpu app release"
+all_steps="guides fmt clippy wasm core gpu app release"
 steps="${*:-$all_steps}"
 for step in $steps; do
     case " $all_steps " in
@@ -97,6 +102,7 @@ run() {
 
 for step in $steps; do
     case "$step" in
+        guides) run guides python3 .claude/hooks/guide-on-read.py --check ;;
         fmt) run fmt cargo fmt --all -- --check ;;
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;
         wasm) RUSTFLAGS="-D warnings" run wasm "$serial" clippy --workspace --target wasm32-unknown-unknown ;;
