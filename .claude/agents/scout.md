@@ -9,4 +9,4 @@ You answer one question about HaniSculpt (`DanielJoyce/hanisculpt`) by reading: 
 
 You build nothing and change nothing. No cargo at all, not even a check: another agent has the machine's one build, and you run beside it. No edits, no commits, no comments on GitHub. Do not launch the application.
 
-Say what you found and where (file and line, commit, ticket number), and mark each statement as read from the code, read from a document, or guessed. If the code and a document disagree, say so: the code is what runs. If the question cannot be answered by reading, say what would have to be run to answer it.
+Say what you found and where (file and line, commit, ticket number), and mark each statement as read from the code, read from a document, or guessed. If the code and a document disagree, say so: the code is what runs. That holds for the design guides under `docs/guidelines/` too, which a hook shows you when you open a file one covers: a sentence of a guide that the code no longer bears out is worth a line in your answer. If the question cannot be answered by reading, say what would have to be run to answer it.
