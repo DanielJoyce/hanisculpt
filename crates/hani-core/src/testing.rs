@@ -9,7 +9,12 @@
 //! `tests/hostile_meshes.rs` carries its own copy of [`Noise`]. That is a
 //! duplication the compilation model forces rather than one worth removing.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use glam::IVec3;
+
 use crate::brick::{Brick, BrickCoord};
+use crate::mesh::{BrickMesh, MeshScratch};
 use crate::volume::Volume;
 
 /// A seeded xorshift.
@@ -78,6 +83,58 @@ pub fn assert_same_field(a: &Volume, b: &Volume, what: &str) {
             ),
         }
     }
+}
+
+/// What is drawn of `volume`: the mesh of every brick that has one, as
+/// [`Volume::mesh_brick`] makes it, flattened to bytes so that two are the
+/// same mesh when they are the same bytes. A brick with no triangles is not
+/// in the map.
+///
+/// Every stored brick and the twenty-six round each is asked, because a
+/// brick with no voxels of its own still owns the quads on its low faces.
+///
+/// For the rule the marks for the remesh are there to keep, which is the
+/// one a user can see: after an edit, no brick is drawn from a mesh that is
+/// no longer the one its voxels make ([`bricks_drawn_differently`]).
+pub fn meshes(volume: &Volume) -> BTreeMap<BrickCoord, Vec<u8>> {
+    let mut coords = BTreeSet::new();
+    for coord in volume.brick_coords() {
+        for index in 0..27 {
+            let around = IVec3::new(index % 3, index / 3 % 3, index / 9) - IVec3::ONE;
+            coords.insert(BrickCoord(coord.0 + around));
+        }
+    }
+    let mut scratch = MeshScratch::new();
+    let mut mesh = BrickMesh::default();
+    let mut drawn = BTreeMap::new();
+    for coord in coords {
+        volume.mesh_brick(coord, &mut scratch, &mut mesh);
+        if mesh.is_empty() {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(bytemuck::cast_slice(&mesh.vertices));
+        bytes.extend_from_slice(bytemuck::cast_slice(&mesh.indices));
+        bytes.extend_from_slice(bytemuck::cast_slice(&mesh.cells));
+        bytes.extend_from_slice(bytemuck::cast_slice(&mesh.partners));
+        bytes.extend_from_slice(&mesh.mask);
+        bytes.extend_from_slice(&mesh.colour);
+        bytes.extend_from_slice(bytemuck::cast_slice(&mesh.paint));
+        bytes.extend_from_slice(bytemuck::cast_slice(&mesh.finish));
+        drawn.insert(coord, bytes);
+    }
+    drawn
+}
+
+/// The bricks whose mesh is not the same in `before` and `after`
+/// ([`meshes`]), in order: the ones an edit between the two has to have
+/// marked for the remesh, or they are drawn as they were.
+pub fn bricks_drawn_differently(
+    before: &BTreeMap<BrickCoord, Vec<u8>>,
+    after: &BTreeMap<BrickCoord, Vec<u8>>,
+) -> Vec<BrickCoord> {
+    let all: BTreeSet<BrickCoord> = before.keys().chain(after.keys()).copied().collect();
+    all.into_iter().filter(|coord| before.get(coord) != after.get(coord)).collect()
 }
 
 /// Assert two volumes hold the same field to the bit, which

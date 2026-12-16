@@ -1844,6 +1844,120 @@ mod tests {
         visited
     }
 
+    /// PROBE for issue 356, not to be committed as it is.
+    #[test]
+    #[ignore = "a probe"]
+    fn probe_356() {
+        use crate::testing::{bricks_drawn_differently, meshes};
+        use std::collections::BTreeSet;
+        let rivet = Alpha::built_in(BuiltIn::Rivet);
+        // (name, body top, thick, centre.y or z..., leans, sizes, shares)
+        struct Case {
+            name: &'static str,
+            centre: Vec3,
+            leans: [Vec3; 3],
+            sizes: [f32; 3],
+            shares: [f32; 3],
+        }
+        let cases = [
+            Case {
+                name: "4d88",
+                centre: Vec3::new(0.0, 0.935938 * 9.0, 1.5),
+                leans: [Vec3::ZERO, Vec3::new(0.0, 0.27390817, 0.0), Vec3::ZERO],
+                sizes: [3.9727356, 3.6474411, 1.574059],
+                shares: [0.26419136, 0.0, 0.5243815],
+            },
+            Case {
+                name: "6e6a",
+                centre: Vec3::new(0.0, 0.0, 1.5),
+                leans: [Vec3::ZERO, Vec3::ZERO, Vec3::new(0.28597027, 0.0, -0.27629393)],
+                sizes: [4.969305, 0.3, 3.570951],
+                shares: [0.55302787, 0.0, 0.059534047],
+            },
+        ];
+        for case in cases {
+            let make = || plate_of(0.25, 1.5, 3.0);
+            let (mut passing, mut visiting) = (make(), make());
+            let (mut one, mut other) = (StampGesture::new(), StampGesture::new());
+            for (volume, gesture) in [(&mut passing, &mut one), (&mut visiting, &mut other)] {
+                volume.begin_stroke();
+                gesture.begin();
+            }
+            for index in 0..3 {
+                let facing = (Vec3::Z + case.leans[index]).normalize();
+                let placement = Placement {
+                    centre: case.centre,
+                    normal: facing,
+                    up: facing * 2.0,
+                    radius: case.sizes[index],
+                    height: case.sizes[index] * case.shares[index],
+                };
+                let before = meshes(&passing);
+                let before_other = meshes(&visiting);
+                assert_eq!(before, before_other, "the two are drawn differently before");
+                let came = one.apply_where(
+                    &mut passing,
+                    &rivet,
+                    &placement,
+                    Symmetry::OFF,
+                    Vec3::ZERO,
+                    Skipping::On,
+                );
+                let and = other.apply_where(
+                    &mut visiting,
+                    &rivet,
+                    &placement,
+                    Symmetry::OFF,
+                    Vec3::ZERO,
+                    Skipping::Off,
+                );
+                assert_eq!(came, and);
+                crate::testing::assert_same_bits(&passing, &visiting, "probe");
+                let after = meshes(&passing);
+                assert_eq!(after, meshes(&visiting), "the two are drawn differently after");
+                let changed: BTreeSet<BrickCoord> =
+                    bricks_drawn_differently(&before, &after).into_iter().collect();
+                let (mut a, mut b) = (Vec::new(), Vec::new());
+                passing.take_dirty(&mut a);
+                visiting.take_dirty(&mut b);
+                let a: BTreeSet<BrickCoord> = a.into_iter().collect();
+                let b: BTreeSet<BrickCoord> = b.into_iter().collect();
+                let only_passing: Vec<_> = a.difference(&b).map(|c| c.0.to_array()).collect();
+                let only_visiting: Vec<_> = b.difference(&a).map(|c| c.0.to_array()).collect();
+                eprintln!(
+                    "{} step {index}: came {came:?}; passing box {:?}..{:?} (narrow {}), visiting box {:?}..{:?}",
+                    case.name,
+                    one.twins[0].lo.to_array(),
+                    one.twins[0].hi.to_array(),
+                    one.narrow,
+                    other.twins[0].lo.to_array(),
+                    other.twins[0].hi.to_array(),
+                );
+                eprintln!(
+                    "  drawn differently: {}; marked passing {}, visiting {}",
+                    changed.len(),
+                    a.len(),
+                    b.len()
+                );
+                eprintln!("  changed bricks: {:?}", changed.iter().map(|c| c.0.to_array()).collect::<Vec<_>>());
+                eprintln!("  marked by passing alone: {only_passing:?}");
+                eprintln!("  marked by visiting alone: {only_visiting:?}");
+                eprintln!(
+                    "  changed and not marked: passing {:?}, visiting {:?}",
+                    changed.difference(&a).map(|c| c.0.to_array()).collect::<Vec<_>>(),
+                    changed.difference(&b).map(|c| c.0.to_array()).collect::<Vec<_>>(),
+                );
+                eprintln!(
+                    "  disputed bricks whose mesh changed: {:?}",
+                    a.symmetric_difference(&b)
+                        .filter(|c| changed.contains(c))
+                        .map(|c| c.0.to_array())
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+
     /// A press that passes over the bricks it cannot change is the press
     /// that visits every brick of its box: the same field to the bit after
     /// every press of a drag that grows, turns, shrinks, is refused and
