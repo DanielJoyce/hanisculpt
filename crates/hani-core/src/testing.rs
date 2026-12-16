@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Helpers shared between the unit tests of several modules.
+//! Helpers shared between the unit tests of several modules, and of the
+//! application.
 //!
-//! Only compiled under `cfg(test)`, so nothing here reaches a release binary.
+//! Compiled under `cfg(test)` and under the `test-support` feature, which
+//! `hani-app` turns on in its `dev-dependencies` alone, so nothing here
+//! reaches a release binary (issue 195).
 //!
-//! The integration tests under `tests/` cannot see this module -- they link the
-//! crate as an ordinary dependency, compiled without `cfg(test)` -- so
-//! `tests/hostile_meshes.rs` carries its own copy of [`Noise`]. That is a
-//! duplication the compilation model forces rather than one worth removing.
+//! The integration tests under `tests/` link the crate without the feature,
+//! so `tests/hostile_meshes.rs` carries its own copy of [`Noise`].
 
-use crate::brick::{Brick, BrickCoord};
+use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
 use crate::volume::Volume;
 
 /// A seeded xorshift.
@@ -94,5 +95,149 @@ pub fn assert_same_bits(a: &Volume, b: &Volume, what: &str) {
             _ => false,
         };
         assert!(same, "{what}: brick {coord:?} differs in the sign of a nought");
+    }
+}
+
+/// Whether two volumes hold the same field to the bit, however each keeps
+/// it: what [`Volume::sample_voxel`] would answer at every voxel, compared a
+/// brick at a time.
+///
+/// Unlike [`assert_same_field`] it does not ask the bricks to be kept the
+/// same way. An undo that puts a tile back as a dense brick of its one
+/// value, or a brick of [`OUTSIDE`] stored where the other has none, is the
+/// same field here, as it is to every voxel read. It is what the
+/// application's tests mean by "the same body", where a stroke and its undo
+/// need not leave the storage as they found it.
+///
+/// Voxel by voxel this was one hash lookup a voxel, tens of millions on the
+/// application's 30 mm ball; this is one lookup a brick and a pass over the
+/// dense ones (issue 195). The voxel size is not compared, as a voxel read
+/// does not compare it.
+pub fn same_field(a: &Volume, b: &Volume) -> bool {
+    let only_in_b = b.brick_coords().filter(|&coord| a.brick(coord).is_none());
+    a.brick_coords().chain(only_in_b).all(|coord| same_brick(a.brick(coord), b.brick(coord)))
+}
+
+/// Whether two stored bricks, or the absence of one, read the same in every
+/// voxel, to the bit.
+fn same_brick(x: Option<&Brick>, y: Option<&Brick>) -> bool {
+    let tile = |brick: Option<&Brick>| match brick {
+        None => Some(OUTSIDE.to_bits()),
+        Some(Brick::Uniform(value)) => Some(value.to_bits()),
+        Some(Brick::Dense(_)) => None,
+    };
+    let dense = |brick: Option<&Brick>| match brick {
+        Some(Brick::Dense(values)) => Some(&values[..]),
+        _ => None,
+    };
+    match (tile(x), tile(y)) {
+        (Some(x), Some(y)) => x == y,
+        (Some(x), None) => dense(y).is_some_and(|y| y.iter().all(|v| v.to_bits() == x)),
+        (None, Some(y)) => dense(x).is_some_and(|x| x.iter().all(|v| v.to_bits() == y)),
+        (None, None) => match (dense(x), dense(y)) {
+            (Some(x), Some(y)) => {
+                debug_assert_eq!(x.len(), BRICK_VOXELS);
+                x.iter().zip(y).all(|(x, y)| x.to_bits() == y.to_bits())
+            }
+            _ => false,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brick::BRICK_DIM;
+    use proptest::prelude::*;
+
+    /// The comparison [`same_field`] stands in for: every voxel of every
+    /// brick either volume stores, read one at a time.
+    fn voxel_by_voxel(a: &Volume, b: &Volume) -> bool {
+        let dim = BRICK_DIM as i32;
+        a.brick_coords().chain(b.brick_coords()).all(|coord| {
+            let origin = coord.origin();
+            (0..dim).all(|z| {
+                (0..dim).all(|y| {
+                    (0..dim).all(|x| {
+                        let at = origin + glam::IVec3::new(x, y, z);
+                        a.sample_voxel(at).to_bits() == b.sample_voxel(at).to_bits()
+                    })
+                })
+            })
+        })
+    }
+
+    /// One brick of a fixture: absent, a tile, or dense with one voxel
+    /// perhaps set to another value.
+    #[derive(Debug, Clone)]
+    enum Kept {
+        Absent,
+        Tile(f32),
+        Dense(f32, Option<(usize, f32)>),
+    }
+
+    /// The values a brick is made of: the background, both noughts, and two
+    /// distances, so that ties and near misses come up often.
+    fn value() -> impl Strategy<Value = f32> {
+        prop_oneof![Just(OUTSIDE), Just(0.0_f32), Just(-0.0_f32), Just(-1.0_f32), Just(0.25_f32)]
+    }
+
+    fn kept() -> impl Strategy<Value = Kept> {
+        prop_oneof![
+            Just(Kept::Absent),
+            value().prop_map(Kept::Tile),
+            (value(), proptest::option::of((0..BRICK_VOXELS, value())))
+                .prop_map(|(fill, odd)| Kept::Dense(fill, odd)),
+        ]
+    }
+
+    /// Four bricks side by side, each kept as `bricks` says.
+    fn volume(bricks: &[Kept]) -> Volume {
+        let mut volume = Volume::new(0.25);
+        for (at, kept) in bricks.iter().enumerate() {
+            let coord = BrickCoord::new(at as i32 % 2, at as i32 / 2, 0);
+            match kept {
+                Kept::Absent => {}
+                Kept::Tile(value) => volume.insert_brick(coord, Brick::Uniform(*value)),
+                Kept::Dense(fill, odd) => {
+                    let mut brick = Brick::dense_filled(*fill);
+                    if let (Some((index, value)), Brick::Dense(values)) = (odd, &mut brick) {
+                        values[*index] = *value;
+                    }
+                    volume.insert_brick(coord, brick);
+                }
+            }
+        }
+        volume
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(96))]
+
+        /// Brick by brick says what voxel by voxel says, whatever each
+        /// brick is kept as.
+        #[test]
+        fn same_field_agrees_with_reading_every_voxel(
+            a in proptest::collection::vec(kept(), 4),
+            b in proptest::collection::vec(kept(), 4),
+        ) {
+            let (a, b) = (volume(&a), volume(&b));
+            prop_assert_eq!(same_field(&a, &b), voxel_by_voxel(&a, &b));
+            prop_assert_eq!(same_field(&b, &a), voxel_by_voxel(&a, &b));
+        }
+    }
+
+    /// The edge cases by name: a tile and a dense brick of its value are the
+    /// same field, so are an absent brick and a tile of the background, and
+    /// a nought and a minus nought are not.
+    #[test]
+    fn a_brick_kept_another_way_is_the_same_field() {
+        let tile = volume(&[Kept::Tile(-1.0)]);
+        assert!(same_field(&tile, &volume(&[Kept::Dense(-1.0, None)])));
+        assert!(!same_field(&tile, &volume(&[Kept::Dense(-1.0, Some((77, -0.5)))])));
+        assert!(same_field(&volume(&[]), &volume(&[Kept::Tile(OUTSIDE)])));
+        assert!(same_field(&volume(&[]), &volume(&[Kept::Dense(OUTSIDE, None)])));
+        assert!(!same_field(&volume(&[Kept::Tile(0.0)]), &volume(&[Kept::Tile(-0.0)])));
+        assert!(!same_field(&volume(&[]), &tile));
     }
 }

@@ -73,8 +73,10 @@ pub mod split;
 pub mod stroke;
 pub mod surface;
 pub mod sweep;
-#[cfg(test)]
-mod testing;
+// The tests' own helpers, for this crate's tests and, behind the
+// `test-support` feature, the application's (issue 195).
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 pub mod transform;
 pub mod undo;
 pub mod volume;
