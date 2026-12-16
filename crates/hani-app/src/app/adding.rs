@@ -1595,7 +1595,9 @@ mod tests {
     /// release sets down. The release is not made here: it built five
     /// shapes of the largest size there is, 1.9 GB at the peak and three
     /// quarters of the test's time, after the assertion had passed (issue
-    /// 195). One is made in the test below.
+    /// 195). One release of a ball alone at that size, by a test of its
+    /// own, measured 2.3 s and 1.39 GB at the peak in the dev profile, and
+    /// was left out as well: no test sets a shape down at the largest size.
     #[test]
     fn a_drag_far_past_the_model_is_held_to_the_largest_shape() {
         for form in Form::ALL {
@@ -1612,32 +1614,6 @@ mod tests {
                 "{form:?} is {half} mm from its middle"
             );
         }
-    }
-
-    /// The release the test above leaves out, made once: a ball held to the
-    /// largest size is set down whole, as one undo. The only set-down at
-    /// that size in the suite (issue 195).
-    #[test]
-    fn a_shape_held_to_the_largest_size_is_set_down_as_one_undo() {
-        let mut app = app();
-        choose(&mut app, Insert::Shape(Form::Ball));
-        press(&mut app, Vec2::new(400.0, 120.0));
-        move_to(&mut app, Vec2::new(-3000.0, 300.0));
-        let (point, out) = app.inserts.press.expect("the press found the ball");
-        let seat = match app.inserts.pieces.first() {
-            Some(Piece::Placed(seat)) => *seat,
-            _ => panic!("a shape is being dragged out"),
-        };
-        assert!(seat.half > app.largest_insert_mm() * 0.99, "the drag was not held at the largest");
-        // Its middle is lifted `lift` halves off the press, so its far side
-        // is `lift + 1` halves out: a point most of the way there.
-        let far = point + out * (seat.half * (app.inserts.lift + 1.0) * 0.9);
-        assert!(!solid_at(&app, far), "solid where the ball will go before it is set down");
-        release(&mut app);
-        assert!(app.inserts.preview.is_empty(), "the preview outlived the drag");
-        assert!(solid_at(&app, far), "the ball held to the largest was not set down whole");
-        update(&mut app, Message::Undo);
-        assert!(same_field(&app, &self::app()), "the set-down was not one undo");
     }
 
     /// Moves that arrive between two frames set a shape down once, where
