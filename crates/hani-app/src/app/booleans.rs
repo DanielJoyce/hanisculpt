@@ -541,6 +541,41 @@ mod tests {
         assert!(app.hidden_bodies.contains(&folder));
     }
 
+    /// A soft join stepped on the workbench and the window closed with its
+    /// release owed: the drag ends on the piece. Before, the close paid it
+    /// onto the model, as a step of the model's body that has the piece's
+    /// id: an entry nobody made, on a saved sculpt that was then asked
+    /// about (the review of pull request 495, H1).
+    #[test]
+    fn a_soft_join_owed_on_the_bench_does_not_cross() {
+        use crate::app::workbench::Piece;
+        use crate::message::WorkbenchMessage;
+        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        app.unsaved = false;
+        let entries = app.history_stats.undo_entries;
+        let model = app.doc.nodes()[0].id;
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
+        let first = app.doc.nodes()[0].id;
+        update(&mut app, Message::BodySelected(first));
+        update(&mut app, Message::Boolean(BooleanMessage::WithBelow(BoolOp::Cut)));
+        // What the soft join's slider sends for a step (`ui.rs`).
+        update(
+            &mut app,
+            Message::FieldSet(
+                SOFT_KEYS[0],
+                Box::new(Message::Boolean(BooleanMessage::Soft(first, 2.0))),
+                crate::ui::Release::Owed(Box::new(Message::Boolean(BooleanMessage::SoftDone))),
+            ),
+        );
+        update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+        assert!(!app.on_the_bench());
+        assert_eq!(app.history_stats.undo_entries, entries, "an entry crossed");
+        assert!(!app.unsaved, "the close marked a saved sculpt unsaved");
+        assert_eq!(app.confirm, None, "the close asked about a saved sculpt");
+        assert_eq!(app.doc.bool_state(model), BoolState::default());
+    }
+
     /// The soft join's slider sets the body in hand's join, and a drag of it
     /// is one undo entry.
     #[test]

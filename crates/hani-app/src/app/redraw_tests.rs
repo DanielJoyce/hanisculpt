@@ -469,7 +469,9 @@ fn the_crash_net_is_begun_by_the_timer_and_written_by_frames() {
 /// The lights are kept by the timer once still, with no frames.
 #[test]
 fn the_lights_are_kept_by_the_timer_once_still() {
-    let mut app = quiet();
+    // Folders of its own: the lights are written.
+    let mut app = crate::app::test_support::app_of_its_own();
+    app.thumbnails = false;
     settle(&mut app);
     update(&mut app, Message::Lighting(super::super::lighting::LightingMessage::Global(0.7)));
     settle(&mut app);
@@ -480,6 +482,8 @@ fn the_lights_are_kept_by_the_timer_once_still() {
     drop(streams);
     update(&mut app, Message::Wake);
     assert_eq!(app.lighting_kept_at(), None, "the lights were not kept");
+    let kept = super::super::lighting::LightingState::kept(&app.places);
+    assert_eq!(kept.setting, app.lighting.setting, "the lights kept are not the lights changed");
 }
 
 /// Rows of Preferences lit by presses of the puck go out each at its own
