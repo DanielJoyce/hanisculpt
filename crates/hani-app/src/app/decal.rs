@@ -279,7 +279,9 @@ fn keep_picture(directory: &Path, source: &Path, stem: &str) -> (String, Result<
         .flatten()
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| !path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.')))
+        .filter(|path| {
+            !path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.'))
+        })
         .filter_map(|path| Some((path.file_stem()?.to_string_lossy().to_lowercase(), path)))
         .collect();
     for n in 1.. {

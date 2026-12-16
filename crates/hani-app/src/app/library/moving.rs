@@ -35,8 +35,8 @@ use std::path::{Path, PathBuf};
 
 use super::hash::{self, Hash};
 use super::{Kind, Library, Source, refused};
-use crate::files::write_replacing;
 use crate::app::MapName;
+use crate::files::write_replacing;
 
 /// The note's file, in the library's directory.
 const NOTE: &str = "taken-in.conf";

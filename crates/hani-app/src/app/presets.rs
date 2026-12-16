@@ -1314,9 +1314,8 @@ mod tests {
 
     /// A directory of this test's own, empty.
     fn scratch(name: &str) -> PathBuf {
-        let directory = crate::paths::Places::of_this_test()
-            .data_file(name)
-            .expect("a test's data folder");
+        let directory =
+            crate::paths::Places::of_this_test().data_file(name).expect("a test's data folder");
         std::fs::remove_dir_all(&directory).ok();
         std::fs::create_dir_all(&directory).expect("scratch directory");
         directory
