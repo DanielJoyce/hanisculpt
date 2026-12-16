@@ -101,6 +101,28 @@ fixture against budgets set on upstream's machine, and exits non-zero over
 budget, which on this machine it does. `cargo bench -p hani-gpu` times the
 sculpt pass on a generated ball.
 
+### The brush matrix in full
+
+`one_action_is_the_classic_brush_of_that_name` holds the compound brush of
+each one action to the classic brush of that name over 145 of the 1,728
+cases of six brushes, six patterns, four falloffs, three ways of masking,
+two directions and two pressures: a set in which every combination of
+values of any three of those axes comes at least once (issues 197 and
+428). The whole matrix is an ignored test, to run by hand after a change
+to a brush's arithmetic:
+
+```bash
+cargo test -p hani-core --lib -- --ignored --exact \
+  brush::compound::tests::one_action_is_the_classic_brush_of_that_name_in_every_case
+```
+
+Measured with `time` round the test binary run by that one name, alone, on
+the maintainer's laptop (12 threads of an i7-10850H, 2026-12-15) with
+other builds running (load 6.5 to 7.5):
+14.8 s for the whole matrix in the test profile, and 2.1 s for the 145
+cases (load 5.4). Before issue 428 the test ran the whole matrix against
+the brush engine, in 18.2 s (load 4.5 to 5.3).
+
 ### A paint stamp for a profiler
 
 ```bash
