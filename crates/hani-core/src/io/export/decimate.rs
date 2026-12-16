@@ -921,8 +921,7 @@ impl<'a> Simplifier<'a> {
         let mut ring = std::mem::take(&mut self.ring);
         self.around(remove, &mut around_remove);
         self.around(keep, &mut around_keep);
-        let verdict =
-            self.judge(remove, keep, threshold, &around_remove, &around_keep, &mut ring);
+        let verdict = self.judge(remove, keep, threshold, &around_remove, &around_keep, &mut ring);
         self.around_remove = around_remove;
         self.around_keep = around_keep;
         self.ring = ring;

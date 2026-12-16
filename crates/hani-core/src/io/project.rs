@@ -2725,8 +2725,10 @@ mod tests {
     /// between the last body's streams and the paint's tag.
     #[test]
     fn a_version_3_file_with_keys_and_a_paint_table_opens_without_either() {
-        let state =
-            ProjectState { view: View { camera_yaw: 1.5, ..View::default() }, ..ProjectState::default() };
+        let state = ProjectState {
+            view: View { camera_yaw: 1.5, ..View::default() },
+            ..ProjectState::default()
+        };
         let doc = painted_doc();
         let mut bytes = Vec::new();
         write(&mut bytes, &doc, &state).expect("write failed");
@@ -3814,7 +3816,10 @@ mod tests {
                 assert_same_paint(&doc, &read_doc, what);
                 let mut again = Vec::new();
                 write(&mut again, &read_doc, &state).expect("write failed");
-                assert!(again == plain, "{what}, a table of {table}: written back, not the same file");
+                assert!(
+                    again == plain,
+                    "{what}, a table of {table}: written back, not the same file"
+                );
             }
             // And with no table at all.
             let bytes = as_field_3(&plain, &doc, &state, &slots, &[]);
@@ -3982,7 +3987,8 @@ mod tests {
     /// by the bytes this build writes for it.
     fn assert_same_paint(expected: &Document, found: &Document, what: &str) {
         for ((_, before), (_, after)) in expected.bodies().zip(found.bodies()) {
-            let encoded = |volume: &Volume| crate::paint::file::encode(std::iter::once(volume.paint()));
+            let encoded =
+                |volume: &Volume| crate::paint::file::encode(std::iter::once(volume.paint()));
             assert!(encoded(before) == encoded(after), "{what}: the paint did not come back");
             assert!(!after.paint().is_empty(), "{what}: the paint came back empty");
         }

@@ -1428,7 +1428,10 @@ mod tests {
             matches!(volume.brick(BrickCoord::containing(outside)), Some(Brick::Dense(_))),
             "the probe must sit in a dense brick of the field"
         );
-        assert!(!PaintField::paintable(volume.sample_voxel(outside)), "the probe must be out of band");
+        assert!(
+            !PaintField::paintable(volume.sample_voxel(outside)),
+            "the probe must be out of band"
+        );
         for coord in volume.paint().bricks().keys() {
             assert!(
                 matches!(volume.brick(*coord), Some(Brick::Dense(_))),

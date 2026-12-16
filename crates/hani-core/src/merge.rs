@@ -476,8 +476,8 @@ mod tests {
     use glam::{IVec3, Vec3};
 
     use super::*;
-    use crate::paint::field::tone;
     use crate::brick::{BRICK_DIM, BrickCoord};
+    use crate::paint::field::tone;
     use crate::undo::History;
     use crate::undo::prior_bytes;
 
@@ -763,13 +763,25 @@ mod tests {
         let edit = into.end_stroke().expect("a merge that changed the field recorded nothing");
 
         assert_eq!(into.paint().at(theirs), tone(3), "the incoming body's paint did not arrive");
-        assert_eq!(into.paint().at(shared), tone(3), "where both are painted the incoming one wins");
-        assert_eq!(into.paint().at(ours), tone(1), "the incoming body's unpainted voxel erased ours");
+        assert_eq!(
+            into.paint().at(shared),
+            tone(3),
+            "where both are painted the incoming one wins"
+        );
+        assert_eq!(
+            into.paint().at(ours),
+            tone(1),
+            "the incoming body's unpainted voxel erased ours"
+        );
         assert_eq!(into.paint().at(coord.origin()), BARE);
         assert!(edit.paint_len() > 0, "the merge recorded no paint brick");
 
         let redo = into.apply_edit(edit);
-        assert_eq!(into.paint().at(shared), tone(1), "undo did not put the target's own paint back");
+        assert_eq!(
+            into.paint().at(shared),
+            tone(1),
+            "undo did not put the target's own paint back"
+        );
         assert_eq!(into.paint().at(theirs), BARE, "undo left the incoming paint behind");
         into.apply_edit(redo);
         assert_eq!(into.paint().at(shared), tone(3), "redo did not re-merge the paint");

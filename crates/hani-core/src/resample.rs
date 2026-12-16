@@ -257,12 +257,12 @@ mod tests {
         let fine = coarse.resampled(0.5);
 
         let fine_cell = (world / 0.5).round().as_ivec3();
-        assert_eq!(fine.paint().at(fine_cell), tone(3), "the paint is not on the world point it was on");
         assert_eq!(
-            fine.paint().at(fine_cell + IVec3::new(0, 0, 40)),
-            BARE,
-            "the paint spread"
+            fine.paint().at(fine_cell),
+            tone(3),
+            "the paint is not on the world point it was on"
         );
+        assert_eq!(fine.paint().at(fine_cell + IVec3::new(0, 0, 40)), BARE, "the paint spread");
     }
 
     /// Past a 2x refinement the destination cells that round back to a

@@ -930,8 +930,11 @@ mod tests {
         let bounded = Fill { stop_at_creases: Some(0.3), stop_at_edges: Some(0.3), ..plain() };
         let filled = pour(&mut volume, ON_THE_FLOOR, bounded);
         assert!(!filled.reached_the_limit);
-        let painted: Vec<Vec3> =
-            voxels(&volume).into_iter().filter(|(_, rgba)| *rgba == POURED).map(|(at, _)| at).collect();
+        let painted: Vec<Vec3> = voxels(&volume)
+            .into_iter()
+            .filter(|(_, rgba)| *rgba == POURED)
+            .map(|(at, _)| at)
+            .collect();
         assert_eq!(painted.len(), filled.voxels);
         // The floor is 6 mm by 24 mm: 12 by 48 voxels, less the lines it
         // stops short of, through a band 6 deep.
@@ -1036,7 +1039,9 @@ mod tests {
         let on_top = |volume: &Volume| {
             voxels(volume)
                 .iter()
-                .filter(|(at, rgba)| *rgba == POURED && at.z > HALF - BAND && at.x < -SLOT_HALF - 2.0)
+                .filter(|(at, rgba)| {
+                    *rgba == POURED && at.z > HALF - BAND && at.x < -SLOT_HALF - 2.0
+                })
                 .count()
         };
         let on_a_wall = |volume: &Volume| {
@@ -1068,8 +1073,11 @@ mod tests {
         let mut volume = slotted_cube();
         let lining = Fill { stop_at_creases: Some(0.3), ..plain() };
         let filled = pour(&mut volume, IN_THE_CORNER, lining);
-        let painted: Vec<Vec3> =
-            voxels(&volume).into_iter().filter(|(_, rgba)| *rgba == POURED).map(|(at, _)| at).collect();
+        let painted: Vec<Vec3> = voxels(&volume)
+            .into_iter()
+            .filter(|(_, rgba)| *rgba == POURED)
+            .map(|(at, _)| at)
+            .collect();
         assert_eq!(painted.len(), filled.voxels);
         assert!(painted.len() > 100, "the line took only {} voxels", painted.len());
         for at in &painted {
@@ -1101,7 +1109,11 @@ mod tests {
         let mut changed = 0;
         for ((at, was), (_, now)) in before.iter().zip(&after) {
             if at.y < 0.0 {
-                assert_eq!((*was, *now), (GREEN, GREEN), "the fill crossed into another paint at {at}");
+                assert_eq!(
+                    (*was, *now),
+                    (GREEN, GREEN),
+                    "the fill crossed into another paint at {at}"
+                );
             } else {
                 assert_eq!((*was, *now), (BARE, POURED), "the fill missed {at}");
                 changed += 1;
@@ -1156,7 +1168,8 @@ mod tests {
     fn a_fill_never_moves_the_field() {
         let untouched = slotted_cube();
         let mut volume = slotted_cube();
-        pour(&mut volume, 
+        pour(
+            &mut volume,
             ON_THE_FLOOR,
             Fill { stop_at_creases: Some(0.3), stop_at_edges: Some(0.3), ..plain() },
         );

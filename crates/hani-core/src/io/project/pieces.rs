@@ -228,8 +228,7 @@ fn distances(out: &mut Vec<u8>, values: &[f32]) {
 #[cfg(test)]
 mod tests {
     use super::super::{
-        MaskField, lowest_field_version, write, write_f32, write_head, write_tail,
-        write_u64,
+        MaskField, lowest_field_version, write, write_f32, write_head, write_tail, write_u64,
     };
     use super::*;
     use crate::brick::BRICK_DIM;

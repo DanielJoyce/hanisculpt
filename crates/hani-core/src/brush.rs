@@ -5446,7 +5446,11 @@ mod paint_tests {
         let brush = Brush { kind: BrushKind::Paint, radius: 4.0, ..Brush::default() };
         let stamp = Stamp::new(Vec3::new(0.0, 0.0, 12.0), Vec3::Z, BrushDirection::Add);
         brush.apply(&mut volume, &stamp, &mut BrushScratch::new());
-        crate::testing::assert_same_field(&volume, &untouched, "`apply` with Paint moved the field");
+        crate::testing::assert_same_field(
+            &volume,
+            &untouched,
+            "`apply` with Paint moved the field",
+        );
         assert!(volume.paint().is_empty(), "`apply` with Paint painted something");
     }
 }

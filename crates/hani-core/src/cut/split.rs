@@ -2020,13 +2020,9 @@ mod tests {
     fn every_part_of_a_split_keeps_its_own_paint_and_only_its_own() {
         let mut volume =
             balls(&[(Vec3::new(4.0, 4.0, 4.0), 1.5), (Vec3::new(10.0, 4.0, 4.0), 1.5)]);
-        volume.edit_paint(
-            IVec3::splat(-40),
-            IVec3::splat(40),
-            |_, at, _, _| {
-                if at.x < 7.0 { tone(5) } else { tone(6) }
-            },
-        );
+        volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, at, _, _| {
+            if at.x < 7.0 { tone(5) } else { tone(6) }
+        });
         let (mut doc, id) = document_of(volume);
         let plan = doc.split_plan(id).expect("the body is there");
         let outcome = doc.split(plan).expect("two balls is a split");
@@ -2080,7 +2076,9 @@ mod tests {
                         for x in 0..BRICK_DIM as i32 {
                             let cell = origin + IVec3::new(x, y, z);
                             if half.paint().at(cell) == wrong
-                                && !crate::paint::field::PaintField::paintable(half.sample_voxel(cell))
+                                && !crate::paint::field::PaintField::paintable(
+                                    half.sample_voxel(cell),
+                                )
                             {
                                 count += 1;
                             }
@@ -2090,7 +2088,10 @@ mod tests {
             }
             count
         };
-        assert!(masked.contains(&tone(6)) && rest.contains(&tone(5)), "the fixture did not paint both halves");
+        assert!(
+            masked.contains(&tone(6)) && rest.contains(&tone(5)),
+            "the fixture did not paint both halves"
+        );
         let masked_half = doc.volume(outcome.masked).expect("half");
         let rest_half = doc.volume(outcome.rest).expect("half");
         assert_eq!(

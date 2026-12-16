@@ -119,9 +119,9 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::paint::field::tone;
     use crate::brick::INSIDE;
     use crate::orientation::Facing;
+    use crate::paint::field::tone;
     use glam::{IVec3, Vec3};
 
     fn sphere(voxel_size: f32) -> Volume {
@@ -247,11 +247,7 @@ mod tests {
         let turned = volume.rotated(rotation);
 
         assert_eq!(turned.paint().at(rotation.apply_voxel(on_the_body)), tone(3));
-        assert_eq!(
-            turned.paint().at(on_the_body),
-            BARE,
-            "the paint did not turn with the body"
-        );
+        assert_eq!(turned.paint().at(on_the_body), BARE, "the paint did not turn with the body");
     }
 
     #[test]

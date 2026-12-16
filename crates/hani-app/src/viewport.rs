@@ -142,11 +142,7 @@ impl Default for PaintView {
     /// Shown, for the reason [`MaskView`]'s default is tinted: the default
     /// has to fail visibly.
     fn default() -> Self {
-        Self {
-            shown: true,
-            flat: false,
-            sparkle: hani_gpu::lights::FLAKE_SIZE,
-        }
+        Self { shown: true, flat: false, sparkle: hani_gpu::lights::FLAKE_SIZE }
     }
 }
 

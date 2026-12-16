@@ -580,8 +580,7 @@ mod tests {
                     (flat[0] - middle).perp_dot(flat[1] - middle) / area,
                 ];
                 let point = solid[0] * own[0] + solid[1] * own[1] + solid[2] * own[2];
-                let expected =
-                    bake().surface_colour(&volume, onto_surface(&volume, point, 0.5));
+                let expected = bake().surface_colour(&volume, onto_surface(&volume, point, 0.5));
                 let got = texel(&texture, x, y);
                 if (0..3).all(|c| got[c].abs_diff(expected[c]) <= 2) {
                     right += 1;

@@ -3051,8 +3051,7 @@ impl Volume {
             now
         });
 
-        StrokeEdit::from_parts(inverse, mask_inverse, polarity)
-            .with_paints(paint_inverse)
+        StrokeEdit::from_parts(inverse, mask_inverse, polarity).with_paints(paint_inverse)
     }
 
     /// Put back, as it was before the open stroke, every brick the stroke
@@ -3623,10 +3622,7 @@ mod tests {
             }
         }
         assert_eq!((volume.mask().at(cell), volume.paint().at(cell)), (PROTECTED, [1, 2, 3, 255]));
-        assert_eq!(
-            (shape.mask().at(cell), shape.paint().at(cell)),
-            (0, crate::paint::field::BARE)
-        );
+        assert_eq!((shape.mask().at(cell), shape.paint().at(cell)), (0, crate::paint::field::BARE));
         assert!(shape.paint().is_empty());
     }
 

@@ -22,8 +22,8 @@ use hani_core::{
     NARROW_BAND, OUTSIDE, Pattern, PatternKind, Stamp, Volume,
 };
 use hani_gpu::{
-    Frustum, NodeId, OverlayBatch, PixelRect, SculptRenderer, SlotKey,
-    THE_ONLY_BODY, THUMBNAIL_BACKGROUND, THUMBNAIL_SIZE, Uniforms, background_texel,
+    Frustum, NodeId, OverlayBatch, PixelRect, SculptRenderer, SlotKey, THE_ONLY_BODY,
+    THUMBNAIL_BACKGROUND, THUMBNAIL_SIZE, Uniforms, background_texel,
 };
 
 const WIDTH: u32 = 480;

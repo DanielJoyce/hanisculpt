@@ -102,7 +102,11 @@ impl Bake<'_> {
             .map(|position| {
                 let [red, green, blue, coverage] =
                     paint.at((*position / voxel_size).round().as_ivec3());
-                if coverage >= HALF_COVERED { nearest([red, green, blue], self.filaments) } else { 0 }
+                if coverage >= HALF_COVERED {
+                    nearest([red, green, blue], self.filaments)
+                } else {
+                    0
+                }
             })
             .collect();
         if slots.iter().all(|slot| *slot == 0) { Vec::new() } else { slots }

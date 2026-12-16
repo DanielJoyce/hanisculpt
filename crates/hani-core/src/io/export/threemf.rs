@@ -850,9 +850,13 @@ mod tests {
         let filaments = [[240, 240, 240], [200, 30, 20], [20, 40, 210], [10, 10, 10]];
         let [r, g, b] = filaments[1];
         let reach = (6.0 / 0.5) as i32 + 2;
-        volume.edit_paint(glam::IVec3::splat(-reach), glam::IVec3::splat(reach), |cell, _, held, _| {
-            if cell.y >= 1 { [r, g, b, 255] } else { held }
-        });
+        volume.edit_paint(
+            glam::IVec3::splat(-reach),
+            glam::IVec3::splat(reach),
+            |cell, _, held, _| {
+                if cell.y >= 1 { [r, g, b, 255] } else { held }
+            },
+        );
         volume.mark_everything_dirty();
 
         let (mut mesh, report) = volume.export_mesh();

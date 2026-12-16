@@ -191,7 +191,9 @@ fn a_body_added_to_a_new_insert_brush_is_set_down_in_a_new_document() {
     update(&mut app, Message::BodyRenameSubmitted);
     assert_eq!(app.doc.node(body).map(|node| node.name.as_str()), Some(body_name));
     let everywhere = glam::IVec3::splat(400);
-    app.doc.active_volume_mut().edit_paint(-everywhere, everywhere, |_, _, _, _| [200, 10, 10, 255]);
+    app.doc
+        .active_volume_mut()
+        .edit_paint(-everywhere, everywhere, |_, _, _, _| [200, 10, 10, 255]);
     assert!(!app.doc.active_volume().paint().is_empty(), "the body was not painted");
     send(&mut app, ModelsMessage::BodyAdded);
     let model = match app.inserts.what {

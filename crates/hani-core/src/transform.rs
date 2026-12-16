@@ -380,8 +380,8 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::paint::field::tone;
     use crate::orientation::{AxisRotation, Facing};
+    use crate::paint::field::tone;
     use crate::redistance::GRADIENT_TOLERANCE;
     use crate::similarity::Bake;
     use glam::Quat;
@@ -915,7 +915,11 @@ mod tests {
         let grow = Similarity::about(Vec3::ZERO, Quat::IDENTITY, Vec3::splat(2.0), Vec3::ZERO);
         let scaled = volume.warped(grow);
         assert_eq!(image(grow), cell * 2);
-        assert_eq!(scaled.paint().at(cell * 2), tone(3), "the scale did not carry the paint outward");
+        assert_eq!(
+            scaled.paint().at(cell * 2),
+            tone(3),
+            "the scale did not carry the paint outward"
+        );
         assert_eq!(scaled.paint().at(cell), BARE);
     }
 
