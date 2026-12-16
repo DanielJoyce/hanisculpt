@@ -19,9 +19,11 @@ shown to this agent in this session are answered as `additionalContext`,
 most particular first. What is shown is remembered in a folder under the
 runtime directory, a file for each agent of each session.
 
-The guides are the main checkout's, not the worktree's: they are the rules
-as they stand now, and a branch cut before a guide was written is shown it
-all the same.
+The guides are those of the checkout the file is in, since a guide's
+`paths` are the layout of the tree beside it: on 2026-12-15 modules were
+moved into groups, and a worktree cut before that has the old layout and
+the old paths together. A worktree cut before there were any guides is
+shown the session's own.
 
 A hook's context is capped at 10,000 characters, so a guide is kept under
 `LONGEST` and at most `BUDGET` characters are sent at once; a guide that
@@ -68,7 +70,12 @@ def project_dir() -> str:
     return os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 
-def guides_dir() -> str:
+def guides_dir(root: str | None = None) -> str:
+    """The guides of a checkout if it has any, and the session's if not."""
+    if root:
+        own = os.path.join(root, "docs", "guidelines")
+        if os.path.isdir(own):
+            return own
     return os.path.join(project_dir(), "docs", "guidelines")
 
 
@@ -188,11 +195,11 @@ def parse(name: str, text: str) -> Guide:
     return Guide(name, title, paths, body.strip() + "\n")
 
 
-def guides() -> list[Guide]:
+def guides(root: str | None = None) -> list[Guide]:
     """Every guide that can be read; one that cannot is passed over here
     and reported by `--check`."""
     found = []
-    folder = guides_dir()
+    folder = guides_dir(root)
     try:
         names = sorted(os.listdir(folder))
     except OSError:
@@ -208,9 +215,9 @@ def guides() -> list[Guide]:
     return found
 
 
-def applying(relative: str) -> list[Guide]:
+def applying(relative: str, root: str | None = None) -> list[Guide]:
     """The guides a path falls under, the most particular first."""
-    reached = [(guide.reach(relative), guide) for guide in guides()]
+    reached = [(guide.reach(relative), guide) for guide in guides(root)]
     reached = [(reach, guide) for reach, guide in reached if reach]
     reached.sort(key=lambda pair: (-pair[0], pair[1].name))
     return [guide for _, guide in reached]
@@ -286,7 +293,7 @@ def on_tool(event: dict) -> None:
     relative = os.path.relpath(path, root).replace(os.sep, "/")
     if relative.startswith(("target", ".git/", ".claude/worktrees/", ".claude/scratch/")):
         return
-    apply = applying(relative)
+    apply = applying(relative, root)
     if not apply:
         return
     record = record_path(event)
@@ -425,7 +432,7 @@ def which(path: str) -> int:
     path = os.path.realpath(path)
     root = checkout_of(path) or project_dir()
     relative = os.path.relpath(path, root).replace(os.sep, "/")
-    for guide in applying(relative):
+    for guide in applying(relative, root):
         print(f"docs/guidelines/{guide.name}  ({guide.title})")
     return 0
 

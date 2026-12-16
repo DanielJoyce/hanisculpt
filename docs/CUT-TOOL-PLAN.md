@@ -17,7 +17,7 @@ And in session:
 
 ### What we have
 
-`crates/hani-core/src/clip.rs:66-82` — `ClipPlane` is a point plus a unit normal: an infinite half-space. `Volume::clip` writes `max(old, plane.distance(at) / voxel_size)` per voxel through `cut_voxel` (clip.rs:197-202), so the removed side is driven to `OUTSIDE` and the cut face closes as a property of the arithmetic. Bricks are classified three ways against the narrow band — `Keeps` (never read), `Removes` (dropped whole), `Crosses` (promoted dense, resolved per voxel) — which is the only reason a cut through a 40 MB scan does not become a gigabyte (clip.rs:17-28, 240-339). It is mask-aware and feathered, it is one undo `Entry` for the whole gesture across every body, and it acts on what is *drawn* (`Document::display_visibility`, solo included), so hiding a body excludes it and solo narrows the cut.
+`crates/hani-core/src/cut/clip.rs:66-82` — `ClipPlane` is a point plus a unit normal: an infinite half-space. `Volume::clip` writes `max(old, plane.distance(at) / voxel_size)` per voxel through `cut_voxel` (clip.rs:197-202), so the removed side is driven to `OUTSIDE` and the cut face closes as a property of the arithmetic. Bricks are classified three ways against the narrow band — `Keeps` (never read), `Removes` (dropped whole), `Crosses` (promoted dense, resolved per voxel) — which is the only reason a cut through a 40 MB scan does not become a gigabyte (clip.rs:17-28, 240-339). It is mask-aware and feathered, it is one undo `Entry` for the whole gesture across every body, and it acts on what is *drawn* (`Document::display_visibility`, solo included), so hiding a body excludes it and solo narrows the cut.
 
 That machinery is good and none of it is being replaced.
 

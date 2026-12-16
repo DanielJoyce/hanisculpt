@@ -135,7 +135,7 @@ hani-evdev.workspace = true
 # end, over the connection the window already has, so no group membership is
 # asked of the user. Asked for by name by the maintainer. Without its
 # defaults, which add Windows Ink and the `windows` crate with it; Windows
-# keeps Raw Input. See `src/pen.rs` and `docs/DEPENDENCIES.md`.
+# keeps Raw Input. See `src/devices/pen.rs` and `docs/DEPENDENCIES.md`.
 #
 # **From its repository at one commit, and not from crates.io.** The 0.1.0
 # published there is built on tablet protocol definitions a version behind

@@ -78,6 +78,12 @@ pub mod reach;
 // A brush's arithmetic, a run of voxels at a time. See `brush/runs.rs`.
 mod runs;
 pub mod stamp;
+// What a brush is drawn with and along: the surface pattern, the path between
+// two pointer events, and the symmetry a body keeps. They were in the crate's
+// root until 2026-12-15.
+pub mod pattern;
+pub mod stroke;
+pub mod symmetry_frames;
 
 /// How far outside the surface the clay plane sits, as a fraction of radius,
 /// at full strength and full pressure.

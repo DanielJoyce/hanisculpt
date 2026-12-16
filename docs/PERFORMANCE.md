@@ -224,7 +224,7 @@ The autosave was one call on the thread that draws. Upstream's own figure was
 two minutes.
 
 It is now encoded a piece of about 4 MB between two frames and written by
-another thread (`app/autosave.rs`, `hani-core/src/project/pieces.rs`). A
+another thread (`app/autosave.rs`, `hani-core/src/io/project/pieces.rs`). A
 write in pieces is given up the moment the document is wanted, and begun again
 at the next pause.
 
