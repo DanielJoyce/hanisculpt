@@ -1389,7 +1389,6 @@ mod tests {
             vertices: vec![Vertex { position: [0.0; 3], normal: [0.0, 1.0, 0.0] }; vertices],
             indices: (0..indices as u32).map(|index| index % vertices.max(1) as u32).collect(),
             cells: Vec::new(),
-            partners: Vec::new(),
             mask: vec![0; vertices],
             cavity: Vec::new(),
             paint: Vec::new(),
