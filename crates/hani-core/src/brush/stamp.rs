@@ -2282,6 +2282,7 @@ mod tests {
             elsewhere in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
         ) {
             const BALL: f32 = 14.0;
+            let mirrors = if std::env::var_os("HANI_356_NOMIRROR").is_some() { 0 } else { mirrors }; // TEMP356
             let out = Vec3::from(out);
             prop_assume!(out.length() > 0.2);
             // A ball; a plate 3 mm through, which most stamps' fades go

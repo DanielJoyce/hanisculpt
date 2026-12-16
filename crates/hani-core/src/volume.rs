@@ -1908,8 +1908,10 @@ impl Volume {
     /// remesh, expanded by one voxel because a brick's apron reads one voxel
     /// into each neighbour.
     pub fn mark_dirty_voxel_range(&mut self, min_voxel: IVec3, max_voxel: IVec3) {
-        let lo = BrickCoord::containing(min_voxel - IVec3::ONE).0;
-        let hi = BrickCoord::containing(max_voxel + IVec3::ONE).0;
+        // TEMP356: the voxel round the range taken out by hand.
+        let round = if std::env::var("HANI_356_OUT").as_deref() == Ok("apron") { 0 } else { 1 };
+        let lo = BrickCoord::containing(min_voxel - IVec3::splat(round)).0;
+        let hi = BrickCoord::containing(max_voxel + IVec3::splat(round)).0;
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
                 for x in lo.x..=hi.x {
@@ -2675,7 +2677,11 @@ impl Volume {
             );
             let written = began.map(|began| began.elapsed());
             if changed {
-                self.mark_dirty_voxel_range(visit.lo, visit.hi);
+                {
+                    // TEMP356: a writer that marks beyond its box.
+                    let wide = if std::env::var("HANI_356_OUT").as_deref() == Ok("wide") { 40 } else { 0 };
+                    self.mark_dirty_voxel_range(visit.lo - IVec3::splat(wide), visit.hi + IVec3::splat(wide));
+                }
                 self.field_written_in(coord, visit.lo, visit.hi);
             } else {
                 self.undo_promotion(coord, existed, was_uniform, recorded_now);
@@ -2792,7 +2798,11 @@ impl Volume {
         for entry in taken.drain(..) {
             self.bricks.insert(entry.coord, entry.brick);
             if entry.changed {
-                self.mark_dirty_voxel_range(entry.lo, entry.hi);
+                {
+                    // TEMP356: a writer that marks beyond its box.
+                    let wide = if std::env::var("HANI_356_OUT").as_deref() == Ok("wide") { 40 } else { 0 };
+                    self.mark_dirty_voxel_range(entry.lo - IVec3::splat(wide), entry.hi + IVec3::splat(wide));
+                }
                 self.field_written_in(entry.coord, entry.lo, entry.hi);
             } else {
                 unchanged += 1;
