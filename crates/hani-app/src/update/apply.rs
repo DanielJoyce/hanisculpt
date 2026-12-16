@@ -1642,10 +1642,10 @@ mod tests {
         // Restore before asserting, so a failure does not leave an undeletable
         // directory behind for the next run.
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-        assert!(
-            said.contains("install") || said.contains("writable"),
-            "a refusal must tell the user what to do instead, got: {said}"
-        );
+        // Something a user can act on rather than an errno alone: what is
+        // wrong, and what to do instead.
+        assert!(said.contains("not writable"), "got {said}");
+        assert!(said.contains("installed it"), "it must say what to do instead: {said}");
     }
 
     /// The whole cycle a user would live through: install, the build does not
@@ -2094,24 +2094,12 @@ mod tests {
     /// as not honored on directories -- so it is true for many writable ones. A
     /// tester's Downloads folder was refused by it, with a message telling them
     /// it looked like a system install. Nothing here could reproduce that: on
-    /// Linux the attribute tracks the write bits and behaves.
+    /// Linux the attribute tracks the write bits and behaves. One that cannot
+    /// be written is refused: `a_read_only_directory_is_refused_with_something_a_user_can_act_on`.
     #[test]
     fn a_writable_directory_is_accepted_whatever_its_attributes_say() {
         let dir = scratch("writable");
         assert_eq!(directory_is_safe(&dir), Ok(()), "a plain writable directory must pass");
-
-        // And one that genuinely cannot be written is still refused, with
-        // something a user can act on rather than an errno alone.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).expect("chmod");
-            let refusal = directory_is_safe(&dir).expect_err("read-only must still refuse");
-            let said = refusal.to_string();
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-            assert!(said.contains("not writable"), "got {said}");
-            assert!(said.contains("installed it"), "it must say what to do instead: {said}");
-        }
     }
 
     /// The bundle test runs on every platform, which is the point of making it

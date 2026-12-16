@@ -26,6 +26,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # Each guide under docs/guidelines/ is short enough to be shown whole, has
+      # paths that something falls under, and names only files that are there.
+      # The gate's `guides` step is the same command.
+      - name: Design guides
+        run: python3 .claude/hooks/guide-on-read.py --check
+
       - name: Install toolchain
         run: rustup component add rustfmt clippy
 
@@ -73,26 +79,42 @@ jobs:
       - name: The tests build without debug assertions
         run: cargo check --release --workspace --tests
 
+      # Every package but the renderer, whose tests run once in the next step,
+      # where their output can be read. Until issue 427 the offscreen binary
+      # ran here and then again there: 113 s and 114 s in run 49627373266.
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --exclude hani-gpu
 
-      # The offscreen test is the end to end run: it renders the sculpt to a
-      # texture and checks the pixels. It skips when no adapter is present, so
-      # confirm one was actually found rather than trusting a green tick.
+      # The renderer's tests: its library and `tests/offscreen.rs`, the end to
+      # end run that renders the sculpt to a texture and checks the pixels.
+      # They skip when no adapter is present, so confirm one was actually found
+      # rather than trusting a green tick. `--nocapture` is what lets the skip
+      # be seen: libtest swallows the output of a test that passes.
       #
       # Matched as a pattern and not as one exact string. This used to grep for
       # "skipping the offscreen render test", and `offscreen.rs` already prints
       # "skipping the pattern render test" and "skipping the overlay render
-      # test" -- neither of which this guard covered, so either could skip
+      # test", neither of which this guard covered, so either could skip
       # itself on a runner with no adapter and go green having rendered
       # nothing. Every new offscreen test naturally invents a fourth string,
       # and the guard has to cover it without anyone remembering to widen this.
-      - name: Confirm the offscreen render tests really ran
+      #
+      # `shell: bash` runs this with `-o pipefail`, so a failing test fails the
+      # step through `tee`; the output streams as it runs. cargo can also exit
+      # 0 having run nothing (a filter that matches nothing, a target that has
+      # gone), so a suite that passed at least one test is required as well;
+      # `scripts/gate.sh` asks the same.
+      - name: Test the renderer, and confirm the offscreen render tests really ran
+        shell: bash
         run: |
-          output=$(cargo test -p hani-gpu --test offscreen -- --nocapture 2>&1)
-          echo "$output"
-          if echo "$output" | grep -qE "skipping the .* test"; then
+          log="$RUNNER_TEMP/hani-gpu-tests.log"
+          cargo test -p hani-gpu -- --nocapture 2>&1 | tee "$log"
+          if grep -qE "skipping the .* test" "$log"; then
             echo "No Vulkan adapter was available, so the end to end tests did not run."
+            exit 1
+          fi
+          if ! grep -qE "^test result: ok\. [1-9]" "$log"; then
+            echo "No test of the renderer ran."
             exit 1
           fi
 
