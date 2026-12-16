@@ -115,7 +115,12 @@ impl std::fmt::Display for PictureRefused {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::TooLarge { name, bytes, most } => {
-                write!(out, "{name} is {}, over the {} a picture may be", megabytes(*bytes), megabytes(*most))
+                write!(
+                    out,
+                    "{name} is {}, over the {} a picture may be",
+                    megabytes(*bytes),
+                    megabytes(*most)
+                )
             }
             Self::Unread { name, why } => write!(out, "{name}: {why}"),
         }
@@ -145,7 +150,8 @@ pub async fn pick_picture(title: &'static str) -> Option<Result<Picked, PictureR
 #[cfg(not(target_arch = "wasm32"))]
 async fn read_picked(handle: &rfd::FileHandle, most: u64) -> Result<Picked, PictureRefused> {
     let name = handle.file_name();
-    let unread = |why: std::io::Error| PictureRefused::Unread { name: name.clone(), why: why.to_string() };
+    let unread =
+        |why: std::io::Error| PictureRefused::Unread { name: name.clone(), why: why.to_string() };
     let file = std::fs::File::open(handle.path()).map_err(unread)?;
     let size = file.metadata().map_err(unread)?.len();
     read_capped(&name, size, file, most)
@@ -182,10 +188,10 @@ fn read_capped(
 ) -> Result<Picked, PictureRefused> {
     within(name, size, most)?;
     let mut bytes = Vec::with_capacity(size as usize);
-    source.take(most + 1).read_to_end(&mut bytes).map_err(|why| PictureRefused::Unread {
-        name: name.to_string(),
-        why: why.to_string(),
-    })?;
+    source
+        .take(most + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|why| PictureRefused::Unread { name: name.to_string(), why: why.to_string() })?;
     within(name, bytes.len() as u64, most)?;
     Ok(Picked { name: name.to_string(), bytes })
 }

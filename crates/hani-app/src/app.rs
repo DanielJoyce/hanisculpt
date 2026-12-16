@@ -3385,7 +3385,9 @@ impl Hani {
                 let issues = crate::links::ISSUES;
                 self.status = match crate::links::open_in_browser(issues) {
                     Ok(()) => "opened the issue tracker".to_string(),
-                    Err(why) => format!("could not open the issue tracker: {why}; it is at {issues}"),
+                    Err(why) => {
+                        format!("could not open the issue tracker: {why}; it is at {issues}")
+                    }
                 };
             }
             Message::OpenInSlicer => {

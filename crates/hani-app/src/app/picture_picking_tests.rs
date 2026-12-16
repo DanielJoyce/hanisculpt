@@ -6,12 +6,16 @@
 
 use super::test_support::*;
 use super::*;
-use crate::files::{PictureRefused, MOST_PICTURE_BYTES};
+use crate::files::{MOST_PICTURE_BYTES, PictureRefused};
 use crate::message::{DecalMessage, ReferenceMessage, StudioMessage};
 
 /// A picture over the most, refused.
 fn refused() -> PictureRefused {
-    PictureRefused::TooLarge { name: "Moon.png".into(), bytes: 80 * 1024 * 1024, most: MOST_PICTURE_BYTES }
+    PictureRefused::TooLarge {
+        name: "Moon.png".into(),
+        bytes: 80 * 1024 * 1024,
+        most: MOST_PICTURE_BYTES,
+    }
 }
 
 /// A refusal reaches the status line in its own words from each of the

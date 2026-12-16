@@ -67,7 +67,10 @@ fn a_picture_of_a_name_kept_is_kept_beside_it() {
 fn the_same_picture_taken_in_again_is_the_one_kept() {
     let (kept, from) = folders();
     png(&from.join("Eagle.png"), [10, 20, 30, 255]);
-    assert_eq!(taken_from(picked(&from.join("Eagle.png")), Some(&kept)).expect("read").name, "Eagle");
+    assert_eq!(
+        taken_from(picked(&from.join("Eagle.png")), Some(&kept)).expect("read").name,
+        "Eagle"
+    );
     std::fs::write(kept.join("Eagle.slots"), "slot = 1\n").expect("a slot file");
     let taken = taken_from(picked(&from.join("Eagle.png")), Some(&kept)).expect("read");
     assert_eq!(taken.name, "Eagle");

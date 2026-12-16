@@ -261,9 +261,8 @@ pub(super) fn taken_from(
     let (name, picture) = picture_of(&file_name, &bytes)?;
     Ok(match directory.filter(|_| stem_of(&file_name).is_some()) {
         Some(directory) => {
-            let extension = Path::new(&file_name)
-                .extension()
-                .map_or("png".into(), |of| of.to_string_lossy());
+            let extension =
+                Path::new(&file_name).extension().map_or("png".into(), |of| of.to_string_lossy());
             let (name, kept) = keep_picture(directory, &bytes, &extension, &name);
             TakenPicture { name, picture, kept }
         }
