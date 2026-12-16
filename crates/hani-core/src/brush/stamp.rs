@@ -1803,7 +1803,16 @@ mod tests {
             volume.time_edits(true);
             gesture.begin();
         }
-        let mut drawn = [meshes(&passing), meshes(&visiting)];
+        // What making the body marked is not the gesture's to answer for.
+        let mut made = Vec::new();
+        passing.take_dirty(&mut made);
+        visiting.take_dirty(&mut made);
+        // TEMP356 begin
+        let temp_mesh = std::env::var_os("HANI_356_NOMESH").is_none();
+        let temp_meshes = |volume: &Volume| if temp_mesh { meshes(volume) } else { Default::default() };
+        let mut temp_differ: Option<(usize, bool, bool, usize, usize)> = None;
+        // TEMP356 end
+        let mut drawn = [temp_meshes(&passing), temp_meshes(&visiting)];
         for (index, step) in steps.iter().enumerate() {
             let mut reach = [BTreeSet::new(), BTreeSet::new()];
             within_reach(&one, &mut reach[0]);
@@ -1854,11 +1863,24 @@ mod tests {
             );
             within_reach(&one, &mut reach[0]);
             within_reach(&other, &mut reach[1]);
+            // TEMP356 begin
+            let mut temp_lists: Vec<Vec<BrickCoord>> = Vec::new();
+            let temp_boxes = |gesture: &StampGesture| {
+                gesture.twins[..gesture.count].iter().map(|twin| (twin.lo, twin.hi)).collect::<Vec<_>>()
+            };
+            let temp_same_boxes = temp_boxes(&one) == temp_boxes(&other);
+            let temp_narrow = one.narrow;
+            // TEMP356 end
             let ways = [(&mut passing, "passing over"), (&mut visiting, "visiting")];
             for (((volume, way), drawn), reach) in ways.into_iter().zip(&mut drawn).zip(&reach) {
                 let mut marked = Vec::new();
                 volume.take_dirty(&mut marked);
-                let now = meshes(volume);
+                // TEMP356 begin
+                let mut temp_sorted = marked.clone();
+                temp_sorted.sort();
+                temp_lists.push(temp_sorted);
+                // TEMP356 end
+                let now = temp_meshes(volume);
                 assert_marked_where_drawn_differently(
                     drawn,
                     &now,
@@ -1874,7 +1896,37 @@ mod tests {
                      boxes: {marked:?}"
                 );
             }
+            // TEMP356 begin
+            if temp_lists[0] != temp_lists[1] {
+                if temp_differ.is_none() {
+                    temp_differ = Some((
+                        index,
+                        temp_same_boxes,
+                        temp_narrow,
+                        temp_lists[0].len(),
+                        temp_lists[1].len(),
+                    ));
+                }
+                if std::env::var_os("HANI_356_OLD").is_some() {
+                    assert_eq!(
+                        temp_lists[0], temp_lists[1],
+                        "{what}, step {index}: marked for the remesh"
+                    );
+                }
+            }
+            // TEMP356 end
         }
+        // TEMP356 begin
+        if std::env::var_os("HANI_356_COUNT").is_some() {
+            match temp_differ {
+                Some((step, same_boxes, narrow, a, b)) => eprintln!(
+                    "CASE356 differ step={step} same_boxes={same_boxes} narrow={narrow} passing={a} visiting={b} mirror={}",
+                    symmetry != Symmetry::OFF
+                ),
+                None => eprintln!("CASE356 same mirror={}", symmetry != Symmetry::OFF),
+            }
+        }
+        // TEMP356 end
         let visited =
             (passing.take_edit_cost().bricks_visited, visiting.take_edit_cost().bricks_visited);
         match (passing.end_stroke(), visiting.end_stroke()) {
@@ -2200,7 +2252,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(32))]
+        #![proptest_config(ProptestConfig::with_cases(std::env::var("HANI_356_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(32)))] // TEMP356
 
         /// Wherever a stamp is pressed on a ball, a plate or a slab,
         /// whichever way it faces and is turned (its top along its facing
