@@ -356,10 +356,18 @@ this file, on 2026-12-16: Linux 250 to 248, Windows 206 to 201, macOS
 415 (`ring`, `untrusted`, `getrandom` 0.2.17 and `wasi` 0.11).
 `cargo tree -i ring` prints nothing for any of the four targets after.
 
-The cost is speed on the desktop: `ring` hashes with the processor's SHA
-instructions where it has them, and `hmac-sha256` in portable Rust.
-Measured on 2026-12-16 with a scratch program hashing a 200 MB file from
-the page cache by each path, release build: RESULT_PLACEHOLDER
+The cost is speed on the desktop: `ring` hashes in assembly (with the
+processor's SHA instructions where it has them), `hmac-sha256` in portable
+Rust. Measured on 2026-12-16 with a scratch program, release build, hashing
+a 200 MB file from the page cache, three rounds under `/usr/bin/time` on an
+i7-10850H (no SHA instructions) at a load of 7 to 10: read and hash,
+`ring` 0.98 to 1.44 s and `hmac-sha256` 1.80 to 2.62 s; read, hash and
+write on (the payload check's loop), 0.84 to 1.57 s and 1.56 to 2.50 s.
+About 1.3 to 2 times as long, and both a streaming read: the largest
+resident size was 2.2 to 2.7 MB by either. For a 33 MB package that is,
+by arithmetic, about 0.3 s where it was about 0.15 s, once an update. On a
+processor with SHA instructions `ring` would be further ahead; not
+measured.
 
 ## Not done
 
