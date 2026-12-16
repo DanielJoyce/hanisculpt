@@ -21,6 +21,10 @@ pub mod renderer;
 // The Lighting block's presets, and a light's two angles. See `rigs.rs`.
 pub mod rigs;
 pub mod spread;
+// A device for a test, one at a time in a process: for this crate's tests
+// and, behind the `test-support` feature, the application's (issue 493).
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 // A boolean row tinted by what it does. See `tint.rs`.
 pub mod thumbnail;
 pub mod tint;

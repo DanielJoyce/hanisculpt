@@ -158,6 +158,9 @@ wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 # brick at a time, where the tests here had six copies that read every
 # voxel (issue 195). The feature is on in tests alone.
 hani-core = { workspace = true, features = ["test-support"] }
+# The renderer's, `hani_gpu::testing`: a device for a test that draws, one
+# at a time in a process (issue 493). On in tests alone.
+hani-gpu = { workspace = true, features = ["test-support"] }
 pollster.workspace = true
 # Writes the OpenEXR files the reader is tested against, in every
 # compression, so the reader is held to another implementation's output and

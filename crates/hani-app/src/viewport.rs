@@ -1695,37 +1695,12 @@ mod tests {
 mod apply_tests {
     use super::*;
     use hani_core::Vertex;
-
-    /// A device, or `None` on a machine with no adapter -- but a FAILURE on CI,
-    /// where an adapter is always meant to be there.
-    ///
-    /// The same guard `hani-gpu`'s pool tests make, and for the same reason:
-    /// `cargo test --workspace` captures output, so a test that printed
-    /// "skipping" and returned would report `ok` having asserted nothing, and
-    /// someone could put the uploads back above the forgets and leave CI green.
-    /// `CI` is set to `true` by GitHub Actions for every step, and by every
-    /// other runner worth naming.
-    fn device_or_skip(what: &str) -> Option<(wgpu::Device, wgpu::Queue)> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-        let opened =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-                .ok()
-                .and_then(|adapter| {
-                    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-                        .ok()
-                });
-        if opened.is_some() {
-            return opened;
-        }
-        eprintln!("no usable wgpu adapter, skipping the {what} test");
-        assert!(
-            std::env::var_os("CI").is_none(),
-            "no usable wgpu adapter on CI, so the {what} test asserted nothing. The runner image \
-             is meant to provide one (Mesa's lavapipe); if it no longer does, fix the image \
-             rather than letting this pass."
-        );
-        None
-    }
+    // A device in this test's turn at it, and a failure on CI where there is
+    // none: `cargo test --workspace` captures output, so a test that printed
+    // "skipping" and returned would report `ok` having asserted nothing, and
+    // someone could put the uploads back above the forgets and leave CI
+    // green. `hani_gpu::testing` says why the tests that draw take turns.
+    use hani_gpu::testing::device_or_skip;
 
     fn renderer(device: &wgpu::Device, queue: &wgpu::Queue) -> SculptRenderer {
         SculptRenderer::new(device, queue, wgpu::TextureFormat::Rgba8UnormSrgb)
@@ -1857,9 +1832,10 @@ mod apply_tests {
     /// taken before body B exists at all.
     #[test]
     fn a_forgotten_bodys_queued_uploads_never_reach_the_pool() {
-        let Some((device, queue)) = device_or_skip("shared frame apply") else {
+        let Some(gpu) = device_or_skip("shared frame apply") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
         const KEPT: NodeId = NodeId(1);
         const GOING: NodeId = NodeId(2);
@@ -1867,11 +1843,11 @@ mod apply_tests {
         // Both orders, because the queue does not record when anything was
         // pushed and the two are indistinguishable to `apply` by design.
         for forget_first in [false, true] {
-            let mut renderer = renderer(&device, &queue);
+            let mut renderer = renderer(device, queue);
             let shared = SharedFrame::new();
 
             publish(&shared, KEPT, 3);
-            shared.apply(&mut renderer, &device, &queue);
+            shared.apply(&mut renderer, device, queue);
             let before = renderer.stats();
             assert_eq!(before.bricks, 3, "the fixture published nothing");
 
@@ -1882,7 +1858,7 @@ mod apply_tests {
                 publish(&shared, GOING, 4);
                 shared.forget_body(GOING);
             }
-            shared.apply(&mut renderer, &device, &queue);
+            shared.apply(&mut renderer, device, queue);
 
             let after = renderer.stats();
             assert_eq!(
@@ -1922,9 +1898,10 @@ mod apply_tests {
     /// dirty set, and they are what draws at the old position.
     #[test]
     fn a_released_bodys_new_meshes_reach_the_pool_in_the_same_frame() {
-        let Some((device, queue)) = device_or_skip("shared frame release") else {
+        let Some(gpu) = device_or_skip("shared frame release") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
         const MOVED: NodeId = NodeId(1);
         const STILL: NodeId = NodeId(2);
@@ -1932,12 +1909,12 @@ mod apply_tests {
         // Both orders, for the same reason the forget test takes both: `apply`
         // does not record when anything was pushed and cannot tell them apart.
         for release_first in [false, true] {
-            let mut renderer = renderer(&device, &queue);
+            let mut renderer = renderer(device, queue);
             let shared = SharedFrame::new();
 
             publish_over(&shared, MOVED, 0..5);
             publish_over(&shared, STILL, 100..103);
-            shared.apply(&mut renderer, &device, &queue);
+            shared.apply(&mut renderer, device, queue);
             assert_eq!(renderer.body_bricks(MOVED), 5, "the fixture published nothing");
             assert_eq!(renderer.body_bricks(STILL), 3, "the fixture published no second body");
 
@@ -1949,7 +1926,7 @@ mod apply_tests {
                 publish_over(&shared, MOVED, 20..23);
                 shared.release_body(MOVED);
             }
-            shared.apply(&mut renderer, &device, &queue);
+            shared.apply(&mut renderer, device, queue);
 
             // The assertion that pins a deleted release loop: a release must
             // not swallow the uploads queued alongside it.
@@ -1978,20 +1955,21 @@ mod apply_tests {
     /// numbering from 1 again.
     #[test]
     fn the_forget_list_only_applies_to_the_frame_it_was_asked_on() {
-        let Some((device, queue)) = device_or_skip("shared frame forget drain") else {
+        let Some(gpu) = device_or_skip("shared frame forget drain") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
-        let mut renderer = renderer(&device, &queue);
+        let mut renderer = renderer(device, queue);
         let shared = SharedFrame::new();
 
         shared.forget_body(NodeId(1));
         publish(&shared, NodeId(1), 2);
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
         assert_eq!(renderer.stats().bricks, 0);
 
         publish(&shared, NodeId(1), 2);
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
         assert_eq!(
             renderer.stats().bricks,
             2,
@@ -2003,15 +1981,16 @@ mod apply_tests {
     /// and it has to come back for reuse rather than be freed.
     #[test]
     fn the_meshes_of_a_forgotten_body_come_back_for_reuse() {
-        let Some((device, queue)) = device_or_skip("shared frame recycling") else {
+        let Some(gpu) = device_or_skip("shared frame recycling") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
-        let mut renderer = renderer(&device, &queue);
+        let mut renderer = renderer(device, queue);
         let shared = SharedFrame::new();
         shared.forget_body(NodeId(9));
         publish(&shared, NodeId(9), 5);
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
 
         assert_eq!(renderer.stats().bricks, 0, "the forgotten body was uploaded");
         assert_eq!(
@@ -2030,16 +2009,17 @@ mod apply_tests {
     /// one of them, uncounted by any budget and invisible in every readout.
     #[test]
     fn the_recycled_mesh_list_is_capped() {
-        let Some((device, queue)) = device_or_skip("shared frame spare cap") else {
+        let Some(gpu) = device_or_skip("shared frame spare cap") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
-        let mut renderer = renderer(&device, &queue);
+        let mut renderer = renderer(device, queue);
         let shared = SharedFrame::new();
 
         let over = MAX_SPARE_MESHES as i32 + 64;
         publish(&shared, NodeId(1), over);
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
 
         assert_eq!(
             shared.spare.lock().expect("shared frame poisoned").len(),
@@ -2066,11 +2046,12 @@ mod apply_tests {
     /// designs apart.
     #[test]
     fn a_thumbnail_leaves_the_viewports_own_matrix_alone() {
-        let Some((device, queue)) = device_or_skip("thumbnail uniform isolation") else {
+        let Some(gpu) = device_or_skip("thumbnail uniform isolation") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
-        let mut renderer = renderer(&device, &queue);
+        let mut renderer = renderer(device, queue);
         let shared = SharedFrame::new();
 
         // A matrix nothing could produce by accident, so a value that survives
@@ -2078,20 +2059,20 @@ mod apply_tests {
         let mut wanted = Uniforms::default();
         wanted.view_projection[0][0] = 1234.5;
         wanted.view[3][2] = -67.5;
-        renderer.write_uniforms(&queue, &wanted);
+        renderer.write_uniforms(queue, &wanted);
 
         publish(&shared, NodeId(1), 2);
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
 
         shared.request_thumbnail(ThumbRequest {
             body: NodeId(1),
             cell: 0,
             bounds: (glam::Vec3::splat(-10.0), glam::Vec3::splat(10.0)),
         });
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
         assert!(!shared.thumbnail_pending(), "the fixture never drained, so it asserts nothing");
 
-        let held = renderer.read_viewport_uniforms(&device, &queue);
+        let held = renderer.read_viewport_uniforms(device, queue);
         assert_eq!(
             held.view_projection, wanted.view_projection,
             "a thumbnail overwrote the viewport's projection: the model would be drawn at the \
@@ -2110,11 +2091,12 @@ mod apply_tests {
     /// already busy, which is the one place an extra full-body draw is felt.
     #[test]
     fn a_thumbnail_waits_for_a_frame_where_the_pool_has_caught_up() {
-        let Some((device, queue)) = device_or_skip("thumbnail scheduling") else {
+        let Some(gpu) = device_or_skip("thumbnail scheduling") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
-        let mut renderer = renderer(&device, &queue);
+        let mut renderer = renderer(device, queue);
         let shared = SharedFrame::new();
         let request = ThumbRequest {
             body: NodeId(1),
@@ -2125,19 +2107,19 @@ mod apply_tests {
         // A frame carrying uploads leaves it where it is.
         shared.request_thumbnail(request);
         publish(&shared, NodeId(1), 3);
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
         assert!(shared.thumbnail_pending(), "a thumbnail was drawn on a frame carrying uploads");
 
         // So does a frame that resets the pool, even a quiet one: the slots are
         // gone until the re-upload lands.
         shared.request_pool_reset();
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
         assert!(shared.thumbnail_pending(), "a thumbnail was drawn on the frame of a pool reset");
 
         // And the next quiet frame takes it, exactly once.
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
         assert!(!shared.thumbnail_pending(), "the quiet frame did not take the request");
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
         assert!(!shared.thumbnail_pending(), "a drained request came back");
     }
 
@@ -2164,9 +2146,10 @@ mod apply_tests {
     /// its own render put something other than the background there.
     #[test]
     fn a_thumbnail_for_a_body_forgotten_on_the_same_frame_is_dropped() {
-        let Some((device, queue)) = device_or_skip("thumbnail forget") else {
+        let Some(gpu) = device_or_skip("thumbnail forget") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
         /// The body that is deleted on the same frame its picture was asked for.
         const GONE: NodeId = NodeId(1);
@@ -2177,17 +2160,17 @@ mod apply_tests {
         const BOUNDS: (glam::Vec3, glam::Vec3) =
             (glam::Vec3::new(-10.0, -10.0, -10.0), glam::Vec3::new(10.0, 10.0, 10.0));
 
-        let mut renderer = renderer(&device, &queue);
+        let mut renderer = renderer(device, queue);
         let shared = SharedFrame::new();
 
         publish(&shared, GONE, 2);
         shared.publish(HEIR, BrickCoord::new(0, 0, 0), visible_mesh());
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
 
         // The heir's picture goes in first, so there is a real one to lose.
         shared.request_thumbnail(ThumbRequest { body: HEIR, cell: SHARED_CELL, bounds: BOUNDS });
-        shared.apply(&mut renderer, &device, &queue);
-        let painted = cell_bytes(&renderer, &device, &queue, SHARED_CELL);
+        shared.apply(&mut renderer, device, queue);
+        let painted = cell_bytes(&renderer, device, queue, SHARED_CELL);
         let background = hani_gpu::background_texel(wgpu::TextureFormat::Rgba8UnormSrgb);
         assert!(
             painted.as_chunks::<4>().0.iter().any(|texel| *texel != background),
@@ -2197,7 +2180,7 @@ mod apply_tests {
 
         shared.forget_body(GONE);
         shared.request_thumbnail(ThumbRequest { body: GONE, cell: SHARED_CELL, bounds: BOUNDS });
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
 
         // Taken from the mailbox either way -- a request nobody drains would
         // block every later one -- and the body's slots really are gone.
@@ -2205,7 +2188,7 @@ mod apply_tests {
         assert_eq!(renderer.body_bricks(GONE), 0);
         // ...and the heir's row still has its picture.
         assert!(
-            cell_bytes(&renderer, &device, &queue, SHARED_CELL) == painted,
+            cell_bytes(&renderer, device, queue, SHARED_CELL) == painted,
             "the dropped request was drawn anyway: it cleared the cell, so the body that \
              inherited that layer shows an empty well until its own geometry next changes"
         );
@@ -2230,17 +2213,18 @@ mod apply_tests {
     /// this test can ask the receiver what it was told.
     #[test]
     fn the_hidden_set_reaches_the_renderer_on_the_frame_it_is_published() {
-        let Some((device, queue)) = device_or_skip("shared frame hidden set") else {
+        let Some(gpu) = device_or_skip("shared frame hidden set") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
-        let mut renderer = renderer(&device, &queue);
+        let mut renderer = renderer(device, queue);
         let shared = SharedFrame::new();
 
         publish(&shared, NodeId(1), 2);
         publish(&shared, NodeId(2), 2);
         shared.set_hidden(&[NodeId(2)]);
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
 
         // Hidden is a draw-time skip, so the slots are all there...
         assert_eq!(renderer.stats().bricks, 4);
@@ -2251,7 +2235,7 @@ mod apply_tests {
 
         // Showing it again is the empty set, not the absence of a call.
         shared.set_hidden(&[]);
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
         assert!(
             renderer.hidden_bodies().is_empty(),
             "showing a body again never reached the renderer"
@@ -2268,24 +2252,25 @@ mod apply_tests {
     /// were deleted.
     #[test]
     fn the_opposite_polarity_set_reaches_the_renderer_on_the_frame_it_is_published() {
-        let Some((device, queue)) = device_or_skip("shared frame polarity set") else {
+        let Some(gpu) = device_or_skip("shared frame polarity set") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
-        let mut renderer = renderer(&device, &queue);
+        let mut renderer = renderer(device, queue);
         let shared = SharedFrame::new();
 
         publish(&shared, NodeId(1), 2);
         publish(&shared, NodeId(2), 2);
         shared.set_opposite_polarity(&[NodeId(2)]);
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
 
         assert_eq!(renderer.stats().bricks, 4, "polarity is not a slot count");
         assert_eq!(renderer.opposite_polarity_bodies(), &[NodeId(2)]);
 
         // Agreeing again is the empty set, not the absence of a call.
         shared.set_opposite_polarity(&[]);
-        shared.apply(&mut renderer, &device, &queue);
+        shared.apply(&mut renderer, device, queue);
         assert!(
             renderer.opposite_polarity_bodies().is_empty(),
             "the body agreeing again never reached the renderer"
