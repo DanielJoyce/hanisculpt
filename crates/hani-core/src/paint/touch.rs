@@ -3,9 +3,9 @@
 //! How a paint stroke touches the surface: all of what is under the brush,
 //! or only what a nearly dry brush or a sponge would catch.
 //!
-//! [`crate::brush::Brush::apply_paint`] writes a paint number into every
-//! voxel under the brush. That is a loaded brush, and it is the right tool
-//! for a base coat and for detail. A miniature painter has two more ways of
+//! A loaded brush lays its colour over every voxel under it
+//! ([`crate::paint::stroke`]), and it is the right tool for a base coat and
+//! for detail. A miniature painter has two more ways of
 //! putting a brush to a model, and both of them are about what the brush does
 //! NOT touch:
 //!
@@ -21,16 +21,6 @@
 //! voxel: does this brush catch here. That question is a [`Touch`], and
 //! `docs/STUDIO-PLAN.md` decision D4 is that it is asked by a gate on the
 //! brush and is not a tool of its own.
-//!
-//! # Why this suits a paint number so well
-//!
-//! A voxel holds one paint or another and nothing between
-//! ([`crate::paint`]). A soft fade is the one thing that cannot hold. A
-//! drybrush and a sponge are the opposite of a soft fade: every bristle mark
-//! and every speck is paint or no paint. So the two techniques that are
-//! hardest to fake in an RGB painting program, where they are textures
-//! stamped onto a picture, are here exactly what the storage is good at, and
-//! they are true to the shape under them because the shape is asked.
 //!
 //! # A gate has to give the same answer twice
 //!
@@ -81,8 +71,7 @@ use contracts::debug_ensures;
 
 use glam::{IVec3, Vec3};
 
-use crate::brick::NARROW_BAND;
-use crate::brush::{Brush, Flip, Stamp, Symmetry};
+use crate::brush::{Brush, Stamp};
 use crate::mask::PROTECTED;
 use crate::paint::ball::Rolled;
 use crate::pattern::Prepared;
@@ -130,16 +119,6 @@ pub fn raised(rolled: Rolled) -> f32 {
 pub fn shut(rolled: Rolled) -> f32 {
     1.0 - (-rolled.shut_mm / SPONGE_DEPTH_MM).exp()
 }
-
-/// A voxel at least this protected is left alone by a paint stamp, on
-/// upstream's own line: `brush.rs` has the same number, privately, and
-/// `a_gated_stamp_respects_the_mask_and_the_pattern_as_a_plain_one_does`
-/// holds this copy to it by comparing what the two stamps write.
-const PAINT_PROTECTED: u8 = PROTECTED / 2 + 1;
-
-/// A pattern weight below this stencils the paint out. Also upstream's line,
-/// held by the same test.
-const PAINT_STENCIL: f32 = 0.5;
 
 /// The least a drybrush has to be asked for before it leaves anything. With
 /// this above zero a flat, which is raised by nothing, can never be caught
@@ -274,11 +253,10 @@ pub enum Touch {
     Sponge(Sponge),
 }
 
-/// One stroke's worth of touch: the kind, and the things that are fixed from
-/// the press to the release.
+/// What one stroke fixes from the press to the release: its seed, where it
+/// began, and how much is left on a dry brush.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Coat {
-    pub touch: Touch,
     /// Fixed for a stroke, different between strokes. See the module
     /// documentation for why it is not per stamp.
     pub seed: u32,
@@ -289,150 +267,6 @@ pub struct Coat {
     /// How much paint is left on the brush, 1 down to 0. The caller runs it
     /// down along the stroke. A sponge does not read it.
     pub load: f32,
-}
-
-impl Coat {
-    /// A loaded brush, which reads none of the other fields.
-    pub const LOADED: Coat = Coat { touch: Touch::Loaded, seed: 0, origin: Vec3::ZERO, load: 1.0 };
-
-    /// Write `slot` into the voxels of one stamp that this touch catches.
-    ///
-    /// A loaded brush is [`Brush::apply_paint`] itself, not a copy of it, so
-    /// the plain path stays upstream's to the bit. A loaded brush does not
-    /// touch the scratch.
-    pub fn apply(
-        &self,
-        brush: &Brush,
-        volume: &mut Volume,
-        stamp: &Stamp,
-        slot: u8,
-        scratch: &mut TouchScratch,
-    ) {
-        self.apply_flipped(brush, volume, stamp, stamp, Flip::IDENTITY, slot, scratch);
-    }
-
-    /// One stamp and its mirrors.
-    ///
-    /// A mirrored twin asks the gate at the point its voxel is the mirror
-    /// image OF, so the speckle on one side of the plane is the reflection
-    /// of the speckle on the other, as the stamp's shape already is.
-    #[allow(clippy::too_many_arguments)]
-    pub fn apply_symmetric(
-        &self,
-        brush: &Brush,
-        volume: &mut Volume,
-        stamp: &Stamp,
-        slot: u8,
-        symmetry: Symmetry,
-        centre: Vec3,
-        scratch: &mut TouchScratch,
-    ) {
-        self.apply(brush, volume, stamp, slot, scratch);
-        if symmetry.is_off() {
-            return;
-        }
-        let mut twins = [*stamp; Symmetry::MAX_MIRRORS];
-        let mut flips = [Flip::IDENTITY; Symmetry::MAX_MIRRORS];
-        let count = symmetry.mirrors(stamp, centre, &mut twins);
-        let flipped = symmetry.flips(centre, &mut flips);
-        debug_assert_eq!(count, flipped, "a stamp has one twin a flip");
-        for (twin, flip) in twins[..count].iter().zip(&flips[..count]) {
-            self.apply_flipped(brush, volume, twin, stamp, *flip, slot, scratch);
-        }
-    }
-
-    /// `stamp` is where the paint goes. `source` and `flip` say which stamp
-    /// it is the mirror image of: the gate's pattern is laid out in the
-    /// source's frame and read through the flip.
-    #[allow(clippy::too_many_arguments)]
-    fn apply_flipped(
-        &self,
-        brush: &Brush,
-        volume: &mut Volume,
-        stamp: &Stamp,
-        source: &Stamp,
-        flip: Flip,
-        slot: u8,
-        scratch: &mut TouchScratch,
-    ) {
-        let gate = match self.touch {
-            Touch::Loaded => {
-                let mut unused = crate::brush::BrushScratch::default();
-                brush.apply_paint(volume, stamp, slot, &mut unused);
-                return;
-            }
-            Touch::Drybrush(dry) => Gate::Dry(dry),
-            Touch::Sponge(sponge) => Gate::Sponge(sponge),
-        };
-        if brush.radius <= 0.0 {
-            return;
-        }
-
-        let voxel_size = volume.voxel_size();
-        let extent = Vec3::splat(brush.radius);
-        let (lo, hi) = volume.voxel_bounds(stamp.centre - extent, stamp.centre + extent);
-        let ball = ball_for(voxel_size, brush.radius);
-        let reach = IVec3::splat(NARROW_BAND.ceil() as i32 + 3);
-        volume.snapshot(lo - reach, hi + reach, &mut scratch.region);
-        let region = &scratch.region;
-        let relief = volume.relief_near(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size);
-
-        let pattern = if brush.pattern.is_off() {
-            Prepared::OFF
-        } else {
-            brush.pattern.prepare(voxel_size, stamp.normal, stamp.tangent)
-        };
-        let frame = Frame::of(source, self.origin);
-        let centre = stamp.centre;
-        let radius_squared = brush.radius * brush.radius;
-        // Which way the brush is travelling over THIS stamp, for the lee
-        // side. A stroke that has not moved yet has no lee side.
-        let travel = stamp.tangent.normalize_or_zero();
-        let coat = *self;
-
-        volume.edit_colour(lo, hi, |voxel, position, held, protection| {
-            if (position - centre).length_squared() >= radius_squared {
-                return held;
-            }
-            if protection >= PAINT_PROTECTED {
-                return held;
-            }
-            if pattern.weight(position) < PAINT_STENCIL {
-                return held;
-            }
-
-            // One step down the gradient to the surface this voxel is
-            // paint for ([`surface::foot`]).
-            let foot = surface::foot(|at| region.get(at), voxel)
-                .unwrap_or(surface::Foot { at: voxel.as_vec3(), normal: Vec3::ZERO });
-            let normal = foot.normal;
-            let rolled = relief.rolled(foot.at * voxel_size, ball);
-            let up = raised(rolled);
-
-            // The gate's pattern is read where this point is the image of.
-            let world = position + (foot.at - voxel.as_vec3()) * voxel_size;
-            let in_source = flip.source_of(world);
-            let caught = match gate {
-                Gate::Dry(dry) => {
-                    let facing = 0.5 - 0.5 * normal.dot(travel);
-                    dry.catches(up, facing, frame.bristle(in_source, dry, coat.seed), coat.load)
-                }
-                Gate::Sponge(sponge) => sponge.catches(
-                    up,
-                    shut(rolled),
-                    normal.dot(sponge.light),
-                    Frame::speck(in_source, sponge, coat.seed),
-                ),
-            };
-            if caught { slot } else { held }
-        });
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Gate {
-    Dry(Drybrush),
-    Sponge(Sponge),
 }
 
 impl Drybrush {
@@ -907,7 +741,7 @@ impl Volume {
                                 let position = voxel.as_vec3() * voxel_size;
                                 let reach = if voxel.cmpge(lo).all()
                                     && voxel.cmple(hi).all()
-                                    && crate::colour::ColourField::paintable(sample(voxel))
+                                    && crate::paint::field::PaintField::paintable(sample(voxel))
                                 {
                                     let free =
                                         1.0 - f32::from(mask.at(voxel)) / f32::from(PROTECTED);
@@ -1041,7 +875,8 @@ const QUANTILES: [f32; 21] = [
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::brush::BrushDirection;
+    use crate::brick::NARROW_BAND;
+    use crate::brush::Symmetry;
 
     /// The share of value noise below each twentieth, measured.
     fn measured_quantiles() -> [f32; 21] {
@@ -1088,50 +923,6 @@ mod tests {
             (distance / VOXEL).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
         });
         volume
-    }
-
-    fn paint_brush(radius: f32) -> Brush {
-        Brush { kind: crate::brush::BrushKind::Paint, radius, ..Brush::default() }
-    }
-
-    /// Every paintable voxel within `radius` of `centre`, with its slot.
-    fn painted_near(volume: &Volume, centre: Vec3, radius: f32) -> Vec<(IVec3, Vec3, u8)> {
-        let (lo, hi) =
-            volume.voxel_bounds(centre - Vec3::splat(radius), centre + Vec3::splat(radius));
-        let mut out = Vec::new();
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    let voxel = IVec3::new(x, y, z);
-                    let position = voxel.as_vec3() * VOXEL;
-                    if (position - centre).length() >= radius {
-                        continue;
-                    }
-                    if !crate::colour::ColourField::paintable(volume.sample_voxel(voxel)) {
-                        continue;
-                    }
-                    out.push((voxel, position, volume.colour().at(voxel)));
-                }
-            }
-        }
-        out
-    }
-
-    /// The middle of the cube's top face, and the middle of the edge where
-    /// the +x and +y faces meet.
-    const ON_FLAT: Vec3 = Vec3::new(0.0, 0.0, HALF);
-    const ON_EDGE: Vec3 = Vec3::new(HALF, HALF, 0.0);
-
-    fn coat(touch: Touch) -> Coat {
-        Coat { touch, seed: 7, origin: Vec3::ZERO, load: 1.0 }
-    }
-
-    /// How far a point is from the nearest edge of the cube, in millimetres.
-    fn from_an_edge(position: Vec3) -> f32 {
-        let mut gaps = (Vec3::splat(HALF) - position.abs()).abs().to_array();
-        gaps.sort_by(f32::total_cmp);
-        // On an edge the two smallest gaps are both nothing.
-        gaps[1]
     }
 
     /// A drybrush shows the edge of a cube and not the middle of its face,
@@ -1239,14 +1030,10 @@ mod tests {
     fn the_preview_is_what_one_dab_lays() {
         use crate::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
         use crate::surface::fixtures as shapes;
-        // What the mesh shows of paint at each of the vertices surface nets
-        // made that a triangle of the mesh is drawn through (a brick also
-        // keeps the vertices of its border cells, which its neighbour draws
-        // with its own, in other bits), by the vertex's bits: not those
-        // `split_paint_boundaries`
-        // adds between two cells painted differently, which the preview has
-        // no vertex for (its triangles are the unsplit ones, in the same
-        // planes).
+        // What the mesh shows of paint at each of the vertices that a
+        // triangle of the mesh is drawn through (a brick also keeps the
+        // vertices of its border cells, which its neighbour draws with its
+        // own, in other bits), by the vertex's bits.
         let painted = |volume: &Volume| {
             let coords: Vec<_> = volume.brick_coords().collect();
             let mut meshes = vec![crate::BrickMesh::default(); coords.len()];
@@ -1255,10 +1042,8 @@ mod tests {
             for mesh in &meshes {
                 for &index in &mesh.indices {
                     let index = index as usize;
-                    if mesh.cells[index] == mesh.partners[index] {
-                        let (vertex, paint) = (mesh.vertices[index], mesh.paint[index]);
-                        out.insert(vertex.position.map(f32::to_bits), f32::from(paint[3]) / 255.0);
-                    }
+                    let (vertex, paint) = (mesh.vertices[index], mesh.paint[index]);
+                    out.insert(vertex.position.map(f32::to_bits), f32::from(paint[3]) / 255.0);
                 }
             }
             out
@@ -1513,272 +1298,6 @@ mod tests {
         assert_eq!(shut(at_lip), 0.0, "the lip is shut in: {at_lip:?}");
     }
 
-    /// A loaded coat is upstream's paint stamp and not a copy of it.
-    #[test]
-    fn a_loaded_coat_is_the_plain_paint_stamp() {
-        let brush = paint_brush(6.0);
-        let stamp = Stamp::new(ON_EDGE, Vec3::new(1.0, 1.0, 0.0).normalize(), BrushDirection::Add)
-            .with_tangent(Vec3::Z);
-        let mut plain = cube();
-        brush.apply_paint(&mut plain, &stamp, 3, &mut crate::brush::BrushScratch::new());
-        let mut loaded = cube();
-        Coat::LOADED.apply(&brush, &mut loaded, &stamp, 3, &mut TouchScratch::new());
-
-        let wanted = painted_near(&plain, ON_EDGE, 8.0);
-        assert!(wanted.iter().any(|(_, _, slot)| *slot == 3), "the plain stamp painted nothing");
-        assert_eq!(painted_near(&loaded, ON_EDGE, 8.0), wanted);
-    }
-
-    /// The gated stamp has its own copy of the three tests the plain one
-    /// makes: the disc, the mask and the pattern's stencil. A sponge at full
-    /// density catches everything, so what it writes has to be exactly what
-    /// the plain stamp writes, under a mask and through a pattern.
-    #[test]
-    fn a_gated_stamp_respects_the_mask_and_the_pattern_as_a_plain_one_does() {
-        let pattern = crate::pattern::Pattern {
-            kind: crate::pattern::PatternKind::Scales,
-            scale_mm: 3.0,
-            depth: 1.0,
-        };
-        let brush = Brush { pattern, ..paint_brush(7.0) };
-        let stamp = Stamp::new(ON_FLAT, Vec3::Z, BrushDirection::Add).with_tangent(Vec3::X);
-        let masked = || {
-            let mut volume = cube();
-            // A ramp of protection across the stamp, so the half line falls
-            // inside it.
-            volume.edit_mask(IVec3::splat(-40), IVec3::splat(40), |_, position, _| {
-                ((position.x + 7.0) / 14.0 * 255.0).clamp(0.0, 255.0) as u8
-            });
-            volume
-        };
-        let mut plain = masked();
-        brush.apply_paint(&mut plain, &stamp, 2, &mut crate::brush::BrushScratch::new());
-        let mut gated = masked();
-        let everything =
-            Touch::Sponge(Sponge { density: 1.0, grain_mm: 1.0, edges: 0.0, ..Sponge::PLAIN });
-        coat(everything).apply(&brush, &mut gated, &stamp, 2, &mut TouchScratch::new());
-
-        let wanted = painted_near(&plain, ON_FLAT, 9.0);
-        let on = wanted.iter().filter(|(_, _, slot)| *slot == 2).count();
-        // The fixture has to exercise all three: some painted, and some left
-        // out by the mask and by the pattern, inside the disc.
-        assert!(on > 200, "the plain stamp painted only {on} voxels");
-        assert!(
-            wanted
-                .iter()
-                .any(|(_, at, slot)| *slot == 0 && at.x < -1.0 && (*at - ON_FLAT).length() < 5.0),
-            "the pattern stencilled nothing out of the unprotected half"
-        );
-        assert!(
-            wanted.iter().all(|(_, at, slot)| *slot == 0 || at.x < 0.5),
-            "the mask protected nothing"
-        );
-        assert_eq!(painted_near(&gated, ON_FLAT, 9.0), wanted);
-    }
-
-    /// A drybrush paints what stands up and nothing else: over an edge it
-    /// leaves a line of paint along the edge and the two faces clean.
-    #[test]
-    fn a_drybrush_paints_the_edge_and_leaves_the_faces_clean() {
-        let brush = paint_brush(8.0);
-        let stamp = Stamp::new(ON_EDGE, Vec3::new(1.0, 1.0, 0.0).normalize(), BrushDirection::Add);
-        let dry = Touch::Drybrush(Drybrush { catch: 0.7, streak: 0.0, bristle_mm: 0.4 });
-        let mut volume = cube();
-        coat(dry).apply(&brush, &mut volume, &stamp, 4, &mut TouchScratch::new());
-
-        // A face is clean further from the edge than the brush's ball
-        // reaches round it: half the brush.
-        let ball = ball_for(VOXEL, brush.radius);
-        let voxels = painted_near(&volume, ON_EDGE, 7.5);
-        let on_edge: Vec<_> =
-            voxels.iter().filter(|(_, at, _)| from_an_edge(*at) <= VOXEL * 0.75).collect();
-        let on_face: Vec<_> =
-            voxels.iter().filter(|(_, at, _)| from_an_edge(*at) >= ball).collect();
-        assert!(
-            on_edge.len() > 25 && on_face.len() > 300,
-            "the fixture has {} voxels on the edge and {} on the faces",
-            on_edge.len(),
-            on_face.len()
-        );
-        let caught = on_edge.iter().filter(|(_, _, slot)| *slot == 4).count();
-        assert!(
-            caught * 10 > on_edge.len() * 8,
-            "only {caught} of the {} voxels on the edge were caught",
-            on_edge.len()
-        );
-        let stray = on_face.iter().filter(|(_, _, slot)| *slot != 0).count();
-        assert_eq!(stray, 0, "{stray} voxels of the flat faces took a drybrush");
-
-        // The control for "leaves the faces clean": a loaded brush does not.
-        let mut loaded = cube();
-        Coat::LOADED.apply(&brush, &mut loaded, &stamp, 4, &mut TouchScratch::new());
-        let filled = painted_near(&loaded, ON_EDGE, 7.5)
-            .iter()
-            .filter(|(_, at, slot)| from_an_edge(*at) >= ball && *slot == 4)
-            .count();
-        assert_eq!(filled, on_face.len(), "the loaded control did not paint the faces");
-    }
-
-    /// An edge catches more on the side the brush comes at. The edge between
-    /// the +x and +y faces, brushed toward -x, takes more paint on its +x
-    /// side; brushed toward -y, more on its +y side.
-    #[test]
-    fn a_drybrush_catches_more_on_the_side_it_comes_at() {
-        let brush = paint_brush(8.0);
-        let normal = Vec3::new(1.0, 1.0, 0.0).normalize();
-        // Asked for enough that a side facing away falls short and a side
-        // facing in does not. A sharp edge is proud of the brush's ball by
-        // two fifths of its radius, the most a right angle stands, and the
-        // faces fall away from it across the ball: a light catch takes the
-        // edge's own band, and the side facing away less of it.
-        // A light catch: the whole band round a sharp edge is convex at the
-        // ball's size (round two), and what decides is the facing.
-        let dry = Touch::Drybrush(Drybrush { catch: 0.2, streak: 0.0, bristle_mm: 0.4 });
-        let sides = |travel: Vec3| {
-            let stamp = Stamp::new(ON_EDGE, normal, BrushDirection::Add).with_tangent(travel);
-            let mut volume = cube();
-            coat(dry).apply(&brush, &mut volume, &stamp, 4, &mut TouchScratch::new());
-            let caught: Vec<_> = painted_near(&volume, ON_EDGE, 7.5)
-                .into_iter()
-                .filter(|(_, _, slot)| *slot == 4)
-                .collect();
-            // Which side of the edge's own diagonal a voxel is on.
-            let on_x = caught.iter().filter(|(_, at, _)| at.x > at.y).count();
-            let on_y = caught.iter().filter(|(_, at, _)| at.y > at.x).count();
-            (on_x, on_y)
-        };
-        let (x_side, y_side) = sides(-Vec3::X);
-        assert!(
-            x_side > 20 && x_side > y_side * 2,
-            "brushed toward -x the edge took {x_side} on its x side and {y_side} on its y side"
-        );
-        let (x_side, y_side) = sides(-Vec3::Y);
-        assert!(
-            y_side > 20 && y_side > x_side * 2,
-            "brushed toward -y the edge took {x_side} on its x side and {y_side} on its y side"
-        );
-        // And with no direction of travel it has no preference.
-        let (x_side, y_side) = sides(Vec3::ZERO);
-        assert_eq!(x_side, y_side, "a brush that has not moved favoured a side");
-    }
-
-    /// What counts as raised is the brush's size to say. A cube whose edges
-    /// are rounded to 3 mm (six voxels; at four, 2 mm, the lattice of a
-    /// ball of a millimetre read the round a fifth of a millimetre proud of
-    /// it): a small drybrush, whose ball is rounder than
-    /// nothing there, leaves the rounded edge clean; a large one, whose
-    /// ball is far rounder than the edge, catches it. On a sharp edge both
-    /// catch.
-    #[test]
-    fn the_brush_size_decides_what_is_raised() {
-        let rounded = || {
-            let mut volume = Volume::new(VOXEL);
-            let reach = Vec3::splat(HALF + NARROW_BAND * VOXEL * 2.0);
-            volume.edit_box(-reach, reach, move |position, _| {
-                let round = 3.0;
-                let outside = position.abs() - Vec3::splat(HALF - round);
-                let distance =
-                    outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0) - round;
-                (distance / VOXEL).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
-            });
-            volume
-        };
-        let normal = Vec3::new(1.0, 1.0, 0.0).normalize();
-        let on_round = Vec3::new(HALF - 3.0, HALF - 3.0, 0.0) + normal * 3.0;
-        let dry = Touch::Drybrush(Drybrush { catch: 0.7, streak: 0.0, bristle_mm: 0.4 });
-        let caught = |volume: &mut Volume, at: Vec3, radius: f32| {
-            let stamp = Stamp::new(at, normal, BrushDirection::Add);
-            coat(dry).apply(&paint_brush(radius), volume, &stamp, 4, &mut TouchScratch::new());
-            painted_near(volume, at, 1.5).iter().filter(|v| v.2 == 4).count()
-        };
-        let small = caught(&mut rounded(), on_round, 2.0);
-        let large = caught(&mut rounded(), on_round, 10.0);
-        assert_eq!(small, 0, "a small drybrush caught {small} of a rounded edge");
-        assert!(large > 20, "a large drybrush caught only {large} of a rounded edge");
-        assert!(caught(&mut cube(), ON_EDGE, 2.0) > 10, "a small drybrush missed a sharp edge");
-        assert!(caught(&mut cube(), ON_EDGE, 10.0) > 10, "a large drybrush missed a sharp edge");
-    }
-
-    /// The brush runs out. Less load never catches a voxel that more load
-    /// missed, and none catches nothing.
-    #[test]
-    fn a_drybrush_runs_out() {
-        let brush = paint_brush(8.0);
-        let stamp = Stamp::new(ON_EDGE, Vec3::new(1.0, 1.0, 0.0).normalize(), BrushDirection::Add);
-        let dry = Touch::Drybrush(Drybrush { catch: 0.6, streak: 0.6, bristle_mm: 0.5 });
-        let with_load = |load: f32| {
-            let mut volume = cube();
-            Coat { load, ..coat(dry) }.apply(
-                &brush,
-                &mut volume,
-                &stamp,
-                4,
-                &mut TouchScratch::new(),
-            );
-            painted_near(&volume, ON_EDGE, 7.5)
-        };
-        let (full, half, none) = (with_load(1.0), with_load(0.6), with_load(0.0));
-        let count = |voxels: &[(IVec3, Vec3, u8)]| voxels.iter().filter(|v| v.2 == 4).count();
-        assert!(count(&full) > 100, "a full brush caught only {}", count(&full));
-        assert!(
-            count(&half) > 10 && count(&half) * 10 < count(&full) * 9,
-            "a brush at 0.6 caught {} against {} when full",
-            count(&half),
-            count(&full)
-        );
-        assert_eq!(count(&none), 0, "an empty brush left paint");
-        for (less, more) in half.iter().zip(&full) {
-            assert!(
-                less.2 == 0 || more.2 == 4,
-                "{} was caught by less load and not by more",
-                less.0
-            );
-        }
-    }
-
-    /// Streaks: with `streak` up, the paint along an edge is broken into
-    /// runs, and the runs lie along the stroke.
-    #[test]
-    fn a_streaky_drybrush_breaks_the_line_into_runs_along_the_stroke() {
-        let brush = paint_brush(10.0);
-        let normal = Vec3::new(1.0, 1.0, 0.0).normalize();
-        // Along the edge, so facing plays no part: the edge's normal is
-        // square to the travel.
-        let stamp = Stamp::new(ON_EDGE, normal, BrushDirection::Add).with_tangent(Vec3::Z);
-        let along_the_edge = |streak: f32| {
-            let dry = Touch::Drybrush(Drybrush { catch: 0.6, streak, bristle_mm: 0.5 });
-            let mut volume = cube();
-            coat(dry).apply(&brush, &mut volume, &stamp, 4, &mut TouchScratch::new());
-            // The voxels of the edge itself, in order along it.
-            (-16..=16).map(|z| volume.colour().at(IVec3::new(24, 24, z)) == 4).collect::<Vec<_>>()
-        };
-        let solid = along_the_edge(0.0);
-        assert!(solid.iter().all(|on| *on), "with no streak the edge is not painted end to end");
-
-        // Brushed ALONG the edge, a bristle either rides the edge or does
-        // not: the line is nearly all on or nearly all off, in long runs.
-        let streaked = along_the_edge(1.0);
-        let changes = streaked.windows(2).filter(|pair| pair[0] != pair[1]).count();
-        assert!(
-            changes <= 4,
-            "brushed along the edge the line changed {changes} times in 33 voxels"
-        );
-
-        // Brushed ACROSS it, each bristle crosses the edge once, so the line
-        // is cut into as many pieces as there are bristles.
-        let across = Stamp::new(ON_EDGE, normal, BrushDirection::Add)
-            .with_tangent(Vec3::new(1.0, -1.0, 0.0).normalize());
-        let dry = Touch::Drybrush(Drybrush { catch: 0.6, streak: 1.0, bristle_mm: 0.5 });
-        let mut volume = cube();
-        coat(dry).apply(&brush, &mut volume, &across, 4, &mut TouchScratch::new());
-        let crossed: Vec<bool> =
-            (-16..=16).map(|z| volume.colour().at(IVec3::new(24, 24, z)) == 4).collect();
-        let on = crossed.iter().filter(|on| **on).count();
-        let cuts = crossed.windows(2).filter(|pair| pair[0] != pair[1]).count();
-        assert!(on > 6 && on < 30, "brushed across, {on} of 33 edge voxels took paint");
-        assert!(cuts >= 5, "brushed across the edge the line was cut only {cuts} times");
-    }
-
     /// More of anything a painter would call more never loses a point.
     #[test]
     fn a_drybrush_never_loses_a_point_by_being_given_more() {
@@ -1814,61 +1333,6 @@ mod tests {
         }
     }
 
-    /// A sponge's density is the share of a flat it covers, more density
-    /// only adds, and the speckle is one speckle all the way through the
-    /// band.
-    #[test]
-    fn a_sponge_covers_its_density_of_a_flat_and_the_same_specks_through_the_band() {
-        let brush = paint_brush(10.0);
-        let stamp = Stamp::new(ON_FLAT, Vec3::Z, BrushDirection::Add);
-        let sponged = |density: f32| {
-            let sponge =
-                Touch::Sponge(Sponge { density, grain_mm: 1.0, edges: 0.0, ..Sponge::PLAIN });
-            let mut volume = cube();
-            coat(sponge).apply(&brush, &mut volume, &stamp, 5, &mut TouchScratch::new());
-            volume
-        };
-        // The layer of voxels on the surface itself, well inside the disc.
-        let share = |volume: &Volume| {
-            let layer: Vec<_> = painted_near(volume, ON_FLAT, 9.0)
-                .into_iter()
-                .filter(|(voxel, _, _)| voxel.z == 24)
-                .collect();
-            assert!(layer.len() > 900, "the layer is only {} voxels", layer.len());
-            layer.iter().filter(|v| v.2 == 5).count() as f32 / layer.len() as f32
-        };
-        let (light, heavy) = (sponged(0.3), sponged(0.6));
-        let (light_share, heavy_share) = (share(&light), share(&heavy));
-        assert!(
-            (light_share - 0.3).abs() < 0.08,
-            "a sponge of density 0.3 covered {light_share} of a flat"
-        );
-        assert!(
-            (heavy_share - 0.6).abs() < 0.08,
-            "a sponge of density 0.6 covered {heavy_share} of a flat"
-        );
-        for (less, more) in
-            painted_near(&light, ON_FLAT, 9.0).iter().zip(painted_near(&heavy, ON_FLAT, 9.0))
-        {
-            assert!(less.2 == 0 || more.2 == 5, "{} lost its speck to more density", less.0);
-        }
-
-        // Through the band: every voxel above and below a surface voxel has
-        // what the surface voxel has.
-        let mut columns = 0;
-        for (voxel, _, slot) in painted_near(&light, ON_FLAT, 8.0) {
-            if voxel.z != 24 {
-                continue;
-            }
-            columns += 1;
-            for depth in [-2, -1, 1, 2] {
-                let other = light.colour().at(voxel + IVec3::new(0, 0, depth));
-                assert_eq!(other, slot, "the speck at {voxel} is not the speck {depth} from it");
-            }
-        }
-        assert!(columns > 700, "only {columns} columns were compared");
-    }
-
     /// Either texture can be turned off entirely: a smooth sponge lays its
     /// share of a coat whatever the speck, and a drybrush with no streaks
     /// lays the same whatever bristle a point is under.
@@ -1891,184 +1355,6 @@ mod tests {
         }
     }
 
-    /// A sponge leaves more on edges when asked to, and at full bias an edge
-    /// is covered whatever the density.
-    #[test]
-    fn a_sponge_can_favour_the_edges() {
-        let brush = paint_brush(8.0);
-        let stamp = Stamp::new(ON_EDGE, Vec3::new(1.0, 1.0, 0.0).normalize(), BrushDirection::Add);
-        let on_the_edge = |edges: f32| {
-            let sponge =
-                Touch::Sponge(Sponge { density: 0.1, grain_mm: 1.0, edges, ..Sponge::PLAIN });
-            let mut volume = cube();
-            coat(sponge).apply(&brush, &mut volume, &stamp, 5, &mut TouchScratch::new());
-            let line: Vec<bool> =
-                (-12..=12).map(|z| volume.colour().at(IVec3::new(24, 24, z)) == 5).collect();
-            line.iter().filter(|on| **on).count() as f32 / line.len() as f32
-        };
-        let (plain, biased) = (on_the_edge(0.0), on_the_edge(1.0));
-        assert!(plain < 0.4, "with no bias a thin sponge covered {plain} of the edge");
-        assert!(biased > 0.8, "at full bias a thin sponge covered only {biased} of the edge");
-    }
-
-    /// Two stamps of one stroke give a voxel the same answer, so going over a
-    /// place twice within a stroke adds nothing. A second stroke, with its
-    /// own seed, does add.
-    #[test]
-    fn stamps_of_one_stroke_agree_and_a_second_stroke_adds() {
-        let brush = paint_brush(8.0);
-        let first = Stamp::new(ON_FLAT, Vec3::Z, BrushDirection::Add).with_tangent(Vec3::X);
-        // A quarter of a radius on, as a stroke spaces them, and the stroke
-        // has turned a little.
-        let second = Stamp::new(ON_FLAT + Vec3::new(2.0, 0.0, 0.0), Vec3::Z, BrushDirection::Add)
-            .with_tangent(Vec3::new(1.0, 0.3, 0.0).normalize());
-        let sponge = coat(Touch::Sponge(Sponge {
-            density: 0.3,
-            grain_mm: 1.0,
-            edges: 0.5,
-            ..Sponge::PLAIN
-        }));
-        let under_the_first = |volume: &Volume| painted_near(volume, ON_FLAT, 7.9);
-
-        let mut once = cube();
-        sponge.apply(&brush, &mut once, &first, 5, &mut TouchScratch::new());
-        let mut twice = cube();
-        sponge.apply(&brush, &mut twice, &first, 5, &mut TouchScratch::new());
-        sponge.apply(&brush, &mut twice, &second, 5, &mut TouchScratch::new());
-        assert_eq!(
-            under_the_first(&twice),
-            under_the_first(&once),
-            "a second stamp of the same stroke changed what the first had decided"
-        );
-
-        let mut again = cube();
-        sponge.apply(&brush, &mut again, &first, 5, &mut TouchScratch::new());
-        Coat { seed: 8, ..sponge }.apply(&brush, &mut again, &second, 5, &mut TouchScratch::new());
-        let count = |voxels: Vec<(IVec3, Vec3, u8)>| voxels.iter().filter(|v| v.2 == 5).count();
-        let (one, two) = (count(under_the_first(&once)), count(under_the_first(&again)));
-        assert!(two > one + one / 4, "a second stroke added only {} to {one}", two - one);
-    }
-
-    /// A mirrored sponge is the mirror image, speck for speck.
-    #[test]
-    fn a_mirrored_stamp_leaves_the_mirror_image() {
-        let brush = paint_brush(6.0);
-        let at = Vec3::new(5.0, 2.0, HALF);
-        let stamp = Stamp::new(at, Vec3::Z, BrushDirection::Add).with_tangent(Vec3::X);
-        let sponge = coat(Touch::Sponge(Sponge {
-            density: 0.4,
-            grain_mm: 1.0,
-            edges: 0.0,
-            ..Sponge::PLAIN
-        }));
-        let mut volume = cube();
-        sponge.apply_symmetric(
-            &brush,
-            &mut volume,
-            &stamp,
-            5,
-            Symmetry::X,
-            Vec3::ZERO,
-            &mut TouchScratch::new(),
-        );
-        let here = painted_near(&volume, at, 5.5);
-        let on = here.iter().filter(|v| v.2 == 5).count();
-        assert!(on > 100 && on < here.len() - 100, "the fixture is all or nothing: {on}");
-        for (voxel, _, slot) in &here {
-            let twin = IVec3::new(-voxel.x, voxel.y, voxel.z);
-            assert_eq!(volume.colour().at(twin), *slot, "{voxel} and {twin} are not twins");
-        }
-
-        // The control: the same sponge put down at the twin's place as a
-        // stamp of its own is NOT the mirror image, so the agreement above
-        // was the flip's doing and not the noise happening to be symmetric.
-        let mut unflipped = cube();
-        let twin_stamp = Stamp::new(at * Vec3::new(-1.0, 1.0, 1.0), Vec3::Z, BrushDirection::Add)
-            .with_tangent(-Vec3::X);
-        sponge.apply(&brush, &mut unflipped, &stamp, 5, &mut TouchScratch::new());
-        sponge.apply(&brush, &mut unflipped, &twin_stamp, 5, &mut TouchScratch::new());
-        let differing = here
-            .iter()
-            .filter(|(voxel, _, slot)| {
-                unflipped.colour().at(IVec3::new(-voxel.x, voxel.y, voxel.z)) != *slot
-            })
-            .count();
-        assert!(differing > 100, "the control is symmetric by accident: {differing} differ");
-    }
-
-    /// A mirrored drybrush lays its bristles as the mirror image too. The
-    /// sponge above cannot show this, because a sponge has no direction: the
-    /// bristle lines are laid out along the stroke, and the twin's have to
-    /// be laid out along the SOURCE stroke and read through the flip.
-    #[test]
-    fn a_mirrored_drybrush_streaks_the_mirror_image() {
-        let brush = paint_brush(9.0);
-        // The edge between the +x and +z faces, and its twin between -x and
-        // +z. Brushed across, with full streak, so the line is cut by the
-        // bristles and where it is cut is the thing compared.
-        let at = Vec3::new(HALF, 0.0, HALF);
-        let normal = Vec3::new(1.0, 0.0, 1.0).normalize();
-        let travel = Vec3::new(1.0, 0.3, -1.0).normalize();
-        let stamp = Stamp::new(at, normal, BrushDirection::Add).with_tangent(travel);
-        let dry = coat(Touch::Drybrush(Drybrush { catch: 0.45, streak: 1.0, bristle_mm: 0.5 }));
-        let mut volume = cube();
-        dry.apply_symmetric(
-            &brush,
-            &mut volume,
-            &stamp,
-            4,
-            Symmetry::X,
-            Vec3::ZERO,
-            &mut TouchScratch::new(),
-        );
-        let line = |x: i32| -> Vec<bool> {
-            (-14..=14).map(|y| volume.colour().at(IVec3::new(x, y, 24)) == 4).collect()
-        };
-        let (here, there) = (line(24), line(-24));
-        let on = here.iter().filter(|on| **on).count();
-        let cuts = here.windows(2).filter(|pair| pair[0] != pair[1]).count();
-        assert!(on > 4 && on < 26 && cuts >= 4, "the line is not streaked: {on} on, {cuts} cuts");
-        assert_eq!(there, here, "the twin's streaks are not the mirror image");
-    }
-
-    /// Erasing goes through the same gate: a sponge with slot 0 chips paint
-    /// off, and leaves the field alone like every paint stamp.
-    #[test]
-    fn a_sponge_can_chip_paint_off_and_never_moves_the_field() {
-        let brush = paint_brush(8.0);
-        let stamp = Stamp::new(ON_FLAT, Vec3::Z, BrushDirection::Add);
-        let untouched = cube();
-        let mut volume = cube();
-        Coat::LOADED.apply(&brush, &mut volume, &stamp, 6, &mut TouchScratch::new());
-        let before = painted_near(&volume, ON_FLAT, 7.5);
-        let sponge = coat(Touch::Sponge(Sponge {
-            density: 0.3,
-            grain_mm: 1.0,
-            edges: 0.0,
-            ..Sponge::PLAIN
-        }));
-        sponge.apply(
-            &brush,
-            &mut volume,
-            &stamp,
-            crate::colour::UNPAINTED,
-            &mut TouchScratch::new(),
-        );
-        let after = painted_near(&volume, ON_FLAT, 7.5);
-        let chipped = after.iter().filter(|v| v.2 == 0).count();
-        assert!(before.iter().all(|v| v.2 == 6), "the base coat is not whole");
-        assert!(
-            chipped * 10 > after.len() && chipped * 2 < after.len(),
-            "{chipped} of {} voxels were chipped",
-            after.len()
-        );
-        crate::testing::assert_same_field(
-            &volume,
-            &untouched,
-            "a gated paint stamp moved the field",
-        );
-    }
-
     #[test]
     fn the_evening_table_is_the_noises_own_distribution() {
         let measured = measured_quantiles();
@@ -2085,7 +1371,7 @@ mod tests {
 #[cfg(test)]
 mod timing {
     use super::*;
-    use crate::brush::BrushDirection;
+    use crate::brick::NARROW_BAND;
 
     /// The catch preview's walk as it was before issue 240 (every voxel of
     /// the half layer, a step of its value down the unit gradient), for
@@ -2173,50 +1459,6 @@ mod timing {
                  (least of 15)"
                 );
             }
-        }
-    }
-
-    #[test]
-    #[ignore = "a measurement, not a claim: run by hand, in release"]
-    fn what_a_gated_stamp_costs() {
-        for (voxel, radius, flat) in
-            [(0.25_f32, 3.0_f32, false), (0.25, 10.0, false), (0.1, 5.0, false), (0.25, 10.0, true)]
-        {
-            let mut volume = Volume::new(voxel);
-            if flat {
-                // A face lying exactly on a lattice plane: the worst case,
-                // where every voxel answers for a point in eight cells.
-                let reach = Vec3::splat(30.0 + NARROW_BAND * voxel * 2.0);
-                volume.edit_box(-reach, reach, move |position, _| {
-                    let outside = position.abs() - Vec3::splat(30.0);
-                    let distance =
-                        outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0);
-                    (distance / voxel).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
-                });
-            } else {
-                volume.seed_sphere(Vec3::ZERO, 30.0);
-            }
-            let brush = Brush { kind: crate::brush::BrushKind::Paint, radius, ..Brush::default() };
-            let stamp = Stamp::new(Vec3::new(0.0, 0.0, 30.0), Vec3::Z, BrushDirection::Add)
-                .with_tangent(Vec3::X);
-            let mut region = TouchScratch::new();
-            let mut time = |coat: Coat| {
-                let rounds = 20;
-                let started = web_time::Instant::now();
-                for round in 0..rounds {
-                    coat.apply(&brush, &mut volume, &stamp, 1 + (round % 2) as u8, &mut region);
-                }
-                started.elapsed().as_secs_f64() * 1000.0 / f64::from(rounds)
-            };
-            let base = Coat { seed: 1, origin: Vec3::ZERO, load: 1.0, touch: Touch::Loaded };
-            let loaded = time(base);
-            let dry = time(Coat { touch: Touch::Drybrush(Drybrush::default()), ..base });
-            let sponge = time(Coat { touch: Touch::Sponge(Sponge::default()), ..base });
-            eprintln!(
-                "flat {flat}, voxel {voxel} mm, radius {radius} mm ({} voxels): loaded {loaded:.2} ms, \
-                 drybrush {dry:.2} ms, sponge {sponge:.2} ms",
-                radius / voxel
-            );
         }
     }
 

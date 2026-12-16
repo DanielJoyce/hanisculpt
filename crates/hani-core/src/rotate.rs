@@ -110,7 +110,6 @@ impl Volume {
         // protection over empty space is real, and a mask brick with no brick
         // under it would be left behind by a walk of `brick_coords`.
         *rotated.mask_mut() = self.mask().rotated(rotation);
-        *rotated.colour_mut() = self.colour().rotated(rotation);
         rotated.carry_layers_from(self, |paint| paint.rotated(rotation));
         rotated.mark_everything_dirty();
         rotated
@@ -122,6 +121,7 @@ mod tests {
     use super::*;
     use crate::brick::INSIDE;
     use crate::orientation::Facing;
+    use crate::paint::field::tone;
     use glam::{IVec3, Vec3};
 
     fn sphere(voxel_size: f32) -> Volume {
@@ -152,21 +152,22 @@ mod tests {
             .collect()
     }
 
-    /// Paint the whole shell in alternating slots by cell parity, so every
-    /// colour brick under the surface is dense and carries detail a transform
-    /// could scramble.
+    /// Paint the whole shell in two paints alternating by cell parity, so
+    /// every paint brick under the surface is dense and carries detail a
+    /// transform could scramble.
     fn paint(volume: &mut Volume) {
         let reach = IVec3::splat(60);
-        volume
-            .edit_colour(-reach, reach, |cell, _, _, _| 1 + ((cell.x + cell.y + cell.z) & 1) as u8);
-        assert!(!volume.colour().is_empty(), "the fixture painted nothing");
+        volume.edit_paint(-reach, reach, |cell, _, _, _| {
+            tone(1 + ((cell.x + cell.y + cell.z) & 1) as u8)
+        });
+        assert!(!volume.paint().is_empty(), "the fixture painted nothing");
     }
 
-    /// Every stored slot, in the order [`field`] uses, so the two can be
+    /// Every voxel's paint, in the order [`field`] uses, so the two can be
     /// compared side by side. **Not `field`'s twin by accident**: a rotation
     /// that carried the distances and dropped the colour passed every test in
     /// this module until this existed.
-    fn colour(volume: &Volume) -> Vec<(BrickCoord, Vec<u8>)> {
+    fn colour(volume: &Volume) -> Vec<(BrickCoord, Vec<crate::paint::field::Rgba>)> {
         let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
         coords.sort_unstable();
         coords
@@ -177,7 +178,7 @@ mod tests {
                 for z in 0..BRICK_DIM as i32 {
                     for y in 0..BRICK_DIM as i32 {
                         for x in 0..BRICK_DIM as i32 {
-                            slots.push(volume.colour().at(origin + IVec3::new(x, y, z)));
+                            slots.push(volume.paint().at(origin + IVec3::new(x, y, z)));
                         }
                     }
                 }
@@ -232,25 +233,21 @@ mod tests {
 
     #[test]
     fn a_turn_carries_the_paint_to_the_same_world_voxel() {
-        use crate::colour::UNPAINTED;
+        use crate::paint::field::BARE;
 
         let mut volume = sphere(0.5);
         let rotation = AxisRotation::taking(Facing::Up, Facing::Front);
         let on_the_body = IVec3::new(3, 40, 7);
         assert!(
-            crate::colour::ColourField::paintable(volume.sample_voxel(on_the_body)),
+            crate::paint::field::PaintField::paintable(volume.sample_voxel(on_the_body)),
             "the fixture cell must be on the shell"
         );
-        volume.colour_mut().write(on_the_body, 3);
+        volume.paint_mut().write(on_the_body, tone(3));
 
         let turned = volume.rotated(rotation);
 
-        assert_eq!(turned.colour().at(rotation.apply_voxel(on_the_body)), 3);
-        assert_eq!(
-            turned.colour().at(on_the_body),
-            UNPAINTED,
-            "the paint did not turn with the body"
-        );
+        assert_eq!(turned.paint().at(rotation.apply_voxel(on_the_body)), tone(3));
+        assert_eq!(turned.paint().at(on_the_body), BARE, "the paint did not turn with the body");
     }
 
     #[test]

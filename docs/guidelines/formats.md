@@ -15,7 +15,7 @@ paths:
 - **What is saved is everything a stroke can change:** the field, the mask, the paint layers with their flags, and the state the application asks to be kept. A new per-voxel channel or per-body value is saved, loaded, carried through transforms, merge, split and undo, and exported or said not to be, in the same pull request.
 - **An imported file is hostile.** `tests/hostile_meshes.rs` feeds broken and enormous input to every reader (`readers()` there): a new reader joins that list. A reader returns a typed refusal; it does not panic and does not allocate what a header claims before checking it.
 - **Exports are held by golden files:** `tests/export_files.rs` against `tests/fixtures/export-cube.*`. An export that changes by a byte says why in the pull request.
-- **Print's filament slots are live** (`printed_slots` for 3MF, the application's `palette.rs` and `filaments.conf`), though the painted slot channel is not (issue 190).
+- **Print's filament slots are live** (`printed_slots` for 3MF, the application's `palette.rs` and `filaments.conf`), though a sculpt stores no slot: they are the nearest filament to its colour (issue 190).
 - **A document is written whole and renamed into place.** Autosave too (`app/autosave.rs`).
 - **The engine reads and writes bytes** (`impl Read`, `impl Write`); the file pickers, the browser's storage and the paths are the application's (`files.rs`, `web.rs`, `app/document_io.rs`).
 - **Where it lives:** `io/` in the engine: `io/project.rs`, `io/import/`, `io/export/`, and `io/voxelise.rs`, which turns a mesh that was read into a field.

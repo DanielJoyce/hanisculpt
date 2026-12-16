@@ -49,7 +49,6 @@
 use glam::{IVec3, Vec3};
 
 use crate::brick::{INSIDE, NARROW_BAND, OUTSIDE};
-use crate::colour::ColourField;
 use crate::mask::PROTECTED;
 use crate::pyramid::{FormPyramid, MAX_LEVELS};
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
@@ -204,18 +203,6 @@ impl Volume {
 
         // Paint goes with the surface: every voxel that can now be painted
         // takes the paint of the voxel it was pulled back to.
-        *out.colour_mut() = ColourField::default();
-        if !self.colour().is_empty() {
-            let colour = self.colour();
-            out.edit_colour(lo, hi, |_, position, _, protection| {
-                let free = 1.0 - f32::from(protection) / f32::from(PROTECTED);
-                match pull_back(position, free) {
-                    Some(from) => colour.at((from / voxel_size).round().as_ivec3()),
-                    None => 0,
-                }
-            });
-        }
-        // And the paint proper, the same way.
         // Every layer of it. See `paint/layers.rs`.
         let sources = self.layer_fields();
         out.take_empty_layers_of(self);
@@ -603,48 +590,8 @@ mod tests {
         }
     }
 
-    /// Paint goes out with the surface it is on.
-    #[test]
-    fn a_bulk_carries_the_paint_with_the_surface() {
-        let mut ball = rippled_ball();
-        ball.edit_colour(
-            IVec3::splat(0),
-            IVec3::splat(128),
-            |_, at, _, _| {
-                if at.z > CENTRE.z { 3 } else { 0 }
-            },
-        );
-        let pyramid = FormPyramid::build(&ball, LEVEL + 1);
-        let bulked = ball.bulked(&pyramid, LEVEL, 5.0).expect("a bulk");
-        let slot_on = |volume: &Volume, direction: Vec3| {
-            let on_surface = CENTRE + direction.normalize() * radius_along(volume, direction);
-            volume.colour().at(on_surface.round().as_ivec3())
-        };
-        for (direction, slot) in [
-            (Vec3::new(1.0, 0.0, 0.5), 3),
-            (Vec3::new(0.0, 1.0, 1.0), 3),
-            (Vec3::new(-1.0, 0.3, 0.2), 3),
-            (Vec3::Z, 3),
-            (Vec3::new(1.0, 0.0, -0.5), 0),
-            (Vec3::new(0.0, -1.0, -0.2), 0),
-            (-Vec3::Z, 0),
-        ] {
-            assert_eq!(slot_on(&ball, direction), slot, "the fixture, along {direction}");
-            assert_eq!(slot_on(&bulked, direction), slot, "after the bulk, along {direction}");
-        }
-        // The new surface is five voxels out, past the old band: paint that
-        // stayed where it was would not be on it at all.
-        assert!(radius_along(&bulked, Vec3::Z) > RADIUS + 4.0);
-
-        // An unpainted body stays one, with nothing allocated for it.
-        let plain = rippled_ball();
-        let bulked = plain.bulked(&FormPyramid::build(&plain, LEVEL + 1), LEVEL, 5.0).unwrap();
-        assert!(bulked.colour().is_empty(), "bulking an unpainted body painted it");
-        assert!(bulked.paint().is_empty(), "bulking an unpainted body gave it paint");
-    }
-
-    /// And the paint proper ([`crate::paint::field`]) goes out with it the
-    /// same way: a colour and its coverage, at the surface five voxels on.
+    /// Paint goes out with the surface it is on, a colour and its coverage,
+    /// at the surface five voxels on; and an unpainted body stays one.
     #[test]
     fn a_bulk_carries_the_rgba_paint_with_the_surface() {
         const RED: [u8; 4] = [200, 30, 20, 255];
@@ -718,6 +665,11 @@ mod tests {
             }
         }
         assert!(compared > 5_000, "only {compared} painted voxels were under the mask");
+
+        // An unpainted body stays one, with nothing allocated for it.
+        let plain = rippled_ball();
+        let bulked = plain.bulked(&FormPyramid::build(&plain, LEVEL + 1), LEVEL, 5.0).unwrap();
+        assert!(bulked.paint().is_empty(), "bulking an unpainted body gave it paint");
     }
 
     /// What is refused, and that nothing asked for is nothing done.

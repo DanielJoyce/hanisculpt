@@ -677,7 +677,7 @@ impl PaintStroke {
                 let mut thinned = pattern.weight(position);
                 if let Some((ball, relief)) = &relief {
                     // One step down the gradient to the surface this voxel
-                    // is paint for, as a gated slot stamp takes it.
+                    // is paint for.
                     let foot = surface::foot(|at| region.get(at), voxel)
                         .unwrap_or(surface::Foot { at: voxel.as_vec3(), normal: Vec3::ZERO });
                     let normal = foot.normal;
@@ -1710,6 +1710,167 @@ mod tests {
             small_flat > 30.0 && large_flat > 100.0,
             "the flats took {small_flat} and {large_flat}"
         );
+    }
+
+    /// The edge of the cube, voxel by voxel along z, as whether each took
+    /// at least half a coat.
+    fn along_the_edge(volume: &Volume, reach: i32) -> Vec<bool> {
+        (-reach..=reach).map(|z| volume.paint().at(IVec3::new(24, 24, z))[3] >= 128).collect()
+    }
+
+    /// Streaks: with `streak` up, the paint along an edge is broken into
+    /// runs, and the runs lie along the stroke. Ported from the slot
+    /// brush's test of it (issue 190). Read over the middle half of a wide
+    /// brush, where its falloff leaves more than half a coat: the slot
+    /// brush had no falloff.
+    #[test]
+    fn a_streaky_drybrush_breaks_the_line_into_runs_along_the_stroke() {
+        let brush = Brush { falloff: FalloffCurve::Wide, ..brush(16.0) };
+        let red = pigment(RED, 1.0);
+        let normal = Vec3::new(1.0, 1.0, 0.0).normalize();
+        // Along the edge, so facing plays no part: the edge's normal is
+        // square to the travel.
+        let along = on(ON_EDGE, normal).with_tangent(Vec3::Z);
+        let laid_along = |streak: f32| {
+            let dry = Drybrush { catch: 0.6, streak, bristle_mm: 0.5 };
+            let mut volume = cube();
+            dab(&mut volume, &brush, &along, &lay(red, Catch::Raised(dry)));
+            along_the_edge(&volume, 16)
+        };
+        let solid = laid_along(0.0);
+        assert!(solid.iter().all(|on| *on), "with no streak the edge is not painted end to end");
+
+        // Brushed ALONG the edge, a bristle either rides the edge or does
+        // not: the line is nearly all on or nearly all off, in long runs.
+        let streaked = laid_along(1.0);
+        assert!(streaked.contains(&true), "brushed along the edge, a streak laid nothing");
+        let changes = streaked.windows(2).filter(|pair| pair[0] != pair[1]).count();
+        assert!(changes <= 4, "brushed along the edge the line changed {changes} times in 33");
+
+        // Brushed ACROSS it, each bristle crosses the edge once, so the line
+        // is cut into as many pieces as there are bristles.
+        let across = on(ON_EDGE, normal).with_tangent(Vec3::new(1.0, -1.0, 0.0).normalize());
+        let dry = Drybrush { catch: 0.6, streak: 1.0, bristle_mm: 0.5 };
+        let mut volume = cube();
+        dab(&mut volume, &brush, &across, &lay(red, Catch::Raised(dry)));
+        let crossed = along_the_edge(&volume, 16);
+        let laid = crossed.iter().filter(|on| **on).count();
+        let cuts = crossed.windows(2).filter(|pair| pair[0] != pair[1]).count();
+        assert!(laid > 6 && laid < 30, "brushed across, {laid} of 33 edge voxels took paint");
+        assert!(cuts >= 5, "brushed across the edge the line was cut only {cuts} times");
+    }
+
+    /// The brush runs out: less load never lays more on a voxel than more
+    /// load, and none lays nothing. Ported from the slot brush's test of it
+    /// (issue 190); `a_drybrush_catches_edges_and_a_sponge_lays_specks`
+    /// holds only that less lays less in all.
+    #[test]
+    fn a_drybrush_runs_out_voxel_by_voxel() {
+        let brush = brush(8.0);
+        let red = pigment(RED, 1.0);
+        let stamp = on(ON_EDGE, Vec3::new(1.0, 1.0, 0.0).normalize());
+        let dry = Drybrush { catch: 0.6, streak: 0.6, bristle_mm: 0.5 };
+        let with_load = |load: f32| {
+            let mut volume = cube();
+            dab(&mut volume, &brush, &stamp, &Lay { load, ..lay(red, Catch::Raised(dry)) });
+            near(&volume, ON_EDGE, 7.5)
+        };
+        let (full, part, none) = (with_load(1.0), with_load(0.6), with_load(0.0));
+        let covered = |voxels: &[(IVec3, Vec3, Rgba)]| voxels.iter().filter(|v| v.2[3] > 0).count();
+        assert!(covered(&full) > 100, "a full brush covered only {}", covered(&full));
+        assert!(
+            covered(&part) > 10 && covered(&part) * 10 < covered(&full) * 9,
+            "a brush at 0.6 covered {} against {} when full",
+            covered(&part),
+            covered(&full)
+        );
+        assert_eq!(covered(&none), 0, "an empty brush left paint");
+        for (less, more) in part.iter().zip(&full) {
+            assert_eq!(less.0, more.0);
+            assert!(less.2[3] <= more.2[3], "{} took more from less load", less.0);
+        }
+    }
+
+    /// What is raised is the brush's own ball's to say: a small drybrush
+    /// leaves an edge rounded to 3 mm clean, a large one catches it, and on
+    /// a sharp edge both catch. Ported from the slot brush's test of it
+    /// (issue 190).
+    #[test]
+    fn the_brush_size_decides_what_is_raised() {
+        let rounded = || {
+            let mut volume = Volume::new(VOXEL);
+            let reach = Vec3::splat(HALF + NARROW_BAND * VOXEL * 2.0);
+            volume.edit_box(-reach, reach, move |position, _| {
+                let round = 3.0;
+                let outside = position.abs() - Vec3::splat(HALF - round);
+                let distance =
+                    outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0) - round;
+                (distance / VOXEL).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
+            });
+            volume
+        };
+        let normal = Vec3::new(1.0, 1.0, 0.0).normalize();
+        let on_round = Vec3::new(HALF - 3.0, HALF - 3.0, 0.0) + normal * 3.0;
+        let dry = Drybrush { catch: 0.7, streak: 0.0, bristle_mm: 0.4 };
+        let red = pigment(RED, 1.0);
+        let caught = |mut volume: Volume, at: Vec3, radius: f32| {
+            dab(&mut volume, &brush(radius), &on(at, normal), &lay(red, Catch::Raised(dry)));
+            near(&volume, at, 1.5).iter().filter(|v| v.2[3] >= 128).count()
+        };
+        let small = caught(rounded(), on_round, 2.0);
+        let large = caught(rounded(), on_round, 10.0);
+        assert_eq!(small, 0, "a small drybrush caught {small} of a rounded edge");
+        assert!(large > 20, "a large drybrush caught only {large} of a rounded edge");
+        assert!(caught(cube(), ON_EDGE, 2.0) > 10, "a small drybrush missed a sharp edge");
+        assert!(caught(cube(), ON_EDGE, 10.0) > 10, "a large drybrush missed a sharp edge");
+    }
+
+    /// A sponge leaves more on edges when asked to, and at full bias an edge
+    /// is covered whatever the density. Ported from the slot brush's test
+    /// of it (issue 190), and read over the middle half of a wide brush,
+    /// as the streaks are.
+    #[test]
+    fn a_sponge_can_favour_the_edges() {
+        let brush = Brush { falloff: FalloffCurve::Wide, ..brush(12.0) };
+        let red = pigment(RED, 1.0);
+        let stamp = on(ON_EDGE, Vec3::new(1.0, 1.0, 0.0).normalize());
+        let on_the_edge = |edges: f32| {
+            let sponge = Sponge { density: 0.1, grain_mm: 1.0, edges, ..Sponge::PLAIN };
+            let mut volume = cube();
+            dab(&mut volume, &brush, &stamp, &lay(red, Catch::Specks(sponge)));
+            let line = along_the_edge(&volume, 12);
+            line.iter().filter(|on| **on).count() as f32 / line.len() as f32
+        };
+        let (plain, biased) = (on_the_edge(0.0), on_the_edge(1.0));
+        assert!(plain < 0.4, "with no bias a thin sponge covered {plain} of the edge");
+        assert!(biased > 0.8, "at full bias a thin sponge covered only {biased} of the edge");
+    }
+
+    /// An eraser goes through the same gate: a sponge of it chips a coat in
+    /// specks, and leaves the field alone like every paint stamp. Ported
+    /// from the slot brush's test of it (issue 190), over a coat poured
+    /// whole and read over the middle half of a wide brush.
+    #[test]
+    fn a_sponge_can_chip_paint_off_and_never_moves_the_field() {
+        let brush = Brush { falloff: FalloffCurve::Wide, ..brush(8.0) };
+        let stamp = on(ON_FLAT, Vec3::Z);
+        let untouched = cube();
+        let mut volume = cube();
+        let [r, g, b] = RED;
+        volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, _, _, _| [r, g, b, 255]);
+        let before = near(&volume, ON_FLAT, 4.0);
+        assert!(before.iter().all(|v| v.2[3] == 255), "the base coat is not whole");
+        let sponge = Sponge { density: 0.3, grain_mm: 1.0, edges: 0.0, ..Sponge::PLAIN };
+        let eraser = Pigment { colour: RED, opacity: 1.0, mode: Mode::Erase };
+        dab(&mut volume, &brush, &stamp, &lay(eraser, Catch::Specks(sponge)));
+        let after = near(&volume, ON_FLAT, 4.0);
+        let chipped = after.iter().filter(|v| v.2[3] < 128).count();
+        assert!(
+            chipped * 10 > after.len() && chipped * 2 < after.len(),
+            "{chipped} of {} voxels were chipped",
+            after.len()
+        );
+        crate::testing::assert_same_field(&volume, &untouched, "a paint stamp moved the field");
     }
 }
 

@@ -2062,12 +2062,12 @@ pub enum Message {
     /// setting of the application, like the export detail.
     TextureSizeChanged(u32),
     /// Draw paint as its own colour with no light on it, or lit like the
-    /// clay. View state: a wash is shading, and a painter has to be able to
-    /// see it without the viewport's light on top.
+    /// clay. View state: a painter has to be able to see the colour laid
+    /// without the viewport's light on top.
     FlatPaintToggled,
-    /// Draw painted slots in their filament colours, or as bare clay.
+    /// Draw paint, or bare clay.
     ///
-    /// View state on the mask toggle's terms: it changes no slot, dirties no
+    /// View state on the mask toggle's terms: it changes no paint, dirties no
     /// brick and does not dirty the document. See
     /// [`hani_gpu::Uniforms::paint_shown`].
     ShowPaintToggled,

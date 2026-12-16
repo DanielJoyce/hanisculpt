@@ -2,17 +2,15 @@
 
 //! The filament slots, and what is loaded in them.
 //!
-//! A sculpt stores a **slot number**, never a colour: slot 3 means "print this
-//! with whatever is in tool head 3". Which filament that actually is belongs to
-//! the machine, not to the model, so this lives in a config file beside
-//! `printer.conf` rather than inside a `.hani` document. Opening someone
-//! else's sculpt therefore shows it in *your* filament, which is the correct
-//! answer -- the assignment travelled, the pigment did not.
+//! A sculpt stores colour, never a slot: which filament prints it is worked
+//! out when it is exported for print, by the filament nearest the colour
+//! painted on each body (`hani_core::paint::bake`). Which filament is in
+//! which tool head belongs to the machine, not to the model, so this lives in
+//! a config file beside `printer.conf` rather than inside a `.hani` document.
 //!
-//! SindriCAD reached the same conclusion from the other end and wrote it down
-//! in `nearestPaletteSlot`: "The palette is the U1's filament list -- four
-//! physical slots -- not a display palette, so a slot means 'print this in
-//! filament N'."
+//! SindriCAD wrote the same down in `nearestPaletteSlot`: "The palette is the
+//! U1's filament list -- four physical slots -- not a display palette, so a
+//! slot means 'print this in filament N'."
 //!
 //! # The file
 //!
@@ -194,20 +192,6 @@ pub(crate) fn normalise_colour(text: &str) -> Option<String> {
 }
 
 impl Palette {
-    /// The slots as the sculpt shader wants them: linear RGB by slot number.
-    ///
-    /// Index 0 is unpainted and never read. Every slot this machine does not
-    /// have -- past the end of the list, or past what the shader can hold --
-    /// is left at [`hani_gpu::UNKNOWN_FILAMENT`], so a sculpt painted for a
-    /// machine with more heads shows where rather than showing clay.
-    pub fn shader_palette(&self) -> [[f32; 4]; hani_gpu::PALETTE_SLOTS] {
-        let mut palette = [hani_gpu::UNKNOWN_FILAMENT; hani_gpu::PALETTE_SLOTS];
-        for (index, slot) in self.slots.iter().enumerate().take(hani_gpu::PALETTE_SLOTS - 1) {
-            palette[index + 1] = slot.swatch().into_linear();
-        }
-        palette
-    }
-
     /// The palette kept in `places`, or the defaults when there is no file.
     pub fn load(places: &crate::paths::Places) -> Self {
         Self::load_from(places.config_file(FILE).as_deref())
@@ -391,29 +375,6 @@ mod tests {
     /// A field of a fixture, which is clean as written.
     fn text(written: &str) -> SlotText {
         SlotText::clean(written).expect("a fixture's field is clean")
-    }
-
-    #[test]
-    fn the_shader_palette_is_linear_by_slot_number_and_unknown_past_the_end() {
-        let mut palette = Palette::default();
-        palette.slots[0].colour = "#FF0000".to_string();
-        let shader = palette.shader_palette();
-        assert_eq!(shader[0], hani_gpu::UNKNOWN_FILAMENT, "slot 0 is unpainted, never a colour");
-        assert_eq!(shader[1], [1.0, 0.0, 0.0, 1.0], "slot 1 should be the first filament");
-        // Linear, not sRGB: mid grey encodes as #808080 and lands near 0.216.
-        palette.slots[1].colour = "#808080".to_string();
-        let grey = palette.shader_palette()[2][0];
-        assert!(
-            (grey - 0.216).abs() < 0.01,
-            "slot colours must reach the shader linear, got {grey}"
-        );
-        // Past the machine's slots is the unknown-filament colour, not clay.
-        assert_eq!(shader[palette.slots.len() + 1], hani_gpu::UNKNOWN_FILAMENT);
-        // And a palette longer than the shader can hold does not panic.
-        while palette.slots.len() < hani_gpu::PALETTE_SLOTS + 4 {
-            palette.slots.push(palette.slots[0].clone());
-        }
-        let _ = palette.shader_palette();
     }
 
     #[test]
