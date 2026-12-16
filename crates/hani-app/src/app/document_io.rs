@@ -12,8 +12,16 @@ impl Hani {
     /// Extracted from the old `ResetSphere` arm so the menu and the panel button
     /// share one path rather than drifting.
     pub(super) fn reset_sculpt(&mut self) {
+        self.reset_sculpt_to(MODEL_RADIUS_MM);
+    }
+
+    /// [`Self::reset_sculpt`], to a sphere `radius_mm` from its middle to its
+    /// surface. The tests start from a smaller one where the size of the
+    /// ball is not what they test (`with_ball` in `app/test_support.rs`,
+    /// issue 195).
+    pub(super) fn reset_sculpt_to(&mut self, radius_mm: f32) {
         let mut volume = Volume::new(self.doc.voxel_size());
-        volume.seed_sphere(Vec3::ZERO, MODEL_RADIUS_MM);
+        volume.seed_sphere(Vec3::ZERO, radius_mm);
         volume.mark_everything_dirty();
         self.doc = Document::from_volume(volume);
         self.document_replaced();
@@ -21,7 +29,7 @@ impl Hani {
         // it would let undo splice pieces of the discarded model into this one.
         self.history.clear();
         self.history_stats = self.history.stats();
-        self.camera = self.framed(Vec3::ZERO, MODEL_RADIUS_MM);
+        self.camera = self.framed(Vec3::ZERO, radius_mm);
         // `framing` leaves the default lattice behind, and the floor is a
         // number of voxels, so it has to be told the real one.
         self.refresh_camera_lattice();

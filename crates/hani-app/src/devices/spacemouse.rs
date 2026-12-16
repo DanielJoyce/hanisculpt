@@ -1920,8 +1920,14 @@ mod uinput_tests {
 
     /// The scanner rescans every two seconds and udev takes a moment to apply
     /// permissions to a freshly created node.
-    fn wait_for(mut predicate: impl FnMut() -> bool) -> bool {
-        for _ in 0..120 {
+    fn wait_for(predicate: impl FnMut() -> bool) -> bool {
+        polled(120, predicate)
+    }
+
+    /// Poll until `predicate` holds, up to `times` polls a tenth of a second
+    /// apart.
+    fn polled(times: u32, mut predicate: impl FnMut() -> bool) -> bool {
+        for _ in 0..times {
             if predicate() {
                 return true;
             }
@@ -1972,19 +1978,24 @@ mod uinput_tests {
         let _decoy =
             build("HaniSculpt test mouse", &[RelativeAxisCode::REL_X, RelativeAxisCode::REL_Y], 3);
 
+        // Asked first, and not after twelve seconds of waiting for a scanner
+        // that could never have seen the device (issue 195). Three seconds
+        // for udev to give the new node its permissions.
+        if !polled(30, || can_read_own_node(&mut device)) {
+            eprintln!(
+                "skipping: the virtual puck was created but its /dev/input node cannot be opened by \
+                 this process, so nothing could have seen it. That needs udev and \
+                 membership of the input group, which a CI container has not got."
+            );
+            return;
+        }
+
         let mut puck = SpaceMouse::start();
 
-        if !wait_for(|| puck.devices().iter().any(|d| d.name == "HaniSculpt test puck")) {
-            if !can_read_own_node(&mut device) {
-                eprintln!(
-                    "skipping: the virtual puck was created but its /dev/input node cannot be opened by \
-                     this process, so nothing could have seen it. That needs udev and \
-                     membership of the input group, which a CI container has not got."
-                );
-                return;
-            }
-            panic!("the scanner never picked up the virtual puck");
-        }
+        assert!(
+            wait_for(|| puck.devices().iter().any(|d| d.name == "HaniSculpt test puck")),
+            "the scanner never picked up the virtual puck"
+        );
         assert!(
             !puck.devices().iter().any(|d| d.name == "HaniSculpt test mouse"),
             "a two axis mouse was mistaken for a 6DOF puck"
