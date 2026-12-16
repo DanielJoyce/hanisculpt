@@ -1290,7 +1290,7 @@ mod export_tests {
         let path = directory.join("painted.3mf");
         let mut app = app();
         app.palette.slots[0].colour = "#123456".to_string();
-        app.palette.slots[1].material = "PETG".to_string();
+        app.palette.slots[1].material = crate::palette::SlotText::clean("PETG").unwrap();
 
         app.export(ExportFormat::ThreeMf, &path);
         let written =

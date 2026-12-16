@@ -30,6 +30,8 @@
 
 use hani_core::export::threemf::{Filaments, MAX_SLOTS};
 
+pub(crate) use field::SlotText;
+
 /// The file the palette lives in.
 const FILE: &str = "filaments.conf";
 
@@ -37,12 +39,26 @@ const FILE: &str = "filaments.conf";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Slot {
     /// What to call it in the panel. Free text -- a filament's name is whatever
-    /// the user calls it, or whatever the printer reports.
-    pub name: String,
+    /// the user calls it, or whatever the printer reports -- but only text its
+    /// line in the file gives back unchanged: see [`SlotText`].
+    pub name: SlotText,
     /// `#RRGGBB`, upper case.
     pub colour: String,
-    /// `PLA`, `PETG`, `ABS`, or whatever the printer says.
-    pub material: String,
+    /// `PLA`, `PETG`, `ABS`, or whatever the printer says, as a [`SlotText`].
+    pub material: SlotText,
+}
+
+impl Slot {
+    /// The slot a file or a printer names past the ones there are: `Slot N`,
+    /// white, PLA. The gap up to it is filled with these rather than with
+    /// empty rows.
+    fn numbered(position: usize) -> Self {
+        Self {
+            name: SlotText::numbered(position),
+            colour: "#FFFFFF".to_string(),
+            material: SlotText::pla(),
+        }
+    }
 }
 
 /// The filament slots this machine has.
@@ -65,42 +81,95 @@ impl Default for Palette {
             .iter()
             .enumerate()
             .map(|(index, colour)| Slot {
-                name: format!("Slot {}", index + 1),
+                name: SlotText::numbered(index + 1),
                 colour: normalise_colour(colour).unwrap_or_else(|| colour.to_ascii_uppercase()),
                 material: filaments
                     .materials
                     .get(index)
-                    .cloned()
-                    .unwrap_or_else(|| "PLA".to_string()),
+                    .and_then(|material| SlotText::clean(material))
+                    .unwrap_or_else(SlotText::pla),
             })
             .collect();
         Self { slots }
     }
 }
 
-/// A field as it can safely be written to the config file and read back.
-///
-/// **The config format is one line per slot, comma separated**, so a value
-/// containing a comma, an `=`, a `#` or a newline does not survive the round
-/// trip -- and these values are not this application's text. They come off the
-/// printer: a vendor of `"Polymaker, Inc."` makes a name whose comma silently
-/// becomes a field boundary, so on the next launch the colour is read as the
-/// material and the user's synced colour is gone. A newline is worse: it ends
-/// the line and whatever follows is parsed as another `slotN = ...` entry.
-///
-/// Separators become spaces rather than being dropped, so a name stays legible
-/// rather than turning into a run-on word.
-fn clean_field(text: &str) -> String {
-    let cleaned: String = text
-        .chars()
-        .map(|character| match character {
-            ',' | '=' | '#' => ' ',
-            control if control.is_control() => ' ',
-            other => other,
-        })
-        .collect();
-    // Collapse the runs those substitutions can leave behind.
-    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+/// A slot's name or material, in a module of its own so that nothing in
+/// this file either can make one but by [`SlotText::clean`] (issue 429).
+mod field {
+    use contracts::debug_ensures;
+
+    /// A slot's name or material: text that its line of `filaments.conf`
+    /// gives back unchanged, and nothing else.
+    ///
+    /// **The file is one line per slot, comma separated** (`slotN = name,
+    /// colour, material`), so a field holding a comma, or a line break,
+    /// does not survive the round trip. These are not only this
+    /// application's text: a printer's vendor of `"Polymaker, Inc."` made a
+    /// name whose comma became a field boundary, and a name typed in the
+    /// FILAMENTS panel as `Bone, white` did the same, so at the next start
+    /// the colour was read as the material and the colour fell to its
+    /// default (issue 429). A line break is worse: it ends the line, and
+    /// what follows is read as another `slotN = ...` line.
+    ///
+    /// What the reader gives meaning to, and so what a field cannot hold:
+    /// a comma (between fields), a line break or any other control
+    /// character (between lines), white space at either end (trimmed off
+    /// the line and off each field) and no text at all (an empty field
+    /// leaves the slot at its default). An `=` and a `#` mean something
+    /// only before a line's first `=` or at its start, where a field never
+    /// is, but they are what a key and a comment are made of and a field
+    /// does not carry them either.
+    ///
+    /// A type and not a rule each caller remembers: every door into a slot
+    /// (a field typed in the panel, the file read at startup, a printer's
+    /// reply) goes through [`SlotText::clean`], so there is no door that
+    /// keeps the raw text.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(crate) struct SlotText(String);
+
+    impl SlotText {
+        /// `text` as a field can hold it, or `None` when nothing is left.
+        ///
+        /// Each separator becomes a space rather than being dropped, so
+        /// `Bone, white` is `Bone white` and not a run-on word, and the runs
+        /// of spaces that leaves are one.
+        #[debug_ensures(
+            ret.as_ref().is_none_or(|field| cleaned(field.as_str()) == field.as_str()),
+            "a clean field is its own cleaned form"
+        )]
+        pub(crate) fn clean(text: &str) -> Option<Self> {
+            let cleaned = cleaned(text);
+            (!cleaned.is_empty()).then_some(Self(cleaned))
+        }
+
+        /// `Slot N`, a slot's name until it is given one.
+        pub(crate) fn numbered(position: usize) -> Self {
+            Self(format!("Slot {position}"))
+        }
+
+        /// `PLA`, a slot's material until it is given one.
+        pub(crate) fn pla() -> Self {
+            Self("PLA".to_string())
+        }
+
+        pub(crate) fn as_str(&self) -> &str {
+            &self.0
+        }
+    }
+
+    /// The rule of [`SlotText::clean`], which may leave nothing.
+    fn cleaned(text: &str) -> String {
+        let spaced: String = text
+            .chars()
+            .map(|character| match character {
+                ',' | '=' | '#' => ' ',
+                control if control.is_control() => ' ',
+                other => other,
+            })
+            .collect();
+        spaced.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
 }
 
 /// `#RRGGBB` in upper case, or `None` if it is not a colour.
@@ -123,9 +192,9 @@ pub(crate) fn normalise_colour(text: &str) -> Option<String> {
 }
 
 impl Palette {
-    /// The palette on this machine, or the defaults when there is no file.
-    pub fn load() -> Self {
-        Self::load_from(crate::paths::config_file(FILE).as_deref())
+    /// The palette kept in `places`, or the defaults when there is no file.
+    pub fn load(places: &crate::paths::Places) -> Self {
+        Self::load_from(places.config_file(FILE).as_deref())
     }
 
     /// Split out so the tests can point it at a temp file, the way
@@ -158,12 +227,7 @@ impl Palette {
             // A file may name a slot past the four defaults; grow to reach it,
             // filling the gap with defaults rather than with empty rows.
             while palette.slots.len() <= index {
-                let position = palette.slots.len() + 1;
-                palette.slots.push(Slot {
-                    name: format!("Slot {position}"),
-                    colour: "#FFFFFF".to_string(),
-                    material: "PLA".to_string(),
-                });
+                palette.slots.push(Slot::numbered(palette.slots.len() + 1));
             }
             palette.slots[index].apply_line(value);
         }
@@ -180,27 +244,23 @@ impl Palette {
             text.push_str(&format!(
                 "slot{} = {}, {}, {}\n",
                 index + 1,
-                slot.name,
+                slot.name.as_str(),
                 slot.colour,
-                slot.material
+                slot.material.as_str()
             ));
         }
         text
     }
 
-    /// Write the palette to this machine's config file.
+    /// Write the palette to the config file in `places`.
     ///
-    /// **Inert under `cfg(test)`, deliberately**, the way the update journal's
-    /// `record` is: an application test that sends `PaletteSynced` reaches
-    /// this through the real `update`, and on 2026-09-05 one did and replaced
-    /// the U1's synced `filaments.conf` on the developer's machine with the
-    /// test's fixture. A test wanting the file goes through
-    /// [`Palette::to_config`] and a path of its own.
-    pub fn save(&self) -> Result<(), String> {
-        if cfg!(test) {
-            return Ok(());
-        }
-        let Some(path) = crate::paths::config_file(FILE) else {
+    /// The places are the application's, and a test's application has a
+    /// folder of its own (issue 194), so a test that keeps the slots, or
+    /// sends `PaletteSynced`, writes there and can read it back. On
+    /// 2026-09-05 one wrote over the developer's own `filaments.conf`, when
+    /// this asked for the user's folder by name.
+    pub fn save(&self, places: &crate::paths::Places) -> Result<(), String> {
+        let Some(path) = places.config_file(FILE) else {
             return Err("no config directory to write to".to_string());
         };
         if let Some(parent) = path.parent() {
@@ -218,7 +278,7 @@ impl Palette {
     pub fn as_filaments(&self) -> Filaments {
         Filaments {
             colours: self.slots.iter().map(|slot| slot.colour.clone()).collect(),
-            materials: self.slots.iter().map(|slot| slot.material.clone()).collect(),
+            materials: self.slots.iter().map(|slot| slot.material.as_str().to_string()).collect(),
             base: 1,
         }
     }
@@ -248,22 +308,15 @@ impl Palette {
                 continue;
             }
             while self.slots.len() <= index {
-                let position = self.slots.len() + 1;
-                self.slots.push(Slot {
-                    name: format!("Slot {position}"),
-                    colour: "#FFFFFF".to_string(),
-                    material: "PLA".to_string(),
-                });
+                self.slots.push(Slot::numbered(self.slots.len() + 1));
             }
             let slot = &mut self.slots[index];
             // Each field only when the machine actually named it, which is the
             // same rule `apply_line` applies to a hand-edited file.
-            let name = clean_field(&filament.label(index + 1));
-            if !name.is_empty() {
+            if let Some(name) = SlotText::clean(&filament.label(index + 1)) {
                 slot.name = name;
             }
-            let material = clean_field(&filament.material);
-            if !material.is_empty() {
+            if let Some(material) = SlotText::clean(&filament.material) {
                 slot.material = material;
             }
             if let Some(colour) = normalise_colour(&filament.colour) {
@@ -283,15 +336,13 @@ impl Slot {
     /// rendering bug.
     fn apply_line(&mut self, value: &str) {
         let mut fields = value.split(',').map(str::trim);
-        if let Some(name) = fields.next().map(clean_field).filter(|name| !name.is_empty()) {
+        if let Some(name) = fields.next().and_then(SlotText::clean) {
             self.name = name;
         }
         if let Some(colour) = fields.next().and_then(normalise_colour) {
             self.colour = colour;
         }
-        if let Some(material) =
-            fields.next().map(clean_field).filter(|material| !material.is_empty())
-        {
+        if let Some(material) = fields.next().and_then(SlotText::clean) {
             self.material = material;
         }
     }
@@ -303,8 +354,14 @@ impl Slot {
     /// failure here means a bug elsewhere and should be visible without taking
     /// the window down.
     pub fn swatch(&self) -> iced::Color {
-        parse_rgb(&self.colour).unwrap_or(iced::Color::from_rgb(0.5, 0.5, 0.5))
+        swatch_of(&self.colour)
     }
+}
+
+/// `#RRGGBB` as a swatch's colour, mid grey when it is not one: the rule
+/// [`Slot::swatch`] gives, for a colour that is typed and not yet kept.
+pub fn swatch_of(colour: &str) -> iced::Color {
+    parse_rgb(colour).unwrap_or(iced::Color::from_rgb(0.5, 0.5, 0.5))
 }
 
 /// `#RRGGBB` to a colour, for the panel.
@@ -321,6 +378,11 @@ fn parse_rgb(text: &str) -> Option<iced::Color> {
 mod tests {
     use super::*;
 
+    /// A field of a fixture, which is clean as written.
+    fn text(written: &str) -> SlotText {
+        SlotText::clean(written).expect("a fixture's field is clean")
+    }
+
     #[test]
     fn the_default_palette_is_the_writers_own_slots() {
         let palette = Palette::default();
@@ -331,7 +393,7 @@ mod tests {
             filaments.colours,
             "the palette invented its own colours instead of taking the writer's"
         );
-        assert_eq!(palette.slots[0].name, "Slot 1");
+        assert_eq!(palette.slots[0].name.as_str(), "Slot 1");
     }
 
     #[test]
@@ -342,12 +404,12 @@ slot1 = Bone White, #E8E8E8, PLA
 slot2 = Black, #202020, PETG
 ",
         );
-        assert_eq!(palette.slots[0].name, "Bone White");
+        assert_eq!(palette.slots[0].name.as_str(), "Bone White");
         assert_eq!(palette.slots[0].colour, "#E8E8E8");
-        assert_eq!(palette.slots[1].material, "PETG");
+        assert_eq!(palette.slots[1].material.as_str(), "PETG");
         // Untouched slots keep their defaults rather than vanishing.
         assert_eq!(palette.slots.len(), 4);
-        assert_eq!(palette.slots[3].name, "Slot 4");
+        assert_eq!(palette.slots[3].name.as_str(), "Slot 4");
     }
 
     #[test]
@@ -368,7 +430,7 @@ slot2 = , #112233,
 ",
         );
         // The name landed even though the colour did not.
-        assert_eq!(palette.slots[0].name, "Named");
+        assert_eq!(palette.slots[0].name.as_str(), "Named");
         assert_eq!(palette.slots[0].colour, before.slots[0].colour);
         // An empty name is ignored; the colour after it still lands.
         assert_eq!(palette.slots[1].name, before.slots[1].name);
@@ -387,8 +449,8 @@ nonsense
 slot3 = Green, #00B050, PLA
 ",
         );
-        assert_eq!(palette.slots[0].name, "Bone White");
-        assert_eq!(palette.slots[2].name, "Green");
+        assert_eq!(palette.slots[0].name.as_str(), "Bone White");
+        assert_eq!(palette.slots[2].name.as_str(), "Green");
     }
 
     #[test]
@@ -399,16 +461,16 @@ slot3 = Green, #00B050, PLA
         assert_eq!(palette.slots.len(), 4, "a slot past the ceiling was kept");
         let palette = Palette::parse("slot16 = Just Fits, #FFFFFF, PLA\n");
         assert_eq!(palette.slots.len(), 16);
-        assert_eq!(palette.slots[15].name, "Just Fits");
+        assert_eq!(palette.slots[15].name.as_str(), "Just Fits");
         // The gap between the defaults and slot 16 is filled, not left empty.
-        assert_eq!(palette.slots[9].name, "Slot 10");
+        assert_eq!(palette.slots[9].name.as_str(), "Slot 10");
     }
 
     #[test]
     fn a_palette_round_trips_through_the_file_text() {
         let mut palette = Palette::default();
-        palette.slots[0].name = "Bone White".to_string();
-        palette.slots[2].material = "PETG".to_string();
+        palette.slots[0].name = text("Bone White");
+        palette.slots[2].material = text("PETG");
         assert_eq!(Palette::parse(&palette.to_config()), palette);
     }
 
@@ -425,7 +487,7 @@ slot3 = Green, #00B050, PLA
     fn an_empty_tool_head_does_not_wipe_a_slot_the_user_named() {
         use crate::printer::Filament;
         let mut palette = Palette::default();
-        palette.slots[1].name = "My Own Black".to_string();
+        palette.slots[1].name = text("My Own Black");
         let skipped = palette.sync_from_printer(&[
             Filament {
                 vendor: "Snapmaker".into(),
@@ -443,8 +505,12 @@ slot3 = Green, #00B050, PLA
             },
         ]);
         assert_eq!(palette.slots[0].colour, "#00FF00");
-        assert_eq!(palette.slots[0].name, "Snapmaker PLA");
-        assert_eq!(palette.slots[1].name, "My Own Black", "an empty head overwrote a named slot");
+        assert_eq!(palette.slots[0].name.as_str(), "Snapmaker PLA");
+        assert_eq!(
+            palette.slots[1].name.as_str(),
+            "My Own Black",
+            "an empty head overwrote a named slot"
+        );
         assert_eq!(skipped, vec![2], "the skipped slot was not reported");
     }
 
@@ -468,7 +534,11 @@ slot3 = Green, #00B050, PLA
             "a comma in the vendor name shifted every field along by one"
         );
         assert_eq!(reloaded.slots[0].colour, "#E8E8E8", "the synced colour was lost");
-        assert_eq!(reloaded.slots[0].material, "PLA", "the colour was read as the material");
+        assert_eq!(
+            reloaded.slots[0].material.as_str(),
+            "PLA",
+            "the colour was read as the material"
+        );
     }
 
     /// A printer answering with a newline used to write extra lines into the
@@ -488,10 +558,14 @@ slot3 = Green, #00B050, PLA
         let slot_lines =
             config.lines().filter(|line| line.trim_start().starts_with("slot")).count();
         assert_eq!(slot_lines, palette.slots.len(), "the reply added a line of its own");
-        assert!(!palette.slots[0].name.contains('\n'));
+        assert!(!palette.slots[0].name.as_str().contains('\n'));
 
         let reloaded = Palette::parse(&config);
-        assert_eq!(reloaded.slots[1].name, "Slot 2", "an injected line became a real slot");
+        assert_eq!(
+            reloaded.slots[1].name.as_str(),
+            "Slot 2",
+            "an injected line became a real slot"
+        );
     }
 
     /// A head that claims to be present but says nothing is empty, and must not
@@ -507,8 +581,8 @@ slot3 = Green, #00B050, PLA
             present,
         };
         let mut palette = Palette::default();
-        palette.slots[1].name = "My Own Black".to_string();
-        palette.slots[1].material = "PETG".to_string();
+        palette.slots[1].name = text("My Own Black");
+        palette.slots[1].material = text("PETG");
 
         // `filament_exist` is optional, and an absent entry reads as loaded --
         // so this is a machine that pads its columns and omits that array.
@@ -523,29 +597,27 @@ slot3 = Green, #00B050, PLA
             blank(true),
         ]);
 
-        assert_eq!(palette.slots[1].name, "My Own Black", "a blank head overwrote a named slot");
-        assert_eq!(palette.slots[1].material, "PETG", "an empty material became the stored one");
+        assert_eq!(
+            palette.slots[1].name.as_str(),
+            "My Own Black",
+            "a blank head overwrote a named slot"
+        );
+        assert_eq!(
+            palette.slots[1].material.as_str(),
+            "PETG",
+            "an empty material became the stored one"
+        );
         assert_eq!(skipped, vec![2], "the blank head was not reported as skipped");
     }
 
     #[test]
-    fn a_field_cannot_carry_a_separator_into_the_file() {
-        assert_eq!(clean_field("Polymaker, Inc."), "Polymaker Inc.");
-        assert_eq!(clean_field("a\nb"), "a b");
-        assert_eq!(clean_field("x = y"), "x y");
-        assert_eq!(clean_field("# not a comment"), "not a comment");
-        assert_eq!(clean_field("   "), "");
-        assert_eq!(clean_field("Generic PLA"), "Generic PLA");
-    }
-
-    #[test]
     fn the_swatch_is_the_colour_and_a_broken_one_is_visible() {
-        let slot = Slot { name: "x".into(), colour: "#FF8000".into(), material: "PLA".into() };
+        let slot = Slot { name: text("x"), colour: "#FF8000".into(), material: SlotText::pla() };
         let colour = slot.swatch();
         assert!((colour.r - 1.0).abs() < 1.0e-6);
         assert!((colour.b - 0.0).abs() < 1.0e-6);
         // Never panics, never takes the window down mid-frame.
-        let broken = Slot { name: "x".into(), colour: "nonsense".into(), material: "PLA".into() };
+        let broken = Slot { name: text("x"), colour: "nonsense".into(), material: SlotText::pla() };
         assert_eq!(broken.swatch(), iced::Color::from_rgb(0.5, 0.5, 0.5));
     }
 }
