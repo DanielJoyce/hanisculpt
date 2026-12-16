@@ -39,12 +39,6 @@ use super::library::Library;
 use super::library::{self, Hash, Kind, Located, Taken};
 use super::maps::MapName;
 
-/// What a picture's file may be called after its name.
-const EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
-
-/// The biggest file read as a brush picture, in bytes.
-const MOST_PICTURE_FILE: usize = 64 * 1024 * 1024;
-
 /// What a brush file calls "the picture in hand". Kept in step with
 /// `presets::IN_HAND` by a test.
 pub(super) const IN_HAND: &str = "picture";
@@ -86,15 +80,12 @@ pub(super) fn name_for(file_name: &str) -> Result<MapName, String> {
 /// A picture file read, to know it is one: its name, the picture, and
 /// what its file ends in.
 fn read(file_name: &str, bytes: &[u8]) -> Result<(MapName, Arc<Alpha>, String), String> {
-    if bytes.len() > MOST_PICTURE_FILE {
-        return Err(format!("{file_name} is too big to be a brush picture"));
-    }
     let name = name_for(file_name)?;
     let alpha = Arc::new(decode(bytes).map_err(|why| format!("{file_name}: {why}"))?);
     let extension = Path::new(file_name)
         .extension()
         .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
-        .filter(|extension| EXTENSIONS.contains(&extension.as_str()))
+        .filter(|extension| crate::files::PICTURE_EXTENSIONS.contains(&extension.as_str()))
         .unwrap_or_else(|| "png".to_string());
     Ok((name, alpha, extension))
 }
@@ -178,14 +169,18 @@ pub(super) fn forget_kept() {
 }
 
 /// Ask for a picture and take it in. `None` when the dialog is dismissed.
+/// One too large to be a picture is refused by `files::pick_picture`
+/// before it is read.
 pub(super) async fn pick() -> Option<Result<(MapName, Arc<Alpha>), String>> {
-    let handle = rfd::AsyncFileDialog::new()
-        .set_title("Brush picture")
-        .add_filter("Picture", &EXTENSIONS)
-        .pick_file()
-        .await?;
-    let bytes = handle.read().await;
-    Some(take_in(&handle.file_name(), &bytes))
+    Some(taken_from(crate::files::pick_picture("Brush picture").await?))
+}
+
+/// A picture picked, taken in; or why it was not.
+pub(super) fn taken_from(
+    picked: Result<crate::files::Picked, crate::files::PictureRefused>,
+) -> Result<(MapName, Arc<Alpha>), String> {
+    let picked = picked.map_err(|refused| refused.to_string())?;
+    take_in(&picked.name, &picked.bytes)
 }
 
 #[cfg(test)]

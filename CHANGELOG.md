@@ -23,6 +23,13 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: Help's issue tracker opened nothing, and a decal could not be picked in a browser
+
+*Help > Open the issue tracker* opens it in your browser (or says its address
+when nothing will open it), a picture for a decal can be picked in the web
+version, and a picture over 64 MB is refused before it is read, wherever it is
+picked.
+
 ### Fixed: changing a rack deleted rack files it had not read
 
 Any change to a rack wrote every rack and then deleted every rack file it had

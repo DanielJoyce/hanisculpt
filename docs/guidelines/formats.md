@@ -17,6 +17,6 @@ paths:
 - **Exports are held by golden files:** `tests/export_files.rs` against `tests/fixtures/export-cube.*`. An export that changes by a byte says why in the pull request.
 - **Print's filament slots are live** (`printed_slots` for 3MF, the application's `palette.rs` and `filaments.conf`), though a sculpt stores no slot: they are the nearest filament to its colour (issue 190).
 - **A document is written whole and renamed into place.** Autosave too (`app/autosave.rs`).
-- **The engine reads and writes bytes** (`impl Read`, `impl Write`); the file pickers, the browser's storage and the paths are the application's (`files.rs`, `web.rs`, `app/document_io.rs`).
+- **The engine reads and writes bytes** (`impl Read`, `impl Write`); the file pickers, the browser's storage and the paths are the application's (`files.rs`, `web.rs`, `app/document_io.rs`). A picture is picked with `files::pick_picture`, which gives a name and bytes, never a path, under one cap and one typed refusal; a new picker of pictures uses it (issue 433).
 - **Where it lives:** `io/` in the engine: `io/project.rs`, `io/import/`, `io/export/`, and `io/voxelise.rs`, which turns a mesh that was read into a field.
 - **Speed:** `benches/import.rs` for a reader, and a before and an after for anything on the save or open path of a large document.

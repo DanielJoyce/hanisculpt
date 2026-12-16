@@ -1535,9 +1535,6 @@ fn straddles((low, high): (Vec3, Vec3), axis: MirrorAxis, frame: hani_core::Symm
     least <= 0.0 && 0.0 <= most
 }
 
-/// Where bug reports go.
-pub const ISSUE_URL: &str = "https://github.com/DanielJoyce/hanisculpt/issues/new";
-
 /// The extension a sculpt is saved with.
 pub const PROJECT_EXTENSION: &str = "hani";
 
@@ -3417,10 +3414,15 @@ impl Hani {
                 self.top_menu = None;
                 return iced::clipboard::write(report);
             }
+            // Opened in the browser. Where nothing opens it, the address is
+            // on the status line instead, to be typed.
             Message::IssueOpened => {
                 self.top_menu = None;
-                self.status = format!("report bugs at {ISSUE_URL}");
-                log::info!("{}", self.diagnostics());
+                let issues = crate::links::ISSUES;
+                self.status = match crate::links::open_in_browser(issues) {
+                    Ok(()) => "opened the issue tracker".to_string(),
+                    Err(why) => format!("could not open the issue tracker: {why}; it is at {issues}"),
+                };
             }
             Message::OpenInSlicer => {
                 self.top_menu = None;
@@ -4312,12 +4314,19 @@ mod camera_tests;
 mod cut_tests;
 #[cfg(test)]
 mod ghost_tests;
+// Help's Open the issue tracker (issue 433). See `app/help_menu_tests.rs`.
+#[cfg(test)]
+mod help_menu_tests;
 #[cfg(test)]
 mod import_tests;
 #[cfg(test)]
 mod join_tests;
 #[cfg(test)]
 mod paint_tabs_tests;
+// A picture refused, said one way by each that picks one (issue 433). See
+// `app/picture_picking_tests.rs`.
+#[cfg(test)]
+mod picture_picking_tests;
 #[cfg(test)]
 mod places_tests;
 #[cfg(test)]

@@ -1642,7 +1642,7 @@ pub enum Message {
     TopMenuToggled(TopMenu),
     /// Put the diagnostics on the clipboard, for pasting into a bug report.
     DiagnosticsCopied,
-    /// Open the issue tracker in a browser, with what we know prefilled.
+    /// Open the issue tracker in the browser. See `links.rs`.
     IssueOpened,
     /// Typing in a number's field, by the key `ui::number` was given. Held
     /// as a draft until it is submitted. See `ui.rs`.
