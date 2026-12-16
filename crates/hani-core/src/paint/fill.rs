@@ -87,7 +87,8 @@ use glam::{IVec3, Vec3};
 
 use crate::mask::PROTECTED;
 use crate::paint::field::{PaintField, Rgba};
-use crate::paint::stroke::{Pigment, laid};
+use crate::paint::Finish;
+use crate::paint::stroke::{Lays, Pigment, laid};
 use crate::volume::Volume;
 
 /// A voxel at least this protected takes no paint: half protected and more.
@@ -196,7 +197,9 @@ impl Volume {
         if laid(like, pigment, 1.0) == like {
             return Filled::NOTHING;
         }
-        let same = |volume: &Volume, voxel: IVec3| alike(volume.paint().at(voxel), like, tolerance);
+        let same = |volume: &Volume, voxel: IVec3| {
+            alike(volume.paint().at(voxel), like, tolerance, pigment.lays)
+        };
         let Some(flood) = self.flooded(seed, lines, &same) else {
             return Filled::NOTHING;
         };
@@ -358,18 +361,23 @@ struct Flood {
     reached_the_limit: bool,
 }
 
-/// Whether two paints are alike enough for a fill of colour to run from
-/// one onto the other: their coverage within `tolerance` levels, and their
-/// colours too, unless there is so little of either that its colour is
-/// not to be seen.
+/// Whether two paints are alike enough for a fill that `lays` to run from
+/// one onto the other: their coverage within `tolerance` levels, and what
+/// they hold too, unless there is so little of either that it is not to be
+/// seen. Colours are alike within `tolerance` levels; finishes are a
+/// category, alike when they are the same one, or at the most tolerance.
 #[debug_ensures(!(one == other) || ret, "a paint is like itself")]
-pub fn alike(one: Rgba, other: Rgba, tolerance: u8) -> bool {
+pub fn alike(one: Rgba, other: Rgba, tolerance: u8, lays: Lays) -> bool {
     let apart = |channel: usize| one[channel].abs_diff(other[channel]);
     if apart(3) > tolerance {
         return false;
     }
     let faint = one[3] <= tolerance && other[3] <= tolerance;
-    faint || (0..3).all(|channel| apart(channel) <= tolerance)
+    faint
+        || match lays {
+            Lays::Colour(_) => (0..3).all(|channel| apart(channel) <= tolerance),
+            Lays::Finish(_) => tolerance == u8::MAX || Finish::held(one) == Finish::held(other),
+        }
 }
 
 /// What a fill asks of a voxel, with the normal at each voxel worked out
@@ -1122,7 +1130,7 @@ mod tests {
         assert_eq!(filled.voxels, changed);
 
         assert_eq!(pour(&mut volume, Vec3::new(-8.0, 6.0, HALF), plain()), Filled::NOTHING);
-        let eraser = Pigment { colour: RED, opacity: 1.0, mode: crate::paint::stroke::Mode::Erase };
+        let eraser = Pigment { lays: Lays::Colour(RED), opacity: 1.0, mode: crate::paint::stroke::Mode::Erase };
         let stripped = volume.fill_colour(Vec3::new(-8.0, 6.0, HALF), eraser, 0, plain());
         assert_eq!(stripped.voxels, changed);
         assert_eq!(voxels(&volume), before);
@@ -1179,7 +1187,7 @@ mod tests {
     const RED: [u8; 3] = [200, 30, 20];
 
     fn paint(colour: [u8; 3], opacity: f32) -> Pigment {
-        Pigment { colour, opacity, mode: crate::paint::stroke::Mode::Paint }
+        Pigment { lays: Lays::Colour(colour), opacity, mode: crate::paint::stroke::Mode::Paint }
     }
 
     /// It spreads over paint like the paint it began on and stops at paint
@@ -1227,6 +1235,37 @@ mod tests {
         }
     }
 
+    /// A fill of a finish runs over the finish it began on and stops at
+    /// another at any tolerance short of the most: a finish is a category,
+    /// and its code is no level to be near another's (issue 434). Told that
+    /// anything is alike, it takes everything.
+    #[test]
+    fn a_fill_of_a_finish_stops_at_another_finish() {
+        let two = || {
+            let mut volume = slotted_cube();
+            volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, at, _, _| {
+                if at.y < 0.0 { Finish::Matte.coat(255) } else { Finish::Satin.coat(255) }
+            });
+            volume
+        };
+        let gloss = Pigment {
+            lays: Lays::Finish(Finish::Gloss),
+            opacity: 1.0,
+            mode: crate::paint::stroke::Mode::Paint,
+        };
+        let from_matte = Vec3::new(-8.0, -6.0, HALF);
+        let mut volume = two();
+        let filled = volume.fill_colour(from_matte, gloss, 254, plain());
+        assert!(filled.voxels > 5000, "{filled:?}");
+        for (at, rgba) in voxels(&volume) {
+            let wanted = if at.y < 0.0 { Finish::Gloss } else { Finish::Satin };
+            assert_eq!(rgba, wanted.coat(255), "at {at}");
+        }
+        let mut volume = two();
+        volume.fill_colour(from_matte, gloss, 255, plain());
+        assert!(voxels(&volume).iter().all(|(_, rgba)| *rgba == Finish::Gloss.coat(255)));
+    }
+
     /// What it reaches takes the pigment as a stroke at full strength would
     /// lay it: by its opacity, in its mode, and less what the mask holds
     /// off. And it is one step of the undo history.
@@ -1241,10 +1280,10 @@ mod tests {
         assert!(voxels(&volume).iter().all(|(_, rgba)| *rgba == [200, 30, 20, 128]));
         // A full coat of grey over that covers it, the red and the clay
         // the red left bare alike; an eraser takes all of it off again.
-        let grey = Pigment { colour: [128, 128, 128], opacity: 1.0, mode: Mode::Paint };
+        let grey = Pigment { lays: Lays::Colour([128, 128, 128]), opacity: 1.0, mode: Mode::Paint };
         volume.fill_colour(ON_THE_TOP, grey, 0, plain());
         assert!(voxels(&volume).iter().all(|(_, rgba)| *rgba == [128, 128, 128, 255]));
-        let eraser = Pigment { colour: RED, opacity: 1.0, mode: Mode::Erase };
+        let eraser = Pigment { lays: Lays::Colour(RED), opacity: 1.0, mode: Mode::Erase };
         volume.fill_colour(ON_THE_TOP, eraser, 0, plain());
         assert!(
             voxels(&volume).iter().all(|(_, rgba)| *rgba == [0; 4]),

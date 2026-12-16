@@ -17,9 +17,10 @@
 use glam::{IVec3, Vec3};
 use proptest::prelude::*;
 
+use super::Finish;
 use super::field::{BARE, PaintBrick, PaintField, Rgba, stored};
 use super::file::{decode, encode};
-use super::stroke::{Catch, Lay, Mode, PaintStroke, Pigment, laid};
+use super::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment, laid};
 use super::touch::Sponge;
 use crate::brick::{BRICK_VOXELS, BrickCoord};
 use crate::brush::{Brush, BrushDirection, BrushKind, Stamp};
@@ -35,9 +36,17 @@ fn mode() -> impl Strategy<Value = Mode> {
     prop_oneof![Just(Mode::Paint), Just(Mode::Erase)]
 }
 
+fn finish() -> impl Strategy<Value = Finish> {
+    prop::sample::select(Finish::ALL.to_vec())
+}
+
+fn lays() -> impl Strategy<Value = Lays> {
+    prop_oneof![any::<[u8; 3]>().prop_map(Lays::Colour), finish().prop_map(Lays::Finish)]
+}
+
 fn pigment() -> impl Strategy<Value = Pigment> {
-    (any::<[u8; 3]>(), 0.0_f32..=1.0, mode()).prop_map(|(colour, opacity, mode)| Pigment {
-        colour,
+    (lays(), 0.0_f32..=1.0, mode()).prop_map(|(lays, opacity, mode)| Pigment {
+        lays,
         opacity,
         mode,
     })
@@ -138,8 +147,31 @@ proptest! {
     /// All of a paint, at full opacity, is the paint: whatever was there.
     #[test]
     fn a_full_coat_is_the_colour(before in rgba(), colour in any::<[u8; 3]>()) {
-        let all = laid(before, Pigment { colour, opacity: 1.0, mode: Mode::Paint }, 1.0);
+        let all = laid(before, Pigment { lays: Lays::Colour(colour), opacity: 1.0, mode: Mode::Paint }, 1.0);
         prop_assert_eq!(all, [colour[0], colour[1], colour[2], 255]);
+    }
+
+    /// A finish laid over a finish leaves one of the two, metals among
+    /// them, and never a third that a mix of their codes reads as (issue
+    /// 434); its coverage is what a colour's would be.
+    #[test]
+    fn a_finish_over_a_finish_is_one_of_the_two(
+        under in finish(),
+        coverage in any::<u8>(),
+        over in finish(),
+        opacity in 0.0_f32..=1.0,
+        amount in 0.0_f32..=1.0,
+    ) {
+        let before = under.coat(coverage);
+        let pigment = Pigment { lays: Lays::Finish(over), opacity, mode: Mode::Paint };
+        let after = laid(before, pigment, amount);
+        let held = Finish::held(after);
+        prop_assert!(
+            held.is_none() || held == Finish::held(before) || held == Some(over),
+            "{:?} over {:?} at {} read back as {:?}", over, before, amount * opacity, held
+        );
+        let as_colour = laid(before, Pigment { lays: Lays::Colour([0; 3]), ..pigment }, amount);
+        prop_assert_eq!(after[3], as_colour[3]);
     }
 
     /// The opacity is a scale on the amount and nothing else.
@@ -301,19 +333,24 @@ proptest! {
 }
 
 proptest! {
-    /// What a fill of colour takes to be alike: a paint is like itself at
+    /// What a fill takes to be alike: a paint is like itself at
     /// any tolerance, alike goes both ways, more tolerance never makes two
     /// paints less alike, and at the most there is everything is alike.
     #[test]
-    fn alike_is_a_likeness(one in rgba(), other in rgba(), tolerance in any::<u8>()) {
-        use super::fill::alike;
+    fn alike_is_a_likeness(
+        one in rgba(),
+        other in rgba(),
+        tolerance in any::<u8>(),
+        lays in lays(),
+    ) {
+        let alike = |one, other, tolerance| super::fill::alike(one, other, tolerance, lays);
         prop_assert!(alike(one, one, tolerance));
         prop_assert_eq!(alike(one, other, tolerance), alike(other, one, tolerance));
         if alike(one, other, tolerance) {
             prop_assert!(alike(one, other, tolerance.saturating_add(1)));
         }
         prop_assert!(alike(one, other, 255));
-        if tolerance == 0 && alike(one, other, 0) {
+        if tolerance == 0 && alike(one, other, 0) && matches!(lays, Lays::Colour(_)) {
             prop_assert_eq!(one, other);
         }
     }
