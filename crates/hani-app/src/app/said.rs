@@ -111,7 +111,7 @@ pub(super) fn is_an_action(message: &Message) -> bool {
 
 /// A press or a release on the view, of the mouse or a finger: what it
 /// says wins even where it changed what is in hand.
-fn is_a_press_or_release(message: &Message) -> bool {
+pub(super) fn is_a_press_or_release(message: &Message) -> bool {
     matches!(
         message,
         Message::Pointer(

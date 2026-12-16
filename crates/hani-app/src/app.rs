@@ -4321,6 +4321,10 @@ mod ghost_tests;
 mod import_tests;
 #[cfg(test)]
 mod join_tests;
+// What each guard of `update` answers for every message (issue 426). See
+// `app/message_class_tests.rs`.
+#[cfg(test)]
+mod message_class_tests;
 #[cfg(test)]
 mod paint_tabs_tests;
 #[cfg(test)]
