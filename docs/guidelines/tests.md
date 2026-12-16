@@ -1,0 +1,27 @@
+---
+title: tests
+paths:
+  - crates/*/tests/
+  - crates/*/benches/
+  - crates/hani-core/src/testing.rs
+  - crates/hani-app/src/app/test_support.rs
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "**/proptest-regressions/**"
+---
+# Tests
+
+Decided by the maintainer on 2026-11-23: **no mutation testing.** What there is: contracts (`debug_requires`, `debug_ensures`), property tests (`proptest`), integration tests that drive the application by its messages and pointer events, and unit tests on worked fixtures where they say something. Then it is looked at on a screen.
+
+- **A test can fail.** One that compares a shader with a copy of itself frozen in the test, or a value with the constant it is set from, cannot (issues 371, 427). Before a test is kept, take the mend out and watch it fail.
+- **The shared helpers come first.** In the application, `app/test_support.rs`: `app`, `update`, `press`, `release`, `centre_of_viewport`, `app_with_unsaved_work`, `scratch`, `imported_with`. In the engine, `hani_core::testing`: a seeded generator, `assert_same_field`, `assert_same_bits`. There are 68 private copies of `fn update`, 58 of `fn app`, 78 ball fixtures and 13 scratch directories that nothing cleans up (issues 464, 319). Extend the shared one; do not write the next copy.
+- **Know which door a helper uses.** `test_support::press` goes straight to the pointer handler and skips the guards of `update`. A test of what a user can do goes through `update`.
+- **The cheapest test that states the rule.** A rule of the engine is tested in the engine, not through the application. A fixture is as small as the rule allows; a costly one is built once and cloned. On CI the application's tests take 463 s, the engine's 201 s and the offscreen renders 113 s (issues 195, 197): a new test that takes over a second says why.
+- **One test a rule.** A matrix that grows as a product is covered pairwise, with the full run kept as an ignored instrument if it is wanted (issue 428).
+- **A property test's regression seeds are committed** (`proptest-regressions/`). A tolerance in a random-input test may be loose (the maintainer allows about two voxels) and is widened, not chased, when the rule itself holds.
+- **A property test that states the same rule as a contract is kept:** a contract fires only when something calls it.
+- **An exact status-line assertion is fine:** the words are part of what is promised.
+- **Nothing writes outside its scratch folder.** `scripts/cargo-serial.sh` points the XDG directories at scratch, and a test hands what it builds a `Places` of its own (issue 194).
+- **Ignored tests are instruments** and are cited by a document or a ticket that says when to run them; fifteen are cited by nothing (issue 465, the maintainer's to decide).
+- **Large test modules are moving out of the files they test** (issue 464): a new one of any size starts in a file of its own (`*_tests.rs`).
+- **Run narrow, then the gate once.** `scripts/cargo-serial.sh check` to see that it compiles (it does not wait for the build lock), a test by name while working, `scripts/gate.sh` at the end. Two `update::apply` tests fail when run as root; they are not yours.

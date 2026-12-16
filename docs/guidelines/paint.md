@@ -1,0 +1,30 @@
+---
+title: paint
+paths:
+  - crates/hani-core/src/paint.rs
+  - crates/hani-core/src/paint/
+  - crates/hani-core/src/colour.rs
+  - crates/hani-core/src/result_paint.rs
+  - crates/hani-app/src/app/painting.rs
+  - crates/hani-app/src/app/paints.rs
+  - crates/hani-app/src/app/coats.rs
+  - crates/hani-app/src/app/airbrush.rs
+  - crates/hani-app/src/app/decal.rs
+  - crates/hani-app/src/app/layers.rs
+  - crates/hani-app/src/app/paint_carry.rs
+  - crates/hani-app/src/app/paint_preview.rs
+  - crates/hani-app/src/app/colour_field.rs
+---
+# Paint
+
+**What is live:** colour in layers. A layer is a `PaintField` of four bytes a voxel (`paint/field.rs`), composited by blend mode in `paint/layers.rs`; a finish (metal, chrome, varnish) is a layer's flags or a Varnish layer's code. **What is not:** the filament-slot channel (`ColourField`, `PaintTable`, `apply_paint`, slot Fill), which nothing at runtime writes and which issue 190 removes whole. Nothing new reads or writes a slot. What Print uses stays: `palette.rs`, `filaments.conf`, and `printed_slots` for 3MF.
+
+- **Every paint tool answers the same questions**, and today each answers for itself (issue 448): is the layer locked or hidden; what does the mask leave free; what does pressure drive; how are dabs spaced; are the mirrors honoured; is Opacity multiplied in. Only the brush honours symmetry and the pattern; the airbrush, a Fill and a decal pass them by while their panels stay live. A new tool, or a change to one, answers all six, and what it does not take is greyed in the Tool tab by the rule of issue 333.
+- **The mask leaves a share free, in proportion:** `1 - protection / PROTECTED`, the one rule for a stroke, a spray, a decal, a coat and what a Fill lays (issue 431 makes a Fill's flood follow it too).
+- **Paint is written through `edit_paint` and `edit_paint_over`**, which record for undo and mark the bricks. One stroke, one hold of the airbrush, one Fill, one coat, one dab of a decal: one undo entry each.
+- **The walk over the paintable voxels of a brick** (the paintable test, a normal by central difference, facing) is written in `paint/spray.rs`, in `dab_takes` of `paint/decal.rs` and in `surface_at` of `paint/coats.rs`. Use one of them, not a fourth (issue 449).
+- **A crease is what the composite says it is:** rolling-ball occlusion, `crease_of` in `paint/occlusion.rs`. Two other measures exist (a one-cell `crease_from`, a Laplacian in `paint/bake.rs`) and are to go (issue 449).
+- **A finish code is a category.** Codes are not mixed like colours at a soft edge: blend the amount and keep the code (issue 434).
+- **A preview asks the function the stroke asks:** `drybrush_would_catch` and `sponge_would_catch` in `paint/touch.rs`. Where the two part is issue 261.
+- **In the application** the weight and the finish of what is laid come from `Hani::pigment` (`app/coats.rs`); a brush's size under pressure from `studio.sized`; spacing from `stroke_spacing`.
+- **`docs/PAINT-RACK.md` and `docs/help/paints.md` say what paint does** and are kept true in the same pull request.
