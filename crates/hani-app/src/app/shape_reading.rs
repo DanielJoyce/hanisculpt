@@ -35,7 +35,7 @@ use hani_core::paint::stroke::Lay;
 use hani_core::{Brush, Stamp, Symmetry};
 
 use super::Hani;
-use crate::message::{Message, PointerEvent};
+use crate::message::Message;
 
 /// What the status line says while a stamp or a film waits for the shape.
 pub(crate) const READING: &str = "reading the shape";
@@ -73,19 +73,14 @@ impl Waiting {
 /// Whether `message` lets stamps go on waiting: the frame, and the pointer
 /// moving or coming up. Anything else finishes them first.
 pub(super) fn lets_stamps_wait(message: &Message) -> bool {
-    match message {
-        Message::Frame | Message::PenSample(_) => true,
-        Message::Pointer(event) => {
-            matches!(event, PointerEvent::Moved { .. } | PointerEvent::Released { .. })
-        }
-        _ => false,
-    }
+    message.class().lets_stamps_wait
 }
 
 /// Whether `message` reads the colours a film is put together into, so
-/// that the films must be finished first: an export bakes them.
+/// that the films must be finished first: an export bakes them, and so
+/// does the 3MF handed to a slicer.
 pub(super) fn reads_the_films(message: &Message) -> bool {
-    matches!(message, Message::ExportRequested(_) | Message::ExportChosen(..))
+    message.class().reads_the_films
 }
 
 impl Hani {
@@ -270,7 +265,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::message::{PaintTouch, PointerButton};
+    use crate::message::{PaintTouch, PointerButton, PointerEvent};
     use hani_core::BrushKind;
     use hani_core::paint::ball::set_relief_in_background;
     use hani_core::paint::field::Rgba;
