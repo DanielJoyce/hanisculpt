@@ -1194,9 +1194,14 @@ mod gizmo_tests {
     fn a_snapped_move_actually_moves_the_body() {
         let mut app = app();
         arm(&mut app);
-        let before = app.doc.active_volume().world_bounds().expect("a body");
+        // The surface's bounds, not the bricks': those round out to whole
+        // bricks of 32 voxels, so a rigid move that adds a column of bricks
+        // on one side and drops none on the other grows them by 8 mm. On the
+        // 30 mm ball this drag happened to keep the count; on the 10 mm one
+        // it does not.
+        let before = app.doc.active_volume().surface_bounds().expect("a body");
         drag_the_x_arrow(&mut app, 120.0);
-        let after = app.doc.active_volume().world_bounds().expect("a body");
+        let after = app.doc.active_volume().surface_bounds().expect("a body");
         assert!(
             (after.0.x - before.0.x).abs() > app.doc.voxel_size(),
             "the body did not move: {before:?} then {after:?}"

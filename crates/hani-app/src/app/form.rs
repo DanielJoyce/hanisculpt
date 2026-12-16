@@ -231,6 +231,14 @@ mod tests {
         crate::app::test_support::with_ball(15.0)
     }
 
+    /// The application's own 30 mm ball, for the detail gain: its bump is
+    /// sculpted through the camera with a 1 mm brush, and on the 15 mm ball,
+    /// framed closer, it comes out 0.14 mm high where the test needs more
+    /// than 0.25.
+    fn full_app() -> Hani {
+        Hani::with_tablet(crate::tablet::Tablet::inert())
+    }
+
     fn set(app: &mut Hani, message: FormMessage) {
         update(app, Message::Form(message));
     }
@@ -271,8 +279,8 @@ mod tests {
         update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
     }
 
-    fn toward_camera() -> Vec3 {
-        app().camera.eye().normalize()
+    fn toward_camera(app: &Hani) -> Vec3 {
+        app.camera.eye().normalize()
     }
 
     /// A bulk through the application: the body is that much bigger all
@@ -329,12 +337,12 @@ mod tests {
     /// the size it was.
     #[test]
     fn the_detail_gain_flattens_or_raises_a_bump_and_leaves_the_ball_its_size() {
-        let fresh = app();
+        let fresh = full_app();
         let ball = radius_along(&fresh, Vec3::X);
         let with_gain = |gain: f32| {
-            let mut app = app();
+            let mut app = full_app();
             bump(&mut app);
-            let before = radius_along(&app, toward_camera());
+            let before = radius_along(&app, toward_camera(&app));
             // A detail size over the bump's own, so the bump is detail,
             // and well under the ball's, so the ball is form.
             set(&mut app, FormMessage::DetailSizeChanged(4.0));
@@ -347,12 +355,12 @@ mod tests {
             let drift = app.doc.active_volume().gradient_drift();
             assert!(drift < 1.0, "a gain of {gain} left the gradient off by {drift}");
             // Away from the bump, on the far side, the ball has not moved.
-            let far = radius_along(&app, -toward_camera()) - ball;
+            let far = radius_along(&app, -toward_camera(&app)) - ball;
             // By no more than the pyramid's own grain at this detail size:
             // measured at 0.104 mm at worst, in `hani_core::form`. Without
             // the correction there it is 0.22 mm on average.
             assert!(far.abs() < 0.12, "a gain of {gain} moved the ball's far side by {far} mm");
-            (before - ball, radius_along(&app, toward_camera()) - ball)
+            (before - ball, radius_along(&app, toward_camera(&app)) - ball)
         };
         let (bump_height, flattened) = with_gain(0.0);
         assert!(bump_height > 0.25, "the fixture's bump is only {bump_height} mm high");
@@ -367,14 +375,14 @@ mod tests {
         );
 
         // And it is one undo.
-        let mut app = app();
+        let mut app = full_app();
         bump(&mut app);
-        let bumped = radius_along(&app, toward_camera());
+        let bumped = radius_along(&app, toward_camera(&app));
         set(&mut app, FormMessage::GainChanged(0.0));
         set(&mut app, FormMessage::DetailSizeChanged(4.0));
         set(&mut app, FormMessage::DetailGainApplied);
         update(&mut app, Message::Undo);
-        assert_eq!(radius_along(&app, toward_camera()), bumped, "a detail gain was not one undo");
+        assert_eq!(radius_along(&app, toward_camera(&app)), bumped, "a detail gain was not one undo");
     }
 
     #[test]
