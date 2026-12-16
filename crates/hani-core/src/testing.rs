@@ -230,10 +230,7 @@ pub fn assert_marked_where_drawn_differently(
         .into_iter()
         .filter(|coord| !marked.contains(coord))
         .collect();
-    assert!(
-        stale.is_empty(),
-        "{what}: drawn differently and not marked for the remesh: {stale:?}"
-    );
+    assert!(stale.is_empty(), "{what}: drawn differently and not marked for the remesh: {stale:?}");
 }
 
 #[cfg(test)]

@@ -1807,12 +1807,7 @@ mod tests {
         let mut made = Vec::new();
         passing.take_dirty(&mut made);
         visiting.take_dirty(&mut made);
-        // TEMP356 begin
-        let temp_mesh = std::env::var_os("HANI_356_NOMESH").is_none();
-        let temp_meshes = |volume: &Volume| if temp_mesh { meshes(volume) } else { Default::default() };
-        let mut temp_differ: Option<(usize, bool, bool, usize, usize)> = None;
-        // TEMP356 end
-        let mut drawn = [temp_meshes(&passing), temp_meshes(&visiting)];
+        let mut drawn = [meshes(&passing), meshes(&visiting)];
         for (index, step) in steps.iter().enumerate() {
             let mut reach = [BTreeSet::new(), BTreeSet::new()];
             within_reach(&one, &mut reach[0]);
@@ -1863,24 +1858,11 @@ mod tests {
             );
             within_reach(&one, &mut reach[0]);
             within_reach(&other, &mut reach[1]);
-            // TEMP356 begin
-            let mut temp_lists: Vec<Vec<BrickCoord>> = Vec::new();
-            let temp_boxes = |gesture: &StampGesture| {
-                gesture.twins[..gesture.count].iter().map(|twin| (twin.lo, twin.hi)).collect::<Vec<_>>()
-            };
-            let temp_same_boxes = temp_boxes(&one) == temp_boxes(&other);
-            let temp_narrow = one.narrow;
-            // TEMP356 end
             let ways = [(&mut passing, "passing over"), (&mut visiting, "visiting")];
             for (((volume, way), drawn), reach) in ways.into_iter().zip(&mut drawn).zip(&reach) {
                 let mut marked = Vec::new();
                 volume.take_dirty(&mut marked);
-                // TEMP356 begin
-                let mut temp_sorted = marked.clone();
-                temp_sorted.sort();
-                temp_lists.push(temp_sorted);
-                // TEMP356 end
-                let now = temp_meshes(volume);
+                let now = meshes(volume);
                 assert_marked_where_drawn_differently(
                     drawn,
                     &now,
@@ -1896,37 +1878,7 @@ mod tests {
                      boxes: {marked:?}"
                 );
             }
-            // TEMP356 begin
-            if temp_lists[0] != temp_lists[1] {
-                if temp_differ.is_none() {
-                    temp_differ = Some((
-                        index,
-                        temp_same_boxes,
-                        temp_narrow,
-                        temp_lists[0].len(),
-                        temp_lists[1].len(),
-                    ));
-                }
-                if std::env::var_os("HANI_356_OLD").is_some() {
-                    assert_eq!(
-                        temp_lists[0], temp_lists[1],
-                        "{what}, step {index}: marked for the remesh"
-                    );
-                }
-            }
-            // TEMP356 end
         }
-        // TEMP356 begin
-        if std::env::var_os("HANI_356_COUNT").is_some() {
-            match temp_differ {
-                Some((step, same_boxes, narrow, a, b)) => eprintln!(
-                    "CASE356 differ step={step} same_boxes={same_boxes} narrow={narrow} passing={a} visiting={b} mirror={}",
-                    symmetry != Symmetry::OFF
-                ),
-                None => eprintln!("CASE356 same mirror={}", symmetry != Symmetry::OFF),
-            }
-        }
-        // TEMP356 end
         let visited =
             (passing.take_edit_cost().bricks_visited, visiting.take_edit_cost().bricks_visited);
         match (passing.end_stroke(), visiting.end_stroke()) {
@@ -1942,170 +1894,6 @@ mod tests {
             ),
         }
         visited
-    }
-
-    /// PROBE for issue 356 (paint and the mask), not to be committed.
-    #[test]
-    #[ignore = "a probe"]
-    fn probe_356_paint_and_mask() {
-        use crate::testing::bricks_drawn_differently;
-        for (lo, hi) in [(-20, 20), (-31, 31), (0, 31), (-33, -1), (3, 9), (-40, 2)] {
-            for which in ["paint", "mask"] {
-                let mut volume = ball(0.25, 14.0);
-                volume.take_dirty(&mut Vec::new());
-                let before = meshes(&volume);
-                volume.begin_stroke();
-                if which == "paint" {
-                    volume.edit_paint(IVec3::splat(lo), IVec3::splat(hi), |_, _, _, _| {
-                        [200, 10, 10, 255]
-                    });
-                } else {
-                    volume.edit_mask(IVec3::splat(lo), IVec3::splat(hi), |_, _, _| 255);
-                }
-                let _ = volume.end_stroke();
-                let after = meshes(&volume);
-                let mut marked = Vec::new();
-                volume.take_dirty(&mut marked);
-                let marked: BTreeSet<BrickCoord> = marked.into_iter().collect();
-                let changed = bricks_drawn_differently(&before, &after);
-                let stale: Vec<_> =
-                    changed.iter().filter(|c| !marked.contains(c)).map(|c| c.0.to_array()).collect();
-                eprintln!(
-                    "{which} {lo}..{hi}: drawn differently {}, marked {}, stale {stale:?}",
-                    changed.len(),
-                    marked.len()
-                );
-            }
-        }
-    }
-
-    /// PROBE for issue 356, not to be committed as it is.
-    #[test]
-    #[ignore = "a probe"]
-    fn probe_356() {
-        use crate::testing::{bricks_drawn_differently, meshes};
-        use std::collections::BTreeSet;
-        let rivet = Alpha::built_in(BuiltIn::Rivet);
-        // (name, body top, thick, centre.y or z..., leans, sizes, shares)
-        struct Case {
-            name: &'static str,
-            ball: bool,
-            outward: Vec3,
-            centre: Vec3,
-            leans: [Vec3; 3],
-            sizes: [f32; 3],
-            shares: [f32; 3],
-        }
-        let cases = [
-            Case {
-                name: "4d88",
-                ball: false,
-                outward: Vec3::Z,
-                centre: Vec3::new(0.0, 0.935938 * 9.0, 1.5),
-                leans: [Vec3::ZERO, Vec3::new(0.0, 0.27390817, 0.0), Vec3::ZERO],
-                sizes: [3.9727356, 3.6474411, 1.574059],
-                shares: [0.26419136, 0.0, 0.5243815],
-            },
-            Case {
-                name: "6e6a",
-                ball: false,
-                outward: Vec3::Z,
-                centre: Vec3::new(0.0, 0.0, 1.5),
-                leans: [Vec3::ZERO, Vec3::ZERO, Vec3::new(0.28597027, 0.0, -0.27629393)],
-                sizes: [4.969305, 0.3, 3.570951],
-                shares: [0.55302787, 0.0, 0.059534047],
-            },
-            Case {
-                name: "13b4",
-                ball: true,
-                outward: Vec3::new(-0.49685976, -0.97157806, -0.5633463).normalize(),
-                centre: Vec3::new(-0.49685976, -0.97157806, -0.5633463).normalize() * 14.0,
-                leans: [Vec3::ZERO, Vec3::new(0.12682723, 0.0, 0.0), Vec3::new(-0.060308103, 0.0, 0.0)],
-                sizes: [0.3, 2.310633, 4.6331763],
-                shares: [0.0, 1.3195056, -0.04057832],
-            },
-        ];
-        for case in cases {
-            let make = || if case.ball { ball(0.25, 14.0) } else { plate_of(0.25, 1.5, 3.0) };
-            let (mut passing, mut visiting) = (make(), make());
-            let (mut one, mut other) = (StampGesture::new(), StampGesture::new());
-            for (volume, gesture) in [(&mut passing, &mut one), (&mut visiting, &mut other)] {
-                volume.begin_stroke();
-                gesture.begin();
-            }
-            for index in 0..3 {
-                let facing = (case.outward + case.leans[index]).normalize();
-                let placement = Placement {
-                    centre: case.centre,
-                    normal: facing,
-                    up: facing * 2.0,
-                    radius: case.sizes[index],
-                    height: case.sizes[index] * case.shares[index],
-                };
-                let before = meshes(&passing);
-                let before_other = meshes(&visiting);
-                assert_eq!(before, before_other, "the two are drawn differently before");
-                let came = one.apply_where(
-                    &mut passing,
-                    &rivet,
-                    &placement,
-                    Symmetry::OFF,
-                    Vec3::ZERO,
-                    Skipping::On,
-                );
-                let and = other.apply_where(
-                    &mut visiting,
-                    &rivet,
-                    &placement,
-                    Symmetry::OFF,
-                    Vec3::ZERO,
-                    Skipping::Off,
-                );
-                assert_eq!(came, and);
-                crate::testing::assert_same_bits(&passing, &visiting, "probe");
-                let after = meshes(&passing);
-                assert_eq!(after, meshes(&visiting), "the two are drawn differently after");
-                let changed: BTreeSet<BrickCoord> =
-                    bricks_drawn_differently(&before, &after).into_iter().collect();
-                let (mut a, mut b) = (Vec::new(), Vec::new());
-                passing.take_dirty(&mut a);
-                visiting.take_dirty(&mut b);
-                let a: BTreeSet<BrickCoord> = a.into_iter().collect();
-                let b: BTreeSet<BrickCoord> = b.into_iter().collect();
-                let only_passing: Vec<_> = a.difference(&b).map(|c| c.0.to_array()).collect();
-                let only_visiting: Vec<_> = b.difference(&a).map(|c| c.0.to_array()).collect();
-                eprintln!(
-                    "{} step {index}: came {came:?}; passing box {:?}..{:?} (narrow {}), visiting box {:?}..{:?}",
-                    case.name,
-                    one.twins[0].lo.to_array(),
-                    one.twins[0].hi.to_array(),
-                    one.narrow,
-                    other.twins[0].lo.to_array(),
-                    other.twins[0].hi.to_array(),
-                );
-                eprintln!(
-                    "  drawn differently: {}; marked passing {}, visiting {}",
-                    changed.len(),
-                    a.len(),
-                    b.len()
-                );
-                eprintln!("  changed bricks: {:?}", changed.iter().map(|c| c.0.to_array()).collect::<Vec<_>>());
-                eprintln!("  marked by passing alone: {only_passing:?}");
-                eprintln!("  marked by visiting alone: {only_visiting:?}");
-                eprintln!(
-                    "  changed and not marked: passing {:?}, visiting {:?}",
-                    changed.difference(&a).map(|c| c.0.to_array()).collect::<Vec<_>>(),
-                    changed.difference(&b).map(|c| c.0.to_array()).collect::<Vec<_>>(),
-                );
-                eprintln!(
-                    "  disputed bricks whose mesh changed: {:?}",
-                    a.symmetric_difference(&b)
-                        .filter(|c| changed.contains(c))
-                        .map(|c| c.0.to_array())
-                        .collect::<Vec<_>>()
-                );
-            }
-        }
     }
 
     /// A press that passes over the bricks it cannot change is the press
@@ -2381,7 +2169,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(std::env::var("HANI_356_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(32)))] // TEMP356
+        #![proptest_config(ProptestConfig::with_cases(32))]
 
         /// Wherever a stamp is pressed on a ball, a plate or a slab,
         /// whichever way it faces and is turned (its top along its facing
@@ -2394,8 +2182,10 @@ mod tests {
         /// drawn differently is marked for the remesh and none is marked
         /// outside the gesture's boxes ([`both_ways`]).
         ///
-        /// Each case meshes both bodies after every step, which is most
-        /// of what the test takes.
+        /// Each case meshes both bodies after every step, which is about
+        /// half of what the test takes: a thousand cases with no mirror
+        /// took 206 s with the meshing and 111 s without (the harness's
+        /// own time in the dev profile, one run each on a laptop).
         #[test]
         fn passing_over_bricks_changes_nothing_of_a_press(
             body in 0_usize..3,
@@ -2411,7 +2201,6 @@ mod tests {
             elsewhere in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
         ) {
             const BALL: f32 = 14.0;
-            let mirrors = if std::env::var_os("HANI_356_NOMIRROR").is_some() { 0 } else { mirrors }; // TEMP356
             let out = Vec3::from(out);
             prop_assume!(out.length() > 0.2);
             // A ball; a plate 3 mm through, which most stamps' fades go
