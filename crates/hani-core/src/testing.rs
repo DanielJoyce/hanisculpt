@@ -7,8 +7,10 @@
 //! `hani-app` turns on in its `dev-dependencies` alone, so nothing here
 //! reaches a release binary (issue 195).
 //!
-//! The integration tests under `tests/` link the crate without the feature,
-//! so `tests/hostile_meshes.rs` carries its own copy of [`Noise`].
+//! Under `cargo test -p hani-core` the integration tests under `tests/` link
+//! the crate without the feature, so `tests/hostile_meshes.rs` carries its
+//! own copy of [`Noise`]. Under `--workspace`, as CI runs them, cargo unifies
+//! the features of the workspace's crates and they get it all the same.
 
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
 use crate::volume::Volume;
@@ -173,13 +175,55 @@ mod tests {
         })
     }
 
-    /// One brick of a fixture: absent, a tile, or dense with one voxel
-    /// perhaps set to another value.
+    /// One brick of a fixture: absent, a tile, or dense, with some voxels
+    /// set to other values (a later one of the same voxel wins).
     #[derive(Debug, Clone)]
     enum Kept {
         Absent,
         Tile(f32),
-        Dense(f32, Option<(usize, f32)>),
+        Dense(f32, Vec<(usize, f32)>),
+    }
+
+    impl Kept {
+        /// This brick read as a voxel read reads it, with one voxel changed
+        /// by `edit`: dense whatever it was kept as.
+        fn edited(&self, index: usize, edit: Edit) -> Kept {
+            let (fill, mut odd) = match self {
+                Kept::Absent => (OUTSIDE, Vec::new()),
+                Kept::Tile(value) => (*value, Vec::new()),
+                Kept::Dense(fill, odd) => (*fill, odd.clone()),
+            };
+            let was = odd.iter().rev().find(|(at, _)| *at == index).map_or(fill, |(_, v)| *v);
+            odd.push((index, edit.applied(was)));
+            Kept::Dense(fill, odd)
+        }
+    }
+
+    /// What is done to one voxel of the second volume.
+    #[derive(Debug, Clone, Copy)]
+    enum Edit {
+        /// Its sign turned over: a nought to a minus nought, which only a
+        /// comparison of the bits tells apart.
+        Negated,
+        /// Set to a value, perhaps the one it had.
+        Set(f32),
+    }
+
+    impl Edit {
+        fn applied(self, was: f32) -> f32 {
+            match self {
+                Edit::Negated => -was,
+                Edit::Set(value) => value,
+            }
+        }
+    }
+
+    /// How the second volume differs from the first: in one brick, drawn
+    /// again whole, or in one voxel of it.
+    #[derive(Debug, Clone)]
+    enum Change {
+        Redrawn(Kept),
+        Voxel(usize, Edit),
     }
 
     /// The values a brick is made of: the background, both noughts, and two
@@ -192,9 +236,33 @@ mod tests {
         prop_oneof![
             Just(Kept::Absent),
             value().prop_map(Kept::Tile),
-            (value(), proptest::option::of((0..BRICK_VOXELS, value())))
+            (value(), proptest::collection::vec((0..BRICK_VOXELS, value()), 0..=1))
                 .prop_map(|(fill, odd)| Kept::Dense(fill, odd)),
         ]
+    }
+
+    fn change() -> impl Strategy<Value = Change> {
+        let edit = prop_oneof![Just(Edit::Negated), value().prop_map(Edit::Set)];
+        prop_oneof![
+            kept().prop_map(Change::Redrawn),
+            (0..BRICK_VOXELS, edit).prop_map(|(index, edit)| Change::Voxel(index, edit)),
+        ]
+    }
+
+    /// Two volumes of four bricks that agree everywhere but in one brick, so
+    /// that what that brick answers is what the whole answers. Drawn apart,
+    /// three other pairs agreeing by chance came up about one case in
+    /// seventy, and a fault in one branch of the comparison went unseen
+    /// (the review of pull request 484).
+    fn pair() -> impl Strategy<Value = (Vec<Kept>, Vec<Kept>)> {
+        (proptest::collection::vec(kept(), 4), 0..4_usize, change()).prop_map(|(a, at, change)| {
+            let mut b = a.clone();
+            b[at] = match change {
+                Change::Redrawn(kept) => kept,
+                Change::Voxel(index, edit) => a[at].edited(index, edit),
+            };
+            (a, b)
+        })
     }
 
     /// Four bricks side by side, each kept as `bricks` says.
@@ -207,8 +275,10 @@ mod tests {
                 Kept::Tile(value) => volume.insert_brick(coord, Brick::Uniform(*value)),
                 Kept::Dense(fill, odd) => {
                     let mut brick = Brick::dense_filled(*fill);
-                    if let (Some((index, value)), Brick::Dense(values)) = (odd, &mut brick) {
-                        values[*index] = *value;
+                    if let Brick::Dense(values) = &mut brick {
+                        for (index, value) in odd {
+                            values[*index] = *value;
+                        }
                     }
                     volume.insert_brick(coord, brick);
                 }
@@ -223,10 +293,7 @@ mod tests {
         /// Brick by brick says what voxel by voxel says, whatever each
         /// brick is kept as.
         #[test]
-        fn same_field_agrees_with_reading_every_voxel(
-            a in proptest::collection::vec(kept(), 4),
-            b in proptest::collection::vec(kept(), 4),
-        ) {
+        fn same_field_agrees_with_reading_every_voxel((a, b) in pair()) {
             let (a, b) = (volume(&a), volume(&b));
             prop_assert_eq!(same_field(&a, &b), voxel_by_voxel(&a, &b));
             prop_assert_eq!(same_field(&b, &a), voxel_by_voxel(&a, &b));
@@ -235,15 +302,21 @@ mod tests {
 
     /// The edge cases by name: a tile and a dense brick of its value are the
     /// same field, so are an absent brick and a tile of the background, and
-    /// a nought and a minus nought are not.
+    /// a nought and a minus nought are not, in a tile or in a dense brick;
+    /// and two dense bricks that differ in one voxel past the first differ.
     #[test]
     fn a_brick_kept_another_way_is_the_same_field() {
         let tile = volume(&[Kept::Tile(-1.0)]);
-        assert!(same_field(&tile, &volume(&[Kept::Dense(-1.0, None)])));
-        assert!(!same_field(&tile, &volume(&[Kept::Dense(-1.0, Some((77, -0.5)))])));
+        let dense = |fill: f32, odd: &[(usize, f32)]| volume(&[Kept::Dense(fill, odd.to_vec())]);
+        assert!(same_field(&tile, &dense(-1.0, &[])));
+        assert!(!same_field(&tile, &dense(-1.0, &[(77, -0.5)])));
         assert!(same_field(&volume(&[]), &volume(&[Kept::Tile(OUTSIDE)])));
-        assert!(same_field(&volume(&[]), &volume(&[Kept::Dense(OUTSIDE, None)])));
+        assert!(same_field(&volume(&[]), &dense(OUTSIDE, &[])));
         assert!(!same_field(&volume(&[Kept::Tile(0.0)]), &volume(&[Kept::Tile(-0.0)])));
         assert!(!same_field(&volume(&[]), &tile));
+        assert!(same_field(&dense(-1.0, &[(77, -0.5)]), &dense(-1.0, &[(77, -0.5)])));
+        assert!(!same_field(&dense(-1.0, &[]), &dense(-1.0, &[(77, -0.5)])));
+        assert!(!same_field(&dense(0.0, &[]), &dense(-0.0, &[])));
+        assert!(!same_field(&dense(0.25, &[(77, 0.0)]), &dense(0.25, &[(77, -0.0)])));
     }
 }

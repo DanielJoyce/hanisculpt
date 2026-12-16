@@ -36,23 +36,13 @@ pub(super) fn app() -> Hani {
 /// redistance, bake and remesh over it a tenth of the work. Not for a test
 /// that aims at pixels where the 30 mm ball is.
 ///
-/// The document is swapped as `reset_sculpt` (`app/document_io.rs`) swaps
-/// it, so the camera, the history and the meshes are this ball's.
+/// The document is swapped by `reset_sculpt_to` (`app/document_io.rs`),
+/// the path File > New takes, so the camera, the history and the meshes are
+/// this ball's. The application is built on the 30 mm ball first; that
+/// costs a remesh of it, about a quarter of a second in the dev profile.
 pub(super) fn with_ball(radius_mm: f32) -> Hani {
     let mut app = app();
-    let mut volume = Volume::new(app.doc.voxel_size());
-    volume.seed_sphere(Vec3::ZERO, radius_mm);
-    volume.mark_everything_dirty();
-    app.doc = Document::from_volume(volume);
-    app.document_replaced();
-    app.history.clear();
-    app.history_stats = app.history.stats();
-    app.camera = app.framed(Vec3::ZERO, radius_mm);
-    app.refresh_camera_lattice();
-    app.publish_camera();
-    app.rebuild_everything();
-    app.refresh_detail_advice();
-    app.refresh_overlay();
+    app.reset_sculpt_to(radius_mm);
     app
 }
 
