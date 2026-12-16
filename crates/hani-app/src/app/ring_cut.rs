@@ -240,7 +240,7 @@ impl Hani {
     /// Put the ring away, proposed or being dragged, with no undo entry: on
     /// a change of workspace (issue 270, piece 3c), when Part is put down
     /// for another tool (`update_once`), and when the document is replaced
-    /// (`document_replaced`). A ring's drag under way then ends with
+    /// (`replace_document`). A ring's drag under way then ends with
     /// nothing: its release finds no press (`ring_released`).
     pub(super) fn drop_the_ring(&mut self) {
         let had = self.ring_cut.proposal.is_some() || self.ring_cut.press.is_some();

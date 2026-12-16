@@ -21,8 +21,9 @@
 //! [`each_message_is_the_variant_it_stands_for`]. So the walk cannot lose
 //! a variant the way a list kept by hand did.
 //!
-//! The pointer's events, a finger's phases and the shelf's messages are
-//! walked one by one, because the answers differ inside them. Every other
+//! The pointer's events, a finger's phases, the shelf's messages and a
+//! modifier key pressed alone are walked one by one, because the answers
+//! differ inside them. Every other
 //! message that carries a message of its own is walked once: each guard
 //! answers the same for everything inside it.
 
@@ -132,6 +133,10 @@ walk! {
     Message::SizingStarted(_) => Message::SizingStarted(SizingTarget::Radius),
     Message::SizingEnded => Message::SizingEnded,
     Message::DynamicRadiusToggled(_) => Message::DynamicRadiusToggled(true),
+    Message::KeyPressed { key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Shift), .. } => Message::KeyPressed {
+        key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Shift),
+        modifiers: iced::keyboard::Modifiers::SHIFT,
+    },
     Message::KeyPressed { .. } => Message::KeyPressed {
         key: iced::keyboard::Key::Unidentified,
         modifiers: iced::keyboard::Modifiers::empty(),
@@ -448,6 +453,10 @@ fn what_is_an_action() {
                 | Message::UpdateChecked(_)
                 | Message::GraphicsNamed(_)
                 | Message::ViewRebuilt
+                | Message::KeyPressed {
+                    key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Shift),
+                    ..
+                }
                 | Message::Pointer(
                     PointerEvent::Moved { .. }
                         | PointerEvent::Scrolled { .. }

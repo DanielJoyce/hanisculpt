@@ -67,9 +67,13 @@
 //! or typed (issue 425). `FieldSet` says what its change owes ([`Release`]):
 //! a step of the slider leaves the release owed until the slider is let go
 //! ([`Message::FieldReleased`]), and a value entered in the field is let go
-//! of at once, after it is set. A release still owed when the window is
-//! asked to close is paid then (`app/flush.rs`). A slider pressed and let go
-//! without moving owes nothing and sends nothing.
+//! of at once, after it is set. The arrow keys over a slider, and Ctrl and
+//! the wheel, step it with no release, so what a number owes is paid as
+//! well by the next thing done that is not that number's (an action:
+//! `said::is_an_action`; the frame, the pointer moving and a modifier key
+//! are not), and by a swap of the document or the window closing
+//! (`app/flush.rs`). A slider pressed and let go without moving owes
+//! nothing and sends nothing.
 //!
 //! A number can be greyed ([`Number::greyed`]): shown where it always is,
 //! with its value, and taking nothing. Its label and field are drawn as a
@@ -108,8 +112,8 @@ pub enum Release {
     /// Nothing: the number has no `on_release`, or what was typed was not a
     /// number and changed nothing.
     Nothing,
-    /// A step of the slider: owed until the slider is let go, or the window
-    /// is closed.
+    /// A step of the slider: owed until the slider is let go, or something
+    /// else is done (`Hani::pay_what_others_owe`).
     Owed(Box<Message>),
     /// Entered from the field: let go of at once, after the value is set.
     Now(Box<Message>),
@@ -191,6 +195,13 @@ pub fn button_secondary<'a>(
         .padding(theme::PAD_BUTTON)
         .style(theme::tool_button)
         .on_press_maybe(on_press)
+}
+
+/// The Close of a card or a page that opens over another (Help, About,
+/// the shortcuts, Preferences, the browser's shelf): one wording for all,
+/// true wherever each was opened from.
+pub fn close_button<'a>(on_press: Message) -> Element<'a, Message> {
+    tip(button_secondary("Close", Some(on_press)), "Back to where you were")
 }
 
 /// A button that is one of a set, lit when it is the chosen one.

@@ -272,8 +272,8 @@ impl Hani {
             SpaceMouseSetting::Reset => *config = SpaceMouseConfig::default(),
             SpaceMouseSetting::Save => {}
         }
-        if persist {
-            self.spacemouse.config.save(&self.places);
+        if persist && let Err(why) = self.spacemouse.config.save(&self.places) {
+            self.status = format!("the SpaceMouse settings were not kept: {why}");
         }
     }
 

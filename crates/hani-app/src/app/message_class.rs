@@ -248,6 +248,23 @@ impl Message {
             | Message::UpdateChecked(_)
             | Message::GraphicsNamed(_)
             | Message::ViewRebuilt => BY_ITSELF,
+            // A modifier pressed alone is held round a gesture (Shift for
+            // a slider's fine step, Ctrl before the wheel): nobody's action
+            // yet, so it does not pay a number its release mid-drag
+            // (`Hani::pay_what_others_owe`).
+            Message::KeyPressed {
+                key:
+                    iced::keyboard::Key::Named(
+                        iced::keyboard::key::Named::Shift
+                        | iced::keyboard::key::Named::Control
+                        | iced::keyboard::key::Named::Alt
+                        | iced::keyboard::key::Named::Super,
+                    ),
+                ..
+            } => Class {
+                is_an_action: false,
+                ..ROUND_A_GESTURE
+            },
             Message::KeyPressed { .. }
             | Message::MenuClosed
             | Message::SizingEnded

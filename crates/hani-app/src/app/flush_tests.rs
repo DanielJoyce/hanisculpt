@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What a close owes is paid at the close, and nothing more (issues 425,
-//! 374). Each test drives the application by its messages, in folders of
+//! 374); what a number owes is paid by the next thing done, and a replay's
+//! quit and an update's restart leave by the same door (issue 496). Each
+//! test drives the application by its messages, in folders of
 //! its own, and reads back what the folders hold.
 
 use super::super::dock_width::DockWidth;
@@ -9,7 +11,7 @@ use super::super::lighting::{LightingMessage, LightingState};
 use super::super::pooling;
 use super::super::test_support::{app_of_its_own, update};
 use super::*;
-use crate::message::{DockWidthMessage, PaintingMessage};
+use crate::message::{DockWidthMessage, PaintingMessage, SpaceMouseSetting};
 
 fn close(app: &mut Hani) {
     update(app, Message::CloseRequested(iced::window::Id::unique()));
@@ -65,18 +67,22 @@ fn a_close_mid_drag_keeps_the_width_held() {
     assert!(app.dock_width.held(), "the close let go of the handle");
 }
 
+/// What the Pooling slider sends for a step, held or by an arrow key
+/// (`ui.rs`): the step, and its release owed.
+fn pooling_step(pooling: f32) -> Message {
+    Message::FieldSet(
+        "paint.pooling",
+        Box::new(Message::Painting(PaintingMessage::Pooling(pooling))),
+        crate::ui::Release::Owed(Box::new(Message::Painting(PaintingMessage::PoolingKept))),
+    )
+}
+
 /// A slider moved and not yet let go when the window is closed: what its
 /// steps owed is paid, once.
 #[test]
 fn a_close_pays_a_slider_not_let_go() {
     let mut app = app_of_its_own();
-    // What the Pooling slider sends for a step (`ui.rs`).
-    let step = Message::FieldSet(
-        "paint.pooling",
-        Box::new(Message::Painting(PaintingMessage::Pooling(2.5))),
-        crate::ui::Release::Owed(Box::new(Message::Painting(PaintingMessage::PoolingKept))),
-    );
-    update(&mut app, step);
+    update(&mut app, pooling_step(2.5));
     assert_eq!(pooling::kept(&app.places).pooling, hani_core::paint::occlusion::POOLING);
     close(&mut app);
     assert_eq!(pooling::kept(&app.places).pooling, 2.5, "the step owed was not paid");
@@ -149,4 +155,80 @@ fn the_puck_s_numbers_entered_are_kept() {
     assert_ne!(config.pan_sens, defaults.pan_sens);
     assert_ne!(config.zoom_sens, defaults.zoom_sens);
     assert_ne!(config.orbit_sens, defaults.orbit_sens);
+}
+
+/// The arrow keys over the Pooling slider, with frames between: nothing is
+/// written while the run lasts, and the next thing done writes it, once
+/// (issue 496). Before, it was written only at the close.
+#[test]
+fn a_run_of_arrow_steps_is_kept_by_the_next_thing_done() {
+    let mut app = app_of_its_own();
+    let before = files(&app);
+    for pooling in [2.1, 2.2, 2.3] {
+        update(&mut app, pooling_step(pooling));
+        update(&mut app, Message::Frame);
+    }
+    assert_eq!(files(&app), before, "a step or a frame wrote");
+    update(&mut app, Message::PressedNothing);
+    assert_eq!(pooling::kept(&app.places).pooling, 2.3, "the next thing done did not keep it");
+    assert!(app.owed.is_empty(), "the run is still owed");
+}
+
+/// A step of another number is the next thing done for the first: the
+/// first is kept, and the second's own release stays owed, through its
+/// own next step.
+#[test]
+fn a_step_of_another_number_keeps_the_first() {
+    let mut app = app_of_its_own();
+    update(&mut app, pooling_step(2.5));
+    let deadzone = Message::FieldSet(
+        "spacemouse.deadzone",
+        Box::new(Message::SpaceMouse(SpaceMouseSetting::Deadzone(40.0))),
+        crate::ui::Release::Owed(Box::new(Message::SpaceMouse(SpaceMouseSetting::Save))),
+    );
+    update(&mut app, deadzone.clone());
+    assert_eq!(pooling::kept(&app.places).pooling, 2.5, "the first number was not kept");
+    assert_eq!(app.owed.keys().copied().collect::<Vec<_>>(), ["spacemouse.deadzone"]);
+    update(&mut app, deadzone);
+    assert!(app.owed.contains_key("spacemouse.deadzone"), "a number's own step paid it");
+}
+
+/// A replay run to quit leaves by the close's door: what is owed is paid
+/// (issue 496). Before, it called `iced::exit` past the flush.
+#[test]
+fn a_replay_that_quits_keeps_what_is_owed() {
+    let mut app = app_of_its_own();
+    update(&mut app, pooling_step(2.5));
+    let recording = super::super::replay::Recording::parse("hani-stroke 1\n").unwrap();
+    app.begin_replay(recording, 0, true);
+    update(&mut app, Message::Frame);
+    assert!(!app.replay.playing(), "the replay is not over");
+    assert_eq!(pooling::kept(&app.places).pooling, 2.5, "the replay quit past the flush");
+}
+
+/// An update installed closes the window by the close's door: the lights
+/// changed and not yet kept are kept (issue 496).
+#[test]
+fn a_restart_for_an_update_keeps_the_lights_not_yet_kept() {
+    let mut app = app_of_its_own();
+    update(&mut app, Message::Lighting(LightingMessage::Global(0.7)));
+    update(&mut app, Message::UpdateInstalled(iced::window::Id::unique(), Ok(1)));
+    let kept = LightingState::kept(&app.places).setting;
+    assert_eq!(kept, app.lighting.setting, "the restart closed past the flush");
+}
+
+/// A SpaceMouse setting that cannot be written says so on the status line,
+/// as the other kept settings do (issue 496). Before, only the log heard.
+#[test]
+fn a_spacemouse_setting_not_written_says_so() {
+    let mut app = app_of_its_own();
+    let path = crate::devices::spacemouse::Config::path(&app.places).expect("a settings folder");
+    // A folder where the file goes: the write is refused.
+    std::fs::create_dir_all(&path).unwrap();
+    update(&mut app, Message::SpaceMouse(SpaceMouseSetting::InvertAll));
+    assert!(
+        app.status.starts_with("the SpaceMouse settings were not kept: "),
+        "the status said: {}",
+        app.status
+    );
 }
