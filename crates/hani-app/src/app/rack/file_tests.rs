@@ -60,8 +60,8 @@ fn black() -> usize {
         .expect("in the index")
 }
 
-/// The file beside `file` that the next `files::write_replacing` on this
-/// thread writes first.
+/// The file beside `file` that `files::write_replacing` on this thread
+/// writes first.
 fn part_of(file: &str) -> PathBuf {
     crate::files::part_of(&folder().join(file))
 }

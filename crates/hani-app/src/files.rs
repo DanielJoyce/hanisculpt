@@ -124,7 +124,6 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
         std::fs::create_dir_all(directory).map_err(|why| format!("{name}: {why}"))?;
     }
     let part = part_of(path);
-    WRITER.with(|(_, writes)| writes.set(writes.get() + 1));
     let written = std::fs::File::create(&part)
         .and_then(|mut file| {
             file.write_all(bytes)?;
@@ -141,26 +140,20 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
 static WRITERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 thread_local! {
-    /// This thread's number among the writers, and how many writes it has
-    /// begun.
-    static WRITER: (u64, std::cell::Cell<u64>) = (
-        WRITERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        std::cell::Cell::new(0),
-    );
+    /// This thread's number among the writers.
+    static WRITER: u64 = WRITERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The file beside `path` that the next [`write_replacing`] on this thread
-/// writes first: `.<process>-<thread>-<write>.part`. Hidden, and of an
-/// extension no reader of the data directory takes, so that one a crash
-/// leaves is read as nothing. Named for the process, the thread and the
-/// write, so that two writers of one file, in two windows or on two
-/// threads, never write into one file beside it; and not for the file, so
-/// that a file whose name fits the file system is not refused for the
-/// length of its part's.
+/// The file beside `path` that [`write_replacing`] on this thread writes
+/// first: `.<process>-<thread>.part`. Hidden, and of an extension no
+/// reader of the data directory takes, so that one a crash leaves is read
+/// as nothing. Named for the process and the thread, so that two writers
+/// of one file, in two windows or on two threads, never write into one
+/// file beside it (one thread's writes do not overlap); and not for the
+/// file, so that a file whose name fits the file system is not refused
+/// for the length of its part's.
 pub(crate) fn part_of(path: &Path) -> PathBuf {
-    WRITER.with(|(thread, writes)| {
-        path.with_file_name(format!(".{}-{thread}-{}.part", std::process::id(), writes.get()))
-    })
+    WRITER.with(|thread| path.with_file_name(format!(".{}-{thread}.part", std::process::id())))
 }
 
 /// The sizes of the downloads made, by name, for [`size`].
