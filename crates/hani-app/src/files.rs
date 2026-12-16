@@ -144,16 +144,34 @@ thread_local! {
     static WRITER: u64 = WRITERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// A number drawn at random once in each process, to name its parts.
+/// Not the process id: two processes in two process-id namespaces (two
+/// sandboxed windows, two containers, two machines over one home on NFS)
+/// can have one id and one data directory, and their first writing
+/// threads would share a part.
+fn this_process() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    static DRAWN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *DRAWN.get_or_init(|| std::collections::hash_map::RandomState::new().build_hasher().finish())
+}
+
 /// The file beside `path` that [`write_replacing`] on this thread writes
-/// first: `.<process>-<thread>.part`. Hidden, and of an extension no
-/// reader of the data directory takes, so that one a crash leaves is read
-/// as nothing. Named for the process and the thread, so that two writers
-/// of one file, in two windows or on two threads, never write into one
-/// file beside it (one thread's writes do not overlap); and not for the
-/// file, so that a file whose name fits the file system is not refused
-/// for the length of its part's.
+/// first: `.<process>-<thread>.part`, the process by the number
+/// [`this_process`] drew. Hidden, and of an extension no reader of the
+/// data directory takes, so that one a crash leaves is read as nothing.
+/// Named for the process and the thread, so that two writers, of one file
+/// or of two in one folder, in two windows or on two threads, never write
+/// into one file beside it (one thread's writes do not overlap); and not
+/// for the file, so that a file whose name fits the file system is not
+/// refused for the length of its part's.
 pub(crate) fn part_of(path: &Path) -> PathBuf {
-    WRITER.with(|thread| path.with_file_name(format!(".{}-{thread}.part", std::process::id())))
+    WRITER.with(|thread| part_named(path, this_process(), *thread))
+}
+
+/// The part of `path` for the process that drew `process`, on its thread
+/// numbered `thread`.
+fn part_named(path: &Path, process: u64, thread: u64) -> PathBuf {
+    path.with_file_name(format!(".{process:016x}-{thread}.part"))
 }
 
 /// The sizes of the downloads made, by name, for [`size`].
@@ -301,5 +319,32 @@ mod tests {
         let path = folder("long").join(format!("{}.rack", "y".repeat(250)));
         assert_eq!(write_replacing(&path, b"long"), Ok(()));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "long");
+    }
+
+    /// The process is named by a number it drew, the same at every write,
+    /// and not by its id, which two processes in two process-id namespaces
+    /// over one data directory can share. (Two such processes cannot be
+    /// made inside one test; the review of pull request 473 ran them, as
+    /// pid 1 each under `unshare`, outside the suite.)
+    #[test]
+    fn a_process_is_named_by_a_number_it_drew_and_not_its_id() {
+        assert_eq!(this_process(), this_process());
+        assert_ne!(this_process(), u64::from(std::process::id()), "named by the process id");
+    }
+
+    proptest::proptest! {
+        /// Two processes, or two threads of one, have two parts for any
+        /// file, whatever their numbers.
+        #[test]
+        fn two_writers_have_two_parts(
+            one in proptest::prelude::any::<u64>(),
+            other in proptest::prelude::any::<u64>(),
+            thread in 0u64..64,
+        ) {
+            proptest::prop_assume!(one != other);
+            let path = Path::new("racks").join("Inks.rack");
+            proptest::prop_assert_ne!(part_named(&path, one, thread), part_named(&path, other, thread));
+            proptest::prop_assert_ne!(part_named(&path, one, thread), part_named(&path, one, thread + 1));
+        }
     }
 }
