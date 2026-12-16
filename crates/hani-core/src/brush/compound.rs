@@ -1067,7 +1067,13 @@ mod tests {
 
     impl Covering {
         /// How many combinations not yet held a value would add to a case.
-        fn gain(&self, case: &[Option<usize>; 6], axis: usize, value: usize, sets: &[Vec<usize>]) -> usize {
+        fn gain(
+            &self,
+            case: &[Option<usize>; 6],
+            axis: usize,
+            value: usize,
+            sets: &[Vec<usize>],
+        ) -> usize {
             let mut trial = *case;
             trial[axis] = Some(value);
             sets.iter()
@@ -1206,7 +1212,8 @@ mod tests {
         for case in &cases {
             assert!(case.iter().zip(AXES).all(|(value, size)| *value < size), "{case:?}");
         }
-        let on = |case: &Case, axes: &[usize]| axes.iter().map(|&axis| case[axis]).collect::<Vec<_>>();
+        let on =
+            |case: &Case, axes: &[usize]| axes.iter().map(|&axis| case[axis]).collect::<Vec<_>>();
         for size in 1..=STRENGTH {
             for axes in axis_sets(size) {
                 let held: HashSet<_> = cases.iter().map(|case| on(case, &axes)).collect();
@@ -1285,12 +1292,14 @@ mod tests {
                         pattern,
                     };
                     let what = format!("{kind} {direction:?} radius {radius} {}", symmetry.label());
-                    let (old, old_undo) = stroked_from(&partial, 1.0, direction, |v, s, scratch| {
-                        brush.apply_symmetric(v, s, symmetry, CENTRE, scratch)
-                    });
-                    let (new, new_undo) = stroked_from(&partial, 1.0, direction, |v, s, scratch| {
-                        compound.apply_symmetric(v, s, None, symmetry, CENTRE, scratch)
-                    });
+                    let (old, old_undo) =
+                        stroked_from(&partial, 1.0, direction, |v, s, scratch| {
+                            brush.apply_symmetric(v, s, symmetry, CENTRE, scratch)
+                        });
+                    let (new, new_undo) =
+                        stroked_from(&partial, 1.0, direction, |v, s, scratch| {
+                            compound.apply_symmetric(v, s, None, symmetry, CENTRE, scratch)
+                        });
                     assert_same_field(&old, &new, &what);
                     assert_eq!(old_undo, new_undo, "{what}: the undo entry differs");
                     // Smooth's six-neighbour blend is kept under its wider
@@ -1349,8 +1358,10 @@ mod tests {
     }
 
     /// A brush that cannot bite does nothing and records nothing: no
-    /// radius, no strength, no pressure. Each would otherwise divide by
-    /// nothing or stamp at no strength and leave an empty undo entry.
+    /// radius, no strength, no pressure. This holds the outcome, not the
+    /// early return of `run`: with no strength or no pressure the gain is
+    /// nothing, every write leaves its value, and the volume records
+    /// nothing either way (tried with the return taken out, issue 428).
     #[test]
     fn a_brush_that_cannot_bite_does_nothing() {
         let stamp = Stamp::new(CENTRE + Vec3::X * RADIUS, Vec3::X, BrushDirection::Add);
@@ -1621,7 +1632,8 @@ mod tests {
                         out.push((voxel, value));
                         continue;
                     }
-                    let weight = falloff.weight(offset.length() / radius) * strength * stamp.pressure;
+                    let weight =
+                        falloff.weight(offset.length() / radius) * strength * stamp.pressure;
                     let to_centre = stamp.centre - position;
                     let lateral = to_centre - stamp.normal * to_centre.dot(stamp.normal);
                     let pull =
@@ -1658,7 +1670,8 @@ mod tests {
                 (2.5, 1.0, FalloffCurve::Wide),
                 (4.0, 1.0, FalloffCurve::Wide),
             ] {
-                let compound = Compound { profile: Profile::of(falloff), ..crease(radius, strength) };
+                let compound =
+                    Compound { profile: Profile::of(falloff), ..crease(radius, strength) };
                 let at = CENTRE + stroke()[0] * RADIUS;
                 let stamp =
                     Stamp::new(at, stroke()[0], direction).with_pressure(0.9).with_tangent(Vec3::X);
@@ -2409,4 +2422,3 @@ mod tests {
         }
     }
 }
-
