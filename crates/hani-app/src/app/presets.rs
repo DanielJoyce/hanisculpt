@@ -1274,18 +1274,20 @@ mod tests {
 
     /// A brush in a pack, kept to a file of its own that cannot be written,
     /// is still in the pack: it was struck from the pack first, and lost
-    /// (issue 423). A name of 300 letters is a file name no file system
-    /// takes, which fails for root too.
+    /// (issue 423). The write is made to fail by a folder where the file
+    /// beside it would go, which fails for root too.
     #[test]
     fn a_brush_whose_write_fails_is_still_on_disk() {
         let directory = scratch("brush-write-fails");
-        let long = "b".repeat(300);
-        let pack = Presets { list: vec![full(&long), full("Other")] };
+        let pack = Presets { list: vec![full("Crease"), full("Other")] };
         std::fs::write(directory.join("pack.brush"), pack.to_config()).unwrap();
-        let written = write_in(&directory, &full(&long));
-        assert!(written.is_err(), "a 300 letter file name was written");
+        let part = format!(".crease.brush.{}.part", std::process::id());
+        std::fs::create_dir_all(directory.join(part)).unwrap();
+        let why = write_in(&directory, &full("Crease")).expect_err("written through a folder");
+        assert!(why.starts_with("crease.brush: "), "{why}");
         let back = Presets::load_from(Some(&directory), None, false);
         assert_eq!(back, Presets::parse(&pack.to_config()), "a write that failed changed the pack");
+        assert!(back.list.iter().any(|held| held.name == "Crease"), "the brush was lost");
         std::fs::remove_dir_all(&directory).ok();
     }
 
@@ -1312,7 +1314,9 @@ mod tests {
 
     /// A directory of this test's own, empty.
     fn scratch(name: &str) -> PathBuf {
-        let directory = std::env::temp_dir().join(format!("hani-{name}-{}", std::process::id()));
+        let directory = crate::paths::Places::of_this_test()
+            .data_file(name)
+            .expect("a test's data folder");
         std::fs::remove_dir_all(&directory).ok();
         std::fs::create_dir_all(&directory).expect("scratch directory");
         directory
