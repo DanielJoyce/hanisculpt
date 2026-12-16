@@ -1155,6 +1155,12 @@ mod tests {
     /// through the same stroke from copies of the same volume, to the bit:
     /// the field, how each brick is stored, and the undo entry. Returns
     /// whether the stroke changed anything.
+    ///
+    /// **The compound strokes with the shortcuts off** (`without_settled`),
+    /// a voxel at a time, and the classic brush as it runs in use. Both
+    /// build the same `runs::Kernel` where a brick offers runs, so with
+    /// both on the shortcuts the cases that take runs would hold the
+    /// kernel to itself; this way they hold it to the per-voxel closure.
     fn one_action_against_its_classic(case: Case, prepared: &[Volume; 3]) -> bool {
         let [kind, pattern, falloff, masking, direction, pressure] = case;
         let (kind, actions) = classics()[kind];
@@ -1177,8 +1183,10 @@ mod tests {
         let from = &prepared[masking];
         let (old, old_undo) =
             stroked_from(from, pressure, direction, |v, s, scratch| brush.apply(v, s, scratch));
-        let (new, new_undo) = stroked_from(from, pressure, direction, |v, s, scratch| {
-            compound.apply(v, s, None, scratch)
+        let (new, new_undo) = crate::volume::without_settled(|| {
+            stroked_from(from, pressure, direction, |v, s, scratch| {
+                compound.apply(v, s, None, scratch)
+            })
         });
         assert_same_field(&old, &new, &what);
         assert_eq!(old_undo, new_undo, "{what}: the undo entry differs");
