@@ -129,16 +129,19 @@ remove() {
 # built once for each worktree's path. What comes from the registry is
 # shared by all of them and is left.
 sweep_shared_target() {
-    local shared="$main/target-agents"
-    [ -d "$shared" ] || return 0
-    local before after
-    before=$(du -sm "$shared" | cut -f1)
-    find "$shared" -type d -path '*/incremental/*' -prune -mtime +7 -exec rm -rf {} + 2>/dev/null || true
-    find "$shared" -type f -path '*/deps/*' \( -name '*hani_*' -o -name '*hanisculpt*' \) -mtime +7 -delete 2>/dev/null || true
-    after=$(du -sm "$shared" | cut -f1)
-    if [ "$before" -ne "$after" ]; then
-        echo "swept $(((before - after) / 1024)) GB of build output a week old from target-agents"
-    fi
+    local shared
+    # The builds' directory, and the one checks and clippy have to themselves.
+    for shared in "$main/target-agents" "$main/target-agents-check"; do
+        [ -d "$shared" ] || continue
+        local before after
+        before=$(du -sm "$shared" | cut -f1)
+        find "$shared" -type d -path '*/incremental/*' -prune -mtime +7 -exec rm -rf {} + 2>/dev/null || true
+        find "$shared" -type f -path '*/deps/*' \( -name '*hani_*' -o -name '*hanisculpt*' \) -mtime +7 -delete 2>/dev/null || true
+        after=$(du -sm "$shared" | cut -f1)
+        if [ "$before" -ne "$after" ]; then
+            echo "swept $(((before - after) / 1024)) GB of build output a week old from $(basename "$shared")"
+        fi
+    done
 }
 
 free_gb() { df -BG --output=avail "$main" | tail -1 | tr -dc '0-9'; }
@@ -155,6 +158,9 @@ case "$mode" in
         done < <(list)
         if [ -d "$main/target-agents" ]; then
             echo "shared build directory: $(du -sh "$main/target-agents" | cut -f1)"
+        fi
+        if [ -d "$main/target-agents-check" ]; then
+            echo "shared check directory: $(du -sh "$main/target-agents-check" | cut -f1)"
         fi
         echo "disk: $(free_gb) GB free, $(used_percent) in a hundred used"
         ;;

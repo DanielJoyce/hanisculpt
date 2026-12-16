@@ -1223,7 +1223,7 @@ back to accumulated quadric error and **the report says "estimated" instead of
   this failure from SindriCAD's history (`BUILD-SPEC.md:177`) and the
   post-decimation `validate` is the gate that proves it did not recur.
 
-**Build or depend.** In house, in `hani-core/src/export/decimate.rs`,
+**Build or depend.** In house, in `hani-core/src/io/export/decimate.rs`,
 **estimated at 800 to 1,200 lines with tests.** The algorithm is thirty years
 old and well documented; the two things that make this version worth having
 (the field oracle and the slot constraint) are not available in any library's
@@ -1241,7 +1241,7 @@ locked, then run one global pass over what is left.
 
 #### Built, 2026-11-22, and what building it found
 
-`hani-core/src/export/decimate.rs`, and a *Detail* choice in the export
+`hani-core/src/io/export/decimate.rs`, and a *Detail* choice in the export
 panel: **Full** (every triangle, the default, and byte for byte what an export
 was), **Fine** (0.01 mm), **Standard** (0.03 mm), **Draft** (0.1 mm).
 
@@ -1370,7 +1370,7 @@ category as the mask tint.
 
 #### Built, 2026-11-22
 
-`hani-core/src/part.rs`, and one gesture: **the cut tool with alt held**.
+`hani-core/src/cut/part.rs`, and one gesture: **the cut tool with alt held**.
 The same straight drag as a cut, read at the release like ctrl and shift.
 Instead of a side going, the active body becomes two bodies named A and B,
 with pegs on the first and sockets in the second. The tool card reads
@@ -1945,7 +1945,7 @@ path, per voxel, single threaded, and has not been optimised.
 
 - `hani-core/src/paint.rs`: `Paint`, `Wash`, `Highlight`, `PaintTable`,
   `Paint::shade`, the table's byte format and its reader.
-- `hani-core/src/project.rs`: the optional `BRKPAINT` trailer. All 71
+- `hani-core/src/io/project.rs`: the optional `BRKPAINT` trailer. All 71
   project tests pass unchanged apart from eight fixtures that gained
   `..ProjectState::default()`.
 - `hani-gpu/src/paints.rs`: `PaintBlock`, the table as the shader reads it.
@@ -2218,7 +2218,7 @@ with a slicer.
 
 ### 10.4 Built, 2026-11-23 (S5.1): unwrap, base colour, and an OBJ with a picture
 
-`hani-core/src/export/unwrap.rs`, `export/texture.rs` and
+`hani-core/src/io/export/unwrap.rs`, `export/texture.rs` and
 `export/textured.rs`, and a fifth format on the export panel, *OBJ+PNG*, with
 a texture size of 1024, 2048 or 4096. It writes `model.obj`, `model.mtl`
 beside it, and a PNG for each body.
@@ -2275,7 +2275,7 @@ flattening, the maps other than base colour, and GLB, which is 10.5.
 
 ### 10.5 Built, 2026-11-23 (S5.2): GLB
 
-`hani-core/src/export/glb.rs`, and a sixth format on the export panel.
+`hani-core/src/io/export/glb.rs`, and a sixth format on the export panel.
 The textured formats now sit in a row of their own under the texture size,
 since six buttons were one row too wide and the size only means anything
 to two of them.
@@ -2348,7 +2348,7 @@ needs tangents written beside the normals. Built in 10.7.
 
 ### 10.7 Built, 2026-11-26: the normal map
 
-`hani-core/src/export/normal_map.rs`. A GLB's third picture is the
+`hani-core/src/io/export/normal_map.rs`. A GLB's third picture is the
 sculpt's surface direction in the frame of the triangle under each texel,
 so that a mesh thinned to a few thousand triangles is lit as the model is.
 
