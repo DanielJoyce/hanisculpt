@@ -1,0 +1,561 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What `update` needs to know of a message before it does what the
+//! message says: [`Message::class`] (issue 426).
+//!
+//! Before it, eleven guards each kept a list of their own, most with a
+//! default arm, so a message added to [`Message`] was never asked about:
+//! the shelf's saves were left out of what leaves the workbench, and
+//! saved the test piece under the document's name. Here every variant is
+//! named in one `match` with no wildcard, and every arm spells out every
+//! fact, so a new message does not compile until each guard has an
+//! answer for it, and a new fact does not compile until each message has.
+//!
+//! The guards themselves stay where they are used, each a reader of one
+//! fact with its reasons beside it: `keeps_the_gizmo_armed`,
+//! `dismisses_the_welcome`, `closes_the_file_menu` and
+//! `keeps_the_rename_open` in `app.rs`, `said::is_an_action` and
+//! `said::is_a_press_or_release`, `rows::lets_rows_wait`,
+//! `shape_reading::lets_stamps_wait` and `shape_reading::reads_the_films`,
+//! `workbench::leaves_the_bench` and `folds::may_add_rows`.
+//! `app/message_class_tests.rs` pins what each answers for every message.
+//!
+//! A message that carries a message of its own is matched inside where
+//! the answers differ there (the pointer's events, a finger's phases, the
+//! shelf's messages), and whole where every message inside answers alike.
+
+use crate::message::{Message, PointerEvent, ShelfMessage, TouchPhase};
+
+/// The facts about one message that the guards of `update` ask. Each is
+/// read by the guard of the same name; see the module documentation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Class {
+    pub(super) keeps_the_gizmo_armed: bool,
+    pub(super) dismisses_the_welcome: bool,
+    pub(super) closes_the_file_menu: bool,
+    pub(super) keeps_the_rename_open: bool,
+    pub(super) is_an_action: bool,
+    pub(super) is_a_press_or_release: bool,
+    pub(super) lets_rows_wait: bool,
+    pub(super) lets_stamps_wait: bool,
+    pub(super) reads_the_films: bool,
+    pub(super) leaves_the_bench: bool,
+    pub(super) may_add_rows: bool,
+}
+
+/// Most messages: somebody's action, which may add a row, and asks
+/// nothing else of the guards. A held gesture is finished first, a rename
+/// is committed, owed rows and stamps are laid.
+const ACTION: Class = Class {
+    keeps_the_gizmo_armed: false,
+    dismisses_the_welcome: false,
+    closes_the_file_menu: false,
+    keeps_the_rename_open: false,
+    is_an_action: true,
+    is_a_press_or_release: false,
+    lets_rows_wait: false,
+    lets_stamps_wait: false,
+    reads_the_films: false,
+    leaves_the_bench: false,
+    may_add_rows: true,
+};
+
+/// An answer that came back by itself, or a wake of the clock: no one's
+/// action, and nothing held is let go for it.
+const BY_ITSELF: Class = Class {
+    keeps_the_gizmo_armed: false,
+    dismisses_the_welcome: false,
+    closes_the_file_menu: false,
+    keeps_the_rename_open: false,
+    is_an_action: false,
+    is_a_press_or_release: false,
+    lets_rows_wait: false,
+    lets_stamps_wait: false,
+    reads_the_films: false,
+    leaves_the_bench: false,
+    may_add_rows: true,
+};
+
+/// A key, a menu shut, the end of a sizing or a peek: what happens round
+/// a gesture without ending it.
+const ROUND_A_GESTURE: Class = Class {
+    keeps_the_gizmo_armed: true,
+    dismisses_the_welcome: false,
+    closes_the_file_menu: false,
+    keeps_the_rename_open: true,
+    is_an_action: true,
+    is_a_press_or_release: false,
+    lets_rows_wait: false,
+    lets_stamps_wait: false,
+    reads_the_films: false,
+    leaves_the_bench: false,
+    may_add_rows: true,
+};
+
+/// What the welcome card and the File menu both offer, and what opens
+/// another document in this one's place.
+const OPENS_ANOTHER: Class = Class {
+    keeps_the_gizmo_armed: false,
+    dismisses_the_welcome: true,
+    closes_the_file_menu: true,
+    keeps_the_rename_open: false,
+    is_an_action: true,
+    is_a_press_or_release: false,
+    lets_rows_wait: false,
+    lets_stamps_wait: false,
+    reads_the_films: false,
+    leaves_the_bench: true,
+    may_add_rows: true,
+};
+
+/// Keeping the document, or replacing or closing it: a request that may
+/// stop to ask about unsaved work (closing the window, installing an
+/// update, saving or opening from the shelf), or the step that comes
+/// after a choice or a question. About the document, so it leaves the
+/// workbench first.
+const ABOUT_THE_DOCUMENT: Class = Class {
+    keeps_the_gizmo_armed: false,
+    dismisses_the_welcome: false,
+    closes_the_file_menu: false,
+    keeps_the_rename_open: false,
+    is_an_action: true,
+    is_a_press_or_release: false,
+    lets_rows_wait: false,
+    lets_stamps_wait: false,
+    reads_the_films: false,
+    leaves_the_bench: true,
+    may_add_rows: true,
+};
+
+impl Message {
+    /// What the guards of `update` need to know of this message.
+    pub(super) fn class(&self) -> Class {
+        match self {
+            // The frame and the pointer moving: nobody's action, most of
+            // the messages there are, and what every held thing waits
+            // through. Every event of the pointer keeps a gizmo armed: the
+            // gesture itself, and the camera moves made round it.
+            Message::Frame | Message::Pointer(PointerEvent::Moved { .. }) => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: true,
+                is_an_action: false,
+                is_a_press_or_release: false,
+                lets_rows_wait: true,
+                lets_stamps_wait: true,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: false,
+            },
+            Message::Pointer(PointerEvent::Pressed { .. }) => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                is_a_press_or_release: true,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+            },
+            Message::Pointer(PointerEvent::Released { .. }) => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: true,
+                is_an_action: true,
+                is_a_press_or_release: true,
+                lets_rows_wait: true,
+                lets_stamps_wait: true,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+            },
+            Message::Pointer(PointerEvent::Scrolled { .. }) => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: true,
+                is_an_action: false,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+            },
+            Message::Pointer(PointerEvent::Modifiers { .. }) => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: true,
+                is_an_action: false,
+                is_a_press_or_release: false,
+                lets_rows_wait: true,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+            },
+            Message::Pointer(PointerEvent::Touch { phase: TouchPhase::Moved, .. }) => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: true,
+                is_an_action: false,
+                is_a_press_or_release: true,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+            },
+            Message::Pointer(PointerEvent::Touch {
+                phase: TouchPhase::Down | TouchPhase::Up,
+                ..
+            }) => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: true,
+                is_an_action: true,
+                is_a_press_or_release: true,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+            },
+            // A pen's sample is taken at the top of `update`, before the
+            // guards; its stamps wait as the pointer's do.
+            Message::PenSample(_) => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: false,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: true,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+            },
+            Message::Wake
+            | Message::UpdateChecked(_)
+            | Message::GraphicsNamed(_)
+            | Message::ViewRebuilt => BY_ITSELF,
+            Message::KeyPressed { .. }
+            | Message::MenuClosed
+            | Message::SizingEnded
+            | Message::MaskPeekEnded => ROUND_A_GESTURE,
+            // Changing the tool keeps a placement going; framing the
+            // active body is how a user gets back to what they are
+            // placing, and changes no document state at all.
+            Message::ToolChanged(_) | Message::CameraFramedOnActive => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+            },
+            Message::BodyRenameEdited(_) => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: true,
+                is_an_action: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+            },
+            Message::WelcomeClosed => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: true,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+            },
+            // The sculpts a browser keeps (`app/shelf.rs`): offered by the
+            // welcome card, and about the document, whose name the card
+            // offers to save under.
+            Message::Shelf(ShelfMessage::Opened) => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: true,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: true,
+                may_add_rows: true,
+            },
+            Message::NewSculpt
+            | Message::OpenRequested
+            | Message::ImportRequested
+            | Message::OpenRecent(_) => OPENS_ANOTHER,
+            // The File menu's entry that asks after the printer, and
+            // nothing of the document.
+            Message::PrinterChecked => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: true,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+            },
+            // The File menu's entries that keep the document or put
+            // another in its place.
+            Message::SaveRequested
+            | Message::SaveAsRequested
+            | Message::RecoverAutosave
+            | Message::Shelf(ShelfMessage::ToComputer) => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: true,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: true,
+                may_add_rows: true,
+            },
+            // An export, and the 3MF a slicer is handed, bake the colours
+            // the films are put together into, so they are finished first.
+            Message::ExportRequested(_) | Message::OpenInSlicer => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: true,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: true,
+                leaves_the_bench: true,
+                may_add_rows: true,
+            },
+            Message::ExportChosen(..) => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: true,
+                leaves_the_bench: true,
+                may_add_rows: true,
+            },
+            Message::SaveChosen(_)
+            | Message::SavedThenContinue(_)
+            | Message::Export(_)
+            | Message::FitTestRequested
+            | Message::ResetSphere
+            | Message::OpenChosen(_)
+            | Message::ImportChosen(_)
+            | Message::ImportLoaded(_)
+            | Message::WindowClose
+            | Message::CloseRequested(_)
+            // Installing an update closes the window, as closing it does.
+            | Message::UpdateInstallRequested(_)
+            | Message::Shelf(ShelfMessage::SaveHere | ShelfMessage::Open(_)) => ABOUT_THE_DOCUMENT,
+            Message::Shelf(
+                ShelfMessage::Closed
+                | ShelfMessage::Listed(_)
+                | ShelfMessage::NameTyped(_)
+                | ShelfMessage::Saved { .. }
+                | ShelfMessage::Download(_)
+                | ShelfMessage::Fetched { .. }
+                | ShelfMessage::Delete(_)
+                | ShelfMessage::Deleted { .. },
+            ) => ACTION,
+            Message::PrinterAnswered(..)
+            | Message::PaletteSyncRequested
+            | Message::PaletteSynced(..)
+            | Message::BugReportOpened
+            | Message::BugReportEdited(..)
+            | Message::BugReportDetailToggled(..)
+            | Message::BugReportSubmitted
+            | Message::BugReportCopied
+            | Message::BugReportDismissed
+            | Message::BrushKindChanged(..)
+            | Message::BrushRadiusChanged(..)
+            | Message::BrushStrengthChanged(..)
+            | Message::FalloffChanged(..)
+            | Message::PatternChanged(..)
+            | Message::PatternScaleChanged(..)
+            | Message::PatternDepthChanged(..)
+            | Message::SymmetryAxisToggled(..)
+            | Message::Radial(..)
+            | Message::BrushRadiusScaled(..)
+            | Message::SizingStarted(..)
+            | Message::DynamicRadiusToggled(..)
+            | Message::PressedNothing
+            | Message::OrientFace(..)
+            | Message::Facing(..)
+            | Message::OrientPromptAnswered(..)
+            | Message::TopMenuToggled(..)
+            | Message::DiagnosticsCopied
+            | Message::IssueOpened
+            | Message::FieldEdited(..)
+            | Message::FieldSet(..)
+            | Message::FieldDropped(..)
+            | Message::RailChosen(..)
+            | Message::WorkspaceChosen(..)
+            | Message::WorkspaceBack
+            | Message::DockTabChosen(..)
+            | Message::LibraryKey(..)
+            | Message::KeyMenuOpened(..)
+            | Message::KeyPut(..)
+            | Message::KeyMenuClosed
+            | Message::PreferencesOpened
+            | Message::PreferencesClosed
+            | Message::ShortcutsOpened
+            | Message::ShortcutsClosed
+            | Message::Help(..)
+            | Message::About(..)
+            | Message::Boolean(..)
+            | Message::Kept(..)
+            | Message::Lighting(..)
+            | Message::Snip(..)
+            | Message::PenButton(..)
+            | Message::PenButtonSet(..)
+            | Message::PressureToggled(..)
+            | Message::PressureCurveChanged(..)
+            | Message::TiltToggled(..)
+            | Message::ResetPressurePeak
+            | Message::Undo
+            | Message::Redo
+            | Message::RecentCleared
+            | Message::WelcomeOpened
+            | Message::UpdateDownloadRequested
+            | Message::UpdateRevertRequested
+            | Message::UpdateInstallPressed
+            | Message::UpdateInstalled(..)
+            | Message::UpdateDownloaded(..)
+            | Message::UpdateCheckSet(..)
+            | Message::LinkOpened(..)
+            | Message::WelcomeOnStartupSet(..)
+            | Message::FitTestChosen(..)
+            | Message::Resample(..)
+            | Message::WorkingSizeTyped(..)
+            | Message::WorkingSizeCommitted
+            | Message::TitleBarDragged
+            | Message::TitleBarDoubleClicked
+            | Message::WindowMinimise
+            | Message::ResizeStarted(..)
+            | Message::ConfirmAnswered(..)
+            | Message::SpaceMouse(..)
+            | Message::SectionToggled(..)
+            | Message::PreferencesFolded(..)
+            | Message::StatsToggled
+            | Message::BodySelected(..)
+            | Message::BodyVisibilityToggled(..)
+            | Message::ActiveBodyVisibilityToggled
+            | Message::EveryBodyShown
+            | Message::PrimitiveMenuToggled
+            | Message::PrimitiveAdded(..)
+            | Message::BodyDeleted
+            | Message::BodyDeleteConfirmed
+            | Message::BodyDeleteCancelled
+            | Message::BodyRenameBegan(..)
+            | Message::BodyRenameSubmitted
+            | Message::BodyDuplicated
+            | Message::BodyMergedDown
+            | Message::BodyMergeConfirmed
+            | Message::BodyMergeCancelled
+            | Message::BodySplit
+            | Message::BodySplitConfirmed
+            | Message::BodySplitCancelled
+            | Message::BodyGrouped
+            | Message::BodyUngrouped
+            | Message::BodyRowDragged { .. }
+            | Message::FolderCollapseToggled(..)
+            | Message::FolderDeleted(..)
+            | Message::SoloEntered(..)
+            | Message::SoloExited
+            | Message::ExplodeToggled
+            | Message::SoloActiveToggled
+            | Message::OthersSeeThroughToggled
+            | Message::ThumbnailsToggled
+            | Message::ShowMaskToggled
+            | Message::MaskTintChanged(..)
+            | Message::MaskPeekStarted
+            | Message::Studio(..)
+            | Message::Form(..)
+            | Message::Hollow(..)
+            | Message::Deform(..)
+            | Message::SmoothBody(..)
+            | Message::Reference(..)
+            | Message::Keep(..)
+            | Message::Scale(..)
+            | Message::Lens(..)
+            | Message::DockWidth(..)
+            | Message::Turn(..)
+            | Message::Revolve(..)
+            | Message::Add(..)
+            | Message::Models(..)
+            | Message::Maps(..)
+            | Message::Workbench(..)
+            | Message::Measure(..)
+            | Message::TextureSizeChanged(..)
+            | Message::FlatPaintToggled
+            | Message::ShowPaintToggled
+            | Message::ShowCavityToggled
+            | Message::ExportDetailChanged(..)
+            | Message::KeySettingChanged(..)
+            | Message::Overhang(..)
+            | Message::Painting(..)
+            | Message::Layers(..)
+            | Message::Rack(..)
+            | Message::Designer(..)
+            | Message::Cores(..)
+            | Message::Ring(..)
+            | Message::Sketch(..)
+            | Message::Airbrush(..)
+            | Message::Coats(..)
+            | Message::Decal(..)
+            | Message::PaintTouchChosen(..)
+            | Message::PaintTouchChanged(..)
+            | Message::MaskCleared
+            | Message::MaskInverted
+            | Message::MaskAllApplied
+            | Message::MaskFilterChosen(..)
+            | Message::MaskAmountChanged(..)
+            | Message::MaskAmountReleased
+            | Message::MaskGenerated(..)
+            | Message::MaskFeatureChanged(..)
+            | Message::MaskThicknessChanged(..)
+            | Message::BodySplitMasked => ACTION,
+        }
+    }
+}
