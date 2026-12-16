@@ -13,13 +13,13 @@ directory."*
 | Guide | Shown when a file is opened under |
 |---|---|
 | [`core.md`](core.md) | `crates/hani-core/` |
-| [`brush.md`](brush.md) | the sculpt brushes: `brush.rs`, `brush/`, `stroke.rs`, the mask, the pattern, and the application's `app/strokes.rs` and `app/studio.rs` |
+| [`brush.md`](brush.md) | the sculpt brushes and the mask: the engine's `brush/` and `mask/`, and the application's `app/strokes.rs` and `app/studio.rs` |
 | [`paint.md`](paint.md) | `paint.rs`, `paint/`, `colour.rs`, and the application's paint tools |
-| [`formats.md`](formats.md) | the project file, import, export, and the application's opening and saving |
+| [`formats.md`](formats.md) | the engine's `io/` (the project file, import, export), and the application's opening and saving |
 | [`app.md`](app.md) | `crates/hani-app/` |
 | [`ui.md`](ui.md) | `ui.rs`, the panels, the tabs, Preferences, Help |
 | [`settings.md`](settings.md) | every module that reads or writes a settings file, a brush, a rack or the library |
-| [`input.md`](input.md) | `crates/hani-evdev/`, the pen, the tablet, the SpaceMouse, touch |
+| [`input.md`](input.md) | `crates/hani-evdev/`, the application's `devices/` (the pen, the tablet, the SpaceMouse), touch |
 | [`gpu.md`](gpu.md) | `crates/hani-gpu/`, `viewport.rs`, meshing |
 | [`tests.md`](tests.md) | `tests/`, `benches/`, `*_tests.rs`, the shared test helpers, regression seeds |
 | [`tooling.md`](tooling.md) | `scripts/`, `.github/`, `.claude/` |
@@ -32,8 +32,9 @@ NotebookEdit. When the lead or an agent first opens a file, the guides
 whose `paths` the file falls under are put into its context, the most
 particular first, once for that agent in that session and again after a
 compaction. A file in a worktree is matched by its path inside the
-worktree; the guides shown are the main checkout's, so a branch cut before
-a guide was written is shown it all the same.
+worktree, against that worktree's own guides, since a guide's `paths` are
+the layout of the tree beside it; a worktree cut before there were any
+guides is shown the session's.
 
 Claude Code's own path-scoped rules (`.claude/rules/` with `paths:`) were
 looked at first and not used: its documents say they load for a sibling
@@ -68,6 +69,11 @@ by name or by glob, in which `*` crosses folders.
   changes the guide.
 - **A rule that holds everywhere goes in `CLAUDE.md`,** not in twelve
   guides.
+- **A long list of `paths` is a fault in the code, not in the guide.**
+  Files that share a guide share an idea, and belong in one module named
+  for it: then the guide has one path. The maintainer, 2026-12-15: "let's
+  ensure related modules are nested together in a module that models
+  their semantic grouping."
 
 `.claude/hooks/guide-on-read.py --check` reads every guide and fails on one
 that is too long, has no `paths`, has a path nothing falls under, or names

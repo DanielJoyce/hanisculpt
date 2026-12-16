@@ -3,11 +3,8 @@ title: the sculpt brush engine
 paths:
   - crates/hani-core/src/brush.rs
   - crates/hani-core/src/brush/
-  - crates/hani-core/src/stroke.rs
-  - crates/hani-core/src/mask_stroke.rs
   - crates/hani-core/src/mask.rs
-  - crates/hani-core/src/pattern.rs
-  - crates/hani-core/src/symmetry_frames.rs
+  - crates/hani-core/src/mask/
   - crates/hani-app/src/app/strokes.rs
   - crates/hani-app/src/app/studio.rs
 ---
@@ -15,6 +12,7 @@ paths:
 
 **There are five writers of the field today, and the work is toward one** (issue 439): `Brush::stamp` (the classic six), `Compound::apply` (a mix of actions, build-up on), `Compound::lay` in `brush/compound/layer.rs` (build-up off), `MoveStroke`, and `StampGesture` in `brush/stamp.rs` (a picture pressed in). The mask has `MaskStroke`. The application picks between the first three in `stamp_field` (the application's `app/studio.rs`). Each has its own copy of the arithmetic and honours a different subset of features; the table of which honours what is appendix A of issue 422.
 
+- **Where it lives.** `brush.rs` and `brush/`: the brushes, the path of a stroke (`brush/stroke.rs`), the surface pattern (`brush/pattern.rs`), a body's symmetry (`brush/symmetry_frames.rs`). `mask.rs` and `mask/`: the mask, its stroke (`mask/stroke.rs`), masks made from the geometry (`mask/generate.rs`). What belongs to a brush goes in there, not in the crate's root.
 - **A new brush is a mix of actions in `Compound`, not a sixth writer.** A new kind of action is a term of `Compound::run`.
 - **A feature of a stamp is answered by every path in the same pull request**: honoured, or said to be not applicable in that table. A feature one path silently drops is the fault the maintainer saw as "inconsistencies in brush features".
 - **A held Smooth is finished before anything else writes the field.** Smooth keeps up to three stamps back (`brush/reach/frame.rs`); the classic path and `Compound::apply` call `finish_frame` first, the other writers do not yet (issues 430, 272). A new writer does.
@@ -24,4 +22,4 @@ paths:
 - **Move is one gesture, not stamps.** It locks the field at the press and warps that copy by the whole drag at every event, so out and back returns the form. It is one undo entry that carries field, mask and paint, all three recorded (issue 424).
 - **`BrushKind::ALL` is appended to and never reordered:** the digit keys index it.
 - **What holds the paths equal is tests to the bit:** `one_action_is_the_classic_brush_of_that_name` (`brush/compound.rs`) and the tests that hold the SIMD runs of `brush/runs.rs` to the per-voxel closure. A change that moves a result by one bit says so and says why.
-- **Cost:** a stamp may land at up to 15 to 20 ms and the rest is a ticket; quote `what_a_stroke_costs` or `benches/budget.rs` before and after.
+- **Cost:** quote `what_a_stroke_costs` or `benches/budget.rs` before and after.

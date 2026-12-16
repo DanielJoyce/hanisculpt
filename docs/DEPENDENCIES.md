@@ -297,7 +297,7 @@ compression to add next.
 
 **octotablet, added**, 2026-11-27, at the maintainer's word ("fix tablet
 handling using the octotablet crate"): the pen from the compositor under
-Wayland, `hani-app/src/pen.rs`. This one adds. On Linux only, without its
+Wayland, `hani-app/src/devices/pen.rs`. This one adds. On Linux only, without its
 default features (Windows Ink, and the `windows` crate with it), and from
 its repository at commit `1b0a14e`, not from crates.io: the 0.1.0 published
 there is built on `wayland-protocols` 0.31, a version of the tablet protocol

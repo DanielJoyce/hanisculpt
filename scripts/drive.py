@@ -31,7 +31,7 @@ either and the pen and puck paths stay untouched.
 **The pen is a second device, made only when a script asks for it.** The `pen`
 commands below build a virtual tablet, which libinput takes for one and the
 compositor hands to the window over the tablet protocol: the way a real pen
-arrives, pressure and tilt with it, and the only way to drive `src/pen.rs`. A
+arrives, pressure and tilt with it, and the only way to drive `src/devices/pen.rs`. A
 tablet is not laid over the desktop as the pointer is. KWin lays it over ONE
 output, the one the active window is on unless the tablet's settings say
 another, so the pen's coordinates are worked out against that output. If the

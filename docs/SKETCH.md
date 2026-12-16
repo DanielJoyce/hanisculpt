@@ -303,7 +303,7 @@ five are built.
 ### K1. The sweep, in the core (issue 386)
 
 **Built**, 2026-12-14: `crates/hani-core/src/outline.rs` and
-`crates/hani-core/src/sweep.rs`, with `docs/PERFORMANCE.md` for what it
+`crates/hani-core/src/cut/sweep.rs`, with `docs/PERFORMANCE.md` for what it
 costs. Where it went otherwise than written here: a crossed brick is written
 by the sweep's own fill, which measures a voxel only against the segments
 near its block of eight and writes the value to the bit, with `cut_voxel`
