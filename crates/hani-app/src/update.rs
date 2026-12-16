@@ -827,7 +827,15 @@ pub fn floor_from(text: &str) -> Floor {
 /// aborting the update: the consequence is that a revert will refuse for want of
 /// a digest, which is the safe direction.
 pub fn record_previous(sha256: &Hash) {
-    record_state(Some(&sha256.hex()), None, None);
+    if let Some(path) = crate::paths::state_file("update.state") {
+        record_previous_at(&path, sha256);
+    }
+}
+
+/// [`record_previous`], into the state file at `path`: what a test can point
+/// at a folder of its own.
+fn record_previous_at(path: &std::path::Path, sha256: &Hash) {
+    record_state_at(path, Some(&sha256.hex()), None, None);
 }
 
 /// Rewrite `update.state`, preserving what is not being changed.
@@ -836,16 +844,25 @@ pub fn record_previous(sha256: &Hash) {
 /// let two of them race and drop each other's line. Everything here is under the
 /// `update.lock` in practice; this is the shape that makes that lock sufficient.
 fn record_state(previous: Option<&str>, installed: Option<u64>, checked: Option<u64>) {
-    let Some(path) = crate::paths::state_file("update.state") else {
-        return;
-    };
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    if let Some(path) = crate::paths::state_file("update.state") {
+        record_state_at(&path, previous, installed, checked);
+    }
+}
+
+/// [`record_state`], into the state file at `path`.
+fn record_state_at(
+    path: &std::path::Path,
+    previous: Option<&str>,
+    installed: Option<u64>,
+    checked: Option<u64>,
+) {
+    let existing = std::fs::read_to_string(path).unwrap_or_default();
     let keep = |name: &str| {
         crate::paths::entries(&existing)
             .find(|(key, _)| *key == name)
             .map(|(_, value)| value.to_string())
     };
-    let floor = floor();
+    let floor = floor_from(&existing);
     let previous = previous.map(str::to_string).or_else(|| keep("previous_sha256"));
     let installed = installed.map(|n| n.to_string()).or_else(|| keep("installed_build"));
     let checked = checked.map(|n| n.to_string()).or_else(|| keep("last_check"));
@@ -1864,6 +1881,28 @@ mod tests {
         assert_eq!(previous_sha256_from(text), Some(kept));
         assert_eq!(floor_from(text), Floor { epoch: 1, seq: 7 });
         assert_eq!(days_since_check(text, 500 + 86_400), Some(1));
+    }
+
+    /// The digest a revert checks goes into `update.state` and comes back
+    /// out as itself. Written in a spelling the reader refuses (its first
+    /// twelve digits, say), every revert would find no verified copy, and no
+    /// test of the reader or the writer alone would see it.
+    #[test]
+    fn the_revert_digest_comes_back_from_the_state_file_as_it_went_in() {
+        let path = crate::paths::Places::of_this_test()
+            .state_file("update.state")
+            .expect("a test's places have a state folder");
+        let _ = std::fs::remove_file(&path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "floor_epoch = 1\nfloor_seq = 7\ninstalled_build = 1018\n").unwrap();
+        let kept = Hash::of(b"the build being replaced");
+        record_previous_at(&path, &kept);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(previous_sha256_from(&text), Some(kept), "{text}");
+        // And what was there before is kept beside it.
+        assert_eq!(floor_from(&text), Floor { epoch: 1, seq: 7 }, "{text}");
+        assert!(text.contains("installed_build = 1018"), "{text}");
+        let _ = std::fs::remove_file(&path);
     }
 
     /// Every bug report should say what the updater is doing, because "it

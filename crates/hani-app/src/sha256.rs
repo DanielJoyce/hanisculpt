@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn a_file_is_hashed_as_its_bytes_are() {
-        let directory = std::env::temp_dir().join(format!("hani-hash-{}", std::process::id()));
+        let directory = crate::paths::test_root().join("a-file-is-hashed");
         std::fs::create_dir_all(&directory).unwrap();
         let file = directory.join("big");
         // More than one buffer's worth, and not a whole number of them.

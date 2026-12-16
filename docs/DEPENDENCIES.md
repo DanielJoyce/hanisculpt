@@ -363,8 +363,11 @@ a 200 MB file from the page cache, three rounds under `/usr/bin/time` on an
 i7-10850H (no SHA instructions) at a load of 7 to 10: read and hash,
 `ring` 0.98 to 1.44 s and `hmac-sha256` 1.80 to 2.62 s; read, hash and
 write on (the payload check's loop), 0.84 to 1.57 s and 1.56 to 2.50 s.
-About 1.3 to 2 times as long, and both a streaming read: the largest
-resident size was 2.2 to 2.7 MB by either. For a 33 MB package that is,
+By the means of those rounds, 1.69 and 1.78 times as long; round by round,
+1.31 to 2.00. The pull request's reviewer measured read and hash again at a
+load of 6.1 to 6.4: `ring` 1.15 to 1.22 s, `hmac-sha256` 2.02 to 2.17 s,
+1.66 to 1.88 times. So about 1.7 to 1.9 times as long, and both a
+streaming read: the largest resident size was 2.2 to 2.7 MB by either. For a 33 MB package that is,
 by arithmetic, about 0.3 s where it was about 0.15 s, once an update. On a
 processor with SHA instructions `ring` would be further ahead; not
 measured.
