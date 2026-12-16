@@ -435,53 +435,83 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn a_flat_face_reads_zero_at_every_level_whatever_its_phase_and_tilt() {
-        // The property the coverage pyramid did not have. Planes at awkward
-        // tilts, each slid across the lattice in steps that are not a divisor
-        // of any level's voxel, sampled at points on the plane itself.
-        let tilts = [
+    /// Planes at awkward tilts, slid across the lattice in steps of 0.37 of
+    /// a voxel, which is not a divisor of any level's voxel.
+    fn tilts() -> [Vec3; 4] {
+        [
             Vec3::X,
             Vec3::new(1.0, 0.37, 0.0).normalize(),
             Vec3::new(0.61, 0.52, 0.83).normalize(),
             Vec3::new(-0.2, 1.0, 0.45).normalize(),
-        ];
+        ]
+    }
+
+    /// The worst relief read at points on each slab's own face, over every
+    /// level, for slabs of `tilts()[tilt]` slid `step` steps of 0.37 of a
+    /// voxel. Asserts that every slab carries three levels and that the
+    /// sweep read something.
+    fn worst_relief_on_flat_faces(slabs: &[(usize, usize)]) -> f32 {
         let mut worst: f32 = 0.0;
         let mut read = 0;
-        for normal in tilts {
-            for step in 0..5 {
-                let point = Vec3::splat(32.0) + normal * (step as f32 * 0.37);
-                let volume = slab(normal, point);
-                let pyramid = FormPyramid::build(&volume, 3);
-                assert_eq!(pyramid.level_count(), 3, "a slab this size carries three levels");
+        for &(tilt, step) in slabs {
+            let normal = tilts()[tilt];
+            let point = Vec3::splat(32.0) + normal * (step as f32 * 0.37);
+            let volume = slab(normal, point);
+            let pyramid = FormPyramid::build(&volume, 3);
+            assert_eq!(pyramid.level_count(), 3, "a slab this size carries three levels");
 
-                // Two directions across the face, well inside the box.
-                let across = normal.any_orthonormal_vector();
-                let along = normal.cross(across);
-                for a in -3..=3 {
-                    for b in -3..=3 {
-                        let on_face = point + across * (a as f32 * 5.3) + along * (b as f32 * 4.1);
-                        for level in 0..pyramid.level_count() {
-                            let relief = pyramid.relief(level, on_face);
-                            worst = worst.max(relief.abs());
-                            read += 1;
-                        }
+            // Two directions across the face, well inside the box.
+            let across = normal.any_orthonormal_vector();
+            let along = normal.cross(across);
+            for a in -3..=3 {
+                for b in -3..=3 {
+                    let on_face = point + across * (a as f32 * 5.3) + along * (b as f32 * 4.1);
+                    for level in 0..pyramid.level_count() {
+                        let relief = pyramid.relief(level, on_face);
+                        worst = worst.max(relief.abs());
+                        read += 1;
                     }
                 }
             }
         }
-        assert!(read > 2000, "the sweep read almost nothing");
-        // In voxels of the level. A crease reads several tenths; this has to
-        // be far enough under that for a flat wall to paint as flat.
-        //
-        // Measured at 0.020 worst over this sweep, and exactly zero at the
-        // first level for a face square to an axis. It is not zero everywhere
-        // because a trilinear read on a tilted face reaches voxels more than a
-        // voxel from the surface, whose values are `redistance`'s first order
-        // solution and not the mean; and because each level is built from the
-        // band of the one below, which carries that. The coverage pyramid
-        // this replaced would have read 0.125 here by construction.
-        assert!(worst < 0.03, "a flat face read {worst} voxels of relief at its worst");
+        assert!(read >= slabs.len() * 49 * 3, "the sweep read almost nothing");
+        worst
+    }
+
+    /// In voxels of the level. A crease reads several tenths; this has to be
+    /// far enough under that for a flat wall to paint as flat.
+    ///
+    /// Measured at 0.020 worst over the full sweep, and exactly zero at the
+    /// first level for a face square to an axis. It is not zero everywhere
+    /// because a trilinear read on a tilted face reaches voxels more than a
+    /// voxel from the surface, whose values are `redistance`'s first order
+    /// solution and not the mean; and because each level is built from the
+    /// band of the one below, which carries that. The coverage pyramid this
+    /// replaced would have read 0.125 here by construction.
+    const FLAT_ENOUGH: f32 = 0.03;
+
+    #[test]
+    fn a_flat_face_reads_zero_at_every_level_whatever_its_phase_and_tilt() {
+        // The property the coverage pyramid did not have. Five slabs, each
+        // tilt at a phase of its own and the face square to an axis at two:
+        // the full sweep of twenty below took 35 s of the suite's time alone
+        // (issue 197).
+        let slabs = [(0, 0), (1, 1), (2, 2), (3, 3), (0, 4)];
+        let worst = worst_relief_on_flat_faces(&slabs);
+        assert!(worst < FLAT_ENOUGH, "a flat face read {worst} voxels of relief at its worst");
+    }
+
+    /// Every tilt at every phase: twenty slabs and a pyramid each. Run by
+    /// hand, `cargo test --release -p hani-core -- --ignored
+    /// every_tilt_at_every_phase`; `docs/PERFORMANCE.md` says why it is not
+    /// in the suite.
+    #[test]
+    #[ignore = "the full sweep, twenty slabs: run by hand"]
+    fn a_flat_face_reads_zero_at_every_tilt_at_every_phase() {
+        let slabs: Vec<(usize, usize)> =
+            (0..tilts().len()).flat_map(|tilt| (0..5).map(move |step| (tilt, step))).collect();
+        let worst = worst_relief_on_flat_faces(&slabs);
+        assert!(worst < FLAT_ENOUGH, "a flat face read {worst} voxels of relief at its worst");
     }
 
     #[test]

@@ -367,6 +367,7 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::LazyLock;
 
     const CENTRE: Vec3 = Vec3::splat(64.0);
     const RADIUS: f32 = 40.0;
@@ -409,7 +410,11 @@ mod tests {
     /// A ball with ripples running round it like the grooves of a screw
     /// thread, redistanced so that it is a distance field and not just a
     /// surface.
-    fn rippled_ball() -> Volume {
+    ///
+    /// Built once for the module (issue 197: it was built fourteen times)
+    /// and reached only through [`rippled_ball`], which hands each test a
+    /// copy of its own.
+    static RIPPLED_BALL: LazyLock<Volume> = LazyLock::new(|| {
         let mut volume = Volume::new(1.0);
         let reach = Vec3::splat(RADIUS + 8.0);
         volume.edit_box(CENTRE - reach, CENTRE + reach, |position, _| {
@@ -420,6 +425,27 @@ mod tests {
         volume.redistance();
         volume.take_dirty(&mut Vec::new());
         volume
+    });
+
+    /// The fixture's form to [`LEVEL`], built once as the ball is.
+    ///
+    /// One serves a masked or a painted copy of the ball as well as a plain
+    /// one: [`Volume::coarsened`] reads the field alone, and a mask or paint
+    /// leaves the field as it was. Only ever lent, and nothing of a pyramid
+    /// changes once it is built.
+    static RIPPLED_FORM: LazyLock<FormPyramid> =
+        LazyLock::new(|| FormPyramid::build(&RIPPLED_BALL, LEVEL + 1));
+
+    /// A copy of the rippled ball, the test's own to change: its bricks, mask
+    /// and paint copied whole, nothing shared with the one kept.
+    fn rippled_ball() -> Volume {
+        let mut copy = RIPPLED_BALL.duplicated(IVec3::ZERO);
+        copy.take_dirty(&mut Vec::new());
+        copy
+    }
+
+    fn rippled_form() -> &'static FormPyramid {
+        &RIPPLED_FORM
     }
 
     /// How far out the surface is along a direction from the centre.
@@ -484,15 +510,50 @@ mod tests {
     /// trilinear read. Offsetting the field, which is what Inflate does,
     /// moves the surface as far and fills the grooves as it goes: 80% left
     /// after 3 voxels, 61% after 6, 49% after 9.
+    ///
+    /// Bulked out by the least and the most, and in: three bulks where there
+    /// were five, and the control taken to 6 and not on to 9 (issue 197).
     #[test]
     fn a_ripple_survives_a_bulk_and_not_an_inflation() {
         let ball = rippled_ball();
         let (_, before) = mean_and_ripple(&ball);
-        let pyramid = FormPyramid::build(&ball, LEVEL + 1);
+        let pyramid = rippled_form();
         assert_eq!(pyramid.level_count(), LEVEL + 1);
 
-        for amount in [3.0_f32, -3.0, 6.0, -6.0, 9.0] {
-            let mut bulked = ball.bulked(&pyramid, LEVEL, amount).expect("a bulk");
+        for amount in [3.0_f32, -6.0, 9.0] {
+            let mut bulked = ball.bulked(pyramid, LEVEL, amount).expect("a bulk");
+
+            // Far from the surface a bulk is solid or empty by which side of
+            // the form it is on, without being worked out voxel by voxel.
+            // Both sides, on a lattice through the whole box.
+            let (mut solid, mut empty) = (0, 0);
+            for z in (0..128).step_by(3) {
+                for y in (0..128).step_by(3) {
+                    for x in (0..128).step_by(3) {
+                        let voxel = IVec3::new(x, y, z);
+                        let from_surface =
+                            (voxel.as_vec3() - CENTRE).length() - (RADIUS + amount);
+                        let value = bulked.sample_voxel(voxel);
+                        if from_surface < -3.0 {
+                            assert!(
+                                value < 0.0,
+                                "bulked by {amount}, {voxel} is {from_surface} inside and reads \
+                                 {value}"
+                            );
+                            solid += 1;
+                        } else if from_surface > 3.0 {
+                            assert!(
+                                value > 0.0,
+                                "bulked by {amount}, {voxel} is {from_surface} outside and reads \
+                                 {value}"
+                            );
+                            empty += 1;
+                        }
+                    }
+                }
+            }
+            assert!(solid > 5000 && empty > 5000, "{solid} solid and {empty} empty were checked");
+
             bulked.redistance();
             let (mean, ripple) = mean_and_ripple(&bulked);
             assert!(
@@ -505,51 +566,22 @@ mod tests {
             );
         }
 
-        // Far from the surface a bulk is solid or empty by which side of the
-        // form it is on, without being worked out voxel by voxel. Both
-        // sides, on a lattice through the whole box.
-        let bulked = ball.bulked(&pyramid, LEVEL, 6.0).expect("a bulk");
-        let (mut solid, mut empty) = (0, 0);
-        for z in (0..128).step_by(3) {
-            for y in (0..128).step_by(3) {
-                for x in (0..128).step_by(3) {
-                    let voxel = IVec3::new(x, y, z);
-                    let from_surface = (voxel.as_vec3() - CENTRE).length() - (RADIUS + 6.0);
-                    let value = bulked.sample_voxel(voxel);
-                    if from_surface < -3.0 {
-                        assert!(value < 0.0, "{voxel} is {from_surface} inside and reads {value}");
-                        solid += 1;
-                    } else if from_surface > 3.0 {
-                        assert!(value > 0.0, "{voxel} is {from_surface} outside and reads {value}");
-                        empty += 1;
-                    }
-                }
-            }
-        }
-        assert!(solid > 5000 && empty > 5000, "{solid} solid and {empty} empty were checked");
-
         // The control: the same distances by offsetting the field, a voxel
         // at a time as a brush would do it, since one offset of several
         // would run off the end of the band.
-        let mut inflated = ball.duplicated(IVec3::ZERO);
+        let mut inflated = ball;
         let reach = Vec3::splat(RADIUS + 16.0);
-        for (voxels, at_most) in [(6, 0.7), (9, 0.58)] {
-            while {
-                let (mean, _) = mean_and_ripple(&inflated);
-                mean < RADIUS + voxels as f32 - 0.5
-            } {
-                inflated.edit_box(CENTRE - reach, CENTRE + reach, |_, value| {
-                    (value - 1.0).clamp(INSIDE, OUTSIDE)
-                });
-                inflated.redistance();
-            }
-            let (_, ripple) = mean_and_ripple(&inflated);
-            assert!(
-                ripple < before * at_most,
-                "inflating by {voxels} kept a ripple of {ripple} of {before}: the control shows \
-                 nothing"
-            );
+        while mean_and_ripple(&inflated).0 < RADIUS + 6.0 - 0.5 {
+            inflated.edit_box(CENTRE - reach, CENTRE + reach, |_, value| {
+                (value - 1.0).clamp(INSIDE, OUTSIDE)
+            });
+            inflated.redistance();
         }
+        let (_, ripple) = mean_and_ripple(&inflated);
+        assert!(
+            ripple < before * 0.7,
+            "inflating by 6 kept a ripple of {ripple} of {before}: the control shows nothing"
+        );
     }
 
     /// The mask scales the bulk: the free side grows by what was asked, the
@@ -563,8 +595,8 @@ mod tests {
             // over sixteen voxels between.
             (((CENTRE.x + 8.0 - at.x) / 16.0).clamp(0.0, 1.0) * f32::from(PROTECTED)) as u8
         });
-        let pyramid = FormPyramid::build(&ball, LEVEL + 1);
-        let bulked = ball.bulked(&pyramid, LEVEL, 4.0).expect("a bulk");
+        let pyramid = rippled_form();
+        let bulked = ball.bulked(pyramid, LEVEL, 4.0).expect("a bulk");
 
         let grew = radius_along(&bulked, Vec3::X) - radius_along(&ball, Vec3::X);
         assert!((grew - 4.0).abs() < 0.3, "the free side grew by {grew}");
@@ -653,8 +685,8 @@ mod tests {
         ball.edit_paint(IVec3::splat(0), IVec3::splat(128), |_, at, _, _| {
             if at.z > CENTRE.z { RED } else { BARE }
         });
-        let pyramid = FormPyramid::build(&ball, LEVEL + 1);
-        let bulked = ball.bulked(&pyramid, LEVEL, 5.0).expect("a bulk");
+        let pyramid = rippled_form();
+        let bulked = ball.bulked(pyramid, LEVEL, 5.0).expect("a bulk");
         let paint_on = |volume: &Volume, direction: Vec3| {
             let on_surface = CENTRE + direction.normalize() * radius_along(volume, direction);
             volume.paint().at(on_surface.round().as_ivec3())
@@ -701,8 +733,8 @@ mod tests {
         held.edit_mask(IVec3::splat(0), IVec3::splat(128), |_, at, _| {
             if at.x < CENTRE.x { PROTECTED } else { 0 }
         });
-        let pyramid = FormPyramid::build(&held, LEVEL + 1);
-        let bulked = held.bulked(&pyramid, LEVEL, 5.0).expect("a bulk");
+        let pyramid = rippled_form();
+        let bulked = held.bulked(pyramid, LEVEL, 5.0).expect("a bulk");
         let mut compared = 0;
         for z in 16..112 {
             for y in 16..112 {
@@ -724,29 +756,29 @@ mod tests {
     #[test]
     fn a_bulk_the_form_cannot_steer_is_refused_and_none_at_all_changes_nothing() {
         let ball = rippled_ball();
-        let pyramid = FormPyramid::build(&ball, LEVEL + 1);
-        assert_same_values(&ball.bulked(&pyramid, LEVEL, 0.0).unwrap(), &ball, "a bulk of nothing");
+        let pyramid = rippled_form();
+        assert_same_values(&ball.bulked(pyramid, LEVEL, 0.0).unwrap(), &ball, "a bulk of nothing");
 
-        assert_eq!(ball.bulked(&pyramid, LEVEL + 1, 1.0).err(), Some(FormError::NoSuchLevel));
-        assert_eq!(ball.bulked(&pyramid, LEVEL, f32::NAN).err(), Some(FormError::NotFinite));
-        assert_eq!(ball.bulked(&pyramid, LEVEL, f32::INFINITY).err(), Some(FormError::NotFinite));
+        assert_eq!(ball.bulked(pyramid, LEVEL + 1, 1.0).err(), Some(FormError::NoSuchLevel));
+        assert_eq!(ball.bulked(pyramid, LEVEL, f32::NAN).err(), Some(FormError::NotFinite));
+        assert_eq!(ball.bulked(pyramid, LEVEL, f32::INFINITY).err(), Some(FormError::NotFinite));
         // The most each scale carries: the form's band, less a form voxel
         // for the detail and less the source's own band.
         for (level, most) in [(0, 0.5), (1, 4.0), (2, 11.0)] {
             assert_eq!(most_voxels(level), most, "level {level}");
         }
-        let refused = ball.bulked(&pyramid, 0, 2.0).err();
+        let refused = ball.bulked(pyramid, 0, 2.0).err();
         assert_eq!(refused, Some(FormError::TooFar { most_mm: 0.5 }));
         assert!(refused.unwrap().to_string().contains("0.50 mm"));
-        assert!(ball.bulked(&pyramid, 1, 4.0).is_ok(), "the most a scale allows was refused");
-        assert!(ball.bulked(&pyramid, 1, -4.01).is_err());
+        assert!(ball.bulked(pyramid, 1, 4.0).is_ok(), "the most a scale allows was refused");
+        assert!(ball.bulked(pyramid, 1, -4.01).is_err());
         for error in [FormError::NoSuchLevel, FormError::NotFinite] {
             assert!(!error.to_string().is_empty());
         }
 
         // An empty volume is an empty volume.
         let empty = Volume::new(1.0);
-        assert!(empty.bulked(&pyramid, LEVEL, 1.0).unwrap().world_bounds().is_none());
+        assert!(empty.bulked(pyramid, LEVEL, 1.0).unwrap().world_bounds().is_none());
     }
 
     #[test]
@@ -779,15 +811,15 @@ mod tests {
     fn the_detail_gain_scales_the_ripple_and_keeps_the_ball_its_size() {
         let ball = rippled_ball();
         let (mean, before) = mean_and_ripple(&ball);
-        let pyramid = FormPyramid::build(&ball, LEVEL + 1);
+        let pyramid = rippled_form();
         assert_same_values(
-            &ball.with_detail_gain(&pyramid, LEVEL, 1.0).unwrap(),
+            &ball.with_detail_gain(pyramid, LEVEL, 1.0).unwrap(),
             &ball,
             "a gain of 1",
         );
 
         let with = |gain: f32| {
-            let mut out = ball.with_detail_gain(&pyramid, LEVEL, gain).expect("a gain");
+            let mut out = ball.with_detail_gain(pyramid, LEVEL, gain).expect("a gain");
             out.redistance();
             mean_and_ripple(&out)
         };
@@ -815,12 +847,12 @@ mod tests {
         );
 
         assert_eq!(
-            ball.with_detail_gain(&pyramid, pyramid.level_count(), 2.0).err(),
+            ball.with_detail_gain(pyramid, pyramid.level_count(), 2.0).err(),
             Some(FormError::NoSuchLevel)
         );
-        assert_eq!(ball.with_detail_gain(&pyramid, LEVEL, -1.0).err(), Some(FormError::NotFinite));
+        assert_eq!(ball.with_detail_gain(pyramid, LEVEL, -1.0).err(), Some(FormError::NotFinite));
         assert_eq!(
-            ball.with_detail_gain(&pyramid, LEVEL, f32::NAN).err(),
+            ball.with_detail_gain(pyramid, LEVEL, f32::NAN).err(),
             Some(FormError::NotFinite)
         );
     }
@@ -832,8 +864,8 @@ mod tests {
         ball.edit_mask(IVec3::splat(0), IVec3::splat(128), |_, at, _| {
             if at.x < CENTRE.x { PROTECTED } else { 0 }
         });
-        let pyramid = FormPyramid::build(&ball, LEVEL + 1);
-        let flattened = ball.with_detail_gain(&pyramid, LEVEL, 0.0).expect("a gain");
+        let pyramid = rippled_form();
+        let flattened = ball.with_detail_gain(pyramid, LEVEL, 0.0).expect("a gain");
         let mut changed = 0;
         for z in 16..112 {
             for y in 16..112 {
@@ -852,10 +884,10 @@ mod tests {
         assert!(changed > 5000, "the free half changed at only {changed} voxels");
 
         // Half protected, half the change: the mask scales it.
-        let free_result = rippled_ball().with_detail_gain(&pyramid, LEVEL, 0.0).expect("a gain");
+        let free_result = rippled_ball().with_detail_gain(pyramid, LEVEL, 0.0).expect("a gain");
         let mut half = rippled_ball();
         half.edit_mask(IVec3::splat(0), IVec3::splat(128), |_, _, _| 128);
-        let half_result = half.with_detail_gain(&pyramid, LEVEL, 0.0).expect("a gain");
+        let half_result = half.with_detail_gain(pyramid, LEVEL, 0.0).expect("a gain");
         let share = 1.0 - 128.0 / f32::from(PROTECTED);
         let mut compared = 0;
         for z in (16..112).step_by(2) {

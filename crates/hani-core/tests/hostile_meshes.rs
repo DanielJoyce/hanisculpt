@@ -186,9 +186,43 @@ fn voxelise_it(mesh: &ExportMesh, what: &str) {
 /// file every time that number is retuned.
 const RESCALED_CEILING_MM: f32 = 10_000.0;
 
+// One test a format, so that the four run side by side: as one test they
+// were the slowest of the core's suite, on one thread (issue 197).
+
 #[test]
-fn a_corrupted_file_is_answered_rather_than_survived() {
-    for (format, valid, read) in readers() {
+fn a_corrupted_binary_stl_is_answered_rather_than_survived() {
+    corrupted("binary stl");
+}
+
+#[test]
+fn a_corrupted_ascii_stl_is_answered_rather_than_survived() {
+    corrupted("ascii stl");
+}
+
+#[test]
+fn a_corrupted_obj_is_answered_rather_than_survived() {
+    corrupted("obj");
+}
+
+#[test]
+fn a_corrupted_3mf_is_answered_rather_than_survived() {
+    corrupted("3mf");
+}
+
+/// No reader is left without a test of its own above.
+#[test]
+fn every_reader_is_corrupted_by_a_test_of_its_own() {
+    let formats: Vec<&str> = readers().into_iter().map(|(format, ..)| format).collect();
+    assert_eq!(formats, ["binary stl", "ascii stl", "obj", "3mf"]);
+}
+
+/// Five ways of spoiling the seed file of `format`, [`MUTANTS`] of each,
+/// every one of them read and held to the property.
+fn corrupted(format: &str) {
+    let (format, valid, read) = readers()
+        .into_iter()
+        .find(|(name, ..)| *name == format)
+        .unwrap_or_else(|| panic!("no reader named {format}"));
         // The seed itself has to read, or the mutations below are all
         // measuring the same rejection.
         let mesh = read(&valid).unwrap_or_else(|error| panic!("the {format} seed is bad: {error}"));
@@ -260,7 +294,6 @@ fn a_corrupted_file_is_answered_rather_than_survived() {
             "{format}: only {accepted} of {tried} mutants got as far as the parser, \
              so this test is measuring the length check and not the reader"
         );
-    }
 }
 
 #[test]
