@@ -105,7 +105,23 @@ On 2026-12-15 (issue 190) the budget's Paint rows and its painted fixture
 changed what they time: they laid a filament slot, which nothing in the
 application writes any more, and they lay a coat of colour through
 `PaintStroke` now, as the paint brush does. A Paint row from before that
-date is not comparable with one after it.
+date is not comparable with one after it. Both sides timed with
+`cargo bench -p hani-core --bench budget` on this machine while other
+worktrees were building, so the load ran high: from 6.40 to 8.49 over the
+run before (at d4245ae) and from 8.49 to 5.26 over the run after. Medians,
+before then after:
+
+| Row | Before (a slot) | After (a coat of colour) |
+|---|---|---|
+| Paint | 0.129 ms | 0.256 ms |
+| Paint r12 | 0.169 ms | 0.254 ms |
+| Paint r40 | 1.290 ms | 1.192 ms |
+| Paint r80 | 8.340 ms | 4.551 ms |
+| fast drag, painted: brush edit | 1.826 ms | 0.945 ms |
+| fast drag, painted: dirty remesh | 1.653 ms | 0.659 ms |
+
+The painted fixture held 325 dense colour bricks (10.2 MB) before; after,
+its coat dirties 1000 bricks of the body's paint.
 
 ### A paint stamp for a profiler
 
