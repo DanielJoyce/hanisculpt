@@ -1,0 +1,24 @@
+---
+title: scripts, CI and the agents' tools
+paths:
+  - scripts/
+  - .github/
+  - .claude/
+  - docs/AGENT-WORKFLOW.md
+  - docs/guidelines/README.md
+---
+# Scripts, CI and the agents' tools
+
+- **One build at a time on the machine, with one check beside it.** Every cargo build, test or bench goes through `scripts/cargo-serial.sh`, which holds a lock across every worktree and shares one build directory between them; `check` and `clippy` have a lock and a directory of their own. `.claude/hooks/guard-bash.py` refuses cargo called any other way.
+- **The gate is one script and CI says the same thing.** `scripts/gate.sh` is what is run before a merge and `.github/workflows/ci.yml` is what GitHub runs. A step added to one is added to the other in the same pull request.
+- **A merge into `main` that changes code publishes the rolling `beta`** to every installed copy (`release.yml`). So a pull request is one finished piece of work.
+- **CI is Linux on a pull request.** macOS and Windows run on `release/**` and by hand (the maintainer, 2026-11-30: they cost 10 and 5 times the minutes). A step that would only fail there is not assumed green.
+- **A check that can skip says so and is caught.** The offscreen tests skip with no adapter and a CI step fails on the word "skipping". A new step that can pass by doing nothing gets the same.
+- **A merge reads `gh pr checks <n>` on its own,** never through a pipe: on 2026-12-05 a pull request was merged on a red check because a pipeline's exit status was `tail`'s.
+- **A hook is a guard against habit, and it fails open.** Each rule in `guard-bash.py` names the day and the fault that made it. If a hook throws, the command goes through: a broken guard must not stop all work. Hooks are Python with the standard library only, and answer in well under a second.
+- **Waiting is not a loop.** No `sleep` or `pgrep` loops: a background command notifies when it ends.
+- **The stash is shared by every worktree:** no bare `git stash`. Uncommitted work in a worktree is invisible to everyone else; `agent-stop.py` sends an agent back once to commit it.
+- **The screen is the maintainer's:** no whole-screen capture.
+- **What an agent is told lives in three places, each said once:** `CLAUDE.md` (what holds everywhere), `docs/guidelines/` (what holds in one component, shown by `.claude/hooks/guide-on-read.py` when a file there is first opened), and `.claude/agents/` and `.claude/skills/` (how a role works). `docs/AGENT-WORKFLOW.md` says why each part is there. A rule added to one is not repeated in another.
+- **A guide is checked:** `.claude/hooks/guide-on-read.py --check` fails on a guide that is too long to be shown whole, that has no `paths`, or that names a file that is not there. Run it after editing a guide or moving a file one names.
+- **Scripts are bash with `set -euo pipefail`** (`gate.sh` leaves out `-e`, to run every step and count), and a wrapper takes the arguments of what it wraps.
