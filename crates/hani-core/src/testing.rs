@@ -184,15 +184,17 @@ pub fn meshes(volume: &Volume) -> BTreeMap<BrickCoord, Vec<u8>> {
         if mesh.is_empty() {
             continue;
         }
+        // Taken apart by name, so that a field added to a mesh does not
+        // compile until it is counted here.
+        let BrickMesh { vertices, indices, cells, mask, paint, finish, cavity } = &mesh;
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(bytemuck::cast_slice(&mesh.vertices));
-        bytes.extend_from_slice(bytemuck::cast_slice(&mesh.indices));
-        bytes.extend_from_slice(bytemuck::cast_slice(&mesh.cells));
-        bytes.extend_from_slice(bytemuck::cast_slice(&mesh.partners));
-        bytes.extend_from_slice(&mesh.mask);
-        bytes.extend_from_slice(&mesh.colour);
-        bytes.extend_from_slice(bytemuck::cast_slice(&mesh.paint));
-        bytes.extend_from_slice(bytemuck::cast_slice(&mesh.finish));
+        bytes.extend_from_slice(bytemuck::cast_slice(vertices));
+        bytes.extend_from_slice(bytemuck::cast_slice(indices));
+        bytes.extend_from_slice(bytemuck::cast_slice(cells));
+        bytes.extend_from_slice(mask);
+        bytes.extend_from_slice(bytemuck::cast_slice(paint));
+        bytes.extend_from_slice(bytemuck::cast_slice(finish));
+        bytes.extend_from_slice(cavity);
         drawn.insert(coord, bytes);
     }
     drawn
