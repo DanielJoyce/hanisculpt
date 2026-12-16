@@ -1742,9 +1742,10 @@ mod tests {
         let (dent, dent_side) = stamped(draw, BrushDirection::Subtract);
         assert!(dent < -1.0, "the Draw control cut only {dent} voxels");
         let (kept_by_crease, kept_by_draw) = (groove_side / groove, dent_side / dent);
-        // Measured with the engine's crease at 0.62 against 0.73, a groove
-        // 15% narrower at this point. The bar is set inside that and is not
-        // the measurement.
+        // Measured with this crease on 2026-12-15, printed from this test:
+        // 0.6175 against 0.7257, a groove 15% narrower at this point (the
+        // engine's crease gave 0.62 against 0.73). The bar is set inside
+        // that and is not the measurement.
         assert!(
             kept_by_crease < kept_by_draw * 0.92,
             "half a radius out a crease keeps {kept_by_crease} of its depth and Draw keeps \
@@ -2426,6 +2427,74 @@ mod tests {
                 masked.begin_stroke();
                 compound.apply(&mut masked, &stamp, None, &mut BrushScratch::new());
                 prop_assert!(masked.end_stroke().is_none(), "a stamp got under the mask");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod timing {
+    use super::*;
+    use crate::brush::Brush;
+
+    /// What a stamp of the generic brush costs beside the classic brush it
+    /// stands in for: each of the six at radii of 8 and 24 voxels, the
+    /// best of five runs of 200 stamps, printed and not asserted. The
+    /// application stamps a classic brush with the classic code on the
+    /// strength of it (`app/studio.rs`).
+    ///
+    /// ```text
+    /// cargo test --release -p hani-core --lib -- --ignored --nocapture what_a_generic_stamp_costs_beside_a_classic_one
+    /// ```
+    #[test]
+    #[ignore = "a measurement, not a claim: run by hand, in release"]
+    fn what_a_generic_stamp_costs_beside_a_classic_one() {
+        let centre = Vec3::splat(48.0);
+        for kind in BrushKind::ALL {
+            let Some(actions) = Actions::of(kind) else {
+                continue;
+            };
+            for radius in [8.0_f32, 24.0] {
+                let stamp = Stamp::new(centre + Vec3::Y * 40.0, Vec3::Y, BrushDirection::Add)
+                    .with_tangent(Vec3::X);
+                let rounds = 200;
+                let time = |run: &dyn Fn(&mut Volume, &mut BrushScratch)| {
+                    let mut best = f64::MAX;
+                    for _ in 0..5 {
+                        let mut volume = Volume::new(1.0);
+                        volume.seed_sphere(centre, 40.0);
+                        let mut scratch = BrushScratch::new();
+                        let started = web_time::Instant::now();
+                        for _ in 0..rounds {
+                            run(&mut volume, &mut scratch);
+                        }
+                        best =
+                            best.min(started.elapsed().as_secs_f64() * 1000.0 / f64::from(rounds));
+                    }
+                    best
+                };
+                let brush = Brush {
+                    kind,
+                    radius,
+                    strength: 0.3,
+                    falloff: FalloffCurve::default(),
+                    pattern: Pattern::default(),
+                };
+                let compound = Compound {
+                    actions,
+                    radius,
+                    strength: 0.3,
+                    profile: Profile::of(FalloffCurve::default()),
+                    pattern: Pattern::default(),
+                };
+                let classic = time(&|volume, scratch| brush.apply(volume, &stamp, scratch));
+                let generic =
+                    time(&|volume, scratch| compound.apply(volume, &stamp, None, scratch));
+                eprintln!(
+                    "{kind} at {radius} voxels: classic {classic:.3} ms, generic {generic:.3} ms, \
+                     {:+.0}%",
+                    (generic / classic - 1.0) * 100.0
+                );
             }
         }
     }

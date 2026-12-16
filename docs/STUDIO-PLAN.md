@@ -3711,8 +3711,10 @@ small ones are not distinguishable from nothing. The bit-for-bit tests
 passed unchanged after each step.
 
 `what_a_generic_stamp_costs_beside_a_classic_one` timed the compound
-brush against the engine's kernels, and was deleted with the engine in issue 428 (2026-12-15). The
-table is what it measured then.
+brush against the engine's kernels, and the table is what it measured
+then. With the engine deleted in issue 428 (2026-12-15) it times the
+compound against the classic `Brush` itself: from 16% less to 19% more a
+stamp, on another machine, in `docs/PERFORMANCE.md`.
 
 #### Built, 2026-11-23 (B3): the palette
 
