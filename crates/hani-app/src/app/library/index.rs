@@ -34,7 +34,7 @@
 
 use contracts::{debug_ensures, debug_requires};
 
-use super::hash::Hash;
+use crate::sha256::Hash;
 use crate::app::MapName;
 
 /// The format this build writes. One that says a higher number was

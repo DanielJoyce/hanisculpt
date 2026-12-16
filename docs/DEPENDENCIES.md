@@ -118,7 +118,8 @@ and with `ring` and `minisign-verify` 17. It has three users:
   proxies off our hands. The download is still checked against its
   minisign signature and SHA-256 before anything is run, so `curl` is not
   trusted with more than `ureq` is now. `ring` and `minisign-verify` stay for
-  that check (the manifest forbids hand-rolling SHA-256, rightly).
+  that check (the manifest forbids hand-rolling SHA-256, rightly). (`ring`
+  went later, on 2026-12-16: see **Done**.)
 
 With all three: -13 (ureq's share) on every desktop. Also retires the
 `~3.3` bound the manifest holds `ureq` on, and with it a second `base64`.
@@ -200,12 +201,12 @@ Who holds each duplicate, from the lockfile after that change:
 | `smithay-client-toolkit`, `calloop`, `calloop-wayland-source`, `rustix`, `linux-raw-sys`, `thiserror` | 0.19/0.20, 0.13/0.14, ..., 0.38/1, 1/2 | winit 0.30 against iced's clipboard and the newer Wayland crates | no, waits on iced |
 | `objc2` and eight `objc2-*`, `block2` | 0.5/0.6 | winit 0.30 and iced's macOS clipboard against rfd, arboard, softbuffer | no, waits on iced |
 | `windows`, `windows-core` and four more | 0.58/0.62 | wgpu-hal against `mundy` (iced's theme detection) | **yes: proposal 1 removes `mundy`** |
-| `windows-sys` | 0.52/0.59/0.61 | ring and winit; rustix; the rest | no |
+| `windows-sys` | 0.52/0.59/0.61 | winit; rustix; the rest (`ring` held 0.52 too, until 2026-12-16) | no |
 | `glam` | 0.25/0.29/0.33 | iced; `fast-surface-nets` (a dev-dependency); ours | 0.29 only, by dropping the dev-dependency, in test builds |
 | `skrifa`, `read-fonts`, `font-types` | two each | cosmic-text against swash | no |
 | `hashbrown`, `foldhash` | 0.15/0.16/0.17 | gpu-descriptor and petgraph; wgpu; indexmap | petgraph goes with proposal 3; the rest no |
 | `rustc-hash` | 1/2 | naga, wgpu-core, cosmic-text against iced and ours | no: iced is on 2 as well |
-| `getrandom` | 0.2/0.4 | `ring` against the rest | only by dropping `ring` |
+| `getrandom` | 0.3/0.4 | winit's `ahash`, on Linux, against `proptest`'s `rand` (a dev-dependency) | no: 0.2, which `ring` held, went with it on 2026-12-16 |
 | `core-foundation`, `core-graphics-types` | two each | winit against wgpu-hal and ours | no |
 | `bitflags`, `redox_syscall`, `jni-sys`, `syn` | | winit's macOS and Redox crates; Android only; proc macros split between syn 2 and 3 | no |
 
@@ -313,8 +314,9 @@ half is about 1,200 lines over `wayland-client`, and kept in a crate of our
 own as `hani-evdev` is, without the two macro crates, it would give back
 five of the six.
 
-**hmac-sha256, added**, 2026-11-28, for the library (issue 215,
-`hani-app/src/app/library/hash.rs`). An item of the library is named by
+**hmac-sha256, added**, 2026-11-28, for the library (issue 215; the file
+was `hani-app/src/app/library/hash.rs` then, and is `hani-app/src/sha256.rs`
+since `ring` went, below). An item of the library is named by
 the SHA-256 of its bytes, which must be the same on every machine and in
 every build: the standard library's hasher promises neither, and no hasher
 in the graph that is stable across builds was there (`ahash`, `foldhash`
@@ -335,6 +337,29 @@ a dev-dependency on the desktop too, so that the tests hold the browser's
 SHA-256 to `ring`'s, on the published test vectors and on any bytes: the
 same picture is the same item in both builds. Hand-rolling SHA-256 was not
 considered, for the reason the manifest gives.
+
+**`ring` and the workspace's `getrandom`, removed**, 2026-12-16 (issue
+467). After `ureq` went, `ring` 0.17 was kept for one thing, the SHA-256
+of an update's payload and of the copy kept to revert to, while the
+browser already took its SHA-256 from `hmac-sha256`. There is now one
+SHA-256 in the application, `hani-app/src/sha256.rs` over `hmac-sha256`,
+in every build: the updater and the library both call it, and the
+updater's digests are that file's `Hash`, 32 bytes compared as bytes, not
+strings of hex. `ring` took with it its C and assembly, `untrusted` and
+`getrandom` 0.2 everywhere, and on Windows and macOS the `cc`, `shlex`
+and `find-msvc-tools` that built its C (on Linux other crates still
+build with `cc`). The workspace's `getrandom = "0.3"`, left from the
+sign-in's nonce, was named by no member; `getrandom` 0.3 stays in the
+lockfile through winit's `ahash`. Measured with the count at the head of
+this file, on 2026-12-16: Linux 250 to 248, Windows 206 to 201, macOS
+205 to 200, the browser unchanged at 162; the lockfile 419 packages to
+415 (`ring`, `untrusted`, `getrandom` 0.2.17 and `wasi` 0.11).
+`cargo tree -i ring` prints nothing for any of the four targets after.
+
+The cost is speed on the desktop: `ring` hashes with the processor's SHA
+instructions where it has them, and `hmac-sha256` in portable Rust.
+Measured on 2026-12-16 with a scratch program hashing a 200 MB file from
+the page cache by each path, release build: RESULT_PLACEHOLDER
 
 ## Not done
 

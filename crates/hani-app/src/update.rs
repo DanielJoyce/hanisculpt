@@ -54,6 +54,8 @@
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 use std::fmt;
 
+use crate::sha256::Hash;
+
 /// Putting a verified file in place, on all three platforms. See the module.
 pub mod apply;
 /// What each update attempt did, written where a user with no console can read
@@ -170,8 +172,8 @@ pub struct Payload {
     /// Bytes, exactly. A secondary tightening applied *after* the signature
     /// verifies -- the absolute cap is what protects the download itself.
     pub size: u64,
-    /// Lowercase hex, 64 characters, already syntax-checked.
-    pub sha256: String,
+    /// The SHA-256 the signed manifest publishes for the payload's bytes.
+    pub sha256: Hash,
 }
 
 /// A manifest that has been verified and then parsed, in that order.
@@ -236,7 +238,7 @@ pub enum Refusal {
     PayloadSizeMismatch { declared: u64, actual: u64 },
     /// The payload's SHA-256 did not match the signed one. Nothing is made
     /// executable on this path.
-    DigestMismatch { expected: String, actual: String },
+    DigestMismatch { expected: Hash, actual: Hash },
     /// This install cannot replace itself here, with the reason. Covers a
     /// system install, a directory other users can write, and a filesystem that
     /// said no -- all of which mean "update it the way you installed it".
@@ -492,14 +494,10 @@ fn parse_manifest(text: &str, _signed_by: u32) -> Result<Manifest, Refusal> {
                     let sha_key = format!("{slug}.sha256");
                     let sha256 = get(&sha_key)
                         .ok_or_else(|| Refusal::BadField(format!("`{sha_key}` is missing")))?;
-                    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-                        return Err(Refusal::BadField(format!("`{sha_key}` is not 64 hex digits")));
-                    }
-                    Some(Payload {
-                        name: name.to_string(),
-                        size,
-                        sha256: sha256.to_ascii_lowercase(),
-                    })
+                    let sha256 = Hash::from_hex(sha256).ok_or_else(|| {
+                        Refusal::BadField(format!("`{sha_key}` is not 64 hex digits"))
+                    })?;
+                    Some(Payload { name: name.to_string(), size, sha256 })
                 }
             }
         }
@@ -588,9 +586,8 @@ pub fn payload_url(payload: &Payload) -> String {
 /// there is no window between "verified" and "used" -- what is checked is what
 /// lands.
 ///
-/// SHA-256 from `ring`, which is already compiled as rustls' backend. Hand
-/// rolling it here is forbidden: this is the check that decides whether network
-/// bytes get the execute bit.
+/// The SHA-256 is [`crate::sha256`]'s, the application's one: this is the
+/// check that decides whether network bytes get the execute bit.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn check_payload(
     mut reader: impl std::io::Read,
@@ -600,7 +597,7 @@ pub fn check_payload(
     if payload.size > MAX_UPDATE_BYTES {
         return Err(Refusal::TooLarge { what: "update payload", cap: MAX_UPDATE_BYTES });
     }
-    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut hashing = crate::sha256::Hashing::new();
     let mut written: u64 = 0;
     let mut buffer = [0u8; 64 * 1024];
     loop {
@@ -614,7 +611,7 @@ pub fn check_payload(
         if written > payload.size {
             return Err(Refusal::PayloadSizeMismatch { declared: payload.size, actual: written });
         }
-        context.update(&buffer[..read]);
+        hashing.update(&buffer[..read]);
         sink.write_all(&buffer[..read]).map_err(|why| Refusal::Unreachable(why.to_string()))?;
     }
     // Short is as wrong as long. The digest would catch a truncated download
@@ -623,12 +620,13 @@ pub fn check_payload(
     if written != payload.size {
         return Err(Refusal::PayloadSizeMismatch { declared: payload.size, actual: written });
     }
-    let digest = context.finish();
-    let actual: String = digest.as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
-    // Constant time is not needed: the expected digest came out of a manifest
-    // that has already been authenticated, so there is no secret here to leak.
+    let actual = hashing.finish();
+    // Compared as 32 bytes, so no spelling of the hex can make two differ or
+    // agree. Constant time is not needed: the expected digest came out of a
+    // manifest that has already been authenticated, and is published beside
+    // the download, so there is no secret here to leak.
     if actual != payload.sha256 {
-        return Err(Refusal::DigestMismatch { expected: payload.sha256.clone(), actual });
+        return Err(Refusal::DigestMismatch { expected: payload.sha256, actual });
     }
     Ok(())
 }
@@ -828,8 +826,8 @@ pub fn floor_from(text: &str) -> Floor {
 /// Written beside the floor in `update.state`. A failure is dropped rather than
 /// aborting the update: the consequence is that a revert will refuse for want of
 /// a digest, which is the safe direction.
-pub fn record_previous(sha256: &str) {
-    record_state(Some(sha256), None, None);
+pub fn record_previous(sha256: &Hash) {
+    record_state(Some(&sha256.hex()), None, None);
 }
 
 /// Rewrite `update.state`, preserving what is not being changed.
@@ -986,11 +984,12 @@ pub fn days_since_check(text: &str, now: u64) -> Option<u64> {
     now.checked_sub(last).map(|seconds| seconds / 86_400)
 }
 
-/// The digest recorded before the last apply, if there is one.
-pub fn previous_sha256_from(text: &str) -> Option<String> {
+/// The digest recorded before the last apply, if there is one. A line that
+/// is not a hash is no record, and a revert then refuses for want of one.
+pub fn previous_sha256_from(text: &str) -> Option<Hash> {
     crate::paths::entries(text)
         .find(|(key, _)| *key == "previous_sha256")
-        .map(|(_, value)| value.to_string())
+        .and_then(|(_, value)| Hash::from_hex(value))
 }
 
 /// Read the persisted floor.
@@ -1719,11 +1718,10 @@ mod tests {
     /// Build a payload description for some bytes, the way a real manifest
     /// would: the digest is over exactly those bytes.
     fn payload_for(bytes: &[u8]) -> Payload {
-        let digest = ring::digest::digest(&ring::digest::SHA256, bytes);
         Payload {
             name: "brokkrsculpt-1018-linux-x86_64".to_string(),
             size: bytes.len() as u64,
-            sha256: digest.as_ref().iter().map(|b| format!("{b:02x}")).collect(),
+            sha256: Hash::of(bytes),
         }
     }
 
@@ -1782,7 +1780,7 @@ mod tests {
         let payload = Payload {
             name: "brokkrsculpt-1018-linux-x86_64".to_string(),
             size: MAX_UPDATE_BYTES + 1,
-            sha256: "0".repeat(64),
+            sha256: Hash::of(b""),
         };
         // An empty reader: if the cap were not checked first this would fail on
         // the length instead, which would mean the cap was never consulted.
@@ -1858,8 +1856,12 @@ mod tests {
     /// survive the next. Otherwise the revert loses the digest it needs.
     #[test]
     fn rewriting_one_state_field_preserves_the_others() {
-        let text = "floor_epoch = 1\nfloor_seq = 7\nprevious_sha256 = abc\ninstalled_build = 1018\nlast_check = 500\n";
-        assert_eq!(previous_sha256_from(text).as_deref(), Some("abc"));
+        let kept = Hash::of(b"the build being replaced");
+        let text = format!(
+            "floor_epoch = 1\nfloor_seq = 7\nprevious_sha256 = {kept}\ninstalled_build = 1018\nlast_check = 500\n"
+        );
+        let text = text.as_str();
+        assert_eq!(previous_sha256_from(text), Some(kept));
         assert_eq!(floor_from(text), Floor { epoch: 1, seq: 7 });
         assert_eq!(days_since_check(text, 500 + 86_400), Some(1));
     }
@@ -1998,14 +2000,13 @@ mod tests {
     fn a_successful_apply_raises_the_floor_and_names_what_it_installed() {
         // The state file is per-install and this test must not write the real
         // one, so the shape is asserted through the parsers that read it.
-        let after =
-            "floor_epoch = 0\nfloor_seq = 7\ninstalled_build = 1019\nprevious_sha256 = abc\n";
-        assert_eq!(floor_from(after), Floor { epoch: 0, seq: 7 }, "the floor must be the seq");
-        assert_eq!(
-            previous_sha256_from(after).as_deref(),
-            Some("abc"),
-            "the revert digest survives"
+        let kept = Hash::of(b"the build being replaced");
+        let after = format!(
+            "floor_epoch = 0\nfloor_seq = 7\ninstalled_build = 1019\nprevious_sha256 = {kept}\n"
         );
+        let after = after.as_str();
+        assert_eq!(floor_from(after), Floor { epoch: 0, seq: 7 }, "the floor must be the seq");
+        assert_eq!(previous_sha256_from(after), Some(kept), "the revert digest survives");
 
         // And a manifest at or below that floor is then refused, which is the
         // whole point of raising it.

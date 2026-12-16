@@ -36,7 +36,8 @@ use hani_core::brush::alpha::Alpha;
 
 #[cfg(test)]
 use super::library::Library;
-use super::library::{self, Hash, Kind, Located, Taken};
+use super::library::{self, Kind, Located, Taken};
+use crate::sha256::Hash;
 use super::maps::MapName;
 
 /// What a picture's file may be called after its name.
