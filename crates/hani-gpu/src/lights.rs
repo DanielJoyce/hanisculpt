@@ -233,8 +233,8 @@ pub const FLAKE_SIZE: f32 = 0.2;
 pub const FLAKE_SIZE_RANGE: std::ops::RangeInclusive<f32> = 0.05..=1.0;
 
 /// What the colour of a paint, linear, is multiplied by before it is lit:
-/// filament colours and paints are drawn a little under their full value,
-/// as they always were (the shader's `PAINT_EXPOSURE` before this).
+/// a paint's colour is drawn a little under its full value, as it always
+/// was (the shader's `PAINT_EXPOSURE` before this).
 pub const PAINT_EXPOSURE: f32 = 0.8;
 
 /// What a surface is at a pixel: what the shading model is given.

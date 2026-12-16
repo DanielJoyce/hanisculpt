@@ -36,11 +36,10 @@ design builds on them rather than beside them.
 - **A colour per voxel.** `hani-core/src/paint/field.rs`: four bytes a
   voxel through the narrow band, sRGB red, green and blue and a coverage,
   beside the distance field. It is one layer.
-- **Slot recipes.** `hani-core/src/paint.rs`: up to 63 paints, each a
-  base colour, a wash (pigment, stain, flow into creases, run off edges),
-  a highlight, a zenithal amount and a `Finish` (Matte, Satin, Gloss,
-  Metallic; saved but "not drawn yet"). These paint the one-byte slot
-  field, which is what a filament printer reads.
+- **Slot recipes**, as this was written: up to 63 paints painting a
+  one-byte slot field beside the colour. Nothing wrote that field after
+  the slot brush went, and it was taken out on 2026-12-15 (issue 190); a
+  3MF's filaments come from the colour, the nearest filament to it.
 - **Touches.** `hani-core/src/paint/touch.rs`: Loaded, Drybrush (catch,
   streak, bristle, runs out), Sponge (density, speck size, more on edges),
   Wash and Fill. Modes Paint, Glaze, Erase. Coat the body, Pick from
@@ -509,9 +508,9 @@ paints, and which of them are on the keys 1 to 8.
 - **The keys 1 to 8** pick the rack's first eight, or whichever the user
   put on them (`app/keys.rs`, extended to Paint).
 
-The slot recipes stay for filament printing. A rack paint can be turned
-into a recipe (base colour, and for a wash or contrast the wash
-settings) when a model is to be printed in filaments.
+Planned then: the slot recipes stay for filament printing. As built, a
+3MF gives each body's triangles the filament nearest the colour painted
+on them, and the recipes are gone (issue 190).
 
 ### Stage 2, as built (2026-11-25)
 
@@ -554,8 +553,7 @@ Citadel paints, a wash and a contrast among them. The fixed range of
 swatches the colour brush had is gone; the rack is in its place.
 
 **Keys and P.** In Paint, painting in colour, the keys 1 to 8 pick the
-rack's first eight, and P brings up the rack over the touches. Painting
-by filament slot, the keys are the touches as before.
+rack's first eight, and P brings up the rack over the touches.
 
 **The kind chooses the blend.** Choosing a paint takes its colour, and
 if its kind wants another blend than the active layer's (a wash, Wash; a
@@ -1140,8 +1138,9 @@ Readers, asked whether a ghost could mislead them:
   (`paint/touch.rs`: every voxel along a line through the band gets the
   answer its surface point gets).
 * where paint on a ghost shows: a vertex of the mesh is coloured from the
-  eight corners of its cell (`PaintField::rgba_weighted_at_cells`), and its
-  slot from the cell's lowest corner (`ColourField::slots_at_cells`), so
+  eight corners of its cell (`PaintField::rgba_weighted_at_cells`), and
+  (until pull request 485 removed the slot channel, 2026-12-15) its slot
+  from the cell's lowest corner (`ColourField::slots_at_cells`), so
   paint on a voxel shows only where the voxel is a corner of a cell the
   mesher draws through, which a ghost now never is. It can show later if a
   stroke brings the surface to it, as any paint in the band does, or by
@@ -2502,8 +2501,10 @@ a look on the screen.
 7. **Layers across bodies**: is a layer one body's, or can a layer
    ("Varnish: matte") cover several bodies at once?
 8. **The slot recipes**: answered by the maintainer on 2026-11-25:
-   painting by filament slot is removed. An old document's slots are laid
-   into its colour paint when it opens (`paint/old_slots.rs`).
+   painting by filament slot is removed. An old document's slots were laid
+   into its colour paint when it opened (`paint/old_slots.rs`) until
+   2026-12-15, when the slot channel was taken out and a file's slots
+   became something the reader skips (issue 190).
 
 ## Sources
 

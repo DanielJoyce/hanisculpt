@@ -24,21 +24,19 @@
 //! time through a buffered writer whatever the machine.
 
 use super::{
-    BrickCoord, ColourBrick, Document, FIELD_VERSION_WITH_COLOUR, FIELD_VERSION_WITH_MASK,
-    MASK_FLAG_INVERTED, MaskBrick, ProjectState, Result, TAG_COLOUR_DENSE, TAG_COLOUR_UNIFORM,
-    TAG_DENSE, TAG_MASK_DENSE, TAG_MASK_UNIFORM, TAG_UNIFORM, Volume,
+    BrickCoord, Document, FIELD_VERSION_WITH_MASK, MASK_FLAG_INVERTED, MaskBrick, ProjectState,
+    Result, TAG_DENSE, TAG_MASK_DENSE, TAG_MASK_UNIFORM, TAG_UNIFORM, Volume,
 };
 use crate::brick::Brick;
 
 /// About how many bytes [`super::write`] makes at a time.
 pub(super) const WHOLE_PIECE: usize = 4 << 20;
 
-/// Which of a body's three streams is going out.
+/// Which of a body's two streams is going out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stream {
     Bricks,
     Mask,
-    Colour,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,7 +138,6 @@ impl Pieces {
         match stream {
             Stream::Bricks => true,
             Stream::Mask => self.field >= FIELD_VERSION_WITH_MASK,
-            Stream::Colour => self.field >= FIELD_VERSION_WITH_COLOUR,
         }
     }
 
@@ -150,8 +147,7 @@ impl Pieces {
         self.at = 0;
         let next = match stream {
             Stream::Bricks => Stream::Mask,
-            Stream::Mask => Stream::Colour,
-            Stream::Colour => {
+            Stream::Mask => {
                 self.body += 1;
                 Stream::Bricks
             }
@@ -172,7 +168,6 @@ impl Pieces {
                 out.push(if mask.inverted() { MASK_FLAG_INVERTED } else { 0 });
                 self.coords.extend(mask.brick_coords());
             }
-            Stream::Colour => self.coords.extend(volume.colour().bricks().keys().copied()),
         }
         self.coords.sort_unstable();
         // The count is of the coordinates just taken, every one of which is a
@@ -214,16 +209,6 @@ fn record(out: &mut Vec<u8>, volume: &Volume, stream: Stream, coord: BrickCoord)
             Some(MaskBrick::Uniform(value)) => out.extend_from_slice(&[TAG_MASK_UNIFORM, *value]),
             None => out.extend_from_slice(&[TAG_MASK_UNIFORM, 0]),
         },
-        Stream::Colour => match volume.colour().bricks().get(&coord) {
-            Some(ColourBrick::Dense(slots)) => {
-                out.push(TAG_COLOUR_DENSE);
-                out.extend_from_slice(slots.as_slice());
-            }
-            Some(ColourBrick::Uniform(slot)) => {
-                out.extend_from_slice(&[TAG_COLOUR_UNIFORM, *slot]);
-            }
-            None => out.extend_from_slice(&[TAG_COLOUR_UNIFORM, 0]),
-        },
     }
 }
 
@@ -243,8 +228,7 @@ fn distances(out: &mut Vec<u8>, values: &[f32]) {
 #[cfg(test)]
 mod tests {
     use super::super::{
-        ColourField, MaskField, lowest_field_version, write, write_f32, write_head, write_tail,
-        write_u64,
+        MaskField, lowest_field_version, write, write_f32, write_head, write_tail, write_u64,
     };
     use super::*;
     use crate::brick::BRICK_DIM;
@@ -289,9 +273,6 @@ mod tests {
             old_bricks(&mut out, volume).unwrap();
             if field >= FIELD_VERSION_WITH_MASK {
                 old_mask(&mut out, volume.mask()).unwrap();
-            }
-            if field >= FIELD_VERSION_WITH_COLOUR {
-                old_colour(&mut out, volume.colour()).unwrap();
             }
         }
         write_tail(&mut out, doc, state).unwrap();
@@ -356,27 +337,6 @@ mod tests {
                     // endianness to be explicit about and the array goes out whole.
                     out.write_all(&[TAG_MASK_DENSE])?;
                     out.write_all(values.as_slice())?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn old_colour(out: &mut impl Write, colour: &ColourField) -> Result<()> {
-        let mut coords: Vec<BrickCoord> = colour.bricks().keys().copied().collect();
-        coords.sort_unstable();
-
-        write_u64(out, coords.len() as u64)?;
-        for coord in coords {
-            let brick = &colour.bricks()[&coord];
-            for component in coord.0.to_array() {
-                out.write_all(&component.to_le_bytes())?;
-            }
-            match brick {
-                ColourBrick::Uniform(slot) => out.write_all(&[TAG_COLOUR_UNIFORM, *slot])?,
-                ColourBrick::Dense(slots) => {
-                    out.write_all(&[TAG_COLOUR_DENSE])?;
-                    out.write_all(slots.as_slice())?;
                 }
             }
         }
