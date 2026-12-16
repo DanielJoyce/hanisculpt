@@ -50,7 +50,7 @@
 //! frame by `app/smooth_body.rs`, does not win over a prompt.
 
 use super::{Hani, Insert, Tool};
-use crate::message::{Message, PointerEvent, TouchPhase, Workspace};
+use crate::message::{Message, Workspace};
 use hani_core::BrushKind;
 
 /// What decides the prompt: while all of it is as it was when an action
@@ -92,34 +92,13 @@ pub(super) struct Said {
 /// the pointer moving or turning the wheel, the modifier keys, and answers
 /// that come back by themselves.
 pub(super) fn is_an_action(message: &Message) -> bool {
-    !matches!(
-        message,
-        Message::Frame
-            | Message::Wake
-            | Message::PenSample(_)
-            | Message::UpdateChecked(_)
-            | Message::GraphicsNamed(_)
-            | Message::ViewRebuilt
-            | Message::Pointer(
-                PointerEvent::Moved { .. }
-                    | PointerEvent::Scrolled { .. }
-                    | PointerEvent::Modifiers { .. }
-                    | PointerEvent::Touch { phase: TouchPhase::Moved, .. }
-            )
-    )
+    message.class().is_an_action
 }
 
 /// A press or a release on the view, of the mouse or a finger: what it
 /// says wins even where it changed what is in hand.
 pub(super) fn is_a_press_or_release(message: &Message) -> bool {
-    matches!(
-        message,
-        Message::Pointer(
-            PointerEvent::Pressed { .. }
-                | PointerEvent::Released { .. }
-                | PointerEvent::Touch { .. }
-        )
-    )
+    message.class().is_a_press_or_release
 }
 
 /// A prompt that says the drag going on is held at its largest. It is the

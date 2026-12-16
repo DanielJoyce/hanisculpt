@@ -63,28 +63,7 @@ pub(super) struct Bench {
 /// has to find the document where it expects it. See the module
 /// documentation.
 pub(super) fn leaves_the_bench(message: &Message) -> bool {
-    matches!(
-        message,
-        Message::SaveRequested
-            | Message::SaveAsRequested
-            | Message::SaveChosen(_)
-            | Message::SavedThenContinue(_)
-            | Message::ExportRequested(_)
-            | Message::ExportChosen(..)
-            | Message::Export(_)
-            | Message::OpenInSlicer
-            | Message::FitTestRequested
-            | Message::NewSculpt
-            | Message::ResetSphere
-            | Message::OpenRequested
-            | Message::OpenChosen(_)
-            | Message::OpenRecent(_)
-            | Message::ImportRequested
-            | Message::ImportChosen(_)
-            | Message::ImportLoaded(_)
-            | Message::WindowClose
-            | Message::CloseRequested(_)
-    )
+    message.class().leaves_the_bench
 }
 
 /// The bench's two buttons, the same words in the panel and over the view.
