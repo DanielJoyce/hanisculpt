@@ -108,8 +108,11 @@ const OPENS_ANOTHER: Class = Class {
     may_add_rows: true,
 };
 
-/// The second half of keeping the document, or of replacing or closing
-/// it: about the document, so it leaves the workbench first.
+/// Keeping the document, or replacing or closing it: a request that may
+/// stop to ask about unsaved work (closing the window, installing an
+/// update, saving or opening from the shelf), or the step that comes
+/// after a choice or a question. About the document, so it leaves the
+/// workbench first.
 const ABOUT_THE_DOCUMENT: Class = Class {
     keeps_the_gizmo_armed: false,
     dismisses_the_welcome: false,
