@@ -2,11 +2,11 @@
 
 //! A brush as its settings: amounts of the few things a brush can do.
 //!
-//! `docs/STUDIO-PLAN.md` section 16 is the design. [`super::engine`] made a
-//! brush out of parts, and one of the parts was an operator chosen from a
-//! list: Draw, Clay, Smooth, Inflate, Pinch, Flatten. A brush was exactly
-//! one of them, and Crease had to be written as a seventh because it is
-//! Draw and Pinch at once.
+//! `docs/STUDIO-PLAN.md` section 16 is the design. The brush engine that
+//! came before it (deleted in issue 428) made a brush out of parts, and one
+//! of the parts was an operator chosen from a list: Draw, Clay, Smooth,
+//! Inflate, Pinch, Flatten. A brush was exactly one of them, and Crease had
+//! to be written as a seventh because it is Draw and Pinch at once.
 //!
 //! Looked at for what they do to the field, the list is five **actions**:
 //!
@@ -34,8 +34,9 @@
 //!
 //! A compound of one action at full amount does what the classic kernel of
 //! that name does **to the bit**: the field, how each brick is stored, and
-//! the undo entry. `one_action_is_the_classic_brush_of_that_name` holds it,
-//! over the strokes and the matrix the engine itself was first held to.
+//! the undo entry. `one_action_is_the_classic_brush_of_that_name` holds it
+//! to the classic [`super::Brush`], over cases that have every three of
+//! falloff, pattern, direction, pressure, masking and brush in them.
 //! That is why the arithmetic below is written the way it is, with each
 //! amount multiplied in last (a multiplication by one is exact) and each
 //! action skipped outright when its amount is nothing (an addition of
@@ -67,9 +68,15 @@ use crate::mask::PROTECTED;
 use crate::pattern::{Pattern, Prepared};
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
-/// How far a crease cuts as a share of a full push. The classic Crease's
-/// own number, under its own name: see [`super::engine::CREASE_DEPTH`].
-pub const CREASE_PUSH: f32 = -super::engine::CREASE_DEPTH;
+/// How far a crease cuts at full weight, as a share of what Draw moves.
+/// Less than one, so that a groove is cut over a few stamps and can be
+/// stopped part way, and so that the cut and the pinch together stay inside
+/// the reach a stamp declares.
+pub const CREASE_DEPTH: f32 = 0.6;
+
+/// How far a crease cuts as a share of a full push: [`CREASE_DEPTH`],
+/// inward.
+pub const CREASE_PUSH: f32 = -CREASE_DEPTH;
 
 /// How far a gather reads from beyond where a voxel is, as a share of the
 /// voxel's distance from the stroke's line, at full strength and full
@@ -155,7 +162,7 @@ impl Actions {
     /// anything that is not a number taken as nothing, and the push and the
     /// inflation together no more than one stamp may move the surface.
     ///
-    /// The last is the brush's own rule ([`super::engine`], rule 3): a
+    /// The last is the brush's own rule ([`MAX_STAMP_VOXELS`]): a
     /// stamp moves the surface by at most a voxel, because stamps overlap
     /// and what each does compounds. Two actions that each move it a voxel
     /// would be two voxels.
@@ -438,12 +445,11 @@ impl Compound {
     /// Apply one stamp.
     ///
     /// Which of the actions the brush has is looked at here, once, and the
-    /// stamp is run by the loop compiled for exactly those: the engine's
-    /// own rule ([`super::engine`], rule 5) that the choice costs one jump
-    /// a stamp and nothing a voxel. Written the plain way first, with each
-    /// action asked about at each voxel, a stamp of one action cost from a
-    /// quarter to nine tenths more than the classic kernel of that action:
-    /// measured, with `what_a_generic_stamp_costs_beside_a_classic_one`.
+    /// stamp is run by the loop compiled for exactly those, so that the
+    /// choice costs one jump a stamp and nothing a voxel. Written the plain
+    /// way first, with each action asked about at each voxel, a stamp of one
+    /// action cost from a quarter to nine tenths more than the classic
+    /// kernel of that action (`docs/STUDIO-PLAN.md` section 16).
     #[debug_requires(self.actions.is_legal(), "a brush's amounts are within what a brush can be")]
     pub fn apply(
         &self,
@@ -491,9 +497,9 @@ impl Compound {
     /// others: `WARPS` for a push or a pinch, which are one read, one each
     /// for the other three, and `TIPPED` for an image across the tip.
     ///
-    /// The structure is [`super::Brush::stamp`]'s and the engine's, step
-    /// for step, and where one action is all the brush does the arithmetic
-    /// is that kernel's arithmetic in its order.
+    /// The structure is [`super::Brush::stamp`]'s, step for step, and
+    /// where one action is all the brush does the arithmetic is that
+    /// kernel's arithmetic in its order.
     fn run<
         const WARPS: bool,
         const INFLATES: bool,
@@ -876,17 +882,22 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::brush::engine::{BrushDef, FieldOp, Tip};
     use crate::brush::{Brush, MaskOp, MirrorAxis};
     use crate::pattern::PatternKind;
     use crate::testing::assert_same_field;
+    use glam::IVec3;
+    use std::cmp::Reverse;
+    use std::collections::HashSet;
 
     const CENTRE: Vec3 = Vec3::splat(48.0);
     const RADIUS: f32 = 30.0;
 
-    /// The engine's own fixture: a ball big enough to have solid interior
-    /// under the brush and far enough from the origin to straddle brick
-    /// boundaries on every axis.
+    /// A ball big enough to have solid interior under the brush and far
+    /// enough from the origin to straddle brick boundaries on every axis.
+    ///
+    /// A ball and not a slab: a slab's field is linear, so smooth's average
+    /// and flatten's plane hand every voxel its own value back, and two
+    /// wrong implementations of either would agree with each other.
     fn ball() -> Volume {
         let mut volume = Volume::new(1.0);
         volume.seed_sphere(CENTRE, RADIUS);
@@ -906,11 +917,21 @@ mod tests {
         .map(Vec3::normalize)
     }
 
+    /// One way of preparing the mask before the stroke.
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Masking {
+        /// Never touched, which is the path every unmasked model takes.
         None,
+        /// A soft stroke of protection over part of the stroke's path, so
+        /// the brush meets every value between free and protected.
         Partial,
+        /// The same, read inverted: polarity is resolved inside the edit,
+        /// and a brush that read the stored byte would get this backwards.
         PartialInverted,
+    }
+
+    impl Masking {
+        const ALL: [Masking; 3] = [Masking::None, Masking::Partial, Masking::PartialInverted];
     }
 
     fn prepare(masking: Masking) -> Volume {
@@ -936,15 +957,16 @@ mod tests {
         volume
     }
 
-    /// Run the stroke through `stamp_with` and hand back the volume and the
-    /// undo entry it recorded.
-    fn stroked(
-        masking: Masking,
+    /// Run the stroke through `stamp_with` on a copy of `from` and hand
+    /// back the volume and the undo entry it recorded.
+    fn stroked_from(
+        from: &Volume,
         pressure: f32,
         direction: BrushDirection,
         mut stamp_with: impl FnMut(&mut Volume, &Stamp, &mut BrushScratch),
     ) -> (Volume, Option<(usize, usize)>) {
-        let mut volume = prepare(masking);
+        let mut volume = from.duplicated(IVec3::ZERO);
+        volume.take_dirty(&mut Vec::new());
         volume.begin_stroke();
         let mut scratch = BrushScratch::new();
         let path = stroke();
@@ -960,74 +982,272 @@ mod tests {
         (volume, undo)
     }
 
-    /// The compound that is each classic operator, and nothing else.
-    fn classic(op: FieldOp) -> Actions {
-        match op {
-            FieldOp::Draw => Actions::DRAW,
-            FieldOp::Clay => Actions::CLAY,
-            FieldOp::Smooth => Actions::SMOOTH,
-            FieldOp::Inflate => Actions::INFLATE,
-            FieldOp::Pinch => Actions::PINCH,
-            FieldOp::Flatten => Actions::FLATTEN,
-            FieldOp::Crease => Actions::CREASE,
+    /// The same, from a volume prepared for it.
+    fn stroked(
+        masking: Masking,
+        pressure: f32,
+        direction: BrushDirection,
+        stamp_with: impl FnMut(&mut Volume, &Stamp, &mut BrushScratch),
+    ) -> (Volume, Option<(usize, usize)>) {
+        stroked_from(&prepare(masking), pressure, direction, stamp_with)
+    }
+
+    /// The six classic brushes that stamp the field, each with the
+    /// compound of its one action.
+    fn classics() -> Vec<(BrushKind, Actions)> {
+        let classics: Vec<_> = BrushKind::ALL
+            .into_iter()
+            .filter_map(|kind| Actions::of(kind).map(|actions| (kind, actions)))
+            .collect();
+        assert_eq!(classics.len(), 6, "a classic brush has no compound, or one too many has");
+        classics
+    }
+
+    const DIRECTIONS: [BrushDirection; 2] = [BrushDirection::Add, BrushDirection::Subtract];
+    const PRESSURES: [f32; 2] = [1.0, 0.4];
+
+    /// One case of the matrix the classic brushes are held to: an index
+    /// into each axis, in the order of [`AXES`].
+    type Case = [usize; 6];
+
+    /// How many values each axis has: the classic brush, the pattern, the
+    /// falloff, the masking, the direction and the pressure. Each reaches
+    /// arithmetic the others do not: the pattern is a factor on the
+    /// weight, the pressure a factor on the gain, the direction a sign in
+    /// four of the six brushes, the mask a second argument to all of them
+    /// and a path of its own in two.
+    const AXES: Case = [6, 6, 4, 3, 2, 2];
+
+    /// How many axes at a time [`covering_cases`] covers every combination
+    /// of. Three: a fault in one brush under one pattern and one masking is
+    /// in a combination of three, and a pairwise set (36 cases) holds each
+    /// brush beside each pattern once, under one masking of the three.
+    const STRENGTH: usize = 3;
+
+    /// Every case of the matrix, 1,728, the first axis slowest.
+    fn every_case() -> impl Iterator<Item = Case> {
+        (0..AXES.iter().product::<usize>()).map(|mut index| {
+            let mut case = [0; 6];
+            for axis in (0..AXES.len()).rev() {
+                case[axis] = index % AXES[axis];
+                index /= AXES[axis];
+            }
+            case
+        })
+    }
+
+    /// Every set of `size` axes, each in ascending order.
+    fn axis_sets(size: usize) -> Vec<Vec<usize>> {
+        let mut sets = vec![Vec::new()];
+        for axis in 0..AXES.len() {
+            for set in sets.clone() {
+                if set.len() < size {
+                    sets.push([set, vec![axis]].concat());
+                }
+            }
+        }
+        sets.retain(|set| set.len() == size);
+        sets
+    }
+
+    /// The values a case has on a set of axes, each with its axis, or
+    /// nothing while one of them is still to be chosen.
+    fn held(case: &[Option<usize>; 6], axes: &[usize]) -> Option<Vec<(usize, usize)>> {
+        axes.iter().map(|&axis| case[axis].map(|value| (axis, value))).collect()
+    }
+
+    /// Cases built one at a time, each chosen for what it adds.
+    struct Covering {
+        sets: Vec<Vec<usize>>,
+        pairs: Vec<Vec<usize>>,
+        seen: HashSet<Vec<(usize, usize)>>,
+        used: [Vec<usize>; 6],
+        cases: Vec<Case>,
+    }
+
+    impl Covering {
+        /// How many combinations not yet held a value would add to a case.
+        fn gain(&self, case: &[Option<usize>; 6], axis: usize, value: usize, sets: &[Vec<usize>]) -> usize {
+            let mut trial = *case;
+            trial[axis] = Some(value);
+            sets.iter()
+                .filter(|set| set.contains(&axis))
+                .filter_map(|set| held(&trial, set))
+                .filter(|combination| !self.seen.contains(combination))
+                .count()
+        }
+
+        /// Fill in the axes a case leaves open, each in turn with the value
+        /// that adds the most combinations of `STRENGTH` not yet held, then
+        /// the most pairs, then the value used least so far, then the
+        /// first; and keep it.
+        fn add(&mut self, mut case: [Option<usize>; 6]) {
+            for axis in 0..AXES.len() {
+                if case[axis].is_some() {
+                    continue;
+                }
+                let value = (0..AXES[axis])
+                    .max_by_key(|&value| {
+                        (
+                            self.gain(&case, axis, value, &self.sets),
+                            self.gain(&case, axis, value, &self.pairs),
+                            Reverse(self.used[axis][value]),
+                            Reverse(value),
+                        )
+                    })
+                    .expect("an axis has values");
+                case[axis] = Some(value);
+            }
+            for set in self.sets.iter().chain(&self.pairs) {
+                self.seen.insert(held(&case, set).expect("every axis is chosen"));
+            }
+            let case = case.map(|value| value.expect("every axis is chosen"));
+            for (axis, value) in case.iter().enumerate() {
+                self.used[axis][*value] += 1;
+            }
+            self.cases.push(case);
+        }
+    }
+
+    /// Cases that between them hold every value of any `strength` axes
+    /// beside every value of the others of them: a covering array. First
+    /// one case for each combination of the first `strength` axes, which is
+    /// the fewest there can be (144 at strength three), the rest of each
+    /// chosen by [`Covering::add`]; then a case for any combination still
+    /// missing. Deterministic, and checked whole by
+    /// `the_covering_cases_hold_every_combination`.
+    fn covering_cases(strength: usize) -> Vec<Case> {
+        let mut covering = Covering {
+            sets: axis_sets(strength),
+            pairs: axis_sets(2),
+            seen: HashSet::new(),
+            used: AXES.map(|size| vec![0; size]),
+            cases: Vec::new(),
+        };
+        for start in every_case().filter(|case| case[strength..].iter().all(|value| *value == 0)) {
+            let mut case = [None; 6];
+            for axis in 0..strength {
+                case[axis] = Some(start[axis]);
+            }
+            covering.add(case);
+        }
+        for set in covering.sets.clone() {
+            for whole in every_case() {
+                let mut case = [None; 6];
+                for &axis in &set {
+                    case[axis] = Some(whole[axis]);
+                }
+                if !covering.seen.contains(&held(&case, &set).expect("the set is chosen")) {
+                    covering.add(case);
+                }
+            }
+        }
+        covering.cases
+    }
+
+    /// One case: a classic brush and the compound of its one action
+    /// through the same stroke from copies of the same volume, to the bit:
+    /// the field, how each brick is stored, and the undo entry. Returns
+    /// whether the stroke changed anything.
+    fn one_action_against_its_classic(case: Case, prepared: &[Volume; 3]) -> bool {
+        let [kind, pattern, falloff, masking, direction, pressure] = case;
+        let (kind, actions) = classics()[kind];
+        let pattern = Pattern { kind: PatternKind::ALL[pattern], scale_mm: 5.0, depth: 0.8 };
+        let falloff = FalloffCurve::ALL[falloff];
+        let (direction, pressure) = (DIRECTIONS[direction], PRESSURES[pressure]);
+        let brush = Brush { kind, radius: 9.0, strength: 0.6, falloff, pattern };
+        let compound = Compound {
+            actions,
+            radius: 9.0,
+            strength: 0.6,
+            profile: Profile::of(falloff),
+            pattern,
+        };
+        let what = format!(
+            "{kind} {falloff} {:?} {direction:?} pressure {pressure} {:?}",
+            pattern.kind,
+            Masking::ALL[masking]
+        );
+        let from = &prepared[masking];
+        let (old, old_undo) =
+            stroked_from(from, pressure, direction, |v, s, scratch| brush.apply(v, s, scratch));
+        let (new, new_undo) = stroked_from(from, pressure, direction, |v, s, scratch| {
+            compound.apply(v, s, None, scratch)
+        });
+        assert_same_field(&old, &new, &what);
+        assert_eq!(old_undo, new_undo, "{what}: the undo entry differs");
+        old_undo.is_some()
+    }
+
+    /// The lists the axes index, at the lengths [`AXES`] gives them.
+    #[test]
+    fn the_axes_are_the_lists_they_index() {
+        assert_eq!(
+            AXES,
+            [
+                classics().len(),
+                PatternKind::ALL.len(),
+                FalloffCurve::ALL.len(),
+                Masking::ALL.len(),
+                DIRECTIONS.len(),
+                PRESSURES.len(),
+            ]
+        );
+        assert_eq!(every_case().count(), 6 * 6 * 4 * 3 * 2 * 2);
+        assert_eq!(every_case().collect::<HashSet<_>>().len(), 1728, "a case came twice");
+    }
+
+    /// The cases the classic brushes are held to hold every combination of
+    /// values of any three axes, and so of any two and of any one.
+    #[test]
+    fn the_covering_cases_hold_every_combination() {
+        let cases = covering_cases(STRENGTH);
+        assert_eq!(cases.len(), 145, "the covering set is not the one this was written for");
+        for case in &cases {
+            assert!(case.iter().zip(AXES).all(|(value, size)| *value < size), "{case:?}");
+        }
+        let on = |case: &Case, axes: &[usize]| axes.iter().map(|&axis| case[axis]).collect::<Vec<_>>();
+        for size in 1..=STRENGTH {
+            for axes in axis_sets(size) {
+                let held: HashSet<_> = cases.iter().map(|case| on(case, &axes)).collect();
+                for whole in every_case() {
+                    let wanted = on(&whole, &axes);
+                    assert!(held.contains(&wanted), "no case has {wanted:?} on axes {axes:?}");
+                }
+            }
         }
     }
 
     /// One action at full amount is the classic brush of that name, bit for
-    /// bit: the field, how each brick is stored, and the undo entry. Over
-    /// every falloff, pattern, direction, pressure and mask the engine was
-    /// first held to its own oracle with.
+    /// bit, over the cases that hold every falloff, pattern, direction,
+    /// pressure and masking beside every other two of them: 145 of the
+    /// 1,728 (issue 197).
     #[test]
     fn one_action_is_the_classic_brush_of_that_name() {
-        let mut compared = 0;
+        let prepared = Masking::ALL.map(prepare);
+        let cases = covering_cases(STRENGTH);
         let mut changed = 0;
-        for op in FieldOp::CLASSIC {
-            for falloff in FalloffCurve::ALL {
-                for pattern in PatternKind::ALL {
-                    for direction in [BrushDirection::Add, BrushDirection::Subtract] {
-                        for pressure in [1.0, 0.4] {
-                            for masking in
-                                [Masking::None, Masking::Partial, Masking::PartialInverted]
-                            {
-                                let pattern = Pattern { kind: pattern, scale_mm: 5.0, depth: 0.8 };
-                                let def = BrushDef {
-                                    op,
-                                    radius: 9.0,
-                                    strength: 0.6,
-                                    tip: Tip { falloff, pattern },
-                                };
-                                let compound = Compound {
-                                    actions: classic(op),
-                                    radius: 9.0,
-                                    strength: 0.6,
-                                    profile: Profile::of(falloff),
-                                    pattern,
-                                };
-                                let what = format!(
-                                    "{op:?} {falloff} {:?} {direction:?} pressure {pressure} \
-                                     {masking:?}",
-                                    pattern.kind
-                                );
-                                let (old, old_undo) =
-                                    stroked(masking, pressure, direction, |v, s, scratch| {
-                                        def.apply(v, s, scratch)
-                                    });
-                                let (new, new_undo) =
-                                    stroked(masking, pressure, direction, |v, s, scratch| {
-                                        compound.apply(v, s, None, scratch)
-                                    });
-                                assert_same_field(&old, &new, &what);
-                                assert_eq!(old_undo, new_undo, "{what}: the undo entry differs");
-                                compared += 1;
-                                changed += usize::from(old_undo.is_some());
-                            }
-                        }
-                    }
-                }
-            }
+        for case in &cases {
+            changed += usize::from(one_action_against_its_classic(*case, &prepared));
         }
         // The control: two paths that both did nothing agree perfectly.
-        assert_eq!(compared, 6 * 4 * 6 * 2 * 2 * 3);
+        // Smooth and Flatten have no inverse and still change a ball.
+        assert_eq!(changed, cases.len(), "some strokes changed nothing");
+    }
+
+    /// The same over the whole matrix, 1,728 cases. Run by hand
+    /// (`docs/PERFORMANCE.md`, "The brush matrix in full").
+    #[test]
+    #[ignore = "the whole matrix the covering cases are taken from: run by hand"]
+    fn one_action_is_the_classic_brush_of_that_name_in_every_case() {
+        let prepared = Masking::ALL.map(prepare);
+        let mut compared = 0;
+        let mut changed = 0;
+        for case in every_case() {
+            changed += usize::from(one_action_against_its_classic(case, &prepared));
+            compared += 1;
+        }
+        assert_eq!(compared, 1728);
         assert_eq!(changed, compared, "some strokes changed nothing");
     }
 
@@ -1043,34 +1263,34 @@ mod tests {
                 .with_axis(MirrorAxis::Y, true)
                 .with_axis(MirrorAxis::Z, true),
         ];
-        for op in FieldOp::CLASSIC {
-            for direction in [BrushDirection::Add, BrushDirection::Subtract] {
+        let partial = prepare(Masking::Partial);
+        for (kind, actions) in classics() {
+            for direction in DIRECTIONS {
                 let pattern = Pattern { kind: PatternKind::Hair, scale_mm: 5.0, depth: 0.8 };
                 for (radius, symmetry) in
                     [(9.0, symmetries[0]), (9.0, symmetries[1]), (26.0, Symmetry::OFF)]
                 {
-                    let def = BrushDef {
-                        op,
+                    let brush = Brush {
+                        kind,
                         radius,
                         strength: 0.6,
-                        tip: Tip { falloff: FalloffCurve::Smooth, pattern },
+                        falloff: FalloffCurve::Smooth,
+                        pattern,
                     };
                     let compound = Compound {
-                        actions: classic(op),
+                        actions,
                         radius,
                         strength: 0.6,
                         profile: Profile::default(),
                         pattern,
                     };
-                    let what = format!("{op:?} {direction:?} radius {radius} {}", symmetry.label());
-                    let (old, old_undo) =
-                        stroked(Masking::Partial, 1.0, direction, |v, s, scratch| {
-                            def.apply_symmetric(v, s, symmetry, CENTRE, scratch)
-                        });
-                    let (new, new_undo) =
-                        stroked(Masking::Partial, 1.0, direction, |v, s, scratch| {
-                            compound.apply_symmetric(v, s, None, symmetry, CENTRE, scratch)
-                        });
+                    let what = format!("{kind} {direction:?} radius {radius} {}", symmetry.label());
+                    let (old, old_undo) = stroked_from(&partial, 1.0, direction, |v, s, scratch| {
+                        brush.apply_symmetric(v, s, symmetry, CENTRE, scratch)
+                    });
+                    let (new, new_undo) = stroked_from(&partial, 1.0, direction, |v, s, scratch| {
+                        compound.apply_symmetric(v, s, None, symmetry, CENTRE, scratch)
+                    });
                     assert_same_field(&old, &new, &what);
                     assert_eq!(old_undo, new_undo, "{what}: the undo entry differs");
                     // Smooth's six-neighbour blend is kept under its wider
@@ -1082,10 +1302,87 @@ mod tests {
         }
     }
 
-    /// Every voxel the two volumes hold, and the most they differ by.
+    /// At a radius that has whole bricks of solid under it, each stamp of
+    /// one action is planned as the classic brush plans it: the same bricks
+    /// resolved, skipped and settled. The plan is compared and not only the
+    /// result because one mistake leaves no other trace: a reach declared
+    /// short resolves a thinner rim of each tile, and at these strengths
+    /// the voxels it wrongly leaves out are ones the stamp would have
+    /// handed their own value back to. The field agrees, the undo entry
+    /// agrees, and the brush is one stronger setting away from smearing.
+    /// (Taken from the engine's test of the same, where a reach of nothing
+    /// for Draw was caught by this comparison and by nothing else.)
+    #[test]
+    fn one_action_plans_each_stamp_as_the_classic_brush_does() {
+        for (kind, actions) in classics() {
+            for direction in DIRECTIONS {
+                let brush = Brush { kind, radius: 44.0, strength: 0.5, ..Brush::default() };
+                let compound = Compound {
+                    actions,
+                    radius: 44.0,
+                    strength: 0.5,
+                    profile: Profile::default(),
+                    pattern: Pattern::default(),
+                };
+                let what = format!("{kind} {direction:?} at a large radius");
+                let run = |with: &dyn Fn(&mut Volume, &Stamp, &mut BrushScratch)| {
+                    let mut volume = ball();
+                    volume.begin_stroke();
+                    let mut scratch = BrushScratch::new();
+                    let mut plans = Vec::new();
+                    for stand_off in [0.0, -8.0, 8.0] {
+                        let at = CENTRE + Vec3::X * (RADIUS + stand_off);
+                        with(&mut volume, &Stamp::new(at, Vec3::X, direction), &mut scratch);
+                        plans.push(volume.last_plan());
+                    }
+                    let undo = volume.end_stroke().map(|edit| (edit.len(), edit.bytes()));
+                    (volume, undo, plans)
+                };
+                let (old, old_undo, old_plans) = run(&|v, s, scratch| brush.apply(v, s, scratch));
+                let (new, new_undo, new_plans) =
+                    run(&|v, s, scratch| compound.apply(v, s, None, scratch));
+                assert_same_field(&old, &new, &what);
+                assert_eq!(old_undo, new_undo, "{what}: the undo entry differs");
+                assert_eq!(old_plans, new_plans, "{what}: the two planned differently");
+            }
+        }
+    }
+
+    /// A brush that cannot bite does nothing and records nothing: no
+    /// radius, no strength, no pressure. Each would otherwise divide by
+    /// nothing or stamp at no strength and leave an empty undo entry.
+    #[test]
+    fn a_brush_that_cannot_bite_does_nothing() {
+        let stamp = Stamp::new(CENTRE + Vec3::X * RADIUS, Vec3::X, BrushDirection::Add);
+        let able = Compound {
+            actions: Actions::DRAW,
+            radius: 9.0,
+            strength: 0.6,
+            profile: Profile::default(),
+            pattern: Pattern::default(),
+        };
+        let cases = [
+            (Compound { radius: 0.0, ..able }, stamp, "no radius"),
+            (Compound { strength: 0.0, ..able }, stamp, "no strength"),
+            (able, stamp.with_pressure(0.0), "no pressure"),
+        ];
+        for (compound, stamp, what) in cases {
+            let mut volume = ball();
+            volume.begin_stroke();
+            compound.apply(&mut volume, &stamp, None, &mut BrushScratch::new());
+            assert!(volume.end_stroke().is_none(), "{what} still recorded an edit");
+            assert_same_field(&volume, &ball(), what);
+        }
+        // The control: the brush those were cut down from does bite.
+        let mut volume = ball();
+        volume.begin_stroke();
+        able.apply(&mut volume, &stamp, None, &mut BrushScratch::new());
+        assert!(volume.end_stroke().is_some(), "the able brush changed nothing either");
+    }
+
     /// Leaving settled voxels alone changes nothing a compound brush
-    /// writes: each classic set of actions and two that are several at
-    /// once, both ways, at a radius where there are bricks with detail in
+    /// writes: each classic set of actions, the crease, and two that are
+    /// several at once, both ways, at a radius where there are bricks with detail in
     /// them to settle, against the same stamps with no voxel treated as
     /// settled.
     #[test]
@@ -1095,7 +1392,11 @@ mod tests {
             Actions { push: 0.6, pinch: 0.5, ..Actions::NOTHING },
             Actions { smooth: 0.5, gather: 0.4, ..Actions::NOTHING },
         ];
-        let all = FieldOp::CLASSIC.into_iter().map(classic).chain(several);
+        let all = classics()
+            .into_iter()
+            .map(|(_, actions)| actions)
+            .chain([Actions::CREASE])
+            .chain(several);
         for (index, actions) in all.enumerate() {
             for direction in [BrushDirection::Add, BrushDirection::Subtract] {
                 let compound = Compound {
@@ -1281,32 +1582,215 @@ mod tests {
         most
     }
 
-    /// A crease is a push inward and a pinch, with nothing written for it:
-    /// the classic Crease to within rounding, in both directions. Not to
-    /// the bit, because the classic multiplies its depth in at another
-    /// place in the product.
-    #[test]
-    fn a_crease_is_a_push_and_a_pinch() {
-        for direction in [BrushDirection::Add, BrushDirection::Subtract] {
-            let def =
-                BrushDef { op: FieldOp::Crease, radius: 9.0, strength: 0.6, tip: Tip::default() };
-            let compound = Compound {
-                actions: Actions::CREASE,
-                radius: 9.0,
-                strength: 0.6,
-                profile: Profile::default(),
-                pattern: Pattern::default(),
-            };
-            let (old, _) =
-                stroked(Masking::None, 1.0, direction, |v, s, scratch| def.apply(v, s, scratch));
-            let (new, _) = stroked(Masking::None, 1.0, direction, |v, s, scratch| {
-                compound.apply(v, s, None, scratch)
-            });
-            let apart = furthest_apart(&old, &new);
-            assert!(apart < 1e-4, "{direction:?}: a crease and its two actions differ by {apart}");
-            // Control: it cut something.
-            assert!(furthest_apart(&old, &ball()) > 0.2);
+    fn crease(radius: f32, strength: f32) -> Compound {
+        Compound {
+            actions: Actions::CREASE,
+            radius,
+            strength,
+            profile: Profile::default(),
+            pattern: Pattern::default(),
         }
+    }
+
+    /// One stamp of a crease, worked out the slow way from what a crease
+    /// is: every voxel read from the volume as it stood before the stamp,
+    /// from where a pinch and a cut of [`CREASE_DEPTH`] of what Draw moves
+    /// would carry it, a hash lookup a sample, with no snapshot, no plan
+    /// and no product of amounts. Taken from the engine's crease, which the
+    /// compound's replaced (issue 428).
+    fn crease_by_definition(
+        before: &Volume,
+        radius: f32,
+        strength: f32,
+        falloff: FalloffCurve,
+        stamp: &Stamp,
+    ) -> Vec<(IVec3, f32)> {
+        let voxel_size = before.voxel_size();
+        let displacement = (radius / voxel_size * STAMP_FRACTION_OF_RADIUS).min(MAX_STAMP_VOXELS);
+        let extent = Vec3::splat(radius);
+        let (lo, hi) = before.voxel_bounds(stamp.centre - extent, stamp.centre + extent);
+        let mut out = Vec::new();
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    let voxel = IVec3::new(x, y, z);
+                    let position = voxel.as_vec3() * voxel_size;
+                    let offset = position - stamp.centre;
+                    let value = before.sample_voxel(voxel);
+                    if offset.length() >= radius {
+                        out.push((voxel, value));
+                        continue;
+                    }
+                    let weight = falloff.weight(offset.length() / radius) * strength * stamp.pressure;
+                    let to_centre = stamp.centre - position;
+                    let lateral = to_centre - stamp.normal * to_centre.dot(stamp.normal);
+                    let pull =
+                        lateral.normalize_or_zero() * (weight * PINCH_PULL_VOXELS * voxel_size);
+                    let cut = stamp.normal
+                        * (weight
+                            * displacement
+                            * CREASE_DEPTH
+                            * voxel_size
+                            * stamp.direction.outward_sign());
+                    out.push((voxel, before.sample_world(position + pull + cut)));
+                }
+            }
+        }
+        out
+    }
+
+    /// A crease is what its definition says, voxel for voxel, in both
+    /// directions and at a strength high enough to read as far as it
+    /// declares: a push of [`CREASE_PUSH`] and a pinch, with nothing written
+    /// for it. To within rounding and not to the bit, because the
+    /// definition multiplies its depth in at another place in the product.
+    /// A reach understated by a voxel reads the snapshot's rim where the
+    /// definition reads the field, and the two part company.
+    #[test]
+    fn a_crease_is_its_definition_read_the_slow_way() {
+        for direction in DIRECTIONS {
+            // Small brushes with a tip that is still heavy a voxel from its
+            // rim are here because they read furthest past their own box.
+            for (radius, strength, falloff) in [
+                (9.0, 0.6, FalloffCurve::Smooth),
+                (3.0, 1.0, FalloffCurve::Smooth),
+                (14.0, 1.0, FalloffCurve::Smooth),
+                (2.5, 1.0, FalloffCurve::Wide),
+                (4.0, 1.0, FalloffCurve::Wide),
+            ] {
+                let compound = Compound { profile: Profile::of(falloff), ..crease(radius, strength) };
+                let at = CENTRE + stroke()[0] * RADIUS;
+                let stamp =
+                    Stamp::new(at, stroke()[0], direction).with_pressure(0.9).with_tangent(Vec3::X);
+                let before = ball();
+                let mut after = ball();
+                compound.apply(&mut after, &stamp, None, &mut BrushScratch::new());
+                let mut moved = 0;
+                for (voxel, expected) in
+                    crease_by_definition(&before, radius, strength, falloff, &stamp)
+                {
+                    let got = after.sample_voxel(voxel);
+                    assert!(
+                        (got - expected).abs() < 1.0e-5,
+                        "{direction:?} at radius {radius}, {voxel}: {got} against {expected}"
+                    );
+                    moved += usize::from((got - before.sample_voxel(voxel)).abs() > 1.0e-3);
+                }
+                assert!(moved > 10, "{direction:?} at radius {radius} moved only {moved} voxels");
+            }
+        }
+    }
+
+    /// How far the surface has moved along `towards` from the ball's own
+    /// radius, in voxels, outward positive.
+    fn surface_shift(volume: &Volume, towards: Vec3) -> f32 {
+        // The field is a distance in voxels and the voxel is one unit, so
+        // the value at the old surface is how far the new one is from it.
+        -volume.sample_world(CENTRE + towards * RADIUS)
+    }
+
+    /// A crease cuts in, inverted it raises, and either way it is pinched:
+    /// narrower for its depth than Draw is with the same tip.
+    #[test]
+    fn a_crease_cuts_a_groove_narrower_than_draw_does_and_inverted_raises_a_ridge() {
+        let axis = stroke()[0];
+        let at = CENTRE + axis * RADIUS;
+        // A direction off the axis by half the brush's radius along the
+        // surface.
+        let radius = 9.0;
+        let side = (axis.cross(Vec3::Z)).normalize();
+        let off_axis = (axis * RADIUS + side * (radius * 0.5)).normalize();
+
+        let stamped = |compound: Compound, direction: BrushDirection| {
+            let mut volume = ball();
+            let mut scratch = BrushScratch::new();
+            for _ in 0..6 {
+                compound.apply(&mut volume, &Stamp::new(at, axis, direction), None, &mut scratch);
+            }
+            (surface_shift(&volume, axis), surface_shift(&volume, off_axis))
+        };
+
+        let (groove, groove_side) = stamped(crease(radius, 0.8), BrushDirection::Add);
+        assert!(groove < -1.0, "six stamps of a crease cut only {groove} voxels");
+        let (ridge, _) = stamped(crease(radius, 0.8), BrushDirection::Subtract);
+        assert!(ridge > 1.0, "six stamps of an inverted crease raised only {ridge} voxels");
+
+        // Draw cutting in, for the comparison: how much of the depth at the
+        // axis is still there half a radius out.
+        let draw = Compound { actions: Actions::DRAW, ..crease(radius, 0.8) };
+        let (dent, dent_side) = stamped(draw, BrushDirection::Subtract);
+        assert!(dent < -1.0, "the Draw control cut only {dent} voxels");
+        let (kept_by_crease, kept_by_draw) = (groove_side / groove, dent_side / dent);
+        // Measured with the engine's crease at 0.62 against 0.73, a groove
+        // 15% narrower at this point. The bar is set inside that and is not
+        // the measurement.
+        assert!(
+            kept_by_crease < kept_by_draw * 0.92,
+            "half a radius out a crease keeps {kept_by_crease} of its depth and Draw keeps \
+             {kept_by_draw}: the crease is not pinched"
+        );
+    }
+
+    /// The rules every brush answers to, asked of the crease, which no
+    /// classic brush is there to hold it to: nothing outside the brush
+    /// moves, nothing under full protection moves, one stamp moves the
+    /// surface no more than [`MAX_STAMP_VOXELS`], a stroke is one undo
+    /// entry, and a mirror cuts the twin.
+    #[test]
+    fn a_crease_keeps_the_rules_every_brush_keeps() {
+        let axis = stroke()[0];
+        let at = CENTRE + axis * RADIUS;
+        let compound = crease(9.0, 1.0);
+        let stamp = Stamp::new(at, axis, BrushDirection::Add);
+
+        let before = ball();
+        let mut once = ball();
+        once.begin_stroke();
+        compound.apply(&mut once, &stamp, None, &mut BrushScratch::new());
+        let entry = once.end_stroke();
+        assert!(entry.is_some_and(|edit| !edit.is_empty()), "a crease recorded nothing to undo");
+        let reach = Vec3::splat(compound.radius + 6.0);
+        let (lo, hi) = before.voxel_bounds(at - reach, at + reach);
+        let mut furthest: f32 = 0.0;
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    let voxel = IVec3::new(x, y, z);
+                    let (was, now) = (before.sample_voxel(voxel), once.sample_voxel(voxel));
+                    if (voxel.as_vec3() - at).length() >= compound.radius {
+                        assert_eq!(was.to_bits(), now.to_bits(), "{voxel} is outside the brush");
+                    }
+                    furthest = furthest.max((now - was).abs());
+                }
+            }
+        }
+        assert!(furthest > 0.3, "one stamp at full strength moved the field by only {furthest}");
+        assert!(
+            furthest <= MAX_STAMP_VOXELS + 1.0e-4,
+            "one stamp moved the field by {furthest} voxels, past the limit of {MAX_STAMP_VOXELS}"
+        );
+
+        // Everything protected: the stamp changes nothing at all.
+        let mut masked = ball();
+        masked.mask_mut().set_inverted(true);
+        let untouched = masked.duplicated(IVec3::ZERO);
+        compound.apply(&mut masked, &stamp, None, &mut BrushScratch::new());
+        assert_same_field(&masked, &untouched, "a crease cut through full protection");
+
+        // And mirrored it lands on the twin.
+        let mut mirrored = ball();
+        compound.apply_symmetric(
+            &mut mirrored,
+            &stamp,
+            None,
+            Symmetry::X,
+            CENTRE,
+            &mut BrushScratch::new(),
+        );
+        let twin = Vec3::new(-axis.x, axis.y, axis.z);
+        assert!(surface_shift(&mirrored, axis) < -0.1, "the stamp itself did not cut");
+        assert!(surface_shift(&mirrored, twin) < -0.1, "the mirror of a crease did not cut");
+        assert_eq!(surface_shift(&once, twin), 0.0, "the unmirrored control cut the twin");
     }
 
     /// Two actions at once do something neither does alone, and a brush of
@@ -1926,61 +2410,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod timing {
-    use super::*;
-    use crate::brush::engine::{BrushDef, FieldOp, Tip};
-
-    /// What a stamp of the generic brush costs beside the classic kernel
-    /// it stands in for.
-    #[test]
-    #[ignore = "a measurement, not a claim: run by hand, in release"]
-    fn what_a_generic_stamp_costs_beside_a_classic_one() {
-        let centre = Vec3::splat(48.0);
-        for (op, actions) in [
-            (FieldOp::Draw, Actions::DRAW),
-            (FieldOp::Clay, Actions::CLAY),
-            (FieldOp::Smooth, Actions::SMOOTH),
-            (FieldOp::Inflate, Actions::INFLATE),
-            (FieldOp::Pinch, Actions::PINCH),
-            (FieldOp::Flatten, Actions::FLATTEN),
-        ] {
-            for radius in [8.0_f32, 24.0] {
-                let stamp = Stamp::new(centre + Vec3::Y * 40.0, Vec3::Y, BrushDirection::Add)
-                    .with_tangent(Vec3::X);
-                let rounds = 200;
-                let time = |run: &dyn Fn(&mut Volume, &mut BrushScratch)| {
-                    let mut best = f64::MAX;
-                    for _ in 0..5 {
-                        let mut volume = Volume::new(1.0);
-                        volume.seed_sphere(centre, 40.0);
-                        let mut scratch = BrushScratch::new();
-                        let started = web_time::Instant::now();
-                        for _ in 0..rounds {
-                            run(&mut volume, &mut scratch);
-                        }
-                        best =
-                            best.min(started.elapsed().as_secs_f64() * 1000.0 / f64::from(rounds));
-                    }
-                    best
-                };
-                let def = BrushDef { op, radius, strength: 0.3, tip: Tip::default() };
-                let compound = Compound {
-                    actions,
-                    radius,
-                    strength: 0.3,
-                    profile: Profile::default(),
-                    pattern: Pattern::default(),
-                };
-                let classic = time(&|volume, scratch| def.apply(volume, &stamp, scratch));
-                let generic =
-                    time(&|volume, scratch| compound.apply(volume, &stamp, None, scratch));
-                eprintln!(
-                    "{op:?} at {radius} voxels: classic {classic:.3} ms, generic {generic:.3} ms, \
-                     {:+.0}%",
-                    (generic / classic - 1.0) * 100.0
-                );
-            }
-        }
-    }
-}
