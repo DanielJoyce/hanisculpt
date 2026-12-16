@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc dc1d6095d3bb4fff69d01b1b4b155d6dccbcb14aeb1c84377ab49ff8a4120866 # shrinks to a = [Dense(3.0, None), Dense(3.0, None), Dense(3.0, None), Dense(0.25, Some((1, 3.0)))], b = [Absent, Absent, Absent, Dense(0.25, None)]
