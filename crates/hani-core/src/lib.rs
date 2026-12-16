@@ -27,7 +27,6 @@ pub mod brush;
 // How many worker threads this machine's work wants. See `calibrate.rs`.
 pub mod calibrate;
 pub mod cavity;
-pub mod colour;
 // Boolean groups. See `combine.rs`.
 pub mod combine;
 // Cutting a body: by a plane, a drawn cutter, a disc, into loose parts, into

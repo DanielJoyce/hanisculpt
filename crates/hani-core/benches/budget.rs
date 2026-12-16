@@ -15,7 +15,8 @@ use std::time::Duration;
 use web_time::Instant;
 
 use glam::{IVec3, Vec2, Vec3};
-use hani_core::colour::ColourField;
+use hani_core::paint::field::PaintField;
+use hani_core::paint::stroke::{Lay, PaintStroke, Pigment};
 use hani_core::{
     BRICK_DIM, BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, ClipCounts,
     ClipPlane, Cutter, Document, Entry, FalloffCurve, Frame, History, INSIDE, MaskField,
@@ -70,16 +71,17 @@ const PATTERN_EDIT_BUDGET: Duration = Duration::from_micros(6_000);
 const MASKED_EDIT_BUDGET: Duration = Duration::from_micros(5_000);
 /// Edit budget for a stroke over a body that carries paint.
 ///
-/// **The unrelaxed 4 ms, on purpose.** A field stroke never reads the colour
+/// **The unrelaxed 4 ms, on purpose.** A field stroke never reads the paint
 /// -- the field edit does not consult it where it does consult the mask -- so
 /// unlike the masked row there is no per-voxel byte to allow for, and a
 /// painted body must edit in exactly the time an unpainted one does. (Move is
 /// the exception: it carries the paint with the material in a pass of its own,
-/// and the per-brush table below measures it painted.) What paint adds is one more
-/// stored byte per VERTEX at mesh time, taken through a slab resolved once per
-/// brick, which the unchanged remesh budget gates in the same row. A regression
-/// from one slab lookup per brick to one per voxel would show up there, and
-/// this row is what makes the gate measure a painted stroke at all.
+/// and the per-brush table below measures it painted.) What paint adds is a
+/// blend of a cell's paint per VERTEX at mesh time, taken through a slab
+/// resolved once per brick, which the unchanged remesh budget gates in the
+/// same row. A regression from one slab lookup per brick to one per voxel
+/// would show up there, and this row is what makes the gate measure a painted
+/// stroke at all.
 const PAINTED_EDIT_BUDGET: Duration = EDIT_BUDGET;
 /// Edit budget at the largest radius on the tool strip.
 ///
@@ -272,35 +274,39 @@ fn paint_a_mask(volume: &mut Volume, centre: Vec3, radius: f32) {
     );
 }
 
-/// Paint the whole shell in alternating slots, so every colour brick under the
-/// stroke is dense and the mesher's per-vertex slot read cannot hoist.
+/// Paint the whole shell in a checker of two colours, so every paint brick
+/// under the stroke is dense and the mesher's per-vertex blend cannot hoist.
 fn paint_the_body(volume: &mut Volume, centre: Vec3, radius: f32) {
     let reach = Vec3::splat(radius + BRICK_DIM as f32 * volume.voxel_size());
     let (lo, hi) = volume.voxel_bounds(centre - reach, centre + reach);
-    volume.edit_colour(lo, hi, |cell, _, _, _| 1 + ((cell.x + cell.y + cell.z) & 1) as u8);
-    // `edit_colour` dirties its whole box, unlike the mask writer above, and
+    volume.edit_paint(lo, hi, |cell, _, _, _| {
+        if (cell.x + cell.y + cell.z) & 1 == 0 { [200, 40, 30, 255] } else { [30, 60, 190, 255] }
+    });
+    // `edit_paint` dirties its whole box, unlike the mask writer above, and
     // a first event that remeshed those thousand bricks would be the row's
     // maximum and nothing a stroke did.
     let mut settled = Vec::new();
     volume.take_dirty(&mut settled);
-
-    let stats = volume.stats();
-    println!(
-        "  painted: {} colour bricks, {} of them dense, {:.1} MB of colour",
-        stats.colour_bricks,
-        stats.colour_dense_bricks,
-        stats.colour_bytes as f64 / (1024.0 * 1024.0)
-    );
+    println!("  painted: {} bricks of the body's paint dirtied", settled.len());
 }
 
 /// One stamp of `brush`, whichever entry point its kind takes.
 ///
 /// Paint has no field path -- `Brush::apply` with it is inert, see the
 /// variant -- so the per-brush tables would print a zero for it and gate
-/// nothing. Slot 1 is arbitrary; every slot costs the same.
-fn stamp_once(brush: &Brush, volume: &mut Volume, stamp: &Stamp, scratch: &mut BrushScratch) {
+/// nothing. It is timed as one stamp of a fresh colour stroke, a loaded
+/// brush at full opacity, which is what the paint brush lays.
+fn stamp_once(
+    brush: &Brush,
+    volume: &mut Volume,
+    stamp: &Stamp,
+    scratch: &mut BrushScratch,
+    paint: &mut PaintStroke,
+) {
     if brush.kind == BrushKind::Paint {
-        brush.apply_paint(volume, stamp, 1, scratch);
+        let lay = Lay::loaded(Pigment { colour: [200, 40, 30], ..Pigment::default() });
+        paint.begin();
+        paint.stamp(volume, brush, stamp, &lay);
     } else {
         brush.apply(volume, stamp, scratch);
     }
@@ -383,6 +389,7 @@ fn main() {
     let spacing = brush.spacing(voxel_size);
 
     let mut brush_scratch = BrushScratch::new();
+    let mut paint_stroke = PaintStroke::new();
     let mut meshes: Vec<BrickMesh> = Vec::new();
     let mut history = History::default();
     let mut centres: Vec<Vec3> = Vec::new();
@@ -515,7 +522,7 @@ fn main() {
         match carrying {
             Carrying::Nothing => {}
             Carrying::Mask => *volume.mask_mut() = MaskField::default(),
-            Carrying::Paint => *volume.colour_mut() = ColourField::default(),
+            Carrying::Paint => *volume.paint_mut() = PaintField::default(),
         }
     }
 
@@ -554,6 +561,11 @@ fn main() {
     for kind in BrushKind::ALL {
         let each = Brush { kind, ..brush };
         let mut samples = Samples::new();
+        // A coat is laid inside an undo stroke, as the application lays it.
+        let painting = kind == BrushKind::Paint;
+        if painting {
+            volume.begin_stroke();
+        }
         for step in 0..60 {
             let angle = step as f32 / 60.0 * std::f32::consts::TAU;
             let at = centre + Vec3::new(angle.cos(), 0.0, angle.sin()) * radius;
@@ -571,9 +583,13 @@ fn main() {
                     angle.cos(),
                 )),
                 &mut brush_scratch,
+                &mut paint_stroke,
             );
             samples.0.push(started.elapsed());
             volume.take_dirty(&mut dirty);
+        }
+        if painting {
+            drop(volume.end_stroke());
         }
         passed &= report(&format!("  {kind}"), &mut samples, EDIT_BUDGET);
     }
@@ -625,6 +641,9 @@ fn main() {
             let mut fresh = Volume::new(voxel_size);
             fresh.seed_sphere(centre, radius);
             fresh.take_dirty(&mut dirty);
+            if kind == BrushKind::Paint {
+                fresh.begin_stroke();
+            }
 
             let mut samples = Samples::new();
             for step in 0..SWEEP_STAMPS {
@@ -641,6 +660,7 @@ fn main() {
                         angle.cos(),
                     )),
                     &mut brush_scratch,
+                    &mut paint_stroke,
                 );
                 samples.0.push(started.elapsed());
                 fresh.take_dirty(&mut dirty);

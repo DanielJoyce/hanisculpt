@@ -721,7 +721,6 @@ impl Document {
                     BoolOp::Add if soft <= 0.0 => drop(into.union_from(from)),
                     BoolOp::Add => {
                         into.combine_from(from, op, soft);
-                        into.union_colour_from(from);
                         into.union_paint_from(from);
                     }
                     BoolOp::Cut | BoolOp::Keep => into.combine_from(from, op, soft),
