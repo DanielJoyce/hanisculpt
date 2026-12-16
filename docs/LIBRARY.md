@@ -24,8 +24,7 @@ which holds the design and the order of the stages.
 
 ## Stage 1: the library
 
-`crates/hani-app/src/app/library.rs`, with `library/hash.rs`,
-`library/index.rs`, `library/moving.rs` and `library/tests.rs`.
+`crates/hani-app/src/app/library.rs`, with `library/index.rs`, `library/moving.rs` and `library/tests.rs`.
 
 **An item is its bytes.** Each is one file, called by the SHA-256 of its
 bytes, with a line in an index giving it a name, its kind and its tags.
@@ -136,12 +135,12 @@ spelling in `items` are ever swept.
 ### The hash
 
 SHA-256, so that the same bytes have the same name on every machine and in
-every build. On the desktop from `ring` 0.17, already a direct dependency
-for the update's payload: no new crate. In a browser, where `ring` is not
-built, from `hmac-sha256` 1.1.15, one crate with no dependencies; `sha2`
-was six (`docs/DEPENDENCIES.md`). The tests hold both to the published
-SHA-256 of FIPS 180-2's examples and of the empty input, and to each other
-on any bytes.
+every build: `crates/hani-app/src/sha256.rs`, the one SHA-256 of the
+application, which the updater's check of a payload uses as well. It is
+`hmac-sha256` 1.1.15 in every build, one crate with no dependencies
+(`docs/DEPENDENCIES.md`). The tests hold it to the published SHA-256 of
+the empty input, of FIPS 180-2's two examples and of a million `a`, and
+hold hashing in pieces to hashing whole on any bytes.
 
 ### The move from the folders used before
 
@@ -255,9 +254,9 @@ cost more, and Windows and macOS.
   twice until a later release removes them.
 - An item's file is not checked against its hash when it is read: a file
   changed by hand in `items` is read as what it now is.
-- The hash is checked against `ring` and the published vectors on the
-  desktop only: the browser build's tests are not run (none of the
-  application's are, in a browser).
+- The hash is checked against the published vectors on the desktop only:
+  the browser build's tests are not run (none of the application's are, in
+  a browser). It is the same source in both builds.
 
 ## Stage 5: shapes, for insert brushes
 

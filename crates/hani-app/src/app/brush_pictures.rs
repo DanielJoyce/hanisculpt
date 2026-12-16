@@ -36,8 +36,9 @@ use hani_core::brush::alpha::Alpha;
 
 #[cfg(test)]
 use super::library::Library;
-use super::library::{self, Hash, Kind, Located, Taken};
+use super::library::{self, Kind, Located, Taken};
 use super::maps::MapName;
+use crate::sha256::Hash;
 
 /// What a brush file calls "the picture in hand". Kept in step with
 /// `presets::IN_HAND` by a test.

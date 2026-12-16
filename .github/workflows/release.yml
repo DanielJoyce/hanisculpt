@@ -12,8 +12,9 @@
 # nothing else about this file changes.
 #
 # Everything is built from source on the platform it targets. There is no cross
-# compilation: `ring` will not build its C for darwin from a Linux host and the
-# Windows target wants `lib.exe`, so the matrix IS the toolchain.
+# compilation: the Windows target wants `lib.exe`, and a darwin build wants
+# Apple's SDK (`ring`, whose C would not cross-build, left on 2026-12-16), so
+# the matrix IS the toolchain.
 name: Release
 
 # **Documentation does not mint a build.** Every push to `main` used to publish,

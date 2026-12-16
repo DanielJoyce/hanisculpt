@@ -7,7 +7,7 @@ satisfies their attribution requirements.
 
 **Nothing here imposes a copyleft obligation on HaniSculpt.** The project is
 AGPL-3.0-only by its own choice, not because a dependency forced it. Every one
-of the **240 crates** compiled into a Linux build is permissively licensed
+of the **244 crates** compiled into a Linux build is permissively licensed
 (MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, 0BSD, Unlicense, CC0-1.0 or
 Unicode-3.0) but one, the `contracts` macro, which is MPL-2.0 and runs only
 while compiling (below). There is no GPL, no LGPL and no EUPL in the graph. That is worth stating plainly because it is unusual: it
@@ -25,14 +25,14 @@ From `cargo metadata`, filtered to `x86_64-unknown-linux-gnu`, walking the
 `dev-dependencies`**, which are used to test the software and are not
 distributed in a build of it. Re-run it whenever `Cargo.lock` changes.
 
-Counts by declared license expression, over those 246 crates (counted on
-2026-11-27 with `cargo tree -e normal,build --target x86_64-unknown-linux-gnu
+Counts by declared license expression, over those 244 crates (counted on
+2026-12-16, when `ring` left the build, with `cargo tree -e normal,build --target x86_64-unknown-linux-gnu
 -f '{p}|{l}'` from each workspace crate, `hani-evdev` included, workspace
 crates left out):
 
 | Crates | Expression |
 | ---: | --- |
-| 110 | `MIT OR Apache-2.0` |
+| 109 | `MIT OR Apache-2.0` |
 | 66 | `MIT` |
 | 12 | `Apache-2.0 OR MIT` |
 | 9 | `Apache-2.0` |
@@ -48,7 +48,7 @@ crates left out):
 | 2 | `BSD-3-Clause` |
 | 2 | `BSD-2-Clause OR Apache-2.0 OR MIT` |
 | 2 | `Apache-2.0/MIT` |
-| 1 each | `MPL-2.0`, `MIT OR Zlib OR Apache-2.0`, `CC0-1.0`, `Apache-2.0 OR GPL-2.0-only`, `Apache-2.0 AND MIT`, `Apache-2.0 AND ISC`, `0BSD OR MIT OR Apache-2.0`, `(MIT OR Apache-2.0) AND Unicode-3.0` |
+| 1 each | `MPL-2.0`, `MIT OR Zlib OR Apache-2.0`, `CC0-1.0`, `Apache-2.0 OR GPL-2.0-only`, `Apache-2.0 AND MIT`, `0BSD OR MIT OR Apache-2.0`, `(MIT OR Apache-2.0) AND Unicode-3.0` |
 
 ## The one line that mentions the GPL, and why it is not a problem
 
@@ -69,7 +69,7 @@ are neither modified nor distributed here. Earlier counts in this file left it
 out because they walked only the crates linked into the binary.
 
 Two other expressions are conjunctions rather than choices, so *both* terms
-apply and both are permissive: **`ring`** (`Apache-2.0 AND ISC`) and
+apply and both are permissive: **`dpi`** (`Apache-2.0 AND MIT`) and
 **`unicode-ident`** (`(MIT OR Apache-2.0) AND Unicode-3.0`).
 
 ## The dependencies that carry the project
@@ -155,15 +155,13 @@ plain HTTP on the local network with the standard library; a bug report is a
 link opened in the browser. `ureq`, `rustls`, `rustls-webpki` and
 `webpki-roots` left the build on 2026-11-27.
 
-- **ring** — Apache-2.0 AND ISC — <https://github.com/briansmith/ring>.
-  SHA-256 and signature checks on a downloaded update. Both terms apply; both
-  are permissive. Contains code derived from BoringSSL, which carries its own
-  permissive notices in the crate's own `LICENSE`. It brings **untrusted**
-  (ISC).
 - **hmac-sha256**, ISC, <https://github.com/jedisct1/rust-hmac-sha256>.
-  In the browser build only, and so not among the Linux crates counted
-  above: the SHA-256 that names an item of the library
-  (`app/library/hash.rs`), where `ring` is not built.
+  The one SHA-256 of the application (`src/sha256.rs`), in every build: the
+  check of a downloaded update's payload, and the name of an item of the
+  library. `ring`, which did the first on the desktop, and the `untrusted`
+  it brought left the build on 2026-12-16.
+- **minisign-verify**, MIT, <https://github.com/jedisct1/rust-minisign-verify>.
+  The check of a downloaded update's signature, off `wasm32` only.
 
 ### Logging
 

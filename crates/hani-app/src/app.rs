@@ -2168,7 +2168,7 @@ impl Hani {
         // The palette, read here for the reason the welcome flag is -- a suite that read
         // the developer's own `filaments.conf` would assert against whatever
         // happens to be loaded in their printer.
-        app.palette = crate::palette::Palette::load();
+        app.palette = crate::palette::Palette::load(&app.places);
         // And the brush presets, for it a third time.
         app.studio.presets = presets::Presets::load();
         // A row of stamps is laid a frame's worth to a frame where there
@@ -3446,6 +3446,9 @@ impl Hani {
                 self.status = match answer {
                     Ok(Some(reported)) => {
                         let skipped = self.palette.sync_from_printer(&reported);
+                        // The FILAMENTS fields show what the machine gave,
+                        // not what was typed in them and not kept.
+                        self.kept.slots.clear();
                         let loaded = reported.len() - skipped.len();
                         // The pictures in the body list are drawn through the
                         // palette and refresh on brick changes only, so a
@@ -3457,7 +3460,7 @@ impl Hani {
                         // moment the palette is known to match the machine, and
                         // a crash between here and quitting would lose the one
                         // thing the user pressed a button to get.
-                        let mut said = match self.palette.save() {
+                        let mut said = match self.palette.save(&self.places) {
                             Ok(()) => format!("synced {loaded} filament{}", plural(loaded)),
                             Err(why) => format!("synced, but not saved: {why}"),
                         };

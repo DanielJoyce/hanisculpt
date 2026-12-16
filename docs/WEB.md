@@ -50,8 +50,8 @@ when the browser has no WebGPU.
 ## What it needed
 
 - **No sockets and no executables in a browser.** The updater, the bug
-  report's request and the printer's request are native only: their crates
-  (`ureq`, `ring`, `minisign-verify`) are dependencies only off `wasm32`, and
+  report's request and the printer's request are native only: the updater's
+  crate (`minisign-verify`) is a dependency only off `wasm32`, and
   each function that used them has a browser twin that refuses with a reason.
   The updater reads as inert, as it does on any build that is not a release.
 - **No folders.** `dir_spec` does not build for a browser; `paths.rs` answers
