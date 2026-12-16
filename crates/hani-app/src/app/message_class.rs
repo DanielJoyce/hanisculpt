@@ -428,6 +428,7 @@ impl Message {
             | Message::IssueOpened
             | Message::FieldEdited(..)
             | Message::FieldSet(..)
+            | Message::FieldReleased(..)
             | Message::FieldDropped(..)
             | Message::RailChosen(..)
             | Message::WorkspaceChosen(..)

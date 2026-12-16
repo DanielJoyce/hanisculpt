@@ -273,7 +273,7 @@ impl Hani {
             SpaceMouseSetting::Save => {}
         }
         if persist {
-            self.spacemouse.config.save();
+            self.spacemouse.config.save(&self.places);
         }
     }
 

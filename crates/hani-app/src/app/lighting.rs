@@ -744,14 +744,9 @@ pub(super) struct LightingState {
 }
 
 impl LightingState {
-    /// The kept setting, or the defaults. Never read by a test, which must
-    /// not depend on the user's files.
-    pub(super) fn kept() -> Self {
-        let setting = if cfg!(test) {
-            Setting::default()
-        } else {
-            Setting::read_from(crate::paths::config_file(FILE).as_deref())
-        };
+    /// The setting kept in `places`, or the defaults.
+    pub(super) fn kept(places: &crate::paths::Places) -> Self {
+        let setting = Setting::read_from(places.config_file(FILE).as_deref());
         Self { setting, ..Self::default() }
     }
 }
@@ -915,12 +910,16 @@ impl Hani {
         if changed.elapsed().as_secs_f32() < STILL_FOR {
             return;
         }
-        self.lighting.changed = None;
-        if cfg!(test) {
+        self.keep_lighting();
+    }
+
+    /// Keep the setting now, if it has changed and not been kept: once it
+    /// is still, and at a close (`app/flush.rs`, issue 425).
+    pub(super) fn keep_lighting(&mut self) {
+        if self.lighting.changed.take().is_none() {
             return;
         }
-        if let Err(why) = self.lighting.setting.keep_in(crate::paths::config_file(FILE).as_deref())
-        {
+        if let Err(why) = self.lighting.setting.keep_in(self.places.config_file(FILE).as_deref()) {
             self.status = format!("the lighting was not kept: {why}");
         }
     }
@@ -1190,8 +1189,11 @@ mod tests {
         update(app, Message::Lighting(message));
     }
 
+    /// Folders of its own: the lights changed are kept once still or at a
+    /// close, and an application built after it on the thread would read
+    /// them.
     fn app() -> Hani {
-        Hani::with_tablet(crate::tablet::Tablet::inert())
+        crate::app::test_support::app_of_its_own()
     }
 
     /// What the renderer was handed.
@@ -1212,6 +1214,16 @@ mod tests {
             })
     }
 
+    /// The block handed is `wanted`, a light's direction to within rounding.
+    fn assert_handed(got: &LightBlock, wanted: &LightBlock) {
+        for at in 0..MAX_LIGHTS {
+            for c in 0..4 {
+                assert!((got.direction[at][c] - wanted.direction[at][c]).abs() < 1.0e-5);
+            }
+        }
+        assert_eq!((got.colour, got.sky, got.ground), (wanted.colour, wanted.sky, wanted.ground));
+    }
+
     /// Each preset gives the rig it says, and the renderer is handed it;
     /// the start is Studio, which is the default rig, and the clay.
     #[test]
@@ -1219,23 +1231,14 @@ mod tests {
         let mut app = app();
         assert_eq!(app.lighting.setting.preset, Preset::Studio);
         assert!(same_rig(&app.lighting.setting.rig(), &Rig::default()));
-        assert_eq!(handed(&app), LightBlock::default());
+        // Handed at the start, through the setting (`with_devices`).
+        assert_handed(&handed(&app), &LightBlock::default());
         for preset in [Preset::Lightbox, Preset::Overhead, Preset::Sky, Preset::Studio] {
             light(&mut app, LightingMessage::Preset(preset));
             let setting = &app.lighting.setting;
             assert_eq!(setting.preset, preset);
             assert!(same_rig(&setting.rig(), &preset.rig()), "{preset:?}");
-            let wanted = LightBlock::new(&preset.rig(), Material::Clay);
-            let got = handed(&app);
-            for at in 0..MAX_LIGHTS {
-                for c in 0..4 {
-                    assert!((got.direction[at][c] - wanted.direction[at][c]).abs() < 1.0e-5);
-                }
-            }
-            assert_eq!(
-                (got.colour, got.sky, got.ground),
-                (wanted.colour, wanted.sky, wanted.ground)
-            );
+            assert_handed(&handed(&app), &LightBlock::new(&preset.rig(), Material::Clay));
         }
         assert!(app.lighting.setting.rig().lights.iter().all(|light| light.with_camera));
         light(&mut app, LightingMessage::Preset(Preset::Lightbox));

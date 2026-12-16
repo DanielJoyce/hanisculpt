@@ -1649,8 +1649,12 @@ pub enum Message {
     FieldEdited(&'static str, String),
     /// A number's slider moved or its field was submitted: the draft under
     /// the key goes, and then the message carried is acted on as if it had
-    /// come alone. `Hani::update` unwraps it before anything else.
-    FieldSet(&'static str, Box<Message>),
+    /// come alone, and then what its release owes is owed or paid.
+    /// `Hani::update` unwraps it before anything else. See `ui.rs`.
+    FieldSet(&'static str, Box<Message>, crate::ui::Release),
+    /// A number's slider let go: what its steps owe under the key is paid,
+    /// and nothing is done if they owe nothing. See `app/flush.rs`.
+    FieldReleased(&'static str),
     /// A field's draft did not read as a number and is let go.
     FieldDropped(&'static str),
     /// Edit, Preferences: the card that holds the settings of the

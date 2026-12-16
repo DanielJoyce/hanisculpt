@@ -84,9 +84,11 @@ impl Hani {
         }
     }
 
-    /// The drag let go, or a value typed in (which has no release): one undo
-    /// step from where it started, if it ended anywhere else. Also run before
-    /// an undo or a redo, so a typed value is a step too.
+    /// The drag let go, or a value entered (which pays the same release):
+    /// one undo step from where it started, if it ended anywhere else. Also
+    /// run before an undo or a redo, and before the document is left
+    /// (`Hani::end_gestures`), so a value set with no release yet (a step by
+    /// an arrow key, whose release waits) is a step too.
     pub(super) fn finish_symmetry_drag(&mut self) {
         let Some((id, before)) = self.symmetry_drag.take() else {
             return;
@@ -438,8 +440,8 @@ mod tests {
     }
 
     /// A drag of Radial copies through several values is one step from
-    /// where it started; a value typed in, which has no release, is a step
-    /// once an undo asks for it.
+    /// where it started; a value set with no release after it, as an arrow
+    /// key sets one, is a step once an undo asks for it.
     #[test]
     fn a_drag_of_the_copies_is_one_step_and_a_typed_value_is_undone() {
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());

@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What a close owes is paid at the close, and nothing more (issues 425,
+//! 374). Each test drives the application by its messages, in folders of
+//! its own, and reads back what the folders hold.
+
+use super::super::dock_width::DockWidth;
+use super::super::lighting::{LightingMessage, LightingState};
+use super::super::pooling;
+use super::super::test_support::{app_of_its_own, update};
+use super::*;
+use crate::message::{DockWidthMessage, PaintingMessage};
+
+fn close(app: &mut Hani) {
+    update(app, Message::CloseRequested(iced::window::Id::unique()));
+}
+
+/// Every file under the application's folders, by path.
+fn files(app: &Hani) -> Vec<std::path::PathBuf> {
+    let root = app.places.config_file("x").expect("a settings folder");
+    let root = root.parent().and_then(|config| config.parent()).expect("the folders' root");
+    let mut found = Vec::new();
+    let mut open = vec![root.to_path_buf()];
+    while let Some(folder) = open.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                open.push(path);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The lights changed and closed on before the half second they wait to be
+/// still: written at the close. Before issue 425 the close lost them.
+#[test]
+fn a_close_keeps_the_lights_not_yet_kept() {
+    let mut app = app_of_its_own();
+    update(&mut app, Message::Lighting(LightingMessage::Global(0.7)));
+    assert!(app.lighting_kept_at().is_some(), "the change was kept before the close");
+    close(&mut app);
+    assert_eq!(app.lighting_kept_at(), None, "the close left the lights owed");
+    let kept = LightingState::kept(&app.places).setting;
+    assert_ne!(kept, LightingState::default().setting, "the lights were not written");
+    assert_eq!(kept, app.lighting.setting, "the lights written are not the lights changed");
+}
+
+/// The dock's handle held at a new width when the window is closed: the
+/// width is written, and the handle stays held. Before, the width was
+/// written only when the handle was let go.
+#[test]
+fn a_close_mid_drag_keeps_the_width_held() {
+    let mut app = app_of_its_own();
+    update(&mut app, Message::DockWidth(DockWidthMessage::Grabbed));
+    update(&mut app, Message::DockWidth(DockWidthMessage::Dragged(1000.0)));
+    update(&mut app, Message::DockWidth(DockWidthMessage::Dragged(940.0)));
+    let width = app.dock_width();
+    assert_ne!(DockWidth::kept(&app.places).width, width, "written before the close");
+    close(&mut app);
+    assert_eq!(DockWidth::kept(&app.places).width, width, "the width held was not written");
+    assert!(app.dock_width.held(), "the close let go of the handle");
+}
+
+/// A slider moved and not yet let go when the window is closed: what its
+/// steps owed is paid, once.
+#[test]
+fn a_close_pays_a_slider_not_let_go() {
+    let mut app = app_of_its_own();
+    // What the Pooling slider sends for a step (`ui.rs`).
+    let step = Message::FieldSet(
+        "paint.pooling",
+        Box::new(Message::Painting(PaintingMessage::Pooling(2.5))),
+        crate::ui::Release::Owed(Box::new(Message::Painting(PaintingMessage::PoolingKept))),
+    );
+    update(&mut app, step);
+    assert_eq!(pooling::kept(&app.places).pooling, hani_core::paint::occlusion::POOLING);
+    close(&mut app);
+    assert_eq!(pooling::kept(&app.places).pooling, 2.5, "the step owed was not paid");
+    assert!(app.owed.is_empty());
+    // The slider let go after: it owes nothing now, and writes nothing.
+    let written = files(&app);
+    for path in &written {
+        std::fs::remove_file(path).expect("a file of this test's own");
+    }
+    update(&mut app, Message::FieldReleased("paint.pooling"));
+    assert!(files(&app).is_empty(), "paid twice: {:?}", files(&app));
+}
+
+/// A slider pressed and let go without moving, and a close with nothing
+/// owed: neither writes a file. Then a close after a change kept writes
+/// nothing again.
+#[test]
+fn nothing_owed_writes_nothing() {
+    let mut app = app_of_its_own();
+    let before = files(&app);
+    update(&mut app, Message::FieldReleased("paint.pooling"));
+    update(&mut app, Message::FieldReleased("spacemouse.deadzone"));
+    close(&mut app);
+    assert_eq!(files(&app), before, "a close with nothing owed wrote");
+
+    // The lights changed, then kept at a close; the file taken away; a
+    // second close does not write it again.
+    update(&mut app, Message::Lighting(LightingMessage::Global(0.7)));
+    close(&mut app);
+    let written = files(&app);
+    assert_eq!(written.len(), before.len() + 1, "the lights were not written: {written:?}");
+    for path in written.iter().filter(|path| !before.contains(path)) {
+        std::fs::remove_file(path).expect("a file of this test's own");
+    }
+    close(&mut app);
+    assert_eq!(files(&app), before, "a second close wrote again");
+}
+
+/// On the workbench, a close leaves the bench first and still pays what
+/// the settings owe.
+#[test]
+fn a_close_on_the_bench_still_keeps_the_settings() {
+    use super::super::workbench::Piece;
+    use crate::message::WorkbenchMessage;
+    let mut app = app_of_its_own();
+    update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+    assert!(app.on_the_bench());
+    update(&mut app, Message::Lighting(LightingMessage::Global(0.7)));
+    close(&mut app);
+    assert!(!app.on_the_bench(), "the close did not leave the bench");
+    assert_eq!(LightingState::kept(&app.places).setting, app.lighting.setting);
+}
+
+/// Each of the puck's numbers typed and entered is kept, as letting go of
+/// its slider keeps it (issue 425).
+#[test]
+fn the_puck_s_numbers_entered_are_kept() {
+    let mut app = app_of_its_own();
+    for (which, typed) in [(0, "40"), (1, "300"), (2, "2"), (3, "0.5"), (4, "3")] {
+        let key = app.spacemouse_numbers()[which].key();
+        update(&mut app, Message::FieldEdited(key, typed.to_string()));
+        let entered = app.spacemouse_numbers()[which].submitted();
+        update(&mut app, entered);
+        let kept = crate::devices::spacemouse::Config::load(&app.places);
+        assert_eq!(kept, app.spacemouse.config, "{key} entered was not kept");
+    }
+    let defaults = crate::devices::spacemouse::Config::default();
+    let config = &app.spacemouse.config;
+    assert_eq!((config.deadzone, config.stale_ms), (40.0, 300));
+    assert_ne!(config.pan_sens, defaults.pan_sens);
+    assert_ne!(config.zoom_sens, defaults.zoom_sens);
+    assert_ne!(config.orbit_sens, defaults.orbit_sens);
+}
