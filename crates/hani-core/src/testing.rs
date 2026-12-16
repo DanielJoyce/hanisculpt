@@ -137,6 +137,33 @@ pub fn bricks_drawn_differently(
     all.into_iter().filter(|coord| before.get(coord) != after.get(coord)).collect()
 }
 
+/// Assert that an edit left nothing drawn as it was that is no longer so:
+/// every brick whose mesh is not the same in `before` and `after`
+/// ([`meshes`], taken either side of the edit) is among `marked`, the
+/// bricks the edit marked for the remesh ([`Volume::take_dirty`]).
+///
+/// It is the least the marks may be, and the whole of what a user can see
+/// of them. More may be marked than was drawn differently, and is: a
+/// writer marks by the voxels it visited and the voxel round them, not by
+/// the ones it changed (issue 356), so two writers that leave the same
+/// field need not have marked the same bricks.
+pub fn assert_marked_where_drawn_differently(
+    before: &BTreeMap<BrickCoord, Vec<u8>>,
+    after: &BTreeMap<BrickCoord, Vec<u8>>,
+    marked: &[BrickCoord],
+    what: &str,
+) {
+    let marked: BTreeSet<BrickCoord> = marked.iter().copied().collect();
+    let stale: Vec<BrickCoord> = bricks_drawn_differently(before, after)
+        .into_iter()
+        .filter(|coord| !marked.contains(coord))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "{what}: drawn differently and not marked for the remesh: {stale:?}"
+    );
+}
+
 /// Assert two volumes hold the same field to the bit, which
 /// [`assert_same_field`] does not quite: it takes a nought and a minus
 /// nought for the same number, and they are not the same bits.

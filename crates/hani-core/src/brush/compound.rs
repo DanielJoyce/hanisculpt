@@ -884,7 +884,7 @@ mod tests {
     use super::*;
     use crate::brush::{Brush, MaskOp, MirrorAxis};
     use crate::pattern::PatternKind;
-    use crate::testing::assert_same_field;
+    use crate::testing::{assert_marked_where_drawn_differently, assert_same_field, meshes};
     use glam::IVec3;
     use std::cmp::Reverse;
     use std::collections::HashSet;
@@ -1407,6 +1407,7 @@ mod tests {
     #[test]
     fn settled_voxels_change_nothing_a_compound_brush_writes() {
         let mut settled_some = 0;
+        let drawn_before = meshes(&ball());
         let several = [
             Actions { push: 0.6, pinch: 0.5, ..Actions::NOTHING },
             Actions { smooth: 0.5, gather: 0.4, ..Actions::NOTHING },
@@ -1450,6 +1451,18 @@ mod tests {
                 assert_same_field(&with, &without, &what);
                 assert_eq!(with_undo, without_undo, "{what}: the undo entry differs");
                 assert_eq!(with_dirty, without_dirty, "{what}: different bricks to remesh");
+                // And what a user can see of the marks: no brick is left
+                // drawn as it was that the stamps changed.
+                for (volume, dirty, way) in
+                    [(&with, &with_dirty, "settled"), (&without, &without_dirty, "none settled")]
+                {
+                    assert_marked_where_drawn_differently(
+                        &drawn_before,
+                        &meshes(volume),
+                        dirty,
+                        &format!("{what}, {way}"),
+                    );
+                }
                 settled_some += usize::from(settled > 0);
             }
         }

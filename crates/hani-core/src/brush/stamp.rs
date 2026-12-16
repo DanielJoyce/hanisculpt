@@ -1086,8 +1086,9 @@ mod tests {
     use crate::brush::MirrorAxis;
     use crate::brush::alpha::BuiltIn;
     use crate::mask::PROTECTED;
-    use crate::testing::assert_same_field;
+    use crate::testing::{assert_marked_where_drawn_differently, assert_same_field, meshes};
     use proptest::prelude::*;
+    use std::collections::BTreeSet;
 
     const VOXEL: f32 = 0.5;
     const HALF: f32 = 12.0;
@@ -1756,11 +1757,38 @@ mod tests {
         Cancel,
     }
 
+    /// The bricks a gesture may mark for the remesh as it stands: those of
+    /// each copy's box and of the voxel round it, which is as far as a
+    /// brick's mesh reads. Asked of the volume's own rule, so that it is
+    /// written once.
+    fn within_reach(gesture: &StampGesture, into: &mut BTreeSet<BrickCoord>) {
+        let mut rule = Volume::new(1.0);
+        for twin in &gesture.twins[..gesture.count] {
+            rule.mark_dirty_voxel_range(twin.lo, twin.hi);
+        }
+        let mut marked = Vec::new();
+        rule.take_dirty(&mut marked);
+        into.extend(marked);
+    }
+
     /// The same things done twice from the same start, once passing over
     /// the bricks a press cannot change and once visiting every brick of
     /// its box, and compared after each: the same field to the bit and
-    /// stored the same way, the same bricks marked for the remesh, and at
-    /// the end the same undo entry. Returns how many bricks each visited.
+    /// stored the same way, and at the end the same undo entry. Returns
+    /// how many bricks each visited.
+    ///
+    /// Of the bricks marked for the remesh, after each and for each of the
+    /// two: every brick whose mesh is not what it was is marked, and no
+    /// brick is marked that is outside the gesture's boxes and the voxel
+    /// round them, as they were before the step and as they are after it.
+    /// That the two mark the same bricks is not a rule, though this
+    /// asserted it until issue 356: a writer marks by the part of its box
+    /// in each brick it changed, not by the voxels it changed, and the two
+    /// do not always write the same box. With no mirror the press that passes
+    /// over keeps a copy of what the stamp can reach alone, so a press
+    /// that leans out of that copy puts the surface back and copies again,
+    /// in a new box round the press as it is now, where the one that
+    /// visits still has its first box and writes it once.
     fn both_ways(
         make: &dyn Fn() -> Volume,
         alpha: &Alpha,
@@ -1775,7 +1803,11 @@ mod tests {
             volume.time_edits(true);
             gesture.begin();
         }
+        let mut drawn = [meshes(&passing), meshes(&visiting)];
         for (index, step) in steps.iter().enumerate() {
+            let mut reach = [BTreeSet::new(), BTreeSet::new()];
+            within_reach(&one, &mut reach[0]);
+            within_reach(&other, &mut reach[1]);
             match step {
                 Do::Press(placement) => {
                     let centre = Vec3::ZERO;
@@ -1820,12 +1852,28 @@ mod tests {
                 &visiting,
                 &format!("{what}, after step {index}"),
             );
-            let (mut marked, mut marked_whole) = (Vec::new(), Vec::new());
-            passing.take_dirty(&mut marked);
-            visiting.take_dirty(&mut marked_whole);
-            marked.sort();
-            marked_whole.sort();
-            assert_eq!(marked, marked_whole, "{what}, step {index}: marked for the remesh");
+            within_reach(&one, &mut reach[0]);
+            within_reach(&other, &mut reach[1]);
+            let ways = [(&mut passing, "passing over"), (&mut visiting, "visiting")];
+            for (((volume, way), drawn), reach) in ways.into_iter().zip(&mut drawn).zip(&reach) {
+                let mut marked = Vec::new();
+                volume.take_dirty(&mut marked);
+                let now = meshes(volume);
+                assert_marked_where_drawn_differently(
+                    drawn,
+                    &now,
+                    &marked,
+                    &format!("{what}, step {index}, {way}"),
+                );
+                *drawn = now;
+                marked.retain(|coord| !reach.contains(coord));
+                marked.sort();
+                assert!(
+                    marked.is_empty(),
+                    "{what}, step {index}, {way}: marked for the remesh outside the gesture's \
+                     boxes: {marked:?}"
+                );
+            }
         }
         let visited =
             (passing.take_edit_cost().bricks_visited, visiting.take_edit_cost().bricks_visited);
@@ -1844,115 +1892,36 @@ mod tests {
         visited
     }
 
-    /// PROBE for issue 356, not to be committed as it is.
+    /// PROBE for issue 356 (paint and the mask), not to be committed.
     #[test]
     #[ignore = "a probe"]
-    fn probe_356() {
-        use crate::testing::{bricks_drawn_differently, meshes};
-        use std::collections::BTreeSet;
-        let rivet = Alpha::built_in(BuiltIn::Rivet);
-        // (name, body top, thick, centre.y or z..., leans, sizes, shares)
-        struct Case {
-            name: &'static str,
-            centre: Vec3,
-            leans: [Vec3; 3],
-            sizes: [f32; 3],
-            shares: [f32; 3],
-        }
-        let cases = [
-            Case {
-                name: "4d88",
-                centre: Vec3::new(0.0, 0.935938 * 9.0, 1.5),
-                leans: [Vec3::ZERO, Vec3::new(0.0, 0.27390817, 0.0), Vec3::ZERO],
-                sizes: [3.9727356, 3.6474411, 1.574059],
-                shares: [0.26419136, 0.0, 0.5243815],
-            },
-            Case {
-                name: "6e6a",
-                centre: Vec3::new(0.0, 0.0, 1.5),
-                leans: [Vec3::ZERO, Vec3::ZERO, Vec3::new(0.28597027, 0.0, -0.27629393)],
-                sizes: [4.969305, 0.3, 3.570951],
-                shares: [0.55302787, 0.0, 0.059534047],
-            },
-        ];
-        for case in cases {
-            let make = || plate_of(0.25, 1.5, 3.0);
-            let (mut passing, mut visiting) = (make(), make());
-            let (mut one, mut other) = (StampGesture::new(), StampGesture::new());
-            for (volume, gesture) in [(&mut passing, &mut one), (&mut visiting, &mut other)] {
+    fn probe_356_paint_and_mask() {
+        use crate::testing::bricks_drawn_differently;
+        for (lo, hi) in [(-20, 20), (-31, 31), (0, 31), (-33, -1), (3, 9), (-40, 2)] {
+            for which in ["paint", "mask"] {
+                let mut volume = ball(0.25, 14.0);
+                volume.take_dirty(&mut Vec::new());
+                let before = meshes(&volume);
                 volume.begin_stroke();
-                gesture.begin();
-            }
-            for index in 0..3 {
-                let facing = (Vec3::Z + case.leans[index]).normalize();
-                let placement = Placement {
-                    centre: case.centre,
-                    normal: facing,
-                    up: facing * 2.0,
-                    radius: case.sizes[index],
-                    height: case.sizes[index] * case.shares[index],
-                };
-                let before = meshes(&passing);
-                let before_other = meshes(&visiting);
-                assert_eq!(before, before_other, "the two are drawn differently before");
-                let came = one.apply_where(
-                    &mut passing,
-                    &rivet,
-                    &placement,
-                    Symmetry::OFF,
-                    Vec3::ZERO,
-                    Skipping::On,
-                );
-                let and = other.apply_where(
-                    &mut visiting,
-                    &rivet,
-                    &placement,
-                    Symmetry::OFF,
-                    Vec3::ZERO,
-                    Skipping::Off,
-                );
-                assert_eq!(came, and);
-                crate::testing::assert_same_bits(&passing, &visiting, "probe");
-                let after = meshes(&passing);
-                assert_eq!(after, meshes(&visiting), "the two are drawn differently after");
-                let changed: BTreeSet<BrickCoord> =
-                    bricks_drawn_differently(&before, &after).into_iter().collect();
-                let (mut a, mut b) = (Vec::new(), Vec::new());
-                passing.take_dirty(&mut a);
-                visiting.take_dirty(&mut b);
-                let a: BTreeSet<BrickCoord> = a.into_iter().collect();
-                let b: BTreeSet<BrickCoord> = b.into_iter().collect();
-                let only_passing: Vec<_> = a.difference(&b).map(|c| c.0.to_array()).collect();
-                let only_visiting: Vec<_> = b.difference(&a).map(|c| c.0.to_array()).collect();
+                if which == "paint" {
+                    volume.edit_paint(IVec3::splat(lo), IVec3::splat(hi), |_, _, _, _| {
+                        [200, 10, 10, 255]
+                    });
+                } else {
+                    volume.edit_mask(IVec3::splat(lo), IVec3::splat(hi), |_, _, _| 255);
+                }
+                let _ = volume.end_stroke();
+                let after = meshes(&volume);
+                let mut marked = Vec::new();
+                volume.take_dirty(&mut marked);
+                let marked: BTreeSet<BrickCoord> = marked.into_iter().collect();
+                let changed = bricks_drawn_differently(&before, &after);
+                let stale: Vec<_> =
+                    changed.iter().filter(|c| !marked.contains(c)).map(|c| c.0.to_array()).collect();
                 eprintln!(
-                    "{} step {index}: came {came:?}; passing box {:?}..{:?} (narrow {}), visiting box {:?}..{:?}",
-                    case.name,
-                    one.twins[0].lo.to_array(),
-                    one.twins[0].hi.to_array(),
-                    one.narrow,
-                    other.twins[0].lo.to_array(),
-                    other.twins[0].hi.to_array(),
-                );
-                eprintln!(
-                    "  drawn differently: {}; marked passing {}, visiting {}",
+                    "{which} {lo}..{hi}: drawn differently {}, marked {}, stale {stale:?}",
                     changed.len(),
-                    a.len(),
-                    b.len()
-                );
-                eprintln!("  changed bricks: {:?}", changed.iter().map(|c| c.0.to_array()).collect::<Vec<_>>());
-                eprintln!("  marked by passing alone: {only_passing:?}");
-                eprintln!("  marked by visiting alone: {only_visiting:?}");
-                eprintln!(
-                    "  changed and not marked: passing {:?}, visiting {:?}",
-                    changed.difference(&a).map(|c| c.0.to_array()).collect::<Vec<_>>(),
-                    changed.difference(&b).map(|c| c.0.to_array()).collect::<Vec<_>>(),
-                );
-                eprintln!(
-                    "  disputed bricks whose mesh changed: {:?}",
-                    a.symmetric_difference(&b)
-                        .filter(|c| changed.contains(c))
-                        .map(|c| c.0.to_array())
-                        .collect::<Vec<_>>()
+                    marked.len()
                 );
             }
         }
@@ -2240,7 +2209,12 @@ mod tests {
         /// size, height, facing and turn and then pressed again somewhere
         /// else: passing over what it cannot change leaves the field
         /// visiting everything leaves, to the bit, and the same undo
-        /// entry.
+        /// entry. And after each press, either way, every brick that is
+        /// drawn differently is marked for the remesh and none is marked
+        /// outside the gesture's boxes ([`both_ways`]).
+        ///
+        /// Each case meshes both bodies after every step, which is most
+        /// of what the test takes.
         #[test]
         fn passing_over_bricks_changes_nothing_of_a_press(
             body in 0_usize..3,
