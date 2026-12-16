@@ -11,7 +11,7 @@ that went wrong.
 
 | What | Where | What it is for |
 |---|---|---|
-| `scripts/cargo-serial.sh` | script | cargo, one build at a time on the machine, with the build directory worktrees share and state folders of their own for tests |
+| `scripts/cargo-serial.sh` | script | cargo, one build at a time on the machine and one check beside it, with the build directories worktrees share and state folders of their own for tests |
 | `scripts/gate.sh` | script | the whole gate of `CLAUDE.md`, in order, with the counts |
 | `scripts/trees.sh` | script | what each worktree is, and removing the finished ones |
 | `fixer` | `.claude/agents/` | one ticket, from a reproduction to a gated pull request it does not merge |
@@ -64,6 +64,19 @@ standing as a comment on either. A new session can pick up from there.
   started builds beside one another. `cargo-serial.sh` takes a lock that
   every worktree shares, and the hook refuses cargo that does not go
   through it. Up to four agents may run at once if they only read.
+- **One check beside the one build.** Until 2026-12-15 a `cargo check` or a
+  clippy waited behind the same lock as everything else, and so behind
+  another worktree's whole test run: minutes in which tests run and nothing
+  compiles. That day six fixers were queued behind it and the maintainer
+  asked: "Now is that a full build lock or on checks too? Because they only
+  need full builds on tests." `check` and `clippy` now take a second lock of
+  their own, at 4 jobs, and from a worktree use a second shared directory
+  (`target-agents-check/`), because cargo locks a build directory for as long
+  as it uses it. So an agent finds out whether its change compiles with a
+  check, and takes the build lock only to run tests. Worked out, not
+  measured: the 8 threads of a test run and the 4 of a check are the
+  machine's 12. The first check in the new directory compiles every
+  dependency's metadata once.
 - **No waiting loops.** `pgrep -f "cargo test"` matches the shell that runs
   the loop, so `while pgrep ...; do sleep` never ends. On 2026-11-30 over
   twenty were found, some eleven hours old.
