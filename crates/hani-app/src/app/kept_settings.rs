@@ -549,7 +549,11 @@ mod tests {
                     let refused = format!("slot {}: a ", index + 1);
                     prop_assert!(app.status.starts_with(&refused), "{:?}", app.status);
                     prop_assert_eq!(&read, &before, "a refused slot was written");
+                    // The next case starts from the slots as kept: what was
+                    // typed here, the colour already on the swatch among it,
+                    // would otherwise be kept by the next case's Enter.
                     app.kept.slots.clear();
+                    app.palette = read;
                     return Ok(());
                 };
                 prop_assert_eq!(&app.status, "filaments kept");
