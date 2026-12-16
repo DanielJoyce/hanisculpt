@@ -914,7 +914,7 @@ pub struct Hani {
     welcome_on_startup: bool,
     /// The filament loaded in each of the printer's slots. See
     /// [`crate::palette`] for why this is machine state rather than part of the
-    /// document: a sculpt stores a slot NUMBER, and which filament that is
+    /// document: a sculpt stores colour, and which filament is in which head
     /// belongs to the machine in front of you.
     ///
     /// Loaded once into state for the same reason `welcome_on_startup` is --
@@ -1045,11 +1045,11 @@ pub struct Hani {
     /// tint it replaces. Revisit on the first report of a stroke that "did
     /// nothing" while the tint was off.
     show_mask: bool,
-    /// Whether painted slots are drawn in their filament colours.
+    /// Whether paint is drawn at all.
     ///
     /// View state: see [`hani_gpu::Uniforms::paint_shown`]. Nothing about it
     /// changes what a stroke writes, and a document saved with it off carries
-    /// every slot it was painted with.
+    /// all the paint it was given.
     show_paint: bool,
     /// Whether creases are drawn darker and edges lighter.
     ///
@@ -3949,15 +3949,10 @@ impl Hani {
                 // again, so the change shows. See `app/ring_cut.rs`.
                 self.replan_ring_keys();
             }
-            // With paints in use the meshes carry the signal whatever this
-            // says, because a wash reads it, and then this is the view toggle
-            // it looks like and there is nothing to remesh.
             Message::ShowCavityToggled => {
                 self.show_cavity = !self.show_cavity;
-                if self.doc.paints().is_empty() {
-                    self.doc.mark_everything_dirty();
-                    self.remesh_dirty();
-                }
+                self.doc.mark_everything_dirty();
+                self.remesh_dirty();
             }
             Message::Overhang(message) => self.overhang_changed(message),
             Message::Painting(message) => self.painting_changed(message),

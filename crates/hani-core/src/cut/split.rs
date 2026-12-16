@@ -880,8 +880,6 @@ impl Document {
         // mask, which is dropped on purpose, paint is what the body IS; and
         // per voxel rather than per brick, or a brick the plane passes through
         // hands each half the other's paint under material it does not have.
-        masked.adopt_paint(volume.colour());
-        rest.adopt_paint(volume.colour());
         // Every layer, each half keeping its own share of each.
         let sources = volume.layer_fields();
         masked.take_empty_layers_of(volume);
@@ -938,7 +936,6 @@ impl Document {
             }
         }
         for output in &mut volumes {
-            output.adopt_paint(volume.colour());
             let sources = volume.layer_fields();
             output.take_empty_layers_of(volume);
             output.edit_each_layer(|part, index| part.adopt_rgba(sources[index]));
@@ -1209,6 +1206,7 @@ mod tests {
 
     use super::*;
     use crate::export::ExportMesh;
+    use crate::paint::field::{Rgba, tone};
     use crate::project::MAX_VOLUME_BYTES;
     use crate::undo::History;
     use crate::voxelise::{VoxeliseOptions, voxelise};
@@ -1957,9 +1955,9 @@ mod tests {
     }
 
     /// Every surface voxel of every part -- the cells the mesher reads, see
-    /// `Volume::has_material_at` -- carries the slot the source was painted
+    /// `Volume::has_material_at` -- carries the paint the source was painted
     /// with: a split moves material, and material carries its paint.
-    fn assert_every_shell_voxel_carries(doc: &Document, body: NodeId, slot: u8, what: &str) {
+    fn assert_every_shell_voxel_carries(doc: &Document, body: NodeId, slot: Rgba, what: &str) {
         let volume = doc.volume(body).expect("the part is there");
         let mut shell = 0;
         for coord in volume.brick_coords() {
@@ -1973,7 +1971,7 @@ mod tests {
                         }
                         shell += 1;
                         assert_eq!(
-                            volume.colour().at(cell),
+                            volume.paint().at(cell),
                             slot,
                             "{what}: {cell:?} lost its paint"
                         );
@@ -1987,23 +1985,23 @@ mod tests {
     #[test]
     fn both_halves_of_a_masked_split_keep_their_paint() {
         let mut volume = half_masked_sphere();
-        volume.edit_colour(IVec3::splat(-40), IVec3::splat(40), |_, _, _, _| 4);
+        volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, _, _, _| tone(4));
         let (mut doc, id) = document_of(volume);
         let outcome = doc.split_masked(id).expect("a half masked sphere divides");
-        assert_every_shell_voxel_carries(&doc, outcome.masked, 4, "masked half");
-        assert_every_shell_voxel_carries(&doc, outcome.rest, 4, "rest");
+        assert_every_shell_voxel_carries(&doc, outcome.masked, tone(4), "masked half");
+        assert_every_shell_voxel_carries(&doc, outcome.rest, tone(4), "rest");
     }
 
-    /// Every stored slot of a body, for asserting what a part does NOT carry.
-    fn stored_slots(volume: &Volume) -> std::collections::BTreeSet<u8> {
+    /// Every paint stored in a body, for asserting what a part does NOT carry.
+    fn stored_slots(volume: &Volume) -> std::collections::BTreeSet<Rgba> {
         let mut slots = std::collections::BTreeSet::new();
         for coord in volume.brick_coords() {
             let origin = coord.origin();
             for z in 0..BRICK_DIM as i32 {
                 for y in 0..BRICK_DIM as i32 {
                     for x in 0..BRICK_DIM as i32 {
-                        let slot = volume.colour().at(origin + IVec3::new(x, y, z));
-                        if slot != crate::colour::UNPAINTED {
+                        let slot = volume.paint().at(origin + IVec3::new(x, y, z));
+                        if slot != crate::paint::field::BARE {
                             slots.insert(slot);
                         }
                     }
@@ -2013,22 +2011,18 @@ mod tests {
         slots
     }
 
-    /// Two balls inside ONE brick, painted two different slots: each part
-    /// carries its own slot at every shell voxel and does not carry the
-    /// other's anywhere. A single-slot fixture cannot tell "each part has its
+    /// Two balls inside ONE brick, painted two different paints: each part
+    /// carries its own at every shell voxel and does not carry the other's
+    /// anywhere. A single-paint fixture cannot tell "each part has its
     /// own paint" from "each part has all the paint", and a per-brick copy
     /// gave every part all of it.
     #[test]
     fn every_part_of_a_split_keeps_its_own_paint_and_only_its_own() {
         let mut volume =
             balls(&[(Vec3::new(4.0, 4.0, 4.0), 1.5), (Vec3::new(10.0, 4.0, 4.0), 1.5)]);
-        volume.edit_colour(
-            IVec3::splat(-40),
-            IVec3::splat(40),
-            |_, at, _, _| {
-                if at.x < 7.0 { 5 } else { 6 }
-            },
-        );
+        volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, at, _, _| {
+            if at.x < 7.0 { tone(5) } else { tone(6) }
+        });
         let (mut doc, id) = document_of(volume);
         let plan = doc.split_plan(id).expect("the body is there");
         let outcome = doc.split(plan).expect("two balls is a split");
@@ -2042,12 +2036,12 @@ mod tests {
                 1,
                 "a part carries {slots:?}: the other part's paint came along"
             );
-            let slot = *slots.iter().next().expect("one slot");
+            let slot = *slots.iter().next().expect("one paint");
             assert_every_shell_voxel_carries(&doc, *body, slot, "part");
             seen.push(slot);
         }
         seen.sort_unstable();
-        assert_eq!(seen, vec![5, 6], "each part should carry a different ball's slot");
+        assert_eq!(seen, vec![tone(5), tone(6)], "each part should carry a different ball's paint");
     }
 
     /// The masked split's version: the plane OFF the brick plane, so the
@@ -2062,18 +2056,18 @@ mod tests {
             let across = ((at.x - 4.0) / 2.0).clamp(-1.0, 1.0) * 0.5 + 0.5;
             (across * 255.0).round() as u8
         });
-        volume.edit_colour(lo, hi, |_, at, _, _| if at.x < 4.0 { 5 } else { 6 });
+        volume.edit_paint(lo, hi, |_, at, _, _| if at.x < 4.0 { tone(5) } else { tone(6) });
         volume.mark_everything_dirty();
         let (mut doc, id) = document_of(volume);
         let outcome = doc.split_masked(id).expect("a half masked sphere divides");
         let masked = stored_slots(doc.volume(outcome.masked).expect("half"));
         let rest = stored_slots(doc.volume(outcome.rest).expect("half"));
         // The feathered rim straddles the paint boundary by a voxel or two,
-        // so each half may legitimately hold a few of the other's slots AT ITS
+        // so each half may legitimately hold a few of the other's paint AT ITS
         // SHELL; what it must not hold is the other half's paint under
-        // material it does not have. Count stored bytes of the wrong slot
+        // material it does not have. Count stored voxels of the wrong paint
         // deep inside, where no shell voxel could be.
-        let deep_wrong = |half: &Volume, wrong: u8| {
+        let deep_wrong = |half: &Volume, wrong: Rgba| {
             let mut count = 0;
             for coord in half.brick_coords() {
                 let origin = coord.origin();
@@ -2081,8 +2075,10 @@ mod tests {
                     for y in 0..BRICK_DIM as i32 {
                         for x in 0..BRICK_DIM as i32 {
                             let cell = origin + IVec3::new(x, y, z);
-                            if half.colour().at(cell) == wrong
-                                && !crate::colour::ColourField::paintable(half.sample_voxel(cell))
+                            if half.paint().at(cell) == wrong
+                                && !crate::paint::field::PaintField::paintable(
+                                    half.sample_voxel(cell),
+                                )
                             {
                                 count += 1;
                             }
@@ -2092,16 +2088,19 @@ mod tests {
             }
             count
         };
-        assert!(masked.contains(&6) && rest.contains(&5), "the fixture did not paint both halves");
+        assert!(
+            masked.contains(&tone(6)) && rest.contains(&tone(5)),
+            "the fixture did not paint both halves"
+        );
         let masked_half = doc.volume(outcome.masked).expect("half");
         let rest_half = doc.volume(outcome.rest).expect("half");
         assert_eq!(
-            deep_wrong(masked_half, 5),
+            deep_wrong(masked_half, tone(5)),
             0,
             "the masked half carries the rest's paint off its band"
         );
         assert_eq!(
-            deep_wrong(rest_half, 6),
+            deep_wrong(rest_half, tone(6)),
             0,
             "the rest carries the masked half's paint off its band"
         );

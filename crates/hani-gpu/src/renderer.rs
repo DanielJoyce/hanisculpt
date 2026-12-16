@@ -32,9 +32,8 @@ pub const OVERLAY_DEPTH_FORMAT: wgpu::TextureFormat = DEPTH_FORMAT;
 /// alignment, which the two matrices set to 16, and it aligns a `vec3` to 16
 /// as well. That is why the four scalars after the matrices are four scalars
 /// on both sides rather than a vector: a `vec3<u32>` there would misalign the
-/// palette that follows, and wgpu rejects the mismatch only at draw time. The
-/// palette is an array of `vec4`, 16 bytes a stride, so it adds no padding
-/// of its own; `size_of` is asserted below.
+/// vectors that follow, and wgpu rejects the mismatch only at draw time.
+/// `size_of` is asserted below.
 ///
 /// **The scalars are NAMED and not a padding array**, and the naming is what
 /// makes the flags reachable. `mask_tint` is a float while the array was
@@ -84,9 +83,9 @@ pub struct Uniforms {
     /// the application's standing mask card is unconditional -- so "a mask is
     /// active and nothing on screen says so" is still unreachable.
     pub mask_tint: f32,
-    /// Non zero when painted slots are drawn in their filament colours: 1
-    /// lit like the clay, 2 flat, as the paint's own colour with no light on
-    /// it, for judging a wash without the viewport's shading on top.
+    /// Non zero when a body's colour paint is drawn: 1 lit like the clay, 2
+    /// flat, as the paint's own colour with no light on it, for judging a
+    /// colour without the viewport's shading on top.
     ///
     /// A VIEW toggle on the same terms as [`Uniforms::mask_tint`]: nothing
     /// downstream of this word can change what a stroke writes, and zero draws
@@ -125,46 +124,14 @@ pub struct Uniforms {
     /// the user has set another (`app/pooling.rs` keeps it, as *Sparkle*).
     /// The rest is spare. One for the whole viewport, not a paint's own.
     pub sparkle: [f32; 4],
-    /// Linear RGB per filament slot, indexed by the stored slot byte.
-    ///
-    /// Slot 0 is never read -- unpainted is the clay. Every entry the
-    /// application has no filament for is filled with [`UNKNOWN_FILAMENT`], a
-    /// colour no filament is, so "painted with a slot this machine does not
-    /// have" is visible rather than silently the clay; a slot past the end of
-    /// this array clamps to its last entry, which is that colour unless the
-    /// machine really has fifteen heads. `vec4` and not `vec3` for the 16
-    /// byte array stride uniform address space imposes; the fourth component
-    /// is spare.
-    pub palette: [[f32; 4]; PALETTE_SLOTS],
-    /// The document's paints, by slot. See [`crate::PaintBlock`].
-    ///
-    /// Where a slot names a paint here, the shader draws the paint and never
-    /// looks at `palette`. An empty block is all zeros, names no paint, and
-    /// leaves every slot drawn as the filament it always was.
-    pub paints: crate::PaintBlock,
     /// The lights and the model's material. See [`crate::lights`], and
     /// [`crate::LightBlock::new`] for how the application sets them. Its
     /// default is the rig the clay's matcap was made from and the clay.
     pub lights: crate::LightBlock,
 }
 
-/// Filament slots the shader can name, counting the unpainted zero.
-///
-/// Sixteen is what an AMS-class multi-material setup tops out at and four
-/// times what the U1 has. A slot byte can hold 255, and one past this reads as
-/// "unknown filament" rather than wrapping -- see [`Uniforms::palette`].
-pub const PALETTE_SLOTS: usize = 16;
-
-/// The colour of a slot no filament is loaded in: a magenta no palette here
-/// produces, so it reads as a warning rather than as a choice.
-pub const UNKNOWN_FILAMENT: [f32; 4] = [1.0, 0.0, 1.0, 1.0];
-
 const _: () = assert!(
-    size_of::<Uniforms>()
-        == 224
-            + 16 * PALETTE_SLOTS
-            + size_of::<crate::PaintBlock>()
-            + size_of::<crate::LightBlock>(),
+    size_of::<Uniforms>() == 224 + size_of::<crate::LightBlock>(),
     "Uniforms must stay in step with the WGSL struct in sculpt.wgsl"
 );
 
@@ -192,8 +159,6 @@ impl Default for Uniforms {
             ghost: [0.0; 4],
             // Today's flakes.
             sparkle: [crate::lights::FLAKE_SIZE, 0.0, 0.0, 0.0],
-            palette: [UNKNOWN_FILAMENT; PALETTE_SLOTS],
-            paints: crate::PaintBlock::default(),
             lights: crate::LightBlock::default(),
         }
     }
@@ -263,10 +228,9 @@ pub struct SculptRenderer {
     /// **A whole second buffer rather than a dynamic offset into one**, because
     /// the layout declares `has_dynamic_offset: false`, and to use an offset
     /// the struct would have to be padded out to the device's minimum
-    /// alignment. This was written when the struct was 144 bytes. It is 4512
-    /// now, by the arithmetic of the assertion beside its definition (160,
-    /// sixteen palette slots of 16, and the paint block), and a second
-    /// buffer of that is still the plainer answer; they are
+    /// alignment. This was written when the struct was 144 bytes. It is 224
+    /// and the light block now, by the assertion beside its definition, and
+    /// a second buffer of that is still the plainer answer; they are
     /// written together in [`SculptRenderer::write_uniforms`] so they cannot
     /// drift apart. [`MeshPool::draw`] picks between them one body at a time --
     /// see [`MaskPolarity`].
@@ -287,15 +251,13 @@ pub struct SculptRenderer {
     /// in the application.
     format: wgpu::TextureFormat,
     srgb_target: bool,
-    /// The palette the viewport was last given, for the thumbnail pass, which
-    /// writes its own camera and has no other way to learn the colours.
-    palette: [[f32; 4]; PALETTE_SLOTS],
-    /// And the paints it was last given, for the same pass and reason.
-    paints: crate::PaintBlock,
-    /// And the lights, so that a thumbnail is lit as the viewport is.
+    /// The lights the viewport was last given, for the thumbnail pass, which
+    /// writes its own camera and has no other way to learn them, so that a
+    /// thumbnail is lit as the viewport is.
     lights: crate::LightBlock,
-    /// And how much signal the viewport calls a full crease, because a wash
-    /// in a thumbnail has to pool where the wash in the viewport does.
+    /// And how much signal the viewport calls a full crease, because a thin
+    /// edge of a resin in a thumbnail has to let light through where the
+    /// same edge in the viewport does.
     crease_gain: f32,
 }
 
@@ -551,8 +513,6 @@ impl SculptRenderer {
             ),
             format: target_format,
             srgb_target: target_format.is_srgb(),
-            palette: Uniforms::default().palette,
-            paints: crate::PaintBlock::default(),
             lights: crate::LightBlock::default(),
             crease_gain: Uniforms::default().cavity[1],
         }
@@ -680,8 +640,6 @@ impl SculptRenderer {
     /// camera. See [`SculptRenderer::opposite_uniform_buffer`] for why it is a
     /// second buffer and not an offset.
     pub fn write_uniforms(&mut self, queue: &wgpu::Queue, uniforms: &Uniforms) {
-        self.palette = uniforms.palette;
-        self.paints = uniforms.paints;
         self.lights = uniforms.lights;
         self.crease_gain = uniforms.cavity[1];
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(uniforms));
@@ -773,8 +731,6 @@ impl SculptRenderer {
             queue,
             bounds,
             self.srgb_target,
-            &self.palette,
-            &self.paints,
             &self.lights,
             self.crease_gain,
         );
@@ -1091,22 +1047,75 @@ pub struct PixelRect {
 
 #[cfg(test)]
 mod tests {
-    /// The WGSL cannot read `PALETTE_SLOTS`, so its array length and its
-    /// clamp are literals; this reads them back out of the source so a change
-    /// on either side fails here rather than at the first slot past the end.
+    /// A uniform struct of `sculpt.wgsl` as naga lays it out: its size, and
+    /// each member's name and offset, in order.
+    fn wgsl_layout(name: &str) -> (usize, Vec<(String, usize)>) {
+        let module = naga::front::wgsl::parse_str(include_str!("shaders/sculpt.wgsl"))
+            .expect("sculpt.wgsl parses");
+        module
+            .types
+            .iter()
+            .find_map(|(_, ty)| match &ty.inner {
+                naga::TypeInner::Struct { members, span } if ty.name.as_deref() == Some(name) => {
+                    Some((
+                        *span as usize,
+                        members
+                            .iter()
+                            .map(|member| {
+                                (member.name.clone().unwrap_or_default(), member.offset as usize)
+                            })
+                            .collect(),
+                    ))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("sculpt.wgsl declares no struct {name}"))
+    }
+
+    /// What the renderer writes is what the shader reads: `Uniforms` and the
+    /// `LightBlock` in it are laid out byte for byte as naga lays out
+    /// `sculpt.wgsl`'s `Uniforms` and `Lights`. A field taken out of, or put
+    /// into, one side alone shifts every member after it, which only a
+    /// screen would otherwise show.
     #[test]
-    fn the_shader_palette_is_sized_to_palette_slots() {
-        let shader = include_str!("shaders/sculpt.wgsl");
-        assert!(
-            shader.contains(&format!("palette: array<vec4<f32>, {}>,", super::PALETTE_SLOTS)),
-            "sculpt.wgsl's palette array is not {} long",
-            super::PALETTE_SLOTS
-        );
-        assert!(
-            shader.contains(&format!("min(in.slot, {}u)", super::PALETTE_SLOTS - 1)),
-            "sculpt.wgsl clamps the slot to something other than {}",
-            super::PALETTE_SLOTS - 1
-        );
+    fn the_uniforms_are_laid_out_as_the_shader_reads_them() {
+        use super::Uniforms;
+        use crate::LightBlock;
+        use std::mem::{offset_of, size_of};
+        let named = |fields: &[(&str, usize)]| -> Vec<(String, usize)> {
+            fields.iter().map(|(name, at)| (name.to_string(), *at)).collect()
+        };
+        let uniforms = named(&[
+            ("view_projection", offset_of!(Uniforms, view_projection)),
+            ("view", offset_of!(Uniforms, view)),
+            ("srgb_target", offset_of!(Uniforms, srgb_target)),
+            ("mask_inverted", offset_of!(Uniforms, mask_inverted)),
+            ("mask_tint", offset_of!(Uniforms, mask_tint)),
+            ("paint_shown", offset_of!(Uniforms, paint_shown)),
+            ("cavity", offset_of!(Uniforms, cavity)),
+            ("ghost_plane", offset_of!(Uniforms, ghost_plane)),
+            ("ghost_keep", offset_of!(Uniforms, ghost_keep)),
+            ("ghost", offset_of!(Uniforms, ghost)),
+            ("sparkle", offset_of!(Uniforms, sparkle)),
+            ("lights", offset_of!(Uniforms, lights)),
+        ]);
+        assert_eq!(wgsl_layout("Uniforms"), (size_of::<Uniforms>(), uniforms));
+        let lights = named(&[
+            ("direction", offset_of!(LightBlock, direction)),
+            ("colour", offset_of!(LightBlock, colour)),
+            ("wrap", offset_of!(LightBlock, wrap)),
+            ("falloff", offset_of!(LightBlock, falloff)),
+            ("sky", offset_of!(LightBlock, sky)),
+            ("ground", offset_of!(LightBlock, ground)),
+            ("key", offset_of!(LightBlock, key)),
+            ("shade", offset_of!(LightBlock, shade)),
+            ("f0", offset_of!(LightBlock, f0)),
+            ("rim", offset_of!(LightBlock, rim)),
+            ("through", offset_of!(LightBlock, through)),
+            ("paint", offset_of!(LightBlock, paint)),
+            ("matcap", offset_of!(LightBlock, matcap)),
+        ]);
+        assert_eq!(wgsl_layout("Lights"), (size_of::<LightBlock>(), lights));
     }
 
     #[test]

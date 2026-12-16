@@ -93,6 +93,17 @@ pub const fn brick_index(x: usize, y: usize, z: usize) -> usize {
     x + y * BRICK_DIM + z * BRICK_DIM * BRICK_DIM
 }
 
+/// How many destination voxels past a source brick's scaled box a
+/// nearest-neighbour gather can reach, for a magnification of `ratio`.
+///
+/// The destination cells that round to the source cell `max` are
+/// `[(max - 0.5) * ratio, (max + 0.5) * ratio)`, which is half a ratio past
+/// where `ceil(max * ratio)` stops. One voxel covers that up to 2x; past it
+/// the paint on every brick's far face was dropped, and so was the mask's.
+pub(crate) fn gather_pad(ratio: f32) -> i32 {
+    (0.5 * ratio).ceil().max(1.0) as i32
+}
+
 /// Index of a sample within an apron buffer. X is the fastest varying axis.
 #[inline]
 pub const fn apron_index(x: usize, y: usize, z: usize) -> usize {

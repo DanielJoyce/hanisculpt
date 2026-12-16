@@ -76,9 +76,7 @@ use rustc_hash::FxHashMap;
 
 use crate::body::{Document, Node, NodeId, NodeMeta};
 use crate::brick::{Brick, BrickCoord, StoredBrick};
-use crate::colour::ColourBrick;
 use crate::mask::{MaskBrick, MaskField};
-use crate::paint::PaintTable;
 use crate::paint::field::PaintBrick;
 use crate::volume::Volume;
 
@@ -144,20 +142,17 @@ pub const DEFAULT_RECLAIM_BUDGET: usize = 1024 * 1024 * 1024;
 /// map is the whole reason Mask All and Invert are O(1) in undo as well as in
 /// time and memory.
 ///
-/// `colours` is the fourth list, and it is kept apart for the same reason the
-/// mask's is: a paint stroke touches no field brick and a field stroke touches
-/// no colour brick, so each records only its own kind and pays only its own
-/// weight -- which is the arithmetic [`crate::colour`] made its storage
-/// decision on. The two exceptions record both halves honestly: a Move
-/// carries the paint with the material, and a merge takes the incoming body's
-/// paint.
+/// The paint is kept apart for the same reason the mask is: a paint stroke
+/// touches no field brick and a field stroke touches no paint brick, so each
+/// records only its own kind and pays only its own weight. The two
+/// exceptions record both halves: a Move carries the paint with the
+/// material, and a merge takes the incoming body's paint.
 #[derive(Debug, Default)]
 pub struct StrokeEdit {
     bricks: PriorBricks,
     masks: PriorMasks,
-    colours: PriorColours,
     /// The prior paint of each brick whose paint changed. Beside the other
-    /// three and not among `from_parts`' arguments: see
+    /// two and not among `from_parts`' arguments: see
     /// [`StrokeEdit::with_paints`].
     paints: PriorPaints,
     polarity: Option<bool>,
@@ -182,17 +177,13 @@ type PriorBricks = Vec<(BrickCoord, Option<StoredBrick>)>;
 /// not.
 type PriorMasks = Vec<(BrickCoord, Option<MaskBrick>)>;
 
-/// And for colour bricks, on the same terms.
-type PriorColours = Vec<(BrickCoord, Option<ColourBrick>)>;
-
 impl StrokeEdit {
     pub(crate) fn from_recording(
         bricks: FxHashMap<BrickCoord, Option<Brick>>,
         masks: FxHashMap<BrickCoord, Option<MaskBrick>>,
-        colours: FxHashMap<BrickCoord, Option<ColourBrick>>,
         polarity: Option<bool>,
     ) -> Option<Self> {
-        if bricks.is_empty() && masks.is_empty() && colours.is_empty() && polarity.is_none() {
+        if bricks.is_empty() && masks.is_empty() && polarity.is_none() {
             return None;
         }
         // Encoded here, at the one place a stroke's priors enter history, so
@@ -222,41 +213,34 @@ impl StrokeEdit {
                 .map(|(coord, brick)| (coord, brick.as_ref().map(StoredBrick::encode)))
                 .collect()
         };
-        Some(Self::from_parts(
-            encoded,
-            masks.into_iter().collect(),
-            colours.into_iter().collect(),
-            polarity,
-        ))
+        Some(Self::from_parts(encoded, masks.into_iter().collect(), polarity))
     }
 
     /// An entry that puts back field bricks and nothing else.
     ///
     /// `#[cfg(test)]` because nothing in the shipping paths builds one any more:
     /// `end_stroke` and `apply_edit` both go through [`StrokeEdit::from_parts`]
-    /// with all three lists, and a constructor that quietly drops the mask half
+    /// with both lists, and a constructor that quietly drops the mask half
     /// is exactly the shape a future caller should not reach for.
     #[cfg(test)]
     pub(crate) fn from_bricks(bricks: PriorBricks) -> Self {
-        Self::from_parts(bricks, Vec::new(), Vec::new(), None)
+        Self::from_parts(bricks, Vec::new(), None)
     }
 
     pub(crate) fn from_parts(
         bricks: PriorBricks,
         masks: PriorMasks,
-        colours: PriorColours,
         polarity: Option<bool>,
     ) -> Self {
         let bytes = bricks.iter().map(|(_, brick)| prior_bytes(brick.as_ref())).sum::<usize>()
-            + masks.iter().map(|(_, brick)| mask_prior_bytes(brick.as_ref())).sum::<usize>()
-            + colours.iter().map(|(_, brick)| colour_prior_bytes(brick.as_ref())).sum::<usize>();
-        Self { bricks, masks, colours, paints: Vec::new(), polarity, bytes }
+            + masks.iter().map(|(_, brick)| mask_prior_bytes(brick.as_ref())).sum::<usize>();
+        Self { bricks, masks, paints: Vec::new(), polarity, bytes }
     }
 
     /// This edit, holding the prior paint of the bricks whose paint changed
     /// as well.
     ///
-    /// A method to chain and not a fifth argument to
+    /// A method to chain and not a fourth argument to
     /// [`StrokeEdit::from_parts`], so that the code that has nothing to do
     /// with paint is left as it was.
     pub(crate) fn with_paints(mut self, paints: PriorPaints) -> Self {
@@ -283,8 +267,8 @@ impl StrokeEdit {
         self.paints.len()
     }
 
-    pub(crate) fn into_parts(self) -> (PriorBricks, PriorMasks, PriorColours, Option<bool>) {
-        (self.bricks, self.masks, self.colours, self.polarity)
+    pub(crate) fn into_parts(self) -> (PriorBricks, PriorMasks, Option<bool>) {
+        (self.bricks, self.masks, self.polarity)
     }
 
     /// Bricks this entry restores.
@@ -299,17 +283,10 @@ impl StrokeEdit {
         self.masks.len()
     }
 
-    /// Colour bricks this entry restores.
-    #[inline]
-    pub fn colour_len(&self) -> usize {
-        self.colours.len()
-    }
-
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.bricks.is_empty()
             && self.masks.is_empty()
-            && self.colours.is_empty()
             && self.paints.is_empty()
             && self.polarity.is_none()
     }
@@ -352,18 +329,6 @@ pub(crate) fn prior_bytes(prior: Option<&StoredBrick>) -> usize {
 #[inline]
 pub(crate) fn mask_prior_bytes(prior: Option<&MaskBrick>) -> usize {
     size_of::<(BrickCoord, Option<MaskBrick>)>() + prior.map_or(0, MaskBrick::heap_bytes)
-}
-
-/// What one colour brick's prior contents cost the stroke budget.
-///
-/// The same 32,800 B a dense mask brick costs, and pinned to the same figure
-/// by `a_colour_entry_weighs_what_a_mask_entry_does`: the two types are the
-/// same shape, and the undo arithmetic in [`crate::colour`] -- 8,192 paint
-/// snapshots against the budget where colour-in-brick would give 1,365 --
-/// depends on this being the mask's number and not the field's.
-#[inline]
-pub(crate) fn colour_prior_bytes(prior: Option<&ColourBrick>) -> usize {
-    size_of::<(BrickCoord, Option<ColourBrick>)>() + prior.map_or(0, ColourBrick::heap_bytes)
 }
 
 /// What removing one node costs the reclaim allowance.
@@ -460,21 +425,6 @@ pub enum Change {
     /// copies and their axis. Applying puts this whole symmetry back. See
     /// `symmetry_frames.rs`.
     Symmetry { id: NodeId, symmetry: crate::brush::Symmetry },
-    /// The document's paint table was changed. Applying puts this one back.
-    ///
-    /// The whole table and not the one paint that changed, as
-    /// [`Change::WholeMask`] is the whole mask: a table is at most 63 paints
-    /// of some eighty bytes, and one variant then covers a paint added, a
-    /// paint edited, a paint removed and the document's first use of paints
-    /// at all. Removing a paint also renumbers the voxels that named the
-    /// paints after it ([`crate::paint::remove`]), and those ride in the
-    /// same entry as ordinary [`Change::Bricks`], one for each body.
-    ///
-    /// `body` is the body that was active when the paints changed. A table
-    /// belongs to no body; this is here because every change names a node
-    /// for whoever reports on an undo, and that one is the least surprising
-    /// answer.
-    Paints { body: NodeId, paints: Box<PaintTable> },
 
     /// A body's whole stack of paint layers before a change to the stack
     /// itself: a layer added, deleted, moved, merged, flattened, or its
@@ -542,10 +492,6 @@ impl Change {
                     .expect("a mask change names a body that is still in the document");
                 let previous = volume.replace_mask(*mask);
                 Change::WholeMask { body, mask: Box::new(previous) }
-            }
-            Change::Paints { body, paints } => {
-                let previous = doc.replace_paints(*paints);
-                Change::Paints { body, paints: Box::new(previous) }
             }
             Change::Layers { body, state } => {
                 let volume = doc
@@ -653,7 +599,6 @@ impl Change {
             Change::NodeRemoved { node, .. } => node.id,
             Change::WholeMask { body, .. } => *body,
             Change::WholeVolume { body, .. } => *body,
-            Change::Paints { body, .. } => *body,
             Change::Layers { body, .. }
             | Change::LayerSettings { body, .. }
             | Change::LayersAdded { body, .. }
@@ -684,7 +629,6 @@ impl Change {
             Change::Outline { before, after } => {
                 before.iter().chain(after).map(NodeMeta::bytes).sum()
             }
-            Change::Paints { paints, .. } => paints.bytes(),
             Change::Layers { state, .. } => state.bytes(),
             Change::LayersAdded { ids, .. } => size_of::<Self>() + ids.len() * 4,
             Change::LayerSettings { metas, .. } => metas
@@ -830,12 +774,8 @@ impl Entry {
                 | Change::LayersAdded { body, .. }
                 | Change::LayersTaken { body, .. } => *body,
                 Change::NodeAdded { id, .. } => *id,
-                // The paint rack is on the panel whatever any eye says, as
-                // the outline is. The renumbered voxels that ride with a
-                // removed paint are `Bricks`, and are gated as bricks are.
                 Change::NodeRemoved { .. }
                 | Change::Outline { .. }
-                | Change::Paints { .. }
                 | Change::Boolean { .. }
                 | Change::SymmetryFrame { .. }
                 | Change::Symmetry { .. } => {
@@ -1971,13 +1911,6 @@ mod tests {
         assert_eq!(size_of::<(BrickCoord, Option<StoredBrick>)>(), 40);
         assert_eq!(prior_bytes(Some(&StoredBrick::encode(&field))), 40 + 6);
         assert_eq!(predicted_prior_bytes(Some(&field)), 40 + 6);
-    }
-
-    #[test]
-    fn a_colour_entry_weighs_what_a_mask_entry_does() {
-        assert_eq!(colour_prior_bytes(Some(&ColourBrick::dense_filled(3))), 32_800);
-        assert_eq!(colour_prior_bytes(Some(&ColourBrick::Uniform(3))), 32);
-        assert_eq!(colour_prior_bytes(None), 32);
     }
 
     /// **The encoding is lossless, bit for bit, or undo silently corrupts.**

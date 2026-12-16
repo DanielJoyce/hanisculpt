@@ -652,8 +652,8 @@ impl Hani {
     /// of the brush in hand at first, and over Draw's 0.15 a Shift stroke was
     /// a smooth too gentle to reach past the six neighbours; the maintainer
     /// said of it "smooth doesn't seem strong enough", and Shift is how
-    /// Smooth is mostly used. Over Paint, whose strength is a fixed 1.0 the
-    /// panel hides, it was Smooth's strength already. The strength is set by
+    /// Smooth is mostly used. Over Paint, whose card has its colour where a
+    /// strength would be, it is Smooth's strength too. The strength is set by
     /// choosing Smooth and setting it there; Draw's own is left alone.
     pub(super) fn effective_brush(&self) -> Brush {
         // Shift, or a pen's button set to smooth. See `app/pen_buttons.rs`.
@@ -928,7 +928,7 @@ mod paint_brush_tests {
     }
 
     /// The toggle reaches the shader and touches nothing else: no brick dirty,
-    /// no document change, no slot moved.
+    /// no document change, no paint moved.
     #[test]
     fn the_show_paint_toggle_reaches_the_renderer_and_dirties_nothing() {
         let mut app = app();
@@ -944,10 +944,6 @@ mod paint_brush_tests {
         assert!(!app.unsaved, "a view toggle dirtied the document");
         assert_eq!(app.doc.active_volume().dirty_count(), 0, "a view toggle dirtied bricks");
         assert_eq!(painted_bricks(&app), bricks, "a view toggle changed the paint");
-
-        // And the palette the shader sees is the machine's, slot by slot.
-        let palette = app.shared.paint_view().palette;
-        assert_eq!(palette[1], app.palette.slots[0].swatch().into_linear());
     }
 
     /// The crease toggle reaches the shader AND the meshes, and still touches

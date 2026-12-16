@@ -4,27 +4,14 @@
 //!
 //! This is what the painting engine paints on. Four bytes a voxel, sRGB red,
 //! green and blue and how much of the voxel the paint covers, held per body
-//! in a sparse map of bricks beside the distance field, the mask and the
-//! filament slots.
-//!
-//! # Why a colour, where upstream chose a slot
-//!
-//! [`crate::colour`] holds one byte a voxel and says why: it names a
-//! filament, a slicer wants a filament and not a colour, and a colour would
-//! cost four times as much. All true, and all of it is the reasoning of a
-//! tool that paints in order to print in four plastics.
+//! in a sparse map of bricks beside the distance field and the mask.
 //!
 //! A painter needs any colour, and needs one colour to go over another
 //! partly: a glaze that tints what is under it, a drybrush that catches
-//! only the raised grain, an edge that fades out and does not stop. A slot
-//! can be none of those. The first painting mode on this branch was built
-//! on slots, with a recipe for each (`paint.rs`), and it showed the limit
-//! every time it was looked at: 63 paints, each all or nothing, with a
-//! stepped edge the size of a voxel.
-//!
-//! So this is the second field. The slots stay as they are, for a model
-//! that came in with them and for whoever prints in filaments; nothing here
-//! reads or writes one.
+//! only the raised grain, an edge that fades out and does not stop. Print
+//! wants a filament for each triangle instead, and gets it at export, the
+//! nearest filament to the colour there
+//! ([`crate::paint::bake::Bake::printed_slots`]).
 //!
 //! # What a voxel holds
 //!
@@ -42,29 +29,44 @@
 //! # The cost
 //!
 //! A dense brick is 131,072 bytes, the same as the distance brick it lies
-//! beside, where a slot brick is a quarter of that. So a painted body is
-//! about twice a bare one in memory and in what a stroke costs the undo
-//! history. That is the price upstream declined, and it is paid only where
-//! there is paint.
+//! beside. So a painted body is about twice a bare one in memory and in
+//! what a stroke costs the undo history, and that is paid only where there
+//! is paint.
 //!
-//! # The same shape as the slot field, deliberately
+//! # Beside the brick, not inside it
 //!
-//! Paint lives in the narrow band and only the band is ever read, a brick
-//! of one value costs no heap, absent means bare, and every operation that
-//! moves a body (turn, shift, warp, resample, duplicate, merge, split, the
-//! Move brush) carries its paint the way it carries its slots, by the same
-//! code shape, with a test for each. The reasons are in
-//! [`crate::colour`]'s header and are not repeated here.
+//! A map of its own, as the mask is, and not a fifth array in [`Brick`]:
+//! the undo history records a brick whole, so paint carried inside one
+//! would make a paint stroke record the distance array it did not touch as
+//! well as the paint it did, and painting would cost twice the undo depth
+//! sculpting does. Every operation that rebuilds a body (turn, shift, warp,
+//! resample, duplicate, merge, split, the Move brush) carries its paint by
+//! hand instead, each with a test that fails without it.
 //!
-//! Sampling under a warp or a resample is nearest, as it is for slots.
-//! For a colour, interpolating would be better, and is owed.
+//! # Paint lives in the band, and only the band is ever read
+//!
+//! Paint is written only at a voxel the field puts in the narrow band and
+//! read only at mesh vertices, which sit in the cells the surface passes
+//! through; a brick of one value costs no heap, and absent means bare. So a
+//! solid body's interior bricks stay at no heap however often a stamp
+//! passes over them. Paint can be left behind outside the band, by a carve
+//! that removes the material under it or a Move that drags the material
+//! away, and that is tolerated rather than scrubbed: nothing reads it, and
+//! scrubbing at the end of a stroke would have to record every brick it
+//! touched or an undo of the carve would come back bare. The two places
+//! that copy paint from one body to another do consult the field, because
+//! there stale paint would be read: a merge admits incoming paint only
+//! where the incoming field is in band, and a split hands each half only
+//! the paint under its own band.
+//!
+//! Sampling under a warp or a resample is nearest. For a colour,
+//! interpolating would be better, and is owed.
 
 use contracts::{debug_ensures, debug_requires};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, brick_index};
-use crate::colour::gather_pad;
+use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, brick_index, gather_pad};
 use crate::mask::MaskField;
 use crate::orientation::AxisRotation;
 use crate::similarity::Similarity;
@@ -85,7 +87,14 @@ pub fn stored(rgba: Rgba) -> Rgba {
     if rgba[3] == 0 { BARE } else { rgba }
 }
 
-/// The paint of one brick. Mirrors [`crate::colour::ColourBrick`].
+/// A paint told apart from others by its number alone, opaque, for a test
+/// that needs a few and does not care which colours they are.
+#[cfg(test)]
+pub(crate) const fn tone(n: u8) -> Rgba {
+    [n.wrapping_mul(37), 255 - n, n.wrapping_mul(11), 255]
+}
+
+/// The paint of one brick: one colour for all of it, or one a voxel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaintBrick {
     Uniform(Rgba),
@@ -394,9 +403,9 @@ impl PaintField {
     /// are painted alike where the paint is even, and this changes nothing
     /// there; at a boundary it is a blend over a voxel.
     ///
-    /// By cell and not by the vertex's position, for the reason the slot is
-    /// read by cell: two bricks that share a seam vertex derive the same
-    /// cell from it, and so the same eight voxels and the same blend.
+    /// By cell and not by the vertex's position: two bricks that share a
+    /// seam vertex derive the same cell from it, and so the same eight
+    /// voxels and the same blend.
     ///
     /// The colour is the coverage-weighted mean of the corners' colours, in
     /// the stored sRGB, and the coverage the mean of their coverages: a cell
@@ -876,10 +885,9 @@ impl Volume {
     /// and the RESOLVED protection at it, and returns the paint it should
     /// hold. What it returns with no coverage is stored as [`BARE`].
     ///
-    /// [`Volume::edit_colour`]'s shape, for its reasons: only a voxel in the
-    /// narrow band is offered, a brick whose field is saturated throughout
-    /// is never opened, and the open stroke records each brick it changes
-    /// before it changes.
+    /// Only a voxel in the narrow band is offered, a brick whose field is
+    /// saturated throughout is never opened, and the open stroke records
+    /// each brick it changes before it changes.
     pub fn edit_paint(
         &mut self,
         lo: IVec3,
@@ -1158,7 +1166,6 @@ impl Volume {
 
     /// Take the paint of `source` that lies on THIS body's surface: what a
     /// half of a split keeps of the body it was split from.
-    /// [`Volume::adopt_paint`] for the slots, and the same rule.
     pub(crate) fn adopt_rgba(&mut self, source: &PaintField) {
         let mut paint = PaintField::default();
         let coords: Vec<BrickCoord> = self.brick_coords().collect();
@@ -1187,7 +1194,6 @@ impl Volume {
 
     /// Take `other`'s paint wherever `other` has surface: what a merge does
     /// with the paint of the body merged in.
-    /// [`Volume::union_colour_from`] for the slots, and the same rule.
     pub(crate) fn union_paint_from(&mut self, other: &Volume) {
         let parts = self.paint_parts();
         let recorder = parts.recorder;
@@ -1412,6 +1418,26 @@ mod tests {
         // The first brick from the centre reaches 54 voxels out at its far
         // corner, and the surface is at 80: it is solid throughout.
         assert!(volume.paint().brick(BrickCoord::new(0, 0, 0)).is_none(), "an interior brick");
+        // The probe outside sits in a DENSE brick of the field and out of
+        // band, where only the per-voxel predicate stands between the edit
+        // and it: the middle of the ball is a uniform tile the brick-level
+        // skip answers for, and probing it alone lets a predicate of `true`
+        // pass. And no tile of the field is opened for paint at all.
+        let outside = IVec3::new(88, 0, 0);
+        assert!(
+            matches!(volume.brick(BrickCoord::containing(outside)), Some(Brick::Dense(_))),
+            "the probe must sit in a dense brick of the field"
+        );
+        assert!(
+            !PaintField::paintable(volume.sample_voxel(outside)),
+            "the probe must be out of band"
+        );
+        for coord in volume.paint().bricks().keys() {
+            assert!(
+                matches!(volume.brick(*coord), Some(Brick::Dense(_))),
+                "paint opened a brick at {coord:?} where the field is a tile"
+            );
+        }
 
         volume.edit_paint(IVec3::splat(-90), IVec3::splat(90), |_, at, held, _| {
             if at.y > 0.0 { [77, 77, 77, 0] } else { held }
@@ -1518,8 +1544,7 @@ mod tests {
     }
 
     /// The edit is handed the protection as the user sees it, whichever way
-    /// the mask is read. `edit_colour_hands_over_the_resolved_protection`,
-    /// for the paint.
+    /// the mask is read.
     #[test]
     fn an_edit_is_handed_the_protection_as_it_is_resolved() {
         let mut volume = ball(24.0);
@@ -2021,9 +2046,9 @@ mod tests {
         assert!(judged > 150 && furthest > 1.4, "{judged} voxels judged, moved up to {furthest}");
     }
 
-    /// Paint goes with the material under a Move, as the slots do: the
-    /// cells the drag brought to the surface, which were not painted
-    /// before it, are painted after it.
+    /// Paint goes with the material under a Move: the cells the drag
+    /// brought to the surface, which were not painted before it, are
+    /// painted after it.
     #[test]
     fn paint_goes_with_the_material_under_a_move() {
         let brush = Brush { kind: BrushKind::Move, radius: 9.0, strength: 0.8, ..Brush::default() };
@@ -2151,5 +2176,68 @@ mod tests {
         // Reused for a body with no paint, it is all bare.
         ball(12.0).snapshot_paint(lo, hi, &mut region);
         assert_eq!(region.get(IVec3::new(12, 0, 0)), BARE);
+    }
+
+    /// The correction that must not be re-lost: the obvious predicate selects
+    /// every voxel in the volume, because every distance is clamped into the
+    /// band before it is ever stored. Held by the slot field's tests until
+    /// issue 190 took that field away.
+    #[test]
+    fn the_paint_predicate_excludes_the_saturated_interior() {
+        use crate::brick::{INSIDE, NARROW_BAND, OUTSIDE};
+        assert!(PaintField::paintable(0.0), "the surface itself must be paintable");
+        assert!(PaintField::paintable(NARROW_BAND - 0.5));
+        assert!(PaintField::paintable(-NARROW_BAND + 0.5));
+        // The two saturated values, which are what a solid interior and open
+        // space store, and which are most of a real dense import.
+        assert!(!PaintField::paintable(INSIDE), "a solid interior voxel was paintable");
+        assert!(!PaintField::paintable(OUTSIDE), "an empty exterior voxel was paintable");
+        // And the vacuous form really is vacuous, which is why it is not used.
+        assert!(INSIDE.abs() <= NARROW_BAND && OUTSIDE.abs() <= NARROW_BAND);
+    }
+
+    /// A tile is not opened into a dense brick by a write or an edit that
+    /// leaves it as it was, and a brick no voxel of which may be painted is
+    /// not made at all: each would be 128 KB for nothing. Held by the slot
+    /// field's tests until issue 190.
+    #[test]
+    fn a_tile_left_as_it_was_is_not_opened() {
+        let coord = BrickCoord::containing(IVec3::ZERO);
+        let (lo, hi) = (coord.origin(), coord.max_voxel());
+
+        let mut field = PaintField::default();
+        field.insert(coord, PaintBrick::Uniform(RED));
+        field.write(IVec3::new(1, 1, 1), RED);
+        assert_eq!(field.brick(coord), Some(&PaintBrick::Uniform(RED)), "a no-op write opened it");
+        let outcome = field.edit_brick(coord, lo, hi, true, &|_| true, &mut |_, _, held| held);
+        assert!(matches!(outcome, PaintChange::Unchanged));
+        assert_eq!(field.brick(coord), Some(&PaintBrick::Uniform(RED)), "a no-op edit opened it");
+        // A different paint does open it, and only then.
+        field.write(IVec3::new(1, 1, 1), BLUE);
+        assert_eq!(field.brick(coord).map(PaintBrick::is_collapsible), Some(None));
+
+        let mut refused = PaintField::default();
+        let outcome = refused.edit_brick(coord, lo, hi, true, &|_| false, &mut |_, _, _| RED);
+        assert!(matches!(outcome, PaintChange::Unchanged));
+        assert!(refused.is_empty(), "a brick no voxel of which was paintable got an entry");
+    }
+
+    /// The far face of a source brick at a refinement past 2x: the cells
+    /// that round back to source cell 63 run to 63.5 * ratio, and a pad of
+    /// one voxel stopped short of them. Held by the slot field's tests until
+    /// issue 190.
+    #[test]
+    fn a_fine_resample_keeps_the_paint_on_a_bricks_far_face() {
+        let mut field = PaintField::default();
+        field.write(IVec3::new(63, 0, 0), RED);
+        let fine = field.resampled(1.0, 0.104);
+        for x in 601..=610 {
+            let cell = IVec3::new(x, 0, 0);
+            let source = (cell.as_vec3() * 0.104).round().as_ivec3();
+            let expected = if source.x == 63 { RED } else { BARE };
+            assert_eq!(fine.at(cell), expected, "destination {x} reads from source {}", source.x);
+        }
+        assert_eq!(gather_pad(1.0 / 0.104), 5);
+        assert_eq!(gather_pad(1.0), 1, "no refinement still pads by the one voxel it always did");
     }
 }

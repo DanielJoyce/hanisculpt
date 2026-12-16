@@ -168,7 +168,7 @@ impl Hani {
         // document's worth of scattered dirty bricks onto a single thread. At
         // the sizes M2 targets the parallel path is the difference between a
         // remesh at 70 percent of its budget and one at under 10.
-        if self.show_cavity || !self.doc.paints().is_empty() {
+        if self.show_cavity {
             self.doc.mesh_dirty_with_cavity(&self.dirty, &mut self.mesh_buffers[..count]);
         } else {
             self.doc.mesh_dirty(&self.dirty, &mut self.mesh_buffers[..count]);
