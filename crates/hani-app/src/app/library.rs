@@ -245,7 +245,7 @@ impl Library {
         let Some(root) = &self.root else {
             return Ok(());
         };
-        write_replacing(&root.join(INDEX), self.index.text().as_bytes())
+        crate::files::write_replacing(&root.join(INDEX), self.index.text().as_bytes())
     }
 
     fn writable(&self) -> Result<(), String> {
@@ -551,21 +551,6 @@ fn is_litter(name: &str, owned: &std::collections::HashSet<Hash>) -> bool {
         Some(hash) => hash.hex() == hex && index::is_extension(extension) && !owned.contains(&hash),
         None => false,
     }
-}
-
-/// Write `bytes` to `path` by way of a file beside it, so that what is
-/// there is always the old file or the new one.
-fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)
-            .map_err(|why| format!("{}: {why}", directory.display()))?;
-    }
-    let part = path.with_extension(format!("{}.part", std::process::id()));
-    let written = std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, path));
-    written.map_err(|why| {
-        let _ = std::fs::remove_file(&part);
-        format!("{}: {why}", path.display())
-    })
 }
 
 /// The application's library: held for the session until

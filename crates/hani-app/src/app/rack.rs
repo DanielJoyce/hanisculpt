@@ -21,15 +21,25 @@
 //! the kind and leaves the line out. Which rack is in hand is a setting,
 //! `rack.conf`.
 //!
+//! A change writes what it changed and nothing else (issue 423): the rack
+//! changed to its own file, through a file beside it
+//! (`files::write_replacing`); a rack renamed to its new file before its
+//! old one is taken away; a rack deleted takes its own file and no other.
+//! A rack file that does not read is left as it is and said once, and a
+//! file another window puts in the folder is never touched. Two names that
+//! come to one file name, `a/b` and `a_b`, or `Inks` and `inks` on macOS
+//! and Windows, are two files, the second with a number after it.
+//!
 //! A rack kept before the index knew varnishes holds an index varnish as
 //! the paint, primer or wash the index filed it as, white or grey. A paint
 //! with a brand came from the index as it was, since the designer keeps a
 //! paint it saves with no brand: so one whose brand, name and colour are a
 //! varnish of the index now is read as that varnish. The file is not
-//! written on reading; it is written as a varnish the next time the racks
-//! are kept. A paint of the user's own named a varnish stays the paint it
+//! written on reading; it is written as a varnish the next time that rack
+//! is changed. A paint of the user's own named a varnish stays the paint it
 //! was made as.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use iced::widget::{button, column, container, image, pick_list, row, text, text_input};
@@ -148,6 +158,10 @@ impl RackPaint {
 pub(crate) struct Rack {
     pub name: String,
     pub paints: Vec<RackPaint>,
+    /// The file in the racks' folder this session read it from or wrote it
+    /// to; `None` for one not written yet. The one file written for it,
+    /// and the one taken away with it (issue 423).
+    pub file: Option<String>,
 }
 
 impl Rack {
@@ -249,7 +263,7 @@ impl Rack {
                 RackPaint::of(at)
             })
             .collect();
-        Rack { name: "Starter".to_string(), paints }
+        Rack { name: "Starter".to_string(), paints, file: None }
     }
 }
 
@@ -263,32 +277,53 @@ pub(crate) struct RackState {
     /// Whether the index search is open.
     pub searching: bool,
     pub query: String,
+    /// What is typed in the rack in hand's name field that is not its name:
+    /// a blank, or the name of another rack. `None` while the field shows
+    /// the rack's name.
+    typed: Option<String>,
     pub by: SearchBy,
     pub kind: Option<Kind>,
     pub brand: Option<&'static str>,
+    /// The folder the rack files are in. `None` where there is none, as in
+    /// a browser: nothing is kept.
+    folder: Option<PathBuf>,
+    /// The setting of which rack is in hand, [`IN_HAND`].
+    in_hand_file: Option<PathBuf>,
 }
 
 impl Default for RackState {
+    /// The starter alone, kept nowhere. [`RackState::kept`] reads the
+    /// racks of a folder.
     fn default() -> Self {
-        let racks =
-            if cfg!(test) { Vec::new() } else { directory().map(load_all).unwrap_or_default() };
-        let mut state = Self::with(racks);
-        if !cfg!(test) {
-            let wanted = crate::paths::config_file(IN_HAND)
-                .and_then(|path| std::fs::read_to_string(path).ok())
-                .and_then(|text| {
-                    crate::paths::entries(&text)
-                        .find(|(key, _)| *key == "in_hand")
-                        .map(|(_, value)| value.to_string())
-                });
-            if let Some(at) =
-                wanted.and_then(|name| state.racks.iter().position(|rack| rack.name == name))
-            {
-                state.in_hand = at;
-            }
-        }
-        state
+        Self::with(Vec::new())
     }
+}
+
+/// What reading the racks' folder found.
+#[derive(Debug, Default)]
+struct Read {
+    racks: Vec<Rack>,
+    /// The rack files that did not read as a rack, by name: left as they
+    /// are, never written and never taken away.
+    unread: Vec<String>,
+}
+
+/// What a change to the racks writes: what it changed, and nothing else
+/// (issue 423).
+#[derive(Debug, Clone, PartialEq)]
+enum Keep {
+    Nothing,
+    /// Which rack is in hand.
+    InHand,
+    /// The rack in hand's file.
+    Rack,
+    /// The rack in hand's file, and that it is in hand: a rack made.
+    Made,
+    /// The rack in hand, renamed: its new file, then its old one taken
+    /// away, and that it is in hand.
+    Renamed,
+    /// A rack deleted, by its file, and which rack is in hand after it.
+    Deleted(Option<String>),
 }
 
 impl RackState {
@@ -303,10 +338,49 @@ impl RackState {
             chosen: None,
             searching: false,
             query: String::new(),
+            typed: None,
             by: SearchBy::Name,
             kind: None,
             brand: None,
+            folder: None,
+            in_hand_file: None,
         }
+    }
+
+    /// The racks kept in `places`, and the one in hand as its setting
+    /// says; with a status line when a rack file there did not read.
+    pub(crate) fn kept(places: &crate::paths::Places) -> (Self, Option<String>) {
+        let folder = places.data_file(DIRECTORY);
+        let read = folder.as_deref().map(read_folder).unwrap_or_default();
+        let mut state = Self::with(read.racks);
+        state.folder = folder;
+        state.in_hand_file = places.config_file(IN_HAND);
+        let wanted = state
+            .in_hand_file
+            .as_ref()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|text| {
+                crate::paths::entries(&text)
+                    .find(|(key, _)| *key == "in_hand")
+                    .map(|(_, value)| value.to_string())
+            });
+        if let Some(at) =
+            wanted.and_then(|name| state.racks.iter().position(|rack| rack.name == name))
+        {
+            state.in_hand = at;
+        }
+        let said = match read.unread.as_slice() {
+            [] => None,
+            [one] => Some(format!("the rack file {one} could not be read")),
+            many => Some(format!("{} rack files could not be read", many.len())),
+        };
+        (state, said)
+    }
+
+    /// What the name field shows: what was typed, until it is a name the
+    /// rack can have, and the rack's name after.
+    pub(crate) fn name_field(&self) -> &str {
+        self.typed.as_deref().unwrap_or(&self.rack().name)
     }
 
     pub(crate) fn rack(&self) -> &Rack {
@@ -319,8 +393,8 @@ impl RackState {
     }
 
     /// Put a paint on the rack in hand, in place of the one at `instead`
-    /// or at the end, and keep the racks. Where it went, and whether the
-    /// racks were kept.
+    /// or at the end, and keep the rack. Where it went, and whether the
+    /// rack was kept.
     pub(super) fn keep_paint(
         &mut self,
         instead: Option<usize>,
@@ -338,87 +412,190 @@ impl RackState {
             }
         };
         self.chosen = Some(at);
-        (at, self.save())
+        (at, self.keep(Keep::Rack))
     }
 
-    /// A name no rack has, from `wanted`.
+    /// The files in the folder now, their names in lower case: what
+    /// another window, or the user's own hand, has put there since this
+    /// one read it is taken. In lower case because the file systems of
+    /// macOS and Windows take `Inks.rack` and `inks.rack` for one file.
+    fn on_disk(&self) -> HashSet<String> {
+        let Some(entries) = self.folder.as_ref().and_then(|folder| std::fs::read_dir(folder).ok())
+        else {
+            return HashSet::new();
+        };
+        entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .map(|name| name.to_lowercase())
+            .collect()
+    }
+
+    /// A name no rack has, and whose file is not in the folder, from
+    /// `wanted`.
     fn free_name(&self, wanted: &str) -> String {
-        let taken = |name: &str| self.racks.iter().any(|rack| rack.name == name);
+        let disk = self.on_disk();
+        let taken = |name: &str| {
+            self.racks.iter().any(|rack| rack.name == name)
+                || disk.contains(&format!("{}.rack", stem(name)).to_lowercase())
+        };
         if !taken(wanted) {
             return wanted.to_string();
         }
         (2..).map(|n| format!("{wanted} {n}")).find(|name| !taken(name)).expect("a free name")
     }
 
-    /// Keep every rack, and which is in hand. Not from a test, which must
-    /// not write the user's files.
-    fn save(&self) -> Result<(), String> {
-        if cfg!(test) {
-            return Ok(());
+    /// The file a rack called `name` is written to: its name as a file
+    /// name, or with a number after it where that file is another rack's
+    /// or is in the folder already, so that two names that come to one
+    /// file name ("a/b" and "a_b") are two files. `own`, the file the rack
+    /// has now, is its own to keep.
+    fn free_file(&self, name: &str, own: Option<&str>) -> String {
+        let disk = self.on_disk();
+        let others: HashSet<String> = self
+            .racks
+            .iter()
+            .filter_map(|rack| rack.file.as_deref())
+            .filter(|file| Some(*file) != own)
+            .map(str::to_lowercase)
+            .collect();
+        let stem = stem(name);
+        (1..)
+            .map(|n| if n == 1 { format!("{stem}.rack") } else { format!("{stem} {n}.rack") })
+            .find_map(|file| {
+                let lower = file.to_lowercase();
+                match own {
+                    Some(own) if own.to_lowercase() == lower => Some(own.to_string()),
+                    _ if disk.contains(&lower) || others.contains(&lower) => None,
+                    _ => Some(file),
+                }
+            })
+            .expect("a free file name")
+    }
+
+    /// Write what a change changed.
+    fn keep(&mut self, keep: Keep) -> Result<(), String> {
+        let at = self.in_hand.min(self.racks.len() - 1);
+        match keep {
+            Keep::Nothing => Ok(()),
+            Keep::InHand => self.write_in_hand(),
+            Keep::Rack => self.write(at),
+            Keep::Made => self.write(at).and_then(|()| self.write_in_hand()),
+            Keep::Renamed => self.write_renamed(at).and_then(|()| self.write_in_hand()),
+            Keep::Deleted(file) => {
+                let folder = self.folder.clone().ok_or("no data directory")?;
+                if let Some(file) = file {
+                    take_away(&folder, &file)?;
+                }
+                // The empty rack that takes the last one's place.
+                if self.racks[at].file.is_none() {
+                    self.write(at)?;
+                }
+                self.write_in_hand()
+            }
         }
-        let directory = directory().ok_or("no data directory")?;
-        save_all(&directory, &self.racks)?;
-        let path = crate::paths::config_file(IN_HAND).ok_or("no settings directory")?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
+    }
+
+    /// Write the rack at `at` to its file, or to a file of its own if it
+    /// has none yet.
+    fn write(&mut self, at: usize) -> Result<(), String> {
+        let folder = self.folder.clone().ok_or("no data directory")?;
+        // A file with no name in it does not read back as a rack.
+        if self.racks[at].name.trim().is_empty() {
+            return Err("the rack has no name".to_string());
         }
-        std::fs::write(path, format!("in_hand = {}\n", self.rack().name))
-            .map_err(|why| why.to_string())
+        let file = match &self.racks[at].file {
+            Some(file) => file.clone(),
+            None => self.free_file(&self.racks[at].name, None),
+        };
+        crate::files::write_replacing(&folder.join(&file), self.racks[at].to_text().as_bytes())?;
+        self.racks[at].file = Some(file);
+        Ok(())
+    }
+
+    /// Write the rack at `at`, renamed, to the file its new name gives, and
+    /// only then take its old file away: an interruption between the two
+    /// leaves both, whole.
+    fn write_renamed(&mut self, at: usize) -> Result<(), String> {
+        let folder = self.folder.clone().ok_or("no data directory")?;
+        let old = self.racks[at].file.clone();
+        let file = self.free_file(&self.racks[at].name, old.as_deref());
+        crate::files::write_replacing(&folder.join(&file), self.racks[at].to_text().as_bytes())?;
+        self.racks[at].file = Some(file.clone());
+        match old {
+            Some(old) if old != file => take_away(&folder, &old),
+            _ => Ok(()),
+        }
+    }
+
+    /// Keep which rack is in hand.
+    fn write_in_hand(&self) -> Result<(), String> {
+        let path = self.in_hand_file.as_ref().ok_or("no settings directory")?;
+        crate::files::write_replacing(path, format!("in_hand = {}\n", self.rack().name).as_bytes())
     }
 }
 
-fn directory() -> Option<PathBuf> {
-    crate::paths::data_file(DIRECTORY)
-}
-
-/// A file name for a rack: its name with what a file system will not
-/// take turned to `_`.
-fn file_name(name: &str) -> String {
+/// A rack's name as a file name's stem: what a file system will not take
+/// turned to `_`.
+fn stem(name: &str) -> String {
     let stem: String = name
         .chars()
         .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' })
         .collect();
-    format!("{}.rack", stem.trim())
+    stem.trim().to_string()
 }
 
-/// Every rack in `directory`, sorted by name.
-fn load_all(directory: PathBuf) -> Vec<Rack> {
+/// Whether a file of the racks' folder, by its name, is a rack file. One
+/// half written (`files::write_replacing`) is not.
+fn is_rack_file(name: &str) -> bool {
+    name.ends_with(".rack") && !name.starts_with('.')
+}
+
+/// Every rack in `directory`, sorted by name, each with its file; and the
+/// rack files that are not a rack. A name two files give is the second's
+/// under a free name, as it is shown, with its own file still.
+fn read_folder(directory: &Path) -> Read {
+    let mut read = Read::default();
     let Ok(entries) = std::fs::read_dir(directory) else {
-        return Vec::new();
+        return read;
     };
-    let mut racks: Vec<Rack> = entries
+    let mut files: Vec<String> = entries
         .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "rack"))
-        .filter_map(|path| std::fs::read_to_string(path).ok())
-        .filter_map(|text| Rack::from_text(&text))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| is_rack_file(name))
         .collect();
-    racks.sort_by_key(|rack| rack.name.to_lowercase());
-    racks.dedup_by(|a, b| a.name == b.name);
-    racks
-}
-
-/// Write every rack into `directory`, and take away the rack files that
-/// are not one of them: a rack renamed or deleted.
-fn save_all(directory: &Path, racks: &[Rack]) -> Result<(), String> {
-    std::fs::create_dir_all(directory).map_err(|why| why.to_string())?;
-    let kept: Vec<String> = racks.iter().map(|rack| file_name(&rack.name)).collect();
-    for (rack, name) in racks.iter().zip(&kept) {
-        std::fs::write(directory.join(name), rack.to_text()).map_err(|why| why.to_string())?;
-    }
-    if let Ok(entries) = std::fs::read_dir(directory) {
-        for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
-            let stale = path.extension().is_some_and(|extension| extension == "rack")
-                && path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| !kept.iter().any(|kept| kept == name));
-            if stale {
-                let _ = std::fs::remove_file(path);
-            }
+    files.sort();
+    for file in files {
+        let text = std::fs::read_to_string(directory.join(&file)).ok();
+        match text.as_deref().and_then(Rack::from_text) {
+            Some(rack) => read.racks.push(Rack { file: Some(file), ..rack }),
+            None => read.unread.push(file),
         }
     }
-    Ok(())
+    // Of two of one name, the one whose file its name gives keeps it.
+    read.racks.sort_by_key(|rack| {
+        let own = rack.file.as_deref() == Some(format!("{}.rack", stem(&rack.name)).as_str());
+        (rack.name.to_lowercase(), !own)
+    });
+    for at in 1..read.racks.len() {
+        let name = read.racks[at].name.clone();
+        if read.racks[..at].iter().any(|rack| rack.name == name) {
+            let free = (2..)
+                .map(|n| format!("{name} {n}"))
+                .find(|free| read.racks.iter().all(|rack| &rack.name != free))
+                .expect("a free name");
+            read.racks[at].name = free;
+        }
+    }
+    read
+}
+
+/// Take a file of the racks' folder away. One gone already is gone.
+fn take_away(folder: &Path, file: &str) -> Result<(), String> {
+    match std::fs::remove_file(folder.join(file)) {
+        Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(format!("{file}: {why}")),
+        _ => Ok(()),
+    }
 }
 
 /// A rack in the list to swap from: its place and its name.
@@ -461,50 +638,70 @@ fn swatch(rgb: [u8; 3]) -> iced::Color {
 impl Hani {
     pub(super) fn rack_changed(&mut self, message: RackMessage) {
         let state = &mut self.painting.rack;
-        let mut keep = true;
-        match message {
+        let keep = match message {
             RackMessage::Chosen(at) => {
-                if at < state.racks.len() {
-                    state.in_hand = at;
-                    state.chosen = None;
+                if at >= state.racks.len() {
+                    return;
                 }
+                state.in_hand = at;
+                state.chosen = None;
+                state.typed = None;
+                Keep::InHand
             }
             RackMessage::New => {
                 let name = state.free_name("Rack");
-                state.racks.push(Rack { name: name.clone(), paints: Vec::new() });
+                state.racks.push(Rack { name: name.clone(), paints: Vec::new(), file: None });
                 state.in_hand = state.racks.len() - 1;
                 state.chosen = None;
                 state.searching = true;
+                state.typed = None;
                 self.status = format!("made the rack {name}");
+                Keep::Made
             }
             RackMessage::Duplicated => {
                 let mut copy = state.rack().clone();
                 copy.name = state.free_name(&format!("{} copy", copy.name));
+                copy.file = None;
                 state.racks.push(copy);
                 state.in_hand = state.racks.len() - 1;
+                state.typed = None;
+                Keep::Made
             }
             RackMessage::Deleted => {
-                let gone = state.rack().name.clone();
-                state.racks.remove(state.in_hand.min(state.racks.len() - 1));
+                let gone = state.racks.remove(state.in_hand.min(state.racks.len() - 1));
                 if state.racks.is_empty() {
-                    state.racks.push(Rack { name: "Rack".to_string(), paints: Vec::new() });
+                    state.racks.push(Rack {
+                        name: "Rack".to_string(),
+                        paints: Vec::new(),
+                        file: None,
+                    });
                 }
                 state.in_hand = state.in_hand.min(state.racks.len() - 1);
                 state.chosen = None;
-                self.status = format!("deleted the rack {gone}");
+                state.typed = None;
+                self.status = format!("deleted the rack {}", gone.name);
+                Keep::Deleted(gone.file)
             }
             RackMessage::Renamed(name) => {
-                // Not to a name another rack has: two racks would be one
-                // file.
+                // The rack takes what is typed once it is a name, and not
+                // one another rack has; until then the field shows it and
+                // the rack is as it was, in memory as on disk.
                 let taken = state
                     .racks
                     .iter()
                     .enumerate()
                     .any(|(at, rack)| at != state.in_hand && rack.name == name);
-                if taken || name.trim().is_empty() {
-                    keep = false;
+                if taken {
+                    self.status = format!("another rack is called {name}");
                 }
-                state.rack_mut().name = name;
+                if taken || name.trim().is_empty() {
+                    state.typed = Some(name);
+                    Keep::Nothing
+                } else {
+                    state.typed = None;
+                    state.rack_mut().name = name;
+                    Keep::Renamed
+                }
             }
             RackMessage::Picked(at) => {
                 let Some(paint) = state.rack().paints.get(at).cloned() else {
@@ -512,55 +709,61 @@ impl Hani {
                 };
                 state.chosen = Some(at);
                 self.take_up_paint(&paint);
-                keep = false;
+                Keep::Nothing
             }
             RackMessage::Raised(at) => {
                 let paints = &mut state.rack_mut().paints;
-                if at > 0 && at < paints.len() {
-                    paints.swap(at, at - 1);
-                    state.chosen = Some(at - 1);
+                if at == 0 || at >= paints.len() {
+                    return;
                 }
+                paints.swap(at, at - 1);
+                state.chosen = Some(at - 1);
+                Keep::Rack
             }
             RackMessage::Lowered(at) => {
                 let paints = &mut state.rack_mut().paints;
-                if at + 1 < paints.len() {
-                    paints.swap(at, at + 1);
-                    state.chosen = Some(at + 1);
+                if at + 1 >= paints.len() {
+                    return;
                 }
+                paints.swap(at, at + 1);
+                state.chosen = Some(at + 1);
+                Keep::Rack
             }
             RackMessage::Removed(at) => {
                 let paints = &mut state.rack_mut().paints;
-                if at < paints.len() {
-                    let gone = paints.remove(at);
-                    state.chosen = None;
-                    self.status = format!("took {} off the rack", gone.name);
+                if at >= paints.len() {
+                    return;
                 }
+                let gone = paints.remove(at);
+                state.chosen = None;
+                self.status = format!("took {} off the rack", gone.name);
+                Keep::Rack
             }
             RackMessage::Searching => {
                 state.searching = !state.searching;
-                keep = false;
+                Keep::Nothing
             }
             RackMessage::Query(query) => {
                 state.query = query;
-                keep = false;
+                Keep::Nothing
             }
             RackMessage::By(by) => {
                 state.by = by;
-                keep = false;
+                Keep::Nothing
             }
             RackMessage::KindFilter(kind) => {
                 state.kind = kind;
-                keep = false;
+                Keep::Nothing
             }
             RackMessage::BrandFilter(brand) => {
                 state.brand = brand;
-                keep = false;
+                Keep::Nothing
             }
             RackMessage::Tried(at) => {
                 let Some(paint) = RackPaint::of(at) else { return };
                 state.chosen = None;
                 self.take_up_paint(&paint);
-                keep = false;
+                Keep::Nothing
             }
             RackMessage::Added(at) => {
                 let Some(paint) = RackPaint::of(at) else { return };
@@ -571,9 +774,10 @@ impl Hani {
                 }
                 self.status = format!("put {} on the rack", paint.name);
                 rack.paints.push(paint);
+                Keep::Rack
             }
-        }
-        if keep && let Err(why) = self.painting.rack.save() {
+        };
+        if let Err(why) = self.painting.rack.keep(keep) {
             self.status = format!("the racks were not saved: {why}");
         }
     }
@@ -749,7 +953,7 @@ impl Hani {
         ]
         .spacing(theme::S1)
         .align_y(Alignment::Center);
-        let name = text_input("Rack name", &state.rack().name)
+        let name = text_input("Rack name", state.name_field())
             .on_input(|name| Message::Rack(RackMessage::Renamed(name)))
             .size(theme::LABEL_SIZE)
             .padding(theme::PAD_FIELD);
@@ -933,6 +1137,9 @@ impl Hani {
 }
 
 #[cfg(test)]
+mod file_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
@@ -1001,6 +1208,7 @@ mod tests {
                         },
                     })
                     .collect(),
+                file: None,
             };
             prop_assume!(!rack.name.is_empty());
             prop_assert_eq!(Rack::from_text(&rack.to_text()), Some(rack));
@@ -1022,29 +1230,6 @@ mod tests {
         assert_eq!(rack.paints[1].name, "Mirror");
         assert!(rack.to_text().contains("\tMirror\tchrome\n"));
         assert!(!rack.to_text().contains("\tRed\tchrome"));
-    }
-
-    /// Racks kept in a directory come back, a renamed one is one file and
-    /// not two, and a deleted one is gone.
-    #[test]
-    fn racks_are_kept_as_files() {
-        let directory = std::env::temp_dir().join(format!("hani-racks-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        let mut racks =
-            vec![Rack::starter(), Rack { name: "Skin tones".to_string(), paints: vec![] }];
-        save_all(&directory, &racks).expect("written");
-        assert_eq!(load_all(directory.clone()).len(), 2);
-        racks[1].name = "Skin".to_string();
-        save_all(&directory, &racks).expect("written");
-        let back = load_all(directory.clone());
-        assert_eq!(
-            back.iter().map(|rack| rack.name.as_str()).collect::<Vec<_>>(),
-            ["Skin", "Starter"]
-        );
-        racks.remove(0);
-        save_all(&directory, &racks).expect("written");
-        assert_eq!(load_all(directory.clone()).len(), 1);
-        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// A paint chosen from the rack is the colour in hand, on its key too;

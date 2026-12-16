@@ -791,7 +791,11 @@ mod through_the_application {
         }));
         update(
             &mut app,
-            Message::Decal(DecalMessage::TakenIn(Some(Ok(("Photo".to_string(), picture.clone()))))),
+            Message::Decal(DecalMessage::TakenIn(Some(Ok(crate::message::TakenPicture {
+                name: "Photo".to_string(),
+                picture: picture.clone(),
+                kept: Ok(()),
+            })))),
         );
         assert!(app.painting.decal.held().slots.is_none(), "a photograph was slotted");
         assert!(app.decal_swatches().is_none(), "a photograph shows swatches");
