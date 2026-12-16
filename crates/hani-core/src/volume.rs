@@ -779,6 +779,20 @@ impl Volume {
         &self.mask
     }
 
+    /// The mask to write bare, recording nothing and marking nothing for the
+    /// remesh: **for a test's fixture only.**
+    ///
+    /// A body's mask is changed through a door that records the bricks it
+    /// overwrites and marks them for the remesh: [`Volume::edit_mask`], the
+    /// recorder of `volume/mask_region.rs`, [`Volume::replace_mask`],
+    /// [`Volume::flip_mask_polarity`], and a merge's
+    /// `Volume::union_mask_from`. A bare write is a change undo cannot put
+    /// back, which is what a Move did (issue 424). So this exists only where
+    /// tests are built: the crate's own, and another crate's through the
+    /// `test-support` feature. A bare write in code that ships fails the
+    /// build of the application and of the browser, which do not turn that
+    /// feature on.
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn mask_mut(&mut self) -> &mut MaskField {
         &mut self.mask
@@ -3206,6 +3220,33 @@ impl Volume {
         }
         self.mask = mask;
         self.mark_dirty_voxel_range(lo, hi);
+    }
+
+    /// Take the greater protection of this body's mask and `other`, through
+    /// the recorder: a merge's mask half, [`MaskField::union_max_from`].
+    ///
+    /// A door of its own beside [`Volume::edit_mask`] because the union is
+    /// whole bricks against another field, not a closure over a box, and
+    /// does in one comparison what a box walk would do a voxel at a time.
+    /// Each brick it changes is recorded on first touch and marked for the
+    /// remesh, so undoing a merge puts the target's mask back (issue 424).
+    pub(crate) fn union_mask_from(
+        &mut self,
+        other: &MaskField,
+        also: impl Iterator<Item = BrickCoord>,
+    ) {
+        let mut mask = std::mem::take(&mut self.mask);
+        let mut changed = Vec::new();
+        mask.union_max_from(other, also, |coord, prior| {
+            if let Some(recorder) = self.mask_recorder.as_mut() {
+                recorder.entry(coord).or_insert(prior);
+            }
+            changed.push(coord);
+        });
+        self.mask = mask;
+        for coord in changed {
+            self.mark_dirty_voxel_range(coord.origin(), coord.max_voxel());
+        }
     }
 
     /// Copy the resolved protection over a box into a region, as `0..=255`

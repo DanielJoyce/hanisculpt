@@ -53,6 +53,28 @@ pub(super) fn same_field(one: &Hani, other: &Hani) -> bool {
     hani_core::testing::same_field(one.doc.active_volume(), other.doc.active_volume())
 }
 
+/// Every byte of the mask over every brick of the body, in order: what two
+/// masks are compared by, bit for bit. Resolved, so a test that changes
+/// the polarity compares that besides. Moved here from
+/// `sketch_mask_tests.rs` for the Move's (issue 424).
+pub(super) fn mask_bytes(app: &Hani) -> Vec<u8> {
+    let volume = app.doc.active_volume();
+    let mut coords: Vec<hani_core::BrickCoord> = volume.brick_coords().collect();
+    coords.sort_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
+    let dim = hani_core::BRICK_DIM as i32;
+    let mask = volume.mask();
+    coords
+        .into_iter()
+        .flat_map(|coord| {
+            let origin = coord.origin();
+            (0..dim).flat_map(move |z| {
+                (0..dim).flat_map(move |y| (0..dim).map(move |x| origin + glam::IVec3::new(x, y, z)))
+            })
+        })
+        .map(|cell| mask.at(cell))
+        .collect()
+}
+
 pub(super) fn press(app: &mut Hani, at: Vector) {
     app.on_pointer(PointerEvent::Pressed { button: PointerButton::Left, position: at, size: SIZE });
 }
