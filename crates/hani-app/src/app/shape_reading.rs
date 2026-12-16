@@ -77,7 +77,8 @@ pub(super) fn lets_stamps_wait(message: &Message) -> bool {
 }
 
 /// Whether `message` reads the colours a film is put together into, so
-/// that the films must be finished first: an export bakes them.
+/// that the films must be finished first: an export bakes them, and so
+/// does the 3MF handed to a slicer.
 pub(super) fn reads_the_films(message: &Message) -> bool {
     message.class().reads_the_films
 }

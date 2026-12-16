@@ -23,12 +23,14 @@
 //! # Nothing that is for keeping happens here
 //!
 //! Saving, exporting, opening, importing, a new sculpt and closing the
-//! window are about the document, and with a test piece standing where
-//! the document was they would save the test piece under the document's
-//! name or ask whether to discard work that is not the work. Each of them
-//! first leaves the workbench ([`leaves_the_bench`]) and then does what it
-//! does. The crash net is not written while the workbench is up, for the
-//! same reason.
+//! window, from the File menu or from the browser's shelf, recovering the
+//! crash net and installing an update are about the document, and with a
+//! test piece standing where the document was they would save the test
+//! piece under the document's name or ask whether to discard work that is
+//! not the work. Each of them first leaves the workbench
+//! ([`leaves_the_bench`], answered for every message in
+//! `app/message_class.rs`) and then does what it does. The crash net is
+//! not written while the workbench is up, for the same reason.
 
 use glam::Vec3;
 use hani_core::{Document, History, Volume};
@@ -277,7 +279,8 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::message::{PointerButton, PointerEvent, StudioMessage};
+    use crate::app::PendingAction;
+    use crate::message::{PointerButton, PointerEvent, ShelfMessage, StudioMessage};
 
     const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
 
@@ -482,5 +485,63 @@ mod tests {
         );
         assert_eq!(fields(&app), before);
         assert!(app.unsaved, "the document's unsaved work was forgotten");
+    }
+
+    /// Saving from the shelf is keeping the document, as Save is: on the
+    /// workbench it leaves the bench first, so what is saved is the model
+    /// and not the piece, and the model's work is what is marked saved.
+    #[test]
+    fn saving_from_the_shelf_saves_the_model_and_not_the_piece() {
+        let mut app = at_work();
+        let before = fields(&app);
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        stroke(&mut app);
+        update(&mut app, Message::Shelf(ShelfMessage::NameTyped("kept".to_string())));
+        assert!(app.on_the_bench(), "typing a name left the workbench");
+        update(&mut app, Message::Shelf(ShelfMessage::SaveHere));
+        assert!(!app.on_the_bench(), "the shelf saved with the test piece in the model's place");
+        assert_eq!(fields(&app), before, "what was saved is not the model");
+        assert!(!app.unsaved, "the model's work is still marked unsaved after the save");
+        assert_eq!(app.status, "saving kept…");
+    }
+
+    /// The shelf's card offers to save under the sculpt's own name, which
+    /// is the model's, and not a fresh one made up for the piece.
+    #[test]
+    fn the_shelf_opened_on_the_workbench_offers_the_models_name() {
+        let mut app = at_work();
+        app.project_path = Some(std::path::PathBuf::from("figure.hani"));
+        update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+        update(&mut app, Message::Shelf(ShelfMessage::Opened));
+        assert!(!app.on_the_bench(), "the shelf was opened over the test piece");
+        assert_eq!(app.shelf.name, "figure");
+    }
+
+    /// What replaces the document, or closes the window over it, asks
+    /// about the model's work, and not about the piece's: from the bench
+    /// each leaves it first, and the model has work to lose.
+    #[test]
+    fn what_would_lose_the_model_asks_about_the_model() {
+        let window = iced::window::Id::unique();
+        for (message, asked) in [
+            (Message::RecoverAutosave, PendingAction::RecoverAutosave),
+            (Message::UpdateInstallRequested(window), PendingAction::Restart(window)),
+            (
+                Message::Shelf(ShelfMessage::Open("kept".to_string())),
+                PendingAction::OpenStored("kept".to_string()),
+            ),
+        ] {
+            let mut app = at_work();
+            // Something to install, from an offer that has gone: were it
+            // carried out, it would refuse, and restart nothing.
+            app.downloaded_update = Some(std::path::PathBuf::from("does-not-matter"));
+            app.offer = None;
+            update(&mut app, Message::Workbench(WorkbenchMessage::Opened(Piece::Ball)));
+            assert!(!app.unsaved, "the piece began with work of its own");
+            update(&mut app, message.clone());
+            assert!(!app.on_the_bench(), "{message:?} was carried out over the test piece");
+            assert!(app.unsaved, "{message:?} forgot the model's unsaved work");
+            assert_eq!(app.confirm, Some(asked), "{message:?} did not ask about the model's work");
+        }
     }
 }

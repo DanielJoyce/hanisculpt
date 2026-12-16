@@ -501,7 +501,10 @@ fn what_lets_stamps_wait() {
 #[test]
 fn what_reads_the_films() {
     pin("reads_the_films", shape_reading::reads_the_films, |message| {
-        matches!(message, Message::ExportRequested(_) | Message::ExportChosen(..))
+        matches!(
+            message,
+            Message::ExportRequested(_) | Message::ExportChosen(..) | Message::OpenInSlicer
+        )
     });
 }
 
@@ -529,6 +532,14 @@ fn what_leaves_the_bench() {
                 | Message::ImportLoaded(_)
                 | Message::WindowClose
                 | Message::CloseRequested(_)
+                | Message::RecoverAutosave
+                | Message::UpdateInstallRequested(_)
+                | Message::Shelf(
+                    ShelfMessage::Opened
+                        | ShelfMessage::SaveHere
+                        | ShelfMessage::ToComputer
+                        | ShelfMessage::Open(_)
+                )
         )
     });
 }

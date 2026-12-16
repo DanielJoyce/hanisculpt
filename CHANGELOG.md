@@ -23,6 +23,14 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: the browser's shelf saved the workbench's test piece
+
+In the browser, saving a sculpt from the shelf while the workbench was out
+saved the test piece under the sculpt's name, and marked the sculpt's own work
+saved; saving it to the computer did the same, and opening a kept sculpt did
+not ask about the sculpt's unsaved work. The shelf now puts the sculpt back on
+the view first, as Save does.
+
 ### Fixed: changing a rack deleted rack files it had not read
 
 Any change to a rack wrote every rack and then deleted every rack file it had

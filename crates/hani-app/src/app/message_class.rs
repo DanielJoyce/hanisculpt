@@ -278,9 +278,7 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
             },
-            // The welcome card's own buttons that open nothing: shutting
-            // it, and the sculpts a browser keeps (`app/shelf.rs`).
-            Message::WelcomeClosed | Message::Shelf(ShelfMessage::Opened) => Class {
+            Message::WelcomeClosed => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: true,
                 closes_the_file_menu: false,
@@ -293,15 +291,29 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
             },
+            // The sculpts a browser keeps (`app/shelf.rs`): offered by the
+            // welcome card, and about the document, whose name the card
+            // offers to save under.
+            Message::Shelf(ShelfMessage::Opened) => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: true,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: true,
+                may_add_rows: true,
+            },
             Message::NewSculpt
             | Message::OpenRequested
             | Message::ImportRequested
             | Message::OpenRecent(_) => OPENS_ANOTHER,
-            // The File menu's entries that the welcome card does not
-            // offer and that leave the workbench where it is.
-            Message::RecoverAutosave
-            | Message::PrinterChecked
-            | Message::Shelf(ShelfMessage::ToComputer) => Class {
+            // The File menu's entry that asks after the printer, and
+            // nothing of the document.
+            Message::PrinterChecked => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: true,
@@ -314,7 +326,12 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
             },
-            Message::SaveRequested | Message::SaveAsRequested | Message::OpenInSlicer => Class {
+            // The File menu's entries that keep the document or put
+            // another in its place.
+            Message::SaveRequested
+            | Message::SaveAsRequested
+            | Message::RecoverAutosave
+            | Message::Shelf(ShelfMessage::ToComputer) => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: true,
@@ -327,9 +344,9 @@ impl Message {
                 leaves_the_bench: true,
                 may_add_rows: true,
             },
-            // An export bakes the colours the films are put together
-            // into, so they are finished first.
-            Message::ExportRequested(_) => Class {
+            // An export, and the 3MF a slicer is handed, bake the colours
+            // the films are put together into, so they are finished first.
+            Message::ExportRequested(_) | Message::OpenInSlicer => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: true,
@@ -364,14 +381,15 @@ impl Message {
             | Message::ImportChosen(_)
             | Message::ImportLoaded(_)
             | Message::WindowClose
-            | Message::CloseRequested(_) => ABOUT_THE_DOCUMENT,
+            | Message::CloseRequested(_)
+            // Installing an update closes the window, as closing it does.
+            | Message::UpdateInstallRequested(_)
+            | Message::Shelf(ShelfMessage::SaveHere | ShelfMessage::Open(_)) => ABOUT_THE_DOCUMENT,
             Message::Shelf(
                 ShelfMessage::Closed
                 | ShelfMessage::Listed(_)
                 | ShelfMessage::NameTyped(_)
-                | ShelfMessage::SaveHere
                 | ShelfMessage::Saved { .. }
-                | ShelfMessage::Open(_)
                 | ShelfMessage::Download(_)
                 | ShelfMessage::Fetched { .. }
                 | ShelfMessage::Delete(_)
@@ -439,7 +457,6 @@ impl Message {
             | Message::UpdateDownloadRequested
             | Message::UpdateRevertRequested
             | Message::UpdateInstallPressed
-            | Message::UpdateInstallRequested(..)
             | Message::UpdateInstalled(..)
             | Message::UpdateDownloaded(..)
             | Message::UpdateCheckSet(..)
