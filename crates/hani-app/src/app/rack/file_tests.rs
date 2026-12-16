@@ -151,7 +151,7 @@ fn a_rename_onto_another_racks_name_leaves_the_rack_as_it_was() {
     assert_eq!(names(&app), ["Ink", "Inks"], "a refused name was taken");
     assert_eq!(app.painting.rack.name_field(), "Ink");
     rack(&mut app, RackMessage::Added(black()));
-    assert!(read("Inks.rack").is_some_and(|text| text.starts_with("name = Inks\n")));
+    assert!(read("Inks.rack").is_some_and(|text| text.contains("\nname = Inks\n")));
     assert_eq!(read("Ink.rack"), Some(empty("Ink")));
     let again = Hani::with_tablet(crate::tablet::Tablet::inert());
     assert_eq!(names(&again), ["Ink", "Inks"]);
