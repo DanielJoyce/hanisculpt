@@ -85,7 +85,7 @@ counts() {
 # Whether the suite that follows cargo's "Running tests/offscreen.rs" line in a
 # log passed at least one test.
 ran_offscreen() {
-    awk '/Running tests\/offscreen\.rs/ { following = 1 }
+    awk '/Running.* tests\/offscreen\.rs / { following = 1 }
          /^test result:/ { if (following && $4 > 0) ran = 1; following = 0 }
          END { exit !ran }' "$1"
 }

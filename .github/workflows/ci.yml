@@ -107,7 +107,9 @@ jobs:
       # tests passing say nothing of `tests/offscreen.rs`, which could be
       # gone, or have every test in it ignored, and leave this green. The
       # suite that follows cargo's "Running tests/offscreen.rs" line must have
-      # passed at least one test. `scripts/gate.sh` asks the same three things.
+      # passed at least one test. (Here cargo colours its "Running", so the
+      # line is matched with whatever lies between that word and the path.)
+      # `scripts/gate.sh` asks the same three things.
       - name: Test the renderer, and confirm the offscreen render tests really ran
         shell: bash
         run: |
@@ -121,7 +123,7 @@ jobs:
             echo "No test of the renderer ran."
             exit 1
           fi
-          if ! awk '/Running tests\/offscreen\.rs/ { following = 1 }
+          if ! awk '/Running.* tests\/offscreen\.rs / { following = 1 }
                     /^test result:/ { if (following && $4 > 0) ran = 1; following = 0 }
                     END { exit !ran }' "$log"; then
             echo "No test of tests/offscreen.rs ran."
