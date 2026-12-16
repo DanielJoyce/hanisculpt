@@ -27,57 +27,54 @@ pub mod brush;
 // How many worker threads this machine's work wants. See `calibrate.rs`.
 pub mod calibrate;
 pub mod cavity;
-pub mod clip;
 // Boolean groups. See `combine.rs`.
 pub mod combine;
+// Cutting a body: by a plane, a drawn cutter, a disc, into loose parts, into
+// two that fit. See `cut.rs`.
+pub mod cut;
 // A boolean result drawn in its rows' paint. See `result_paint.rs`.
-mod result_paint;
-// Symmetry local to the body. See `symmetry_frames.rs`.
 pub mod deform;
-pub mod export;
 pub mod extract;
 pub mod form;
-pub mod generate;
-pub mod import;
+mod result_paint;
+// The project file, the mesh readers and the mesh writers. See `io.rs`.
+pub mod io;
 pub mod mask;
-pub mod mask_stroke;
 pub mod merge;
 pub mod mesh;
 pub mod orientation;
 pub mod outline;
 pub mod overhang;
 pub mod paint;
-pub mod part;
-pub mod pattern;
 pub mod primitive;
-pub mod project;
 pub mod pyramid;
 pub mod raycast;
 mod reach;
 pub mod redistance;
-pub mod symmetry_frames;
 // Reference pictures and the floor, kept in the project file.
 pub mod reference;
 pub mod region;
 pub mod resample;
 pub mod revolve;
 pub mod rotate;
+pub mod shell;
 pub mod signals;
 pub mod similarity;
 pub mod solid;
-// Severing a piece off a body with a disc: the ring cut. See `sever.rs`.
-pub mod sever;
-pub mod shell;
-pub mod split;
-pub mod stroke;
 pub mod surface;
-pub mod sweep;
 #[cfg(test)]
 mod testing;
 pub mod transform;
 pub mod undo;
 pub mod volume;
-pub mod voxelise;
+
+// A module that moved into a group keeps its old path here, so that nothing
+// that names it had to change in the pull request that moved it. Issue 470
+// rewrites the paths and takes these out.
+pub use brush::{pattern, stroke, symmetry_frames};
+pub use cut::{clip, part, sever, split, sweep};
+pub use io::{export, import, project, voxelise};
+pub use mask::{generate, stroke as mask_stroke};
 
 pub use apron::ApronBuffer;
 pub use body::{

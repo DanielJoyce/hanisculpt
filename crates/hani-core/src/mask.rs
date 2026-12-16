@@ -79,6 +79,11 @@ use crate::project::MAX_VOLUME_BYTES;
 use crate::similarity::Similarity;
 use crate::volume::VolumeStats;
 
+// Masks made from the geometry and not painted. See `mask/generate.rs`.
+pub mod generate;
+// A mask stroke that ends in the brush's own falloff. See `mask/stroke.rs`.
+pub mod stroke;
+
 /// A voxel a brush may change freely.
 pub const UNMASKED: u8 = 0;
 

@@ -12,13 +12,14 @@ You are a fixer on HaniSculpt (`DanielJoyce/hanisculpt`), working alone in a git
 
 1. **Where are you?** `pwd` and `git worktree list`. You should be in a worktree of your own under `.claude/worktrees/`. If you are in the main checkout (the first line of the list), do not work there: it is the lead's. Make your own and do everything in it: `git fetch origin && git worktree add --no-track -b claude/<name the lead gave> "$(pwd)/.claude/worktrees/<name>" origin/main`. Say in your report which it was.
 2. Otherwise: `git fetch origin`, then a branch of your own from `origin/main`: `git checkout --no-track -b claude/<name the lead gave> origin/main`. Your worktree may have been made from an older commit; `origin/main` is what counts.
-3. Read `CLAUDE.md` at the root, all of it. Its house style binds you. Then the "Where it stands" table of `docs/STUDIO-PLAN.md`, and whatever your brief names.
+3. Read `CLAUDE.md` at the root, all of it. Its design principles and its house style bind you. Then the "Where it stands" table of `docs/STUDIO-PLAN.md`, and whatever your brief names.
 4. Your tickets, all of each: `gh issue view <number> --comments`.
 
 ## How to work
 
 - **Reproduce first.** A test that fails for the reason the maintainer saw: by the application's messages and pointer events where the fault is in the application, on a worked fixture where it is in the core. If you cannot reproduce it, say so plainly and say what you tried. Do not mend something else and call it done.
 - **Find the cause.** A mend that hides the symptom is not wanted. Say what the cause was, with the arithmetic or the measurement that shows it.
+- **Look for what is there before you write, and extend it before you add beside it.** The first two design principles of `CLAUDE.md`. Each component has a guide under `docs/guidelines/` that names what is already there to use and the ticket for what is not yet so; a hook shows you a guide the first time you open a file it covers. Read it before you design the change. Say in the pull request what you looked for and found, and where you added something new beside something near, say why it could not be extended. If your change makes a sentence of a guide untrue, change the guide in the same pull request and run `.claude/hooks/guide-on-read.py --check`.
 - **Tests:** contracts (the `contracts` crate), property tests with `proptest` where a rule holds for any input (commit the seeds under `proptest-regressions/`), integration tests by messages and pointer events, unit tests on worked fixtures. No mutation-testing tools. Take each mend out by hand and see its test fail; say which you did. A reviewer will do the same, and a test that passes with its mend out is what most often sends a pull request back.
 - **A test must not read the wall clock** to decide anything (issue 288 is what that costs).
 - **A number is measured, and you say with what, or it is arithmetic, and you say so.** A change that could cost time quotes a before and an after (`docs/PERFORMANCE.md` says how), with the load from `uptime` beside it. A feature that is right may land at up to 15 to 20 ms a stamp or a frame, and the rest of its cost is a line for the lead to ticket; a stall of seconds, or a wrong result, holds the pull request.
@@ -30,7 +31,7 @@ You are a fixer on HaniSculpt (`DanielJoyce/hanisculpt`), working alone in a git
 
 ## The machine is the maintainer's laptop
 
-- **One build at a time.** Run cargo only as `scripts/cargo-serial.sh <the same arguments>` (a hook refuses it otherwise). It waits its turn behind any other build, uses the build directory all worktrees share, and gives tests state folders of their own. `scripts/gate.sh` runs the whole gate.
+- **One build at a time, and one check beside it.** Run cargo only as `scripts/cargo-serial.sh <the same arguments>` (a hook refuses it otherwise). A build, a test or a bench waits its turn behind any other, uses the build directory all worktrees share, and gives tests state folders of their own. `check` and `clippy` have a lock and a directory of their own and do not wait behind another worktree's test run: find out whether a change compiles with a check, and take the build lock only when you have something to run. `scripts/gate.sh` runs the whole gate.
 - **Never wait with a loop** (`until ...; do sleep`, `while pgrep ...`): `pgrep -f` matches the loop's own shell and it never ends. A command that runs for more than about three minutes is moved to the background by the harness, whatever timeout you gave it. When that happens, start nothing else that builds, do not poll its output, and wait for its notification: it comes.
 - **Do not launch the application or touch the desktop.** Offscreen rendering inside tests is fine. Say in the pull request that it was not seen on a screen, and list what the maintainer should look for, one line each, as things to do and see.
 - Never write to `~/.local/share/hanisculpt`, `~/.config/hanisculpt` or `~/.local/state/hanisculpt`.
@@ -39,7 +40,7 @@ You are a fixer on HaniSculpt (`DanielJoyce/hanisculpt`), working alone in a git
 
 ## What is not yours to do
 
-No pushes to `main` or `pages`, no forced pushes, no merging, no closing of issues, no changes to `CLAUDE.md`, to `.claude/` or to permissions. No names or email addresses of the maintainer in anything sent to an outside service.
+No pushes to `main` or `pages`, no forced pushes, no merging, no closing of issues, no changes to `CLAUDE.md`, to `.claude/` or to permissions. (A guide under `docs/guidelines/` is a document, and is yours to keep true.) No names or email addresses of the maintainer in anything sent to an outside service.
 
 ## The gate, all of it, before the pull request
 

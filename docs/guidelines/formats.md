@@ -1,0 +1,22 @@
+---
+title: documents, import and export
+paths:
+  - crates/hani-core/src/io.rs
+  - crates/hani-core/src/io/
+  - crates/hani-core/tests/
+  - crates/hani-app/src/files.rs
+  - crates/hani-app/src/app/document_io.rs
+  - crates/hani-app/src/app/autosave.rs
+---
+# Documents, import and export
+
+- **One format is read: the current one.** `project::write` and `project::read` (`io/project.rs`). The maintainer, 2026-12-15: "we have no users, no customers ... totally greenfield." Readers of older containers, their migrations and their fixtures go (issue 436); a file that is older is refused by its number with a sentence, not a panic. A change to the format changes the format and bumps the number.
+- **The tail of the file is sections, and reading and writing them is written out six times each.** One table of sections is part of issue 436: a new section is a row of it, not a seventh copy.
+- **What is saved is everything a stroke can change:** the field, the mask, the paint layers with their flags, and the state the application asks to be kept. A new per-voxel channel or per-body value is saved, loaded, carried through transforms, merge, split and undo, and exported or said not to be, in the same pull request.
+- **An imported file is hostile.** `tests/hostile_meshes.rs` feeds broken and enormous input to every reader (`readers()` there): a new reader joins that list. A reader returns a typed refusal; it does not panic and does not allocate what a header claims before checking it.
+- **Exports are held by golden files:** `tests/export_files.rs` against `tests/fixtures/export-cube.*`. An export that changes by a byte says why in the pull request.
+- **Print's filament slots are live** (`printed_slots` for 3MF, the application's `palette.rs` and `filaments.conf`), though a sculpt stores no slot: they are the nearest filament to its colour (issue 190).
+- **A document is written whole and renamed into place.** Autosave too (`app/autosave.rs`).
+- **The engine reads and writes bytes** (`impl Read`, `impl Write`); the file pickers, the browser's storage and the paths are the application's (`files.rs`, `web.rs`, `app/document_io.rs`).
+- **Where it lives:** `io/` in the engine: `io/project.rs`, `io/import/`, `io/export/`, and `io/voxelise.rs`, which turns a mesh that was read into a field.
+- **Speed:** `benches/import.rs` for a reader, and a before and an after for anything on the save or open path of a large document.

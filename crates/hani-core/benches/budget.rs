@@ -588,6 +588,9 @@ fn main() {
             samples.0.push(started.elapsed());
             volume.take_dirty(&mut dirty);
         }
+        if painting {
+            drop(volume.end_stroke());
+        }
         passed &= report(&format!("  {kind}"), &mut samples, EDIT_BUDGET);
     }
     println!();
@@ -619,9 +622,6 @@ fn main() {
             );
             samples.0.push(started.elapsed());
             volume.take_dirty(&mut dirty);
-        }
-        if painting {
-            drop(volume.end_stroke());
         }
         passed &= report(&format!("  {kind}"), &mut samples, EDIT_BUDGET);
     }
