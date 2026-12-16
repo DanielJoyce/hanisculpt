@@ -11,7 +11,7 @@ that went wrong.
 
 | What | Where | What it is for |
 |---|---|---|
-| `scripts/cargo-serial.sh` | script | cargo, one build at a time on the machine, with the build directory worktrees share and state folders of their own for tests |
+| `scripts/cargo-serial.sh` | script | cargo, one build at a time on the machine and one check beside it, with the build directories worktrees share and state folders of their own for tests |
 | `scripts/gate.sh` | script | the whole gate of `CLAUDE.md`, in order, with the counts |
 | `scripts/trees.sh` | script | what each worktree is, and removing the finished ones |
 | `fixer` | `.claude/agents/` | one ticket, from a reproduction to a gated pull request it does not merge |
@@ -20,6 +20,8 @@ that went wrong.
 | `guard-bash.py` | `.claude/hooks/` | before a shell command: refuses a waiting loop, cargo outside the serial script, a bare `git stash`, a capture of the whole screen; puts a forced push, a push to `main`, or a merge whose checks are not green to the person |
 | `session-report.sh` | `.claude/hooks/` | at the start of a session: says so if finished worktrees are on disk, work has gone stale or the disk is filling |
 | `agent-stop.py` | `.claude/hooks/` | when an agent stops: sends it back once if it is leaving uncommitted files in its worktree |
+| `guide-on-read.py` | `.claude/hooks/` | when a file is opened: shows the design guide of its component, once to each agent of a session, and again after a compaction |
+| `docs/guidelines/` | documents | a guide for each component: what is so there, what is there to use, which ticket holds what is not yet so |
 | `/pick` | `.claude/skills/` | finds tickets by number, title or subject, reports what each is and whether it is ready, suggests a queue, and starts `/fix-queue` on the maintainer's yes |
 | `/fix-queue` | `.claude/skills/` | the lead's loop over a list of tickets |
 | `/land` | `.claude/skills/` | the merge and everything after it |
@@ -64,6 +66,19 @@ standing as a comment on either. A new session can pick up from there.
   started builds beside one another. `cargo-serial.sh` takes a lock that
   every worktree shares, and the hook refuses cargo that does not go
   through it. Up to four agents may run at once if they only read.
+- **One check beside the one build.** Until 2026-12-15 a `cargo check` or a
+  clippy waited behind the same lock as everything else, and so behind
+  another worktree's whole test run: minutes in which tests run and nothing
+  compiles. That day six fixers were queued behind it and the maintainer
+  asked: "Now is that a full build lock or on checks too? Because they only
+  need full builds on tests." `check` and `clippy` now take a second lock of
+  their own, at 4 jobs, and from a worktree use a second shared directory
+  (`target-agents-check/`), because cargo locks a build directory for as long
+  as it uses it. So an agent finds out whether its change compiles with a
+  check, and takes the build lock only to run tests. Worked out, not
+  measured: the 8 threads of a test run and the 4 of a check are the
+  machine's 12. The first check in the new directory compiles every
+  dependency's metadata once.
 - **No waiting loops.** `pgrep -f "cargo test"` matches the shell that runs
   the loop, so `while pgrep ...; do sleep` never ends. On 2026-11-30 over
   twenty were found, some eleven hours old.
@@ -136,6 +151,24 @@ standing as a comment on either. A new session can pick up from there.
   Past six tickets the reading goes to scouts, and their lines come back in
   place of the tickets: the lead's context is read again on every turn of
   the queue that follows.
+- **A component's rules are shown to whoever opens its files.** The audit of
+  2026-12-15 (issue 422) found the same thing written many times over: five
+  writers of the sculpt field, eighteen settings readers, 68 copies of one
+  test helper, most of them added by agents that each read a brief and never
+  the code beside their own. The maintainer: "cook up some best practices /
+  design guidelines for each major component and ensure that gets injected
+  via hooks when agents read a file in the given directory", and of the
+  principles, "check if what you need exists first. Check if you can cleanly
+  extend existing functionality before adding something entirely new." A
+  rule in a brief reaches one agent once. A guide beside the code reaches the
+  lead and every agent at the moment a file there is opened, in the main
+  checkout or a worktree, and is checked against the repository
+  (`guide-on-read.py --check`) so that it cannot name a file that has gone.
+  Claude Code's own path-scoped rules were not used: its documents say they
+  load for a sibling worktree only when the session is started or moved
+  there. Measured on the maintainer's machine with `time`: the hook answers
+  in about 50 ms. What it adds to a context is at most 10,000 characters a
+  file opened, once for each guide.
 - **One list of what has not been seen on a screen.** Agents do not launch
   the application: the desktop is the maintainer's. Each pull request said
   what to look for, in its own description, and after three merges there
@@ -147,6 +180,10 @@ standing as a comment on either. A new session can pick up from there.
   the maintainer.
 - The hook is a guard against habit, not against intent: `bash -c "cargo
   test"` goes through it.
+- A guide is shown, not enforced. Nothing refuses a sixth writer of the
+  field: the reviewer's ninth point is what looks for one. And a file read
+  with `cat` or `grep` in a shell command, not with the Read tool, shows no
+  guide.
 - A usage limit still cuts an agent off in the middle. Its worktree and its
   transcript are kept, and the lead sends it on when the limit has reset.
 - macOS and Windows are not built by any of it (see `CLAUDE.md`).

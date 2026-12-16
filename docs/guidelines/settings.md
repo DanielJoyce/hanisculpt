@@ -1,0 +1,48 @@
+---
+title: settings and what is kept between runs
+paths:
+  - crates/hani-app/src/paths.rs
+  - crates/hani-app/src/recent.rs
+  - crates/hani-app/src/palette.rs
+  - crates/hani-app/src/printer.rs
+  - crates/hani-app/src/slicer.rs
+  - crates/hani-app/src/welcome.rs
+  - crates/hani-app/src/update.rs
+  - crates/hani-app/src/update/
+  - crates/hani-app/src/spacemouse.rs
+  - crates/hani-app/src/pen/buttons.rs
+  - crates/hani-app/src/app/preferences.rs
+  - crates/hani-app/src/app/preferences/
+  - crates/hani-app/src/app/kept_settings.rs
+  - crates/hani-app/src/app/cores.rs
+  - crates/hani-app/src/app/pooling.rs
+  - crates/hani-app/src/app/ui_scale.rs
+  - crates/hani-app/src/app/dock_width.rs
+  - crates/hani-app/src/app/view_lens.rs
+  - crates/hani-app/src/app/sketching.rs
+  - crates/hani-app/src/app/lighting.rs
+  - crates/hani-app/src/app/keys.rs
+  - crates/hani-app/src/app/rack.rs
+  - crates/hani-app/src/app/decal_slots.rs
+  - crates/hani-app/src/app/presets.rs
+  - crates/hani-app/src/app/keeping.rs
+  - crates/hani-app/src/app/keeping/
+  - crates/hani-app/src/app/library.rs
+  - crates/hani-app/src/app/library/
+  - crates/hani-app/src/app/autosave.rs
+---
+# Settings and what is kept between runs
+
+- **Every setting kept in a file is editable in the UI.** The maintainer, 2026-11-28. A new kept setting comes with its control in the same pull request; one that is not kept says so in the pull request. What still has no control is in issues 268 and 232.
+- **Three directories, one value.** `paths::Places` gives the configuration directory (settings), the data directory (brushes, racks, decals, the library) and the state directory (autosave, the updater: machine state, no control expected). A test builds its own `Places` under a scratch folder, and in a test build `Places::of_user` is a test folder too (issue 194), so no test reads or writes the user's own files.
+- **There are 18 settings files, each with a reader and a writer of its own,** all flat `key = value`. One store is to replace them (issue 450), with a typed registry of key, default, range and control. Do not write a nineteenth reader: until the store lands a new key goes in the file and module nearest to it; after, in the registry.
+- **A file is written whole and then renamed into place,** as `write_replacing` in `app/library.rs` does. No settings file, rack or brush is today (issues 450, 423).
+- **Only files this code wrote are ever deleted.** `save_all` in `app/rack.rs` deleted every `.rack` it did not list (issue 423). Write the new before removing the old.
+- **One rule for when:** written when a change is finished (a release, Enter, a choice), not at every step of a drag, and flushed at quit. There are five rules today and nothing is flushed (issues 451, 374).
+- **A value has one range,** applied the same on read and on change. `stale_ms` is 20 to 1000 on change and only at least 1 on read today.
+- **A write that fails says so on the status line.** Three files fail silently and two only to the log.
+- **No early return under `cfg!(test)`.** Fourteen modules have one, so no test runs their write paths. The store is to have an in-memory backend for tests.
+- **Nothing old is read.** The maintainer, 2026-12-15: "we have no users, no customers ... totally greenfield." No legacy file names, no migration of an old key, no reader of an old layout (issue 436). A key that changes meaning changes name.
+- **A preset** (`app/presets.rs`) has no version and ignores unknown keys, so a renamed key silently becomes its default; radius and falloff are global where strength is per kind; pattern is in neither. One struct of what a preset holds is issue 445.
+- **The browser keeps nothing but saved sculpts:** every directory is `None` there (issues 453, 420). A control that cannot keep its value in the browser is not drawn there (`app/in_browser.rs`).
+- **The rule as a test** is issue 452: open every panel in every workspace and ask that each registered key's control was drawn.

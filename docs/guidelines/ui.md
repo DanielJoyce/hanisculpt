@@ -1,0 +1,39 @@
+---
+title: the interface (panels and controls)
+paths:
+  - crates/hani-app/src/ui.rs
+  - crates/hani-app/src/ui/
+  - crates/hani-app/src/theme.rs
+  - crates/hani-app/src/welcome.rs
+  - crates/hani-app/src/app/panel.rs
+  - crates/hani-app/src/app/tool_tab.rs
+  - crates/hani-app/src/app/model_tab.rs
+  - crates/hani-app/src/app/scene_tab.rs
+  - crates/hani-app/src/app/preferences.rs
+  - crates/hani-app/src/app/preferences/
+  - crates/hani-app/src/app/kept_settings.rs
+  - crates/hani-app/src/app/context.rs
+  - crates/hani-app/src/app/cards.rs
+  - crates/hani-app/src/app/rows.rs
+  - crates/hani-app/src/app/rows/
+  - crates/hani-app/src/app/rail.rs
+  - crates/hani-app/src/app/shelf.rs
+  - crates/hani-app/src/app/tips.rs
+  - crates/hani-app/src/app/help.rs
+  - crates/hani-app/src/app/in_browser.rs
+  - crates/hani-app/src/app/workspace.rs
+---
+# The interface: panels and controls
+
+- **The interface is controls, not prose.** The maintainer, 2026-11-24: "Keep ui clean." And 2026-11-28: an explanation of what a field is or does goes in a tooltip or in Help. On screen a control has its label, its value and its unit; a panel has a heading and a status line after an action. No caption that explains, no hint under a field, no path, no "this is kept in".
+- **The widgets are in `crate::ui`:** `number` (with `.tip`, `.greyed`, `.on_release`), `toggle`, `segmented_tips`, `segmented_greyed`, `heading`, `sub_label`, `disclosure`, `icon_button`, `picture_button`, `swatch_button`, `button_secondary`, `tip`, `side_tip`. Colours and sizes are `theme.rs`'s. A panel is built from these; a new kind of control is added there, once, and not drawn by hand in a panel.
+- **Every button says what it does on hover:** `every_button_says_what_it_does_on_hover` (`ui.rs`) holds it.
+- **Grey out, or do not show** (issue 333). Greyed when the control can be live again in this workspace; not shown when it never applies there. Never shown live and read by nothing: the table of controls that are (Move's Pattern, the airbrush's Falloff, a Fill's Radius, and more) is section 3.2 of issue 422, and the cure is one description of what each tool takes (issues 441 to 444), which the panel, the drags and the presets all ask. A control added for one tool is asked of every tool.
+- **One quantity has one range, one step and one default,** wherever it is edited: the panel, the Space card, a drag in the viewport, a preset. Strength has steps of 0.01, 0.02 and 0.05 today (issue 444).
+- **A typed number and a dragged one end the same way.** Today a drag ends with `on_release` and a typed value sends only `on_change` (issue 425), so what is written on release is not written on Enter. Do not hang a save on `on_release` alone.
+- **A number's draft has a key of its own.** Drafts are keyed by a static string and two fields with one key show one draft (issues 348, 237, 365; issue 459).
+- **Every setting kept in a file has a control,** in Preferences or beside its tool, in the same pull request as the setting.
+- **What a browser cannot do is not shown there:** `in_browser::drawn` (`app/in_browser.rs`) is the one place that says so, and a test asks it both ways.
+- **A feature's view lives with the feature.** `app/panel.rs` (3,870 lines) holds other features' views and is being broken up (issue 457): do not add to it.
+- **What a user needs beyond a label** is a page of `docs/help/` (compiled in by `app/help.rs`), with a ticket.
+- **Look at it on a screen** at more than one interface size and dock width before it merges.

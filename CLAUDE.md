@@ -1,10 +1,111 @@
 # Working in this repository
 
-Notes for Claude sessions on HaniSculpt (`DanielJoyce/hanisculpt`). It
-began as a fork of `MakerViking/brokkrsculpt`; the maintainer severed the
-two on 2026-11-26. The design, the state of each stage and
+Notes for Claude sessions on HaniSculpt (`DanielJoyce/hanisculpt`): a
+voxel sculpting and painting application in Rust, for the desktop and the
+browser. It began as a fork of `MakerViking/brokkrsculpt`; the maintainer
+severed the two on 2026-11-26. The design, the state of each stage and
 what was measured are in [`docs/STUDIO-PLAN.md`](docs/STUDIO-PLAN.md):
 read its "Where it stands" table first.
+
+In this file, in order: how to design a change (the principles, and the
+guide each component has), what the maintainer permits, how work goes in,
+the gate, how it is tested, and the house style.
+
+## Design principles
+
+Asked for by the maintainer on 2026-12-15, the first two in these words:
+*"check if what you need exists first. Check if you can cleanly extend
+existing functionality before adding something entirely new."* The audit
+of issue 422 is what it costs not to: five writers of the sculpt field
+that each honour a different set of features, eighteen hand-written
+settings readers, 68 copies of one test helper. Each principle below is
+there because of something in that audit.
+
+1. **Check that what you need exists first.** Search for the idea, not
+   for the name you would have given it: the component's guide, the
+   module's neighbours, `crate::ui`, `app/test_support.rs`,
+   `hani_core::testing`, `paths.rs`. Say in the pull request what you
+   looked for and what you found.
+2. **Extend what is there before adding something new.** If something
+   near exists, extend it cleanly: a parameter, a variant, a row of its
+   table. If it is the wrong shape to extend, reshape it first, in a pull
+   request that moves and does not change. A second path beside the
+   first needs a reason, said in the pull request, and a ticket to make
+   the two one.
+3. **Each rule has one home.** A formula, a range, a default, a list of
+   cases is written once and asked for everywhere else. Where the
+   compiler can be made to ask (an exhaustive match, a type), it is, in
+   place of a list someone must remember to add to.
+4. **A feature is whole, on every surface it touches, in one pull
+   request.** Every brush path and paint tool, every workspace, undo,
+   save and open, a preset, the kept setting with its control, the
+   browser build, Help. Each honours it, or says that it does not and
+   shows so (a control greyed, a line in the pull request). A control
+   that is live and read by nothing is a fault.
+5. **What is removed is removed whole.** With its data, its readers, its
+   tests and its documents; no dead code kept in case. And nothing is
+   kept for compatibility. The maintainer, 2026-12-15: *"we have no
+   users, no customers, you own the code base, and its totally
+   greenfield. So be thorough in your cleanup and refactoring."* No
+   reader of an old file, no migration of an old key, no shim.
+6. **A type before a convention.** A state that cannot happen cannot be
+   written: an enum in place of several flags, a typed outcome or
+   refusal in place of a string, one struct in place of fields that
+   travel together.
+7. **Every change to the document is recorded, and every file is written
+   safely.** A body is changed through the door that records it for undo
+   and marks it for the remesh; one gesture is one undo entry. A file is
+   written whole and renamed into place, and only files this code wrote
+   are ever deleted.
+8. **Each layer knows only what is below it.** The engine (`hani-core`)
+   knows nothing of the application, the interface or the words on a
+   status line. The renderer (`hani-gpu`) knows no toolkit. The
+   application has the words, the files and the platform, and what
+   differs between the desktop and the browser sits behind a seam, not
+   in a feature.
+9. **The least that does it.** No option nobody asked for and no
+   abstraction for a second user that has not come. When the second
+   user does come, it uses what the first made and does not copy it.
+10. **A test states a rule and can fail.** At the cheapest level that
+    states it, with the shared helpers, and seen to fail with its mend
+    taken out. Then it is looked at on a screen.
+11. **Measure; do not guess.** A number is measured, and says with what,
+    or is arithmetic, and says so. A feature that is right may land at
+    up to 15 to 20 ms a stamp or a frame, and the rest of its cost is a
+    ticket.
+12. **Leave it better, and say what you left.** The code is ours to
+    restructure where that makes it better. A fault found on other
+    ground is a ticket, not a line in this diff. Every pull request ends
+    with what is not done.
+
+## A guide for each component
+
+What holds in one part of the code is in
+[`docs/guidelines/`](docs/guidelines/README.md): what is so there, what
+is already there to use, and which ticket holds what is not yet so.
+
+| Guide | For |
+|---|---|
+| `core.md` | the engine, `crates/hani-core/` |
+| `brush.md` | the sculpt brushes, strokes, the mask, symmetry |
+| `paint.md` | paint: layers, the paint tools, finishes |
+| `formats.md` | the project file, import and export |
+| `app.md` | the application, `crates/hani-app/` |
+| `ui.md` | panels and controls |
+| `settings.md` | settings, brushes, racks, the library: what is kept between runs |
+| `input.md` | the pen, the tablet, the SpaceMouse, touch |
+| `gpu.md` | the renderer, `crates/hani-gpu/` |
+| `tests.md` | tests, benches and their helpers |
+| `tooling.md` | `scripts/`, CI and `.claude/` |
+| `docs.md` | documents and prose |
+
+A hook (`.claude/hooks/guide-on-read.py`) puts a guide into the context
+of the lead or of an agent the first time it opens a file the guide
+covers, so a guide need not be asked for. Read the guide for a component
+before designing a change to it, and bring it up to date in the same
+pull request when the change makes one of its sentences untrue.
+`.claude/hooks/guide-on-read.py --check` says whether every guide still
+names files that exist.
 
 ## Standing permission from the maintainer
 
@@ -86,7 +187,8 @@ README current in the same pull request as the code.
 `scripts/gate.sh` runs all of it in order, with a release check of the
 tests besides, and prints the counts. In a Claude session cargo builds and
 tests go through `scripts/cargo-serial.sh` (the same arguments), which keeps
-the machine to one build at a time; a hook refuses them otherwise. How work
+the machine to one build at a time, with one check or clippy beside it; a
+hook refuses them otherwise. How work
 is handed to agents, reviewed, landed and tidied away is in
 [`docs/AGENT-WORKFLOW.md`](docs/AGENT-WORKFLOW.md).
 
