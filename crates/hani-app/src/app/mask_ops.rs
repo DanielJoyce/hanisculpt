@@ -1618,6 +1618,101 @@ mod mask_verb_tests {
         assert_eq!(app.confirm, Some(PendingAction::Quit(id)), "closed without asking");
     }
 
+    /// What the Amount slider sends for a step, held or by an arrow key
+    /// (which sends no release at all): the step, and its release owed.
+    fn amount_step(amount: f32) -> Message {
+        Message::FieldSet(
+            "mask.amount",
+            Box::new(Message::MaskAmountChanged(amount)),
+            crate::ui::Release::Owed(Box::new(Message::MaskAmountReleased)),
+        )
+    }
+
+    fn bench_opened(app: &mut Hani) {
+        let piece = crate::app::workbench::Piece::Ball;
+        update(app, Message::Workbench(crate::message::WorkbenchMessage::Opened(piece)));
+    }
+
+    /// A saved sculpt with a mask, the workbench opened over it.
+    fn saved_then_benched() -> Hani {
+        let mut app = masked();
+        app.unsaved = false;
+        bench_opened(&mut app);
+        app
+    }
+
+    /// The Amount stepped on the workbench and the window closed with its
+    /// release still owed: the gesture ends on the piece, and the model is
+    /// as it was. Before, the close paid the release onto the model, whose
+    /// body has the piece's id: a saved sculpt was asked about, and its
+    /// Undo put the piece's empty mask on the model (the review of pull
+    /// request 495, H1).
+    #[test]
+    fn a_close_on_the_bench_mid_gesture_leaves_the_model_as_it_was() {
+        let mut app = saved_then_benched();
+        update(&mut app, amount_step(0.6));
+        assert!(app.mask_grab.is_some(), "the step began no gesture");
+        update(&mut app, Message::CloseRequested(iced::window::Id::unique()));
+        assert!(!app.on_the_bench());
+        assert!(!app.unsaved, "the close marked a saved sculpt unsaved");
+        assert_eq!(app.confirm, None, "the close asked about a saved sculpt");
+        assert!(app.owed.is_empty() && app.mask_grab.is_none(), "the gesture crossed");
+        let model = masked();
+        let entries = app.history.stats().undo_entries;
+        assert_eq!(entries, model.history.stats().undo_entries, "an entry crossed");
+        assert_eq!(mask_of(&app), mask_of(&model), "the model's mask changed");
+        update(&mut app, Message::Undo);
+        let mut undone = masked();
+        update(&mut undone, Message::Undo);
+        assert_eq!(mask_of(&app), mask_of(&undone), "the model's Undo is not its own");
+    }
+
+    /// The Amount moved on the workbench with nothing owed (a release sent
+    /// straight, and not yet sent), then back to the model by the bench's
+    /// button and a frame: the gesture ended on the piece, and the frame
+    /// finds none to settle onto the model.
+    #[test]
+    fn a_gesture_with_nothing_owed_does_not_cross_either() {
+        let mut app = saved_then_benched();
+        update(&mut app, Message::MaskAmountChanged(0.6));
+        assert!(app.mask_grab.is_some() && app.owed.is_empty());
+        update(&mut app, Message::Workbench(crate::message::WorkbenchMessage::Left));
+        update(&mut app, Message::Frame);
+        let model = masked();
+        assert!(!app.unsaved, "leaving marked a saved sculpt unsaved");
+        let entries = app.history.stats().undo_entries;
+        assert_eq!(entries, model.history.stats().undo_entries, "an entry crossed");
+        assert_eq!(mask_of(&app), mask_of(&model), "the model's mask changed");
+    }
+
+    /// The mirror: the Amount stepped on the model, the workbench opened
+    /// before its release, a frame there, and the window closed: the
+    /// gesture is the model's one entry (so the close asks), and Undo puts
+    /// the model's mask back to the bit. The piece's history begins empty
+    /// and stays so.
+    #[test]
+    fn a_gesture_on_the_model_ends_on_the_model() {
+        let mut app = masked();
+        let before = mask_of(&app);
+        let entries = app.history.stats().undo_entries;
+        update(&mut app, amount_step(0.6));
+        let filtered = mask_of(&app);
+        assert_ne!(filtered, before, "the step filtered nothing");
+        bench_opened(&mut app);
+        assert!(app.owed.is_empty() && app.mask_grab.is_none(), "the gesture crossed");
+        update(&mut app, Message::Frame);
+        assert_eq!(app.history.stats().undo_entries, 0, "the piece has an entry of the model's");
+        let id = iced::window::Id::unique();
+        update(&mut app, Message::CloseRequested(id));
+        assert!(!app.on_the_bench());
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "the model lost its entry");
+        assert_eq!(app.confirm, Some(PendingAction::Quit(id)), "closed without asking");
+        update(&mut app, Message::ConfirmAnswered(crate::message::ConfirmChoice::Cancel));
+        assert_eq!(mask_of(&app), filtered);
+        update(&mut app, Message::Undo);
+        assert_eq!(mask_of(&app), before, "Undo did not put the model's mask back");
+    }
+
     /// **Blur at 0.0 is a no-op: no change, and no entry.**
     ///
     /// Literally rather than approximately: dragging back to zero moves the

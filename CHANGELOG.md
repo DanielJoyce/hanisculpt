@@ -30,7 +30,12 @@ does. Pooling, Pooling reach, Sparkle and the SpaceMouse's numbers typed in are
 kept for the next start, and a mask Amount, a Soft join or Radial copies typed
 in is one step of undo. Closing the window, or restarting for an update, now
 first keeps the lights changed in the last half second, the side bar's width
-while its edge is still being dragged, and a slider still held.
+while its edge is still being dragged, and a slider still held. A value changed
+by the arrow keys or by Ctrl and the wheel over a number is kept at the close,
+or when that slider is next dragged and let go, and not at once; before, it was
+not kept at all. Opening or leaving the workbench, closing the window from it
+included, first ends a mask Amount, Soft join or Radial copies change still in
+progress on the side being left, so it is never a step of undo on the other.
 
 ### Fixed: with the workbench out, some commands acted on the test piece
 

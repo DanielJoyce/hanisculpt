@@ -2939,9 +2939,11 @@ impl Hani {
         // Whatever is about the document as something to keep finds the
         // document in its place and not a piece off the workbench. See
         // `app/workbench.rs`.
-        if self.on_the_bench() && workbench::leaves_the_bench(&message) {
-            self.leave_workbench();
-        }
+        let left = if self.on_the_bench() && workbench::leaves_the_bench(&message) {
+            self.leave_workbench()
+        } else {
+            Task::none()
+        };
         if self.gizmo.is_some() && !keeps_the_gizmo_armed(&message) {
             self.disarm_gizmo(true);
         }
@@ -2951,8 +2953,8 @@ impl Hani {
         let parting = self.tool == Tool::Part;
         let task = self.dispatch(message);
         let task = match then {
-            Some(released) => Task::batch([task, self.dispatch(released)]),
-            None => task,
+            Some(released) => Task::batch([left, task, self.dispatch(released)]),
+            None => Task::batch([left, task]),
         };
         if let Some(rows) = rows {
             self.open_where_rows_were_added(rows);
@@ -3980,7 +3982,7 @@ impl Hani {
             Message::Models(message) => return self.models_changed(message),
             // See `app/maps.rs`.
             Message::Maps(message) => return self.maps_changed(message),
-            Message::Workbench(message) => self.workbench_changed(message),
+            Message::Workbench(message) => return self.workbench_changed(message),
             // One of the sizes on offer, or the setting stays as it is.
             Message::TextureSizeChanged(size) => {
                 if paints::TEXTURE_SIZES.contains(&size) {

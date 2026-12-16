@@ -25,6 +25,15 @@
 //! With nothing owed it writes nothing. It is asked by `Hani::guard`, for
 //! the two actions that close the window (`PendingAction::closes_the_window`).
 //!
+//! **A gesture ends on the document it was made on.** Crossing between the
+//! model and the workbench, either way, first ends every gesture in
+//! progress on the side being left ([`Hani::end_gestures`]): what is owed
+//! is paid there, and a gesture held with nothing owed (a mask amount
+//! stepped by the keys, a drag whose release is sent straight) is ended as
+//! its release would end it. So nothing owed crosses, and a bench gesture
+//! never becomes an undo entry of the model, nor a model gesture one of the
+//! bench. A close pays the same way, before it asks.
+//!
 //! **In the browser** nothing is kept but saved sculpts: every directory is
 //! `None` (`paths.rs`), so the flush pays the releases and writes no file.
 //! A page hidden or unloaded closes nothing this code is told of, and has
@@ -75,11 +84,32 @@ impl Hani {
     /// Write whatever a release or a debounce still owes: at a close.
     /// Writes nothing when nothing is owed.
     pub(super) fn flush_settings(&mut self) -> Task<Message> {
+        let paid = self.end_gestures();
+        self.keep_lighting();
+        self.keep_held_dock_width();
+        paid
+    }
+
+    /// End every gesture in progress on the document in place, as letting
+    /// go would: before that document is left, or the window closed. Every
+    /// release owed is paid, and then each kind of gesture is ended by
+    /// name, for one held with nothing owed. Afterwards nothing is owed and
+    /// no gesture is held.
+    pub(super) fn end_gestures(&mut self) -> Task<Message> {
         let owed = std::mem::take(&mut self.owed);
         let paid: Vec<Task<Message>> =
             owed.into_values().map(|released| self.dispatch(released)).collect();
-        self.keep_lighting();
-        self.keep_held_dock_width();
+        // Every kind of gesture that makes its undo entry when it ends, one
+        // line each; the next kind goes here. Each does nothing when none is
+        // held.
+        if self.mask_grab.is_some() {
+            // `app/mask_ops.rs`
+            self.mask_amount_released();
+        }
+        // `app/booleans.rs`
+        self.boolean_changed(super::BooleanMessage::SoftDone);
+        // `app/symmetry_frame.rs`
+        self.finish_symmetry_drag();
         Task::batch(paid)
     }
 }
