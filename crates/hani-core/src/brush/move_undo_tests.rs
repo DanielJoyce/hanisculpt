@@ -64,7 +64,8 @@ fn changed_bricks(a: &(bool, Vec<u8>), b: &(bool, Vec<u8>)) -> Vec<BrickCoord> {
         .filter(|(_, (x, y))| x != y)
         .map(|(index, _)| {
             let index = index as i32;
-            let cell = LO + IVec3::new(index % size.x, index / size.x % size.y, index / (size.x * size.y));
+            let cell =
+                LO + IVec3::new(index % size.x, index / size.x % size.y, index / (size.x * size.y));
             BrickCoord::containing(cell)
         })
         .collect();
@@ -219,7 +220,15 @@ fn undoing_a_move_after_a_mask_stroke_keeps_the_stroke() {
     let brush = Brush { radius: 8.0, strength: 0.7, ..Brush::default() };
     for step in -3..=3 {
         let stamp = Stamp::new(AT + Vec3::Y * step as f32 * 2.0, Vec3::X, BrushDirection::Add);
-        painter.stamp(&brush, &mut volume, &stamp, MaskOp::Raise, Symmetry::OFF, Vec3::ZERO, &mut scratch);
+        painter.stamp(
+            &brush,
+            &mut volume,
+            &stamp,
+            MaskOp::Raise,
+            Symmetry::OFF,
+            Vec3::ZERO,
+            &mut scratch,
+        );
     }
     let stroke = volume.end_stroke().expect("the mask stroke recorded nothing");
     let masked = mask_bytes(&volume);

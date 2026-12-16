@@ -738,7 +738,10 @@ fn undoing_a_move_under_a_mask_puts_the_mask_back() {
         let drag = |app: &mut Hani, from: Vector, step: Vector, steps: usize| {
             press(app, from);
             for at in 1..=steps {
-                app.on_pointer(PointerEvent::Moved { position: from + step * at as f32, size: SIZE });
+                app.on_pointer(PointerEvent::Moved {
+                    position: from + step * at as f32,
+                    size: SIZE,
+                });
             }
             release(app);
         };

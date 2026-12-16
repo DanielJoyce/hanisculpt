@@ -68,7 +68,8 @@ pub(super) fn mask_bytes(app: &Hani) -> Vec<u8> {
         .flat_map(|coord| {
             let origin = coord.origin();
             (0..dim).flat_map(move |z| {
-                (0..dim).flat_map(move |y| (0..dim).map(move |x| origin + glam::IVec3::new(x, y, z)))
+                (0..dim)
+                    .flat_map(move |y| (0..dim).map(move |x| origin + glam::IVec3::new(x, y, z)))
             })
         })
         .map(|cell| mask.at(cell))
