@@ -524,8 +524,8 @@ fn fragment_main(in: VertexOutput, @builtin(front_facing) front_facing: bool) ->
             colour = colour * (1.0 - in.paint.a) + coat;
         }
     } else if (uniforms.paint_shown == 2u) {
-        // Flat: the paint as it is, with no light on it. A wash is shading,
-        // and it cannot be judged with the viewport's own shading on top.
+        // Flat: the paint as it is, with no light on it, for judging a colour
+        // without the viewport's own shading on top.
         // What is not painted is the model, lit.
         colour = shade(material(), normal, world_normal, normal, 0.0);
         if (coated) {
