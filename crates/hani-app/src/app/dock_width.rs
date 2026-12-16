@@ -42,7 +42,9 @@
 //! # Kept
 //!
 //! In `dock.conf`, `width = 320`, written when the handle is let go at a
-//! width it was not taken up at, and when it is put back. The handle is the
+//! width it was not taken up at, when it is put back, and when the window
+//! is closed with it held at a width it was not taken up at
+//! (`app/flush.rs`). The handle is the
 //! setting's control. A browser keeps no settings file: there the width is
 //! as dragged until the page is left, and nothing is said of it.
 
@@ -102,13 +104,9 @@ impl DockWidth {
         self.drag.is_some()
     }
 
-    /// The setting as kept, or the width the dock came at.
-    pub(super) fn kept() -> Self {
-        if cfg!(test) {
-            return Self::default();
-        }
-        let text =
-            crate::paths::config_file(FILE).and_then(|path| std::fs::read_to_string(path).ok());
+    /// The setting as kept in `places`, or the width the dock came at.
+    pub(super) fn kept(places: &crate::paths::Places) -> Self {
+        let text = places.config_file(FILE).and_then(|path| std::fs::read_to_string(path).ok());
         Self::from_setting(text.as_deref().unwrap_or(""))
     }
 
@@ -124,11 +122,11 @@ impl DockWidth {
         format!("width = {}\n", self.width)
     }
 
-    fn keep(&self) -> Result<(), String> {
-        if cfg!(test) || cfg!(target_arch = "wasm32") {
+    fn keep(&self, places: &crate::paths::Places) -> Result<(), String> {
+        if cfg!(target_arch = "wasm32") {
             return Ok(());
         }
-        let path = crate::paths::config_file(FILE).ok_or("no settings directory")?;
+        let path = places.config_file(FILE).ok_or("no settings directory")?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
         }
@@ -179,8 +177,20 @@ impl Hani {
         }
     }
 
+    /// With the handle still held, the width it is at kept, if it is not the
+    /// width it was taken up at: for a close in the middle of a drag (issue
+    /// 374). The handle stays held. See `app/flush.rs`.
+    pub(super) fn keep_held_dock_width(&mut self) {
+        let Some(drag) = self.dock_width.drag else {
+            return;
+        };
+        if drag.width != self.dock_width.width {
+            self.keep_dock_width();
+        }
+    }
+
     fn keep_dock_width(&mut self) {
-        if let Err(why) = self.dock_width.keep() {
+        if let Err(why) = self.dock_width.keep(&self.places) {
             self.status = format!("side bar width until the application closes: {why}");
         }
     }
@@ -223,8 +233,10 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    /// Folders of its own: a drag let go writes the setting, which an
+    /// application built after it on the thread would otherwise read.
     fn app() -> Hani {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        let mut app = crate::app::test_support::app_of_its_own();
         app.welcome = false;
         app
     }

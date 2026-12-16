@@ -9,7 +9,8 @@
 //! FILM block, on the Layers tab, which sets it on every body at once,
 //! with how far it reaches round a recess beside it; a body made later (a
 //! split, a new body, a file opened) is given it on the next frame. It is
-//! a setting, `paint.conf`, kept when the slider is let go. FILM is the one
+//! a setting, `paint.conf`, kept when the slider is let go or a number is
+//! entered. FILM is the one
 //! place the three numbers here are drawn (issue 270, piece 4). Before
 //! that they were in LAYERS, the pooling in the Wash and Contrast touches'
 //! settings too, and all three in a PAINT block of Preferences, which
@@ -29,24 +30,11 @@
 //! (`hani_gpu::Uniforms::sparkle`), and changes no paint. In FILM under
 //! the pooling.
 
-use iced::Element;
-
 use super::Hani;
 use crate::message::{Message, PaintingMessage};
 
 /// The setting's file.
 const FILE: &str = "paint.conf";
-
-/// One number the settings hold, or `usual`: within `range`, and never
-/// read by a test, which must not depend on the user's files.
-fn kept_value(key: &str, usual: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
-    if cfg!(test) {
-        return usual;
-    }
-    crate::paths::config_file(FILE)
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .map_or(usual, |text| read(&text, key, usual, range))
-}
 
 /// One number out of the file's text, or `usual` where the file has none
 /// (a file kept before the number was), within `range`.
@@ -63,34 +51,37 @@ fn written(pooling: f32, reach: f32, sparkle: f32) -> String {
     format!("pooling = {pooling}\nreach = {reach}\nsparkle = {sparkle}\n")
 }
 
-/// The pooling the settings hold, or the usual.
-pub(super) fn kept() -> f32 {
-    use hani_core::paint::occlusion::{POOLING, POOLING_RANGE};
-    kept_value("pooling", POOLING, POOLING_RANGE)
-}
-
-/// How far the pooling reaches, as the settings hold it, or the usual.
-pub(super) fn kept_reach() -> f32 {
-    use hani_core::paint::occlusion::{POOLING_REACH, POOLING_REACH_RANGE};
-    kept_value("reach", POOLING_REACH, POOLING_REACH_RANGE)
-}
-
-/// How big a metallic paint's flakes are drawn, as the settings hold it,
-/// or the usual.
-pub(super) fn kept_sparkle() -> f32 {
+/// What the settings in `places` hold: the pooling, how far it reaches and
+/// how big a metallic's flakes are, each the usual where the file has none.
+pub(super) fn kept(places: &crate::paths::Places) -> Kept {
+    use hani_core::paint::occlusion::{POOLING, POOLING_RANGE, POOLING_REACH, POOLING_REACH_RANGE};
     use hani_gpu::lights::{FLAKE_SIZE, FLAKE_SIZE_RANGE};
-    kept_value("sparkle", FLAKE_SIZE, FLAKE_SIZE_RANGE)
+    let text = places
+        .config_file(FILE)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_default();
+    Kept {
+        pooling: read(&text, "pooling", POOLING, POOLING_RANGE),
+        reach: read(&text, "reach", POOLING_REACH, POOLING_REACH_RANGE),
+        sparkle: read(&text, "sparkle", FLAKE_SIZE, FLAKE_SIZE_RANGE),
+    }
 }
 
-fn keep(pooling: f32, reach: f32, sparkle: f32) -> Result<(), String> {
-    if cfg!(test) {
-        return Ok(());
-    }
-    let path = crate::paths::config_file(FILE).ok_or("no settings directory")?;
+/// The three numbers of the file.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Kept {
+    pub pooling: f32,
+    pub reach: f32,
+    pub sparkle: f32,
+}
+
+fn keep(places: &crate::paths::Places, kept: Kept) -> Result<(), String> {
+    let path = places.config_file(FILE).ok_or("no settings directory")?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
     }
-    std::fs::write(path, written(pooling, reach, sparkle)).map_err(|why| why.to_string())
+    std::fs::write(path, written(kept.pooling, kept.reach, kept.sparkle))
+        .map_err(|why| why.to_string())
 }
 
 impl Hani {
@@ -121,10 +112,23 @@ impl Hani {
         self.painting.sparkle = size.clamp(*FLAKE_SIZE_RANGE.start(), *FLAKE_SIZE_RANGE.end());
     }
 
-    /// The slider let go: keep the setting.
+    /// The three numbers as the settings hold them, from `places`.
+    pub(super) fn read_pooling(&mut self) {
+        let kept = kept(&self.places);
+        self.painting.pooling = kept.pooling;
+        self.painting.pooling_reach = kept.reach;
+        self.painting.sparkle = kept.sparkle;
+    }
+
+    /// The slider let go, or a number entered: keep the setting.
     pub(super) fn pooling_kept(&mut self) {
         let painting = &self.painting;
-        if let Err(why) = keep(painting.pooling, painting.pooling_reach, painting.sparkle) {
+        let kept = Kept {
+            pooling: painting.pooling,
+            reach: painting.pooling_reach,
+            sparkle: painting.sparkle,
+        };
+        if let Err(why) = keep(&self.places, kept) {
             self.status = format!("the pooling was not kept: {why}");
         }
     }
@@ -151,17 +155,17 @@ impl Hani {
     /// block of Preferences, which Preferences no longer has.
     pub(super) fn film_block(&self) -> super::folds::Panel<'_> {
         self.section(crate::message::PanelSection::Film, || {
-            iced::widget::column![self.pooling_numbers(), self.sparkle_number()]
-                .spacing(crate::theme::S2)
-                .into()
+            let [pooling, reach, sparkle] = self.film_numbers();
+            iced::widget::column![pooling, reach, sparkle].spacing(crate::theme::S2).into()
         })
     }
 
-    /// How strongly and how far washes and contrasts pool: two numbers of
-    /// FILM, one setting on every body.
-    fn pooling_numbers(&self) -> Element<'_, Message> {
+    /// FILM's numbers: how strongly and how far washes and contrasts pool,
+    /// one setting on every body, and how big a metallic paint's flakes are
+    /// drawn. Each keeps the settings when it is let go or entered.
+    pub(super) fn film_numbers(&self) -> [crate::ui::Number<'_>; 3] {
         use hani_core::paint::occlusion::{POOLING_RANGE, POOLING_REACH_RANGE};
-        iced::widget::column![
+        [
             crate::ui::number(
                 &self.drafts,
                 "paint.pooling",
@@ -185,27 +189,19 @@ impl Hani {
             .on_release(Message::Painting(PaintingMessage::PoolingKept))
             .shown(format!("{:.2} mm", self.painting.pooling_reach))
             .tip("The radius of the ball films pool under: folds narrower than twice it fill"),
+            crate::ui::number(
+                &self.drafts,
+                "paint.sparkle",
+                "Sparkle",
+                self.painting.sparkle,
+                hani_gpu::lights::FLAKE_SIZE_RANGE,
+                |size| Message::Painting(PaintingMessage::Sparkle(size)),
+            )
+            .step(0.01)
+            .on_release(Message::Painting(PaintingMessage::PoolingKept))
+            .shown(format!("{:.2} mm", self.painting.sparkle))
+            .tip("How big a metallic paint's flakes are"),
         ]
-        .spacing(crate::theme::S2)
-        .into()
-    }
-
-    /// How big a metallic paint's flakes are drawn: *Sparkle*, in FILM
-    /// under the pooling.
-    fn sparkle_number(&self) -> Element<'_, Message> {
-        crate::ui::number(
-            &self.drafts,
-            "paint.sparkle",
-            "Sparkle",
-            self.painting.sparkle,
-            hani_gpu::lights::FLAKE_SIZE_RANGE,
-            |size| Message::Painting(PaintingMessage::Sparkle(size)),
-        )
-        .step(0.01)
-        .on_release(Message::Painting(PaintingMessage::PoolingKept))
-        .shown(format!("{:.2} mm", self.painting.sparkle))
-        .tip("How big a metallic paint's flakes are")
-        .into()
     }
 }
 
@@ -215,15 +211,14 @@ mod tests {
     use crate::message::LayersMessage;
     use hani_core::paint::layers::Blend;
 
-    fn update(app: &mut Hani, message: Message) {
-        drop(app.update(message));
-    }
+    use crate::app::test_support::{app_of_its_own, app_over, update};
 
     /// The slider sets every body, and a body made after it is given it on
     /// the next frame; the LAYERS block draws with it.
     #[test]
     fn the_pooling_is_on_every_body() {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        // Folders of its own: `PoolingKept` writes the setting.
+        let mut app = app_of_its_own();
         update(&mut app, Message::BrushKindChanged(hani_core::BrushKind::Paint));
         update(&mut app, Message::Layers(LayersMessage::Added));
         update(&mut app, Message::Layers(LayersMessage::Blended(1, Blend::Wash)));
@@ -241,7 +236,7 @@ mod tests {
         assert!(app.doc.bodies().all(|(_, volume)| volume.pooling_reach() == 2.0));
         update(&mut app, Message::Painting(PaintingMessage::PoolingReach(50.0)));
         assert_eq!(app.painting.pooling_reach, 4.0);
-        drop(app.pooling_numbers());
+        drop(app.film_block());
     }
 
     /// *Sparkle* sets the flake size the viewport is handed, within its
@@ -249,8 +244,8 @@ mod tests {
     #[test]
     fn sparkle_is_the_flake_size_drawn() {
         use hani_gpu::lights::{FLAKE_SIZE, FLAKE_SIZE_RANGE};
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        assert_eq!(app.painting.sparkle, FLAKE_SIZE, "a test reads no settings file");
+        let mut app = app_of_its_own();
+        assert_eq!(app.painting.sparkle, FLAKE_SIZE, "empty folders gave a size not the usual");
         update(&mut app, Message::Painting(PaintingMessage::Sparkle(0.5)));
         update(&mut app, Message::Painting(PaintingMessage::PoolingKept));
         update(&mut app, Message::Frame);
@@ -262,7 +257,27 @@ mod tests {
         assert_eq!(app.painting.sparkle, *FLAKE_SIZE_RANGE.start());
         update(&mut app, Message::Painting(PaintingMessage::Sparkle(f32::NAN)));
         assert_eq!(app.painting.sparkle, FLAKE_SIZE);
-        drop(app.sparkle_number());
+    }
+
+    /// Each of FILM's numbers typed and entered is kept, as letting go of
+    /// its slider keeps it, and an application started again over the same
+    /// folders has it (issue 425: an entered number was applied and never
+    /// written, so the next start had the value from before).
+    #[test]
+    fn a_number_entered_is_kept() {
+        let mut app = app_of_its_own();
+        let places = app.places.clone();
+        for (which, typed) in [(0, "2.5"), (1, "1.75"), (2, "0.35")] {
+            let key = app.film_numbers()[which].key();
+            update(&mut app, Message::FieldEdited(key, typed.to_string()));
+            let entered = app.film_numbers()[which].submitted();
+            update(&mut app, entered);
+        }
+        let read = kept(&places);
+        assert_eq!(read, Kept { pooling: 2.5, reach: 1.75, sparkle: 0.35 }, "not kept as entered");
+        let again = app_over(places);
+        let painting = &again.painting;
+        assert_eq!((painting.pooling, painting.pooling_reach, painting.sparkle), (2.5, 1.75, 0.35));
     }
 
     /// The file keeps all three numbers and reads them back as they were;

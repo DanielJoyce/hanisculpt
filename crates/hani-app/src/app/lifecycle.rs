@@ -257,16 +257,21 @@ impl Hani {
     }
 
     /// Do `action`, or ask first if there is work to lose.
+    ///
+    /// An action that closes the window first pays what a close owes
+    /// (`app/flush.rs`), before the question is asked: a release paid can
+    /// make an undo entry, which is work to lose.
     pub(super) fn guard(&mut self, action: PendingAction) -> Task<Message> {
+        let flushed = if action.closes_the_window() { self.flush_settings() } else { Task::none() };
         if self.would_lose_work(&action) {
             // The prompt is about to draw over the viewport, and a menu left
             // open would sit on top of it.
             self.top_menu = None;
             self.menu = None;
             self.confirm = Some(action);
-            return Task::none();
+            return flushed;
         }
-        self.run_pending(action)
+        Task::batch([flushed, self.run_pending(action)])
     }
 
     /// Whether carrying `action` out would cost the user something they cannot

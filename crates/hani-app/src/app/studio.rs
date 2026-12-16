@@ -3313,7 +3313,11 @@ mod tests {
         // through `FieldSet`: see `ui.rs`.
         update(
             &mut app,
-            Message::FieldSet("brush.strength", Box::new(Message::BrushStrengthChanged(0.5))),
+            Message::FieldSet(
+                "brush.strength",
+                Box::new(Message::BrushStrengthChanged(0.5)),
+                crate::ui::Release::Nothing,
+            ),
         );
         assert_eq!(app.brush.strength, 0.5);
         set(&mut app, StudioMessage::PresetNamed("Typed".to_string()));
