@@ -119,6 +119,55 @@ fn a_rack_made_by_another_window_survives() {
     assert_eq!(files(), ["Mine.rack", "Other 2.rack", "Other.rack", "Rack.rack"]);
 }
 
+/// A rack deleted takes away the file it owns, not the one its name
+/// gives: renamed to the name of another window's rack, it is kept in a
+/// file of its own, and deleting it leaves the other's.
+#[test]
+fn a_rack_deleted_takes_away_its_own_file_and_not_its_names() {
+    let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+    plant("Other.rack", &empty("Other"));
+    rack(&mut app, RackMessage::New);
+    rack(&mut app, RackMessage::Renamed("Other".to_string()));
+    assert_eq!(files(), ["Other 2.rack", "Other.rack"]);
+    rack(&mut app, RackMessage::Deleted);
+    assert_eq!(files(), ["Other.rack"], "deleted by its name and not its file");
+    assert_eq!(read("Other.rack"), Some(empty("Other")));
+}
+
+/// A rename onto a name another rack has is refused, and the rack is left
+/// as it was, in memory as on disk: the next change writes it under its
+/// own name, and the next session has it, and has it in hand. The field
+/// shows what was typed until it is a name; a blank is refused the same.
+#[test]
+fn a_rename_onto_another_racks_name_leaves_the_rack_as_it_was() {
+    plant("Ink.rack", &empty("Ink"));
+    plant("Inks.rack", &empty("Inks"));
+    let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+    rack(&mut app, RackMessage::Chosen(1));
+    rack(&mut app, RackMessage::Renamed("Ink".to_string()));
+    assert_eq!(app.status, "another rack is called Ink");
+    assert_eq!(names(&app), ["Ink", "Inks"], "a refused name was taken");
+    assert_eq!(app.painting.rack.name_field(), "Ink");
+    rack(&mut app, RackMessage::Added(black()));
+    assert!(read("Inks.rack").is_some_and(|text| text.starts_with("name = Inks\n")));
+    assert_eq!(read("Ink.rack"), Some(empty("Ink")));
+    let again = Hani::with_tablet(crate::tablet::Tablet::inert());
+    assert_eq!(names(&again), ["Ink", "Inks"]);
+    assert_eq!(again.painting.rack.rack().name, "Inks");
+    assert_eq!(again.painting.rack.rack().paints.len(), 1);
+
+    rack(&mut app, RackMessage::Renamed(String::new()));
+    assert_eq!(names(&app), ["Ink", "Inks"], "a blank name was taken");
+    assert_eq!(app.painting.rack.name_field(), "");
+    rack(&mut app, RackMessage::Renamed("Inkwell".to_string()));
+    assert_eq!(names(&app), ["Ink", "Inkwell"]);
+    assert_eq!(app.painting.rack.name_field(), "Inkwell");
+    rack(&mut app, RackMessage::Renamed(String::new()));
+    rack(&mut app, RackMessage::Chosen(0));
+    assert_eq!(app.painting.rack.name_field(), "Ink", "what was typed outlived the rack");
+    assert_eq!(files(), ["Ink.rack", "Inkwell.rack"]);
+}
+
 /// Two names that come to one file name are two files, and both come
 /// back.
 #[test]

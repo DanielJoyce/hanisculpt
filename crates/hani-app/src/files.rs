@@ -120,6 +120,11 @@ pub fn size(path: &Path) -> u64 {
 /// extension none of those readers takes, so that one a crash leaves is
 /// read as nothing; and named for the process, so that two windows writing
 /// one file at once never write into one file beside it.
+pub(crate) fn part_of(path: &Path) -> PathBuf {
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    path.with_file_name(format!(".{name}.{}.part", std::process::id()))
+}
+
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     if let Some(directory) = path.parent() {
@@ -250,5 +255,44 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "the old one");
         assert!(why.starts_with("Inks.rack: "), "{why}");
         assert!(!why.contains(&*folder.to_string_lossy()), "{why}");
+    }
+
+    /// Two writes of one file at once, on two threads of one process, as
+    /// two pictures taken in on the thread pool can be, each write it
+    /// whole, and it is one of them.
+    #[test]
+    fn two_writers_of_one_file_at_once_each_write_it_whole() {
+        let folder = folder("two-writers");
+        let path = folder.join("Inks.rack");
+        let together = std::sync::Barrier::new(2);
+        let written: Vec<Result<(), String>> = std::thread::scope(|scope| {
+            let writers = [b'a', b'b'].map(|byte| {
+                let (path, together) = (&path, &together);
+                scope.spawn(move || {
+                    let bytes = vec![byte; 64 * 1024];
+                    (0..20)
+                        .map(|_| {
+                            together.wait();
+                            write_replacing(path, &bytes)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            });
+            writers.into_iter().flat_map(|writer| writer.join().unwrap()).collect()
+        });
+        let failed: Vec<&String> = written.iter().filter_map(|one| one.as_ref().err()).collect();
+        assert!(failed.is_empty(), "{} of 40 failed: {:?}", failed.len(), failed.first());
+        let now = std::fs::read(&path).unwrap();
+        assert!(now == vec![b'a'; 64 * 1024] || now == vec![b'b'; 64 * 1024], "torn");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "something was left beside");
+    }
+
+    /// A file whose name fits the file system is written: the file beside
+    /// it is not named longer than it.
+    #[test]
+    fn a_file_of_the_longest_name_is_written() {
+        let path = folder("long").join(format!("{}.rack", "y".repeat(250)));
+        assert_eq!(write_replacing(&path, b"long"), Ok(()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "long");
     }
 }

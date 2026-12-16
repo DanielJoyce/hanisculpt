@@ -372,6 +372,10 @@ impl RackState {
         (state, said)
     }
 
+    pub(crate) fn name_field(&self) -> &str {
+        &self.rack().name
+    }
+
     pub(crate) fn rack(&self) -> &Rack {
         &self.racks[self.in_hand.min(self.racks.len() - 1)]
     }

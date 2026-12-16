@@ -88,3 +88,25 @@ fn a_copy_that_fails_is_said() {
     assert!(app.status.starts_with("took in Wolf, not kept: Wolf.png: "), "{}", app.status);
     assert_eq!(app.painting.decal.held().name, "Wolf");
 }
+
+/// A picture whose copy fails is still named apart from the pictures kept:
+/// the kept one of its name stays on the list with its slots, and the new
+/// one is not given them.
+#[test]
+fn a_copy_that_fails_does_not_take_a_kept_pictures_name() {
+    let (kept, from) = folders();
+    png(&kept.join("Wolf.png"), [200, 0, 0, 255]);
+    std::fs::write(kept.join("Wolf.slots"), "slot = 1\n").expect("a slot file");
+    png(&from.join("Wolf.png"), [90, 90, 90, 255]);
+    std::fs::create_dir_all(crate::files::part_of(&kept.join("Wolf 2.png")))
+        .expect("a folder in the way");
+    let taken = taken_from(&from.join("Wolf.png"), Some(&kept)).expect("read");
+    assert_eq!(taken.name, "Wolf 2");
+    assert!(taken.kept.is_err(), "the copy did not fail");
+
+    let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+    drop(app.update(Message::Decal(DecalMessage::TakenIn(Some(Ok(taken))))));
+    let own: Vec<&str> = app.painting.decal.own.iter().map(|held| held.name.as_str()).collect();
+    assert_eq!(own, ["Wolf", "Wolf 2"]);
+    assert_eq!(std::fs::read_to_string(kept.join("Wolf.slots")).unwrap(), "slot = 1\n");
+}
