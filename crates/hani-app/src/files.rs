@@ -273,7 +273,7 @@ mod tests {
         let path = folder.join("Inks.rack");
         let together = std::sync::Barrier::new(2);
         let written: Vec<Result<(), String>> = std::thread::scope(|scope| {
-            let writers = [b'a', b'b'].map(|byte| {
+            let writers = (*b"ab").map(|byte| {
                 let (path, together) = (&path, &together);
                 scope.spawn(move || {
                     let bytes = vec![byte; 64 * 1024];
