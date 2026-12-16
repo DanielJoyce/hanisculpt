@@ -482,8 +482,9 @@ neighbours.
 is the closure's, in the closure's order, done to four numbers where the
 closure does it to one. Nothing is reordered and nothing is fused. With the
 brush's shortcuts off no run is offered, so the tests that run every brush
-both ways compare the two, and so do the tests that hold the brush engine's
-Draw to the classic one, since the engine is still a voxel at a time.
+both ways compare the two, and so did the tests that held the brush engine's
+Draw to the classic one, since the engine was a voxel at a time (it was
+deleted in issue 428).
 
 What was tried on the way, by instructions of `stroke_profile draw 48` on one
 core, in thousands of millions:
@@ -592,8 +593,6 @@ Not done:
 - **Only x86-64.** Elsewhere no run is offered and the brush is as it was.
   The same four-at-a-time arithmetic exists on Apple silicon and was not
   written: this machine cannot run it.
-- **The brush engine** (`brush/engine.rs`) is a voxel at a time. Nothing in
-  the application stamps with it.
 - **On every core** the gain was not measured brush by brush.
 
 ### A shape's set-down, profiled at last, and a crash it found
