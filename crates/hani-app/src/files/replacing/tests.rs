@@ -60,6 +60,9 @@ fn a_write_that_fails_leaves_the_old_file_whole() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "the old one");
     assert!(why.starts_with("Inks.rack: "), "{why}");
     assert!(!why.contains(&*folder.to_string_lossy()), "{why}");
+    // Every slot was taken, and the last part in the way is named.
+    let last = Part { process: this_process(), thread: this_thread(), slot: SLOTS - 1 };
+    assert!(why.contains(&format!(": {} is in the way: ", last.name())), "{why}");
 }
 
 /// A rename that fails, because a folder is where the file goes, takes its
@@ -252,9 +255,11 @@ fn the_old_files_mode_is_kept() {
 }
 
 /// A file kept private is no more readable while it is replaced than it
-/// was: the part is made with the old file's mode, not the default. (Under
-/// a umask that takes nothing from the group and others, as most do; under
-/// one that takes everything this cannot fail.)
+/// was: the part is made with the old file's mode, not the default. It can
+/// fail only under a umask that leaves others read (022 or 002, as most
+/// are), and not under 077, which keeps the default private too. It does
+/// not set the umask: that is the whole process's, and the tests run in
+/// threads of one.
 #[cfg(unix)]
 #[test]
 fn a_private_file_is_not_readable_by_others_while_it_is_replaced() {
@@ -292,12 +297,40 @@ fn a_file_marked_not_to_be_written_is_refused() {
 
 /// A folder that cannot be written in refuses the part, even where the
 /// file in it can be written, and what is said names the folder, so that a
-/// person knows what to change. Only where this user may not write in it.
+/// person knows what to change, as a status line shows a name: a long one
+/// shortened, and none of the marks that turn the writing round, break the
+/// line or are not seen. Only where this user may not write in it.
 #[cfg(unix)]
 #[test]
 fn a_folder_that_cannot_be_written_is_named_in_the_refusal() {
+    let Some(refused) = refused_in("shut", "Exports") else { return };
+    assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+    let refused = refused.to_string();
+    assert!(refused.starts_with("the folder Exports cannot be written: "), "{refused}");
+
+    let hostile = format!("{}\u{200f}\n\u{200b}{}", "Exports ".repeat(12), "Exports ".repeat(13));
+    assert!(hostile.chars().count() > 200);
+    let Some(refused) = refused_in("hostile", &hostile) else { return };
+    let refused = refused.to_string();
+    // The words round the name, the name as shown, and room for the
+    // system's own words for the refusal.
+    let words = "the folder  cannot be written: ".chars().count();
+    assert!(
+        refused.chars().count() <= words + crate::files::MOST_SHOWN + 40,
+        "{} characters: {refused}",
+        refused.chars().count()
+    );
+    assert!(!refused.contains(['\u{200f}', '\n', '\u{200b}', '\\']), "{refused:?}");
+    assert!(refused.starts_with("the folder Exports Exports"), "{refused}");
+}
+
+/// What replacing a file in a folder of `name` under a test folder of
+/// `test`, made read-only, answered; `None` where this user may write in it
+/// all the same (root). The file is left as it was either way.
+#[cfg(unix)]
+fn refused_in(test: &str, name: &str) -> Option<std::io::Error> {
     use std::os::unix::fs::PermissionsExt;
-    let folder = folder("shut").join("Exports");
+    let folder = folder(test).join(name);
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("keepme.stl");
     std::fs::write(&path, "the old one").unwrap();
@@ -305,16 +338,8 @@ fn a_folder_that_cannot_be_written_is_named_in_the_refusal() {
     let shut = std::fs::File::create(folder.join("probe")).is_err();
     let answer = replace(&path, Links::Follow, b"the new one");
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
-    if !shut {
-        return;
-    }
-    let refused = answer.unwrap_err();
-    assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
-    assert!(
-        refused.to_string().starts_with("the folder \"Exports\" cannot be written"),
-        "{refused}"
-    );
-    assert_eq!(std::fs::read(&path).unwrap(), b"the old one");
+    assert_eq!(std::fs::read(&path).unwrap(), if shut { &b"the old one"[..] } else { b"the new one" });
+    shut.then(|| answer.unwrap_err())
 }
 
 /// A part this process left (its removal failed) does not stop the next

@@ -486,8 +486,9 @@ pub(crate) const SLOTS: u64 = 16;
 /// Make the part `target` is written to, by `options`, in the lowest slot
 /// that is free on the disk as well as among those open: a part this
 /// process left (its removal failed) is passed over, and is not swept
-/// until the process is gone. A folder that cannot be written in is named
-/// as what refused.
+/// until the process is gone. What refused is named, as a status line
+/// shows a name ([`super::shown`]): a folder that cannot be written in, or
+/// the last part in the way when every slot is taken.
 #[cfg(not(target_arch = "wasm32"))]
 fn open_part(
     target: &Path,
@@ -505,11 +506,21 @@ fn open_part(
             {
                 passed.push(slot);
             }
+            Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists => {
+                let part = part.file_name().unwrap_or_default().to_string_lossy();
+                return Err(std::io::Error::new(
+                    why.kind(),
+                    format!("{} is in the way: {why}", super::shown(part)),
+                ));
+            }
             Err(why) if why.kind() == std::io::ErrorKind::PermissionDenied => {
                 let folder = target.parent().and_then(Path::file_name).unwrap_or_default();
                 return Err(std::io::Error::new(
                     why.kind(),
-                    format!("the folder {:?} cannot be written: {why}", folder.to_string_lossy()),
+                    format!(
+                        "the folder {} cannot be written: {why}",
+                        super::shown(folder.to_string_lossy())
+                    ),
                 ));
             }
             Err(why) => return Err(why),
