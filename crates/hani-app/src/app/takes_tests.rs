@@ -22,12 +22,14 @@ use iced::Point;
 
 use super::super::pressing::{Screen, stands_down};
 use super::super::test_support::{
-    SIZE, app, app_of_its_own, app_over, centre_of_viewport, key_down, key_up, scratch, update,
+    app, app_of_its_own, app_over, drag_holding, key_down, scratch, update,
 };
 use super::super::{Hani, MASK_STRENGTH_SLOT, Tool};
+use crate::pen::{PenAction, PenButton};
+use crate::spacemouse::ButtonAction;
 use super::{Edge, Heeds, Kept, Number, Range, State, Surfaces, Takes, Weighs};
 use crate::message::{
-    DockTab, MeasureMessage, Message, PaintTouch, PaintingMessage, PanelSection, PointerEvent,
+    DockTab, MeasureMessage, Message, PaintTouch, PaintingMessage, PanelSection,
     Rail, SketchMessage, StudioMessage, Workspace,
 };
 use crate::ui::{Drawn, numbers_drawn_by, tips_drawn_by};
@@ -348,36 +350,36 @@ fn line(takes: &Takes) -> String {
 /// profile's shapes, `p` the profile row.
 fn today(row: Row) -> &'static str {
     match row {
-        Row::Draw => "LLL++ SLLLS LLLsp -LL L L L L+ ++ L L L-L+ ---",
-        Row::Clay => "LLL++ SLLLS LLLsp -LL L L L L+ ++ L L L-L+ ---",
-        Row::Smooth => "LLL++ SLLLS LLLsp -LL L L L L+ ++ L L L-L+ ---",
-        Row::Inflate => "LLL++ SLLLS LLLsp -LL L L L L+ ++ L L L-L+ ---",
-        Row::Pinch => "LLL++ SLLLS LLLsp -LL L L L L+ ++ L L L-L+ ---",
-        Row::Flatten => "LLL++ SLLLS LLLsp -LL L L L L+ ++ L L L-L+ ---",
-        Row::Move => "LLL++ SLLLS LLLss -LL - - L L+ ++ L G L-L+ ---",
-        Row::Loaded => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - L L-L+ ---",
-        Row::Wash => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - L L-L+ ---",
-        Row::Contrast => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - L L-L+ ---",
-        Row::Drybrush => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - L L-L+ ---",
-        Row::Sponge => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - L L-L+ ---",
-        Row::Fill => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - G L-L+ ---",
-        Row::Airbrush => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - G L-L+ ---",
-        Row::Decal => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - G L-L+ ---",
-        Row::Mask => "LLL++ MLLLM LLLcc --L - - L L+ ++ L - L-L+ -LL",
-        Row::MaskBlur => "LLL++ MLLLM LLLcc --L - - L L+ ++ L - L-L+ -LL",
-        Row::MaskSharpen => "LLL++ MLLLM LLLcc --L - - L L+ ++ L - L-L+ -LL",
-        Row::MaskGrow => "LLL++ MLLLM LLLcc --L - - L L+ ++ L - L-L+ -LL",
-        Row::MaskShrink => "LLL++ MLLLM LLLcc --L - - L L+ ++ L - L-L+ -LL",
-        Row::Stamp => "LLL++ SLLLS LLLsp -LL - - L L+ ++ L G L-L+ ---",
-        Row::Cut => "-LL++ S-LLS -LLss -LL - - L L+ ++ L - L-L+ ---",
-        Row::Part => "-L-++ S---x ---ss -L- - - - -+ ++ - - L-L+ ---",
-        Row::Measure => "-LL++ S-LLS -LLsp -LL L L L L+ ++ L - L-L+ ---",
-        Row::Look => "-L-++ S-L-S -L-ss -L- - - - -+ ++ - - L--+ ---",
-        Row::Gizmo => "-L-++ S---x ---ss -L- - - - -+ ++ - - L-L+ ---",
-        Row::SketchedStroke => "LLL++ SLLLS LLLsp -LL L L L Lx xx L L L-L+ ---",
-        Row::SketchedMask => "GGG++ MGGGM GGGcc --L - - L L+ ++ L - L-L+ -LL",
-        Row::Insert => "LL-++ SGG-x GG-sp -L- - - - -+ ++ - G L--+ ---",
-        Row::Compound => "LLL++ SLLLS LLLsp -LL L L L L+ ++ L L L-L+ ---",
+        Row::Draw => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
+        Row::Clay => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
+        Row::Smooth => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
+        Row::Inflate => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
+        Row::Pinch => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
+        Row::Flatten => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
+        Row::Move => "LLL++ SLLL+ LLLss -LL - -- LL L+ ++ L G L-L+ ---",
+        Row::Loaded => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
+        Row::Wash => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
+        Row::Contrast => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
+        Row::Drybrush => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
+        Row::Sponge => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
+        Row::Fill => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - G L-L+ ---",
+        Row::Airbrush => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - G L-L+ ---",
+        Row::Decal => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - G L-L+ ---",
+        Row::Mask => "LLL++ MLLL+ LLLcc --L - -- LL L+ ++ L - L-L+ -LL",
+        Row::MaskBlur => "LLL++ MLLL+ LLLcc --L - -- LL L+ ++ L - L-L+ -LL",
+        Row::MaskSharpen => "LLL++ MLLL+ LLLcc --L - -- LL L+ ++ L - L-L+ -LL",
+        Row::MaskGrow => "LLL++ MLLL+ LLLcc --L - -- LL L+ ++ L - L-L+ -LL",
+        Row::MaskShrink => "LLL++ MLLL+ LLLcc --L - -- LL L+ ++ L - L-L+ -LL",
+        Row::Stamp => "LLL++ SLLL+ LLLsp -LL - -- LL L+ ++ L G L-L+ ---",
+        Row::Cut => "-LLxx S-LLx -LLss -LL - -- LL L+ ++ L - L-L+ ---",
+        Row::Part => "-L-xx S---x ---ss -L- - -- -- -+ ++ - - L-L+ ---",
+        Row::Measure => "-LLxx S-LLx -LLsp -LL L LL LL L+ ++ L - L-L+ ---",
+        Row::Look => "-L-xx S-L-x -L-ss -L- - -- -- -+ ++ - - L--+ ---",
+        Row::Gizmo => "-L-xx S---x ---ss -L- - -- -- -+ ++ - - L-L+ ---",
+        Row::SketchedStroke => "LLL++ SLLL+ LLLsp -LL L LL LL Lx xx L L L-L+ ---",
+        Row::SketchedMask => "GGGxx MGGGx GGGcc --L - -- LL L+ ++ L - L-L+ -LL",
+        Row::Insert => "LL-++ SGG-x GG-sp -L- - -- -- -+ ++ - G L--+ ---",
+        Row::Compound => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
     }
 }
 
@@ -395,25 +397,6 @@ fn what_each_tool_takes_today() {
     assert!(wrong.is_empty(), "the description now says:\n{}", wrong.join("\n"));
 }
 
-/// The pointer moved to `at`, over the viewport.
-fn moved(at: Vec2) -> Message {
-    Message::Pointer(PointerEvent::Moved { position: iced::Vector::new(at.x, at.y), size: SIZE })
-}
-
-/// A drag of S or U as a person makes it: the key held, ten moves of the
-/// pointer to the left, each taken in by a frame as on screen, and the key
-/// let go.
-fn drag(app: &mut Hani, key: &str) {
-    let middle = Vec2::new(centre_of_viewport().x, centre_of_viewport().y);
-    update(app, moved(middle));
-    update(app, Message::Frame);
-    key_down(app, key);
-    for step in 1..=10 {
-        update(app, moved(middle - Vec2::new(step as f32 * 12.0, 0.0)));
-        update(app, Message::Frame);
-    }
-    key_up(app, key);
-}
 
 /// The mask's strength, in the brush while the mask is in hand and in its
 /// own slot while it is not.
@@ -481,8 +464,26 @@ fn may_change(heeds: Heeds, moves: &[&'static str]) -> Vec<&'static str> {
     }
 }
 
-/// The S and U drags, `[`, `]` and `x`, for every tool, pressed as keys
-/// and dragged with the pointer as a person does (issue 442): each moves
+/// The puck's first button, set to the mirror, pressed and taken in on a
+/// frame as the puck's reader delivers it (`run_puck_button`).
+fn puck_mirror(app: &mut Hani) {
+    app.spacemouse.config.buttons[0] = ButtonAction::ToggleSymmetry;
+    app.spacemouse.simulate_press(0);
+    app.drive_from_spacemouse(16.0);
+}
+
+/// The pen's lower button, set to the mirror, pressed and let go: through
+/// the pen's door to `run_puck_button`.
+fn pen_mirror(app: &mut Hani) {
+    let run = PenAction::Run(ButtonAction::ToggleSymmetry);
+    app.pen_buttons.bindings.set(PenButton::Lower, run);
+    update(app, Message::PenButton(PenButton::Lower, true));
+    update(app, Message::PenButton(PenButton::Lower, false));
+}
+
+/// The S and U drags, `[`, `]`, `x` and the puck's and the pen's buttons
+/// set to the mirror, for every tool, pressed as keys and dragged with the
+/// pointer as a person does (issue 442): each moves
 /// the number the description says, and that alone, where it says the
 /// drag or key is heeded; and nothing at all, no number of any tool and
 /// no undo entry, where it says refused. The description heeds them where
@@ -494,16 +495,15 @@ fn the_drags_and_keys_do_what_the_description_says() {
     for row in every_row() {
         let said = set_up(row).takes();
         let weight = weight_name(said.weight.shown);
-        let gestures: [(&str, Box<dyn Fn(&mut Hani)>, Vec<&'static str>); 5] = [
-            ("the S drag", Box::new(|app| drag(app, "s")), may_change(said.radius.drag, &["radius"])),
-            ("the U drag", Box::new(|app| drag(app, "u")), may_change(said.weight.drag, &[weight])),
+        let mirror = may_change(said.symmetry.keys, &["symmetry", "undo entries"]);
+        let gestures: [(&str, Box<dyn Fn(&mut Hani)>, Vec<&'static str>); 7] = [
+            ("the S drag", Box::new(|app| drag_holding(app, "s")), may_change(said.radius.drag, &["radius"])),
+            ("the U drag", Box::new(|app| drag_holding(app, "u")), may_change(said.weight.drag, &[weight])),
             ("`[`", Box::new(|app| key_down(app, "[")), may_change(said.radius.keys, &["radius"])),
             ("`]`", Box::new(|app| key_down(app, "]")), may_change(said.radius.keys, &["radius"])),
-            (
-                "`x`",
-                Box::new(|app| key_down(app, "x")),
-                may_change(said.symmetry.keys, &["symmetry", "undo entries"]),
-            ),
+            ("`x`", Box::new(|app| key_down(app, "x")), mirror.clone()),
+            ("the puck's mirror button", Box::new(puck_mirror), mirror.clone()),
+            ("the pen's mirror button", Box::new(pen_mirror), mirror),
         ];
         for (what, act, said) in gestures {
             let mut app = set_up(row);

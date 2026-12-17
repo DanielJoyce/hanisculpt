@@ -124,3 +124,7 @@ impl Hani {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "sizing_tests.rs"]
+mod sizing_tests;

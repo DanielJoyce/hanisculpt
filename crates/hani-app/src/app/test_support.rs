@@ -156,6 +156,53 @@ fn window_key(app: &mut Hani, event: iced::Event) {
     }
 }
 
+// --- the S and U drags ---------------------------------------------------
+
+/// A drag of S or U as a person makes it: the pointer over the middle of
+/// the viewport, the key held, ten moves of the pointer 12 pixels to the
+/// left, each taken in by a frame as on screen, and the key let go.
+/// Moved here from `takes_tests.rs` for `sizing_tests.rs` (issue 442).
+pub(super) fn drag_holding(app: &mut Hani, key: &str) {
+    let middle = centre_of_viewport();
+    let moved = |at: Vector| Message::Pointer(PointerEvent::Moved { position: at, size: SIZE });
+    update(app, moved(middle));
+    update(app, Message::Frame);
+    key_down(app, key);
+    for step in 1..=10 {
+        update(app, moved(Vector::new(middle.x - step as f32 * 12.0, middle.y)));
+        update(app, Message::Frame);
+    }
+    key_up(app, key);
+}
+
+// --- paint ---------------------------------------------------------------
+
+/// Every painted voxel of the active body. Moved here from
+/// `painting.rs`'s tests for `sizing_tests.rs` (issue 442).
+pub(super) fn painted(app: &Hani) -> Vec<hani_core::paint::field::Rgba> {
+    let volume = app.doc.active_volume();
+    let mut paint = Vec::new();
+    if volume.paint().is_empty() {
+        return paint;
+    }
+    for coord in volume.brick_coords() {
+        let origin = coord.origin();
+        for index in 0..32 * 32 * 32 {
+            let cell = origin + glam::IVec3::new(index % 32, (index / 32) % 32, index / 1024);
+            let rgba = volume.paint().at(cell);
+            if rgba != hani_core::paint::field::BARE {
+                paint.push(rgba);
+            }
+        }
+    }
+    paint
+}
+
+/// How covered the most covered of `paint` is, out of 255.
+pub(super) fn most_covered(paint: &[hani_core::paint::field::Rgba]) -> u8 {
+    paint.iter().map(|rgba| rgba[3]).max().unwrap_or(0)
+}
+
 // --- the confirm-before-discard prompt -----------------------------------
 
 /// An app with a stroke in it and nowhere to save it, which is the state
