@@ -142,8 +142,12 @@ walk! {
         key: iced::keyboard::Key::Named(iced::keyboard::key::Named::AltGraph),
         modifiers: iced::keyboard::Modifiers::empty(),
     },
-    Message::KeyPressed { .. } => Message::KeyPressed {
+    Message::KeyPressed { key: iced::keyboard::Key::Unidentified, .. } => Message::KeyPressed {
         key: iced::keyboard::Key::Unidentified,
+        modifiers: iced::keyboard::Modifiers::empty(),
+    },
+    Message::KeyPressed { .. } => Message::KeyPressed {
+        key: iced::keyboard::Key::Character("a".into()),
         modifiers: iced::keyboard::Modifiers::empty(),
     },
     Message::PressedNothing => Message::PressedNothing,
@@ -469,8 +473,9 @@ fn what_keeps_the_rename_open() {
 }
 
 /// What is not anyone's action: the frame, a wake, the pointer moving or
-/// over the turn picture, the wheel, a modifier alone, a pen's sample, the
-/// window measured, and the answers that come back by themselves.
+/// over the turn picture, the wheel, a modifier or a dead key alone, a
+/// pen's sample, the window measured, and the answers that come back by
+/// themselves.
 fn by_itself(message: &Message) -> bool {
     use iced::keyboard::{Key, key::Named};
     matches!(
@@ -483,7 +488,10 @@ fn by_itself(message: &Message) -> bool {
             | Message::ViewRebuilt
             | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
             | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left)
-            | Message::KeyPressed { key: Key::Named(Named::Shift | Named::AltGraph), .. }
+            | Message::KeyPressed {
+                key: Key::Named(Named::Shift | Named::AltGraph) | Key::Unidentified,
+                ..
+            }
             | Message::Pointer(
                 PointerEvent::Moved { .. }
                     | PointerEvent::Scrolled { .. }
@@ -538,12 +546,21 @@ fn what_is_done_by_a_person() {
 }
 
 /// Every one of the toolkit's modifier and lock keys, pressed alone, is
-/// neither an action nor done by a person, and so splits no drag; a key
-/// that is not one is both (issue 496). The fourteen are the section of
-/// iced's `key::Named` headed modifier keys, which ends before `Enter`.
+/// neither an action nor done by a person, and so splits no drag; so is a
+/// dead key (iced_winit 0.14 makes it `Unidentified`) or Compose; a key
+/// that is none of these is both (issue 496). The fourteen are the section
+/// of iced's `key::Named` headed modifier keys, which ends before `Enter`.
+/// The list is this test's own copy of `waits_for_the_next_key`'s, so it
+/// catches a key taken out but not one iced adds later: iced 0.14 has no
+/// list of its own to ask.
 #[test]
 fn a_modifier_or_lock_key_alone_is_nothing_done() {
     use iced::keyboard::{Key, Modifiers, key::Named};
+    for key in [Key::Unidentified, Key::Named(Named::Compose)] {
+        let key = Message::KeyPressed { key, modifiers: Modifiers::empty() };
+        assert!(!said::is_an_action(&key), "{key:?} alone is an action");
+        assert!(!flush::done_by_a_person(&key), "{key:?} alone is done by a person");
+    }
     let modifiers = [
         Named::Alt,
         Named::AltGraph,

@@ -31,9 +31,10 @@ Radial copies change was still in progress now ends that change on the sculpt
 being left; before, Undo on the new sculpt could lay the old one's mask on it.
 Dragging the mask Amount in the side bar is one step of undo again and filters
 by what the slider reads; before, it made a step every frame, and each step
-filtered what the last had left. Arrow keys or Ctrl and the wheel on the mask
-Amount, a Soft join or Radial copies make one step of undo, when something
-else is done. A SpaceMouse setting that cannot be saved says so on the status
+filtered what the last had left. The Up and Down keys or Ctrl and the wheel on
+the mask Amount, a Soft join or Radial copies make one step of undo, when
+something else is done, a button of the SpaceMouse included: its Undo takes
+back the change in hand, as Ctrl+Z does. A SpaceMouse setting that cannot be saved says so on the status
 line. The Close of Help, About, the shortcuts and the browser's shelf says
 "Back to where you were".
 
@@ -59,8 +60,9 @@ first keeps the lights changed in the last half second, the side bar's width
 while its edge is still being dragged, and a slider still held. A value changed
 by the Up and Down keys or by Ctrl and the wheel over a number is kept as soon as
 you do something else, and at the close; before, it was not kept at all. A
-key such as Shift or Caps Lock alone, the SpaceMouse, the pen hovering, the
-pointer over the turn picture or a download arriving is not something done,
+key such as Shift or Caps Lock alone, an accent key, the SpaceMouse moving,
+the pen hovering, the pointer over the turn picture or a download arriving is
+not something done,
 and does not split a slider's drag in two.
 Opening or leaving the workbench, closing the window from it
 included, first ends a mask Amount, Soft join or Radial copies change still in

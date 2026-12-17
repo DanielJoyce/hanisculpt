@@ -18,15 +18,17 @@
 //! one does. A slider pressed and let go without moving owes nothing and
 //! sends nothing. See `crate::ui`.
 //!
-//! **The next thing done.** The arrow keys over a slider, and Ctrl and the
-//! wheel, step it and send no release. So what a number owes is paid as
-//! well when a person does something that is not that number's
+//! **The next thing done.** The Up and Down keys over a slider, and Ctrl
+//! and the wheel, step it and send no release. So what a number owes is
+//! paid as well when a person does something that is not that number's
 //! ([`Hani::pay_what_others_owe`], asked by `update_once` before anything
 //! else of the message): a run of steps is written, or made one undo entry,
-//! at the next press, key, control or menu item. What nobody does now pays
+//! at the next press, key, control or menu item, and at a button of the
+//! puck, which comes on the frame
+//! ([`Hani::pay_what_is_owed_for_a_button`]). What nobody does now pays
 //! nothing: the frame, the pointer moving or over a picture, the wheel, a
-//! modifier or lock key pressed alone, the SpaceMouse and the pen (a wake,
-//! a sample, moves taken on the frame), and an answer that comes back (a
+//! modifier, lock or dead key pressed alone, the SpaceMouse's motion and
+//! the pen (a wake, a sample), and an answer that comes back (a
 //! file picked, a download, a printer's reply). So a drag held across them
 //! stays one gesture, and a number's own next step or release keeps its
 //! own owed. One rule, read off `Class::done_by_a_person`
@@ -121,7 +123,7 @@ impl Hani {
 
     /// Pay what the numbers other than `message`'s own owe, when `message`
     /// is done by a person now ([`done_by_a_person`]): a run of steps with
-    /// no release of its own (the arrow keys, Ctrl and the wheel) is
+    /// no release of its own (the Up and Down keys, Ctrl and the wheel) is
     /// written, and makes its one undo entry, at the next thing done that
     /// is not that number's. See the module documentation for what is not.
     pub(super) fn pay_what_others_owe(&mut self, message: &Message) -> Task<Message> {
@@ -135,6 +137,24 @@ impl Hani {
             | Message::FieldDropped(key) => Some(*key),
             _ => None,
         };
+        self.pay_what_is_owed_but(own)
+    }
+
+    /// [`Self::pay_what_others_owe`] for a deed that comes on the frame and
+    /// not as a message: a button of the puck, or of the pen set to one of
+    /// the puck's actions. It is no number's, so every release owed is
+    /// paid, and a grab held ends with its release, before the button's
+    /// action runs: the puck's Undo takes back the change in hand, as
+    /// Ctrl+Z does, and not the entry before it. A release asks nothing of
+    /// the runtime (see [`Self::put_document`]), so there is no task to
+    /// hand on.
+    pub(super) fn pay_what_is_owed_for_a_button(&mut self) {
+        let paid = self.pay_what_is_owed_but(None);
+        debug_assert_eq!(paid.units(), 0, "a release paid at a button asked for a task");
+    }
+
+    /// Pay every release owed but `own`'s.
+    fn pay_what_is_owed_but(&mut self, own: Option<&'static str>) -> Task<Message> {
         let mut others = std::mem::take(&mut self.owed);
         if let Some(own) = own
             && let Some(still) = others.remove(own)

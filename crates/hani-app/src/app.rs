@@ -2865,7 +2865,7 @@ impl Hani {
         // See `ui.rs` and `app/flush.rs`.
         //
         // And before that, what any other number owes is paid when this is
-        // somebody's action: the arrow keys and Ctrl and the wheel step a
+        // done by a person: the Up and Down keys and Ctrl and the wheel step a
         // slider with no release, so a run of them is paid by the next
         // thing done. Asked of the wrapper, which says whose number it is.
         let paid = self.pay_what_others_owe(&message);

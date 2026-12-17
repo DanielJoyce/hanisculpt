@@ -129,10 +129,12 @@ impl Hani {
     /// code that goes wrong unobserved because nothing in CI can reach it.
     pub(super) fn run_puck_button(&mut self, action: ButtonAction) {
         // A button of the puck is taken on the frame and not as a message,
-        // so it passes the guard every message meets (`update`): what a
-        // row of stamps still owes is laid before an undo sees it. See
-        // `app/rows.rs`.
+        // so it passes the guards every message meets (`update`). It is a
+        // person's deed, so what a number owes is paid first, as a
+        // message's deed pays it (`app/flush.rs`); and what a row of stamps
+        // still owes is laid before an undo sees it (`app/rows.rs`).
         if action != ButtonAction::None {
+            self.pay_what_is_owed_for_a_button();
             self.finish_owed_rows();
         }
         match action {

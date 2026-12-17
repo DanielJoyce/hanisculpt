@@ -25,7 +25,7 @@
 //! the answers differ there (the pointer's events, a finger's phases, the
 //! shelf's messages, an answer that comes back among a feature's
 //! messages), and whole where every message inside answers alike. A key
-//! is asked whether it is a modifier ([`is_a_modifier`]).
+//! is asked whether it waits for the next key ([`waits_for_the_next_key`]).
 
 use crate::message::{
     CoresMessage, DecalMessage, MapsMessage, Message, ModelsMessage, PointerEvent,
@@ -299,10 +299,11 @@ impl Message {
             | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left) => BY_ITSELF,
             // A modifier or a lock pressed alone is held round a gesture
             // (Shift for a slider's fine step, Ctrl before the wheel, AltGr
-            // on the way to a character): nobody's action yet, so it does
-            // not pay a number its release mid-drag
+            // on the way to a character), and a dead key or Compose is on
+            // the way to a character: nobody's action yet, so it does not
+            // pay a number its release mid-drag
             // (`Hani::pay_what_others_owe`).
-            Message::KeyPressed { key, .. } if is_a_modifier(key) => Class {
+            Message::KeyPressed { key, .. } if waits_for_the_next_key(key) => Class {
                 keeps_the_gizmo_armed: true,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
@@ -667,15 +668,21 @@ impl Message {
     }
 }
 
-/// Whether `key` is one of the toolkit's modifier and lock keys: the first
-/// section of iced's `key::Named`, which is the W3C's list of modifier
-/// keys. Pressed alone, each is held for what comes after it, and is not
-/// yet anything done.
-pub(super) fn is_a_modifier(key: &iced::keyboard::Key) -> bool {
+/// Whether `key`, pressed alone, waits for the key after it and is not yet
+/// anything done:
+/// - one of the toolkit's modifier and lock keys, the first section of
+///   iced's `key::Named`, which is the W3C's list of modifier keys;
+/// - Compose, which starts a character made of the keys after it;
+/// - `Unidentified`, which is what iced_winit 0.14 makes of a dead key (an
+///   accent on a French, German or US International layout). No shortcut
+///   reads it (`Hani::on_key` does nothing with it).
+pub(super) fn waits_for_the_next_key(key: &iced::keyboard::Key) -> bool {
     use iced::keyboard::key::Named;
     matches!(
         key,
-        iced::keyboard::Key::Named(
+        iced::keyboard::Key::Unidentified
+            | iced::keyboard::Key::Named(Named::Compose)
+            | iced::keyboard::Key::Named(
             Named::Alt
                 | Named::AltGraph
                 | Named::CapsLock

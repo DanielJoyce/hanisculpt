@@ -1682,7 +1682,7 @@ mod mask_verb_tests {
     }
 
     /// **A run of arrow steps is one entry, made by the next thing done**
-    /// (issue 496). The arrow keys step a slider and send no release; the
+    /// (issue 496). The Up and Down keys step a slider and send no release; the
     /// frames between the steps do not end the run, and a press elsewhere
     /// does, as one entry that Undo takes back whole.
     #[test]
@@ -1727,10 +1727,16 @@ mod mask_verb_tests {
 
     /// A modifier or lock key pressed mid-drag (Shift for the slider's fine
     /// step, or AltGraph, Caps Lock, Meta and the rest of the toolkit's
-    /// fourteen) is not the next thing done.
+    /// fourteen) is not the next thing done, and neither is a dead key (an
+    /// accent, which iced_winit 0.14 sends as `Unidentified`) or Compose.
     #[test]
     fn a_modifier_pressed_mid_drag_does_not_split_it() {
         use iced::keyboard::{Key, Modifiers, key::Named};
+        for (key, what) in [(Key::Unidentified, "a dead key"), (Key::Named(Named::Compose), "Compose")]
+        {
+            let key = Message::KeyPressed { key, modifiers: Modifiers::empty() };
+            the_drag_holds_across(&[key], what);
+        }
         for name in [
             Named::Alt,
             Named::AltGraph,
@@ -1773,6 +1779,61 @@ mod mask_verb_tests {
             tilt: glam::Vec2::ZERO,
         });
         the_drag_holds_across(&[Message::Wake, sample, Message::Frame], "a device");
+    }
+
+    /// The puck's first button set to `action` and pressed, by the road a
+    /// press takes: the reader counts it, and the next frame runs it.
+    fn press_the_puck(app: &mut Hani, action: crate::spacemouse::ButtonAction) {
+        app.spacemouse.config.buttons[0] = action;
+        app.spacemouse.simulate_press(0);
+        update(app, Message::Frame);
+    }
+
+    /// **The puck's Undo mid-run takes back the run in hand, and only it**
+    /// (issue 496, the second review). A button comes on the frame and not
+    /// as a message, so it once paid nothing: the Undo took back the change
+    /// before, the one in hand vanished and stayed owed, and the next click
+    /// made of it a new entry and lost the redo.
+    #[test]
+    fn the_pucks_undo_mid_run_takes_back_the_run_in_hand() {
+        let mut app = masked();
+        let original = mask_of(&app);
+        update(&mut app, amount_step(0.3));
+        update(&mut app, Message::FieldReleased("mask.amount"));
+        let first = mask_of(&app);
+        assert_ne!(first, original, "the first change moved nothing");
+        update(&mut app, amount_step(0.6));
+        let second = mask_of(&app);
+        assert_ne!(second, first, "the second change moved nothing");
+        assert!(app.mask_grab.is_some() && !app.owed.is_empty());
+        let entries = app.history.stats().undo_entries;
+
+        press_the_puck(&mut app, crate::spacemouse::ButtonAction::Undo);
+        assert!(app.owed.is_empty() && app.mask_grab.is_none(), "the puck left the run held");
+        assert_eq!(mask_of(&app), first, "the puck's Undo did not take back the run in hand");
+        assert_eq!(app.history.stats().undo_entries, entries, "the first change was taken back");
+
+        update(&mut app, Message::PressedNothing);
+        assert_eq!(app.history.stats().undo_entries, entries, "the next click made an entry");
+        assert_eq!(app.history.stats().redo_entries, 1, "the next click lost the redo");
+        update(&mut app, Message::Redo);
+        assert_eq!(mask_of(&app), second, "Redo did not bring the run back");
+    }
+
+    /// Any other button of the puck mid-run ends the run as one entry,
+    /// before what it does: here the one that frames the model.
+    #[test]
+    fn a_puck_button_mid_run_ends_it_as_one_entry() {
+        let mut app = masked();
+        let before = mask_of(&app);
+        let entries = app.history.stats().undo_entries;
+        update(&mut app, amount_step(0.3));
+        update(&mut app, amount_step(0.6));
+        press_the_puck(&mut app, crate::spacemouse::ButtonAction::FrameModel);
+        assert!(app.owed.is_empty() && app.mask_grab.is_none(), "the puck left the run held");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry for the run");
+        update(&mut app, Message::Undo);
+        assert_eq!(mask_of(&app), before, "Undo did not take the run back whole");
     }
 
     /// A sculpt saved with nothing of a mask, as a file: what the roads

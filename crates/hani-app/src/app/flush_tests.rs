@@ -157,7 +157,7 @@ fn the_puck_s_numbers_entered_are_kept() {
     assert_ne!(config.orbit_sens, defaults.orbit_sens);
 }
 
-/// The arrow keys over the Pooling slider, with frames between: nothing is
+/// The Up and Down keys over the Pooling slider, with frames between: nothing is
 /// written while the run lasts, and the next thing done writes it, once
 /// (issue 496). Before, it was written only at the close.
 #[test]

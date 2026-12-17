@@ -67,11 +67,11 @@
 //! or typed (issue 425). `FieldSet` says what its change owes ([`Release`]):
 //! a step of the slider leaves the release owed until the slider is let go
 //! ([`Message::FieldReleased`]), and a value entered in the field is let go
-//! of at once, after it is set. The arrow keys over a slider, and Ctrl and
-//! the wheel, step it with no release, so what a number owes is paid as
-//! well by the next thing done that is not that number's (an action:
-//! `said::is_an_action`; the frame, the pointer moving and a modifier key
-//! are not), and by a swap of the document or the window closing
+//! of at once, after it is set. The Up and Down keys over a slider, and
+//! Ctrl and the wheel, step it with no release, so what a number owes is
+//! paid as well by the next thing done that is not that number's (done by
+//! a person: `Class::done_by_a_person`; the frame, the pointer moving and
+//! a modifier key are not), and by a swap of the document or the window closing
 //! (`app/flush.rs`). A slider pressed and let go without moving owes
 //! nothing and sends nothing.
 //!
