@@ -8,7 +8,16 @@
 //! 2026-11-26 at the maintainer's word: *"Remove the links to the external
 //! website."* What is left is the release page the updater's button leads
 //! to, the repository, which the welcome screen and Help link to (asked for
-//! on 2026-11-26), and the guard every link goes through.
+//! on 2026-11-26), its issue tracker and new-issue page, which Help and the
+//! bug report open, and the guard every link goes through.
+
+/// The repository's address, which every address below begins with: one
+/// home for it, so that no two of them can disagree.
+macro_rules! repository {
+    () => {
+        "https://github.com/DanielJoyce/hanisculpt"
+    };
+}
 
 /// Where a user is sent to get a build.
 ///
@@ -18,15 +27,18 @@
 /// `update_check.rs` until the updater replaced that module, and moving it was
 /// not optional -- the allowlist and its test both read it, so deleting the old
 /// module without moving this first does not compile.
-pub const RELEASE_PAGE: &str = "https://github.com/DanielJoyce/hanisculpt/releases/tag/beta";
+pub const RELEASE_PAGE: &str = concat!(repository!(), "/releases/tag/beta");
 
 /// The project's own repository, linked from the welcome screen and from
 /// Help.
-pub const REPOSITORY: &str = "https://github.com/DanielJoyce/hanisculpt";
+pub const REPOSITORY: &str = repository!();
+
+/// The issue tracker, which Help's *Open the issue tracker* opens.
+pub const ISSUES: &str = concat!(repository!(), "/issues");
 
 /// GitHub's page for a new issue on it, which Snip and report and the bug
 /// report open with a title and a body in its query.
-pub const NEW_ISSUE: &str = "https://github.com/DanielJoyce/hanisculpt/issues/new";
+pub const NEW_ISSUE: &str = concat!(repository!(), "/issues/new");
 
 /// Text made safe for a URL's query: everything but the unreserved
 /// characters percent-encoded, byte by byte.
@@ -58,8 +70,8 @@ pub(crate) fn new_issue(title: &str, body: &str) -> String {
 ///
 /// # The rule, which is an invariant and not a heuristic
 ///
-/// A link is admitted when it is exactly [`RELEASE_PAGE`] or
-/// [`REPOSITORY`], and nothing else is. The welcome screen's links to TinkerAtlas, its articles and its
+/// A link is admitted when it is exactly [`RELEASE_PAGE`], [`REPOSITORY`]
+/// or [`ISSUES`], or [`NEW_ISSUE`] with a query, and nothing else is. The welcome screen's links to TinkerAtlas, its articles and its
 /// sign-in were taken out on 2026-11-26 at the maintainer's word (*"Remove
 /// the links to the external website"*), and the prefix that admitted that
 /// site went with them. A link added later goes in as an exact page, or as a
@@ -68,26 +80,64 @@ pub(crate) fn new_issue(title: &str, body: &str) -> String {
 pub(crate) fn may_be_opened(link: &str) -> bool {
     link == RELEASE_PAGE
         || link == REPOSITORY
+        || link == ISSUES
         || link.strip_prefix(NEW_ISSUE).is_some_and(|query| query.starts_with('?'))
 }
 
-/// Hand a link to whatever the desktop opens links with.
+/// Hand a link to whatever the desktop opens links with, or in a browser to
+/// a new tab of it.
 ///
 /// The platform's own opener rather than a crate: `slicer.rs` already
 /// spawns a process the same way, and a browser-opening dependency would be a
 /// second one to audit for the sake of one command.
+///
+/// Under test nothing is opened: the link is written down for the test to
+/// ask for ([`opened`]), and the answer is the one the test set
+/// ([`fail_opening`]). So whatever opens a link is a seam a test can ask,
+/// and no test opens a browser on whoever runs the suite.
 pub fn open_in_browser(link: &str) -> Result<(), String> {
     if !may_be_opened(link) {
         return Err("that link is not one this application opens".to_string());
     }
+    #[cfg(test)]
+    return asked_under_test(link);
     // In a browser, a new tab of it. See `web.rs`.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(not(test), target_arch = "wasm32"))]
     return crate::web::open_tab(link);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(test), not(target_arch = "wasm32")))]
     open_on_desktop(link)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
+thread_local! {
+    /// The links handed to the opener on this thread, in order.
+    static OPENED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// What the opener answers on this thread: `None`, that it opened.
+    static FAILING: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The opener under test: the link written down, and the answer set.
+#[cfg(test)]
+fn asked_under_test(link: &str) -> Result<(), String> {
+    OPENED.with_borrow_mut(|opened| opened.push(link.to_string()));
+    FAILING.with_borrow(|failing| failing.clone().map_or(Ok(()), Err))
+}
+
+/// The links handed to the opener on this thread since this was last
+/// asked, in order.
+#[cfg(test)]
+pub(crate) fn opened() -> Vec<String> {
+    OPENED.with_borrow_mut(std::mem::take)
+}
+
+/// Make the opener on this thread fail with `why`, as a desktop with
+/// nothing to open links with does; `None`, open again.
+#[cfg(test)]
+pub(crate) fn fail_opening(why: Option<&str>) {
+    FAILING.set(why.map(str::to_string));
+}
+
+#[cfg(all(not(test), not(target_arch = "wasm32")))]
 fn open_on_desktop(link: &str) -> Result<(), String> {
     // **One of these three, and no shell.** `xdg-open` exists only on
     // Linux; macOS has `open`; Windows has no single-word equivalent, and
@@ -116,13 +166,15 @@ fn open_on_desktop(link: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// The update button's page and the repository are admitted, and
-    /// nothing else is: not the rest of GitHub, and not the site the welcome
-    /// screen used to link to.
+    /// The update button's page, the repository and its issues are
+    /// admitted, and nothing else is: not the rest of GitHub, and not the
+    /// site the welcome screen used to link to.
     #[test]
-    fn only_the_release_page_and_the_repository_may_be_opened() {
+    fn only_the_release_page_the_repository_and_its_issues_may_be_opened() {
         assert!(may_be_opened(RELEASE_PAGE), "the update button would be refused: {RELEASE_PAGE}");
         assert!(may_be_opened(REPOSITORY), "the repository link would be refused");
+        assert!(may_be_opened(ISSUES), "the issue tracker would be refused");
+        assert!(!may_be_opened(&format!("{ISSUES}/../../x")));
         assert!(!may_be_opened("https://github.com/DanielJoyce/hanisculpt.example.net"));
         assert!(!may_be_opened("https://github.com/DanielJoyce/hanisculpt/../other"));
         assert!(may_be_opened(&format!("{NEW_ISSUE}?title=a&body=b")));
@@ -130,5 +182,6 @@ mod tests {
         assert!(!may_be_opened("https://github.com/someone/else/releases/tag/beta"));
         assert!(!may_be_opened("https://tinkeratlas.com/"));
         assert!(open_in_browser("https://evil.example/phish").is_err());
+        assert!(opened().is_empty(), "a refused link reached the opener");
     }
 }
