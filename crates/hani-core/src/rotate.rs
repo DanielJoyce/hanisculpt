@@ -109,7 +109,7 @@ impl Volume {
         // The mask turns with the field. Its own bricks and not the field's:
         // protection over empty space is real, and a mask brick with no brick
         // under it would be left behind by a walk of `brick_coords`.
-        *rotated.mask_mut() = self.mask().rotated(rotation);
+        rotated.replace_mask(self.mask().rotated(rotation));
         rotated.carry_layers_from(self, |paint| paint.rotated(rotation));
         rotated.mark_everything_dirty();
         rotated

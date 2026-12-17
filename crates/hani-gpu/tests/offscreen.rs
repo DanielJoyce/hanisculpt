@@ -1709,7 +1709,7 @@ fn flipping_the_polarity_changes_the_picture_and_dirties_no_brick() {
     let before = renderer.stats();
 
     // The engine's half of the flip...
-    volume.mask_mut().set_inverted(true);
+    drop(volume.flip_mask_polarity());
     let mut dirty: Vec<BrickCoord> = Vec::new();
     volume.take_dirty(&mut dirty);
     assert!(dirty.is_empty(), "{} bricks were marked for remesh by a bool", dirty.len());
@@ -1813,7 +1813,7 @@ fn two_bodies_that_disagree_about_polarity_are_each_drawn_with_their_own() {
 
     // Mask all on body A: an empty map read inverted. Nothing is remeshed and
     // nothing is re-uploaded, which is the point of resolving polarity at read.
-    left.mask_mut().set_inverted(true);
+    drop(left.flip_mask_polarity());
     let mut dirty: Vec<BrickCoord> = Vec::new();
     left.take_dirty(&mut dirty);
     assert!(dirty.is_empty(), "{} bricks were marked for remesh by a bool", dirty.len());

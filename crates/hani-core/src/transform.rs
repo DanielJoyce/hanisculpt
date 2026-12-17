@@ -174,7 +174,7 @@ impl Volume {
         // and by its OWN bricks: protection over empty space is real, so a mask
         // brick with no field brick under it would be left behind by a walk of
         // `brick_coords`.
-        *shifted.mask_mut() = self.mask().shifted(offset_voxels);
+        shifted.replace_mask(self.mask().shifted(offset_voxels));
         shifted.carry_layers_from(self, |paint| paint.shifted(offset_voxels));
         shifted.mark_everything_dirty();
         shifted
@@ -205,7 +205,7 @@ impl Volume {
         // Before the empty-field return, exactly as in `resampled` and for the
         // same reason: a mask can protect empty space, so a body with no bricks
         // at all can still have one to carry.
-        *warped.mask_mut() = self.mask().warped(by, voxel_size);
+        warped.replace_mask(self.mask().warped(by, voxel_size));
         warped.carry_layers_from(self, |paint| paint.warped(by, voxel_size));
         let Some((world_min, world_max)) = self.world_bounds() else {
             return warped;
