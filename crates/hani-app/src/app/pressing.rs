@@ -100,7 +100,7 @@ thread_local! {
 /// pressed nothing. A test that presses begins
 ///
 /// ```ignore
-/// if pressing::stands_down("the falloff over a part") {
+/// if pressing::stands_down("falloff over a part") {
 ///     return;
 /// }
 /// ```

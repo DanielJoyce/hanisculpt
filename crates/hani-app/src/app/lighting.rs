@@ -1895,7 +1895,7 @@ mod tests {
     /// in the file (issue 345).
     #[test]
     fn the_materials_reset_leaves_the_lights_alone() {
-        if super::super::pressing::stands_down("the material's Reset") {
+        if super::super::pressing::stands_down("material's Reset") {
             return;
         }
         let scratch = super::super::test_support::scratch("material-reset");
