@@ -23,6 +23,13 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: a Fill stopped at a mask that protected only half
+
+A Fill now runs on over a mask that protects in part and lays less there, by
+as much as the mask holds back, as a brush stroke does. It stops only where
+the mask protects wholly. Before, it stopped at any place protected half or
+more, and a Fill started there did nothing.
+
 ### Fixed: undoing a Move left the mask where the Move had carried it
 
 Undo after a Move under a mask now puts the mask back with the shape, and

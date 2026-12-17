@@ -90,6 +90,37 @@ pub const UNMASKED: u8 = 0;
 /// A voxel no brush may change at all.
 pub const PROTECTED: u8 = u8::MAX;
 
+/// How much of an edit a voxel of this protection lets through, 0 to 1: the
+/// whole of it at [`UNMASKED`], none at [`PROTECTED`], in proportion between.
+///
+/// The one rule for every writer that honours the mask: the sculpt brushes
+/// (through `Freedom` in `volume.rs`), Move, the reshaping forms, and every
+/// paint tool, a Fill's flood among them (issue 431). `protection` is what
+/// [`MaskField::at`] hands back, with the polarity already applied.
+///
+/// A multiply by a constant step and not a division: the voxel loops of the
+/// brushes ask it for every voxel. `255 * (1 / 255)` is exactly 1 in `f32`,
+/// so the ends land on 0 and 1 exactly.
+#[inline]
+#[contracts::debug_ensures((0.0..=1.0).contains(&ret), "the share is outside 0 to 1")]
+#[contracts::debug_ensures(protection != PROTECTED || ret == 0.0, "full protection lets something through")]
+#[contracts::debug_ensures(protection != UNMASKED || ret == 1.0, "no protection holds something back")]
+pub fn free(protection: u8) -> f32 {
+    const STEP: f32 = 1.0 / PROTECTED as f32;
+    1.0 - f32::from(protection) * STEP
+}
+
+/// The protection a STORED byte stands for under a polarity: itself, or its
+/// complement when the mask is inverted.
+///
+/// The one place the polarity is applied. [`MaskField::at`] and the mask's
+/// own writers resolve through it, and so does `Freedom` in `volume.rs`,
+/// which resolves a brick at a time for the brushes.
+#[inline]
+pub(crate) const fn resolved(byte: u8, inverted: bool) -> u8 {
+    if inverted { PROTECTED - byte } else { byte }
+}
+
 /// How much under an exact fit [`MaskField::would_fit`] suggests.
 ///
 /// Three percent, matching the resample guard and `GrowthGuard` and for the
@@ -344,7 +375,7 @@ impl MaskField {
     /// through the map for each one.
     #[inline]
     pub(crate) fn resolve(&self, byte: u8) -> u8 {
-        if self.inverted { PROTECTED - byte } else { byte }
+        resolved(byte, self.inverted)
     }
 
     /// Whether this mask resolves to "nothing is protected" everywhere.
@@ -572,7 +603,7 @@ impl MaskField {
             MaskBrick::Dense(_) => UNMASKED,
         };
         let inverted = self.inverted;
-        let resolve = |byte: u8| if inverted { PROTECTED - byte } else { byte };
+        let resolve = |byte: u8| resolved(byte, inverted);
 
         let data = brick.make_dense();
         let mut changed = false;
@@ -1497,6 +1528,40 @@ mod tests {
 
     fn cell(x: i32, y: i32, z: i32) -> IVec3 {
         IVec3::new(x, y, z)
+    }
+
+    /// Every byte, through the contracts on `free`: within 0 to 1, nothing
+    /// through full protection, everything through none.
+    #[test]
+    fn every_protection_leaves_a_share_from_nothing_to_everything() {
+        for protection in UNMASKED..=PROTECTED {
+            free(protection);
+        }
+        assert_eq!(free(PROTECTED), 0.0);
+        assert_eq!(free(UNMASKED), 1.0);
+    }
+
+    proptest::proptest! {
+        /// More protection never leaves more free, and a different byte
+        /// always leaves a different share: a step of the mask is a step of
+        /// what goes through, for every tool that asks (issue 431).
+        #[test]
+        fn more_protection_leaves_less_free(a in proptest::num::u8::ANY, b in proptest::num::u8::ANY) {
+            let (less, more) = (a.min(b), a.max(b));
+            proptest::prop_assert!(free(less) >= free(more), "{less} leaves less than {more}");
+            if less != more {
+                proptest::prop_assert!(free(less) > free(more), "{less} and {more} leave the same");
+            }
+        }
+
+        /// Inverting the mask turns every protection into its complement,
+        /// so what is free one way is what is held the other.
+        #[test]
+        fn an_inverted_byte_leaves_free_what_the_upright_one_holds(byte in proptest::num::u8::ANY) {
+            let upright = free(resolved(byte, false));
+            let inverted = free(resolved(byte, true));
+            proptest::prop_assert!((upright + inverted - 1.0).abs() < 1e-6, "{byte}: {upright} and {inverted}");
+        }
     }
 
     #[test]

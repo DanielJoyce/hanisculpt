@@ -11,7 +11,7 @@ use crate::brick::{
     APRON_DIM, APRON_VOXELS, BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, NARROW_BAND,
     OUTSIDE, StoredBrick, apron_index, brick_index,
 };
-use crate::mask::{MaskBrick, MaskEdit, MaskField, MaskSlab, PROTECTED, UNMASKED};
+use crate::mask::{self, MaskBrick, MaskEdit, MaskField, MaskSlab, PROTECTED, UNMASKED};
 use crate::mesh::{BrickMesh, MeshScratch, mesh_apron};
 use crate::paint::field::{PaintBrick, PaintField};
 use crate::region::FieldRegion;
@@ -407,24 +407,21 @@ struct EditScratch {
 /// `pub(crate)` for [`crate::clip`], which is not a brush and still has to
 /// resolve exactly the same thing. **A second copy of the polarity rule is how
 /// an inverted mask gets sculpted straight through**, so the cut borrows this
-/// one rather than reading the mask itself: the two constants below, the
-/// absent-means-stored-zero reading and the hoist on
-/// [`Freedom::uniform`] are decided once, here.
+/// one rather than reading the mask itself: the polarity and the share are
+/// [`mask::resolved`] and [`mask::free`], the one rule every writer asks, and
+/// the absent-means-stored-zero reading and the hoist on [`Freedom::uniform`]
+/// are decided once, here.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Freedom<'a> {
     slab: MaskSlab<'a>,
-    /// The two constants that turn a stored byte into the factor in `0..=1`
-    /// that the edit multiplies by, in one fused multiply-add.
-    ///
-    /// `(1.0, -1/255)` under normal polarity and `(0.0, 1/255)` under
-    /// inversion, so Invert stays a bool and polarity costs the same either
-    /// way. Both forms land exactly on 0.0 and exactly on 1.0 at the ends of
-    /// the byte range -- checked over all 256 bytes and both polarities by
+    /// The mask's polarity, applied to each stored byte by
+    /// [`mask::resolved`] before [`mask::free`] turns it into the factor in
+    /// `0..=1` the edit multiplies by. The factor landing exactly on 0.0 and
+    /// 1.0 at the ends is checked over all 256 bytes and both polarities by
     /// `every_mask_factor_stays_inside_zero_to_one`, because the brush weight
     /// staying inside `0..=1` is what makes smooth, flatten and clay blend
     /// toward their target instead of extrapolating away from it.
-    offset: f32,
-    scale: f32,
+    inverted: bool,
 }
 
 impl Freedom<'_> {
@@ -433,7 +430,7 @@ impl Freedom<'_> {
     /// What an edit that passed `use_mask` as false gets, and it is a real
     /// resolution rather than a sentinel -- [`Freedom::uniform`] answers
     /// `Some(1.0)`, so the loop hoists exactly as it does for an unmasked body.
-    const OPEN: Freedom<'static> = Freedom { slab: MaskSlab::Free, offset: 1.0, scale: 0.0 };
+    const OPEN: Freedom<'static> = Freedom { slab: MaskSlab::Free, inverted: false };
 
     /// This brick's protection, or [`Freedom::OPEN`] when the edit is not
     /// masked at all.
@@ -441,26 +438,24 @@ impl Freedom<'_> {
         let Some(mask) = mask else {
             return Freedom::OPEN;
         };
-        const STEP: f32 = 1.0 / 255.0;
         // Absent means STORED BYTE 0, never "free". Under inversion -- which is
         // exactly what Mask All is -- byte 0 resolves to fully protected, so an
         // arm that short-circuited an absent brick to 1.0 would sculpt at full
         // strength straight through the single most-used masking state.
-        let (offset, scale) = if mask.inverted() { (0.0, STEP) } else { (1.0, -STEP) };
-        Freedom { slab: mask.slab(coord), offset, scale }
+        Freedom { slab: mask.slab(coord), inverted: mask.inverted() }
     }
 
     /// The factor the whole brick shares, or `None` when it carries detail.
     /// This is the test the voxel loop hoists on.
     #[inline]
     pub(crate) fn uniform(&self) -> Option<f32> {
-        self.slab.fill().map(|byte| self.offset + self.scale * byte as f32)
+        self.slab.fill().map(|byte| mask::free(mask::resolved(byte, self.inverted)))
     }
 
     /// The factor for one voxel of a brick that carries detail.
     #[inline]
     pub(crate) fn at(&self, index: usize) -> f32 {
-        self.offset + self.scale * self.slab.byte_at(index) as f32
+        mask::free(mask::resolved(self.slab.byte_at(index), self.inverted))
     }
 }
 

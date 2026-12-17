@@ -57,7 +57,7 @@ use rustc_hash::FxHashMap;
 
 use crate::brick::{BRICK_VOXELS, BrickCoord, NARROW_BAND};
 use crate::brush::{Brush, Flip, Stamp, Symmetry};
-use crate::mask::PROTECTED;
+use crate::mask::free;
 use crate::paint::field::{PaintVisit, Rgba, bricks_between};
 
 use crate::paint::occlusion::crease_of;
@@ -659,7 +659,7 @@ impl PaintStroke {
         volume.edit_paint_across_cores(
             &mut visits,
             |cover, voxel, index, position, held, before, protection| {
-                let free = 1.0 - f32::from(protection) / f32::from(PROTECTED);
+                let free = free(protection);
                 let (across, pressed) = sweep.reach(position);
                 let swept = falloff.weight(across) * pressed * free;
                 let mut reach = swept;
@@ -788,6 +788,7 @@ fn falloff_mean(falloff: crate::brush::FalloffCurve) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mask::PROTECTED;
     use crate::brush::{BrushDirection, BrushKind, FalloffCurve};
     use crate::paint::field::{BARE, PaintField};
 
@@ -1203,7 +1204,7 @@ mod tests {
         });
         let (mut held_off, mut part) = (0, 0);
         for (voxel, position, paint) in near(&masked, ON_FLAT, 6.0) {
-            let free = 1.0 - f32::from(protection(position)) / 255.0;
+            let free = free(protection(position));
             assert_eq!(paint[3], alpha(weight(position) * free), "{voxel}");
             held_off += usize::from(weight(position) > 0.5 && paint == BARE);
             part += usize::from(free > 0.3 && free < 0.7 && paint[3] > 20);

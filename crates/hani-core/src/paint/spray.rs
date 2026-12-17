@@ -31,7 +31,7 @@ use rayon::prelude::*;
 use super::field::{PaintField, PaintVisit, bricks_between};
 use super::stroke::{Pigment, laid};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, brick_index};
-use crate::mask::PROTECTED;
+use crate::mask::free;
 use crate::volume::Volume;
 
 /// What is in the airbrush.
@@ -172,7 +172,7 @@ impl Volume {
             if amount <= 0.0 {
                 return held;
             }
-            let free = 1.0 - f32::from(protection) / f32::from(PROTECTED);
+            let free = free(protection);
             let amount = amount * free;
             if amount <= 0.0 {
                 return held;
@@ -190,6 +190,7 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mask::PROTECTED;
     use crate::paint::field::BARE;
     use crate::paint::stroke::Mode;
     use proptest::prelude::*;

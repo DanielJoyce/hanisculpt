@@ -20,6 +20,7 @@ paths:
 - **Whether a brick can be skipped** is `BrickVerdict` in `brush.rs`, copied three times (issue 438). Use it; a writer that skips by its own rule is how the property test of issues 310 and 356 came to fail.
 - **Strength times pressure is clamped by one rule.** Four exist (none, none, at most 1, 0 to 1): issue 430. The slider's ceiling (`MAX_STRENGTH`, 0.80) is the application's and not a clamp; Move's default of 1.0 is above it on purpose.
 - **Move is one gesture, not stamps.** It locks the field at the press and warps that copy by the whole drag at every event, so out and back returns the form. It is one undo entry that carries field, mask and paint, all three recorded (issue 424).
+- **What the mask leaves free is `mask::free`,** for every brush as for paint: `Freedom` in `volume.rs` resolves a brick once and asks it, and Move asks it of its lock (issue 431).
 - **`BrushKind::ALL` is appended to and never reordered:** the digit keys index it.
 - **What holds the paths equal is tests to the bit:** `one_action_is_the_classic_brush_of_that_name` (`brush/compound.rs`) and the tests that hold the SIMD runs of `brush/runs.rs` to the per-voxel closure. A change that moves a result by one bit says so and says why.
 - **Cost:** quote `what_a_stroke_costs` or `benches/budget.rs` before and after.

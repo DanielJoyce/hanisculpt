@@ -32,7 +32,7 @@ use super::decal_slots::{SlotInk, Slots};
 use super::field::{PaintField, PaintVisit, Rgba, bricks_between};
 use super::stroke::{Mode, Pigment, laid};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, brick_index};
-use crate::mask::PROTECTED;
+use crate::mask::free;
 use crate::volume::Volume;
 
 /// A picture: sRGB colour and straight alpha, row by row from the top.
@@ -447,7 +447,7 @@ impl Volume {
             })
             .collect();
         self.edit_paint_across_cores(&mut visits, |take, _, index, _, _, before, protection| {
-            let free = 1.0 - f32::from(protection) / f32::from(PROTECTED);
+            let free = free(protection);
             lay(take[index], before, free)
         });
         done
@@ -601,6 +601,7 @@ impl BuiltInPicture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mask::PROTECTED;
     use crate::paint::field::BARE;
     use proptest::prelude::*;
 

@@ -22,7 +22,7 @@ use super::layers::{Blend, LayerId, crease_from, voxel_of};
 use super::stroke::{Mode, Pigment, laid};
 use super::touch::{Frame, Sponge};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord};
-use crate::mask::PROTECTED;
+use crate::mask::free;
 use crate::volume::Volume;
 
 /// The way toward a light `azimuth` degrees round from the front, toward
@@ -206,7 +206,7 @@ impl Volume {
                 let Some((colour, amount)) = wanted[index] else {
                     return held;
                 };
-                let free = 1.0 - f32::from(protection) / f32::from(PROTECTED);
+                let free = free(protection);
                 let pigment = Pigment { colour, opacity: 1.0, mode: Mode::Paint };
                 laid(held, pigment, (amount * free).clamp(0.0, 1.0))
             });
@@ -348,6 +348,7 @@ fn layer_at(volume: &Volume, layer: usize, voxel: IVec3) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mask::PROTECTED;
     use crate::paint::field::BARE;
     use crate::paint::layers::LayerMeta;
     use proptest::prelude::*;

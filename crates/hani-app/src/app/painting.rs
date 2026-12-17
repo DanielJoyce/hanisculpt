@@ -403,7 +403,7 @@ impl Hani {
         let volume = self.doc.active_volume_mut();
         let (lo, hi) = volume.voxel_bounds(low, high);
         volume.edit_paint(lo, hi, |_, _, held: Rgba, protection| {
-            let free = 1.0 - f32::from(protection) / f32::from(hani_core::PROTECTED);
+            let free = hani_core::mask::free(protection);
             laid(held, pigment, free)
         });
         self.finish_stroke();
