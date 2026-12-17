@@ -72,7 +72,7 @@ use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
 
 use crate::brush::{Brush, Stamp};
-use crate::mask::PROTECTED;
+use crate::mask::free;
 use crate::paint::ball::Rolled;
 use crate::pattern::Prepared;
 use crate::region::FieldRegion;
@@ -743,9 +743,7 @@ impl Volume {
                                     && voxel.cmple(hi).all()
                                     && crate::paint::field::PaintField::paintable(sample(voxel))
                                 {
-                                    let free =
-                                        1.0 - f32::from(mask.at(voxel)) / f32::from(PROTECTED);
-                                    dab_reach(position) * free
+                                    dab_reach(position) * free(mask.at(voxel))
                                 } else {
                                     0.0
                                 };
