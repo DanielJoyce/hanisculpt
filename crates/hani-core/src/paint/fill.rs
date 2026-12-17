@@ -1277,8 +1277,7 @@ mod tests {
         let filled = volume.fill_colour(FROM_BELOW, GLOSS, 32, plain());
         assert!(filled.voxels > 5000, "{filled:?}");
         for (at, rgba) in voxels(&volume) {
-            let wanted =
-                if at.y < 0.0 { Finish::Gloss.coat(255) } else { Finish::Satin.coat(20) };
+            let wanted = if at.y < 0.0 { Finish::Gloss.coat(255) } else { Finish::Satin.coat(20) };
             assert_eq!(rgba, wanted, "at {at}");
         }
     }
