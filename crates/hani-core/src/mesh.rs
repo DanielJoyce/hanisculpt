@@ -39,7 +39,7 @@ const _: () = assert!(MESH_REACH <= BRICK_DIM, "a mesh would reach past the bric
 /// the box. Every mark for the remesh, of a box or of a whole brick, is
 /// these.
 pub fn bricks_reached(min_voxel: IVec3, max_voxel: IVec3) -> impl Iterator<Item = BrickCoord> {
-    let reach = IVec3::splat(APRON_HALO as i32);
+    let reach = IVec3::splat(MESH_REACH as i32);
     let lo = BrickCoord::containing(min_voxel - reach).0;
     let hi = BrickCoord::containing(max_voxel + reach).0;
     (lo.z..=hi.z).flat_map(move |z| {

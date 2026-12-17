@@ -93,31 +93,3 @@ proptest! {
         pushed_in(radius, lo, hi, by, &format!("{lo} to {hi} by {by} on a ball of {radius}"));
     }
 }
-
-// PROBE, NOT KEPT: bricks marked by a stamp at a brick boundary.
-#[test]
-fn probe_marks_at_a_face() {
-    use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
-    for kind in [BrushKind::Draw, BrushKind::Smooth] {
-        for radius in [3.0f32, 8.0] {
-            let mut total = 0usize;
-            let mut stamps = 0usize;
-            for offset in [-1.5f32, -0.5, 0.0, 0.5, 1.5] {
-                let mut volume = ball(20.0);
-                let mut scratch = BrushScratch::new();
-                let brush = Brush { kind, radius, strength: 0.5, ..Brush::default() };
-                // At x = 0, where bricks -1 and 0 meet, on the ball's surface.
-                let at = Vec3::new(offset, 12.0, 16.0).normalize() * 20.0;
-                let normal = volume.gradient_world(at);
-                volume.begin_stroke();
-                brush.apply(&mut volume, &Stamp::new(at, normal, BrushDirection::Add).with_tangent(Vec3::X), &mut scratch);
-                volume.end_stroke();
-                let mut marked = Vec::new();
-                volume.take_dirty(&mut marked);
-                total += marked.len();
-                stamps += 1;
-            }
-            eprintln!("PROBE MARKS {kind} r{radius}: {:.1} bricks a stamp", total as f32 / stamps as f32);
-        }
-    }
-}
