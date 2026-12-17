@@ -51,16 +51,15 @@
 //! incoming one wins, because its material is what the merge is adding.
 //! Neither rule can unpaint anything. The bricks it overwrites go into the
 //! open stroke's recorder, so undoing a merge puts the target's own paint
-//! back -- which the mask half below still does not do.
+//! back, and the mask half below does the same.
 //!
 //! The mask is the other way round: **`max` of the two masks, never the
 //! argmin's mask.** Protection is a veto and vetoes union; a rule that let the
 //! incoming body win would let an unmasked source strip protection along the
 //! exact seam the merge just created. That half is live -- see the end of
-//! [`Volume::union_from`] -- and unlike the field and paint halves it is not
-//! in the undo entry yet. `StrokeEdit` gained a mask list in increment 21, so
-//! the shape now exists; what is missing is `union_max_from` handing back the
-//! bricks it overwrote. Revisit when a merge's undo is next touched.
+//! [`Volume::union_from`] -- and, like the field and paint halves, it is in
+//! the undo entry: `union_max_from` hands back the bricks it overwrote, and
+//! `Volume::union_mask_from` records them (issue 424).
 
 use crate::body::{Document, NodeId};
 use crate::brick::{BRICK_VOXELS, Brick, INSIDE, OUTSIDE};
@@ -264,17 +263,11 @@ impl Volume {
         // The masks union by `max`, and the two rules do not contradict each
         // other: the union of two solids is the LOWER distance and the union of
         // two protections is the HIGHER one, because a merge must not be a way
-        // to unprotect what either body protected.
-        //
-        // Not in the undo entry yet. `StrokeEdit` can carry mask bricks as of
-        // increment 21, but `union_max_from` does not hand back the ones it
-        // overwrote, so undoing a merge restores the field and leaves the merged
-        // mask in place. Named here because it is the one thing about this call
-        // that a reader would otherwise assume was covered.
-        let mask = other.mask();
-        self.mask_mut().union_max_from(mask, other.brick_coords());
+        // to unprotect what either body protected. Recorded, as the field is,
+        // so undoing a merge puts the target's mask back (issue 424).
+        self.union_mask_from(other.mask(), other.brick_coords());
         // And the paint: the incoming body's material brings its own paint,
-        // where it really has material. Recorded, unlike the mask above.
+        // where it really has material. Recorded, as the mask is.
         self.union_paint_from(other);
 
         written
@@ -724,6 +717,77 @@ mod tests {
                 0,
                 "a fully protected brick has to arrive as a tile rather than 32 KiB"
             );
+        }
+    }
+
+    /// Undoing a merge puts the target's mask back to the byte, and redo
+    /// brings the source's protection again (issue 424): the union wrote the
+    /// mask bare and the entry held none of it.
+    ///
+    /// A target with a feathered mask of its own and a source masked over
+    /// part of it, so the union keeps some bytes, raises others, and lands
+    /// in bricks the target held no entry for. Both source polarities, for
+    /// the two routes of `union_max_from`.
+    #[test]
+    fn undoing_a_merge_puts_the_targets_mask_back() {
+        use crate::PROTECTED;
+
+        let (lo, hi) = (IVec3::splat(-40), IVec3::splat(40));
+        // The source's mask runs on to bricks 2 and 3 along x, out of reach
+        // of the field's marking: its ball lies in brick 0, and the field
+        // marks a changed brick grown by one voxel, so bricks -2 to 1 on
+        // every axis would be marked for the overlay whatever the mask did.
+        let reach = IVec3::new(4 * crate::BRICK_DIM as i32 - 1, 40, 40);
+        let bytes = |volume: &Volume| -> Vec<u8> {
+            voxels(lo, reach).map(|voxel| volume.mask().byte_at(voxel)).collect()
+        };
+        for inverted in [false, true] {
+            let mut into = ball(Vec3::new(-TOGETHER, 0.0, 0.0), 8.0);
+            into.edit_mask(lo, hi, |voxel, _, _| ((voxel.x + 40) * 3).clamp(0, 255) as u8);
+            let mut from = ball(Vec3::new(TOGETHER, 0.0, 0.0), 8.0);
+            if inverted {
+                from.flip_mask_polarity();
+            } else {
+                from.edit_mask(IVec3::new(0, -40, -40), reach, |_, _, _| PROTECTED);
+            }
+            let before = bytes(&into);
+            let mut dirty = Vec::new();
+            into.take_dirty(&mut dirty);
+
+            into.begin_stroke();
+            into.union_from(&from);
+            let edit = into.end_stroke().expect("a merge recorded nothing");
+            let after = bytes(&into);
+            assert_ne!(before, after, "inverted={inverted}: the merge raised no protection");
+            assert!(edit.mask_len() > 0, "inverted={inverted}: the entry holds no mask brick");
+
+            // Every brick whose mask the merge changed is marked, so the
+            // overlay is drawn again, after the merge and after its undo.
+            let changed: std::collections::HashSet<crate::BrickCoord> = voxels(lo, reach)
+                .zip(before.iter().zip(&after))
+                .filter(|(_, (was, now))| was != now)
+                .map(|(voxel, _)| crate::BrickCoord::containing(voxel))
+                .collect();
+            assert!(
+                inverted || changed.iter().any(|coord| coord.0.x >= 2),
+                "the fixture no longer changes a mask brick beyond the field's marking"
+            );
+            let unmarked = |into: &mut Volume, when: &str| {
+                let mut dirty = Vec::new();
+                into.take_dirty(&mut dirty);
+                let missing = changed.iter().filter(|coord| !dirty.contains(coord)).count();
+                assert_eq!(
+                    missing, 0,
+                    "inverted={inverted}: {missing} changed mask bricks not marked {when}"
+                );
+            };
+            unmarked(&mut into, "after the merge");
+
+            let redo = into.apply_edit(edit);
+            assert!(bytes(&into) == before, "inverted={inverted}: undo left the merged mask");
+            unmarked(&mut into, "after the undo");
+            into.apply_edit(redo);
+            assert!(bytes(&into) == after, "inverted={inverted}: redo did not merge it again");
         }
     }
 
