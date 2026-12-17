@@ -500,7 +500,9 @@ fn open_part(
         let part = target.with_file_name(slot.part().name());
         match options.open(&part) {
             Ok(file) => return Ok((file, part, slot)),
-            Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists && slot.slot + 1 < SLOTS => {
+            Err(why)
+                if why.kind() == std::io::ErrorKind::AlreadyExists && slot.slot + 1 < SLOTS =>
+            {
                 passed.push(slot);
             }
             Err(why) if why.kind() == std::io::ErrorKind::PermissionDenied => {

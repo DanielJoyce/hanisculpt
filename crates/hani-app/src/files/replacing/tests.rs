@@ -310,7 +310,10 @@ fn a_folder_that_cannot_be_written_is_named_in_the_refusal() {
     }
     let refused = answer.unwrap_err();
     assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
-    assert!(refused.to_string().starts_with("the folder \"Exports\" cannot be written"), "{refused}");
+    assert!(
+        refused.to_string().starts_with("the folder \"Exports\" cannot be written"),
+        "{refused}"
+    );
     assert_eq!(std::fs::read(&path).unwrap(), b"the old one");
 }
 
