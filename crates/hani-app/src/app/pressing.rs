@@ -63,8 +63,9 @@
 //! renderer that lays text out is iced's `wgpu` one, made with iced's own
 //! `Headless::new`. A test that presses begins with [`stands_down`], which
 //! on a machine with no adapter says so and has the test return, as
-//! `hani-gpu`'s do, and on CI (lavapipe there) fails instead, so that no
-//! test passes there having pressed nothing. The renderer is made once and
+//! `hani-gpu`'s do, and where an adapter is required (CI and the gate, by
+//! `hani_gpu::testing::REQUIRE_ADAPTER`) fails instead, so that no test
+//! passes there having pressed nothing. The renderer is made once and
 //! shared behind a lock, so the tests that press take turns.
 
 use std::any::Any;
@@ -93,9 +94,10 @@ thread_local! {
 
 /// Whether a test that presses must stand down, saying so: `true` on a
 /// machine with no graphics adapter, where the test returns at once, as
-/// `hani-gpu`'s offscreen tests do. On CI, where an adapter is always
-/// meant to be there, it fails instead, so that no test there passes
-/// having pressed nothing. A test that presses begins
+/// `hani-gpu`'s offscreen tests do. Where an adapter is required (CI and
+/// the gate) it fails instead, by the renderer's one rule
+/// (`hani_gpu::testing::no_adapter`), so that no test there passes having
+/// pressed nothing. A test that presses begins
 ///
 /// ```ignore
 /// if pressing::stands_down("the falloff over a part") {
@@ -106,13 +108,7 @@ pub(super) fn stands_down(what: &str) -> bool {
     if shared().is_some() {
         return false;
     }
-    eprintln!("no usable wgpu adapter, skipping the {what} test");
-    assert!(
-        std::env::var_os("CI").is_none(),
-        "no usable wgpu adapter on CI, so the {what} test pressed nothing. The runner \
-         image is meant to provide one (Mesa's lavapipe); if it no longer does, fix \
-         the image rather than letting this pass."
-    );
+    hani_gpu::testing::no_adapter(what);
     true
 }
 

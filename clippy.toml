@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # A graphics instance is made in one place for the tests, and in one for the
-# application. Two test threads that each made their own met a race in the
-# Vulkan loader, and the test binary ended in SIGSEGV about one CI run in
-# four (issue 493; `crates/hani-gpu/src/testing.rs` has the stack). The
-# gate's clippy, which denies warnings, refuses a new one.
+# render bench, which runs alone. Two test threads that each made their own
+# met a race in the Vulkan loader, and the test binary ended in SIGSEGV
+# about one CI run in four (issue 493; `crates/hani-gpu/src/testing.rs` has
+# the stack). The application makes none: iced's compositor makes the one it
+# draws with, and the About card asks iced which adapter that is (issue 507).
+# The gate's clippy, which denies warnings, refuses a new one.
 #
 # The type as well as the functions: `wgpu::Instance::default()` and
 # `let i: wgpu::Instance = Default::default()` call `Instance::new` inside

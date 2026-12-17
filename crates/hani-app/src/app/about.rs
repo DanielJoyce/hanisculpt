@@ -52,15 +52,15 @@ impl Hani {
         std::mem::replace(&mut self.about_open, false)
     }
 
-    /// About opened or closed. The first time it opens, the graphics
-    /// adapter is asked for on the task pool (`app/adapter.rs`).
+    /// About opened or closed. The first time it opens, iced is asked which
+    /// adapter the window is drawn with (`app/adapter.rs`).
     pub(super) fn about_changed(&mut self, open: bool) -> iced::Task<Message> {
         self.about_open = open;
         if open && self.graphics.is_none() {
             // Asked once: while the answer is on its way the line says so,
             // and a second opening does not ask again.
             self.graphics = Some(ASKING.to_string());
-            return iced::Task::perform(super::adapter::asked(), Message::GraphicsNamed);
+            return super::adapter::asked();
         }
         iced::Task::none()
     }
@@ -88,7 +88,7 @@ impl Hani {
             line("Platform", platform()),
             crate::ui::tip(
                 line("Graphics", self.graphics.clone().unwrap_or_else(|| ASKING.to_string())),
-                "The adapter a request like the window's is given, and its backend",
+                "The adapter the window is drawn with, and its backend",
             ),
             line("Compiled with", features),
             line("Licence", "AGPL-3.0-only".to_string()),
@@ -134,10 +134,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn update(app: &mut Hani, message: Message) {
-        drop(app.update(message));
-    }
+    use crate::app::test_support::update;
 
     /// Opened from the Help menu's message and closed by its own; Escape
     /// closes it too; the card is drawn while it is open.
@@ -174,6 +171,45 @@ mod tests {
         drop(app.about_card());
         update(&mut app, Message::About(false));
         update(&mut app, Message::About(true));
+        assert_eq!(app.graphics.as_deref(), Some("Radeon RX 7600 (Vulkan)"));
+    }
+
+    /// Opening About asks iced which adapter the window is drawn with, and
+    /// asks nothing else: no task of its own makes an instance to ask again
+    /// (issue 507). What iced answers names the line.
+    #[test]
+    fn opening_about_asks_iced_for_the_windows_adapter() {
+        use iced_runtime::futures::futures::StreamExt;
+        use iced_runtime::system::{Action as System, Information};
+        use iced_runtime::Action;
+
+        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        let asked = app.update(Message::About(true));
+        let mut actions =
+            iced_runtime::task::into_stream(asked).expect("opening About asked for nothing");
+        let Some(Action::System(System::GetInformation(answer))) =
+            pollster::block_on(actions.next())
+        else {
+            panic!("opening About did something other than ask iced for the window's adapter");
+        };
+        let information = Information {
+            system_name: None,
+            system_kernel: None,
+            system_version: None,
+            system_short_version: None,
+            cpu_brand: String::new(),
+            cpu_cores: None,
+            memory_total: 0,
+            memory_used: None,
+            graphics_backend: "Vulkan".to_string(),
+            graphics_adapter: "Radeon RX 7600".to_string(),
+        };
+        assert!(answer.send(information).is_ok(), "the question was dropped");
+        let Some(Action::Output(named)) = pollster::block_on(actions.next()) else {
+            panic!("iced's answer named nothing");
+        };
+        assert!(pollster::block_on(actions.next()).is_none(), "opening About asked more");
+        update(&mut app, named);
         assert_eq!(app.graphics.as_deref(), Some("Radeon RX 7600 (Vulkan)"));
     }
 

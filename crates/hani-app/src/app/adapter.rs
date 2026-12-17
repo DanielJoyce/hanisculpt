@@ -2,84 +2,72 @@
 
 //! The graphics adapter, named on the About card.
 //!
-//! Left not done by the About card (2026-11-27) and asked for by the
-//! maintainer among the features missed: name the graphics adapter it runs
-//! on. iced chooses the adapter inside its
-//! compositor and hands the viewport a device that cannot say which it
-//! came from; iced's own answer (`iced::system::information`) needs its
-//! `sysinfo` feature, a crate of its own and, on Windows, the `windows`
-//! crate, for one line. So the adapter is asked for again the way iced
-//! asks: the backends `WGPU_BACKEND` names or every one, and the power
-//! preference `WGPU_POWER_PREF` names or high performance. Without a window
-//! to be compatible with, a machine with two adapters could in principle be
-//! given another than the window's: the line's tooltip says so.
+//! Asked for by the maintainer among the features the About card missed:
+//! name the graphics adapter it runs on. iced chooses the adapter inside
+//! its compositor and hands the viewport only a device and a queue, which
+//! cannot say which adapter they came from. The compositor itself can, and
+//! iced asks it for `iced::system::information` (its `sysinfo` feature,
+//! desktop only), so the line names the adapter the window is drawn with
+//! and no second instance is made to ask again (issue 507).
 //!
-//! Asked once, when About is first opened, on the task pool, and kept.
+//! In the browser the build is WebGPU's alone, whose adapter wgpu never
+//! names, so the line is that, made with no question asked.
+//!
+//! Asked once, when About is first opened, and kept.
 
-/// The adapter a request like iced's is given: its name and the backend it
-/// is driven through, or why there is none.
-pub(super) async fn asked() -> String {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the application's one instance of its own, for the About card; the rule is for tests"
-    )]
-    let instance = wgpu::util::new_instance_with_webgpu_detection(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::all()),
-        ..Default::default()
+use crate::message::Message;
+
+/// The adapter the window is drawn with, named in a `GraphicsNamed`.
+/// Answered by iced off the event loop's thread; with no compositor to ask
+/// there is no answer, and the line stays as it is.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn asked() -> iced::Task<Message> {
+    iced::system::information().map(|information| {
+        Message::GraphicsNamed(named(
+            &information.graphics_adapter,
+            &information.graphics_backend,
+        ))
     })
-    .await;
-    let options = wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::from_env()
-            .unwrap_or(wgpu::PowerPreference::HighPerformance),
-        compatible_surface: None,
-        force_fallback_adapter: false,
-    };
-    match instance.request_adapter(&options).await {
-        Ok(adapter) => named(&adapter.get_info()),
-        Err(_) => "none found".to_string(),
-    }
 }
 
-/// An adapter as the card names it.
-fn named(info: &wgpu::AdapterInfo) -> String {
-    let name = info.name.trim();
+/// The browser's adapter, named in a `GraphicsNamed`: wgpu's WebGPU
+/// backend gives no adapter a name (`AdapterInfo` there is always an empty
+/// name and `BrowserWebGpu`), so nothing is asked.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn asked() -> iced::Task<Message> {
+    iced::Task::done(Message::GraphicsNamed(named(
+        "",
+        &format!("{:?}", wgpu::Backend::BrowserWebGpu),
+    )))
+}
+
+/// An adapter as the card names it, from its name and its backend's.
+fn named(name: &str, backend: &str) -> String {
+    let name = name.trim();
     let name = if name.is_empty() { "unnamed adapter" } else { name };
-    format!("{name} ({:?})", info.backend)
+    format!("{name} ({backend})")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn info(name: &str) -> wgpu::AdapterInfo {
-        wgpu::AdapterInfo {
-            name: name.to_string(),
-            vendor: 0,
-            device: 0,
-            device_type: wgpu::DeviceType::DiscreteGpu,
-            driver: String::new(),
-            driver_info: String::new(),
-            backend: wgpu::Backend::Vulkan,
-        }
-    }
-
     /// An adapter is named by its own name and the backend it is driven
     /// through, and one with no name is still named.
     #[test]
     fn an_adapter_is_named_with_its_backend() {
-        assert_eq!(named(&info("  Radeon RX 7600 ")), "Radeon RX 7600 (Vulkan)");
-        assert_eq!(named(&info("")), "unnamed adapter (Vulkan)");
+        assert_eq!(named("  Radeon RX 7600 ", "Vulkan"), "Radeon RX 7600 (Vulkan)");
+        assert_eq!(named("", "Vulkan"), "unnamed adapter (Vulkan)");
     }
 
-    /// Asked on this machine, the answer is a line: an adapter's name, or
-    /// that there is none. Printed, so a run with `--nocapture` says which.
+    /// The backend is named as the compositor names it, which is wgpu's own
+    /// name for it: the browser's line is the one it was when an instance
+    /// was made to ask.
     #[test]
-    fn the_adapter_is_asked_for_and_answers() {
-        // The question makes an instance and asks it for an adapter, so it
-        // waits its turn among the tests that draw (`hani_gpu::testing`).
-        let _turn = hani_gpu::testing::turn();
-        let answer = pollster::block_on(asked());
-        eprintln!("graphics adapter: {answer}");
-        assert!(!answer.is_empty() && !answer.contains('\n'), "{answer:?}");
+    fn the_backend_is_wgpus_name_for_it() {
+        assert_eq!(
+            named("", &format!("{:?}", wgpu::Backend::BrowserWebGpu)),
+            "unnamed adapter (BrowserWebGpu)"
+        );
     }
 }
