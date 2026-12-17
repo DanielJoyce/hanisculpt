@@ -236,16 +236,49 @@ const NOT_SHOWN: [std::ops::RangeInclusive<char>; 21] = [
     '\u{e0020}'..='\u{e007f}',
 ];
 
-/// A file's name, or a path, as a status line shows it: with nothing that
-/// ends a line, changes the direction of writing or is not seen (the
-/// characters of the categories Cc, Cf, Zl and Zp, [`NOT_SHOWN`]), and no
-/// longer than [`MOST_SHOWN`] characters, shortened in the middle, where a
-/// name says least, with an ellipsis. Cut by character and not by what a
-/// reader sees as one, so a letter with a mark on it, or an emoji of
-/// several, may be split at the cut: for a status line, no matter.
+/// A file's name as a status line shows it: with nothing that ends a line,
+/// changes the direction of writing or is not seen (the characters of the
+/// categories Cc, Cf, Zl and Zp, [`NOT_SHOWN`]), and no longer than
+/// [`MOST_SHOWN`] characters, shortened in the middle, where a name says
+/// least, with an ellipsis. Cut by character and not by what a reader sees
+/// as one, so a letter with a mark on it, or an emoji of several, may be
+/// split at the cut: for a status line, no matter. A path is
+/// [`shown_path`].
 pub fn shown(name: impl std::fmt::Display) -> String {
+    shortened(clean(name))
+}
+
+/// A path as a status line shows it, cleaned as [`shown`] cleans a name:
+/// whole if it fits in [`MOST_SHOWN`] characters; otherwise its file's name
+/// whole, after as much of the end of its folders as fits, from an
+/// ellipsis; and a name too long to leave room for a folder alone, as
+/// [`shown`] gives it. The start of a path, the home folder, is what is
+/// let go first, and the file's name last.
+pub fn shown_path(path: &std::path::Path) -> String {
+    let whole = clean(path.display());
+    let Some(name) = path.file_name().map(|name| clean(name.to_string_lossy())) else {
+        return shortened(whole);
+    };
+    if whole.len() <= MOST_SHOWN || !whole.ends_with(&name) {
+        return shortened(whole);
+    }
+    // An ellipsis, a separator at the least, and the name.
+    if name.len() + 2 > MOST_SHOWN {
+        return shortened(name);
+    }
+    let folders = &whole[..whole.len() - name.len()];
+    let room = MOST_SHOWN - 1 - name.len();
+    ['…'].iter().chain(&folders[folders.len() - room..]).chain(&name).collect()
+}
+
+/// The characters of `name` a status line shows.
+fn clean(name: impl std::fmt::Display) -> Vec<char> {
     let unseen = |c: char| c.is_control() || NOT_SHOWN.iter().any(|range| range.contains(&c));
-    let kept: Vec<char> = name.to_string().chars().filter(|&c| !unseen(c)).collect();
+    name.to_string().chars().filter(|&c| !unseen(c)).collect()
+}
+
+/// `kept`, or no more than [`MOST_SHOWN`] of it, shortened in the middle.
+fn shortened(kept: Vec<char>) -> String {
     if kept.len() <= MOST_SHOWN {
         return kept.into_iter().collect();
     }
@@ -916,6 +949,30 @@ pub(crate) mod tests {
         }
     }
 
+    /// A path too long for a status line keeps its file's name whole and
+    /// lets the start of its folders go; a name too long by itself is
+    /// shortened as a name is, with no folder.
+    #[test]
+    fn a_path_shown_keeps_its_name_whole() {
+        let path = |text: &str| shown_path(std::path::Path::new(text));
+        let folders = "/home/someone/Documents/projects/2026/clients/sculpts/winter";
+        assert_eq!(path("/home/u/moon.png"), "/home/u/moon.png");
+        assert_eq!(
+            path(&format!("{folders}/dragon_head_final_version_three.hani")),
+            "…clients/sculpts/winter/dragon_head_final_version_three.hani"
+        );
+        assert_eq!(
+            path(&format!("{folders}/moon\n.png")),
+            format!("…{}/moon.png", &folders[folders.len() - 50..])
+        );
+        let long = "n".repeat(58);
+        assert_eq!(path(&format!("{folders}/{long}")), format!("…/{long}"));
+        let longer = "n".repeat(59);
+        assert_eq!(path(&format!("{folders}/{longer}")), longer);
+        let longest = format!("{}{}", "a".repeat(40), "z".repeat(40));
+        assert_eq!(path(&format!("{folders}/{longest}")), shown(&longest));
+    }
+
     /// The characters of the categories Cc, Cf, Zl and Zp, written out here
     /// from `DerivedGeneralCategory.txt` of Unicode 16.0 and not from the
     /// code's list, so that a character the code passes by is found.
@@ -952,6 +1009,16 @@ pub(crate) mod tests {
             .flat_map(|&(from, to)| (from..=to).filter_map(char::from_u32))
             .chain(tags)
             .collect()
+    }
+
+    /// Any character, the unseen often, but not one that parts a path.
+    fn any_but_a_separator() -> impl proptest::strategy::Strategy<Value = char> {
+        use proptest::strategy::Strategy;
+        proptest::prop_oneof![
+            proptest::prelude::any::<char>(),
+            proptest::sample::select(unseen_by_category()),
+        ]
+        .prop_filter("a separator", |&c| !std::path::is_separator(c))
     }
 
     proptest::proptest! {
@@ -1019,6 +1086,34 @@ pub(crate) mod tests {
                 proptest::prop_assert_eq!(said.chars().next(), clean.chars().next());
                 proptest::prop_assert_eq!(said.chars().last(), clean.chars().last());
             }
+        }
+
+        /// For any folders and any file's name that fits, with room for an
+        /// ellipsis and a separator, the path a status line shows ends with
+        /// the whole name, cleaned, is no longer than the most, and has
+        /// none of the characters not for showing.
+        #[test]
+        fn a_path_shown_ends_with_its_whole_name(
+            folders in proptest::collection::vec(
+                proptest::collection::vec(any_but_a_separator(), 1..30), 0..12,
+            ),
+            name in proptest::collection::vec(any_but_a_separator(), 1..80),
+        ) {
+            let unseen = unseen_by_category();
+            let unshowable = |c: char| unseen.contains(&c);
+            let name: String = name.into_iter().collect();
+            let clean: String = name.chars().filter(|&c| !unshowable(c)).collect();
+            proptest::prop_assume!(clean.chars().count() + 2 <= MOST_SHOWN);
+            let mut path = std::path::PathBuf::from("/");
+            for folder in &folders {
+                path.push(folder.iter().collect::<String>());
+            }
+            path.push(&name);
+            proptest::prop_assume!(path.file_name() == Some(std::ffi::OsStr::new(&name)));
+            let said = shown_path(&path);
+            proptest::prop_assert!(said.ends_with(&clean), "{said:?} {clean:?}");
+            proptest::prop_assert!(said.chars().count() <= MOST_SHOWN, "{said:?}");
+            proptest::prop_assert!(!said.chars().any(unshowable), "{said:?}");
         }
 
         /// Two processes, or two threads of one, have two parts for any

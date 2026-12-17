@@ -322,6 +322,36 @@ fn saving_and_opening_both_record_into_the_recent_list() {
     std::fs::remove_dir_all(&directory).ok();
 }
 
+/// A path too long for the status line lets its folders go and keeps the
+/// file's name whole, in what a save says and in what an open says.
+#[test]
+fn a_long_name_in_a_deep_folder_is_said_whole_on_save_and_open() {
+    let directory = scratch("deep-name");
+    let folders = directory
+        .join("a folder with a long name of its own")
+        .join("and another folder under that one")
+        .join("and a third, to be sure of it");
+    std::fs::create_dir_all(&folders).unwrap();
+    let name = "dragon head, final version three, for the show.hani";
+    assert!((30..=58).contains(&name.chars().count()));
+    let path = folders.join(name);
+
+    let mut app = app_with_unsaved_work();
+    update(&mut app, Message::SaveChosen(Some(path.clone())));
+    let said = app.status.strip_prefix("saved ").expect(&app.status);
+    assert!(said.ends_with(&format!("/{name}")), "save said: {}", app.status);
+    assert!(said.starts_with('…'), "save said: {}", app.status);
+    assert!(said.chars().count() <= crate::files::MOST_SHOWN, "save said: {}", app.status);
+
+    let mut reopened = app();
+    update(&mut reopened, Message::OpenChosen(Some(path)));
+    let said = reopened.status.strip_prefix("opened ").expect(&reopened.status);
+    assert!(said.ends_with(&format!("/{name}")), "open said: {}", reopened.status);
+    assert!(said.chars().count() <= crate::files::MOST_SHOWN, "open said: {}", reopened.status);
+
+    std::fs::remove_dir_all(&directory).ok();
+}
+
 /// A file that has been moved or deleted should stop being offered, rather
 /// than sitting in the menu failing every time it is clicked.
 #[test]

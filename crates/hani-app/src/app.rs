@@ -4124,7 +4124,7 @@ impl Hani {
                 let Some(path) = path else {
                     return Task::none();
                 };
-                self.status = format!("importing {}…", path.display());
+                self.status = format!("importing {}…", crate::files::shown_path(&path));
                 let voxel_size = self.doc.voxel_size();
                 // Off the update loop, unlike open and save. Measured by
                 // `cargo bench -p hani-core --bench import`: a 542k triangle
