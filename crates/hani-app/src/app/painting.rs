@@ -1134,7 +1134,7 @@ mod tests {
         let cell = (seed / app.doc.voxel_size()).round().as_ivec3();
         let protection = app.doc.active_volume().mask().at(cell);
         assert!(
-            hani_core::mask::masked(protection) && protection < hani_core::PROTECTED,
+            (128..hani_core::PROTECTED).contains(&protection),
             "the stroke left {protection} under the click"
         );
 

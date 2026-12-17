@@ -1425,8 +1425,9 @@ mod tests {
             volume
         };
         let red = paint(RED, 1.0);
-        for wall in [NEARLY_HALF, HALF_HELD, THREE_FIFTHS] {
-            let crossed = !masked(wall);
+        // Written out, not asked of `masked`, so that the test holds the line
+        // where it is.
+        for (wall, crossed) in [(NEARLY_HALF, true), (HALF_HELD, false), (THREE_FIFTHS, false)] {
             let mut volume = banded(wall);
             let filled = volume.fill_colour(Vec3::new(8.0, 0.0, HALF), red, 0, plain());
             let all = voxels(&volume);

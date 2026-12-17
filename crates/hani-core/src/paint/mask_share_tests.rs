@@ -16,7 +16,7 @@
 use glam::{IVec3, Vec3};
 
 use crate::brush::{Brush, BrushDirection, BrushKind, Stamp};
-use crate::mask::{PROTECTED, UNMASKED, free, masked};
+use crate::mask::{PROTECTED, UNMASKED, free};
 use crate::paint::decal::{Dab, Picture};
 use crate::paint::field::Rgba;
 use crate::paint::fill::{Fill, INTO_THE_LINE};
@@ -79,10 +79,12 @@ fn ball(protection: u8, inverted: bool) -> Volume {
 
 /// The share of what it lays with no mask that `tool` lays under a mask of
 /// `protection` everywhere: what the mask leaves free, and for a Fill begun
-/// inside the masked region, nothing.
+/// inside the masked region, at half protection (128) or more, nothing.
+/// The line is written out here, not asked of `masked`, so that the test
+/// holds it where it is.
 fn share(tool: Tool, protection: u8) -> f32 {
     match tool {
-        Tool::Fill if masked(protection) => 0.0,
+        Tool::Fill if protection >= 128 => 0.0,
         _ => free(protection),
     }
 }
@@ -178,8 +180,8 @@ fn every_paint_tool_lays_the_share_the_mask_leaves_free() {
             }
             assert_eq!(
                 parted, 0,
-                "{tool:?} at a protection of {protection} (free {share}) laid other than the free \
-                 share at {parted} of {reached} voxels"
+                "{tool:?} at a protection of {protection} laid other than a share of {share} at \
+                 {parted} of {reached} voxels"
             );
         }
     }
