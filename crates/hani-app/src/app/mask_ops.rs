@@ -1732,7 +1732,8 @@ mod mask_verb_tests {
     #[test]
     fn a_modifier_pressed_mid_drag_does_not_split_it() {
         use iced::keyboard::{Key, Modifiers, key::Named};
-        for (key, what) in [(Key::Unidentified, "a dead key"), (Key::Named(Named::Compose), "Compose")]
+        for (key, what) in
+            [(Key::Unidentified, "a dead key"), (Key::Named(Named::Compose), "Compose")]
         {
             let key = Message::KeyPressed { key, modifiers: Modifiers::empty() };
             the_drag_holds_across(&[key], what);

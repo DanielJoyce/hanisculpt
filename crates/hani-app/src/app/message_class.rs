@@ -683,20 +683,20 @@ pub(super) fn waits_for_the_next_key(key: &iced::keyboard::Key) -> bool {
         iced::keyboard::Key::Unidentified
             | iced::keyboard::Key::Named(Named::Compose)
             | iced::keyboard::Key::Named(
-            Named::Alt
-                | Named::AltGraph
-                | Named::CapsLock
-                | Named::Control
-                | Named::Fn
-                | Named::FnLock
-                | Named::NumLock
-                | Named::ScrollLock
-                | Named::Shift
-                | Named::Symbol
-                | Named::SymbolLock
-                | Named::Meta
-                | Named::Hyper
-                | Named::Super
-        )
+                Named::Alt
+                    | Named::AltGraph
+                    | Named::CapsLock
+                    | Named::Control
+                    | Named::Fn
+                    | Named::FnLock
+                    | Named::NumLock
+                    | Named::ScrollLock
+                    | Named::Shift
+                    | Named::Symbol
+                    | Named::SymbolLock
+                    | Named::Meta
+                    | Named::Hyper
+                    | Named::Super
+            )
     )
 }
