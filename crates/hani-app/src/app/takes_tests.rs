@@ -674,11 +674,11 @@ fn each_surface_greys_the_numbers_the_description_greys() {
         let now = app.desk.now;
         app.desk.memory[now as usize].tab = crate::message::DockTab::Tool;
         let takes = app.takes();
-        let drawn = [
-            live_keys(&mut Screen::of(app.context_bar()), &labels),
-            live_keys(&mut Screen::of(app.tool_menu(Vec2::new(400.0, 300.0))), &labels),
-            live_keys(&mut Screen::of(app.dock()), &labels),
-        ];
+        // One screen at a time: each holds the one renderer.
+        let bar = live_keys(&mut Screen::of(app.context_bar()), &labels);
+        let card = live_keys(&mut Screen::of(app.tool_menu(Vec2::new(400.0, 300.0))), &labels);
+        let dock = live_keys(&mut Screen::of(app.dock()), &labels);
+        let drawn = [bar, card, dock];
         for number in [&takes.radius.number, &takes.weight.number] {
             let on = [number.on.bar, number.on.card, number.on.dock];
             let keys = [number.keys.bar, number.keys.card, number.keys.dock];
