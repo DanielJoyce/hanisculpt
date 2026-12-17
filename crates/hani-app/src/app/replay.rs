@@ -562,7 +562,15 @@ impl Hani {
         self.phases.flush();
         self.replay.finished = frames;
         self.status = "the replay is over: its table is on the terminal".to_string();
-        if player.then_quit { iced::exit() } else { Task::none() }
+        if !player.then_quit {
+            return Task::none();
+        }
+        // A replay acts as a user does (it takes up brushes and sizes by
+        // their messages), so it leaves by the door a close goes through:
+        // what is owed is paid and the settings not yet kept are kept
+        // (`app/flush.rs`). Not through `guard`, which would stop to ask
+        // about the stroke it played.
+        self.flush_settings().chain(iced::exit())
     }
 
     /// Do one step of a recording.
