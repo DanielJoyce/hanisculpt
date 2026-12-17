@@ -58,14 +58,16 @@ when the browser has no WebGPU.
   `None` for every folder there, so a setting is not kept and nothing is
   looked for, as on a machine with no home directory.
 - **No paths for picked files.** `rfd`'s dialogs work in a browser, but a file
-  picked there has no path, and every reader here takes one. Opening,
-  importing and exporting go through `files.rs` instead, below. So does a
-  picture picked for a reference plane, a brush or a decal: one
-  `files::pick_picture` gives its name and bytes, asks its size before it
-  reads it, and refuses one over 64 MB unread (issue 433). A map is read as
-  bytes too. The brush-file picker and the fit test's save still take a
-  path, which is empty there, and their readers turn it into "could not
-  read".
+  picked there has no path. Every dialog of the application is in
+  `files.rs`, below. A sculpt to open or a mesh to import is held there
+  under its name. Every other file picked to be read (a picture for a
+  reference plane, a brush or a decal, a model for an insert brush, a
+  brush's map, brush files) comes by `files::pick` or `files::pick_several`
+  as its name and its bytes, on every target: its size is asked before it
+  is read, one over its kind's most is refused unread, and what is read
+  is held once (issues 433, 498). Exports, the snip's picture and the fit test are downloads, named
+  by `files::pick_save`. A reader that asked a picked file for its path
+  would not build for the browser.
 - **No clock in `std`.** `std::time::Instant::now()` panics on
   `wasm32-unknown-unknown`. Every `Instant` in the three crates is now
   `web_time::Instant`, which is the standard library's own on every other
@@ -236,8 +238,11 @@ code on that target only; natively every item in them is used.
 
 ## Not done
 
-- **Brush files and the fit test** are not read or written in a browser
-  yet: their pickers give no bytes.
+- **Brushes are not kept** in a browser: brush files are read there, and
+  the brushes in them are in hand until the page is closed, but writing
+  them out fails for want of a data directory.
+- **A sculpt opened or a mesh imported** is held twice for a moment in a
+  browser: the bytes picked, and what is read from them.
 - **No autosave** in a browser, and no settings kept between visits. The
   warning on leaving is what there is.
 - **One core.** Threads in a browser need `SharedArrayBuffer`, which needs
