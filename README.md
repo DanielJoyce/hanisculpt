@@ -319,7 +319,7 @@ Where each stage stands, and what is still open, is in
 [docs/STUDIO-PLAN.md](docs/STUDIO-PLAN.md). The tests pass, clippy is at zero
 warnings, and three performance gates fail the build if a budget is blown.
 
-**Not there yet:** procedural primitives and signed installers. All on the list rather than ruled out.
+**Not there yet:** signed installers. On the list rather than ruled out.
 
 ### What works on which platform
 
@@ -1001,8 +1001,8 @@ confirm a tablet works in seconds. If it says no tablet was found:
 cargo run --release -p hani-app -- --tablets
 ```
 
-Windows and macOS fall back to full pressure; those need Pointer Input or Wintab
-and `NSEvent` respectively.
+Windows reads the pen through Raw Input and macOS through IOKit; neither has
+yet met the hardware (see "What works on which platform" above).
 
 ### SpaceMouse
 
@@ -1032,7 +1032,7 @@ canvas paths costs 6.
 ## Checking it
 
 ```fish
-cargo test --workspace     # 1316 tests
+cargo test --workspace
 cargo bench -p hani-core # budget gate; exits non-zero when one is blown
 ```
 
@@ -1110,6 +1110,8 @@ crates/hani-core/   volume, bricks, brushes, patterns, meshing, undo, import, ex
 crates/hani-gpu/    wgpu resources, mesh pool, sculpt pipeline, overlay, frustum.
                       No UI toolkit.
 crates/hani-app/    iced shell, input, tablet, spacemouse, camera, tools, viewport.
+crates/hani-evdev/  the little of Linux's evdev and uinput the tablet and
+                      SpaceMouse readers use, over libc.
 ```
 
 `hani-core` staying free of UI and GPU dependencies is what keeps the shell

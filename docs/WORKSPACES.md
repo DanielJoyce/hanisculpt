@@ -256,7 +256,7 @@ was left. Ctrl and 1 to 4 pick a workspace, Tab goes back to the last.
 
 ## Stages
 
-One pull request each, into `feature/studio`.
+One pull request each.
 
 | Stage | State | What it is |
 |---|---|---|
