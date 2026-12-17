@@ -1909,7 +1909,7 @@ mod timing {
             // One undo stroke for all that follows, so that every round
             // lays its paint over the same thing: what was there before.
             volume.begin_stroke();
-            let mut time = |catch: Catch| {
+            let time = |volume: &mut Volume, catch: Catch| {
                 let rounds = 20;
                 let mut stroke = PaintStroke::new();
                 let lay = Lay { catch, seed: 1, ..Lay::loaded(pigment) };
@@ -1919,17 +1919,33 @@ mod timing {
                     // paint: a second stamp in the same place in the same
                     // stroke lays none, and costs less.
                     stroke.begin();
-                    stroke.stamp(&mut volume, &brush, &stamp, &lay);
+                    stroke.stamp(volume, &brush, &stamp, &lay);
                 }
                 started.elapsed().as_secs_f64() * 1000.0 / f64::from(rounds)
             };
-            let loaded = time(Catch::All);
-            let wash = time(Catch::Recesses);
-            let dry = time(Catch::Raised(Drybrush::default()));
-            let sponge = time(Catch::Specks(Sponge::default()));
+            let loaded = time(&mut volume, Catch::All);
+            let wash = time(&mut volume, Catch::Recesses);
+            let dry = time(&mut volume, Catch::Raised(Drybrush::default()));
+            let sponge = time(&mut volume, Catch::Specks(Sponge::default()));
+            // And loaded again over a mask that is partial everywhere and
+            // changes smoothly, so that no brick of it is uniform and a stamp
+            // reads a byte a voxel.
+            let reach = (radius / voxel).ceil() as i32 + 2;
+            let middle = (Vec3::new(0.0, 0.0, 30.0) / voxel).round().as_ivec3();
+            for z in -reach..=reach {
+                for y in -reach..=reach {
+                    for x in -reach..=reach {
+                        let cell = middle + IVec3::new(x, y, z);
+                        let across = (cell.as_vec3() * voxel).dot(Vec3::ONE) * 0.02;
+                        volume.mask_mut().write(cell, ((0.5 + 0.45 * across.sin()) * 255.0) as u8);
+                    }
+                }
+            }
+            let masked = time(&mut volume, Catch::All);
             eprintln!(
                 "{:.0} voxels of radius at {voxel} mm: loaded {loaded:.2} ms, along a stroke \
-                 {along:.2}, wash {wash:.2}, drybrush {dry:.2}, sponge {sponge:.2}",
+                 {along:.2}, wash {wash:.2}, drybrush {dry:.2}, sponge {sponge:.2}, \
+                 loaded over a partial mask {masked:.2}",
                 radius / voxel
             );
         }
