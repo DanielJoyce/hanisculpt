@@ -37,11 +37,12 @@ const _: () = assert!(MESH_REACH <= BRICK_DIM, "a mesh would reach past the bric
 /// The bricks whose drawn mesh a change to the voxels from `min_voxel` to
 /// `max_voxel` (inclusive) can change: every brick within [`MESH_REACH`] of
 /// the box. Every mark for the remesh, of a box or of a whole brick, is
-/// these.
+/// these. The reach stops at the edge of the lattice: a brick whose last
+/// voxel is `i32::MAX` has no voxel, and so no brick, past it.
 pub fn bricks_reached(min_voxel: IVec3, max_voxel: IVec3) -> impl Iterator<Item = BrickCoord> {
     let reach = IVec3::splat(MESH_REACH as i32);
-    let lo = BrickCoord::containing(min_voxel - reach).0;
-    let hi = BrickCoord::containing(max_voxel + reach).0;
+    let lo = BrickCoord::containing(min_voxel.saturating_sub(reach)).0;
+    let hi = BrickCoord::containing(max_voxel.saturating_add(reach)).0;
     (lo.z..=hi.z).flat_map(move |z| {
         (lo.y..=hi.y).flat_map(move |y| (lo.x..=hi.x).map(move |x| BrickCoord::new(x, y, z)))
     })
