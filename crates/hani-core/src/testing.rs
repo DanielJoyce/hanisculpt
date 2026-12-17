@@ -12,7 +12,12 @@
 //! own copy of [`Noise`]. Under `--workspace`, as CI runs them, cargo unifies
 //! the features of the workspace's crates and they get it all the same.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use glam::IVec3;
+
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
+use crate::mesh::{BrickMesh, MeshScratch};
 use crate::volume::Volume;
 
 /// A seeded xorshift.
@@ -150,6 +155,97 @@ fn same_brick(x: Option<&Brick>, y: Option<&Brick>) -> bool {
             _ => false,
         },
     }
+}
+
+/// The mesh of every brick of `volume` that has one, as
+/// [`Volume::mesh_brick`] makes it, flattened to bytes so that two are the
+/// same mesh when they are the same bytes. A brick with no triangles is not
+/// in the map.
+///
+/// Every stored brick and the twenty-six round each is asked, because a
+/// brick with no voxels of its own still owns the quads on its low faces.
+///
+/// For the rule the marks for the remesh are there to keep: after an edit,
+/// no brick is drawn from a mesh that is no longer the one its voxels make
+/// ([`bricks_drawn_differently`]).
+///
+/// **What is compared is what `mesh_brick` makes: the geometry, the mask,
+/// the paint and the finish. It is not the whole of what is drawn.** The
+/// crease shading ([`BrickMesh::cavity`]) is filled by
+/// [`Volume::cavity_at_vertices`] and not by `mesh_brick`, and it reads two
+/// voxels past a brick's face where [`Volume::mark_dirty_voxel_range`]
+/// marks one past a box. So an edit can leave a brick with stale creases,
+/// unmarked, and nothing here sees it (issue 508).
+pub fn meshes(volume: &Volume) -> BTreeMap<BrickCoord, Vec<u8>> {
+    let mut coords = BTreeSet::new();
+    for coord in volume.brick_coords() {
+        for index in 0..27 {
+            let around = IVec3::new(index % 3, index / 3 % 3, index / 9) - IVec3::ONE;
+            coords.insert(BrickCoord(coord.0 + around));
+        }
+    }
+    let mut scratch = MeshScratch::new();
+    let mut mesh = BrickMesh::default();
+    let mut drawn = BTreeMap::new();
+    for coord in coords {
+        volume.mesh_brick(coord, &mut scratch, &mut mesh);
+        if mesh.is_empty() {
+            continue;
+        }
+        // Taken apart by name, so that a field added to a mesh does not
+        // compile until it is counted here. `cavity` is named for that
+        // reason alone and compares nothing: `mesh_brick` never fills it,
+        // so it is empty in every mesh this makes. The creases are not
+        // checked (issue 508).
+        let BrickMesh { vertices, indices, cells, mask, paint, finish, cavity } = &mesh;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(bytemuck::cast_slice(vertices));
+        bytes.extend_from_slice(bytemuck::cast_slice(indices));
+        bytes.extend_from_slice(bytemuck::cast_slice(cells));
+        bytes.extend_from_slice(mask);
+        bytes.extend_from_slice(bytemuck::cast_slice(paint));
+        bytes.extend_from_slice(bytemuck::cast_slice(finish));
+        bytes.extend_from_slice(cavity);
+        drawn.insert(coord, bytes);
+    }
+    drawn
+}
+
+/// The bricks whose mesh is not the same in `before` and `after`
+/// ([`meshes`]), in order: the ones an edit between the two has to have
+/// marked for the remesh, or they are drawn as they were.
+pub fn bricks_drawn_differently(
+    before: &BTreeMap<BrickCoord, Vec<u8>>,
+    after: &BTreeMap<BrickCoord, Vec<u8>>,
+) -> Vec<BrickCoord> {
+    let all: BTreeSet<BrickCoord> = before.keys().chain(after.keys()).copied().collect();
+    all.into_iter().filter(|coord| before.get(coord) != after.get(coord)).collect()
+}
+
+/// Assert that an edit left nothing drawn as it was that is no longer so:
+/// every brick whose mesh is not the same in `before` and `after`
+/// ([`meshes`], taken either side of the edit) is among `marked`, the
+/// bricks the edit marked for the remesh ([`Volume::take_dirty`]).
+///
+/// It is the least the marks may be, for the geometry, mask, paint and
+/// finish that [`Volume::mesh_brick`] makes. It says nothing of the crease
+/// shading, which [`meshes`] does not compare and the marks do not always
+/// cover (issue 508). More may be marked than was drawn differently, and is: a
+/// writer marks by the voxels it visited and the voxel round them, not by
+/// the ones it changed (issue 356), so two writers that leave the same
+/// field need not have marked the same bricks.
+pub fn assert_marked_where_drawn_differently(
+    before: &BTreeMap<BrickCoord, Vec<u8>>,
+    after: &BTreeMap<BrickCoord, Vec<u8>>,
+    marked: &[BrickCoord],
+    what: &str,
+) {
+    let marked: BTreeSet<BrickCoord> = marked.iter().copied().collect();
+    let stale: Vec<BrickCoord> = bricks_drawn_differently(before, after)
+        .into_iter()
+        .filter(|coord| !marked.contains(coord))
+        .collect();
+    assert!(stale.is_empty(), "{what}: drawn differently and not marked for the remesh: {stale:?}");
 }
 
 #[cfg(test)]
