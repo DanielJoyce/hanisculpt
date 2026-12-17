@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What a close owes, and the releases of the numbers (issues 425, 374).
+//! What a close owes, and the releases of the numbers (issues 425, 374,
+//! 496).
 //!
 //! Some settings are written a while after they change: what a number's
 //! slider steps owe is written when the slider is let go (pooling, the
@@ -17,22 +18,43 @@
 //! one does. A slider pressed and let go without moving owes nothing and
 //! sends nothing. See `crate::ui`.
 //!
+//! **The next thing done.** The Up and Down keys over a slider, and Ctrl
+//! and the wheel, step it and send no release. So what a number owes is
+//! paid as well when a person does something that is not that number's
+//! ([`Hani::pay_what_others_owe`], asked by `update_once` before anything
+//! else of the message): a run of steps is written, or made one undo entry,
+//! at the next press, key, control or menu item, and at a button of the
+//! puck, which comes on the frame
+//! ([`Hani::pay_what_is_owed_for_a_button`]). What nobody does now pays
+//! nothing: the frame, the pointer moving or over a picture, the wheel, a
+//! modifier, lock or dead key pressed alone, the SpaceMouse's motion and
+//! the pen (a wake, a sample), and an answer that comes back (a
+//! file picked, a download, a printer's reply). So a drag held across them
+//! stays one gesture, and a number's own next step or release keeps its
+//! own owed. One rule, read off `Class::done_by_a_person`
+//! ([`done_by_a_person`]), in place of a list of the messages that pay.
+//! It is narrower than `Class::is_an_action`, which an answer is, so that
+//! what it says wins over a prompt as its asking's would.
+//!
 //! **The close.** [`Hani::flush_settings`] pays whatever is still owed when
 //! the window is asked to close, before the question of unsaved work is
 //! asked (so an undo entry a release makes is asked about too): every
 //! release owed, the lights if they changed and have not been kept, and the
 //! dock's width if its handle is held at a width it was not taken up at.
 //! With nothing owed it writes nothing. It is asked by `Hani::guard`, for
-//! the two actions that close the window (`PendingAction::closes_the_window`).
+//! the two actions that close the window (`PendingAction::closes_the_window`),
+//! by the restart once an update is installed, and by a replay that quits.
 //!
-//! **A gesture ends on the document it was made on.** Crossing between the
-//! model and the workbench, either way, first ends every gesture in
-//! progress on the side being left ([`Hani::end_gestures`]): what is owed
-//! is paid there, and a gesture held with nothing owed (a mask amount
-//! stepped by the keys, a drag whose release is sent straight) is ended as
-//! its release would end it. So nothing owed crosses, and a bench gesture
-//! never becomes an undo entry of the model, nor a model gesture one of the
-//! bench. A close pays the same way, before it asks.
+//! **A gesture ends on the document it was made on.** Every swap of the
+//! whole document goes through one door, [`Hani::replace_document`]: a new
+//! sculpt, an open (a file, the recent list, the autosave, the browser's
+//! shelf, a replay's project), an import, and the workbench either way. It
+//! first ends every gesture in progress on the document being left
+//! ([`Hani::end_gestures`]): what is owed is paid there, and a gesture held
+//! with nothing owed (a drag whose release is sent straight) is ended as
+//! its release would end it. So nothing owed crosses, and a gesture never
+//! becomes an undo entry of the next document. A close pays the same way,
+//! before it asks.
 //!
 //! **In the browser** nothing is kept but saved sculpts: every directory is
 //! `None` (`paths.rs`), so the flush pays the releases and writes no file.
@@ -41,9 +63,18 @@
 
 use iced::Task;
 
-use super::{Hani, PendingAction};
+use super::{Document, Hani, PendingAction};
 use crate::message::Message;
 use crate::ui::Release;
+
+/// Whether a person did `message` now, so that it pays what the numbers
+/// other than its own owe: a press, a key that is not a modifier, a
+/// control, a menu item. Not the frame, the pointer moving or over a
+/// picture, the wheel, a modifier or lock key alone, a device's wake or
+/// sample, or an answer that came back.
+pub(super) fn done_by_a_person(message: &Message) -> bool {
+    message.class().done_by_a_person
+}
 
 impl PendingAction {
     /// Whether carrying it out closes the window, so that what a close owes
@@ -88,6 +119,90 @@ impl Hani {
         self.keep_lighting();
         self.keep_held_dock_width();
         paid
+    }
+
+    /// Pay what the numbers other than `message`'s own owe, when `message`
+    /// is done by a person now ([`done_by_a_person`]): a run of steps with
+    /// no release of its own (the Up and Down keys, Ctrl and the wheel) is
+    /// written, and makes its one undo entry, at the next thing done that
+    /// is not that number's. See the module documentation for what is not.
+    pub(super) fn pay_what_others_owe(&mut self, message: &Message) -> Task<Message> {
+        if self.owed.is_empty() || !done_by_a_person(message) {
+            return Task::none();
+        }
+        let own = match message {
+            Message::FieldSet(key, ..)
+            | Message::FieldReleased(key)
+            | Message::FieldEdited(key, _)
+            | Message::FieldDropped(key) => Some(*key),
+            _ => None,
+        };
+        self.pay_what_is_owed_but(own)
+    }
+
+    /// [`Self::pay_what_others_owe`] for a deed that comes on the frame and
+    /// not as a message: a button of the puck, or of the pen set to one of
+    /// the puck's actions. It is no number's, so every release owed is
+    /// paid, and a grab held ends with its release, before the button's
+    /// action runs: the puck's Undo takes back the change in hand, as
+    /// Ctrl+Z does, and not the entry before it. A release asks nothing of
+    /// the runtime (see [`Self::put_document`]), so there is no task to
+    /// hand on.
+    pub(super) fn pay_what_is_owed_for_a_button(&mut self) {
+        let paid = self.pay_what_is_owed_but(None);
+        debug_assert_eq!(paid.units(), 0, "a release paid at a button asked for a task");
+    }
+
+    /// Pay every release owed but `own`'s.
+    fn pay_what_is_owed_but(&mut self, own: Option<&'static str>) -> Task<Message> {
+        let mut others = std::mem::take(&mut self.owed);
+        if let Some(own) = own
+            && let Some(still) = others.remove(own)
+        {
+            self.owed.insert(own, still);
+        }
+        let paid: Vec<Task<Message>> =
+            others.into_values().map(|released| self.dispatch(released)).collect();
+        Task::batch(paid)
+    }
+
+    /// The one door every swap of the whole document goes through: a new
+    /// sculpt, an open (from a file, the recent list, the autosave, the
+    /// browser's shelf, a replay), an import, and the workbench either way.
+    /// The stroke, the drag and every gesture in progress end on the
+    /// document in place first ([`Self::end_gestures`]), so none becomes an
+    /// undo entry of the next one; then the document `next` makes of what
+    /// is in place then is put there, and what named a body or a point of
+    /// the one that went goes with it. Hands back the document put aside,
+    /// and what the ending paid.
+    pub(super) fn replace_document(
+        &mut self,
+        next: impl FnOnce(&Self) -> Document,
+    ) -> (Document, Task<Message>) {
+        self.finish_stroke();
+        self.drag = None;
+        let paid = self.end_gestures();
+        let doc = next(self);
+        let gone = std::mem::replace(&mut self.doc, doc);
+        self.documents = self.documents.wrapping_add(1);
+        // A ring proposed, or being dragged, names a body of the document
+        // that went: Split on it was refused with "the ring does not go all
+        // the way round" (the review of pull request 352, T1).
+        self.drop_the_ring();
+        // A sketch up was drawn over the document that went. See
+        // `app/sketching.rs`.
+        self.drop_the_sketch();
+        (gone, paid)
+    }
+
+    /// [`Self::replace_document`] where the document that went is thrown
+    /// away, for the callers that hand back no task. A release asks nothing
+    /// of the runtime (each writes a file or makes an undo entry, and
+    /// returns no task), so there is nothing to hand on; the assertion says
+    /// so, for the day one does.
+    pub(super) fn put_document(&mut self, doc: Document) {
+        let (_, paid) = self.replace_document(|_| doc);
+        debug_assert_eq!(paid.units(), 0, "a release paid at a swap asked for a task");
     }
 
     /// End every gesture in progress on the document in place, as letting

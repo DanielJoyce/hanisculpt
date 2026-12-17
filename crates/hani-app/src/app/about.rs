@@ -100,13 +100,7 @@ impl Hani {
         facts = facts.push(line("Updates", updates_line(self.offer.as_ref())));
         let card = container(
             column![
-                row![
-                    space().width(Length::Fill),
-                    crate::ui::tip(
-                        crate::ui::button_secondary("Close", Some(Message::About(false))),
-                        "Back to the sculpt"
-                    ),
-                ],
+                row![space().width(Length::Fill), crate::ui::close_button(Message::About(false))],
                 container(crate::logo::lockup(120.0)).center_x(Length::Fill),
                 facts,
                 crate::ui::tip(

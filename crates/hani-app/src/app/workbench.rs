@@ -113,19 +113,12 @@ impl Hani {
     /// piece and the old one is thrown away.
     fn enter_workbench(&mut self, piece: Piece) -> Task<Message> {
         // Whatever gesture is in flight is on the document being set aside
-        // (or the piece about to go), and ends there (`app/flush.rs`).
-        self.finish_stroke();
-        self.drag = None;
-        let paid = self.end_gestures();
-        let volume = self.test_piece(piece);
-        let on_the_bench = Document::from_volume(volume);
+        // (or the piece about to go), and ends there before the piece is
+        // made of it (`app/flush.rs`).
+        let (doc, paid) = self.replace_document(|app| Document::from_volume(app.test_piece(piece)));
         match &mut self.bench {
-            Some(bench) => {
-                bench.piece = piece;
-                self.doc = on_the_bench;
-            }
+            Some(bench) => bench.piece = piece,
             None => {
-                let doc = std::mem::replace(&mut self.doc, on_the_bench);
                 self.bench = Some(Box::new(Bench {
                     doc,
                     history: std::mem::take(&mut self.history),
@@ -155,19 +148,13 @@ impl Hani {
     /// Put the document back as it was, and throw the test piece away. The
     /// brush in hand stays in hand: making it was what this was for.
     pub(super) fn leave_workbench(&mut self) -> Task<Message> {
-        if self.bench.is_none() {
-            return Task::none();
-        }
-        // A gesture in flight is the piece's, and ends on the piece, whose
-        // history goes with it (`app/flush.rs`).
-        self.finish_stroke();
-        self.drag = None;
-        let paid = self.end_gestures();
         let Some(bench) = self.bench.take() else {
-            return paid;
+            return Task::none();
         };
         let bench = *bench;
-        self.doc = bench.doc;
+        // A gesture in flight is the piece's, and ends on the piece, whose
+        // history goes with it (`app/flush.rs`).
+        let (_piece, paid) = self.replace_document(|_| bench.doc);
         self.history = bench.history;
         self.history_stats = self.history.stats();
         // Through the lens as it is now, which may have changed on the
@@ -184,7 +171,6 @@ impl Hani {
 
     /// What every swap of the document owes the rest of the application.
     fn swapped(&mut self) {
-        self.document_replaced();
         // What was in hand that names a body or a point of the other
         // document.
         self.inserts.put_away();

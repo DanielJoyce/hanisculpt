@@ -12,7 +12,7 @@
 //! every stroke, so they left the panel for Preferences, whose card is
 //! `app/preferences.rs` since issue 270, piece 5.
 
-use iced::widget::{button, column, container, row, space, text};
+use iced::widget::{column, container, row, space, text};
 use iced::{Alignment, Element, Length};
 
 use super::Hani;
@@ -101,13 +101,7 @@ impl Hani {
                 row![
                     text("Keyboard shortcuts").size(theme::TITLE_SIZE).color(theme::TEXT),
                     space().width(Length::Fill),
-                    crate::ui::tip(
-                        button(text("Close").size(theme::LABEL_SIZE))
-                            .padding(theme::PAD_BUTTON)
-                            .style(theme::tool_button)
-                            .on_press(Message::ShortcutsClosed),
-                        "Back to the sculpt"
-                    ),
+                    crate::ui::close_button(Message::ShortcutsClosed),
                 ]
                 .align_y(Alignment::Center),
                 row![
