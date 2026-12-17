@@ -48,7 +48,9 @@ log.workspace = true
 # sizes at start (`app/cores.rs`) and spreads the decal preview's casts over.
 rayon.workspace = true
 serde_json = "1.0.151"
-rfd.workspace = true
+# `file-handle-inner`, which brings no crate, so that a picture picked in a
+# browser can be asked its size before it is read (`files::pick_picture`).
+rfd = { workspace = true, features = ["file-handle-inner"] }
 wgpu.workspace = true
 # Vector displacement maps (app/maps.rs) are OpenEXR files, read by our own
 # reader (`src/openexr.rs`), which inflates ZIP chunks with miniz_oxide:
@@ -111,7 +113,8 @@ minisign-verify = "=0.2.5"
 # reads only "unreachable". Both already in the graph through winit.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["console"] }
+# `File` and `Blob` for a picked file's size, already enabled by rfd.
+web-sys = { version = "0.3", features = ["console", "File", "Blob"] }
 # Opening and saving in a browser: its promises, awaited. See `web.rs`.
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
