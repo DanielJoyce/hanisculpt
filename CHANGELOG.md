@@ -38,6 +38,19 @@ back the change in hand, as Ctrl+Z does. A SpaceMouse setting that cannot be sav
 line. The Close of Help, About, the shortcuts and the browser's shelf says
 "Back to where you were".
 
+### Fixed: the soft edge of a varnish made a third finish
+
+A stroke of gloss varnish feathered over matte left a band of satin along
+its edge, and over a metal's finish read from a file, a band of metallic:
+the finish was mixed as if it were a colour. Each point of a Varnish layer
+now holds one of the finishes laid there: a touch over another finish takes
+a point only where it lays more than is left of the one under. So a light
+spray of one finish over a whole coat of another now changes nothing,
+however long it is held, where on a slow frame it could make the third;
+a finish that builds up under the airbrush is issue 509. A fill of a varnish ran
+over every other finish as if it were alike; it now stops at a finish that
+is not its own, however faint, short of the most *Runs over paint within*.
+
 ### Fixed: undoing a Move left the mask where the Move had carried it
 
 Undo after a Move under a mask now puts the mask back with the shape, and

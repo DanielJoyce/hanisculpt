@@ -213,7 +213,7 @@ impl Laid {
     /// the surface `crease` (-1 an edge to 1 shut in).
     pub(crate) fn of(meta: &LayerMeta, rgba: Rgba, crease: f32) -> Self {
         if meta.blend == Blend::Varnish {
-            return match Finish::from_code(rgba[0]) {
+            return match Finish::held(rgba) {
                 Some(finish) if finish.is_metal() => {
                     Laid::Metal { flakes: finish == Finish::Metallic }
                 }

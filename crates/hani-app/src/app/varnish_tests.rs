@@ -14,7 +14,7 @@
 
 use super::test_support::{SIZE, app, press, release, update};
 use super::*;
-use crate::message::{DesignerMessage, PaintTouch, RackMessage};
+use crate::message::{CoatsMessage, DesignerMessage, PaintTouch, RackMessage};
 use crate::paint_index::{self, Kind};
 use glam::IVec3;
 use hani_core::paint::Finish;
@@ -527,4 +527,48 @@ fn an_undo_and_a_redo_put_the_varnish_in_hand_right() {
     let (blend, _, len) = active_layer(&app);
     assert_eq!((blend, len), (Blend::Varnish, 2));
     assert!(app.lays_a_finish());
+}
+
+/// A soft stroke of gloss over a matte varnish leaves matte or gloss in
+/// every voxel and no satin between them: a finish is a category, and the
+/// codes of matte and gloss, 1 and 3, are not mixed like a colour at the
+/// edge of the brush (issue 434). A fill of satin poured on the gloss runs
+/// over the gloss and not over the matte round it.
+#[test]
+fn a_soft_edge_of_gloss_over_matte_is_never_satin() {
+    let mut app = varnish_in_hand();
+    update(&mut app, Message::Coats(CoatsMessage::Varnish(Finish::Matte)));
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+    press(&mut app, CENTRE);
+    release(&mut app);
+    let count = |app: &Hani, finish: Finish| {
+        laid(app).iter().filter(|rgba| rgba[0] == finish.code()).count()
+    };
+    let matte = count(&app, Finish::Matte);
+    assert!(matte > 500 && matte == laid(&app).len(), "the matte coat laid {matte}");
+
+    update(&mut app, Message::Coats(CoatsMessage::Varnish(Finish::Gloss)));
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Loaded));
+    press(&mut app, CENTRE);
+    for step in [20.0, 40.0, 20.0, 0.0] {
+        app.on_pointer(crate::message::PointerEvent::Moved {
+            position: Vector::new(CENTRE.x + step, CENTRE.y),
+            size: SIZE,
+        });
+    }
+    release(&mut app);
+    let (matte, gloss) = (count(&app, Finish::Matte), count(&app, Finish::Gloss));
+    assert_eq!(count(&app, Finish::Satin), 0, "the edge of the gloss read as satin");
+    assert!(gloss > 100 && matte > 100, "{gloss} gloss and {matte} matte");
+    assert_eq!(gloss + matte, laid(&app).len());
+
+    update(&mut app, Message::Coats(CoatsMessage::Varnish(Finish::Satin)));
+    update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+    press(&mut app, CENTRE);
+    release(&mut app);
+    // A few voxels of gloss a layer under the surface, under matte at the
+    // brush's edge, are not under the shell the fill runs over.
+    let (left, kept) = (count(&app, Finish::Gloss), count(&app, Finish::Matte));
+    assert!(left * 10 <= gloss, "the fill missed the gloss: {left} of {gloss} left");
+    assert!(kept * 10 >= matte * 9, "the fill of satin ran over the matte: {kept} of {matte} left");
 }
