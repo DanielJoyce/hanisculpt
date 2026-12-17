@@ -568,21 +568,29 @@ fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
     let mut working = app_with_unsaved_work();
     working.autosave_file = Some(directory.join("autosave.hani"));
     working.recent = crate::recent::Recent::load_from(Some(directory.join("recent")));
-    let probe = Vec3::ZERO;
-    let first = working.doc.active_volume().sample_world(probe);
+    let open = |recent: &str| {
+        let mut opened = app();
+        opened.recent = crate::recent::Recent::load_from(Some(directory.join(recent)));
+        update(&mut opened, Message::OpenChosen(Some(path.clone())));
+        assert_eq!(
+            opened.project_path.as_deref(),
+            Some(path.as_path()),
+            "it did not open: {}",
+            opened.status
+        );
+        opened
+    };
 
     update(&mut working, Message::SaveChosen(Some(path.clone())));
     assert!(working.status.starts_with("saved"), "the first save reported: {}", working.status);
+    let first = open("first-recent");
+    assert!(same_field(&first, &working), "the first save did not hold the work");
 
     // More work, and a Save that cannot put its part down.
     press(&mut working, centre_of_viewport());
     release(&mut working);
     assert!(working.unsaved, "the second stroke changed nothing");
-    assert_ne!(
-        working.doc.active_volume().sample_world(probe),
-        first,
-        "the second stroke carved nothing"
-    );
+    assert!(!same_field(&first, &working), "the second stroke carved nothing");
     let blocked = crate::files::InTheWay::of(&path);
     update(&mut working, Message::SaveRequested);
 
@@ -595,20 +603,7 @@ fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
     drop(blocked);
     assert!(no_part_in(&directory), "the failed save left its part");
 
-    let mut opened = app();
-    opened.recent = crate::recent::Recent::load_from(Some(directory.join("opened-recent")));
-    update(&mut opened, Message::OpenChosen(Some(path.clone())));
-    assert_eq!(
-        opened.project_path.as_deref(),
-        Some(path.as_path()),
-        "it did not open: {}",
-        opened.status
-    );
-    assert_eq!(
-        opened.doc.active_volume().sample_world(probe),
-        first,
-        "the file is not the first save's work"
-    );
+    assert!(same_field(&open("opened-recent"), &first), "the file is not the first save's work");
 
     std::fs::remove_dir_all(&directory).ok();
 }
@@ -622,13 +617,20 @@ fn a_failed_autosave_leaves_the_last_one_recoverable_and_the_status_line_alone()
     let path = directory.join("autosave.hani");
     let mut app = app_with_unsaved_work();
     app.autosave_file = Some(path.clone());
-    let probe = Vec3::ZERO;
-    let first = app.doc.active_volume().sample_world(probe);
     app.write_autosave();
     let kept = std::fs::read(&path).expect("the first autosave was not written");
+    let recovered = || {
+        let mut recovered = Hani::with_tablet(crate::tablet::Tablet::inert());
+        recovered.autosave_file = Some(path.clone());
+        recovered.recover_autosave();
+        recovered
+    };
+    let first = recovered();
+    assert!(same_field(&first, &app), "the first autosave did not hold the work");
 
     press(&mut app, centre_of_viewport());
     release(&mut app);
+    assert!(!same_field(&first, &app), "the second stroke carved nothing");
     let blocked = crate::files::InTheWay::of(&path);
     app.status = "what the user last did".to_string();
     app.write_autosave();
@@ -638,14 +640,7 @@ fn a_failed_autosave_leaves_the_last_one_recoverable_and_the_status_line_alone()
     drop(blocked);
     assert!(!app.autosave_left_a_part(), "the failed autosave left its part");
 
-    let mut recovered = Hani::with_tablet(crate::tablet::Tablet::inert());
-    recovered.autosave_file = Some(path);
-    recovered.recover_autosave();
-    assert_eq!(
-        recovered.doc.active_volume().sample_world(probe),
-        first,
-        "the crash net was not the first's work"
-    );
+    assert!(same_field(&recovered(), &first), "the crash net was not the first's work");
 
     std::fs::remove_dir_all(&directory).ok();
 }
