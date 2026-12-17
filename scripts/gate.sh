@@ -15,11 +15,23 @@
 # steps would make the next one build the workspace's crates again. The
 # guides and fmt steps build nothing and do not take it, so
 # `scripts/gate.sh guides fmt` never waits behind another worktree's build.
-# Each step's output is kept in a folder printed at the start, which is
-# removed when every step has passed. The whole gate takes about fifteen
-# minutes on the maintainer's laptop. A step that fails does not stop the
-# ones after it: the summary says which failed, and the
-# exit status is the number of steps that did.
+# Each step's output is kept in a folder printed at the start
+# (`hani-gate.XXXXXX` in the temporary directory). The folder of a
+# checkout's last gate is kept, passed or failed: the next gate of the same
+# checkout removes it, and any gate removes those of checkouts that are
+# gone, once their gate has ended (`run_folder_make` in cargo-serial.sh
+# says how that is known). The whole gate takes about fifteen minutes on
+# the maintainer's laptop. A step that fails does not stop the ones after
+# it: the summary says which failed, and the exit status is the number of
+# steps that did.
+#
+# At its end the gate says what the run left in the temporary directory,
+# and fails if it left anything: the entries called `hani-*` that were not
+# there at its start, less the folders of cargo-serial.sh's runs, which
+# remove themselves, and of gates (issue 528: the tests had left 8.4 GB
+# there and filled its quota). A test run through cargo-serial.sh has a
+# TMPDIR of its own that goes when the run ends, so what is counted is what
+# a test writes to /tmp by name, not by `std::env::temp_dir()`.
 #
 # The gpu step runs as CI's does (`.github/workflows/ci.yml`, issue 427):
 # with `--nocapture`, and failed when a test printed "skipping the ... test",
@@ -53,8 +65,34 @@ for step in $steps; do
     esac
 done
 
-logs=$(mktemp -d "${TMPDIR:-/tmp}/hani-gate.XXXXXX")
+# The logs of this checkout's last gate are kept, passed or failed, and those
+# of its earlier gates and of checkouts that are gone are removed: see the
+# head of this file. Sourced, cargo-serial.sh defines `run_folder_make` and
+# `run_folders_ended` and runs nothing.
+# shellcheck source=/dev/null
+. "$serial"
+here=$(pwd)
+while IFS=$'\t' read -r ended checkout; do
+    if [ "$checkout" = "$here" ] || [ ! -d "$checkout" ]; then
+        rm -rf "$ended"
+    fi
+done < <(run_folders_ended hani-gate)
+run_folder_make hani-gate "$here"
+# shellcheck disable=SC2154 # set by run_folder_make
+logs=$run_folder
 echo "gate: $(git rev-parse --short HEAD) on $(git branch --show-current), output in $logs"
+
+# The entries in the temporary directory of the shapes the tests make:
+# anything called hani-*, less the folders of cargo-serial.sh's runs and of
+# gates, which are not the tests'. Both the caller's TMPDIR and /tmp, for a
+# test that names /tmp itself.
+tests_folders() {
+    printf '%s\n' "${TMPDIR:-/tmp}" /tmp | sort -u | while IFS= read -r directory; do
+        find "$directory" -mindepth 1 -maxdepth 1 -name 'hani-*' \
+            ! -name 'hani-test-home.*' ! -name 'hani-gate.*' -user "$(id -u)" 2>/dev/null
+    done | sort
+}
+tests_folders >"$logs/temporary-before"
 
 # One lock for the rest of the gate, taken before its first step that builds.
 locked=""
@@ -139,12 +177,22 @@ for step in $steps; do
     esac
 done
 
+# What the run left in the temporary directory: see the head of this file.
+tests_folders | comm -13 "$logs/temporary-before" - >"$logs/temporary-left"
+if [ -s "$logs/temporary-left" ]; then
+    failed=$((failed + 1))
+    left=$(wc -l <"$logs/temporary-left")
+    size=$(xargs -d '\n' du -sch -- <"$logs/temporary-left" 2>/dev/null | tail -1 | cut -f1)
+    summary+=("FAILED  temporary  $left left, ${size:-?}: $(head -3 "$logs/temporary-left" | xargs -d '\n' -n1 basename | paste -sd' ')  see $logs/temporary-left")
+else
+    summary+=("ok      temporary  nothing left")
+fi
+
 echo
 echo "gate: $(git rev-parse --short HEAD), load average $(cut -d' ' -f1-3 /proc/loadavg)"
 printf '  %s\n' "${summary[@]}"
 if [ "$failed" -eq 0 ]; then
     echo "gate: passed"
-    rm -rf "$logs"
 else
     echo "gate: $failed step(s) FAILED"
     grep -h -E "^test .* FAILED$|panicked at|^error|skipping the .* test" "$logs"/*.log | sort -u | head -20
