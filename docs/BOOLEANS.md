@@ -120,11 +120,10 @@ and the status line says to show it or delete it.
 ## Saved
 
 The arrangement is saved in a section of its own at the end of the file
-(`HANBOOLS`): for each row that combines or does not add, its place in the
-table and one byte. A document with none has no such section and is byte
-for byte what it was. An older build reads a file with one as plain
-folders, the section being past everything it knows. The results are not
-saved; they are built again on load.
+(`HANIBOOL`, a row of the table of sections in `io/project/sections.rs`):
+for each row that combines or does not add, its place in the table and one
+byte. A document with none has no such section and is byte for byte what
+it was. The results are not saved; they are built again on load.
 
 ## Fields
 

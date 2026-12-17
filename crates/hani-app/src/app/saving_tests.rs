@@ -360,16 +360,25 @@ fn a_project_from_an_older_build_says_so_on_the_status_line() {
     bytes[8..10].copy_from_slice(&(container - 1).to_le_bytes());
     std::fs::write(&path, &bytes).expect("write failed");
 
-    let mut opener = app();
+    // Opened over the sculpt just saved, which a refused open leaves as it
+    // was. (Over unsaved work the open would wait on the discard card.)
+    let mut opener = saver;
+    let written = |app: &Hani| {
+        let mut out = Vec::new();
+        hani_core::project::write(&mut out, &app.doc, &app.project_state()).expect("write failed");
+        out
+    };
+    let before = written(&opener);
     update(&mut opener, Message::OpenRecent(path.clone()));
 
+    assert_eq!(std::fs::read(&path).expect("read failed"), bytes, "the older file was changed");
+    assert!(written(&opener) == before, "a refused open changed the document in hand");
     assert!(
         opener.status.starts_with("could not read ")
             && opener.status.ends_with(": made by an older build; this build cannot open it"),
         "the status line said: {}",
         opener.status
     );
-    assert_eq!(std::fs::read(&path).expect("read failed"), bytes, "the older file was changed");
 
     std::fs::remove_dir_all(&directory).ok();
 }
