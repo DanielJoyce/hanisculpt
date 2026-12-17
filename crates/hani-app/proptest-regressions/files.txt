@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 73fa801f52652140cc5ff98f16f04309f2d3c06d5829ddca9e037ea863100dc3 # shrinks to one = 0, other = 1, thread = 0
+cc 3057ba7661ab499618ea52e0704266b72898e776ccadbff62e589d1af73beff0 # shrinks to most = 53215232, over = 1

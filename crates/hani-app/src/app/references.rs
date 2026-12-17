@@ -63,19 +63,20 @@ pub fn decode(bytes: &[u8]) -> Result<ReferencePicture, String> {
     Ok(ReferencePicture { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() })
 }
 
-/// Ask for a picture, read and decode it.
+/// Ask for a picture, read and decode it. `None` when the dialog was
+/// dismissed.
 async fn take_in() -> Option<Result<Taken, String>> {
-    let handle = rfd::AsyncFileDialog::new()
-        .set_title("Reference picture")
-        .add_filter("Picture", &["png", "jpg", "jpeg"])
-        .pick_file()
-        .await?;
-    let name = handle.file_name();
-    let bytes = handle.read().await;
-    if bytes.len() > hani_core::reference::MAX_PICTURE_BYTES {
-        return Some(Err("the picture is larger than 64 MB".to_string()));
-    }
-    Some(decode(&bytes).map(|picture| (name, Arc::from(bytes), Arc::new(picture))))
+    Some(taken_from(crate::files::pick_picture("Reference picture").await?))
+}
+
+/// A picture picked, decoded; or why it was not, as the status line says it
+/// after "could not read the picture: ".
+pub(super) fn taken_from(
+    picked: Result<crate::files::Picked, crate::files::PictureRefused>,
+) -> Result<Taken, String> {
+    let crate::files::Picked { name, bytes } = picked.map_err(|refused| refused.to_string())?;
+    let picture = crate::files::decoded(&name, &bytes, decode).map_err(|why| why.to_string())?;
+    Ok((name, Arc::from(bytes), Arc::new(picture)))
 }
 
 /// A picture's four corners, bottom left first, as seen from the view that
