@@ -121,7 +121,7 @@ use rustc_hash::FxHashMap;
 use crate::body::{Document, GrowthGuard, MAX_BODIES, MAX_NODES, NodeId};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
 use crate::cavity::{DIRECTIONS, face_tables, neighbours_in_brick};
-use crate::mask::MaskField;
+use crate::mask::{MaskField, masked};
 use crate::project::name_that_fits;
 use crate::undo::{Change, Entry};
 use crate::volume::Volume;
@@ -136,15 +136,6 @@ pub const SIGNIFICANT_MM3: f64 = 1.0;
 
 /// Past this, a split is slow enough to be worth saying so out loud.
 pub const SLOW_SPLIT: Duration = Duration::from_millis(100);
-
-/// The protection at which a voxel goes to the masked half.
-///
-/// **Half, and a split is the one operation that has to pick a side.** The mask
-/// is eight bits everywhere else precisely so that nothing has to; here there
-/// is no half-a-voxel to give each body, so the soft value is thresholded once,
-/// in one place, with the consequence written down beside it -- see
-/// [`Document::split_masked`].
-pub const MASKED_ENOUGH_TO_SPLIT: u8 = 128;
 
 /// Voxels on one face of a brick.
 const FACE_VOXELS: usize = BRICK_DIM * BRICK_DIM;
@@ -747,10 +738,12 @@ impl Document {
     /// release notes
     ///
     /// The mask is soft, and a split is not: a voxel goes wholly to one body or
-    /// wholly to the other, at [`MASKED_ENOUGH_TO_SPLIT`]. So the cut face is at
-    /// voxel resolution and its distances are a step rather than a distance,
-    /// exactly as the loose-parts split's are -- feathering cannot help,
-    /// because there is no half-a-voxel to give each side.
+    /// wholly to the other, by the half line of [`crate::mask::masked`]. The
+    /// mask is eight bits everywhere else precisely so that nothing has to
+    /// pick a side; here there is no half-a-voxel to give each body. So the
+    /// cut face is at voxel resolution and its distances are a step rather
+    /// than a distance, exactly as the loose-parts split's are -- feathering
+    /// cannot help.
     pub fn split_masked(&mut self, source: NodeId) -> Option<MaskedSplitOutcome> {
         let started = Instant::now();
         let at = self.index_of(source)?;
@@ -969,7 +962,7 @@ fn split_brick_by_mask(
     // per voxel.
     if let Some(protection) = mask.protection_fill(coord) {
         let whole = Some(brick.clone());
-        return if protection >= MASKED_ENOUGH_TO_SPLIT { (whole, None) } else { (None, whole) };
+        return if masked(protection) { (whole, None) } else { (None, whole) };
     }
 
     let slab = mask.slab(coord);
@@ -982,7 +975,7 @@ fn split_brick_by_mask(
         };
         // A voxel that holds nothing goes to neither half, so an empty brick
         // with a mask boundary through it stays empty in both.
-        let (mine, theirs) = if mask.resolve(slab.byte_at(voxel)) >= MASKED_ENOUGH_TO_SPLIT {
+        let (mine, theirs) = if masked(mask.resolve(slab.byte_at(voxel))) {
             (&mut protected, &mut rest)
         } else {
             (&mut rest, &mut protected)

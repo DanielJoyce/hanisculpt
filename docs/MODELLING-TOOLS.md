@@ -87,8 +87,9 @@ masked point of the surface, read between voxels. So a feathered mask makes
 a plate that tapers to nothing through the feather. Where its share of the
 thickness is under a voxel the plate ends: thinner than that it frayed into
 hair on the screen. Off, a voxel counts as masked at half protection or
-more, the whole thickness stands wherever it does, and a feathered edge is
-cut square at the middle of its feather.
+more (`mask::masked`, the line a Fill and a split by the mask draw too),
+the whole thickness stands wherever it does, and a feathered edge is cut
+square at the middle of its feather.
 
 The new body is named after the source with " plate", goes directly below
 it in the tree at its depth, and becomes the active body.

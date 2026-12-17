@@ -925,9 +925,14 @@ mod tests {
             ),
             ("four times the voxels across, 8 mm brush", super::super::VOXEL_SIZE_MM / 4.0, 8.0, 2),
         ] {
-            // Draw, which this has always measured, and Smooth, which
-            // reaches further than its neighbours (`hani_core::brush::reach`).
-            for kind in [hani_core::BrushKind::Draw, hani_core::BrushKind::Smooth] {
+            // Draw, which this has always measured, Smooth, which reaches
+            // further than its neighbours (`hani_core::brush::reach`), and
+            // Draw over a partial mask, which reads a mask byte a voxel.
+            for (kind, masked) in [
+                (hani_core::BrushKind::Draw, false),
+                (hani_core::BrushKind::Smooth, false),
+                (hani_core::BrushKind::Draw, true),
+            ] {
                 let mut app = app();
                 if voxel != super::super::VOXEL_SIZE_MM {
                     drop(app.update(Message::Resample(voxel)));
@@ -935,15 +940,34 @@ mod tests {
                 drop(app.update(Message::BrushKindChanged(kind)));
                 drop(app.update(Message::BrushRadiusChanged(radius)));
                 drop(app.update(Message::BrushStrengthChanged(0.5)));
+                if masked {
+                    feather_a_mask(app.doc.active_volume_mut());
+                }
                 drop(app.update(Message::Frame));
                 let stats = app.doc.totals();
                 let frames = app.replay_now(Recording::drag(&ring(240, 120.0), SIZE, per_frame));
+                let over = if masked { " over a partial mask" } else { "" };
                 println!(
-                    "\n== {kind}, {label}: {} dense bricks, voxel {voxel} mm ==\n{}",
+                    "\n== {kind}{over}, {label}: {} dense bricks, voxel {voxel} mm ==\n{}",
                     stats.dense_bricks,
                     phases::table(&frames)
                 );
             }
+        }
+    }
+
+    /// A mask over every brick of `volume` that is partial everywhere and
+    /// changes smoothly, as `paint_a_mask` of the core's budget bench lays
+    /// it: no brick of it is uniform, so a stroke reads a byte a voxel, and
+    /// none is wholly protected, so no brick is skipped.
+    fn feather_a_mask(volume: &mut hani_core::Volume) {
+        let voxel = volume.voxel_size();
+        let coords: Vec<_> = volume.brick_coords().collect();
+        for coord in coords {
+            volume.edit_mask(coord.origin(), coord.max_voxel(), |cell, _, _| {
+                let across = (cell.as_vec3() * voxel).dot(Vec3::ONE) * 0.02;
+                ((0.5 + 0.45 * across.sin()) * f32::from(u8::MAX)) as u8
+            });
         }
     }
 
