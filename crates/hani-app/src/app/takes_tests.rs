@@ -18,6 +18,9 @@ use glam::Vec2;
 use hani_core::MaskFilter;
 use hani_core::brush::BrushKind;
 
+use iced::Point;
+
+use super::super::pressing::{Screen, stands_down};
 use super::super::test_support::{SIZE, app, centre_of_viewport, update};
 use super::super::{Hani, SizingTarget, Tool};
 use super::{Drag, Edge, Heeds, Kept, Number, State, Surfaces, Takes, Weighs};
@@ -617,4 +620,84 @@ fn where_each_parameter_is_kept() {
     // The weight is kept by which weight it is.
     assert_eq!(set_up(Row::Mask).takes().weight.number.kept, Not);
     assert_eq!(set_up(Row::Loaded).takes().weight.number.kept, Not);
+}
+
+/// The draft keys of the sliders on `screen` that answer a press, found by
+/// pressing below and to the right of each word in `labels`: a live
+/// number's slider sends `FieldSet` under its key, a greyed one's rail
+/// sends nothing.
+fn live_keys(screen: &mut Screen<'_>, labels: &[&str]) -> Vec<&'static str> {
+    let words = screen.words();
+    let mut live = Vec::new();
+    for (_, at) in words.iter().filter(|(word, _)| labels.contains(&word.as_str())) {
+        let below = (4..=48).step_by(4).flat_map(|dy| {
+            [8.0, 60.0, 120.0].map(|dx| Point::new(at.x + dx, at.y + at.height + dy as f32))
+        });
+        let beside =
+            (4..=160).step_by(6).map(|dx| Point::new(at.x + at.width + dx as f32, at.center_y()));
+        for point in below.chain(beside).collect::<Vec<_>>() {
+            for said in screen.press_at(point) {
+                if let Message::FieldSet(key, ..) = said {
+                    live.push(key);
+                }
+            }
+        }
+    }
+    live.sort();
+    live.dedup();
+    live
+}
+
+/// The radius and the weight are live on the bar, the Space card and the
+/// dock where the description says Live, and greyed where it says Greyed,
+/// by pressing their sliders: for tools that between them show each
+/// number live, greyed and not at all on each surface.
+#[test]
+fn each_surface_greys_the_numbers_the_description_greys() {
+    if stands_down("what a tool takes greys") {
+        return;
+    }
+    let labels = ["Radius", "Strength", "Opacity"];
+    let sample = [
+        Row::Draw,
+        Row::Loaded,
+        Row::Mask,
+        Row::Cut,
+        Row::Gizmo,
+        Row::SketchedMask,
+        Row::Insert,
+    ];
+    let mut seen = Vec::new();
+    for row in sample {
+        let mut app = set_up(row);
+        app.expanded = [true; crate::message::PanelSection::ALL.len()];
+        let now = app.desk.now;
+        app.desk.memory[now as usize].tab = crate::message::DockTab::Tool;
+        let takes = app.takes();
+        let drawn = [
+            live_keys(&mut Screen::of(app.context_bar()), &labels),
+            live_keys(&mut Screen::of(app.tool_menu(Vec2::new(400.0, 300.0))), &labels),
+            live_keys(&mut Screen::of(app.dock()), &labels),
+        ];
+        for number in [&takes.radius.number, &takes.weight.number] {
+            let on = [number.on.bar, number.on.card, number.on.dock];
+            let keys = [number.keys.bar, number.keys.card, number.keys.dock];
+            for (((surface, state), key), live) in
+                ["bar", "card", "dock"].into_iter().zip(on).zip(keys).zip(&drawn)
+            {
+                seen.push(state);
+                let Some(key) = key else { continue };
+                assert_eq!(
+                    live.contains(&key),
+                    state == State::Live,
+                    "{row:?}: {key} on the {surface} is said to be {state:?}, and its slider \
+                     answers {:?}",
+                    live
+                );
+            }
+        }
+    }
+    for state in [State::Live, State::Greyed, State::Absent] {
+        assert!(seen.contains(&state), "the sample never shows a number {state:?}");
+    }
 }
