@@ -364,8 +364,11 @@ struct Flood {
 /// Whether two paints are alike enough for a fill that `lays` to run from
 /// one onto the other: their coverage within `tolerance` levels, and what
 /// they hold too, unless there is so little of either that it is not to be
-/// seen. Colours are alike within `tolerance` levels; finishes are a
-/// category, alike when they are the same one, or at the most tolerance.
+/// seen. Colours are alike within `tolerance` levels. Finishes are a
+/// category: two that each hold one are alike when it is the same one,
+/// however faint, and every finish is alike at the most tolerance; where
+/// one holds none, they are alike when both are faint, so that a fill
+/// begun on bare surface runs over the faint edge of a spray (issue 434).
 #[debug_ensures(!(one == other) || ret, "a paint is like itself")]
 pub fn alike(one: Rgba, other: Rgba, tolerance: u8, lays: Lays) -> bool {
     let apart = |channel: usize| one[channel].abs_diff(other[channel]);
@@ -373,11 +376,17 @@ pub fn alike(one: Rgba, other: Rgba, tolerance: u8, lays: Lays) -> bool {
         return false;
     }
     let faint = one[3] <= tolerance && other[3] <= tolerance;
-    faint
-        || match lays {
-            Lays::Colour(_) => (0..3).all(|channel| apart(channel) <= tolerance),
-            Lays::Finish(_) => tolerance == u8::MAX || Finish::held(one) == Finish::held(other),
+    match lays {
+        Lays::Colour(_) => faint || (0..3).all(|channel| apart(channel) <= tolerance),
+        Lays::Finish(_) => {
+            tolerance == u8::MAX
+                || match (Finish::held(one), Finish::held(other)) {
+                    (Some(one), Some(other)) => one == other,
+                    (None, None) => true,
+                    _ => faint,
+                }
         }
+    }
 }
 
 /// What a fill asks of a voxel, with the normal at each voxel worked out
@@ -1245,29 +1254,64 @@ mod tests {
     /// anything is alike, it takes everything.
     #[test]
     fn a_fill_of_a_finish_stops_at_another_finish() {
-        let two = || {
-            let mut volume = slotted_cube();
-            volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, at, _, _| {
-                if at.y < 0.0 { Finish::Matte.coat(255) } else { Finish::Satin.coat(255) }
-            });
-            volume
-        };
-        let gloss = Pigment {
-            lays: Lays::Finish(Finish::Gloss),
-            opacity: 1.0,
-            mode: crate::paint::stroke::Mode::Paint,
-        };
-        let from_matte = Vec3::new(-8.0, -6.0, HALF);
+        let two = || halves(Finish::Matte.coat(255), Finish::Satin.coat(255));
         let mut volume = two();
-        let filled = volume.fill_colour(from_matte, gloss, 254, plain());
+        let filled = volume.fill_colour(FROM_BELOW, GLOSS, 254, plain());
         assert!(filled.voxels > 5000, "{filled:?}");
         for (at, rgba) in voxels(&volume) {
             let wanted = if at.y < 0.0 { Finish::Gloss } else { Finish::Satin };
             assert_eq!(rgba, wanted.coat(255), "at {at}");
         }
         let mut volume = two();
-        volume.fill_colour(from_matte, gloss, 255, plain());
+        volume.fill_colour(FROM_BELOW, GLOSS, 255, plain());
         assert!(voxels(&volume).iter().all(|(_, rgba)| *rgba == Finish::Gloss.coat(255)));
+    }
+
+    /// However faint, a finish is still that finish: a fill begun on a faint
+    /// matte stops at a satin as faint, though both are under the tolerance
+    /// (the review of issue 434: at 32 over two finishes at 20, it ran
+    /// over both).
+    #[test]
+    fn a_fill_of_a_faint_finish_stops_at_another_as_faint() {
+        let mut volume = halves(Finish::Matte.coat(20), Finish::Satin.coat(20));
+        let filled = volume.fill_colour(FROM_BELOW, GLOSS, 32, plain());
+        assert!(filled.voxels > 5000, "{filled:?}");
+        for (at, rgba) in voxels(&volume) {
+            let wanted =
+                if at.y < 0.0 { Finish::Gloss.coat(255) } else { Finish::Satin.coat(20) };
+            assert_eq!(rgba, wanted, "at {at}");
+        }
+    }
+
+    /// A fill begun on bare surface still runs over a finish too faint to
+    /// be seen, the edge a spray leaves, so it leaves no rim of it.
+    #[test]
+    fn a_fill_from_bare_surface_runs_over_a_faint_finish() {
+        let mut volume = halves(BARE, Finish::Matte.coat(20));
+        volume.fill_colour(FROM_BELOW, GLOSS, 32, plain());
+        for (at, rgba) in voxels(&volume) {
+            assert_eq!(rgba, Finish::Gloss.coat(255), "at {at}");
+        }
+    }
+
+    /// A whole coat of gloss varnish, as a fill lays it.
+    const GLOSS: Pigment = Pigment {
+        lays: Lays::Finish(Finish::Gloss),
+        opacity: 1.0,
+        mode: crate::paint::stroke::Mode::Paint,
+    };
+
+    /// A place on the lower half of `halves`.
+    const FROM_BELOW: Vec3 = Vec3::new(-8.0, -6.0, HALF);
+
+    /// The slotted cube painted `below` where y is under nothing and
+    /// `above` elsewhere.
+    fn halves(below: Rgba, above: Rgba) -> Volume {
+        let mut volume = slotted_cube();
+        volume.edit_paint(IVec3::splat(-40), IVec3::splat(40), |_, at, _, _| {
+            if at.y < 0.0 { below } else { above }
+        });
+        volume
     }
 
     /// What it reaches takes the pigment as a stroke at full strength would

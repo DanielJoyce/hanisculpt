@@ -383,6 +383,7 @@ impl Hani {
                 |levels| Message::Painting(PaintingMessage::FillLike(levels.round() as u8)),
             )
             .step(1.0)
+            .tip("How near in colour and in coverage the paint must be to where the fill began. On a Varnish layer, near in coverage and the same finish; at 255, every finish")
             .shown(like.to_string()),
         )
     }

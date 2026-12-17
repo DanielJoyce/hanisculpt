@@ -170,6 +170,10 @@ proptest! {
             held.is_none() || held == Finish::held(before) || held == Some(over),
             "{:?} over {:?} at {} read back as {:?}", over, before, amount * opacity, held
         );
+        prop_assert!(
+            after[3] == 0 || held.is_some(),
+            "{:?} over {:?} at {} left coverage {} and no finish", over, before, amount * opacity, after[3]
+        );
         let as_colour = laid(before, Pigment { lays: Lays::Colour([0; 3]), ..pigment }, amount);
         prop_assert_eq!(after[3], as_colour[3]);
     }

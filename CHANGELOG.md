@@ -28,9 +28,13 @@ before it, see the
 A stroke of gloss varnish feathered over matte left a band of satin along
 its edge, and over a metal's finish read from a file, a band of metallic:
 the finish was mixed as if it were a colour. Each point of a Varnish layer
-now keeps one of the finishes laid there, the one there is more of. A fill
-of a varnish ran over every other finish as if it were alike; it now stops
-at a finish that is not its own, short of the most *Runs over paint within*.
+now holds one of the finishes laid there: a touch over another finish takes
+a point only where it lays more than is left of the one under. So a light
+spray of one finish over a whole coat of another now changes nothing,
+however long it is held, where it used to make the third finish; a finish
+that builds up under the airbrush is issue 509. A fill of a varnish ran
+over every other finish as if it were alike; it now stops at a finish that
+is not its own, however faint, short of the most *Runs over paint within*.
 
 ### Fixed: Help's issue tracker opened nothing, and a decal could not be picked in a browser
 
