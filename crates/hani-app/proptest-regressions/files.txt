@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 73fa801f52652140cc5ff98f16f04309f2d3c06d5829ddca9e037ea863100dc3 # shrinks to one = 0, other = 1, thread = 0
 cc 3057ba7661ab499618ea52e0704266b72898e776ccadbff62e589d1af73beff0 # shrinks to most = 53215232, over = 1
+cc afa95813d02a41ee461615580fa7c3a76d1ae32f16ca5b383c9b5f64c9b1adff # shrinks to folders = [['A', '0', '\u{e000}', ' ', '0', '¡', 'A', '®', 'A'], ['A', 'A', 'a', 'a', '¡', 'A', '¡', '¡', '0', '0', '¡', ' ', '®', '¡', '®', ' ']], name = [' ', '¡', '®', '¡', ' ', ' ', '¡', 'A', '¡', '¡', ' ', 'a', '®', 'A', '¡', '¡', '¡', '¡', 'a', '¡', '⁰', 'a', '¡', '¡', ' ', '¡', '¡', '0', 'A', '0', ' ', '0', ' ']

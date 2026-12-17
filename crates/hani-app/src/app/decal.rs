@@ -190,14 +190,14 @@ fn stem_of(file_name: &str) -> Option<String> {
 /// name it goes by: its file's name without the extension. Why not, under
 /// the file's name ([`crate::files::decoded`]).
 fn picture_of(file_name: &str, bytes: &[u8]) -> Result<(String, Arc<Picture>), String> {
-    let picture = crate::files::decoded(file_name, bytes, decode).map_err(|why| why.to_string())?;
+    let picture = crate::files::decoded(file_name, bytes, rgba).map_err(|why| why.to_string())?;
     let name = stem_of(file_name).unwrap_or_else(|| "picture".to_string());
     Ok((name, Arc::new(picture)))
 }
 
-/// A picture file's bytes as a decal's picture.
-fn decode(bytes: &[u8]) -> Result<Picture, String> {
-    let image = image::load_from_memory(bytes).map_err(|error| error.to_string())?.into_rgba8();
+/// A picture decoded as a decal's picture.
+fn rgba(picture: image::DynamicImage) -> Result<Picture, String> {
+    let image = picture.into_rgba8();
     let (width, height) = (image.width() as usize, image.height() as usize);
     if width == 0 || height == 0 {
         return Err("the picture is empty".to_string());
@@ -239,7 +239,7 @@ fn held_own(directory: &Path, name: String, picture: Arc<Picture>) -> Held {
 /// Ask for a picture, read it, and keep a copy among the user's own, in
 /// `directory`. `None` when the dialog was dismissed.
 async fn take_in(directory: Option<PathBuf>) -> Option<Result<TakenPicture, String>> {
-    let picked = crate::files::pick_picture("Decal picture").await?;
+    let picked = crate::files::pick("Decal picture", crate::files::PICTURE).await?;
     Some(taken_from(picked, directory.as_deref()))
 }
 
@@ -247,7 +247,7 @@ async fn take_in(directory: Option<PathBuf>) -> Option<Result<TakenPicture, Stri
 /// [`keep_picture`]. Nothing is kept where there is no directory, as in a
 /// browser, or where its name has no stem to keep it under.
 pub(super) fn taken_from(
-    picked: Result<crate::files::Picked, crate::files::PictureRefused>,
+    picked: Result<crate::files::Picked, crate::files::Refused>,
     directory: Option<&Path>,
 ) -> Result<TakenPicture, String> {
     // Read once: what is kept is what was read, whatever happens to the
@@ -274,7 +274,8 @@ pub(super) fn taken_from(
 /// slot file too, in any case) is there: then, if one of them is this same
 /// picture, byte for byte, it is that one again and is not written, and
 /// keeps its slots; otherwise the name with a number after it that no
-/// file has. A picture of the same name is never written over (issue 423).
+/// file has. A picture of the same name is never written over (issue 423),
+/// a name with a dot first among them (issue 498).
 fn keep_picture(
     directory: &Path,
     bytes: &[u8],
@@ -286,9 +287,6 @@ fn keep_picture(
         .flatten()
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| {
-            !path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.'))
-        })
         .filter_map(|path| Some((path.file_stem()?.to_string_lossy().to_lowercase(), path)))
         .collect();
     for n in 1.. {
@@ -347,6 +345,7 @@ impl Hani {
                 let slots = held.paints.len();
                 decal.own.push(held);
                 decal.chosen = DecalPick::Own(decal.own.len() - 1);
+                let name = crate::files::shown(&name);
                 self.status = match (kept, slots) {
                     (Err(why), _) => format!("took in {name}, not kept: {why}"),
                     (Ok(()), 0) => format!("took in {name}, in its own colours"),
