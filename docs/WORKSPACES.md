@@ -264,7 +264,7 @@ One pull request each, into `feature/studio`.
 | U2 Menus, status bar, Preferences | **Done**, 2026-11-25 | Edit and View menus, a status bar at the foot, a Preferences card (the pen, the SpaceMouse, updates), a Keyboard shortcuts card on `?`, and every grey caption out of the panel |
 | U3 Context bar and one popup | **Done**, 2026-11-25 | The bar over the viewport and the tool card from the same functions; a rail of tool kinds; keys 1 to 8 pick the palette's first eight, numbered on their tiles |
 | U4 Workspaces | **Done**, 2026-11-25 | The switcher in the title bar, Ctrl and 1 to 4, Tab back; for each workspace a rail, a bar, a library and settings; what each remembers |
-| U5 Each workspace its own | **Part done**, 2026-11-25 | A drawn falloff (issue 78) and a drawn pressure curve (issue 76); what the core does to paint under a sculpt stroke, written up (issue 82). Kitbash's placement (issue 77) is not done |
+| U5 Each workspace its own | **Part done**, 2026-11-25 | A drawn falloff (issue 78) and a drawn pressure curve (issue 76); what the core does to paint under a sculpt stroke, written up (issue 82). Transform's placement (issue 77) is not done |
 
 ### U1: the kit
 
@@ -480,8 +480,7 @@ Print have one brush between them and Paint has its own. Sculpt keeps
 its part in hand as Transform does, and the brush is back before the
 tool is taken up over it. A part in hand is over the brush and does not
 change it: put away, the brush under it comes back as it was. Revolve's
-axis is put away on the way out of Transform. See
-[`STUDIO-PLAN.md`](STUDIO-PLAN.md), section 6.3.
+axis is put away on the way out of Transform (issues 296, 298 and 266).
 
 The keys 1 to 8 pick the open workspace's library: the Sculpt group's
 first eight in Sculpt, the Add group's in Transform (numbered on their
@@ -655,8 +654,8 @@ and a drag sculpted. Shift over the paint brush still smooths, as over
 any brush. Lazy, size from pressure and the falloff are the one setting
 in every workspace, as they were. None of it is kept in a file. Not
 done: the brush itself comes back as the palette's brush last lit, and
-Sculpt is not held to its tools. `STUDIO-PLAN.md`, section 6.3,
-"Mended, 2026-12-05 (issues 275 and 265)".
+Sculpt is not held to its tools (issues 275 and 265); both were mended on
+2026-12-10 (issues 296, 298 and 266).
 
 ## R2: the keys 1 to 8 are the user's (2026-11-25)
 

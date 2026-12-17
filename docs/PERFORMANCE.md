@@ -5,11 +5,8 @@ The survey that began this is in the tracking ticket,
 and the tickets it links. This document is where the instruments are
 described and where each change's before and after is written down.
 
-On whose files these are: the plan's decision D6 is to add and not modify
-upstream's files. The maintainer set that aside for this work on 2026-11-24
-(*"The code is ours, so do what needs to be done"*). New instruments are
-still modules of their own; the changes they justify are made where the cost
-is.
+New instruments are modules of their own; the changes they justify are
+made where the cost is.
 
 ## What every number here was measured on
 
@@ -170,8 +167,8 @@ maintainer's laptop (12 threads of an i7-10850H, 2026-12-15, load 4.2 to
 and +8%, Clay +1% and 0%, Smooth +6% and +19%, Inflate -11% and +2%, Pinch
 +1% and +7%, Flatten +6% and 0%. Runs differ by several percent, so the
 small ones are not told apart from nothing. Until issue 428 the same test
-timed the compound against the brush engine's copy of the kernels (STUDIO-PLAN
-section 16 has what it found then).
+timed the compound against the brush engine's copy of the kernels (what it
+found then is in `docs/STUDIO-PLAN.md` as it stood before issue 466).
 
 ### A paint stamp for a profiler
 
@@ -2025,7 +2022,8 @@ with the frame's end pushing them out, no more than stamp by stamp
 
 #### Round six (2026-11-30): what the mended law costs
 
-`docs/STUDIO-PLAN.md` 19.8 says what changed. The scale's pass over the
+Round six made more strength never smooth less (`docs/STUDIO-PLAN.md`
+before issue 466, 19.8, says how). The scale's pass over the
 cells is gone, and a press no longer makes every piece's copy twice. What
 is new costs: a stamp's snapshot is ten voxels larger each way (the wider
 move reads six voxels behind the surface, for a wall's other side); each
@@ -2078,7 +2076,8 @@ and 30 at 0.4 and 0.8, where round five's binary beside it gave 0.44,
 Asked for by the maintainer after trying round six: "Smooth is smooth.
 Sharp edges and fine details go away. Strength should not affect area.
 Take what's there, remove special cases the sub agents were trying to do
-and commit that." `docs/STUDIO-PLAN.md` 19.9 says what went. For the cost:
+and commit that." What went is in
+`docs/STUDIO-PLAN.md` before issue 466, 19.9. For the cost:
 one blur where there were two; no reading of the large form's rounding
 out of the copy; no reads behind the surface and across it for a wall, a
 voxel at a time, and no larger snapshot for them; and a copy's reach is
@@ -2528,8 +2527,7 @@ a move or a release of a displacement map costs, so both are written down:
 a map dragged out past what its stamp can copy is held at the largest that
 can be set down, where it took the application down, and a map released as
 a body of its own is what the stamp added to the body, where it was the
-map's shape built again on a square plate (`docs/STUDIO-PLAN.md`, section
-18, "Mended, 2026-12-04").
+map's shape built again on a square plate (issues 278 and 277).
 
 **The instrument.** `what_a_move_of_a_map_costs` (`hani-app`,
 `app/adding.rs`, beside `what_a_move_of_an_insert_costs`), run by hand:
@@ -3256,3 +3254,87 @@ that draws on its CPU. The replay is there to judge it with.
   since been taken four voxels at a time on the CPU (issue 52) with the
   bit-for-bit tests still holding. A compute path cannot keep those, and
   what it may differ by is still the maintainer's to decide.
+
+## Measured in the plan's stages
+
+Moved here from `docs/STUDIO-PLAN.md` on 2026-12-16 (issue 466), when the
+accounts of its finished stages were cut. Each says what it was measured
+with as the plan recorded it; where no machine is named it was the build
+machine of the time, the one under "What every number here was measured
+on". None has been measured again since.
+
+**The form pyramid** (`pyramid.rs`, 2026-11-22; release build, a shared
+four core container):
+
+| | |
+|---|---|
+| Relief on a flat face, worst over four tilts and five phases | 0.020 voxels of the level |
+| A slot 4 voxels wide and 12 deep, read at its floor | 0.0, -0.6, -3.6, -9.6 mm at levels of 2, 4, 8 and 16 voxels |
+| Memory, six levels | 36% of the field (`f32`) |
+| Build, a ball of 1,154 bricks | 1.7 s |
+
+**Decimated export** (`io/export/decimate.rs`, 2026-11-22; release build,
+one thread, a 60 mm ball), triangles:
+
+| voxel | full mesh | at 0.01 mm | at 0.03 mm | at 0.1 mm | time |
+|---|---|---|---|---|---|
+| 0.5 | 135,324 | 24,464 | 8,146 | 2,466 | about 2 s |
+| 0.25 | 542,556 | 24,830 | 8,520 | 2,658 | about 7 s |
+| 0.125 | 2,170,860 | 26,632 | 9,294 | 2,788 | 30 s |
+
+About 14 microseconds a triangle of input, nearly all of it sampling each
+triangle every half voxel. Without the witness check a cone's sharp tip
+lost up to 156% of the tolerance.
+
+**The paint fill**, 2026-11-23 (release, one core): 66 ms to fill a ball of
+43,290 voxels, about a microsecond and a half a voxel. One click is capped
+at 150,000 voxels of surface.
+
+**A gated paint stamp** (`what_a_gated_stamp_costs`, release, one core of
+the build container): 0.4 ms a stamp against 0.04 ms loaded on a brush 12
+voxels in radius; 5.5 ms against 0.7 ms at 40 voxels.
+
+**The form tools** (release, the starting ball at a quarter millimetre):
+the pyramid 0.5 s, a bulk of 1 mm 0.8 s, the redistance after it 0.5 s, a
+detail gain 0.3 s.
+
+**Unwrap and bake** (release, a 24 mm cube at a quarter millimetre with a
+slot cut in it and a ball let into one corner, decimated from 125,408
+triangles to 10,004): 28 charts, the unwrap 10 ms, the bake at 1024 texels
+0.46 s, 14 texels to the millimetre. **GLB:** a ball 30 mm in radius at
+full detail (543,000 triangles) with a 1024 texture is 15 MB, of which the
+picture is 39 KB.
+
+**Paint in the file**, 2026-11-23, on the fixture of a 40 voxel ball with a
+flat coat on one side and a different paint in every voxel of the other:
+106,938 painted voxels in 32 bricks are 4,194,304 bytes in memory and
+448,080 in the file, about a ninth.
+
+**A map held at its largest** (issues 278 and 277, 2026-12-04): the
+property test of what a map lifts, at the old bound of one voxel, 2,000
+draws with one past it took 885 s; 4,000 draws in release, 2,076 s at that
+bound and 2,054 s at the bound of two voxels (`MOST_APART`, set at 2.0 at
+the maintainer's word on loose bounds for a property test).
+
+**Smooth, round three** (2026-11-29): the band of a strong Smooth of 30
+voxels is off by more than a tenth at 6,066 voxels of 67,348 after its two
+passes, against 61,653 of 101,911 for the old brush after its 47.
+
+**Smooth, round seven** (dev profile, 2026-12-01, a voxel of one; round
+six run on its own tree with the same probe):
+
+| What | Round six | Round seven |
+|---|---|---|
+| A bump 10 across on a ball of 60, two passes of a brush of 15 at 0.8: the top comes down | 4.66 | 4.49 |
+| The same at 0.4 | 2.43 | 3.53 |
+| The same, a brush of 30 at 0.4 | 4.05 | 5.31 |
+| The plain ball under those passes comes in, brush 15 at 0.8 | 0.06 | 0.48 |
+| at 0.4 | 0.04 | 0.36 |
+| brush 30 at 0.4 | 0.05 | 1.78 |
+| A stroke by frames of 3 from the same stroke stamp by stamp, brush 15 at 0.8, the bump | 0.09 | 0.18 |
+| A plane under 60 stamps at 0.8 on one place moves | 0.14 | 0.008 |
+
+The two sides of a mirrored stroke by frames came out 0.084 voxels apart
+after a pass at 0.8 (0.033 in round six, 0.0008 stamp by stamp; making the
+first stamp's twin whole gave 0.092). A bump under a brush of 30 at 0.4
+came down 5.39 by frames of two stamps and 4.68 by frames of four or more.
