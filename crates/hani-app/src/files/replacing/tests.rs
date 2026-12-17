@@ -338,7 +338,10 @@ fn refused_in(test: &str, name: &str) -> Option<std::io::Error> {
     let shut = std::fs::File::create(folder.join("probe")).is_err();
     let answer = replace(&path, Links::Follow, b"the new one");
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(std::fs::read(&path).unwrap(), if shut { &b"the old one"[..] } else { b"the new one" });
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        if shut { &b"the old one"[..] } else { b"the new one" }
+    );
     shut.then(|| answer.unwrap_err())
 }
 

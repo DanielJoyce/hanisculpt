@@ -520,6 +520,7 @@ fn a_save_that_fails_leaves_the_previous_file_and_the_crash_net_alone() {
     app.save_project(&path);
 
     assert!(app.status.starts_with("could not write"), "a failed save reported: {}", app.status);
+    assert!(app.status.contains(".part is in the way: "), "{}", app.status);
     assert_eq!(
         std::fs::read(&path).unwrap(),
         b"the previous save, which must survive",
