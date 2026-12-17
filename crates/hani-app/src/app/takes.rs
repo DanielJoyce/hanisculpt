@@ -235,15 +235,13 @@ impl Hani {
         let sized = self.sized_now();
         // The card's weight and falloff (`tool_menu`).
         let weighs = self.card_weighs();
-        // The dock's brush panels (`tool_tab`): Sculpt's, unless a part is
-        // held, and Paint's.
+        // The dock's brush panels and its STROKE panel (`tool_tab`): Sculpt's,
+        // unless a part is held, and Paint's.
         let docked = match self.desk.now {
             Workspace::Sculpt => !self.holding_a_part(),
             Workspace::Paint => true,
             Workspace::Transform | Workspace::Print => false,
         };
-        // The STROKE panel, on Sculpt's and Paint's tabs.
-        let stroke_docked = docked;
         let sketches = self.mask_sketches();
 
         let radius_state = State::unless(sketches);
@@ -380,11 +378,11 @@ impl Hani {
             kept: Kept::Preset,
         };
         let size_from_pressure = Number {
-            on: dock_only(stroke_docked),
+            on: dock_only(docked),
             keys: Keys {
                 bar: None,
                 card: None,
-                dock: stroke_docked.then_some("studio.size_from_pressure"),
+                dock: docked.then_some("studio.size_from_pressure"),
             },
             range: super::studio::SIZE_RANGE,
             kept: Kept::Preset,
@@ -394,14 +392,14 @@ impl Hani {
         let laid = if self.stroke_sketches() { Heeds::Refused } else { Heeds::Heeded };
         let lazy = Lazy {
             number: Number {
-                on: dock_only(stroke_docked),
-                keys: Keys { bar: None, card: None, dock: stroke_docked.then_some("studio.lazy") },
+                on: dock_only(docked),
+                keys: Keys { bar: None, card: None, dock: docked.then_some("studio.lazy") },
                 range: super::studio::LAZY_RANGE,
                 kept: Kept::Preset,
             },
             heeds: laid,
         };
-        let stamp = Choice { on: dock_only(stroke_docked && self.offers_stamp()), kept: Kept::Preset };
+        let stamp = Choice { on: dock_only(docked && self.offers_stamp()), kept: Kept::Preset };
         let strip = self.stroke_strip_shown();
         let stroke_shape = Choice {
             on: Surfaces {
