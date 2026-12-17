@@ -3399,10 +3399,16 @@ mod tests {
         use crate::combine::{BoolOp, BoolState};
         use crate::reference::References;
         let mut doc = sculpted_doc();
+        let body = doc.active();
+        // A second body, small and in one brick, whose paint stays one plain
+        // layer: the paint of a body with a stack is in the layers' section,
+        // so the paint's own section needs a body without one.
+        let mut second = Volume::new(0.5);
+        second.seed_sphere(Vec3::splat(8.0), 4.0);
+        let second = doc.add_body("Second", second);
         let mut plain = Vec::new();
         write(&mut plain, &doc, &ProjectState::default()).expect("write failed");
 
-        let body = doc.active();
         let (folder, _) = doc.group(body, "Group").expect("room for a folder");
         // The same rows with nothing in any section, which is where the
         // sections of the file below begin.
@@ -3419,6 +3425,8 @@ mod tests {
         volume.edit_paint(low, high, |_, _, _, _| [200, 40, 40, 255]);
         volume.add_layer("Wash", crate::paint::layers::Blend::Wash).expect("room for a layer");
         volume.edit_paint(low, high, |_, _, _, _| [20, 20, 80, 128]);
+        let second = doc.volume_mut(second).expect("the second body");
+        second.edit_paint(IVec3::ZERO, IVec3::splat(31), |_, _, _, _| [40, 200, 40, 255]);
         let state = ProjectState {
             references: References { floor: true, ..References::default() },
             ..ProjectState::default()

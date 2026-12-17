@@ -514,7 +514,8 @@ fn an_autosave_recover_refuses_is_kept_from_the_next_autosave() {
     update(&mut app, Message::RecoverAutosave);
     assert!(
         app.status.starts_with("could not read ")
-            && app.status.ends_with("; kept as autosave-unreadable-1.hani"),
+            && app.status.contains("; kept as ")
+            && app.status.ends_with("autosave-unreadable-1.hani"),
         "the refusal said: {}",
         app.status
     );
