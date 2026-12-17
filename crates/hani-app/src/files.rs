@@ -51,7 +51,7 @@ use std::sync::Mutex;
 mod replacing;
 
 #[cfg(test)]
-pub(crate) use replacing::{InTheWay, Part, is_part, part_of, parts_in, this_process};
+pub(crate) use replacing::{InTheWay, Part, is_part, mark_read_only, part_of, parts_in, this_process};
 pub use replacing::{Links, Replacement, STALE, replace, sweep, sweep_at_start, write_replacing};
 
 /// Picked files not yet read, by name. A few at most, and usually one.
