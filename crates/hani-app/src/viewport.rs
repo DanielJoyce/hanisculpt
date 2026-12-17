@@ -983,7 +983,7 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
         // ZBrush's own keys for these two sliders, taken rather than invented so
         // muscle memory carries over: S is Draw Size, U is Z Intensity.
         "s" => Some(Message::SizingStarted(SizingTarget::Radius)),
-        "u" => Some(Message::SizingStarted(SizingTarget::Strength)),
+        "u" => Some(Message::SizingStarted(SizingTarget::Weight)),
         // Mask, and `m` rather than `8`. The digits index `BrushKind::ALL`, and
         // making the mask a `BrushKind` would force an arm in five exhaustive
         // matches inside `hani-core` for a variant that must never write the

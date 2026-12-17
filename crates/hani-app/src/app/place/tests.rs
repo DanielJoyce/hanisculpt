@@ -235,13 +235,13 @@ fn the_u_drag_does_nothing_over_a_part() {
     update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
     update(&mut app, Message::LibraryKey(0));
     let strength = app.brush.strength;
-    assert!(drag(&mut app, SizingTarget::Strength), "U did not take the pointer over a brush");
+    assert!(drag(&mut app, SizingTarget::Weight), "U did not take the pointer over a brush");
     assert_ne!(app.brush.strength, strength, "the U drag did not move a brush's strength");
 
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))));
     assert!(app.holding_a_part());
     let strength = app.brush.strength;
-    assert!(!drag(&mut app, SizingTarget::Strength), "U took the pointer over a part");
+    assert!(!drag(&mut app, SizingTarget::Weight), "U took the pointer over a part");
     assert_eq!(app.brush.strength, strength, "the U drag moved a part's strength");
     let radius = app.brush.radius;
     assert!(drag(&mut app, SizingTarget::Radius), "S did not take the pointer over a part");
@@ -251,7 +251,7 @@ fn the_u_drag_does_nothing_over_a_part() {
     update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))));
     let strength = app.brush.strength;
-    drag(&mut app, SizingTarget::Strength);
+    drag(&mut app, SizingTarget::Weight);
     assert_eq!(app.brush.strength, strength, "the U drag moved a part's strength in Transform");
 }
 
@@ -263,7 +263,7 @@ fn a_part_taken_up_under_the_u_drag_is_not_weighed() {
     update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
     update(&mut app, Message::LibraryKey(0));
     update(&mut app, moved(MIDDLE));
-    update(&mut app, Message::SizingStarted(SizingTarget::Strength));
+    update(&mut app, Message::SizingStarted(SizingTarget::Weight));
     assert!(app.sizing.is_some());
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))));
     assert!(app.holding_a_part());
@@ -411,7 +411,7 @@ fn the_falloff_pressed_over_a_part_sends_nothing() {
 fn the_u_drag_moves_no_strength_in_transform() {
     for (what, mut app, _, _) in every_rail_of_transform() {
         let strength = app.brush.strength;
-        assert!(!drag(&mut app, SizingTarget::Strength), "U took the pointer under {what}");
+        assert!(!drag(&mut app, SizingTarget::Weight), "U took the pointer under {what}");
         assert_eq!(app.brush.strength, strength, "the U drag moved the strength under {what}");
     }
     // U held in Sculpt over a brush and Transform chosen with it held: the
@@ -421,7 +421,7 @@ fn the_u_drag_moves_no_strength_in_transform() {
     update(&mut app, Message::LibraryKey(0));
     update(&mut app, moved(MIDDLE));
     update(&mut app, Message::Frame);
-    update(&mut app, Message::SizingStarted(SizingTarget::Strength));
+    update(&mut app, Message::SizingStarted(SizingTarget::Weight));
     assert!(app.sizing.is_some(), "U did not take the pointer over a brush");
     update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
     let strength = app.brush.strength;
@@ -451,7 +451,7 @@ fn a_part_put_away_under_the_u_drag_goes_on_from_where_it_was() {
         app.brush.strength
     };
     step_to(&mut app, 0);
-    update(&mut app, Message::SizingStarted(SizingTarget::Strength));
+    update(&mut app, Message::SizingStarted(SizingTarget::Weight));
     assert!(app.sizing.is_some());
     // One move's worth with a brush in hand.
     let before = step_to(&mut app, 1);

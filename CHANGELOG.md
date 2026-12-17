@@ -23,6 +23,14 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: the S and U drags and the brackets move only what the bar shows
+
+Dragging with **U** held in Paint changes the opacity, which is what the
+bar shows there, and no longer the sculpt strength out of sight. **S**,
+**[** and **]** change the size only where the bar shows it: under Cut,
+Part, Measure, Look and the gizmo, and with a sketched mask up, they do
+nothing, as **U** already did with a part in hand.
+
 ### Changed: a Fill begun under the mask says so
 
 A Fill stops where the mask is half or more, and lays lighter as the mask

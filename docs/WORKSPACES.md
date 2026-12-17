@@ -1330,18 +1330,20 @@ also takes them off the card under the gizmo and under Measure with
 nothing in hand, where they were live: half of the second item of issue
 350.
 
-**U** moves no strength with a part in hand or in Transform
-(`Hani::weightless`). It does not start there (the guard on
-`SizingStarted` in `app.rs`), and a U drag already under way moves
-nothing while either holds (the guard in `apply_sizing`, `app/input.rs`):
-a part taken up with U held, or Transform chosen with it held. Under the
-gizmo and under Measure it changed the Sculpt brush's strength out of
-sight, as it did on main. While it moves nothing the drag is anchored
-afresh at each move, so that with the part put away it goes on from
-where the pointer is: counted from where U went down, the first move
-after the part moved the strength by all the travel made with the part
-in hand, 0.144 in one move in the review's probe. **S** is not this: a
-part has a size. A greyed number is its label in the muted colour, its value
+**U** moves no strength with a part in hand or in Transform. Since issue
+442 that is asked of what the tool in hand takes (`Hani::takes`), where
+the weight is not live on the bar: the drag does not start there
+(`Hani::sizing_started`, `app/sizing.rs`), and a drag already under way
+moves nothing while it is refused (`Hani::apply_sizing`): a part taken
+up with U held, or Transform chosen with it held. Under the gizmo and
+under Measure it changed the Sculpt brush's strength out of sight, as it
+did on main. While it moves nothing the drag is anchored afresh at each
+move, so that with the part put away it goes on from where the pointer
+is: counted from where U went down, the first move after the part moved
+the strength by all the travel made with the part in hand, 0.144 in one
+move in the review's probe. **S** follows the same rule since issue
+442: it sizes where the bar shows the radius live, so not under the
+gizmo, Cut, Part, Measure or Look. A greyed number is its label in the muted colour, its value
 with no field to type in, and a rail in place of the slider
 (`crate::ui::Number::greyed`); greyed shapes are buttons with no press,
 the chosen one a dimmed accent (`crate::ui::segmented_greyed`,
@@ -1349,8 +1351,8 @@ the chosen one a dimmed accent (`crate::ui::segmented_greyed`,
 press looks live. The pattern stays live, as it did.
 
 Not done: the gizmo's snap has no control of its own. The Space card in Transform with the gizmo in
-hand still offers a radius and a pattern that the gizmo does not read,
-and **S** under the gizmo still sizes the brush (issue 350).
+hand still offers a radius and a pattern that the gizmo does not read
+(issue 350).
 `BrushStrengthChanged` and `FalloffChanged` are still taken with a part
 in hand: no control sends them, and the tests of pull request 331 that
 send them say so. No test presses a greyed control: there is no

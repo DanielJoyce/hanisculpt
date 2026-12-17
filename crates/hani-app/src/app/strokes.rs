@@ -103,6 +103,13 @@ impl Hani {
         }
     }
 
+    /// Set the live tool's strength, and its slot's (`live_strength_slot`).
+    pub(super) fn strength_set(&mut self, strength: f32) {
+        self.brush.strength = strength;
+        let slot = self.live_strength_slot();
+        self.strengths[slot] = strength;
+    }
+
     /// The highest strength the live tool allows. See [`MAX_MASK_STRENGTH`].
     pub(crate) fn max_strength(&self) -> f32 {
         match self.tool {

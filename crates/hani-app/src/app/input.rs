@@ -7,14 +7,6 @@
 use super::part_tool::CutDrag;
 use super::*;
 
-/// How fast a hold-and-drag moves the brush numbers.
-///
-/// Radius is in log space so the same drag is the same proportion at any size;
-/// about 250 px covers the whole range, which is a comfortable sweep.
-const RADIUS_PER_PIXEL: f32 = 0.006;
-
-const STRENGTH_PER_PIXEL: f32 = 0.002;
-
 /// How many pointer moves are kept for the next frame before they are handled
 /// without one. See [`Hani::pointer_in`].
 const MOST_MOVES_KEPT: usize = 64;
@@ -276,45 +268,6 @@ impl Hani {
         }
         if persist && let Err(why) = self.spacemouse.config.save(&self.places) {
             self.status = format!("the SpaceMouse settings were not kept: {why}");
-        }
-    }
-
-    /// Move the number a sizing gesture is holding, from how far the pointer
-    /// has travelled since it began.
-    ///
-    /// Horizontal only, and absolute against where the drag started, so out and
-    /// back returns to exactly the original value.
-    fn apply_sizing(&mut self, to: Vec2) {
-        let Some(sizing) = self.sizing else {
-            return;
-        };
-        let travel = to.x - sizing.from_pixel.x;
-        match sizing.what {
-            // Multiplicative, matching the [ and ] keys: the radius spans fifty
-            // to one, so a fixed amount per pixel would crawl at one end and
-            // jump at the other.
-            SizingTarget::Radius => {
-                let factor = (travel * RADIUS_PER_PIXEL).exp();
-                self.brush.radius =
-                    (sizing.original * factor).clamp(MIN_RADIUS_MM, self.max_radius());
-            }
-            // Additive: strength is already a small linear range. Not over
-            // a part taken up while U was held, nor in Transform: neither
-            // reads one (issue 333). The drag is anchored afresh at each
-            // such move, so that when the part is put away it goes on from
-            // where the pointer is and not by all the way travelled with
-            // the part in hand, which moved it by that in one step.
-            SizingTarget::Strength if self.weightless() => {
-                let strength = self.brush.strength;
-                if let Some(sizing) = self.sizing.as_mut() {
-                    sizing.from_pixel = to;
-                    sizing.original = strength;
-                }
-            }
-            SizingTarget::Strength => {
-                self.brush.strength = (sizing.original + travel * STRENGTH_PER_PIXEL)
-                    .clamp(MIN_STRENGTH, self.max_strength());
-            }
         }
     }
 

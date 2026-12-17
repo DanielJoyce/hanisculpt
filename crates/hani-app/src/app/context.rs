@@ -23,6 +23,12 @@ use crate::theme;
 /// The tip of the brush's numbers while the mask draws a shape.
 const SHAPE_HAS_NO_BRUSH: &str = "A shape masks what it takes, with no radius, strength or falloff";
 
+/// The radius's tip where the S drag moves it.
+const SIZE_DRAG_TIP: &str = "Or hold S and drag in the view";
+
+/// The weight's tip where the U drag moves it.
+const WEIGHT_DRAG_TIP: &str = "Or hold U and drag in the view";
+
 impl Hani {
     /// Whether the tool in hand lays colour rather than shaping the field.
     pub(super) fn painting_now(&self) -> bool {
@@ -47,12 +53,15 @@ impl Hani {
         )
         .step(0.05)
         .shown(format!("{:.2} mm", self.brush.radius))
-        .tip(if self.mask_sketches() {
-            SHAPE_HAS_NO_BRUSH
-        } else {
-            "Or hold S and drag in the view"
-        })
         .greyed(self.mask_sketches());
+        // The S drag is named where the tool in hand takes it (issue 442).
+        let number = if self.mask_sketches() {
+            number.tip(SHAPE_HAS_NO_BRUSH)
+        } else if self.takes().radius.drag == super::takes::Heeds::Heeded {
+            number.tip(SIZE_DRAG_TIP)
+        } else {
+            number
+        };
         if inline { number.inline().into() } else { number.into() }
     }
 
@@ -70,6 +79,13 @@ impl Hani {
     /// Greyed with a part in hand (`weight_greyed`).
     pub(super) fn weight_number(&self, inline: bool) -> Option<Element<'_, Message>> {
         let number = self.weight();
+        // The U drag is named where the tool in hand takes it (issue 442):
+        // asked here and not in `weight`, which `takes` asks.
+        let number = if self.takes().weight.drag == super::takes::Heeds::Heeded {
+            number.tip(WEIGHT_DRAG_TIP)
+        } else {
+            number
+        };
         Some(if inline { number.inline().into() } else { number.into() })
     }
 
@@ -87,7 +103,7 @@ impl Hani {
             .shown(format!("{:.2}", self.painting.opacity));
         }
         let greyed = self.weight_greyed();
-        crate::ui::number(
+        let number = crate::ui::number(
             &self.drafts,
             "brush.strength",
             "Strength",
@@ -97,14 +113,14 @@ impl Hani {
         )
         .step(0.01)
         .shown(format!("{:.2}", self.brush.strength))
-        .tip(if self.mask_sketches() {
-            SHAPE_HAS_NO_BRUSH
+        .greyed(greyed);
+        if self.mask_sketches() {
+            number.tip(SHAPE_HAS_NO_BRUSH)
         } else if greyed {
-            "A part in hand goes on whole: it has no strength"
+            number.tip("A part in hand goes on whole: it has no strength")
         } else {
-            "Or hold U and drag in the view"
-        })
-        .greyed(greyed)
+            number
+        }
     }
 
     /// Whether [`Hani::falloff_choice`] offers the four curves, and not the

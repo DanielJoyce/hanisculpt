@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What the tests of the application share: an application at the
-//! viewport's size, a press and a release, a document with unsaved work, a
-//! scratch directory and an imported mesh. Moved out of `app.rs`'s
-//! `mod tests` (issue 189).
+//! viewport's size, a press and a release, a key as the window sends it,
+//! a document with unsaved work, a scratch directory and an imported
+//! mesh. Moved out of `app.rs`'s `mod tests` (issue 189).
 
 use super::*;
 use iced::Vector;
@@ -101,6 +101,59 @@ pub(super) fn press(app: &mut Hani, at: Vector) {
 
 pub(super) fn release(app: &mut Hani) {
     app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
+}
+
+// --- the keyboard, as the window sends it ---------------------------------
+
+/// A window event carrying `character`, pressed or released.
+///
+/// The fields beyond `key` and `modifiers` are what a real winit press
+/// fills in and `key_event` ignores; they are here because the literal
+/// does not compile without them.
+pub(super) fn key_window_event(character: &str, modifiers: iced::keyboard::Modifiers) -> iced::Event {
+    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+        key: iced::keyboard::Key::Character(character.into()),
+        modified_key: iced::keyboard::Key::Character(character.into()),
+        physical_key: iced::keyboard::key::Physical::Unidentified(
+            iced::keyboard::key::NativeCode::Unidentified,
+        ),
+        location: iced::keyboard::Location::Standard,
+        modifiers,
+        text: None,
+        repeat: false,
+    })
+}
+
+pub(super) fn key_release_event(character: &str) -> iced::Event {
+    iced::Event::Keyboard(iced::keyboard::Event::KeyReleased {
+        key: iced::keyboard::Key::Character(character.into()),
+        modified_key: iced::keyboard::Key::Character(character.into()),
+        physical_key: iced::keyboard::key::Physical::Unidentified(
+            iced::keyboard::key::NativeCode::Unidentified,
+        ),
+        location: iced::keyboard::Location::Standard,
+        modifiers: iced::keyboard::Modifiers::empty(),
+    })
+}
+
+/// `character` pressed with no modifier, as the window sends it: through
+/// `key_event`'s decode and then `Hani::on_key`'s guard, as a person's
+/// press goes.
+pub(super) fn key_down(app: &mut Hani, character: &str) {
+    let pressed = key_window_event(character, iced::keyboard::Modifiers::empty());
+    window_key(app, pressed);
+}
+
+/// `character` let go, as the window sends it: through `key_event`.
+pub(super) fn key_up(app: &mut Hani, character: &str) {
+    window_key(app, key_release_event(character));
+}
+
+fn window_key(app: &mut Hani, event: iced::Event) {
+    let unclaimed = iced::event::Status::Ignored;
+    if let Some(message) = key_event(event, unclaimed, iced::window::Id::unique()) {
+        update(app, message);
+    }
 }
 
 // --- the confirm-before-discard prompt -----------------------------------

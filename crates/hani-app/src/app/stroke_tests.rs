@@ -602,7 +602,7 @@ fn the_sizing_gesture_stays_inside_the_slider_bounds() {
     let radius_ceiling = app().max_radius();
     for (target, low, high) in [
         (SizingTarget::Radius, MIN_RADIUS_MM, radius_ceiling),
-        (SizingTarget::Strength, MIN_STRENGTH, MAX_STRENGTH),
+        (SizingTarget::Weight, MIN_STRENGTH, MAX_STRENGTH),
     ] {
         for direction in [-1.0f32, 1.0] {
             let mut app = app();
@@ -614,7 +614,7 @@ fn the_sizing_gesture_stays_inside_the_slider_bounds() {
             });
             let value = match target {
                 SizingTarget::Radius => app.brush.radius,
-                SizingTarget::Strength => app.brush.strength,
+                SizingTarget::Weight => app.brush.strength,
             };
             assert!((low..=high).contains(&value), "{target:?} left its range at {value}");
         }
