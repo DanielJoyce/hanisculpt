@@ -733,8 +733,13 @@ mod tests {
         use crate::PROTECTED;
 
         let (lo, hi) = (IVec3::splat(-40), IVec3::splat(40));
+        // The source's mask runs on to bricks 2 and 3 along x, out of reach
+        // of the field's marking: its ball lies in brick 0, and the field
+        // marks a changed brick grown by one voxel, so bricks -2 to 1 on
+        // every axis would be marked for the overlay whatever the mask did.
+        let reach = IVec3::new(4 * crate::BRICK_DIM as i32 - 1, 40, 40);
         let bytes = |volume: &Volume| -> Vec<u8> {
-            voxels(lo, hi).map(|voxel| volume.mask().byte_at(voxel)).collect()
+            voxels(lo, reach).map(|voxel| volume.mask().byte_at(voxel)).collect()
         };
         for inverted in [false, true] {
             let mut into = ball(Vec3::new(-TOGETHER, 0.0, 0.0), 8.0);
@@ -743,7 +748,7 @@ mod tests {
             if inverted {
                 from.flip_mask_polarity();
             } else {
-                from.edit_mask(IVec3::new(0, -40, -40), hi, |_, _, _| PROTECTED);
+                from.edit_mask(IVec3::new(0, -40, -40), reach, |_, _, _| PROTECTED);
             }
             let before = bytes(&into);
             let mut dirty = Vec::new();
@@ -757,14 +762,16 @@ mod tests {
             assert!(edit.mask_len() > 0, "inverted={inverted}: the entry holds no mask brick");
 
             // Every brick whose mask the merge changed is marked, so the
-            // overlay is drawn again, after the merge and after its undo. The
-            // source's mask reaches bricks its field does not, so the field's
-            // own marking does not cover these.
-            let changed: std::collections::HashSet<crate::BrickCoord> = voxels(lo, hi)
+            // overlay is drawn again, after the merge and after its undo.
+            let changed: std::collections::HashSet<crate::BrickCoord> = voxels(lo, reach)
                 .zip(before.iter().zip(&after))
                 .filter(|(_, (was, now))| was != now)
                 .map(|(voxel, _)| crate::BrickCoord::containing(voxel))
                 .collect();
+            assert!(
+                inverted || changed.iter().any(|coord| coord.0.x >= 2),
+                "the fixture no longer changes a mask brick beyond the field's marking"
+            );
             let unmarked = |into: &mut Volume, when: &str| {
                 let mut dirty = Vec::new();
                 into.take_dirty(&mut dirty);
