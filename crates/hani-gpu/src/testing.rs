@@ -246,8 +246,9 @@ fn stand_down(what: &str, required: bool) {
     assert!(
         !required,
         "no usable wgpu adapter, and {REQUIRE_ADAPTER}=1 says this machine has one, so the \
-         {what} test would have asserted nothing. CI's runner is meant to have Mesa's lavapipe; \
-         if it no longer does, mend the runner rather than unsetting the variable."
+         {what} test would have asserted nothing. scripts/gate.sh and CI set the variable. \
+         Install a Vulkan driver, such as Mesa's lavapipe, whose package the README names \
+         under \"Checking it\"; on CI, mend the runner rather than unsetting the variable."
     );
     eprintln!("no usable wgpu adapter, skipping the {what} test");
 }
