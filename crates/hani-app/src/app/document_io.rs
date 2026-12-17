@@ -293,7 +293,7 @@ impl Hani {
             // the one the file asked for, and a user who had framed a detail
             // deliberately should be told why it moved.
             self.status = format!(
-                "{} — the saved view could not see the model, so it was re-framed",
+                "{}. The saved view could not see the model, so it was re-framed",
                 self.status
             );
         }
@@ -809,7 +809,7 @@ impl Hani {
                     bytes as f64 / (1024.0 * 1024.0),
                     started.elapsed().as_secs_f64() * 1000.0,
                     if unbound {
-                        " — no printer named: pick your machine in OrcaSlicer, then export again"
+                        ". No printer named: pick your machine in OrcaSlicer, then export again"
                     } else {
                         ""
                     }
@@ -839,7 +839,7 @@ impl Hani {
     /// is the slow half and it is the same work the Export buttons do.
     pub(super) fn hand_to_slicer(&mut self) {
         let Some(slicer) = crate::slicer::find() else {
-            self.status = "could not find OrcaSlicer — install it and try again".to_string();
+            self.status = "could not find OrcaSlicer: install it and try again".to_string();
             return;
         };
         let Some(staged) = self.places.state_file("handoff.3mf") else {
