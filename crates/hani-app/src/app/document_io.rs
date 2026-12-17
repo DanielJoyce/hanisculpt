@@ -401,7 +401,7 @@ impl Hani {
         let mut reader = match crate::files::open(path) {
             Ok(file) => file,
             Err(error) => {
-                self.status = format!("could not open {}: {error}", path.display());
+                self.status = format!("could not open {}: {error}", crate::files::shown(path.display()));
                 // A file that has been moved or deleted since it was last used
                 // should stop being offered.
                 self.recent.forget(path);
@@ -414,7 +414,7 @@ impl Hani {
                 // The message says what was expected as well as what was found,
                 // because "a file from a different build" and "a partial
                 // download" look identical without it.
-                self.status = format!("could not read {}: {error}", path.display());
+                self.status = format!("could not read {}: {error}", crate::files::shown(path.display()));
                 return;
             }
         };
@@ -433,7 +433,7 @@ impl Hani {
         // the title and the recent list, and a mirror plane going off is not
         // visible anywhere else. Same ordering, and same reason, as
         // `select_body`.
-        self.status = format!("opened {}", path.display());
+        self.status = format!("opened {}", crate::files::shown(path.display()));
         self.apply_view(&state.view);
         // A file from before each body had its own radial copies. See
         // `app/symmetry_frame.rs`.
@@ -502,8 +502,10 @@ impl Hani {
             imported
                 .source
                 .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| imported.source.display().to_string()),
+                .map_or_else(
+                    || crate::files::shown(imported.source.display()),
+                    |name| crate::files::shown(name.to_string_lossy()),
+                ),
             imported.report.summary(),
             imported.elapsed_ms,
         );
@@ -552,13 +554,13 @@ impl Hani {
         let file = match std::fs::File::create(&temporary) {
             Ok(file) => file,
             Err(error) => {
-                self.status = format!("could not write {}: {error}", path.display());
+                self.status = format!("could not write {}: {error}", crate::files::shown(path.display()));
                 return;
             }
         };
         let mut writer = std::io::BufWriter::new(file);
         if let Err(error) = hani_core::project::write(&mut writer, &self.doc, &state) {
-            self.status = format!("could not write {}: {error}", path.display());
+            self.status = format!("could not write {}: {error}", crate::files::shown(path.display()));
             std::fs::remove_file(&temporary).ok();
             return;
         }
@@ -569,13 +571,13 @@ impl Hani {
         drop(writer);
 
         if let Err(problem) = self.verify_written(&temporary) {
-            self.status = format!("could not write {}: {problem}", path.display());
+            self.status = format!("could not write {}: {problem}", crate::files::shown(path.display()));
             std::fs::remove_file(&temporary).ok();
             return;
         }
 
         if let Err(error) = std::fs::rename(&temporary, path) {
-            self.status = format!("could not replace {}: {error}", path.display());
+            self.status = format!("could not replace {}: {error}", crate::files::shown(path.display()));
             std::fs::remove_file(&temporary).ok();
             return;
         }
@@ -589,7 +591,7 @@ impl Hani {
         // nothing left to protect and a stale one would only offer to restore
         // something older than what is on disk.
         self.clear_autosave();
-        self.status = format!("saved {}", path.display());
+        self.status = format!("saved {}", crate::files::shown(path.display()));
     }
 
     /// Read back what was just written, far enough to know it is this document.
@@ -772,7 +774,7 @@ impl Hani {
                     parts.len(),
                     self.doc.body_count(),
                     if fused { " (STL fuses them into one part)" } else { "" },
-                    path.display(),
+                    crate::files::shown(path.display()),
                     bytes as f64 / (1024.0 * 1024.0),
                     started.elapsed().as_secs_f64() * 1000.0,
                     if unbound {
@@ -784,7 +786,7 @@ impl Hani {
                 log::info!("{}", self.status);
             }
             Err(error) => {
-                self.status = format!("could not write {}: {error}", path.display());
+                self.status = format!("could not write {}: {error}", crate::files::shown(path.display()));
                 log::error!("{}", self.status);
             }
         }
@@ -815,7 +817,7 @@ impl Hani {
         if let Some(parent) = staged.parent()
             && let Err(error) = std::fs::create_dir_all(parent)
         {
-            self.status = format!("could not make {}: {error}", parent.display());
+            self.status = format!("could not make {}: {error}", crate::files::shown(parent.display()));
             return;
         }
 

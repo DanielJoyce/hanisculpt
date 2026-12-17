@@ -126,7 +126,7 @@ fn held(
     taken: Result<Taken, String>,
     alpha: Arc<Alpha>,
 ) -> Result<(MapName, Arc<Alpha>), String> {
-    let taken = taken.map_err(|why| format!("{file_name}: {why}"))?;
+    let taken = taken.map_err(|why| format!("{}: {why}", crate::files::shown(file_name)))?;
     if !taken.new {
         log::info!("{file_name} is the picture {} already kept", taken.label.as_str());
     }

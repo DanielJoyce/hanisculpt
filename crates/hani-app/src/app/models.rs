@@ -255,6 +255,7 @@ pub(super) fn keep_file(file_name: &str, bytes: &[u8]) -> Result<MapName, String
         path.extension().map(|extension| extension.to_string_lossy().to_ascii_lowercase());
     let Some(extension) = extension.filter(|extension| EXTENSIONS.contains(&extension.as_str()))
     else {
+        let file_name = crate::files::shown(file_name);
         return Err(format!("{file_name} is not an OBJ, STL, 3MF or HaniSculpt file"));
     };
     let stem = path.file_stem().map_or("Model".into(), |stem| stem.to_string_lossy());
@@ -265,7 +266,8 @@ pub(super) fn keep_file(file_name: &str, bytes: &[u8]) -> Result<MapName, String
     // refused here and not the first time it is set down. Nothing of what
     // is read is kept.
     let preview =
-        make(bytes, &extension, Fineness::Preview).map_err(|why| format!("{file_name}: {why}"))?;
+        make(bytes, &extension, Fineness::Preview)
+        .map_err(|why| format!("{}: {why}", crate::files::shown(file_name)))?;
     let kept = keep(&stem, bytes, &extension)?;
     // What was read is what its first use makes, and is held as that.
     let fineness = (extension != HANI).then(|| fineness_bits(Fineness::Preview));

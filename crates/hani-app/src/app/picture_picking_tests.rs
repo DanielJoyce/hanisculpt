@@ -106,3 +106,36 @@ fn a_refused_file_is_named_clean_wherever_it_was_picked() {
     assert_eq!(shown, crate::files::shown(&name));
     assert!(!shown.contains('\n') && shown.chars().count() <= crate::files::MOST_SHOWN, "{shown}");
 }
+
+/// A picture taken in, on a reference plane and as a decal, under a long
+/// name with a line break and a paragraph separator in it, is named on the
+/// status line clean and shortened, as a refused one is.
+#[test]
+fn a_picture_taken_in_is_named_clean_on_the_status_line() {
+    let stem = format!("Moon\u{2029}line\n{}", "o".repeat(200));
+    let name = format!("{stem}.png");
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(3, 2, image::Rgba([0, 90, 0, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .expect("a test picture");
+    let picked = || Ok(Picked { name: name.clone(), bytes: bytes.get_ref().clone() });
+    let clean = |said: &str| {
+        let unseen = ['\n', '\u{2029}'];
+        let long = said.chars().count() > crate::files::MOST_SHOWN + "took in , in its own colours".len();
+        assert!(!said.contains(unseen) && !long, "{said:?}");
+    };
+    let mut app = app();
+
+    let onto = hani_core::reference::Plane::Front;
+    let taken = super::references::taken_from(picked());
+    update(&mut app, Message::Reference(ReferenceMessage::Loaded(onto, Some(taken))));
+    assert_eq!(app.status, format!("{} on the front plane", crate::files::shown(&name)));
+    clean(&app.status);
+
+    app.status.clear();
+    app.painting.decal.directory = None;
+    let taken = super::decal::taken_from(picked(), None);
+    update(&mut app, Message::Decal(DecalMessage::TakenIn(Some(taken))));
+    assert!(app.status.starts_with(&format!("took in {}, ", crate::files::shown(&stem))), "{}", app.status);
+    clean(&app.status);
+}

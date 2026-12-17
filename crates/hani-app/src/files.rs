@@ -116,8 +116,10 @@ pub const MOST_PICTURE_SIDE: u32 = 8192;
 /// square at eight bits of red, green, blue and alpha, 8192 × 8192 × 4
 /// (arithmetic). One of sixteen bits a channel is refused over 5792
 /// square; one of sixteen bits of grey, as a brush's picture may be, is
-/// not refused under the most side. A decoder is held to it besides, for
-/// what it allocates on the way.
+/// not refused under the most side. What is held to it is the size the
+/// header declares; what a decoder takes on the way is not: a progressive
+/// JPEG of 8192 square was measured at about 600 MB at its peak, in the
+/// review of pull request 506.
 pub const MOST_DECODED_BYTES: u64 = 8192 * 8192 * 4;
 
 /// A kind of file picked to be read: what one is called when it is
@@ -202,14 +204,46 @@ impl std::fmt::Display for Refused {
 /// The most characters of a file's name a status line shows.
 pub const MOST_SHOWN: usize = 60;
 
-/// A file's name as a status line shows it: without the characters that
-/// are not for showing (a line break, a tab, the controls of the direction
-/// of writing, which would turn the rest of the line round), and no longer
-/// than [`MOST_SHOWN`] characters, shortened in the middle, where a name
-/// says least, with an ellipsis.
-pub fn shown(name: &str) -> String {
-    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let kept: Vec<char> = name.chars().filter(|&c| !c.is_control() && !turns(c)).collect();
+/// The characters of the Unicode general categories Cf (format: the marks
+/// and controls of the direction of writing, the joiners and the
+/// zero-width spaces), Zl and Zp (the line and paragraph separators), as
+/// `DerivedGeneralCategory.txt` of Unicode 16.0 gives them. Cc (control,
+/// a line break or a tab among them) is `char::is_control`. Neither the
+/// standard library nor a crate in the tree says a character's category.
+const NOT_SHOWN: [std::ops::RangeInclusive<char>; 21] = [
+    '\u{ad}'..='\u{ad}',
+    '\u{600}'..='\u{605}',
+    '\u{61c}'..='\u{61c}',
+    '\u{6dd}'..='\u{6dd}',
+    '\u{70f}'..='\u{70f}',
+    '\u{890}'..='\u{891}',
+    '\u{8e2}'..='\u{8e2}',
+    '\u{180e}'..='\u{180e}',
+    '\u{200b}'..='\u{200f}',
+    '\u{2028}'..='\u{202e}',
+    '\u{2060}'..='\u{2064}',
+    '\u{2066}'..='\u{206f}',
+    '\u{feff}'..='\u{feff}',
+    '\u{fff9}'..='\u{fffb}',
+    '\u{110bd}'..='\u{110bd}',
+    '\u{110cd}'..='\u{110cd}',
+    '\u{13430}'..='\u{1343f}',
+    '\u{1bca0}'..='\u{1bca3}',
+    '\u{1d173}'..='\u{1d17a}',
+    '\u{e0001}'..='\u{e0001}',
+    '\u{e0020}'..='\u{e007f}',
+];
+
+/// A file's name, or a path, as a status line shows it: with nothing that
+/// ends a line, changes the direction of writing or is not seen (the
+/// characters of the categories Cc, Cf, Zl and Zp, [`NOT_SHOWN`]), and no
+/// longer than [`MOST_SHOWN`] characters, shortened in the middle, where a
+/// name says least, with an ellipsis. Cut by character and not by what a
+/// reader sees as one, so a letter with a mark on it, or an emoji of
+/// several, may be split at the cut: for a status line, no matter.
+pub fn shown(name: impl std::fmt::Display) -> String {
+    let unseen = |c: char| c.is_control() || NOT_SHOWN.iter().any(|range| range.contains(&c));
+    let kept: Vec<char> = name.to_string().chars().filter(|&c| !unseen(c)).collect();
     if kept.len() <= MOST_SHOWN {
         return kept.into_iter().collect();
     }
@@ -238,12 +272,9 @@ pub fn decoded<T>(
 fn decode_within(name: &str, bytes: &[u8]) -> Result<image::DynamicImage, Refused> {
     use image::ImageDecoder;
     let undecoded = |why: String| Refused::Undecoded { name: name.to_string(), why };
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|why| undecoded(why.to_string()))?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MOST_DECODED_BYTES);
-    reader.limits(limits);
     let decoder = reader.into_decoder().map_err(|why| undecoded(why.to_string()))?;
     let (width, height) = decoder.dimensions();
     if width.max(height) > MOST_PICTURE_SIDE {
@@ -256,12 +287,15 @@ fn decode_within(name: &str, bytes: &[u8]) -> Result<image::DynamicImage, Refuse
     image::DynamicImage::from_decoder(decoder).map_err(|why| undecoded(why.to_string()))
 }
 
-/// A size over a most, both as a status line says them: in megabytes to one
-/// place, or in bytes, in threes, where the two would read the same in
-/// megabytes (the most and a byte), so that a refusal never says one
-/// number twice.
+/// A size over a most, both as a status line says them: to one place, in
+/// megabytes, or in kilobytes for a most under a megabyte, so that the most
+/// is never rounded to a number it is not; or in bytes, in threes, where
+/// the two would read the same (the most and a byte), so that a refusal
+/// never says one number twice.
 pub fn size_and_most(bytes: u64, most: u64) -> (String, String) {
-    let megabytes = |bytes: u64| format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0));
+    const MEGABYTE: u64 = 1024 * 1024;
+    let (unit, per) = if most < MEGABYTE { ("KB", 1024.0) } else { ("MB", MEGABYTE as f64) };
+    let megabytes = |bytes: u64| format!("{:.1} {unit}", bytes as f64 / per);
     let in_threes = |n: u64| {
         let digits = n.to_string();
         let threes: Vec<&str> = digits
@@ -323,10 +357,11 @@ async fn read_picked(handle: &rfd::FileHandle, kind: Readable) -> Result<Picked,
 #[cfg(target_arch = "wasm32")]
 async fn read_picked(handle: &rfd::FileHandle, kind: Readable) -> Result<Picked, Refused> {
     let name = handle.file_name();
-    let (size, most) = (handle.inner().size() as u64, (kind.most)(&name));
-    within(&name, size, most, kind.what)?;
+    let most = (kind.most)(&name);
+    within(&name, handle.inner().size() as u64, most, kind.what)?;
     let bytes = handle.read().await;
-    read_capped(&name, size, bytes.as_slice(), most, kind.what)
+    within(&name, bytes.len() as u64, most, kind.what)?;
+    Ok(Picked { name, bytes })
 }
 
 /// Refused, when a file called `name` of `bytes` is over `most`, the most
@@ -747,6 +782,17 @@ pub(crate) mod tests {
         assert_eq!(size_and_most(1001, 1000), ("1,001 bytes".into(), "1,000 bytes".into()));
     }
 
+    /// A most under a megabyte is said in kilobytes, where in megabytes to
+    /// one place a quarter of one would read as 0.2 and a byte over it as
+    /// 0.3.
+    #[test]
+    fn a_most_under_a_megabyte_is_said_in_kilobytes() {
+        let most = 256 * 1024;
+        assert_eq!(size_and_most(most + 1, most), ("262,145 bytes".into(), "262,144 bytes".into()));
+        assert_eq!(size_and_most(300_000, most), ("293.0 KB".into(), "256.0 KB".into()));
+        assert_eq!(size_and_most(3 << 20, 2 << 20), ("3.0 MB".into(), "2.0 MB".into()));
+    }
+
     /// A read that fails is refused with the reason, under the file's name.
     #[test]
     fn a_picture_that_cannot_be_read_says_why() {
@@ -860,6 +906,44 @@ pub(crate) mod tests {
         assert!(said.contains('…') && !said.contains("middle"), "{said}");
         let refused = Refused::Unread { name: "Moon\r\n.png".into(), why: "gone".into() };
         assert_eq!(refused.to_string(), "Moon.png: gone");
+        // Every character of the categories, each between two letters.
+        for c in unseen_by_category() {
+            assert_eq!(shown(format!("a{c}b")), "ab", "U+{:04X}", u32::from(c));
+        }
+    }
+
+    /// The characters of the categories Cc, Cf, Zl and Zp, written out here
+    /// from `DerivedGeneralCategory.txt` of Unicode 16.0 and not from the
+    /// code's list, so that a character the code passes by is found.
+    fn unseen_by_category() -> Vec<char> {
+        let ranges: [(u32, u32); 24] = [
+            (0x0, 0x1f), // Cc
+            (0x7f, 0x9f), // Cc
+            (0xad, 0xad),
+            (0x600, 0x605),
+            (0x61c, 0x61c),
+            (0x6dd, 0x6dd),
+            (0x70f, 0x70f),
+            (0x890, 0x891),
+            (0x8e2, 0x8e2),
+            (0x180e, 0x180e),
+            (0x200b, 0x200f),
+            (0x2028, 0x2028), // Zl
+            (0x2029, 0x2029), // Zp
+            (0x202a, 0x202e),
+            (0x2060, 0x2064),
+            (0x2066, 0x206f),
+            (0xfeff, 0xfeff),
+            (0xfff9, 0xfffb),
+            (0x110bd, 0x110bd),
+            (0x110cd, 0x110cd),
+            (0x13430, 0x1343f),
+            (0x1bca0, 0x1bca3),
+            (0x1d173, 0x1d17a),
+            (0xe0001, 0xe0001),
+        ];
+        let tags = (0xe0020..=0xe007f).filter_map(char::from_u32);
+        ranges.iter().flat_map(|&(from, to)| (from..=to).filter_map(char::from_u32)).chain(tags).collect()
     }
 
     proptest::proptest! {
@@ -904,14 +988,22 @@ pub(crate) mod tests {
         /// as it is, and a longer one keeps its first and last characters.
         #[test]
         fn a_name_shown_is_clean_and_never_too_long(
-            chars in proptest::collection::vec(proptest::prelude::any::<char>(), 0..200),
+            chars in proptest::collection::vec(
+                proptest::prop_oneof![
+                    proptest::prelude::any::<char>(),
+                    proptest::sample::select(unseen_by_category()),
+                ],
+                0..200,
+            ),
         ) {
-            let unshowable =
-                |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            let unseen = unseen_by_category();
+            let unshowable = |c: char| unseen.contains(&c);
             let name: String = chars.iter().collect();
             let said = shown(&name);
             proptest::prop_assert!(said.chars().count() <= MOST_SHOWN, "{said:?}");
             proptest::prop_assert!(!said.chars().any(unshowable), "{said:?}");
+            let breaks = ['\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'];
+            proptest::prop_assert!(!said.contains(breaks), "{said:?}");
             let clean: String = name.chars().filter(|&c| !unshowable(c)).collect();
             if clean.chars().count() <= MOST_SHOWN {
                 proptest::prop_assert_eq!(said, clean);

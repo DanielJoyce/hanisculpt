@@ -587,13 +587,13 @@ impl Hani {
             }
             for brush in brushes {
                 if !self.studio.presets.put(brush.clone()) {
-                    refused.push(format!("no room for {}", brush.name));
+                    refused.push(format!("no room for {}", crate::files::shown(&brush.name)));
                     continue;
                 }
                 if let Err(why) = Presets::write(&brush) {
                     refused.push(why);
                 }
-                taken.push(brush.name);
+                taken.push(crate::files::shown(&brush.name));
             }
         }
         self.status = match (taken.len(), refused.first()) {

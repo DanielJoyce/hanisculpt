@@ -64,8 +64,8 @@ when the browser has no WebGPU.
   reference plane, a brush or a decal, a model for an insert brush, a
   brush's map, brush files) comes by `files::pick` or `files::pick_several`
   as its name and its bytes, on every target: its size is asked before it
-  is read, and one over its kind's most is refused unread (issues 433,
-  498). Exports, the snip's picture and the fit test are downloads, named
+  is read, one over its kind's most is refused unread, and what is read
+  is held once (issues 433, 498). Exports, the snip's picture and the fit test are downloads, named
   by `files::pick_save`. A reader that asked a picked file for its path
   would not build for the browser.
 - **No clock in `std`.** `std::time::Instant::now()` panics on

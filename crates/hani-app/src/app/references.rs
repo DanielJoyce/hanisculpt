@@ -327,7 +327,8 @@ impl Hani {
         self.shared.set_reference_picture(plane.index(), Some(picture.clone()));
         self.reference_view.decoded[plane.index()] = Some(picture);
         self.unsaved = true;
-        self.status = format!("{name} on the {} plane", plane.label().to_lowercase());
+        let (name, plane) = (crate::files::shown(&name), plane.label().to_lowercase());
+        self.status = format!("{name} on the {plane} plane");
         self.publish_reference_quads();
     }
 

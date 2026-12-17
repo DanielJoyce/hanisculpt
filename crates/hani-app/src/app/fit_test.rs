@@ -65,7 +65,7 @@ impl Hani {
             Ok(()) => format!(
                 "fit test written to {}: {} {} from {:.2} to {:.2} mm, tightest at the end with \
                  the corner cut off. Print it, and set Clearance to the one that fits",
-                path.display(),
+                crate::files::shown(path.display()),
                 CLEARANCES_MM.len(),
                 match self.key_spec.kind {
                     hani_core::part::KeyKind::Peg => "sockets and a peg,",
@@ -75,7 +75,7 @@ impl Hani {
                 CLEARANCES_MM[0],
                 CLEARANCES_MM[CLEARANCES_MM.len() - 1],
             ),
-            Err(error) => format!("could not write {}: {error}", path.display()),
+            Err(error) => format!("could not write {}: {error}", crate::files::shown(path.display())),
         };
         log::info!("{}", self.status);
     }

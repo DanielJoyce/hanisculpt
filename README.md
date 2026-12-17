@@ -607,8 +607,8 @@ true of it too, and what it adds is this.
   lands on, when you let go. As a decal it keeps its own colours; as a stamp
   it is a stencil in the paint in hand. It goes on a decal layer of its
   own, so you can paint over it or wash it. Six pictures come with the
-  application, and *Picture…* takes in a PNG or JPEG of up to 64 MB and
-  8192 pixels a side and, on the desktop, keeps a copy, with a number after
+  application, and *Picture…* takes in a PNG or JPEG of up to 64 MB,
+  8192 pixels a side and 256 MB once decoded and, on the desktop, keeps a copy, with a number after
   its name when a different picture has that name.
   A picture of a few flat colours is read as up to eight slots, shown as
   swatches: press one to give that slot the paint in hand (take up a rack

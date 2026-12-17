@@ -443,7 +443,7 @@ impl Hani {
             out.write_all(&png).and_then(|()| out.flush()).map_err(|error| error.to_string())
         });
         self.status = match written {
-            Ok(()) => format!("saved the picture to {}", path.display()),
+            Ok(()) => format!("saved the picture to {}", crate::files::shown(path.display())),
             Err(why) => format!("could not save the picture: {why}"),
         };
     }

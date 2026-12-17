@@ -356,6 +356,7 @@ impl Hani {
                 let slots = held.paints.len();
                 decal.own.push(held);
                 decal.chosen = DecalPick::Own(decal.own.len() - 1);
+                let name = crate::files::shown(&name);
                 self.status = match (kept, slots) {
                     (Err(why), _) => format!("took in {name}, not kept: {why}"),
                     (Ok(()), 0) => format!("took in {name}, in its own colours"),
