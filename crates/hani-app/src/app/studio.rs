@@ -1728,12 +1728,10 @@ impl Hani {
         })
     }
 
-    /// How the brush is led: the STROKE section.
-    ///
-    /// Stamp, and all that is under it, where the brushes shape the model:
-    /// in Paint the section is the lead and the size from pressure, which
-    /// the paint brush has too. See `app/picture_in_hand.rs`.
-    pub(super) fn stroke_panel(&self) -> Element<'_, Message> {
+    /// Stamp, and what is under it once it is on: STROKE's, where the
+    /// brushes shape the model ([`Hani::offers_stamp`]). Not made at all
+    /// where it is not offered.
+    fn stamp_controls(&self) -> Element<'_, Message> {
         let changed = |message: StudioMessage| Message::Studio(message);
         let stamping = self.stamping();
         let mut stamp = column![crate::ui::tip(
@@ -1785,9 +1783,19 @@ impl Hani {
                 );
             }
         }
+        stamp.into()
+    }
+
+    /// How the brush is led: the STROKE section.
+    ///
+    /// Stamp, and all that is under it, where the brushes shape the model:
+    /// in Paint the section is the lead and the size from pressure, which
+    /// the paint brush has too. See `app/picture_in_hand.rs`.
+    pub(super) fn stroke_panel(&self) -> Element<'_, Message> {
+        let changed = |message: StudioMessage| Message::Studio(message);
         let mut panel = column![].spacing(theme::S2);
         if self.offers_stamp() {
-            panel = panel.push(stamp);
+            panel = panel.push(self.stamp_controls());
         }
         // How a stroke builds, which was BRUSH's until issue 270, piece 3a:
         // for the brushes it was drawn for there.

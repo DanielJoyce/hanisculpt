@@ -25,7 +25,7 @@ const SHAPE_HAS_NO_BRUSH: &str = "A shape masks what it takes, with no radius, s
 
 impl Hani {
     /// Whether the tool in hand lays colour rather than shaping the field.
-    fn painting_now(&self) -> bool {
+    pub(super) fn painting_now(&self) -> bool {
         self.brush.kind == BrushKind::Paint && self.tool != Tool::Mask
     }
 
@@ -107,13 +107,19 @@ impl Hani {
         .greyed(greyed)
     }
 
+    /// Whether [`Hani::falloff_choice`] offers the four curves, and not the
+    /// profile's shapes: for the mask and for the paint brush.
+    pub(super) fn falloff_is_curves(&self) -> bool {
+        self.painting_now() || self.tool == Tool::Mask
+    }
+
     /// How the tool's edge falls away: the five shapes of a profile for a
     /// brush on the field, upstream's four curves for the mask and for the
     /// paint brush. Always `Some` since painting by filament slot, which
     /// had no edge, was taken out. The five shapes are greyed with a part
     /// in hand (`weight_greyed`).
     pub(super) fn falloff_choice(&self) -> Option<Element<'_, Message>> {
-        if self.painting_now() || self.tool == Tool::Mask {
+        if self.falloff_is_curves() {
             let curves =
                 FalloffCurve::ALL.map(|curve| (curve, curve.label(), super::tips::falloff(curve)));
             if self.weight_greyed() {
