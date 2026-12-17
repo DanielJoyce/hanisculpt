@@ -40,36 +40,56 @@ fn pushed_in(radius: f32, lo: IVec3, hi: IVec3, by: f32, what: &str) {
     assert_marked_where_drawn_differently(&before, &meshes(&volume), &marked, what);
 }
 
-/// A box that ends two voxels short of a brick's face, from either side,
+/// A box that ends two voxels short of a brick's face, from below,
 /// changes the creases of the brick past the face and marks it.
 ///
-/// The bricks of the ball meet at 0 on every axis. The box below ends at
-/// `x = -2`, whose voxels the creases of the cells at `x = -1`, brick 0's
-/// lowest, read; the box above starts at `x = 1`, which those of the cells
-/// at `x = -1` of brick -1, its highest, read. Both rows cross the surface
-/// of the ball at `y` near 20. Marked one voxel past the box, as they were,
-/// neither brick past the face was marked.
+/// The bricks of the ball meet at 0 on every axis. The box ends at `x = -2`,
+/// which the creases of the cells at `x = -1`, brick 0's lowest, read; its
+/// last row crosses the surface of the ball at `y` near 20. Marked one voxel
+/// past the box, as they were, brick 0 was not marked.
 #[test]
-fn a_box_two_voxels_short_of_a_face_marks_the_brick_past_it() {
+fn a_box_ending_two_voxels_below_a_face_marks_the_brick_above_it() {
     pushed_in(20.0, IVec3::new(-12, 12, -6), IVec3::new(-2, 22, 6), 0.4, "ending below the face");
+}
+
+/// The same from above: a box that starts at `x = 1`, which the creases of
+/// the cells at `x = -1` read, the highest of brick -1, marks brick -1.
+#[test]
+fn a_box_starting_two_voxels_above_a_face_marks_the_brick_below_it() {
     pushed_in(20.0, IVec3::new(1, 12, -6), IVec3::new(10, 22, 6), 0.4, "starting above the face");
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
-    /// Any box written on a ball, of any size and either sign, near the
-    /// faces where its bricks meet: every brick drawn differently after it,
+    /// Any box written on a ball whose last row on one axis is two voxels
+    /// short of the face where its bricks meet, from below or from above,
+    /// of any size and either sign: every brick drawn differently after it,
     /// its creases with the rest, is marked.
+    ///
+    /// A box placed at random seldom ends there with the surface crossing
+    /// its last row, so one axis of each is put there.
     #[test]
-    fn any_box_written_marks_every_brick_drawn_differently(
+    fn a_box_ending_short_of_a_face_marks_every_brick_drawn_differently(
         radius in 14.0f32..24.0,
-        lo in prop::array::uniform3(-26i32..=26),
+        lo in prop::array::uniform3(-26i32..=20),
         size in prop::array::uniform3(0i32..=9),
+        axis in 0usize..3,
+        below in any::<bool>(),
         by in prop_oneof![-0.9f32..-0.1, 0.1f32..0.9],
     ) {
-        let lo = IVec3::from_array(lo);
-        let hi = lo + IVec3::from_array(size);
+        let mut lo = IVec3::from_array(lo);
+        let mut hi = lo + IVec3::from_array(size);
+        // Where the crease stencil reads past the face at 0, written out
+        // and not asked of `MESH_REACH`, so that a reach set short moves
+        // the marks and not the boxes.
+        if below {
+            hi[axis] = -2;
+            lo[axis] = hi[axis] - size[axis];
+        } else {
+            lo[axis] = 1;
+            hi[axis] = lo[axis] + size[axis];
+        }
         pushed_in(radius, lo, hi, by, &format!("{lo} to {hi} by {by} on a ball of {radius}"));
     }
 }
