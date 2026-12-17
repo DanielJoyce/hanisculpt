@@ -2862,11 +2862,17 @@ impl Hani {
         // carries and not the wrapper; a release paid now is dispatched
         // after it. A slider let go is what its steps owed, or nothing.
         // See `ui.rs` and `app/flush.rs`.
+        //
+        // And before that, what any other number owes is paid when this is
+        // done by a person: the Up and Down keys and Ctrl and the wheel step a
+        // slider with no release, so a run of them is paid by the next
+        // thing done. Asked of the wrapper, which says whose number it is.
+        let paid = self.pay_what_others_owe(&message);
         let (message, then) = match message {
             Message::FieldSet(key, carried, release) => (*carried, self.field_set(key, release)),
             Message::FieldReleased(key) => match self.owed.remove(key) {
                 Some(owed) => (owed, None),
-                None => return Task::none(),
+                None => return paid,
             },
             message => (message, None),
         };
@@ -2949,8 +2955,8 @@ impl Hani {
         let parting = self.tool == Tool::Part;
         let task = self.dispatch(message);
         let task = match then {
-            Some(released) => Task::batch([left, task, self.dispatch(released)]),
-            None => Task::batch([left, task]),
+            Some(released) => Task::batch([paid, left, task, self.dispatch(released)]),
+            None => Task::batch([paid, left, task]),
         };
         if let Some(rows) = rows {
             self.open_where_rows_were_added(rows);
@@ -3054,7 +3060,6 @@ impl Hani {
                 // The airbrush, held, sprays by the frame. See
                 // `app/airbrush.rs`.
                 self.airbrush_frame();
-                self.settle_an_orphaned_mask_grab();
                 let timed = self.phases.enter(phases::Phase::Save);
                 self.maybe_autosave();
                 self.phases.leave(timed);
@@ -3307,7 +3312,9 @@ impl Hani {
             Message::UpdateInstalled(id, outcome) => {
                 self.installing_update = false;
                 match outcome {
-                    Ok(_) => return iced::window::close(id),
+                    // What changed while the update was put in place is
+                    // paid as the close pays it (`app/flush.rs`).
+                    Ok(_) => return self.flush_settings().chain(iced::window::close(id)),
                     // The install refused, and this is the one that has never
                     // been read: on Windows the swap completes and the relaunch
                     // is what fails, so the user is left looking at the old

@@ -851,21 +851,14 @@ impl Config {
         out
     }
 
-    /// Write the settings out. Best effort: failing to save a preference must
-    /// not interrupt sculpting.
-    pub fn save(&self, places: &crate::paths::Places) {
-        let Some(path) = Self::path(places) else {
-            return;
-        };
-        if let Some(parent) = path.parent()
-            && let Err(error) = std::fs::create_dir_all(parent)
-        {
-            log::warn!("could not create {}: {error}", parent.display());
-            return;
+    /// Write the settings out, or say why not: the caller puts that on the
+    /// status line, as the other kept settings do, and sculpting goes on.
+    pub fn save(&self, places: &crate::paths::Places) -> Result<(), String> {
+        let path = Self::path(places).ok_or("no settings directory")?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        if let Err(error) = std::fs::write(&path, self.to_text()) {
-            log::warn!("could not save the SpaceMouse settings to {}: {error}", path.display());
-        }
+        std::fs::write(&path, self.to_text()).map_err(|error| error.to_string())
     }
 }
 
