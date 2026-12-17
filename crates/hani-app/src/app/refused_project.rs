@@ -11,7 +11,8 @@
 use hani_core::{ProjectError, Section};
 
 /// The words for a refused or failed project file, after "could not read
-/// <file>: ".
+/// <file>: " or "could not write <file>: ". A refusal both a read and a
+/// write can give says what a file may hold, not what this build reads.
 pub(crate) fn words(error: &ProjectError) -> String {
     match error {
         ProjectError::Io(error) => error.to_string(),
@@ -31,7 +32,7 @@ pub(crate) fn words(error: &ProjectError) -> String {
             format!("{bricks} bricks is past this build's limit of {limit}")
         }
         ProjectError::TooMuchData { bytes, limit } => format!(
-            "its bodies and masks come to {bytes} bytes, and this build reads at most {limit}"
+            "its bodies and masks come to {bytes} bytes, and a file holds at most {limit}"
         ),
         ProjectError::NodeCount { found, limit } => {
             format!("it claims {found} rows, and a document holds 1 to {limit}")
@@ -72,7 +73,7 @@ pub(crate) fn words(error: &ProjectError) -> String {
             format!("its {} is out of place", section_words(*section))
         }
         ProjectError::SectionTooLong { section, length, cap } => format!(
-            "its {} is {length} bytes, and this build reads at most {cap}",
+            "its {} is {length} bytes, and a file holds at most {cap}",
             section_words(*section)
         ),
         ProjectError::UnreadableSection(section) => {
@@ -118,5 +119,17 @@ mod tests {
         let said = words(&ProjectError::UnknownSection { tag: *b"HANI\x00\n\x1bX" });
         assert!(said.ends_with(r"HANI\x00\n\x1bX"), "{said}");
         assert!(!said.chars().any(char::is_control), "{said:?}");
+    }
+
+    /// These two are a save's refusals as well as an open's, so their words
+    /// must be true after "could not write".
+    #[test]
+    fn a_refusal_a_save_can_give_does_not_speak_of_reading() {
+        for said in [
+            words(&ProjectError::SectionTooLong { section: Section::Paint, length: 9, cap: 8 }),
+            words(&ProjectError::TooMuchData { bytes: 9, limit: 8 }),
+        ] {
+            assert!(said.ends_with("a file holds at most 8"), "{said}");
+        }
     }
 }

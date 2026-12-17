@@ -422,30 +422,47 @@ mod tests {
         assert_eq!(masked.brick_coords().count(), 2, "the mask's two bricks came back");
     }
 
+    /// A write in pieces of each of `budgets` bytes is the bytes of the
+    /// write in one go, and those bytes read back to the bit: what is read
+    /// is written again as the same file.
+    fn pieces_are_the_whole_and_read_back_to_the_bit(sections: u8, budgets: &[usize]) {
+        let (doc, state) = document_with(sections);
+        let bytes = whole(&doc, &state);
+        for &budget in budgets {
+            let (pieces, _) = in_pieces(&doc, &state, budget);
+            assert!(pieces == bytes, "sections {sections:#07b}: pieces of {budget} are not the whole");
+        }
+
+        let (back, back_state) = read(&mut bytes.as_slice()).expect("a file just written");
+        assert_eq!(back_state, state, "sections {sections:#07b}: the state read back differs");
+        for ((_, written), (_, read)) in doc.bodies().zip(back.bodies()) {
+            crate::testing::assert_same_bits(written, read, "a body read back");
+        }
+        let mut again = Vec::new();
+        write(&mut again, &back, &back_state).expect("a document just read");
+        assert!(again == bytes, "sections {sections:#07b} did not read back to the bit");
+    }
+
+    /// Every set of the sections, each one every run: thirty-two of them,
+    /// where a draw of 24 missed about half (arithmetic: each set is missed
+    /// with chance (31/32)^24, about 0.47). Each in pieces of nothing and in
+    /// pieces of a size of its own, from 7 bytes to 567,648.
+    #[test]
+    fn every_set_of_sections_is_the_whole_and_reads_back_to_the_bit() {
+        for sections in 0u8..32 {
+            let budgets = [0, 7 + usize::from(sections) * 18_311];
+            pieces_are_the_whole_and_read_back_to_the_bit(sections, &budgets);
+        }
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(24))]
 
-        /// However it is cut, a write in pieces is the bytes of the write in
-        /// one go; and with any of the sections, those bytes read back to the
-        /// bit: what is read is written again as the same file.
+        /// However it is cut, a write in pieces with every section is the
+        /// bytes of the write in one go, and reads back to the bit.
         #[test]
-        fn pieces_of_any_size_are_the_whole_and_read_back_to_the_bit(
-            budget in 0usize..600_000,
-            sections in 0u8..32,
-        ) {
-            let (doc, state) = document_with(sections);
-            let (bytes, _) = in_pieces(&doc, &state, budget);
-            let same = bytes == whole(&doc, &state);
-            prop_assert!(same, "pieces of {budget} bytes are not the whole");
-
-            let (back, back_state) = read(&mut bytes.as_slice()).expect("a file just written");
-            prop_assert_eq!(&back_state, &state);
-            for ((_, written), (_, read)) in doc.bodies().zip(back.bodies()) {
-                crate::testing::assert_same_bits(written, read, "a body read back");
-            }
-            let mut again = Vec::new();
-            write(&mut again, &back, &back_state).expect("a document just read");
-            prop_assert!(again == bytes, "sections {sections:#07b} did not read back to the bit");
+        fn pieces_of_any_size_are_the_whole_and_read_back_to_the_bit(budget in 0usize..600_000) {
+            pieces_are_the_whole_and_read_back_to_the_bit(31, &[budget]);
         }
     }
 }

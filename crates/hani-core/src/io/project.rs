@@ -34,7 +34,7 @@
 //! 10..12   field        u16 = 2        exactly
 //! 12..16   BRICK_DIM    u32 = 32       refused on mismatch
 //! 16..20   NARROW_BAND  f32 = 3.0      refused on mismatch
-//! 20..24   voxel_size   f32            finite and above 0; every body shares it
+//! 20..24   voxel_size   f32            a normal float above 0; every body shares it
 //! 24..60   View, 36 bytes: camera target 3 x f32, then distance, yaw, pitch,
 //!          roll, brush radius and brush strength as f32
 //! 60..64   node_count   u32            1 ..= MAX_NODES
@@ -222,22 +222,6 @@ fn charge(total: &mut u64, bytes: u64, limit: u64) -> Result<()> {
     }
     Ok(())
 }
-
-/// How far from the origin a brick coordinate may sit.
-///
-/// Derived rather than chosen: [`BrickCoord::origin`] multiplies the coordinate
-/// by [`BRICK_DIM`] and [`BrickCoord::max_voxel`] adds the last voxel, so this
-/// is the largest coordinate whose own voxel range still fits in an `i32`.
-/// Beyond it the multiply overflows, which is a panic in a debug build and a
-/// wrapped coordinate in a release one -- a brick that silently lands somewhere
-/// else in the model.
-///
-/// Nothing this build writes comes close: it is 67 million bricks, which at the
-/// shipped 0.25 mm voxel is over five hundred kilometres. It is a bound on what
-/// the lattice can represent, not a judgement about what a sculpt should
-/// contain, which is why it is derived from the arithmetic rather than picked.
-/// A corrupt file is what reaches it.
-const MAX_BRICK_COORD: i32 = (i32::MAX - (BRICK_DIM as i32 - 1)) / BRICK_DIM as i32;
 
 /// Bytes in one node record, and it is FIXED at forty.
 ///
@@ -962,7 +946,7 @@ struct Header {
     view: View,
 }
 
-/// The first sixty-three bytes.
+/// The first sixty bytes: everything before the node table.
 ///
 /// Each version is checked for being exactly this build's: a lower container
 /// number is a file an older build made, and is refused by its number so that
@@ -1004,8 +988,10 @@ fn read_header(input: &mut impl Read) -> Result<Header> {
         });
     }
 
+    // A size of nothing, below nothing, or too small to be a normal float
+    // (every place in the lattice divides by it).
     let voxel_size = read_f32(input)?;
-    if !voxel_size.is_finite() || voxel_size <= 0.0 {
+    if !voxel_size.is_normal() || voxel_size < 0.0 {
         return Err(ProjectError::NonFiniteValue);
     }
 
@@ -1279,14 +1265,10 @@ fn read_brick_coord(input: &mut impl Read) -> Result<BrickCoord> {
         i32::from_le_bytes(read_exact::<4>(input)?),
         i32::from_le_bytes(read_exact::<4>(input)?),
     ));
-    // Compared against both ends rather than through `abs`, because
-    // `i32::MIN.abs()` overflows -- the check would then panic on exactly the
-    // value it exists to refuse.
-    let limit = IVec3::splat(MAX_BRICK_COORD);
-    if coord.0.cmpgt(limit).any() || coord.0.cmplt(-limit).any() {
+    if !coord.within_reach() {
         return Err(ProjectError::BrickOutOfRange {
             found: coord.0.to_array(),
-            limit: MAX_BRICK_COORD,
+            limit: BrickCoord::REACH,
         });
     }
     Ok(coord)
@@ -1644,10 +1626,30 @@ mod tests {
         write(&mut bytes, &ball(0.5, 10.0), &ProjectState::default()).unwrap();
 
         // Poison the final brick's last value, which sits just before the
-        // key trailer rather than at the end of the file.
+        // body's mask stream rather than at the end of the file.
         let at = last_distance_at(&bytes);
         bytes[at..at + 4].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(matches!(read(&mut bytes.as_slice()), Err(ProjectError::NonFiniteValue)));
+    }
+
+    /// A voxel size that is no size is refused in the header: none, below
+    /// none, too small to be a normal float, or not a number at all.
+    #[test]
+    fn a_voxel_size_that_is_no_size_is_refused() {
+        let mut valid = Vec::new();
+        write(&mut valid, &ball(0.5, 10.0), &ProjectState::default()).unwrap();
+        for size in [0.0, -0.0, -1.0, f32::from_bits(1), f32::MIN_POSITIVE / 2.0, f32::NAN] {
+            let mut bytes = valid.clone();
+            bytes[20..24].copy_from_slice(&size.to_le_bytes());
+            assert!(
+                matches!(read(&mut bytes.as_slice()), Err(ProjectError::NonFiniteValue)),
+                "a voxel size of {size:e} was not refused"
+            );
+        }
+        // And the smallest that is one is read.
+        let mut bytes = valid;
+        bytes[20..24].copy_from_slice(&f32::MIN_POSITIVE.to_le_bytes());
+        assert!(read(&mut bytes.as_slice()).is_ok(), "the smallest normal voxel size was refused");
     }
 
     #[test]
@@ -2046,13 +2048,13 @@ mod tests {
 
         let coord_at = first_brick_at();
 
-        for offending in [i32::MAX, i32::MIN, MAX_BRICK_COORD + 1, -(MAX_BRICK_COORD + 1)] {
+        for offending in [i32::MAX, i32::MIN, BrickCoord::REACH + 1, -(BrickCoord::REACH + 1)] {
             let mut broken = bytes.clone();
             broken[coord_at..coord_at + 4].copy_from_slice(&offending.to_le_bytes());
             match read(&mut broken.as_slice()) {
                 Err(ProjectError::BrickOutOfRange { found, limit }) => {
                     assert_eq!(found[0], offending);
-                    assert_eq!(limit, MAX_BRICK_COORD);
+                    assert_eq!(limit, BrickCoord::REACH);
                 }
                 Ok(_) => panic!("a brick at {offending} was accepted"),
                 Err(other) => panic!("expected a range refusal for {offending}, got {other:?}"),
@@ -2061,12 +2063,12 @@ mod tests {
 
         // And the bound is not so tight that it refuses the edge it allows.
         let mut fine = bytes.clone();
-        fine[coord_at..coord_at + 4].copy_from_slice(&MAX_BRICK_COORD.to_le_bytes());
+        fine[coord_at..coord_at + 4].copy_from_slice(&BrickCoord::REACH.to_le_bytes());
         let (doc, _) = read(&mut fine.as_slice()).expect("the largest legal brick was refused");
         let coord = doc
             .active_volume()
             .brick_coords()
-            .find(|coord| coord.0.x == MAX_BRICK_COORD)
+            .find(|coord| coord.0.x == BrickCoord::REACH)
             .expect("the brick did not survive the load");
         // The thing the bound is for: this is what overflowed.
         let _ = coord.max_voxel();
@@ -2227,7 +2229,7 @@ mod tests {
         }
     }
 
-    /// A version 3 file with a node table of the caller's choosing and one
+    /// A file of this build with a node table of the caller's choosing and one
     /// empty brick stream per body row.
     ///
     /// The header comes from this build's own writer, so a test built on this
@@ -2428,7 +2430,7 @@ mod tests {
 
         // A reserved flag bit. Bit 5 is one of the fourteen held at zero, and
         // holding them there is what stops a future build from spending one and
-        // making its files unreadable by every shipped version 3 build.
+        // making its files unreadable by every build that reads this container.
         let bytes =
             crafted(0, &[Record { flags: FLAG_VISIBLE | 1 << 5, ..Record::body(1, "Body 1") }]);
         assert!(matches!(read(&mut bytes.as_slice()), Err(ProjectError::ReservedFlags { .. })));
@@ -3384,8 +3386,9 @@ mod tests {
     struct Sectioned {
         /// The sculpt with no section.
         plain: Vec<u8>,
-        /// The sculpt in a folder that combines, with a symmetry and with
-        /// references: three sections, in the table's order.
+        /// The sculpt painted, in two layers, in a folder that combines, with
+        /// a symmetry and with references: every section, in the table's
+        /// order.
         bytes: Vec<u8>,
         /// Where the sections of `bytes` begin.
         at: usize,
@@ -3408,6 +3411,14 @@ mod tests {
 
         doc.set_bool_state(folder, BoolState { combines: true, op: BoolOp::Add, blend: 2 });
         doc.put_symmetry(body, Symmetry::X);
+        // A patch of paint on the surface where the ball meets +x, and a
+        // second layer over it, so that the paint and its layers have
+        // sections too: small ones, so that a test can cut every byte.
+        let volume = doc.volume_mut(body).expect("the body");
+        let (low, high) = (IVec3::new(36, -3, -3), IVec3::new(44, 3, 3));
+        volume.edit_paint(low, high, |_, _, _, _| [200, 40, 40, 255]);
+        volume.add_layer("Wash", crate::paint::layers::Blend::Wash).expect("room for a layer");
+        volume.edit_paint(low, high, |_, _, _, _| [20, 20, 80, 128]);
         let state = ProjectState {
             references: References { floor: true, ..References::default() },
             ..ProjectState::default()
@@ -3439,11 +3450,9 @@ mod tests {
         let file = sectioned();
         let found: Vec<Section> =
             sections_from(&file.bytes, file.at).into_iter().map(|(section, _)| section).collect();
-        assert_eq!(found, [Section::References, Section::Combine, Section::Symmetry]);
+        // The fixture has every section, so this is the table's order.
         let order: Vec<Section> = sections::every().collect();
-        let mut sorted = found.clone();
-        sorted.sort_by_key(|section| order.iter().position(|other| other == section));
-        assert_eq!(found, sorted, "the sections were not written in the table's order");
+        assert_eq!(found, order, "the sections were not written in the table's order");
     }
 
     /// A tag that names no row of the table is refused, and the refusal names

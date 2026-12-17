@@ -379,13 +379,17 @@ fn opening_a_missing_recent_file_drops_it_from_the_list() {
 /// The older file is a real save with the container version (bytes 8..10)
 /// put back by one, which is the shape an older build's file has where it
 /// matters: everything after that number is never looked at.
+///
+/// The sculpt in hand is left whole: its document, its undo history, its
+/// file, its title and its unsaved mark.
 #[test]
 fn a_project_from_an_older_build_says_so_on_the_status_line() {
     let directory = scratch("older-project");
+    let own = directory.join("sculpt.hani");
     let path = directory.join("older.hani");
     let mut saver = app_with_unsaved_work();
-    saver.save_project(&path);
-    let mut bytes = std::fs::read(&path).expect("the save should be there");
+    saver.save_project(&own);
+    let mut bytes = std::fs::read(&own).expect("the save should be there");
     let container = u16::from_le_bytes([bytes[8], bytes[9]]);
     bytes[8..10].copy_from_slice(&(container - 1).to_le_bytes());
     std::fs::write(&path, &bytes).expect("write failed");
@@ -398,11 +402,20 @@ fn a_project_from_an_older_build_says_so_on_the_status_line() {
         hani_core::project::write(&mut out, &app.doc, &app.project_state()).expect("write failed");
         out
     };
+    let held =
+        |app: &Hani| (app.history.stats(), app.project_path.clone(), app.title(), app.unsaved);
     let before = written(&opener);
+    let before_held = held(&opener);
+    assert!(before_held.0.undo_entries > 0, "the fixture left nothing to undo");
     update(&mut opener, Message::OpenRecent(path.clone()));
 
     assert_eq!(std::fs::read(&path).expect("read failed"), bytes, "the older file was changed");
     assert!(written(&opener) == before, "a refused open changed the document in hand");
+    assert_eq!(
+        held(&opener),
+        before_held,
+        "a refused open changed the history, the file, the title or the unsaved mark"
+    );
     assert!(
         opener.status.starts_with("could not read ")
             && opener.status.ends_with(": made by an older build; this build cannot open it"),
@@ -470,6 +483,53 @@ fn an_autosave_this_build_cannot_read_is_kept_rather_than_overwritten() {
     assert_eq!(older.preserve_unreadable_autosave(), None, "a good autosave was moved aside");
     assert!(path.exists(), "a readable autosave was taken away from File > Recover");
 
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+/// A crash net whose outline reads and whose sections do not is offered at
+/// start-up, since the outline is all that is looked at there, and refused
+/// whole by Recover. It is then set aside at once, as one refused at start-up
+/// is: a stroke after the refusal makes the next autosave due, and that write
+/// would put the document on screen over the only copy of the work.
+#[test]
+fn an_autosave_recover_refuses_is_kept_from_the_next_autosave() {
+    let directory = scratch("autosave-damaged-section");
+    let places = crate::paths::Places::under(&directory);
+    let path = places.state_file("autosave.hani").expect("a test's places have a state folder");
+
+    // A genuine net, with one section after it that this build has no row
+    // for, so that its header and node table are sound.
+    let mut saver = app_with_unsaved_work();
+    saver.autosave_file = Some(path.clone());
+    saver.write_autosave();
+    let mut damaged = std::fs::read(&path).expect("the autosave should be there");
+    damaged.extend_from_slice(b"HANIXXXX");
+    damaged.extend_from_slice(&0u64.to_le_bytes());
+    assert!(hani_core::project::read_outline(&mut damaged.as_slice()).is_ok());
+    assert!(hani_core::project::read(&mut damaged.as_slice()).is_err());
+    std::fs::write(&path, &damaged).expect("write failed");
+
+    let mut app = app_over(places);
+    assert_eq!(app.status, "an autosave from a previous session is in File > Recover");
+    update(&mut app, Message::RecoverAutosave);
+    assert!(
+        app.status.starts_with("could not read ")
+            && app.status.ends_with("; kept as autosave-unreadable-1.hani"),
+        "the refusal said: {}",
+        app.status
+    );
+
+    // The next thing the user does, and the write it makes due.
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
+    app.write_autosave();
+
+    let aside = path.with_file_name("autosave-unreadable-1.hani");
+    assert_eq!(
+        std::fs::read(&aside).ok(),
+        Some(damaged),
+        "the net Recover refused was not kept where the autosave does not write"
+    );
     std::fs::remove_dir_all(&directory).ok();
 }
 

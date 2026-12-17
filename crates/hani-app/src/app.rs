@@ -2527,9 +2527,8 @@ impl Hani {
             // 120-second autosave timer gets a chance to overwrite it.
             app.status = match app.preserve_unreadable_autosave() {
                 Some(aside) => format!(
-                    "an autosave from a previous session could not be read by this build — \
-                     it has been kept as {}",
-                    aside.display()
+                    "an autosave from a previous session could not be read; kept as {}",
+                    crate::files::shown_path(&aside)
                 ),
                 None => "an autosave from a previous session is in File > Recover".to_string(),
             };

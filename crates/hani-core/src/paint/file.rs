@@ -63,6 +63,9 @@ pub enum PaintFileError {
     BadRuns,
     /// There are bytes left over after the last body.
     Trailing,
+    /// A brick sits further out than the lattice reaches
+    /// ([`BrickCoord::REACH`]).
+    OutOfReach,
 }
 
 impl std::fmt::Display for PaintFileError {
@@ -77,6 +80,7 @@ impl std::fmt::Display for PaintFileError {
             }
             PaintFileError::BadRuns => f.write_str("a paint brick's runs do not make a brick"),
             PaintFileError::Trailing => f.write_str("there is something after the last paint"),
+            PaintFileError::OutOfReach => f.write_str("a paint brick lies out of reach"),
         }
     }
 }
@@ -183,6 +187,9 @@ pub(crate) fn decode(bytes: &[u8], bodies: usize) -> Result<Vec<PaintField>, Pai
                 i32::from_le_bytes([at[index], at[index + 1], at[index + 2], at[index + 3]])
             };
             let coord = BrickCoord(IVec3::new(component(0), component(4), component(8)));
+            if !coord.within_reach() {
+                return Err(PaintFileError::OutOfReach);
+            }
             let brick = match take(1)?[0] {
                 UNIFORM => PaintBrick::Uniform(rgba(take(4)?)),
                 RUNS => {
@@ -365,6 +372,28 @@ mod tests {
             decode(&section, 1).expect("whole")[0].brick(BrickCoord::new(0, 0, 0)),
             Some(&brick)
         );
+    }
+
+    /// A brick further out than the lattice reaches is refused, at either
+    /// end of either axis, where it once read and then overflowed the first
+    /// sum that placed it; one at the reach itself reads.
+    #[test]
+    fn a_brick_out_of_reach_is_refused() {
+        let at = |coord: [i32; 3]| {
+            let mut bytes = vec![1, 0, 0, 0, 1, 0, 0, 0];
+            for component in coord {
+                bytes.extend_from_slice(&component.to_le_bytes());
+            }
+            bytes.push(UNIFORM);
+            bytes.extend_from_slice(&[200, 40, 40, 255]);
+            decode(&bytes, 1)
+        };
+        let reach = BrickCoord::REACH;
+        for coord in [[i32::MAX, 0, 0], [0, i32::MIN, 0], [0, 0, reach + 1], [-(reach + 1), 0, 0]] {
+            assert_eq!(at(coord).err(), Some(PaintFileError::OutOfReach), "{coord:?}");
+        }
+        let fields = at([reach, -reach, 0]).expect("a brick at the reach");
+        assert!(fields[0].brick(BrickCoord::new(reach, -reach, 0)).is_some());
     }
 
     /// Each way a section can be wrong is refused by name, and a section

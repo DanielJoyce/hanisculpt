@@ -26,9 +26,21 @@ before it, see the
 ### Changed: a project saved by an older build no longer opens
 
 The project file has a new version, and this build reads that one alone.
-A `.hani` saved by an earlier build, an autosave and a crash recovery
-among them, is refused, and the status line says it was made by an older
-build. Nothing is deleted: the file stays where it is.
+A `.hani` saved by an earlier build is refused, the status line says it
+was made by an older build, and the file stays where it is. An autosave
+from an earlier build is renamed `autosave-unreadable-1.hani` (the next
+free number) in its folder at start-up, and the status line says it could
+not be read and where it was kept. Nothing is deleted.
+
+A file damaged in one part is now refused whole: where an earlier build
+opened the bodies of a file whose paint, layers, references, combine or
+symmetry could not be read, and left that part out, this build opens none
+of it. A symmetry setting kept on a folder in place of a body is refused
+the same way, where an earlier build passed over it, and so is paint
+placed further out than a model can reach, which an earlier build read
+and then misplaced or stopped on. An autosave that
+**File > Recover** refuses is renamed as above at once, so that the next
+autosave cannot write over it.
 
 Settings kept by earlier builds are no longer carried over either: the
 printer's address in a file named `printer` (it is `printer.conf`), the
