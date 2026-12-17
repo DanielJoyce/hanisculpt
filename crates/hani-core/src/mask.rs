@@ -1542,16 +1542,22 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// More protection never leaves more free, and a different byte
-        /// always leaves a different share: a step of the mask is a step of
-        /// what goes through, for every tool that asks (issue 431).
+        // A byte has 255 steps, and a fault at one of them is found by a run
+        // this long all but surely (each case lands on a given step with a
+        // chance of 1 in 255; missing it 4096 times is about e^-16). Uniform
+        // pairs of bytes, tried first, met a fault at the step from 0 to 1
+        // in one run of about 128.
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(4096))]
+
+        /// More protection always leaves less free: one step up the mask is
+        /// a step down in what goes through, for every tool that asks, and
+        /// so is any larger rise (issue 431).
         #[test]
-        fn more_protection_leaves_less_free(a in proptest::num::u8::ANY, b in proptest::num::u8::ANY) {
-            let (less, more) = (a.min(b), a.max(b));
-            proptest::prop_assert!(free(less) >= free(more), "{less} leaves less than {more}");
-            if less != more {
-                proptest::prop_assert!(free(less) > free(more), "{less} and {more} leave the same");
-            }
+        fn more_protection_leaves_less_free(less in UNMASKED..PROTECTED, rise in 1..=PROTECTED) {
+            let step = less + 1;
+            proptest::prop_assert!(free(less) > free(step), "{less} and {step} leave the same or more");
+            let more = less.saturating_add(rise);
+            proptest::prop_assert!(free(less) > free(more), "{less} and {more} leave the same or more");
         }
 
         /// Inverting the mask turns every protection into its complement,
