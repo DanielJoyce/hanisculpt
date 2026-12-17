@@ -335,7 +335,7 @@ fn the_space_card_has_no_strength_in_transform() {
 /// off the predicate).
 #[test]
 fn the_space_card_as_drawn_weighs_only_outside_transform() {
-    if super::super::pressing::stands_down("the Space card as drawn") {
+    if super::super::pressing::stands_down("Space card as drawn") {
         return;
     }
     use super::super::pressing::Screen;
@@ -366,7 +366,7 @@ fn the_space_card_as_drawn_weighs_only_outside_transform() {
 /// pressed for issue 345).
 #[test]
 fn the_falloff_pressed_over_a_part_sends_nothing() {
-    if super::super::pressing::stands_down("the falloff over a part") {
+    if super::super::pressing::stands_down("falloff over a part") {
         return;
     }
     use super::super::pressing::Screen;

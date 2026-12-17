@@ -30,7 +30,9 @@ A `.hani` saved by an earlier build is refused, the status line says it
 was made by an older build, and the file stays where it is. An autosave
 from an earlier build is renamed `autosave-unreadable-1.hani` (the next
 free number) in its folder at start-up, and the status line says it could
-not be read and where it was kept. Nothing is deleted.
+not be read and where it was kept, unless the last session ended in a
+crash: then the crash's line is shown in its place (issue 535). Nothing
+is deleted.
 
 A file damaged in one part is now refused whole: where an earlier build
 opened the bodies of a file whose paint, layers, references, combine or
@@ -49,6 +51,25 @@ build, the lighting file from before each preset kept a rig of its own, a
 rack's varnishes kept as the index's white and grey paints, and a key put
 on one of the shape buttons from before *Simple shapes*. None of those
 files is changed or removed.
+
+### Fixed: About names the adapter the window is drawn with
+
+Help, About HaniSculpt named the graphics adapter by asking for one again,
+the way the window had, so on a machine with two it could name the other.
+It now names the one the window is drawn with, and opening it no longer
+starts a second graphics instance.
+
+### Changed: a Fill begun under the mask says so
+
+A Fill stops where the mask is half or more, and lays lighter as the mask
+rises toward it. A Fill begun where the mask is half or more lays nothing,
+as before, and now the status line says the mask is why.
+
+The mask's share is now worked out in one place for every brush and paint
+tool, and a few results move by less than a millionth of a voxel: under an
+inverted mask, every sculpt brush moves up to 9,668 voxels of a stroke by
+at most 0.0000046 of a voxel, and Move 76 voxels by at most 0.00000048. The
+loaded paint brush lays one voxel in a stroke one level of 255 differently.
 
 ### Fixed: brush files could not be imported in a browser, and a dot-named decal was written over
 

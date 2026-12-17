@@ -13,6 +13,11 @@ on:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # A test that needs a graphics adapter and finds none fails, saying so,
+  # in every job here, where on a machine without this it skips
+  # (`hani_gpu::testing::no_adapter`, issue 483). `scripts/gate.sh` sets it
+  # too.
+  HANI_REQUIRE_ADAPTER: "1"
 
 jobs:
   check:
@@ -37,8 +42,8 @@ jobs:
 
       # winit and iced load X11 and Wayland at run time but still need the
       # development headers to build. mesa-vulkan-drivers brings lavapipe, the
-      # software Vulkan device the offscreen render test runs on: without it
-      # that test skips itself and stops guarding anything.
+      # software Vulkan device the tests that draw run on: without it they
+      # fail, by HANI_REQUIRE_ADAPTER at the head of this file.
       - name: Install system libraries
         run: |
           sudo apt-get update
@@ -86,39 +91,28 @@ jobs:
         run: cargo test --workspace --exclude hani-gpu
 
       # The renderer's tests: its library and `tests/offscreen.rs`, the end to
-      # end run that renders the sculpt to a texture and checks the pixels.
-      # They skip when no adapter is present, so confirm one was actually found
-      # rather than trusting a green tick. `--nocapture` is what lets the skip
-      # be seen: libtest swallows the output of a test that passes.
-      #
-      # Matched as a pattern and not as one exact string. This used to grep for
-      # "skipping the offscreen render test", and `offscreen.rs` already prints
-      # "skipping the pattern render test" and "skipping the overlay render
-      # test", neither of which this guard covered, so either could skip
-      # itself on a runner with no adapter and go green having rendered
-      # nothing. Every new offscreen test naturally invents a fourth string,
-      # and the guard has to cover it without anyone remembering to widen this.
+      # end run that renders the sculpt to a texture and checks the pixels. A
+      # test that finds no adapter fails by HANI_REQUIRE_ADAPTER (issue 483);
+      # until then this step ran with `--nocapture` and failed on the words
+      # "skipping the ... test", which the application's tests, captured in
+      # the step above, never reached.
       #
       # `shell: bash` runs this with `-o pipefail`, so a failing test fails the
-      # step through `tee`; the output streams as it runs. cargo can also exit
-      # 0 having run nothing (a filter that matches nothing), so a suite that
-      # passed at least one test is required as well. And the step is named
-      # for the offscreen tests, so it asks for them by name: the library's
-      # tests passing say nothing of `tests/offscreen.rs`, which could be
-      # gone, or have every test in it ignored, and leave this green. The
-      # suite that follows cargo's "Running tests/offscreen.rs" line must have
-      # passed at least one test. (Here cargo colours its "Running", so the
-      # line is matched with whatever lies between that word and the path.)
-      # `scripts/gate.sh` asks the same three things.
+      # step through `tee`; the output streams as it runs. cargo can exit 0
+      # having run nothing (a filter that matches nothing), so a suite that
+      # passed at least one test is required. And the step is named for the
+      # offscreen tests, so it asks for them by name: the library's tests
+      # passing say nothing of `tests/offscreen.rs`, which could be gone, or
+      # have every test in it ignored, and leave this green. The suite that
+      # follows cargo's "Running tests/offscreen.rs" line must have passed at
+      # least one test. (Here cargo colours its "Running", so the line is
+      # matched with whatever lies between that word and the path.)
+      # `scripts/gate.sh` asks the same two things.
       - name: Test the renderer, and confirm the offscreen render tests really ran
         shell: bash
         run: |
           log="$RUNNER_TEMP/hani-gpu-tests.log"
-          cargo test -p hani-gpu -- --nocapture 2>&1 | tee "$log"
-          if grep -qE "skipping the .* test" "$log"; then
-            echo "No Vulkan adapter was available, so the end to end tests did not run."
-            exit 1
-          fi
+          cargo test -p hani-gpu 2>&1 | tee "$log"
           if ! grep -qE "^test result: ok\. [1-9]" "$log"; then
             echo "No test of the renderer ran."
             exit 1

@@ -49,7 +49,7 @@
 use glam::{IVec3, Vec3};
 
 use crate::brick::{INSIDE, NARROW_BAND, OUTSIDE};
-use crate::mask::PROTECTED;
+use crate::mask::{PROTECTED, free};
 use crate::pyramid::{FormPyramid, MAX_LEVELS};
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
@@ -212,7 +212,7 @@ impl Volume {
                 return;
             }
             out.edit_paint(lo, hi, |_, position, _, protection| {
-                let free = 1.0 - f32::from(protection) / f32::from(PROTECTED);
+                let free = free(protection);
                 match pull_back(position, free) {
                     Some(from) => paint.at((from / voxel_size).round().as_ivec3()),
                     None => crate::paint::field::BARE,
@@ -840,7 +840,7 @@ mod tests {
         let mut half = rippled_ball();
         half.edit_mask(IVec3::splat(0), IVec3::splat(128), |_, _, _| 128);
         let half_result = half.with_detail_gain(pyramid, LEVEL, 0.0).expect("a gain");
-        let share = 1.0 - 128.0 / f32::from(PROTECTED);
+        let share = free(128);
         let mut compared = 0;
         for z in (16..112).step_by(2) {
             for y in (16..112).step_by(2) {

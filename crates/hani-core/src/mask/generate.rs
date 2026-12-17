@@ -844,7 +844,7 @@ mod tests {
             let mut at = 0.0_f32;
             while at < 6.0 {
                 let cell = (Vec3::new(at, 0.0, 0.0) / voxel).round().as_ivec3();
-                if mask.at(cell) >= 128 {
+                if crate::mask::masked(mask.at(cell)) {
                     last = at;
                 }
                 at += voxel * 0.5;
@@ -1161,26 +1161,20 @@ mod tests {
     ///
     /// The chain is three links long and each is in a different file.
     /// `feathered(0.0)` is `smoothstep(0.5) * 255`, which is 127.5; `f32::round`
-    /// takes halves away from zero, so it is 128; and `split_masked` thresholds
-    /// at `MASKED_ENOUGH_TO_SPLIT`, which is 128, with `>=`.
+    /// takes halves away from zero, so it is 128; and the half line every
+    /// operation that picks a side asks (`mask::masked`: a split, Extract, a
+    /// Fill's flood) is 128 and over.
     ///
-    /// Change the constant, the curve, or the comparison to `>` and the
-    /// boundary voxel silently changes sides -- which on a ctrl-lasso split is
-    /// a one-voxel slot along the seam between the two bodies, on a model that
-    /// is otherwise correct and passes every printability check there is.
+    /// Change the curve, the rounding or the line and the boundary voxel
+    /// silently changes sides -- which on a ctrl-lasso split is a one-voxel
+    /// slot along the seam between the two bodies, on a model that is
+    /// otherwise correct and passes every printability check there is.
     #[test]
     fn the_feather_midpoint_lands_on_the_selected_side() {
         let middle = feathered(0.0);
         assert_eq!(middle, 128, "the feather's midpoint moved off 128");
-        assert_eq!(
-            middle,
-            crate::split::MASKED_ENOUGH_TO_SPLIT,
-            "the feather's midpoint and the split threshold have drifted apart"
-        );
-        assert!(
-            middle >= crate::split::MASKED_ENOUGH_TO_SPLIT,
-            "the boundary voxel changed sides: split_masked compares with `>=`"
-        );
+        assert!(crate::mask::masked(middle), "the boundary voxel changed sides");
+        assert!(!crate::mask::masked(middle - 1), "the line moved below the feather's midpoint");
         // And the two sides really are either side of it, so the test above is
         // about a boundary rather than about a constant that happens to match.
         assert!(feathered(-0.01) < middle, "just outside the region is not less protected");

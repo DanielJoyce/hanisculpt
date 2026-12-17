@@ -7,10 +7,12 @@ satisfies their attribution requirements.
 
 **Nothing here imposes a copyleft obligation on HaniSculpt.** The project is
 AGPL-3.0-only by its own choice, not because a dependency forced it. Every one
-of the **244 crates** compiled into a Linux build is permissively licensed
+of the **245 crates** compiled into a Linux build is permissively licensed
 (MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, 0BSD, Unlicense, CC0-1.0 or
 Unicode-3.0) but one, the `contracts` macro, which is MPL-2.0 and runs only
-while compiling (below). There is no GPL, no LGPL and no EUPL in the graph. That is worth stating plainly because it is unusual: it
+while compiling (below). So is every one of the 206 in a Windows build,
+which adds the Boost licence (`BSL-1.0`, for `clipboard-win` and
+`error-code`), and of the 198 in a macOS build. There is no GPL, no LGPL and no EUPL in the graph. That is worth stating plainly because it is unusual: it
 means nobody taking this code on inherits a linking question, a written offer,
 or a relinking obligation from us.
 
@@ -20,20 +22,24 @@ Full license texts are not vendored here. Each crate ships its own under
 ## How this was compiled, and how to re-check it
 
 From `cargo metadata`, filtered to `x86_64-unknown-linux-gnu`, walking the
-`normal` and `build` dependency edges from the three workspace crates —
-`hani-core`, `hani-gpu` and `hani-app` — and **excluding
+`normal` and `build` dependency edges from the four workspace crates,
+`hani-core`, `hani-gpu`, `hani-app` and `hani-evdev`, and **excluding
 `dev-dependencies`**, which are used to test the software and are not
 distributed in a build of it. Re-run it whenever `Cargo.lock` changes.
 
-Counts by declared license expression, over those 244 crates (counted on
-2026-12-16, when `ring` left the build, with `cargo tree -e normal,build --target x86_64-unknown-linux-gnu
--f '{p}|{l}'` from each workspace crate, `hani-evdev` included, workspace
-crates left out):
+Counts by declared license expression, over those 245 crates (counted on
+2026-12-17, when `sysinfo` joined the build, workspace crates left out),
+by this line; for Windows and macOS, put `x86_64-pc-windows-msvc` or
+`aarch64-apple-darwin` in place of the target:
+
+```sh
+for p in hani-core hani-gpu hani-app hani-evdev; do cargo tree -q -p $p -e normal,build --target x86_64-unknown-linux-gnu --prefix none -f '{p}|{l}'; done | grep -v ' (/' | sed 's/ (\*)$//' | sort -u | cut -d'|' -f2 | sort | uniq -c | sort -rn
+```
 
 | Crates | Expression |
 | ---: | --- |
 | 109 | `MIT OR Apache-2.0` |
-| 66 | `MIT` |
+| 67 | `MIT` |
 | 12 | `Apache-2.0 OR MIT` |
 | 9 | `Apache-2.0` |
 | 8 | `MIT/Apache-2.0` |
