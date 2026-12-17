@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Issue 270, piece 4: where Paint's numbers are drawn, by the draft key of
-//! each one made an element ([`crate::ui::DRAWN_KEYS`]). PAINT IN HAND and
+//! each one made an element ([`crate::ui::numbers_drawn_by`]). PAINT IN HAND and
 //! TOUCH went to the Tool tab, FILM and VARNISH to the Layers tab, and
 //! Pooling, Pooling reach and Sparkle came out of LAYERS, the Wash and
 //! Contrast touches and Preferences into FILM. Two fields of one draft key
@@ -10,7 +10,7 @@
 
 use super::*;
 use crate::message::{DockTab, PaintMode, PaintTouch, PaintingMessage, Rail, Workspace};
-use crate::ui::{DRAWN_KEYS, DRAWN_TIPS};
+use crate::ui::DRAWN_TIPS;
 
 /// The three numbers FILM holds, and nothing else draws.
 const FILM: [&str; 3] = ["paint.pooling", "paint.pooling_reach", "paint.sparkle"];
@@ -32,9 +32,7 @@ fn open_everything(app: &mut Hani) {
 
 /// The draft keys of the numbers `draw` makes, in the order made.
 fn keys_of<T>(draw: impl FnOnce() -> T) -> Vec<&'static str> {
-    DRAWN_KEYS.with(|keys| keys.borrow_mut().clear());
-    drop(draw());
-    DRAWN_KEYS.with(|keys| keys.take())
+    crate::ui::numbers_drawn_by(draw).into_iter().map(|drawn| drawn.key).collect()
 }
 
 /// What the tips `draw` makes say, in the order made.

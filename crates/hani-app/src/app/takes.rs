@@ -16,12 +16,18 @@
 //! `app/studio.rs`), the drags and keys (`SizingStarted` in `app.rs`,
 //! `apply_sizing` in `app/input.rs`, `viewport.rs`) and the preset
 //! (`app/presets.rs`). [`Hani::takes`] is put together from the predicates
-//! they ask (`sized_now`, `weight`, `weight_greyed`, `card_weighs`,
+//! they ask (`sized_now`, `painting_now`, `weight`, `weight_greyed`,
+//! `card_weighs`, `card_chooses_pattern`, `falloff_is_curves`,
 //! `weightless`, `field_brush`, `made_of_in_hand`, `offers_stamp`,
 //! `stroke_strip_shown`, `stroke_live`, `stroke_sketches`,
 //! `mask_sketches`), and says what each surface does where two disagree:
-//! the disagreements are named in `app/takes_tests.rs`. Issues 442 and 443
-//! turn this round, so that the surfaces read it.
+//! the disagreements are named in `app/takes_tests.rs`.
+//!
+//! Where a surface decides in the shape of its code and not by a predicate
+//! that can be asked (the arms of `tool_tab`, a draft key, where a value is
+//! kept), this restates it, says so where it does, and the tests of
+//! `app/takes_tests.rs` hold the two together. Issues 442 and 443 turn this
+//! round, so that the surfaces read it and nothing is restated.
 //!
 //! A number's step and unit are not here: each lives only in the view
 //! that builds the number (a literal step, a unit inside its `shown`
@@ -91,12 +97,24 @@ pub(super) struct Keys {
     pub(super) dock: Option<&'static str>,
 }
 
+/// The range a number's slider spans.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Range {
+    /// Asked of what the views that draw the number ask.
+    Carried(RangeInclusive<f32>),
+    /// Not carried: the range is written only in each view that draws the
+    /// number, and a copy here would be one more to keep in step. One home
+    /// for a number's range, which the views and this would both ask, is
+    /// issue 444.
+    NotCarried,
+}
+
 /// A number the tool takes.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Number {
     pub(super) on: Surfaces,
     pub(super) keys: Keys,
-    pub(super) range: RangeInclusive<f32>,
+    pub(super) range: Range,
     pub(super) kept: Kept,
 }
 
@@ -235,8 +253,10 @@ impl Hani {
         let sized = self.sized_now();
         // The card's weight and falloff (`tool_menu`).
         let weighs = self.card_weighs();
-        // The dock's brush panels and its STROKE panel (`tool_tab`): Sculpt's,
-        // unless a part is held, and Paint's.
+        // The dock's brush panels and its STROKE panel: Sculpt's, unless a
+        // part is held, and Paint's. This restates the arms of `tool_tab`,
+        // which decides by the shape of its `match` and has no predicate to
+        // ask; issues 442 and 443 turn the tab round to read this.
         let docked = match self.desk.now {
             Workspace::Sculpt => !self.holding_a_part(),
             Workspace::Paint => true,
@@ -257,7 +277,10 @@ impl Hani {
                     card: Some(RADIUS_KEY),
                     dock: docked.then_some(RADIUS_KEY),
                 },
-                range: MIN_RADIUS_MM..=self.max_radius(),
+                range: Range::Carried(MIN_RADIUS_MM..=self.max_radius()),
+                // Where each parameter is kept is restated, and held to a
+                // preset, a project and a new window by
+                // `where_each_parameter_is_kept`, until issues 442 and 443.
                 kept: Kept::Preset,
             },
             // `SizingStarted` refuses only the strength.
@@ -269,7 +292,7 @@ impl Hani {
         // which weight it is and whether it is greyed.
         let number = self.weight();
         let key = number.key();
-        let painting = key == OPACITY_KEY;
+        let painting = self.painting_now();
         let weight_state = State::unless(number.is_greyed());
         let shown = if painting {
             Weighs::Opacity
@@ -293,11 +316,11 @@ impl Hani {
                     card: (painting || weighs).then_some(key),
                     dock: docked.then_some(key),
                 },
-                range: if painting {
+                range: Range::Carried(if painting {
                     super::painting::OPACITY_RANGE
                 } else {
                     MIN_STRENGTH..=self.max_strength()
-                },
+                }),
                 kept: match shown {
                     Weighs::Strength => Kept::Preset,
                     Weighs::MaskStrength | Weighs::Opacity => Kept::Not,
@@ -316,7 +339,7 @@ impl Hani {
 
         // `falloff_choice`: greyed as the strength is.
         let edge_greyed = State::unless(self.weight_greyed());
-        let offers = if painting || mask { Edge::Curves } else { Edge::Shapes };
+        let offers = if self.falloff_is_curves() { Edge::Curves } else { Edge::Shapes };
         let field_brush = self.field_brush();
         let falloff = Falloff {
             on: Surfaces {
@@ -329,12 +352,12 @@ impl Hani {
             kept: Kept::Preset,
         };
 
-        // The card draws the pattern but for the mask, whose block shows
-        // the pattern and does not choose it; the numbers only once one is
-        // chosen (hidden and not greyed, `pattern_panel`).
+        // The card draws the pattern but for the mask; the numbers only once
+        // one is chosen (hidden and not greyed). `chosen` restates the test
+        // the card and `pattern_panel` each make inline, until issues 442 and 443.
         let chosen = self.brush.pattern.kind != hani_core::PatternKind::None;
-        let card_pattern = !mask;
-        let pattern_number = |card: &'static str, dock: &'static str, range| Number {
+        let card_pattern = self.card_chooses_pattern();
+        let pattern_number = |card: &'static str, dock: &'static str| Number {
             on: Surfaces {
                 bar: absent,
                 card: only(card_pattern && chosen, State::Live),
@@ -345,10 +368,9 @@ impl Hani {
                 card: (card_pattern && chosen).then_some(card),
                 dock: (docked && chosen).then_some(dock),
             },
-            range,
+            range: Range::NotCarried,
             kept: Kept::Not,
         };
-        let voxel = self.doc.voxel_size();
         let pattern = Pattern {
             choice: Choice {
                 on: Surfaces {
@@ -358,12 +380,8 @@ impl Hani {
                 },
                 kept: Kept::Not,
             },
-            feature: pattern_number(
-                "menu.pattern_feature",
-                "pattern.feature",
-                voxel * hani_core::MIN_SCALE_VOXELS..=hani_core::MAX_SCALE_MM,
-            ),
-            depth: pattern_number("menu.pattern_depth", "pattern.depth", 0.0..=1.0),
+            feature: pattern_number("menu.pattern_feature", "pattern.feature"),
+            depth: pattern_number("menu.pattern_depth", "pattern.depth"),
         };
 
         // EFFECT, TIP and the dabs: the dock's, for a brush made of
@@ -375,7 +393,7 @@ impl Hani {
         let dabs = Number {
             on: dock_only(made_of),
             keys: Keys { bar: None, card: None, dock: made_of.then_some("studio.dabs") },
-            range: 0.0..=*super::studio::ALONG_RANGE.end(),
+            range: Range::NotCarried,
             kept: Kept::Preset,
         };
         let size_from_pressure = Number {
@@ -385,7 +403,7 @@ impl Hani {
                 card: None,
                 dock: docked.then_some("studio.size_from_pressure"),
             },
-            range: super::studio::SIZE_RANGE,
+            range: Range::Carried(super::studio::SIZE_RANGE),
             kept: Kept::Preset,
         };
         // A stroke laid along a sketch puts the pen and the lead off
@@ -395,7 +413,7 @@ impl Hani {
             number: Number {
                 on: dock_only(docked),
                 keys: Keys { bar: None, card: None, dock: docked.then_some("studio.lazy") },
-                range: super::studio::LAZY_RANGE,
+                range: Range::Carried(super::studio::LAZY_RANGE),
                 kept: Kept::Preset,
             },
             heeds: laid,
@@ -411,7 +429,8 @@ impl Hani {
             kept: Kept::Not,
         };
         // The bar's mirror toggles are drawn whatever the tool; SYMMETRY is
-        // on Sculpt's and Paint's tabs, and on Transform's.
+        // on Sculpt's and Paint's tabs, and on Transform's: the arms of
+        // `tool_tab` again, restated until issues 442 and 443.
         let symmetry = Symmetry {
             on: Surfaces {
                 bar: State::Live,
@@ -421,10 +440,12 @@ impl Hani {
             keys: Heeds::Heeded,
             kept: Kept::Document,
         };
+        // The card's mask block is drawn where its pattern is not; MASK on
+        // the dock is `mask_section`'s, with the mask in hand.
         let mask_controls = Choice {
             on: Surfaces {
                 bar: absent,
-                card: only(mask, State::Live),
+                card: only(!card_pattern, State::Live),
                 dock: only(mask && docked, State::Live),
             },
             kept: Kept::Not,
@@ -449,10 +470,9 @@ impl Hani {
     }
 }
 
-/// The radius's draft key, on every surface that draws it.
+/// The radius's draft key, on every surface that draws it: restated from
+/// `radius_number`, until issue 444 gives a number one home.
 const RADIUS_KEY: &str = "brush.radius";
-/// The opacity's draft key, which says that `weight()` is the opacity.
-const OPACITY_KEY: &str = "paint.opacity";
 
 #[cfg(test)]
 #[path = "takes_tests.rs"]

@@ -277,6 +277,14 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// What the tips `draw` makes say, in the order made.
+#[cfg(test)]
+pub(crate) fn tips_drawn_by<T>(draw: impl FnOnce() -> T) -> Vec<String> {
+    DRAWN_TIPS.with(|tips| tips.borrow_mut().clear());
+    drop(draw());
+    DRAWN_TIPS.with(|tips| tips.take())
+}
+
 /// A name shown when the pointer rests on `content`.
 ///
 /// Every button that shows only an icon has one: a test in this module
@@ -909,19 +917,43 @@ impl Number<'_> {
     }
 }
 
+/// A number as it was made an element: its draft key, the range its slider
+/// spans and whether it was greyed. Only in a test build.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Drawn {
+    pub(crate) key: &'static str,
+    pub(crate) range: RangeInclusive<f32>,
+    pub(crate) greyed: bool,
+}
+
 #[cfg(test)]
 thread_local! {
-    /// The draft key of every number made an element on this thread, in
-    /// order, for the tests that say where a field is drawn and that none
-    /// is drawn twice. Only in a test build.
-    pub(crate) static DRAWN_KEYS: std::cell::RefCell<Vec<&'static str>> =
+    /// Every number made an element on this thread, in order, for the
+    /// tests that say where a field is drawn, that none is drawn twice, and
+    /// what range it is drawn with. Only in a test build.
+    static DRAWN_NUMBERS: std::cell::RefCell<Vec<Drawn>> =
         const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The numbers `draw` makes elements of, in the order made.
+#[cfg(test)]
+pub(crate) fn numbers_drawn_by<T>(draw: impl FnOnce() -> T) -> Vec<Drawn> {
+    DRAWN_NUMBERS.with(|drawn| drawn.borrow_mut().clear());
+    drop(draw());
+    DRAWN_NUMBERS.with(|drawn| drawn.take())
 }
 
 impl<'a> From<Number<'a>> for Element<'a, Message> {
     fn from(number: Number<'a>) -> Self {
         #[cfg(test)]
-        DRAWN_KEYS.with(|keys| keys.borrow_mut().push(number.key));
+        DRAWN_NUMBERS.with(|drawn| {
+            drawn.borrow_mut().push(Drawn {
+                key: number.key,
+                range: number.range.clone(),
+                greyed: number.greyed,
+            })
+        });
         let submit = number.submitted();
         let Number {
             drafts,
