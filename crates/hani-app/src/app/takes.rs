@@ -284,7 +284,8 @@ impl Hani {
                 // Where each parameter is kept is restated, and held to a
                 // preset, a project and a new window by
                 // `where_each_parameter_is_kept`, until issues 442 and 443.
-                kept: Kept::Preset,
+                // A sculpt's view keeps the radius too (`apply_view`).
+                kept: Kept::PresetAndDocument,
             },
             // `SizingStarted` refuses only the strength.
             drag: Heeds::Heeded,
@@ -324,9 +325,12 @@ impl Hani {
                 } else {
                     MIN_STRENGTH..=self.max_strength()
                 }),
+                // A sculpt's view keeps `brush.strength`, which is the
+                // mask's strength while the mask is in hand.
                 kept: match shown {
-                    Weighs::Strength => Kept::Preset,
-                    Weighs::MaskStrength | Weighs::Opacity => Kept::Not,
+                    Weighs::Strength => Kept::PresetAndDocument,
+                    Weighs::MaskStrength => Kept::Document,
+                    Weighs::Opacity => Kept::Not,
                 },
             },
             // `SizingStarted` and `apply_sizing`: the slot of the kind in
