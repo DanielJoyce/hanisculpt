@@ -159,9 +159,8 @@ fn set_up(row: Row) -> Hani {
     let mut app = app();
     app.welcome = false;
     let kind = |kind| vec![Message::BrushKindChanged(kind)];
-    let painting = |touch| {
-        vec![Message::WorkspaceChosen(Workspace::Paint), Message::PaintTouchChosen(touch)]
-    };
+    let painting =
+        |touch| vec![Message::WorkspaceChosen(Workspace::Paint), Message::PaintTouchChosen(touch)];
     let masking = |also: Option<MaskFilter>| {
         let mut messages = vec![Message::RailChosen(Rail::Mask)];
         messages.extend(also.map(Message::MaskFilterChosen));
@@ -203,9 +202,9 @@ fn set_up(row: Row) -> Hani {
             Message::WorkspaceChosen(Workspace::Transform),
             Message::RailChosen(Rail::Transform),
         ],
-        Row::SketchedStroke => vec![Message::Sketch(SketchMessage::StrokeShape(Some(
-            crate::sketch::Shape::Line,
-        )))],
+        Row::SketchedStroke => {
+            vec![Message::Sketch(SketchMessage::StrokeShape(Some(crate::sketch::Shape::Line)))]
+        }
         Row::SketchedMask => vec![
             Message::RailChosen(Rail::Mask),
             Message::Sketch(SketchMessage::MaskShape(Some(crate::sketch::Shape::Line))),
@@ -658,15 +657,8 @@ fn each_surface_greys_the_numbers_the_description_greys() {
         return;
     }
     let labels = ["Radius", "Strength", "Opacity"];
-    let sample = [
-        Row::Draw,
-        Row::Loaded,
-        Row::Mask,
-        Row::Cut,
-        Row::Gizmo,
-        Row::SketchedMask,
-        Row::Insert,
-    ];
+    let sample =
+        [Row::Draw, Row::Loaded, Row::Mask, Row::Cut, Row::Gizmo, Row::SketchedMask, Row::Insert];
     let mut seen = Vec::new();
     for row in sample {
         let mut app = set_up(row);

@@ -369,7 +369,8 @@ impl Hani {
         // EFFECT, TIP and the dabs: the dock's, for a brush made of
         // actions (`brush_panels`, `building_controls`).
         let made_of = docked && self.made_of_in_hand().is_some();
-        let dock_only = |shown: bool| Surfaces { bar: absent, card: absent, dock: only(shown, State::Live) };
+        let dock_only =
+            |shown: bool| Surfaces { bar: absent, card: absent, dock: only(shown, State::Live) };
         let effect = Choice { on: dock_only(made_of), kept: Kept::Preset };
         let dabs = Number {
             on: dock_only(made_of),
@@ -421,7 +422,11 @@ impl Hani {
             kept: Kept::Document,
         };
         let mask_controls = Choice {
-            on: Surfaces { bar: absent, card: only(mask, State::Live), dock: only(mask && docked, State::Live) },
+            on: Surfaces {
+                bar: absent,
+                card: only(mask, State::Live),
+                dock: only(mask && docked, State::Live),
+            },
             kept: Kept::Not,
         };
 
