@@ -970,28 +970,30 @@ mod mask_tool_tests {
         assert_eq!(app.tool, Tool::Mask, "escape threw away the mask mode");
     }
 
-    /// An in-progress resize outranks BOTH modes, which is a change of ordering
-    /// from the cut alone.
-    ///
-    /// A destructive one-shot may reasonably outrank a resize; an ongoing paint
-    /// may not, and once the two collapsed into one match on the tool the merged
-    /// arm had to take one of the two precedences. It takes the mask's.
+    /// An in-progress resize outranks the mask's paint: an ongoing paint may
+    /// not jump a resize. Under Cut, whose bar shows no size, S holds
+    /// nothing (issue 442), so the press is the cut's.
     #[test]
-    fn a_sizing_drag_outranks_both_modes() {
-        for tool in [Tool::Cut, Tool::Mask] {
-            let mut app = app();
-            app.cursor = Some(Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0));
-            update(&mut app, Message::ToolChanged(tool));
-            update(&mut app, Message::SizingStarted(SizingTarget::Radius));
-            assert!(app.sizing.is_some(), "the fixture did not start a resize");
+    fn a_sizing_drag_outranks_the_mask_and_under_cut_s_holds_nothing() {
+        let mut app = app();
+        app.cursor = Some(Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0));
+        update(&mut app, Message::ToolChanged(Tool::Mask));
+        update(&mut app, Message::SizingStarted(SizingTarget::Radius));
+        assert!(app.sizing.is_some(), "the fixture did not start a resize");
+        press(&mut app, centre_of_viewport());
+        assert_eq!(
+            app.drag.map(|drag| drag.kind),
+            Some(DragKind::Sizing),
+            "the mask stole a press that belonged to a resize"
+        );
 
-            press(&mut app, centre_of_viewport());
-            assert_eq!(
-                app.drag.map(|drag| drag.kind),
-                Some(DragKind::Sizing),
-                "{tool:?} stole a press that belonged to a resize"
-            );
-        }
+        let mut app = app();
+        app.cursor = Some(Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0));
+        update(&mut app, Message::ToolChanged(Tool::Cut));
+        update(&mut app, Message::SizingStarted(SizingTarget::Radius));
+        assert!(app.sizing.is_none(), "S held a size under Cut");
+        press(&mut app, centre_of_viewport());
+        assert_ne!(app.drag.map(|drag| drag.kind), Some(DragKind::Sizing), "S took Cut's press");
     }
 
     /// The mask keeps its own strength, and the brush gets its own back.
