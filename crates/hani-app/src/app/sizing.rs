@@ -70,28 +70,35 @@ impl Hani {
     /// pointer has travelled since it was anchored. Horizontal only.
     ///
     /// Asked again at each move: a part taken up, or a tool changed, while
-    /// the key is held can refuse the drag or change what it moves. The drag
-    /// is then anchored afresh where the pointer is, so that it goes on from
-    /// there and not by all the way travelled before (issue 333).
+    /// the key is held can refuse the drag or change what it moves. While
+    /// refused the drag follows the pointer and moves nothing; heeded again,
+    /// it is anchored where the pointer last was, so that it goes on by the
+    /// next move's travel and not by all the way travelled before (issue
+    /// 333). A drag that comes to move another number is anchored afresh
+    /// where the pointer is.
     pub(super) fn apply_sizing(&mut self, to: Vec2) {
         let Some(sizing) = self.sizing else {
             return;
         };
-        let asked = self.takes().drags(sizing.what);
-        match (asked, sizing.anchor) {
-            (Some((moved, range)), Some((anchored, original))) if moved == anchored => {
-                let travel = to.x - sizing.from_pixel.x;
-                let value = match moved {
-                    Moved::Radius => original * (travel * RADIUS_PER_PIXEL).exp(),
-                    Moved::Weight(_) => original + travel * WEIGHT_PER_PIXEL,
-                };
-                self.set_sized(moved, value.clamp(*range.start(), *range.end()));
+        let Some((moved, range)) = self.takes().drags(sizing.what) else {
+            self.sizing = Some(Sizing { from_pixel: to, anchor: None, ..sizing });
+            return;
+        };
+        let (from_pixel, original) = match sizing.anchor {
+            Some((anchored, original)) if anchored == moved => (sizing.from_pixel, original),
+            anchor => {
+                let from_pixel = if anchor.is_none() { sizing.from_pixel } else { to };
+                let original = self.sized(moved);
+                self.sizing = Some(Sizing { from_pixel, anchor: Some((moved, original)), ..sizing });
+                (from_pixel, original)
             }
-            (asked, _) => {
-                let anchor = asked.map(|(moved, _)| (moved, self.sized(moved)));
-                self.sizing = Some(Sizing { from_pixel: to, anchor, ..sizing });
-            }
-        }
+        };
+        let travel = to.x - from_pixel.x;
+        let value = match moved {
+            Moved::Radius => original * (travel * RADIUS_PER_PIXEL).exp(),
+            Moved::Weight(_) => original + travel * WEIGHT_PER_PIXEL,
+        };
+        self.set_sized(moved, value.clamp(*range.start(), *range.end()));
     }
 
     /// `[` or `]`: the radius times `factor`, where the tool in hand takes
