@@ -49,13 +49,20 @@ pub(super) fn kept() -> Vec<MapName> {
     library::library().labels(Kind::Height)
 }
 
-/// A picture file's bytes as a stamp image: its brightness is its height.
+/// The bytes of the picture file called `name` as a stamp image: its
+/// brightness is its height. Or why not, as every refusal of a file is
+/// said ([`crate::files::decoded`]).
+pub(super) fn decode(name: &str, bytes: &[u8]) -> Result<Alpha, crate::files::Refused> {
+    crate::files::decoded(name, bytes, heights)
+}
+
+/// A picture decoded as a stamp image.
 ///
 /// Sixteen bits of grey where the file has them, because eight is 256
 /// steps and a stamp a centimetre tall would have terraces 40 microns
 /// high, which a resin printer prints.
-pub(super) fn decode(bytes: &[u8]) -> Result<Alpha, String> {
-    let picture = image::load_from_memory(bytes).map_err(|error| error.to_string())?.into_luma16();
+fn heights(picture: image::DynamicImage) -> Result<Alpha, String> {
+    let picture = picture.into_luma16();
     let (width, height) = (picture.width() as usize, picture.height() as usize);
     let heights: Vec<f32> =
         picture.as_raw().iter().map(|level| f32::from(*level) / f32::from(u16::MAX)).collect();
@@ -82,7 +89,7 @@ pub(super) fn name_for(file_name: &str) -> Result<MapName, String> {
 /// what its file ends in.
 fn read(file_name: &str, bytes: &[u8]) -> Result<(MapName, Arc<Alpha>, String), String> {
     let name = name_for(file_name)?;
-    let alpha = crate::files::decoded(file_name, bytes, decode).map_err(|why| why.to_string())?;
+    let alpha = decode(file_name, bytes).map_err(|why| why.to_string())?;
     let alpha = Arc::new(alpha);
     let extension = Path::new(file_name)
         .extension()
@@ -119,7 +126,7 @@ fn held(
     taken: Result<Taken, String>,
     alpha: Arc<Alpha>,
 ) -> Result<(MapName, Arc<Alpha>), String> {
-    let taken = taken.map_err(|why| format!("{file_name}: {why}"))?;
+    let taken = taken.map_err(|why| format!("{}: {why}", crate::files::shown(file_name)))?;
     if !taken.new {
         log::info!("{file_name} is the picture {} already kept", taken.label.as_str());
     }
@@ -159,7 +166,7 @@ fn picture_of(name: MapName, located: Option<Located>) -> Result<(MapName, Arc<A
         return Ok((located.label, held.clone()));
     }
     let bytes = located.at.bytes()?;
-    let alpha = Arc::new(decode(&bytes).map_err(|why| format!("{}: {why}", name.as_str()))?);
+    let alpha = Arc::new(decode(name.as_str(), &bytes).map_err(|why| why.to_string())?);
     pictures().insert(located.hash, alpha.clone());
     Ok((located.label, alpha))
 }
@@ -171,15 +178,15 @@ pub(super) fn forget_kept() {
 }
 
 /// Ask for a picture and take it in. `None` when the dialog is dismissed.
-/// One too large to be a picture is refused by `files::pick_picture`
-/// before it is read.
+/// One too large to be a picture is refused by `files::pick` before it is
+/// read.
 pub(super) async fn pick() -> Option<Result<(MapName, Arc<Alpha>), String>> {
-    Some(taken_from(crate::files::pick_picture("Brush picture").await?))
+    Some(taken_from(crate::files::pick("Brush picture", crate::files::PICTURE).await?))
 }
 
 /// A picture picked, taken in; or why it was not.
 pub(super) fn taken_from(
-    picked: Result<crate::files::Picked, crate::files::PictureRefused>,
+    picked: Result<crate::files::Picked, crate::files::Refused>,
 ) -> Result<(MapName, Arc<Alpha>), String> {
     let picked = picked.map_err(|refused| refused.to_string())?;
     take_in(&picked.name, &picked.bytes)

@@ -11,13 +11,15 @@
 //! on 2026-11-26), its issue tracker and new-issue page, which Help and the
 //! bug report open, and the guard every link goes through.
 
-/// The repository's address, which every address below begins with: one
-/// home for it, so that no two of them can disagree.
+/// The repository's address, which every address below begins with, and
+/// the updater's downloads too (`update.rs`): one home for it, so that no
+/// two of them can disagree.
 macro_rules! repository {
     () => {
         "https://github.com/DanielJoyce/hanisculpt"
     };
 }
+pub(crate) use repository;
 
 /// Where a user is sent to get a build.
 ///

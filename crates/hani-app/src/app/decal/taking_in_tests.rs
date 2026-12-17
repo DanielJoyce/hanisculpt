@@ -24,7 +24,7 @@ fn png(path: &Path, colour: [u8; 4]) {
 }
 
 /// The picture file at `path` as the picker gives it: its name and bytes.
-fn picked(path: &Path) -> Result<crate::files::Picked, crate::files::PictureRefused> {
+fn picked(path: &Path) -> Result<crate::files::Picked, crate::files::Refused> {
     let name = path.file_name().expect("a file name").to_string_lossy().into_owned();
     Ok(crate::files::Picked { name, bytes: std::fs::read(path).expect("the source") })
 }
@@ -138,4 +138,27 @@ fn a_picture_picked_with_no_path_and_nowhere_to_keep_it_goes_on() {
     drop(app.update(Message::Decal(DecalMessage::TakenIn(Some(Ok(taken))))));
     assert_eq!(app.painting.decal.held().name, "Aquila");
     assert!(app.status.starts_with("took in Aquila"), "{}", app.status);
+}
+
+/// A picture whose name begins with a dot is kept as any other is: the
+/// next of the same name and other pixels is kept beside it under a number,
+/// and the first is as it was, and on the list (issue 498). The names kept
+/// were listed without the files whose names begin with a dot, so the
+/// second was written over the first.
+#[test]
+fn a_picture_named_with_a_dot_first_is_not_written_over_by_the_next() {
+    let (kept, from) = folders();
+    png(&from.join(".x.png"), [200, 0, 0, 255]);
+    let first = taken_from(picked(&from.join(".x.png")), Some(&kept)).expect("read");
+    assert_eq!((first.name.as_str(), first.kept.clone()), (".x", Ok(())));
+    let before = std::fs::read(kept.join(".x.png")).expect("the kept picture");
+
+    png(&from.join(".x.png"), [0, 0, 200, 255]);
+    let second = taken_from(picked(&from.join(".x.png")), Some(&kept)).expect("read");
+    assert_eq!((second.name.as_str(), second.kept.clone()), (".x 2", Ok(())));
+    assert_eq!(files(&kept), [".x 2.png", ".x.png"]);
+    assert_eq!(std::fs::read(kept.join(".x.png")).expect("the kept picture"), before);
+
+    let own: Vec<String> = load_all(kept).into_iter().map(|held| held.name).collect();
+    assert_eq!(own, [".x", ".x 2"]);
 }

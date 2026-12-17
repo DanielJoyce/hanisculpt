@@ -444,7 +444,7 @@ fn the_folders_used_before_are_taken_in() {
     let (label, alpha) =
         crate::app::brush_pictures::found_in(&library, name("Brick copy")).expect("it reads");
     assert_eq!(label, name("Brick"));
-    assert_eq!(*alpha, crate::app::brush_pictures::decode(&png(3)).unwrap());
+    assert_eq!(*alpha, crate::app::brush_pictures::decode("three.png", &png(3)).unwrap());
     let shape =
         crate::app::maps::relief_in(&library, crate::app::maps::MapOf::Named(name("Ear twin")))
             .expect("the map reads");

@@ -235,8 +235,8 @@ Rest the pointer on a button to see what it does.
   your brushes that add, a part kept there among them; your sculpting
   brushes are under it in Sculpt.
 - A brush can lay a picture across its tip, or press one as a stamp. *Add a
-  picture…* takes in a PNG or JPEG of your own, up to 64 MB: bright is
-  high. It is kept and listed with the others from then on, and a brush
+  picture…* takes in a PNG or JPEG of your own, up to 64 MB, 8192
+  pixels a side and 256 MB once decoded: bright is high. It is kept and listed with the others from then on, and a brush
   you keep with it in hand takes it up again when you choose the brush.
   The picture in hand is the brush's, and picking one in Paint leaves
   Sculpt's as it was. *Stamp* is in Sculpt only: the paint brush never
@@ -417,7 +417,7 @@ all; Undo puts it all back. See
 
 REFERENCES, on the Scene tab of every workspace, holds a picture for each of the front,
 side and top planes. Choose the plane, then *Load picture…* (PNG or JPEG,
-up to 64 MB).
+up to 64 MB, 8192 pixels a side and 256 MB once decoded).
 It arrives as tall as the model, centred on it and standing behind it as
 that view sees it. Opacity, width, across, up and depth move it; *Flip*
 mirrors it; *Shown* hides it without losing it. The model is always drawn

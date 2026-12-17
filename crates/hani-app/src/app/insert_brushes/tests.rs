@@ -292,7 +292,7 @@ fn a_model_over_the_limit_is_refused_on_the_status_line() {
     send(&mut app, ModelsMessage::FileTaken(Some(refused.map(|_| unreachable!()))));
     assert_eq!(
         app.status,
-        "that file cannot be a model: Huge thing is 67108865 bytes, over the 67108864 bytes a model may be"
+        "that file cannot be a model: Huge thing is 67,108,865 bytes, over the 67,108,864 bytes a model may be"
     );
     assert!(kept(&app, name).models.is_empty());
     assert_eq!(app.inserts.what, Some(Insert::Nothing));

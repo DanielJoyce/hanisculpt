@@ -91,6 +91,14 @@ const TRUSTED_KEYS: &[(u32, &str)] = &[
     (1, "RWT9wJerF4yzvRVZh7HQcd4eHrwx6z5bMU9LQB2mdrhqFPf10K6PthPw"),
 ];
 
+/// The address of a file of the rolling `beta` release: the repository's,
+/// asked of `links.rs`, and the release's path, written once here.
+macro_rules! beta_download {
+    ($file:literal) => {
+        concat!(crate::links::repository!(), "/releases/download/beta/", $file)
+    };
+}
+
 /// Where a payload may be fetched from, compiled in rather than supplied by the
 /// manifest.
 ///
@@ -100,7 +108,7 @@ const TRUSTED_KEYS: &[(u32, &str)] = &[
 /// they do not control. Two independent things must fail, and even then the
 /// worst outcome is a downgrade to one of our own previously published builds,
 /// because every digest they sign still has to match bytes we published.
-const DOWNLOAD_PREFIX: &str = "https://github.com/DanielJoyce/hanisculpt/releases/download/beta/";
+const DOWNLOAD_PREFIX: &str = beta_download!("");
 
 /// The absolute ceiling on a payload, compiled in and enforced **first**.
 ///
@@ -115,10 +123,8 @@ const MAX_UPDATE_BYTES: u64 = 128 * 1024 * 1024;
 /// The manifest and its signature, as plain release-download URLs rather than
 /// API calls. Asset URLs go through the CDN with no rate limit; the API poll
 /// this replaces had sixty an hour per address.
-const MANIFEST_URL: &str =
-    "https://github.com/DanielJoyce/hanisculpt/releases/download/beta/latest.conf";
-const SIGNATURE_URL: &str =
-    "https://github.com/DanielJoyce/hanisculpt/releases/download/beta/latest.conf.minisig";
+const MANIFEST_URL: &str = beta_download!("latest.conf");
+const SIGNATURE_URL: &str = beta_download!("latest.conf.minisig");
 
 /// Absolute caps on the two things fetched before anything is trusted.
 ///

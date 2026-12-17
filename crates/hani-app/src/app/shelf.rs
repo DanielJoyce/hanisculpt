@@ -95,12 +95,12 @@ impl Hani {
         let bytes = match self.project_bytes() {
             Ok(bytes) => bytes,
             Err(why) => {
-                self.status = format!("could not save {name}: {why}");
+                self.status = format!("could not save {}: {why}", crate::files::shown(&name));
                 return Task::none();
             }
         };
         self.unsaved = false;
-        self.status = format!("saving {name}…");
+        self.status = format!("saving {}…", crate::files::shown(&name));
         let kept = name.clone();
         Task::perform(crate::web::store(name, bytes), move |result| {
             Message::Shelf(ShelfMessage::Saved { name: kept.clone(), result, then })
@@ -138,7 +138,7 @@ impl Hani {
                 Ok(()) => {
                     self.project_path =
                         Some(std::path::PathBuf::from(format!("{name}.{PROJECT_EXTENSION}")));
-                    self.status = format!("saved {name} in this browser");
+                    self.status = format!("saved {} in this browser", crate::files::shown(&name));
                     self.shelf.open = false;
                     if then == AfterSave::Continue
                         && let Some(action) = self.confirm.take()
@@ -150,7 +150,10 @@ impl Hani {
                     // The bytes never arrived, so the work is not saved,
                     // and a prompt that asked stays up.
                     self.unsaved = true;
-                    self.status = format!("could not save {name} in this browser: {why}");
+                    self.status = format!(
+                        "could not save {} in this browser: {why}",
+                        crate::files::shown(&name)
+                    );
                 }
             },
             ShelfMessage::Open(name) => {
@@ -168,8 +171,16 @@ impl Hani {
                         }
                         AfterFetch::Download => self.hand_over(&file, &bytes),
                     },
-                    Ok(None) => self.status = format!("could not open {name}: it is not kept here"),
-                    Err(why) => self.status = format!("could not read {name}: {why}"),
+                    Ok(None) => {
+                        self.status = format!(
+                            "could not open {}: it is not kept here",
+                            crate::files::shown(&name)
+                        )
+                    }
+                    Err(why) => {
+                        self.status =
+                            format!("could not read {}: {why}", crate::files::shown(&name))
+                    }
                 }
             }
             ShelfMessage::Delete(name) => {
@@ -185,8 +196,14 @@ impl Hani {
             }
             ShelfMessage::Deleted { name, result } => {
                 match result {
-                    Ok(()) => self.status = format!("deleted {name} from this browser"),
-                    Err(why) => self.status = format!("could not delete {name}: {why}"),
+                    Ok(()) => {
+                        self.status =
+                            format!("deleted {} from this browser", crate::files::shown(&name))
+                    }
+                    Err(why) => {
+                        self.status =
+                            format!("could not delete {}: {why}", crate::files::shown(&name))
+                    }
                 }
                 return self.shelf_listed();
             }
@@ -197,7 +214,10 @@ impl Hani {
                     .unwrap_or_else(|| "sculpt".to_string());
                 match self.project_bytes() {
                     Ok(bytes) => self.hand_over(&format!("{name}.{PROJECT_EXTENSION}"), &bytes),
-                    Err(why) => self.status = format!("could not save {name}: {why}"),
+                    Err(why) => {
+                        self.status =
+                            format!("could not save {}: {why}", crate::files::shown(&name))
+                    }
                 }
             }
         }
@@ -223,8 +243,8 @@ impl Hani {
             out.flush()
         });
         self.status = match written {
-            Ok(()) => format!("saved {file} to the computer"),
-            Err(error) => format!("could not save {file}: {error}"),
+            Ok(()) => format!("saved {} to the computer", crate::files::shown(file)),
+            Err(error) => format!("could not save {}: {error}", crate::files::shown(file)),
         };
     }
 
@@ -422,6 +442,23 @@ mod tests {
         assert_eq!(app.project_path.as_deref(), Some(std::path::Path::new("Haniko.hani")));
         assert!(!app.shelf.open);
         assert!(app.status.contains("saved Haniko"), "{}", app.status);
+    }
+
+    /// A name typed for the browser is kept as typed, but a status line
+    /// shows it as it shows every file's name: clean and not too long.
+    #[test]
+    fn a_name_kept_in_the_browser_is_shown_clean() {
+        let mut app = app();
+        let typed = format!("Moon\u{2028}{}", "n".repeat(200));
+        shelf(&mut app, ShelfMessage::NameTyped(typed.clone()));
+        shelf(&mut app, ShelfMessage::SaveHere);
+        let name = fit_name(&typed).unwrap();
+        assert_eq!(app.status, format!("saving {}…", crate::files::shown(&name)));
+        shelf(&mut app, ShelfMessage::Saved { name, result: Ok(()), then: AfterSave::Stay });
+        let said = app.status.strip_prefix("saved ").unwrap().strip_suffix(" in this browser");
+        let said = said.unwrap();
+        assert!(said.starts_with("Moonn") && said.contains('…'), "{}", app.status);
+        assert!(said.chars().count() <= crate::files::MOST_SHOWN, "{}", app.status);
     }
 
     #[test]

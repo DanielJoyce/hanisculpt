@@ -87,10 +87,23 @@ pub(super) const STANDING: glam::Quat = glam::Quat::from_xyzw(
 /// panel at the widths there are, and room to spare.
 pub(super) const MOST_MODELS: usize = 48;
 
-/// What a kept model's file may end in: a body of the sculpt, or a mesh of
-/// a kind the application opens.
+/// What a kept model's file may end in: a mesh of a kind the application
+/// opens, or a body of the sculpt.
 pub(super) const HANI: &str = "hani";
-pub(super) const MESHES: [&str; 3] = ["obj", "stl", "3mf"];
+pub(super) const EXTENSIONS: [&str; 4] = ["obj", "stl", "3mf", HANI];
+
+/// What a model's file is to the picker: refused by its size, which is a
+/// mesh's or a body's by what its name ends in, before it is read.
+pub(super) const READABLE: crate::files::Readable = crate::files::Readable {
+    what: "a model",
+    filter: "Models",
+    extensions: &EXTENSIONS,
+    most: |file_name| {
+        most_bytes(
+            std::path::Path::new(file_name).extension().and_then(|of| of.to_str()).unwrap_or(""),
+        )
+    },
+};
 
 /// How many of its own voxels a mesh's preview is across its longest
 /// side: enough to see what it is in a picture and while it is dragged.
@@ -162,11 +175,8 @@ pub(super) fn simple_shapes() -> Vec<Model> {
 /// `extension`, may not be kept, if it is too big to be: its size and the
 /// limit, as the status line says them.
 pub(super) fn too_big(name: &str, bytes: u64, extension: &str) -> Option<String> {
-    let most = most_bytes(extension);
-    (bytes > most).then(|| {
-        let (size, most) = crate::files::size_and_most(bytes, most);
-        format!("{name} is {size}, over the {most} a model may be")
-    })
+    let refused = crate::files::within(name, bytes, most_bytes(extension), READABLE.what).err();
+    refused.map(|refused| refused.to_string())
 }
 
 /// The most bytes an exemplar whose file ends in `extension` may be.
@@ -210,7 +220,7 @@ pub(super) fn keep_in(
     extension: &str,
 ) -> Result<MapName, String> {
     let extension = extension.to_ascii_lowercase();
-    if extension != HANI && !MESHES.contains(&extension.as_str()) {
+    if !EXTENSIONS.contains(&extension.as_str()) {
         return Err(format!("a .{extension} file cannot be a model"));
     }
     let base = MapName::new(name).or_else(|| MapName::new("Model")).expect("a name");
@@ -248,9 +258,9 @@ pub(super) fn keep_file(file_name: &str, bytes: &[u8]) -> Result<MapName, String
     let path = Path::new(file_name);
     let extension =
         path.extension().map(|extension| extension.to_string_lossy().to_ascii_lowercase());
-    let Some(extension) = extension
-        .filter(|extension| extension.as_str() == HANI || MESHES.contains(&extension.as_str()))
+    let Some(extension) = extension.filter(|extension| EXTENSIONS.contains(&extension.as_str()))
     else {
+        let file_name = crate::files::shown(file_name);
         return Err(format!("{file_name} is not an OBJ, STL, 3MF or HaniSculpt file"));
     };
     let stem = path.file_stem().map_or("Model".into(), |stem| stem.to_string_lossy());
@@ -260,8 +270,8 @@ pub(super) fn keep_file(file_name: &str, bytes: &[u8]) -> Result<MapName, String
     // Read through once now, so that a file that is not what it says is
     // refused here and not the first time it is set down. Nothing of what
     // is read is kept.
-    let preview =
-        make(bytes, &extension, Fineness::Preview).map_err(|why| format!("{file_name}: {why}"))?;
+    let preview = make(bytes, &extension, Fineness::Preview)
+        .map_err(|why| format!("{}: {why}", crate::files::shown(file_name)))?;
     let kept = keep(&stem, bytes, &extension)?;
     // What was read is what its first use makes, and is held as that.
     let fineness = (extension != HANI).then(|| fineness_bits(Fineness::Preview));
