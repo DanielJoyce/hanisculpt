@@ -173,9 +173,9 @@ mod tests {
     /// (issue 507). What iced answers names the line.
     #[test]
     fn opening_about_asks_iced_for_the_windows_adapter() {
+        use iced_runtime::Action;
         use iced_runtime::futures::futures::StreamExt;
         use iced_runtime::system::{Action as System, Information};
-        use iced_runtime::Action;
 
         let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
         let asked = app.update(Message::About(true));

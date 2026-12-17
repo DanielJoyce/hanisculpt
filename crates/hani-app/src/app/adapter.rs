@@ -23,10 +23,7 @@ use crate::message::Message;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn asked() -> iced::Task<Message> {
     iced::system::information().map(|information| {
-        Message::GraphicsNamed(named(
-            &information.graphics_adapter,
-            &information.graphics_backend,
-        ))
+        Message::GraphicsNamed(named(&information.graphics_adapter, &information.graphics_backend))
     })
 }
 
