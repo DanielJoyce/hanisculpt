@@ -52,9 +52,6 @@
 //! kernel, called and not copied, as it was before there was a palette.
 //! Anything else is the generic brush.
 
-// A picked file has no path in a browser. See `web.rs`.
-#[cfg(target_arch = "wasm32")]
-use crate::web::NoPath;
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
@@ -425,7 +422,8 @@ impl StudioState {
 #[cfg(test)]
 pub(super) fn read_stamp_image(path: &std::path::Path) -> Result<LoadedStamp, String> {
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-    let alpha = super::brush_pictures::decode(&bytes)?;
+    let file_name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+    let alpha = super::brush_pictures::decode(&file_name, &bytes).map_err(|why| why.to_string())?;
     let name = path
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
@@ -433,38 +431,33 @@ pub(super) fn read_stamp_image(path: &std::path::Path) -> Result<LoadedStamp, St
     Ok(LoadedStamp { name, alpha: Arc::new(alpha), own: None })
 }
 
-/// Ask for brush files and read them: each one's name and text, or why it
-/// could not be read. `None` when the dialog is dismissed.
-async fn pick_brush_files() -> Option<Vec<Result<(String, String), String>>> {
-    let handles = rfd::AsyncFileDialog::new()
-        .set_title("Import brushes")
-        .add_filter("Brush", &["brush", "conf"])
-        .pick_files()
-        .await?;
-    Some(handles.iter().map(|handle| read_brush_file(handle.path())).collect())
-}
-
-/// A brush file's name and its text.
-pub(super) fn read_brush_file(path: &std::path::Path) -> Result<(String, String), String> {
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "a file".to_string());
-    // A brush is a line of text. A file of megabytes is not a brush, and
-    // reading one because it was picked by mistake helps nobody.
-    let size = std::fs::metadata(path).map_err(|why| format!("{name}: {why}"))?.len();
-    if size > MOST_BRUSH_FILE {
-        return Err(format!("{name} is not a brush file: it is {size} bytes"));
-    }
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok((name, text)),
-        Err(why) => Err(format!("{name}: {why}")),
-    }
-}
+/// What a brush file is to the picker. A brush is a line of text: a file
+/// of megabytes is not a brush, and reading one because it was picked by
+/// mistake helps nobody, so it is refused by its size before it is read.
+const BRUSH_FILE: crate::files::Readable = crate::files::Readable {
+    what: "a brush file",
+    filter: "Brush",
+    extensions: &["brush", "conf"],
+    most: |_| MOST_BRUSH_FILE,
+};
 
 /// The biggest file read as a brush, in bytes. A pack of every brush there
 /// is room for is a few kilobytes.
 const MOST_BRUSH_FILE: u64 = 256 * 1024;
+
+/// A picked brush file's name and its text, or why it is not one, as every
+/// refusal of a file is said.
+fn brush_text(
+    picked: Result<crate::files::Picked, crate::files::Refused>,
+) -> Result<(String, String), String> {
+    let crate::files::Picked { name, bytes } = picked.map_err(|refused| refused.to_string())?;
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok((name, text)),
+        Err(_) => {
+            Err(crate::files::Refused::Undecoded { name, why: "it is not text".into() }.to_string())
+        }
+    }
+}
 
 /// Into a slider's range, with a NaN sent to the bottom of it.
 fn clamped(value: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
@@ -522,7 +515,9 @@ impl Hani {
                 return Task::none();
             }
             StudioMessage::BrushImportRequested => {
-                return Task::perform(pick_brush_files(), |read| {
+                let picked = crate::files::pick_several("Import brushes", BRUSH_FILE);
+                return Task::perform(picked, |picked| {
+                    let read = picked.map(|all| all.into_iter().map(brush_text).collect());
                     Message::Studio(StudioMessage::BrushImported(read))
                 });
             }
@@ -583,17 +578,17 @@ impl Hani {
             };
             let brushes = Presets::parse(&text).list;
             if brushes.is_empty() {
-                refused.push(format!("{name} holds no brush"));
+                refused.push(format!("{} holds no brush", crate::files::shown(&name)));
             }
             for brush in brushes {
                 if !self.studio.presets.put(brush.clone()) {
-                    refused.push(format!("no room for {}", brush.name));
+                    refused.push(format!("no room for {}", crate::files::shown(&brush.name)));
                     continue;
                 }
                 if let Err(why) = Presets::write(&brush) {
                     refused.push(why);
                 }
-                taken.push(brush.name);
+                taken.push(crate::files::shown(&brush.name));
             }
         }
         self.status = match (taken.len(), refused.first()) {
@@ -3457,7 +3452,10 @@ mod tests {
         choose(&mut app, "Before");
         assert_eq!(app.studio.own_in_hand, Some(name), "the brush did not take its picture up");
         assert_eq!(app.studio.built_in, None);
-        assert_eq!(*app.studio.alpha, super::super::brush_pictures::decode(&bytes).unwrap());
+        assert_eq!(
+            *app.studio.alpha,
+            super::super::brush_pictures::decode("p.png", &bytes).unwrap()
+        );
 
         // The second file's name finds the one picture, in hand under the
         // name it is listed under.
@@ -3942,17 +3940,23 @@ mod tests {
         set(&mut app, StudioMessage::BrushImported(Some(Vec::new())));
         assert_eq!(app.status, "no brush imported");
 
-        // A file is read by its name and its text, and one too big to be
-        // a brush is refused before it is read.
-        let directory = std::env::temp_dir().join(format!("hani-import-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("scratch directory");
-        let good = directory.join("mine.brush");
-        std::fs::write(&good, "Mine = brush:Clay\n").expect("writing");
-        assert_eq!(read_brush_file(&good), Ok(("mine.brush".into(), "Mine = brush:Clay\n".into())));
-        let big = directory.join("big.brush");
-        std::fs::write(&big, vec![b'x'; MOST_BRUSH_FILE as usize + 1]).expect("writing");
-        assert!(read_brush_file(&big).is_err_and(|why| why.contains("not a brush file")));
-        assert!(read_brush_file(&directory.join("nowhere.brush")).is_err());
-        std::fs::remove_dir_all(&directory).ok();
+        // A picked file is taken by its name and its text, by its bytes
+        // and never a path, so that a browser, whose files have none, reads
+        // it; one too big to be a brush is refused as the picker refuses
+        // it, and one that is not text is refused under its name.
+        let mine = crate::files::Picked {
+            name: "mine.brush".into(),
+            bytes: b"Mine = brush:Clay\n".to_vec(),
+        };
+        assert_eq!(brush_text(Ok(mine)), Ok(("mine.brush".into(), "Mine = brush:Clay\n".into())));
+        let big =
+            crate::files::within("big.brush", MOST_BRUSH_FILE + 1, MOST_BRUSH_FILE, "a brush file");
+        assert_eq!(
+            brush_text(Err(big.unwrap_err())),
+            Err("big.brush is 262,145 bytes, over the 262,144 bytes a brush file may be".into())
+        );
+        let binary =
+            crate::files::Picked { name: "odd.brush".into(), bytes: vec![0xff, 0xfe, 0x00] };
+        assert_eq!(brush_text(Ok(binary)), Err("odd.brush: it is not text".into()));
     }
 }
