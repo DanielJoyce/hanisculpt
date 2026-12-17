@@ -214,10 +214,7 @@ pub struct TooManyLayers(pub usize);
 
 /// Whether a varnish's brick holds a metal's code anywhere it has paint.
 fn holds_a_metal_code(brick: &PaintBrick) -> bool {
-    (0..BRICK_VOXELS).any(|voxel| {
-        let [code, _, _, coverage] = brick.rgba_at(voxel);
-        coverage != 0 && Finish::from_code(code).is_some_and(Finish::is_metal)
-    })
+    (0..BRICK_VOXELS).any(|voxel| Finish::held(brick.rgba_at(voxel)).is_some_and(Finish::is_metal))
 }
 
 /// A byte of an amount, 0..=1.
@@ -272,10 +269,7 @@ fn coat_of(finish: FinishAmounts) -> [Rgba; 2] {
     let rough = finish.coat_roughness;
     let clear = [Finish::Gloss, Finish::Satin, Finish::Matte];
     let roughness = |finish: Finish| finish.roughness_and_metal().0;
-    let varnish = |finish: Finish, amount: f32| match byte(amount) {
-        0 => BARE,
-        coverage => [finish.code(), 0, 0, coverage],
-    };
+    let varnish = |finish: Finish, amount: f32| finish.coat(byte(amount));
     if rough <= roughness(Finish::Gloss) {
         return [varnish(Finish::Gloss, coat), BARE];
     }

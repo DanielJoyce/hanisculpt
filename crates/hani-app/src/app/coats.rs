@@ -61,8 +61,8 @@ impl CoatsState {
 
 impl Hani {
     /// What is on the brush, for a stroke in `direction`: on a Varnish
-    /// layer, the finish chosen, as its code, and not the colour in hand.
-    /// See `hani_core::paint::layers`.
+    /// layer, the finish chosen, and not the colour in hand. See
+    /// `hani_core::paint::layers`.
     pub(super) fn pigment(
         &self,
         direction: hani_core::BrushDirection,
@@ -76,8 +76,8 @@ impl Hani {
         if !varnish {
             return pigment;
         }
-        let code = self.painting.coats.varnish.code();
-        hani_core::paint::stroke::Pigment { colour: [code, 0, 0], opacity: 1.0, ..pigment }
+        let lays = hani_core::paint::stroke::Lays::Finish(self.painting.coats.varnish);
+        hani_core::paint::stroke::Pigment { lays, opacity: 1.0, ..pigment }
     }
 
     pub(super) fn coats_changed(&mut self, message: CoatsMessage) {
@@ -459,9 +459,11 @@ mod tests {
         update(&mut app, Message::Painting(paint));
         assert_eq!(names(&app), ["Paint", "Varnish: Gloss"]);
         let pigment = app.pigment(hani_core::BrushDirection::Add);
-        assert_eq!(pigment.colour, [Finish::Gloss.code(), 0, 0]);
+        use hani_core::paint::stroke::Lays;
+        assert_eq!(pigment.lays, Lays::Finish(Finish::Gloss));
         update(&mut app, Message::Layers(crate::message::LayersMessage::Chosen(0)));
-        assert_eq!(app.pigment(hani_core::BrushDirection::Add).colour, app.painting.colour);
+        let colour = Lays::Colour(app.painting.colour);
+        assert_eq!(app.pigment(hani_core::BrushDirection::Add).lays, colour);
         update(&mut app, Message::Undo);
         assert_eq!(names(&app), ["Paint"]);
     }
