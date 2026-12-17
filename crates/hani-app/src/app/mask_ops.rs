@@ -173,7 +173,7 @@ impl Hani {
             // Never "0%": a mask that exists but rounds to nothing still blocks
             // a cut and still weakens a stroke, and a card reading zero is a
             // card saying "ignore me".
-            headline: format!("MASK — {name}, {}%", percent.max(1)),
+            headline: format!("MASK: {name}, {}%", percent.max(1)),
             off_screen: MaskCard::hidden_count_line(off_screen),
             elsewhere: MaskCard::elsewhere_count_line(elsewhere),
         });
@@ -1259,7 +1259,7 @@ mod mask_tool_tests {
         // it is cached on both.
         update(&mut app, Message::PrimitiveAdded(hani_core::PrimitiveKind::Cube));
         let card = app.mask_card.as_ref().expect("the hidden masked body stopped being named");
-        assert_eq!(card.headline, "MASK — 1 masked, elsewhere");
+        assert_eq!(card.headline, "MASK: 1 masked, elsewhere");
         assert_eq!(card.off_screen, "+1 masked, hidden", "the hidden body stopped being counted");
 
         app.mask_card.as_mut().expect("a card").headline = "SENTINEL".to_string();
@@ -1279,7 +1279,7 @@ mod mask_tool_tests {
         // active body unmasked and nothing anywhere saying protection existed.
         update(&mut app, Message::BodyVisibilityToggled(first));
         let card = app.mask_card.as_ref().expect("two masked bodies on screen showed no card");
-        assert_eq!(card.headline, "MASK — 2 masked, elsewhere");
+        assert_eq!(card.headline, "MASK: 2 masked, elsewhere");
         assert!(card.off_screen.is_empty(), "nothing is hidden now: {}", card.off_screen);
         assert!(
             !card.names_the_active_body(),
@@ -2180,7 +2180,7 @@ mod mask_verb_tests {
         );
 
         let card = app.mask_card.as_ref().expect("a fully masked body on screen showed no card");
-        assert_eq!(card.headline, "MASK — 1 masked, elsewhere");
+        assert_eq!(card.headline, "MASK: 1 masked, elsewhere");
         assert!(card.off_screen.is_empty(), "nothing is hidden: {}", card.off_screen);
         assert!(
             !card.names_the_active_body(),

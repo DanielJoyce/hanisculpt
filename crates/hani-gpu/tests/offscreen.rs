@@ -70,14 +70,15 @@ struct Harness {
 }
 
 impl Harness {
-    /// Returns `None` when the machine has no usable adapter, so the test can
-    /// skip instead of failing for a reason that is not about this code.
-    fn new() -> Option<Self> {
-        Self::in_format(TARGET_FORMAT)
+    /// Returns `None` when the machine has no usable adapter, so that the
+    /// test called `what` returns, or fails where an adapter is required
+    /// (`hani_gpu::testing::no_adapter`).
+    fn new(what: &str) -> Option<Self> {
+        Self::in_format(TARGET_FORMAT, what)
     }
 
-    fn in_format(format: wgpu::TextureFormat) -> Option<Self> {
-        let gpu = hani_gpu::testing::device()?;
+    fn in_format(format: wgpu::TextureFormat, what: &str) -> Option<Self> {
+        let gpu = hani_gpu::testing::device_or_skip(what)?;
         eprintln!("offscreen test adapter: {:?}", gpu.adapter());
         let (device, queue) = (gpu.device().clone(), gpu.queue().clone());
 
@@ -472,8 +473,7 @@ fn paint(volume: &mut Volume, half: bool) {
 /// mistake in the attribute buffer -- none of which the core tests can see.
 #[test]
 fn a_painted_body_is_drawn_in_its_paint_where_it_is_painted_and_nowhere_else() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the paint render test");
+    let Some(harness) = Harness::new("paint render") else {
         return;
     };
 
@@ -562,8 +562,7 @@ fn a_painted_body_is_drawn_in_its_paint_where_it_is_painted_and_nowhere_else() {
 
 #[test]
 fn the_sculpt_loop_renders_and_responds_to_a_stroke() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the offscreen render test");
+    let Some(harness) = Harness::new("offscreen render") else {
         return;
     };
 
@@ -687,8 +686,7 @@ fn an_empty_volume_draws_nothing() {
     // The counterpart to the test above: if a blank frame is the failure signal,
     // then an empty volume must actually produce one, or the coverage check
     // proves nothing.
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the offscreen render test");
+    let Some(harness) = Harness::new("offscreen render") else {
         return;
     };
 
@@ -713,8 +711,7 @@ fn every_brush_leaves_a_visible_mark() {
     // identical to what was there would pass every unit test in the engine.
     //
     // Run with HANI_DUMP_FRAMES set to look at the results.
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the offscreen render test");
+    let Some(harness) = Harness::new("offscreen render") else {
         return;
     };
 
@@ -809,8 +806,7 @@ fn a_leaned_stroke_looks_different_from_an_upright_one() {
     // Tilt steering is checked numerically in the engine and the application,
     // but brush behaviour in this project has twice looked wrong on screen
     // while every number passed, so it gets a picture too.
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the offscreen render test");
+    let Some(harness) = Harness::new("offscreen render") else {
         return;
     };
 
@@ -874,8 +870,7 @@ fn a_leaned_stroke_looks_different_from_an_upright_one() {
 /// then convert the PPMs and look at them.
 #[test]
 fn every_pattern_leaves_a_visible_and_distinct_mark() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the pattern render test");
+    let Some(harness) = Harness::new("pattern render") else {
         return;
     };
 
@@ -967,8 +962,7 @@ fn every_pattern_leaves_a_visible_and_distinct_mark() {
 ///   * a translucent surface tints the model rather than erasing it.
 #[test]
 fn overlay_geometry_draws_in_front_and_is_hidden_behind() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the overlay render test");
+    let Some(harness) = Harness::new("overlay render") else {
         return;
     };
 
@@ -1109,8 +1103,7 @@ fn overlay_geometry_draws_in_front_and_is_hidden_behind() {
 fn an_imported_mesh_renders() {
     use hani_core::voxelise::{VoxeliseOptions, voxelise};
 
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the offscreen render test");
+    let Some(harness) = Harness::new("offscreen render") else {
         return;
     };
 
@@ -1200,8 +1193,7 @@ fn an_imported_mesh_renders() {
 /// own) and 13 leaves it only 275.
 #[test]
 fn two_bodies_sharing_bricks_each_render_whole() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the two body render test");
+    let Some(harness) = Harness::new("two body render") else {
         return;
     };
 
@@ -1314,8 +1306,7 @@ fn two_bodies_sharing_bricks_each_render_whole() {
 /// than as a clean removal.
 #[test]
 fn hiding_a_body_removes_exactly_that_body_from_the_picture() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the hidden body render test");
+    let Some(harness) = Harness::new("hidden body render") else {
         return;
     };
 
@@ -1401,8 +1392,7 @@ fn hiding_a_body_removes_exactly_that_body_from_the_picture() {
 fn a_body_far_into_the_pool_draws_exactly_as_one_at_its_start() {
     const FIRST: NodeId = NodeId(1);
     const SECOND: NodeId = NodeId(2);
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the pool offset render test");
+    let Some(harness) = Harness::new("pool offset render") else {
         return;
     };
     let distance = MODEL_RADIUS * 3.0;
@@ -1481,8 +1471,7 @@ fn protect(volume: &mut Volume, half: bool) {
 /// claim the hue was chosen to make.
 #[test]
 fn a_masked_body_is_tinted_beyond_anything_the_unmasked_one_can_be() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the mask tint render test");
+    let Some(harness) = Harness::new("mask tint render") else {
         return;
     };
 
@@ -1588,8 +1577,7 @@ fn a_masked_body_is_tinted_beyond_anything_the_unmasked_one_can_be() {
 /// lives beside the card, in `hani-app`.
 #[test]
 fn switching_the_tint_off_draws_a_masked_body_exactly_as_an_unmasked_one() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the mask tint toggle test");
+    let Some(harness) = Harness::new("mask tint toggle") else {
         return;
     };
 
@@ -1637,8 +1625,7 @@ fn switching_the_tint_off_draws_a_masked_body_exactly_as_an_unmasked_one() {
 /// by ones.
 #[test]
 fn the_tint_is_continuous_across_a_brick_seam() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the mask seam render test");
+    let Some(harness) = Harness::new("mask seam render") else {
         return;
     };
 
@@ -1702,8 +1689,7 @@ fn the_tint_is_continuous_across_a_brick_seam() {
 /// the brick count the pool is sized for.
 #[test]
 fn flipping_the_polarity_changes_the_picture_and_dirties_no_brick() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the mask polarity render test");
+    let Some(harness) = Harness::new("mask polarity render") else {
         return;
     };
 
@@ -1777,8 +1763,7 @@ fn flipping_the_polarity_changes_the_picture_and_dirties_no_brick() {
 /// -- and the unmasked body has to come out tinted there.
 #[test]
 fn two_bodies_that_disagree_about_polarity_are_each_drawn_with_their_own() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the split polarity render test");
+    let Some(harness) = Harness::new("split polarity render") else {
         return;
     };
 
@@ -1919,8 +1904,7 @@ fn a_body_renders_into_its_own_cell_and_leaves_the_others_alone() {
     const SECOND: NodeId = NodeId(2);
 
     for format in THUMBNAIL_FORMATS {
-        let Some(harness) = Harness::in_format(format) else {
-            eprintln!("no usable wgpu adapter, skipping the thumbnail render test");
+        let Some(harness) = Harness::in_format(format, "thumbnail render") else {
             return;
         };
 
@@ -2013,8 +1997,7 @@ fn a_request_for_a_body_the_pool_does_not_hold_clears_the_cell_rather_than_keepi
     const REAL: NodeId = NodeId(1);
     const GHOST: NodeId = NodeId(99);
 
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the thumbnail clearing test");
+    let Some(harness) = Harness::new("thumbnail clearing") else {
         return;
     };
 
@@ -2071,8 +2054,7 @@ fn a_cell_blits_into_a_row_unflipped_and_with_the_srgb_round_trip_cancelling() {
     const BODY: NodeId = NodeId(1);
 
     for format in THUMBNAIL_FORMATS {
-        let Some(harness) = Harness::in_format(format) else {
-            eprintln!("no usable wgpu adapter, skipping the thumbnail blit test");
+        let Some(harness) = Harness::in_format(format, "thumbnail blit") else {
             return;
         };
 
@@ -2231,8 +2213,7 @@ fn read_back(harness: &Harness, texture: &wgpu::Texture) -> Vec<u8> {
 /// would pass just as well if the depth clear did nothing.
 #[test]
 fn a_gizmo_inside_the_model_is_drawn_over_it_where_an_overlay_would_be_buried() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the gizmo render test");
+    let Some(harness) = Harness::new("gizmo render") else {
         return;
     };
 
@@ -2304,8 +2285,7 @@ fn a_gizmo_inside_the_model_is_drawn_over_it_where_an_overlay_would_be_buried() 
 /// front on the CPU every time the camera moved.
 #[test]
 fn the_gizmo_pass_occludes_its_own_far_side() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the gizmo occlusion test");
+    let Some(harness) = Harness::new("gizmo occlusion") else {
         return;
     };
 
@@ -2422,8 +2402,7 @@ fn slotted_cube() -> Volume {
 /// numeric test, and draw the creases bright.
 #[test]
 fn creases_are_drawn_darker_and_edges_lighter_and_flats_are_left_alone() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the cavity shading test");
+    let Some(harness) = Harness::new("cavity shading") else {
         return;
     };
 
@@ -2578,8 +2557,7 @@ fn on_the_ball(view_projection: glam::Mat4, x: u32, y: u32) -> Option<Vec3> {
 /// pixel shows can be worked out without the renderer.
 #[test]
 fn overhangs_are_tinted_where_the_rule_says_and_nowhere_else() {
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the overhang test");
+    let Some(mut harness) = Harness::new("overhang") else {
         return;
     };
     use hani_core::overhang;
@@ -2699,8 +2677,7 @@ fn overhangs_are_tinted_where_the_rule_says_and_nowhere_else() {
 /// paint view off it is not drawn.
 #[test]
 fn a_bodys_paint_is_drawn_over_what_is_under_it_by_its_coverage() {
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the paint coverage test");
+    let Some(mut harness) = Harness::new("paint coverage") else {
         return;
     };
     use hani_core::paint::{linear, srgb};
@@ -2861,8 +2838,7 @@ fn a_gloss_varnish_is_drawn_with_a_highlight() {
     use hani_core::paint::Finish;
     use hani_core::paint::layers::Blend;
 
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the varnish render test");
+    let Some(harness) = Harness::new("varnish render") else {
         return;
     };
     let distance = MODEL_RADIUS * 3.0;
@@ -2912,8 +2888,7 @@ fn a_gloss_varnish_is_drawn_with_a_highlight() {
 fn a_metal_layer_is_drawn_with_far_more_contrast_than_paint() {
     use hani_core::paint::layers::{Blend, LayerMeta};
 
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the metal render test");
+    let Some(harness) = Harness::new("metal render") else {
         return;
     };
     let distance = MODEL_RADIUS * 3.0;
@@ -2973,8 +2948,7 @@ fn a_metal_layer_is_drawn_with_far_more_contrast_than_paint() {
 /// shows through.
 #[test]
 fn the_ring_cuts_see_through_view_screens_all_but_the_piece() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the see-through test");
+    let Some(harness) = Harness::new("see-through") else {
         return;
     };
     let distance = MODEL_RADIUS * 3.0;
@@ -3042,8 +3016,7 @@ fn the_ring_cuts_see_through_view_screens_all_but_the_piece() {
 /// is, and taking the offset away puts it back exactly.
 #[test]
 fn a_spread_body_is_drawn_moved_by_its_offset() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the spread test");
+    let Some(harness) = Harness::new("spread") else {
         return;
     };
     let distance = MODEL_RADIUS * 3.0;
@@ -3100,8 +3073,7 @@ fn a_spread_body_is_drawn_moved_by_its_offset() {
 /// and back exactly where it was with no map. See `spread.rs`.
 #[test]
 fn a_moving_body_is_drawn_through_its_map() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the moving body test");
+    let Some(harness) = Harness::new("moving body") else {
         return;
     };
     let distance = MODEL_RADIUS * 3.0;
@@ -3147,8 +3119,7 @@ fn a_moving_body_is_drawn_through_its_map() {
 /// exploded. See `spread.rs`.
 #[test]
 fn a_dragged_part_is_read_for_overhangs_where_it_is_dragged() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the dragged overhang test");
+    let Some(harness) = Harness::new("dragged overhang") else {
         return;
     };
     use hani_core::overhang;
@@ -3200,8 +3171,7 @@ fn a_dragged_part_is_read_for_overhangs_where_it_is_dragged() {
 /// its plane stands in front of the model. See `reference.rs`.
 #[test]
 fn a_reference_picture_is_drawn_behind_the_model_wherever_its_plane_stands() {
-    let Some(harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the reference picture test");
+    let Some(harness) = Harness::new("reference picture") else {
         return;
     };
     let distance = MODEL_RADIUS * 3.0;
@@ -3452,8 +3422,7 @@ fn pixel_luma(frame: &[u8], x: u32, y: u32) -> f32 {
 /// a pixel at a time.
 #[test]
 fn the_default_rig_draws_todays_picture() {
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the default lighting test");
+    let Some(mut harness) = Harness::new("default lighting") else {
         return;
     };
     let camera = looking(turned(0.0), Vec3::ZERO, MODEL_RADIUS * 3.0);
@@ -3534,8 +3503,7 @@ fn the_default_rig_draws_todays_picture() {
 /// lights.
 #[test]
 fn flat_colour_is_untouched_to_the_byte() {
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the flat colour test");
+    let Some(mut harness) = Harness::new("flat colour") else {
         return;
     };
     let camera = looking(turned(0.0), Vec3::ZERO, MODEL_RADIUS * 3.0);
@@ -3571,8 +3539,7 @@ fn flat_colour_is_untouched_to_the_byte() {
 #[test]
 fn the_rust_model_is_the_shaders() {
     use hani_gpu::lights::{Light, Material, Rig, shade};
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the twin test");
+    let Some(mut harness) = Harness::new("twin") else {
         return;
     };
     let toward = turned(20.0);
@@ -3632,8 +3599,7 @@ fn the_rust_model_is_the_shaders() {
 #[test]
 fn a_gloss_highlight_is_tighter_and_brighter_than_a_matte_one() {
     use hani_core::paint::Finish;
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the varnish highlight test");
+    let Some(mut harness) = Harness::new("varnish highlight") else {
         return;
     };
     let camera = looking(turned(0.0), Vec3::ZERO, MODEL_RADIUS * 3.0);
@@ -3683,8 +3649,7 @@ fn a_varnish_over_a_bare_material_is_drawn_as_the_twin_and_keeps_a_metal() {
     use hani_core::paint::Finish;
     use hani_core::paint::finish::FinishAmounts;
     use hani_gpu::lights::{Material, Rig, shade};
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the bare varnish test");
+    let Some(mut harness) = Harness::new("bare varnish") else {
         return;
     };
     let toward = turned(20.0);
@@ -3753,8 +3718,7 @@ fn paint_feathered_onto_a_metal_is_drawn_as_the_twin_and_lies_between() {
     use hani_core::paint::Finish;
     use hani_core::paint::finish::FinishAmounts;
     use hani_gpu::lights::{Material, Rig, Surface, painted_shade};
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the feathered paint test");
+    let Some(mut harness) = Harness::new("feathered paint") else {
         return;
     };
     let toward = turned(20.0);
@@ -3819,8 +3783,7 @@ fn paint_feathered_onto_a_metal_is_drawn_as_the_twin_and_lies_between() {
 fn a_varnish_lays_no_haze_over_paint() {
     use hani_core::paint::Finish;
     use hani_core::paint::layers::LayerMeta;
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the clear varnish test");
+    let Some(mut harness) = Harness::new("clear varnish") else {
         return;
     };
     let camera = looking(turned(0.0), Vec3::ZERO, MODEL_RADIUS * 3.0);
@@ -3901,8 +3864,7 @@ fn a_varnish_lays_no_haze_over_paint() {
 #[test]
 fn a_fixed_light_stays_on_the_model_and_a_camera_light_on_the_screen() {
     use hani_gpu::lights::{Light, Material, Rig};
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the fixed light test");
+    let Some(mut harness) = Harness::new("fixed light") else {
         return;
     };
     let lit_middle = |harness: &mut Harness, with_camera: bool, degrees: f32| {
@@ -3959,8 +3921,7 @@ fn a_fixed_light_stays_on_the_model_and_a_camera_light_on_the_screen() {
 fn chrome_shows_the_horizon_and_a_metallic_does_not() {
     use hani_core::paint::Finish;
     use hani_gpu::lights::{Material, Rig};
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the chrome test");
+    let Some(mut harness) = Harness::new("chrome") else {
         return;
     };
     let toward = turned(0.0);
@@ -4029,8 +3990,7 @@ fn chrome_shows_the_horizon_and_a_metallic_does_not() {
 fn a_metallics_sparkle_does_not_swim() {
     use hani_core::paint::Finish;
     use hani_gpu::lights::{Light, Material, Rig};
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the sparkle test");
+    let Some(mut harness) = Harness::new("sparkle") else {
         return;
     };
     let toward = Vec3::new(0.2, 0.3, 1.0);
@@ -4108,8 +4068,7 @@ fn a_metallics_sparkle_does_not_swim() {
 #[test]
 fn each_material_differs_and_pewter_reflects() {
     use hani_gpu::lights::{Material, Rig};
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the materials test");
+    let Some(mut harness) = Harness::new("materials") else {
         return;
     };
     let toward = turned(0.0);
@@ -4174,7 +4133,7 @@ fn each_material_differs_and_pewter_reflects() {
 fn the_contact_sheet_of_the_lights() {
     use hani_core::paint::Finish;
     use hani_gpu::lights::{Light, Material, RESIN_TAN, RESIN_WHITE, Rig};
-    let Some(mut harness) = Harness::new() else {
+    let Some(mut harness) = Harness::new("lights contact sheet") else {
         return;
     };
     let red = [170, 40, 35];
@@ -4260,7 +4219,7 @@ fn the_contact_sheet_of_the_lights() {
 #[ignore = "an instrument, run by hand"]
 fn what_the_lights_cost() {
     use hani_core::paint::Finish;
-    let Some(harness) = Harness::new() else {
+    let Some(harness) = Harness::new("lights cost") else {
         return;
     };
     let (width, height) = (1920u32, 1080u32);
@@ -4493,8 +4452,7 @@ fn finish_cameras() -> [(&'static str, (glam::Mat4, glam::Mat4)); 2] {
 #[test]
 fn a_feathered_finish_is_a_ramp_and_not_a_staircase() {
     use hani_gpu::lights::{Light, Material, Rig};
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the feathered finish test");
+    let Some(mut harness) = Harness::new("feathered finish") else {
         return;
     };
     // A ground as light, seen in chrome at the horizon, as the sky just
@@ -4560,8 +4518,7 @@ fn a_feathered_finish_is_a_ramp_and_not_a_staircase() {
 /// wandered either side of the ramp by up to half a voxel.
 #[test]
 fn a_soft_edge_is_drawn_where_it_was_laid() {
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the soft edge test");
+    let Some(mut harness) = Harness::new("soft edge") else {
         return;
     };
     let [_, (_, close)] = finish_cameras();
@@ -4649,8 +4606,7 @@ fn the_rust_finish_is_the_shaders() {
     use hani_core::paint::Finish;
     use hani_core::paint::layers::{Blend, LayerMeta};
     use hani_gpu::lights::{Light, Material, Rig, Surface, shade};
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the finish twin test");
+    let Some(mut harness) = Harness::new("finish twin") else {
         return;
     };
     let toward = turned(20.0);
@@ -4736,7 +4692,7 @@ fn the_rust_finish_is_the_shaders() {
 #[ignore = "pictures to look at, run by hand with HANI_DUMP_FRAMES set"]
 fn pictures_of_finishes_feathering() {
     use hani_core::paint::layers::Blend;
-    let Some(mut harness) = Harness::new() else {
+    let Some(mut harness) = Harness::new("finishes feathering pictures") else {
         return;
     };
     let blue = [40, 90, 150];
@@ -4826,8 +4782,7 @@ fn flake_edges(frame: &[u8], view_projection: glam::Mat4, eye: Vec3) -> f32 {
 #[test]
 fn a_larger_flake_is_a_coarser_sparkle() {
     use hani_core::paint::Finish;
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the sparkle size test");
+    let Some(mut harness) = Harness::new("sparkle size") else {
         return;
     };
     let (block, [(_, close, eye), ..]) = sparkle_scene();
@@ -4859,7 +4814,7 @@ fn a_larger_flake_is_a_coarser_sparkle() {
 #[ignore = "pictures to look at, run by hand with HANI_DUMP_FRAMES set"]
 fn pictures_of_sparkle_sizes() {
     use hani_core::paint::Finish;
-    let Some(mut harness) = Harness::new() else {
+    let Some(mut harness) = Harness::new("sparkle sizes pictures") else {
         return;
     };
     let (block, cameras) = sparkle_scene();
@@ -4957,8 +4912,7 @@ fn differing(a: &[u8], b: &[u8], points: &[(u32, u32, Vec3)]) -> f32 {
 fn a_metallics_flakes_show_under_the_sky() {
     use hani_core::paint::Finish;
     use hani_gpu::lights::Material;
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the flakes under the sky test");
+    let Some(mut harness) = Harness::new("flakes under the sky") else {
         return;
     };
     let (_, [(_, close, eye), ..]) = sparkle_scene();
@@ -5060,8 +5014,7 @@ fn kept_on_moving(
 fn a_metallics_flakes_under_the_sky_do_not_shimmer() {
     use hani_core::paint::Finish;
     use hani_gpu::lights::{FLAKE_SIZE_RANGE, Material};
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the shimmer under the sky test");
+    let Some(mut harness) = Harness::new("shimmer under the sky") else {
         return;
     };
     let sky = hani_gpu::LightBlock::new(&hani_gpu::rigs::sky(), Material::Clay);
@@ -5104,8 +5057,7 @@ fn the_rust_model_is_the_shaders_on_a_metallics_flakes() {
     use hani_core::paint::Finish;
     use hani_core::paint::finish::FinishAmounts;
     use hani_gpu::lights::{FLAKE_SIZE, Material, Surface, shade};
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, skipping the flakes twin test");
+    let Some(mut harness) = Harness::new("flakes twin") else {
         return;
     };
     let (_, [(_, close, eye), ..]) = sparkle_scene();
@@ -5274,7 +5226,7 @@ fn decal_ball(
 fn pictures_of_decal_slots() {
     use glam::Vec2;
     use hani_core::paint::decal::{BuiltInPicture, Picture};
-    let Some(mut harness) = Harness::new() else {
+    let Some(mut harness) = Harness::new("decal slots pictures") else {
         return;
     };
     let toward = turned(0.0).normalize();
@@ -5379,8 +5331,7 @@ fn a_hani_file_to_look_at() {
     let Some(path) = std::env::var_os("HANI_LOOK_AT") else {
         return;
     };
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, nothing drawn");
+    let Some(mut harness) = Harness::new("file to look at") else {
         return;
     };
     let bytes = std::fs::read(&path).expect("the file to look at");
@@ -5410,8 +5361,7 @@ fn a_hani_file_to_look_at() {
 #[ignore = "a picture to look at, run by hand with HANI_DUMP_FRAMES set"]
 fn a_long_smooth_stroke_to_look_at() {
     use hani_gpu::lights::Material;
-    let Some(mut harness) = Harness::new() else {
-        eprintln!("no usable wgpu adapter, nothing drawn");
+    let Some(mut harness) = Harness::new("long smooth stroke picture") else {
         return;
     };
     let far = looking(Vec3::new(0.0, 1.0, 0.35), Vec3::ZERO, MODEL_RADIUS * 3.0);

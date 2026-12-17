@@ -29,15 +29,6 @@
 //! file another window puts in the folder is never touched. Two names that
 //! come to one file name, `a/b` and `a_b`, or `Inks` and `inks` on macOS
 //! and Windows, are two files, the second with a number after it.
-//!
-//! A rack kept before the index knew varnishes holds an index varnish as
-//! the paint, primer or wash the index filed it as, white or grey. A paint
-//! with a brand came from the index as it was, since the designer keeps a
-//! paint it saves with no brand: so one whose brand, name and colour are a
-//! varnish of the index now is read as that varnish. The file is not
-//! written on reading; it is written as a varnish the next time that rack
-//! is changed. A paint of the user's own named a varnish stays the paint it
-//! was made as.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -117,40 +108,6 @@ impl RackPaint {
             format!("{}, {} ({kind})", self.name, self.brand.replace('_', " "))
         }
     }
-
-    /// This paint as the index has it now, where the rack kept it before
-    /// the index knew varnishes: a paint with a brand whose brand, name and
-    /// colour are a varnish of the index, kept as another kind, is that
-    /// varnish. See the module's notes.
-    fn refiled(self) -> Self {
-        if self.brand.is_empty() || self.kind == Kind::Varnish {
-            return self;
-        }
-        let finishes: Vec<Finish> = paint_index::index()
-            .iter()
-            .filter(|paint| {
-                paint.kind == Kind::Varnish
-                    && paint.brand == self.brand
-                    && paint.name == self.name
-                    && paint.rgb == self.rgb
-            })
-            .map(paint_index::IndexPaint::finish)
-            .collect();
-        let Some(first) = finishes.first().copied() else {
-            return self;
-        };
-        // Two varnishes of the index alike in brand, name and colour and
-        // not in finish (Revell's Email Color Clear, gloss and matt), which
-        // a rack line cannot tell apart: a varnish all the same, of the
-        // finish its name gives (satin, for "Clear"), and not the first
-        // found. The help page says to choose its finish in the paint card.
-        let finish = if finishes.iter().all(|finish| *finish == first) {
-            first
-        } else {
-            paint_index::varnish_finish(&self.name)
-        };
-        Self { kind: Kind::Varnish, finish, chrome: false, ..self }
-    }
 }
 
 /// A set of paints with a name.
@@ -228,7 +185,7 @@ impl Rack {
                         chrome: chrome && kind == Kind::Metallic,
                         finish: if kind == Kind::Varnish { finish } else { Finish::Matte },
                     };
-                    rack.paints.push(paint.refiled());
+                    rack.paints.push(paint);
                 }
                 _ => {}
             }

@@ -157,11 +157,10 @@ whole stack before it. A drag of the opacity, or a name typed, is one
 entry however many messages it is, by a revision count the history
 keeps.
 
-**The file.** A section of its own, `BRKLAYR1`, after the paint's
+**The file.** A section of its own, `HANILAYR`, after the paint's
 (`paint/layer_file.rs`), written only where a body has more than one
-plain layer. The paint section before it holds each body's paint as it
-is seen, so a reader from before layers opens a layered file looking as
-it did, as one layer. An older file opens as one layer, "Paint".
+plain layer. A body whose paint is one plain layer is in the paint
+section, `HANIPAIN`, and opens as one layer, "Paint".
 
 **What reads which.** The renderer, the exports (PLY colours, the
 texture bake, the 3MF filament choice) and Pick from model read what is

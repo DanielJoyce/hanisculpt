@@ -9,6 +9,13 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+# There are no fenced blocks in this crate's doc comments, so rustdoc finds
+# no tests here and each `cargo test` paid a pass for nothing, as hani-core
+# and hani-gpu did (issues 427 and 483). A Rust example written into a doc
+# comment would not be run.
+[lib]
+doctest = false
+
 # On Linux only; elsewhere the crate is empty. `libc` is already in the graph
 # through winit and wgpu, so this costs no new crate: it replaced `evdev`,
 # which brought `nix` and `bitvec` with four of its own

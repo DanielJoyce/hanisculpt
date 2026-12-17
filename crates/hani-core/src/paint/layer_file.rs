@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The layers of paint in a project file: one optional section after the
-//! paint's own. See [`super::layers`].
+//! The layers of paint in a project file: one optional section,
+//! [`crate::project::Section::Layers`]. See [`super::layers`].
 //!
-//! The paint section ([`super::file`]) holds each body's paint as it is
-//! seen, every layer put together, so that a reader from before layers
-//! opens a layered document looking as it did. This section, after it,
-//! holds the stack itself, and a reader that knows it puts each body's
-//! stack back over what the paint section gave. A document whose every
-//! body is one plain layer writes no section, and gains no bytes.
+//! A body whose paint is one plain layer has its paint in the paint section
+//! ([`super::file`]) and nothing here; a body with a stack has its whole
+//! stack here, every layer's paint with it, and nothing in the paint
+//! section. A document whose every body is one plain layer writes no
+//! section, and gains no bytes.
 //!
 //! # The bytes
 //!
@@ -28,20 +27,12 @@
 //!       bytes holding one field a layer (0 when every layer is empty)
 //! ```
 //!
-//! All little endian. Strict as the paint section is: a refusal costs the
-//! stack, and each body keeps the paint as it was seen, as one layer.
-//!
-//! Chrome (8) came on 2026-11-27, in a bit nothing before it wrote, so a
-//! file from before reads as it always did: no layer of it is chrome. It
-//! is written only beside metal (4), so a copy of HaniSculpt from before
-//! it reads a chrome layer as the metal it is, a metallic paint's, and
-//! loses only the mirror; and a reader of this one reads 8 without 4 as
-//! no metal at all, as that older copy would.
+//! All little endian. Strict as the paint section is: anything this
+//! writer could not have written is refused, and the file with it. Chrome
+//! (8) is a kind of metal and is written only beside metal (4), so a flags
+//! byte with 8 and not 4, or with a bit past 8, is refused.
 
 use super::layers::{Blend, LayerMeta, LayerState, MAX_LAYERS};
-
-/// What marks the section.
-pub(crate) const TAG: &[u8; 8] = b"BRKLAYR1";
 
 const SHOWN: u8 = 1;
 const LOCKED: u8 = 2;
@@ -66,8 +57,13 @@ pub(crate) fn encode(bodies: &[Option<LayerState>]) -> Option<Vec<u8>> {
         out.extend_from_slice(&(state.metas.len() as u32).to_le_bytes());
         for meta in &state.metas {
             out.extend_from_slice(&meta.id.to_le_bytes());
-            let name = meta.name.as_bytes();
-            let name = &name[..name.len().min(u16::MAX as usize)];
+            // Cut on a character, so that what is written is UTF-8 the
+            // reader takes.
+            let mut end = meta.name.len().min(u16::MAX as usize);
+            while !meta.name.is_char_boundary(end) {
+                end -= 1;
+            }
+            let name = &meta.name.as_bytes()[..end];
             out.extend_from_slice(&(name.len() as u16).to_le_bytes());
             out.extend_from_slice(name);
             out.push(meta.blend.code());
@@ -133,6 +129,9 @@ pub(crate) fn decode(bytes: &[u8], bodies: usize) -> Result<Vec<Option<LayerStat
                 return Err(Refused);
             }
             let flags = take(1)?[0];
+            if flags > SHOWN | LOCKED | METAL | CHROME || flags & (METAL | CHROME) == CHROME {
+                return Err(Refused);
+            }
             metas.push(LayerMeta {
                 id,
                 name,
@@ -141,7 +140,7 @@ pub(crate) fn decode(bytes: &[u8], bodies: usize) -> Result<Vec<Option<LayerStat
                 visible: flags & SHOWN != 0,
                 locked: flags & LOCKED != 0,
                 metal: flags & METAL != 0,
-                chrome: flags & METAL != 0 && flags & CHROME != 0,
+                chrome: flags & CHROME != 0,
             });
         }
         let mut ids: Vec<u32> = metas.iter().map(|meta| meta.id).collect();
@@ -220,11 +219,12 @@ mod tests {
         assert!(encode(&[None, None]).is_none(), "plain bodies gained bytes");
     }
 
-    /// A chrome layer reads back as chrome; its flags byte carries metal
-    /// too, which is what a reader from before chrome reads; and a flags
-    /// byte from before chrome (no 8) reads as no chrome, metal or not.
+    /// A chrome layer reads back as chrome, its flags byte carrying metal
+    /// too; a metal layer reads back as metal and not chrome; and a flags
+    /// byte this writer never makes (chrome without metal, a bit past
+    /// chrome) is refused.
     #[test]
-    fn a_chrome_layer_reads_back_and_an_old_one_is_not_chrome() {
+    fn a_chrome_layer_reads_back_and_a_flag_never_written_is_refused() {
         let mut volume = painted_ball();
         volume.add_layer("Mirror", Blend::Normal).expect("room");
         coat(&mut volume, [200, 200, 210, 255]);
@@ -241,15 +241,28 @@ mod tests {
         // the test onto the wrong byte without failing it.
         let flags = SHOWN | METAL | CHROME;
         let at = bytes.iter().rposition(|byte| *byte == flags).expect("the chrome layer's flags");
-        let mut old = bytes.clone();
-        old[at] = SHOWN | METAL;
-        let read = decode(&old, 1).expect("it reads");
+        let mut other = bytes.clone();
+        other[at] = SHOWN | METAL;
+        let read = decode(&other, 1).expect("it reads");
         let read = &read[0].as_ref().expect("a stack").metas[1];
-        assert!(read.metal && !read.chrome, "a metal layer from before chrome read as {read:?}");
-        old[at] = SHOWN | CHROME;
-        let read = decode(&old, 1).expect("it reads");
-        let read = &read[0].as_ref().expect("a stack").metas[1];
-        assert!(!read.metal && !read.chrome, "chrome without metal read as {read:?}");
+        assert!(read.metal && !read.chrome, "a metal layer read as {read:?}");
+        other[at] = SHOWN | CHROME;
+        assert!(decode(&other, 1).is_err(), "chrome without metal was read");
+        other[at] = SHOWN | METAL | 16;
+        assert!(decode(&other, 1).is_err(), "a bit past chrome was read");
+    }
+
+    /// A name longer than its length can say is cut on a character, so
+    /// that the section reads back.
+    #[test]
+    fn a_name_too_long_for_its_length_is_cut_on_a_character() {
+        let mut volume = painted_ball();
+        let long = "é".repeat(40_000);
+        volume.add_layer(long.as_str(), Blend::Normal).expect("room");
+        let bytes = encode(&[Some(volume.layer_state())]).expect("a section");
+        let back = decode(&bytes, 1).expect("it reads");
+        let name = &back[0].as_ref().expect("a stack").metas[1].name;
+        assert!(name.len() <= u16::MAX as usize && name.chars().all(|c| c == 'é'));
     }
 
     /// Anything cut short or out of its bounds is refused, never a panic.
