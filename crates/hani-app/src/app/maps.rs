@@ -142,10 +142,11 @@ fn read(file_name: &str, bytes: &[u8]) -> Result<(MapName, Relief), String> {
     if let Some(why) = library::refused(Kind::Vector, name.as_str()) {
         return Err(why);
     }
-    if bytes.len() as u64 > MOST_MAP_FILE {
-        return Err(format!("{file_name} is too big to be a brush's map: {} bytes", bytes.len()));
-    }
-    let map = read_bytes(bytes).map_err(|why| format!("{file_name}: {why}"))?;
+    crate::files::within(file_name, bytes.len() as u64, MOST_MAP_FILE, MAP.what)
+        .map_err(|refused| refused.to_string())?;
+    let map = read_bytes(bytes).map_err(|why| {
+        crate::files::Refused::Undecoded { name: file_name.to_string(), why }.to_string()
+    })?;
     let shape = Relief::of(&map).map_err(|why| format!("{}: {why}", name.as_str()))?;
     Ok((name, shape))
 }
@@ -241,27 +242,24 @@ pub(super) fn forget_kept() {
     shapes().retain(|made, _| matches!(made, Made::BuiltIn(_)));
 }
 
+/// What a map file is to the picker: refused by its size before it is
+/// read, on the desktop and in a browser.
+const MAP: crate::files::Readable = crate::files::Readable {
+    what: "a brush's map",
+    filter: "OpenEXR",
+    extensions: &[EXTENSION],
+    most: |_| MOST_MAP_FILE,
+};
+
 /// Ask for a map file and take it in. `None` when the dialog is
 /// dismissed.
 pub(super) async fn pick() -> Option<Result<MapName, String>> {
-    let handle = rfd::AsyncFileDialog::new()
-        .set_title("Vector displacement map")
-        .add_filter("OpenEXR", &["exr"])
-        .pick_file()
-        .await?;
-    let file_name = handle.file_name();
-    // On the desktop a file too big to be a map is not read at all.
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Ok(data) = std::fs::metadata(handle.path())
-        && data.len() > MOST_MAP_FILE
-    {
-        return Some(Err(format!(
-            "{file_name} is too big to be a brush's map: {} bytes",
-            data.len()
-        )));
-    }
-    let bytes = handle.read().await;
-    Some(take_in(&file_name, &bytes))
+    let picked = crate::files::pick("Vector displacement map", MAP).await?;
+    Some(
+        picked
+            .map_err(|refused| refused.to_string())
+            .and_then(|crate::files::Picked { name, bytes }| take_in(&name, &bytes)),
+    )
 }
 
 #[cfg(test)]

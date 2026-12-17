@@ -429,24 +429,9 @@ impl Hani {
 
     /// Ask where the picture goes; in a browser it is a download.
     fn save_picture(&mut self) -> Task<Message> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.write_picture(std::path::Path::new("snip.png"));
-            Task::none()
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        Task::perform(
-            async {
-                rfd::AsyncFileDialog::new()
-                    .set_title("Save the picture")
-                    .add_filter("PNG", &["png"])
-                    .set_file_name("snip.png")
-                    .save_file()
-                    .await
-                    .map(|handle| handle.path().to_path_buf())
-            },
-            |path| Message::Snip(SnipMessage::SaveChosen(path)),
-        )
+        let picked =
+            crate::files::pick_save("Save the picture".into(), "PNG", "png", "snip.png".into());
+        Task::perform(picked, |path| Message::Snip(SnipMessage::SaveChosen(path)))
     }
 
     fn write_picture(&mut self, path: &std::path::Path) {

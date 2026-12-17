@@ -201,14 +201,14 @@ fn stem_of(file_name: &str) -> Option<String> {
 /// name it goes by: its file's name without the extension. Why not, under
 /// the file's name ([`crate::files::decoded`]).
 fn picture_of(file_name: &str, bytes: &[u8]) -> Result<(String, Arc<Picture>), String> {
-    let picture = crate::files::decoded(file_name, bytes, decode).map_err(|why| why.to_string())?;
+    let picture = crate::files::decoded(file_name, bytes, rgba).map_err(|why| why.to_string())?;
     let name = stem_of(file_name).unwrap_or_else(|| "picture".to_string());
     Ok((name, Arc::new(picture)))
 }
 
-/// A picture file's bytes as a decal's picture.
-fn decode(bytes: &[u8]) -> Result<Picture, String> {
-    let image = image::load_from_memory(bytes).map_err(|error| error.to_string())?.into_rgba8();
+/// A picture decoded as a decal's picture.
+fn rgba(picture: image::DynamicImage) -> Result<Picture, String> {
+    let image = picture.into_rgba8();
     let (width, height) = (image.width() as usize, image.height() as usize);
     if width == 0 || height == 0 {
         return Err("the picture is empty".to_string());
@@ -250,7 +250,7 @@ fn held_own(directory: &Path, name: String, picture: Arc<Picture>) -> Held {
 /// Ask for a picture, read it, and keep a copy among the user's own, in
 /// `directory`. `None` when the dialog was dismissed.
 async fn take_in(directory: Option<PathBuf>) -> Option<Result<TakenPicture, String>> {
-    let picked = crate::files::pick_picture("Decal picture").await?;
+    let picked = crate::files::pick("Decal picture", crate::files::PICTURE).await?;
     Some(taken_from(picked, directory.as_deref()))
 }
 
@@ -258,7 +258,7 @@ async fn take_in(directory: Option<PathBuf>) -> Option<Result<TakenPicture, Stri
 /// [`keep_picture`]. Nothing is kept where there is no directory, as in a
 /// browser, or where its name has no stem to keep it under.
 pub(super) fn taken_from(
-    picked: Result<crate::files::Picked, crate::files::PictureRefused>,
+    picked: Result<crate::files::Picked, crate::files::Refused>,
     directory: Option<&Path>,
 ) -> Result<TakenPicture, String> {
     // Read once: what is kept is what was read, whatever happens to the

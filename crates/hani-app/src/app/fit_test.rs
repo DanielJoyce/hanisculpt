@@ -12,27 +12,16 @@
 //! and its depth) at the document's own voxel size, because that is the
 //! lattice the real keys will be cut on.
 
-// A picked file has no path in a browser. See `web.rs`.
-#[cfg(target_arch = "wasm32")]
-use crate::web::NoPath;
 use hani_core::part::coupon::{CLEARANCES_MM, coupon};
 use iced::Task;
 
 use super::Hani;
 use crate::message::Message;
 
-/// Ask where the fit test goes.
+/// Ask where the fit test goes. In a browser, a download of this name.
 async fn pick_fit_test_target() -> Option<std::path::PathBuf> {
-    rfd::AsyncFileDialog::new()
-        .set_title("Save a fit test to print")
-        .add_filter("STL", &["stl"])
-        .set_file_name("fit-test.stl")
-        .save_file()
-        .await
-        .map(|handle| {
-            let path = handle.path().to_path_buf();
-            if path.extension().is_some() { path } else { path.with_extension("stl") }
-        })
+    let title = "Save a fit test to print".to_string();
+    crate::files::pick_save(title, "STL", "stl", "fit-test.stl".to_string()).await
 }
 
 impl Hani {
@@ -67,7 +56,8 @@ impl Hani {
             parts.push(("Fit test peg", mesh));
         }
         let write = || -> std::io::Result<()> {
-            let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
+            // A file on the desktop, a download in a browser.
+            let mut file = std::io::BufWriter::new(crate::files::create(path)?);
             hani_core::export::stl::write_all(&parts, &mut file)?;
             std::io::Write::flush(&mut file)
         };

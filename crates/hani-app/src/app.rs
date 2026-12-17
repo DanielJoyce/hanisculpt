@@ -1551,82 +1551,31 @@ pub const PROJECT_EXTENSION: &str = "hani";
 /// `hani_core::project`).
 pub const LEGACY_PROJECT_EXTENSION: &str = "brokkr";
 
-/// Ask for a sculpt to open.
-///
-/// Async, and driven through a `Task`, because the portal dialog is a round trip
-/// to another process: the blocking form would stall the event loop, which is
-/// the same thread that draws.
-///
-/// The dialog opens unparented. iced 0.14 gives no way to hand `rfd` a window
-/// handle -- the one route, `iced::window::run`, hands back a borrowed handle on
-/// the event loop thread and its return type must be `Send`, so it cannot reach
-/// an async task. In practice the portal still centres the dialog on the right
-/// screen; verify that rather than assume it.
+/// Ask for a sculpt to open. In a browser its bytes are held under its
+/// name, which is the path (`files::pick_to_open`).
 async fn pick_project_to_open() -> Option<std::path::PathBuf> {
-    let handle = rfd::AsyncFileDialog::new()
-        .set_title("Open sculpt")
-        .add_filter("HaniSculpt", &[PROJECT_EXTENSION, LEGACY_PROJECT_EXTENSION])
-        .pick_file()
-        .await?;
-    // In a browser the file has no path: its bytes are held under its
-    // name. See `files.rs`.
-    #[cfg(target_arch = "wasm32")]
-    return Some(crate::files::hold(&handle.file_name(), handle.read().await));
-    #[cfg(not(target_arch = "wasm32"))]
-    Some(handle.path().to_path_buf())
+    let extensions = &[PROJECT_EXTENSION, LEGACY_PROJECT_EXTENSION];
+    crate::files::pick_to_open("Open sculpt", "HaniSculpt", extensions).await
 }
 
 // Not in a browser, which keeps a save itself. See `app/shelf.rs`.
 #[cfg(not(target_arch = "wasm32"))]
 async fn pick_project_to_save() -> Option<std::path::PathBuf> {
-    rfd::AsyncFileDialog::new()
-        .set_title("Save sculpt")
-        .add_filter("HaniSculpt", &[PROJECT_EXTENSION])
-        .set_file_name(format!("sculpt.{PROJECT_EXTENSION}"))
-        .save_file()
-        .await
-        .map(|handle| {
-            let path = handle.path().to_path_buf();
-            // A portal can hand back a name with no extension. Adding it keeps
-            // the file recognisable to the open dialog's own filter.
-            if path.extension().is_some() { path } else { path.with_extension(PROJECT_EXTENSION) }
-        })
+    let name = format!("sculpt.{PROJECT_EXTENSION}");
+    crate::files::pick_save("Save sculpt".to_string(), "HaniSculpt", PROJECT_EXTENSION, name).await
 }
 
+/// Ask where an export goes. In a browser the export is a download, and
+/// the browser asks where it goes, or puts it with the others.
 async fn pick_export_target(format: ExportFormat) -> Option<std::path::PathBuf> {
-    let extension = format.extension();
-    // In a browser the export is a download, and the browser asks where it
-    // goes, or puts it with the others. See `files.rs`.
-    #[cfg(target_arch = "wasm32")]
-    return Some(std::path::PathBuf::from(format!("sculpt.{extension}")));
-    #[cfg(not(target_arch = "wasm32"))]
-    rfd::AsyncFileDialog::new()
-        .set_title(format!("Export {}", format.label()))
-        .add_filter(format.label(), &[extension])
-        .set_file_name(format!("sculpt.{extension}"))
-        .save_file()
-        .await
-        .map(|handle| {
-            let path = handle.path().to_path_buf();
-            if path.extension().is_some() { path } else { path.with_extension(extension) }
-        })
+    let (label, extension) = (format.label(), format.extension());
+    let name = format!("sculpt.{extension}");
+    crate::files::pick_save(format!("Export {label}"), label, extension, name).await
 }
 
-/// Ask for a mesh to import.
-///
-/// `pick_file`, so unlike the two save dialogs there is no extension fixup: the
-/// file already exists and its name is not ours to correct.
+/// Ask for a mesh to import, as [`pick_project_to_open`] asks for a sculpt.
 async fn pick_mesh_to_import() -> Option<std::path::PathBuf> {
-    let handle = rfd::AsyncFileDialog::new()
-        .set_title("Import mesh")
-        .add_filter("Mesh", &hani_core::MESH_EXTENSIONS)
-        .pick_file()
-        .await?;
-    // As `pick_project_to_open`.
-    #[cfg(target_arch = "wasm32")]
-    return Some(crate::files::hold(&handle.file_name(), handle.read().await));
-    #[cfg(not(target_arch = "wasm32"))]
-    Some(handle.path().to_path_buf())
+    crate::files::pick_to_open("Import mesh", "Mesh", &hani_core::MESH_EXTENSIONS).await
 }
 
 /// A hold-and-drag gesture adjusting one brush number.

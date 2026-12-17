@@ -734,7 +734,7 @@ impl Hani {
             // The repository, asked for on 2026-11-26. See `links.rs`.
             crate::ui::tip(
                 button(
-                    text("github.com/DanielJoyce/hanisculpt")
+                    text(crate::links::REPOSITORY.trim_start_matches("https://"))
                         .size(theme::TEXT_SIZE_SMALL)
                         .color(theme::ACCENT)
                 )
