@@ -171,7 +171,9 @@ pub enum Refused {
     /// A picture that would take more than [`MOST_DECODED_BYTES`] decoded,
     /// refused before it is decoded.
     TooLargeDecoded { name: String, bytes: u64 },
-    /// The file could not be read.
+    /// The file could not be read. On the desktop: in a browser the bytes
+    /// of a picked file are handed over whole, or the page is gone.
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
     Unread { name: String, why: String },
     /// The file was read, and its bytes are not what its taker can use.
     Undecoded { name: String, why: String },
@@ -377,7 +379,9 @@ pub fn within(name: &str, bytes: u64, most: u64, what: &'static str) -> Result<(
 /// from `source`: refused unread when `size` is over `most`, the most
 /// `what` may be, and refused having read no more than `most` and one byte
 /// when it turns out longer than its size said (a file that grew after it
-/// was asked).
+/// was asked). On the desktop: in a browser the bytes are handed over
+/// whole, and are only measured.
+#[cfg(not(target_arch = "wasm32"))]
 fn read_capped(
     name: &str,
     size: u64,
