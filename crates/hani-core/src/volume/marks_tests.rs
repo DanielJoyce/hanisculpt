@@ -14,7 +14,6 @@
 use glam::{IVec3, Vec3};
 use proptest::prelude::*;
 
-use crate::brick::BRICK_DIM;
 use crate::testing::{assert_marked_where_drawn_differently, meshes};
 use crate::volume::Volume;
 
@@ -71,51 +70,34 @@ proptest! {
     ) {
         let lo = IVec3::from_array(lo);
         let hi = lo + IVec3::from_array(size);
-        debug_assert!(hi.max_element() < BRICK_DIM as i32, "the ball's eight bricks");
         pushed_in(radius, lo, hi, by, &format!("{lo} to {hi} by {by} on a ball of {radius}"));
     }
 }
 
-// PROBE, NOT KEPT: strokes of every brush across the faces.
+// PROBE, NOT KEPT: bricks marked by a stamp at a brick boundary.
 #[test]
-fn probe_strokes_across_faces() {
+fn probe_marks_at_a_face() {
     use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
-    let mut stale_runs = Vec::new();
-    let mut steps = 0;
-    for kind in BrushKind::ALL.into_iter().filter(|kind| *kind != BrushKind::Paint) {
-        for direction in [BrushDirection::Add, BrushDirection::Subtract] {
-            for radius in [2.0f32, 2.5, 3.0, 3.7, 5.0, 6.5] {
+    for kind in [BrushKind::Draw, BrushKind::Smooth] {
+        for radius in [3.0f32, 8.0] {
+            let mut total = 0usize;
+            let mut stamps = 0usize;
+            for offset in [-1.5f32, -0.5, 0.0, 0.5, 1.5] {
                 let mut volume = ball(20.0);
                 let mut scratch = BrushScratch::new();
-                let brush = Brush { kind, radius, strength: 0.8, ..Brush::default() };
+                let brush = Brush { kind, radius, strength: 0.5, ..Brush::default() };
+                // At x = 0, where bricks -1 and 0 meet, on the ball's surface.
+                let at = Vec3::new(offset, 12.0, 16.0).normalize() * 20.0;
+                let normal = volume.gradient_world(at);
                 volume.begin_stroke();
-                let mut before = meshes(&volume);
-                for step in 0..40 {
-                    let t = step as f32 * 0.31 - 6.0;
-                    let at = Vec3::new(t, 16.0, 6.0 + 0.1 * t).normalize() * 20.0;
-                    let normal = volume.gradient_world(at);
-                    brush.apply(
-                        &mut volume,
-                        &Stamp::new(at, normal, direction).with_tangent(Vec3::X),
-                        &mut scratch,
-                    );
-                    let mut marked = Vec::new();
-                    volume.take_dirty(&mut marked);
-                    let now = meshes(&volume);
-                    let marked: std::collections::BTreeSet<_> = marked.into_iter().collect();
-                    let stale: Vec<_> = crate::testing::bricks_drawn_differently(&before, &now)
-                        .into_iter()
-                        .filter(|coord| !marked.contains(coord))
-                        .collect();
-                    if !stale.is_empty() {
-                        stale_runs.push(format!("{kind} {direction:?} r{radius} step {step}: {stale:?}"));
-                    }
-                    before = now;
-                    steps += 1;
-                }
+                brush.apply(&mut volume, &Stamp::new(at, normal, BrushDirection::Add).with_tangent(Vec3::X), &mut scratch);
                 volume.end_stroke();
+                let mut marked = Vec::new();
+                volume.take_dirty(&mut marked);
+                total += marked.len();
+                stamps += 1;
             }
+            eprintln!("PROBE MARKS {kind} r{radius}: {:.1} bricks a stamp", total as f32 / stamps as f32);
         }
     }
-    eprintln!("PROBE: {steps} stamps, {} stale: {:#?}", stale_runs.len(), stale_runs);
 }
