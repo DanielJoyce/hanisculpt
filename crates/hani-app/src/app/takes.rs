@@ -84,6 +84,9 @@ pub(super) enum Kept {
     Preset,
     /// In the project, with the body it belongs to.
     Document,
+    /// In a brush preset, and in the project's view as well, which sets it
+    /// again when the project is opened (`apply_view`).
+    PresetAndDocument,
     /// Not kept: a new window starts from the default.
     Not,
 }

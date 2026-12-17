@@ -1186,7 +1186,7 @@ fn kept_by_trial(probe: &Probe) -> Kept {
         (true, false) => Kept::Preset,
         (false, true) => Kept::Document,
         (false, false) => Kept::Not,
-        (true, true) => panic!("{name}: kept by the preset and by the sculpt both"),
+        (true, true) => Kept::PresetAndDocument,
     }
 }
 
