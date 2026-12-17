@@ -277,7 +277,8 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// What the tips `draw` makes say, in the order made.
+/// What the tips `draw` makes say, in the order made. A tip made and then
+/// dropped is counted, so a view makes a control only where it lays it out.
 #[cfg(test)]
 pub(crate) fn tips_drawn_by<T>(draw: impl FnOnce() -> T) -> Vec<String> {
     DRAWN_TIPS.with(|tips| tips.borrow_mut().clear());
@@ -936,7 +937,8 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// The numbers `draw` makes elements of, in the order made.
+/// The numbers `draw` makes elements of, in the order made. One made and
+/// then dropped is counted, as [`tips_drawn_by`] counts a tip.
 #[cfg(test)]
 pub(crate) fn numbers_drawn_by<T>(draw: impl FnOnce() -> T) -> Vec<Drawn> {
     DRAWN_NUMBERS.with(|drawn| drawn.borrow_mut().clear());

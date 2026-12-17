@@ -663,7 +663,38 @@ fn sought(takes: &Takes) -> Vec<Sought> {
 /// why. A number drawn under a key that is neither the description's nor
 /// here fails [`each_surface_draws_the_numbers_the_description_says`]
 /// until someone says which it is.
-const LEFT_OUT: &[(&str, &str)] = &[];
+const LEFT_OUT: &[(&str, &str)] = &[
+    ("studio.stamp_height", "under Stamp, which is described whole"),
+    ("studio.stamp_along", "One every: under Stamp, which is described whole"),
+    ("amount.gather", "an action of EFFECT, which is described whole"),
+    ("amount.inflate", "an action of EFFECT, which is described whole"),
+    ("amount.level", "an action of EFFECT, which is described whole"),
+    ("amount.pinch", "an action of EFFECT, which is described whole"),
+    ("amount.plane", "an action of EFFECT, which is described whole"),
+    ("amount.smooth", "an action of EFFECT, which is described whole"),
+    ("mask.amount", "one of the mask's controls, described whole"),
+    ("mask.feature", "one of the mask's controls, described whole"),
+    ("mask.thinner", "one of the mask's controls, described whole"),
+    ("mask.tint", "one of the mask's controls, described whole"),
+    ("add.blend", "the insert brush's own, as its models are"),
+    ("add.lift", "the insert brush's own, as its models are"),
+    ("key.clearance", "Part's key, a tool's own and no brush's"),
+    ("key.depth", "Part's key, a tool's own and no brush's"),
+    ("key.radius", "Part's key, a tool's own and no brush's"),
+    ("airbrush.flow", "the airbrush's own touch"),
+    ("decal.soft", "the decal's own touch"),
+    ("paint.fill_like", "the fill's own touch"),
+    ("paints.a_line_is_sharper_than", "a touch's own"),
+    ("paints.bristle", "a touch's own"),
+    ("paints.catches", "a touch's own"),
+    ("paints.covers", "a touch's own"),
+    ("paints.more_on_edges", "a touch's own"),
+    ("paints.reach", "a touch's own"),
+    ("paints.runs_out", "a touch's own"),
+    ("paints.speck", "a touch's own"),
+    ("paints.streaks", "a touch's own"),
+    ("paints.toward_light", "a touch's own"),
+];
 
 /// Every number the bar, the Space card and the dock draw, for every tool,
 /// with no pattern and with one, is one the description says is drawn
@@ -1126,12 +1157,16 @@ fn kept_by_trial(probe: &Probe) -> Kept {
     let path = scratch("what-a-tool-keeps").join(file);
     first.save_project(&path);
 
+    // A test build writes no brush to the machine (`Presets::write`), so
+    // the brushes are carried to the new window as the text of their files.
+    let brushes = first.studio.presets.to_config();
     let mut again = set_up_in(app_over(first.places.clone()), probe.row);
     assert_ne!(
         (probe.read)(&again),
         set,
         "{name}: back in a new window, which the description has no word for"
     );
+    again.studio.presets = super::super::presets::Presets::parse(&brushes);
     let place = again
         .studio
         .presets
