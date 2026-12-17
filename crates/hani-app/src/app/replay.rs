@@ -918,11 +918,19 @@ mod tests {
             ("four times the voxels across, 8 mm brush", super::super::VOXEL_SIZE_MM / 4.0, 8.0, 2),
         ] {
             // Draw, which this has always measured, and Smooth, which
-            // reaches further than its neighbours (`hani_core::brush::reach`).
-            for kind in [hani_core::BrushKind::Draw, hani_core::BrushKind::Smooth] {
+            // reaches further than its neighbours (`hani_core::brush::reach`);
+            // each with Creases off and on, whose shading is meshed with the
+            // rest and reaches a voxel further (`hani_core::mesh::MESH_REACH`).
+            for (kind, creases) in [hani_core::BrushKind::Draw, hani_core::BrushKind::Smooth]
+                .into_iter()
+                .flat_map(|kind| [(kind, false), (kind, true)])
+            {
                 let mut app = app();
                 if voxel != super::super::VOXEL_SIZE_MM {
                     drop(app.update(Message::Resample(voxel)));
+                }
+                if creases != app.show_cavity {
+                    drop(app.update(Message::ShowCavityToggled));
                 }
                 drop(app.update(Message::BrushKindChanged(kind)));
                 drop(app.update(Message::BrushRadiusChanged(radius)));
@@ -931,7 +939,8 @@ mod tests {
                 let stats = app.doc.totals();
                 let frames = app.replay_now(Recording::drag(&ring(240, 120.0), SIZE, per_frame));
                 println!(
-                    "\n== {kind}, {label}: {} dense bricks, voxel {voxel} mm ==\n{}",
+                    "\n== {kind}, {label}, creases {}: {} dense bricks, voxel {voxel} mm ==\n{}",
+                    if creases { "on" } else { "off" },
                     stats.dense_bricks,
                     phases::table(&frames)
                 );

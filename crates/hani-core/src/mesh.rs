@@ -6,13 +6,46 @@ use bytemuck::{Pod, Zeroable};
 use glam::{IVec3, Vec3};
 
 use crate::apron::ApronBuffer;
-use crate::brick::BrickCoord;
+use crate::brick::{APRON_HALO, BRICK_DIM, BrickCoord};
+use crate::signals::CAVITY_STENCIL_REACH;
 
 // Surface nets over one apron, visiting only the cells the surface is in.
 // It was the `fast-surface-nets` crate, which is now what this is tested
 // against. See `mesh/nets.rs`.
 mod nets;
 pub(crate) use nets::{NetsBuffer, surface_nets, surface_nets_within};
+
+/// How far past a changed voxel the mesh drawn for a brick can change, in
+/// voxels: the one home of that distance, which every mark for the remesh
+/// asks ([`bricks_reached`]).
+///
+/// What [`crate::Volume::mesh_brick`] makes (the geometry, the mask, the
+/// paint and the finish) is read from the brick and its apron's halo,
+/// [`APRON_HALO`] past each face. The crease shading
+/// ([`crate::Volume::cavity_at_vertices`]) measures each of the apron's
+/// cells with a stencil that reads [`CAVITY_STENCIL_REACH`] past the cell's
+/// corners, so past the halo by that much again. A wider halo or a wider
+/// stencil widens the marks with it.
+pub const MESH_REACH: usize = APRON_HALO + CAVITY_STENCIL_REACH;
+
+// A brick's drawn mesh changes only for a change in it or in the twenty-six
+// round it. What marks a whole brick and its neighbours, and what asks for
+// every brick that may have a mesh ([`crate::Volume::mark_everything_dirty`],
+// `testing::meshes`), counts on it.
+const _: () = assert!(MESH_REACH <= BRICK_DIM, "a mesh would reach past the bricks round it");
+
+/// The bricks whose drawn mesh a change to the voxels from `min_voxel` to
+/// `max_voxel` (inclusive) can change: every brick within [`MESH_REACH`] of
+/// the box. Every mark for the remesh, of a box or of a whole brick, is
+/// these.
+pub fn bricks_reached(min_voxel: IVec3, max_voxel: IVec3) -> impl Iterator<Item = BrickCoord> {
+    let reach = IVec3::splat(APRON_HALO as i32);
+    let lo = BrickCoord::containing(min_voxel - reach).0;
+    let hi = BrickCoord::containing(max_voxel + reach).0;
+    (lo.z..=hi.z).flat_map(move |z| {
+        (lo.y..=hi.y).flat_map(move |y| (lo.x..=hi.x).map(move |x| BrickCoord::new(x, y, z)))
+    })
+}
 
 /// One mesh vertex.
 ///
@@ -147,7 +180,7 @@ impl Default for MeshScratch {
 ///
 /// The apron covers world voxels `origin - 1` through `origin + BRICK_DIM`,
 /// so a sample at apron local coordinate `l` sits at world voxel
-/// `l + origin - 1`. Surface nets is asked for the full `[0, 33]` range: it
+/// `l + origin - 1` ([`BrickCoord::apron_origin`]). Surface nets is asked for the full `[0, 33]` range: it
 /// emits vertices for every cell in that range but skips faces on the positive
 /// boundary, which is exactly what makes adjacent bricks tile without gaps or
 /// double covered quads.
@@ -167,12 +200,12 @@ pub(crate) fn mesh_apron(
     }
 
     // Apron local coordinate to world voxel, then to world space.
-    let origin = coord.origin().as_vec3() - Vec3::ONE;
+    let origin = coord.apron_origin().as_vec3();
 
     out.vertices.reserve(scratch.positions.len());
     out.cells.reserve(scratch.positions.len());
     // Apron local coordinate of the cell each vertex came from, offset to world.
-    let cell_origin = coord.origin() - IVec3::ONE;
+    let cell_origin = coord.apron_origin();
     for (index, (position, normal)) in
         scratch.positions.iter().zip(scratch.normals.iter()).enumerate()
     {

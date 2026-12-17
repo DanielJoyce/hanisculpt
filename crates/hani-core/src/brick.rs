@@ -14,10 +14,16 @@ pub const BRICK_DIM: usize = 32;
 /// Voxels in a brick.
 pub const BRICK_VOXELS: usize = BRICK_DIM * BRICK_DIM * BRICK_DIM;
 
-/// Edge length of a brick's sample array once the one voxel halo is included.
+/// Voxels a brick's apron reaches past each face of the brick: the halo.
 ///
-/// See [`crate::ApronBuffer`] for why the halo exists.
-pub const APRON_DIM: usize = BRICK_DIM + 2;
+/// What [`crate::Volume::mesh_brick`] makes for a brick is read from its own
+/// voxels and these, and from nothing further. See [`crate::ApronBuffer`]
+/// for why the halo exists, and [`crate::mesh::MESH_REACH`] for how far past
+/// a change the drawn mesh reaches once the crease shading is counted.
+pub const APRON_HALO: usize = 1;
+
+/// Edge length of a brick's sample array once the halo is included.
+pub const APRON_DIM: usize = BRICK_DIM + 2 * APRON_HALO;
 
 /// Samples in an apron buffer.
 pub const APRON_VOXELS: usize = APRON_DIM * APRON_DIM * APRON_DIM;
@@ -81,6 +87,13 @@ impl BrickCoord {
     #[inline]
     pub fn max_voxel(self) -> IVec3 {
         self.origin() + IVec3::splat(BRICK_DIM as i32 - 1)
+    }
+
+    /// World voxel coordinate of this brick's apron sample `(0, 0, 0)`:
+    /// [`APRON_HALO`] below its minimum corner on each axis.
+    #[inline]
+    pub fn apron_origin(self) -> IVec3 {
+        self.origin() - IVec3::splat(APRON_HALO as i32)
     }
 }
 
