@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 use glam::Vec2;
 use hani_core::paint::decal::{BuiltInPicture, Dab, Picture};
+use hani_core::paint::stroke::Lays;
 use hani_core::{Change, Entry, NodeId};
 use iced::widget::{button, column, row, text};
 use iced::{Element, Length, Task};
@@ -59,20 +60,8 @@ struct Gesture {
 }
 
 /// What a stamp of a finish is drawn in while it is dragged: a pale sheen,
-/// and not the finish's code, which as a colour is near black.
+/// for a finish has no colour of its own.
 const FINISH_SHOWN: [u8; 3] = [226, 232, 238];
-
-/// The dab as it is drawn while dragged: a finish's stamp in
-/// [`FINISH_SHOWN`].
-fn shown(dab: Dab, finish: bool) -> Dab {
-    match dab.stamp {
-        Some(pigment) if finish => Dab {
-            stamp: Some(hani_core::paint::stroke::Pigment { colour: FINISH_SHOWN, ..pigment }),
-            ..dab
-        },
-        _ => dab,
-    }
-}
 
 /// How many cells across the preview's grid is.
 const PREVIEW_CELLS: usize = 48;
@@ -424,7 +413,7 @@ impl Hani {
                 soft: self.painting.decal.soft,
                 stamp,
             };
-            let preview = self.decal_preview(&shown(dab, finish));
+            let preview = self.decal_preview(&dab);
             self.painting.decal.gesture = Some(Gesture { pressed: pixel, dab, finish, preview });
             self.refresh_overlay();
             return;
@@ -443,7 +432,7 @@ impl Hani {
             turn: (-pulled.y).atan2(pulled.x),
             ..gesture.dab
         };
-        let preview = self.decal_preview(&shown(dab, gesture.finish));
+        let preview = self.decal_preview(&dab);
         self.painting.decal.gesture = Some(Gesture { dab, preview, ..gesture });
         self.refresh_overlay();
     }
@@ -554,7 +543,10 @@ impl Hani {
                     Vec2::new((i as f32 + 0.5) / cells as f32, (j as f32 + 0.5) / cells as f32);
                 let (colour, amount) = match &slotted {
                     Some((slots, inks)) => dab.shows_slots(slots, inks, middle),
-                    None => dab.shows(picture, middle),
+                    None => match dab.shows(picture, middle) {
+                        (Lays::Colour(colour), amount) => (colour, amount),
+                        (Lays::Finish(_), amount) => (FINISH_SHOWN, amount),
+                    },
                 };
                 if amount < 0.02 {
                     continue;

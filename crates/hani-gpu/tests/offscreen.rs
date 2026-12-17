@@ -16,7 +16,7 @@
 //! PPM for a human to look at.
 
 use glam::{IVec3, Vec3};
-use hani_core::paint::stroke::{Lay, PaintStroke, Pigment};
+use hani_core::paint::stroke::{Lay, Lays, PaintStroke, Pigment};
 use hani_core::{
     BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, INSIDE, MeshScratch,
     NARROW_BAND, OUTSIDE, Pattern, PatternKind, Stamp, Volume,
@@ -49,26 +49,12 @@ const THUMBNAIL_FORMATS: [wgpu::TextureFormat; 2] =
 const MODEL_RADIUS: f32 = 30.0;
 const VOXEL_SIZE: f32 = 0.5;
 
-/// One harness at a time in this process: every test holds it for as long
-/// as its device lives.
-///
-/// **Found on CI, where this binary died with SIGSEGV on most runs from
-/// 2026-11-27**, after twenty-odd tests had passed and always while the
-/// longest ones (every brush, every pattern, the sculpt loop) were still in
-/// flight. It never reproduced on a four-core container with an older Mesa
-/// (lavapipe, 25.2.8 with LLVM 20; the runner had 26.0.8 with LLVM 21) over
-/// six runs at eight threads. What the runner does
-/// differently is run several tests at once on fewer cores, each with its
-/// own Vulkan instance and device on lavapipe, whose devices share LLVM's
-/// compiler state across threads; the crash landed in the stretch where the
-/// most shader compiles and device teardowns overlap. With the lock no two
-/// devices are ever alive at once, and the first CI run with the lock ran
-/// all 36 in 45 s. It costs this binary its parallelism: measured on that
-/// container, 35 to 39 s for the 36 tests against 13 s without the lock,
-/// three runs each.
-static ONE_DEVICE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
+/// One harness at a time in this process: each has its device from
+/// `hani_gpu::testing`, which gives the tests that draw their turns and says
+/// why. This binary took turns first: it died with SIGSEGV on most CI runs
+/// from 2026-11-27, and a lock of its own here ended that.
 struct Harness {
+    /// The test device's own, again, so that a test says `harness.device`.
     device: wgpu::Device,
     queue: wgpu::Queue,
     target: wgpu::Texture,
@@ -77,10 +63,10 @@ struct Harness {
     padded_row_bytes: u32,
     /// The matrix the frames are rendered with, so culling and the shader agree.
     view_projection: glam::Mat4,
-    /// This test's turn on the GPU. Last, so it is let go after the device
-    /// and everything made from it are dropped: fields drop in the order
-    /// they are declared. See [`ONE_DEVICE_AT_A_TIME`].
-    _turn: std::sync::MutexGuard<'static, ()>,
+    /// The device and this test's turn at it. Last, so that the turn is let
+    /// go after the device above and everything made from it are dropped:
+    /// fields drop in the order they are declared.
+    _gpu: hani_gpu::testing::TestDevice,
 }
 
 impl Harness {
@@ -91,17 +77,9 @@ impl Harness {
     }
 
     fn in_format(format: wgpu::TextureFormat) -> Option<Self> {
-        // A test that panicked while holding it poisons it; the next one may
-        // still have its turn.
-        let turn = ONE_DEVICE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-                .ok()?;
-        eprintln!("offscreen test adapter: {:?}", adapter.get_info());
-
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()?;
+        let gpu = hani_gpu::testing::device()?;
+        eprintln!("offscreen test adapter: {:?}", gpu.adapter());
+        let (device, queue) = (gpu.device().clone(), gpu.queue().clone());
 
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("offscreen target"),
@@ -133,7 +111,7 @@ impl Harness {
             readback,
             padded_row_bytes,
             view_projection: view_projection(MODEL_RADIUS * 3.0),
-            _turn: turn,
+            _gpu: gpu,
         })
     }
 
@@ -773,7 +751,7 @@ fn every_brush_leaves_a_visible_mark() {
         // application lays it. See `BrushKind::Paint`.
         let mut coat = PaintStroke::new();
         coat.begin();
-        let red = Lay::loaded(Pigment { colour: [220, 20, 20], ..Pigment::default() });
+        let red = Lay::loaded(Pigment { lays: Lays::Colour([220, 20, 20]), ..Pigment::default() });
         volume.begin_stroke();
         for step in -3..=3 {
             let at = front + Vec3::new(0.0, step as f32 * 3.0, 0.0);
@@ -969,7 +947,7 @@ fn every_pattern_leaves_a_visible_and_distinct_mark() {
 
 /// The overlay pipeline: does it draw, and does it respect depth?
 ///
-/// Depth and blending are the whole difficulty of the overlay — the geometry is
+/// Depth and blending are the whole difficulty of the overlay: the geometry is
 /// circles and quads. Three things have to hold, and all three are invisible to
 /// any test that only checks "some pixels changed":
 ///
@@ -1051,7 +1029,7 @@ fn overlay_geometry_draws_in_front_and_is_hidden_behind() {
     // --- translucent: must tint, not erase -------------------------------
     // In front of the model, and barely opaque. Note a plane at the model's
     // CENTRE would be correctly hidden by the model's front half, which is the
-    // depth test doing its job, not a bug — so translucency has to be measured
+    // depth test doing its job, not a bug, so translucency has to be measured
     // where the surface is genuinely in front.
     let veil = quad(toward_eye * (MODEL_RADIUS + 10.0), MODEL_RADIUS, [0.2, 0.5, 1.0, 0.25]);
     renderer.write_overlay(&harness.device, &harness.queue, &veil, view_projection(distance));
@@ -1768,7 +1746,7 @@ fn flipping_the_polarity_changes_the_picture_and_dirties_no_brick() {
 
 /// **Two bodies that disagree about polarity are each drawn with their own.**
 ///
-/// Increment 24's review finding, in the only place a pixel exists. The mask is
+/// What the review of Mask All found, in the only place a pixel exists. The mask is
 /// per BODY and `Uniforms::mask_inverted` is one word for the whole draw, so
 /// when the application published only the ACTIVE body's, every other body was
 /// drawn through it. The harmless direction of that is an unmasked body coming

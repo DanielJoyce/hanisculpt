@@ -13,19 +13,15 @@
 //!
 //! # Two things deliberately did not come across
 //!
-//! **The remote pane.** SindriCAD's right column is an `<iframe>` of
-//! `tinkeratlas.com/sindricad/welcome`, probed for reachability from Rust first
-//! because a cross-origin frame never reports its own load failures. There is
-//! no webview here to put a frame in, so the second column carries the same
-//! site's articles fetched as DATA instead -- see [`crate::articles`] -- with
-//! the keys beneath, which a first-time user cannot get anywhere else yet:
-//! there is no manual, and a beta is the moment strangers meet them.
+//! **The remote pane.** SindriCAD's right column is a frame of a page on its
+//! own website. This one carries a welcome, a link to the repository, and the
+//! keys, which a first-time user cannot get anywhere else
+//! (`app/panel.rs`); it fetches nothing.
 //!
-//! **The account row.** SindriCAD offers "Sign in with TinkerAtlas" and shows
-//! an avatar. This application has no sign-in at all, and that is a decision
-//! rather than an omission: the bug reporter is anonymous precisely so the
-//! workspace never holds a credential. A welcome screen is not the place to
-//! introduce one.
+//! **The account row.** SindriCAD offers a sign-in and shows an avatar. This
+//! application has no sign-in at all, and that is a decision rather than an
+//! omission: a bug report is an issue the user files on GitHub themselves
+//! (`report.rs`), so the application never holds a credential.
 //!
 //! # The preference
 //!

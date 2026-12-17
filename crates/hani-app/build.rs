@@ -2,13 +2,10 @@
 
 //! Stamp the build with the commit it was built from.
 //!
-//! `build_commit()` reads `HANI_COMMIT`, which nothing set, so every build
-//! reported itself as `unknown`. That was cosmetic while diagnostics were a
-//! string on the clipboard. It stopped being cosmetic when reports started
-//! being uploaded: TinkerAtlas groups repeat reports by a fingerprint taken
-//! over the version and the first line, so with a frozen version every report
-//! of "it went black" from every build for all time collapses into one row —
-//! including the ones filed after the bug was supposedly fixed.
+//! `build_commit()` reads `HANI_COMMIT`, which this sets. Without it every
+//! build names its commit as `unknown`, at the foot of an issue among other
+//! places, and a report filed after a fault was mended cannot be told from
+//! one filed before.
 //!
 //! No dependency: `git` is asked directly, and if it is not there (a source
 //! tarball, a sandboxed builder) the variable is simply not set and

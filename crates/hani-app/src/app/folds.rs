@@ -174,20 +174,6 @@ impl Hani {
     }
 }
 
-impl Hani {
-    /// The whole document has just been put in place of another.
-    pub(super) fn document_replaced(&mut self) {
-        self.documents = self.documents.wrapping_add(1);
-        // A ring proposed, or being dragged, names a body of the document
-        // that went: Split on it was refused with "the ring does not go all
-        // the way round" (the review of pull request 352, T1).
-        self.drop_the_ring();
-        // A sketch up was drawn over the document that went. See
-        // `app/sketching.rs`.
-        self.drop_the_sketch();
-    }
-}
-
 /// Whether a list of whose rows `was` and `is` are the counts grew, the
 /// same list: the first of each pair says which list it is.
 fn grew<T: PartialEq>(was: (T, usize), is: (T, usize)) -> bool {

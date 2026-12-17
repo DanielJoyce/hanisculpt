@@ -35,9 +35,9 @@
 //!
 //! # `fidget` was considered and is not needed
 //!
-//! `docs/BUILD-SPEC.md:80` defers a JIT SDF evaluator for "procedural primitives
-//! and booleans... Revisit at M4, not before", which is precisely this feature,
-//! so someone will reach for it. Three closed-form fields are about fifteen
+//! A JIT SDF evaluator was once deferred to a later milestone for
+//! "procedural primitives and booleans", which is precisely this feature, so
+//! someone will reach for it. Three closed-form fields are about fifteen
 //! lines each and evaluate only inside the bricks the classification could not
 //! decide. A JIT would buy nothing here and cost a compiler.
 
@@ -263,7 +263,7 @@ pub fn build(kind: PrimitiveKind, voxel_size: f32, centre: Vec3, half: f32) -> V
 /// origin, and that is a decision rather than a convenience.** Sized to a third
 /// of the model, a primitive dropped at the origin lands inside the body the
 /// user is looking at and cannot be seen -- so the first press of the feature
-/// that this whole increment exists for would appear to do nothing. Its low
+/// would appear to do nothing. Its low
 /// face sits one whole brick clear of the document's box along +X instead,
 /// which is far enough that the two surfaces cannot share a brick and therefore
 /// cannot share an apron.

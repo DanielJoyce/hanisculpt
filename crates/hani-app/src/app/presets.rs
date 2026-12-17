@@ -2,7 +2,7 @@
 
 //! The brushes: a brush as it is set up, kept under a name.
 //!
-//! `docs/STUDIO-PLAN.md` section 16. A brush is its settings: what it does
+//! A brush is its settings: what it does
 //! to the surface, as amounts of the five things a brush can do
 //! ([`Actions`]); the cross-section of its stroke ([`Profile`]); how big
 //! and how hard, when the brush says; and how it is led (a lazy stroke,
@@ -1429,21 +1429,21 @@ mod tests {
         }
     }
 
-    /// The keys 1 to 6 still pick what upstream's 1 to 6 picked, but for
-    /// 5: Draw, Clay, Smooth, Inflate and Flatten are upstream's, each as
-    /// nothing but itself, and 5 is Pinch, the true one, where upstream's
-    /// stood. See `docs/WORKSPACES.md`.
+    /// The keys 1 to 6 pick Draw, Clay, Smooth, Inflate, Pinch and Flatten.
+    /// Each but Pinch is the classic brush of its name and nothing but
+    /// itself; Pinch at 5 is the true pinch, amounts of its own. See
+    /// `docs/WORKSPACES.md`.
     #[test]
-    fn the_first_six_keys_are_upstreams_but_pinch_is_the_true_one() {
+    fn keys_one_to_six_are_draw_clay_smooth_inflate_pinch_and_flatten() {
         let came = core();
-        let upstream = [
+        let plain = [
             (0, BrushKind::Draw),
             (1, BrushKind::Clay),
             (2, BrushKind::Smooth),
             (3, BrushKind::Inflate),
             (5, BrushKind::Flatten),
         ];
-        for (index, kind) in upstream {
+        for (index, kind) in plain {
             assert_eq!(came[index].kind, kind, "key {} is not {kind:?}", index + 1);
             assert!(came[index].custom.is_none(), "key {} is not plain {kind:?}", index + 1);
         }
@@ -1498,9 +1498,10 @@ mod tests {
                 );
             }
         }
-        // Upstream's are among them, each as nothing but itself, but for
-        // upstream's Pinch, which came off the palette on 2026-11-26: the
-        // brush called Pinch now is the true pinch (see `core`).
+        // The classic brushes are among them, each as nothing but itself,
+        // but for the classic Pinch, which came off the palette on
+        // 2026-11-26: the brush called Pinch now is the true pinch (see
+        // `core`).
         for kind in BrushKind::ALL {
             let Some(_) = Actions::of(kind) else {
                 continue;

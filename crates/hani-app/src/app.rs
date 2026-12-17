@@ -687,12 +687,12 @@ pub struct Hani {
     /// parameter, which is what makes it structurally impossible to persist:
     /// `project::write` takes a `&Document` and a `&ProjectState`, so there is
     /// no expression that hands it solo. Do not move this onto `Document` or
-    /// `View` to tidy a call site — the guarantee is the type signature, not
+    /// `View` to tidy a call site: the guarantee is the type signature, not
     /// the discipline, and `View` is restored by a reopen.
     ///
     /// It is also why leaving solo restores the hand-set eyes bit for bit:
     /// nothing was ever written, so there is nothing to restore. Every shipped
-    /// version of the save-a-vector design loses that set — Photoshop's
+    /// version of the save-a-vector design loses that set: Photoshop's
     /// alt-click eye remembers it only "if you haven't changed anything else",
     /// and Plasticity's own manual says Unisolate makes everything visible
     /// instead.
@@ -1013,8 +1013,8 @@ pub struct Hani {
     /// preference
     ///
     /// A live picture is a full-body render riding ON TOP of an ordinary frame,
-    /// 200 ms after every button release. The plan budgets it at 8 ms and makes
-    /// the increment conditional on measuring it: `thumbnail_row` in
+    /// 200 ms after every button release. It was budgeted at 8 ms, on condition
+    /// that it be measured: `thumbnail_row` in
     /// `hani-gpu/benches/render.rs` times one and extrapolates to the 45,567
     /// bricks the mesh pool is sized for. **That bench has never been run**, so
     /// there is no number, and shipping an unmeasured per-stroke cost switched
@@ -1078,7 +1078,7 @@ pub struct Hani {
     touch: paints::TouchState,
     /// Whether paint is drawn flat, with no light on it. View state.
     flat_paint: bool,
-    /// The studio brushes: an operator upstream has no brush for, a lazy
+    /// The studio brushes: amounts no classic brush has, a lazy
     /// stroke, size from pressure. See `app/studio.rs`.
     studio: studio::StudioState,
     /// The measurement being taken or last taken. See `app/measure.rs`.
@@ -1633,7 +1633,7 @@ pub(crate) struct MaskCard {
     /// `format!` and `refresh_mask_card` runs on the frame tick. Keeping them
     /// here is what lets the rebuild be skipped rather than merely be short.
     ///
-    /// **Both counts, and that is increment 24's review finding.** Only the
+    /// **Both counts, and that is what the review of Mask All found.** Only the
     /// hidden one was kept, so a body that was masked, VISIBLE and not active
     /// was counted nowhere: press Mask all on a cube, click another body, and
     /// the card went away entirely while a fully protected cube sat on screen.
@@ -1810,13 +1810,8 @@ pub enum SizingTarget {
 /// model**, which is strictly worse. ZBrush needs two modifiers for mask and
 /// unmask, so its gesture is simply unavailable here and a mode is the answer.
 ///
-/// # The collision with the gizmo, named rather than left to be discovered
-///
-/// `docs/BUILD-SPEC.md` parks a `Tool` extraction behind "a third
-/// gesture-scoped operation" and awards it to the transform gizmo. This is not
-/// that one: that one is about the press-lock-commit lifecycle Move and the
-/// plane cut share. When the gizmo lands it adds a VARIANT here rather than a
-/// second concept.
+/// The transform gizmo is a variant here, [`Tool::Transform`], and not a
+/// second concept beside this one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     /// The brush in [`Hani::brush`] writes the field. The default.
@@ -2663,8 +2658,8 @@ impl Hani {
     ///
     /// This is [`Document::saved_visibility`], and it is the allocating wrapper
     /// the keystroke paths want: both are gestures rather than frames. The
-    /// resolver fills a buffer the application keeps, which is what increment
-    /// 6's GPU mask needs and what this must not become.
+    /// resolver fills a buffer the application keeps, which is what a reader every
+    /// frame needs and what this must not become.
     fn saved_nodes(&self) -> Vec<bool> {
         let mut shown = Vec::new();
         self.doc.saved_visibility(&mut shown);
@@ -2762,7 +2757,7 @@ impl Hani {
     /// an eye, and that placement is the guarantee.** `dispatch` returns early
     /// from several arms, and the set of messages that can change what is drawn
     /// is not a list anyone can keep correct -- open, reset, import, undo, redo,
-    /// a delete and a solo all belong to it, and increments 9 to 13 add more.
+    /// a delete and a solo all belong to it, and more come.
     /// Recomputing it once, after whatever the message did, cannot go out of
     /// date. It costs a walk of at most `MAX_NODES` rows and no allocation.
     ///
@@ -2812,11 +2807,17 @@ impl Hani {
         // carries and not the wrapper; a release paid now is dispatched
         // after it. A slider let go is what its steps owed, or nothing.
         // See `ui.rs` and `app/flush.rs`.
+        //
+        // And before that, what any other number owes is paid when this is
+        // done by a person: the Up and Down keys and Ctrl and the wheel step a
+        // slider with no release, so a run of them is paid by the next
+        // thing done. Asked of the wrapper, which says whose number it is.
+        let paid = self.pay_what_others_owe(&message);
         let (message, then) = match message {
             Message::FieldSet(key, carried, release) => (*carried, self.field_set(key, release)),
             Message::FieldReleased(key) => match self.owed.remove(key) {
                 Some(owed) => (owed, None),
-                None => return Task::none(),
+                None => return paid,
             },
             message => (message, None),
         };
@@ -2899,8 +2900,8 @@ impl Hani {
         let parting = self.tool == Tool::Part;
         let task = self.dispatch(message);
         let task = match then {
-            Some(released) => Task::batch([left, task, self.dispatch(released)]),
-            None => Task::batch([left, task]),
+            Some(released) => Task::batch([paid, left, task, self.dispatch(released)]),
+            None => Task::batch([paid, left, task]),
         };
         if let Some(rows) = rows {
             self.open_where_rows_were_added(rows);
@@ -3004,7 +3005,6 @@ impl Hani {
                 // The airbrush, held, sprays by the frame. See
                 // `app/airbrush.rs`.
                 self.airbrush_frame();
-                self.settle_an_orphaned_mask_grab();
                 let timed = self.phases.enter(phases::Phase::Save);
                 self.maybe_autosave();
                 self.phases.leave(timed);
@@ -3257,7 +3257,9 @@ impl Hani {
             Message::UpdateInstalled(id, outcome) => {
                 self.installing_update = false;
                 match outcome {
-                    Ok(_) => return iced::window::close(id),
+                    // What changed while the update was put in place is
+                    // paid as the close pays it (`app/flush.rs`).
+                    Ok(_) => return self.flush_settings().chain(iced::window::close(id)),
                     // The install refused, and this is the one that has never
                     // been read: on Windows the swap completes and the relaunch
                     // is what fails, so the user is left looking at the old

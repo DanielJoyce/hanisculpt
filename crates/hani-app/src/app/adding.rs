@@ -3,8 +3,7 @@
 //! Brushes that add: a shape set down on the model, a body lent as a
 //! shape, a cable.
 //!
-//! `docs/STUDIO-PLAN.md` section 18, stages C2 and C3. A brush moves the
-//! surface that is there. These set something down on it
+//! A brush moves the surface that is there. These set something down on it
 //! ([`hani_core::solid`]):
 //!
 //! * **A shape**: a ball, a box, a cylinder, a cone or a ring. Press where
@@ -1194,7 +1193,7 @@ impl Hani {
     }
 
     /// The brushes that add, and the settings of the one in hand.
-    /// Kitbash's library, beyond the palette's brushes that add: a copy
+    /// Transform's library, beyond the palette's brushes that add: a copy
     /// of a body, the maps taken in, and taking one in. See
     /// `app/workspace.rs`. Two blocks that fold (issue 270): A COPY OF A
     /// BODY, while the document has a body, and DISPLACEMENT MAPS.

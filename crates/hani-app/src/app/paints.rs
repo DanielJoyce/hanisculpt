@@ -51,8 +51,8 @@ pub(super) const FILL_LIMIT: usize = 150_000;
 
 /// How the paint brush touches the model, and the stroke in progress.
 ///
-/// One struct on the application and not seven fields, so that upstream's
-/// `Hani` grows by a line. The settings are the brush's: they are not
+/// One struct on the application and not seven fields, since they travel
+/// together. The settings are the brush's: they are not
 /// saved with a document and no document changes when they do.
 #[derive(Debug)]
 pub(super) struct TouchState {
@@ -714,8 +714,7 @@ mod tests {
 
     const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
 
-    /// A short drag across the middle of the model, as the paint brush
-    /// tests upstream make it.
+    /// A short drag across the middle of the model.
     fn stroke(app: &mut Hani) {
         use crate::message::{PointerButton, PointerEvent};
         let centre = iced::Vector::new(SIZE.x / 2.0, SIZE.y / 2.0);

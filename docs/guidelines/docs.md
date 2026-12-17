@@ -9,10 +9,10 @@ paths:
 
 - **No em-dashes,** in prose, comments, documents or commit messages.
 - **A number is measured, and says with what, or is arithmetic, and says so.** "Measured" is not written for something worked out. A speed quotes a before and an after and the machine (`docs/PERFORMANCE.md`).
-- **Say what is not done.** Each stage of `docs/STUDIO-PLAN.md` ends with it, and so does a pull request.
+- **Say what is not done.** Each row of the "Where it stands" table of `docs/STUDIO-PLAN.md` says it, and so does each pull request. The plan holds the state and the decisions, not the story of a finished stage: that is in the pull request and in the history.
 - **The plan and the README are kept current in the same pull request as the code:** the "Where it stands" table of `docs/STUDIO-PLAN.md` first.
 - **A decision is recorded in the maintainer's words, with the date.** A paraphrase of a rule drifts; a quotation does not.
-- **A document that describes code names the file and the function,** so that the next change to that code can find the sentence. When the code changes, the sentence changes in the same pull request. What has drifted already is issue 466.
+- **A document that describes code names the file and the function,** so that the next change to that code can find the sentence. When the code changes, the sentence changes in the same pull request. A document whose subject has gone goes with it (issue 466 cleared what had drifted).
 - **`docs/help/*.md` are the application's Help,** compiled in by `app/help.rs`. They are for the user: what the interface does not say on screen goes here, with a ticket, and a new page is added to the list in `app/help.rs`.
 - **The CHANGELOG is what a user can see.** A change nobody at the screen could notice has no line there.
 - **Each fact has one home.** The state of a stage: `docs/STUDIO-PLAN.md`. Speed: `docs/PERFORMANCE.md`. Dependencies and why each is kept: `docs/DEPENDENCIES.md`. How to launch and drive it: `docs/DRIVING-THE-APP.md`. How agents work: `docs/AGENT-WORKFLOW.md`. What holds in one component: `docs/guidelines/`. Other documents link to it and do not repeat it.

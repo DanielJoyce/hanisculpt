@@ -13,7 +13,7 @@ impl Hani {
     /// The one place a selection changes, so that the three things which follow
     /// one cannot be forgotten: the measured radius the camera and the mirror
     /// planes are sized by, the mirror axes the newly chosen body may not be
-    /// allowed to use, and a status line saying what was chosen — there is no
+    /// allowed to use, and a status line saying what was chosen: there is no
     /// panel to show it yet.
     ///
     /// **It re-measures and must never rescale the brush**: selecting changes
@@ -73,8 +73,8 @@ impl Hani {
     /// Add one primitive as a NEW body, and select it.
     ///
     /// **The whole feature, from the user's chair: press `+`, pick Cube, and a
-    /// cube appears in the list and on screen.** Everything in the eight
-    /// increments before this one exists so that these few lines are the only
+    /// cube appears in the list and on screen.** Everything the outliner
+    /// was built from before this exists so that these few lines are the only
     /// thing that had to be written to get there.
     ///
     /// One [`Change::NodeAdded`], so ctrl+Z removes it and ctrl+shift+Z brings
@@ -215,8 +215,8 @@ impl Hani {
         // sibling below it falls out of the folder.
         let depth = node.depth();
         let Some(source) = node.volume() else {
-            // A folder, once folders exist. Duplicating a subtree is its own
-            // operation and belongs with the increment that can build one.
+            // A folder. Duplicating a subtree is its own operation, and is
+            // not done.
             return;
         };
 
@@ -374,15 +374,14 @@ impl Hani {
     /// # This is deliberately NOT `rebuild_everything`, and the plan asked for
     /// one
     ///
-    /// The plan for this increment says to call it when `PoolStats.overflowed`
-    /// is non-zero afterwards. That was written before increment 6 landed
-    /// `forget_body`, which now does strictly more of what the rebuild was
-    /// wanted for -- it resets the allocators of any buffer pair it empties and
+    /// It was planned to be called when `PoolStats.overflowed` is non-zero
+    /// afterwards. That was written before `forget_body` landed, which now
+    /// does strictly more of what the rebuild was wanted for -- it resets the allocators of any buffer pair it empties and
     /// clears `overflowed` itself -- and it does it without the one thing
     /// `rebuild_everything` also does: **clear solo.** Solo is cleared there
     /// because a whole-document swap renumbers the rows, and a merge is not a
     /// swap. Dropping the user's view mode on a merge would be a regression
-    /// against increment 13 for no gain, so the rebuild is not called and this
+    /// against solo for no gain, so the rebuild is not called and this
     /// paragraph is why.
     pub(super) fn apply_merge(&mut self, source: hani_core::NodeId) {
         let source_name = self.doc.node(source).map_or_else(String::new, |node| node.name.clone());
@@ -958,8 +957,8 @@ impl Hani {
     /// the order that makes undo put the FOLDER back before the bodies, and a
     /// folder the delete leaves empty is dissolved into the same entry.
     ///
-    /// **The three lines after the removal are one unit and increment 6 wrote
-    /// down why.** A removed body's bricks are in nobody's dirty set, so
+    /// **The three lines after the removal are one unit, and this is why.** A
+    /// removed body's bricks are in nobody's dirty set, so
     /// `SharedFrame::forget_body` is what releases its slots -- queued rather
     /// than called, because the pool lives inside the pipeline Iced owns and
     /// releasing slots while that body's meshes still sit in `pending` would
@@ -1008,8 +1007,8 @@ impl Hani {
     /// `ctrl+G`. Photoshop's own chord, and its own behaviour: the group
     /// appears where the row was and the row is inside it, still selected.
     /// Pressed again it nests -- which is how a tree gets deeper than one level
-    /// without a drag, and it is the only way to reach depth seven before
-    /// increment 17 lands.
+    /// without a drag, and it is a way to reach depth seven without
+    /// dragging a row.
     ///
     /// The name is the first `Group n` nothing else is using, counted over the
     /// folders that exist rather than over the ids handed out, so deleting
@@ -1282,7 +1281,7 @@ impl Hani {
     ///
     /// [`Volume::surface_bounds`] scans every dense brick and its own
     /// documentation forbids calling it per frame, so this asks only at a user
-    /// action and only while a mirror is actually enabled — the `is_off` check
+    /// action and only while a mirror is actually enabled: the `is_off` check
     /// is what keeps the common case free. The two call sites are enabling an
     /// axis and choosing a different body, which are the two ways the pairing
     /// of "this axis" with "this body" can change.
@@ -1656,7 +1655,7 @@ mod visibility_tests {
     /// The pass runs in `update` rather than in the arms that change an eye,
     /// precisely because "the arms that change an eye" is a list that goes out
     /// of date silently -- open, reset, import, undo, redo, delete and solo all
-    /// belong to it, and increments 9 to 13 add more. If someone moves the pass
+    /// belong to it, and more come. If someone moves the pass
     /// back into the arms, this test is what fails.
     #[test]
     fn the_renderers_hidden_set_agrees_with_the_document_after_every_message() {
@@ -1822,7 +1821,7 @@ mod visibility_tests {
 
 /// Solo: a MODE, and everything that follows from it being one.
 ///
-/// The whole increment rests on one property -- **solo is never written
+/// Solo rests on one property: **solo is never written
 /// anywhere** -- and the tests here are the two halves of it. Leaving the mode
 /// restores the hand-set eyes bit for bit because none of them was ever
 /// touched, and the file cannot carry a trace of it because `project::write`
@@ -3150,7 +3149,7 @@ mod body_panel_tests {
     }
 
     /// Merging while soloed keeps the mode. **`rebuild_everything` clears solo
-    /// and the plan for this increment asked for it; that call was written
+    /// and the merge was first planned to call it; that call was written
     /// before `forget_body` landed and it would drop a view mode a merge has no
     /// business touching.** Solo is cleared only when the row it names stops
     /// existing, which `forget_a_vanished_solo` already does on the update pass.
@@ -3177,8 +3176,8 @@ mod body_panel_tests {
     /// the mode, because a solo naming a row that no longer exists shows nothing
     /// at all while its only exit has no name to draw. It is
     /// `forget_a_vanished_solo` on the update pass that does it, which is where
-    /// increment 13 put every "the row stopped existing" case by name --
-    /// including this one, before it could be written.
+    /// every "the row stopped existing" case is put by name, this one
+    /// included, before it could be written.
     #[test]
     fn merging_the_soloed_body_away_leaves_solo() {
         let (mut app, upper, _) = two_to_merge();
@@ -4166,7 +4165,7 @@ mod body_panel_tests {
         (folder, cube, sphere)
     }
 
-    /// **The round trip the increment exists for**: a row goes into a folder
+    /// **The round trip folders exist for**: a row goes into a folder
     /// and comes back out again, one gesture and one undo press each way.
     #[test]
     fn a_row_drags_into_a_folder_and_back_out_again() {
@@ -4896,7 +4895,7 @@ mod rename_tests {
         assert_eq!(gone.units(), 0, "a rename of a row that is not there still asked for work");
     }
 
-    /// **The check the whole increment 7 plumbing exists for.** A `1` typed
+    /// **The check the whole of the rename field's key plumbing exists for.** A `1` typed
     /// into a focused rename field selects the letter, not the Draw brush.
     ///
     /// The guarantee lives in `key_event`, which drops captured events, and a

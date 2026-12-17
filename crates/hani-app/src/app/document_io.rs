@@ -23,8 +23,7 @@ impl Hani {
         let mut volume = Volume::new(self.doc.voxel_size());
         volume.seed_sphere(Vec3::ZERO, radius_mm);
         volume.mark_everything_dirty();
-        self.doc = Document::from_volume(volume);
-        self.document_replaced();
+        self.put_document(Document::from_volume(volume));
         // History refers to bricks of the volume that just went away, so keeping
         // it would let undo splice pieces of the discarded model into this one.
         self.history.clear();
@@ -419,8 +418,7 @@ impl Hani {
             }
         };
 
-        self.doc = doc;
-        self.document_replaced();
+        self.put_document(doc);
         // The mask card is keyed on `(body, mask revision)`, and a mask read
         // from a file has the revision the READER left on it -- which counts
         // the bricks it inserted. Two projects whose active body shares an id
@@ -471,8 +469,7 @@ impl Hani {
     /// bricks, so for a centred model it over-reports by up to about 1.7 times
     /// plus padding and the camera sits visibly too far back.
     pub(super) fn adopt_import(&mut self, imported: crate::message::Imported) {
-        self.doc = Document::from_volume(imported.volume);
-        self.document_replaced();
+        self.put_document(Document::from_volume(imported.volume));
         self.camera = self.framed(Vec3::ZERO, MODEL_RADIUS_MM);
         // `framing` leaves the default lattice behind, and the floor is a
         // number of voxels, so it has to be told the real one.
@@ -842,7 +839,7 @@ mod export_tests {
     use super::*;
 
     /// `update` returns a `Task` now. Tests do not run the iced runtime, so
-    /// there is nothing to hand it to and dropping it is correct — but it must
+    /// there is nothing to hand it to and dropping it is correct, but it must
     /// be dropped deliberately rather than by `#[allow]`, or a test that should
     /// have driven a dialog would pass silently.
     fn update(app: &mut Hani, message: Message) {
@@ -1277,8 +1274,7 @@ mod export_tests {
 
     /// The user's own filament slots reach the exported package.
     ///
-    /// **This is the whole of what increment 1 is for.** The `paint_color`
-    /// writer and its `Filaments` shipped complete and unreferenced: nothing
+    /// The `paint_color` writer and its `Filaments` shipped complete and unreferenced: nothing
     /// outside `export/threemf.rs` mentioned either, so every 3MF a user ever
     /// received declared the four built-in colours regardless of what was in
     /// their machine. The assertion is a substring rather than a parsed zip

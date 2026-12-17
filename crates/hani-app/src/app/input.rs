@@ -129,10 +129,12 @@ impl Hani {
     /// code that goes wrong unobserved because nothing in CI can reach it.
     pub(super) fn run_puck_button(&mut self, action: ButtonAction) {
         // A button of the puck is taken on the frame and not as a message,
-        // so it passes the guard every message meets (`update`): what a
-        // row of stamps still owes is laid before an undo sees it. See
-        // `app/rows.rs`.
+        // so it passes the guards every message meets (`update`). It is a
+        // person's deed, so what a number owes is paid first, as a
+        // message's deed pays it (`app/flush.rs`); and what a row of stamps
+        // still owes is laid before an undo sees it (`app/rows.rs`).
         if action != ButtonAction::None {
+            self.pay_what_is_owed_for_a_button();
             self.finish_owed_rows();
         }
         match action {
@@ -272,8 +274,8 @@ impl Hani {
             SpaceMouseSetting::Reset => *config = SpaceMouseConfig::default(),
             SpaceMouseSetting::Save => {}
         }
-        if persist {
-            self.spacemouse.config.save(&self.places);
+        if persist && let Err(why) = self.spacemouse.config.save(&self.places) {
+            self.status = format!("the SpaceMouse settings were not kept: {why}");
         }
     }
 
@@ -336,8 +338,8 @@ impl Hani {
     /// split this function in two.** That was written against a split preview
     /// whose gesture was dragging a plane across the model. The split that
     /// landed is split by loose parts, and its card is a question with two
-    /// buttons and no gesture at all -- so it belongs in both guards, as the
-    /// plan for increment 16 asks, and the function stays one list.
+    /// buttons and no gesture at all, so it belongs in both guards and the
+    /// function stays one list.
     ///
     /// The warning still stands for whatever modeless overlay does eventually
     /// take the pointer: **split this function in two at that point rather than
@@ -367,7 +369,7 @@ impl Hani {
     /// What a key press means, now that nothing in the widget tree wanted it.
     ///
     /// The decode itself is `viewport::shortcut`, which is a pure function of
-    /// the key and its modifiers so that it can be tested without a window —
+    /// the key and its modifiers so that it can be tested without a window,
     /// this is the half that needs the application, and it exists so that
     /// there is exactly one place where a key turns into a change.
     pub(super) fn on_key(

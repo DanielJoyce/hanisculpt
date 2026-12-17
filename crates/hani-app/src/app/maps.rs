@@ -2,8 +2,7 @@
 
 //! Vector displacement maps: read from files, kept, and made shapes.
 //!
-//! `docs/STUDIO-PLAN.md` section 18, stage C10. The core knows what a map
-//! is and how one is set down ([`hani_core::solid::VectorMap`],
+//! The core knows what a map is and how one is set down ([`hani_core::solid::VectorMap`],
 //! `solid/relief.rs`), and nothing about files. This module is the rest:
 //!
 //! * **Reading one.** The files other programs write are OpenEXR, three

@@ -79,7 +79,7 @@
 //! [`BRICK_DIM`] and [`NARROW_BAND`] are compile time constants, and `brick.rs`
 //! calls the first of them "a tuning knob, not a magic number". Changing either
 //! reshapes every brick in memory **without reshaping the file**. A file written
-//! at one setting and read at another is not a load error — it is a plausible
+//! at one setting and read at another is not a load error: it is a plausible
 //! looking sculpt made of misinterpreted numbers. So both are written into the
 //! header and both are checked on load, and a mismatch is refused.
 //!
@@ -158,7 +158,7 @@ const MAX_PAINT_TABLE_BYTES: u32 = 16 * 1024;
 const OLDEST_CONTAINER_VERSION: u16 = 1;
 
 /// Version of how a brick's field values are *encoded*. Kept separate from the
-/// container version, because the two change for different reasons — a new
+/// container version, because the two change for different reasons: a new
 /// header field is not a new encoding, and a new encoding is not a new layout.
 /// SindriCAD's container learned this distinction the hard way.
 ///
@@ -228,8 +228,8 @@ fn lowest_field_version(doc: &Document) -> u16 {
 /// Largest sculpt this will read, as a guard against a corrupt or hostile
 /// header asking for an allocation the machine cannot serve.
 ///
-/// Eight gigabytes is far above any real sculpt — the densest measured model,
-/// eleven million triangles at a 0.055 mm voxel, is about 1 GB resident — and
+/// Eight gigabytes is far above any real sculpt (the densest measured model,
+/// eleven million triangles at a 0.055 mm voxel, is about 1 GB resident) and
 /// far below anything that would take the process down.
 ///
 /// **It is a running DOCUMENT total and not a per-body one.** Checked per body
@@ -393,7 +393,7 @@ const FLAG_COLLAPSED: u16 = 1 << 1;
 ///
 /// Refused rather than ignored, which reserves them at no cost on disk: a build
 /// that later *sets* one of these makes its files unreadable by every shipped
-/// version 3 build, so the refusal is what stops a future increment from
+/// version 3 build, so the refusal is what stops a later change from
 /// spending a bit here by accident. Mask presence, when it arrives, is implied
 /// by a non-empty mask stream and spends none of them.
 const RESERVED_FLAGS: u16 = !(FLAG_VISIBLE | FLAG_COLLAPSED);
@@ -542,8 +542,8 @@ pub struct ProjectState {
 ///
 /// The reader answers with one `Result`, and the error variant is not enough to
 /// say *where* it gave up. [`ProjectError::NonFiniteValue`] is raised for a
-/// `voxel_size` that is not a positive finite number — read at byte 20, in the
-/// header — and again for a distance inside a brick, forty-three bytes and a
+/// `voxel_size` that is not a positive finite number (read at byte 20, in the
+/// header) and again for a distance inside a brick, forty-three bytes and a
 /// whole section later. Anything that wants to distinguish "this file's header
 /// is wrong" from "this file's geometry is corrupt" has to be told, not left to
 /// infer it from the variant.
@@ -586,7 +586,7 @@ pub struct Progress {
     /// was empty, a `collapsed` bit set on a body row, a `depth` the tree fold
     /// clamped, and an `active_index` that named nothing or named a folder. The
     /// camera and key repairs in [`read_view`] are deliberately *not* counted
-    /// here — they happen on every ordinary file that was saved with a NaN
+    /// here: they happen on every ordinary file that was saved with a NaN
     /// camera, so folding them in would give the field a second meaning that
     /// the first caller to use it would have to subtract back out.
     ///
@@ -599,8 +599,8 @@ pub struct Progress {
 /// Why a `.hani` file could not be read.
 ///
 /// Every variant says what was expected as well as what was found, because the
-/// realistic causes — a file from a different build, a partial download, a
-/// truncated write — are indistinguishable from each other without it.
+/// realistic causes (a file from a different build, a partial download, a
+/// truncated write) are indistinguishable from each other without it.
 #[derive(Debug)]
 pub enum ProjectError {
     Io(std::io::Error),
@@ -1482,7 +1482,7 @@ fn read_name(input: &mut impl Read, index: usize, progress: &mut Progress) -> Re
 /// Read a sculpt, recording how far the read got in `progress`.
 ///
 /// `progress` is written as the read proceeds and is left holding whatever was
-/// reached when this returns, error or not — that is the whole point of it, so
+/// reached when this returns, error or not: that is the whole point of it, so
 /// it must not be reset or rolled back on the way out.
 pub(crate) fn read_reporting(
     input: &mut impl Read,
@@ -2804,7 +2804,7 @@ mod tests {
     /// of the header, before a single brick has been looked at; the other is
     /// refused in the last brick of the file. Anything that tries to tell them
     /// apart by matching on the variant gets the same answer for both, which
-    /// is exactly the bug this increment removes from the fuzz control.
+    /// is exactly the bug this test keeps out of the fuzz control.
     #[test]
     fn the_reader_says_how_far_it_got_because_the_error_variant_cannot() {
         let doc = sculpted_doc();
@@ -4568,7 +4568,7 @@ mod tests {
     /// ```
     ///
     /// `#[ignore]` alone was not enough, and the near-miss is worth recording
-    /// because it is exactly the failure this increment exists to prevent.
+    /// because it is exactly the failure this arrangement exists to prevent.
     /// `--ignored` is not a per-test opt-in: it is a *sweep*, and the other
     /// ignored test in this file --- `the_real_projects_on_this_machine_still_open`
     /// --- is one the maintainer is told to run deliberately. So the natural

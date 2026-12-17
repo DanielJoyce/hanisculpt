@@ -231,13 +231,7 @@ impl Hani {
                         .size(theme::LABEL_SIZE)
                         .padding(theme::S2)
                         .width(Length::Fixed(260.0)),
-                    crate::ui::tip(
-                        button(text("Close").size(theme::LABEL_SIZE))
-                            .padding(theme::PAD_BUTTON)
-                            .style(theme::tool_button)
-                            .on_press(Message::Help(HelpMessage::Closed)),
-                        "Back to the sculpt"
-                    ),
+                    crate::ui::close_button(Message::Help(HelpMessage::Closed)),
                 ]
                 .spacing(theme::S3)
                 .align_y(Alignment::Center),

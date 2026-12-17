@@ -3,8 +3,8 @@
 //! Reading sizes off the screen: a scale bar, and the distance between two
 //! points.
 //!
-//! `docs/STUDIO-PLAN.md` section 17. Two small things a model made to be
-//! printed at a size wants, and that the viewport did not have:
+//! Two small things a model made to be printed at a size wants, and that
+//! the viewport did not have:
 //!
 //! * **A scale bar** in the bottom left of the viewport: a bar, and the
 //!   round number of millimetres it stands for, which changes as the view
@@ -39,10 +39,10 @@
 //! `update` and no `mouse_interaction` does not), so a drag that begins on
 //! top of the scale bar still sculpts.
 //!
-//! # A child module, and what `app.rs` holds for it
+//! # What the rest of the application holds for it
 //!
-//! Decision D6, add and do not modify: one field, one message arm, and two
-//! lines in the pointer handler, one that lets a click while measuring
+//! One field and one message arm in `app.rs`, and two lines in the pointer
+//! handler, one that lets a click while measuring
 //! take a point and not start a stroke, and one that moves the loose end
 //! of the line with the pointer.
 

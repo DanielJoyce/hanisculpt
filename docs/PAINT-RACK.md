@@ -36,10 +36,6 @@ design builds on them rather than beside them.
 - **A colour per voxel.** `hani-core/src/paint/field.rs`: four bytes a
   voxel through the narrow band, sRGB red, green and blue and a coverage,
   beside the distance field. It is one layer.
-- **Slot recipes**, as this was written: up to 63 paints painting a
-  one-byte slot field beside the colour. Nothing wrote that field after
-  the slot brush went, and it was taken out on 2026-12-15 (issue 190); a
-  3MF's filaments come from the colour, the nearest filament to it.
 - **Touches.** `hani-core/src/paint/touch.rs`: Loaded, Drybrush (catch,
   streak, bristle, runs out), Sponge (density, speck size, more on edges),
   Wash and Fill. Modes Paint, Glaze, Erase. Coat the body, Pick from
@@ -143,7 +139,8 @@ coverage times its opacity times, for a Wash or a Contrast, how much it
 pools at that voxel, the colour under it is `CLAY * (1 - a) + p`, the
 layer's blend turns its colour and that into a target, and then
 `p = (1 - k) p + k target`, `a = a + k (1 - a)`. How much a voxel is a
-crease is the field's Laplacian there, clamped to -1..=1, and is read
+crease is the rolling ball's reading there (`crease_of` in
+`paint/occlusion.rs`), from -1 a full edge to 1 a full crease, and is read
 only where a shown layer's blend reads the shape. The clay is the
 exports' (150, 140, 130).
 
@@ -215,7 +212,6 @@ a glazed blue layer over it, and the eye taking the blue off again.
 - What the composite costs a frame is not measured: the build machine
   has no graphics card. By arithmetic it is a pass over the 32,768 voxels
   of each dirty brick for each shown layer with paint there.
-- Painting by filament slot is not on layers (open question 8).
 
 ### Glazes, washes and contrasts as films, as built (2026-11-27)
 
@@ -508,9 +504,8 @@ paints, and which of them are on the keys 1 to 8.
 - **The keys 1 to 8** pick the rack's first eight, or whichever the user
   put on them (`app/keys.rs`, extended to Paint).
 
-Planned then: the slot recipes stay for filament printing. As built, a
-3MF gives each body's triangles the filament nearest the colour painted
-on them, and the recipes are gone (issue 190).
+A 3MF gives each body's triangles the filament nearest the colour
+painted on them.
 
 ### Stage 2, as built (2026-11-25)
 
@@ -586,7 +581,6 @@ colour, and a wash's tooltip and the layer turning to Wash.
 - Copying a custom paint to another rack, except by duplicating the rack.
 - A document keeping the paints it used.
 - The keys put on other paints than the rack's first eight.
-- Turning a rack paint into a filament recipe.
 - A user changing a paint's kind in their rack.
 
 ## 4. How each kind of paint lays
@@ -677,8 +671,7 @@ stronger further out. Worked: held still it lays more than a quick pass;
 the far side of a ball takes nothing; the mask is a stencil; overspray
 reaches further. The application by its messages: a press lays paint,
 held it builds, let go it stops, and the hold is one undo; the middle of
-a sweep wider than the spot takes paint; painting by slot has no
-airbrush; a size sets the radius. On the screen: a spot held two and a
+a sweep wider than the spot takes paint; a size sets the radius. On the screen: a spot held two and a
 half seconds, a slow sweep, a quick one, and the size row.
 
 **Not done in this stage.** The rail of tools (Brush, Airbrush, Sponge,
@@ -1642,8 +1635,7 @@ coated over the whole body in one click.
   be brushed, or coated over the whole body in one click.
 - **Drawn.** The viewport's shading takes a roughness from the finish (a
   wide, dim highlight for matte, a tight bright one for gloss) and a
-  metalness for metallic. `Finish` is already saved on a slot recipe and
-  "not drawn yet"; this is where it is drawn.
+  metalness for metallic. This is where a finish is drawn.
 - **Exported.** The GLB and OBJ exports carry a roughness and metalness
   map beside the colour (the bake of stage S5 has the colour; this adds
   the rest), so a render elsewhere shows the varnish.
@@ -1799,9 +1791,8 @@ catches broad forms a small one does not; the sponge is that ball, and
 *Into recesses* is how far its foam gives. The distances the ball needs,
 further off the surface than the field holds them, come from a lattice
 of nearest surface points (`paint/far_field.rs`), not from the form
-pyramid, which was measured and does not answer the question. Section 15
-of `STUDIO-PLAN.md` has the design, the measurements and the pictures;
-`PERFORMANCE.md` the costs.
+pyramid, which was measured and does not answer the question.
+`PERFORMANCE.md` has the costs.
 
 ### After use: the paint designer, and a picture of each paint (2026-11-25)
 
@@ -2147,7 +2138,7 @@ varnished, lit by the viewport's model in Rust: a gloss shows its tight
 highlights and the sky, a matte none. Slate because a clear coat over
 white, the varnish's index colour, cannot be seen at all. In the card a
 varnish has *Finish* (Matte, Satin, Gloss) in place of the colour's hex,
-channels, filaments and mixer; a paint made a varnish there takes the
+channels and mixer; a paint made a varnish there takes the
 finish its name says. The *Kind* list, in the card and in the index search,
 says on hover what the chosen kind does to the engine (the layer it goes
 on, the touch it is taken up with), and the help page *Paints* has every

@@ -18,7 +18,7 @@
 //! button down, a sketch whose tool is no longer in hand (another tool, the
 //! other way of Part, another workspace) is dropped after the message that
 //! put it down (`Hani::sketch_follows_the_tool`), and so is one over a
-//! document that went (`Hani::document_replaced`). Undo leaves it up: it is
+//! document that went (`Hani::replace_document`). Undo leaves it up: it is
 //! drawn on the glass and not on the model.
 //!
 //! # On the glass

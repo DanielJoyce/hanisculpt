@@ -34,11 +34,12 @@ and the band follows, and stage 4 drags points of the band itself.
 
 ## What is wrong with the line
 
-The cut tool reads a drag as a line, a curve or a lasso on the screen and
-carries it along the view as a prism (`app/cut.rs`). A line is a plane
+The cut tool takes a sketch drawn on the screen, a line, a polyline, a
+curve or a freehand line, and carries it along the view
+(`app/cutting.rs`). A straight line is a plane
 through the whole model, so a line across an arm hanging beside a torso
 crosses the torso too. Parting, which keeps both sides and keys them, takes
-only that one straight line (`part_along` in `app.rs`). Nothing in either
+only that one straight line (`part_along` in `app/mask_ops.rs`). Nothing in either
 says "this piece and not its neighbour".
 
 ## The gesture

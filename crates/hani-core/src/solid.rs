@@ -2,7 +2,7 @@
 
 //! Solids: shapes that are added to a body, or taken out of one.
 //!
-//! `docs/STUDIO-PLAN.md` section 18. A brush moves the surface that is
+//! A brush moves the surface that is
 //! there. An INSERT sets a whole shape down on it: a ball, a box, a copy
 //! of another body, a cable between two points. In a sculptor of meshes
 //! that is a second mesh welded on. Here a body is a field of distances,

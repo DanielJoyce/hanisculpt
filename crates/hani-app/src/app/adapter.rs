@@ -19,6 +19,10 @@
 /// The adapter a request like iced's is given: its name and the backend it
 /// is driven through, or why there is none.
 pub(super) async fn asked() -> String {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the application's one instance of its own, for the About card; the rule is for tests"
+    )]
     let instance = wgpu::util::new_instance_with_webgpu_detection(&wgpu::InstanceDescriptor {
         backends: wgpu::Backends::from_env().unwrap_or(wgpu::Backends::all()),
         ..Default::default()
@@ -71,6 +75,9 @@ mod tests {
     /// that there is none. Printed, so a run with `--nocapture` says which.
     #[test]
     fn the_adapter_is_asked_for_and_answers() {
+        // The question makes an instance and asks it for an adapter, so it
+        // waits its turn among the tests that draw (`hani_gpu::testing`).
+        let _turn = hani_gpu::testing::turn();
         let answer = pollster::block_on(asked());
         eprintln!("graphics adapter: {answer}");
         assert!(!answer.is_empty() && !answer.contains('\n'), "{answer:?}");

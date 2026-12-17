@@ -2,7 +2,7 @@
 
 //! The brushes, where a user can reach them.
 //!
-//! `docs/STUDIO-PLAN.md` section 16: a brush is its settings.
+//! A brush is its settings.
 //! `hani_core::brush::compound` is the one brush all of them are, and
 //! this is the panel it is set up from:
 //!
@@ -24,18 +24,13 @@
 //!   where it goes, drag to size it and to turn it. A rivet, a scale, a
 //!   rune, or any picture, read as heights.
 //!
-//! A child module of `app` and a file of its own for the reason `paints.rs`
-//! is one: `docs/STUDIO-PLAN.md` decision D6, add and do not modify. What
-//! `app.rs` holds for this is one field, one message arm, and a few changed
-//! lines in the stroke and where a brush or a falloff curve is chosen.
-//!
 //! # A brush goes by a classic brush
 //!
-//! Upstream's brushes are an enum with a digit key each, a remembered
+//! The classic brushes are an enum with a digit key each, a remembered
 //! strength each and a button each on the tool strip, and a great deal of
 //! `app.rs` asks that enum its questions: which strength is in hand,
-//! whether the invert key does anything. So the brush in hand is still one
-//! of upstream's ([`hani_core::Brush`], with its size, its strength, its
+//! whether the invert key does anything. So the brush in hand is still a
+//! classic one ([`hani_core::Brush`], with its size, its strength, its
 //! falloff and its pattern), and what is kept here is only what it does
 //! that the classic brush of its kind does not: amounts of its own, a
 //! profile no falloff curve has. A brush with amounts of its own goes by
@@ -44,7 +39,7 @@
 //! Choosing a classic brush, by its key or its button, puts all of that
 //! away: it is that brush on the palette. Holding shift still smooths.
 //!
-//! # A classic brush still runs upstream's kernel
+//! # A classic brush still runs its own kernel
 //!
 //! The generic brush does what a classic brush does to the bit
 //! (`one_action_is_the_classic_brush_of_that_name`), and costs up to a
@@ -53,8 +48,8 @@
 //! `what_a_generic_stamp_costs_beside_a_classic_one` (`docs/PERFORMANCE.md`,
 //! "The generic brush beside the classic one"). So a brush in hand that IS
 //! a classic brush, with
-//! one of upstream's curves and no plateau, is stamped by upstream's own
-//! code, called and not copied, as it was before there was a palette.
+//! one of the four falloff curves and no plateau, is stamped by the classic
+//! kernel, called and not copied, as it was before there was a palette.
 //! Anything else is the generic brush.
 
 use std::sync::Arc;
@@ -1115,12 +1110,12 @@ impl Hani {
         }
     }
 
-    /// The cross-section of the stroke: upstream's four falloff curves and
+    /// The cross-section of the stroke: the four falloff curves and
     /// the ball's, the live one lit, and how much of the middle is flat.
     ///
-    /// In place of upstream's own row of four while a brush on the field
-    /// is in hand. The four are still upstream's setting, changed by
-    /// upstream's message.
+    /// In place of the classic brush's row of four while a brush on the
+    /// field is in hand. The four are still the classic brush's setting,
+    /// changed by its own message.
     pub(super) fn profile_row(&self) -> Element<'_, Message> {
         let live = self.studio.profile(self.brush.falloff).shape;
         column![

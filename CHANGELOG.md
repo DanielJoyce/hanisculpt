@@ -36,6 +36,34 @@ other is, where before it was written over it. A long file name, or one with
 a line break in it, is shown shortened and clean on the status line, and a
 long path keeps its file's name whole and shortens its folders.
 
+### Fixed: Undo on a new sculpt could bring back the last one's mask, and the mask Amount compounded
+
+Starting a new sculpt, opening one (from a file, the recent list, the autosave
+or the browser's shelf) or importing a mesh while a mask Amount, Soft join or
+Radial copies change was still in progress now ends that change on the sculpt
+being left; before, Undo on the new sculpt could lay the old one's mask on it.
+Dragging the mask Amount in the side bar is one step of undo again and filters
+by what the slider reads; before, it made a step every frame, and each step
+filtered what the last had left. The Up and Down keys or Ctrl and the wheel on
+the mask Amount, a Soft join or Radial copies make one step of undo, when
+something else is done, a button of the SpaceMouse included: its Undo takes
+back the change in hand, as Ctrl+Z does. A SpaceMouse setting that cannot be saved says so on the status
+line. The Close of Help, About, the shortcuts and the browser's shelf says
+"Back to where you were".
+
+### Fixed: the soft edge of a varnish made a third finish
+
+A stroke of gloss varnish feathered over matte left a band of satin along
+its edge, and over a metal's finish read from a file, a band of metallic:
+the finish was mixed as if it were a colour. Each point of a Varnish layer
+now holds one of the finishes laid there: a touch over another finish takes
+a point only where it lays more than is left of the one under. So a light
+spray of one finish over a whole coat of another now changes nothing,
+however long it is held, where on a slow frame it could make the third;
+a finish that builds up under the airbrush is issue 509. A fill of a varnish ran
+over every other finish as if it were alike; it now stops at a finish that
+is not its own, however faint, short of the most *Runs over paint within*.
+
 ### Fixed: undoing a Move left the mask where the Move had carried it
 
 Undo after a Move under a mask now puts the mask back with the shape, and
@@ -56,9 +84,13 @@ kept for the next start, and a mask Amount, a Soft join or Radial copies typed
 in is one step of undo. Closing the window, or restarting for an update, now
 first keeps the lights changed in the last half second, the side bar's width
 while its edge is still being dragged, and a slider still held. A value changed
-by the arrow keys or by Ctrl and the wheel over a number is kept at the close,
-or when that slider is next dragged and let go, and not at once; before, it was
-not kept at all. Opening or leaving the workbench, closing the window from it
+by the Up and Down keys or by Ctrl and the wheel over a number is kept as soon as
+you do something else, and at the close; before, it was not kept at all. A
+key such as Shift or Caps Lock alone, an accent key, the SpaceMouse moving,
+the pen hovering, the pointer over the turn picture or a download arriving is
+not something done,
+and does not split a slider's drag in two.
+Opening or leaving the workbench, closing the window from it
 included, first ends a mask Amount, Soft join or Radial copies change still in
 progress on the side being left, so it is never a step of undo on the other.
 

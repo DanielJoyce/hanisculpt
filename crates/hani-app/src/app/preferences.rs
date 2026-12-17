@@ -161,10 +161,7 @@ impl Hani {
                 row![
                     text("Preferences").size(theme::TITLE_SIZE).color(theme::TEXT),
                     space().width(Length::Fill),
-                    crate::ui::tip(
-                        crate::ui::button_secondary("Close", Some(Message::PreferencesClosed)),
-                        "Back to where you were"
-                    ),
+                    crate::ui::close_button(Message::PreferencesClosed),
                 ]
                 .align_y(Alignment::Center),
                 scrollable(body).height(Length::Shrink),
