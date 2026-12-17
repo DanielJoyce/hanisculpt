@@ -58,7 +58,7 @@ use crate::brush::{Brush, Flip, Stamp, Symmetry};
 use crate::mask::free;
 use crate::paint::field::{PaintVisit, Rgba, bricks_between};
 
-use crate::paint::touch::{Drybrush, Frame, Sponge, TouchScratch, ball_for, raised, shut};
+use crate::paint::catch::{Drybrush, Frame, Sponge, TouchScratch, ball_for, raised, shut};
 use crate::paint::{Finish, linear, srgb};
 use crate::pattern::Prepared;
 use crate::surface;
@@ -122,7 +122,7 @@ pub struct Lay {
     pub pigment: Pigment,
     pub catch: Catch,
     /// Fixed for a stroke, different between strokes: which speckle, which
-    /// bristles. See [`crate::paint::touch`] for why it is not per stamp.
+    /// bristles. See [`crate::paint::catch`] for why it is not per stamp.
     pub seed: u32,
     /// Where the stroke began, in world space. Bristle lines are counted
     /// from here.
@@ -430,7 +430,7 @@ impl Sweep {
 /// sweep. A stamp set down by itself deposits nothing beyond that (its
 /// sweep has no length), so a full touch times this is what it leaves,
 /// before the pigment's opacity. The catch preview asks it
-/// (`paint/touch.rs`, issue 240).
+/// (`paint/catch.rs`, issue 240).
 pub(crate) fn dab_reach(brush: &Brush, stamp: &Stamp) -> impl Fn(Vec3) -> f32 + Sync + use<> {
     let here = End::of(stamp);
     let sweep = Sweep::between(here, here, brush.radius);
@@ -1623,7 +1623,7 @@ mod tests {
             density: 0.6,
             edges: 0.0,
             reach: 0.0,
-            foam: crate::paint::touch::Foam::Smooth,
+            foam: crate::paint::catch::Foam::Smooth,
             ..Sponge::PLAIN
         };
         let dabbed = |radius: f32| {

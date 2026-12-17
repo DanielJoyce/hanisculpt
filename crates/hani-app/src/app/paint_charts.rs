@@ -17,9 +17,9 @@
 use glam::{IVec3, Vec2, Vec3};
 use hani_core::Volume;
 use hani_core::brush::{Brush, BrushDirection, BrushKind, Stamp};
+use hani_core::paint::catch::{Drybrush, Sponge};
 use hani_core::paint::layers::Blend;
 use hani_core::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
-use hani_core::paint::touch::{Drybrush, Sponge};
 
 /// The panel's voxel: a figure worked finely.
 const VOXEL: f32 = 0.1;
@@ -250,7 +250,7 @@ fn chart(shape: fn(Vec3) -> f32, file: &str) {
         (
             "sponge",
             Catch::Specks(Sponge {
-                foam: hani_core::paint::touch::Foam::Smooth,
+                foam: hani_core::paint::catch::Foam::Smooth,
                 reach: 0.0,
                 ..Sponge::default()
             }),

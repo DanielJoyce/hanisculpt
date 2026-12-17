@@ -11,10 +11,10 @@ use glam::{IVec3, Vec3};
 use crate::brick::{INSIDE, OUTSIDE};
 use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve, Stamp, Symmetry};
 use crate::paint::ball::{Relief, relief_in_background, set_relief_in_background};
+use crate::paint::catch::{Drybrush, Sponge};
 use crate::paint::field::Rgba;
 use crate::paint::layers::Blend;
 use crate::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
-use crate::paint::touch::{Drybrush, Sponge};
 use crate::volume::Volume;
 
 const VOXEL: f32 = 0.1;
@@ -106,7 +106,7 @@ fn a_stroke_lays_the_same_paint_whether_its_relief_waited_or_not() {
         Catch::Specks(Sponge::default()),
     ] {
         let mut ready = rods();
-        let ball = crate::paint::touch::ball_for(VOXEL, 1.2);
+        let ball = crate::paint::catch::ball_for(VOXEL, 1.2);
         drop(ready.relief(ball));
         stroke(&mut ready, catch);
         let mut asked = rods();

@@ -18,10 +18,10 @@ use glam::{IVec3, Vec3};
 use proptest::prelude::*;
 
 use super::Finish;
+use super::catch::Sponge;
 use super::field::{BARE, PaintBrick, PaintField, Rgba, stored};
 use super::file::{decode, encode};
 use super::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment, laid};
-use super::touch::Sponge;
 use crate::brick::{BRICK_VOXELS, BrickCoord};
 use crate::brush::{Brush, BrushDirection, BrushKind, Stamp};
 use crate::orientation::AxisRotation;

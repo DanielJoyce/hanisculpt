@@ -46,7 +46,7 @@
 //!
 //! * The **catch preview** is the mesher's own triangles, from the mesher
 //!   itself (`Volume::brick_surface_within`), tinted: see
-//!   `paint/touch.rs`, `Volume::sponge_would_catch`. It is the drawn
+//!   `paint/catch.rs`, `Volume::sponge_would_catch`. It is the drawn
 //!   surface, so it has no ghost, no hole and no gap by construction.
 //! * A voxel is a **ghost** ([`ghost`]) when it is a corner of no cell the
 //!   mesher draws through and no crossing is within its stored value of it
@@ -539,7 +539,7 @@ mod tests {
 
     /// On a true distance the half layer has no ghost and no hole, on the
     /// lattice's planes and off them: its faults there are the squares'
-    /// own, which `paint/touch.rs` and the application's tests measure.
+    /// own, which `paint/catch.rs` and the application's tests measure.
     #[test]
     fn a_distance_has_no_ghosts_and_no_holes_in_the_half_layer() {
         for volume in [

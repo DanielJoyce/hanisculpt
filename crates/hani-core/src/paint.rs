@@ -13,6 +13,7 @@ mod background_tests;
 pub mod bake;
 pub mod ball;
 pub mod carry;
+pub mod catch;
 pub mod coats;
 pub mod decal;
 #[cfg(test)]
@@ -35,7 +36,6 @@ pub mod occlusion;
 mod properties;
 pub mod spray;
 pub mod stroke;
-pub mod touch;
 
 /// How glossy a paint is. A varnish layer's finish is drawn and exported
 /// (`paint/layers.rs`, stage 6 of `docs/PAINT-RACK.md`). Where the stack's layers meet, the surface's
