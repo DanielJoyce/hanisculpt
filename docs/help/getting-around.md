@@ -164,7 +164,8 @@ Rest the pointer on a button to see what it does.
   strength with the mask in hand, or the opacity in Paint. Each works
   only where the bar shows its number and it is not greyed: under Cut,
   Part, Measure, Look and the gizmo, and with a sketched mask up, **S**,
-  **[** and **]** do nothing.
+  **[**, **]** and **U** do nothing, and with an insert brush in hand
+  **U** does nothing.
 - **X**, **Y** and **Z** mirror strokes across a plane. Symmetry is each
   body's own: the mirrors and the radial copies shown are the chosen
   body's, choosing another shows its own, and a new body starts with none.

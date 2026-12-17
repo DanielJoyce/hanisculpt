@@ -26,10 +26,11 @@ before it, see the
 ### Fixed: the S and U drags and the brackets move only what the bar shows
 
 Dragging with **U** held in Paint changes the opacity, which is what the
-bar shows there, and no longer the sculpt strength out of sight. **S**,
-**[** and **]** change the size only where the bar shows it: under Cut,
-Part, Measure, Look and the gizmo, and with a sketched mask up, they do
-nothing, as **U** already did with a part in hand.
+bar shows there, and no longer the sculpt strength out of sight. Each
+drag and key now works only where the bar shows its number and it is
+not greyed. Under Cut, Part, Measure, Look and the gizmo, and with a
+sketched mask up, **S**, **[**, **]** and **U** do nothing, and **U**
+does nothing with an insert brush in hand, where the strength is greyed.
 
 ### Changed: a Fill begun under the mask says so
 

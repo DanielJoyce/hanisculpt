@@ -1343,8 +1343,8 @@ is: counted from where U went down, the first move after the part moved
 the strength by all the travel made with the part in hand, 0.144 in one
 move in the review's probe. **S** follows the same rule since issue
 442: it sizes where the bar shows the radius live, so not under the
-gizmo, Cut, Part, Measure or Look. A greyed number is its label in the muted colour, its value
-with no field to type in, and a rail in place of the slider
+gizmo, Cut, Part, Measure or Look. A greyed number is its label in the
+muted colour, its value with no field to type in, and a rail in place of the slider
 (`crate::ui::Number::greyed`); greyed shapes are buttons with no press,
 the chosen one a dimmed accent (`crate::ui::segmented_greyed`,
 `theme::tool_button_lit_greyed`), since the lit style drawn without a

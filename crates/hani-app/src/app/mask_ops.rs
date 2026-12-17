@@ -975,25 +975,25 @@ mod mask_tool_tests {
     /// nothing (issue 442), so the press is the cut's.
     #[test]
     fn a_sizing_drag_outranks_the_mask_and_under_cut_s_holds_nothing() {
-        let mut app = app();
-        app.cursor = Some(Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0));
-        update(&mut app, Message::ToolChanged(Tool::Mask));
-        update(&mut app, Message::SizingStarted(SizingTarget::Radius));
-        assert!(app.sizing.is_some(), "the fixture did not start a resize");
-        press(&mut app, centre_of_viewport());
+        let mut masking = app();
+        masking.cursor = Some(Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0));
+        update(&mut masking, Message::ToolChanged(Tool::Mask));
+        update(&mut masking, Message::SizingStarted(SizingTarget::Radius));
+        assert!(masking.sizing.is_some(), "the fixture did not start a resize");
+        press(&mut masking, centre_of_viewport());
         assert_eq!(
-            app.drag.map(|drag| drag.kind),
+            masking.drag.map(|drag| drag.kind),
             Some(DragKind::Sizing),
             "the mask stole a press that belonged to a resize"
         );
 
-        let mut app = app();
-        app.cursor = Some(Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0));
-        update(&mut app, Message::ToolChanged(Tool::Cut));
-        update(&mut app, Message::SizingStarted(SizingTarget::Radius));
-        assert!(app.sizing.is_none(), "S held a size under Cut");
-        press(&mut app, centre_of_viewport());
-        assert_ne!(app.drag.map(|drag| drag.kind), Some(DragKind::Sizing), "S took Cut's press");
+        let mut cutting = app();
+        cutting.cursor = Some(Vec2::new(SIZE.x / 2.0, SIZE.y / 2.0));
+        update(&mut cutting, Message::ToolChanged(Tool::Cut));
+        update(&mut cutting, Message::SizingStarted(SizingTarget::Radius));
+        assert!(cutting.sizing.is_none(), "S held a size under Cut");
+        press(&mut cutting, centre_of_viewport());
+        assert_ne!(cutting.drag.map(|drag| drag.kind), Some(DragKind::Sizing), "S took Cut's press");
     }
 
     /// The mask keeps its own strength, and the brush gets its own back.
