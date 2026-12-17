@@ -20,13 +20,16 @@
 //! **The document must not change while a write is in pieces**, and the
 //! application sees to it in two places. Any message but the frame tick
 //! abandons a write in flight ([`Hani::update`]), and so does a remesh
-//! that finds anything dirty. An abandoned write removes its temporary file
-//! and leaves the autosave before it alone, and the next one starts when the
+//! that finds anything dirty. An abandoned write removes its part and
+//! leaves the autosave before it alone, and the next one starts when the
 //! application is next idle. So a write only ever finishes across a run of
 //! frames in which nothing was asked of the document.
 //!
-//! Through a temporary and a rename, as before, so that a crash during the
-//! write cannot destroy the autosave before it.
+//! By the one writer (`files/replacing.rs`), begun here on the thread that
+//! draws and finished on the writing thread: a part beside the autosave,
+//! synced and renamed over it, so that a crash during the write cannot
+//! destroy the autosave before it. The syncing is on the writing thread,
+//! and costs the drawing nothing.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -36,6 +39,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use web_time::Instant;
 
+use crate::files::{Links, Replacement};
 use hani_core::ProjectState;
 use hani_core::project::Pieces;
 
@@ -95,8 +99,7 @@ impl Autosave {
         self.job.as_ref().map_or(0, |job| job.bytes)
     }
 
-    /// Give a write in flight up. Its temporary file is removed by its
-    /// writer, and the autosave before it stays.
+    /// Give a write in flight up. Its part is removed by its writer, and the autosave before it stays.
     pub(super) fn abandon(&mut self) {
         if let Some(job) = self.job.take() {
             log::debug!(
@@ -116,38 +119,33 @@ impl Autosave {
     }
 }
 
-/// What the writing thread does: every piece into the temporary file, then
-/// the rename if the pieces were the whole document, and the file removed if
-/// they were not.
+/// What the writing thread does: every piece into the part, then the part
+/// put in place of the autosave if the pieces were the whole document, and
+/// given up (which removes it) if they were not.
 fn write_pieces(
     pieces: Receiver<Vec<u8>>,
     spare: std::sync::mpsc::Sender<Vec<u8>>,
-    temporary: PathBuf,
+    mut part: Replacement,
     path: PathBuf,
     whole: Arc<AtomicBool>,
 ) {
     let written = (|| -> std::io::Result<()> {
-        let mut file = std::fs::File::create(&temporary)?;
         for piece in pieces {
-            file.write_all(&piece)?;
+            part.write_all(&piece)?;
             // Back to be filled again. Nobody may be there to take it.
             let _ = spare.send(piece);
         }
-        file.flush()
+        Ok(())
     })();
     match written {
-        Ok(()) if whole.load(Ordering::Acquire) => match std::fs::rename(&temporary, &path) {
+        Ok(()) if whole.load(Ordering::Acquire) => match part.finish() {
             Ok(()) => log::info!("autosaved to {}", path.display()),
             Err(error) => log::warn!("could not replace {}: {error}", path.display()),
         },
-        // Given up part way: not a failure, and nothing to say.
-        Ok(()) => {
-            std::fs::remove_file(&temporary).ok();
-        }
-        Err(error) => {
-            log::warn!("could not autosave to {}: {error}", temporary.display());
-            std::fs::remove_file(&temporary).ok();
-        }
+        // Given up part way: not a failure, and nothing to say. Dropped, the
+        // part is removed.
+        Ok(()) => {}
+        Err(error) => log::warn!("could not autosave to {}: {error}", path.display()),
     }
 }
 
@@ -168,7 +166,8 @@ impl Hani {
             return false;
         };
         self.autosave.abandon();
-        // One writer at a time: two would both be writing the one temporary.
+        // One writer at a time, so that two autosaves never race to the one
+        // file.
         self.autosave.settle();
         if let Some(parent) = path.parent()
             && let Err(error) = std::fs::create_dir_all(parent)
@@ -183,14 +182,20 @@ impl Hani {
                 return false;
             }
         };
-        let temporary = path.with_extension("hani.tmp");
+        let part = match Replacement::begin(&path, Links::Follow) {
+            Ok(part) => part,
+            Err(error) => {
+                log::warn!("could not autosave to {}: {error}", path.display());
+                return false;
+            }
+        };
         let (pieces_out, pieces_in) = sync_channel(WAITING_PIECES);
         let (spare_out, spare) = std::sync::mpsc::channel();
         let whole = Arc::new(AtomicBool::new(false));
         let for_writer = Arc::clone(&whole);
         let spawned = std::thread::Builder::new()
             .name("autosave".to_string())
-            .spawn(move || write_pieces(pieces_in, spare_out, temporary, path, for_writer));
+            .spawn(move || write_pieces(pieces_in, spare_out, part, path, for_writer));
         match spawned {
             Ok(writer) => {
                 *self.autosave.writer.lock().expect("the autosave's writer") = Some(writer);
@@ -301,10 +306,12 @@ impl Hani {
         }
     }
 
-    /// Where the autosave's temporary file is, for a test to look for.
+    /// Whether a part is left in the autosave's folder, for a test to look
+    /// for.
     #[cfg(test)]
-    pub(super) fn autosave_temporary(&self) -> Option<PathBuf> {
-        self.autosave_file.as_deref().map(|path| path.with_extension("hani.tmp"))
+    pub(super) fn autosave_left_a_part(&self) -> bool {
+        let path = self.autosave_file.as_deref().expect("an autosave file");
+        !crate::files::parts_in(path.parent().expect("a folder")).is_empty()
     }
 }
 
@@ -390,7 +397,7 @@ mod tests {
             std::fs::read(&path).unwrap() == bytes_of(&app),
             "the crash net is not the document"
         );
-        assert!(!app.autosave_temporary().unwrap().exists(), "the temporary file was left");
+        assert!(!app.autosave_left_a_part(), "the part was left");
         assert!(app.unsaved, "an autosave is not a save");
         // And it is not begun again on the next frame.
         frame(&mut app);
@@ -423,7 +430,7 @@ mod tests {
         drop(app.update(Message::Pointer(PointerEvent::Released { button: PointerButton::Left })));
         app.autosave.settle();
         assert!(std::fs::read(&path).unwrap() == before, "the crash net from before was touched");
-        assert!(!app.autosave_temporary().unwrap().exists(), "the part written was left behind");
+        assert!(!app.autosave_left_a_part(), "the part written was left behind");
         assert!(before != bytes_of(&app), "the press carved nothing, so the test shows nothing");
 
         // Not at once: the pause is counted from the press.
@@ -454,7 +461,7 @@ mod tests {
         assert!(!app.autosave.in_flight(), "the document was remeshed under a write");
         app.autosave.settle();
         assert!(!app.has_autosave());
-        assert!(!app.autosave_temporary().unwrap().exists());
+        assert!(!app.autosave_left_a_part());
         std::fs::remove_dir_all(&directory).ok();
     }
 
@@ -471,7 +478,7 @@ mod tests {
         app.clear_autosave();
         assert!(!app.autosave.in_flight());
         assert!(!app.has_autosave(), "the crash net is still there after it was cleared");
-        assert!(!app.autosave_temporary().unwrap().exists());
+        assert!(!app.autosave_left_a_part());
         std::fs::remove_dir_all(&directory).ok();
     }
 

@@ -342,12 +342,11 @@ impl Library {
     }
 }
 
-/// Copy `from` to `to`, hashing it on the way: the hash of what was
+/// Copy `from` into `target`, hashing it on the way: the hash of what was
 /// written, whatever the file was when it was hashed before.
-pub(super) fn copy_hashing(from: &Path, to: &Path) -> Result<Hash, String> {
-    use std::io::{Read, Write};
+pub(super) fn copy_hashing(from: &Path, target: &mut impl std::io::Write) -> Result<Hash, String> {
+    use std::io::Read;
     let mut source = std::fs::File::open(from).map_err(|why| why.to_string())?;
-    let mut target = std::fs::File::create(to).map_err(|why| why.to_string())?;
     let mut hashing = sha256::Hashing::new();
     let mut buffer = vec![0; 256 * 1024];
     loop {

@@ -12,10 +12,7 @@
 //!   In a browser its bytes are **held** under its name ([`hold`]), and the
 //!   name goes on as the path. [`open`] and [`read_mesh`] look there before
 //!   the file system, and take the bytes out, so a picked file is read once.
-//! - Where a file is written is asked by [`pick_save`]. In a browser,
-//!   [`create`] gives a writer that collects the bytes and hands them to
-//!   the browser as a download of that name when it is flushed. On the
-//!   desktop it is `File::create`.
+//! - Where a file is written is asked by [`pick_save`].
 //! - Any other file picked to be read, a picture for a reference plane, a
 //!   brush or a decal, a model, a brush's map, a brush file, comes by
 //!   [`pick`] or [`pick_several`] as its name and its bytes, and never a
@@ -24,11 +21,16 @@
 //!   [`decoded`], within a most side and a most of bytes decoded, and
 //!   every refusal is one [`Refused`], worded once, with the file's name
 //!   [`shown`] as a status line can hold it.
-//! - The racks, the brushes, the pictures taken in for decals and the
-//!   library's index and notes are written by [`write_replacing`], so that
-//!   a crash or a failed write leaves the old file whole. A decal's
-//!   `.slots` file is not yet, and the library's items have a writer of
-//!   their own (`app/library.rs`) that does not flush to the disk.
+//! - Every file the application replaces, a sculpt saved, its autosave,
+//!   an export, a rack, a brush, the library's files, a decal's slots, the
+//!   palette, the recent list, the updater's download, is written by the
+//!   one writer, [`Replacement`] (`files/replacing.rs`), which says its
+//!   rules: written whole beside the old and renamed over it, synced, a
+//!   link followed (or refused, for the download), the mode kept, and the
+//!   parts a crash leaves swept at start-up. [`replace`] streams into it
+//!   through a buffer, and [`write_replacing`] writes bytes. In a browser
+//!   the same writer hands its bytes over as a download of the file's name
+//!   when it is finished.
 //!
 //! Every file dialog of the application is here. Each is async, and driven
 //! through a `Task`, because the portal dialog is a round trip to another
@@ -42,9 +44,15 @@
 //! The store of sculpts kept inside the browser is `app/shelf.rs`. See
 //! `docs/WEB.md`.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+mod replacing;
+
+#[cfg(test)]
+pub(crate) use replacing::{InTheWay, Part, is_part, part_of, parts_in, this_process};
+pub use replacing::{Links, Replacement, STALE, replace, sweep, sweep_at_start, write_replacing};
 
 /// Picked files not yet read, by name. A few at most, and usually one.
 static HELD: Mutex<Vec<(PathBuf, Vec<u8>)>> = Mutex::new(Vec::new());
@@ -433,7 +441,7 @@ fn read_capped(
 }
 
 /// Ask where a file of `extension` goes, under `title`, offering `name`;
-/// the path to [`create`] it at. A name handed back with no extension is
+/// the path to [`replace`] it at. A name handed back with no extension is
 /// given this one, so that the file is known again by the dialog that
 /// opens it. In a browser, which asks where a download goes itself, or
 /// puts it with the others, `name`, with no dialog.
@@ -481,23 +489,6 @@ pub async fn pick_to_open(
     Some(handle.path().to_path_buf())
 }
 
-/// Create a file to write. In a browser, a download of that file's name,
-/// which starts when the writer is flushed.
-pub fn create(path: &Path) -> std::io::Result<Box<dyn Write>> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        Ok(Box::new(std::fs::File::create(path)?))
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "sculpt".to_string());
-        Ok(Box::new(Download { name, bytes: Vec::new() }))
-    }
-}
-
 /// How many bytes a file just written holds. In a browser, those of the
 /// last download of that name.
 pub fn size(path: &Path) -> u64 {
@@ -508,105 +499,8 @@ pub fn size(path: &Path) -> u64 {
     #[cfg(target_arch = "wasm32")]
     {
         let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
-        let sizes = SIZES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let sizes = replacing::SIZES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         sizes.iter().rev().find(|(of, _)| Some(of) == name.as_ref()).map_or(0, |(_, size)| *size)
-    }
-}
-
-/// Write `bytes` to `path` by way of a file beside it, so that what is
-/// there is always the old file or the new one, whole: the new one is
-/// written under another name, flushed to the disk, and renamed over the
-/// old, under the name [`part_of`] gives it. The library's index and
-/// notes, the racks, the brushes and the pictures taken in for decals are
-/// written so (issue 423). A failure leaves the old file as it was and
-/// takes away the one beside it. What it says of a failure names the file,
-/// not its folder, for a status line.
-pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory).map_err(|why| format!("{name}: {why}"))?;
-    }
-    let part = part_of(path);
-    let written = std::fs::File::create(&part)
-        .and_then(|mut file| {
-            file.write_all(bytes)?;
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&part, path));
-    written.map_err(|why| {
-        let _ = std::fs::remove_file(&part);
-        format!("{name}: {why}")
-    })
-}
-
-/// The threads that have written by [`write_replacing`], counted.
-static WRITERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-thread_local! {
-    /// This thread's number among the writers.
-    static WRITER: u64 = WRITERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// A number drawn at random once in each process, to name its parts.
-/// Not the process id: two processes in two process-id namespaces (two
-/// sandboxed windows, two containers, two machines over one home on NFS)
-/// can have one id and one data directory, and their first writing
-/// threads would share a part.
-fn this_process() -> u64 {
-    use std::hash::{BuildHasher, Hasher};
-    static DRAWN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *DRAWN.get_or_init(|| std::collections::hash_map::RandomState::new().build_hasher().finish())
-}
-
-/// The file beside `path` that [`write_replacing`] on this thread writes
-/// first: `.<process>-<thread>.part`, the process by the number
-/// [`this_process`] drew. Hidden, and of an extension no reader of the
-/// data directory takes, so that one a crash leaves is read as nothing.
-/// Named for the process and the thread, so that two writers, of one file
-/// or of two in one folder, in two windows or on two threads, never write
-/// into one file beside it (one thread's writes do not overlap); and not
-/// for the file, so that a file whose name fits the file system is not
-/// refused for the length of its part's.
-pub(crate) fn part_of(path: &Path) -> PathBuf {
-    WRITER.with(|thread| part_named(path, this_process(), *thread))
-}
-
-/// The part of `path` for the process that drew `process`, on its thread
-/// numbered `thread`.
-fn part_named(path: &Path, process: u64, thread: u64) -> PathBuf {
-    path.with_file_name(format!(".{process:016x}-{thread}.part"))
-}
-
-/// The sizes of the downloads made, by name, for [`size`].
-#[cfg(target_arch = "wasm32")]
-static SIZES: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
-
-/// A file written in a browser: its bytes, handed over as a download when
-/// flushed. A writer dropped without a flush, as one is when a writer stops
-/// at an error, downloads nothing.
-#[cfg(target_arch = "wasm32")]
-struct Download {
-    name: String,
-    bytes: Vec<u8>,
-}
-
-#[cfg(target_arch = "wasm32")]
-impl Write for Download {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.bytes.extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        if self.bytes.is_empty() {
-            return Ok(());
-        }
-        let bytes = std::mem::take(&mut self.bytes);
-        crate::web::download(&self.name, &bytes);
-        let mut sizes = SIZES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        sizes.retain(|(of, _)| of != &self.name);
-        sizes.push((self.name.clone(), bytes.len() as u64));
-        Ok(())
     }
 }
 
@@ -643,96 +537,6 @@ pub(crate) mod tests {
         let path = hold("held-mesh.stl", ascii.to_vec());
         let mesh = read_mesh(&path).unwrap();
         assert_eq!(mesh.triangles.len(), 1);
-    }
-
-    /// A folder of this test's own, empty.
-    fn folder(name: &str) -> PathBuf {
-        let folder = crate::paths::test_root().join(format!("files-{name}"));
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        folder
-    }
-
-    /// A file written in place of one there is the new one, whole, and
-    /// nothing is left beside it; one written where there was none, in a
-    /// folder not made yet, is there.
-    #[test]
-    fn a_file_written_replacing_is_the_new_one_whole() {
-        let folder = folder("replacing");
-        let path = folder.join("Inks.rack");
-        std::fs::write(&path, "the old one").unwrap();
-        write_replacing(&path, b"the new one").unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "the new one");
-        let deeper = folder.join("not yet").join("Skin.rack");
-        write_replacing(&deeper, b"made").unwrap();
-        assert_eq!(std::fs::read_to_string(&deeper).unwrap(), "made");
-        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2, "something was left beside");
-    }
-
-    /// A write that fails leaves the old file as it was, and says which
-    /// file by its name and not its folder. It is made to fail by a folder
-    /// where the file beside it would go, which fails for root as it does
-    /// for anyone, as a folder made read-only would not.
-    #[test]
-    fn a_write_that_fails_leaves_the_old_file_whole() {
-        let folder = folder("failing");
-        let path = folder.join("Inks.rack");
-        std::fs::write(&path, "the old one").unwrap();
-        std::fs::create_dir_all(part_of(&path)).unwrap();
-        let why = write_replacing(&path, b"the new one").unwrap_err();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "the old one");
-        assert!(why.starts_with("Inks.rack: "), "{why}");
-        assert!(!why.contains(&*folder.to_string_lossy()), "{why}");
-    }
-
-    /// Two writes of one file at once, on two threads of one process, as
-    /// two pictures taken in on the thread pool can be, each write it
-    /// whole, and it is one of them.
-    #[test]
-    fn two_writers_of_one_file_at_once_each_write_it_whole() {
-        let folder = folder("two-writers");
-        let path = folder.join("Inks.rack");
-        let together = std::sync::Barrier::new(2);
-        let written: Vec<Result<(), String>> = std::thread::scope(|scope| {
-            let writers = (*b"ab").map(|byte| {
-                let (path, together) = (&path, &together);
-                scope.spawn(move || {
-                    let bytes = vec![byte; 64 * 1024];
-                    (0..20)
-                        .map(|_| {
-                            together.wait();
-                            write_replacing(path, &bytes)
-                        })
-                        .collect::<Vec<_>>()
-                })
-            });
-            writers.into_iter().flat_map(|writer| writer.join().unwrap()).collect()
-        });
-        let failed: Vec<&String> = written.iter().filter_map(|one| one.as_ref().err()).collect();
-        assert!(failed.is_empty(), "{} of 40 failed: {:?}", failed.len(), failed.first());
-        let now = std::fs::read(&path).unwrap();
-        assert!(now == vec![b'a'; 64 * 1024] || now == vec![b'b'; 64 * 1024], "torn");
-        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "something was left beside");
-    }
-
-    /// A file whose name fits the file system is written: the file beside
-    /// it is not named longer than it.
-    #[test]
-    fn a_file_of_the_longest_name_is_written() {
-        let path = folder("long").join(format!("{}.rack", "y".repeat(250)));
-        assert_eq!(write_replacing(&path, b"long"), Ok(()));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "long");
-    }
-
-    /// The process is named by a number it drew, the same at every write,
-    /// and not by its id, which two processes in two process-id namespaces
-    /// over one data directory can share. (Two such processes cannot be
-    /// made inside one test; the review of pull request 473 ran them, as
-    /// pid 1 each under `unshare`, outside the suite.)
-    #[test]
-    fn a_process_is_named_by_a_number_it_drew_and_not_its_id() {
-        assert_eq!(this_process(), this_process());
-        assert_ne!(this_process(), u64::from(std::process::id()), "named by the process id");
     }
 
     /// A source of `left` bytes that counts what is read of it.
@@ -1114,20 +918,6 @@ pub(crate) mod tests {
             proptest::prop_assert!(said.ends_with(&clean), "{said:?} {clean:?}");
             proptest::prop_assert!(said.chars().count() <= MOST_SHOWN, "{said:?}");
             proptest::prop_assert!(!said.chars().any(unshowable), "{said:?}");
-        }
-
-        /// Two processes, or two threads of one, have two parts for any
-        /// file, whatever their numbers.
-        #[test]
-        fn two_writers_have_two_parts(
-            one in proptest::prelude::any::<u64>(),
-            other in proptest::prelude::any::<u64>(),
-            thread in 0u64..64,
-        ) {
-            proptest::prop_assume!(one != other);
-            let path = Path::new("racks").join("Inks.rack");
-            proptest::prop_assert_ne!(part_named(&path, one, thread), part_named(&path, other, thread));
-            proptest::prop_assert_ne!(part_named(&path, one, thread), part_named(&path, one, thread + 1));
         }
     }
 }

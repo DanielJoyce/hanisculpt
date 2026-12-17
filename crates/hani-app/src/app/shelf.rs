@@ -238,10 +238,7 @@ impl Hani {
 
     /// Bytes to the computer as a file of that name: a download.
     fn hand_over(&mut self, file: &str, bytes: &[u8]) {
-        let written = crate::files::create(std::path::Path::new(file)).and_then(|mut out| {
-            out.write_all(bytes)?;
-            out.flush()
-        });
+        let written = crate::files::replace(std::path::Path::new(file), |out| out.write_all(bytes));
         self.status = match written {
             Ok(()) => format!("saved {} to the computer", crate::files::shown(file)),
             Err(error) => format!("could not save {}: {error}", crate::files::shown(file)),

@@ -141,10 +141,10 @@ is critical too."* Both are there.
   `hani_core::import::read_named`, which is `read_path` without the disk.
 - **To the computer.** *Save to computer* in the File menu, and *Download*
   on a kept sculpt, hand the `.hani` bytes to the browser as a download. So
-  does every export: `files::create` is, in a browser, a writer that
-  collects the bytes and downloads them under the file's name when it is
-  flushed. An OBJ with a texture is three downloads, the OBJ, its material
-  file and its picture.
+  does every export: the one writer, `files::Replacement`, is in a browser a
+  writer that collects the bytes and downloads them under the file's name
+  when it is finished. An OBJ with a texture is three downloads, the OBJ,
+  its material file and its picture.
 - **In the browser.** *Save* keeps the sculpt in the browser's IndexedDB
   under its name, and *Save As…* and *Sculpts in this browser…* bring up a
   card that names it and lists what is kept, newest first, with its date and

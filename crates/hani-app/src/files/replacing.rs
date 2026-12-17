@@ -1,0 +1,518 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The one writer of every file the application replaces (issue 477).
+//!
+//! A file is written whole beside where it goes, under a name of this
+//! module's own (a **part**), and renamed over the old one, so that what is
+//! at the path is always the old file or the new one, whole. One rule each,
+//! for every caller:
+//!
+//! - **Syncing.** The part is synced to the disk before the rename, and the
+//!   folder after it, so that a crash or a lost power leaves the old file or
+//!   the new one and never a name over nothing. A failure to sync the folder
+//!   is logged and not returned: the file is already in place.
+//! - **Links.** [`Links::Follow`]: a link at the path is followed, through
+//!   every link, and the file it names is replaced, beside itself, so that
+//!   the rename stays on one file system and the link stays a link; a link
+//!   that names nothing has its file made where it points.
+//!   [`Links::Refuse`]: a link at the path is refused, for the updater's
+//!   download.
+//! - **Mode.** Under [`Links::Follow`] the old file's mode is kept (Unix); a
+//!   new file has the default. Under [`Links::Refuse`] the part is made
+//!   readable by its owner alone, and the caller sets the mode it wants.
+//! - **Parts left by a crash.** A part is named `.<process>-<thread>-<slot>.part`
+//!   ([`Part`]): hidden, of an extension no reader takes, and not named for
+//!   the file, so that a file whose name fits the file system is never
+//!   refused for its part's. [`is_part`] is the one test of whether a name
+//!   is one, asked by the maker and the sweeper alike. [`sweep_under`] takes
+//!   away, from the folders the application keeps its files in, the parts
+//!   at least [`STALE`] old that another process left: a part a running
+//!   copy is writing is younger than that.
+//!
+//! A writer dropped without [`Replacement::finish`] takes its part away and
+//! leaves the old file as it was. In a browser there are no files: a
+//! replacement collects its bytes and hands them to the browser as a
+//! download of the file's name when it is finished.
+
+use std::io::{Read, Seek, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
+
+/// What a replacement does with a link at its path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Links {
+    /// Follow it, and replace the file it names. Every file the user or
+    /// the application names.
+    Follow,
+    /// Refuse it, and make the part readable by its owner alone: for the
+    /// updater's download, whose bytes are not checked until they are all
+    /// written, into a folder on the user's `PATH`. A browser has no
+    /// updater.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    Refuse,
+}
+
+/// A file being written in place of the one at a path: write to it, then
+/// [`finish`](Self::finish) it. Dropped unfinished, it leaves the old file
+/// as it was and nothing beside it.
+#[derive(Debug)]
+pub struct Replacement {
+    #[cfg(not(target_arch = "wasm32"))]
+    inner: OnDisk,
+    #[cfg(target_arch = "wasm32")]
+    inner: Download,
+}
+
+/// A replacement on the desktop: the part, open, and where it goes.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+struct OnDisk {
+    /// The file replaced: the path asked for, with its links followed.
+    target: PathBuf,
+    part: PathBuf,
+    file: std::fs::File,
+    links: Links,
+    /// The part's place among those open, given back on drop.
+    _slot: Slot,
+    finished: bool,
+}
+
+impl Replacement {
+    /// Begin writing the file at `path`. The folder it is in must be there.
+    pub fn begin(path: &Path, links: Links) -> std::io::Result<Self> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let target = match links {
+                Links::Follow => followed(path)?,
+                Links::Refuse => {
+                    if std::fs::symlink_metadata(path).is_ok_and(|data| data.is_symlink()) {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "a link is where the file goes",
+                        ));
+                    }
+                    path.to_path_buf()
+                }
+            };
+            if target.file_name().is_none() {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "no file named"));
+            }
+            let slot = Slot::take();
+            let part = target.with_file_name(slot.part().name());
+            let mut options = std::fs::OpenOptions::new();
+            // `create_new` is `O_EXCL`, which also refuses a link at the
+            // part's name rather than writing through it.
+            options.read(true).write(true).create_new(true);
+            #[cfg(unix)]
+            if links == Links::Refuse {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let file = options.open(&part)?;
+            Ok(Self { inner: OnDisk { target, part, file, links, _slot: slot, finished: false } })
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = links;
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "sculpt".to_string());
+            Ok(Self { inner: Download { name, bytes: std::io::Cursor::new(Vec::new()) } })
+        }
+    }
+
+    /// The part, open to read and write: for a caller that sets its mode.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn file(&self) -> &std::fs::File {
+        &self.inner.file
+    }
+
+    /// Put the file in place of the old one: its mode kept, synced, renamed
+    /// over the old, and its folder synced. A failure leaves the old file
+    /// as it was and takes the part away. In a browser, hand its bytes over
+    /// as a download.
+    pub fn finish(mut self) -> std::io::Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let on_disk = &mut self.inner;
+            #[cfg(unix)]
+            if on_disk.links == Links::Follow
+                && let Ok(old) = std::fs::metadata(&on_disk.target)
+                && old.is_file()
+            {
+                use std::os::unix::fs::PermissionsExt;
+                // The reading, writing and running of each, and not the
+                // set-user and set-group bits.
+                let mode = old.permissions().mode() & 0o777;
+                on_disk.file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+            }
+            on_disk.file.sync_all()?;
+            std::fs::rename(&on_disk.part, &on_disk.target)?;
+            on_disk.finished = true;
+            sync_folder_of(&on_disk.target);
+            Ok(())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.inner.hand_over();
+            Ok(())
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for OnDisk {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = std::fs::remove_file(&self.part);
+        }
+    }
+}
+
+impl Write for Replacement {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.inner.file.write(buf);
+        #[cfg(target_arch = "wasm32")]
+        return self.inner.bytes.write(buf);
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.inner.file.flush();
+        #[cfg(target_arch = "wasm32")]
+        return Ok(());
+    }
+}
+
+/// What has been written can be read back before it is finished: the save
+/// of a project checks it.
+impl Read for Replacement {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.inner.file.read(buf);
+        #[cfg(target_arch = "wasm32")]
+        return self.inner.bytes.read(buf);
+    }
+}
+
+impl Seek for Replacement {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.inner.file.seek(to);
+        #[cfg(target_arch = "wasm32")]
+        return self.inner.bytes.seek(to);
+    }
+}
+
+/// Write the file at `path` by `write`, through a buffer, following a
+/// link, and put it in place of the old one. The streaming front of the
+/// one writer: an export, a picture, a sculpt in a browser.
+pub fn replace(
+    path: &Path,
+    write: impl FnOnce(&mut std::io::BufWriter<Replacement>) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let mut out = std::io::BufWriter::new(Replacement::begin(path, Links::Follow)?);
+    write(&mut out)?;
+    out.into_inner().map_err(std::io::IntoInnerError::into_error)?.finish()
+}
+
+/// Write `bytes` to `path`, making the folder it goes in: the front of the
+/// one writer for a file made whole in memory, a rack, a brush, the
+/// library's index. What it says of a failure names the file, not its
+/// folder, for a status line.
+pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|why| format!("{name}: {why}"))?;
+    }
+    replace(path, |out| out.write_all(bytes)).map_err(|why| format!("{name}: {why}"))
+}
+
+/// `path` with every link followed to the file it names, there or not: a
+/// relative link from the folder the link is in.
+#[cfg(not(target_arch = "wasm32"))]
+fn followed(path: &Path) -> std::io::Result<PathBuf> {
+    /// As many links as Linux follows before it gives up (`ELOOP`).
+    const MOST: usize = 40;
+    let mut path = path.to_path_buf();
+    for _ in 0..MOST {
+        if !std::fs::symlink_metadata(&path).is_ok_and(|data| data.is_symlink()) {
+            return Ok(path);
+        }
+        let to = std::fs::read_link(&path)?;
+        path = match path.parent() {
+            Some(folder) => folder.join(to),
+            None => to,
+        };
+    }
+    Err(std::io::Error::other("a link leads round in a circle"))
+}
+
+/// Sync the folder `path` is in, so that its new name is on the disk. Only
+/// on Unix: Windows opens no folder as a file, and its rename is the
+/// file system's own journal entry.
+#[cfg(not(target_arch = "wasm32"))]
+fn sync_folder_of(path: &Path) {
+    #[cfg(unix)]
+    {
+        let folder = match path.parent() {
+            Some(folder) if !folder.as_os_str().is_empty() => folder,
+            _ => Path::new("."),
+        };
+        if let Err(why) = std::fs::File::open(folder).and_then(|folder| folder.sync_all()) {
+            log::warn!("could not sync {}: {why}", folder.display());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+/// The name of a part: `.<process>-<thread>-<slot>.part`, the process by the
+/// number [`this_process`] drew, the thread by its number among those that
+/// have written, and the slot by its place among that thread's parts open
+/// at once (0 for the first). Two writers, of one file or of two in one
+/// folder, in two windows, on two threads or one writing two at once, never
+/// share a part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Part {
+    pub process: u64,
+    pub thread: u64,
+    pub slot: u64,
+}
+
+impl Part {
+    /// The file's name.
+    pub fn name(self) -> String {
+        format!(".{:016x}-{}-{}.part", self.process, self.thread, self.slot)
+    }
+
+    /// The part `name` is the name of, if it is one: spelled exactly as
+    /// [`Part::name`] spells it, and nothing else.
+    pub fn of(name: &str) -> Option<Self> {
+        let numbers = name.strip_prefix('.')?.strip_suffix(".part")?;
+        let mut fields = numbers.split('-');
+        let process = u64::from_str_radix(fields.next()?, 16).ok()?;
+        let thread = fields.next()?.parse().ok()?;
+        let slot = fields.next()?.parse().ok()?;
+        let part = Self { process, thread, slot };
+        (fields.next().is_none() && part.name() == name).then_some(part)
+    }
+}
+
+/// Whether a file called `name` is a part this code made, for a test to
+/// look for one left behind.
+#[cfg(test)]
+pub(crate) fn is_part(name: &str) -> bool {
+    Part::of(name).is_some()
+}
+
+/// The part the next replacement begun on this thread writes `path` to,
+/// when none is open on it: for a test to put something in its way.
+#[cfg(test)]
+pub(crate) fn part_of(path: &Path) -> PathBuf {
+    let part = Part { process: this_process(), thread: this_thread(), slot: 0 };
+    path.with_file_name(part.name())
+}
+
+/// A folder where the next replacement of a path begun on this thread puts
+/// its part, so that the write fails before a byte is written, for root as
+/// for anyone, as a full disk would make it fail. Taken away when dropped.
+#[cfg(test)]
+pub(crate) struct InTheWay(PathBuf);
+
+#[cfg(test)]
+impl InTheWay {
+    pub(crate) fn of(path: &Path) -> Self {
+        let part = part_of(path);
+        std::fs::create_dir_all(part.join("in the way")).expect("a folder in the part's way");
+        Self(part)
+    }
+}
+
+#[cfg(test)]
+impl Drop for InTheWay {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The names in `folder` that are parts this code made, for a test to see
+/// that none was left.
+#[cfg(test)]
+pub(crate) fn parts_in(folder: &Path) -> Vec<String> {
+    std::fs::read_dir(folder)
+        .map(|names| {
+            names
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| is_part(name))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A number drawn at random once in each process, to name its parts. Not
+/// the process id: two processes in two process-id namespaces (two
+/// sandboxed windows, two containers, two machines over one home on NFS)
+/// can have one id and one data directory, and their first writing
+/// threads would share a part.
+pub(crate) fn this_process() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    static DRAWN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *DRAWN.get_or_init(|| std::collections::hash_map::RandomState::new().build_hasher().finish())
+}
+
+/// The threads that have begun a replacement, counted. This and the slots
+/// below name the parts on disk, which a browser has none of.
+#[cfg(not(target_arch = "wasm32"))]
+static THREADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+thread_local! {
+    /// This thread's number among them.
+    #[cfg(not(target_arch = "wasm32"))]
+    static THREAD: u64 = THREADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn this_thread() -> u64 {
+    THREAD.with(|thread| *thread)
+}
+
+/// The parts open in this process, by thread and slot. A replacement may
+/// be finished on another thread than the one that began it (the
+/// autosave's is), so this is the process's and not a thread's.
+#[cfg(not(target_arch = "wasm32"))]
+static OPEN: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+
+/// A part's place, held while it is open.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+struct Slot {
+    thread: u64,
+    slot: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Slot {
+    /// The lowest slot this thread has not open.
+    fn take() -> Self {
+        let thread = this_thread();
+        let mut open = OPEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let slot = (0..).find(|slot| !open.contains(&(thread, *slot))).unwrap_or_default();
+        open.push((thread, slot));
+        Self { thread, slot }
+    }
+
+    fn part(&self) -> Part {
+        Part { process: this_process(), thread: self.thread, slot: self.slot }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut open = OPEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        open.retain(|held| *held != (self.thread, self.slot));
+    }
+}
+
+/// How old a part, or a file of the library nothing names, must be before a
+/// sweep takes it: older than any write takes, so that one another running
+/// copy is half way through is never taken. A copy stopped for longer in
+/// the middle of a write finds its part gone, and its write fails and
+/// leaves the old file whole.
+pub const STALE: Duration = Duration::from_secs(60 * 60);
+
+/// Take away, from `folder`, the parts another process left that were last
+/// written at least [`STALE`] before `now`.
+pub fn sweep(folder: &Path, now: SystemTime) {
+    swept(folder, now);
+}
+
+/// [`sweep`] `folder` and every folder in it, following no link.
+pub fn sweep_under(folder: &Path, now: SystemTime) {
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        folders.extend(swept(&folder, now));
+    }
+}
+
+/// [`sweep_under`] each of `folders`, the application's own three, on a
+/// thread of its own, so that the start costs the drawing nothing however
+/// many files they hold. A part of this process is never taken, so the
+/// sweep may run beside the first writes.
+pub fn sweep_at_start(folders: Vec<PathBuf>) {
+    if folders.is_empty() {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("sweep".to_string()).spawn(move || {
+        let now = SystemTime::now();
+        for folder in &folders {
+            sweep_under(folder, now);
+        }
+    });
+    if let Err(why) = spawned {
+        log::warn!("could not start the sweep of parts: {why}");
+    }
+}
+
+/// [`sweep`] one folder, and the folders in it, by one reading of it.
+fn swept(folder: &Path, now: SystemTime) -> Vec<PathBuf> {
+    let mut within = Vec::new();
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return within;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        // Not followed: a link to a folder is not walked into.
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            within.push(entry.path());
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(part) = name.to_str().and_then(Part::of) else {
+            continue;
+        };
+        if part.process == this_process() {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|data| data.modified())
+            .is_ok_and(|written| now.duration_since(written).is_ok_and(|age| age >= STALE));
+        if stale && let Err(why) = std::fs::remove_file(entry.path()) {
+            log::warn!("{}: {why}", entry.path().display());
+        }
+    }
+    within
+}
+
+/// The sizes of the downloads made, by name, for [`super::size`].
+#[cfg(target_arch = "wasm32")]
+pub(super) static SIZES: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
+
+/// A file written in a browser: its bytes, handed over as a download when
+/// finished.
+#[cfg(target_arch = "wasm32")]
+#[derive(Debug)]
+struct Download {
+    name: String,
+    bytes: std::io::Cursor<Vec<u8>>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Download {
+    fn hand_over(&mut self) {
+        let bytes = std::mem::take(self.bytes.get_mut());
+        crate::web::download(&self.name, &bytes);
+        let mut sizes = SIZES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        sizes.retain(|(of, _)| of != &self.name);
+        sizes.push((self.name.clone(), bytes.len() as u64));
+    }
+}
+
+#[cfg(test)]
+mod tests;

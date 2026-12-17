@@ -3225,6 +3225,33 @@ s and 1667 s with them; `paint::` alone 67.69 s without, 68.61 s with.
 Their cost is under what this machine resolves at this load, nowhere near
 seconds, and they are kept as they are.
 
+### What syncing a replacement costs (2026-12-17, issue 477)
+
+Every file the application replaces is now written by one writer
+(`files::Replacement`), which syncs the file before it renames it over
+the old one and syncs its folder after. The project save and the library's
+items did neither before; the shared writer of the racks and the brushes
+synced the file. Measured before the rule was fixed, by
+`what_syncing_costs` (`app/saving_tests.rs`, release, 21 of each, the
+median), on a 12-thread i7-10850H laptop with an NVMe disk under btrfs,
+load 13.50, 9.61, 7.75 at the start (6.10 at the end):
+
+| File | Bytes | Write | Sync of the file | Sync of the folder | Worst sync of the file |
+|---|---|---|---|---|---|
+| A settings file | 2,048 | 0.03 ms | 0.76 ms | 0.74 ms | 7.89 ms |
+| The starting ball, painted all over | 42,547,878 | 4.88 ms | 17.29 ms | 0.73 ms | 22.73 ms |
+| That ball at a third of the voxel | 350,766,020 | 42.94 ms | 125.68 ms | 0.75 ms | 334.90 ms |
+
+The folder's sync is under a millisecond whatever the file. The file's
+is about the time the disk takes to take the bytes, and a save of the
+painted ball pays 17 ms on the thread that draws for it, within what a
+change may cost; a save of the large one pays 126 ms, which it did not
+before. The rule keeps both syncs: a file that is renamed into place
+before its bytes are on the disk can be found empty after a power cut,
+with the old one gone. Moving the save's sync off the thread that draws,
+as the autosave's is (it runs on the writer's own thread), is issue
+518.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine
