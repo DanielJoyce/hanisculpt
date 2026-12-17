@@ -375,8 +375,8 @@ impl Hani {
     /// one
     ///
     /// It was planned to be called when `PoolStats.overflowed` is non-zero
-    /// afterwards. That was written before `forget_body` landed, which now does strictly more of what the rebuild was
-    /// wanted for -- it resets the allocators of any buffer pair it empties and
+    /// afterwards. That was written before `forget_body` landed, which now
+    /// does strictly more of what the rebuild was wanted for -- it resets the allocators of any buffer pair it empties and
     /// clears `overflowed` itself -- and it does it without the one thing
     /// `rebuild_everything` also does: **clear solo.** Solo is cleared there
     /// because a whole-document swap renumbers the rows, and a merge is not a
@@ -957,7 +957,8 @@ impl Hani {
     /// the order that makes undo put the FOLDER back before the bodies, and a
     /// folder the delete leaves empty is dissolved into the same entry.
     ///
-    /// **The three lines after the removal are one unit, and this is why.** A removed body's bricks are in nobody's dirty set, so
+    /// **The three lines after the removal are one unit, and this is why.** A
+    /// removed body's bricks are in nobody's dirty set, so
     /// `SharedFrame::forget_body` is what releases its slots -- queued rather
     /// than called, because the pool lives inside the pipeline Iced owns and
     /// releasing slots while that body's meshes still sit in `pending` would

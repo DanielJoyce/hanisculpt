@@ -450,8 +450,9 @@ pub struct MeshPool {
     /// own is left naming the wrong bit -- and the pool cannot repair it,
     /// because a body that had no bricks in the pool leaves no record of the
     /// position it used to occupy, and the shift is invisible from here. A
-    /// pool keyed on [`NodeId`] (which is what the buckets already are) needs no position at all: an id is stable for the life of
-    /// the body, so nothing here can drift out of step with the document.
+    /// pool keyed on [`NodeId`] (which is what the buckets already are) needs
+    /// no position at all: an id is stable for the life of the body, so
+    /// nothing here can drift out of step with the document.
     ///
     /// Held as the HIDDEN set rather than the shown one because it is almost
     /// always empty, and an empty `Vec` makes the per-bucket test free.
@@ -1348,7 +1349,7 @@ mod tests {
     /// and grepping that phrase out of the output (since issue 427 that grep
     /// reads this LIB binary as well as `tests/offscreen.rs`; before, it read
     /// the offscreen binary alone). Printing and returning would report `ok`
-    /// having asserted nothing, on the half of the change
+    /// having asserted nothing, on the half of the increment
     /// (reserve-before-release) that `tests/offscreen.rs` does not exercise at
     /// all: someone could put the release back above the reserve, or collapse
     /// the bucket key back to the bare coordinate, and only that grep would

@@ -336,7 +336,7 @@ impl Hani {
     /// split this function in two.** That was written against a split preview
     /// whose gesture was dragging a plane across the model. The split that
     /// landed is split by loose parts, and its card is a question with two
-    /// buttons and no gesture at all so it belongs in both guards, and the
+    /// buttons and no gesture at all, so it belongs in both guards and the
     /// function stays one list.
     ///
     /// The warning still stands for whatever modeless overlay does eventually

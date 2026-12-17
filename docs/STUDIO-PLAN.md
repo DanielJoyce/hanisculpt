@@ -13,29 +13,29 @@ built, and what building it found, was cut from here on 2026-12-16
 ## Where it stands
 
 Kept current as stages land. The last column is what each stage said it
-left when it landed; some of it has been done since, and what is still
-wanted has a ticket.
+left when it landed, and some of it has been done since. Each stage still
+open names its ticket, here and under "What the open stages still need".
 
 | Stage | State | Left open when it landed |
 |---|---|---|
 | S0 Groundwork | **Done**, 2026-11-22 |  |
 | S1a Decimated export | **Done**, 2026-11-22 |  |
-| S1b Parting with keys | **Done but for a preview**, 2026-11-23 | A preview of the cut faces and keys while the line is dragged; an exploded view |
+| S1b Parting with keys | **Done but for a preview**, 2026-11-23, issue 511 | A preview of the cut faces and keys while the line is dragged; an exploded view |
 | S1c Overhang view | **Done**, 2026-11-23. Not in the first plan |  |
 | S2 Mini painting | **Done**, 2026-11-23. Painting by filament slot and *Mix paints* removed 2026-11-25, the slot channel 2026-12-15 (issue 190); paint is colour layers ([`PAINT-RACK.md`](PAINT-RACK.md)) | Broad occlusion from the form pyramid was not built; pooling reads the rolling ball instead (row below) |
-| S3 Brush engine, surfaced | **Mostly done**, 2026-11-23 | The gesture warps (twist, an elastic grab); a Layer brush capped at a height above the stroke's start |
-| S4 Form tools | **Begun**, 2026-11-23: bulk the body and the detail gain | The bulk brush and form smooth. Posing is not planned |
+| S3 Brush engine, surfaced | **Mostly done**, 2026-11-23, issue 512 | The gesture warps (twist, an elastic grab); a Layer brush capped at a height above the stroke's start |
+| S4 Form tools | **Begun**, 2026-11-23: bulk the body and the detail gain; issue 513 | The bulk brush and form smooth. The posed transform is not planned |
 | S5 Unwrap and bake | **Done**, 2026-11-23, and the occlusion and normal maps 2026-11-26 |  |
 | P Painting engine | **Done**, 2026-11-23 (P1 to P4). The recipes it was to retire (P5) went with *Mix paints*, 2026-11-25, and the slot channel, 2026-12-15 (issue 190) |  |
 | B A brush is its settings | **Done**, 2026-11-23. B5, brushes that stamp a shape, came as the brushes that add and vector displacement (C), 2026-11-24 |  |
 | M Reading sizes | **Done**, 2026-11-23 |  |
 | C Brushes to hand | **Done**, 2026-11-24 |  |
-| U Workspaces | **U1 to U4 done, U5 in part, then R1 to R3**, 2026-11-26; four tabs a workspace, 2026-12-11 (issue 270): [`WORKSPACES.md`](WORKSPACES.md) | U5: Transform's placement (issue 77), a drawn falloff (issue 78) and pressure curve (issue 76) |
+| U Workspaces | **U1 to U4 done, U5 in part, then R1 to R3**, 2026-11-26; four tabs a workspace, 2026-12-11 (issue 270): [`WORKSPACES.md`](WORKSPACES.md) | U5: how high an insert sits as it is dragged (issue 77), a falloff that can be edited (issue 78), a pressure curve that can be drawn on (issue 76) |
 | Paint rack | **Done**, all six stages, 2026-11-25: [`PAINT-RACK.md`](PAINT-RACK.md) |  |
-| Ring cut | **Done**, all four stages, 2026-11-26: [`CUT-RING.md`](CUT-RING.md), issue 105 |  |
+| Ring cut | **Done**, all four stages, 2026-11-26: [`CUT-RING.md`](CUT-RING.md), issue 105 | a point of a bent cut moves only along its own angle; the see-through view keeps a slab round a bent face rather than following it; no more than eight points; the pegs are not drawn while a handle is dragged |
 | Modelling tools | **Done**, 2026-11-26: [`MODELLING-TOOLS.md`](MODELLING-TOOLS.md). Not in the first plan; asked for by the maintainer |  |
 | Name and welcome screen | **Done**, 2026-11-26, at the maintainer's word: *Eitri Sculpt* first, then **HaniSculpt** with Haniko the same day ([`HANIKO.md`](HANIKO.md)) |  |
-| Web version | **Runs, and opens and saves**, 2026-11-26: [`WEB.md`](WEB.md) | One core; no autosave and no settings kept between visits; the rest under "Not done" in `WEB.md` |
+| Web version | **Runs, and opens and saves**, 2026-11-26: [`WEB.md`](WEB.md), issue 514 | One core; no autosave and no settings kept between visits; the rest under "Not done" in `WEB.md` |
 | Help | **Done**, 2026-11-26 |  |
 | Snip and report | **Done** on the desktop, 2026-11-26 |  |
 | Reference pictures | **Done**, 2026-11-27 | placing a picture by dragging it in the viewport; more than one picture a plane; mipmaps, so a picture seen small shimmers |
@@ -101,40 +101,49 @@ wanted has a ticket.
 | The dock's width, dragged | **Done**, 2026-12-12, issue 377 | the application does not know its window's width, so a window narrower than the dock and the rail gives the viewport nothing (the handle is still there to drag back); no narrower than 276, which the blocks were laid out for; the rail on the left is not dragged; a browser does not keep the width; the handle has no tip and no key; macOS and Windows were not run |
 | Performance | **Under way**, since 2026-11-24: [`PERFORMANCE.md`](PERFORMANCE.md) | Its tickets, in `PERFORMANCE.md` and issue 62 |
 | The sketch | **Done**, 2026-12-14, issues 385 to 390: [`SKETCH.md`](SKETCH.md) | Each stage's own, in `SKETCH.md` |
-| The view's projection | **Built**, 2026-12-15, issue 416 | the brush, the gizmo, the ring cut and the decal take the camera's sight lines and sizes but no test drives them orthographic; at the zoom floor a point far down a pick ray is drawn up to about 3 px off its pixel, made by unprojecting through the inverse of the whole matrix (`OrbitCamera::ray`), as on main; a closed sketch in perspective is still shaded as a cone and swept as a prism (ticket 399; orthographic the two are one); the shortcut is not in the keys table, which binds brushes only; a browser keeps neither setting; not seen on a screen; macOS and Windows were not run |
+| The view's projection | **Built**, 2026-12-15, issue 416; what is left, issue 420 | the brush, the gizmo, the ring cut and the decal take the camera's sight lines and sizes but no test drives them orthographic; at the zoom floor a point far down a pick ray is drawn up to about 3 px off its pixel, made by unprojecting through the inverse of the whole matrix (`OrbitCamera::ray`), as on main; a closed sketch in perspective is still shaded as a cone and swept as a prism (ticket 399; orthographic the two are one); the shortcut is not in the keys table, which binds brushes only; a browser keeps neither setting; not seen on a screen; macOS and Windows were not run |
 | A number entered is kept, and a close keeps what is owed | **Done**, 2026-12-16, issues 425 and 374 | the pen's Pressure, Curve and Tilt (issue 268); a replay that quits does not flush; the puck's settings that fail to write say so only in the log |
 
 ## What the open stages still need
 
-- **S1b, parting with keys:** a preview while the line is dragged (the
-  cut faces, the keys, and what could not be keyed; today the status line
-  says it afterwards and undo is the way back), and an exploded view, as
-  an offset in the view and not a transform of the bodies.
-- **S3, the brush engine:** the gesture warps on `MoveStroke`'s machinery
-  (a twist, an elastic grab by regularised Kelvinlets), which keep volume
-  by construction; a Layer brush, a draw capped at a fixed height above
-  the surface the stroke began on, which needs a region locked for the
-  whole stroke and its memory measured first; curves from speed and from
-  distance along the stroke.
-- **S4, form tools:** the bulk as a brush, and form smooth (relax the
-  form and keep the surface's detail: the field moved by the difference
-  between the smoothed form and the form, a blend with no gain). The
-  posed transform and a form scale on any brush were drawn and are not
-  begun. Before either, measure what one trilinear resample takes off a
-  ripple four voxels wide; if it shows, the warps want a cubic sampler.
-- **U5, each workspace its own** (`WORKSPACES.md`): Transform's placement
-  (issue 77), a drawn falloff (issue 78), a drawn pressure curve
-  (issue 76).
+- **S1b, parting with keys** (issue 511): Part's Line parts on the
+  release and says afterwards what it cut and keyed, undo being the way
+  back; a preview of the cut faces and keys before it cuts is wanted. The
+  ring way proposes its cut, with its pegs, before anything is parted, and
+  the hierarchy's Explode draws the bodies apart as a view
+  (`app/explode.rs`); whether that is the exploded view the stage meant is
+  the maintainer's to say.
+- **S3, the brush engine** (issue 512): the gesture warps on
+  `MoveStroke`'s machinery (a twist, an elastic grab by regularised
+  Kelvinlets), not begun; curves from speed and from distance along the
+  stroke, not begun. The Layer brush the stage drew is there as *One
+  layer*, build-up off (`brush/compound/layer.rs`), its height set by the
+  strength.
+- **S4, form tools** (issue 513): the bulk as a brush, and form smooth
+  (relax the form and keep the surface's detail: the field moved by the
+  difference between the smoothed form and the form, a blend with no
+  gain); a form scale on any brush. None is begun. What one trilinear
+  read takes off a ripple is measured at eight voxels crest to crest
+  (`form.rs`, `a_ripple_survives_a_bulk_and_not_an_inflation`: a bulk of
+  3 or 9 voxels keeps 96 or 98% of it), not at the four that decides
+  whether the gesture warps want a cubic sampler.
+- **U5, each workspace its own** (`WORKSPACES.md`): how high an insert
+  sits as it is dragged (issue 77), a falloff that can be edited
+  (issue 78), a pressure curve that can be drawn on (issue 76). The
+  falloff and the pressure curve are drawn already.
 - **The library** (`LIBRARY.md`, issue 215): stages 2, 3, 4 and 6.
-- **The web version** (`WEB.md`, "Not done"): one core, no autosave, no
-  settings kept between visits.
+- **The web version** (`WEB.md`, "Not done", issue 514): one core, no
+  autosave, no settings kept between visits, no brush files or fit test,
+  WebGPU only.
 - **Performance** (`PERFORMANCE.md`, issue 62) and **test time**
   (issues 199, 195): their tickets.
-- **Signing and distribution:** the packages are not signed by Apple or
-  Microsoft (the update manifest is signed by this project). What was
-  weighed: the Microsoft Store (MSIX), SignPath's free signing for open
-  source, and Apple's developer programme at 99 USD a year. Nothing is
-  chosen.
+- **Signing and distribution** (issue 181): no key is configured to sign
+  the update manifest in CI, so every build is published unsigned and no
+  installed copy is offered an update; the keys the application trusts
+  are the upstream author's. The packages are not signed by Apple or
+  Microsoft; what was weighed is the Microsoft Store (MSIX), SignPath's
+  free signing for open source, and Apple's developer programme at 99 USD
+  a year, and nothing is chosen.
 
 ## Decisions
 
@@ -160,11 +169,14 @@ issue 190, 2026-12-15.
 
 **D3. One derived structure, the form pyramid, serves the features that
 want the form under the detail:** the same solid at two, four, eight times
-the voxel size (`pyramid.rs`), for the form tools and the detail gain.
+the voxel size (`pyramid.rs`), for the form tools (bulk the body, the
+detail gain, `form.rs`).
 
 **D4. The mini painting techniques are the brush with geometry gates,**
-not tools of their own. A wash's deposit follows the crease; a drybrush
-and a sponge are gated on what stands proud (`paint/touch.rs`).
+not tools of their own. A wash is a layer's blend, which pools in the
+creases (`paint/layers.rs`, `paint/occlusion.rs`); a drybrush and a
+sponge are the paint stamp with a gate on what the brush catches
+(`paint/touch.rs`).
 
 **D5. The field is the oracle for everything downstream of it.**
 Decimation accepts a collapse by sampling the field at the new vertex;
@@ -188,17 +200,87 @@ HaniSculpt is its own repository, and work goes into `main`.
 **A workspace has the brush it was left with**, the maintainer,
 2026-12-10: *"A workspace has the brush it was left with: kind, size,
 strength, Stamp, the picture and tip, whatever had been changed on it"*
-(issues 296, 298, 266).
+(issues 296, 298, 266), and, of Transform and Print, *"Share Sculpt's"*.
 
-**The default Smooth is the smooth that reaches** (2026-11-29): its reach
-is 0.6 of strength times pressure times radius, and Shift smooths at the
-Smooth brush's strength whatever brush is in hand (`brush/reach.rs`).
+**The default Smooth is the smooth that reaches** (2026-11-29), and its
+reach is a quarter of the brush's radius (`REACH`) whatever the strength;
+the strength says only how much a stamp lays. The maintainer, 2026-12-01:
+*"Smooth is smooth. Sharp edges and fine details go away. Strength should
+not affect area."* Shift smooths at the Smooth brush's strength whatever
+brush is in hand (`brush/reach.rs`).
+
+### The maintainer's words that still rule a tool
+
+Asked for when a finished stage was built, and still how the tool must
+behave. Each also stands beside the code or the document that keeps it,
+where one is named.
+
+- **Brush edges** (2026-11-27): a brush has *"a smooth fade to 0% at the
+  ring"*, not *"some kind of edge / border when painting / masking"*.
+- **Sponge and drybrush** (2026-11-27): *"You should be able to turn off
+  the sponge and drybrush speckles/bristles/etc entirely"*; and
+  (2026-11-28) *"the larger the sponge the less it should get into
+  crevices"* (`paint/touch.rs`, `paint/ball.rs`).
+- **Paint under a sculpt** (2026-11-27): *"if I am sculpting over a painted
+  voxel, try as much as possible to have the paint carry to the new voxels
+  instead of getting the unpainted surface color"*.
+- **Glazes and contrasts** (2026-11-27): *"I want contrast paints and
+  glazes to work properly tinting / covering paint underneath"*
+  (`paint/layers.rs`); and (2026-11-28) *"when laying transparent glazes or
+  contrast over a metal it loses its sparkle. Also where different kinds
+  of paint overlap and feather into each other there is a jagged edge"*
+  (`hani-gpu`'s offscreen tests).
+- **Varnish and flattening** (2026-11-29): varnish *"should go on clear and
+  not have milky or white coloring"*, and *"Flatten layers removes most of
+  the metallic effect"* was a fault (`PAINT-RACK.md`, and the offscreen
+  tests).
+- **Sparkle size** (2026-11-28): *"Just a global is fine for now."*
+- **Materials** (2026-11-28): *"let them choose the color of plastic and
+  resin, but pewter and greenstuff stay fixed."* (`app/lighting.rs`).
+- **About** (2026-11-27): *"move build and platform and feature flags
+  compiled with to that, all non-help info goes there"*, the simple logo in
+  Help and the full one in About; and (2026-11-28) *"Updates should just say
+  None Available"*.
+- **Extract and peel** (2026-11-28): *"where the mask is zero extraction
+  doesn't happen and where it is 100% the extraction is full thickness and
+  where it is in between it is a scaled thickness"* (`MODELLING-TOOLS.md`).
+- **The insert brush** (2026-11-28): treat it *"like the transform insert
+  brush but the only difference is that it is unioned (or subtracted) with
+  the target when done"* (`app/placed.rs`); and (2026-11-29) of its join,
+  *"One voxel is fine for smooth"* (`BOOLEANS.md`).
+- **Symmetry** (2026-11-28): *"symmetry is local to the object not
+  global"*; *"Each body should have its own settings. Yes. Just like
+  zbrush"*; *"Make symmetry setting changes undoable too"*
+  (`brush/symmetry_frames.rs`).
+- **The pen's buttons** (2026-11-28): in Preferences *"the matching button
+  should light up when you press its counterpart on the tablet ... The
+  action its mapped to though should not happen of course"*
+  (`devices/pen/buttons.rs`).
+- **The tool menu** (2026-11-30): *"Lets swap right click for context menu
+  and use space bar like zbrush does to bring it up"* (`app/at_pointer.rs`).
+- **Icon buttons** (2026-11-30): *"we likely need our own components that
+  will listen to our prefs"*: an icon in a button is `crate::ui`'s
+  `icon_button` or `picture_button`.
+- **A picture each** (2026-12-04): *"a bitmap picked for a sculpt brush is
+  kept for a paint brush. They should be separate"*
+  (`app/picture_in_hand.rs`).
+- **The library** (2026-11-28): *"shared by all sorts of brushes ( where it
+  makes sense ) ... We could store hashes for easy de-duping."*
+  (`LIBRARY.md`).
+- **Lines in the viewport** (2026-12-14): *"unify how we draw lines/closed
+  curves in the viewport"*, and *"A closed shape should be a "cylinder"
+  that punches through"* (`SKETCH.md`).
+- **Test builds** (2026-11-27): *"compiling hani core fully optimized. We
+  should also compile the test deps in general at some basic level of
+  optimization"* (the root `Cargo.toml`'s profiles).
 
 ## Retired decisions
 
 - **D6, add and do not modify**, which kept new work out of upstream's
-  files for the sake of merging from upstream: set aside 2026-11-24, and
-  retired 2026-11-27 (*"#189 retire d6 and break up app."*). What is kept
+  files for the sake of merging from upstream: set aside 2026-11-24 for
+  the performance work, which cannot be done from outside the loops it is
+  about (*"The code is ours, so do what needs to be done."*), and retired
+  2026-11-27 (*"#189 retire d6 and break up app."*). What is kept
   is that a new feature goes in a module of its own.
 - **D7, every gate upstream holds stays held:** replaced by the gate in
   `CLAUDE.md`.
@@ -215,4 +297,7 @@ Smooth brush's strength whatever brush is in hand (`brush/reach.rs`).
   contouring), until a cut edge measures visibly rounded in a print.
 - **A paint lattice finer than the field**, and **pigment flow
   simulation**.
-- **Posing**, as a rig.
+- **The posed transform** (the gizmo and the mask, the unmasked part
+  turned, moved or scaled and blended across the feather), since
+  2026-11-23: the plan's own addition, never asked for, and the
+  maintainer said so when it came up.

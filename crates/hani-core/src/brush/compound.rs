@@ -2,8 +2,8 @@
 
 //! A brush as its settings: amounts of the few things a brush can do.
 //!
-//! The brush engine that came before this one (deleted in issue 428) made a brush out of parts, and one
-//! of the parts was an operator chosen from a list: Draw, Clay, Smooth,
+//! The brush engine that came before this one (deleted in issue 428) made a
+//! brush out of parts, and one of the parts was an operator chosen from a list: Draw, Clay, Smooth,
 //! Inflate, Pinch, Flatten. A brush was exactly one of them, and Crease had
 //! to be written as a seventh because it is Draw and Pinch at once.
 //!

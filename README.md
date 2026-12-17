@@ -165,8 +165,11 @@ without a menu of every combination.
 | **Linux** (64-bit) | [HaniSculpt-Linux-x86_64.tar.gz](https://github.com/DanielJoyce/hanisculpt/releases/download/beta/HaniSculpt-Linux-x86_64.tar.gz) |
 
 Those links always point at the newest build, which is rebuilt from `main` on
-every change. The app updates itself after that, so this is a one-time
-download. If you would rather see the whole release, it is
+every change. The app is built to update itself after that, but no build
+is signed yet, so no copy is offered an update
+([issue 181](https://github.com/DanielJoyce/hanisculpt/issues/181)); until
+then a newer build is a new download. If you would rather see the whole
+release, it is
 [here](https://github.com/DanielJoyce/hanisculpt/releases/tag/beta): the
 files named `update-…` there are what the built-in updater fetches, and you
 never need one by hand.
@@ -317,7 +320,8 @@ mask brush has no Stroke strip: its shapes are these.
 
 Where each stage stands, and what is still open, is in
 [docs/STUDIO-PLAN.md](docs/STUDIO-PLAN.md). The tests pass, clippy is at zero
-warnings, and three performance gates fail the build if a budget is blown.
+warnings, and the performance budgets are benched on every pull request, for
+information ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
 
 **Not there yet:** signed installers. On the list rather than ruled out.
 

@@ -3312,9 +3312,10 @@ flat coat on one side and a different paint in every voxel of the other:
 
 **A map held at its largest** (issues 278 and 277, 2026-12-04): the
 property test of what a map lifts, at the old bound of one voxel, 2,000
-draws with one past it took 885 s; 4,000 draws in release, 2,076 s at that
-bound and 2,054 s at the bound of two voxels (`MOST_APART`, set at 2.0 at
-the maintainer's word on loose bounds for a property test).
+draws with one past it took 885 s; 4,000 draws in release, none past it,
+took 2,076 s at that bound, and 4,000 at the bound of two voxels, all
+passing, 2,054 s (`MOST_APART`, set at 2.0 at the maintainer's word on
+loose bounds for a property test).
 
 **Smooth, round three** (2026-11-29): the band of a strong Smooth of 30
 voxels is off by more than a tenth at 6,066 voxels of 67,348 after its two
