@@ -164,17 +164,14 @@ pub(super) fn simple_shapes() -> Vec<Model> {
 pub(super) fn too_big(name: &str, bytes: u64, extension: &str) -> Option<String> {
     let most = most_bytes(extension);
     (bytes > most).then(|| {
-        format!("{name} is {}, over the {} a model may be", megabytes(bytes), megabytes(most))
+        let (size, most) = crate::files::size_and_most(bytes, most);
+        format!("{name} is {size}, over the {most} a model may be")
     })
 }
 
 /// The most bytes an exemplar whose file ends in `extension` may be.
 pub(super) fn most_bytes(extension: &str) -> u64 {
     if extension.eq_ignore_ascii_case(HANI) { MOST_BYTES } else { MOST_MESH_BYTES }
-}
-
-fn megabytes(bytes: u64) -> String {
-    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
 }
 
 /// The exemplar of a body of the sculpt: a `.hani` of its shape alone, at

@@ -15,6 +15,11 @@
 //!   hands them to the browser as a download of that name when it is
 //!   flushed. On the desktop it is `File::create`.
 //!
+//! - A picture picked to be taken in, for a reference plane, a brush or a
+//!   decal, comes by [`pick_picture`] as its name and its bytes, and never
+//!   a path, on every target; one larger than [`MOST_PICTURE_BYTES`] is
+//!   refused before it is read.
+//!
 //! - The racks, the brushes, the pictures taken in for decals and the
 //!   library's index and notes are written by [`write_replacing`], so that
 //!   a crash or a failed write leaves the old file whole. A decal's
@@ -76,6 +81,138 @@ pub fn read_mesh(path: &Path) -> Result<hani_core::ExportMesh, hani_core::import
         std::io::ErrorKind::NotFound,
         "pick the file again",
     )))
+}
+
+/// What a picture file may end in, to be picked and to be read among the
+/// pictures kept.
+pub const PICTURE_EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
+
+/// The most bytes a picture file picked may be, for whatever takes it in:
+/// the most a reference picture may be in a `.hani` file.
+pub const MOST_PICTURE_BYTES: u64 = hani_core::reference::MAX_PICTURE_BYTES as u64;
+
+/// A picture file picked: its name, as the file had it, and its bytes. No
+/// path, which in a browser it has not got.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picked {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Why a picture file picked was not read, or not taken as a picture. Said
+/// the same way wherever it was picked, under the file's name.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PictureRefused {
+    /// Larger than the most a picture may be. `bytes` is as much of it as
+    /// is known: its size, or the most and one more when it grew while it
+    /// was read.
+    TooLarge { name: String, bytes: u64, most: u64 },
+    /// The file could not be read.
+    Unread { name: String, why: String },
+    /// The file was read, and its bytes are not a picture its taker can use
+    /// ([`decoded`]).
+    Undecoded { name: String, why: String },
+}
+
+impl std::fmt::Display for PictureRefused {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLarge { name, bytes, most } => {
+                let (size, most) = size_and_most(*bytes, *most);
+                write!(out, "{name} is {size}, over the {most} a picture may be")
+            }
+            Self::Unread { name, why } | Self::Undecoded { name, why } => {
+                write!(out, "{name}: {why}")
+            }
+        }
+    }
+}
+
+/// The bytes of the picture file called `name`, decoded by its taker's
+/// `decode`; or why not, under the file's name, worded as every refusal of
+/// a picture is.
+pub fn decoded<T>(
+    name: &str,
+    bytes: &[u8],
+    decode: impl FnOnce(&[u8]) -> Result<T, String>,
+) -> Result<T, PictureRefused> {
+    decode(bytes).map_err(|why| PictureRefused::Undecoded { name: name.to_string(), why })
+}
+
+/// A size over a most, both as a status line says them: in megabytes to one
+/// place, or in bytes where the two would read the same in megabytes (the
+/// most and a byte), so that a refusal never says one number twice.
+pub fn size_and_most(bytes: u64, most: u64) -> (String, String) {
+    let megabytes = |bytes: u64| format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0));
+    let (size, said_most) = (megabytes(bytes), megabytes(most));
+    match size == said_most {
+        true => (format!("{bytes} bytes"), format!("{most} bytes")),
+        false => (size, said_most),
+    }
+}
+
+/// Ask for a picture file, under the dialog's `title`, and read it: its
+/// name and bytes, or why it was not read. `None` when the dialog is
+/// dismissed, which is no error. One larger than [`MOST_PICTURE_BYTES`] is
+/// refused by its size before a byte of it is read.
+pub async fn pick_picture(title: &'static str) -> Option<Result<Picked, PictureRefused>> {
+    let handle = rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .add_filter("Picture", &PICTURE_EXTENSIONS)
+        .pick_file()
+        .await?;
+    Some(read_picked(&handle, MOST_PICTURE_BYTES).await)
+}
+
+/// A picked file's name and bytes. On the desktop, read from its path, its
+/// size asked first.
+#[cfg(not(target_arch = "wasm32"))]
+async fn read_picked(handle: &rfd::FileHandle, most: u64) -> Result<Picked, PictureRefused> {
+    let name = handle.file_name();
+    let unread =
+        |why: std::io::Error| PictureRefused::Unread { name: name.clone(), why: why.to_string() };
+    let file = std::fs::File::open(handle.path()).map_err(unread)?;
+    let size = file.metadata().map_err(unread)?.len();
+    read_capped(&name, size, file, most)
+}
+
+/// A picked file's name and bytes. In a browser, which gives no path, from
+/// the file the page was handed, its size asked first.
+#[cfg(target_arch = "wasm32")]
+async fn read_picked(handle: &rfd::FileHandle, most: u64) -> Result<Picked, PictureRefused> {
+    let name = handle.file_name();
+    let size = handle.inner().size() as u64;
+    within(&name, size, most)?;
+    let bytes = handle.read().await;
+    read_capped(&name, size, bytes.as_slice(), most)
+}
+
+/// Refused, when a file called `name` of `bytes` is over `most`.
+fn within(name: &str, bytes: u64, most: u64) -> Result<(), PictureRefused> {
+    match bytes > most {
+        true => Err(PictureRefused::TooLarge { name: name.to_string(), bytes, most }),
+        false => Ok(()),
+    }
+}
+
+/// The bytes of a file called `name`, whose size is said to be `size`, from
+/// `source`: refused unread when `size` is over `most`, and refused having
+/// read no more than `most` and one byte when it turns out longer than its
+/// size said (a file that grew after it was asked).
+fn read_capped(
+    name: &str,
+    size: u64,
+    source: impl Read,
+    most: u64,
+) -> Result<Picked, PictureRefused> {
+    within(name, size, most)?;
+    let mut bytes = Vec::with_capacity(size as usize);
+    source
+        .take(most + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|why| PictureRefused::Unread { name: name.to_string(), why: why.to_string() })?;
+    within(name, bytes.len() as u64, most)?;
+    Ok(Picked { name: name.to_string(), bytes })
 }
 
 /// Create a file to write. In a browser, a download of that file's name,
@@ -332,7 +469,127 @@ mod tests {
         assert_ne!(this_process(), u64::from(std::process::id()), "named by the process id");
     }
 
+    /// A source of `left` bytes that counts what is read of it.
+    struct Counted<'a> {
+        left: u64,
+        read: &'a std::cell::Cell<u64>,
+    }
+
+    impl Read for Counted<'_> {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            let n = (into.len() as u64).min(self.left) as usize;
+            into[..n].fill(7);
+            self.left -= n as u64;
+            self.read.set(self.read.get() + n as u64);
+            Ok(n)
+        }
+    }
+
+    /// A picture whose size is over the most is refused by its size, and
+    /// not a byte of it is read.
+    #[test]
+    fn a_picture_said_to_be_too_large_is_refused_unread() {
+        let read = std::cell::Cell::new(0);
+        let source = Counted { left: 5000, read: &read };
+        let refused = read_capped("Moon.png", 5000, source, 1000).unwrap_err();
+        assert_eq!(
+            refused,
+            PictureRefused::TooLarge { name: "Moon.png".into(), bytes: 5000, most: 1000 }
+        );
+        assert_eq!(read.get(), 0, "read before it was refused");
+    }
+
+    /// A picture that is longer than its size said, as a file that grew
+    /// after it was asked, is refused having read the most and one byte.
+    #[test]
+    fn a_picture_longer_than_said_is_refused_at_the_most() {
+        let read = std::cell::Cell::new(0);
+        let source = Counted { left: 1_000_000, read: &read };
+        let refused = read_capped("Moon.png", 10, source, 1000).unwrap_err();
+        assert_eq!(
+            refused,
+            PictureRefused::TooLarge { name: "Moon.png".into(), bytes: 1001, most: 1000 }
+        );
+        assert_eq!(read.get(), 1001, "read past the most");
+    }
+
+    /// The refusal names the file, its size and the most, in megabytes.
+    #[test]
+    fn a_refusal_says_the_size_and_the_most() {
+        let refused = PictureRefused::TooLarge {
+            name: "Moon.png".into(),
+            bytes: 80 * 1024 * 1024,
+            most: MOST_PICTURE_BYTES,
+        };
+        assert_eq!(refused.to_string(), "Moon.png is 80.0 MB, over the 64.0 MB a picture may be");
+    }
+
+    /// A picture a byte over the most would read as the most in megabytes,
+    /// so it is said in bytes: a refusal never says one number twice.
+    #[test]
+    fn a_refusal_a_byte_over_says_two_numbers() {
+        let refused = PictureRefused::TooLarge {
+            name: "m.png".into(),
+            bytes: MOST_PICTURE_BYTES + 1,
+            most: MOST_PICTURE_BYTES,
+        };
+        assert_eq!(
+            refused.to_string(),
+            "m.png is 67108865 bytes, over the 67108864 bytes a picture may be"
+        );
+        // A small most, as the tests give: a byte over is still two numbers.
+        assert_eq!(size_and_most(1001, 1000), ("1001 bytes".into(), "1000 bytes".into()));
+    }
+
+    /// A read that fails is refused with the reason, under the file's name.
+    #[test]
+    fn a_picture_that_cannot_be_read_says_why() {
+        struct Failing;
+        impl Read for Failing {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("the disk went away"))
+            }
+        }
+        let refused = read_capped("Moon.png", 10, Failing, 1000).unwrap_err();
+        assert_eq!(refused.to_string(), "Moon.png: the disk went away");
+    }
+
     proptest::proptest! {
+        /// Whatever a picture's length and the most, and whatever its size
+        /// is said to be, it is read whole when it is no longer than the
+        /// most and its size said so, and refused otherwise; and no more
+        /// than the most and one byte of it is ever read.
+        #[test]
+        fn a_picture_is_read_whole_or_refused_and_never_past_the_most(
+            length in 0u64..4096,
+            said in 0u64..4096,
+            most in 0u64..2048,
+        ) {
+            let read = std::cell::Cell::new(0);
+            let source = Counted { left: length, read: &read };
+            let answer = read_capped("Moon.png", said, source, most);
+            proptest::prop_assert!(read.get() <= most + 1, "read {} of {length}", read.get());
+            if said <= most && length <= most {
+                let picked = answer.expect("a picture under the most");
+                proptest::prop_assert_eq!(picked.bytes.len() as u64, length);
+                proptest::prop_assert_eq!(picked.name, "Moon.png");
+            } else {
+                let refused = matches!(answer, Err(PictureRefused::TooLarge { .. }));
+                proptest::prop_assert!(refused);
+            }
+        }
+
+        /// Whatever is over the most, its size and the most never read the
+        /// same.
+        #[test]
+        fn a_size_over_the_most_never_reads_as_the_most(
+            most in 0u64..1 << 40,
+            over in 1u64..1 << 24,
+        ) {
+            let (size, said_most) = size_and_most(most + over, most);
+            proptest::prop_assert_ne!(size, said_most);
+        }
+
         /// Two processes, or two threads of one, have two parts for any
         /// file, whatever their numbers.
         #[test]

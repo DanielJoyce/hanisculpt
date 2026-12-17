@@ -23,9 +23,6 @@
 //! colours goes on in its slots, each in the paint it was given: see
 //! `app/decal_slots.rs`.
 
-// A picked file has no path in a browser. See `web.rs`.
-#[cfg(target_arch = "wasm32")]
-use crate::web::NoPath;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -180,22 +177,33 @@ pub(super) fn directory() -> Option<PathBuf> {
 /// A picture file as a picture, and its name.
 fn read_picture(path: &Path) -> Result<(String, Arc<Picture>), String> {
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-    picture_of(path, &bytes)
+    let file_name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+    picture_of(&file_name, &bytes)
 }
 
-/// The bytes of the picture file at `path` as a picture, and its name.
-fn picture_of(path: &Path, bytes: &[u8]) -> Result<(String, Arc<Picture>), String> {
+/// The stem of a picture file's name: the name it is kept and listed under.
+fn stem_of(file_name: &str) -> Option<String> {
+    Path::new(file_name).file_stem().map(|stem| stem.to_string_lossy().into_owned())
+}
+
+/// The bytes of the picture file called `file_name` as a picture, and the
+/// name it goes by: its file's name without the extension. Why not, under
+/// the file's name ([`crate::files::decoded`]).
+fn picture_of(file_name: &str, bytes: &[u8]) -> Result<(String, Arc<Picture>), String> {
+    let picture = crate::files::decoded(file_name, bytes, decode).map_err(|why| why.to_string())?;
+    let name = stem_of(file_name).unwrap_or_else(|| "picture".to_string());
+    Ok((name, Arc::new(picture)))
+}
+
+/// A picture file's bytes as a decal's picture.
+fn decode(bytes: &[u8]) -> Result<Picture, String> {
     let image = image::load_from_memory(bytes).map_err(|error| error.to_string())?.into_rgba8();
     let (width, height) = (image.width() as usize, image.height() as usize);
     if width == 0 || height == 0 {
         return Err("the picture is empty".to_string());
     }
     let rgba = image.pixels().map(|pixel| pixel.0).collect();
-    let name = path
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "picture".to_string());
-    Ok((name, Arc::new(Picture { width, height, rgba })))
+    Ok(Picture { width, height, rgba })
 }
 
 /// Every picture in `directory`, by name, each with its slots as its slot
@@ -209,10 +217,8 @@ pub(super) fn load_all(directory: PathBuf) -> Vec<Held> {
         .map(|entry| entry.path())
         .filter(|path| {
             path.extension().is_some_and(|extension| {
-                matches!(
-                    extension.to_string_lossy().to_lowercase().as_str(),
-                    "png" | "jpg" | "jpeg"
-                )
+                let extension = extension.to_string_lossy().to_lowercase();
+                crate::files::PICTURE_EXTENSIONS.contains(&extension.as_str())
             })
         })
         .filter_map(|path| read_picture(&path).ok())
@@ -231,27 +237,28 @@ fn held_own(directory: &Path, name: String, picture: Arc<Picture>) -> Held {
 }
 
 /// Ask for a picture, read it, and keep a copy among the user's own, in
-/// `directory`.
+/// `directory`. `None` when the dialog was dismissed.
 async fn take_in(directory: Option<PathBuf>) -> Option<Result<TakenPicture, String>> {
-    let handle = rfd::AsyncFileDialog::new()
-        .set_title("Decal picture")
-        .add_filter("Picture", &["png", "jpg", "jpeg"])
-        .pick_file()
-        .await?;
-    Some(taken_from(handle.path(), directory.as_deref()))
+    let picked = crate::files::pick_picture("Decal picture").await?;
+    Some(taken_from(picked, directory.as_deref()))
 }
 
-/// The picture at `source`, read, and kept in `directory` by
-/// [`keep_picture`]. Nothing is kept where there is no directory, or no
-/// file name, as for a picture picked in a browser.
-fn taken_from(source: &Path, directory: Option<&Path>) -> Result<TakenPicture, String> {
+/// A picture picked, as its name and bytes, and kept in `directory` by
+/// [`keep_picture`]. Nothing is kept where there is no directory, as in a
+/// browser, or where its name has no stem to keep it under.
+pub(super) fn taken_from(
+    picked: Result<crate::files::Picked, crate::files::PictureRefused>,
+    directory: Option<&Path>,
+) -> Result<TakenPicture, String> {
     // Read once: what is kept is what was read, whatever happens to the
     // file after.
-    let bytes = std::fs::read(source).map_err(|error| error.to_string())?;
-    let (name, picture) = picture_of(source, &bytes)?;
-    Ok(match directory.filter(|_| source.file_name().is_some()) {
+    let crate::files::Picked { name: file_name, bytes } =
+        picked.map_err(|refused| refused.to_string())?;
+    let (name, picture) = picture_of(&file_name, &bytes)?;
+    Ok(match directory.filter(|_| stem_of(&file_name).is_some()) {
         Some(directory) => {
-            let extension = source.extension().map_or("png".into(), |of| of.to_string_lossy());
+            let extension =
+                Path::new(&file_name).extension().map_or("png".into(), |of| of.to_string_lossy());
             let (name, kept) = keep_picture(directory, &bytes, &extension, &name);
             TakenPicture { name, picture, kept }
         }
@@ -327,7 +334,7 @@ impl Hani {
             }
             DecalMessage::TakenIn(None) => {}
             DecalMessage::TakenIn(Some(Err(why))) => {
-                self.status = format!("the picture could not be read: {why}");
+                self.status = format!("could not read the picture: {why}");
             }
             DecalMessage::TakenIn(Some(Ok(TakenPicture { name, picture, kept }))) => {
                 decal.own.retain(|held| held.name != name);

@@ -32,6 +32,12 @@ now keeps one of the finishes laid there, the one there is more of. A fill
 of a varnish ran over every other finish as if it were alike; it now stops
 at a finish that is not its own, short of the most *Runs over paint within*.
 
+### Fixed: Help's issue tracker opened nothing, and a decal could not be picked in a browser
+
+*Help > Open the issue tracker* opens it in your browser and says its address,
+a picture for a decal can be picked in the web version, and a picture over
+64 MB is refused before it is read, wherever it is picked.
+
 ### Fixed: a number typed in was not kept, and a quick quit lost settings
 
 A value typed into a number and entered now does what letting go of its slider
