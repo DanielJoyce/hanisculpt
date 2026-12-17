@@ -438,13 +438,22 @@ impl Hani {
 
     /// What a fill did, on the status line.
     pub(super) fn say_what_was_filled(&mut self, filled: hani_core::paint::fill::Filled) {
-        if filled.reached_the_limit {
-            self.status = format!(
-                "the fill stopped at {FILL_LIMIT} voxels of surface: nothing on the model stopped \
-                 it sooner. Coat the body paints all of it"
-            );
-        } else if filled.voxels > 0 {
-            self.status = format!("filled {} voxels", filled.voxels);
+        use hani_core::paint::fill::Ended;
+        match filled.ended {
+            Ended::AtTheLimit => {
+                self.status = format!(
+                    "the fill stopped at {FILL_LIMIT} voxels of surface: nothing on the model \
+                     stopped it sooner. Coat the body paints all of it"
+                );
+            }
+            Ended::OnTheMask => {
+                self.status =
+                    format!("the mask on {} holds the fill off here", self.active_body_name());
+            }
+            Ended::RanOut if filled.voxels > 0 => {
+                self.status = format!("filled {} voxels", filled.voxels);
+            }
+            Ended::RanOut => {}
         }
     }
 

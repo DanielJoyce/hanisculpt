@@ -97,6 +97,10 @@ mod model_tab;
 mod scene_tab;
 // The dock's Tool tab in Sculpt, Transform and Paint (issue 270, piece 3a).
 mod tool_tab;
+// What the tool in hand takes, on each surface (issue 441). Read by its
+// table test alone until issues 442 and 443 make the surfaces read it.
+#[cfg_attr(not(test), allow(dead_code))]
+mod takes;
 // PLACE and MODELS, what was ADD, on the Tool tab while a part is in hand
 // (issue 270, piece 3b).
 mod place;

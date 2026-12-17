@@ -39,6 +39,18 @@ in the application's own folders is cleared away at a start an hour or
 more later. A save of a very large sculpt waits longer for the disk than
 it did (up to a third of a second at 350 MB).
 
+### Changed: a Fill begun under the mask says so
+
+A Fill stops where the mask is half or more, and lays lighter as the mask
+rises toward it. A Fill begun where the mask is half or more lays nothing,
+as before, and now the status line says the mask is why.
+
+The mask's share is now worked out in one place for every brush and paint
+tool, and a few results move by less than a millionth of a voxel: under an
+inverted mask, every sculpt brush moves up to 9,668 voxels of a stroke by
+at most 0.0000046 of a voxel, and Move 76 voxels by at most 0.00000048. The
+loaded paint brush lays one voxel in a stroke one level of 255 differently.
+
 ### Fixed: brush files could not be imported in a browser, and a dot-named decal was written over
 
 *Import brushes* works in the web version, and the fit test is saved there as

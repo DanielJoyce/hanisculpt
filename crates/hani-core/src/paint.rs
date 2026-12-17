@@ -28,6 +28,8 @@ pub mod layer_file;
 #[cfg(test)]
 mod layer_tests;
 pub mod layers;
+#[cfg(test)]
+mod mask_share_tests;
 pub mod occlusion;
 #[cfg(test)]
 mod properties;
