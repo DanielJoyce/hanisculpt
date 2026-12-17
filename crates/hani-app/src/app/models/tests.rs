@@ -120,17 +120,23 @@ fn a_model_over_the_limit_is_refused_with_its_size() {
     let mut library = Library::session();
     let over = vec![b'v'; MOST_MESH_BYTES as usize + 1];
     let why = keep_in(&mut library, "Huge", &over, "obj").expect_err("kept");
-    assert_eq!(why, "Huge is 67108865 bytes, over the 67108864 bytes a model may be");
+    assert_eq!(why, "Huge is 67,108,865 bytes, over the 67,108,864 bytes a model may be");
     assert!(library.labels(library::Kind::Shape).is_empty());
     let why = keep_file("Huge.stl", &over).expect_err("kept");
-    assert!(why.starts_with("Huge is 67108865 bytes, over"), "{why}");
+    assert!(why.starts_with("Huge is 67,108,865 bytes, over"), "{why}");
     assert!(too_big("At", MOST_MESH_BYTES, "3mf").is_none());
     // A body's field may be bigger: a figure at a fine voxel.
     assert!(too_big("Figure", MOST_MESH_BYTES + 1, "hani").is_none());
     assert_eq!(
         too_big("Figure", MOST_BYTES + 1, "HANI").as_deref(),
-        Some("Figure is 268435457 bytes, over the 268435456 bytes a model may be")
+        Some("Figure is 268,435,457 bytes, over the 268,435,456 bytes a model may be")
     );
+    // The picker refuses a file by the same limit, a body's or a mesh's by
+    // what its name ends in, before it reads it.
+    assert_eq!((READABLE.most)("Figure.HANI"), MOST_BYTES);
+    assert_eq!((READABLE.most)("Figure.hani"), MOST_BYTES);
+    assert_eq!((READABLE.most)("Huge.stl"), MOST_MESH_BYTES);
+    assert_eq!((READABLE.most)("Huge"), MOST_MESH_BYTES);
 }
 
 /// A file is read through before it is kept: one that is not what it says

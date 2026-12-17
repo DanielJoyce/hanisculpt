@@ -94,6 +94,21 @@ fn a_mesh_that_cannot_be_read_reports_and_changes_nothing() {
     std::fs::remove_dir_all(&directory).ok();
 }
 
+/// What an import says while it reads is up for the whole of it, so it
+/// shows the path as every status line does: clean, and the name whole.
+#[test]
+fn importing_says_the_path_clean_with_its_name_whole() {
+    let name = format!("dragon\u{202e}lnk.stl\n{}.stl", "n".repeat(30));
+    let path = std::env::temp_dir().join("a folder with a long name of its own").join(&name);
+    let mut app = app();
+    update(&mut app, Message::ImportChosen(Some(path.clone())));
+    let said = app.status.strip_prefix("importing ").and_then(|said| said.strip_suffix('…'));
+    let said = said.expect(&app.status);
+    let clean = format!("dragonlnk.stl{}.stl", "n".repeat(30));
+    assert!(said.ends_with(&clean), "{}", app.status);
+    assert!(said.chars().count() <= crate::files::MOST_SHOWN, "{}", app.status);
+}
+
 /// Import discards the document, so it goes through the same gate as Open.
 #[test]
 fn importing_with_unsaved_work_raises_the_prompt() {

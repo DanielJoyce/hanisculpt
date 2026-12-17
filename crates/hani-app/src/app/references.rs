@@ -43,10 +43,15 @@ impl Default for ReferencesState {
     }
 }
 
-/// A picture file's bytes as texels, no more than [`MOST_PIXELS_ACROSS`] on
-/// a side.
-pub fn decode(bytes: &[u8]) -> Result<ReferencePicture, String> {
-    let picture = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
+/// The bytes of the picture file called `name` as texels, no more than
+/// [`MOST_PIXELS_ACROSS`] on a side; or why not, as every refusal of a file
+/// is said ([`crate::files::decoded`]).
+pub fn decode(name: &str, bytes: &[u8]) -> Result<ReferencePicture, crate::files::Refused> {
+    crate::files::decoded(name, bytes, texels)
+}
+
+/// A picture decoded as texels, brought down to [`MOST_PIXELS_ACROSS`].
+fn texels(picture: image::DynamicImage) -> Result<ReferencePicture, String> {
     let (width, height) = (picture.width(), picture.height());
     if width == 0 || height == 0 {
         return Err("the picture is empty".to_string());
@@ -66,16 +71,16 @@ pub fn decode(bytes: &[u8]) -> Result<ReferencePicture, String> {
 /// Ask for a picture, read and decode it. `None` when the dialog was
 /// dismissed.
 async fn take_in() -> Option<Result<Taken, String>> {
-    Some(taken_from(crate::files::pick_picture("Reference picture").await?))
+    Some(taken_from(crate::files::pick("Reference picture", crate::files::PICTURE).await?))
 }
 
 /// A picture picked, decoded; or why it was not, as the status line says it
 /// after "could not read the picture: ".
 pub(super) fn taken_from(
-    picked: Result<crate::files::Picked, crate::files::PictureRefused>,
+    picked: Result<crate::files::Picked, crate::files::Refused>,
 ) -> Result<Taken, String> {
     let crate::files::Picked { name, bytes } = picked.map_err(|refused| refused.to_string())?;
-    let picture = crate::files::decoded(&name, &bytes, decode).map_err(|why| why.to_string())?;
+    let picture = decode(&name, &bytes).map_err(|why| why.to_string())?;
     Ok((name, Arc::from(bytes), Arc::new(picture)))
 }
 
@@ -322,7 +327,8 @@ impl Hani {
         self.shared.set_reference_picture(plane.index(), Some(picture.clone()));
         self.reference_view.decoded[plane.index()] = Some(picture);
         self.unsaved = true;
-        self.status = format!("{name} on the {} plane", plane.label().to_lowercase());
+        let (name, plane) = (crate::files::shown(&name), plane.label().to_lowercase());
+        self.status = format!("{name} on the {plane} plane");
         self.publish_reference_quads();
     }
 
@@ -333,14 +339,15 @@ impl Hani {
         self.references = references;
         let mut unreadable = Vec::new();
         for plane in Plane::ALL {
-            let decoded =
-                self.references.on(plane).and_then(|reference| match decode(&reference.picture) {
+            let decoded = self.references.on(plane).and_then(|reference| {
+                match decode(&reference.name, &reference.picture) {
                     Ok(picture) => Some(Arc::new(picture)),
                     Err(_) => {
-                        unreadable.push(reference.name.clone());
+                        unreadable.push(crate::files::shown(&reference.name));
                         None
                     }
-                });
+                }
+            });
             if decoded.is_none() {
                 self.references.planes[plane.index()] = None;
             }
@@ -458,16 +465,16 @@ mod tests {
 
     fn taken(width: u32, height: u32) -> Taken {
         let bytes = png(width, height);
-        let picture = decode(&bytes).expect("it decodes");
+        let picture = decode("front.png", &bytes).expect("it decodes");
         ("front.png".to_string(), Arc::from(bytes), Arc::new(picture))
     }
 
     #[test]
     fn a_large_picture_is_brought_down_to_what_every_adapter_takes() {
-        let picture = decode(&png(3000, 1500)).unwrap();
+        let picture = decode("wide.png", &png(3000, 1500)).unwrap();
         assert_eq!((picture.width, picture.height), (MOST_PIXELS_ACROSS, MOST_PIXELS_ACROSS / 2));
         assert_eq!(picture.rgba.len(), (picture.width * picture.height * 4) as usize);
-        assert!(decode(b"not a picture").is_err());
+        assert!(decode("wide.png", b"not a picture").is_err());
     }
 
     #[test]

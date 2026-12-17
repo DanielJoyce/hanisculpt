@@ -244,31 +244,16 @@ fn picture(model: Model) -> Option<Handle> {
     Some(handle)
 }
 
-/// What a file's name ends in, after its last dot. On the desktop, where
-/// a file too big is not read at all.
-#[cfg(not(target_arch = "wasm32"))]
-fn extension_of(file_name: &str) -> &str {
-    file_name.rsplit_once('.').map_or("", |(_, extension)| extension)
-}
-
 /// Ask for a file to be a model, and keep it. `None` when the dialog is
-/// dismissed.
+/// dismissed. A file too big to be a model is refused by `files::pick`
+/// before it is read, on the desktop and in a browser.
 async fn pick() -> Option<Result<MapName, String>> {
-    let handle = rfd::AsyncFileDialog::new()
-        .set_title("Model")
-        .add_filter("Models", &["obj", "stl", "3mf", "hani"])
-        .pick_file()
-        .await?;
-    let file_name = handle.file_name();
-    // On the desktop a file too big to be a model is not read at all.
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Ok(data) = std::fs::metadata(handle.path())
-        && let Some(why) = models::too_big(&file_name, data.len(), extension_of(&file_name))
-    {
-        return Some(Err(why));
-    }
-    let bytes = handle.read().await;
-    Some(models::keep_file(&file_name, &bytes))
+    let picked = crate::files::pick("Model", models::READABLE).await?;
+    Some(
+        picked
+            .map_err(|refused| refused.to_string())
+            .and_then(|crate::files::Picked { name, bytes }| models::keep_file(&name, &bytes)),
+    )
 }
 
 impl Hani {
