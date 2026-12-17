@@ -25,13 +25,13 @@ use super::super::test_support::{
     app, app_of_its_own, app_over, drag_holding, key_down, scratch, update,
 };
 use super::super::{Hani, MASK_STRENGTH_SLOT, Tool};
-use crate::pen::{PenAction, PenButton};
-use crate::spacemouse::ButtonAction;
 use super::{Edge, Heeds, Kept, Number, Range, State, Surfaces, Takes, Weighs};
 use crate::message::{
-    DockTab, MeasureMessage, Message, PaintTouch, PaintingMessage, PanelSection,
-    Rail, SketchMessage, StudioMessage, Workspace,
+    DockTab, MeasureMessage, Message, PaintTouch, PaintingMessage, PanelSection, Rail,
+    SketchMessage, StudioMessage, Workspace,
 };
+use crate::pen::{PenAction, PenButton};
+use crate::spacemouse::ButtonAction;
 use crate::ui::{Drawn, numbers_drawn_by, tips_drawn_by};
 
 /// A tool to ask the description about.
@@ -397,7 +397,6 @@ fn what_each_tool_takes_today() {
     assert!(wrong.is_empty(), "the description now says:\n{}", wrong.join("\n"));
 }
 
-
 /// The mask's strength, in the brush while the mask is in hand and in its
 /// own slot while it is not.
 fn mask_strength(app: &Hani) -> f32 {
@@ -436,7 +435,9 @@ fn everything_kept(app: &Hani) -> Vec<(&'static str, String)> {
     let own = Hani::strength_slot(app.brush.kind);
     let others: Vec<f32> = (0..MASK_STRENGTH_SLOT)
         .filter(|slot| *slot != own)
-        .map(|slot| if app.live_strength_slot() == slot { app.brush.strength } else { app.strengths[slot] })
+        .map(|slot| {
+            if app.live_strength_slot() == slot { app.brush.strength } else { app.strengths[slot] }
+        })
         .collect();
     kept.push(("other strengths", format!("{others:?}")));
     kept.push(("undo entries", app.history.stats().undo_entries.to_string()));
@@ -481,6 +482,9 @@ fn pen_mirror(app: &mut Hani) {
     update(app, Message::PenButton(PenButton::Lower, false));
 }
 
+/// A gesture by its name, how it is made, and what it may change.
+type Gesture = (&'static str, Box<dyn Fn(&mut Hani)>, Vec<&'static str>);
+
 /// The S and U drags, `[`, `]`, `x` and the puck's and the pen's buttons
 /// set to the mirror, for every tool, pressed as keys and dragged with the
 /// pointer as a person does (issue 442): each moves
@@ -496,9 +500,17 @@ fn the_drags_and_keys_do_what_the_description_says() {
         let said = set_up(row).takes();
         let weight = weight_name(said.weight.shown);
         let mirror = may_change(said.symmetry.keys, &["symmetry", "undo entries"]);
-        let gestures: [(&str, Box<dyn Fn(&mut Hani)>, Vec<&'static str>); 7] = [
-            ("the S drag", Box::new(|app| drag_holding(app, "s")), may_change(said.radius.drag, &["radius"])),
-            ("the U drag", Box::new(|app| drag_holding(app, "u")), may_change(said.weight.drag, &[weight])),
+        let gestures: [Gesture; 7] = [
+            (
+                "the S drag",
+                Box::new(|app| drag_holding(app, "s")),
+                may_change(said.radius.drag, &["radius"]),
+            ),
+            (
+                "the U drag",
+                Box::new(|app| drag_holding(app, "u")),
+                may_change(said.weight.drag, &[weight]),
+            ),
             ("`[`", Box::new(|app| key_down(app, "[")), may_change(said.radius.keys, &["radius"])),
             ("`]`", Box::new(|app| key_down(app, "]")), may_change(said.radius.keys, &["radius"])),
             ("`x`", Box::new(|app| key_down(app, "x")), mirror.clone()),
@@ -509,7 +521,9 @@ fn the_drags_and_keys_do_what_the_description_says() {
             let mut app = set_up(row);
             let did = changed_by(&mut app, act);
             if did != said {
-                wrong.push(format!("{row:?}: {what} changed {did:?}, and is said to change {said:?}"));
+                wrong.push(format!(
+                    "{row:?}: {what} changed {did:?}, and is said to change {said:?}"
+                ));
             }
         }
     }
@@ -1171,12 +1185,9 @@ fn probes() -> Vec<Probe> {
         probe("dabs", Row::Draw, vec![studio(StudioMessage::DabsChanged(0.35))], |app| {
             app.studio.dabs.to_string()
         }),
-        probe(
-            "builds up",
-            Row::Draw,
-            vec![studio(StudioMessage::BuildUpToggled(false))],
-            |app| app.studio.build_up.to_string(),
-        ),
+        probe("builds up", Row::Draw, vec![studio(StudioMessage::BuildUpToggled(false))], |app| {
+            app.studio.build_up.to_string()
+        }),
         probe("scale with model", Row::Draw, vec![Message::DynamicRadiusToggled(true)], |app| {
             app.dynamic_radius.to_string()
         }),

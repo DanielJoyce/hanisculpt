@@ -636,7 +636,6 @@ mod tests {
         release(app);
     }
 
-
     /// A drag lays the colour in hand, with a soft edge, on the paint and
     /// on nothing else, and it is one step of the undo history.
     #[test]

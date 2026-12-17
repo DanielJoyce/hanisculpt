@@ -89,7 +89,8 @@ impl Hani {
             anchor => {
                 let from_pixel = if anchor.is_none() { sizing.from_pixel } else { to };
                 let original = self.sized(moved);
-                self.sizing = Some(Sizing { from_pixel, anchor: Some((moved, original)), ..sizing });
+                self.sizing =
+                    Some(Sizing { from_pixel, anchor: Some((moved, original)), ..sizing });
                 (from_pixel, original)
             }
         };
@@ -105,7 +106,10 @@ impl Hani {
     /// the keys.
     pub(super) fn radius_stepped(&mut self, factor: f32) {
         if let Some(range) = self.takes().steps_radius() {
-            self.set_sized(Moved::Radius, (self.brush.radius * factor).clamp(*range.start(), *range.end()));
+            self.set_sized(
+                Moved::Radius,
+                (self.brush.radius * factor).clamp(*range.start(), *range.end()),
+            );
         }
     }
 

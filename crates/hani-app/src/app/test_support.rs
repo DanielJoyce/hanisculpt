@@ -110,7 +110,10 @@ pub(super) fn release(app: &mut Hani) {
 /// The fields beyond `key` and `modifiers` are what a real winit press
 /// fills in and `key_event` ignores; they are here because the literal
 /// does not compile without them.
-pub(super) fn key_window_event(character: &str, modifiers: iced::keyboard::Modifiers) -> iced::Event {
+pub(super) fn key_window_event(
+    character: &str,
+    modifiers: iced::keyboard::Modifiers,
+) -> iced::Event {
     iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
         key: iced::keyboard::Key::Character(character.into()),
         modified_key: iced::keyboard::Key::Character(character.into()),

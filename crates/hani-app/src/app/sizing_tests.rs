@@ -6,10 +6,10 @@
 //! moves. The table over every tool is `takes_tests.rs`'s
 //! `the_drags_and_keys_do_what_the_description_says`.
 
+use super::super::Hani;
 use super::super::test_support::{
     SIZE, app, centre_of_viewport, drag_holding, key_down, most_covered, painted, update,
 };
-use super::super::Hani;
 use crate::message::{Message, PointerButton, PointerEvent, Rail, SketchMessage, Workspace};
 use iced::Vector;
 
@@ -67,7 +67,10 @@ fn u_in_paint_moves_the_opacity_and_the_paint_laid_after_is_at_it() {
     drag_holding(&mut app, "u");
     let opacity = app.painting.opacity;
     assert!(opacity < before - 0.1, "U took the opacity from {before} to {opacity}");
-    assert_eq!(app.brush.strength, strength, "U moved the strength, which Paint's bar does not show");
+    assert_eq!(
+        app.brush.strength, strength,
+        "U moved the strength, which Paint's bar does not show"
+    );
     assert_eq!(app.history.stats().undo_entries, entries, "U, a setting, was recorded for undo");
 
     stroke(&mut app);

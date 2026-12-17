@@ -993,7 +993,11 @@ mod mask_tool_tests {
         update(&mut cutting, Message::SizingStarted(SizingTarget::Radius));
         assert!(cutting.sizing.is_none(), "S held a size under Cut");
         press(&mut cutting, centre_of_viewport());
-        assert_ne!(cutting.drag.map(|drag| drag.kind), Some(DragKind::Sizing), "S took Cut's press");
+        assert_ne!(
+            cutting.drag.map(|drag| drag.kind),
+            Some(DragKind::Sizing),
+            "S took Cut's press"
+        );
     }
 
     /// The mask keeps its own strength, and the brush gets its own back.
