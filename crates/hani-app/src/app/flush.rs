@@ -20,14 +20,19 @@
 //!
 //! **The next thing done.** The arrow keys over a slider, and Ctrl and the
 //! wheel, step it and send no release. So what a number owes is paid as
-//! well when somebody's action comes that is not that number's
+//! well when a person does something that is not that number's
 //! ([`Hani::pay_what_others_owe`], asked by `update_once` before anything
 //! else of the message): a run of steps is written, or made one undo entry,
-//! at the next press, key or other control. What is not an action (the
-//! frame, the pointer moving, the wheel, a modifier key pressed alone) pays
-//! nothing, so a drag held across them stays one gesture, and a number's
-//! own next step or release keeps its own owed. One rule, read off
-//! `Class::is_an_action`, in place of a list of the messages that pay.
+//! at the next press, key, control or menu item. What nobody does now pays
+//! nothing: the frame, the pointer moving or over a picture, the wheel, a
+//! modifier or lock key pressed alone, the SpaceMouse and the pen (a wake,
+//! a sample, moves taken on the frame), and an answer that comes back (a
+//! file picked, a download, a printer's reply). So a drag held across them
+//! stays one gesture, and a number's own next step or release keeps its
+//! own owed. One rule, read off `Class::done_by_a_person`
+//! ([`done_by_a_person`]), in place of a list of the messages that pay.
+//! It is narrower than `Class::is_an_action`, which an answer is, so that
+//! what it says wins over a prompt as its asking's would.
 //!
 //! **The close.** [`Hani::flush_settings`] pays whatever is still owed when
 //! the window is asked to close, before the question of unsaved work is
@@ -59,6 +64,15 @@ use iced::Task;
 use super::{Document, Hani, PendingAction};
 use crate::message::Message;
 use crate::ui::Release;
+
+/// Whether a person did `message` now, so that it pays what the numbers
+/// other than its own owe: a press, a key that is not a modifier, a
+/// control, a menu item. Not the frame, the pointer moving or over a
+/// picture, the wheel, a modifier or lock key alone, a device's wake or
+/// sample, or an answer that came back.
+pub(super) fn done_by_a_person(message: &Message) -> bool {
+    message.class().done_by_a_person
+}
 
 impl PendingAction {
     /// Whether carrying it out closes the window, so that what a close owes
@@ -106,14 +120,12 @@ impl Hani {
     }
 
     /// Pay what the numbers other than `message`'s own owe, when `message`
-    /// is somebody's action ([`super::said::is_an_action`]): a run of steps
-    /// with no release of its own (the arrow keys, Ctrl and the wheel) is
+    /// is done by a person now ([`done_by_a_person`]): a run of steps with
+    /// no release of its own (the arrow keys, Ctrl and the wheel) is
     /// written, and makes its one undo entry, at the next thing done that
-    /// is not that number's. The frame, the pointer moving, the wheel and
-    /// a modifier key are not actions, so a slider held across them is
-    /// still one gesture.
+    /// is not that number's. See the module documentation for what is not.
     pub(super) fn pay_what_others_owe(&mut self, message: &Message) -> Task<Message> {
-        if self.owed.is_empty() || !super::said::is_an_action(message) {
+        if self.owed.is_empty() || !done_by_a_person(message) {
             return Task::none();
         }
         let own = match message {

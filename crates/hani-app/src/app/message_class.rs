@@ -15,16 +15,23 @@
 //! fact with its reasons beside it: `keeps_the_gizmo_armed`,
 //! `dismisses_the_welcome`, `closes_the_file_menu` and
 //! `keeps_the_rename_open` in `app.rs`, `said::is_an_action` and
-//! `said::is_a_press_or_release`, `rows::lets_rows_wait`,
-//! `shape_reading::lets_stamps_wait` and `shape_reading::reads_the_films`,
-//! `workbench::leaves_the_bench` and `folds::may_add_rows`.
-//! `app/message_class_tests.rs` pins what each answers for every message.
+//! `said::is_a_press_or_release`, `flush::done_by_a_person`,
+//! `rows::lets_rows_wait`, `shape_reading::lets_stamps_wait` and
+//! `shape_reading::reads_the_films`, `workbench::leaves_the_bench` and
+//! `folds::may_add_rows`. `app/message_class_tests.rs` pins what each
+//! answers for every message.
 //!
 //! A message that carries a message of its own is matched inside where
 //! the answers differ there (the pointer's events, a finger's phases, the
-//! shelf's messages), and whole where every message inside answers alike.
+//! shelf's messages, an answer that comes back among a feature's
+//! messages), and whole where every message inside answers alike. A key
+//! is asked whether it is a modifier ([`is_a_modifier`]).
 
-use crate::message::{Message, PointerEvent, ShelfMessage, TouchPhase};
+use crate::message::{
+    CoresMessage, DecalMessage, MapsMessage, Message, ModelsMessage, PointerEvent,
+    ReferenceMessage, ScaleMessage, ShelfMessage, SnipMessage, StudioMessage, TouchPhase,
+    TurnMessage,
+};
 
 /// The facts about one message that the guards of `update` ask. Each is
 /// read by the guard of the same name; see the module documentation.
@@ -35,6 +42,7 @@ pub(super) struct Class {
     pub(super) closes_the_file_menu: bool,
     pub(super) keeps_the_rename_open: bool,
     pub(super) is_an_action: bool,
+    pub(super) done_by_a_person: bool,
     pub(super) is_a_press_or_release: bool,
     pub(super) lets_rows_wait: bool,
     pub(super) lets_stamps_wait: bool,
@@ -52,6 +60,7 @@ const ACTION: Class = Class {
     closes_the_file_menu: false,
     keeps_the_rename_open: false,
     is_an_action: true,
+    done_by_a_person: true,
     is_a_press_or_release: false,
     lets_rows_wait: false,
     lets_stamps_wait: false,
@@ -60,14 +69,36 @@ const ACTION: Class = Class {
     may_add_rows: true,
 };
 
-/// An answer that came back by itself, or a wake of the clock: no one's
-/// action, and nothing held is let go for it.
+/// An answer that came back by itself, a wake of the clock or a device, or
+/// the pointer over a picture: no one's action, and nothing held is let go
+/// for it.
 const BY_ITSELF: Class = Class {
     keeps_the_gizmo_armed: false,
     dismisses_the_welcome: false,
     closes_the_file_menu: false,
     keeps_the_rename_open: false,
     is_an_action: false,
+    done_by_a_person: false,
+    is_a_press_or_release: false,
+    lets_rows_wait: false,
+    lets_stamps_wait: false,
+    reads_the_films: false,
+    leaves_the_bench: false,
+    may_add_rows: true,
+};
+
+/// The answer to something a person asked for: a file picked, a download
+/// or a printer's reply, a timing, what a browser keeps. An action, whose
+/// status line wins over a prompt as its asking's would; but it comes when
+/// it comes, and is not done by anyone now, so it pays no number its
+/// release (issue 496).
+const ANSWER: Class = Class {
+    keeps_the_gizmo_armed: false,
+    dismisses_the_welcome: false,
+    closes_the_file_menu: false,
+    keeps_the_rename_open: false,
+    is_an_action: true,
+    done_by_a_person: false,
     is_a_press_or_release: false,
     lets_rows_wait: false,
     lets_stamps_wait: false,
@@ -84,6 +115,7 @@ const ROUND_A_GESTURE: Class = Class {
     closes_the_file_menu: false,
     keeps_the_rename_open: true,
     is_an_action: true,
+    done_by_a_person: true,
     is_a_press_or_release: false,
     lets_rows_wait: false,
     lets_stamps_wait: false,
@@ -100,6 +132,7 @@ const OPENS_ANOTHER: Class = Class {
     closes_the_file_menu: true,
     keeps_the_rename_open: false,
     is_an_action: true,
+    done_by_a_person: true,
     is_a_press_or_release: false,
     lets_rows_wait: false,
     lets_stamps_wait: false,
@@ -119,6 +152,7 @@ const ABOUT_THE_DOCUMENT: Class = Class {
     closes_the_file_menu: false,
     keeps_the_rename_open: false,
     is_an_action: true,
+    done_by_a_person: true,
     is_a_press_or_release: false,
     lets_rows_wait: false,
     lets_stamps_wait: false,
@@ -141,6 +175,7 @@ impl Message {
                 closes_the_file_menu: false,
                 keeps_the_rename_open: true,
                 is_an_action: false,
+                done_by_a_person: false,
                 is_a_press_or_release: false,
                 lets_rows_wait: true,
                 lets_stamps_wait: true,
@@ -154,6 +189,7 @@ impl Message {
                 closes_the_file_menu: false,
                 keeps_the_rename_open: false,
                 is_an_action: true,
+                done_by_a_person: true,
                 is_a_press_or_release: true,
                 lets_rows_wait: false,
                 lets_stamps_wait: false,
@@ -167,6 +203,7 @@ impl Message {
                 closes_the_file_menu: false,
                 keeps_the_rename_open: true,
                 is_an_action: true,
+                done_by_a_person: true,
                 is_a_press_or_release: true,
                 lets_rows_wait: true,
                 lets_stamps_wait: true,
@@ -180,6 +217,7 @@ impl Message {
                 closes_the_file_menu: false,
                 keeps_the_rename_open: true,
                 is_an_action: false,
+                done_by_a_person: false,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
                 lets_stamps_wait: false,
@@ -193,6 +231,7 @@ impl Message {
                 closes_the_file_menu: false,
                 keeps_the_rename_open: true,
                 is_an_action: false,
+                done_by_a_person: false,
                 is_a_press_or_release: false,
                 lets_rows_wait: true,
                 lets_stamps_wait: false,
@@ -206,6 +245,7 @@ impl Message {
                 closes_the_file_menu: false,
                 keeps_the_rename_open: true,
                 is_an_action: false,
+                done_by_a_person: false,
                 is_a_press_or_release: true,
                 lets_rows_wait: false,
                 lets_stamps_wait: false,
@@ -222,6 +262,7 @@ impl Message {
                 closes_the_file_menu: false,
                 keeps_the_rename_open: true,
                 is_an_action: true,
+                done_by_a_person: true,
                 is_a_press_or_release: true,
                 lets_rows_wait: false,
                 lets_stamps_wait: false,
@@ -237,6 +278,7 @@ impl Message {
                 closes_the_file_menu: false,
                 keeps_the_rename_open: false,
                 is_an_action: false,
+                done_by_a_person: false,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
                 lets_stamps_wait: true,
@@ -244,26 +286,77 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
             },
+            // The SpaceMouse and the kernel's pen send a wake, and their
+            // moves are taken on the frame. The window measured (its
+            // screen's height, the system's factor) and the pointer over
+            // the turn picture are nobody's doing either: a hover is the
+            // pointer moving, and writes nothing.
             Message::Wake
             | Message::UpdateChecked(_)
             | Message::GraphicsNamed(_)
-            | Message::ViewRebuilt => BY_ITSELF,
-            // A modifier pressed alone is held round a gesture (Shift for
-            // a slider's fine step, Ctrl before the wheel): nobody's action
-            // yet, so it does not pay a number its release mid-drag
+            | Message::ViewRebuilt
+            | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
+            | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left) => BY_ITSELF,
+            // A modifier or a lock pressed alone is held round a gesture
+            // (Shift for a slider's fine step, Ctrl before the wheel, AltGr
+            // on the way to a character): nobody's action yet, so it does
+            // not pay a number its release mid-drag
             // (`Hani::pay_what_others_owe`).
-            Message::KeyPressed {
-                key:
-                    iced::keyboard::Key::Named(
-                        iced::keyboard::key::Named::Shift
-                        | iced::keyboard::key::Named::Control
-                        | iced::keyboard::key::Named::Alt
-                        | iced::keyboard::key::Named::Super,
-                    ),
-                ..
-            } => Class {
+            Message::KeyPressed { key, .. } if is_a_modifier(key) => Class {
+                keeps_the_gizmo_armed: true,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: true,
                 is_an_action: false,
-                ..ROUND_A_GESTURE
+                done_by_a_person: false,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: false,
+                may_add_rows: true,
+            },
+            // Answers: a file picked, a download, a printer, a timing, what
+            // a browser keeps, a picture of the window taken.
+            Message::PrinterAnswered(..)
+            | Message::PaletteSynced(..)
+            | Message::UpdateDownloaded(..)
+            | Message::UpdateInstalled(..)
+            | Message::FitTestChosen(..)
+            | Message::Cores(CoresMessage::Measured(_))
+            | Message::Studio(
+                StudioMessage::BrushImported(_) | StudioMessage::StampImageLoaded(_),
+            )
+            | Message::Models(ModelsMessage::FileTaken(_))
+            | Message::Maps(MapsMessage::Taken(_))
+            | Message::Decal(DecalMessage::TakenIn(_))
+            | Message::Reference(ReferenceMessage::Loaded(..))
+            | Message::Snip(SnipMessage::Captured(_) | SnipMessage::SaveChosen(_))
+            | Message::Shelf(
+                ShelfMessage::Listed(_)
+                | ShelfMessage::Saved { .. }
+                | ShelfMessage::Fetched { .. }
+                | ShelfMessage::Deleted { .. },
+            ) => ANSWER,
+            // The answers that keep the document or put another in its
+            // place: about the document, as their asking was.
+            Message::SaveChosen(_)
+            | Message::SavedThenContinue(_)
+            | Message::OpenChosen(_)
+            | Message::ImportChosen(_)
+            | Message::ImportLoaded(_) => Class {
+                keeps_the_gizmo_armed: false,
+                dismisses_the_welcome: false,
+                closes_the_file_menu: false,
+                keeps_the_rename_open: false,
+                is_an_action: true,
+                done_by_a_person: false,
+                is_a_press_or_release: false,
+                lets_rows_wait: false,
+                lets_stamps_wait: false,
+                reads_the_films: false,
+                leaves_the_bench: true,
+                may_add_rows: true,
             },
             Message::KeyPressed { .. }
             | Message::MenuClosed
@@ -278,6 +371,7 @@ impl Message {
                 closes_the_file_menu: false,
                 keeps_the_rename_open: false,
                 is_an_action: true,
+                done_by_a_person: true,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
                 lets_stamps_wait: false,
@@ -291,6 +385,7 @@ impl Message {
                 closes_the_file_menu: false,
                 keeps_the_rename_open: true,
                 is_an_action: true,
+                done_by_a_person: true,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
                 lets_stamps_wait: false,
@@ -304,6 +399,7 @@ impl Message {
                 closes_the_file_menu: false,
                 keeps_the_rename_open: false,
                 is_an_action: true,
+                done_by_a_person: true,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
                 lets_stamps_wait: false,
@@ -320,6 +416,7 @@ impl Message {
                 closes_the_file_menu: false,
                 keeps_the_rename_open: false,
                 is_an_action: true,
+                done_by_a_person: true,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
                 lets_stamps_wait: false,
@@ -339,6 +436,7 @@ impl Message {
                 closes_the_file_menu: true,
                 keeps_the_rename_open: false,
                 is_an_action: true,
+                done_by_a_person: true,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
                 lets_stamps_wait: false,
@@ -357,6 +455,7 @@ impl Message {
                 closes_the_file_menu: true,
                 keeps_the_rename_open: false,
                 is_an_action: true,
+                done_by_a_person: true,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
                 lets_stamps_wait: false,
@@ -372,6 +471,7 @@ impl Message {
                 closes_the_file_menu: true,
                 keeps_the_rename_open: false,
                 is_an_action: true,
+                done_by_a_person: true,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
                 lets_stamps_wait: false,
@@ -379,12 +479,15 @@ impl Message {
                 leaves_the_bench: true,
                 may_add_rows: true,
             },
+            // The file an export is written to: an answer, about the
+            // document.
             Message::ExportChosen(..) => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: false,
                 is_an_action: true,
+                done_by_a_person: false,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
                 lets_stamps_wait: false,
@@ -392,14 +495,9 @@ impl Message {
                 leaves_the_bench: true,
                 may_add_rows: true,
             },
-            Message::SaveChosen(_)
-            | Message::SavedThenContinue(_)
-            | Message::Export(_)
+            Message::Export(_)
             | Message::FitTestRequested
             | Message::ResetSphere
-            | Message::OpenChosen(_)
-            | Message::ImportChosen(_)
-            | Message::ImportLoaded(_)
             | Message::WindowClose
             | Message::CloseRequested(_)
             // Installing an update closes the window, as closing it does.
@@ -407,17 +505,11 @@ impl Message {
             | Message::Shelf(ShelfMessage::SaveHere | ShelfMessage::Open(_)) => ABOUT_THE_DOCUMENT,
             Message::Shelf(
                 ShelfMessage::Closed
-                | ShelfMessage::Listed(_)
                 | ShelfMessage::NameTyped(_)
-                | ShelfMessage::Saved { .. }
                 | ShelfMessage::Download(_)
-                | ShelfMessage::Fetched { .. }
-                | ShelfMessage::Delete(_)
-                | ShelfMessage::Deleted { .. },
+                | ShelfMessage::Delete(_),
             ) => ACTION,
-            Message::PrinterAnswered(..)
-            | Message::PaletteSyncRequested
-            | Message::PaletteSynced(..)
+            Message::PaletteSyncRequested
             | Message::BugReportOpened
             | Message::BugReportEdited(..)
             | Message::BugReportDetailToggled(..)
@@ -478,12 +570,9 @@ impl Message {
             | Message::UpdateDownloadRequested
             | Message::UpdateRevertRequested
             | Message::UpdateInstallPressed
-            | Message::UpdateInstalled(..)
-            | Message::UpdateDownloaded(..)
             | Message::UpdateCheckSet(..)
             | Message::LinkOpened(..)
             | Message::WelcomeOnStartupSet(..)
-            | Message::FitTestChosen(..)
             | Message::Resample(..)
             | Message::WorkingSizeTyped(..)
             | Message::WorkingSizeCommitted
@@ -576,4 +665,31 @@ impl Message {
             | Message::BodySplitMasked => ACTION,
         }
     }
+}
+
+/// Whether `key` is one of the toolkit's modifier and lock keys: the first
+/// section of iced's `key::Named`, which is the W3C's list of modifier
+/// keys. Pressed alone, each is held for what comes after it, and is not
+/// yet anything done.
+pub(super) fn is_a_modifier(key: &iced::keyboard::Key) -> bool {
+    use iced::keyboard::key::Named;
+    matches!(
+        key,
+        iced::keyboard::Key::Named(
+            Named::Alt
+                | Named::AltGraph
+                | Named::CapsLock
+                | Named::Control
+                | Named::Fn
+                | Named::FnLock
+                | Named::NumLock
+                | Named::ScrollLock
+                | Named::Shift
+                | Named::Symbol
+                | Named::SymbolLock
+                | Named::Meta
+                | Named::Hyper
+                | Named::Super
+        )
+    )
 }

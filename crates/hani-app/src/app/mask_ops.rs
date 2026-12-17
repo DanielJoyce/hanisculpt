@@ -1611,15 +1611,17 @@ mod mask_verb_tests {
 
     /// The Amount moved on the workbench with nothing owed (a release sent
     /// straight, and not yet sent), then back to the model by the bench's
-    /// button and a frame: the gesture ended on the piece, and the frame
-    /// finds none to settle onto the model.
+    /// button: the door ended the gesture on the piece, so none is held on
+    /// the model, and the release that comes late finds none to commit
+    /// there.
     #[test]
     fn a_gesture_with_nothing_owed_does_not_cross_either() {
         let mut app = saved_then_benched();
         update(&mut app, Message::MaskAmountChanged(0.6));
         assert!(app.mask_grab.is_some() && app.owed.is_empty());
         update(&mut app, Message::Workbench(crate::message::WorkbenchMessage::Left));
-        update(&mut app, Message::Frame);
+        assert!(app.mask_grab.is_none(), "the gesture crossed to the model");
+        update(&mut app, Message::MaskAmountReleased);
         let model = masked();
         assert!(!app.unsaved, "leaving marked a saved sculpt unsaved");
         let entries = app.history.stats().undo_entries;
@@ -1688,11 +1690,12 @@ mod mask_verb_tests {
         let mut app = masked();
         let before = mask_of(&app);
         let entries = app.history.stats().undo_entries;
-        for amount in [0.05, 0.1, 0.15] {
+        for amount in [0.3, 0.45, 0.6] {
             update(&mut app, amount_step(amount));
             update(&mut app, Message::Frame);
         }
         assert!(app.mask_grab.is_some(), "a frame ended the run");
+        assert_ne!(mask_of(&app), before, "the steps filtered nothing");
         assert_eq!(app.history.stats().undo_entries, entries, "an entry before the run ended");
         update(&mut app, Message::PressedNothing);
         assert!(app.owed.is_empty() && app.mask_grab.is_none(), "the run is still held");
@@ -1701,10 +1704,10 @@ mod mask_verb_tests {
         assert_eq!(mask_of(&app), before, "Undo did not take the run back whole");
     }
 
-    /// Shift pressed mid-drag (for the slider's fine step) is not the next
-    /// thing done: the drag stays one gesture and does not compound.
-    #[test]
-    fn a_modifier_pressed_mid_drag_does_not_split_it() {
+    /// A drag of the Amount to 0.3 and on to 0.6 with `between` sent
+    /// between its two steps is one entry, and lays the mask the same drag
+    /// lays with nothing between: `between` did not end it (issue 496).
+    fn the_drag_holds_across(between: &[Message], what: &str) {
         let mut twin = masked();
         update(&mut twin, amount_step(0.3));
         update(&mut twin, amount_step(0.6));
@@ -1713,17 +1716,63 @@ mod mask_verb_tests {
         let mut app = masked();
         let entries = app.history.stats().undo_entries;
         update(&mut app, amount_step(0.3));
-        update(
-            &mut app,
-            Message::KeyPressed {
-                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Shift),
-                modifiers: iced::keyboard::Modifiers::SHIFT,
-            },
-        );
+        for message in between {
+            update(&mut app, message.clone());
+        }
         update(&mut app, amount_step(0.6));
         update(&mut app, Message::FieldReleased("mask.amount"));
-        assert_eq!(app.history.stats().undo_entries, entries + 1, "Shift split the drag");
-        assert_eq!(mask_of(&app), mask_of(&twin), "Shift made the filter compound");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "{what} split the drag");
+        assert_eq!(mask_of(&app), mask_of(&twin), "{what} made the filter compound");
+    }
+
+    /// A modifier or lock key pressed mid-drag (Shift for the slider's fine
+    /// step, or AltGraph, Caps Lock, Meta and the rest of the toolkit's
+    /// fourteen) is not the next thing done.
+    #[test]
+    fn a_modifier_pressed_mid_drag_does_not_split_it() {
+        use iced::keyboard::{key::Named, Key, Modifiers};
+        for name in [
+            Named::Alt,
+            Named::AltGraph,
+            Named::CapsLock,
+            Named::Control,
+            Named::Fn,
+            Named::FnLock,
+            Named::NumLock,
+            Named::ScrollLock,
+            Named::Shift,
+            Named::Symbol,
+            Named::SymbolLock,
+            Named::Meta,
+            Named::Hyper,
+            Named::Super,
+        ] {
+            let key = Message::KeyPressed { key: Key::Named(name), modifiers: Modifiers::empty() };
+            the_drag_holds_across(&[key], &format!("{name:?}"));
+        }
+    }
+
+    /// The answer to something asked for that comes back mid-drag (the
+    /// reviewer's probe: a download that failed) is nobody's doing now.
+    #[test]
+    fn an_answer_mid_drag_does_not_split_it() {
+        let failed = Message::UpdateDownloaded(Err("refused".to_owned()));
+        the_drag_holds_across(&[failed], "a download's answer");
+        the_drag_holds_across(&[Message::FitTestChosen(None)], "a file picker's answer");
+    }
+
+    /// The SpaceMouse and the pen mid-drag: a device's wake, a pen's sample
+    /// in proximity with no press, and the frame that takes up the puck's
+    /// motion. None is a person's doing on the slider's document.
+    #[test]
+    fn a_device_mid_drag_does_not_split_it() {
+        let sample = Message::PenSample(crate::tablet::PenState {
+            in_proximity: true,
+            pressure: 0.4,
+            eraser: false,
+            tilt: glam::Vec2::ZERO,
+        });
+        the_drag_holds_across(&[Message::Wake, sample, Message::Frame], "a device");
     }
 
     /// A sculpt saved with nothing of a mask, as a file: what the roads

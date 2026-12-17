@@ -52,7 +52,10 @@ in is one step of undo. Closing the window, or restarting for an update, now
 first keeps the lights changed in the last half second, the side bar's width
 while its edge is still being dragged, and a slider still held. A value changed
 by the arrow keys or by Ctrl and the wheel over a number is kept as soon as
-something else is done, and at the close; before, it was not kept at all.
+you do something else, and at the close; before, it was not kept at all. A
+key such as Shift or Caps Lock alone, the SpaceMouse, the pen hovering, the
+pointer over the turn picture or a download arriving is not something done,
+and does not split a slider's drag in two.
 Opening or leaving the workbench, closing the window from it
 included, first ends a mask Amount, Soft join or Radial copies change still in
 progress on the side being left, so it is never a step of undo on the other.

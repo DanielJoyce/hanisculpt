@@ -204,4 +204,33 @@ mod tests {
         update(&mut app, Message::Undo);
         assert_eq!(app.symmetry_settings(), Symmetry::default(), "Undo is not the model's own");
     }
+
+    /// What the copies' slider sends for a step held (`ui.rs`).
+    fn copies_step(copies: f32) -> Message {
+        Message::FieldSet(
+            "symmetry.radial",
+            Box::new(Message::Radial(RadialMessage::Copies(copies))),
+            crate::ui::Release::Owed(Box::new(Message::Radial(RadialMessage::CopiesDone))),
+        )
+    }
+
+    /// The pointer passing over the turn picture mid-drag of the copies is
+    /// the pointer moving, and nobody's doing: the drag stays one entry,
+    /// and ends at the count it was let go at (issue 496). Before, the
+    /// hover was an action, paid the drag's release and split it in two.
+    #[test]
+    fn a_hover_over_the_turn_picture_does_not_split_a_drag_of_the_copies() {
+        use crate::message::TurnMessage;
+        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        let entries = app.history_stats.undo_entries;
+        update(&mut app, copies_step(3.0));
+        update(&mut app, Message::Turn(TurnMessage::Moved(iced::Point::new(20.0, 20.0))));
+        update(&mut app, Message::Turn(TurnMessage::Left));
+        update(&mut app, copies_step(6.0));
+        update(&mut app, Message::FieldReleased("symmetry.radial"));
+        assert_eq!(app.history_stats.undo_entries, entries + 1, "the hover split the drag");
+        assert_eq!(app.symmetry_settings().radial(), 6);
+        update(&mut app, Message::Undo);
+        assert!(app.symmetry_settings().is_off(), "Undo did not take the whole drag back");
+    }
 }
