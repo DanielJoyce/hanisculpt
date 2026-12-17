@@ -1966,7 +1966,7 @@ mod tests {
     /// the same value the loop would, and leaves only the SHELL to be walked.
     ///
     /// **This is the whole of what makes a global filter affordable, and until
-    /// increment 24's review it was not actually checked.** The shortcut
+    /// the review of Mask All it was not actually checked.** The shortcut
     /// returns bit-for-bit what the slow path returns -- a dense block of one
     /// repeated byte collapses straight back to [`MaskBrick::Uniform`] -- so an
     /// assertion about the VALUE passes with the shortcut deleted. Confirmed:
@@ -2062,8 +2062,8 @@ mod tests {
     /// that is 6.22 GiB from one button press.
     ///
     /// The boundary itself goes to "fits": [`MaskField::would_fit`] passes when
-    /// the prediction lands ON the ceiling, which is increment 18's rule and
-    /// not this one's to change. So the refusal fires just past a 4 GiB field
+    /// the prediction lands ON the ceiling, which is the mask's own rule and
+    /// not this test's to change. So the refusal fires just past a 4 GiB field
     /// rather than at it.
     #[test]
     fn the_filter_refusal_fires_just_past_a_four_gibibyte_field() {

@@ -187,15 +187,15 @@ const NO_SELF_UPDATE: &str = "HANI_NO_SELF_UPDATE";
 /// Whether this install may replace itself at all, before any other question.
 ///
 /// **An escape hatch, not a gate.** Self-replacement ships enabled on Linux and
-/// Windows. This exists because the Windows hop has never run on real hardware
-/// — `docs/AUTOUPDATE-PLAN.md` wanted a human to take it once before shipping,
+/// Windows. This exists because the Windows hop has never run on real hardware:
+/// the updater's first plan wanted a human to take it once before shipping,
 /// and there is no Windows desktop on this project, so it ships unproven by a
 /// deliberate decision rather than by an oversight.
 ///
 /// What that buys a user who hits trouble: a way to stop it happening again
 /// that does not also switch off being TOLD about updates. `check_for_updates =
 /// never` silences the check entirely, which is a bigger hammer than "download
-/// it and let me install it myself" — and the download path is the one that is
+/// it and let me install it myself", and the download path is the one that is
 /// well tested on every platform.
 ///
 /// The risk being carried, stated so it is not discovered: a Windows build that
@@ -238,7 +238,7 @@ fn is_translocated(path: &Path) -> bool {
 ///
 /// # Why this is now attempted at all
 ///
-/// `docs/AUTOUPDATE-PLAN.md` ruled macOS out on the grounds that "any edit
+/// The updater's first plan ruled macOS out on the grounds that "any edit
 /// inside a signed bundle invalidates the signature, which on Apple Silicon is
 /// SIGKILL at exec". That reasoning assumed a signed bundle. **This one is not
 /// signed** -- `release.yml` runs no `codesign` -- so there is no signature to
@@ -998,10 +998,9 @@ pub fn sweep(directory: &Path) {
 /// that fails.
 ///
 /// Created `0600` and `O_EXCL`, then chmod'd to `0755` **after** the caller has
-/// verified it. `write_private` in `account.rs` sets `0600` at creation to
-/// *narrow* exposure; creating at `0755` and then filling it with unverified
-/// network bytes inverts the point of that rule, and `~/.local/bin` is on `PATH`
-/// on most distributions.
+/// verified it. Creating at `0755` and then filling it with unverified network
+/// bytes would leave a file anyone may run holding bytes nobody has checked,
+/// and `~/.local/bin` is on `PATH` on most distributions.
 /// Whether a name in the install directory is ours to remove at startup.
 ///
 /// Three kinds, and the third is the one that was missing.
@@ -1178,7 +1177,7 @@ pub fn marker_from(text: &str) -> Option<Pending> {
 
 /// Write the marker, temp-and-rename with a **random** temp suffix.
 ///
-/// Random rather than `account.rs`'s fixed `.json.tmp`: one fixed temp name
+/// Random rather than a fixed name such as `.json.tmp`: one fixed temp name
 /// shared by two instances is the race the rename was supposed to remove.
 pub fn write_marker(path: &Path, pending: &Pending) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
@@ -1413,8 +1412,7 @@ mod tests {
             stage_in(&target.directory, "hanisculpt.bbb").expect("staging works");
         file.write_all(b"verified bytes").expect("writable");
         finish_staging(&file).expect("chmod and flush work");
-        // The mode assertion is Unix-only; Windows has no mode, which is the
-        // same reason `write_private` in account.rs sets one only there.
+        // The mode assertion is Unix-only: Windows has no mode.
         assert!(staged_path.exists(), "the staged file must survive being finished");
         #[cfg(unix)]
         {

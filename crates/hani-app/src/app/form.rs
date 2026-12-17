@@ -4,9 +4,7 @@
 //! and keep what is on its surface either way.
 //!
 //! `hani_core::form` has the argument and the measurements. Here are the
-//! three sliders and two buttons that reach it, a child module of `app` for
-//! the reason `paints.rs` and `studio.rs` are (`docs/STUDIO-PLAN.md`
-//! decision D6).
+//! three sliders and two buttons that reach it.
 //!
 //! Both tools work on the whole of the active body, less whatever the mask
 //! protects, and each is one undo entry holding the body as it was.

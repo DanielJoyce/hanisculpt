@@ -2,7 +2,7 @@
 
 //! The workbench: somewhere to try a brush that is not the model.
 //!
-//! `docs/STUDIO-PLAN.md` section 18, stage C4. A brush is made by changing
+//! A brush is made by changing
 //! its settings and seeing what a stroke of it does, and the only thing
 //! there was to stroke was the work. On the workbench the document is set
 //! aside, whole, and a piece that does not matter takes its place: a ball,

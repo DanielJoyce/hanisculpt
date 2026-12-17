@@ -637,7 +637,7 @@ impl Volume {
     /// **While a stroke is open the kept one is read however stale**: a
     /// sculpt stroke over a wash would otherwise work it out again a
     /// stamp, and "a wash that lagged a second behind every stroke would be
-    /// worse than none" (`docs/STUDIO-PLAN.md`, 8.6). The stroke's end
+    /// worse than none". The stroke's end
     /// works it out again round what it changed
     /// ([`Volume::refresh_relief`]).
     pub fn relief_near(&self, radius_mm: f32, lo_mm: Vec3, hi_mm: Vec3) -> Arc<Relief> {

@@ -39,32 +39,30 @@ You need a Linux machine with a Vulkan-capable GPU, and a Rust toolchain at
 least as new as the `rust-version` in the workspace manifest. See the
 **Building** section of [`README.md`](README.md) to get started.
 
-Then [`docs/`](docs/), which is where the reasoning lives. These are long on
-purpose: they record what was tried and rejected as well as what shipped, which
-is usually the faster way in than the code.
+Then [`docs/`](docs/), for what the code does not say of itself:
 
-- [`BUILD-SPEC.md`](docs/BUILD-SPEC.md): what the application is meant to be,
-  and the performance budgets it is held to.
+- [`guidelines/`](docs/guidelines/README.md): what holds in each part of
+  the code, what is already there to use, and the ticket for what is not.
+- [`STUDIO-PLAN.md`](docs/STUDIO-PLAN.md): where each stage stands, what is
+  still open, and the decisions, in the maintainer's words.
+- [`PERFORMANCE.md`](docs/PERFORMANCE.md): the instruments, and a before and
+  an after for each change made for speed.
 - [`DRIVING-THE-APP.md`](docs/DRIVING-THE-APP.md): launching, driving and
   screenshotting the running application, and the traps in doing so.
-- [`CUT-TOOL-PLAN.md`](docs/CUT-TOOL-PLAN.md): the cut tool's design, and a
-  worked example of the detail a plan here gets before any code does.
-- [`AUTOUPDATE-PLAN.md`](docs/AUTOUPDATE-PLAN.md): the updater, its trust model,
-  and what could not be deferred.
 
 Before opening a PR:
 
-- `cargo fmt --all -- --check` — clean.
-- `cargo clippy --workspace --all-targets` — **zero** warnings. CI adds
+- `cargo fmt --all -- --check`: clean.
+- `cargo clippy --workspace --all-targets`: **zero** warnings. CI adds
   `-D warnings`, so a warning is a failed build there.
-- `cargo test --workspace` — all green.
+- `cargo test --workspace`: all green.
 - `env HANI_TEST_UINPUT=1 cargo test --workspace a_virtual_` if you touched the
   pen or the puck. No test makes a device unless asked: the three that make
   a virtual pen or puck on your desktop through `/dev/uinput` skip without
   `HANI_TEST_UINPUT=1`, and say so, and still count as passed.
 - `cargo bench -p hani-core` if you touched the sculpt loop. It is a **gate,
   not a report**: it exits non-zero when a frame-time budget is blown. Close
-  HaniSculpt and any other GPU or CPU hog first — the fast-drag case sits at
+  HaniSculpt and any other GPU or CPU hog first: the fast-drag case sits at
   roughly 7.7 ms of its 8 ms budget and a busy desktop alone can fail it.
 
 CI runs a stricter toolchain than a typical local one, and has caught lints
@@ -105,11 +103,14 @@ documented where it lives:
 
 ## Reporting bugs
 
-Use the in-app reporter — the bug button in the corner of the viewport, or
-**Help > Report a bug**. It shows you the exact payload before it sends, and it
-is anonymous unless you have signed in to TinkerAtlas, which the dialog says
-either way. Or open a GitHub issue. For anything security-sensitive, see
-[`SECURITY.md`](SECURITY.md) instead.
+Every road leads to one place, this repository's
+[issue tracker](https://github.com/DanielJoyce/hanisculpt/issues). The bug
+button in the corner of the viewport, or **Help > Report a bug**, shows you
+the whole report first, then opens a new issue in your browser with it filled
+in and puts the body on the clipboard; nothing is sent until you press
+GitHub's own button. **Help > Snip and report** does the same with a picture
+of part of the window, and **Help > Open the issue tracker** opens the list.
+For anything security-sensitive, see [`SECURITY.md`](SECURITY.md) instead.
 
 **On Windows or macOS, include the PEN and PUCK lines from the diagnostics.**
 Those backends are written and compiled but have never met hardware, so a
