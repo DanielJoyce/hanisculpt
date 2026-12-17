@@ -51,7 +51,7 @@ kept for the next start, and a mask Amount, a Soft join or Radial copies typed
 in is one step of undo. Closing the window, or restarting for an update, now
 first keeps the lights changed in the last half second, the side bar's width
 while its edge is still being dragged, and a slider still held. A value changed
-by the arrow keys or by Ctrl and the wheel over a number is kept as soon as
+by the Up and Down keys or by Ctrl and the wheel over a number is kept as soon as
 you do something else, and at the close; before, it was not kept at all. A
 key such as Shift or Caps Lock alone, the SpaceMouse, the pen hovering, the
 pointer over the turn picture or a download arriving is not something done,
