@@ -1548,7 +1548,9 @@ fn read_understanding_field_versions_to(
         // body's count. Only at field version 2 and later, which is the same
         // shape the key trailer's `container >= 2` already has.
         if header.field >= FIELD_VERSION_WITH_MASK {
-            read_mask(input, volume.mask_mut(), &mut bytes)?;
+            let mut mask = MaskField::default();
+            read_mask(input, &mut mask, &mut bytes)?;
+            volume.replace_mask(mask);
         }
         // And an older file's filament slots, after the mask, stepped over:
         // they are not kept (issue 190), and the stream has no length in

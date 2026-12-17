@@ -1352,10 +1352,16 @@ impl MaskField {
     /// still carry protection -- which under inversion is every brick it holds
     /// geometry in. Absent is stored 0, so under normal polarity there is
     /// nothing there to merge and the caller passes nothing.
+    ///
+    /// `overwritten` is handed each brick this changes, with its entry as it
+    /// was before, for the undo entry (issue 424): what
+    /// [`MaskField::edit_brick`]'s `MaskEdit::Changed` carries. A brick left
+    /// as it was is not handed over.
     pub(crate) fn union_max_from(
         &mut self,
         other: &MaskField,
         also: impl Iterator<Item = BrickCoord>,
+        mut overwritten: impl FnMut(BrickCoord, Option<MaskBrick>),
     ) {
         let coords: FxHashSet<BrickCoord> = if other.inverted {
             other.bricks.keys().copied().chain(also).collect()
@@ -1371,6 +1377,7 @@ impl MaskField {
                 if stored == target {
                     continue;
                 }
+                overwritten(coord, self.bricks.get(&coord).cloned());
                 if stored == UNMASKED {
                     self.bricks.remove(&coord);
                 } else {
@@ -1381,12 +1388,25 @@ impl MaskField {
 
             // An absent target brick stores 0 everywhere, which is what a
             // uniform tile of 0 is, so there is no separate arm for it.
-            let mut brick = self.bricks.remove(&coord).unwrap_or(MaskBrick::Uniform(UNMASKED));
+            let prior = self.bricks.remove(&coord);
+            let mut brick = prior.clone().unwrap_or(MaskBrick::Uniform(UNMASKED));
             let data = brick.make_dense();
+            let mut changed = false;
             for (index, held) in data.iter_mut().enumerate() {
                 let winner = other.resolve(incoming.byte_at(index)).max(self.resolve(*held));
-                *held = self.resolve(winner);
+                let stored = self.resolve(winner);
+                changed |= stored != *held;
+                *held = stored;
             }
+            // A brick the union left as it was goes back as it was, so the
+            // undo entry holds only what changed.
+            if !changed {
+                if let Some(prior) = prior {
+                    self.bricks.insert(coord, prior);
+                }
+                continue;
+            }
+            overwritten(coord, prior);
             self.bricks.insert(coord, brick);
         }
     }
@@ -1648,7 +1668,7 @@ mod tests {
         from.write(cell(1, 1, 1), 30);
         from.write(cell(2, 2, 2), 250);
 
-        into.union_max_from(&from, std::iter::empty());
+        into.union_max_from(&from, std::iter::empty(), |_, _| {});
         assert_eq!(into.at(cell(1, 1, 1)), 200, "the merge unprotected a protected voxel");
         assert_eq!(into.at(cell(2, 2, 2)), 250);
     }
@@ -1662,7 +1682,7 @@ mod tests {
         // Stored 0 everywhere, which under inversion is fully protected.
         from.write(cell(1, 1, 1), PROTECTED);
 
-        into.union_max_from(&from, std::iter::once(BrickCoord::new(0, 0, 0)));
+        into.union_max_from(&from, std::iter::once(BrickCoord::new(0, 0, 0)), |_, _| {});
         assert_eq!(into.at(cell(1, 1, 1)), PROTECTED);
         assert!(!into.inverted(), "the target's polarity is not the source's to change");
     }

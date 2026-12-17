@@ -2340,39 +2340,33 @@ impl MoveStroke {
             // same lock, so the two fields cannot come apart. Second pass
             // rather than folded into the first because `edit_voxels_where`
             // hands back one `f32` per voxel and that one is the field's.
+            //
+            // Through `edit_mask`, the door that records, and never a bare
+            // write: the mask is the document like the field and the paint,
+            // and a bare write is a carry that undo cannot put back (issue
+            // 424). The door records each brick once, before the first write,
+            // so the mirrors of one gesture share one snapshot of a brick
+            // they both reach. Protection is resolved on both sides, as the
+            // lock is.
             if masked {
-                let (lo, hi) = (anchor.lo, anchor.hi);
-                for z in lo.z..=hi.z {
-                    for y in lo.y..=hi.y {
-                        for x in lo.x..=hi.x {
-                            let voxel = IVec3::new(x, y, z);
-                            let free =
-                                1.0 - (locked_mask.get(voxel) / PROTECTED as f32).clamp(0.0, 1.0);
-                            if free <= 0.0 {
-                                // Protected voxels do not move, so their
-                                // protection does not either. Skipping is not
-                                // an optimisation: writing them would resample
-                                // at zero displacement and could round a
-                                // saturated byte down off PROTECTED.
-                                continue;
-                            }
-                            let position = voxel.as_vec3() * voxel_size;
-                            let Some(displacement) = move_displacement(
-                                anchors,
-                                drag,
-                                position,
-                                inverse_radius,
-                                falloff,
-                                cap,
-                            ) else {
-                                continue;
-                            };
-                            let from = (position - displacement * free) / voxel_size;
-                            let carried = locked_mask.sample(from).clamp(0.0, PROTECTED as f32);
-                            volume.mask_mut().write(voxel, carried.round() as u8);
-                        }
+                volume.edit_mask(anchor.lo, anchor.hi, |voxel, position, current| {
+                    let free = 1.0 - (locked_mask.get(voxel) / PROTECTED as f32).clamp(0.0, 1.0);
+                    if free <= 0.0 {
+                        // Protected voxels do not move, so their protection
+                        // does not either. Leaving them is not an
+                        // optimisation: writing them would resample at zero
+                        // displacement and could round a saturated byte down
+                        // off PROTECTED.
+                        return current;
                     }
-                }
+                    let Some(displacement) =
+                        move_displacement(anchors, drag, position, inverse_radius, falloff, cap)
+                    else {
+                        return current;
+                    };
+                    let from = (position - displacement * free) / voxel_size;
+                    locked_mask.sample(from).clamp(0.0, PROTECTED as f32).round() as u8
+                });
             }
 
             // **The paint travels with the material too**, by the same
@@ -4428,7 +4422,7 @@ mod move_tests {
     /// A sphere with a lump on it at `(24, 0, 0)`, which is something a drag
     /// can visibly carry. Dragging an unblemished sphere is a no op by
     /// definition, because a sphere slid sideways is the same sphere.
-    fn sphere_with_a_bump() -> Volume {
+    pub(super) fn sphere_with_a_bump() -> Volume {
         let mut volume = Volume::new(1.0);
         volume.seed_sphere(Vec3::ZERO, 24.0);
         let mut scratch = BrushScratch::new();
@@ -5087,9 +5081,9 @@ mod move_tests {
     }
 
     /// One Move gesture on a painted body is one undo entry that carries the
-    /// paint bricks, and applying it puts every voxel's paint back. The paint
-    /// pass records and the mask pass writes bare, so this is where a future
-    /// bare write of the paint would be caught.
+    /// paint bricks, and applying it puts every voxel's paint back. This is
+    /// where a bare write of the paint would be caught; the mask's twin of it
+    /// is `brush/move_undo_tests.rs`.
     #[test]
     fn undoing_a_move_puts_the_paint_back() {
         let brush = Brush { kind: BrushKind::Move, radius: 9.0, strength: 0.8, ..Brush::default() };
@@ -5339,6 +5333,10 @@ mod move_tests {
         stroke.end();
     }
 }
+
+// A Move under a mask, undone and redone (issue 424).
+#[cfg(test)]
+mod move_undo_tests;
 
 #[cfg(test)]
 mod tilt_tests {

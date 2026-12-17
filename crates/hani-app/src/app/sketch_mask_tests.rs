@@ -93,26 +93,6 @@ fn on_the_shell(app: &Hani) -> Vec<(Vec3, Vec2)> {
     points
 }
 
-/// Every byte of the mask over every brick of the body, in order: what two
-/// masks are compared by, bit for bit.
-fn mask_bytes(app: &Hani) -> Vec<u8> {
-    let volume = app.doc.active_volume();
-    let mut coords: Vec<hani_core::BrickCoord> = volume.brick_coords().collect();
-    coords.sort_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
-    let dim = hani_core::BRICK_DIM as i32;
-    let mask = volume.mask();
-    coords
-        .into_iter()
-        .flat_map(|coord| {
-            let origin = coord.origin();
-            (0..dim).flat_map(move |z| {
-                (0..dim).flat_map(move |y| (0..dim).map(move |x| origin + IVec3::new(x, y, z)))
-            })
-        })
-        .map(|cell| mask.at(cell))
-        .collect()
-}
-
 /// A digest of every distance of the body: what says no voxel of it
 /// changed.
 fn field_of(app: &Hani) -> u64 {
