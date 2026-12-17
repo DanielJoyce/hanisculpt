@@ -37,6 +37,12 @@ else is done. A SpaceMouse setting that cannot be saved says so on the status
 line. The Close of Help, About, the shortcuts and the browser's shelf says
 "Back to where you were".
 
+### Fixed: undoing a Move left the mask where the Move had carried it
+
+Undo after a Move under a mask now puts the mask back with the shape, and
+redo carries it again. Undoing a merge of two bodies now puts back the mask
+of the body merged into.
+
 ### Fixed: Help's issue tracker opened nothing, and a decal could not be picked in a browser
 
 *Help > Open the issue tracker* opens it in your browser and says its address,

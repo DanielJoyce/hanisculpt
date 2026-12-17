@@ -14,7 +14,7 @@
 use std::time::Duration;
 use web_time::Instant;
 
-use glam::{IVec3, Vec2, Vec3};
+use glam::{Vec2, Vec3};
 use hani_core::paint::field::PaintField;
 use hani_core::paint::stroke::{Lay, PaintStroke, Pigment};
 use hani_core::{
@@ -249,21 +249,20 @@ fn paint_a_mask(volume: &mut Volume, centre: Vec3, radius: f32) {
         .collect();
 
     for coord in coords {
-        let origin = coord.origin();
-        for z in 0..BRICK_DIM as i32 {
-            for y in 0..BRICK_DIM as i32 {
-                for x in 0..BRICK_DIM as i32 {
-                    let cell = origin + IVec3::new(x, y, z);
-                    // A smooth swell across the model rather than a per brick
-                    // ramp: a ramp that restarts at every brick boundary is a
-                    // step, which is exactly what the mask must never carry.
-                    let across = (cell.as_vec3() * voxel_size - centre).dot(Vec3::ONE) * 0.02;
-                    let protection = (0.5 + 0.45 * across.sin()) * u8::MAX as f32;
-                    volume.mask_mut().write(cell, protection as u8);
-                }
-            }
-        }
+        volume.edit_mask(coord.origin(), coord.max_voxel(), |cell, _, _| {
+            // A smooth swell across the model rather than a per brick ramp: a
+            // ramp that restarts at every brick boundary is a step, which is
+            // exactly what the mask must never carry.
+            let across = (cell.as_vec3() * voxel_size - centre).dot(Vec3::ONE) * 0.02;
+            let protection = (0.5 + 0.45 * across.sin()) * u8::MAX as f32;
+            protection as u8
+        });
     }
+    // `edit_mask` dirties what it writes, as `edit_paint` does below, and a
+    // first event that remeshed those bricks would be the row's maximum and
+    // nothing a stroke did.
+    let mut settled = Vec::new();
+    volume.take_dirty(&mut settled);
 
     let stats = volume.stats();
     println!(
@@ -282,7 +281,7 @@ fn paint_the_body(volume: &mut Volume, centre: Vec3, radius: f32) {
     volume.edit_paint(lo, hi, |cell, _, _, _| {
         if (cell.x + cell.y + cell.z) & 1 == 0 { [200, 40, 30, 255] } else { [30, 60, 190, 255] }
     });
-    // `edit_paint` dirties its whole box, unlike the mask writer above, and
+    // `edit_paint` dirties its whole box, as the mask writer above does, and
     // a first event that remeshed those thousand bricks would be the row's
     // maximum and nothing a stroke did.
     let mut settled = Vec::new();
@@ -521,7 +520,13 @@ fn main() {
         // without ever failing.
         match carrying {
             Carrying::Nothing => {}
-            Carrying::Mask => *volume.mask_mut() = MaskField::default(),
+            Carrying::Mask => {
+                volume.replace_mask(MaskField::default());
+                // The swap dirties the bricks the mask covered; the next row
+                // starts from a settled body, as it did before.
+                let mut settled = Vec::new();
+                volume.take_dirty(&mut settled);
+            }
             Carrying::Paint => *volume.paint_mut() = PaintField::default(),
         }
     }
