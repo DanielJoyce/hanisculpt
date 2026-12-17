@@ -642,7 +642,12 @@ fn sought(takes: &Takes) -> Vec<Sought> {
             find: same(Finder::Key("amount.push")),
             not: none(),
         },
-        Sought { name: "stamp", on: takes.stamp.on, find: same(Finder::Tip(STAMP_TIP)), not: none() },
+        Sought {
+            name: "stamp",
+            on: takes.stamp.on,
+            find: same(Finder::Tip(STAMP_TIP)),
+            not: none(),
+        },
         Sought {
             name: "stroke strip",
             on: takes.stroke_shape.on,
@@ -1156,6 +1161,7 @@ fn kept_by_trial(probe: &Probe) -> Kept {
     let file = format!("{}-{:?}.hani", name.replace(' ', "-"), probe.row);
     let path = scratch("what-a-tool-keeps").join(file);
     first.save_project(&path);
+    assert!(first.status.starts_with("saved"), "{name}: {}", first.status);
 
     // A test build writes no brush to the machine (`Presets::write`), so
     // the brushes are carried to the new window as the text of their files.
