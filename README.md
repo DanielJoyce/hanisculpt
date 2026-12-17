@@ -1070,6 +1070,13 @@ The tests worth knowing about:
   (`cargo test` in place of `scripts/cargo-serial.sh test` outside a Claude
   session.) They also need write access to `/dev/uinput`, usually through the
   `input` group.
+- **The tests that draw need a graphics adapter**, Mesa's lavapipe on CI.
+  Without one they print that they skipped, and count as passed, unless
+  `HANI_REQUIRE_ADAPTER=1` is set, when each fails saying so. CI and
+  `scripts/gate.sh` set it, so a runner that has lost its adapter fails and
+  does not go green having drawn nothing. On a machine with no graphics card,
+  such as a container, lavapipe is in `mesa-vulkan-drivers` on Debian, Ubuntu
+  and Fedora, and in `vulkan-swrast` on Arch.
 - **No test reads or writes HaniSculpt's own settings, autosave, crash report
   or recent list in your folders.** An application a test builds keeps its
   files in a folder of its own under the temporary directory (issue 194). Some
