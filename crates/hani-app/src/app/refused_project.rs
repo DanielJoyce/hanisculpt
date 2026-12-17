@@ -31,9 +31,9 @@ pub(crate) fn words(error: &ProjectError) -> String {
         ProjectError::TooLarge { bricks, limit } => {
             format!("{bricks} bricks is past this build's limit of {limit}")
         }
-        ProjectError::TooMuchData { bytes, limit } => format!(
-            "its bodies and masks come to {bytes} bytes, and a file holds at most {limit}"
-        ),
+        ProjectError::TooMuchData { bytes, limit } => {
+            format!("its bodies and masks come to {bytes} bytes, and a file holds at most {limit}")
+        }
         ProjectError::NodeCount { found, limit } => {
             format!("it claims {found} rows, and a document holds 1 to {limit}")
         }

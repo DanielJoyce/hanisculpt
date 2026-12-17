@@ -430,7 +430,10 @@ mod tests {
         let bytes = whole(&doc, &state);
         for &budget in budgets {
             let (pieces, _) = in_pieces(&doc, &state, budget);
-            assert!(pieces == bytes, "sections {sections:#07b}: pieces of {budget} are not the whole");
+            assert!(
+                pieces == bytes,
+                "sections {sections:#07b}: pieces of {budget} are not the whole"
+            );
         }
 
         let (back, back_state) = read(&mut bytes.as_slice()).expect("a file just written");

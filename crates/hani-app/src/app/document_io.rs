@@ -870,6 +870,15 @@ impl Hani {
     }
 }
 
+/// Why a project was not put in place of the document. The words are on the
+/// status line by then; this is what a caller decides by.
+enum NotOpened {
+    /// The file could not be opened: gone, or not ours to read.
+    Unopenable,
+    /// It was opened and this build refused what it holds.
+    Unreadable,
+}
+
 #[cfg(test)]
 mod export_tests {
     use super::*;
@@ -1515,13 +1524,4 @@ mod export_tests {
             app.status
         );
     }
-}
-
-/// Why a project was not put in place of the document. The words are on the
-/// status line by then; this is what a caller decides by.
-enum NotOpened {
-    /// The file could not be opened: gone, or not ours to read.
-    Unopenable,
-    /// It was opened and this build refused what it holds.
-    Unreadable,
 }
