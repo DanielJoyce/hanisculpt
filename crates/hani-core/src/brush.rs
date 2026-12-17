@@ -2513,6 +2513,22 @@ mod tests {
         );
     }
 
+    /// Paint is laid by `crate::paint::stroke`, and has no field work: the
+    /// stamp road refuses it, where it once did nothing (issue 190's slot
+    /// stamp had a test that it changed neither the field nor the paint).
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "Move is a MoveStroke and Paint a PaintStroke, not stamps")]
+    fn a_paint_sent_to_the_stamp_road_is_refused() {
+        let mut volume = sphere();
+        let (point, normal) = surface(&volume);
+        brush(BrushKind::Paint).apply(
+            &mut volume,
+            &Stamp::new(point, normal, BrushDirection::Add),
+            &mut BrushScratch::new(),
+        );
+    }
+
     #[test]
     #[cfg(debug_assertions)]
     #[should_panic(expected = "Move is a MoveStroke and Paint a PaintStroke, not stamps")]
@@ -3240,8 +3256,7 @@ mod skipping_tests {
     /// claims in [`Brush::leaves_constant_alone`] are made over.
     ///
     /// Paint is left out because it has no field path to make claims about:
-    /// `apply` with it returns before the planner runs, and `paint_tests`
-    /// proves that it moves nothing rather than this module assuming it.
+    /// `apply` refuses it (`a_paint_sent_to_the_stamp_road_is_refused`).
     fn every_brush() -> impl Iterator<Item = (BrushKind, BrushDirection)> {
         BrushKind::ALL.into_iter().filter(|kind| *kind != BrushKind::Paint).flat_map(|kind| {
             [BrushDirection::Add, BrushDirection::Subtract].map(move |d| (kind, d))
@@ -5415,32 +5430,6 @@ mod tilt_tests {
 /// Its own module, matching the shape of `move_tests` and `skipping_tests`
 /// above -- these all run against a masked fixture, and the assertions are
 /// about a different map from the one every test in `tests` is about.
-#[cfg(test)]
-mod paint_tests {
-    use super::*;
-
-    /// [`Brush::apply`] with Paint is the field path, and a paint stroke has
-    /// no field work: it changes neither the field nor the paint. Kept from
-    /// the slot stamp's tests (issue 190); the stroke that lays colour is
-    /// `crate::paint::stroke`'s, and its tests hold the rest.
-    #[test]
-    fn apply_with_paint_changes_neither_the_field_nor_the_paint() {
-        let mut volume = Volume::new(0.5);
-        volume.seed_sphere(Vec3::ZERO, 12.0);
-        let mut untouched = Volume::new(0.5);
-        untouched.seed_sphere(Vec3::ZERO, 12.0);
-        let brush = Brush { kind: BrushKind::Paint, radius: 4.0, ..Brush::default() };
-        let stamp = Stamp::new(Vec3::new(0.0, 0.0, 12.0), Vec3::Z, BrushDirection::Add);
-        brush.apply(&mut volume, &stamp, &mut BrushScratch::new());
-        crate::testing::assert_same_field(
-            &volume,
-            &untouched,
-            "`apply` with Paint moved the field",
-        );
-        assert!(volume.paint().is_empty(), "`apply` with Paint painted something");
-    }
-}
-
 #[cfg(test)]
 mod mask_tests {
     use super::*;
