@@ -5,6 +5,13 @@
 # Vulkan loader, and the test binary ended in SIGSEGV about one CI run in
 # four (issue 493; `crates/hani-gpu/src/testing.rs` has the stack). The
 # gate's clippy, which denies warnings, refuses a new one.
+#
+# The type as well as the functions: `wgpu::Instance::default()` and
+# `let i: wgpu::Instance = Default::default()` call `Instance::new` inside
+# wgpu, where the lint on a method does not look, and both write the type.
+disallowed-types = [
+    { path = "wgpu::Instance", reason = "a test asks `hani_gpu::testing` for its device, one at a time in a process (issue 493)" },
+]
 disallowed-methods = [
     { path = "wgpu::Instance::new", reason = "a test asks `hani_gpu::testing` for its device, one at a time in a process (issue 493)" },
     { path = "wgpu::util::new_instance_with_webgpu_detection", reason = "a test asks `hani_gpu::testing` for its device, one at a time in a process (issue 493)" },

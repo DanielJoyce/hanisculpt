@@ -4,8 +4,11 @@
 //!
 //! Every test that draws asks for its device here, in this crate and, behind
 //! the `test-support` feature, in the application. Nothing else in a test
-//! makes a `wgpu::Instance`: `clippy.toml` at the root refuses it, and names
-//! this module.
+//! makes a `wgpu::Instance`: `clippy.toml` at the root refuses the type
+//! wherever it is written, `Instance::default()` included, and names this
+//! module. The one function of wgpu 27 that returns an instance with the
+//! type unwritten, `wgpu::util::new_instance_with_webgpu_detection`, is
+//! refused by name.
 //!
 //! **Why one at a time** (issue 493). A test run has a thread a test, and
 //! each test that draws used to make an instance, an adapter and a device of
@@ -59,8 +62,14 @@
 //! device and its instance are gone, a test's calls into the loader have
 //! the process to themselves, on any loader and any driver.
 //!
-//! **What a turn does not cover:** what a driver does when a test's thread
-//! ends, which is after the turn is given back.
+//! **What a turn does not cover.** What a driver does when a test's thread
+//! ends, which is after the turn is given back. The first core dump of
+//! issue 247 had, beside the thread that faulted making its instance,
+//! another test's thread ending through the thread-local destructors of
+//! NVIDIA's EGL library; that is still open there. And a clone:
+//! `wgpu::Device` and `wgpu::Queue` are counted handles, and one cloned out
+//! of a [`TestDevice`] and kept past it is destroyed outside any turn.
+//! Nothing refuses that: a clone must not outlive its `TestDevice`.
 //!
 //! **What it costs.** The tests that draw run one after another within a
 //! binary. `tests/offscreen.rs` has done so since 2026-11-28, when its 36
@@ -70,10 +79,16 @@
 //! outside `app::` 4.7 s for 3.1 s (the mean of the clean runs of the loop
 //! above).
 
+use std::cell::Cell;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Held by whichever test is talking to the graphics loader.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+thread_local! {
+    /// Whether this thread is the one that has the turn.
+    static MINE: Cell<bool> = const { Cell::new(false) };
+}
 
 /// A test's turn at the graphics loader. While it is held no other test of
 /// this process makes an instance, asks for an adapter, or makes or drops
@@ -83,59 +98,112 @@ pub struct Turn {
     _held: MutexGuard<'static, ()>,
 }
 
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // The lock is let go after this, where the field is dropped.
+        MINE.set(false);
+    }
+}
+
 /// Wait for a turn. A [`TestDevice`] has one already: this is for a test of
 /// something that makes an instance itself (the About card's question of
 /// which adapter there is).
 ///
-/// One thread cannot have two: a second request waits on the first for ever.
+/// # Panics
+///
+/// When this thread has the turn already: it would wait on itself for ever.
 pub fn turn() -> Turn {
+    assert!(
+        !MINE.get(),
+        "this thread has its turn at the graphics loader already (a `TestDevice`, or a \
+         `testing::turn()`, that is still alive), and a second would wait on the first for ever"
+    );
     // A test that panicked with the turn poisons it; the next may still
     // have its own.
-    Turn { _held: ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner) }
+    let held = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    MINE.set(true);
+    Turn { _held: held }
 }
 
-/// A device and its queue, and the turn they were made in.
-///
-/// The fields are private so that the device cannot be moved out and left
-/// alive after the turn: declare what is made from it (a renderer, a
-/// texture) after this, so that it is dropped first.
-pub struct TestDevice {
-    // In this order: fields are dropped as declared, so the device and the
-    // queue go before the turn does.
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    adapter: wgpu::AdapterInfo,
+/// What a test made in its turn, and the turn.
+struct InTurn<T> {
+    // In this order: fields are dropped as declared, so what was made is
+    // gone before the turn is given back. The test
+    // `what_was_made_in_a_turn_is_dropped_before_the_turn_is_given_back`
+    // fails with the two the other way round.
+    made: T,
     _turn: Turn,
 }
 
+impl<T> InTurn<T> {
+    /// Take a turn, and then make. `make` is handed the turn, which is what
+    /// [`instance`] asks to see, so nothing it does reaches the loader
+    /// before the turn is held; and what it leaves behind when it returns
+    /// (the instance, the adapter) is dropped inside the turn as well.
+    fn new(make: impl FnOnce(&Turn) -> Option<T>) -> Option<Self> {
+        let turn = turn();
+        let made = make(&turn)?;
+        Some(Self { made, _turn: turn })
+    }
+}
+
+/// The one place a test's instance is made: see the head of this file. It
+/// asks to see a turn, so that the compiler, and not the order of two
+/// lines, keeps the making inside one.
+#[expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "this is the door clippy.toml sends tests to"
+)]
+fn instance(_turn: &Turn) -> wgpu::Instance {
+    wgpu::Instance::new(&wgpu::InstanceDescriptor::default())
+}
+
+/// What [`device`] makes.
+struct Made {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    adapter: wgpu::AdapterInfo,
+}
+
+/// A device and its queue, and the turn they were made in, which is given
+/// back after they are dropped.
+///
+/// The turn lasts as long as this does and no longer. So declare what is
+/// made from the device (a renderer, a texture) after this, to be dropped
+/// first. And a clone of the device or of the queue must not outlive this:
+/// both are counted handles, the device is destroyed where the last one is
+/// dropped, and past this that is outside the turn. Nothing checks either.
+pub struct TestDevice(InTurn<Made>);
+
 impl TestDevice {
     pub fn device(&self) -> &wgpu::Device {
-        &self.device
+        &self.0.made.device
     }
 
     pub fn queue(&self) -> &wgpu::Queue {
-        &self.queue
+        &self.0.made.queue
     }
 
     /// Which adapter the device is on.
     pub fn adapter(&self) -> &wgpu::AdapterInfo {
-        &self.adapter
+        &self.0.made.adapter
     }
 }
 
 /// A device, when its turn comes, or `None` when this machine has no
 /// adapter or the adapter gives no device.
 pub fn device() -> Option<TestDevice> {
-    let turn = turn();
-    // The one place a test's instance is made: see the head of this file.
-    #[expect(clippy::disallowed_methods, reason = "this is the door clippy.toml sends tests to")]
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-    let adapter =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .ok()?;
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()?;
-    Some(TestDevice { device, queue, adapter: adapter.get_info(), _turn: turn })
+    InTurn::new(|turn| {
+        let instance = instance(turn);
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .ok()?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()?;
+        Some(Made { device, queue, adapter: adapter.get_info() })
+    })
+    .map(TestDevice)
 }
 
 /// A device, or `None` on a developer's machine that has no adapter, and a
@@ -165,31 +233,72 @@ pub fn device_or_skip(what: &str) -> Option<TestDevice> {
 mod tests {
     use super::*;
 
-    /// Whether some test has the turn now.
+    /// Whether some test has the turn now, this one or another.
     fn turn_is_taken() -> bool {
         matches!(ONE_AT_A_TIME.try_lock(), Err(std::sync::TryLockError::WouldBlock))
     }
 
+    /// Whether this test has it. The other tests of this binary take turns
+    /// too, so "somebody has it" would pass by luck; this cannot.
+    fn the_turn_is_mine() -> bool {
+        MINE.get()
+    }
+
     /// The rule the rest stands on: a test's device has the turn for as
     /// long as it lives, so no other test is in the loader meanwhile.
-    ///
-    /// One test and not two. Nothing else in this binary takes the turn but
-    /// through a device, so with the turn taken out of [`device`] nobody
-    /// has it here and this fails every time, not only when no other test
-    /// happened to hold it.
     #[test]
     fn a_device_holds_the_turn_for_as_long_as_it_lives() {
         // A turn asked for by itself is a turn, and is given back.
         let mine = turn();
-        assert!(turn_is_taken());
+        assert!(turn_is_taken(), "a turn that locks nothing");
+        assert!(the_turn_is_mine());
         drop(mine);
+        assert!(!the_turn_is_mine());
 
         let Some(gpu) = device_or_skip("one device at a time") else {
             return;
         };
-        assert!(turn_is_taken(), "a test's device is alive and the turn is free");
+        assert!(the_turn_is_mine(), "a test's device is alive and the test has no turn");
         drop(gpu);
-        // And it is given back: this would wait for ever otherwise.
-        let _mine = turn();
+        assert!(!the_turn_is_mine(), "the device is gone and its turn is still held");
+    }
+
+    /// The far end of the same rule: the turn is given back after what was
+    /// made in it is dropped, not before. With a device that is where the
+    /// device and its instance are destroyed, which changes the loader's
+    /// lists as making them does (the head of this file).
+    ///
+    /// Asked of a probe in a device's place, so that it is asked on a
+    /// machine that has no adapter too: a [`TestDevice`] is this holder
+    /// round a device, and has no order of its own to keep.
+    #[test]
+    fn what_was_made_in_a_turn_is_dropped_before_the_turn_is_given_back() {
+        /// Notes, when it is dropped, whether the turn was still held.
+        struct Probe<'a>(&'a Cell<Option<bool>>);
+        impl Drop for Probe<'_> {
+            fn drop(&mut self) {
+                self.0.set(Some(the_turn_is_mine()));
+            }
+        }
+
+        let in_the_turn = Cell::new(None);
+        let held = InTurn::new(|_turn| Some(Probe(&in_the_turn))).expect("a probe is always made");
+        assert_eq!(in_the_turn.get(), None, "the probe was dropped while it was held");
+        drop(held);
+        assert_eq!(
+            in_the_turn.get(),
+            Some(true),
+            "the turn was given back before what was made in it was dropped"
+        );
+    }
+
+    /// A second turn on the thread that has one would wait on the first for
+    /// ever, which in a test run is a hang with nothing to read. It is
+    /// refused in words instead.
+    #[test]
+    #[should_panic(expected = "has its turn at the graphics loader already")]
+    fn a_second_turn_on_the_same_thread_is_refused() {
+        let _first = turn();
+        let _second = turn();
     }
 }

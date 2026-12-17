@@ -178,6 +178,7 @@ thirty cuts in a row, mesh pool"
 fn main() {
     #[expect(
         clippy::disallowed_methods,
+        clippy::disallowed_types,
         reason = "a bench is a process of its own with one thread, and asks for the fast adapter"
     )]
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
