@@ -3,10 +3,10 @@
 //! What each guard of `update` answers for every message there is (issue
 //! 426).
 //!
-//! `update_once` asks eleven questions of a message before it does what
+//! `update_once` asks twelve questions of a message before it does what
 //! the message says: whether it keeps an armed gizmo, closes the welcome
-//! card or the File menu, keeps a rename open, is somebody's action, is a
-//! press or a release, lets owed rows or waiting stamps wait, reads the
+//! card or the File menu, keeps a rename open, is somebody's action, is
+//! done by a person now, is a press or a release, lets owed rows or waiting stamps wait, reads the
 //! films, leaves the workbench, may add a row. Each is pinned here, for
 //! every variant of [`Message`], against what it is meant to answer.
 //!
@@ -21,8 +21,10 @@
 //! [`each_message_is_the_variant_it_stands_for`]. So the walk cannot lose
 //! a variant the way a list kept by hand did.
 //!
-//! The pointer's events, a finger's phases and the shelf's messages are
-//! walked one by one, because the answers differ inside them. Every other
+//! The pointer's events, a finger's phases, the shelf's messages, a
+//! modifier key pressed alone, and the answers and hovers inside a
+//! feature's messages are walked one by one, because the answers differ
+//! inside them. Every other
 //! message that carries a message of its own is walked once: each guard
 //! answers the same for everything inside it.
 
@@ -132,8 +134,20 @@ walk! {
     Message::SizingStarted(_) => Message::SizingStarted(SizingTarget::Radius),
     Message::SizingEnded => Message::SizingEnded,
     Message::DynamicRadiusToggled(_) => Message::DynamicRadiusToggled(true),
-    Message::KeyPressed { .. } => Message::KeyPressed {
+    Message::KeyPressed { key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Shift), .. } => Message::KeyPressed {
+        key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Shift),
+        modifiers: iced::keyboard::Modifiers::SHIFT,
+    },
+    Message::KeyPressed { key: iced::keyboard::Key::Named(iced::keyboard::key::Named::AltGraph), .. } => Message::KeyPressed {
+        key: iced::keyboard::Key::Named(iced::keyboard::key::Named::AltGraph),
+        modifiers: iced::keyboard::Modifiers::empty(),
+    },
+    Message::KeyPressed { key: iced::keyboard::Key::Unidentified, .. } => Message::KeyPressed {
         key: iced::keyboard::Key::Unidentified,
+        modifiers: iced::keyboard::Modifiers::empty(),
+    },
+    Message::KeyPressed { .. } => Message::KeyPressed {
+        key: iced::keyboard::Key::Character("a".into()),
         modifiers: iced::keyboard::Modifiers::empty(),
     },
     Message::PressedNothing => Message::PressedNothing,
@@ -189,6 +203,10 @@ walk! {
     Message::Shelf(ShelfMessage::Deleted { .. }) =>
         Message::Shelf(ShelfMessage::Deleted { name: String::new(), result: Ok(()) }),
     Message::Shelf(ShelfMessage::ToComputer) => Message::Shelf(ShelfMessage::ToComputer),
+    Message::Snip(SnipMessage::Captured(_)) => Message::Snip(SnipMessage::Captured(
+        iced::window::Screenshot::new(vec![0; 4], iced::Size::new(1, 1), 1.0),
+    )),
+    Message::Snip(SnipMessage::SaveChosen(_)) => Message::Snip(SnipMessage::SaveChosen(None)),
     Message::Snip(_) => Message::Snip(SnipMessage::Started),
     Message::PenSample(_) => Message::PenSample(crate::tablet::PenState {
         in_proximity: true,
@@ -289,20 +307,35 @@ walk! {
     Message::MaskTintChanged(_) => Message::MaskTintChanged(0.5),
     Message::MaskPeekStarted => Message::MaskPeekStarted,
     Message::MaskPeekEnded => Message::MaskPeekEnded,
+    Message::Studio(StudioMessage::BrushImported(_)) =>
+        Message::Studio(StudioMessage::BrushImported(None)),
+    Message::Studio(StudioMessage::StampImageLoaded(_)) =>
+        Message::Studio(StudioMessage::StampImageLoaded(None)),
     Message::Studio(_) => Message::Studio(StudioMessage::RoundChosen),
     Message::Form(_) => Message::Form(FormMessage::DetailSizeChanged(1.0)),
     Message::Hollow(_) => Message::Hollow(HollowMessage::WallChanged(1.0)),
     Message::Deform(_) => Message::Deform(DeformMessage::Applied),
     Message::SmoothBody(_) => Message::SmoothBody(SmoothBodyMessage::Strength(0.5)),
+    Message::Reference(ReferenceMessage::Loaded(..)) =>
+        Message::Reference(ReferenceMessage::Loaded(hani_core::reference::Plane::Front, None)),
     Message::Reference(_) => Message::Reference(ReferenceMessage::Load),
     Message::Keep(_) => Message::Keep(KeepMessage::Save),
-    Message::Scale(_) => Message::Scale(ScaleMessage::MonitorMeasured(None)),
+    Message::Scale(ScaleMessage::MonitorMeasured(_)) =>
+        Message::Scale(ScaleMessage::MonitorMeasured(None)),
+    Message::Scale(ScaleMessage::SystemMeasured(_)) =>
+        Message::Scale(ScaleMessage::SystemMeasured(1.0)),
+    Message::Scale(_) => Message::Scale(ScaleMessage::Applied),
     Message::Lens(_) => Message::Lens(LensMessage::FieldOfView(40.0)),
     Message::DockWidth(_) => Message::DockWidth(DockWidthMessage::Grabbed),
+    Message::Turn(TurnMessage::Moved(_)) =>
+        Message::Turn(TurnMessage::Moved(iced::Point::new(1.0, 1.0))),
+    Message::Turn(TurnMessage::Left) => Message::Turn(TurnMessage::Left),
     Message::Turn(_) => Message::Turn(TurnMessage::Reset),
     Message::Revolve(_) => Message::Revolve(RevolveMessage::Armed(true)),
     Message::Add(_) => Message::Add(AddMessage::Chosen(None)),
+    Message::Models(ModelsMessage::FileTaken(_)) => Message::Models(ModelsMessage::FileTaken(None)),
     Message::Models(_) => Message::Models(ModelsMessage::NewBrush),
+    Message::Maps(MapsMessage::Taken(_)) => Message::Maps(MapsMessage::Taken(None)),
     Message::Maps(_) => Message::Maps(MapsMessage::Requested),
     Message::Workbench(_) => Message::Workbench(WorkbenchMessage::Fresh),
     Message::Measure(_) => Message::Measure(MeasureMessage::Armed(true)),
@@ -317,11 +350,13 @@ walk! {
     Message::Layers(_) => Message::Layers(LayersMessage::Added),
     Message::Rack(_) => Message::Rack(RackMessage::New),
     Message::Designer(_) => Message::Designer(DesignerMessage::New),
+    Message::Cores(CoresMessage::Measured(_)) => Message::Cores(CoresMessage::Measured(Vec::new())),
     Message::Cores(_) => Message::Cores(CoresMessage::Measure),
     Message::Ring(_) => Message::Ring(RingMessage::Split),
     Message::Sketch(_) => Message::Sketch(SketchMessage::Edit(true)),
     Message::Airbrush(_) => Message::Airbrush(AirbrushMessage::Flow(0.5)),
     Message::Coats(_) => Message::Coats(CoatsMessage::Above),
+    Message::Decal(DecalMessage::TakenIn(_)) => Message::Decal(DecalMessage::TakenIn(None)),
     Message::Decal(_) => Message::Decal(DecalMessage::AsStamp(true)),
     Message::PaintTouchChosen(_) => Message::PaintTouchChosen(PaintTouch::Loaded),
     Message::PaintTouchChanged(_) => Message::PaintTouchChanged(TouchSetting::DryCatch(0.5)),
@@ -437,25 +472,121 @@ fn what_keeps_the_rename_open() {
     });
 }
 
+/// What is not anyone's action: the frame, a wake, the pointer moving or
+/// over the turn picture, the wheel, a modifier or a dead key alone, a
+/// pen's sample, the window measured, and the answers that come back by
+/// themselves.
+fn by_itself(message: &Message) -> bool {
+    use iced::keyboard::{Key, key::Named};
+    matches!(
+        message,
+        Message::Frame
+            | Message::Wake
+            | Message::PenSample(_)
+            | Message::UpdateChecked(_)
+            | Message::GraphicsNamed(_)
+            | Message::ViewRebuilt
+            | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
+            | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left)
+            | Message::KeyPressed {
+                key: Key::Named(Named::Shift | Named::AltGraph) | Key::Unidentified,
+                ..
+            }
+            | Message::Pointer(
+                PointerEvent::Moved { .. }
+                    | PointerEvent::Scrolled { .. }
+                    | PointerEvent::Modifiers { .. }
+                    | PointerEvent::Touch { phase: TouchPhase::Moved, .. }
+            )
+    )
+}
+
 #[test]
 fn what_is_an_action() {
-    pin("is_an_action", said::is_an_action, |message| {
-        !matches!(
-            message,
-            Message::Frame
-                | Message::Wake
-                | Message::PenSample(_)
-                | Message::UpdateChecked(_)
-                | Message::GraphicsNamed(_)
-                | Message::ViewRebuilt
-                | Message::Pointer(
-                    PointerEvent::Moved { .. }
-                        | PointerEvent::Scrolled { .. }
-                        | PointerEvent::Modifiers { .. }
-                        | PointerEvent::Touch { phase: TouchPhase::Moved, .. }
-                )
-        )
+    pin("is_an_action", said::is_an_action, |message| !by_itself(message));
+}
+
+/// What pays what other numbers owe (issue 496): everything that is an
+/// action but the answers to what a person asked for, which come when they
+/// come.
+#[test]
+fn what_is_done_by_a_person() {
+    pin("done_by_a_person", flush::done_by_a_person, |message| {
+        !by_itself(message)
+            && !matches!(
+                message,
+                Message::PrinterAnswered(_)
+                    | Message::PaletteSynced(_)
+                    | Message::UpdateDownloaded(_)
+                    | Message::UpdateInstalled(..)
+                    | Message::FitTestChosen(_)
+                    | Message::SaveChosen(_)
+                    | Message::SavedThenContinue(_)
+                    | Message::OpenChosen(_)
+                    | Message::ImportChosen(_)
+                    | Message::ImportLoaded(_)
+                    | Message::ExportChosen(..)
+                    | Message::Cores(CoresMessage::Measured(_))
+                    | Message::Studio(
+                        StudioMessage::BrushImported(_) | StudioMessage::StampImageLoaded(_)
+                    )
+                    | Message::Models(ModelsMessage::FileTaken(_))
+                    | Message::Maps(MapsMessage::Taken(_))
+                    | Message::Decal(DecalMessage::TakenIn(_))
+                    | Message::Reference(ReferenceMessage::Loaded(..))
+                    | Message::Snip(SnipMessage::Captured(_) | SnipMessage::SaveChosen(_))
+                    | Message::Shelf(
+                        ShelfMessage::Listed(_)
+                            | ShelfMessage::Saved { .. }
+                            | ShelfMessage::Fetched { .. }
+                            | ShelfMessage::Deleted { .. }
+                    )
+            )
     });
+}
+
+/// Every one of the toolkit's modifier and lock keys, pressed alone, is
+/// neither an action nor done by a person, and so splits no drag; so is a
+/// dead key (iced_winit 0.14 makes it `Unidentified`) or Compose; a key
+/// that is none of these is both (issue 496). The fourteen are the section
+/// of iced's `key::Named` headed modifier keys, which ends before `Enter`.
+/// The list is this test's own copy of `waits_for_the_next_key`'s, so it
+/// catches a key taken out but not one iced adds later: iced 0.14 has no
+/// list of its own to ask.
+#[test]
+fn a_modifier_or_lock_key_alone_is_nothing_done() {
+    use iced::keyboard::{Key, Modifiers, key::Named};
+    for key in [Key::Unidentified, Key::Named(Named::Compose)] {
+        let key = Message::KeyPressed { key, modifiers: Modifiers::empty() };
+        assert!(!said::is_an_action(&key), "{key:?} alone is an action");
+        assert!(!flush::done_by_a_person(&key), "{key:?} alone is done by a person");
+    }
+    let modifiers = [
+        Named::Alt,
+        Named::AltGraph,
+        Named::CapsLock,
+        Named::Control,
+        Named::Fn,
+        Named::FnLock,
+        Named::NumLock,
+        Named::ScrollLock,
+        Named::Shift,
+        Named::Symbol,
+        Named::SymbolLock,
+        Named::Meta,
+        Named::Hyper,
+        Named::Super,
+    ];
+    for name in modifiers {
+        let key = Message::KeyPressed { key: Key::Named(name), modifiers: Modifiers::empty() };
+        assert!(!said::is_an_action(&key), "{name:?} alone is an action");
+        assert!(!flush::done_by_a_person(&key), "{name:?} alone is done by a person");
+    }
+    for key in [Key::Named(Named::Enter), Key::Named(Named::ArrowUp), Key::Character("a".into())] {
+        let key = Message::KeyPressed { key, modifiers: Modifiers::SHIFT };
+        assert!(said::is_an_action(&key), "{key:?} is not an action");
+        assert!(flush::done_by_a_person(&key), "{key:?} is not done by a person");
+    }
 }
 
 #[test]

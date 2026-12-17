@@ -320,7 +320,7 @@ impl Hani {
                 row![
                     text("Sculpts in this browser").size(theme::TITLE_SIZE).color(theme::TEXT),
                     space().width(Length::Fill),
-                    small("Close", "Back to the sculpt", Some(send(ShelfMessage::Closed))),
+                    crate::ui::close_button(send(ShelfMessage::Closed)),
                 ]
                 .align_y(Alignment::Center),
                 saving,

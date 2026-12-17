@@ -347,30 +347,6 @@ impl Hani {
         self.status = format!("{verb} the mask on {name}");
     }
 
-    /// Commit a filter gesture whose slider is no longer there to release it.
-    ///
-    /// **On the frame tick, and two `Option` comparisons.** The amount slider
-    /// lives in the tool menu, and the menu can go away mid-drag --
-    /// Escape closes it, and Escape is also how a user dismisses anything. The
-    /// active body can change under it too. Either way the `MaskAmountReleased`
-    /// that would have committed the drag is never coming, and what is left is
-    /// a filtered mask with no history entry and no `unsaved`: real work that
-    /// ctrl+Z cannot reach and that quitting would not even prompt about.
-    ///
-    /// Here rather than in each of the arms that closes a menu, because a list
-    /// of those is a list that goes out of date silently -- the same argument
-    /// `publish_visibility` makes about the eye.
-    pub(super) fn settle_an_orphaned_mask_grab(&mut self) {
-        let orphaned = self
-            .mask_grab
-            .as_ref()
-            .is_some_and(|grab| self.menu.is_none() || grab.body != self.doc.active());
-        if orphaned {
-            self.commit_mask_filter();
-            self.mask_amount = 0.0;
-        }
-    }
-
     /// Why a global filter would not fit under the memory ceiling.
     ///
     /// **Not optional, and not a tidy-up.** A filter needs the old mask while
@@ -1543,40 +1519,6 @@ mod mask_verb_tests {
         assert_eq!(mask_of(&app), before, "undo did not put the map back");
     }
 
-    /// **A gesture whose slider went away is committed on the next frame.**
-    ///
-    /// The amount slider lives in the tool menu, and Escape closes that
-    /// menu -- so the release that commits a drag can simply never arrive. What
-    /// would be left is a filtered mask with no history entry and no `unsaved`:
-    /// work ctrl+Z cannot reach and that quitting would not prompt about.
-    #[test]
-    fn a_filter_gesture_orphaned_by_a_closing_menu_is_committed_on_the_next_frame() {
-        let mut app = masked();
-        app.menu = Some(Vec2::ZERO);
-        let entries = app.history.stats().undo_entries;
-
-        update(&mut app, Message::MaskAmountChanged(1.0));
-        let filtered = mask_of(&app);
-
-        // A frame DURING the drag must not commit it early, or every filter
-        // becomes one entry per sixtieth of a second.
-        update(&mut app, Message::Frame);
-        assert!(app.mask_grab.is_some(), "a frame mid-drag ended the drag");
-        assert_eq!(app.history.stats().undo_entries, entries, "a frame mid-drag pushed an entry");
-
-        // The menu goes -- Escape, a press in the viewport, anything.
-        app.menu = None;
-        update(&mut app, Message::Frame);
-        assert!(app.mask_grab.is_none(), "the drag is still open with nothing to release it");
-        assert_eq!(app.history.stats().undo_entries, entries + 1, "the orphaned drag was lost");
-        assert_eq!(mask_of(&app), filtered, "committing the orphan changed what it committed");
-        assert!(app.unsaved, "an orphaned drag left the document looking saved");
-        assert_eq!(app.mask_amount, 0.0);
-
-        update(&mut app, Message::Undo);
-        assert_ne!(mask_of(&app), filtered, "the committed orphan is not undoable");
-    }
-
     /// **An amount typed and entered is one undo entry**, as a drag of the
     /// slider let go is (issue 425: entering sent only the amount, which
     /// left the filter applied and no entry for it).
@@ -1669,15 +1611,17 @@ mod mask_verb_tests {
 
     /// The Amount moved on the workbench with nothing owed (a release sent
     /// straight, and not yet sent), then back to the model by the bench's
-    /// button and a frame: the gesture ended on the piece, and the frame
-    /// finds none to settle onto the model.
+    /// button: the door ended the gesture on the piece, so none is held on
+    /// the model, and the release that comes late finds none to commit
+    /// there.
     #[test]
     fn a_gesture_with_nothing_owed_does_not_cross_either() {
         let mut app = saved_then_benched();
         update(&mut app, Message::MaskAmountChanged(0.6));
         assert!(app.mask_grab.is_some() && app.owed.is_empty());
         update(&mut app, Message::Workbench(crate::message::WorkbenchMessage::Left));
-        update(&mut app, Message::Frame);
+        assert!(app.mask_grab.is_none(), "the gesture crossed to the model");
+        update(&mut app, Message::MaskAmountReleased);
         let model = masked();
         assert!(!app.unsaved, "leaving marked a saved sculpt unsaved");
         let entries = app.history.stats().undo_entries;
@@ -1711,6 +1655,268 @@ mod mask_verb_tests {
         assert_eq!(mask_of(&app), filtered);
         update(&mut app, Message::Undo);
         assert_eq!(mask_of(&app), before, "Undo did not put the model's mask back");
+    }
+
+    /// **A drag of the Amount held across frames is one entry**, and lays
+    /// the mask the same drag with no frames lays (issue 496). Before, each
+    /// frame took the grab for orphaned, with no menu up, and committed it:
+    /// an entry a frame, and each later step filtered the mask the last one
+    /// left.
+    #[test]
+    fn a_drag_across_frames_is_one_entry_and_does_not_compound() {
+        let mut twin = masked();
+        update(&mut twin, amount_step(0.3));
+        update(&mut twin, amount_step(0.6));
+        update(&mut twin, Message::FieldReleased("mask.amount"));
+
+        let mut app = masked();
+        let entries = app.history.stats().undo_entries;
+        update(&mut app, amount_step(0.3));
+        update(&mut app, Message::Frame);
+        update(&mut app, amount_step(0.6));
+        update(&mut app, Message::Frame);
+        update(&mut app, Message::Frame);
+        update(&mut app, Message::FieldReleased("mask.amount"));
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry for one drag");
+        assert_eq!(mask_of(&app), mask_of(&twin), "the frames made the filter compound");
+    }
+
+    /// **A run of arrow steps is one entry, made by the next thing done**
+    /// (issue 496). The Up and Down keys step a slider and send no release; the
+    /// frames between the steps do not end the run, and a press elsewhere
+    /// does, as one entry that Undo takes back whole.
+    #[test]
+    fn a_run_of_arrow_steps_is_one_entry_made_by_the_next_thing_done() {
+        let mut app = masked();
+        let before = mask_of(&app);
+        let entries = app.history.stats().undo_entries;
+        for amount in [0.3, 0.45, 0.6] {
+            update(&mut app, amount_step(amount));
+            update(&mut app, Message::Frame);
+        }
+        assert!(app.mask_grab.is_some(), "a frame ended the run");
+        assert_ne!(mask_of(&app), before, "the steps filtered nothing");
+        assert_eq!(app.history.stats().undo_entries, entries, "an entry before the run ended");
+        update(&mut app, Message::PressedNothing);
+        assert!(app.owed.is_empty() && app.mask_grab.is_none(), "the run is still held");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry for the run");
+        update(&mut app, Message::Undo);
+        assert_eq!(mask_of(&app), before, "Undo did not take the run back whole");
+    }
+
+    /// A drag of the Amount to 0.3 and on to 0.6 with `between` sent
+    /// between its two steps is one entry, and lays the mask the same drag
+    /// lays with nothing between: `between` did not end it (issue 496).
+    fn the_drag_holds_across(between: &[Message], what: &str) {
+        let mut twin = masked();
+        update(&mut twin, amount_step(0.3));
+        update(&mut twin, amount_step(0.6));
+        update(&mut twin, Message::FieldReleased("mask.amount"));
+
+        let mut app = masked();
+        let entries = app.history.stats().undo_entries;
+        update(&mut app, amount_step(0.3));
+        for message in between {
+            update(&mut app, message.clone());
+        }
+        update(&mut app, amount_step(0.6));
+        update(&mut app, Message::FieldReleased("mask.amount"));
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "{what} split the drag");
+        assert_eq!(mask_of(&app), mask_of(&twin), "{what} made the filter compound");
+    }
+
+    /// A modifier or lock key pressed mid-drag (Shift for the slider's fine
+    /// step, or AltGraph, Caps Lock, Meta and the rest of the toolkit's
+    /// fourteen) is not the next thing done, and neither is a dead key (an
+    /// accent, which iced_winit 0.14 sends as `Unidentified`) or Compose.
+    #[test]
+    fn a_modifier_pressed_mid_drag_does_not_split_it() {
+        use iced::keyboard::{Key, Modifiers, key::Named};
+        for (key, what) in
+            [(Key::Unidentified, "a dead key"), (Key::Named(Named::Compose), "Compose")]
+        {
+            let key = Message::KeyPressed { key, modifiers: Modifiers::empty() };
+            the_drag_holds_across(&[key], what);
+        }
+        for name in [
+            Named::Alt,
+            Named::AltGraph,
+            Named::CapsLock,
+            Named::Control,
+            Named::Fn,
+            Named::FnLock,
+            Named::NumLock,
+            Named::ScrollLock,
+            Named::Shift,
+            Named::Symbol,
+            Named::SymbolLock,
+            Named::Meta,
+            Named::Hyper,
+            Named::Super,
+        ] {
+            let key = Message::KeyPressed { key: Key::Named(name), modifiers: Modifiers::empty() };
+            the_drag_holds_across(&[key], &format!("{name:?}"));
+        }
+    }
+
+    /// The answer to something asked for that comes back mid-drag (the
+    /// reviewer's probe: a download that failed) is nobody's doing now.
+    #[test]
+    fn an_answer_mid_drag_does_not_split_it() {
+        let failed = Message::UpdateDownloaded(Err("refused".to_owned()));
+        the_drag_holds_across(&[failed], "a download's answer");
+        the_drag_holds_across(&[Message::FitTestChosen(None)], "a file picker's answer");
+    }
+
+    /// The SpaceMouse and the pen mid-drag: a device's wake, a pen's sample
+    /// in proximity with no press, and the frame that takes up the puck's
+    /// motion. None is a person's doing on the slider's document.
+    #[test]
+    fn a_device_mid_drag_does_not_split_it() {
+        let sample = Message::PenSample(crate::tablet::PenState {
+            in_proximity: true,
+            pressure: 0.4,
+            eraser: false,
+            tilt: glam::Vec2::ZERO,
+        });
+        the_drag_holds_across(&[Message::Wake, sample, Message::Frame], "a device");
+    }
+
+    /// The puck's first button set to `action` and pressed, by the road a
+    /// press takes: the reader counts it, and the next frame runs it.
+    fn press_the_puck(app: &mut Hani, action: crate::spacemouse::ButtonAction) {
+        app.spacemouse.config.buttons[0] = action;
+        app.spacemouse.simulate_press(0);
+        update(app, Message::Frame);
+    }
+
+    /// **The puck's Undo mid-run takes back the run in hand, and only it**
+    /// (issue 496, the second review). A button comes on the frame and not
+    /// as a message, so it once paid nothing: the Undo took back the change
+    /// before, the one in hand vanished and stayed owed, and the next click
+    /// made of it a new entry and lost the redo.
+    #[test]
+    fn the_pucks_undo_mid_run_takes_back_the_run_in_hand() {
+        let mut app = masked();
+        let original = mask_of(&app);
+        update(&mut app, amount_step(0.3));
+        update(&mut app, Message::FieldReleased("mask.amount"));
+        let first = mask_of(&app);
+        assert_ne!(first, original, "the first change moved nothing");
+        update(&mut app, amount_step(0.6));
+        let second = mask_of(&app);
+        assert_ne!(second, first, "the second change moved nothing");
+        assert!(app.mask_grab.is_some() && !app.owed.is_empty());
+        let entries = app.history.stats().undo_entries;
+
+        press_the_puck(&mut app, crate::spacemouse::ButtonAction::Undo);
+        assert!(app.owed.is_empty() && app.mask_grab.is_none(), "the puck left the run held");
+        assert_eq!(mask_of(&app), first, "the puck's Undo did not take back the run in hand");
+        assert_eq!(app.history.stats().undo_entries, entries, "the first change was taken back");
+
+        update(&mut app, Message::PressedNothing);
+        assert_eq!(app.history.stats().undo_entries, entries, "the next click made an entry");
+        assert_eq!(app.history.stats().redo_entries, 1, "the next click lost the redo");
+        update(&mut app, Message::Redo);
+        assert_eq!(mask_of(&app), second, "Redo did not bring the run back");
+    }
+
+    /// Any other button of the puck mid-run ends the run as one entry,
+    /// before what it does: here the one that frames the model.
+    #[test]
+    fn a_puck_button_mid_run_ends_it_as_one_entry() {
+        let mut app = masked();
+        let before = mask_of(&app);
+        let entries = app.history.stats().undo_entries;
+        update(&mut app, amount_step(0.3));
+        update(&mut app, amount_step(0.6));
+        press_the_puck(&mut app, crate::spacemouse::ButtonAction::FrameModel);
+        assert!(app.owed.is_empty() && app.mask_grab.is_none(), "the puck left the run held");
+        assert_eq!(app.history.stats().undo_entries, entries + 1, "not one entry for the run");
+        update(&mut app, Message::Undo);
+        assert_eq!(mask_of(&app), before, "Undo did not take the run back whole");
+    }
+
+    /// A sculpt saved with nothing of a mask, as a file: what the roads
+    /// below open over a gesture held.
+    fn a_plain_project(name: &str) -> std::path::PathBuf {
+        let path = crate::app::test_support::scratch(name).join("plain.hani");
+        app().save_project(&path);
+        assert!(path.exists(), "the fixture saved nothing");
+        path
+    }
+
+    /// The Amount moved with nothing owed (a release sent straight, and not
+    /// yet sent) on a saved sculpt; then `road` to another document; then
+    /// the release, and Undo. The gesture ended on the document it was made
+    /// on: the release finds none, and the new document's Undo does not lay
+    /// the old mask on it (issue 496). Before, only the workbench ended
+    /// gestures at its swap.
+    fn the_gesture_stays_behind(road: impl FnOnce(&mut Hani)) {
+        let mut app = masked();
+        app.unsaved = false;
+        update(&mut app, Message::MaskAmountChanged(0.6));
+        assert!(app.mask_grab.is_some() && app.owed.is_empty());
+        let documents = app.documents;
+        road(&mut app);
+        assert_ne!(app.documents, documents, "the road put no other document in place");
+        assert!(app.mask_grab.is_none(), "the gesture crossed to the new document");
+        let fill = app.doc.active_volume().mask_fill();
+        let entries = app.history.stats().undo_entries;
+        update(&mut app, Message::MaskAmountReleased);
+        assert_eq!(app.history.stats().undo_entries, entries, "the release made an entry here");
+        update(&mut app, Message::Undo);
+        assert_eq!(app.doc.active_volume().mask_fill(), fill, "Undo laid the old mask here");
+    }
+
+    #[test]
+    fn a_new_sculpt_ends_the_gesture_first() {
+        the_gesture_stays_behind(|app| update(app, Message::NewSculpt));
+    }
+
+    #[test]
+    fn an_open_ends_the_gesture_first() {
+        let path = a_plain_project("496-open");
+        the_gesture_stays_behind(|app| update(app, Message::OpenChosen(Some(path))));
+    }
+
+    #[test]
+    fn an_open_from_the_recent_list_ends_the_gesture_first() {
+        let path = a_plain_project("496-recent");
+        the_gesture_stays_behind(|app| update(app, Message::OpenRecent(path)));
+    }
+
+    #[test]
+    fn a_recovery_ends_the_gesture_first() {
+        let path = a_plain_project("496-recover");
+        the_gesture_stays_behind(|app| {
+            app.autosave_file = Some(path);
+            update(app, Message::RecoverAutosave);
+        });
+    }
+
+    #[test]
+    fn an_import_ends_the_gesture_first() {
+        the_gesture_stays_behind(|app| {
+            let imported = crate::app::test_support::imported_with(None);
+            let payload = crate::message::ImportPayload::new(Ok(imported));
+            update(app, Message::ImportLoaded(payload));
+        });
+    }
+
+    /// The browser's shelf: a kept sculpt's bytes come back fetched and are
+    /// opened. The same code runs on the desktop, so it is driven here.
+    #[test]
+    fn an_open_from_the_shelf_ends_the_gesture_first() {
+        let bytes = std::fs::read(a_plain_project("496-shelf")).unwrap();
+        the_gesture_stays_behind(|app| {
+            let fetched = crate::message::ShelfMessage::Fetched {
+                name: "496-shelf".to_string(),
+                result: Ok(Some(std::sync::Arc::new(bytes))),
+                then: crate::message::AfterFetch::Open,
+            };
+            update(app, Message::Shelf(fetched));
+        });
     }
 
     /// **Blur at 0.0 is a no-op: no change, and no entry.**
