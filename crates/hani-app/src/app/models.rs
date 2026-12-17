@@ -265,8 +265,7 @@ pub(super) fn keep_file(file_name: &str, bytes: &[u8]) -> Result<MapName, String
     // Read through once now, so that a file that is not what it says is
     // refused here and not the first time it is set down. Nothing of what
     // is read is kept.
-    let preview =
-        make(bytes, &extension, Fineness::Preview)
+    let preview = make(bytes, &extension, Fineness::Preview)
         .map_err(|why| format!("{}: {why}", crate::files::shown(file_name)))?;
     let kept = keep(&stem, bytes, &extension)?;
     // What was read is what its first use makes, and is held as that.

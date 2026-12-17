@@ -917,7 +917,7 @@ pub(crate) mod tests {
     /// code's list, so that a character the code passes by is found.
     fn unseen_by_category() -> Vec<char> {
         let ranges: [(u32, u32); 24] = [
-            (0x0, 0x1f), // Cc
+            (0x0, 0x1f),  // Cc
             (0x7f, 0x9f), // Cc
             (0xad, 0xad),
             (0x600, 0x605),
@@ -943,7 +943,11 @@ pub(crate) mod tests {
             (0xe0001, 0xe0001),
         ];
         let tags = (0xe0020..=0xe007f).filter_map(char::from_u32);
-        ranges.iter().flat_map(|&(from, to)| (from..=to).filter_map(char::from_u32)).chain(tags).collect()
+        ranges
+            .iter()
+            .flat_map(|&(from, to)| (from..=to).filter_map(char::from_u32))
+            .chain(tags)
+            .collect()
     }
 
     proptest::proptest! {

@@ -121,7 +121,8 @@ fn a_picture_taken_in_is_named_clean_on_the_status_line() {
     let picked = || Ok(Picked { name: name.clone(), bytes: bytes.get_ref().clone() });
     let clean = |said: &str| {
         let unseen = ['\n', '\u{2029}'];
-        let long = said.chars().count() > crate::files::MOST_SHOWN + "took in , in its own colours".len();
+        let long =
+            said.chars().count() > crate::files::MOST_SHOWN + "took in , in its own colours".len();
         assert!(!said.contains(unseen) && !long, "{said:?}");
     };
     let mut app = app();
@@ -133,9 +134,12 @@ fn a_picture_taken_in_is_named_clean_on_the_status_line() {
     clean(&app.status);
 
     app.status.clear();
-    app.painting.decal.directory = None;
     let taken = super::decal::taken_from(picked(), None);
     update(&mut app, Message::Decal(DecalMessage::TakenIn(Some(taken))));
-    assert!(app.status.starts_with(&format!("took in {}, ", crate::files::shown(&stem))), "{}", app.status);
+    assert!(
+        app.status.starts_with(&format!("took in {}, ", crate::files::shown(&stem))),
+        "{}",
+        app.status
+    );
     clean(&app.status);
 }

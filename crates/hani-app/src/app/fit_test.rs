@@ -75,7 +75,9 @@ impl Hani {
                 CLEARANCES_MM[0],
                 CLEARANCES_MM[CLEARANCES_MM.len() - 1],
             ),
-            Err(error) => format!("could not write {}: {error}", crate::files::shown(path.display())),
+            Err(error) => {
+                format!("could not write {}: {error}", crate::files::shown(path.display()))
+            }
         };
         log::info!("{}", self.status);
     }
