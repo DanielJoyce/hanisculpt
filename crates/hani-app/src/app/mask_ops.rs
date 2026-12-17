@@ -1730,7 +1730,7 @@ mod mask_verb_tests {
     /// fourteen) is not the next thing done.
     #[test]
     fn a_modifier_pressed_mid_drag_does_not_split_it() {
-        use iced::keyboard::{key::Named, Key, Modifiers};
+        use iced::keyboard::{Key, Modifiers, key::Named};
         for name in [
             Named::Alt,
             Named::AltGraph,

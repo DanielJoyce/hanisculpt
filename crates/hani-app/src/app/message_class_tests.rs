@@ -472,7 +472,7 @@ fn what_keeps_the_rename_open() {
 /// over the turn picture, the wheel, a modifier alone, a pen's sample, the
 /// window measured, and the answers that come back by themselves.
 fn by_itself(message: &Message) -> bool {
-    use iced::keyboard::{key::Named, Key};
+    use iced::keyboard::{Key, key::Named};
     matches!(
         message,
         Message::Frame
@@ -543,7 +543,7 @@ fn what_is_done_by_a_person() {
 /// iced's `key::Named` headed modifier keys, which ends before `Enter`.
 #[test]
 fn a_modifier_or_lock_key_alone_is_nothing_done() {
-    use iced::keyboard::{key::Named, Key, Modifiers};
+    use iced::keyboard::{Key, Modifiers, key::Named};
     let modifiers = [
         Named::Alt,
         Named::AltGraph,
