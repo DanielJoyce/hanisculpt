@@ -59,9 +59,13 @@ when the browser has no WebGPU.
   looked for, as on a machine with no home directory.
 - **No paths for picked files.** `rfd`'s dialogs work in a browser, but a file
   picked there has no path, and every reader here takes one. Opening,
-  importing and exporting go through `files.rs` instead, below. The other
-  pickers (decal and stamp pictures, brush files, maps, the fit test) still
-  give an empty path there, which their readers turn into "could not read".
+  importing and exporting go through `files.rs` instead, below. So does a
+  picture picked for a reference plane, a brush or a decal: one
+  `files::pick_picture` gives its name and bytes, asks its size before it
+  reads it, and refuses one over 64 MB unread (issue 433). A map is read as
+  bytes too. The brush-file picker and the fit test's save still take a
+  path, which is empty there, and their readers turn it into "could not
+  read".
 - **No clock in `std`.** `std::time::Instant::now()` panics on
   `wasm32-unknown-unknown`. Every `Instant` in the three crates is now
   `web_time::Instant`, which is the standard library's own on every other
@@ -232,8 +236,8 @@ code on that target only; natively every item in them is used.
 
 ## Not done
 
-- **Pictures, brush files, maps and the fit test** are not read or written
-  in a browser yet: their pickers give no bytes.
+- **Brush files and the fit test** are not read or written in a browser
+  yet: their pickers give no bytes.
 - **No autosave** in a browser, and no settings kept between visits. The
   warning on leaving is what there is.
 - **One core.** Threads in a browser need `SharedArrayBuffer`, which needs
