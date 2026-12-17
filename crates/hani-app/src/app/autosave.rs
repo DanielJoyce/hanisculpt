@@ -179,7 +179,11 @@ impl Hani {
         let pieces = match Pieces::begin(&self.doc) {
             Ok(pieces) => pieces,
             Err(error) => {
-                log::warn!("could not autosave to {}: {error}", path.display());
+                log::warn!(
+                    "could not autosave to {}: {}",
+                    path.display(),
+                    super::refused_project::words(&error)
+                );
                 return false;
             }
         };
@@ -241,7 +245,10 @@ impl Hani {
                 piece.clear();
                 if let Err(error) = job.pieces.next(&mut piece, &self.doc, &job.state, PIECE_BYTES)
                 {
-                    log::warn!("the autosave was given up: {error}");
+                    log::warn!(
+                        "the autosave was given up: {}",
+                        super::refused_project::words(&error)
+                    );
                     self.autosave.job = None;
                     return;
                 }

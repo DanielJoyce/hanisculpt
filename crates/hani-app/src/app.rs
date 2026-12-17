@@ -181,6 +181,8 @@ mod brush_in_hand;
 // What an action said, over the prompt of the tool in hand. See
 // `app/said.rs`.
 mod said;
+// The words for a refused project file. See `app/refused_project.rs`.
+mod refused_project;
 // What the guards of `update` ask of a message, for every message, in one
 // place. See `app/message_class.rs`.
 mod message_class;
@@ -1551,16 +1553,10 @@ fn straddles((low, high): (Vec3, Vec3), axis: MirrorAxis, frame: hani_core::Symm
 /// The extension a sculpt is saved with.
 pub const PROJECT_EXTENSION: &str = "hani";
 
-/// The extension a sculpt was saved with before the name was HaniSculpt.
-/// The Open dialog offers both; the file inside is read either way (see
-/// `hani_core::project`).
-pub const LEGACY_PROJECT_EXTENSION: &str = "brokkr";
-
 /// Ask for a sculpt to open. In a browser its bytes are held under its
 /// name, which is the path (`files::pick_to_open`).
 async fn pick_project_to_open() -> Option<std::path::PathBuf> {
-    let extensions = &[PROJECT_EXTENSION, LEGACY_PROJECT_EXTENSION];
-    crate::files::pick_to_open("Open sculpt", "HaniSculpt", extensions).await
+    crate::files::pick_to_open("Open sculpt", "HaniSculpt", &[PROJECT_EXTENSION]).await
 }
 
 // Not in a browser, which keeps a save itself. See `app/shelf.rs`.
@@ -1633,7 +1629,7 @@ pub(crate) struct MaskCard {
     /// The first the user heard of it was a cut sparing the whole thing.
     off_screen_count: usize,
     elsewhere_count: usize,
-    /// `MASK — head, 62%`, or `MASK — 2 masked, hidden` when the active body
+    /// `MASK: head, 62%`, or `MASK: 2 masked, hidden` when the active body
     /// carries none itself.
     pub(crate) headline: String,
     /// `+2 masked, hidden`, or empty. Its own string so the card can dim it.
@@ -1712,10 +1708,10 @@ impl MaskCard {
     /// one they are about to try to sculpt.
     fn about_other_bodies(off_screen: usize, elsewhere: usize) -> (String, String) {
         match (elsewhere, off_screen) {
-            (0, hidden) => (format!("MASK — {hidden} masked, hidden"), String::new()),
-            (elsewhere, 0) => (format!("MASK — {elsewhere} masked, elsewhere"), String::new()),
+            (0, hidden) => (format!("MASK: {hidden} masked, hidden"), String::new()),
+            (elsewhere, 0) => (format!("MASK: {elsewhere} masked, elsewhere"), String::new()),
             (elsewhere, hidden) => {
-                (format!("MASK — {elsewhere} masked, elsewhere"), Self::hidden_count_line(hidden))
+                (format!("MASK: {elsewhere} masked, elsewhere"), Self::hidden_count_line(hidden))
             }
         }
     }
@@ -2525,9 +2521,8 @@ impl Hani {
             // 120-second autosave timer gets a chance to overwrite it.
             app.status = match app.preserve_unreadable_autosave() {
                 Some(aside) => format!(
-                    "an autosave from a previous session could not be read by this build — \
-                     it has been kept as {}",
-                    aside.display()
+                    "an autosave from a previous session could not be read; kept as {}",
+                    crate::files::shown_path(&aside)
                 ),
                 None => "an autosave from a previous session is in File > Recover".to_string(),
             };
@@ -2537,7 +2532,7 @@ impl Hani {
         // said once; see `crash::take_pending`.
         if let Some(report) = crate::crash::take_pending(&app.places) {
             app.status =
-                "the last session crashed — Help > Report a bug opens an issue for it".to_string();
+                "the last session crashed: Help > Report a bug opens an issue for it".to_string();
             // The path goes to the log rather than the status line: it is long
             // enough to wrap the title bar onto two lines, and it is the one
             // part of the message a user does not need in order to act.
@@ -2585,7 +2580,7 @@ impl Hani {
         self.history_stats = self.history.stats();
         if self.history_stats.dropped_bodies > before.dropped_bodies {
             self.status =
-                "undo history is full — a deleted body can no longer be brought back".to_string();
+                "undo history is full: a deleted body can no longer be brought back".to_string();
         }
     }
 
@@ -3235,7 +3230,7 @@ impl Hani {
                             Some(build),
                         );
                         self.status =
-                            format!("went back from build {build} — restart HaniSculpt to use it");
+                            format!("went back from build {build}: restart HaniSculpt to use it");
                     }
                     Err(why) => self.update_says_of(
                         crate::update::journal::Step::Revert,
@@ -3409,7 +3404,7 @@ impl Hani {
                         if !skipped.is_empty() {
                             let list: Vec<String> = skipped.iter().map(usize::to_string).collect();
                             said.push_str(&format!(
-                                " — slot{} {} empty, left alone",
+                                ". Slot{} {} empty, left alone",
                                 plural(skipped.len()),
                                 list.join(", ")
                             ));
@@ -3441,7 +3436,7 @@ impl Hani {
                         "could not build the report: describe the problem first".to_string();
                     return Task::none();
                 };
-                self.status = "report copied — paste it into an issue".to_string();
+                self.status = "report copied: paste it into an issue".to_string();
                 return iced::clipboard::write(report.body());
             }
             // A new issue on GitHub, opened in the browser with as much of

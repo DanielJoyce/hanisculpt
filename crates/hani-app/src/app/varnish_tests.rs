@@ -192,43 +192,28 @@ fn the_designer_shows_a_varnish_as_a_varnish() {
     drop(app.designer_card());
 }
 
-/// A rack kept before the index knew varnishes: an index varnish kept as
-/// the white paint the index filed it as is read as that varnish, with its
-/// finish, and written as one; one of the user's own named a varnish
-/// stays what it was made as; and a varnish with no finish written takes
-/// the one its name says.
+/// A rack's paint is the kind its line says, a paint named a varnish
+/// included (nothing refiles it by the index any more, issue 436); a
+/// varnish with no finish written takes the one its name says, and one
+/// with its finish written keeps it.
 #[test]
-fn an_old_racks_varnish_reads_as_a_varnish() {
-    let text = "name = Old\n\
+fn a_racks_paint_is_the_kind_its_line_says() {
+    let text = "name = Mine\n\
                 paint = paint\tE5E5E5\tAKRC\tGloss Varnish\n\
-                paint = wash\tF0F0F0\tArmy_Painter\tAnti-Shine Matt Varnish\n\
-                paint = paint\tE5E5E5\t\tGloss Varnish\n\
-                paint = paint\tE5E5E5\tAKRC\tGloss Varnosh\n\
                 paint = varnish\tFFFFFF\t\tMy Matt Varnish\n\
-                paint = paint\tFFFFFF\tTamiya\tClear\n\
-                paint = paint\tFFFFFF\tRevell\tClear\n";
+                paint = varnish\tE5E5E5\tAKRC\tGloss Varnish\tgloss\n";
     let rack = super::rack::Rack::from_text(text).expect("a rack");
     let kinds: Vec<(Kind, Finish)> =
         rack.paints.iter().map(|paint| (paint.kind, paint.varnish())).collect();
     assert_eq!(
         kinds,
         [
-            (Kind::Varnish, Finish::Gloss),
-            (Kind::Varnish, Finish::Matte),
-            (Kind::Paint, Finish::Matte),
             (Kind::Paint, Finish::Matte),
             (Kind::Varnish, Finish::Matte),
-            // Tamiya's three Clears are all gloss.
-            (Kind::Varnish, Finish::Gloss),
-            // Revell's two, one gloss and one matt, alike in brand, name and
-            // colour: the finish its name gives, satin, and not the first
-            // found (found in review: the matt one read as gloss).
-            (Kind::Varnish, Finish::Satin),
+            (Kind::Varnish, Finish::Gloss)
         ]
     );
-    let written = rack.to_text();
-    assert!(written.contains("paint = varnish\tE5E5E5\tAKRC\tGloss Varnish\tgloss\n"), "{written}");
-    assert_eq!(super::rack::Rack::from_text(&written), Some(rack));
+    assert_eq!(super::rack::Rack::from_text(&rack.to_text()), Some(rack));
 }
 
 /// The active layer's blend and name, and how many layers there are.

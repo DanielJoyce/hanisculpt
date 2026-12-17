@@ -101,46 +101,6 @@ impl Hani {
         self.record_history(stats);
     }
 
-    /// Whether any body has a plane on or radial copies.
-    fn holds_any_symmetry(&self) -> bool {
-        self.doc.nodes().iter().any(|node| !self.doc.symmetry(node.id).is_off())
-    }
-
-    /// The mirror planes a file kept for the session, before each body had
-    /// its own, laid on every body: what they meant when it was saved. A
-    /// file with any body's own settings has none to lay.
-    pub(super) fn adopt_session_mirrors(&mut self, mirror: [bool; 3]) {
-        if self.holds_any_symmetry() || !mirror.contains(&true) {
-            return;
-        }
-        let bodies: Vec<NodeId> =
-            self.doc.nodes().iter().filter(|node| node.is_body()).map(|node| node.id).collect();
-        for body in bodies {
-            let settings = hani_core::MirrorAxis::ALL
-                .into_iter()
-                .zip(mirror)
-                .fold(self.doc.symmetry(body), |set, (axis, on)| set.with_axis(axis, on));
-            // What the file meant, and no step: the history starts here.
-            drop(self.doc.set_symmetry_settings(body, settings));
-        }
-    }
-
-    /// The radial copies a file kept for the session, laid on every body on
-    /// the same terms.
-    pub(super) fn adopt_session_radial(&mut self, radial: hani_core::Radial) {
-        let any_radial =
-            self.doc.nodes().iter().any(|node| self.doc.symmetry(node.id).radial() > 1);
-        if radial.copies <= 1 || any_radial {
-            return;
-        }
-        let bodies: Vec<NodeId> =
-            self.doc.nodes().iter().filter(|node| node.is_body()).map(|node| node.id).collect();
-        for body in bodies {
-            let settings = self.doc.symmetry(body).with_radial(radial.copies, radial.axis);
-            drop(self.doc.set_symmetry_settings(body, settings));
-        }
-    }
-
     /// Whether the gizmo's row is the body or a folder above it.
     fn holds(&self, row: NodeId, body: NodeId) -> bool {
         let mut at = Some(body);
