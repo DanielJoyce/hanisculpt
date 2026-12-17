@@ -22,7 +22,11 @@ use crate::volume::Volume;
 // Where the boxes end is worked out from the halo and the stencil, and not
 // asked of `MESH_REACH`, their sum, which the marks ask: so that a reach set
 // short moves the marks and not the boxes, and a stencil made wider moves
-// the boxes with it.
+// the boxes with it. Seen to fail with the stencil at 2 and the marks held
+// at 2. At 3 they passed: those reads lie 3.5 voxels along an axis from a
+// cell's centre, so where the surface faces within about 31 degrees of an
+// axis, as it does at these boxes, one is at the edge of `NARROW_BAND` and
+// the cell measures no crease (arithmetic, for a plane: 3.5 cos 31 = 3).
 
 /// The lowest voxel the creases of brick 0 read, below the face at 0
 /// (-2 today): its lowest cells start [`APRON_HALO`] below it, and the
