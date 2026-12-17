@@ -2268,6 +2268,10 @@ impl MoveStroke {
             // about the brick's neighbours in the volume.
             let masked = locked.masked;
             let locked_mask = &locked.mask;
+            // The lock holds resolved protection as whole bytes
+            // (`Volume::snapshot_mask`), so a voxel's share is asked of the one
+            // rule, `mask::free`, as every other brush and paint tool asks it.
+            let locked_free = |voxel: IVec3| crate::mask::free(locked_mask.get(voxel) as u8);
             // `use_mask` stays ON -- it is what gives `decide` a resolved
             // `preview.mask`, and a fully protected brick has to keep being
             // skipped whole. Only the per voxel multiply is taken from the
@@ -2283,11 +2287,7 @@ impl MoveStroke {
                 crate::Settled::NONE,
                 decide,
                 |voxel, position, value, _| {
-                    let free = if masked {
-                        1.0 - (locked_mask.get(voxel) / PROTECTED as f32).clamp(0.0, 1.0)
-                    } else {
-                        1.0
-                    };
+                    let free = if masked { locked_free(voxel) } else { 1.0 };
                     // Explicitly, and not by way of a zero displacement. A zero
                     // displacement makes the warp resample the LOCKED COPY at
                     // the voxel, which is the value at lock time rather than the
@@ -2350,7 +2350,7 @@ impl MoveStroke {
             // lock is.
             if masked {
                 volume.edit_mask(anchor.lo, anchor.hi, |voxel, position, current| {
-                    let free = 1.0 - (locked_mask.get(voxel) / PROTECTED as f32).clamp(0.0, 1.0);
+                    let free = locked_free(voxel);
                     if free <= 0.0 {
                         // Protected voxels do not move, so their protection
                         // does not either. Leaving them is not an
@@ -2376,11 +2376,7 @@ impl MoveStroke {
                 volume.edit_each_layer(|volume, layer| {
                     let locked_rgba = &locked.rgba[layer];
                     volume.edit_paint(anchor.lo, anchor.hi, |voxel, position, held, _| {
-                        let free = if masked {
-                            1.0 - (locked_mask.get(voxel) / PROTECTED as f32).clamp(0.0, 1.0)
-                        } else {
-                            1.0
-                        };
+                        let free = if masked { locked_free(voxel) } else { 1.0 };
                         if free <= 0.0 {
                             return held;
                         }

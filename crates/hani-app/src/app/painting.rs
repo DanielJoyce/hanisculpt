@@ -403,7 +403,7 @@ impl Hani {
         let volume = self.doc.active_volume_mut();
         let (lo, hi) = volume.voxel_bounds(low, high);
         volume.edit_paint(lo, hi, |_, _, held: Rgba, protection| {
-            let free = 1.0 - f32::from(protection) / f32::from(hani_core::PROTECTED);
+            let free = hani_core::mask::free(protection);
             laid(held, pigment, free)
         });
         self.finish_stroke();
@@ -1111,6 +1111,48 @@ mod tests {
         click(&mut app);
         let green = painted(&app).iter().filter(|rgba| **rgba == [20, 160, 40, 255]).count();
         assert!(green > 100_000, "a fill over anything painted {green} voxels");
+    }
+
+    /// Issue 431. A Fill begun inside the masked region, at half protection
+    /// or more and short of whole, lays nothing, and the status line says
+    /// the mask is why; begun beside the stroke it fills up to it.
+    #[test]
+    fn a_fill_begun_on_the_mask_lays_nothing_and_says_so() {
+        let click = |app: &mut Hani, at: Vector| {
+            press(app, at);
+            release(app);
+        };
+        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
+        update(&mut app, Message::ToolChanged(super::super::Tool::Mask));
+        update(&mut app, Message::BrushStrengthChanged(0.7));
+        press(&mut app, CENTRE);
+        for step in [20.0, 40.0] {
+            drag_to(&mut app, Vector::new(CENTRE.x + step, CENTRE.y));
+        }
+        release(&mut app);
+        let seed = app.surface_under(glam::Vec2::new(CENTRE.x, CENTRE.y)).expect("the model");
+        let cell = (seed / app.doc.voxel_size()).round().as_ivec3();
+        let protection = app.doc.active_volume().mask().at(cell);
+        assert!(
+            (128..hani_core::PROTECTED).contains(&protection),
+            "the stroke left {protection} under the click"
+        );
+
+        update(&mut app, Message::ToolChanged(super::super::Tool::Sculpt));
+        update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+        update(&mut app, Message::PaintTouchChosen(PaintTouch::Fill));
+        set(&mut app, PaintingMessage::Colour([30, 90, 200]));
+        click(&mut app, CENTRE);
+        assert!(painted(&app).is_empty(), "a fill begun on the mask laid paint");
+        assert!(app.status.contains("holds the fill off"), "{}", app.status);
+
+        click(&mut app, Vector::new(CENTRE.x, CENTRE.y - 120.0));
+        assert!(!painted(&app).is_empty(), "a fill beside the mask laid nothing");
+        assert!(
+            app.status.starts_with("filled") || app.status.contains("the fill stopped at"),
+            "{}",
+            app.status
+        );
     }
 
     fn scratch(name: &str) -> std::path::PathBuf {

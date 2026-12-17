@@ -1887,6 +1887,12 @@ impl Hani {
         self.desk.now != crate::message::Workspace::Transform
     }
 
+    /// Whether the Space card offers the pattern: not with the mask in
+    /// hand, whose block shows the pattern and does not choose it.
+    pub(super) fn card_chooses_pattern(&self) -> bool {
+        self.tool != Tool::Mask
+    }
+
     /// The current tool's own controls, at the cursor.
     ///
     /// This is ZBrush's QuickMenu: the documented point of it there is reaching
@@ -1943,7 +1949,7 @@ impl Hani {
             body = body.push(crate::ui::sub_label("Falloff")).push(falloff);
         }
 
-        if self.tool == Tool::Mask {
+        if !self.card_chooses_pattern() {
             // The pattern's own row is NOT built here, and the mask block
             // carries a readout of it instead. See `mask_block`.
             body = body.push(self.mask_block());

@@ -4,12 +4,12 @@
 //! Export tab with CHECK and SLICER AND PRINTER. Where a control is drawn
 //! is read from what each [`crate::ui::tip`] made said
 //! ([`crate::ui::DRAWN_TIPS`]), and a number by its draft key
-//! ([`crate::ui::DRAWN_KEYS`]): every control here has a tip of its own.
+//! ([`crate::ui::numbers_drawn_by`]): every control here has a tip of its own.
 
 use super::*;
 use crate::message::{DockTab, OverhangMessage, PanelSection, Workspace};
 use crate::pen::buttons::PenButton;
-use crate::ui::{DRAWN_KEYS, DRAWN_TIPS};
+use crate::ui::DRAWN_TIPS;
 
 fn app() -> Hani {
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
@@ -30,9 +30,7 @@ fn tips_of<T>(draw: impl FnOnce() -> T) -> Vec<String> {
 
 /// The draft keys of the numbers `draw` makes, in the order made.
 fn keys_of<T>(draw: impl FnOnce() -> T) -> Vec<&'static str> {
-    DRAWN_KEYS.with(|keys| keys.borrow_mut().clear());
-    drop(draw());
-    DRAWN_KEYS.with(|keys| keys.take())
+    crate::ui::numbers_drawn_by(draw).into_iter().map(|drawn| drawn.key).collect()
 }
 
 fn count(tips: &[String], tip: &str) -> usize {
