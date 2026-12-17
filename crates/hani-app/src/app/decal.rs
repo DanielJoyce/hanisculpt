@@ -285,7 +285,8 @@ pub(super) fn taken_from(
 /// slot file too, in any case) is there: then, if one of them is this same
 /// picture, byte for byte, it is that one again and is not written, and
 /// keeps its slots; otherwise the name with a number after it that no
-/// file has. A picture of the same name is never written over (issue 423).
+/// file has. A picture of the same name is never written over (issue 423),
+/// a name with a dot first among them (issue 498).
 fn keep_picture(
     directory: &Path,
     bytes: &[u8],
@@ -297,9 +298,6 @@ fn keep_picture(
         .flatten()
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| {
-            !path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.'))
-        })
         .filter_map(|path| Some((path.file_stem()?.to_string_lossy().to_lowercase(), path)))
         .collect();
     for n in 1.. {

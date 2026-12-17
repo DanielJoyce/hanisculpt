@@ -3958,7 +3958,7 @@ mod tests {
             crate::files::within("big.brush", MOST_BRUSH_FILE + 1, MOST_BRUSH_FILE, "a brush file");
         assert_eq!(
             brush_text(Err(big.unwrap_err())),
-            Err("big.brush is 262,145 bytes, over the 262,144 bytes a brush file may be".into())
+            Err("big.brush is 0.3 MB, over the 0.2 MB a brush file may be".into())
         );
         let binary =
             crate::files::Picked { name: "odd.brush".into(), bytes: vec![0xff, 0xfe, 0x00] };
