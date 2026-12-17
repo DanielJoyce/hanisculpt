@@ -586,7 +586,11 @@ fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
     let blocked = crate::files::InTheWay::of(&path);
     update(&mut working, Message::SaveRequested);
 
-    assert!(working.status.starts_with("could not write"), "the failed save reported: {}", working.status);
+    assert!(
+        working.status.starts_with("could not write"),
+        "the failed save reported: {}",
+        working.status
+    );
     assert!(working.unsaved, "a failed save cleared the unsaved marker");
     drop(blocked);
     assert!(no_part_in(&directory), "the failed save left its part");
