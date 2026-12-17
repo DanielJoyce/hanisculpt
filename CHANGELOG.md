@@ -36,6 +36,12 @@ that builds up under the airbrush is issue 509. A fill of a varnish ran
 over every other finish as if it were alike; it now stops at a finish that
 is not its own, however faint, short of the most *Runs over paint within*.
 
+### Fixed: undoing a Move left the mask where the Move had carried it
+
+Undo after a Move under a mask now puts the mask back with the shape, and
+redo carries it again. Undoing a merge of two bodies now puts back the mask
+of the body merged into.
+
 ### Fixed: Help's issue tracker opened nothing, and a decal could not be picked in a browser
 
 *Help > Open the issue tracker* opens it in your browser and says its address,

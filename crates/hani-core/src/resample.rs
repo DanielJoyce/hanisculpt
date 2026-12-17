@@ -90,7 +90,7 @@ impl Volume {
         // Before the empty-field return, not after it: a mask can protect empty
         // space -- that is what stops Draw growing material there -- so a body
         // with no bricks at all can still have one to carry.
-        *resampled.mask_mut() = self.mask().resampled(self.voxel_size(), voxel_size);
+        resampled.replace_mask(self.mask().resampled(self.voxel_size(), voxel_size));
         resampled.carry_layers_from(self, |paint| paint.resampled(self.voxel_size(), voxel_size));
         let Some((world_min, world_max)) = self.world_bounds() else {
             return resampled;
