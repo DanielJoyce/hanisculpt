@@ -1184,7 +1184,10 @@ fn kept_by_trial(probe: &Probe) -> Kept {
     let by_preset = (probe.read)(&again) == set;
 
     let mut other = set_up_in(app_of_its_own(), probe.row);
-    update(&mut other, Message::OpenRecent(path));
+    update(&mut other, Message::OpenRecent(path.clone()));
+    // Each sculpt is about 40 MB, and eighteen of them a run filled the
+    // temporary folder; this test wrote it, and takes it away.
+    std::fs::remove_file(&path).ok();
     assert!(other.status.starts_with("opened"), "{name}: {}", other.status);
     let by_document = (probe.read)(&other) == set;
 
