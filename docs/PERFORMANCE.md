@@ -3241,8 +3241,11 @@ Before is this branch with the reach put back to one voxel in
 run each, on the i7-10850H shared with other agents' builds: load
 (`uptime`) 6.05 to 10.09 for after, 7.57 to 9.65 for before.
 
-`what_a_stroke_costs` (`app/replay.rs`, release), which now plays each
-stroke with Creases off and on. Before / after.
+`what_a_stroke_costs` (`app/replay.rs`, release), which now plays Draw
+and Smooth with Creases off and on. A row of its own is headed ", creases
+on" only when Creases is on, so every row measured before keeps its name
+and its meaning, Draw over a partial mask (Creases off alone) among them.
+Before / after.
 
 | Stroke | Bricks meshed | Remesh, total ms | Remesh, 95th ms | Timed, total ms |
 |---|---|---|---|---|
@@ -3273,15 +3276,33 @@ hundred, in milliseconds an event. Before / after.
 | fast, masked | 8.2 / 8.9 | 2.15, 2.79 / 2.25, 5.26 | 0.60, 0.77 / 0.67, 1.39 |
 | fast, painted | 8.2 / 8.9 | 1.07, 1.67 / 1.16, 1.72 | 0.79, 0.95 / 0.80, 0.95 |
 
-So a stroke meshes 2 to 12 per cent more bricks, and what that costs is
-below what this machine, shared, can tell from one run: the remesh of a
-whole stroke moves by as much either way between rows that differ only in
-the noise. The masked drag's 95th for the edit doubled in the after run;
+So a stroke meshes about 1 to 13 per cent more bricks (arithmetic, from
+the counts above: 11105 to 11206 is 0.9 per cent, 535 to 602 is 12.5),
+and what that costs is below what this machine, shared, can tell from one
+run: the remesh of a whole stroke moves by as much either way between rows
+that differ only in the noise. The masked drag's 95th for the edit doubled in the after run;
 the edit's own work is the same but for the size of the set it marks, and
 its median moved by a tenth of a millisecond. Nothing near the brief's 1 to
 2 ms a stamp that would have argued for widening only with Creases on, so
 the marks are widened always. The bench's rows over budget (the 40 and 80
 voxel brushes) were over in both runs.
+
+The reviewer of the pull request (#520) ran three interleaved pairs of
+`what_a_stroke_costs`, release, the same binary with the reach switched
+between one voxel and two by a probe: load 5.3 at the start, then 9.4 to
+10.9 throughout. Medians of the three runs of each arm, in milliseconds
+an event, Draw at 3 mm:
+
+| Stroke | Remesh, one voxel | Remesh, two | Frame, one voxel | Frame, two | Bricks meshed |
+|---|---|---|---|---|---|
+| the ball, Creases off | 0.389, 0.326, 0.301 | 0.355, 0.341, 0.326 | 0.701, 0.610, 0.608 | 0.654, 0.653, 0.627 | 539 / 604 |
+| the ball, Creases on | 0.706, 0.693, 0.753 | 0.675, 0.663, 0.624 | 1.015, 0.996, 1.064 | 1.047, 0.990, 0.919 | 539 / 604 |
+| four times across, Creases off | 1.445, 1.092, 1.147 | 1.269, 1.263, 1.941 | 4.164, 3.421, 3.535 | 3.738, 3.845, 5.752 | 5813 / 6051 |
+| four times across, Creases on | 2.308, 2.291, 2.272 | 2.283, 2.340, 2.555 | 4.933, 4.897, 4.777 | 4.811, 4.888, 5.321 | 5813 / 6051 |
+
+The remesh medians differ between the two reaches by less than the spread
+between runs of the same reach, and nothing moves by a millisecond a
+frame.
 
 The bricks a single stamp marks, of Draw and Smooth at 3 and 8 voxels on
 a ball of 20, at five places across the face between two bricks: 2.0
