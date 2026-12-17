@@ -372,6 +372,20 @@ by arithmetic, about 0.3 s where it was about 0.15 s, once an update. On a
 processor with SHA instructions `ring` would be further ahead; not
 measured.
 
+**`sysinfo`, added**, 2026-12-17 (issue 507), by iced's `sysinfo` feature
+on the desktop alone: the About card asks iced's compositor which adapter
+the window is drawn with (`iced::system::information`), where it had made
+a graphics instance of its own to ask again. iced answers only with the
+feature on, and answers from a thread of its own, so the browser does
+without it and its line is the constant wgpu's WebGPU backend gives.
+Measured with the count at the head of this file, on 2026-12-17: Linux 248
+to 249, Windows 201 to 209 (`sysinfo`, `ntapi`, `winapi` and `windows` 0.57
+with four of its own), macOS 200 to 201, the browser unchanged at 162; the
+lockfile 415 packages to 425. `cargo tree -i sysinfo` prints nothing for
+the browser. The release binary on Linux, `cargo build --release -p
+hani-app --bin hanisculpt`, 37,388,456 bytes to 37,702,440 (0.3 MB, 0.8 %),
+at a load of 3.8 to 4.6.
+
 ## Not done
 
 Compile time and binary size per crate were not measured. The Windows and macOS numbers are counts from the

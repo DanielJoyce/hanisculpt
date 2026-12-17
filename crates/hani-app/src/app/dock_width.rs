@@ -329,7 +329,7 @@ mod tests {
     #[test]
     fn the_handle_is_pressed_and_the_dock_is_laid_out_at_its_width() {
         use super::super::pressing::{Screen, WIDTH, stands_down};
-        if stands_down("the dock's handle") {
+        if stands_down("dock's handle") {
             return;
         }
         let mut app = app();
@@ -385,7 +385,7 @@ mod tests {
     #[test]
     fn a_double_press_on_the_handle_puts_the_width_back() {
         use super::super::pressing::{Window, stands_down};
-        if stands_down("the dock's handle") {
+        if stands_down("dock's handle") {
             return;
         }
         let mut app = app();
