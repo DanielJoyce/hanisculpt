@@ -82,10 +82,11 @@ web-time.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # `iced::system::information`, which asks iced's compositor which adapter
 # the window is drawn with, for the About card (issue 507), where the card
-# had made a graphics instance of its own to ask again. One new crate on
-# Linux (`sysinfo`; the rest it needs is already here), nine more on
-# Windows (`docs/DEPENDENCIES.md`). Not in the browser, where iced would
-# answer from a thread of its own, which wasm has not.
+# had made a graphics instance of its own to ask again. One new package on
+# Linux and macOS (`sysinfo`; the rest it needs is already here), eight on
+# Windows, and 0.3 MB of release binary (`docs/DEPENDENCIES.md`). Not in
+# the browser, where iced would answer from a thread of its own, which wasm
+# has not.
 iced = { workspace = true, features = ["sysinfo"] }
 dir_spec.workspace = true
 # Not in a browser, where it is never started (`main.rs`).

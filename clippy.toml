@@ -12,9 +12,9 @@
 # `let i: wgpu::Instance = Default::default()` call `Instance::new` inside
 # wgpu, where the lint on a method does not look, and both write the type.
 disallowed-types = [
-    { path = "wgpu::Instance", reason = "a test asks `hani_gpu::testing` for its device, one at a time in a process (issue 493)" },
+    { path = "wgpu::Instance", reason = "a test asks `hani_gpu::testing` for its device, one at a time in a process (issue 493); the application asks iced, whose instance it draws with (issue 507)" },
 ]
 disallowed-methods = [
-    { path = "wgpu::Instance::new", reason = "a test asks `hani_gpu::testing` for its device, one at a time in a process (issue 493)" },
-    { path = "wgpu::util::new_instance_with_webgpu_detection", reason = "a test asks `hani_gpu::testing` for its device, one at a time in a process (issue 493)" },
+    { path = "wgpu::Instance::new", reason = "a test asks `hani_gpu::testing` for its device, one at a time in a process (issue 493); the application asks iced, whose instance it draws with (issue 507)" },
+    { path = "wgpu::util::new_instance_with_webgpu_detection", reason = "a test asks `hani_gpu::testing` for its device, one at a time in a process (issue 493); the application asks iced, whose instance it draws with (issue 507)" },
 ]
