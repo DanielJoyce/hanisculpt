@@ -60,10 +60,10 @@ fn black() -> usize {
         .expect("in the index")
 }
 
-/// The file beside `file` that `files::write_replacing` on this thread
-/// writes first.
-fn part_of(file: &str) -> PathBuf {
-    crate::files::part_of(&folder().join(file))
+/// Folders where `files::write_replacing` on this thread would write
+/// `file` first, so that its write fails; taken away when dropped.
+fn in_the_way(file: &str) -> crate::files::InTheWay {
+    crate::files::InTheWay::of(&folder().join(file))
 }
 
 /// A rack file that does not read as a rack is left as it is, whatever is
@@ -229,8 +229,7 @@ fn choosing_a_rack_writes_only_which_is_in_hand() {
 fn a_rename_writes_the_new_file_before_it_takes_the_old_away() {
     plant("Inks.rack", &empty("Inks"));
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-    let blocked = part_of("Skin.rack");
-    std::fs::create_dir_all(&blocked).unwrap();
+    let blocked = in_the_way("Skin.rack");
     rack(&mut app, RackMessage::Renamed("Skin".to_string()));
     assert!(
         app.status.starts_with("the racks were not saved: Skin.rack: "),
@@ -238,7 +237,7 @@ fn a_rename_writes_the_new_file_before_it_takes_the_old_away() {
         app.status
     );
     assert_eq!(read("Inks.rack"), Some(empty("Inks")), "the old file went first");
-    std::fs::remove_dir(&blocked).unwrap();
+    drop(blocked);
     rack(&mut app, RackMessage::Renamed("Skin".to_string()));
     assert_eq!(files(), ["Skin.rack"]);
     assert_eq!(read("Skin.rack"), Some(empty("Skin")));
@@ -249,7 +248,7 @@ fn a_rename_writes_the_new_file_before_it_takes_the_old_away() {
 fn a_rack_whose_write_fails_is_whole() {
     plant("Inks.rack", &empty("Inks"));
     let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-    std::fs::create_dir_all(part_of("Inks.rack")).unwrap();
+    let _blocked = in_the_way("Inks.rack");
     rack(&mut app, RackMessage::Added(black()));
     assert!(app.status.starts_with("the racks were not saved: Inks.rack: "), "{}", app.status);
     assert_eq!(read("Inks.rack"), Some(empty("Inks")));

@@ -48,14 +48,14 @@ fn a_file_written_replacing_is_the_new_one_whole() {
 
 /// A write that fails leaves the old file as it was, byte for byte, and no
 /// part, and says which file by its name and not its folder. It is made to
-/// fail by a folder where the part goes, which fails for root as it does
+/// fail by folders where the parts go, which fails for root as it does
 /// for anyone, as a folder made read-only would not.
 #[test]
 fn a_write_that_fails_leaves_the_old_file_whole() {
     let folder = folder("failing");
     let path = folder.join("Inks.rack");
     std::fs::write(&path, "the old one").unwrap();
-    std::fs::create_dir_all(part_of(&path)).unwrap();
+    let _blocked = InTheWay::of(&path);
     let why = write_replacing(&path, b"the new one").unwrap_err();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "the old one");
     assert!(why.starts_with("Inks.rack: "), "{why}");
