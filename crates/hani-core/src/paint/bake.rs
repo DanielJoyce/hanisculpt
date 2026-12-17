@@ -185,7 +185,7 @@ mod tests {
     #[test]
     fn painted_colour_is_laid_over_the_clay() {
         use crate::brush::{Brush, BrushDirection, BrushKind, FalloffCurve, Stamp};
-        use crate::paint::stroke::{Lay, Mode, PaintStroke, Pigment};
+        use crate::paint::stroke::{Lay, Lays, Mode, PaintStroke, Pigment};
 
         const RED: [u8; 3] = [200, 30, 30];
         assert_eq!(nearest(RED, &FILAMENTS), 3, "the fixture: red is the third filament");
@@ -198,7 +198,7 @@ mod tests {
         // Along y on the +x face, from y = -4 to y = 4.
         let stroked = |opacity: f32| {
             let mut volume = grooved_cube();
-            let lay = Lay::loaded(Pigment { colour: RED, opacity, mode: Mode::Paint });
+            let lay = Lay::loaded(Pigment { lays: Lays::Colour(RED), opacity, mode: Mode::Paint });
             let mut stroke = PaintStroke::new();
             volume.begin_stroke();
             for step in 0..=8 {

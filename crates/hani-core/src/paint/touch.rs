@@ -1026,7 +1026,7 @@ mod tests {
     /// box's edge showed 0.41 at the rim where a dab laid 0.03.
     #[test]
     fn the_preview_is_what_one_dab_lays() {
-        use crate::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
+        use crate::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
         use crate::surface::fixtures as shapes;
         // What the mesh shows of paint at each of the vertices that a
         // triangle of the mesh is drawn through (a brick also keeps the
@@ -1057,7 +1057,7 @@ mod tests {
             };
             let lay = Lay {
                 pigment: Pigment {
-                    colour: [255, 255, 255],
+                    lays: Lays::Colour([255, 255, 255]),
                     opacity: dab.opacity,
                     mode: Mode::Paint,
                 },

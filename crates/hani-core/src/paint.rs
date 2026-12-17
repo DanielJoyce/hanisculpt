@@ -92,6 +92,18 @@ impl Finish {
         code.checked_sub(1).and_then(Self::from_byte)
     }
 
+    /// The finish a voxel of a Varnish layer holds: its code, where it has
+    /// any coverage.
+    pub(crate) fn held(rgba: field::Rgba) -> Option<Self> {
+        if rgba[3] == 0 { None } else { Self::from_code(rgba[0]) }
+    }
+
+    /// A voxel of a Varnish layer holding this finish at `coverage`: its
+    /// code and nothing else, bare at none. [`Finish::held`] reads it back.
+    pub(crate) fn coat(self, coverage: u8) -> field::Rgba {
+        field::stored([self.code(), 0, 0, coverage])
+    }
+
     /// How rough and how metal it looks, each 0..=1: what the viewport
     /// shades by and what an export's roughness and metal picture holds.
     /// The shader's `finish_of` is the other copy, and

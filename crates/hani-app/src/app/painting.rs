@@ -16,7 +16,7 @@
 
 use glam::Vec3;
 use hani_core::paint::field::Rgba;
-use hani_core::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment, laid};
+use hani_core::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment, laid};
 use hani_core::paint::touch::Coat;
 use hani_core::{Brush, BrushDirection, Stamp};
 use iced::widget::{button, checkbox, column, row, text};
@@ -131,7 +131,7 @@ impl PaintingState {
             // which tints whatever is under it: `Hani::suit_the_layer_to_the_brush`.
             (_, PaintMode::Paint | PaintMode::Glaze) => Mode::Paint,
         };
-        Pigment { colour: self.colour, opacity: self.opacity, mode }
+        Pigment { lays: Lays::Colour(self.colour), opacity: self.opacity, mode }
     }
 }
 
@@ -382,6 +382,7 @@ impl Hani {
                 |levels| Message::Painting(PaintingMessage::FillLike(levels.round() as u8)),
             )
             .step(1.0)
+            .tip("How near in colour and in coverage the paint must be to where the fill began. On a Varnish layer, near in coverage and the same finish; at 255, every finish")
             .shown(like.to_string()),
         )
     }

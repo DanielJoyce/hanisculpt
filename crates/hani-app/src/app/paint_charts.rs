@@ -18,7 +18,7 @@ use glam::{IVec3, Vec2, Vec3};
 use hani_core::Volume;
 use hani_core::brush::{Brush, BrushDirection, BrushKind, Stamp};
 use hani_core::paint::layers::Blend;
-use hani_core::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
+use hani_core::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
 use hani_core::paint::touch::{Drybrush, Sponge};
 
 /// The panel's voxel: a figure worked finely.
@@ -244,7 +244,7 @@ fn chart(shape: fn(Vec3) -> f32, file: &str) {
     }
 
     // A drybrush and a sponge over a dark coat, small and large.
-    let light = Pigment { colour: [238, 232, 214], opacity: 1.0, mode: Mode::Paint };
+    let light = Pigment { lays: Lays::Colour([238, 232, 214]), opacity: 1.0, mode: Mode::Paint };
     for (name, catch) in [
         ("drybrush", Catch::Raised(Drybrush { streak: 0.0, ..Drybrush::default() })),
         (

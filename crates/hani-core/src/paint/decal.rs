@@ -30,7 +30,7 @@ use contracts::debug_requires;
 
 use super::decal_slots::{SlotInk, Slots};
 use super::field::{PaintField, PaintVisit, Rgba, bricks_between};
-use super::stroke::{Mode, Pigment, laid};
+use super::stroke::{Lays, Mode, Pigment, laid};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, brick_index};
 use crate::mask::free;
 use crate::volume::Volume;
@@ -137,9 +137,10 @@ impl Dab {
         (nearest / self.soft.min(0.5)).clamp(0.0, 1.0)
     }
 
-    /// The colour a point of the picture at `uv` lays, and how much of it,
-    /// where the surface faces the view `facing` squarely (0..=1).
-    fn take(&self, picture: &Picture, uv: Vec2, facing: f32) -> ([u8; 3], f32) {
+    /// What a point of the picture at `uv` lays, and how much of it, where
+    /// the surface faces the view `facing` squarely (0..=1): the stamp's
+    /// colour or finish, or the picture's colour.
+    fn take(&self, picture: &Picture, uv: Vec2, facing: f32) -> (Lays, f32) {
         let [r, g, b, a] = picture.sample(uv.x, uv.y);
         let edge = self.edge(uv) * facing;
         match self.stamp {
@@ -151,7 +152,7 @@ impl Dab {
                 } else {
                     1.0
                 };
-                (pigment.colour, (1.0 - light).clamp(0.0, 1.0) * a * edge)
+                (pigment.lays, (1.0 - light).clamp(0.0, 1.0) * a * edge)
             }
             None => {
                 let colour = if a > 0.0 {
@@ -159,14 +160,14 @@ impl Dab {
                 } else {
                     [0, 0, 0]
                 };
-                (colour, a * edge)
+                (Lays::Colour(colour), a * edge)
             }
         }
     }
 
-    /// The colour a point of the picture at `uv` shows and how much of it,
-    /// face on: what a preview of the dab draws there. See `app/decal.rs`.
-    pub fn shows(&self, picture: &Picture, uv: Vec2) -> ([u8; 3], f32) {
+    /// What a point of the picture at `uv` lays and how much of it, face
+    /// on: what a preview of the dab draws there. See `app/decal.rs`.
+    pub fn shows(&self, picture: &Picture, uv: Vec2) -> (Lays, f32) {
         self.take(picture, uv, 1.0)
     }
 
@@ -242,18 +243,23 @@ impl Volume {
         also: Option<(IVec3, IVec3)>,
     ) -> (IVec3, IVec3) {
         let (lo, hi) = dab.reach(picture, self.voxel_size());
-        let takes =
-            self.dab_takes(dab, picture.aspect(), (lo, hi), ([0_u8; 3], 0.0), |uv, facing| {
+        let takes = self.dab_takes(
+            dab,
+            picture.aspect(),
+            (lo, hi),
+            (Lays::Colour([0; 3]), 0.0),
+            |uv, facing| {
                 let laid_here = dab.take(picture, uv, facing);
                 (laid_here.1 > 1e-3).then_some(laid_here)
-            });
+            },
+        );
         let opacity = dab.stamp.map_or(1.0, |pigment| pigment.opacity);
         let mode = dab.stamp.map_or(Mode::Paint, |pigment| pigment.mode);
-        let done = self.lay_takes((lo, hi), takes, |(colour, take), before, free| {
+        let done = self.lay_takes((lo, hi), takes, |(lays, take), before, free| {
             if take <= 0.0 {
                 return before;
             }
-            laid(before, Pigment { colour, opacity, mode }, (take * free).clamp(0.0, 1.0))
+            laid(before, Pigment { lays, opacity, mode }, (take * free).clamp(0.0, 1.0))
         });
         // What the last dab of the gesture reached and this one does not is
         // given its paint back, as is the rest of a brick this one is in.
@@ -323,7 +329,8 @@ impl Volume {
                 }
                 let left = 1.0 - above * free;
                 let take = if left > 1e-4 { here * free / left } else { 1.0 };
-                let pigment = Pigment { colour, opacity: 1.0, mode: Mode::Paint };
+                let pigment =
+                    Pigment { lays: Lays::Colour(colour), opacity: 1.0, mode: Mode::Paint };
                 laid(before, pigment, take.clamp(0.0, 1.0))
             };
             if *place == self.layers().active() {
@@ -654,7 +661,7 @@ mod tests {
                     if u < 0.5 { [0, 0, 0, 255] } else { [255, 255, 255, 255] }
                 },
             );
-        let blue = Pigment { colour: [20, 40, 220], opacity: 1.0, mode: Mode::Paint };
+        let blue = Pigment { lays: Lays::Colour([20, 40, 220]), opacity: 1.0, mode: Mode::Paint };
         let mut volume = ball();
         volume.begin_stroke();
         volume.dab(&half, &front(8.0, Some(blue)), None);

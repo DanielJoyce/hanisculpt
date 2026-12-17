@@ -29,6 +29,8 @@ use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use super::field::{PaintField, PaintVisit, bricks_between};
+#[cfg(test)]
+use super::stroke::Lays;
 use super::stroke::{Pigment, laid};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, brick_index};
 use crate::mask::free;
@@ -195,7 +197,8 @@ mod tests {
     use crate::paint::stroke::Mode;
     use proptest::prelude::*;
 
-    const RED: Pigment = Pigment { colour: [220, 20, 20], opacity: 1.0, mode: Mode::Paint };
+    const RED: Pigment =
+        Pigment { lays: Lays::Colour([220, 20, 20]), opacity: 1.0, mode: Mode::Paint };
 
     fn ball() -> Volume {
         let mut volume = Volume::new(0.5);
