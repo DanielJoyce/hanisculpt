@@ -31,10 +31,13 @@ palette, the recent list and the downloaded update, is now written beside
 it and put in its place only when it is whole and on the disk. A write that
 fails leaves the file you had as it was and nothing beside it. Saving over
 a file that is a link writes the file it points to and leaves the link a
-link, and on Linux and macOS a file keeps who may read and write it. What a
-crash left half written in the application's own folders is cleared away at
-a start an hour or more later. A save of a very large sculpt waits a little
-longer for the disk than it did (about a tenth of a second at 350 MB).
+link, and on Linux and macOS a file keeps its read and write permissions. A
+file you marked read-only is not written over, and a save or an export
+needs a folder it can write in, since the new file is made there first:
+the status line says which folder refused. What a crash left half written
+in the application's own folders is cleared away at a start an hour or
+more later. A save of a very large sculpt waits longer for the disk than
+it did (up to a third of a second at 350 MB).
 
 ### Fixed: brush files could not be imported in a browser, and a dot-named decal was written over
 

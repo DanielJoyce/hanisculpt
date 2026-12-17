@@ -17,9 +17,19 @@
 //!   that names nothing has its file made where it points.
 //!   [`Links::Refuse`]: a link at the path is refused, for the updater's
 //!   download.
-//! - **Mode.** Under [`Links::Follow`] the old file's mode is kept (Unix); a
-//!   new file has the default. Under [`Links::Refuse`] the part is made
-//!   readable by its owner alone, and the caller sets the mode it wants.
+//! - **Mode.** Under [`Links::Follow`] the old file's read, write and run
+//!   permissions are kept (Unix), from the moment the part is made; a new
+//!   file has the default. The file is a new one, so the set-user,
+//!   set-group and sticky bits are dropped, its owner and group are the
+//!   writer's, and access lists and extended attributes are not carried
+//!   over. Under [`Links::Refuse`] the part is made readable by its owner
+//!   alone, and the caller sets the mode it wants.
+//! - **What is refused.** A file there that this user may not write (0444,
+//!   or read-only on Windows) is refused under [`Links::Follow`], as writing
+//!   it in place would be: the person's mark is honoured. The folder must
+//!   be writable, for the part, even where the file is: a refusal there
+//!   names the folder. A part this process left behind (its removal failed)
+//!   is passed over for the next of [`SLOTS`].
 //! - **Parts left by a crash.** A part is named `.<process>-<thread>-<slot>.part`
 //!   ([`Part`]): hidden, of an extension no reader takes, and not named for
 //!   the file, so that a file whose name fits the file system is never
@@ -32,7 +42,8 @@
 //! A writer dropped without [`Replacement::finish`] takes its part away and
 //! leaves the old file as it was. In a browser there are no files: a
 //! replacement collects its bytes and hands them to the browser as a
-//! download of the file's name when it is finished.
+//! download of the file's name when it is finished, and
+//! [`write_replacing`], the front for a kept file, refuses.
 
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -72,7 +83,10 @@ struct OnDisk {
     target: PathBuf,
     part: PathBuf,
     file: std::fs::File,
-    links: Links,
+    /// The old file's mode, given to the new when it is finished: under
+    /// [`Links::Follow`], when there was an old file.
+    #[cfg(unix)]
+    keep: Option<u32>,
     /// The part's place among those open, given back on drop.
     _slot: Slot,
     finished: bool,
@@ -98,19 +112,47 @@ impl Replacement {
             if target.file_name().is_none() {
                 return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "no file named"));
             }
-            let slot = Slot::take();
-            let part = target.with_file_name(slot.part().name());
+            let old = std::fs::metadata(&target).ok().filter(std::fs::Metadata::is_file);
+            if links == Links::Follow && old.is_some() {
+                // Asked of the file as writing it in place would ask: one
+                // marked not to be written (0444, or read-only on Windows)
+                // is refused, with the words such a write is refused with.
+                std::fs::OpenOptions::new().write(true).open(&target)?;
+            }
             let mut options = std::fs::OpenOptions::new();
             // `create_new` is `O_EXCL`, which also refuses a link at the
             // part's name rather than writing through it.
             options.read(true).write(true).create_new(true);
             #[cfg(unix)]
-            if links == Links::Refuse {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let file = options.open(&part)?;
-            Ok(Self { inner: OnDisk { target, part, file, links, _slot: slot, finished: false } })
+            let keep = {
+                use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+                // The reading, writing and running of each, and not the
+                // set-user, set-group and sticky bits. The part is made
+                // with them, so that it is never readable by more than the
+                // file it replaces, and set to them again when finished,
+                // past the umask.
+                let keep = match links {
+                    Links::Follow => old.map(|old| old.permissions().mode() & 0o777),
+                    Links::Refuse => None,
+                };
+                options.mode(keep.unwrap_or(match links {
+                    Links::Follow => 0o666,
+                    Links::Refuse => 0o600,
+                }));
+                keep
+            };
+            let (file, part, slot) = open_part(&target, &options)?;
+            Ok(Self {
+                inner: OnDisk {
+                    target,
+                    part,
+                    file,
+                    #[cfg(unix)]
+                    keep,
+                    _slot: slot,
+                    finished: false,
+                },
+            })
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -138,14 +180,8 @@ impl Replacement {
         {
             let on_disk = &mut self.inner;
             #[cfg(unix)]
-            if on_disk.links == Links::Follow
-                && let Ok(old) = std::fs::metadata(&on_disk.target)
-                && old.is_file()
-            {
+            if let Some(mode) = on_disk.keep {
                 use std::os::unix::fs::PermissionsExt;
-                // The reading, writing and running of each, and not the
-                // set-user and set-group bits.
-                let mode = old.permissions().mode() & 0o777;
                 on_disk.file.set_permissions(std::fs::Permissions::from_mode(mode))?;
             }
             on_disk.file.sync_all()?;
@@ -220,16 +256,25 @@ pub fn replace(
 }
 
 /// Write `bytes` to `path`, making the folder it goes in: the front of the
-/// one writer for a file made whole in memory, a rack, a brush, the
-/// library's index. What it says of a failure names the file, not its
-/// folder, for a status line.
+/// one writer for a file the application keeps, made whole in memory, a
+/// rack, a brush, the library's index. What it says of a failure names the
+/// file, not its folder, for a status line. A browser keeps no file, and
+/// this refuses there: a kept file is never handed to a person as a
+/// download, which is for what they asked to save ([`replace`]).
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder).map_err(|why| format!("{name}: {why}"))?;
+    {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder).map_err(|why| format!("{name}: {why}"))?;
+        }
+        replace(path, |out| out.write_all(bytes)).map_err(|why| format!("{name}: {why}"))
     }
-    replace(path, |out| out.write_all(bytes)).map_err(|why| format!("{name}: {why}"))
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = bytes;
+        Err(format!("{name}: {}", std::io::Error::from(std::io::ErrorKind::Unsupported)))
+    }
 }
 
 /// `path` with every link followed to the file it names, there or not: a
@@ -318,26 +363,47 @@ pub(crate) fn part_of(path: &Path) -> PathBuf {
     path.with_file_name(part.name())
 }
 
-/// A folder where the next replacement of a path begun on this thread puts
-/// its part, so that the write fails before a byte is written, for root as
-/// for anyone, as a full disk would make it fail. Taken away when dropped.
+/// A folder at every part a replacement of a path begun on this thread can
+/// take, so that the write fails before a byte is written, for root as for
+/// anyone, as a full disk would make it fail. Taken away when dropped.
 #[cfg(test)]
-pub(crate) struct InTheWay(PathBuf);
+pub(crate) struct InTheWay(Vec<PathBuf>);
 
 #[cfg(test)]
 impl InTheWay {
     pub(crate) fn of(path: &Path) -> Self {
-        let part = part_of(path);
-        std::fs::create_dir_all(part.join("in the way")).expect("a folder in the part's way");
-        Self(part)
+        let first = part_of(path);
+        let parts = (0..SLOTS)
+            .map(|slot| {
+                let part = Part { process: this_process(), thread: this_thread(), slot };
+                first.with_file_name(part.name())
+            })
+            .collect::<Vec<_>>();
+        for part in &parts {
+            std::fs::create_dir_all(part.join("in the way")).expect("a folder in the part's way");
+        }
+        Self(parts)
     }
 }
 
 #[cfg(test)]
 impl Drop for InTheWay {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        for part in &self.0 {
+            let _ = std::fs::remove_dir_all(part);
+        }
     }
+}
+
+/// Mark the file at `path` read-only, as a person may, and say whether a
+/// write to it is now refused: it is not for root, and a test of the
+/// refusal has nothing to ask then.
+#[cfg(test)]
+pub(crate) fn mark_read_only(path: &Path) -> bool {
+    let mut marked = std::fs::metadata(path).expect("a file to mark").permissions();
+    marked.set_readonly(true);
+    std::fs::set_permissions(path, marked).expect("a file that can be marked");
+    std::fs::OpenOptions::new().write(true).open(path).is_err()
 }
 
 /// The names in `folder` that are parts this code made, for a test to see
@@ -409,6 +475,43 @@ impl Slot {
 
     fn part(&self) -> Part {
         Part { process: this_process(), thread: self.thread, slot: self.slot }
+    }
+}
+
+/// The most parts one thread has in one folder, open or left behind by a
+/// removal that failed, before a replacement there is refused.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SLOTS: u64 = 16;
+
+/// Make the part `target` is written to, by `options`, in the lowest slot
+/// that is free on the disk as well as among those open: a part this
+/// process left (its removal failed) is passed over, and is not swept
+/// until the process is gone. A folder that cannot be written in is named
+/// as what refused.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_part(
+    target: &Path,
+    options: &std::fs::OpenOptions,
+) -> std::io::Result<(std::fs::File, PathBuf, Slot)> {
+    // Held while the next is tried, so that it is not taken again.
+    let mut passed = Vec::new();
+    loop {
+        let slot = Slot::take();
+        let part = target.with_file_name(slot.part().name());
+        match options.open(&part) {
+            Ok(file) => return Ok((file, part, slot)),
+            Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists && slot.slot + 1 < SLOTS => {
+                passed.push(slot);
+            }
+            Err(why) if why.kind() == std::io::ErrorKind::PermissionDenied => {
+                let folder = target.parent().and_then(Path::file_name).unwrap_or_default();
+                return Err(std::io::Error::new(
+                    why.kind(),
+                    format!("the folder {:?} cannot be written: {why}", folder.to_string_lossy()),
+                ));
+            }
+            Err(why) => return Err(why),
+        }
     }
 }
 

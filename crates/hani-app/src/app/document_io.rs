@@ -1457,6 +1457,25 @@ mod export_tests {
         std::fs::remove_dir_all(&directory).ok();
     }
 
+    /// An export over a file its person marked read-only is refused, as a
+    /// write in place of it is, and says so; the file stays as it was.
+    #[test]
+    fn an_export_over_a_file_marked_read_only_is_refused() {
+        let directory = scratch("export-marked");
+        let path = directory.join("keepme.stl");
+        std::fs::write(&path, b"an export its person marked read-only").unwrap();
+        if !crate::files::mark_read_only(&path) {
+            return;
+        }
+        let mut app = app_with_bodies(1);
+        app.export(ExportFormat::Stl, &path);
+
+        assert!(app.status.contains("Permission denied"), "reported: {}", app.status);
+        assert_eq!(std::fs::read(&path).unwrap(), b"an export its person marked read-only");
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1, "something was left beside");
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
     /// **The detail guard measures the whole document, not the active body.**
     ///
     /// It never did: `too_fine_for_the_pool` reads `doc_stats`, which is a sum

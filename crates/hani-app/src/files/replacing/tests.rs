@@ -251,6 +251,85 @@ fn the_old_files_mode_is_kept() {
     assert_eq!(mode(&download), 0o755);
 }
 
+/// A file kept private is no more readable while it is replaced than it
+/// was: the part is made with the old file's mode, not the default. (Under
+/// a umask that takes nothing from the group and others, as most do; under
+/// one that takes everything this cannot fail.)
+#[cfg(unix)]
+#[test]
+fn a_private_file_is_not_readable_by_others_while_it_is_replaced() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let folder = folder("private");
+    let path = folder.join("sculpt.hani");
+    std::fs::write(&path, "the old one").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mut replacement = Replacement::begin(&path, Links::Follow).unwrap();
+    replacement.write_all(b"the new one, half written").unwrap();
+    assert_eq!(mode(&part_of(&path)), 0o600, "the new bytes are readable by others");
+    replacement.finish().unwrap();
+    assert_eq!(mode(&path), 0o600);
+}
+
+/// A file its person marked not to be written is refused, as a write in
+/// place of it was, before a part is made: the file stays as it was, with
+/// its mark, and nothing is left beside it. Only where this user may not
+/// write it: root may, and then there is nothing to refuse.
+#[test]
+fn a_file_marked_not_to_be_written_is_refused() {
+    let folder = folder("marked");
+    let path = folder.join("keepme.stl");
+    std::fs::write(&path, "the old one").unwrap();
+    if !mark_read_only(&path) {
+        return;
+    }
+    let refused = replace(&path, Links::Follow, b"the new one").unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied, "{refused}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"the old one");
+    assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
+    assert_eq!(names_in(&folder), ["keepme.stl"]);
+}
+
+/// A folder that cannot be written in refuses the part, even where the
+/// file in it can be written, and what is said names the folder, so that a
+/// person knows what to change. Only where this user may not write in it.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_written_is_named_in_the_refusal() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = folder("shut").join("Exports");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("keepme.stl");
+    std::fs::write(&path, "the old one").unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let shut = std::fs::File::create(folder.join("probe")).is_err();
+    let answer = replace(&path, Links::Follow, b"the new one");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !shut {
+        return;
+    }
+    let refused = answer.unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+    assert!(refused.to_string().starts_with("the folder \"Exports\" cannot be written"), "{refused}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"the old one");
+}
+
+/// A part this process left (its removal failed) does not stop the next
+/// replacement in its folder: the next slot is taken, and the part left is
+/// not touched.
+#[test]
+fn a_part_left_by_this_process_is_passed_over() {
+    let folder = folder("left");
+    let path = folder.join("Inks.rack");
+    let left = part_of(&path);
+    std::fs::write(&left, "a part whose removal failed").unwrap();
+    replace(&path, Links::Follow, b"the new one").unwrap();
+    replace(&folder.join("Paints.rack"), Links::Follow, b"another").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"the new one");
+    assert_eq!(std::fs::read(&left).unwrap(), b"a part whose removal failed");
+    assert_eq!(parts_in(&folder).len(), 1, "{:?}", names_in(&folder));
+}
+
 /// Set when `path` was last written.
 fn written_at(path: &Path, when: SystemTime) {
     std::fs::File::options().write(true).open(path).unwrap().set_modified(when).unwrap();

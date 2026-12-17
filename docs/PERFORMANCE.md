@@ -3242,11 +3242,24 @@ load 13.50, 9.61, 7.75 at the start (6.10 at the end):
 | The starting ball, painted all over | 42,547,878 | 4.88 ms | 17.29 ms | 0.73 ms | 22.73 ms |
 | That ball at a third of the voxel | 350,766,020 | 42.94 ms | 125.68 ms | 0.75 ms | 334.90 ms |
 
-The folder's sync is under a millisecond whatever the file. The file's
-is about the time the disk takes to take the bytes, and a save of the
-painted ball pays 17 ms on the thread that draws for it, within what a
-change may cost; a save of the large one pays 126 ms, which it did not
-before. The rule keeps both syncs: a file that is renamed into place
+The reviewer of pull request 525 ran the same instrument on the same
+machine and disk the same day, release, load 5.6 at the start and 4.5 at
+the end, and noted the sync of the file (the write was not noted):
+
+| File | Bytes | Sync of the file | Sync of the folder | Worst sync of the file |
+|---|---|---|---|---|
+| A settings file | 2,048 | 3.20 ms | 2.4 to 4.1 ms | not noted |
+| The starting ball, painted all over | 42,547,878 | 31.77 ms | 2.4 to 4.1 ms | not noted |
+| That ball at a third of the voxel | 350,766,020 | 325.28 ms | 2.4 to 4.1 ms | 348.09 ms |
+
+So the median moves with the state of the disk, by two and a half times
+for the large file between the two runs, and a person can meet either.
+The folder's sync is a few milliseconds at most whatever the file. The
+file's is about the time the disk takes to take the bytes: a save of the
+painted ball pays 17 to 32 ms on the thread that draws for it, about
+what a change may cost; a save of the large one pays from 126 to 325 ms,
+up to a third of a second, which it did not before. The rule keeps both
+syncs: a file that is renamed into place
 before its bytes are on the disk can be found empty after a power cut,
 with the old one gone. Moving the save's sync off the thread that draws,
 as the autosave's is (it runs on the writer's own thread), is issue

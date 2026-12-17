@@ -1239,16 +1239,8 @@ pub fn download(offer: &Offer, into: &std::path::Path) -> Result<std::path::Path
         crate::net::Patience::Stall(std::time::Duration::from_secs(30)),
     )?;
 
-    // By the one writer (`files/replacing.rs`), refusing links: into a part
-    // beside the final path, made `O_EXCL` at 0600, so a failed or refused
-    // download never leaves something at the final path that looks
-    // complete, unverified bytes are never readable by others while they
-    // are written, and neither a link planted at the part's name nor one at
-    // the final path is followed. **In the destination directory, never
-    // `/tmp`**: a rename across file systems degrades to a copy.
     let final_path = directory.join(&payload.name);
-    let mut file = crate::files::Replacement::begin(&final_path, crate::files::Links::Refuse)
-        .map_err(|why| Refusal::CannotReplace(format!("could not stage the update ({why})")))?;
+    let mut file = stage(&final_path)?;
 
     // Bounded by `check_payload` against the signed size, itself bounded by
     // `MAX_UPDATE_BYTES`, so an endless body costs one buffer and no more.
@@ -1282,6 +1274,20 @@ pub fn download(offer: &Offer, into: &std::path::Path) -> Result<std::path::Path
     file.finish()
         .map_err(|why| Refusal::Unreachable(format!("could not finish the download ({why})")))?;
     Ok(final_path)
+}
+
+/// Begin the file a download is written to, at `final_path`, by the one
+/// writer (`files/replacing.rs`), refusing links: into a part beside the
+/// final path, made `O_EXCL` at 0600, so a failed or refused download never
+/// leaves something at the final path that looks complete, unverified bytes
+/// are never readable by others while they are written, and neither a link
+/// planted at the part's name nor one at the final path is followed. **In
+/// the destination directory, never `/tmp`**: a rename across file systems
+/// degrades to a copy.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn stage(final_path: &std::path::Path) -> Result<crate::files::Replacement, Refusal> {
+    crate::files::Replacement::begin(final_path, crate::files::Links::Refuse)
+        .map_err(|why| Refusal::CannotReplace(format!("could not stage the update ({why})")))
 }
 
 /// In a browser there is nothing to download into.

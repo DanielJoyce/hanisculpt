@@ -534,6 +534,30 @@ fn a_save_that_fails_leaves_the_previous_file_and_the_crash_net_alone() {
     std::fs::remove_dir_all(&directory).ok();
 }
 
+/// A save over a file its person marked read-only is refused, as a write
+/// in place of it is: the file stays as it was and the work stays unsaved.
+#[test]
+fn a_save_over_a_file_marked_read_only_is_refused() {
+    let directory = scratch("save-marked");
+    let path = directory.join("sculpt.hani");
+    std::fs::write(&path, b"a save its person marked read-only").unwrap();
+    if !crate::files::mark_read_only(&path) {
+        return;
+    }
+    let mut app = app_with_unsaved_work();
+    app.recent = crate::recent::Recent::load_from(Some(directory.join("recent")));
+
+    app.save_project(&path);
+
+    assert!(app.status.starts_with("could not write"), "reported: {}", app.status);
+    assert!(app.status.contains("Permission denied"), "reported: {}", app.status);
+    assert_eq!(std::fs::read(&path).unwrap(), b"a save its person marked read-only");
+    assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
+    assert!(app.unsaved, "a refused save cleared the unsaved marker");
+    assert!(no_part_in(&directory), "a refused save left its part");
+    std::fs::remove_dir_all(&directory).ok();
+}
+
 /// Whether nothing in `folder` is a part of the one writer's.
 fn no_part_in(folder: &std::path::Path) -> bool {
     crate::files::parts_in(folder).is_empty()

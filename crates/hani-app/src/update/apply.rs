@@ -1315,19 +1315,18 @@ mod tests {
         assert!(!target.recovery_note().exists(), "the note describes a recovery that happened");
     }
 
-    /// What a download stages into (`update::download`): a part beside the
-    /// target, so the rename stays on one file system, unreadable by others
-    /// until it is checked, and given up whole if a link stands at the
-    /// target. The rules are the one writer's, asked here of where the
-    /// updater puts a payload.
+    /// What a download stages into (`update::stage`, which `download`
+    /// calls): a part beside the target, so the rename stays on one file
+    /// system, unreadable by others until it is checked, never written
+    /// through a link planted at the part's name, and given up whole if a
+    /// link stands at the target.
     #[test]
     fn a_download_is_staged_beside_its_target_privately_and_refuses_a_link() {
-        use crate::files::{Links, Replacement};
         use std::io::Write;
         let dir = scratch("stage");
         let target = fake_target(&dir);
         let payload = target.directory.join("update-1029-linux-x86_64");
-        let mut staged = Replacement::begin(&payload, Links::Refuse).expect("staging works");
+        let mut staged = crate::update::stage(&payload).expect("staging works");
         let part = crate::files::part_of(&payload);
         assert_eq!(part.parent().unwrap(), target.directory, "must be the SAME filesystem");
         #[cfg(unix)]
@@ -1342,10 +1341,25 @@ mod tests {
 
         #[cfg(unix)]
         {
-            let planted = target.directory.join("update-1030-linux-x86_64");
-            std::os::unix::fs::symlink(&target.path, &planted).unwrap();
-            assert!(Replacement::begin(&planted, Links::Refuse).is_err(), "a link was followed");
+            // A link where the part goes, to the running build: written
+            // round, not through.
+            let again = target.directory.join("update-1030-linux-x86_64");
+            let at_the_part = crate::files::part_of(&again);
+            std::os::unix::fs::symlink(&target.path, &at_the_part).unwrap();
+            let mut staged = crate::update::stage(&again).expect("staging round a link");
+            staged.write_all(b"other bytes").unwrap();
+            staged.finish().unwrap();
             assert_eq!(std::fs::read(&target.path).unwrap(), b"the build that is running");
+            assert!(std::fs::symlink_metadata(&at_the_part).unwrap().is_symlink());
+            assert_eq!(std::fs::read(&again).unwrap(), b"other bytes");
+
+            // A link where the download goes, to the running build: refused.
+            let planted = target.directory.join("update-1031-linux-x86_64");
+            std::os::unix::fs::symlink(&target.path, &planted).unwrap();
+            let refused = crate::update::stage(&planted);
+            assert!(matches!(refused, Err(Refusal::CannotReplace(_))), "a link was followed");
+            assert_eq!(std::fs::read(&target.path).unwrap(), b"the build that is running");
+            assert!(std::fs::symlink_metadata(&planted).unwrap().is_symlink());
         }
     }
 
