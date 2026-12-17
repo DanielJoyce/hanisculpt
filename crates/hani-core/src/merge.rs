@@ -769,7 +769,10 @@ mod tests {
                 let mut dirty = Vec::new();
                 into.take_dirty(&mut dirty);
                 let missing = changed.iter().filter(|coord| !dirty.contains(coord)).count();
-                assert_eq!(missing, 0, "inverted={inverted}: {missing} changed mask bricks not marked {when}");
+                assert_eq!(
+                    missing, 0,
+                    "inverted={inverted}: {missing} changed mask bricks not marked {when}"
+                );
             };
             unmarked(&mut into, "after the merge");
 
