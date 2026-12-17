@@ -1228,12 +1228,13 @@ mod tests {
         }
         assert!(layer.bricks() > 0);
         // A layer reaches as far as the brush does, and not through the
-        // ball: the middle of it and the far side are as they were.
-        let fresh = ball();
-        for (what, at) in [("the middle", CENTRE), ("the far side", CENTRE - Vec3::Y * RADIUS)] {
-            let (now, was) = (volume.sample_world(at), fresh.sample_world(at));
-            assert_eq!(now, was, "the layer reached {what} of the ball");
-        }
+        // ball: its far side is as it was. (Its middle cannot say so: the
+        // field there is held at the narrow band's floor, and a stroke
+        // that adds only pushes it further in, so it reads the same
+        // whether the layer reached it or not.)
+        let far = CENTRE - Vec3::Y * RADIUS;
+        let (now, was) = (volume.sample_world(far), ball().sample_world(far));
+        assert_eq!(now, was, "the layer reached the far side of the ball");
         let edit = volume.end_stroke().expect("the stroke changed the field");
         assert!(rise(&volume, Vec3::Y) > 1.0);
         volume.apply_edit(edit);
