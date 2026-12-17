@@ -1227,6 +1227,13 @@ mod tests {
             draw.lay(&mut volume, stamp, None, &mut layer, &mut scratch);
         }
         assert!(layer.bricks() > 0);
+        // A layer reaches as far as the brush does, and not through the
+        // ball: the middle of it and the far side are as they were.
+        let fresh = ball();
+        for (what, at) in [("the middle", CENTRE), ("the far side", CENTRE - Vec3::Y * RADIUS)] {
+            let (now, was) = (volume.sample_world(at), fresh.sample_world(at));
+            assert_eq!(now, was, "the layer reached {what} of the ball");
+        }
         let edit = volume.end_stroke().expect("the stroke changed the field");
         assert!(rise(&volume, Vec3::Y) > 1.0);
         volume.apply_edit(edit);

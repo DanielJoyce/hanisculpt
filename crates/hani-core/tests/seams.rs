@@ -146,6 +146,10 @@ fn sculpting_keeps_the_surface_closed() {
     // Every brush, and deliberately stamped right on brick corners, which is
     // the worst case for tiling.
     for (index, kind) in BrushKind::ALL.into_iter().enumerate() {
+        // Paint writes no field, so it can open no seam.
+        if kind == BrushKind::Paint {
+            continue;
+        }
         let brush = Brush { kind, radius: 9.0, strength: 0.5, ..Brush::default() };
         for (centre, direction) in [
             (Vec3::new(64.0, 64.0, 64.0), BrushDirection::Add),

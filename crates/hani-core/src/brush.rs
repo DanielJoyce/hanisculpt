@@ -61,6 +61,7 @@
 //! field stays well formed. A renormalisation pass belongs with the GPU
 //! rewrite, not here.
 
+use contracts::debug_requires;
 use glam::{IVec3, Vec3};
 
 use crate::brick::{BRICK_DIM, BrickCoord, INSIDE, OUTSIDE};
@@ -336,9 +337,9 @@ pub enum BrushKind {
     /// direction comes from where the cursor meets the model. Pulling a form
     /// out toward the camera is draw's job, not this one's.
     ///
-    /// [`Brush::apply`] with this kind does nothing, as with
-    /// [`BrushKind::Paint`]: a gesture is not a stamp, and its only path is
-    /// [`MoveStroke`].
+    /// A gesture is not a stamp, and its only path is [`MoveStroke`]:
+    /// [`Brush::apply`] refuses this kind, as it does [`BrushKind::Paint`]
+    /// (see [`BrushKind::stamps`]).
     Move,
     /// Lay colour on the surface under the stamp, and nothing into the
     /// field.
@@ -355,8 +356,8 @@ pub enum BrushKind {
     /// mask's operation is passed to [`crate::mask::stroke::MaskStroke`], and
     /// for the same reason: they are state of the interface, not of the
     /// brush.
-    /// [`Brush::apply`] with this kind therefore does nothing at all: it is
-    /// the field path, and there is no field work in a paint stroke.
+    /// [`Brush::apply`] therefore refuses this kind: it is the field path,
+    /// and there is no field work in a paint stroke.
     Paint,
 }
 
@@ -419,6 +420,25 @@ impl BrushKind {
     /// Paint is directional: its opposite is the eraser.
     pub fn is_directional(self) -> bool {
         !matches!(self, BrushKind::Smooth | BrushKind::Flatten | BrushKind::Move)
+    }
+
+    /// Whether this brush is laid in stamps through [`Brush::apply`].
+    ///
+    /// Move is a gesture of its own ([`MoveStroke`]) and Paint has no field
+    /// work ([`crate::paint::stroke::PaintStroke`]). `apply` and
+    /// `apply_symmetric` require a brush that stamps, so a caller that sends
+    /// either of the two there is told in the dev profile rather than given
+    /// a stroke that silently does nothing.
+    pub fn stamps(self) -> bool {
+        match self {
+            BrushKind::Draw
+            | BrushKind::Clay
+            | BrushKind::Smooth
+            | BrushKind::Inflate
+            | BrushKind::Pinch
+            | BrushKind::Flatten => true,
+            BrushKind::Move | BrushKind::Paint => false,
+        }
     }
 }
 
@@ -1048,6 +1068,7 @@ impl Brush {
     /// `centre` is the point the enabled mirror planes pass through. See
     /// [`Symmetry`] for why it is threaded through as a parameter and why every
     /// caller passes the lattice origin today.
+    #[debug_requires(self.kind.stamps(), "Move is a MoveStroke and Paint a PaintStroke, not stamps")]
     pub fn apply_symmetric(
         &self,
         volume: &mut Volume,
@@ -1194,6 +1215,7 @@ impl Brush {
     ///
     /// Work is proportional to the brush volume, never to the size of the
     /// model.
+    #[debug_requires(self.kind.stamps(), "Move is a MoveStroke and Paint a PaintStroke, not stamps")]
     pub fn apply(&self, volume: &mut Volume, stamp: &Stamp, scratch: &mut BrushScratch) {
         self.stamp(volume, stamp, scratch, Skipping::On);
     }
@@ -1228,9 +1250,10 @@ impl Brush {
         scratch.reach.smoothing = self.kind == BrushKind::Smooth;
 
         // Move is a gesture and not a stamp, and its path is `MoveStroke`;
-        // Paint has no field work, and its stroke is the caller's to lay. See
-        // the variants for why neither is a bug.
-        if matches!(self.kind, BrushKind::Move | BrushKind::Paint) {
+        // Paint has no field work, and its stroke is the caller's to lay. The
+        // public doors require a brush that stamps; this is what the release
+        // build does if one is sent here all the same.
+        if !self.kind.stamps() {
             return;
         }
 
@@ -2478,6 +2501,34 @@ mod tests {
     }
 
     #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "Move is a MoveStroke and Paint a PaintStroke, not stamps")]
+    fn a_move_sent_to_the_stamp_road_is_refused() {
+        let mut volume = sphere();
+        let (point, normal) = surface(&volume);
+        brush(BrushKind::Move).apply(
+            &mut volume,
+            &Stamp::new(point, normal, BrushDirection::Add).with_tangent(Vec3::Y),
+            &mut BrushScratch::new(),
+        );
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "Move is a MoveStroke and Paint a PaintStroke, not stamps")]
+    fn a_paint_sent_to_the_mirrored_stamp_road_is_refused() {
+        let mut volume = sphere();
+        let (point, normal) = surface(&volume);
+        brush(BrushKind::Paint).apply_symmetric(
+            &mut volume,
+            &Stamp::new(point, normal, BrushDirection::Add),
+            Symmetry::OFF,
+            Vec3::ZERO,
+            &mut BrushScratch::new(),
+        );
+    }
+
+    #[test]
     fn every_brush_keeps_values_inside_the_narrow_band() {
         for kind in BrushKind::ALL {
             let mut volume = sphere();
@@ -3083,7 +3134,7 @@ mod snapshot_tests {
                 falloff: FalloffCurve::Smooth,
                 ..Brush::default()
             };
-            if brush.reads_the_field() || kind == BrushKind::Move {
+            if brush.reads_the_field() || !kind.stamps() {
                 continue;
             }
 
