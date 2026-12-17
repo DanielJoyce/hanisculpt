@@ -471,9 +471,9 @@ const STEPS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mask::PROTECTED;
     use crate::brick::{INSIDE, NARROW_BAND, OUTSIDE};
     use crate::clip::ClipPlane;
+    use crate::mask::PROTECTED;
     use crate::paint::field::BARE;
 
     const VOXEL: f32 = 0.5;

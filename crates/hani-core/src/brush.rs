@@ -2287,11 +2287,7 @@ impl MoveStroke {
                 crate::Settled::NONE,
                 decide,
                 |voxel, position, value, _| {
-                    let free = if masked {
-                        locked_free(voxel)
-                    } else {
-                        1.0
-                    };
+                    let free = if masked { locked_free(voxel) } else { 1.0 };
                     // Explicitly, and not by way of a zero displacement. A zero
                     // displacement makes the warp resample the LOCKED COPY at
                     // the voxel, which is the value at lock time rather than the
@@ -2380,11 +2376,7 @@ impl MoveStroke {
                 volume.edit_each_layer(|volume, layer| {
                     let locked_rgba = &locked.rgba[layer];
                     volume.edit_paint(anchor.lo, anchor.hi, |voxel, position, held, _| {
-                        let free = if masked {
-                            locked_free(voxel)
-                        } else {
-                            1.0
-                        };
+                        let free = if masked { locked_free(voxel) } else { 1.0 };
                         if free <= 0.0 {
                             return held;
                         }

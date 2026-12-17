@@ -788,8 +788,8 @@ fn falloff_mean(falloff: crate::brush::FalloffCurve) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mask::PROTECTED;
     use crate::brush::{BrushDirection, BrushKind, FalloffCurve};
+    use crate::mask::PROTECTED;
     use crate::paint::field::{BARE, PaintField};
 
     const VOXEL: f32 = 0.5;
