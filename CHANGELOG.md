@@ -31,8 +31,8 @@ the finish was mixed as if it were a colour. Each point of a Varnish layer
 now holds one of the finishes laid there: a touch over another finish takes
 a point only where it lays more than is left of the one under. So a light
 spray of one finish over a whole coat of another now changes nothing,
-however long it is held, where it used to make the third finish; a finish
-that builds up under the airbrush is issue 509. A fill of a varnish ran
+however long it is held, where on a slow frame it could make the third;
+a finish that builds up under the airbrush is issue 509. A fill of a varnish ran
 over every other finish as if it were alike; it now stops at a finish that
 is not its own, however faint, short of the most *Runs over paint within*.
 

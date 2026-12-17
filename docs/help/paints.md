@@ -89,7 +89,7 @@ light spray of the airbrush over a whole coat of another finish leaves it
 as it was, however long it is held. A fill of a varnish runs over the
 finish it starts on and stops at another, however faint, unless *Runs over
 paint within* is at its most, 255. Begun on bare surface, it also covers a
-finish fainter than *Runs over paint within*.
+finish whose coverage is no more than *Runs over paint within*.
 
 With a varnish in hand on its Varnish layer, the *Decal* touch's stamps
 stamp the varnish's finish in the stamp's shape on that layer, as a gloss
