@@ -439,9 +439,9 @@ true of it too, and what it adds is this.
   so the active one can be worked on in place; choosing another row makes
   that one solid instead. See [`docs/WORKSPACES.md`](docs/WORKSPACES.md).
 - **Your sculpts are `.hani` files.** One file holds the whole document:
-  every body, the mask, the paint and its layers, the reference pictures. A sculpt
-  saved as `.brokkr` before the rename still opens, and your settings,
-  brushes and autosave move across by themselves on the first start.
+  every body, the mask, the paint and its layers, the reference pictures.
+  A file made by an older build is refused, with the reason on the status
+  line.
 - **In a browser.** The same application builds for the web and runs on
   WebGPU: merging into the `pages` branch publishes it to this
   repository's GitHub Pages site. There, *Save* keeps a sculpt in the
@@ -1070,6 +1070,13 @@ The tests worth knowing about:
   (`cargo test` in place of `scripts/cargo-serial.sh test` outside a Claude
   session.) They also need write access to `/dev/uinput`, usually through the
   `input` group.
+- **The tests that draw need a graphics adapter**, Mesa's lavapipe on CI.
+  Without one they print that they skipped, and count as passed, unless
+  `HANI_REQUIRE_ADAPTER=1` is set, when each fails saying so. CI and
+  `scripts/gate.sh` set it, so a runner that has lost its adapter fails and
+  does not go green having drawn nothing. On a machine with no graphics card,
+  such as a container, lavapipe is in `mesa-vulkan-drivers` on Debian, Ubuntu
+  and Fedora, and in `vulkan-swrast` on Arch.
 - **No test reads or writes HaniSculpt's own settings, autosave, crash report
   or recent list in your folders.** An application a test builds keeps its
   files in a folder of its own under the temporary directory (issue 194). Some

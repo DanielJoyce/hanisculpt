@@ -33,13 +33,16 @@
 # TMPDIR of its own that goes when the run ends, so what is counted is what
 # a test writes to /tmp by name, not by `std::env::temp_dir()`.
 #
-# The gpu step runs as CI's does (`.github/workflows/ci.yml`, issue 427):
-# with `--nocapture`, and failed when a test printed "skipping the ... test",
-# which a render test does when it finds no graphics adapter and so checked
-# nothing. A test step (core, gpu, app) also fails when no test ran: cargo
-# can exit 0 having run nothing, a filter that matches nothing for one. And
-# the gpu step fails when no test of `tests/offscreen.rs` ran: the library's
-# tests passing say nothing of the render tests, which could be gone or all
+# Every test runs with HANI_REQUIRE_ADAPTER=1, as on CI
+# (`.github/workflows/ci.yml`): a test that needs a graphics adapter and
+# finds none fails, saying so, where on a machine without the variable it
+# skips (`hani_gpu::testing::no_adapter`, issue 483). Until then the gpu step
+# ran with `--nocapture` and failed when a test printed "skipping the ...
+# test", which covered the renderer's tests and not the application's. A
+# test step (core, gpu, app) also fails when no test ran: cargo can exit 0
+# having run nothing, a filter that matches nothing for one. And the gpu
+# step fails when no test of `tests/offscreen.rs` ran: the library's tests
+# passing say nothing of the render tests, which could be gone or all
 # ignored.
 #
 # The guides step is `.claude/hooks/guide-on-read.py --check`: each guide
@@ -48,6 +51,9 @@
 # cargo and takes well under a second.
 
 set -uo pipefail
+
+# A test that needs a graphics adapter fails without one: see the head.
+export HANI_REQUIRE_ADAPTER=1
 
 cd "$(git rev-parse --show-toplevel)" || exit 70
 serial="$(pwd)/scripts/cargo-serial.sh"
@@ -133,10 +139,6 @@ run() {
     local status=0
     "$@" >"$log" 2>&1 || status=$?
     local note=""
-    if [ "$step" = gpu ] && [ "$status" -eq 0 ] && grep -qE "skipping the .* test" "$log"; then
-        status=1
-        note="$note (a render test found no graphics adapter and skipped)"
-    fi
     if [ "$step" = gpu ] && [ "$status" -eq 0 ] && ! ran_offscreen "$log"; then
         status=1
         note="$note (no test of tests/offscreen.rs ran)"
@@ -171,7 +173,7 @@ for step in $steps; do
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;
         wasm) RUSTFLAGS="-D warnings" run wasm "$serial" clippy --workspace --target wasm32-unknown-unknown ;;
         core) run core "$serial" test -p hani-core ;;
-        gpu) run gpu "$serial" test -p hani-gpu -- --nocapture ;;
+        gpu) run gpu "$serial" test -p hani-gpu ;;
         app) run app "$serial" test -p hani-app ;;
         release) RUSTFLAGS="-D warnings" run release "$serial" check --release --workspace --tests ;;
     esac
@@ -195,6 +197,6 @@ if [ "$failed" -eq 0 ]; then
     echo "gate: passed"
 else
     echo "gate: $failed step(s) FAILED"
-    grep -h -E "^test .* FAILED$|panicked at|^error|skipping the .* test" "$logs"/*.log | sort -u | head -20
+    grep -h -E "^test .* FAILED$|panicked at|^error" "$logs"/*.log | sort -u | head -20
 fi
 exit "$failed"

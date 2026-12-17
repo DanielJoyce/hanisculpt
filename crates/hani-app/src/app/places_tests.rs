@@ -61,14 +61,13 @@ fn everything_under(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     found
 }
 
-/// Every file in the folders the application keeps under the three bases,
-/// by its name now and by the name it had before (which a launch adopts).
+/// Every file in the folders the application keeps under the three bases.
 /// Only these: what a library or the system writes elsewhere under a home
 /// (a font cache, a shader cache) is not the application's.
 fn users_files(bases: [&Path; 3]) -> Vec<(PathBuf, Vec<u8>)> {
     let mut found: Vec<_> = bases
         .iter()
-        .flat_map(|base| ["hanisculpt", "brokkrsculpt"].map(|name| base.join(name)))
+        .map(|base| base.join("hanisculpt"))
         .flat_map(|folder| everything_under(&folder))
         .collect();
     found.sort();

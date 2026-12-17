@@ -18,16 +18,14 @@
 //! room's frame are held, so a document that never used it holds none and
 //! saves no byte for it.
 //!
-//! The file keeps every body's symmetry in a section of its own after the
-//! boolean groups, `HANSYMM2`. The section this replaced, `HANSYMMS`, kept
-//! the frames and one radial setting for the session (the planes were in
-//! the file's view); it is still read, and the application lays a file's
-//! session settings on every body. An older build stops reading before
-//! either, as before every section it does not know.
+//! The file keeps every body's symmetry in a section of its own,
+//! [`crate::project::Section::Symmetry`]: a row for each body whose symmetry
+//! is not off in the room's frame.
 //!
 //! What `body.rs` holds for this: one field on [`Document`] and its value in
 //! the two constructors. `undo.rs` has two changes, [`Change::SymmetryFrame`]
-//! and [`Change::Symmetry`], and `project.rs` writes and reads the section.
+//! and [`Change::Symmetry`], and the project's table of sections
+//! (`io/project/sections.rs`) writes and reads the section.
 
 use glam::{Quat, Vec3};
 use rustc_hash::FxHashMap;
@@ -36,27 +34,13 @@ use crate::body::{Document, NodeId};
 use crate::brush::{MirrorAxis, Symmetry, SymmetryFrame};
 use crate::undo::Change;
 
-/// The tag of the section that held the frames and the session's radial
-/// copies, before each body had its own settings. Read, never written.
-pub const TAG: &[u8; 8] = b"HANSYMMS";
-
-/// The tag of the section that holds every body's symmetry.
-pub const TAG2: &[u8; 8] = b"HANSYMM2";
-
-/// A row of it: its place in the table (u32 LE), the planes (a bit each, X
-/// first), the radial copies, the radial axis, and the frame as seven f32 LE.
-const ROW2_BYTES: usize = 4 + 3 + 7 * 4;
-
-/// The most that section can hold: a count and a row for every node.
-pub const MOST_SECTION2_BYTES: u64 = 4 + ROW2_BYTES as u64 * crate::body::MAX_NODES as u64;
-
-/// A row: its place in the table (u32 LE), the origin and the turn as seven
+/// A row of the section: its place in the table (u32 LE), the planes (a bit
+/// each, X first), the radial copies, the radial axis, and the frame as seven
 /// f32 LE.
-const ROW_BYTES: usize = 4 + 7 * 4;
+const ROW_BYTES: usize = 4 + 3 + 7 * 4;
 
-/// The most a section can hold: the radial copies and their axis, a count,
-/// and a row for every node.
-pub const MOST_SECTION_BYTES: u64 = 2 + 4 + ROW_BYTES as u64 * crate::body::MAX_NODES as u64;
+/// The most the section can hold: a count and a row for every node.
+pub const MOST_SECTION_BYTES: u64 = 4 + ROW_BYTES as u64 * crate::body::MAX_NODES as u64;
 
 /// Each body's symmetry, where it is not off in the room's frame.
 #[derive(Debug, Clone, Default)]
@@ -70,27 +54,6 @@ fn is_default(symmetry: &Symmetry) -> bool {
     symmetry.is_off()
         && symmetry.frame() == SymmetryFrame::IDENTITY
         && symmetry.radial_axis() == Symmetry::OFF.radial_axis()
-}
-
-/// The radial copies as the replaced section kept them for the session: how
-/// many, the stroke's own among them (one is off), and round which axis.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Radial {
-    pub copies: u8,
-    pub axis: MirrorAxis,
-}
-
-impl Default for Radial {
-    fn default() -> Self {
-        Self { copies: 1, axis: MirrorAxis::Y }
-    }
-}
-
-impl Radial {
-    /// The copies a symmetry lays.
-    pub fn of(symmetry: Symmetry) -> Self {
-        Self { copies: symmetry.radial(), axis: symmetry.radial_axis() }
-    }
 }
 
 impl Document {
@@ -155,87 +118,10 @@ impl Document {
     }
 }
 
-/// The replaced section for a document, kept to test that it is still
-/// read: the radial copies (a byte for the count and one for the axis),
-/// then for each body whose frame is not the room's, its place in the table
-/// and the frame. `None` where the radial copies are off
-/// and every frame is the room's, so that such a document gains no byte.
-#[cfg(test)]
-pub(crate) fn encode(doc: &Document, radial: Radial) -> Option<Vec<u8>> {
-    let rows: Vec<(u32, SymmetryFrame)> = doc
-        .nodes()
-        .iter()
-        .enumerate()
-        .filter_map(|(index, node)| {
-            let frame = doc.symmetry_frame(node.id);
-            (frame != SymmetryFrame::IDENTITY).then_some((index as u32, frame))
-        })
-        .collect();
-    if rows.is_empty() && radial.copies <= 1 {
-        return None;
-    }
-    let mut out = Vec::with_capacity(6 + rows.len() * ROW_BYTES);
-    out.push(radial.copies);
-    out.push(MirrorAxis::ALL.iter().position(|axis| *axis == radial.axis).unwrap_or(1) as u8);
-    out.extend_from_slice(&(rows.len() as u32).to_le_bytes());
-    for (index, frame) in rows {
-        out.extend_from_slice(&index.to_le_bytes());
-        let numbers = [
-            frame.origin.x,
-            frame.origin.y,
-            frame.origin.z,
-            frame.rotation.x,
-            frame.rotation.y,
-            frame.rotation.z,
-            frame.rotation.w,
-        ];
-        for number in numbers {
-            out.extend_from_slice(&number.to_le_bytes());
-        }
-    }
-    Some(out)
-}
-
-/// The radial copies and the frames a section holds, each frame by its place
-/// in the table. What cannot be a frame (a number that is not finite, a turn
-/// that is not near a unit quaternion) is left the room's rather than
-/// refusing the file: a frame is where the planes are, not the sculpt.
-pub(crate) fn decode(bytes: &[u8], rows: usize) -> (Radial, Vec<(usize, SymmetryFrame)>) {
-    let mut radial = Radial::default();
-    let Some((&[copies, axis], rest)) = bytes.split_first_chunk::<2>() else {
-        return (radial, Vec::new());
-    };
-    radial.copies = copies.clamp(1, Symmetry::MAX_RADIAL);
-    radial.axis = MirrorAxis::ALL.get(usize::from(axis)).copied().unwrap_or(MirrorAxis::Y);
-    let Some((count, mut rest)) = rest.split_first_chunk::<4>() else {
-        return (radial, Vec::new());
-    };
-    let count = u32::from_le_bytes(*count) as usize;
-    let mut out = Vec::new();
-    for _ in 0..count.min(crate::body::MAX_NODES) {
-        let Some((row, after)) = rest.split_first_chunk::<ROW_BYTES>() else {
-            break;
-        };
-        rest = after;
-        let index = u32::from_le_bytes([row[0], row[1], row[2], row[3]]) as usize;
-        let number = |at: usize| {
-            let at = 4 + at * 4;
-            f32::from_le_bytes([row[at], row[at + 1], row[at + 2], row[at + 3]])
-        };
-        let origin = Vec3::new(number(0), number(1), number(2));
-        let rotation = Quat::from_xyzw(number(3), number(4), number(5), number(6));
-        let unit = (rotation.length() - 1.0).abs() < 1.0e-3;
-        if index < rows && origin.is_finite() && rotation.is_finite() && unit {
-            out.push((index, SymmetryFrame { origin, rotation: rotation.normalize() }));
-        }
-    }
-    (radial, out)
-}
-
 /// The section for a document: for each body whose symmetry is not off in
 /// the room's frame, its place in the table and its symmetry. `None` where
 /// there is none, so that such a document gains no byte.
-pub(crate) fn encode2(doc: &Document) -> Option<Vec<u8>> {
+pub(crate) fn encode(doc: &Document) -> Option<Vec<u8>> {
     let rows: Vec<(u32, Symmetry)> = doc
         .nodes()
         .iter()
@@ -248,7 +134,7 @@ pub(crate) fn encode2(doc: &Document) -> Option<Vec<u8>> {
     if rows.is_empty() {
         return None;
     }
-    let mut out = Vec::with_capacity(4 + rows.len() * ROW2_BYTES);
+    let mut out = Vec::with_capacity(4 + rows.len() * ROW_BYTES);
     out.extend_from_slice(&(rows.len() as u32).to_le_bytes());
     for (index, symmetry) in rows {
         out.extend_from_slice(&index.to_le_bytes());
@@ -276,23 +162,26 @@ pub(crate) fn encode2(doc: &Document) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Every body's symmetry the section holds, by its place in the table. A
-/// frame that cannot be one is left the room's, as [`decode`] leaves it,
-/// and the settings beside it kept: they are only switches.
-pub(crate) fn decode2(bytes: &[u8], rows: usize) -> Vec<(usize, Symmetry)> {
-    let Some((count, mut rest)) = bytes.split_first_chunk::<4>() else {
-        return Vec::new();
-    };
+/// Every body's symmetry the section holds, by its place in the table, or
+/// `None` where the bytes are not a section this build writes: cut short,
+/// longer than their rows, a row past the table, two rows for one place, or
+/// more rows than there can be nodes. A frame that cannot be one (a number
+/// that is not finite, a turn that is not near a unit quaternion) is left
+/// the room's and the settings beside it kept: a frame is where the planes
+/// are, not the sculpt, and the switches are only switches.
+pub(crate) fn decode(bytes: &[u8], rows: usize) -> Option<Vec<(usize, Symmetry)>> {
+    let (count, mut rest) = bytes.split_first_chunk::<4>()?;
     let count = u32::from_le_bytes(*count) as usize;
-    let mut out = Vec::new();
-    for _ in 0..count.min(crate::body::MAX_NODES) {
-        let Some((row, after)) = rest.split_first_chunk::<ROW2_BYTES>() else {
-            break;
-        };
+    if count > crate::body::MAX_NODES.min(rows) || rest.len() != count * ROW_BYTES {
+        return None;
+    }
+    let mut out: Vec<(usize, Symmetry)> = Vec::with_capacity(count);
+    for _ in 0..count {
+        let (row, after) = rest.split_first_chunk::<ROW_BYTES>()?;
         rest = after;
         let index = u32::from_le_bytes([row[0], row[1], row[2], row[3]]) as usize;
-        if index >= rows {
-            continue;
+        if index >= rows || out.iter().any(|(seen, _)| *seen == index) {
+            return None;
         }
         let (planes, copies, axis) = (row[4], row[5], row[6]);
         let number = |at: usize| {
@@ -316,7 +205,7 @@ pub(crate) fn decode2(bytes: &[u8], rows: usize) -> Vec<(usize, Symmetry)> {
             .in_frame(frame);
         out.push((index, symmetry));
     }
-    out
+    Some(out)
 }
 
 /// An axis as the file keeps it: 0, 1 or 2 for X, Y or Z.
@@ -403,30 +292,10 @@ mod tests {
         let plain = Document::new(0.5);
         let mut bytes = Vec::new();
         crate::project::write(&mut bytes, &plain, &Default::default()).expect("written");
-        assert!(!bytes.windows(TAG2.len()).any(|window| window == TAG2), "a section for nothing");
+        let tag = crate::project::Section::Symmetry.tag();
+        assert!(!bytes.windows(tag.len()).any(|window| window == tag), "a section for nothing");
         let (back, _) = crate::project::read(&mut bytes.as_slice()).expect("read");
         assert!(back.symmetry(back.active()).is_off());
-    }
-
-    /// A file from before each body had its own settings still reads: its
-    /// frames onto their bodies and its radial copies into the state, for
-    /// the application to lay on every body.
-    #[test]
-    fn the_replaced_section_is_still_read() {
-        let mut doc = Document::new(0.5);
-        let body = doc.active();
-        let mut bytes = Vec::new();
-        crate::project::write(&mut bytes, &doc, &Default::default()).expect("written");
-        doc.set_symmetry_frame(body, turned());
-        let section =
-            encode(&doc, Radial { copies: 5, axis: MirrorAxis::X }).expect("frames and copies");
-        bytes.extend_from_slice(TAG);
-        bytes.extend_from_slice(&(section.len() as u64).to_le_bytes());
-        bytes.extend_from_slice(&section);
-        let (back, state) = crate::project::read(&mut bytes.as_slice()).expect("read");
-        assert_eq!(state.radial, Radial { copies: 5, axis: MirrorAxis::X });
-        let frame = back.symmetry_frame(back.active());
-        assert!(frame.origin.distance(turned().origin) < 1.0e-6, "{frame:?}");
     }
 
     /// Settings set on a body keep its frame, are undone and redone without
@@ -456,33 +325,43 @@ mod tests {
         assert!(doc.frames.frames.is_empty());
     }
 
-    /// The section round trips the radial copies and every frame, says
-    /// nothing for a document with neither, and leaves a frame that cannot
-    /// be one the room's.
+    /// The section round trips each body's symmetry, says nothing for a
+    /// document with none, leaves a frame that cannot be one the room's, and
+    /// refuses bytes that are not a section this build writes.
     #[test]
-    fn the_section_round_trips_and_is_absent_when_there_is_nothing() {
+    fn the_section_round_trips_and_refuses_what_it_did_not_write() {
         let mut doc = Document::new(0.5);
         let body = doc.active();
-        assert!(encode(&doc, Radial::default()).is_none());
-        let radial = Radial { copies: 6, axis: MirrorAxis::Z };
-        let bytes = encode(&doc, radial).expect("the copies are on");
-        assert_eq!(decode(&bytes, 1), (radial, Vec::new()));
-        doc.set_symmetry_frame(body, turned());
-        let bytes = encode(&doc, Radial::default()).expect("a frame is set");
-        let (back, frames) = decode(&bytes, 1);
-        assert_eq!(back, Radial::default());
-        assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].0, 0);
-        assert!(frames[0].1.origin.distance(turned().origin) < 1.0e-6);
-        assert!(frames[0].1.rotation.angle_between(turned().rotation) < 1.0e-5);
-        // Out of the table, and not a unit turn: both left out.
-        assert!(decode(&bytes, 0).1.is_empty());
+        assert!(encode(&doc).is_none());
+        doc.put_symmetry(body, Symmetry::X.with_radial(6, MirrorAxis::Z).in_frame(turned()));
+        let bytes = encode(&doc).expect("a symmetry is set");
+        let rows = decode(&bytes, 1).expect("what was written");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, 0);
+        assert_eq!((rows[0].1.radial(), rows[0].1.radial_axis()), (6, MirrorAxis::Z));
+        assert!(rows[0].1.frame().origin.distance(turned().origin) < 1.0e-6);
+        // Not a unit turn: the frame is the room's and the switches kept.
         let mut broken = bytes.clone();
-        let w = 2 + 4 + 4 + 6 * 4;
+        let w = 4 + 7 + 6 * 4;
         broken[w..w + 4].copy_from_slice(&3.0f32.to_le_bytes());
-        assert!(decode(&broken, 1).1.is_empty());
-        // Cut short: what is whole is read, the rest is not.
-        assert!(decode(&bytes[..bytes.len() - 1], 1).1.is_empty());
-        assert_eq!(decode(&[], 1), (Radial::default(), Vec::new()));
+        let rows = decode(&broken, 1).expect("a frame is repaired, not refused");
+        assert_eq!(rows[0].1.frame(), SymmetryFrame::IDENTITY);
+        assert!(rows[0].1.axis(MirrorAxis::X));
+        // Out of the table, cut short, longer than its rows, a count past
+        // the table, and nothing at all: each refused.
+        assert!(decode(&bytes, 0).is_none(), "a row past the table");
+        assert!(decode(&bytes[..bytes.len() - 1], 1).is_none(), "cut short");
+        let mut long = bytes.clone();
+        long.push(0);
+        assert!(decode(&long, 1).is_none(), "a byte past the rows");
+        let mut many = bytes.clone();
+        many[..4].copy_from_slice(&2u32.to_le_bytes());
+        assert!(decode(&many, 1).is_none(), "more rows than the table");
+        assert!(decode(&[], 1).is_none());
+        // The same place twice.
+        let mut twice = 2u32.to_le_bytes().to_vec();
+        twice.extend_from_slice(&bytes[4..]);
+        twice.extend_from_slice(&bytes[4..]);
+        assert!(decode(&twice, 2).is_none(), "two rows for one place");
     }
 }

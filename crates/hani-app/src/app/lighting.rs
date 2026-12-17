@@ -71,10 +71,9 @@
 //! been changed. *Reset* is how a changed preset follows the build again:
 //! the numbers shown are rounded (a light's angles to the degree, a colour
 //! to a level of 255), so a preset set back by hand is in general not
-//! what it shipped with, and keeps its own block. A file from before issue 372 kept one
-//! rig: a preset's name is read as that preset as shipped, and `preset =
-//! own` with its lights as Studio with those lights. In a browser there is
-//! no file, and nothing is kept (`docs/WEB.md`).
+//! what it shipped with, and keeps its own block. Lights not under a
+//! preset's name are not read. In a browser there is no file, and nothing
+//! is kept (`docs/WEB.md`).
 
 use std::ops::RangeInclusive;
 
@@ -584,11 +583,6 @@ impl Setting {
     }
 
     /// What a file says, the default for whatever in it cannot be read.
-    ///
-    /// A file from before issue 372 kept one rig: `preset = studio` and the
-    /// like, read as that preset as shipped, or `preset = own` and its
-    /// lights unprefixed, read as Studio's lights so that nobody's rig is
-    /// lost.
     pub fn from_text(text: &str) -> Self {
         let entries: std::collections::HashMap<&str, &str> = crate::paths::entries(text).collect();
         let mut setting = Self::default();
@@ -652,13 +646,8 @@ impl Setting {
         let lit = entries.get("preset").and_then(|slug| Preset::from_slug(slug));
         for preset in Preset::ALL {
             let shipped = Lights::shipped(preset);
-            let mut read = lights(&format!("{}.", preset.slug()), shipped.clone());
-            if read.is_none() && preset == Preset::Studio && lit.is_none() {
-                // `preset = own`, or no preset that can be read, from
-                // before issue 372: its lights, unprefixed, are Studio's.
-                read = lights("", shipped.clone());
-            }
-            let read = read.filter(|read| *read != shipped);
+            let read = lights(&format!("{}.", preset.slug()), shipped.clone())
+                .filter(|read| *read != shipped);
             if preset == lit.unwrap_or(Preset::Studio) {
                 setting.put(read.unwrap_or(shipped));
             } else {
@@ -1533,13 +1522,13 @@ mod tests {
         assert_eq!(&Setting::from_text(&text), setting);
     }
 
-    /// A file from before issue 372 still reads: a preset's name as that
-    /// preset as shipped, whatever lights were written beside it (every
-    /// file then had them); `preset = own` as Studio with its lights, which
-    /// Reset gives back as shipped; and an own rig that cannot be read, or
-    /// a preset's lights that cannot, as shipped.
+    /// Lights not under a preset's name are no preset's and are not read:
+    /// a preset nobody knows is Studio as shipped, and a preset named is
+    /// that preset as shipped. A preset's lights that cannot be read are
+    /// that preset's as shipped, and a value that cannot be read is the
+    /// shipped light's.
     #[test]
-    fn a_file_from_before_still_reads() {
+    fn lights_are_read_under_a_presets_name_only() {
         let own = "preset = own\nmaterial = pewter\nglobal = 0.5\nsky = 0.1 0.2 0.3\n\
                    ground = 0 0 0\nlights = 1\nlight1.on = true\nlight1.camera = false\n\
                    light1.round = 10\nlight1.up = 20\nlight1.strength = 0.7\nlight1.wrap = 0\n\
@@ -1547,27 +1536,15 @@ mod tests {
         let read = Setting::from_text(own);
         assert_eq!(read.preset, Preset::Studio);
         assert_eq!(read.material, Unpainted::Pewter);
-        assert_eq!((read.global, read.sky, read.lamps.len()), (0.5, [0.1, 0.2, 0.3], 1));
-        assert_eq!(read.lamps[0].round, 10.0);
-        assert_eq!(read.lamps[0].strength, 0.7);
-        assert!(!read.lamps[0].with_camera);
+        assert_eq!(read.lights(), Lights::shipped(Preset::Studio), "unprefixed lights were read");
         assert_eq!(read.others, Setting::default().others, "another preset was given the rig");
-        let mut reset = read.clone();
-        reset.reset_lights();
-        assert_eq!(reset.lights(), Lights::shipped(Preset::Studio));
-        // Kept again, it is Studio's lights under Studio's name.
-        let again = read.to_text();
-        assert!(again.contains("preset = studio\n") && again.contains("studio.global = 0.5\n"));
-        assert_eq!(Setting::from_text(&again), read);
 
         let named = own.replace("preset = own", "preset = sky");
         let read = Setting::from_text(&named);
         assert_eq!(read.preset, Preset::Sky);
-        assert_eq!(read.lights(), Lights::shipped(Preset::Sky), "a named preset took the old rig");
+        assert_eq!(read.lights(), Lights::shipped(Preset::Sky), "a named preset took the rig");
         assert_eq!(read.lights_of(Preset::Studio), Lights::shipped(Preset::Studio));
 
-        let five = "preset = own\nlights = 5\nlight1.strength = 1\n";
-        assert_eq!(Setting::from_text(five).lights(), Lights::shipped(Preset::Studio));
         let rubbish = "preset = sky\noverhead.lights = 9\noverhead.global = 1\n\
                        lightbox.lights = 1\nlightbox.light1.strength = bright\n\
                        lightbox.light1.up = 12\nlightbox.global = -3\n";
@@ -1763,20 +1740,9 @@ mod tests {
                    lights = 2\nglobal = lots\nsky = 1 2 3\nground = 0.5 0.5\n\
                    light1.round = 999\nlight1.up = NaN\nlight1.strength = 0.25\n\
                    light1.on = maybe\nlight1.colour = 0.1 0.2 x\nlight2.falloff = inf\n";
-        // A preset nobody knows, with lights unprefixed, is read as a file
-        // from before issue 372 with `preset = own` was. Until that issue
-        // the rig was no preset's, and a light's value that could not be
-        // read was `Lamp::added`'s; now it is Studio's lights, and such a
-        // value Studio's own light's.
-        let read = Setting::from_text(bad);
-        let usual = Setting::default();
-        assert_eq!(read.preset, Preset::Studio);
-        assert_eq!(read.material, Unpainted::Clay);
-        assert_eq!((read.polystyrene, read.resin), (usual.polystyrene, usual.resin));
-        assert_eq!((read.global, read.sky, read.ground), (usual.global, usual.sky, usual.ground));
-        assert_eq!(read.lamps.len(), 2);
-        assert_eq!(read.lamps[0], Lamp { strength: 0.25, ..usual.lamps[0] });
-        assert_eq!(read.lamps[1], usual.lamps[1]);
+        // A preset nobody knows, with lights under no preset's name: the
+        // defaults, every one.
+        assert_eq!(Setting::from_text(bad), Setting::default());
         // The same under a preset's name, with a third light it has not.
         let bad = "preset = overhead\noverhead.lights = 2\noverhead.light1.up = NaN\n\
                    overhead.light2.strength = 0.25\noverhead.light2.on = maybe\n";
@@ -1895,7 +1861,7 @@ mod tests {
     /// in the file (issue 345).
     #[test]
     fn the_materials_reset_leaves_the_lights_alone() {
-        if super::super::pressing::stands_down("the material's Reset") {
+        if super::super::pressing::stands_down("material's Reset") {
             return;
         }
         let scratch = super::super::test_support::scratch("material-reset");
