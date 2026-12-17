@@ -115,8 +115,7 @@ impl Hani {
         // Whatever gesture is in flight is on the document being set aside
         // (or the piece about to go), and ends there before the piece is
         // made of it (`app/flush.rs`).
-        let (doc, paid) =
-            self.replace_document(|app| Document::from_volume(app.test_piece(piece)));
+        let (doc, paid) = self.replace_document(|app| Document::from_volume(app.test_piece(piece)));
         match &mut self.bench {
             Some(bench) => bench.piece = piece,
             None => {
