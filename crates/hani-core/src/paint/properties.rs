@@ -376,7 +376,7 @@ fn on_top(x: f32, y: f32, pressure: f32) -> Stamp {
 /// bristles lie along the stroke, so which way a path was walked is part
 /// of what it leaves, and a real one is the same.
 fn catch() -> impl Strategy<Value = Catch> {
-    prop_oneof![Just(Catch::All), Just(Catch::Recesses), Just(Catch::Specks(Sponge::default()))]
+    prop_oneof![Just(Catch::All), Just(Catch::Specks(Sponge::default()))]
 }
 
 proptest! {

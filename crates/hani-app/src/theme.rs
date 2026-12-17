@@ -32,9 +32,6 @@ pub const BG: Color = rgb(0x0e, 0x0f, 0x12);
 pub const BG_DEEP: Color = rgb(0x0b, 0x0d, 0x10);
 /// `--bg-vignette`, the centre of the viewport vignette.
 pub const BG_VIGNETTE: Color = rgb(0x15, 0x17, 0x1c);
-/// `--panel-hi`, the gradient stop above a panel.
-#[allow(dead_code)] // A token of the palette with no consumer yet.
-pub const PANEL_HI: Color = rgb(0x18, 0x1a, 0x20);
 /// `--panel`, docked panels.
 pub const PANEL: Color = rgb(0x16, 0x18, 0x1d);
 /// `--panel-2`, nested surfaces, inputs and popups.
@@ -152,11 +149,9 @@ pub fn linear(colour: Color, alpha: f32) -> [f32; 4] {
     [to_linear(colour.r), to_linear(colour.g), to_linear(colour.b), alpha]
 }
 
-// Radii, from `--r-sm` through `--r-lg`.
+// Radii, `--r-sm` and `--r-md`.
 pub const RADIUS_SM: f32 = 6.0;
 pub const RADIUS_MD: f32 = 8.0;
-#[allow(dead_code)] // A token of the palette with no consumer yet.
-pub const RADIUS_LG: f32 = 10.0;
 
 // Icon sizes. These live here rather than at the call sites for the reason
 // SindriCAD needed a whole CSS sizing table: an icon does not inherit a font
@@ -187,14 +182,12 @@ pub const HIT: f32 = 26.0;
 /// [`ICON_INLINE`] with the room round it that [`HIT`] gives [`ICON_BUTTON`].
 pub const HIT_DENSE: f32 = 22.0;
 
-// Spacing scale, `--s-1` through `--s-6`.
+// Spacing scale, `--s-1` through `--s-5`.
 pub const S1: f32 = 4.0;
 pub const S2: f32 = 6.0;
 pub const S3: f32 = 8.0;
 pub const S4: f32 = 12.0;
 pub const S5: f32 = 16.0;
-#[allow(dead_code)] // A token of the palette with no consumer yet.
-pub const S6: f32 = 20.0;
 
 // Typography. SindriCAD sets Inter at 13px with a 10px uppercase caption. Inter
 // is not bundled, so the request falls back to whatever the system provides,

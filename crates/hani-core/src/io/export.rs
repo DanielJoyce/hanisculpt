@@ -750,10 +750,11 @@ mod tests {
                 [Vec3::new(24.0, 0.0, 0.0), Vec3::new(0.0, 32.0, 0.0), Vec3::new(-32.0, 0.0, 32.0)]
             {
                 let normal = volume.gradient_world(at);
-                brush.apply(
+                brush.stamp_or_drag(
                     &mut volume,
-                    // Move needs a drag to follow, and a tangent is harmless to
-                    // every other brush that is not running a comb pattern.
+                    // Move is dragged along the tangent, and a tangent is
+                    // harmless to every other brush that is not running a
+                    // comb pattern.
                     &Stamp::new(at, normal, BrushDirection::Add).with_tangent(Vec3::Y),
                     &mut scratch,
                 );

@@ -301,14 +301,6 @@ impl Layer {
     pub fn copies_made(&self) -> usize {
         self.smoothing.made()
     }
-
-    /// The most any stamp of the stroke has given a voxel.
-    pub fn covered(&self, voxel: IVec3) -> f32 {
-        let coord = BrickCoord::containing(voxel);
-        self.coverage
-            .get(&coord)
-            .map_or(0.0, |brick| f32::from_bits(brick[local_index(voxel, coord)].load(RELAXED)))
-    }
 }
 
 /// Each voxel is read and written by the one thread that visits it.
@@ -1235,8 +1227,6 @@ mod tests {
             draw.lay(&mut volume, stamp, None, &mut layer, &mut scratch);
         }
         assert!(layer.bricks() > 0);
-        assert!(layer.covered((CENTRE + Vec3::Y * RADIUS).as_ivec3()) > 0.5);
-        assert_eq!(layer.covered(CENTRE.as_ivec3()), 0.0, "the middle of the ball was covered");
         let edit = volume.end_stroke().expect("the stroke changed the field");
         assert!(rise(&volume, Vec3::Y) > 1.0);
         volume.apply_edit(edit);

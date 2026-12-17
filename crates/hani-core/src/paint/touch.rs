@@ -18,9 +18,9 @@
 //!   a bit more of it on edges, which is how chipped paint is done.
 //!
 //! Both are the plain paint stamp with one more question asked of every
-//! voxel: does this brush catch here. That question is a [`Touch`], and
-//! `docs/STUDIO-PLAN.md` decision D4 is that it is asked by a gate on the
-//! brush and is not a tool of its own.
+//! voxel: does this brush catch here. That question is the lay's
+//! [`crate::paint::stroke::Catch`], and `docs/STUDIO-PLAN.md` decision D4
+//! is that it is asked by a gate on the brush and is not a tool of its own.
 //!
 //! # A gate has to give the same answer twice
 //!
@@ -243,16 +243,6 @@ impl Default for Sponge {
     }
 }
 
-/// What a paint stroke catches.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum Touch {
-    /// Everything under the brush.
-    #[default]
-    Loaded,
-    Drybrush(Drybrush),
-    Sponge(Sponge),
-}
-
 /// What one stroke fixes from the press to the release: its seed, where it
 /// began, and how much is left on a dry brush.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -270,7 +260,20 @@ pub struct Coat {
 }
 
 impl Drybrush {
-    /// Whether a point is caught.
+    /// By how much a point is caught: what reaches it, less what the brush
+    /// asks for before it leaves anything.
+    fn margin(&self, raised: f32, facing: f32, bristle: f32, load: f32) -> f32 {
+        let reach = raised * (LEE_SHARE + (1.0 - LEE_SHARE) * facing.clamp(0.0, 1.0));
+        let asked =
+            (1.0 - self.catch.clamp(0.0, 1.0)) + self.streak.clamp(0.0, 1.0) * (bristle - 0.5);
+        reach * load.clamp(0.0, 1.0) - asked.max(DRY_FLOOR)
+    }
+
+    /// How much of a full touch a point takes, 0..=1, for paint that can be
+    /// laid in part ([`crate::paint::stroke`]). More than nothing where the
+    /// point is caught at all, and more the further the surface stands into
+    /// the brush: a drybrush is heaviest on the sharpest edge and fades off
+    /// down its sides.
     ///
     /// `raised` is how far the surface stands up there, 0 on a flat to 1 on
     /// a full edge. `facing` is 1 where the surface faces into the stroke,
@@ -282,24 +285,6 @@ impl Drybrush {
     /// more facing, more load and more catch never lose a point that less
     /// had. `a_drybrush_never_loses_a_point_by_being_given_more` holds it,
     /// and the stroke's consistency depends on it.
-    pub fn catches(&self, raised: f32, facing: f32, bristle: f32, load: f32) -> bool {
-        self.margin(raised, facing, bristle, load) > 0.0
-    }
-
-    /// By how much a point is caught: what reaches it, less what the brush
-    /// asks for before it leaves anything.
-    fn margin(&self, raised: f32, facing: f32, bristle: f32, load: f32) -> f32 {
-        let reach = raised * (LEE_SHARE + (1.0 - LEE_SHARE) * facing.clamp(0.0, 1.0));
-        let asked =
-            (1.0 - self.catch.clamp(0.0, 1.0)) + self.streak.clamp(0.0, 1.0) * (bristle - 0.5);
-        reach * load.clamp(0.0, 1.0) - asked.max(DRY_FLOOR)
-    }
-
-    /// How much of a full touch a point takes, 0..=1, for paint that can be
-    /// laid in part ([`crate::paint::stroke`]). More than nothing exactly
-    /// where [`Drybrush::catches`], and more the further the surface stands
-    /// into the brush: a drybrush is heaviest on the sharpest edge and
-    /// fades off down its sides.
     #[debug_ensures((0.0..=1.0).contains(&ret), "a share of a full touch")]
     pub fn amount(&self, raised: f32, facing: f32, bristle: f32, load: f32) -> f32 {
         (self.margin(raised, facing, bristle, load) / DRY_RAMP).clamp(0.0, 1.0)
@@ -307,19 +292,14 @@ impl Drybrush {
 }
 
 impl Sponge {
-    /// Whether a point is caught. `raised` is how far the surface stands
-    /// up into the sponge there ([`raised`], 0 to 1 on a full edge),
-    /// `under` how far out of its reach it lies ([`shut`], 0 where the
-    /// sponge's ball touches to 1 deep under it), and `facing` how squarely
-    /// it faces the light (the dot of its normal with the light). `speck` is
-    /// uniform in 0..1 over the surface, so on a flat facing the light the
-    /// share caught is the density.
-    pub fn catches(&self, raised: f32, under: f32, facing: f32, speck: f32) -> bool {
-        speck < self.share(raised, under, facing)
-    }
-
-    /// The share of the surface a sponge covers at a point. See
-    /// [`Sponge::catches`] for what it is given.
+    /// The share of the surface a sponge covers at a point: the specks
+    /// below it are caught. `raised` is how far the surface stands up into
+    /// the sponge there ([`raised`], 0 to 1 on a full edge), `under` how far
+    /// out of its reach it lies ([`shut`], 0 where the sponge's ball touches
+    /// to 1 deep under it), and `facing` how squarely it faces the light
+    /// (the dot of its normal with the light). A speck is uniform in 0..1
+    /// over the surface, so on a flat facing the light the share caught is
+    /// the density.
     #[debug_ensures(ret >= 0.0)]
     pub fn share(&self, raised: f32, under: f32, facing: f32) -> f32 {
         let density = self.density.clamp(0.0, 1.0);
@@ -333,8 +313,8 @@ impl Sponge {
 
     /// How much of a full touch a point takes, 0..=1, for paint that can be
     /// laid in part ([`crate::paint::stroke`]). A speck has a soft rim and
-    /// not a staircase: full inside it, nothing outside, and half about
-    /// where [`Sponge::catches`] draws the line. The rim is laid so that a
+    /// not a staircase: full inside it, nothing outside, and part of a
+    /// touch about where [`Sponge::share`] draws the line. The rim is laid so that a
     /// share of everything is still everything and a share of nothing is
     /// still nothing.
     #[debug_ensures((0.0..=1.0).contains(&ret), "a share of a full touch")]
@@ -1307,7 +1287,10 @@ mod tests {
                         for facing in steps {
                             for load in steps {
                                 let dry = Drybrush { catch, streak, bristle_mm: 0.4 };
-                                if !dry.catches(raised, facing, bristle, load) {
+                                let caught = |dry: Drybrush, raised, facing, load| {
+                                    dry.amount(raised, facing, bristle, load) > 0.0
+                                };
+                                if !caught(dry, raised, facing, load) {
                                     continue;
                                 }
                                 let label = format!(
@@ -1315,14 +1298,11 @@ mod tests {
                                      raised {raised} facing {facing} load {load}"
                                 );
                                 assert!(raised > 0.0, "a flat was caught: {label}");
-                                assert!(dry.catches(1.0, facing, bristle, load), "raised: {label}");
-                                assert!(dry.catches(raised, 1.0, bristle, load), "facing: {label}");
-                                assert!(dry.catches(raised, facing, bristle, 1.0), "load: {label}");
+                                assert!(caught(dry, 1.0, facing, load), "raised: {label}");
+                                assert!(caught(dry, raised, 1.0, load), "facing: {label}");
+                                assert!(caught(dry, raised, facing, 1.0), "load: {label}");
                                 let more = Drybrush { catch: 1.0, ..dry };
-                                assert!(
-                                    more.catches(raised, facing, bristle, load),
-                                    "catch: {label}"
-                                );
+                                assert!(caught(more, raised, facing, load), "catch: {label}");
                             }
                         }
                     }
@@ -1562,7 +1542,7 @@ mod timing {
                         // coat, so the paint laid is what is counted.
                         sponge.amount(0.0, 0.0, 1.0, speck)
                     } else {
-                        f32::from(u8::from(sponge.catches(0.0, 0.0, 1.0, speck)))
+                        f32::from(u8::from(speck < sponge.share(0.0, 0.0, 1.0)))
                     };
                 }
                 let share = caught / samples as f32;

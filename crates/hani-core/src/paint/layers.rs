@@ -342,12 +342,6 @@ impl LayerMeta {
         }
     }
 
-    /// The finish its paint gives the surface where it is on top, being
-    /// metal: chrome or a metallic paint's.
-    pub fn metal_finish(&self) -> crate::paint::Finish {
-        if self.chrome { crate::paint::Finish::Chrome } else { crate::paint::Finish::Metallic }
-    }
-
     /// Whether a layer lying like this over nothing is its paint as it is.
     fn is_plain(&self) -> bool {
         self.blend == Blend::Normal && self.opacity >= 1.0 && self.visible && !self.metal
@@ -509,11 +503,6 @@ impl Layers {
     /// The active layer's id.
     pub fn active_id(&self) -> LayerId {
         self.metas.get(self.active).map_or(0, |meta| meta.id)
-    }
-
-    /// Whether the active layer takes paint.
-    pub fn active_is_locked(&self) -> bool {
-        self.metas.get(self.active).is_some_and(|meta| meta.locked)
     }
 
     /// Whether the stack is one plain layer, whose paint is the composite.

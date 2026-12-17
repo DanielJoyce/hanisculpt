@@ -20,8 +20,8 @@ use hani_core::paint::stroke::{Lay, Lays, PaintStroke, Pigment};
 use hani_core::{
     BRICK_DIM, BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, ClipCounts,
     ClipPlane, Cutter, Document, Entry, FalloffCurve, Frame, History, INSIDE, MaskField,
-    MeshScratch, NARROW_BAND, OUTSIDE, Pattern, PatternKind, Projection, Side, Stamp, Stroke,
-    Sweep, Symmetry, UndoOutcome, Volume,
+    MeshScratch, MoveStroke, NARROW_BAND, OUTSIDE, Pattern, PatternKind, Projection, Side, Stamp,
+    Stroke, Sweep, Symmetry, UndoOutcome, Volume,
 };
 
 /// Total frame budget at 60 fps.
@@ -291,21 +291,28 @@ fn paint_the_body(volume: &mut Volume, centre: Vec3, radius: f32) {
 
 /// One stamp of `brush`, whichever entry point its kind takes.
 ///
-/// Paint has no field path -- `Brush::apply` with it is inert, see the
-/// variant -- so the per-brush tables would print a zero for it and gate
-/// nothing. It is timed as one stamp of a fresh colour stroke, a loaded
-/// brush at full opacity, which is what the paint brush lays.
+/// Paint and Move have no stamp of `Brush::apply`, which is inert for both,
+/// so the per-brush tables would print a zero for them and gate nothing.
+/// Paint is timed as one stamp of a fresh colour stroke, a loaded brush at
+/// full opacity, which is what the paint brush lays; Move as a whole gesture
+/// of one pointer event, pressed at the stamp and dragged along its tangent,
+/// as `Brush::apply` did for it until issue 435.
 fn stamp_once(
     brush: &Brush,
     volume: &mut Volume,
     stamp: &Stamp,
     scratch: &mut BrushScratch,
     paint: &mut PaintStroke,
+    drag: &mut MoveStroke,
 ) {
     if brush.kind == BrushKind::Paint {
         let lay = Lay::loaded(Pigment { lays: Lays::Colour([200, 40, 30]), ..Pigment::default() });
         paint.begin();
         paint.stamp(volume, brush, stamp, &lay);
+    } else if brush.kind == BrushKind::Move {
+        drag.begin(volume, brush, stamp.centre, Symmetry::OFF, Vec3::ZERO);
+        drag.drag_to(volume, stamp.centre + stamp.tangent, stamp.pressure);
+        drag.end();
     } else {
         brush.apply(volume, stamp, scratch);
     }
@@ -389,6 +396,7 @@ fn main() {
 
     let mut brush_scratch = BrushScratch::new();
     let mut paint_stroke = PaintStroke::new();
+    let mut move_stroke = MoveStroke::new();
     let mut meshes: Vec<BrickMesh> = Vec::new();
     let mut history = History::default();
     let mut centres: Vec<Vec3> = Vec::new();
@@ -589,6 +597,7 @@ fn main() {
                 )),
                 &mut brush_scratch,
                 &mut paint_stroke,
+                &mut move_stroke,
             );
             samples.0.push(started.elapsed());
             volume.take_dirty(&mut dirty);
@@ -666,6 +675,7 @@ fn main() {
                     )),
                     &mut brush_scratch,
                     &mut paint_stroke,
+                    &mut move_stroke,
                 );
                 samples.0.push(started.elapsed());
                 fresh.take_dirty(&mut dirty);

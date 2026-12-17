@@ -49,7 +49,7 @@
 //! bytes does. [`laid`] is the whole of that arithmetic, and the shader's
 //! compositing of paint over clay is its twin.
 
-use contracts::{debug_ensures, debug_requires, test_ensures};
+use contracts::{debug_requires, test_ensures};
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
 
@@ -58,16 +58,11 @@ use crate::brush::{Brush, Flip, Stamp, Symmetry};
 use crate::mask::free;
 use crate::paint::field::{PaintVisit, Rgba, bricks_between};
 
-use crate::paint::occlusion::crease_of;
 use crate::paint::touch::{Drybrush, Frame, Sponge, TouchScratch, ball_for, raised, shut};
 use crate::paint::{Finish, linear, srgb};
 use crate::pattern::Prepared;
 use crate::surface;
 use crate::volume::Volume;
-
-/// How much of a wash stays on a flat, against a full crease. The rest runs
-/// off: all of it from a full edge.
-pub const WASH_FLAT: f32 = 0.3;
 
 /// How the pigment combines with what is under it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -114,9 +109,6 @@ pub enum Catch {
     /// All of it.
     #[default]
     All,
-    /// The recesses: a wash. Full in a crease, [`WASH_FLAT`] on a flat,
-    /// nothing on an edge.
-    Recesses,
     /// What stands up into a nearly dry brush.
     Raised(Drybrush),
     /// The specks of a sponge.
@@ -294,16 +286,6 @@ impl Ready {
             }
         }
     }
-}
-
-/// How much of a wash a point takes. `relief` is how far the surface
-/// stands up there: 1 on a full edge, 0 on a flat, -1 in a full crease.
-#[debug_ensures((0.0..=1.0).contains(&ret), "a share of the wash")]
-#[debug_requires(!relief.is_nan(), "a relief is a number")]
-pub fn pooled(relief: f32) -> f32 {
-    let recess = (-relief).clamp(0.0, 1.0);
-    let ridge = relief.clamp(0.0, 1.0);
-    (WASH_FLAT + (1.0 - WASH_FLAT) * recess - ridge).clamp(0.0, 1.0)
 }
 
 /// A stroke in progress: the coverage it has given so far, and the scratch
@@ -527,7 +509,6 @@ impl PaintStroke {
         }
         let ball = match lay.catch {
             Catch::All => return true,
-            Catch::Recesses => volume.pooling_reach(),
             Catch::Raised(_) | Catch::Specks(_) => ball_for(volume.voxel_size(), radius),
         };
         let here = End::of(stamp);
@@ -642,16 +623,13 @@ impl PaintStroke {
 
         // What the surface is like under the stamp, for a brush that asks:
         // the rolling ball (`paint/ball.rs`), as large as the brush's share
-        // for a drybrush or a sponge and the body's pooling reach for a
-        // wash. The surface point a voxel answers for is up to a band away,
-        // and a ball small enough to read the field itself reaches two
-        // further.
+        // for a drybrush or a sponge. The surface point a voxel answers for
+        // is up to a band away, and a ball small enough to read the field
+        // itself reaches two further.
         let ball = match lay.catch {
             Catch::All => None,
-            Catch::Recesses => Some(volume.pooling_reach()),
             Catch::Raised(_) | Catch::Specks(_) => Some(ball_for(volume.voxel_size(), radius)),
         };
-        let pooling = volume.pooling();
         let relief = ball.map(|ball| {
             let reach = IVec3::splat(NARROW_BAND.ceil() as i32 + 3);
             volume.snapshot(lo - reach, hi + reach, &mut scratch.region);
@@ -726,9 +704,6 @@ impl PaintStroke {
                     let in_source = flip.source_of(world);
                     thinned *= match lay.catch {
                         Catch::All => 1.0,
-                        // As the wash's own layer pools it: an edge is a
-                        // relief of 1 and a crease of -1.
-                        Catch::Recesses => pooled(-crease_of(rolled, pooling)),
                         Catch::Raised(dry) => {
                             let facing = 0.5 - 0.5 * normal.dot(travel);
                             let bristle = frame.bristle(in_source, dry, lay.seed);
@@ -853,24 +828,6 @@ mod tests {
         let reach = Vec3::splat(HALF + NARROW_BAND * VOXEL * 2.0);
         volume.edit_box(-reach, reach, move |position, _| {
             (cube_distance(position) / VOXEL).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
-        });
-        volume
-    }
-
-    /// How deep the slot is and how far it is from its middle to a wall.
-    const SLOT_DEPTH: f32 = 4.0;
-    const SLOT_HALF: f32 = 3.0;
-
-    /// The cube with a square slot cut along y across its top face: two
-    /// creases along the foot of the slot's walls, two edges along their
-    /// tops, and flats between.
-    fn slotted() -> Volume {
-        let mut volume = Volume::new(VOXEL);
-        let reach = Vec3::splat(HALF + NARROW_BAND * VOXEL * 2.0);
-        volume.edit_box(-reach, reach, move |position, _| {
-            let slot = (position.x.abs() - SLOT_HALF).max(HALF - SLOT_DEPTH - position.z);
-            let distance = cube_distance(position).max(-slot);
-            (distance / VOXEL).clamp(crate::brick::INSIDE, crate::brick::OUTSIDE)
         });
         volume
     }
@@ -1331,94 +1288,6 @@ mod tests {
         let fresh = cube();
         for (voxel, _, _) in near(&plain, ON_FLAT, 6.0) {
             assert_eq!(plain.sample_voxel(voxel).to_bits(), fresh.sample_voxel(voxel).to_bits());
-        }
-    }
-
-    /// A wash runs into the recesses: all of it into a crease, some of it
-    /// on a flat, none of it on an edge.
-    #[test]
-    fn a_wash_pools_in_the_creases_and_runs_off_the_edges() {
-        assert_eq!(pooled(-1.0), 1.0);
-        assert_eq!(pooled(0.0), WASH_FLAT);
-        assert_eq!(pooled(1.0), 0.0);
-        assert!(pooled(-0.5) > pooled(0.0) && pooled(0.3) < pooled(0.0));
-
-        // Over the slot: wide and flat-topped, so that what differs from
-        // place to place is the wash and not the brush's own edge.
-        let wide = Brush { falloff: FalloffCurve::Wide, ..brush(9.0) };
-        let centre = Vec3::new(0.0, 0.0, HALF - SLOT_DEPTH * 0.5);
-        let stamp = on(centre, Vec3::Z);
-        let wash = Pigment { lays: Lays::Colour([40, 30, 20]), opacity: 1.0, mode: Mode::Paint };
-        let mut washed = slotted();
-        dab(&mut washed, &wide, &stamp, &lay(wash, Catch::Recesses));
-        let mut loaded = slotted();
-        dab(&mut loaded, &wide, &stamp, &Lay::loaded(wash));
-
-        // The share of a loaded brush's paint that the wash left, by where
-        // on the slot a voxel is. Near the middle of the stamp only, in y.
-        let foot =
-            |at: Vec3| Vec3::new(at.x.abs() - SLOT_HALF, 0.0, at.z - (HALF - SLOT_DEPTH)).length();
-        let lip = |at: Vec3| Vec3::new(at.x.abs() - SLOT_HALF, 0.0, at.z - HALF).length();
-        let share = |inside: &dyn Fn(Vec3) -> bool| {
-            let (mut wash_sum, mut full_sum, mut count) = (0.0, 0.0, 0);
-            for ((_, at, with), (_, _, without)) in
-                near(&washed, centre, 8.0).into_iter().zip(near(&loaded, centre, 8.0))
-            {
-                assert!(with[3] <= without[3], "a wash laid more than a loaded brush at {at}");
-                if at.y.abs() < 5.0 && inside(at) {
-                    wash_sum += f32::from(with[3]);
-                    full_sum += f32::from(without[3]);
-                    count += 1;
-                }
-            }
-            assert!(count > 30 && full_sum > 0.0, "only {count} voxels to judge by");
-            wash_sum / full_sum
-        };
-        let crease = share(&|at| foot(at) < VOXEL);
-        let floor = share(&|at| at.x.abs() < 1.0 && at.z < HALF - 2.0);
-        let edge = share(&|at| lip(at) < VOXEL);
-        assert!(crease > 0.8, "a crease kept {crease} of the wash");
-        assert!((floor - WASH_FLAT).abs() < 0.05, "a flat kept {floor} of the wash");
-        assert!(edge < 0.1, "an edge kept {edge} of the wash");
-
-        // Through the band, a voxel takes what the surface under it takes
-        // and not what the field happens to be like where it is: over the
-        // middle of the slot's floor, every voxel above and below the one
-        // on the surface holds what that one holds. (A wash alone would not
-        // show this on a flat. The slot's walls are near enough to curve
-        // the field above the floor, and not the floor.)
-        let floor_z = ((HALF - SLOT_DEPTH) / VOXEL) as i32;
-        let mut columns = 0;
-        for x in -2..=2 {
-            for y in -6..=6 {
-                let on_it = washed.paint().at(IVec3::new(x, y, floor_z));
-                assert_ne!(on_it, BARE);
-                for dz in [-2, -1, 1, 2] {
-                    let off_it = washed.paint().at(IVec3::new(x, y, floor_z + dz));
-                    assert!(
-                        (i32::from(off_it[3]) - i32::from(on_it[3])).abs() <= 3,
-                        "{dz} off the floor at {x} {y}: {off_it:?} against {on_it:?}"
-                    );
-                }
-                columns += 1;
-            }
-        }
-        assert!(columns > 50);
-
-        // How much a crease pools is the body's to say: with no pooling
-        // there is no crease anywhere, and the wash lies as it does on a
-        // flat.
-        let mut level = slotted();
-        level.set_pooling(0.0);
-        dab(&mut level, &wide, &stamp, &lay(wash, Catch::Recesses));
-        for ((_, at, with), (_, _, without)) in
-            near(&level, centre, 8.0).into_iter().zip(near(&loaded, centre, 8.0))
-        {
-            let kept = f32::from(with[3]) / f32::from(without[3].max(1));
-            assert!(
-                without[3] < 40 || (kept - WASH_FLAT).abs() < 0.03,
-                "with no pooling the wash kept {kept} at {at}"
-            );
         }
     }
 
@@ -1999,7 +1868,6 @@ mod timing {
                 started.elapsed().as_secs_f64() * 1000.0 / f64::from(rounds)
             };
             let loaded = time_of(&mut volume, pigment, Catch::All);
-            let wash = time_of(&mut volume, pigment, Catch::Recesses);
             let dry = time_of(&mut volume, pigment, Catch::Raised(Drybrush::default()));
             let sponge = time_of(&mut volume, pigment, Catch::Specks(Sponge::default()));
             // A varnish's finish over the colour the rounds above left.
@@ -2023,7 +1891,7 @@ mod timing {
             let masked = time_of(&mut volume, pigment, Catch::All);
             eprintln!(
                 "{:.0} voxels of radius at {voxel} mm: loaded {loaded:.2} ms, along a stroke \
-                 {along:.2}, wash {wash:.2}, drybrush {dry:.2}, sponge {sponge:.2}, \
+                 {along:.2}, drybrush {dry:.2}, sponge {sponge:.2}, \
                  varnish {varnish:.2}, loaded over a partial mask {masked:.2}",
                 radius / voxel
             );
