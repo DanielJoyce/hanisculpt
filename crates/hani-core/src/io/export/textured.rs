@@ -8,8 +8,8 @@
 //! handing a textured model to another program, and for that reason the
 //! one most of them read.
 //!
-//! This is a file of its own and not more of [`super::obj`], which is
-//! upstream's and is left as it is. The two agree on everything they share:
+//! This is a file of its own beside [`super::obj`], the plain OBJ. The two
+//! agree on everything they share:
 //! millimetres, Z up, indices from one and from the top of the file.
 //!
 //! The picture itself is not written here. A PNG is a file format with a

@@ -96,7 +96,7 @@
 //! Voxels along one normal of a smooth surface move by the same amount, as
 //! an inflate moves them, and the band stays a distance field there. Not
 //! where the surface has a sharp edge or a corner under the stroke: see
-//! what is not done in `docs/STUDIO-PLAN.md` 19.9.
+//! what is not done in the Smooth row of `docs/STUDIO-PLAN.md`.
 //!
 //! The move is at most what a stamp may move the surface
 //! ([`super::MAX_STAMP_VOXELS`], less for a small brush), weighted by the

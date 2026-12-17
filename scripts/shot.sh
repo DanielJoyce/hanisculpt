@@ -7,8 +7,8 @@
 # that is usually the terminal that launched the build -- which is how a
 # screenshot of the terminal ends up standing in for a screenshot of the
 # application. So activate the window first, through KWin's scripting
-# interface, since there is no Wayland input injection here to click on it
-# with.
+# interface, which needs no input device. (`scripts/drive.py` moves the
+# pointer and presses keys, through `/dev/uinput`.)
 #
 # Usage: scripts/shot.sh [output.png]
 set -euo pipefail

@@ -841,7 +841,7 @@ mod export_tests {
     use super::*;
 
     /// `update` returns a `Task` now. Tests do not run the iced runtime, so
-    /// there is nothing to hand it to and dropping it is correct — but it must
+    /// there is nothing to hand it to and dropping it is correct, but it must
     /// be dropped deliberately rather than by `#[allow]`, or a test that should
     /// have driven a dialog would pass silently.
     fn update(app: &mut Hani, message: Message) {
@@ -1276,8 +1276,7 @@ mod export_tests {
 
     /// The user's own filament slots reach the exported package.
     ///
-    /// **This is the whole of what increment 1 is for.** The `paint_color`
-    /// writer and its `Filaments` shipped complete and unreferenced: nothing
+    /// The `paint_color` writer and its `Filaments` shipped complete and unreferenced: nothing
     /// outside `export/threemf.rs` mentioned either, so every 3MF a user ever
     /// received declared the four built-in colours regardless of what was in
     /// their machine. The assertion is a substring rather than a parsed zip

@@ -164,9 +164,9 @@ A `log::Log` that prints level, target and message, filtered by a level in
 
 ### 9. Not recommended now
 
-- **`serde_json`** (-3): read for the slicer's presets, the paints, the
-  printer's answer and the account. A JSON reader of our own is a parser to get
-  right for three crates.
+- **`serde_json`** (-3): read for the slicer's presets, the paints and the
+  printer's answer (and the TinkerAtlas account, until it went with proposal
+  4). A JSON reader of our own is a parser to get right for three crates.
 - **Help's Markdown** (-4, -5 in a browser): `pulldown-cmark` and a little.
   A renderer of the subset the pages use is a couple of hundred lines; the
   pages would then be held to that subset.

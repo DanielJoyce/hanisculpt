@@ -2,7 +2,7 @@
 
 //! Vector displacement: a map of displacements set down as a shape.
 //!
-//! `docs/STUDIO-PLAN.md` section 18, stage C10. A stamp image
+//! A stamp image
 //! ([`crate::brush::alpha`]) is a height at each point of a square: the
 //! surface there goes straight out by so much. A VECTOR displacement map
 //! holds three numbers at each point, and the surface there goes out,

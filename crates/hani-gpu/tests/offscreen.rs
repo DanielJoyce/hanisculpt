@@ -969,7 +969,7 @@ fn every_pattern_leaves_a_visible_and_distinct_mark() {
 
 /// The overlay pipeline: does it draw, and does it respect depth?
 ///
-/// Depth and blending are the whole difficulty of the overlay — the geometry is
+/// Depth and blending are the whole difficulty of the overlay: the geometry is
 /// circles and quads. Three things have to hold, and all three are invisible to
 /// any test that only checks "some pixels changed":
 ///
@@ -1051,7 +1051,7 @@ fn overlay_geometry_draws_in_front_and_is_hidden_behind() {
     // --- translucent: must tint, not erase -------------------------------
     // In front of the model, and barely opaque. Note a plane at the model's
     // CENTRE would be correctly hidden by the model's front half, which is the
-    // depth test doing its job, not a bug — so translucency has to be measured
+    // depth test doing its job, not a bug, so translucency has to be measured
     // where the surface is genuinely in front.
     let veil = quad(toward_eye * (MODEL_RADIUS + 10.0), MODEL_RADIUS, [0.2, 0.5, 1.0, 0.25]);
     renderer.write_overlay(&harness.device, &harness.queue, &veil, view_projection(distance));
@@ -1768,7 +1768,7 @@ fn flipping_the_polarity_changes_the_picture_and_dirties_no_brick() {
 
 /// **Two bodies that disagree about polarity are each drawn with their own.**
 ///
-/// Increment 24's review finding, in the only place a pixel exists. The mask is
+/// What the review of Mask All found, in the only place a pixel exists. The mask is
 /// per BODY and `Uniforms::mask_inverted` is one word for the whole draw, so
 /// when the application published only the ACTIVE body's, every other body was
 /// drawn through it. The harmless direction of that is an unmasked body coming
