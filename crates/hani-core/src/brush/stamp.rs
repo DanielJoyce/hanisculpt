@@ -3,7 +3,7 @@
 //! Pressing a stamp into the surface: one image, placed with one drag.
 //!
 //! A stroke lays hundreds of stamps and each moves the surface by no more
-//! than a voxel ([`super::engine`], rule 3), because they overlap and what
+//! than a voxel ([`super::MAX_STAMP_VOXELS`]), because they overlap and what
 //! each one does compounds. A rivet is not a stroke. It is one image, as
 //! tall as it is, put down once: press where it goes, drag to size it and
 //! turn it, let go.
@@ -1086,8 +1086,9 @@ mod tests {
     use crate::brush::MirrorAxis;
     use crate::brush::alpha::BuiltIn;
     use crate::mask::PROTECTED;
-    use crate::testing::assert_same_field;
+    use crate::testing::{assert_marked_where_drawn_differently, assert_same_field, meshes};
     use proptest::prelude::*;
+    use std::collections::BTreeSet;
 
     const VOXEL: f32 = 0.5;
     const HALF: f32 = 12.0;
@@ -1756,11 +1757,38 @@ mod tests {
         Cancel,
     }
 
+    /// The bricks a gesture may mark for the remesh as it stands: those of
+    /// each copy's box and of the voxel round it, which is as far as a
+    /// brick's mesh reads. Asked of the volume's own rule, so that it is
+    /// written once.
+    fn within_reach(gesture: &StampGesture, into: &mut BTreeSet<BrickCoord>) {
+        let mut rule = Volume::new(1.0);
+        for twin in &gesture.twins[..gesture.count] {
+            rule.mark_dirty_voxel_range(twin.lo, twin.hi);
+        }
+        let mut marked = Vec::new();
+        rule.take_dirty(&mut marked);
+        into.extend(marked);
+    }
+
     /// The same things done twice from the same start, once passing over
     /// the bricks a press cannot change and once visiting every brick of
     /// its box, and compared after each: the same field to the bit and
-    /// stored the same way, the same bricks marked for the remesh, and at
-    /// the end the same undo entry. Returns how many bricks each visited.
+    /// stored the same way, and at the end the same undo entry. Returns
+    /// how many bricks each visited.
+    ///
+    /// Of the bricks marked for the remesh, after each and for each of the
+    /// two: every brick whose mesh is not what it was is marked, and no
+    /// brick is marked that is outside the gesture's boxes and the voxel
+    /// round them, as they were before the step and as they are after it.
+    /// That the two mark the same bricks is not a rule, though this
+    /// asserted it until issue 356: a writer marks by the part of its box
+    /// in each brick it changed, not by the voxels it changed, and the two
+    /// do not always write the same box. With no mirror the press that passes
+    /// over keeps a copy of what the stamp can reach alone, so a press
+    /// that leans out of that copy puts the surface back and copies again,
+    /// in a new box round the press as it is now, where the one that
+    /// visits still has its first box and writes it once.
     fn both_ways(
         make: &dyn Fn() -> Volume,
         alpha: &Alpha,
@@ -1775,7 +1803,15 @@ mod tests {
             volume.time_edits(true);
             gesture.begin();
         }
+        // What making the body marked is not the gesture's to answer for.
+        let mut made = Vec::new();
+        passing.take_dirty(&mut made);
+        visiting.take_dirty(&mut made);
+        let mut drawn = [meshes(&passing), meshes(&visiting)];
         for (index, step) in steps.iter().enumerate() {
+            let mut reach = [BTreeSet::new(), BTreeSet::new()];
+            within_reach(&one, &mut reach[0]);
+            within_reach(&other, &mut reach[1]);
             match step {
                 Do::Press(placement) => {
                     let centre = Vec3::ZERO;
@@ -1820,12 +1856,28 @@ mod tests {
                 &visiting,
                 &format!("{what}, after step {index}"),
             );
-            let (mut marked, mut marked_whole) = (Vec::new(), Vec::new());
-            passing.take_dirty(&mut marked);
-            visiting.take_dirty(&mut marked_whole);
-            marked.sort();
-            marked_whole.sort();
-            assert_eq!(marked, marked_whole, "{what}, step {index}: marked for the remesh");
+            within_reach(&one, &mut reach[0]);
+            within_reach(&other, &mut reach[1]);
+            let ways = [(&mut passing, "passing over"), (&mut visiting, "visiting")];
+            for (((volume, way), drawn), reach) in ways.into_iter().zip(&mut drawn).zip(&reach) {
+                let mut marked = Vec::new();
+                volume.take_dirty(&mut marked);
+                let now = meshes(volume);
+                assert_marked_where_drawn_differently(
+                    drawn,
+                    &now,
+                    &marked,
+                    &format!("{what}, step {index}, {way}"),
+                );
+                *drawn = now;
+                marked.retain(|coord| !reach.contains(coord));
+                marked.sort();
+                assert!(
+                    marked.is_empty(),
+                    "{what}, step {index}, {way}: marked for the remesh outside the gesture's \
+                     boxes: {marked:?}"
+                );
+            }
         }
         let visited =
             (passing.take_edit_cost().bricks_visited, visiting.take_edit_cost().bricks_visited);
@@ -2126,7 +2178,14 @@ mod tests {
         /// size, height, facing and turn and then pressed again somewhere
         /// else: passing over what it cannot change leaves the field
         /// visiting everything leaves, to the bit, and the same undo
-        /// entry.
+        /// entry. And after each press, either way, every brick that is
+        /// drawn differently is marked for the remesh and none is marked
+        /// outside the gesture's boxes ([`both_ways`]).
+        ///
+        /// Each case meshes both bodies after every step, which is about
+        /// half of what the test takes: a thousand cases with no mirror
+        /// took 206 s with the meshing and 111 s without (the harness's
+        /// own time in the dev profile, one run each on a laptop).
         #[test]
         fn passing_over_bricks_changes_nothing_of_a_press(
             body in 0_usize..3,

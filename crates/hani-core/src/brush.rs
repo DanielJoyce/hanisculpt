@@ -3260,7 +3260,7 @@ mod snapshot_tests {
 mod skipping_tests {
     use super::*;
     use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE, brick_index};
-    use crate::testing::assert_same_field;
+    use crate::testing::{assert_marked_where_drawn_differently, assert_same_field, meshes};
 
     /// Every FIELD brush, both ways round the stroke, which is the grid the
     /// claims in [`Brush::leaves_constant_alone`] are made over.
@@ -3530,11 +3530,16 @@ mod skipping_tests {
     #[test]
     fn a_stroke_of_big_overlapping_stamps_survives_the_settled_voxels() {
         let mut settled_some = 0;
+        let ball = || {
+            let mut volume = Volume::new(1.0);
+            volume.seed_sphere(Vec3::splat(80.0), 60.0);
+            volume
+        };
+        let drawn_before = meshes(&ball());
         for (kind, direction) in every_brush() {
             let brush = Brush { kind, radius: 22.0, strength: 0.8, ..Brush::default() };
             let run = |skipping| {
-                let mut volume = Volume::new(1.0);
-                volume.seed_sphere(Vec3::splat(80.0), 60.0);
+                let mut volume = ball();
                 volume.take_dirty(&mut Vec::new());
                 volume.begin_stroke();
                 let mut scratch = BrushScratch::new();
@@ -3570,6 +3575,19 @@ mod skipping_tests {
                 skipped_dirty, whole_dirty,
                 "{kind} {direction:?} left different bricks to remesh"
             );
+            // And what the marks are for: no brick is left with the mesh
+            // it had that the stroke changed (the mesh `mesh_brick` makes;
+            // the crease shading is not compared, issue 508).
+            for (volume, dirty, way) in
+                [(&skipped, &skipped_dirty, "skipping"), (&whole, &whole_dirty, "visiting")]
+            {
+                assert_marked_where_drawn_differently(
+                    &drawn_before,
+                    &meshes(volume),
+                    dirty,
+                    &format!("{kind} {direction:?} over a big stroke, {way}"),
+                );
+            }
             settled_some += usize::from(settled > 0);
         }
         assert!(settled_some >= 6, "only {settled_some} of the runs settled any voxel");
