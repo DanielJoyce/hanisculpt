@@ -36,10 +36,8 @@ use crate::volume::Volume;
 #[cfg(test)]
 mod fold_tests;
 
-/// The tag of the file's section that holds the boolean groups.
-pub const TAG: &[u8; 8] = b"HANBOOLS";
-
-/// The most a section can hold: a count and five bytes a row.
+/// The most the file's section of boolean groups
+/// ([`crate::project::Section::Combine`]) can hold: a count and five bytes a row.
 pub const MOST_SECTION_BYTES: u64 = 4 + 5 * crate::body::MAX_NODES as u64;
 
 /// The section for a document: for each row whose state is not the default,
@@ -72,33 +70,31 @@ pub(crate) fn encode(doc: &Document) -> Option<Vec<u8>> {
 }
 
 /// The section read back, for a table of `rows` rows: each row's place and
-/// state. Forgiving, as the other tagged sections are: a row out of range or
-/// a byte that names no operation is passed over, and a section cut short
-/// gives what it holds.
-pub(crate) fn decode(bytes: &[u8], rows: usize) -> Vec<(usize, BoolState)> {
-    let Some((count, mut rest)) = bytes.split_first_chunk::<4>() else {
-        return Vec::new();
-    };
+/// state, or `None` where the bytes are not a section this build writes:
+/// cut short, longer than their rows, a row past the table or named twice,
+/// a byte that names no operation or a blend past the most, or more rows
+/// than the table has.
+pub(crate) fn decode(bytes: &[u8], rows: usize) -> Option<Vec<(usize, BoolState)>> {
+    let (count, mut rest) = bytes.split_first_chunk::<4>()?;
     let count = u32::from_le_bytes(*count) as usize;
-    let mut out = Vec::new();
-    for _ in 0..count.min(crate::body::MAX_NODES) {
-        let Some((index, after)) = rest.split_first_chunk::<4>() else {
-            break;
-        };
-        let Some((flags, after)) = after.split_first() else {
-            break;
-        };
+    if count > crate::body::MAX_NODES.min(rows) || rest.len() != count * 5 {
+        return None;
+    }
+    let mut out: Vec<(usize, BoolState)> = Vec::with_capacity(count);
+    for _ in 0..count {
+        let (index, after) = rest.split_first_chunk::<4>()?;
+        let (flags, after) = after.split_first()?;
         rest = after;
         let index = u32::from_le_bytes(*index) as usize;
-        let Some(op) = BoolOp::from_code((flags >> 1) & 0b11) else {
-            continue;
-        };
-        if index < rows {
-            let blend = (flags >> 3).min(MOST_BLEND_HALVES);
-            out.push((index, BoolState { combines: flags & 1 == 1, op, blend }));
+        let op = BoolOp::from_code((flags >> 1) & 0b11)?;
+        let blend = flags >> 3;
+        if index >= rows || blend > MOST_BLEND_HALVES || out.iter().any(|(seen, _)| *seen == index)
+        {
+            return None;
         }
+        out.push((index, BoolState { combines: flags & 1 == 1, op, blend }));
     }
-    out
+    Some(out)
 }
 
 /// How a row joins the result of the rows above it, in a combining folder.
@@ -1144,7 +1140,8 @@ mod tests {
         let mut plain = Vec::new();
         crate::project::write(&mut plain, &doc, &crate::project::ProjectState::default())
             .expect("written");
-        assert!(!plain.windows(8).any(|window| window == TAG), "a section with nothing in it");
+        let tag = crate::project::Section::Combine.tag();
+        assert!(!plain.windows(8).any(|window| window == tag), "a section with nothing in it");
         let folder = combined(&mut doc, ids);
         doc.set_bool_state(ids[2], BoolState { combines: false, op: BoolOp::Keep, blend: 0 });
         let mut bytes = Vec::new();

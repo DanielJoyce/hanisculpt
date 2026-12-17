@@ -594,21 +594,17 @@ pub(crate) mod golden {
         vec![("export-cube.stl", stl), ("export-cube.obj", obj), ("export-cube.3mf", threemf)]
     }
 
-    /// Writes the three goldens. A one-off act rather than a check, and like
-    /// `regenerate_the_committed_fixtures` in `project.rs` it takes *two*
-    /// deliberate steps:
+    /// Writes the three goldens. A one-off act rather than a check, so it
+    /// takes *two* deliberate steps:
     ///
     /// ```text
     /// HANI_REGENERATE_EXPORT_GOLDENS=1 cargo test -p hani-core --lib -- --ignored regenerate_the_committed_export_goldens
     /// ```
     ///
-    /// The variable is deliberately **not** the `HANI_REGENERATE_FIXTURES`
-    /// that the container fixtures use, even though both live in the same
-    /// directory. `--ignored` is a sweep rather than a per-test opt-in, so one
-    /// shared variable would mean that anyone legitimately regenerating a
-    /// container fixture also silently rewrote all three export goldens from
-    /// the build in front of them --- which is precisely the tautology this
-    /// module exists to remove. Two variables, two decisions.
+    /// `--ignored` is a sweep rather than a per-test opt-in, so the variable
+    /// is what keeps a sweep of the instruments from rewriting the goldens
+    /// from the build in front of it, which is the tautology this module
+    /// exists to remove.
     #[test]
     #[ignore = "regenerates the committed export goldens; running it is a decision, not a check"]
     fn regenerate_the_committed_export_goldens() {

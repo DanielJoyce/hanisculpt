@@ -156,8 +156,6 @@ impl Hani {
             view: self.current_view(),
             // See `app/references.rs`.
             references: self.references.clone(),
-            // See `app/symmetry_frame.rs`.
-            radial: hani_core::Radial::default(),
         }
     }
 
@@ -175,7 +173,6 @@ impl Hani {
             camera_roll: self.camera.roll,
             brush_radius: self.brush.radius,
             brush_strength: self.brush.strength,
-            mirror: MirrorAxis::ALL.map(|axis| self.symmetry_settings().axis(axis)),
         }
     }
 
@@ -187,10 +184,9 @@ impl Hani {
     /// once. A saved 12 mm brush is fine; a saved 40 mm one from some future
     /// build must not put the slider somewhere it cannot be dragged back from.
     ///
-    /// The mirror planes are put back and then **swept**, for the same reason
-    /// choosing a body sweeps them: a file can name a mirror the body it was
-    /// saved with does not straddle -- it was saved from a build without the
-    /// refusal, or with a different body active -- and a restored mirror
+    /// The bodies' mirror planes, which the file keeps with each body, are
+    /// **swept**, for the same reason choosing a body sweeps them: a file can
+    /// name a mirror its active body does not straddle, and a restored mirror
     /// carves twins into empty space exactly as an enabled one does. The sweep
     /// costs one measurement of the field, at a file open or a key press,
     /// which is a user action; see
@@ -297,7 +293,7 @@ impl Hani {
             // the one the file asked for, and a user who had framed a detail
             // deliberately should be told why it moved.
             self.status = format!(
-                "{} — the saved view could not see the model, so it was re-framed",
+                "{}. The saved view could not see the model, so it was re-framed",
                 self.status
             );
         }
@@ -306,9 +302,8 @@ impl Hani {
         self.refresh_camera_lattice();
         self.brush.radius = view.brush_radius.clamp(MIN_RADIUS_MM, self.max_radius());
         self.brush.strength = view.brush_strength.clamp(MIN_STRENGTH, MAX_STRENGTH);
-        // The planes are each body's own and kept with it; a file from
-        // before kept them here, for every body. See `app/symmetry_frame.rs`.
-        self.adopt_session_mirrors(view.mirror);
+        // The planes are each body's own and kept with it. See
+        // `app/symmetry_frame.rs`.
         self.refuse_mirrors_the_body_does_not_straddle("turned off");
     }
 
@@ -326,7 +321,7 @@ impl Hani {
     /// reading a file can be older than the build that wrote it. Compose that
     /// with the autosave: a newer build writes a crash net in a field encoding
     /// the older one refuses, the user is told an autosave is waiting, File >
-    /// Recover fails with a version message, they shrug and start sculpting --
+    /// Recover fails with a version message, they shrug and start sculpting,
     /// and 120 seconds later the older build overwrites the only copy of their
     /// work with an empty sphere. Nothing in the write path notices that the
     /// file it is about to replace is one it could not read.
@@ -336,10 +331,9 @@ impl Hani {
     /// that may be a gigabyte. Any error moves it aside, not only a version
     /// one: a truncated or corrupt crash net is equally worth keeping, since
     /// it is the only copy of something and this application cannot say what a
-    /// later build or a hex editor will make of it.
-    ///
-    /// Named by the first free number rather than by a timestamp, so a test can
-    /// assert the name it lands on.
+    /// later build or a hex editor will make of it. What the outline does not
+    /// reach (the bricks, the sections) is refused by Recover's whole read,
+    /// which sets the net aside by [`Self::set_autosave_aside`] in its turn.
     pub(super) fn preserve_unreadable_autosave(&mut self) -> Option<std::path::PathBuf> {
         let path = self.autosave_file.clone()?;
         let file = std::fs::File::open(&path).ok()?;
@@ -348,7 +342,16 @@ impl Hani {
             return None;
         }
         drop(reader);
+        self.set_autosave_aside()
+    }
 
+    /// Rename the crash net to the first free `autosave-unreadable-N.hani`
+    /// beside it, where no autosave will write, and say where it went.
+    ///
+    /// Named by the first free number rather than by a timestamp, so a test can
+    /// assert the name it lands on.
+    fn set_autosave_aside(&self) -> Option<std::path::PathBuf> {
+        let path = self.autosave_file.clone()?;
         // A bounded search: a directory already holding this many refused crash
         // nets is a bigger problem than the naming, and spinning here would be
         // worse than giving up.
@@ -375,27 +378,49 @@ impl Hani {
     ///
     /// `open_project` would leave `project_path` pointing at the autosave file,
     /// and the next plain Save would then write the user's work back into the
-    /// crash net -- a file under `$XDG_STATE_HOME` that they never chose and
+    /// crash net: a file under `$XDG_STATE_HOME` that they never chose and
     /// that the next successful save deletes. So the recovered document is
     /// deliberately homeless and unsaved: Save behaves as Save As, which is
     /// what makes them name it somewhere real.
+    ///
+    /// A net this build refuses is set aside before anything else can happen,
+    /// as one whose outline is refused at start-up is: the next autosave
+    /// would otherwise write the document on screen over the only copy.
     pub(super) fn recover_autosave(&mut self) {
         let Some(path) = self.autosave_file.clone() else {
             return;
         };
-        self.open_project(&path);
-        if self.status.contains("could not") {
-            return;
+        match self.read_project(&path) {
+            Ok((doc, state)) => self.adopt_project(&path, doc, state),
+            Err(NotOpened::Unreadable) => {
+                if let Some(aside) = self.set_autosave_aside() {
+                    self.status =
+                        format!("{}; kept as {}", self.status, crate::files::shown_path(&aside));
+                }
+                return;
+            }
+            Err(NotOpened::Unopenable) => return,
         }
         self.project_path = None;
         self.unsaved = true;
-        // `open_project` records whatever it opened. The autosave is a crash
+        // `adopt_project` records whatever it opened. The autosave is a crash
         // net, not a document, and has no business in the recent list.
         self.recent.forget(&path);
-        self.status = "recovered the autosave — save it somewhere".to_string();
+        self.status = "recovered the autosave; save it somewhere".to_string();
     }
 
     pub(super) fn open_project(&mut self, path: &std::path::Path) {
+        if let Ok((doc, state)) = self.read_project(path) {
+            self.adopt_project(path, doc, state);
+        }
+    }
+
+    /// Read the project at `path`, and on a refusal say why on the status
+    /// line and leave the document as it was.
+    fn read_project(
+        &mut self,
+        path: &std::path::Path,
+    ) -> Result<(Document, hani_core::ProjectState), NotOpened> {
         // A file picked in a browser is held by name. See `files.rs`.
         let mut reader = match crate::files::open(path) {
             Ok(file) => file,
@@ -404,20 +429,30 @@ impl Hani {
                 // A file that has been moved or deleted since it was last used
                 // should stop being offered.
                 self.recent.forget(path);
-                return;
+                return Err(NotOpened::Unopenable);
             }
         };
-        let (doc, state) = match hani_core::project::read(&mut reader) {
-            Ok(loaded) => loaded,
-            Err(error) => {
-                // The message says what was expected as well as what was found,
-                // because "a file from a different build" and "a partial
-                // download" look identical without it.
-                self.status = format!("could not read {}: {error}", crate::files::shown_path(path));
-                return;
-            }
-        };
+        hani_core::project::read(&mut reader).map_err(|error| {
+            // The message says what was expected as well as what was found,
+            // because "a file from a different build" and "a partial
+            // download" look identical without it.
+            self.status = format!(
+                "could not read {}: {}",
+                crate::files::shown_path(path),
+                super::refused_project::words(&error)
+            );
+            NotOpened::Unreadable
+        })
+    }
 
+    /// Put a project that was read in place of the document, as the file
+    /// at `path`.
+    fn adopt_project(
+        &mut self,
+        path: &std::path::Path,
+        doc: Document,
+        state: hani_core::ProjectState,
+    ) {
         self.put_document(doc);
         // The mask card is keyed on `(body, mask revision)`, and a mask read
         // from a file has the revision the READER left on it -- which counts
@@ -433,9 +468,6 @@ impl Hani {
         // `select_body`.
         self.status = format!("opened {}", crate::files::shown_path(path));
         self.apply_view(&state.view);
-        // A file from before each body had its own radial copies. See
-        // `app/symmetry_frame.rs`.
-        self.adopt_session_radial(state.radial);
         // The pictures and the floor. See `app/references.rs`.
         self.adopt_references(state.references);
 
@@ -555,7 +587,11 @@ impl Hani {
         };
         let mut writer = std::io::BufWriter::new(file);
         if let Err(error) = hani_core::project::write(&mut writer, &self.doc, &state) {
-            self.status = format!("could not write {}: {error}", crate::files::shown_path(path));
+            self.status = format!(
+                "could not write {}: {}",
+                crate::files::shown_path(path),
+                super::refused_project::words(&error)
+            );
             std::fs::remove_file(&temporary).ok();
             return;
         }
@@ -616,8 +652,8 @@ impl Hani {
     /// The check of [`Self::verify_written`], on bytes from anywhere: in a
     /// browser they are checked in memory. See `app/shelf.rs`.
     pub(super) fn check_written(&self, reader: &mut impl std::io::Read) -> Result<(), String> {
-        let outline =
-            hani_core::project::read_outline(reader).map_err(|error| error.to_string())?;
+        let outline = hani_core::project::read_outline(reader)
+            .map_err(|error| super::refused_project::words(&error))?;
         if outline.nodes != self.doc.node_count() || outline.bodies != self.doc.body_count() {
             return Err(format!(
                 "the file came back with {} rows and {} bodies, and the document has {} and {}",
@@ -773,7 +809,7 @@ impl Hani {
                     bytes as f64 / (1024.0 * 1024.0),
                     started.elapsed().as_secs_f64() * 1000.0,
                     if unbound {
-                        " — no printer named: pick your machine in OrcaSlicer, then export again"
+                        ". No printer named: pick your machine in OrcaSlicer, then export again"
                     } else {
                         ""
                     }
@@ -803,7 +839,7 @@ impl Hani {
     /// is the slow half and it is the same work the Export buttons do.
     pub(super) fn hand_to_slicer(&mut self) {
         let Some(slicer) = crate::slicer::find() else {
-            self.status = "could not find OrcaSlicer — install it and try again".to_string();
+            self.status = "could not find OrcaSlicer: install it and try again".to_string();
             return;
         };
         let Some(staged) = self.places.state_file("handoff.3mf") else {
@@ -832,6 +868,15 @@ impl Hani {
             Err(why) => self.status = format!("could not open the slicer: {why}"),
         }
     }
+}
+
+/// Why a project was not put in place of the document. The words are on the
+/// status line by then; this is what a caller decides by.
+enum NotOpened {
+    /// The file could not be opened: gone, or not ours to read.
+    Unopenable,
+    /// It was opened and this build refused what it holds.
+    Unreadable,
 }
 
 #[cfg(test)]

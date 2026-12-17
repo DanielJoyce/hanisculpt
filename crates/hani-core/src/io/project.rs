@@ -23,56 +23,51 @@
 //! cap checked before anything is read, and never trusting a number from inside
 //! the file without bounding it first.
 //!
-//! # The exact layout, at container version 4
+//! # The exact layout, at container version 5
+//!
+//! Every number is little-endian. The same layout, record by record, is in
+//! `docs/guidelines/formats.md`.
 //!
 //! ```text
-//!  0..8    MAGIC  b"HANISC\x00\x01" (b"BROKKR\x00\x01" before the rename, still read)
-//!  8..10   container u16 LE = 4
-//! 10..12   field     u16 LE            a RANGE, see `OLDEST_FIELD_VERSION`
-//! 12..16   BRICK_DIM u32 LE            refused on mismatch
-//! 16..20   NARROW_BAND f32 LE          refused on mismatch
-//! 20..24   voxel_size f32 LE           DOCUMENT-wide: bodies share the lattice
-//! 24..63   View, 39 bytes
-//! --- versions 3 and 4 begin here; a version 1 or 2 file has the u64 brick count at 63
-//! 63..67   node_count   u32 LE   1 ..= MAX_NODES
-//! 67..71   active_index u32 LE   an index into the table; must name a body
-//! 71..     node_count records of EXACTLY NODE_RECORD_BYTES, in PREORDER
-//! --- then, IN TABLE ORDER, one brick stream per body record
-//!          brick_count u64 LE, then that many brick records
-//!          then, at field version 2 and later ONLY, that body's mask stream
-//!          mask_flags u8, mask_count u64 LE, then that many mask records
-//! --- then the optional tagged sections (paint, layers), each
-//!          behind a tag of its own, and only where the document has some
+//!  0..8    MAGIC        b"HANISC\x00\x01"
+//!  8..10   container    u16 = 5        exactly: lower is OlderFile, higher NewerFile
+//! 10..12   field        u16 = 2        exactly
+//! 12..16   BRICK_DIM    u32 = 32       refused on mismatch
+//! 16..20   NARROW_BAND  f32 = 3.0      refused on mismatch
+//! 20..24   voxel_size   f32            a normal float above 0; every body shares it
+//! 24..60   View, 36 bytes: camera target 3 x f32, then distance, yaw, pitch,
+//!          roll, brush radius and brush strength as f32
+//! 60..64   node_count   u32            1 ..= MAX_NODES
+//! 64..68   active_index u32            an index into the table; must name a body
+//! 68..     node_count records of NODE_RECORD_BYTES (40), in PREORDER:
+//!          id u32, flags u16, kind u8, depth u8, name [u8; 32]
+//! --- then, IN TABLE ORDER, for each body record and none for a folder:
+//!          brick_count u64, then that many brick records
+//!          mask_flags u8, mask_count u64, then that many mask records
+//! --- then the sections: tag [u8; 8], length u64, that many bytes, in the
+//!          order of the table in `project/sections.rs`, each at most once and
+//!          only where the document has some. The file ends after the last.
 //! ```
 //!
-//! Versions 2 and 3 had the timeline's key trailer between the last body and
-//! the tags: `key_count u32 LE`, then 43 bytes per key. Version 4 dropped it
-//! with the timeline; the reader still steps over it in an older file.
+//! A brick record is its coordinate (3 x i32) and a tag: 0 and one f32, or 1
+//! and `BRICK_VOXELS` f32. A mask record is its coordinate and a tag: 0 and one
+//! byte, or 1 and `BRICK_VOXELS` bytes.
 //!
-//! **Bytes 0..63 are byte for byte what version 2 wrote**, which is what lets
-//! every header offset the tests hardcode go on aiming at what it names. New
-//! header fields go after the view, never before the lattice constants.
+//! **Exactly one pair of versions is read: this one.** Nothing converts an
+//! older layout, and nothing steps over what an older build wrote (issue 436).
+//! A change to what is written bumps one of the two numbers.
 //!
-//! **The per-body brick streams are CONSECUTIVE, and the reader is
-//! `&mut impl Read` that never seeks.** There is no length prefix in front of a
-//! body's stream and there cannot be one: `read(&mut bytes.as_slice())`
-//! throughout the tests and `BufReader<File>` in the shell both depend on the
-//! reader being a forward stream. So appending a second stream per body -- a
-//! mask, a colour, anything per voxel -- is a [`FIELD_VERSION`] change and
-//! **never** a container change: the container says where the sections are, and
-//! the field version says what is in them. The mask is the first thing to take
-//! that route, and it took it exactly as written: no container bump, no flag
-//! bit, no reserved bytes spent.
+//! **The per-body streams are CONSECUTIVE, and the reader is `&mut impl Read`
+//! that never seeks.** There is no length prefix in front of a body's stream:
+//! `read(&mut bytes.as_slice())` throughout the tests and `BufReader<File>` in
+//! the shell both depend on the reader being a forward stream. So a new stream
+//! per body is a [`FIELD_VERSION`] change, and a new section after the bodies
+//! is a row of the sections table and a [`CONTAINER_VERSION`] change.
 //!
 //! # Why the node table precedes the geometry
 //!
-//! Version 2 appended a strict *suffix*, so reading a version 1 file was a
-//! matter of not looking for the trailer -- no conversion, no second code path.
-//! A node table cannot be a suffix, because the reader never seeks and the
-//! table is what says how many brick streams follow. So the table sits before
-//! the geometry, and a version 1 or 2 file gets **one synthesized default
-//! body**. That is still not a converter and still one geometry loop, but it is
-//! a different shape, and this is where it is written down.
+//! The reader never seeks, and the table is what says how many brick streams
+//! follow, so it comes before them.
 //!
 //! # The lattice constants are the whole risk
 //!
@@ -101,129 +96,30 @@ use crate::mask::{MaskBrick, MaskField};
 use crate::volume::Volume;
 
 mod pieces;
+mod sections;
 pub use pieces::Pieces;
+pub use sections::Section;
 
 /// Magic bytes. Long enough that a truncated or mistyped file is rejected
 /// immediately rather than part way through a brick.
 const MAGIC: &[u8; 8] = b"HANISC\x00\x01";
 
-/// The magic a file had before the name was HaniSculpt. Read, never written:
-/// a sculpt saved by HaniSculpt opens, and is saved back under [`MAGIC`].
-const LEGACY_MAGIC: &[u8; 8] = b"BROKKR\x00\x01";
+/// Version of the file's *layout*: the header, the node table, the order of
+/// the streams and the sections after them.
+///
+/// **Exactly this one is read.** A file with a lower number was made by an
+/// older build and is refused as one ([`ProjectError::OlderFile`]), and one
+/// with a higher number by a newer build ([`ProjectError::NewerFile`]). The
+/// maintainer, 2026-12-15: "we have no users, no customers" (issue 436), so
+/// nothing converts an older layout. 5 is the first whose sections are read
+/// and written by one table (`project/sections.rs`).
+const CONTAINER_VERSION: u16 = 5;
 
-/// Version of the file's *layout*: the header fields and the order of sections.
-///
-/// 2 added the timeline key trailer after the brick stream. 3 added the node
-/// table between the view and the geometry, and made the brick stream one
-/// stream per body. 4 took the key trailer back out, with the timeline, on
-/// 2026-11-27: the optional tagged sections now follow the last body's
-/// streams directly. None of the bumps orphaned the files already written:
-/// see [`OLDEST_CONTAINER_VERSION`].
-///
-/// **Folders do not bump this.** They widen the legal range of two bytes that
-/// version 3 already reserves in every node record, which is the whole reason
-/// those two bytes are reserved rather than absent.
-const CONTAINER_VERSION: u16 = 4;
-
-/// What marked a paint table after the last body's streams: what each
-/// filament slot of an older file's voxels meant as a paint.
-///
-/// Neither the slots nor the table are kept any more (issue 190). A file
-/// that has a table is read past it, and the table is dropped. Nothing
-/// writes one.
-const PAINT_TAG: &[u8; 8] = b"HANPAINT";
-
-/// The tag a paint table had before the name was HaniSculpt. Read past, as
-/// [`PAINT_TAG`] is.
-const LEGACY_PAINT_TAG: &[u8; 8] = b"BRKPAINT";
-
-/// The most bytes a paint table may claim to be: 63 paints of under a
-/// hundred bytes each, as they were written. The length in the file is
-/// checked against this before anything is read past, like every other
-/// count the reader meets.
-const MAX_PAINT_TABLE_BYTES: u32 = 16 * 1024;
-
-/// The oldest layout this build still reads.
-///
-/// Version 1 is version 2 without the key trailer, so reading one is a matter
-/// of not looking for the trailer; version 4 is version 3 without it, the
-/// same again. Version 2 is version 3 without the node
-/// table, so reading one is a matter of synthesizing a single default body --
-/// which is a different shape but still no conversion and still one geometry
-/// loop. This exists because the alternative was refusing every `.hani` file
-/// in existence to add a feature none of them use, which is not a trade a save
-/// format gets to make. **Only add a version here when the old layout is
-/// genuinely still readable**; the point of refusing an unknown one is that a
-/// plausible-looking sculpt made of misread numbers is worse than an error.
-const OLDEST_CONTAINER_VERSION: u16 = 1;
-
-/// Version of how a brick's field values are *encoded*. Kept separate from the
-/// container version, because the two change for different reasons: a new
-/// header field is not a new encoding, and a new encoding is not a new layout.
-/// SindriCAD's container learned this distinction the hard way.
-///
-/// 2 appended a per-body **mask stream** after that body's brick stream: a
-/// flags byte, a count, and a record per mask brick. Nothing about the field
-/// itself moved, which is exactly why it is on this axis and not the
-/// container's.
-///
-/// This is the NEWEST encoding this build understands, and what it *writes* is
-/// [`lowest_field_version`] rather than this. See [`OLDEST_FIELD_VERSION`] for
-/// why both halves of that are needed.
-const FIELD_VERSION: u16 = 3;
-
-/// The field encoding that carries a mask.
-///
-/// Named rather than written as a bare 2 at the four places that compare
-/// against it -- the writer, the reader, and one test at each end -- because
-/// the day a colour makes it 3 those four have to keep meaning *mask*.
-const FIELD_VERSION_WITH_MASK: u16 = 2;
-
-/// The field version that carried a painted filament slot per voxel.
-///
-/// A THIRD stream per body, after the mask's. The slots are not kept any
-/// more (issue 190): a file at this version is read with the stream stepped
-/// over ([`skip_colour`]), and nothing writes it, so [`FIELD_VERSION`] stays
-/// at this only for the reading.
-const FIELD_VERSION_WITH_COLOUR: u16 = 3;
-
-/// The oldest field encoding this build still reads.
-///
-/// A range rather than the exact equality this check used to be, and it is the
-/// load-bearing half of the version discipline on this axis. Per-voxel payload
-/// -- a colour, a mask -- rides the field version, so the day one of those
-/// ships this constant is what stops every file ever written from being refused
-/// by the build that adds it, with an error that reads backwards.
-///
-/// It buys one direction only: a NEW build reading an OLD file. The other
-/// direction is bought by [`lowest_field_version`], and both are needed. A
-/// writer that stamped the newest version on every save would make each of
-/// today's documents unreadable by every build that predates the next
-/// encoding, whether or not the document uses any of it.
-const OLDEST_FIELD_VERSION: u16 = 1;
-
-/// The lowest field encoding that can express everything in `doc`.
-///
-/// **Write the lowest version the document NEEDS, never the newest the build
-/// knows.** This is the half of the version discipline that
-/// [`OLDEST_FIELD_VERSION`] does not buy: the range lets a new build read an
-/// old file, and this lets an old build read a new one whenever the document
-/// uses nothing the old build is missing. Without it every save from the day
-/// masking shipped would stamp 2 and be refused by every build that predates
-/// it, whether or not one voxel of the document is masked.
-///
-/// The question it asks is [`crate::MaskField::is_free`], and both halves of
-/// that matter. A body with entries in its map needs version 2 to carry them.
-/// So does a body whose map is *empty* under inversion -- that is Mask All,
-/// where the whole model is protected and not one byte is stored -- and
-/// dropping the polarity would reopen the file with the protection gone.
-fn lowest_field_version(doc: &Document) -> u16 {
-    if doc.bodies().any(|(_, volume)| !volume.mask().is_free()) {
-        FIELD_VERSION_WITH_MASK
-    } else {
-        OLDEST_FIELD_VERSION
-    }
-}
+/// Version of how each body's streams are *encoded*: its bricks, then its
+/// mask. Kept apart from the container version because the two change for
+/// different reasons: a new header field is not a new encoding, and a new
+/// encoding is not a new layout. Exactly this one is read.
+const FIELD_VERSION: u16 = 2;
 
 /// Largest sculpt this will read, as a guard against a corrupt or hostile
 /// header asking for an allocation the machine cannot serve.
@@ -327,32 +223,6 @@ fn charge(total: &mut u64, bytes: u64, limit: u64) -> Result<()> {
     Ok(())
 }
 
-/// How far from the origin a brick coordinate may sit.
-///
-/// Derived rather than chosen: [`BrickCoord::origin`] multiplies the coordinate
-/// by [`BRICK_DIM`] and [`BrickCoord::max_voxel`] adds the last voxel, so this
-/// is the largest coordinate whose own voxel range still fits in an `i32`.
-/// Beyond it the multiply overflows, which is a panic in a debug build and a
-/// wrapped coordinate in a release one -- a brick that silently lands somewhere
-/// else in the model.
-///
-/// Nothing this build writes comes close: it is 67 million bricks, which at the
-/// shipped 0.25 mm voxel is over five hundred kilometres. It is a bound on what
-/// the lattice can represent, not a judgement about what a sculpt should
-/// contain, which is why it is derived from the arithmetic rather than picked.
-/// A corrupt file is what reaches it.
-const MAX_BRICK_COORD: i32 = (i32::MAX - (BRICK_DIM as i32 - 1)) / BRICK_DIM as i32;
-
-/// Most timeline keys a version 2 or 3 file may claim.
-///
-/// The keys are skipped, not kept: the timeline was taken out at version 4.
-/// The ceiling stays because a count read out of a file still decides how far
-/// the reader walks, and a corrupt one should be refused rather than walked.
-const MAX_KEYS: u32 = 1024;
-
-/// The last container version that carries the key trailer.
-const LAST_VERSION_WITH_KEYS: u16 = 3;
-
 /// Bytes in one node record, and it is FIXED at forty.
 ///
 /// Load-bearing rather than tidy. The tests find the start of the brick stream
@@ -391,11 +261,8 @@ const FLAG_COLLAPSED: u16 = 1 << 1;
 
 /// The fourteen flag bits that must be zero.
 ///
-/// Refused rather than ignored, which reserves them at no cost on disk: a build
-/// that later *sets* one of these makes its files unreadable by every shipped
-/// version 3 build, so the refusal is what stops a later change from
-/// spending a bit here by accident. Mask presence, when it arrives, is implied
-/// by a non-empty mask stream and spends none of them.
+/// Refused rather than ignored, which reserves them at no cost on disk: one
+/// comes into use only with a bump of [`CONTAINER_VERSION`].
 const RESERVED_FLAGS: u16 = !(FLAG_VISIBLE | FLAG_COLLAPSED);
 
 /// The record's own arithmetic, checked at build time rather than trusted: four
@@ -453,28 +320,10 @@ const TAG_MASK_UNIFORM: u8 = 0;
 /// Tag for a mask brick stored as a full byte array.
 const TAG_MASK_DENSE: u8 = 1;
 
-/// Bytes a dense colour brick occupied in the file: one slot index per
-/// voxel. Read past, never written.
-const COLOUR_BRICK_BYTES: usize = BRICK_VOXELS;
-
-/// Tag for a colour brick stored as a single slot.
-const TAG_COLOUR_UNIFORM: u8 = 0;
-/// Tag for a colour brick stored as a full slot array.
-const TAG_COLOUR_DENSE: u8 = 1;
-
-/// What one colour record costs, for the running document total.
-const COLOUR_ENTRY_BYTES: u64 = MASK_ENTRY_BYTES;
-
-const fn colour_brick_bytes(dense: bool) -> u64 {
-    COLOUR_ENTRY_BYTES + if dense { COLOUR_BRICK_BYTES as u64 } else { 0 }
-}
-
 /// `mask_flags` bit 0: this body's mask is read inverted.
 ///
-/// The polarity is per-body state that is not per-voxel, and there is nowhere
-/// else it could live that does not cost one of the fourteen reserved node
-/// flags -- and spending one of those would make every file this build writes
-/// unreadable by every shipped version 3 build.
+/// The polarity is per-body state that is not per-voxel, so it rides with the
+/// mask's stream rather than costing one of the fourteen reserved node flags.
 const MASK_FLAG_INVERTED: u8 = 1 << 0;
 
 /// The seven `mask_flags` bits that must be zero, refused rather than ignored
@@ -505,8 +354,6 @@ pub struct View {
     pub camera_roll: f32,
     pub brush_radius: f32,
     pub brush_strength: f32,
-    /// Mirror planes, as three flags in `MirrorAxis::ALL` order.
-    pub mirror: [bool; 3],
 }
 
 impl Default for View {
@@ -519,7 +366,6 @@ impl Default for View {
             camera_roll: 0.0,
             brush_radius: 3.0,
             brush_strength: 0.15,
-            mirror: [false; 3],
         }
     }
 }
@@ -532,10 +378,6 @@ pub struct ProjectState {
     pub view: View,
     /// The reference pictures and the floor. See [`crate::reference`].
     pub references: crate::reference::References,
-    /// The session's radial copies as a file from before each body had its
-    /// own symmetry kept them: read, and laid on every body by the
-    /// application, and never written. See `symmetry_frames.rs`.
-    pub radial: crate::symmetry_frames::Radial,
 }
 
 /// How far a read got before it returned.
@@ -557,11 +399,8 @@ pub struct ProjectState {
 pub struct Progress {
     /// Nodes read from the node table.
     ///
-    /// Zero for a version 1 or 2 file, and that is a reading rather than a
-    /// miss: those layouts carry no table at all, so the one implicit body they
-    /// hold was synthesized rather than read. A version 3 file that refuses
-    /// part way through its table leaves this holding the rows that parsed,
-    /// which is the reach this type exists to report.
+    /// A file that refuses part way through its table leaves this holding the
+    /// rows that parsed, which is the reach this type exists to report.
     pub nodes: u32,
     /// Bricks the reader has *started*, which is not the same as bricks it
     /// finished.
@@ -606,15 +445,20 @@ pub enum ProjectError {
     Io(std::io::Error),
     /// Not a `.hani` file at all.
     NotAHaniFile,
-    /// Written by a layout this build does not understand.
-    ContainerVersion {
+    /// Made by an older build, whose layout this build does not read.
+    OlderFile {
         found: u16,
-        supported: u16,
+        wanted: u16,
     },
-    /// Written with a field encoding this build does not understand.
+    /// Made by a newer build, whose layout this build does not know.
+    NewerFile {
+        found: u16,
+        wanted: u16,
+    },
+    /// Written with a field encoding other than the one this build reads.
     FieldVersion {
         found: u16,
-        supported: u16,
+        wanted: u16,
     },
     /// Written by a build whose voxel lattice was shaped differently. Loading it
     /// would produce a plausible looking sculpt made of misread numbers.
@@ -686,8 +530,6 @@ pub enum ProjectError {
     /// stream sits between two bodies' bricks, so "after it" is the rest of the
     /// document.
     UnknownMaskTag(u8),
-    /// A colour brick tag this build does not know.
-    UnknownColourTag(u8),
     /// A mask stream with one of the seven reserved flag bits set.
     ReservedMaskFlags {
         found: u8,
@@ -705,87 +547,26 @@ pub enum ProjectError {
         found: [i32; 3],
         limit: i32,
     },
-    /// A version 2 or 3 file claims more timeline keys than [`MAX_KEYS`].
-    TooManyKeys {
-        keys: u32,
-        limit: u32,
+    /// After the bodies, a tag that names no section of this build.
+    UnknownSection {
+        tag: [u8; 8],
     },
+    /// A section that comes twice.
+    SectionTwice(Section),
+    /// A section that comes after one the table puts after it.
+    SectionOutOfOrder(Section),
+    /// A section longer than its cap: refused by the reader before a byte of
+    /// it is read, and by the writer in place of writing it.
+    SectionTooLong {
+        section: Section,
+        length: u64,
+        cap: u64,
+    },
+    /// A section whose bytes are not what this build writes there.
+    UnreadableSection(Section),
     /// The file ended in the middle of something.
     Truncated,
 }
-
-impl std::fmt::Display for ProjectError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ProjectError::Io(error) => write!(f, "{error}"),
-            ProjectError::NotAHaniFile => write!(f, "this is not a HaniSculpt file"),
-            ProjectError::ContainerVersion { found, supported } => write!(
-                f,
-                "the file's layout is version {found}, and this build understands {supported}"
-            ),
-            ProjectError::FieldVersion { found, supported } => write!(
-                f,
-                "the file's field encoding is version {found}, and this build understands \
-                 {supported}"
-            ),
-            ProjectError::LatticeMismatch { field, found, expected } => write!(
-                f,
-                "the file was written with {field} of {found}, and this build uses {expected}. \
-                 Loading it would misread every value"
-            ),
-            ProjectError::TooLarge { bricks, limit } => {
-                write!(f, "{bricks} bricks is past this build's limit of {limit}")
-            }
-            ProjectError::TooMuchData { bytes, limit } => write!(
-                f,
-                "the file's bodies and masks come to {bytes} bytes, and this build reads at \
-                 most {limit}"
-            ),
-            ProjectError::NodeCount { found, limit } => {
-                write!(f, "the file claims {found} rows, and a document holds 1 to {limit}")
-            }
-            ProjectError::TooManyBodies { found, limit } => {
-                write!(f, "the file claims {found} bodies, and the limit is {limit}")
-            }
-            ProjectError::ReservedNodeId { found } => {
-                write!(f, "the file gives a body the reserved id {found}")
-            }
-            ProjectError::DuplicateNodeId { found } => {
-                write!(f, "the file gives two rows the same id, {found}")
-            }
-            ProjectError::ReservedFlags { found } => {
-                write!(f, "the file sets a reserved flag bit: {found:#018b}")
-            }
-            ProjectError::UnknownNodeKind(kind) => write!(f, "unknown row kind {kind}"),
-            ProjectError::NoBodies => write!(f, "the file holds no bodies at all"),
-            ProjectError::UnknownBrickTag(tag) => write!(f, "unknown brick kind {tag}"),
-            ProjectError::UnknownMaskTag(tag) => write!(f, "unknown mask brick kind {tag}"),
-            ProjectError::UnknownColourTag(tag) => {
-                write!(f, "unknown colour brick kind {tag}")
-            }
-            ProjectError::ReservedMaskFlags { found } => {
-                write!(f, "a mask sets a reserved flag bit: {found:#010b}")
-            }
-            ProjectError::TooManyKeys { keys, limit } => {
-                write!(f, "the file claims {keys} timeline keys, and the limit is {limit}")
-            }
-            ProjectError::NonFiniteValue => {
-                write!(f, "the file holds a distance that is not a finite number")
-            }
-            ProjectError::OutsideTheBand { found } => write!(
-                f,
-                "the file holds a distance of {found}, and the narrow band is \
-                 {INSIDE} to {OUTSIDE}"
-            ),
-            ProjectError::BrickOutOfRange { found, limit } => {
-                write!(f, "the file places a brick at {found:?}, and the lattice reaches {limit}")
-            }
-            ProjectError::Truncated => write!(f, "the file ends part way through"),
-        }
-    }
-}
-
-impl std::error::Error for ProjectError {}
 
 impl From<std::io::Error> for ProjectError {
     fn from(error: std::io::Error) -> Self {
@@ -855,9 +636,6 @@ fn read_vec3(input: &mut impl Read) -> Result<Vec3> {
 }
 
 /// Write the camera and brush settings.
-///
-/// A version 2 or 3 file's timeline keys hold one each too, which is how the
-/// reader steps over them: see [`read_understanding_field_versions_to`].
 fn write_view(out: &mut impl Write, view: &View) -> Result<()> {
     write_vec3(out, view.camera_target)?;
     write_f32(out, view.camera_distance)?;
@@ -866,7 +644,6 @@ fn write_view(out: &mut impl Write, view: &View) -> Result<()> {
     write_f32(out, view.camera_roll)?;
     write_f32(out, view.brush_radius)?;
     write_f32(out, view.brush_strength)?;
-    out.write_all(&[u8::from(view.mirror[0]), u8::from(view.mirror[1]), u8::from(view.mirror[2])])?;
     Ok(())
 }
 
@@ -885,10 +662,7 @@ fn read_view(input: &mut impl Read) -> Result<View> {
         camera_roll: read_f32(input)?,
         brush_radius: read_f32(input)?,
         brush_strength: read_f32(input)?,
-        mirror: [false; 3],
     };
-    let mirror: [u8; 3] = read_exact(input)?;
-    view.mirror = [mirror[0] != 0, mirror[1] != 0, mirror[2] != 0];
 
     if !view.camera_target.is_finite() {
         view.camera_target = Vec3::ZERO;
@@ -940,22 +714,15 @@ pub fn write(out: &mut impl Write, doc: &Document, state: &ProjectState) -> Resu
 ///
 /// After it, one brick stream per body, in TABLE ORDER, with nothing between
 /// them. `Document::bodies` yields the rows in display order, which is table
-/// order, which is the order the reader consumes them in. At field version 2
-/// each body's mask stream follows its bricks immediately, so the two are one
+/// order, which is the order the reader consumes them in. Each body's mask
+/// stream follows its bricks immediately, so the two are one
 /// section per body rather than two sections over the document. That is what
 /// lets the reader take them in one forward pass, and it is why the mask
 /// could never have been a trailer. See `project/pieces.rs` for the streams.
-fn write_head(
-    out: &mut impl Write,
-    doc: &Document,
-    state: &ProjectState,
-    field: u16,
-) -> Result<()> {
+fn write_head(out: &mut impl Write, doc: &Document, state: &ProjectState) -> Result<()> {
     out.write_all(MAGIC)?;
     write_u16(out, CONTAINER_VERSION)?;
-    // The LOWEST encoding this document needs, not the newest this build knows:
-    // see `lowest_field_version`.
-    write_u16(out, field)?;
+    write_u16(out, FIELD_VERSION)?;
 
     // The lattice. Written as the values themselves rather than as a hash, so a
     // mismatch can say what it found.
@@ -971,60 +738,6 @@ fn write_head(
     write_u32(out, active_index(doc) as u32)?;
     for node in doc.nodes() {
         write_node_record(out, node)?;
-    }
-    Ok(())
-}
-
-/// Everything after the last body's streams: the paint where there is
-/// some. Since version 4 there is no key trailer before it.
-fn write_tail(out: &mut impl Write, doc: &Document, state: &ProjectState) -> Result<()> {
-    // The paint, only where a body has some, behind a tag of its own. See
-    // `paint/file.rs`.
-    // Each body's paint as it is seen, every layer put together, so that a
-    // reader from before layers opens it looking as it did.
-    let painted = doc.nodes().iter().filter_map(|node| node.volume()).map(Volume::display_paint);
-    if let Some(section) = crate::paint::file::encode(painted) {
-        out.write_all(crate::paint::file::TAG)?;
-        write_u64(out, section.len() as u64)?;
-        out.write_all(&section)?;
-    }
-
-    // The layers themselves, where a body has more than one plain one. See
-    // `paint/layer_file.rs`.
-    let stacks: Vec<_> = doc
-        .nodes()
-        .iter()
-        .filter_map(|node| node.volume())
-        .map(|volume| (!volume.layers().is_plain()).then(|| volume.layer_state()))
-        .collect();
-    if let Some(section) = crate::paint::layer_file::encode(&stacks) {
-        out.write_all(crate::paint::layer_file::TAG)?;
-        write_u64(out, section.len() as u64)?;
-        out.write_all(&section)?;
-    }
-
-    // The reference pictures and the floor, last, where there are any. See
-    // `reference.rs`.
-    if let Some(section) = state.references.encode() {
-        out.write_all(crate::reference::TAG)?;
-        write_u64(out, section.len() as u64)?;
-        out.write_all(&section)?;
-    }
-
-    // Which folders combine and how each row joins, last, where any does.
-    // See `combine.rs`.
-    if let Some(section) = crate::combine::encode(doc) {
-        out.write_all(crate::combine::TAG)?;
-        write_u64(out, section.len() as u64)?;
-        out.write_all(&section)?;
-    }
-
-    // Every body's symmetry, last, where any body has one. See
-    // `symmetry_frames.rs`.
-    if let Some(section) = crate::symmetry_frames::encode2(doc) {
-        out.write_all(crate::symmetry_frames::TAG2)?;
-        write_u64(out, section.len() as u64)?;
-        out.write_all(&section)?;
     }
     Ok(())
 }
@@ -1116,17 +829,9 @@ fn active_index(doc: &Document) -> usize {
 
 /// One forty-byte node record.
 ///
-/// **The field order at offset +4 is load-bearing and not cosmetic.** It is
-/// `flags u16`, then `kind u8`, then `depth u8`. A version 3 file can only
-/// carry `01 00 00 00` or `00 00 00 00` there, which under this layout reads as
-/// `flags = 1/0, kind = 0, depth = 0` -- correct, bit for bit. Reverse `kind`
-/// and `flags` and a visible body's `flags = 1` reads as `kind = 1`, a folder:
-/// every body becomes an empty folder with no brick stream, and the reader then
-/// takes the first body's brick count as whatever follows the streams. That is a
-/// plausible-looking sculpt made of misread numbers under an unchanged version
-/// number, which is the exact failure the lattice check exists to prevent.
-/// Someone will want to tidy this into `kind, depth, flags`; this comment is
-/// what stops them.
+/// The field order at offset +4 is `flags u16`, then `kind u8`, then
+/// `depth u8`, as `docs/guidelines/formats.md` writes it out. Reordering them
+/// changes the format, and bumps [`CONTAINER_VERSION`] with it.
 fn write_node_record(out: &mut impl Write, node: &Node) -> Result<()> {
     write_u32(out, node.id.0)?;
 
@@ -1218,9 +923,9 @@ pub struct Outline {
 /// here too, because it is the same code. What it does NOT do is validate one
 /// brick, so a file that passes this can still be refused by [`read`].
 pub fn read_outline(input: &mut impl Read) -> Result<Outline> {
-    let header = read_header(input, FIELD_VERSION)?;
+    let header = read_header(input)?;
     let mut progress = Progress::default();
-    let (rows, _) = read_table_or_synthesize(input, header.container, &mut progress)?;
+    let (rows, _) = read_node_table(input, &mut progress)?;
     Ok(Outline {
         voxel_size: header.voxel_size,
         nodes: rows.len(),
@@ -1237,46 +942,31 @@ struct Row {
 
 /// Everything the fixed header carries, once it has been checked.
 struct Header {
-    container: u16,
-    /// The field encoding, kept rather than discarded once checked: it is what
-    /// says whether a mask stream follows each body's bricks.
-    field: u16,
     voxel_size: f32,
     view: View,
 }
 
-/// The first sixty-three bytes, which are the same in every version.
+/// The first sixty bytes: everything before the node table.
 ///
-/// **`newest_field` is a parameter and not [`FIELD_VERSION`] read directly**,
-/// and the reason is that there is otherwise no way to test the forward
-/// refusal in one process. "A version 2 file is refused by a build whose
-/// newest field encoding is 1" needs a second, older binary to demonstrate --
-/// and this plan refused two other features for exactly that unrunnability, so
-/// it does not get to exempt this one. With the range as a parameter a test
-/// pins a reader to 1, hands it a masked file, and sees the refusal it would
-/// have had to trust otherwise.
-fn read_header(input: &mut impl Read, newest_field: u16) -> Result<Header> {
+/// Each version is checked for being exactly this build's: a lower container
+/// number is a file an older build made, and is refused by its number so that
+/// the application can say so, never read as though it were this layout.
+fn read_header(input: &mut impl Read) -> Result<Header> {
     let magic: [u8; 8] = read_exact(input)?;
-    if &magic != MAGIC && &magic != LEGACY_MAGIC {
+    if &magic != MAGIC {
         return Err(ProjectError::NotAHaniFile);
     }
 
     let container = read_u16(input)?;
-    if !(OLDEST_CONTAINER_VERSION..=CONTAINER_VERSION).contains(&container) {
-        return Err(ProjectError::ContainerVersion {
-            found: container,
-            supported: CONTAINER_VERSION,
-        });
+    if container < CONTAINER_VERSION {
+        return Err(ProjectError::OlderFile { found: container, wanted: CONTAINER_VERSION });
     }
-    // A RANGE on this axis too, and the mask is the first encoding to need it.
-    // Exact equality here would refuse every file ever written on the day the
-    // field version moved -- including every multi-body file saved before it
-    // -- with an error that reads backwards. Still only downward: a file
-    // written by a NEWER encoding is refused flatly, because reading one as
-    // though it were this one is the plausible-looking-sculpt failure again.
+    if container > CONTAINER_VERSION {
+        return Err(ProjectError::NewerFile { found: container, wanted: CONTAINER_VERSION });
+    }
     let field = read_u16(input)?;
-    if !(OLDEST_FIELD_VERSION..=newest_field).contains(&field) {
-        return Err(ProjectError::FieldVersion { found: field, supported: newest_field });
+    if field != FIELD_VERSION {
+        return Err(ProjectError::FieldVersion { found: field, wanted: FIELD_VERSION });
     }
 
     // The check this format exists to make. See the module documentation: a
@@ -1298,38 +988,14 @@ fn read_header(input: &mut impl Read, newest_field: u16) -> Result<Header> {
         });
     }
 
+    // A size of nothing, below nothing, or too small to be a normal float
+    // (every place in the lattice divides by it).
     let voxel_size = read_f32(input)?;
-    if !voxel_size.is_finite() || voxel_size <= 0.0 {
+    if !voxel_size.is_normal() || voxel_size < 0.0 {
         return Err(ProjectError::NonFiniteValue);
     }
 
-    Ok(Header { container, field, voxel_size, view: read_view(input)? })
-}
-
-/// The node table of a version 3 file, or the one implicit body an older one
-/// holds.
-///
-/// **This is the whole of the compatibility branch**, and it has the shape of
-/// the one below it for the key trailer. A version 1 or 2 file carries
-/// no table, so what it holds is one default body -- and the brick loop below
-/// then runs exactly once, reading the u64 at byte 63 exactly as it always did.
-fn read_table_or_synthesize(
-    input: &mut impl Read,
-    container: u16,
-    progress: &mut Progress,
-) -> Result<(Vec<Row>, usize)> {
-    if container >= 3 {
-        return read_node_table(input, progress);
-    }
-    let meta = NodeMeta {
-        id: NodeId(1),
-        depth: 0,
-        name: Document::FIRST_BODY_NAME.to_string(),
-        visible: true,
-        collapsed: false,
-    };
-    // `progress.nodes` stays 0: nothing was read from a table that is not there.
-    Ok((vec![Row { meta, is_body: true }], 0))
+    Ok(Header { voxel_size, view: read_view(input)? })
 }
 
 /// Read the flat preorder node table, and the index of the active row.
@@ -1488,24 +1154,10 @@ pub(crate) fn read_reporting(
     input: &mut impl Read,
     progress: &mut Progress,
 ) -> Result<(Document, ProjectState)> {
-    read_understanding_field_versions_to(input, progress, FIELD_VERSION)
-}
-
-/// The same read, by a build whose newest field encoding is `newest_field`.
-///
-/// **The parameter exists so that the forward refusal can be tested at all.**
-/// See [`read_header`]: "an old build refuses a masked file" is otherwise a
-/// claim that needs a second binary to check, and this plan rejected two other
-/// features on exactly that unrunnability.
-fn read_understanding_field_versions_to(
-    input: &mut impl Read,
-    progress: &mut Progress,
-    newest_field: u16,
-) -> Result<(Document, ProjectState)> {
-    let header = read_header(input, newest_field)?;
+    let header = read_header(input)?;
     let mut state = ProjectState { view: header.view, ..ProjectState::default() };
 
-    let (rows, active) = read_table_or_synthesize(input, header.container, progress)?;
+    let (rows, active) = read_node_table(input, progress)?;
 
     // The brick streams, one per BODY row, consecutive and in table order. A
     // folder declares no stream at all, which is what `kind` is for and why it
@@ -1518,11 +1170,6 @@ fn read_understanding_field_versions_to(
     // *declared* count before the stream it describes is entered at all.
     let mut bytes = 0u64;
     let mut loaded: Vec<(NodeMeta, Option<Volume>)> = Vec::with_capacity(rows.len());
-    // The boolean groups, by row, where the file has them. See `combine.rs`.
-    let mut booleans: Vec<(usize, crate::combine::BoolState)> = Vec::new();
-    // The bodies' symmetry frames, by row. See `symmetry_frames.rs`.
-    let mut frames: Vec<(usize, crate::brush::SymmetryFrame)> = Vec::new();
-    let mut symmetries: Vec<(usize, crate::brush::Symmetry)> = Vec::new();
     for row in rows {
         if !row.is_body {
             loaded.push((row.meta, None));
@@ -1545,209 +1192,16 @@ fn read_understanding_field_versions_to(
         }
         let mut volume = read_bricks(input, count, header.voxel_size, &mut bytes, progress)?;
         // This body's mask, immediately after its bricks and before the next
-        // body's count. Only at field version 2 and later, which is the same
-        // shape the key trailer's `container >= 2` already has.
-        if header.field >= FIELD_VERSION_WITH_MASK {
-            let mut mask = MaskField::default();
-            read_mask(input, &mut mask, &mut bytes)?;
-            volume.replace_mask(mask);
-        }
-        // And an older file's filament slots, after the mask, stepped over:
-        // they are not kept (issue 190), and the stream has no length in
-        // front of it to jump by.
-        if header.field >= FIELD_VERSION_WITH_COLOUR {
-            skip_colour(input, &mut bytes)?;
-        }
+        // body's count.
+        let mut mask = MaskField::default();
+        read_mask(input, &mut mask, &mut bytes)?;
+        volume.replace_mask(mask);
         loaded.push((row.meta, Some(volume)));
     }
 
-    // The timeline's key trailer, which only versions 2 and 3 carry, stepped
-    // over: the timeline was taken out at version 4. Each key is a position
-    // and a view, read and dropped, so a damaged one fails here as it always
-    // did rather than misaligning the paint after it. A version 1 file ends
-    // with its last brick, and a version 4 one goes straight on to its tags.
-    if (2..=LAST_VERSION_WITH_KEYS).contains(&header.container) {
-        let count = read_u32(input)?;
-        if count > MAX_KEYS {
-            return Err(ProjectError::TooManyKeys { keys: count, limit: MAX_KEYS });
-        }
-        for _ in 0..count {
-            read_f32(input)?;
-            read_view(input)?;
-        }
-    }
-
-    // The tagged sections, if the file goes on. Everything here is
-    // forgiving, on purpose: the geometry has been read in full by this
-    // point, and nothing after it is worth losing it for. An older file's
-    // paint table is first, and is read past and dropped (issue 190); a
-    // length past its cap, or one the file does not meet, ends the reading
-    // there with the sculpt intact.
-    if header.container >= 2 {
-        // A tag, or nothing where the file ends or will not give eight
-        // bytes more.
-        let next_tag = |input: &mut dyn Read| -> Option<[u8; 8]> {
-            let mut tag = [0u8; 8];
-            let mut filled = 0;
-            while filled < tag.len() {
-                match input.read(&mut tag[filled..]) {
-                    Ok(0) => break,
-                    Ok(count) => filled += count,
-                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                    Err(_) => break,
-                }
-            }
-            (filled == tag.len()).then_some(tag)
-        };
-        let mut tag = next_tag(input);
-        if tag.as_ref() == Some(PAINT_TAG) || tag.as_ref() == Some(LEGACY_PAINT_TAG) {
-            let mut length = [0u8; 4];
-            if input.read_exact(&mut length).is_ok() {
-                let length = u32::from_le_bytes(length);
-                if length <= MAX_PAINT_TABLE_BYTES {
-                    // Read and dropped. A claim the file does not meet is a
-                    // short read, and the next tag is then nothing.
-                    let _ = std::io::copy(&mut input.take(u64::from(length)), &mut std::io::sink());
-                }
-            }
-            tag = next_tag(input);
-        }
-        // The paint itself, on the same forgiving terms: a section that is
-        // cut short, of the wrong length, or will not decode leaves every
-        // body bare and the sculpt as it was read. See `paint/file.rs`. No
-        // cap on the length it claims: only what the file holds is read,
-        // and a claim the file does not meet is a section not taken.
-        if tag.as_ref() == Some(crate::paint::file::TAG) {
-            let mut length = [0u8; 8];
-            if input.read_exact(&mut length).is_ok() {
-                let length = u64::from_le_bytes(length);
-                let mut bytes = Vec::new();
-                let taken = input.take(length).read_to_end(&mut bytes);
-                let bodies = loaded.iter().filter(|(_, volume)| volume.is_some()).count();
-                if taken.is_ok_and(|read| read as u64 == length)
-                    && let Ok(fields) = crate::paint::file::decode(&bytes, bodies)
-                {
-                    let volumes = loaded.iter_mut().filter_map(|(_, volume)| volume.as_mut());
-                    for (volume, field) in volumes.zip(fields) {
-                        *volume.paint_mut() = field;
-                    }
-                }
-            }
-            tag = next_tag(input);
-        }
-        // The layers, over the paint as it was seen, on the same terms: a
-        // section not taken leaves each body that paint as one layer. See
-        // `paint/layer_file.rs`.
-        if tag.as_ref() == Some(crate::paint::layer_file::TAG) {
-            let mut length = [0u8; 8];
-            if input.read_exact(&mut length).is_ok() {
-                let length = u64::from_le_bytes(length);
-                let mut bytes = Vec::new();
-                let taken = input.take(length).read_to_end(&mut bytes);
-                let bodies = loaded.iter().filter(|(_, volume)| volume.is_some()).count();
-                if taken.is_ok_and(|read| read as u64 == length)
-                    && let Ok(stacks) = crate::paint::layer_file::decode(&bytes, bodies)
-                {
-                    let volumes = loaded.iter_mut().filter_map(|(_, volume)| volume.as_mut());
-                    for (volume, stack) in volumes.zip(stacks) {
-                        if let Some(stack) = stack {
-                            volume.restore_layers(stack);
-                        }
-                    }
-                }
-            }
-            tag = next_tag(input);
-        }
-        // The reference pictures and the floor, on the same terms again: a
-        // section not taken leaves the document with none. See
-        // `reference.rs`. The length is bounded before it is read, since a
-        // picture is the one section here whose size a user chooses.
-        if tag.as_ref() == Some(crate::reference::TAG) {
-            let mut length = [0u8; 8];
-            if input.read_exact(&mut length).is_ok() {
-                let length = u64::from_le_bytes(length);
-                let most = 3 * (crate::reference::MAX_PICTURE_BYTES as u64 + 1024);
-                if length <= most {
-                    let mut bytes = Vec::new();
-                    let taken = input.take(length).read_to_end(&mut bytes);
-                    if taken.is_ok_and(|read| read as u64 == length)
-                        && let Some(references) = crate::reference::References::decode(&bytes)
-                    {
-                        state.references = references;
-                    }
-                }
-            }
-            tag = next_tag(input);
-        }
-        // The boolean groups, on the same terms: a section not taken leaves
-        // every folder a plain one. See `combine.rs`.
-        if tag.as_ref() == Some(crate::combine::TAG) {
-            let mut length = [0u8; 8];
-            if input.read_exact(&mut length).is_ok() {
-                let length = u64::from_le_bytes(length);
-                if length <= crate::combine::MOST_SECTION_BYTES {
-                    let mut bytes = Vec::new();
-                    let taken = input.take(length).read_to_end(&mut bytes);
-                    if taken.is_ok_and(|read| read as u64 == length) {
-                        booleans = crate::combine::decode(&bytes, loaded.len());
-                    }
-                }
-            }
-            tag = next_tag(input);
-        }
-        // The radial copies and the bodies' frames, on the same terms: a
-        // section not taken leaves every frame the room's and the copies
-        // off. See `symmetry_frames.rs`.
-        if tag.as_ref() == Some(crate::symmetry_frames::TAG) {
-            let mut length = [0u8; 8];
-            if input.read_exact(&mut length).is_ok() {
-                let length = u64::from_le_bytes(length);
-                if length <= crate::symmetry_frames::MOST_SECTION_BYTES {
-                    let mut bytes = Vec::new();
-                    let taken = input.take(length).read_to_end(&mut bytes);
-                    if taken.is_ok_and(|read| read as u64 == length) {
-                        let (radial, read) = crate::symmetry_frames::decode(&bytes, loaded.len());
-                        state.radial = radial;
-                        frames = read;
-                    }
-                }
-            }
-            tag = next_tag(input);
-        }
-        // Every body's symmetry, on the same terms: a section not taken
-        // leaves every body's off. See `symmetry_frames.rs`.
-        if tag.as_ref() == Some(crate::symmetry_frames::TAG2) {
-            let mut length = [0u8; 8];
-            if input.read_exact(&mut length).is_ok() {
-                let length = u64::from_le_bytes(length);
-                if length <= crate::symmetry_frames::MOST_SECTION2_BYTES {
-                    let mut bytes = Vec::new();
-                    let taken = input.take(length).read_to_end(&mut bytes);
-                    if taken.is_ok_and(|read| read as u64 == length) {
-                        symmetries = crate::symmetry_frames::decode2(&bytes, loaded.len());
-                    }
-                }
-            }
-        }
-    }
-
-    let ids: Vec<NodeId> = loaded.iter().map(|(meta, _)| meta.id).collect();
     let mut doc = Document::from_table(header.voxel_size, loaded, active);
-    for (index, state) in booleans {
-        if let Some(id) = ids.get(index) {
-            doc.set_bool_state(*id, state);
-        }
-    }
-    for (index, frame) in frames {
-        if let Some(id) = ids.get(index) {
-            doc.set_symmetry_frame(*id, frame);
-        }
-    }
-    for (index, symmetry) in symmetries {
-        if let Some(id) = ids.get(index).filter(|id| doc.node(**id).is_some_and(Node::is_body)) {
-            doc.put_symmetry(*id, symmetry);
-        }
-    }
+    // The sections, by the one table there is. See `project/sections.rs`.
+    sections::read(input, &mut doc, &mut state)?;
     // Nothing has been meshed yet, and the renderer holds whatever the previous
     // model left. Marking everything dirty is what makes the load visible.
     doc.mark_everything_dirty();
@@ -1811,14 +1265,10 @@ fn read_brick_coord(input: &mut impl Read) -> Result<BrickCoord> {
         i32::from_le_bytes(read_exact::<4>(input)?),
         i32::from_le_bytes(read_exact::<4>(input)?),
     ));
-    // Compared against both ends rather than through `abs`, because
-    // `i32::MIN.abs()` overflows -- the check would then panic on exactly the
-    // value it exists to refuse.
-    let limit = IVec3::splat(MAX_BRICK_COORD);
-    if coord.0.cmpgt(limit).any() || coord.0.cmplt(-limit).any() {
+    if !coord.within_reach() {
         return Err(ProjectError::BrickOutOfRange {
             found: coord.0.to_array(),
-            limit: MAX_BRICK_COORD,
+            limit: BrickCoord::REACH,
         });
     }
     Ok(coord)
@@ -1878,41 +1328,6 @@ fn read_mask(input: &mut impl Read, mask: &mut MaskField, document_bytes: &mut u
     Ok(())
 }
 
-/// Steps over one body's painted slots in an older file, which are not
-/// kept (issue 190).
-///
-/// Every record is charged to the running document total before it is read
-/// past, as when the slots were kept: a hostile count or a run of dense
-/// records is refused at the cap and never read to its end. Every byte in
-/// `0..=255` was a legal slot, so there is nothing in one to refuse; a tag
-/// that is neither of the two is refused, because what follows it cannot be
-/// found.
-fn skip_colour(input: &mut impl Read, document_bytes: &mut u64) -> Result<()> {
-    let count = read_u64(input)?;
-    // The claim at its floor, before anything is read from it, exactly as the
-    // mask's stream does: a count of a billion is refused here rather than
-    // after a billion records.
-    let floor = document_bytes.saturating_add(count.saturating_mul(colour_brick_bytes(false)));
-    if floor > MAX_DOCUMENT_BYTES {
-        return Err(ProjectError::TooMuchData { bytes: floor, limit: MAX_DOCUMENT_BYTES });
-    }
-
-    let mut slots = vec![0u8; COLOUR_BRICK_BYTES];
-    for _ in 0..count {
-        read_brick_coord(input)?;
-        let tag: [u8; 1] = read_exact(input)?;
-        charge(document_bytes, colour_brick_bytes(tag[0] == TAG_COLOUR_DENSE), MAX_DOCUMENT_BYTES)?;
-        match tag[0] {
-            TAG_COLOUR_UNIFORM => {
-                read_exact::<1>(input)?;
-            }
-            TAG_COLOUR_DENSE => input.read_exact(&mut slots)?,
-            other => return Err(ProjectError::UnknownColourTag(other)),
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1947,38 +1362,22 @@ mod tests {
         Document::from_volume(volume)
     }
 
-    /// Bytes an empty key trailer took in a version 2 or 3 file: its count.
-    const EMPTY_TRAILER_BYTES: usize = 4;
-
-    /// Bytes one key took in a version 2 or 3 file: its position and a view.
-    const KEY_BYTES: usize = 4 + 39;
-
-    /// The key trailer a version 2 or 3 file carried after its geometry.
-    ///
-    /// Written here rather than by the writer, which no longer has keys to
-    /// write; the bytes are what `write_tail` wrote before version 4.
-    fn key_trailer(keys: &[(f32, View)]) -> Vec<u8> {
-        let mut out = Vec::new();
-        write_u32(&mut out, keys.len() as u32).unwrap();
-        for (at, view) in keys {
-            write_f32(&mut out, *at).unwrap();
-            write_view(&mut out, view).unwrap();
-        }
-        out
-    }
+    /// Bytes an unmasked body's mask stream takes: its flags and a count of
+    /// none.
+    const EMPTY_MASK_BYTES: usize = 1 + 8;
 
     /// Where the final brick's last distance value starts.
     ///
-    /// **Single body and folder free**, like [`first_brick_at`]: it assumes the
-    /// file ends with one body's last brick. Add a
-    /// second body to a fixture that uses this and it aims into that body
-    /// rather than the first, silently.
+    /// **Single body, unmasked, folder free and with no section**, like
+    /// [`first_brick_at`]: it assumes the file ends with one body's last brick
+    /// and that body's empty mask stream. Add a second body to a fixture that
+    /// uses this and it aims into that body rather than the first, silently.
     fn last_distance_at(bytes: &[u8]) -> usize {
-        bytes.len() - 4
+        bytes.len() - EMPTY_MASK_BYTES - 4
     }
 
-    /// Where the first brick's coordinate starts, found by measuring the header
-    /// of an empty document rather than by counting field widths.
+    /// Where the first brick's coordinate starts, found by measuring an empty
+    /// document rather than by counting field widths.
     ///
     /// **This is why the node record is a fixed forty bytes.** The measurement
     /// self-adjusts for anything that grows the header *before* the brick
@@ -1988,21 +1387,20 @@ mod tests {
     /// **Single body and folder free.** It measures a one-body document, so the
     /// answer is where the FIRST body's stream begins. A future test that adds
     /// a folder or a second body to the shared fixture gets a silently wrong
-    /// offset and a passing assertion, not a failure. It also does not
-    /// self-adjust for anything appended AFTER the bricks, of which a version 4
-    /// file with no paint has none.
+    /// offset and a passing assertion, not a failure. What follows the bricks
+    /// of an empty document is its empty mask stream and no section, which is
+    /// taken off.
     fn first_brick_at() -> usize {
         let mut empty = Vec::new();
         write(&mut empty, &Document::new(0.5), &ProjectState::default()).expect("write failed");
-        empty.len()
+        empty.len() - EMPTY_MASK_BYTES
     }
 
-    /// Where the node table begins: the whole of the version 1 and 2 header.
+    /// Where the node table begins: the whole of the header before it.
     ///
-    /// Confirmed against the real files with `od` rather than counted from the
-    /// writer, and asserted against the writer in
-    /// [`the_version_3_header_is_the_version_2_header_plus_a_node_table`].
-    const NODE_TABLE_AT: usize = 63;
+    /// Asserted against the writer in
+    /// [`the_header_is_sixty_bytes_and_the_node_table_follows_it`].
+    const NODE_TABLE_AT: usize = 60;
 
     /// Where one node record begins.
     fn record_at(index: usize) -> usize {
@@ -2072,7 +1470,6 @@ mod tests {
                 camera_roll: 0.1,
                 brush_radius: 4.25,
                 brush_strength: 0.33,
-                mirror: [true, false, true],
             },
             ..ProjectState::default()
         };
@@ -2134,25 +1531,59 @@ mod tests {
         assert!(matches!(read(&mut stl.as_slice()), Err(ProjectError::NotAHaniFile)));
     }
 
+    /// Exactly one container version and one field version are read. A file
+    /// made by an older build is refused by its number, before anything after
+    /// the number is read, and so is one made by a newer build; a field
+    /// encoding other than this build's is refused with both numbers named.
     #[test]
-    fn a_newer_layout_or_encoding_is_refused_with_both_versions_named() {
+    fn a_file_of_any_other_version_is_refused_by_its_number() {
         let mut bytes = Vec::new();
         write(&mut bytes, &sculpted_doc(), &ProjectState::default()).unwrap();
+        let at = MAGIC.len();
+        assert_eq!(u16::from_le_bytes([bytes[at], bytes[at + 1]]), CONTAINER_VERSION);
+        assert_eq!(u16::from_le_bytes([bytes[at + 2], bytes[at + 3]]), FIELD_VERSION);
 
-        let mut newer = bytes.clone();
-        newer[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&(CONTAINER_VERSION + 1).to_le_bytes());
-        match read(&mut newer.as_slice()) {
-            Err(ProjectError::ContainerVersion { found, supported }) => {
-                assert_eq!((found, supported), (CONTAINER_VERSION + 1, CONTAINER_VERSION));
+        for found in [0, 1, CONTAINER_VERSION - 1] {
+            let mut older = bytes.clone();
+            older[at..at + 2].copy_from_slice(&found.to_le_bytes());
+            match read(&mut older.as_slice()) {
+                Err(ProjectError::OlderFile { found: got, wanted }) => {
+                    assert_eq!((got, wanted), (found, CONTAINER_VERSION));
+                }
+                Ok(_) => panic!("a container {found} file was read"),
+                Err(other) => panic!("container {found}: expected an older file, got {other:?}"),
             }
-            Ok(_) => panic!("a newer container version was accepted"),
-            Err(other) => panic!("expected a container version error, got {other}"),
+            // Refused by the number alone: nothing after it is needed.
+            let cut = &older[..at + 2];
+            assert!(
+                matches!(read(&mut &cut[..]), Err(ProjectError::OlderFile { .. })),
+                "container {found}: refused for something after the number"
+            );
         }
 
-        let mut newer = bytes.clone();
-        let at = MAGIC.len() + 2;
-        newer[at..at + 2].copy_from_slice(&(FIELD_VERSION + 1).to_le_bytes());
-        assert!(matches!(read(&mut newer.as_slice()), Err(ProjectError::FieldVersion { .. })));
+        for found in [CONTAINER_VERSION + 1, u16::MAX] {
+            let mut newer = bytes.clone();
+            newer[at..at + 2].copy_from_slice(&found.to_le_bytes());
+            match read(&mut newer.as_slice()) {
+                Err(ProjectError::NewerFile { found: got, wanted }) => {
+                    assert_eq!((got, wanted), (found, CONTAINER_VERSION));
+                }
+                Ok(_) => panic!("a container {found} file was read"),
+                Err(other) => panic!("container {found}: expected a newer file, got {other:?}"),
+            }
+        }
+
+        for found in [0, FIELD_VERSION - 1, FIELD_VERSION + 1] {
+            let mut other_field = bytes.clone();
+            other_field[at + 2..at + 4].copy_from_slice(&found.to_le_bytes());
+            match read(&mut other_field.as_slice()) {
+                Err(ProjectError::FieldVersion { found: got, wanted }) => {
+                    assert_eq!((got, wanted), (found, FIELD_VERSION));
+                }
+                Ok(_) => panic!("a field {found} file was read"),
+                Err(other) => panic!("field {found}: expected a field refusal, got {other:?}"),
+            }
+        }
     }
 
     /// A partial write or a partial download must not load as a smaller sculpt.
@@ -2185,7 +1616,7 @@ mod tests {
                 assert_eq!(limit, MAX_BRICKS);
             }
             Ok(_) => panic!("an absurd brick count was accepted"),
-            Err(other) => panic!("expected a size refusal, got {other}"),
+            Err(other) => panic!("expected a size refusal, got {other:?}"),
         }
     }
 
@@ -2195,10 +1626,30 @@ mod tests {
         write(&mut bytes, &ball(0.5, 10.0), &ProjectState::default()).unwrap();
 
         // Poison the final brick's last value, which sits just before the
-        // key trailer rather than at the end of the file.
+        // body's mask stream rather than at the end of the file.
         let at = last_distance_at(&bytes);
         bytes[at..at + 4].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(matches!(read(&mut bytes.as_slice()), Err(ProjectError::NonFiniteValue)));
+    }
+
+    /// A voxel size that is no size is refused in the header: none, below
+    /// none, too small to be a normal float, or not a number at all.
+    #[test]
+    fn a_voxel_size_that_is_no_size_is_refused() {
+        let mut valid = Vec::new();
+        write(&mut valid, &ball(0.5, 10.0), &ProjectState::default()).unwrap();
+        for size in [0.0, -0.0, -1.0, f32::from_bits(1), f32::MIN_POSITIVE / 2.0, f32::NAN] {
+            let mut bytes = valid.clone();
+            bytes[20..24].copy_from_slice(&size.to_le_bytes());
+            assert!(
+                matches!(read(&mut bytes.as_slice()), Err(ProjectError::NonFiniteValue)),
+                "a voxel size of {size:e} was not refused"
+            );
+        }
+        // And the smallest that is one is read.
+        let mut bytes = valid;
+        bytes[20..24].copy_from_slice(&f32::MIN_POSITIVE.to_le_bytes());
+        assert!(read(&mut bytes.as_slice()).is_ok(), "the smallest normal voxel size was refused");
     }
 
     #[test]
@@ -2597,27 +2048,27 @@ mod tests {
 
         let coord_at = first_brick_at();
 
-        for offending in [i32::MAX, i32::MIN, MAX_BRICK_COORD + 1, -(MAX_BRICK_COORD + 1)] {
+        for offending in [i32::MAX, i32::MIN, BrickCoord::REACH + 1, -(BrickCoord::REACH + 1)] {
             let mut broken = bytes.clone();
             broken[coord_at..coord_at + 4].copy_from_slice(&offending.to_le_bytes());
             match read(&mut broken.as_slice()) {
                 Err(ProjectError::BrickOutOfRange { found, limit }) => {
                     assert_eq!(found[0], offending);
-                    assert_eq!(limit, MAX_BRICK_COORD);
+                    assert_eq!(limit, BrickCoord::REACH);
                 }
                 Ok(_) => panic!("a brick at {offending} was accepted"),
-                Err(other) => panic!("expected a range refusal for {offending}, got {other}"),
+                Err(other) => panic!("expected a range refusal for {offending}, got {other:?}"),
             }
         }
 
         // And the bound is not so tight that it refuses the edge it allows.
         let mut fine = bytes.clone();
-        fine[coord_at..coord_at + 4].copy_from_slice(&MAX_BRICK_COORD.to_le_bytes());
+        fine[coord_at..coord_at + 4].copy_from_slice(&BrickCoord::REACH.to_le_bytes());
         let (doc, _) = read(&mut fine.as_slice()).expect("the largest legal brick was refused");
         let coord = doc
             .active_volume()
             .brick_coords()
-            .find(|coord| coord.0.x == MAX_BRICK_COORD)
+            .find(|coord| coord.0.x == BrickCoord::REACH)
             .expect("the brick did not survive the load");
         // The thing the bound is for: this is what overflowed.
         let _ = coord.max_voxel();
@@ -2639,117 +2090,9 @@ mod tests {
             match read(&mut broken.as_slice()) {
                 Err(ProjectError::OutsideTheBand { found }) => assert_eq!(found, offending),
                 Ok(_) => panic!("a distance of {offending} was accepted"),
-                Err(other) => panic!("expected a band refusal for {offending}, got {other}"),
+                Err(other) => panic!("expected a band refusal for {offending}, got {other:?}"),
             }
         }
-    }
-
-    /// The one that matters most about the version bumps: every `.hani` file
-    /// already written is a version 1 or 2 file, and there are real ones on
-    /// disk.
-    ///
-    /// An old file is this build's own output with the node table taken back
-    /// out and, for version 1, the key trailer as well -- which is exactly what
-    /// the old writers produced, byte for byte, and is what makes this a test
-    /// of compatibility rather than of a fixture. See [`as_older_container`].
-    #[test]
-    fn a_file_from_before_the_timeline_still_opens() {
-        let doc = sculpted_doc();
-        let bricks = doc.active_volume().brick_coords().count();
-        let state = ProjectState {
-            view: View { camera_distance: 55.0, brush_radius: 7.0, ..View::default() },
-            ..ProjectState::default()
-        };
-        let mut bytes = Vec::new();
-        write(&mut bytes, &doc, &state).expect("write failed");
-        let bytes = as_older_container(1, bytes, &[]);
-
-        let (loaded, loaded_state) =
-            read(&mut bytes.as_slice()).expect("a version 1 file was refused");
-        assert_eq!(loaded_state.view, state.view, "the old file's settings came back wrong");
-        assert_eq!(
-            loaded.active_volume().brick_coords().count(),
-            bricks,
-            "the geometry did not survive"
-        );
-        assert_eq!(loaded.body_count(), 1, "a file with no node table is one implicit body");
-        assert_eq!(loaded.nodes()[0].name, Document::FIRST_BODY_NAME);
-    }
-
-    #[test]
-    fn a_layout_newer_than_this_build_is_still_refused() {
-        // Widening the accepted range must not have widened it upward. A file
-        // from a future build may put anything after the header, and reading
-        // it as though it were this one is the plausible-looking-sculpt failure
-        // the version numbers exist to prevent.
-        let mut bytes = Vec::new();
-        write(&mut bytes, &sculpted_doc(), &ProjectState::default()).expect("write failed");
-        bytes[8..10].copy_from_slice(&(CONTAINER_VERSION + 1).to_le_bytes());
-        match read(&mut bytes.as_slice()) {
-            Err(ProjectError::ContainerVersion { found, supported }) => {
-                assert_eq!(found, CONTAINER_VERSION + 1);
-                assert_eq!(supported, CONTAINER_VERSION);
-            }
-            Ok(_) => panic!("a newer layout was accepted"),
-            Err(other) => panic!("expected a version refusal, got {other}"),
-        }
-        // And so is one older than anything that ever existed.
-        bytes[8..10].copy_from_slice(&0u16.to_le_bytes());
-        assert!(matches!(
-            read(&mut bytes.as_slice()),
-            Err(ProjectError::ContainerVersion { found: 0, .. })
-        ));
-    }
-
-    #[test]
-    fn an_absurd_key_count_in_an_old_file_is_refused_before_anything_is_walked() {
-        let mut bytes = Vec::new();
-        write(&mut bytes, &sculpted_doc(), &ProjectState::default()).expect("write failed");
-        let mut bytes = as_older_container(2, bytes, &[]);
-        let at = bytes.len() - EMPTY_TRAILER_BYTES;
-        bytes[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-        match read(&mut bytes.as_slice()) {
-            Err(ProjectError::TooManyKeys { keys, limit }) => {
-                assert_eq!(keys, u32::MAX);
-                assert_eq!(limit, MAX_KEYS);
-            }
-            Ok(_) => panic!("a count of four billion keys was accepted"),
-            Err(other) => panic!("expected a key count refusal, got {other}"),
-        }
-    }
-
-    /// A version 3 file, the layout before the timeline came out, opens with
-    /// its keys stepped over, the paint table after them read past, and the
-    /// body's paint after that still read.
-    ///
-    /// Made from this build's own output with the stamp set back to 3, and a
-    /// two-key trailer and a paint table put where version 3 had them,
-    /// between the last body's streams and the paint's tag.
-    #[test]
-    fn a_version_3_file_with_keys_and_a_paint_table_opens_without_either() {
-        let state = ProjectState {
-            view: View { camera_yaw: 1.5, ..View::default() },
-            ..ProjectState::default()
-        };
-        let doc = painted_doc();
-        let mut bytes = Vec::new();
-        write(&mut bytes, &doc, &state).expect("write failed");
-
-        let at = tail_at(&bytes, &doc, &state);
-        let keys = [
-            (0.25, View { camera_distance: 10.0, ..View::default() }),
-            (0.75, View { camera_target: Vec3::splat(f32::NAN), ..View::default() }),
-        ];
-        let mut old = key_trailer(&keys);
-        old.extend(old_paint_table(PAINT_TAG, 300));
-        bytes.splice(at..at, old);
-        bytes[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&3u16.to_le_bytes());
-
-        let (loaded, loaded_state) =
-            read(&mut bytes.as_slice()).expect("a version 3 file with keys was refused");
-        assert_eq!(loaded_state, state, "the view did not come back past the keys");
-        assert_same_document(&doc, &loaded);
-        assert_same_paint(&doc, &loaded, "past the keys and the table");
     }
 
     /// Reference pictures and the floor come back with the sculpt, after the
@@ -2775,26 +2118,25 @@ mod tests {
         let mut plain = Vec::new();
         write(&mut plain, &sculpted_doc(), &ProjectState::default()).expect("write failed");
         assert!(
-            !plain.windows(8).any(|window| window == crate::reference::TAG),
+            !plain.windows(8).any(|window| window == Section::References.tag()),
             "a document with no references wrote their section"
         );
     }
 
-    /// A version 4 file carries nothing after its geometry where there is no
-    /// paint: not an empty key trailer, not a byte.
+    /// A document with nothing for any section writes none: the file ends
+    /// with its last body's mask stream, and reads back to the same bytes.
     #[test]
-    fn a_version_4_file_ends_with_its_last_brick() {
+    fn a_document_with_nothing_for_any_section_ends_with_its_last_mask_stream() {
         let mut bytes = Vec::new();
         write(&mut bytes, &sculpted_doc(), &ProjectState::default()).expect("write failed");
-        assert_eq!(u16::from_le_bytes([bytes[8], bytes[9]]), 4);
-        let (doc, _) = read(&mut bytes.as_slice()).expect("this build refused its own file");
+        let (doc, state) = read(&mut bytes.as_slice()).expect("this build refused its own file");
         let mut again = Vec::new();
-        write(&mut again, &doc, &ProjectState::default()).expect("write failed");
+        write(&mut again, &doc, &state).expect("write failed");
         assert_eq!(bytes, again);
         assert_eq!(
-            mask_stream_at(&bytes, 1),
+            mask_stream_at(&bytes, 1) + EMPTY_MASK_BYTES,
             bytes.len(),
-            "something follows the last brick, where a version 3 file had its key count"
+            "something follows the last mask stream of a document with no section"
         );
     }
 
@@ -2813,7 +2155,7 @@ mod tests {
         write(&mut valid, &doc, &ProjectState::default()).expect("write failed");
 
         // `voxel_size` sits after the magic, the two versions and the lattice
-        // pair -- byte 20, forty-three bytes before the node table at 63.
+        // pair -- byte 20, forty bytes before the node table at 60.
         let voxel_size_at = MAGIC.len() + 2 + 2 + 4 + 4;
         assert_eq!(voxel_size_at, 20);
         let mut header_broken = valid.clone();
@@ -2887,7 +2229,7 @@ mod tests {
         }
     }
 
-    /// A version 3 file with a node table of the caller's choosing and one
+    /// A file of this build with a node table of the caller's choosing and one
     /// empty brick stream per body row.
     ///
     /// The header comes from this build's own writer, so a test built on this
@@ -2903,8 +2245,9 @@ mod tests {
         }
         for _ in records.iter().filter(|record| record.kind == KIND_BODY) {
             bytes.extend_from_slice(&0u64.to_le_bytes());
+            bytes.push(0);
+            bytes.extend_from_slice(&0u64.to_le_bytes());
         }
-        bytes.extend_from_slice(&0u32.to_le_bytes());
         bytes
     }
 
@@ -2925,38 +2268,32 @@ mod tests {
         doc
     }
 
-    /// The layout claim, measured against this build's own writer rather than
-    /// counted by hand.
-    ///
-    /// Bytes 0..63 must stay byte for byte what version 2 wrote, because every
-    /// header offset the tests above hardcode aims into that range -- and
-    /// because it is what lets an older file be manufactured by stripping.
+    /// The header is sixty bytes and the node table follows it, which every
+    /// offset in these tests is keyed off.
     #[test]
-    fn the_version_3_header_is_the_version_2_header_plus_a_node_table() {
+    fn the_header_is_sixty_bytes_and_the_node_table_follows_it() {
         let mut empty = Vec::new();
         write(&mut empty, &Document::new(0.5), &ProjectState::default()).expect("write failed");
 
+        assert_eq!(u16::from_le_bytes([empty[8], empty[9]]), CONTAINER_VERSION);
+        assert_eq!(u16::from_le_bytes([empty[10], empty[11]]), FIELD_VERSION);
         assert_eq!(
-            u16::from_le_bytes([empty[8], empty[9]]),
-            4,
-            "this build no longer writes container version 4"
-        );
-        assert_eq!(
-            NODE_TABLE_AT, 63,
+            NODE_TABLE_AT, 60,
             "the node table moved, so every offset keyed off it is now wrong"
         );
         // Four of `node_count`, four of `active_index`, one record, then the
         // u64 brick count.
         assert_eq!(first_brick_at(), NODE_TABLE_AT + 4 + 4 + NODE_RECORD_BYTES + 8);
-        // The whole of an empty single-body file, to the byte.
-        assert_eq!(empty.len(), 119);
+        // The whole of an empty single-body file, to the byte: the bricks'
+        // count of none, then the mask's flags and its count of none.
+        assert_eq!(empty.len(), 116 + EMPTY_MASK_BYTES);
 
-        assert_eq!(u32::from_le_bytes(empty[63..67].try_into().unwrap()), 1, "one row");
-        assert_eq!(u32::from_le_bytes(empty[67..71].try_into().unwrap()), 0, "the first row");
-        assert_eq!(u32::from_le_bytes(empty[71..75].try_into().unwrap()), 1, "id 1");
-        assert_eq!(u16::from_le_bytes([empty[75], empty[76]]), FLAG_VISIBLE);
-        assert_eq!((empty[77], empty[78]), (KIND_BODY, 0), "kind and depth are reserved at zero");
-        assert_eq!(&empty[79..79 + Document::FIRST_BODY_NAME.len()], b"Body 1");
+        assert_eq!(u32::from_le_bytes(empty[60..64].try_into().unwrap()), 1, "one row");
+        assert_eq!(u32::from_le_bytes(empty[64..68].try_into().unwrap()), 0, "the first row");
+        assert_eq!(u32::from_le_bytes(empty[68..72].try_into().unwrap()), 1, "id 1");
+        assert_eq!(u16::from_le_bytes([empty[72], empty[73]]), FLAG_VISIBLE);
+        assert_eq!((empty[74], empty[75]), (KIND_BODY, 0), "a body, at the top");
+        assert_eq!(&empty[76..76 + Document::FIRST_BODY_NAME.len()], b"Body 1");
     }
 
     /// N bodies come back as N bodies, in order, each with its own field.
@@ -3081,7 +2418,7 @@ mod tests {
             match read(&mut bytes.as_slice()) {
                 Err(ProjectError::ReservedNodeId { found }) => assert_eq!(found, offending),
                 Ok(_) => panic!("the reserved id {offending} was accepted"),
-                Err(other) => panic!("expected an id refusal for {offending}, got {other}"),
+                Err(other) => panic!("expected an id refusal for {offending}, got {other:?}"),
             }
         }
 
@@ -3093,7 +2430,7 @@ mod tests {
 
         // A reserved flag bit. Bit 5 is one of the fourteen held at zero, and
         // holding them there is what stops a future build from spending one and
-        // making its files unreadable by every shipped version 3 build.
+        // making its files unreadable by every build that reads this container.
         let bytes =
             crafted(0, &[Record { flags: FLAG_VISIBLE | 1 << 5, ..Record::body(1, "Body 1") }]);
         assert!(matches!(read(&mut bytes.as_slice()), Err(ProjectError::ReservedFlags { .. })));
@@ -3119,7 +2456,7 @@ mod tests {
                     assert_eq!(limit, MAX_NODES as u32);
                 }
                 Ok(_) => panic!("a row count of {offending} was accepted"),
-                Err(other) => panic!("expected a row count refusal for {offending}, got {other}"),
+                Err(other) => panic!("expected a row count refusal for {offending}, got {other:?}"),
             }
         }
     }
@@ -3137,7 +2474,7 @@ mod tests {
                 assert_eq!((found, limit), (MAX_BODIES + 1, MAX_BODIES));
             }
             Ok(_) => panic!("a 65 body file was accepted"),
-            Err(other) => panic!("expected a body count refusal, got {other}"),
+            Err(other) => panic!("expected a body count refusal, got {other:?}"),
         }
         assert_eq!(progress.bricks, 0, "the table was refused after a brick had been read");
 
@@ -3161,13 +2498,13 @@ mod tests {
     /// **This became reachable the moment `kind = 1` became legal.** Until then
     /// the row was refused one check earlier, at the kind; now
     /// [`ProjectError::NoBodies`] is the only thing standing between a
-    /// 115-byte file and a panic on open.
+    /// 108-byte file and a panic on open.
     #[test]
     fn a_table_whose_only_row_is_a_folder_is_refused_for_holding_no_bodies() {
         let bytes = crafted(0, &[Record { kind: KIND_FOLDER, ..Record::body(1, "Folder") }]);
-        // 63 of header, 8 of counts, 40 of record, 4 of empty trailer: no brick
-        // stream at all, and every length in the file agrees with every other.
-        assert_eq!(bytes.len(), NODE_TABLE_AT + 8 + NODE_RECORD_BYTES + 4);
+        // 60 of header, 8 of counts, 40 of record: no brick stream at all, and
+        // every length in the file agrees with every other.
+        assert_eq!(bytes.len(), NODE_TABLE_AT + 8 + NODE_RECORD_BYTES);
         assert!(matches!(read(&mut bytes.as_slice()), Err(ProjectError::NoBodies)));
     }
 
@@ -3384,31 +2721,6 @@ mod tests {
         );
     }
 
-    /// A version 3 file whose `kind` and `depth` bytes are the reserved zeroes
-    /// -- which is every file this build wrote before folders existed -- opens
-    /// under the folder reader as a flat list of bodies, unchanged.
-    #[test]
-    fn a_reserved_bytes_version_3_file_still_opens_as_a_flat_list() {
-        let doc = three_bodies();
-        let mut bytes = Vec::new();
-        write(&mut bytes, &doc, &ProjectState::default()).expect("write failed");
-        // Every record's `kind` and `depth`, as a pre-folder build wrote them.
-        for index in 0..doc.node_count() {
-            assert_eq!(
-                (bytes[record_at(index) + 6], bytes[record_at(index) + 7]),
-                (KIND_BODY, 0),
-                "the fixture is not a reserved-bytes file"
-            );
-        }
-
-        let mut progress = Progress::default();
-        let (loaded, _) = read_reporting(&mut bytes.as_slice(), &mut progress)
-            .expect("the folder reader refused a reserved-bytes file");
-        assert_eq!(progress.repairs, 0, "a flat list was repaired");
-        assert!(loaded.nodes().iter().all(|node| node.depth() == 0 && node.is_body()));
-        assert_same_document(&doc, &loaded);
-    }
-
     /// A name decides only what a row is called, so it is repaired rather than
     /// refused -- exactly as a NaN camera is.
     #[test]
@@ -3516,9 +2828,10 @@ mod tests {
         let mut bytes = Vec::new();
         write(&mut bytes, &doc, &ProjectState::default()).expect("write failed");
 
-        // The second body's count sits after the first body's stream: its own
-        // u64, then twelve of coordinate, one tag byte and one value.
-        let second_count_at = record_at(2) + 8 + 12 + 1 + 4;
+        // The second body's count sits after the first body's streams: its
+        // own u64, then twelve of coordinate, one tag byte and one value, then
+        // its empty mask.
+        let second_count_at = record_at(2) + 8 + 12 + 1 + 4 + EMPTY_MASK_BYTES;
         assert_eq!(
             u64::from_le_bytes(bytes[second_count_at..second_count_at + 8].try_into().unwrap()),
             1,
@@ -3535,7 +2848,7 @@ mod tests {
                 assert_eq!(limit, MAX_BRICKS);
             }
             Ok(_) => panic!("a document past the cap was accepted"),
-            Err(other) => panic!("expected a size refusal, got {other}"),
+            Err(other) => panic!("expected a size refusal, got {other:?}"),
         }
         assert_eq!(
             progress.bricks, 1,
@@ -3567,7 +2880,7 @@ mod tests {
                 assert_eq!(limit, MAX_BRICKS);
             }
             Ok(_) => panic!("a claim of {claim} bricks was accepted"),
-            Err(other) => panic!("expected a size refusal, got {other}"),
+            Err(other) => panic!("expected a size refusal, got {other:?}"),
         }
         assert_eq!(progress.bricks, 0, "a brick was read before the claim was refused");
         assert_eq!(progress.nodes, MAX_BODIES as u32, "the table itself parsed");
@@ -3600,47 +2913,9 @@ mod tests {
                 assert_eq!(limit, MAX_BRICKS);
             }
             Ok(()) => panic!("an oversized document was written, and could not be read back"),
-            Err(other) => panic!("expected a size refusal, got {other}"),
+            Err(other) => panic!("expected a size refusal, got {other:?}"),
         }
         assert!(bytes.is_empty(), "a refused write left a partial file behind");
-    }
-
-    /// The field version is a RANGE, and the writer stamps the lowest version
-    /// the document needs rather than the newest this build knows.
-    ///
-    /// The range protects a new build reading an old file. It does nothing for
-    /// an old build reading a new one -- that is what writing the lowest
-    /// version buys, and both halves are needed. Without the second, the day a
-    /// mask bumps the field version every save stamps the new number whether or
-    /// not the document uses any of it, and every one of those files is refused
-    /// by every build that predates the mask.
-    #[test]
-    fn the_field_version_is_a_range_and_the_writer_stamps_the_lowest_needed() {
-        const _: () = assert!(OLDEST_FIELD_VERSION <= FIELD_VERSION);
-
-        let mut bytes = Vec::new();
-        write(&mut bytes, &three_bodies(), &ProjectState::default()).expect("write failed");
-        let stamped = u16::from_le_bytes([bytes[10], bytes[11]]);
-        assert_eq!(
-            stamped, OLDEST_FIELD_VERSION,
-            "a document that needs nothing new was stamped with a newer encoding, which would \
-             refuse it on every build that predates that encoding"
-        );
-
-        // Still only downward. A file written by a newer encoding may put
-        // anything in a brick, and reading it as though it were this one is the
-        // plausible-looking-sculpt failure the versions exist to prevent.
-        let mut newer = bytes.clone();
-        newer[10..12].copy_from_slice(&(FIELD_VERSION + 1).to_le_bytes());
-        assert!(matches!(
-            read(&mut newer.as_slice()),
-            Err(ProjectError::FieldVersion { found, .. }) if found == FIELD_VERSION + 1
-        ));
-
-        // And an encoding older than anything that ever existed is refused too.
-        let mut older = bytes.clone();
-        older[10..12].copy_from_slice(&(OLDEST_FIELD_VERSION - 1).to_le_bytes());
-        assert!(matches!(read(&mut older.as_slice()), Err(ProjectError::FieldVersion { .. })));
     }
 
     // ------------------------------------------------------- the mask stream
@@ -3768,142 +3043,6 @@ mod tests {
         assert_eq!(differs, None, "write, read and write again differ at byte {differs:?}");
     }
 
-    /// A masked document stamps field version 2, painted in colour or not:
-    /// version 3 carried filament slots, which nothing writes (issue 190),
-    /// and a build from before the slots went must go on reading what this
-    /// one writes.
-    #[test]
-    fn a_masked_document_writes_field_version_2_painted_or_not() {
-        let mut volume = masked_fixture_volume();
-        for painted in [false, true] {
-            if painted {
-                volume.edit_paint(IVec3::splat(-60), IVec3::splat(60), |_, _, _, _| {
-                    [200, 30, 20, 255]
-                });
-                assert!(!volume.paint().is_empty(), "the fixture took no paint");
-            }
-            let doc = Document::from_volume(volume.duplicated(IVec3::ZERO));
-            let mut bytes = Vec::new();
-            write(&mut bytes, &doc, &ProjectState::default()).expect("write failed");
-            assert_eq!(
-                u16::from_le_bytes([bytes[10], bytes[11]]),
-                FIELD_VERSION_WITH_MASK,
-                "painted {painted}: not stamped with the mask's encoding"
-            );
-        }
-    }
-
-    /// An older file's filament slots and paint table are read past and
-    /// dropped, and everything round them comes back: the geometry, the
-    /// mask, and the body's colour paint after them. Read again and written,
-    /// it is this build's own file for the same document, byte for byte.
-    #[test]
-    fn an_old_files_slots_and_paint_table_are_read_past_and_its_paint_kept() {
-        for (doc, what) in [(painted_doc(), "unmasked"), (painted_masked_doc(), "masked")] {
-            let state = ProjectState::default();
-            let mut plain = Vec::new();
-            write(&mut plain, &doc, &state).expect("write failed");
-            let side = BRICK_DIM as i32;
-            let slots = old_slots(&[
-                (BrickCoord::new(0, 0, 0), None),
-                (BrickCoord::new(1, 0, 0), Some(4)),
-                // Over empty space, as a slot could be.
-                (BrickCoord::new(400 / side, 400 / side, 400 / side), Some(9)),
-            ]);
-            for (tag, table) in [(PAINT_TAG, 300), (LEGACY_PAINT_TAG, 2_000), (PAINT_TAG, 0)] {
-                let bytes = as_field_3(&plain, &doc, &state, &slots, &old_paint_table(tag, table));
-                let (read_doc, _) = read(&mut bytes.as_slice())
-                    .unwrap_or_else(|error| panic!("{what}, a table of {table}: {error}"));
-                assert_same_document(&doc, &read_doc);
-                assert_same_paint(&doc, &read_doc, what);
-                let mut again = Vec::new();
-                write(&mut again, &read_doc, &state).expect("write failed");
-                assert!(
-                    again == plain,
-                    "{what}, a table of {table}: written back, not the same file"
-                );
-            }
-            // And with no table at all.
-            let bytes = as_field_3(&plain, &doc, &state, &slots, &[]);
-            let (read_doc, _) = read(&mut bytes.as_slice()).expect("slots and no table");
-            assert_same_paint(&doc, &read_doc, what);
-        }
-    }
-
-    /// What is read past is still charged and still bounded: a hostile count
-    /// of slot records is refused before it is read, a table that claims
-    /// more than its cap or more than the file holds costs what is after it
-    /// and never the sculpt, and nothing panics.
-    #[test]
-    fn a_hostile_old_slot_stream_or_paint_table_is_refused_or_cut_and_never_panics() {
-        let doc = painted_doc();
-        let state = ProjectState::default();
-        let mut plain = Vec::new();
-        write(&mut plain, &doc, &state).expect("write failed");
-
-        // A count of slot records far past the document's cap.
-        let mut huge = Vec::new();
-        write_u64(&mut huge, u64::MAX / 2).unwrap();
-        let bytes = as_field_3(&plain, &doc, &state, &huge, &[]);
-        match read(&mut bytes.as_slice()) {
-            Err(ProjectError::TooMuchData { .. }) => {}
-            Err(other) => panic!("refused for the wrong reason: {other}"),
-            Ok(_) => panic!("a count of {} slot records was read", u64::MAX / 2),
-        }
-        // A count that claims records the file does not have.
-        let mut short = Vec::new();
-        write_u64(&mut short, 3).unwrap();
-        let bytes = as_field_3(&plain, &doc, &state, &short, &[]);
-        assert!(read(&mut bytes.as_slice()).is_err(), "a slot stream cut short was read");
-
-        // A table whose length is past its cap: the sculpt opens, and what
-        // was after the table is not taken.
-        let slots = old_slots(&[(BrickCoord::new(0, 0, 0), Some(1))]);
-        let mut absurd = old_paint_table(PAINT_TAG, 64);
-        absurd[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
-        let bytes = as_field_3(&plain, &doc, &state, &slots, &absurd);
-        let (read_doc, _) = read(&mut bytes.as_slice()).expect("an absurd table cost the sculpt");
-        assert_same_document(&doc, &read_doc);
-        // A table that claims more than the file holds, at the end of it.
-        let mut cut = old_paint_table(PAINT_TAG, 64);
-        cut[8..12].copy_from_slice(&MAX_PAINT_TABLE_BYTES.to_le_bytes());
-        let mut bytes = as_field_3(&plain, &doc, &state, &slots, &[]);
-        bytes.truncate(tail_at(&plain, &doc, &state) + (bytes.len() - plain.len()));
-        bytes.extend(cut);
-        let (read_doc, _) = read(&mut bytes.as_slice()).expect("a table cut short cost the sculpt");
-        assert_same_document(&doc, &read_doc);
-
-        // Every cut through the slot stream and the table is an answer.
-        let table = old_paint_table(LEGACY_PAINT_TAG, 40);
-        let whole = as_field_3(&plain, &doc, &state, &slots, &table);
-        let from = tail_at(&plain, &doc, &state);
-        for end in from..from + slots.len() + table.len() {
-            let _ = read(&mut &whole[..end]);
-        }
-    }
-
-    /// A slot record's tag that is neither of the two is refused rather than
-    /// read past as something else, the way an unknown mask tag is: what
-    /// follows it cannot be found.
-    #[test]
-    fn an_unknown_colour_tag_is_refused() {
-        let doc = painted_doc();
-        let state = ProjectState::default();
-        let mut plain = Vec::new();
-        write(&mut plain, &doc, &state).expect("write failed");
-        let mut slots = old_slots(&[(BrickCoord::new(0, 0, 0), Some(3))]);
-        // The count, the coordinate, then the tag.
-        let tag_at = 8 + 12;
-        assert_eq!(slots[tag_at], TAG_COLOUR_UNIFORM, "the tag is not where this test looked");
-        slots[tag_at] = 7;
-        let bytes = as_field_3(&plain, &doc, &state, &slots, &[]);
-        match read(&mut bytes.as_slice()) {
-            Err(ProjectError::UnknownColourTag(tag)) => assert_eq!(tag, 7),
-            Err(other) => panic!("refused for the wrong reason: {other}"),
-            Ok(_) => panic!("an unknown colour tag was read as something else"),
-        }
-    }
-
     /// A one-body document painted in colour: a coat over half the ball.
     fn painted_doc() -> Document {
         let mut volume = sculpted();
@@ -3912,77 +3051,6 @@ mod tests {
         });
         assert!(!volume.paint().is_empty(), "the fixture took no paint");
         Document::from_volume(volume)
-    }
-
-    /// [`painted_doc`], masked as well, so that it stamps field version 2.
-    fn painted_masked_doc() -> Document {
-        let mut doc = painted_doc();
-        let volume = doc.active_volume_mut();
-        volume.mask_mut().write(IVec3::new(3, 1, 2), 200);
-        doc
-    }
-
-    /// Where `bytes`, this build's file of `doc` and `state`, has its tail:
-    /// the end of the last body's streams.
-    fn tail_at(bytes: &[u8], doc: &Document, state: &ProjectState) -> usize {
-        let mut tail = Vec::new();
-        write_tail(&mut tail, doc, state).expect("the tail writes");
-        bytes.len() - tail.len()
-    }
-
-    /// One body's stream of filament slots as a field version 3 file had
-    /// it: a count, then each record's coordinate, its tag, and one slot or
-    /// a slot a voxel. `None` is a dense record, of slots that run 0, 1, 2.
-    fn old_slots(records: &[(BrickCoord, Option<u8>)]) -> Vec<u8> {
-        let mut out = Vec::new();
-        write_u64(&mut out, records.len() as u64).unwrap();
-        for (coord, slot) in records {
-            for component in coord.0.to_array() {
-                out.extend_from_slice(&component.to_le_bytes());
-            }
-            match slot {
-                Some(slot) => out.extend_from_slice(&[TAG_COLOUR_UNIFORM, *slot]),
-                None => {
-                    out.push(TAG_COLOUR_DENSE);
-                    out.extend((0..COLOUR_BRICK_BYTES).map(|at| at as u8));
-                }
-            }
-        }
-        out
-    }
-
-    /// A paint table as an older file had it: its tag, a length, and that
-    /// many bytes, which are never decoded and so may be anything.
-    fn old_paint_table(tag: &[u8; 8], length: usize) -> Vec<u8> {
-        let mut out = tag.to_vec();
-        write_u32(&mut out, length as u32).unwrap();
-        out.extend((0..length).map(|at| (at * 7) as u8));
-        out
-    }
-
-    /// `plain`, this build's file of a one-body `doc`, as a field version 3
-    /// file: the body's slot stream after its mask (and an empty mask where
-    /// it had none), then `table`, then the tail as it was.
-    fn as_field_3(
-        plain: &[u8],
-        doc: &Document,
-        state: &ProjectState,
-        slots: &[u8],
-        table: &[u8],
-    ) -> Vec<u8> {
-        assert_eq!(doc.body_count(), 1, "the slot stream goes after the one body's mask");
-        let at = tail_at(plain, doc, state);
-        let mut old = Vec::new();
-        if u16::from_le_bytes([plain[10], plain[11]]) < FIELD_VERSION_WITH_MASK {
-            old.push(0);
-            write_u64(&mut old, 0).unwrap();
-        }
-        old.extend_from_slice(slots);
-        old.extend_from_slice(table);
-        let mut bytes = plain.to_vec();
-        bytes.splice(at..at, old);
-        bytes[10..12].copy_from_slice(&FIELD_VERSION_WITH_COLOUR.to_le_bytes());
-        bytes
     }
 
     /// Whether `found` has the colour paint `expected` has, body for body,
@@ -3996,49 +3064,30 @@ mod tests {
         }
     }
 
-    /// A document nobody masked is byte for byte what the pre-mask writer
-    /// produced, and says so at bytes 10..12.
-    ///
-    /// **This is the whole of what makes the bump survivable in the other
-    /// direction.** The range check protects a new build reading an old file;
-    /// this protects an old build reading a new one, and without it every save
-    /// from the day masking shipped would stamp 2 and be refused by every build
-    /// that predates it.
-    ///
-    /// The length is computed from the document rather than compared against a
-    /// recorded number, so it says "not one byte of mask stream anywhere"
-    /// rather than "the same size as last time".
+    /// A body nobody masked still writes its mask stream: the flags and a
+    /// count of none, nine bytes, so the reader needs no condition to find it.
     #[test]
-    fn a_document_with_no_mask_writes_field_version_1_and_no_mask_stream() {
+    fn an_unmasked_body_writes_nine_bytes_of_mask_and_nothing_more() {
         let doc = sculpted_doc();
         assert!(doc.active_volume().mask().is_free(), "the fixture arrived masked");
 
         let mut bytes = Vec::new();
         write(&mut bytes, &doc, &ProjectState::default()).expect("write failed");
-        assert_eq!(
-            u16::from_le_bytes([bytes[10], bytes[11]]),
-            1,
-            "an unmasked document was stamped with the mask encoding"
-        );
-        assert_eq!(
-            mask_stream_at(&bytes, 1),
-            bytes.len(),
-            "there are bytes after the last brick, which at field version 1 with no paint \
-             there cannot be"
-        );
+        let at = mask_stream_at(&bytes, 1);
+        assert_eq!(bytes[at], 0, "an unmasked body wrote a flag bit");
+        assert_eq!(u64::from_le_bytes(bytes[at + 1..at + 9].try_into().unwrap()), 0);
+        assert_eq!(at + EMPTY_MASK_BYTES, bytes.len(), "there are bytes after the mask stream");
 
-        // And the empty document is still the 119 bytes every offset in this
-        // module is measured against.
-        assert_eq!(first_brick_at(), 119);
+        // And the empty document's bricks still start where every offset in
+        // this module is measured from.
+        assert_eq!(first_brick_at(), 116);
     }
 
-    /// A masked document is stamped 2, and the stream is the nine bytes plus
-    /// its records and nothing else.
+    /// A masked body's stream is the nine bytes plus its records.
     #[test]
-    fn a_masked_document_writes_field_version_2_and_one_stream_per_body() {
+    fn a_masked_document_writes_one_stream_per_body() {
         let mut bytes = Vec::new();
         write(&mut bytes, &masked_doc(), &ProjectState::default()).expect("write failed");
-        assert_eq!(u16::from_le_bytes([bytes[10], bytes[11]]), FIELD_VERSION_WITH_MASK);
 
         let at = mask_stream_at(&bytes, 1);
         assert_eq!(bytes[at], 0, "an uninverted mask wrote a flag bit");
@@ -4059,7 +3108,7 @@ mod tests {
     /// Mask All is an empty map under inversion, and dropping the polarity
     /// would reopen the file with the whole model unprotected.
     #[test]
-    fn an_inverted_mask_with_no_bricks_at_all_still_needs_the_mask_encoding() {
+    fn an_inverted_mask_with_no_bricks_at_all_keeps_its_polarity() {
         let mut volume = sculpted();
         volume.mask_mut().set_inverted(true);
         assert_eq!(volume.mask().brick_coords().count(), 0);
@@ -4067,11 +3116,7 @@ mod tests {
 
         let mut bytes = Vec::new();
         write(&mut bytes, &doc, &ProjectState::default()).expect("write failed");
-        assert_eq!(
-            u16::from_le_bytes([bytes[10], bytes[11]]),
-            FIELD_VERSION_WITH_MASK,
-            "Mask All was written as an unmasked document"
-        );
+        assert_eq!(bytes[mask_stream_at(&bytes, 1)], MASK_FLAG_INVERTED, "no inverted flag");
 
         let (loaded, _) = read(&mut bytes.as_slice()).expect("read failed");
         assert!(loaded.active_volume().mask().inverted(), "Mask All came back as no mask at all");
@@ -4098,52 +3143,6 @@ mod tests {
         assert_same_masks(doc.active_volume().mask(), loaded.active_volume().mask());
     }
 
-    /// A file this build wrote is refused by a build that predates the mask,
-    /// **in this process**.
-    ///
-    /// "Opens in a pre-masking build" and "refused by a build whose newest
-    /// field encoding is 1" both otherwise need a second, older binary, and
-    /// this plan rejected two other features on exactly that unrunnability --
-    /// so it does not get to exempt this one. The accepted range is a parameter
-    /// of the reader precisely so that this can be checked here.
-    #[test]
-    fn a_reader_that_predates_the_mask_refuses_a_masked_file_and_takes_an_unmasked_one() {
-        let mut masked_bytes = Vec::new();
-        write(&mut masked_bytes, &masked_doc(), &ProjectState::default()).expect("write failed");
-        let mut progress = Progress::default();
-        match read_understanding_field_versions_to(&mut masked_bytes.as_slice(), &mut progress, 1) {
-            Err(ProjectError::FieldVersion { found, supported }) => {
-                assert_eq!(found, FIELD_VERSION_WITH_MASK);
-                assert_eq!(supported, 1);
-            }
-            Ok(_) => panic!("a pre-mask reader loaded a masked file, mask and all"),
-            Err(other) => panic!("expected a field version refusal, got {other}"),
-        }
-        assert_eq!(progress.bricks, 0, "the refusal came after the geometry");
-
-        // And the other half, which is the point of writing the lowest version:
-        // the same reader takes an unmasked document from this build.
-        let mut plain = Vec::new();
-        write(&mut plain, &sculpted_doc(), &ProjectState::default()).expect("write failed");
-        read_understanding_field_versions_to(&mut plain.as_slice(), &mut Progress::default(), 1)
-            .expect("a pre-mask reader refused an unmasked file this build wrote");
-    }
-
-    /// A file written before the mask existed opens with an empty mask rather
-    /// than with no answer.
-    #[test]
-    fn a_file_from_before_the_mask_opens_with_nothing_protected() {
-        for name in ["container-v1.hani", "container-v2.hani"] {
-            let bytes = committed_fixture(name);
-            let (doc, _) = read(&mut bytes.as_slice()).unwrap_or_else(|error| {
-                panic!("{name} was refused once the mask stream existed: {error}")
-            });
-            let mask = doc.active_volume().mask();
-            assert!(mask.is_free(), "{name} opened with protection nobody painted");
-            assert!(!mask.inverted(), "{name} opened inverted");
-        }
-    }
-
     /// The seven reserved `mask_flags` bits are refused rather than ignored,
     /// which is what reserves them at no cost on disk.
     #[test]
@@ -4156,7 +3155,7 @@ mod tests {
         match read(&mut bytes.as_slice()) {
             Err(ProjectError::ReservedMaskFlags { found }) => assert_eq!(found, 1 << 3),
             Ok(_) => panic!("a mask flag from a future encoding was ignored"),
-            Err(other) => panic!("expected a reserved flag refusal, got {other}"),
+            Err(other) => panic!("expected a reserved flag refusal, got {other:?}"),
         }
     }
 
@@ -4173,7 +3172,7 @@ mod tests {
         match read(&mut bytes.as_slice()) {
             Err(ProjectError::UnknownMaskTag(tag)) => assert_eq!(tag, 7),
             Ok(_) => panic!("an unknown mask kind was accepted"),
-            Err(other) => panic!("expected an unknown mask tag, got {other}"),
+            Err(other) => panic!("expected an unknown mask tag, got {other:?}"),
         }
     }
 
@@ -4197,7 +3196,7 @@ mod tests {
                 assert!(bytes > limit, "the refusal reported a total inside the ceiling");
             }
             Ok(_) => panic!("a mask count of u64::MAX was accepted"),
-            Err(other) => panic!("expected a byte total refusal, got {other}"),
+            Err(other) => panic!("expected a byte total refusal, got {other:?}"),
         }
     }
 
@@ -4311,7 +3310,7 @@ mod tests {
                 );
             }
             Ok(()) => panic!("a document over the limit was accepted by the writer"),
-            Err(other) => panic!("expected a byte total refusal, got {other}"),
+            Err(other) => panic!("expected a byte total refusal, got {other:?}"),
         }
 
         // And the real ceiling still lets this one out, so the test above is
@@ -4362,404 +3361,218 @@ mod tests {
             .expect("the outline needed bytes past the table");
         assert_eq!(outline.bodies, 3);
 
-        // An older file has no table, and the one implicit body it holds is
-        // what the outline reports.
-        let mut single = Vec::new();
-        write(&mut single, &sculpted_doc(), &ProjectState::default()).expect("write failed");
-        let older = as_older_container(1, single, &[]);
-        let outline = read_outline(&mut older.as_slice()).expect("a version 1 outline was refused");
-        assert_eq!((outline.nodes, outline.bodies), (1, 1));
+        // And an older file is refused by its number here too.
+        let mut older = bytes.clone();
+        older[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&(CONTAINER_VERSION - 1).to_le_bytes());
+        assert!(matches!(read_outline(&mut older.as_slice()), Err(ProjectError::OlderFile { .. })));
     }
 
     // ---------------------------------------------------------------------
-    // The committed version 1 and version 2 fixtures.
-    //
-    // These exist because the compatibility test above builds its old file
-    // out of this build's own writer, which proves the reader agrees with the
-    // writer it shipped beside -- and stops proving anything the moment the
-    // writer changes, which is the moment it is needed. A committed file
-    // cannot drift with the code.
-    //
-    // They are MANUFACTURED rather than cut down from the real projects on
-    // disk. A real file cannot be truncated and stay valid: the u64 count at
-    // byte 63 says how many bricks follow, so shortening one means rewriting
-    // that count, which needs a tool that already reads the format. And they
-    // are dense -- even a hundred bricks is about 13 MB, which does not
-    // belong in git. A handful of uniform bricks is a few hundred bytes and
-    // is byte for byte what the old writer produced for the same volume.
+    // The sections, read and written by the table in `project/sections.rs`.
+    // Every one of the five round trips to the bit in the property of
+    // `project/pieces.rs`; these are the files no writer makes.
     // ---------------------------------------------------------------------
 
-    /// Bytes the header occupied while versions 1 and 2 were current.
-    ///
-    /// Not counted from the writer but confirmed against the real files with
-    /// `od`: eight of magic, two versions, the lattice pair, `voxel_size` and
-    /// thirty-nine of view, and then the u64 brick count at 63.
-    const LEGACY_HEADER_BYTES: usize = 63;
-
-    fn fixture_path(name: &str) -> std::path::PathBuf {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
-    }
-
-    /// The volume both fixtures carry.
-    ///
-    /// Uniform bricks only, placed by `insert_brick` -- which is `pub(crate)`,
-    /// and is the reason a fixture of exactly chosen bricks can only be built
-    /// from inside this crate. The values are spread across the band and over
-    /// both signs so that a reader which misreads one produces a visibly
-    /// different answer rather than a plausible one, and the first coordinate
-    /// is `(-2, -3, -4)` because that is what sits at byte 71 of the three
-    /// real version 1 files.
-    fn fixture_volume() -> Volume {
-        let mut volume = Volume::new(0.5);
-        // Sorted by (z, y, x) on the way out, so the negative z comes first.
-        for (coord, value) in [
-            (BrickCoord::new(-2, -3, -4), INSIDE),
-            (BrickCoord::new(0, 0, -1), -0.75),
-            (BrickCoord::new(1, 0, 0), 0.0),
-            (BrickCoord::new(0, 5, 1), 1.5),
-            (BrickCoord::new(7, -1, 2), OUTSIDE),
-        ] {
-            volume.insert_brick(coord, Brick::Uniform(value));
-        }
-        volume
-    }
-
-    /// The session settings both fixtures carry. Deliberately not the
-    /// defaults: a reader that skipped the view entirely would still pass
-    /// against default values.
-    /// The same volume with a mask on it, which is what makes a file stamp
-    /// field version 2 rather than 1.
-    ///
-    /// **The fixture the mask's own version bump never got.** Both committed
-    /// container fixtures are stamped field version 1, so when `FIELD_VERSION`
-    /// went 1 -> 2 for the mask there was no on-disk artefact on either side of
-    /// it: nothing proving a field-1 file still opened, and nothing recording
-    /// what a field-2 file looks like. This is written BEFORE the next bump for
-    /// exactly that reason -- once the writer moves on, no build can produce
-    /// one of these again.
-    ///
-    /// One of the masked cells is deliberately outside every brick the field
-    /// fixture placed: a mask over empty space is the case that cannot be
-    /// expressed inside `Brick` at all, so it is the one most worth pinning.
-    fn masked_fixture_volume() -> Volume {
-        let mut volume = fixture_volume();
-        let mask = volume.mask_mut();
-        for (cell, value) in [
-            (IVec3::new(0, 0, 0), 255u8),
-            (IVec3::new(1, 2, 3), 128),
-            (IVec3::new(-5, -5, -5), 7),
-            (IVec3::new(400, 400, 400), 64),
-        ] {
-            mask.write(cell, value);
-        }
-        volume
-    }
-
-    /// A whole file for a masked document, as this build writes one.
-    fn masked_fixture() -> Vec<u8> {
-        let mut bytes = Vec::new();
-        write(&mut bytes, &Document::from_volume(masked_fixture_volume()), &fixture_state())
-            .expect("write failed");
+    /// `bytes` with one more section on the end: its tag, the length given,
+    /// and then `body`, which need not be as long as the length says.
+    fn with_section(mut bytes: Vec<u8>, tag: [u8; 8], length: u64, body: &[u8]) -> Vec<u8> {
+        bytes.extend_from_slice(&tag);
+        bytes.extend_from_slice(&length.to_le_bytes());
+        bytes.extend_from_slice(body);
         bytes
     }
 
-    fn fixture_state() -> ProjectState {
-        ProjectState {
-            view: View {
-                camera_target: Vec3::new(-1.5, 2.0, 0.25),
-                camera_distance: 88.0,
-                camera_yaw: 1.25,
-                camera_pitch: -0.5,
-                camera_roll: 0.125,
-                brush_radius: 5.5,
-                brush_strength: 0.4,
-                mirror: [true, false, true],
-            },
+    /// Files of the sculpt for the tests of the sections.
+    struct Sectioned {
+        /// The sculpt with no section.
+        plain: Vec<u8>,
+        /// The sculpt painted, in two layers, in a folder that combines, with
+        /// a symmetry and with references: every section, in the table's
+        /// order.
+        bytes: Vec<u8>,
+        /// Where the sections of `bytes` begin.
+        at: usize,
+    }
+
+    fn sectioned() -> Sectioned {
+        use crate::brush::Symmetry;
+        use crate::combine::{BoolOp, BoolState};
+        use crate::reference::References;
+        let mut doc = sculpted_doc();
+        let body = doc.active();
+        // A second body, small and in one brick, whose paint stays one plain
+        // layer: the paint of a body with a stack is in the layers' section,
+        // so the paint's own section needs a body without one.
+        let mut second = Volume::new(0.5);
+        second.seed_sphere(Vec3::splat(8.0), 4.0);
+        let second = doc.add_body("Second", second);
+        let mut plain = Vec::new();
+        write(&mut plain, &doc, &ProjectState::default()).expect("write failed");
+
+        let (folder, _) = doc.group(body, "Group").expect("room for a folder");
+        // The same rows with nothing in any section, which is where the
+        // sections of the file below begin.
+        let mut bare = Vec::new();
+        write(&mut bare, &doc, &ProjectState::default()).expect("write failed");
+
+        doc.set_bool_state(folder, BoolState { combines: true, op: BoolOp::Add, blend: 2 });
+        doc.put_symmetry(body, Symmetry::X);
+        // A patch of paint on the surface where the ball meets +x, and a
+        // second layer over it, so that the paint and its layers have
+        // sections too: small ones, so that a test can cut every byte.
+        let volume = doc.volume_mut(body).expect("the body");
+        let (low, high) = (IVec3::new(36, -3, -3), IVec3::new(44, 3, 3));
+        volume.edit_paint(low, high, |_, _, _, _| [200, 40, 40, 255]);
+        volume.add_layer("Wash", crate::paint::layers::Blend::Wash).expect("room for a layer");
+        volume.edit_paint(low, high, |_, _, _, _| [20, 20, 80, 128]);
+        let second = doc.volume_mut(second).expect("the second body");
+        second.edit_paint(IVec3::ZERO, IVec3::splat(31), |_, _, _, _| [40, 200, 40, 255]);
+        let state = ProjectState {
+            references: References { floor: true, ..References::default() },
             ..ProjectState::default()
-        }
-    }
-
-    /// Build a fixture's bytes: what a build of the given container version
-    /// would have written for [`fixture_volume`].
-    fn manufactured_fixture(container: u16, keys: &[(f32, View)]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        write(&mut bytes, &Document::from_volume(fixture_volume()), &fixture_state())
-            .expect("write failed");
-        as_older_container(container, bytes, keys)
-    }
-
-    /// What a build of an older container version would have written for the
-    /// same one-body document, byte for byte.
-    ///
-    /// The whole difference between the layouts is a section this build knows
-    /// how to take back out, which is what lets a committed fixture stay
-    /// meaningful: the brick encoding has not changed since version 1, so
-    /// everything after the header is already identical.
-    ///
-    /// **The strip is MEASURED rather than written as a literal range**, and
-    /// that measurement was in place before the node table existed, when the
-    /// drain was empty. It is bytes 63..111 today -- four of `node_count`, four
-    /// of `active_index` and one forty-byte record -- and it is emphatically
-    /// *not* 63..119, which would also swallow the u64 brick count and leave a
-    /// brick coordinate where the count belongs. Measuring is what makes the
-    /// right answer automatic when the header grows again.
-    ///
-    /// Single body only, like everything else keyed off [`first_brick_at`]: a
-    /// two-body document has a second brick stream that no older layout can
-    /// express at all.
-    ///
-    /// A version 2 file also carries the key trailer, which this build no
-    /// longer writes, so it is put back from `keys`. The document must have no
-    /// paint, so that the trailer goes at the end.
-    fn as_older_container(container: u16, mut bytes: Vec<u8>, keys: &[(f32, View)]) -> Vec<u8> {
-        assert!(container == 1 || container == 2, "only versions 1 and 2 drop the node table");
-        assert!(
-            container >= 2 || keys.is_empty(),
-            "a version 1 file has no trailer to put keys in"
-        );
-        let count_at = first_brick_at() - 8;
-        assert!(
-            count_at >= LEGACY_HEADER_BYTES,
-            "the header is shorter than it was at version 2, so an older file cannot be \
-             manufactured by stripping and has to be rebuilt by hand"
-        );
-        bytes.drain(LEGACY_HEADER_BYTES..count_at);
-
-        bytes[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&container.to_le_bytes());
-        // A version 1 file ends with its last brick, as a version 4 one does.
-        // A version 2 file has the trailer after it.
-        if container == 2 {
-            bytes.extend(key_trailer(keys));
-        }
-        bytes
-    }
-
-    /// What a version 3 build wrote for a one-body document with no paint and
-    /// no keys: this build's file, stamped 3, with the empty trailer after it.
-    fn as_version_3(mut bytes: Vec<u8>) -> Vec<u8> {
-        bytes[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&3u16.to_le_bytes());
-        bytes.extend(key_trailer(&[]));
-        bytes
-    }
-
-    /// Two keys, so the version 2 fixture exercises the trailer rather than
-    /// merely carrying an empty one. Out of order, as it was committed when
-    /// the reader still sorted them; now it steps over them.
-    fn fixture_keys() -> Vec<(f32, View)> {
-        let key = |at: f32, distance: f32| {
-            (
-                at,
-                View {
-                    camera_distance: distance,
-                    camera_yaw: at * 2.0,
-                    mirror: [at > 0.5, false, true],
-                    ..View::default()
-                },
-            )
         };
-        vec![key(0.75, 12.0), key(0.2, 34.0)]
+        let mut bytes = Vec::new();
+        write(&mut bytes, &doc, &state).expect("write failed");
+        Sectioned { plain, bytes, at: bare.len() }
     }
 
-    /// Writes the two fixtures. A one-off act rather than a check, and it
-    /// takes *two* deliberate steps to make it happen:
-    ///
-    /// ```text
-    /// HANI_REGENERATE_FIXTURES=1 cargo test -p hani-core --lib -- --ignored regenerate_the_committed_fixtures
-    /// ```
-    ///
-    /// `#[ignore]` alone was not enough, and the near-miss is worth recording
-    /// because it is exactly the failure this arrangement exists to prevent.
-    /// `--ignored` is not a per-test opt-in: it is a *sweep*, and the other
-    /// ignored test in this file --- `the_real_projects_on_this_machine_still_open`
-    /// --- is one the maintainer is told to run deliberately. So the natural
-    /// invocation `cargo test -p hani-core -- --ignored` used to rewrite the
-    /// committed fixtures in the same breath, from the current build. That
-    /// turns [`the_committed_fixtures_are_byte_for_byte_what_the_old_writers_produced`]
-    /// into a tautology: it would then be comparing the file against
-    /// `manufactured_fixture`, the very function that had just written it, and
-    /// would report "ok" having checked nothing. Demonstrated, not imagined ---
-    /// a single flipped byte in `container-v1.hani` failed three tests
-    /// loudly, and one `--ignored` run put it back and turned them all green.
-    ///
-    /// So the write is gated on an environment variable that nothing in CI and
-    /// no sweep sets. Without it the test passes without touching a byte,
-    /// which keeps the sweep quiet without letting it destroy anything.
-    #[test]
-    #[ignore = "regenerates the committed fixtures; running it is a decision, not a check"]
-    fn regenerate_the_committed_fixtures() {
-        if std::env::var_os("HANI_REGENERATE_FIXTURES").is_none() {
-            eprintln!(
-                "refusing to rewrite the committed fixtures as part of an --ignored sweep: set \
-                 HANI_REGENERATE_FIXTURES=1 if you really mean to replace them with what this \
-                 build writes. They stand in for files on users' disks, which do not change when \
-                 this code does."
-            );
-            return;
+    /// Where each section of `bytes` begins and ends, walked from `from` by
+    /// the lengths the file gives.
+    fn sections_from(bytes: &[u8], mut from: usize) -> Vec<(Section, std::ops::Range<usize>)> {
+        let mut found = Vec::new();
+        while from < bytes.len() {
+            let tag: [u8; 8] = bytes[from..from + 8].try_into().unwrap();
+            let length = u64::from_le_bytes(bytes[from + 8..from + 16].try_into().unwrap());
+            let end = from + 16 + length as usize;
+            let section = sections::every()
+                .find(|section| section.tag() == tag)
+                .expect("this build wrote a tag of its own");
+            found.push((section, from..end));
+            from = end;
         }
+        found
+    }
 
-        let directory = fixture_path("");
-        std::fs::create_dir_all(&directory).expect("could not make the fixtures directory");
-        for (name, bytes) in [
-            ("container-v1.hani", manufactured_fixture(1, &[])),
-            ("container-v2.hani", manufactured_fixture(2, &fixture_keys())),
-            ("field-v2.hani", as_version_3(masked_fixture())),
-        ] {
-            let path = fixture_path(name);
-            std::fs::write(&path, &bytes).expect("could not write the fixture");
-            eprintln!("wrote {} bytes to {}", bytes.len(), path.display());
+    #[test]
+    fn the_sections_are_written_in_the_order_of_the_table() {
+        let file = sectioned();
+        let found: Vec<Section> =
+            sections_from(&file.bytes, file.at).into_iter().map(|(section, _)| section).collect();
+        // The fixture has every section, so this is the table's order.
+        let order: Vec<Section> = sections::every().collect();
+        assert_eq!(found, order, "the sections were not written in the table's order");
+    }
+
+    /// A tag that names no row of the table is refused, and the refusal names
+    /// it, where an older build skipped what it did not know.
+    #[test]
+    fn a_tag_that_is_no_section_is_refused_by_name() {
+        let plain = sectioned().plain;
+        let tag = *b"HANIWHAT";
+        match read(&mut with_section(plain.clone(), tag, 0, &[]).as_slice()) {
+            Err(ProjectError::UnknownSection { tag: found }) => assert_eq!(found, tag),
+            Ok(_) => panic!("a section this build does not know was read past"),
+            Err(other) => panic!("expected an unknown section, got {other:?}"),
+        }
+        // Bytes that are no tag at all, at the end of a file, are the same.
+        match read(&mut with_section(plain, [0; 8], 0, &[]).as_slice()) {
+            Err(ProjectError::UnknownSection { tag }) => assert_eq!(tag, [0; 8]),
+            other => panic!("expected an unknown section, got {:?}", other.map(|_| ())),
         }
     }
 
-    fn committed_fixture(name: &str) -> Vec<u8> {
-        let path = fixture_path(name);
-        std::fs::read(&path).unwrap_or_else(|error| {
-            panic!("could not read the committed fixture at {}: {error}", path.display())
-        })
+    #[test]
+    fn a_section_that_comes_twice_is_refused() {
+        let file = sectioned();
+        let found = sections_from(&file.bytes, file.at);
+        let (section, last) = found.last().cloned().expect("sections");
+        let mut twice = file.bytes.clone();
+        twice.extend_from_slice(&file.bytes[last]);
+        match read(&mut twice.as_slice()) {
+            Err(ProjectError::SectionTwice(found)) => assert_eq!(found, section),
+            Ok(_) => panic!("a section read twice"),
+            Err(other) => panic!("expected a section twice, got {other:?}"),
+        }
     }
 
-    /// The fixtures are still byte for byte what this build would produce for
-    /// the old layouts.
-    ///
-    /// **If this fails, do not regenerate them.** They stand in for the files
-    /// on users' disks, which do not change when this code does. A failure
-    /// here means the writer moved something inside a version 1 or 2 file, and
-    /// the question to answer is what the reader now does with the real ones.
-    /// The only legitimate reason to re-run `regenerate_the_committed_fixtures`
-    /// is that the header grew a section this build knows how to strip, which
-    /// `manufactured_fixture` handles without changing a byte of the output.
-    /// That regenerator will not run without `HANI_REGENERATE_FIXTURES` set,
-    /// precisely so that reaching for it has to be a decision.
     #[test]
-    fn the_committed_fixtures_are_byte_for_byte_what_the_old_writers_produced() {
-        for (name, mut manufactured) in [
-            ("container-v1.hani", manufactured_fixture(1, &[])),
-            ("container-v2.hani", manufactured_fixture(2, &fixture_keys())),
-            ("field-v2.hani", as_version_3(masked_fixture())),
-        ] {
-            // Written before the name was HaniSculpt, as the files on users'
-            // disks were: they open with the old magic, which this build reads
-            // and no longer writes. Everything after it is the same.
-            manufactured[..MAGIC.len()].copy_from_slice(LEGACY_MAGIC);
-            let committed = committed_fixture(name);
-            assert_eq!(
-                committed.len(),
-                manufactured.len(),
-                "{name} is {} bytes and this build would write {}",
-                committed.len(),
-                manufactured.len()
-            );
-            let differs =
-                committed.iter().zip(&manufactured).position(|(theirs, ours)| theirs != ours);
-            if let Some(at) = differs {
-                panic!(
-                    "{name} differs from this build's output at byte {at}: the committed file \
-                     holds {:#04x} and this build writes {:#04x}",
-                    committed[at], manufactured[at]
-                );
+    fn sections_out_of_the_tables_order_are_refused() {
+        let Sectioned { bytes: sectioned, at, .. } = sectioned();
+        let found = sections_from(&sectioned, at);
+        // The last first, then the rest: the first of the rest comes before
+        // the last in the table.
+        let mut swapped = sectioned[..at].to_vec();
+        let (_, last) = found.last().cloned().unwrap();
+        swapped.extend_from_slice(&sectioned[last]);
+        for (_, range) in &found[..found.len() - 1] {
+            swapped.extend_from_slice(&sectioned[range.clone()]);
+        }
+        assert_eq!(swapped.len(), sectioned.len());
+        match read(&mut swapped.as_slice()) {
+            Err(ProjectError::SectionOutOfOrder(section)) => assert_eq!(section, found[0].0),
+            Ok(_) => panic!("sections out of order were read"),
+            Err(other) => panic!("expected a section out of order, got {other:?}"),
+        }
+    }
+
+    /// A length past the row's cap is refused before a byte of it is read,
+    /// up to a length of `u64::MAX`, which no reader may add to an offset.
+    #[test]
+    fn a_length_past_its_cap_is_refused_before_it_is_read() {
+        let plain = sectioned().plain;
+        for section in sections::every() {
+            for length in [section.cap() + 1, u64::MAX] {
+                let bytes = with_section(plain.clone(), section.tag(), length, &[]);
+                match read(&mut bytes.as_slice()) {
+                    Err(ProjectError::SectionTooLong { section: got, length: claimed, cap }) => {
+                        assert_eq!((got, claimed, cap), (section, length, section.cap()));
+                    }
+                    Ok(_) => panic!("{section:?}: a length of {length} was read"),
+                    Err(other) => panic!("{section:?}, {length}: got {other:?}"),
+                }
             }
         }
     }
 
-    /// A version 1 file -- the layout of every `.hani` written before the
-    /// timeline existed, and of three of the real projects on disk -- still
-    /// A file written when the field encoding was version 2 still opens, and
-    /// its mask still comes back.
-    ///
-    /// **This is the test the mask's own version bump never had, and its whole
-    /// value is that it keeps passing after the NEXT bump.** A field version is
-    /// a range, not an equality, so every future encoding has to keep reading
-    /// this file; without a committed artefact that promise is untestable and
-    /// stays untested, which is how it was until now.
-    ///
-    /// Read from the committed bytes rather than from this build's writer on
-    /// purpose. A test that writes and reads back agrees with itself whatever
-    /// both halves do.
+    /// A file cut anywhere in its sections is refused as cut short: in a tag,
+    /// in a length, or in the bytes a length claims.
     #[test]
-    fn a_field_version_2_file_still_opens_and_its_mask_survives() {
-        let bytes = committed_fixture("field-v2.hani");
-        assert_eq!(
-            u16::from_le_bytes([bytes[10], bytes[11]]),
-            2,
-            "the field version 2 fixture is not stamped field version 2"
-        );
-
-        let mut progress = Progress::default();
-        let (doc, state) = read_reporting(&mut bytes.as_slice(), &mut progress)
-            .expect("a field version 2 file was refused");
-
-        assert_eq!(state.view, fixture_state().view);
-        assert_same_bricks(&masked_fixture_volume(), doc.active_volume());
-
-        // The mask itself, cell by cell, including the one over empty space.
-        let mask = doc.active_volume().mask();
-        for (cell, expected) in [
-            (IVec3::new(0, 0, 0), 255u8),
-            (IVec3::new(1, 2, 3), 128),
-            (IVec3::new(-5, -5, -5), 7),
-            (IVec3::new(400, 400, 400), 64),
-        ] {
-            assert_eq!(mask.at(cell), expected, "the mask at {cell:?} did not survive the read");
+    fn a_file_cut_anywhere_in_its_sections_is_refused_as_cut_short() {
+        let Sectioned { plain, bytes: sectioned, at } = sectioned();
+        for end in at + 1..sectioned.len() {
+            let boundary = sections_from(&sectioned, at).iter().any(|(_, range)| range.end == end);
+            let result = read(&mut &sectioned[..end]);
+            if boundary {
+                result.unwrap_or_else(|error| panic!("cut after a whole section: {error:?}"));
+            } else {
+                match result {
+                    Err(ProjectError::Truncated) => {}
+                    Ok(_) => panic!("a file cut at byte {end} of {} loaded", sectioned.len()),
+                    Err(other) => panic!("cut at {end}: expected cut short, got {other:?}"),
+                }
+            }
         }
-        // And an untouched cell is still unmasked, so the reader did not smear
-        // a value across the brick it landed in.
-        assert_eq!(mask.at(IVec3::new(9, 9, 9)), crate::mask::UNMASKED);
+        // And a length that claims more than the file holds, at its cap.
+        let section = Section::References;
+        let bytes = with_section(plain, section.tag(), section.cap(), &[1, 2, 3]);
+        assert!(matches!(read(&mut bytes.as_slice()), Err(ProjectError::Truncated)));
     }
 
-    /// opens, from a committed file rather than from this build's own writer.
+    /// Bytes that are not what this build writes for a section refuse the
+    /// file, section by section, where an older build dropped the section and
+    /// opened the rest.
     #[test]
-    fn the_committed_version_1_fixture_opens_with_its_geometry_and_settings() {
-        let bytes = committed_fixture("container-v1.hani");
-        assert_eq!(
-            u16::from_le_bytes([bytes[8], bytes[9]]),
-            1,
-            "the version 1 fixture is not stamped version 1"
-        );
-
-        let mut progress = Progress::default();
-        let (doc, state) = read_reporting(&mut bytes.as_slice(), &mut progress)
-            .expect("the committed version 1 fixture was refused");
-
-        assert_eq!(state.view, fixture_state().view);
-        assert_eq!(progress.bricks, 5);
-        assert_eq!(doc.body_count(), 1, "a file with no node table is one implicit body");
-        assert_eq!(doc.nodes()[0].name, Document::FIRST_BODY_NAME);
-        assert_eq!(progress.nodes, 0, "there was no node table to read nodes from");
-        assert_same_bricks(&fixture_volume(), doc.active_volume());
-    }
-
-    /// And a version 2 file, whose two timeline keys are stepped over.
-    #[test]
-    fn the_committed_version_2_fixture_opens_past_its_timeline_keys() {
-        let bytes = committed_fixture("container-v2.hani");
-        assert_eq!(u16::from_le_bytes([bytes[8], bytes[9]]), 2);
-
-        let mut progress = Progress::default();
-        let (doc, state) = read_reporting(&mut bytes.as_slice(), &mut progress)
-            .expect("the committed version 2 fixture was refused");
-
-        assert_eq!(state.view, fixture_state().view);
-        assert_eq!(progress.bricks, 5);
-        assert_eq!(doc.body_count(), 1, "a file with no node table is one implicit body");
-        assert_same_bricks(&fixture_volume(), doc.active_volume());
-    }
-
-    /// The two fixtures differ only in the version stamp and the trailer, so
-    /// the same geometry has to come out of both.
-    #[test]
-    fn the_two_fixtures_are_the_same_sculpt_and_differ_only_in_the_trailer() {
-        let one = committed_fixture("container-v1.hani");
-        let two = committed_fixture("container-v2.hani");
-        assert_eq!(
-            one.len() + EMPTY_TRAILER_BYTES + fixture_keys().len() * KEY_BYTES,
-            two.len(),
-            "the two fixtures differ by more than the key trailer"
-        );
-        // Everything from the field encoding to the last brick is identical.
-        assert_eq!(one[10..], two[10..one.len()], "the fixtures carry different sculpts");
-
-        let (from_one, _) = read(&mut one.as_slice()).expect("version 1 refused");
-        let (from_two, _) = read(&mut two.as_slice()).expect("version 2 refused");
-        assert_same_bricks(from_one.active_volume(), from_two.active_volume());
+    fn a_section_whose_bytes_do_not_decode_is_refused() {
+        let plain = sectioned().plain;
+        for section in sections::every() {
+            let body = [0xff; 5];
+            let bytes = with_section(plain.clone(), section.tag(), body.len() as u64, &body);
+            match read(&mut bytes.as_slice()) {
+                Err(ProjectError::UnreadableSection(found)) => assert_eq!(found, section),
+                Ok(_) => panic!("{section:?}: five bytes of 0xff were read as a section"),
+                Err(other) => panic!("{section:?}: expected an unreadable section, got {other:?}"),
+            }
+        }
     }
 
     /// Compare two volumes brick for brick, so a fixture failure names the
@@ -4767,8 +3580,7 @@ mod tests {
     ///
     /// **The mask is compared here rather than in a separate helper beside
     /// every call**, so that every existing round trip check gained the mask
-    /// the moment the mask could be saved -- including the one that opens the
-    /// real projects on the maintainer's machine.
+    /// the moment the mask could be saved.
     fn assert_same_bricks(expected: &Volume, found: &Volume) {
         assert_eq!(found.voxel_size(), expected.voxel_size(), "the voxel size changed");
         let mut wanted: Vec<BrickCoord> = expected.brick_coords().collect();
@@ -4812,144 +3624,6 @@ mod tests {
         }
     }
 
-    /// The real projects on the maintainer's machine, opened for real -- and,
-    /// at container version 3, written back out and read again.
-    ///
-    /// Ignored, and it has to stay ignored: these are tens of megabytes each
-    /// and one of them is a 2.3 GB document, so this is a deliberate act on one
-    /// machine and never part of a CI run. The manufactured fixtures above are
-    /// what guards the format continuously; this is what confirms the guard is
-    /// guarding the right thing.
-    ///
-    /// **The round trip is the half that is new, and it is here because the
-    /// first thing to exercise a new container version in the wild is the
-    /// autosave -- unwatched, every two minutes, over the user's own crash
-    /// net.** It costs scratch space and memory equal to the file: the document
-    /// is held, written to a temporary, and read back into a second document
-    /// beside the first. `HANI_SCRATCH` moves the temporary off the default
-    /// temp directory, which is worth doing here because on this machine that
-    /// directory is a RAM disk.
-    ///
-    /// **Each file is round tripped twice: as it is, and with a mask painted on
-    /// it.** The first is what has to keep working and must not be able to hide
-    /// behind the second. The second is the one that matters for the mask
-    /// stream, because the autosave is again the first thing to write one in
-    /// the wild and the mask is compared brick for brick on the way back --
-    /// `assert_same_bricks` does that for every caller it has.
-    ///
-    /// Every path that is absent is skipped and said so, because the file set
-    /// moves -- the autosave is rewritten every session and the downloads come
-    /// and go. **A run that reports "0 of 5" has checked nothing**, which the
-    /// summary line says out loud rather than passing quietly.
-    #[test]
-    #[ignore = "opens the real multi-megabyte projects on the maintainer's machine"]
-    fn the_real_projects_on_this_machine_still_open() {
-        let home = std::env::var("HOME").unwrap_or_default();
-        let paths = [
-            "/storage/offload/Downloads/sculpt.hani".to_string(),
-            "/storage/offload/Downloads/sculpt1.hani".to_string(),
-            "/storage/offload/Downloads/sculpt2.hani".to_string(),
-            "/storage/offload/Downloads/Meshy_AI_Dragonstone_Carver_0823214323_generate_obj/\
-             Hani.hani"
-                .to_string(),
-            format!("{home}/.local/state/hanisculpt/autosave.hani"),
-        ];
-
-        let mut opened = 0usize;
-        for path in &paths {
-            let path = std::path::Path::new(path);
-            if !path.exists() {
-                eprintln!("skipping {}, which is not on this machine", path.display());
-                continue;
-            }
-            let size = std::fs::metadata(path).expect("stat failed").len();
-            let file = std::fs::File::open(path).expect("could not open a file that exists");
-            // Buffered, and generously. The reader takes four bytes at a time
-            // by design -- little endian has to be explicit -- so an unbuffered
-            // read of a gigabyte file is hundreds of millions of syscalls.
-            let mut reader = std::io::BufReader::with_capacity(1 << 20, file);
-
-            let mut progress = Progress::default();
-            let (mut doc, state) = match read_reporting(&mut reader, &mut progress) {
-                Ok(loaded) => loaded,
-                Err(error) => panic!("{} ({size} bytes) was refused: {error}", path.display()),
-            };
-            let volume = doc.active_volume();
-            assert_eq!(
-                progress.bricks,
-                volume.brick_coords().count() as u64,
-                "{} reported a different number of bricks than it loaded",
-                path.display()
-            );
-            assert!(volume.voxel_size() > 0.0);
-            assert_eq!(doc.body_count(), 1, "these files all predate the node table");
-            assert!(
-                volume.mask().is_free(),
-                "{} predates the mask stream and opened with protection on it",
-                path.display()
-            );
-            eprintln!(
-                "{}: {size} bytes, {} bricks, voxel {} mm",
-                path.display(),
-                progress.bricks,
-                volume.voxel_size(),
-            );
-
-            // Unmasked first, because a real file's own round trip is the
-            // thing that has to keep working, and the mask must not be able
-            // to hide a regression in it.
-            round_trip_through_this_version(path, &doc, &state);
-            paint_a_mask_over(doc.active_volume_mut());
-            round_trip_through_this_version(path, &doc, &state);
-            opened += 1;
-        }
-        eprintln!("opened {opened} of {} real projects", paths.len());
-    }
-
-    /// Save a real document at the current container version and read it back,
-    /// comparing brick for brick.
-    ///
-    /// Through a file rather than a `Vec`, because that is what the application
-    /// does and because a `BufWriter` over a file is where a partial write
-    /// would actually happen.
-    fn round_trip_through_this_version(
-        source: &std::path::Path,
-        doc: &Document,
-        state: &ProjectState,
-    ) {
-        let scratch = std::env::var_os("HANI_SCRATCH")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
-        let name = source.file_name().expect("a file has a name");
-        let target = scratch.join(format!("hani-check-{}", name.to_string_lossy()));
-
-        let started = web_time::Instant::now();
-        {
-            let file = std::fs::File::create(&target).expect("could not create the scratch file");
-            let mut writer = std::io::BufWriter::with_capacity(1 << 20, file);
-            write(&mut writer, doc, state).expect("this build could not write a real document");
-        }
-        let written = std::fs::metadata(&target).expect("stat failed").len();
-
-        let file = std::fs::File::open(&target).expect("could not reopen the scratch file");
-        let mut reader = std::io::BufReader::with_capacity(1 << 20, file);
-        let reread = read(&mut reader);
-        // Removed before the assertion, so a failure does not leave gigabytes
-        // behind in a temp directory that may be a RAM disk.
-        std::fs::remove_file(&target).ok();
-
-        let (reread, reread_state) =
-            reread.expect("this build refused a file it had just written itself");
-        assert_same_document(doc, &reread);
-        assert_eq!(reread_state.view, state.view, "the view did not survive the round trip");
-        eprintln!(
-            "  round tripped through container {CONTAINER_VERSION} at field {}: {written} \
-             bytes, {:.0} ms",
-            lowest_field_version(doc),
-            started.elapsed().as_secs_f64() * 1000.0
-        );
-    }
-
     /// Paint protection over part of a real model, for the round trip that has
     /// to carry it.
     ///
@@ -4974,5 +3648,58 @@ mod tests {
         }
         mask.collapse();
         assert!(!mask.is_free(), "the patch left nothing to save");
+    }
+
+    /// What a save and an open of a large document cost, to and from memory.
+    /// Printed, not asserted: the instrument for a change on that path.
+    ///
+    /// ```text
+    /// cargo test --release -p hani-core -- --ignored --nocapture what_a_save_and_an_open_cost
+    /// ```
+    #[test]
+    #[ignore = "a measurement, not a test"]
+    fn what_a_save_and_an_open_cost() {
+        // A ball of 39 mm at 0.1 mm, masked over a corner and painted in two
+        // layers over the same, so that every stream and the tail are timed.
+        let mut volume = Volume::new(0.1);
+        volume.seed_sphere(Vec3::ZERO, 39.0);
+        paint_a_mask_over(&mut volume);
+        let low = IVec3::splat(-400);
+        let high = IVec3::new(0, 400, 400);
+        volume.edit_paint(low, high, |_, _, _, _| [200, 40, 40, 255]);
+        volume.add_layer("Wash", crate::paint::layers::Blend::Wash).expect("room");
+        volume.edit_paint(low, high, |_, _, _, _| [20, 20, 80, 128]);
+        let doc = Document::from_volume(volume);
+        let state = ProjectState::default();
+        let mut bytes = Vec::new();
+        write(&mut bytes, &doc, &state).expect("it writes");
+        let megabytes = bytes.len() as f64 / (1024.0 * 1024.0);
+
+        let rounds = 5;
+        let (mut saves, mut opens) = (Vec::new(), Vec::new());
+        for _ in 0..rounds {
+            let mut out = Vec::with_capacity(bytes.len());
+            let began = web_time::Instant::now();
+            write(&mut out, &doc, &state).expect("it writes");
+            saves.push(began.elapsed().as_secs_f64() * 1000.0);
+            assert!(out == bytes);
+            let began = web_time::Instant::now();
+            let read = read(&mut out.as_slice()).expect("it reads");
+            opens.push(began.elapsed().as_secs_f64() * 1000.0);
+            drop(read);
+        }
+        saves.sort_by(f64::total_cmp);
+        opens.sort_by(f64::total_cmp);
+        println!(
+            "{megabytes:.0} MB, {} bricks: save {:.0} ms median ({:.0} to {:.0}), open {:.0} ms \
+             median ({:.0} to {:.0}), {rounds} rounds",
+            doc.active_volume().brick_coords().count(),
+            saves[rounds / 2],
+            saves[0],
+            saves[rounds - 1],
+            opens[rounds / 2],
+            opens[0],
+            opens[rounds - 1],
+        );
     }
 }

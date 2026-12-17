@@ -10,25 +10,26 @@
 //!
 //! # In the file
 //!
-//! An optional tagged section after the paint layers, [`TAG`], present only
-//! when there is a picture or the floor is on, so a document without either
-//! is written byte for byte as before. Read on the paint table's terms: a
-//! section cut short, too long or not understood leaves the document with no
-//! references and the sculpt as it was read.
+//! A section of the project file, [`crate::project::Section::References`],
+//! present only when there is a picture or the floor is on: a byte for the
+//! floor (0 or 1), a byte for how many pictures (at most three), then each
+//! picture's plane, its flags (bit 0 shown, bit 1 flipped), five f32 LE
+//! (across, up, depth, width, opacity), its name (a length byte and UTF-8)
+//! and its file (a u32 LE length and the bytes). A section whose bytes are
+//! not that is refused, and the file with it; a number that is not finite
+//! is repaired, as a view's is.
 
 use std::sync::Arc;
-
-/// What marks the section.
-pub const TAG: &[u8; 8] = b"HANREFER";
-
-/// The section's own layout version.
-const VERSION: u8 = 1;
 
 /// The most bytes one picture may be, in the file and as taken in.
 ///
 /// A ceiling against a damaged length rather than a limit anyone should
 /// meet: a 4096 pixel square JPEG is a few megabytes.
 pub const MAX_PICTURE_BYTES: usize = 64 * 1024 * 1024;
+
+/// The most bytes the section may be: three pictures at their most, and
+/// room for what goes with each.
+pub const MOST_SECTION_BYTES: u64 = 3 * (MAX_PICTURE_BYTES as u64 + 1024);
 
 /// The most bytes a picture's name may be.
 const MAX_NAME_BYTES: usize = 255;
@@ -162,7 +163,7 @@ impl References {
         if self.is_empty() {
             return None;
         }
-        let mut out = vec![VERSION, u8::from(self.floor)];
+        let mut out = vec![u8::from(self.floor)];
         let held: Vec<(Plane, &Reference)> = Plane::ALL
             .into_iter()
             .filter_map(|plane| self.on(plane).map(|reference| (plane, reference)))
@@ -192,10 +193,11 @@ impl References {
     /// Read a section's bytes back, or `None` when they are not one.
     pub fn decode(bytes: &[u8]) -> Option<References> {
         let mut at = Cursor { bytes, at: 0 };
-        if at.byte()? != VERSION {
+        let floor = at.byte()?;
+        if floor > 1 {
             return None;
         }
-        let mut references = References { floor: at.byte()? & 1 != 0, ..References::default() };
+        let mut references = References { floor: floor == 1, ..References::default() };
         let count = at.byte()?;
         if usize::from(count) > Plane::ALL.len() {
             return None;
@@ -203,6 +205,9 @@ impl References {
         for _ in 0..count {
             let plane = Plane::from_byte(at.byte()?)?;
             let flags = at.byte()?;
+            if flags > 0b11 || references.planes[plane.index()].is_some() {
+                return None;
+            }
             let mut values = [0.0f32; 5];
             for value in &mut values {
                 *value = at.f32()?;
@@ -319,6 +324,26 @@ mod tests {
         let mut longer = bytes.clone();
         longer.push(0);
         assert_eq!(References::decode(&longer), None);
+    }
+
+    /// A floor byte, a flags byte or a plane that this build never writes
+    /// is refused, not read past.
+    #[test]
+    fn bytes_this_build_never_writes_are_refused() {
+        let references = References { planes: [Some(a_reference(2)), None, None], floor: true };
+        let bytes = references.encode().unwrap();
+        assert!(References::decode(&bytes).is_some());
+        let mut floor = bytes.clone();
+        floor[0] = 2;
+        assert_eq!(References::decode(&floor), None, "a floor byte past 1");
+        let mut flags = bytes.clone();
+        flags[3] |= 0b100;
+        assert_eq!(References::decode(&flags), None, "a flag nobody writes");
+        // The one picture twice, on the same plane.
+        let mut twice = bytes.clone();
+        twice[1] = 2;
+        twice.extend_from_slice(&bytes[2..]);
+        assert_eq!(References::decode(&twice), None, "a plane held twice");
     }
 
     #[test]
