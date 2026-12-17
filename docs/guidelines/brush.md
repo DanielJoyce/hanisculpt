@@ -20,6 +20,7 @@ paths:
 - **Whether a brick can be skipped** is `BrickVerdict` in `brush.rs`, copied three times (issue 438). Use it; a writer that skips by its own rule is how the property test of issues 310 and 356 came to fail.
 - **Strength times pressure is clamped by one rule.** Four exist (none, none, at most 1, 0 to 1): issue 430. The slider's ceiling (`MAX_STRENGTH`, 0.80) is the application's and not a clamp; Move's default of 1.0 is above it on purpose.
 - **Move is one gesture, not stamps.** It locks the field at the press and warps that copy by the whole drag at every event, so out and back returns the form. It is one undo entry that carries field, mask and paint, all three recorded (issue 424).
+- **An action on the field warps where it reads or blends toward a legal distance;** nothing adds a value or amplifies a difference from a local average, which turns rounding into crust. A stamp's weight stays in 0..=1, a stamp moves the surface at most `MAX_STAMP_VOXELS`, and a read past the radius is declared in `read_reach`, because a read outside the snapshot clamps silently (the head of `brush.rs` says why).
 - **`BrushKind::ALL` is appended to and never reordered:** the digit keys index it.
 - **What holds the paths equal is tests to the bit:** `one_action_is_the_classic_brush_of_that_name` (`brush/compound.rs`) and the tests that hold the SIMD runs of `brush/runs.rs` to the per-voxel closure. A change that moves a result by one bit says so and says why.
 - **Cost:** quote `what_a_stroke_costs` or `benches/budget.rs` before and after.

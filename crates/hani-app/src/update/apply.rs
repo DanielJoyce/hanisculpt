@@ -187,10 +187,10 @@ const NO_SELF_UPDATE: &str = "HANI_NO_SELF_UPDATE";
 /// Whether this install may replace itself at all, before any other question.
 ///
 /// **An escape hatch, not a gate.** Self-replacement ships enabled on Linux and
-/// Windows. This exists because the Windows hop has never run on real hardware
-/// — `docs/AUTOUPDATE-PLAN.md` wanted a human to take it once before shipping,
-/// and there is no Windows desktop on this project, so it ships unproven by a
-/// deliberate decision rather than by an oversight.
+/// Windows. This exists because the Windows hop has never run on real hardware:
+/// the plan wanted a human to take it once before shipping, and there is no
+/// Windows desktop on this project, so it ships unproven by a deliberate
+/// decision rather than by an oversight.
 ///
 /// What that buys a user who hits trouble: a way to stop it happening again
 /// that does not also switch off being TOLD about updates. `check_for_updates =
@@ -238,7 +238,7 @@ fn is_translocated(path: &Path) -> bool {
 ///
 /// # Why this is now attempted at all
 ///
-/// `docs/AUTOUPDATE-PLAN.md` ruled macOS out on the grounds that "any edit
+/// The updater's first plan ruled macOS out on the grounds that "any edit
 /// inside a signed bundle invalidates the signature, which on Apple Silicon is
 /// SIGKILL at exec". That reasoning assumed a signed bundle. **This one is not
 /// signed** -- `release.yml` runs no `codesign` -- so there is no signature to

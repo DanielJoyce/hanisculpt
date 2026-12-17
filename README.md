@@ -315,8 +315,8 @@ mask brush has no Stroke strip: its shapes are these.
 
 ## Status
 
-Milestones M0 through M3 of [docs/BUILD-SPEC.md](docs/BUILD-SPEC.md) are
-complete, and a good deal beyond them. **1411 tests pass**, clippy is at zero
+Where each stage stands, and what is still open, is in
+[docs/STUDIO-PLAN.md](docs/STUDIO-PLAN.md). The tests pass, clippy is at zero
 warnings, and three performance gates fail the build if a budget is blown.
 
 **Not there yet:** procedural primitives and signed installers. All on the list rather than ruled out.
@@ -775,9 +775,9 @@ true of it too, and what it adds is this.
   carries the recesses' shade as an occlusion map, beside the varnish's
   roughness, and a normal map, so a thinned mesh is lit as the sculpt is.
 
-[docs/STUDIO-PLAN.md](docs/STUDIO-PLAN.md) is the design, the state of each
-part, what was measured, and what was tried and dropped. Everything on the
-branch passes the same gates as the rest: `cargo fmt`, `cargo clippy` with
+[docs/STUDIO-PLAN.md](docs/STUDIO-PLAN.md) is the state of each stage, what
+is still open, and the decisions; what was measured is in
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md). Everything passes the same gates as the rest: `cargo fmt`, `cargo clippy` with
 `-D warnings`, and the tests, which ship with controls and were themselves
 checked by breaking the code on purpose.
 
@@ -1081,12 +1081,13 @@ To look at what the offscreen tests rendered:
 env HANI_DUMP_FRAMES=/tmp cargo test -p hani-gpu --test offscreen
 ```
 
-[`docs/`](docs/) is the long version: the build spec and the budgets it holds
-the sculpt loop to, how to drive the running application when a test cannot
-reach what you changed, and the design behind the cut tool and the updater.
-They record what was tried and rejected alongside what shipped, including
-optimisations that were implemented, measured and then reverted, which is
-usually a faster way in than the code.
+[`docs/`](docs/) is the long version: a guide to each part of the code
+([`docs/guidelines/`](docs/guidelines/README.md)), the state of each stage,
+the instruments and what each change for speed did (including optimisations
+that were implemented, measured and then reverted), how to drive the running
+application when a test cannot reach what you changed, and the tools'
+designs. How the updater works and what it trusts is in
+[`SECURITY.md`](SECURITY.md).
 
 ## AI assistance
 

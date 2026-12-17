@@ -1861,13 +1861,8 @@ pub enum SizingTarget {
 /// model**, which is strictly worse. ZBrush needs two modifiers for mask and
 /// unmask, so its gesture is simply unavailable here and a mode is the answer.
 ///
-/// # The collision with the gizmo, named rather than left to be discovered
-///
-/// `docs/BUILD-SPEC.md` parks a `Tool` extraction behind "a third
-/// gesture-scoped operation" and awards it to the transform gizmo. This is not
-/// that one: that one is about the press-lock-commit lifecycle Move and the
-/// plane cut share. When the gizmo lands it adds a VARIANT here rather than a
-/// second concept.
+/// The transform gizmo is a variant here, [`Tool::Transform`], and not a
+/// second concept beside this one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     /// The brush in [`Hani::brush`] writes the field. The default.
