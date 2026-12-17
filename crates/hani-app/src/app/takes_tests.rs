@@ -1,0 +1,1228 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What each tool takes today, as one table (issue 441), and the tests
+//! that tie the description to what the surfaces, the drags and the keys
+//! do.
+//!
+//! A row a tool, set up by the messages a user's clicks send. A new tool
+//! does not compile without a row: each of `Tool`, `BrushKind`,
+//! `PaintTouch`, `MaskFilter` and `Rail` is matched to a row with no
+//! wildcard, and [`today`] matches every row. A new parameter does not
+//! compile without a column: [`line`] takes [`Takes`] apart with no `..`.
+//!
+//! Where two surfaces disagree, the table says what each does, and the
+//! disagreement is named, with its ticket, in [`DISAGREE`]. Nothing here
+//! mends one.
+
+use glam::Vec2;
+use hani_core::MaskFilter;
+use hani_core::brush::BrushKind;
+
+use iced::Point;
+
+use super::super::pressing::{Screen, stands_down};
+use super::super::test_support::{
+    SIZE, app, app_of_its_own, app_over, centre_of_viewport, scratch, update,
+};
+use super::super::{Hani, MASK_STRENGTH_SLOT, SizingTarget, Tool};
+use super::{Drag, Edge, Heeds, Kept, Number, Range, State, Surfaces, Takes, Weighs};
+use crate::message::{
+    DockTab, MeasureMessage, Message, PaintTouch, PaintingMessage, PanelSection, PointerEvent,
+    Rail, SketchMessage, StudioMessage, Workspace,
+};
+use crate::ui::{Drawn, numbers_drawn_by, tips_drawn_by};
+
+/// A tool to ask the description about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Row {
+    Draw,
+    Clay,
+    Smooth,
+    Inflate,
+    Pinch,
+    Flatten,
+    Move,
+    Loaded,
+    Wash,
+    Contrast,
+    Drybrush,
+    Sponge,
+    Fill,
+    Airbrush,
+    Decal,
+    Mask,
+    MaskBlur,
+    MaskSharpen,
+    MaskGrow,
+    MaskShrink,
+    Stamp,
+    Cut,
+    Part,
+    Measure,
+    Look,
+    Gizmo,
+    SketchedStroke,
+    SketchedMask,
+    Insert,
+    Compound,
+}
+
+/// A sculpt kind's row; the paint brush's is Paint's first touch.
+fn row_of_kind(kind: BrushKind) -> Row {
+    match kind {
+        BrushKind::Draw => Row::Draw,
+        BrushKind::Clay => Row::Clay,
+        BrushKind::Smooth => Row::Smooth,
+        BrushKind::Inflate => Row::Inflate,
+        BrushKind::Pinch => Row::Pinch,
+        BrushKind::Flatten => Row::Flatten,
+        BrushKind::Move => Row::Move,
+        BrushKind::Paint => Row::Loaded,
+    }
+}
+
+fn row_of_touch(touch: PaintTouch) -> Row {
+    match touch {
+        PaintTouch::Loaded => Row::Loaded,
+        PaintTouch::Wash => Row::Wash,
+        PaintTouch::Contrast => Row::Contrast,
+        PaintTouch::Drybrush => Row::Drybrush,
+        PaintTouch::Sponge => Row::Sponge,
+        PaintTouch::Fill => Row::Fill,
+        PaintTouch::Airbrush => Row::Airbrush,
+        PaintTouch::Decal => Row::Decal,
+    }
+}
+
+fn row_of_filter(filter: MaskFilter) -> Row {
+    match filter {
+        MaskFilter::Blur => Row::MaskBlur,
+        MaskFilter::Sharpen => Row::MaskSharpen,
+        MaskFilter::Grow => Row::MaskGrow,
+        MaskFilter::Shrink => Row::MaskShrink,
+    }
+}
+
+fn row_of_tool(tool: Tool) -> Row {
+    match tool {
+        Tool::Sculpt => Row::Draw,
+        Tool::Mask => Row::Mask,
+        Tool::Cut => Row::Cut,
+        Tool::Part => Row::Part,
+        Tool::Look => Row::Look,
+        Tool::Transform => Row::Gizmo,
+    }
+}
+
+fn row_of_rail(rail: Rail) -> Row {
+    match rail {
+        Rail::Brush => Row::Draw,
+        Rail::Place => Row::Insert,
+        Rail::Measure => Row::Measure,
+        Rail::Move => Row::Move,
+        Rail::Paint => Row::Loaded,
+        Rail::Mask => Row::Mask,
+        Rail::Transform => Row::Gizmo,
+        Rail::Cut => Row::Cut,
+        Rail::Part => Row::Part,
+        Rail::Look => Row::Look,
+    }
+}
+
+/// Every row: those of each kind, touch, filter, tool and rail, and the
+/// ones that are a setting of one (a stamp, a sketch, a part held, a
+/// compound brush).
+fn every_row() -> Vec<Row> {
+    let mut rows: Vec<Row> = BrushKind::ALL.into_iter().map(row_of_kind).collect();
+    rows.extend(PaintTouch::ALL.into_iter().map(row_of_touch));
+    rows.extend(MaskFilter::ALL.into_iter().map(row_of_filter));
+    rows.extend(
+        [Tool::Sculpt, Tool::Mask, Tool::Cut, Tool::Part, Tool::Look, Tool::Transform]
+            .into_iter()
+            .map(row_of_tool),
+    );
+    rows.extend(Rail::ALL.into_iter().map(row_of_rail));
+    rows.extend([Row::Stamp, Row::SketchedStroke, Row::SketchedMask, Row::Compound]);
+    rows.sort();
+    rows.dedup();
+    rows
+}
+
+/// Where a preset that came with the application stands on the palette.
+fn palette_place(name: &str) -> usize {
+    super::super::presets::core()
+        .iter()
+        .position(|preset| preset.name == name)
+        .unwrap_or_else(|| panic!("no {name} came with the application"))
+}
+
+/// A new window with the row's tool in hand, by the messages its clicks
+/// send.
+fn set_up(row: Row) -> Hani {
+    set_up_in(app(), row)
+}
+
+/// `app` with the row's tool in hand, by the messages its clicks send.
+fn set_up_in(mut app: Hani, row: Row) -> Hani {
+    app.welcome = false;
+    let kind = |kind| vec![Message::BrushKindChanged(kind)];
+    let painting =
+        |touch| vec![Message::WorkspaceChosen(Workspace::Paint), Message::PaintTouchChosen(touch)];
+    let masking = |also: Option<MaskFilter>| {
+        let mut messages = vec![Message::RailChosen(Rail::Mask)];
+        messages.extend(also.map(Message::MaskFilterChosen));
+        messages
+    };
+    let messages = match row {
+        Row::Draw => kind(BrushKind::Draw),
+        Row::Clay => kind(BrushKind::Clay),
+        Row::Smooth => kind(BrushKind::Smooth),
+        Row::Inflate => kind(BrushKind::Inflate),
+        Row::Pinch => kind(BrushKind::Pinch),
+        Row::Flatten => kind(BrushKind::Flatten),
+        Row::Move => vec![Message::RailChosen(Rail::Move)],
+        Row::Loaded => painting(PaintTouch::Loaded),
+        Row::Wash => painting(PaintTouch::Wash),
+        Row::Contrast => painting(PaintTouch::Contrast),
+        Row::Drybrush => painting(PaintTouch::Drybrush),
+        Row::Sponge => painting(PaintTouch::Sponge),
+        Row::Fill => painting(PaintTouch::Fill),
+        Row::Airbrush => painting(PaintTouch::Airbrush),
+        Row::Decal => painting(PaintTouch::Decal),
+        Row::Mask => masking(None),
+        Row::MaskBlur => masking(Some(MaskFilter::Blur)),
+        Row::MaskSharpen => masking(Some(MaskFilter::Sharpen)),
+        Row::MaskGrow => masking(Some(MaskFilter::Grow)),
+        Row::MaskShrink => masking(Some(MaskFilter::Shrink)),
+        Row::Stamp => vec![
+            Message::BrushKindChanged(BrushKind::Draw),
+            Message::Studio(StudioMessage::StampToggled(true)),
+            Message::Studio(StudioMessage::StampAlongChanged(0.0)),
+        ],
+        Row::Cut => vec![Message::RailChosen(Rail::Cut)],
+        Row::Part => {
+            vec![Message::WorkspaceChosen(Workspace::Transform), Message::RailChosen(Rail::Part)]
+        }
+        Row::Measure => vec![Message::Measure(MeasureMessage::Armed(true))],
+        Row::Look => vec![Message::WorkspaceChosen(Workspace::Print)],
+        Row::Gizmo => vec![
+            Message::WorkspaceChosen(Workspace::Transform),
+            Message::RailChosen(Rail::Transform),
+        ],
+        Row::SketchedStroke => {
+            vec![Message::Sketch(SketchMessage::StrokeShape(Some(crate::sketch::Shape::Line)))]
+        }
+        Row::SketchedMask => vec![
+            Message::RailChosen(Rail::Mask),
+            Message::Sketch(SketchMessage::MaskShape(Some(crate::sketch::Shape::Line))),
+        ],
+        Row::Insert => vec![
+            Message::LibraryKey(0),
+            Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))),
+        ],
+        Row::Compound => vec![
+            Message::BrushKindChanged(BrushKind::Draw),
+            Message::Studio(StudioMessage::ActionsChosen(
+                hani_core::brush::compound::Actions::of(BrushKind::Clay)
+                    .expect("Clay is made of actions"),
+            )),
+        ],
+    };
+    for message in messages {
+        update(&mut app, message);
+    }
+    app
+}
+
+fn state(state: State) -> char {
+    match state {
+        State::Live => 'L',
+        State::Greyed => 'G',
+        State::Absent => '-',
+    }
+}
+
+/// Bar, card and dock, in that order.
+fn surfaces(on: Surfaces) -> String {
+    [on.bar, on.card, on.dock].into_iter().map(state).collect()
+}
+
+fn heeds(heeds: Heeds) -> char {
+    match heeds {
+        Heeds::Heeded => '+',
+        Heeds::Refused => 'x',
+    }
+}
+
+fn weighs(weighs: Weighs) -> char {
+    match weighs {
+        Weighs::Strength => 'S',
+        Weighs::MaskStrength => 'M',
+        Weighs::Opacity => 'O',
+    }
+}
+
+fn edge(edge: Edge) -> char {
+    match edge {
+        Edge::Curves => 'c',
+        Edge::Shapes => 's',
+        Edge::Profile => 'p',
+    }
+}
+
+/// The dock alone, for what is drawn nowhere else.
+fn dock(on: Surfaces) -> char {
+    assert_eq!((on.bar, on.card), (State::Absent, State::Absent), "drawn beyond the dock");
+    state(on.dock)
+}
+
+/// What the description says of a tool, in the table's columns. Every
+/// field is named, so a new one does not compile without a column here.
+fn line(takes: &Takes) -> String {
+    let Takes {
+        radius,
+        weight,
+        falloff,
+        pattern,
+        effect,
+        dabs,
+        size_from_pressure,
+        lazy,
+        pressure,
+        tilt,
+        stamp,
+        stroke_shape,
+        symmetry,
+        mask,
+    } = takes;
+    let drag = match weight.drag {
+        Drag::Changes(which) => weighs(which),
+        Drag::Refused => 'x',
+    };
+    format!(
+        "{}{}{} {}{}{} {}{}{} {} {} {} {} {}{} {}{} {} {} {}{} {}",
+        surfaces(radius.number.on),
+        heeds(radius.drag),
+        heeds(radius.keys),
+        weighs(weight.shown),
+        surfaces(weight.number.on),
+        drag,
+        surfaces(falloff.on),
+        edge(falloff.offers),
+        edge(falloff.dock_offers),
+        surfaces(pattern.choice.on),
+        dock(effect.on),
+        dock(dabs.on),
+        dock(size_from_pressure.on),
+        dock(lazy.number.on),
+        heeds(lazy.heeds),
+        heeds(pressure.heeds),
+        heeds(tilt.heeds),
+        dock(stamp.on),
+        state(stroke_shape.on.bar),
+        surfaces(symmetry.on),
+        heeds(symmetry.keys),
+        surfaces(mask.on),
+    )
+}
+
+/// What each tool takes today. The columns, each a cell:
+///
+/// - radius: bar, card, dock; the S drag; `[` and `]`
+/// - weight: which is shown; bar, card, dock; what the U drag changes
+/// - falloff: bar, card, dock; what the bar and card offer; the dock's
+/// - pattern: bar, card, dock
+/// - effect, dabs, size from pressure: the dock
+/// - lazy: the dock; heeded by a stroke
+/// - pressure, tilt: heeded
+/// - stamp: the dock
+/// - stroke strip: the bar
+/// - symmetry: bar, card, dock; `x`, `y`, `z`
+/// - mask controls: bar, card, dock
+///
+/// `L` live, `G` greyed, `-` not shown; `+` heeded, `x` refused; `S` the
+/// strength, `M` the mask's, `O` the opacity; `c` curves, `s` the
+/// profile's shapes, `p` the profile row.
+fn today(row: Row) -> &'static str {
+    match row {
+        Row::Draw => "LLL++ SLLLS LLLsp -LL L L L L+ ++ L L L-L+ ---",
+        Row::Clay => "LLL++ SLLLS LLLsp -LL L L L L+ ++ L L L-L+ ---",
+        Row::Smooth => "LLL++ SLLLS LLLsp -LL L L L L+ ++ L L L-L+ ---",
+        Row::Inflate => "LLL++ SLLLS LLLsp -LL L L L L+ ++ L L L-L+ ---",
+        Row::Pinch => "LLL++ SLLLS LLLsp -LL L L L L+ ++ L L L-L+ ---",
+        Row::Flatten => "LLL++ SLLLS LLLsp -LL L L L L+ ++ L L L-L+ ---",
+        Row::Move => "LLL++ SLLLS LLLss -LL - - L L+ ++ L G L-L+ ---",
+        Row::Loaded => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - L L-L+ ---",
+        Row::Wash => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - L L-L+ ---",
+        Row::Contrast => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - L L-L+ ---",
+        Row::Drybrush => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - L L-L+ ---",
+        Row::Sponge => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - L L-L+ ---",
+        Row::Fill => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - G L-L+ ---",
+        Row::Airbrush => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - G L-L+ ---",
+        Row::Decal => "LLL++ OLLLS LLLcc -LL - - L L+ ++ - G L-L+ ---",
+        Row::Mask => "LLL++ MLLLM LLLcc --L - - L L+ ++ L - L-L+ -LL",
+        Row::MaskBlur => "LLL++ MLLLM LLLcc --L - - L L+ ++ L - L-L+ -LL",
+        Row::MaskSharpen => "LLL++ MLLLM LLLcc --L - - L L+ ++ L - L-L+ -LL",
+        Row::MaskGrow => "LLL++ MLLLM LLLcc --L - - L L+ ++ L - L-L+ -LL",
+        Row::MaskShrink => "LLL++ MLLLM LLLcc --L - - L L+ ++ L - L-L+ -LL",
+        Row::Stamp => "LLL++ SLLLS LLLsp -LL - - L L+ ++ L G L-L+ ---",
+        Row::Cut => "-LL++ S-LLS -LLss -LL - - L L+ ++ L - L-L+ ---",
+        Row::Part => "-L-++ S---x ---ss -L- - - - -+ ++ - - L-L+ ---",
+        Row::Measure => "-LL++ S-LLS -LLsp -LL L L L L+ ++ L - L-L+ ---",
+        Row::Look => "-L-++ S-L-S -L-ss -L- - - - -+ ++ - - L--+ ---",
+        Row::Gizmo => "-L-++ S---x ---ss -L- - - - -+ ++ - - L-L+ ---",
+        Row::SketchedStroke => "LLL++ SLLLS LLLsp -LL L L L Lx xx L L L-L+ ---",
+        Row::SketchedMask => "GGG++ MGGGM GGGcc --L - - L L+ ++ L - L-L+ -LL",
+        Row::Insert => "LL-++ SGG-x GG-sp -L- - - - -+ ++ - G L--+ ---",
+        Row::Compound => "LLL++ SLLLS LLLsp -LL L L L L+ ++ L L L-L+ ---",
+    }
+}
+
+/// The table, row by row: what the description says of each tool is what
+/// it said when the table was written.
+#[test]
+fn what_each_tool_takes_today() {
+    let mut wrong = Vec::new();
+    for row in every_row() {
+        let said = line(&set_up(row).takes());
+        if said != today(row) {
+            wrong.push(format!("        Row::{row:?} => \"{said}\","));
+        }
+    }
+    assert!(wrong.is_empty(), "the description now says:\n{}", wrong.join("\n"));
+}
+
+/// The pointer moved to `at`, over the viewport.
+fn moved(at: Vec2) -> Message {
+    Message::Pointer(PointerEvent::Moved { position: iced::Vector::new(at.x, at.y), size: SIZE })
+}
+
+/// A drag of S or U by its key's message and ten moves of the pointer to
+/// the left, each taken in by a frame as on screen.
+fn drag(app: &mut Hani, what: SizingTarget) {
+    let middle = Vec2::new(centre_of_viewport().x, centre_of_viewport().y);
+    update(app, moved(middle));
+    update(app, Message::Frame);
+    update(app, Message::SizingStarted(what));
+    for step in 1..=10 {
+        update(app, moved(middle - Vec2::new(step as f32 * 12.0, 0.0)));
+        update(app, Message::Frame);
+    }
+    update(app, Message::SizingEnded);
+}
+
+/// What a gesture did: whether it changed what it was watched for.
+fn heeded(changed: bool) -> Heeds {
+    if changed { Heeds::Heeded } else { Heeds::Refused }
+}
+
+/// The mask's strength, in the brush while the mask is in hand and in its
+/// own slot while it is not.
+fn mask_strength(app: &Hani) -> f32 {
+    if app.live_strength_slot() == MASK_STRENGTH_SLOT {
+        app.brush.strength
+    } else {
+        app.strengths[MASK_STRENGTH_SLOT]
+    }
+}
+
+/// The weights a drag of U could change, each beside which it is.
+fn weights(app: &Hani) -> [(Weighs, f32); 3] {
+    [
+        (Weighs::MaskStrength, mask_strength(app)),
+        (Weighs::Strength, app.own_strength()),
+        (Weighs::Opacity, app.painting.opacity),
+    ]
+}
+
+/// The S and U drags, `[`, and `x`, for every tool: each changes what the
+/// description says it changes, and nothing where it says refused.
+///
+/// `[` and `x` are sent as the messages their keys send
+/// (`BrushRadiusScaled`, `SymmetryAxisToggled`), not pressed as keys, until
+/// issue 442 drives this by key events.
+#[test]
+fn the_drags_and_keys_do_what_the_description_says() {
+    let x = hani_core::brush::MirrorAxis::X;
+    let mut wrong = Vec::new();
+    let mut check = |row: Row, what: &str, did: String, said: String| {
+        if did != said {
+            wrong.push(format!("{row:?}: {what} did {did}, and is said to do {said}"));
+        }
+    };
+    for row in every_row() {
+        let said = set_up(row).takes();
+
+        let mut app = set_up(row);
+        let radius = app.brush.radius;
+        drag(&mut app, SizingTarget::Radius);
+        let did = heeded(app.brush.radius != radius);
+        check(row, "the S drag", format!("{did:?}"), format!("{:?}", said.radius.drag));
+
+        // Which weight moved, read from the weights themselves.
+        let mut app = set_up(row);
+        let before = weights(&app);
+        drag(&mut app, SizingTarget::Strength);
+        let moved: Vec<Weighs> = before
+            .into_iter()
+            .zip(weights(&app))
+            .filter(|((_, was), (_, now))| was != now)
+            .map(|((which, _), _)| which)
+            .collect();
+        let did = match moved[..] {
+            [] => Drag::Refused,
+            [which] => Drag::Changes(which),
+            _ => Drag::Changes(moved[0]),
+        };
+        let did = if moved.len() > 1 { format!("{moved:?}") } else { format!("{did:?}") };
+        check(row, "the U drag", did, format!("{:?}", said.weight.drag));
+
+        let mut app = set_up(row);
+        let radius = app.brush.radius;
+        update(&mut app, Message::BrushRadiusScaled(0.5));
+        let did = heeded(app.brush.radius != radius);
+        check(row, "`[`", format!("{did:?}"), format!("{:?}", said.radius.keys));
+
+        let mut app = set_up(row);
+        let mirrored = app.symmetry_settings().axis(x);
+        update(&mut app, Message::SymmetryAxisToggled(x));
+        let now = app.symmetry_settings().axis(x);
+        let did = heeded(now != mirrored);
+        check(row, "`x`", format!("{did:?}"), format!("{:?}", said.symmetry.keys));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The surfaces, in the order of [`Surfaces`] and [`super::Keys`].
+const SURFACES: [&str; 3] = ["bar", "card", "dock"];
+
+fn each(on: Surfaces) -> [State; 3] {
+    [on.bar, on.card, on.dock]
+}
+
+fn keys(keys: super::Keys) -> [Option<&'static str>; 3] {
+    [keys.bar, keys.card, keys.dock]
+}
+
+/// The numbers of the description, each by its name.
+fn numbers(takes: &Takes) -> [(&'static str, &Number); 7] {
+    [
+        ("radius", &takes.radius.number),
+        ("weight", &takes.weight.number),
+        ("pattern feature", &takes.pattern.feature),
+        ("pattern depth", &takes.pattern.depth),
+        ("dabs", &takes.dabs),
+        ("size from pressure", &takes.size_from_pressure),
+        ("lazy", &takes.lazy.number),
+    ]
+}
+
+/// What one surface drew: its numbers, and what its tips say.
+struct Drew {
+    numbers: Vec<Drawn>,
+    tips: Vec<String>,
+}
+
+fn drew<T>(draw: impl FnOnce() -> T) -> Drew {
+    let mut tips = Vec::new();
+    let numbers = numbers_drawn_by(|| tips = tips_drawn_by(draw));
+    Drew { numbers, tips }
+}
+
+/// Where the Space card is opened.
+const CARD_AT: Vec2 = Vec2::new(400.0, 300.0);
+
+/// The bar, the Space card and the dock's Tool tab, drawn with every
+/// panel open.
+fn drawn(app: &mut Hani) -> [Drew; 3] {
+    app.expanded = [true; PanelSection::ALL.len()];
+    let now = app.desk.now;
+    [
+        drew(|| app.context_bar_items()),
+        drew(|| app.tool_menu(CARD_AT)),
+        drew(|| app.dock_blocks(now, DockTab::Tool)),
+    ]
+}
+
+/// Every tool, with no pattern chosen and with one: its description, and
+/// what each surface drew.
+fn every_case() -> Vec<(String, Takes, [Drew; 3])> {
+    let mut cases = Vec::new();
+    for row in every_row() {
+        for pattern in [None, Some(hani_core::PatternKind::Scales)] {
+            let mut app = set_up(row);
+            if let Some(kind) = pattern {
+                update(&mut app, Message::PatternChanged(kind));
+            }
+            let takes = app.takes();
+            cases.push((format!("{row:?} with {pattern:?}"), takes, drawn(&mut app)));
+        }
+    }
+    cases
+}
+
+/// How a choice is found on a surface: by a tip one of its controls has,
+/// or by the draft key of a number drawn with it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Finder {
+    Tip(&'static str),
+    Key(&'static str),
+}
+
+impl Finder {
+    fn found_in(self, drew: &Drew) -> bool {
+        match self {
+            Finder::Tip(tip) => drew.tips.iter().any(|said| said == tip),
+            Finder::Key(key) => drew.numbers.iter().any(|number| number.key == key),
+        }
+    }
+}
+
+/// The Stamp toggle's tip (`stroke_panel`).
+const STAMP_TIP: &str = "Press the brush in once, sized and turned by the drag";
+/// The stroke strip's first choice (`stroke_sketch_bar`).
+const STRIP_TIP: &str = "The brush as the pointer draws it";
+/// The bar's mirror across X (`mirror_toggles`).
+const MIRROR_TIP: &str = "Mirror across X  X";
+/// The mask's Clear (`mask_controls`).
+const CLEAR_TIP: &str = "Unmask everything";
+
+/// A choice of the description, and how each surface's drawing of it is
+/// found: drawn where any of `find` is, and where it is drawn, none of
+/// `not` (the other edges of the falloff).
+struct Sought {
+    name: &'static str,
+    on: Surfaces,
+    find: [Vec<Finder>; 3],
+    not: [Vec<Finder>; 3],
+}
+
+/// The choices of the description, each with how it is found.
+fn sought(takes: &Takes) -> Vec<Sought> {
+    use super::super::tips;
+    use hani_core::PatternKind::Scales;
+    let curves = Finder::Tip(tips::falloff(hani_core::FalloffCurve::Smooth));
+    // The profile's own shape: its Smooth has the curve's tip.
+    let shapes = Finder::Tip(tips::profile(hani_core::brush::compound::Shape::Round));
+    let profile = Finder::Key("studio.plateau");
+    let falloff = &takes.falloff;
+    let edge = |state: State, edge: Edge| match (state, edge) {
+        (State::Absent, _) => (vec![curves, shapes, profile], vec![]),
+        (_, Edge::Curves) => (vec![curves], vec![shapes, profile]),
+        (_, Edge::Shapes) => (vec![shapes], vec![profile]),
+        (_, Edge::Profile) => (vec![profile], vec![]),
+    };
+    let [bar, card, dock] = [
+        edge(falloff.on.bar, falloff.offers),
+        edge(falloff.on.card, falloff.offers),
+        edge(falloff.on.dock, falloff.dock_offers),
+    ];
+    let same = |finder: Finder| [vec![finder], vec![finder], vec![finder]];
+    let none = || [vec![], vec![], vec![]];
+    let pattern_tip = Finder::Tip(tips::pattern(Scales));
+    let pattern_label = Finder::Tip(Scales.label());
+    let radial = Finder::Key("symmetry.radial");
+    let mirror = Finder::Tip(MIRROR_TIP);
+    vec![
+        Sought {
+            name: "falloff",
+            on: falloff.on,
+            find: [bar.0, card.0, dock.0],
+            not: [bar.1, card.1, dock.1],
+        },
+        Sought {
+            name: "pattern",
+            on: takes.pattern.choice.on,
+            find: [vec![pattern_tip, pattern_label], vec![pattern_label], vec![pattern_tip]],
+            not: none(),
+        },
+        Sought {
+            name: "effect",
+            on: takes.effect.on,
+            find: same(Finder::Key("amount.push")),
+            not: none(),
+        },
+        Sought {
+            name: "stamp",
+            on: takes.stamp.on,
+            find: same(Finder::Tip(STAMP_TIP)),
+            not: none(),
+        },
+        Sought {
+            name: "stroke strip",
+            on: takes.stroke_shape.on,
+            find: same(Finder::Tip(STRIP_TIP)),
+            not: none(),
+        },
+        Sought {
+            name: "symmetry",
+            on: takes.symmetry.on,
+            find: [vec![mirror], vec![mirror, radial], vec![radial]],
+            not: none(),
+        },
+        Sought { name: "mask", on: takes.mask.on, find: same(Finder::Tip(CLEAR_TIP)), not: none() },
+    ]
+}
+
+/// The numbers a surface draws that the description leaves out, each with
+/// why. A number drawn under a key that is neither the description's nor
+/// here fails [`each_surface_draws_the_numbers_the_description_says`]
+/// until someone says which it is.
+const LEFT_OUT: &[(&str, &str)] = &[
+    ("studio.stamp_height", "under Stamp, which is described whole"),
+    ("studio.stamp_along", "One every: under Stamp, which is described whole"),
+    ("amount.gather", "an action of EFFECT, which is described whole"),
+    ("amount.inflate", "an action of EFFECT, which is described whole"),
+    ("amount.level", "an action of EFFECT, which is described whole"),
+    ("amount.pinch", "an action of EFFECT, which is described whole"),
+    ("amount.plane", "an action of EFFECT, which is described whole"),
+    ("amount.smooth", "an action of EFFECT, which is described whole"),
+    ("mask.amount", "one of the mask's controls, described whole"),
+    ("mask.feature", "one of the mask's controls, described whole"),
+    ("mask.thinner", "one of the mask's controls, described whole"),
+    ("mask.tint", "one of the mask's controls, described whole"),
+    ("add.blend", "the insert brush's own, as its models are"),
+    ("add.lift", "the insert brush's own, as its models are"),
+    ("key.clearance", "Part's key, a tool's own and no brush's"),
+    ("key.depth", "Part's key, a tool's own and no brush's"),
+    ("key.radius", "Part's key, a tool's own and no brush's"),
+    ("airbrush.flow", "the airbrush's own touch"),
+    ("decal.soft", "the decal's own touch"),
+    ("paint.fill_like", "the fill's own touch"),
+    ("paints.a_line_is_sharper_than", "a touch's own"),
+    ("paints.bristle", "a touch's own"),
+    ("paints.catches", "a touch's own"),
+    ("paints.covers", "a touch's own"),
+    ("paints.more_on_edges", "a touch's own"),
+    ("paints.reach", "a touch's own"),
+    ("paints.runs_out", "a touch's own"),
+    ("paints.speck", "a touch's own"),
+    ("paints.streaks", "a touch's own"),
+    ("paints.toward_light", "a touch's own"),
+];
+
+/// Every number the bar, the Space card and the dock draw, for every tool,
+/// with no pattern and with one, is one the description says is drawn
+/// there, under the key it gives and greyed as it says, or is one it
+/// leaves out ([`LEFT_OUT`]); and every number it says is drawn there is.
+/// The keys of the choices ([`sought`]) are the choices'.
+#[test]
+fn each_surface_draws_the_numbers_the_description_says() {
+    let mut wrong = Vec::new();
+    let mut unknown: Vec<(&'static str, String)> = Vec::new();
+    for (case, takes, drew) in every_case() {
+        let sought = sought(&takes);
+        for (surface, drew) in drew.iter().enumerate() {
+            let at = format!("{case}, on the {}", SURFACES[surface]);
+            let mut said = Vec::new();
+            for (name, number) in numbers(&takes) {
+                let state = each(number.on)[surface];
+                let key = keys(number.keys)[surface];
+                assert_eq!(state == State::Absent, key.is_none(), "{at}: {name}'s key");
+                let Some(key) = key else { continue };
+                said.push(key);
+                let found: Vec<&Drawn> = drew.numbers.iter().filter(|n| n.key == key).collect();
+                if found.is_empty() {
+                    wrong.push(format!("{at}: {name} is said to be {state:?} and is not drawn"));
+                }
+                for number in found {
+                    if number.greyed != (state == State::Greyed) {
+                        wrong.push(format!(
+                            "{at}: {name} is said to be {state:?} and is drawn with greyed {}",
+                            number.greyed
+                        ));
+                    }
+                }
+            }
+            for number in &drew.numbers {
+                let a_choices = sought.iter().any(|choice| {
+                    each(choice.on)[surface] != State::Absent
+                        && choice.find[surface].contains(&Finder::Key(number.key))
+                });
+                let left_out = LEFT_OUT.iter().any(|(key, _)| *key == number.key);
+                if !said.contains(&number.key) && !a_choices && !left_out {
+                    unknown.push((number.key, at.clone()));
+                }
+            }
+        }
+    }
+    unknown.sort();
+    unknown.dedup_by(|one, other| one.0 == other.0);
+    for (key, first) in unknown {
+        wrong.push(format!("{key:?} is drawn, first at {first}, and is neither said nor left out"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The range a number carries, for the numbers that carry one.
+fn carried(range: &Range) -> std::ops::RangeInclusive<f32> {
+    match range {
+        Range::Carried(range) => range.clone(),
+        Range::NotCarried => panic!("this number carries no range"),
+    }
+}
+
+/// Each number is drawn with one range on every surface that draws it,
+/// for every tool, with no pattern and with one; and where the
+/// description carries a range, it is that one.
+#[test]
+fn each_number_is_drawn_with_the_range_the_description_carries() {
+    let mut wrong = Vec::new();
+    for (case, takes, drew) in every_case() {
+        for (name, number) in numbers(&takes) {
+            let mut ranges = Vec::new();
+            for (surface, key) in keys(number.keys).into_iter().enumerate() {
+                let Some(key) = key else { continue };
+                for drawn in drew[surface].numbers.iter().filter(|drawn| drawn.key == key) {
+                    ranges.push((SURFACES[surface], drawn.range.clone()));
+                }
+            }
+            if let Range::Carried(said) = &number.range {
+                for (surface, range) in &ranges {
+                    if range != said {
+                        wrong.push(format!(
+                            "{case}: {name} on the {surface} spans {range:?}, and is said to \
+                             span {said:?}"
+                        ));
+                    }
+                }
+            }
+            if ranges.iter().any(|(_, range)| *range != ranges[0].1) {
+                wrong.push(format!("{case}: {name} is drawn with more than one range: {ranges:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The range the description gives is the one each number holds a value
+/// to: the weight's as its own field clamps what is typed, the radius's as
+/// `update` clamps it.
+#[test]
+fn each_range_is_the_one_its_number_holds_to() {
+    for row in every_row() {
+        let mut app = set_up(row);
+        let said = app.takes();
+
+        let range = carried(&said.radius.number.range);
+        for (value, end) in [(1000.0, *range.end()), (-1000.0, *range.start())] {
+            update(&mut app, Message::BrushRadiusChanged(value));
+            assert_eq!(app.brush.radius, end, "{row:?}: the radius set to {value}");
+        }
+
+        let range = carried(&said.weight.number.range);
+        for (typed, end) in [("1000", *range.end()), ("-1000", *range.start())] {
+            let key = app.weight().key();
+            app.drafts.insert(key, typed.to_string());
+            let submitted = app.weight().submitted();
+            update(&mut app, submitted);
+            let now = match said.weight.shown {
+                Weighs::Opacity => app.painting.opacity,
+                Weighs::Strength | Weighs::MaskStrength => app.brush.strength,
+            };
+            assert_eq!(now, end, "{row:?}: the weight typed as {typed}");
+        }
+    }
+}
+
+/// Every choice is drawn on each surface where the description says it
+/// is shown, and on no other, for every tool, with no pattern and with
+/// one; the falloff with the edge it says, and a choice found by a number
+/// greyed as it says.
+#[test]
+fn each_surface_draws_the_choices_the_description_says() {
+    let mut wrong = Vec::new();
+    for (case, takes, drew) in every_case() {
+        for choice in sought(&takes) {
+            for (surface, drew) in drew.iter().enumerate() {
+                let state = each(choice.on)[surface];
+                let found: Vec<Finder> = choice.find[surface]
+                    .iter()
+                    .copied()
+                    .filter(|finder| finder.found_in(drew))
+                    .collect();
+                let at = format!("{case}: {} on the {}", choice.name, SURFACES[surface]);
+                if found.is_empty() != (state == State::Absent) {
+                    wrong.push(format!("{at} is said to be {state:?}, and found by {found:?}"));
+                }
+                if state == State::Absent {
+                    continue;
+                }
+                for not in choice.not[surface].iter().filter(|finder| finder.found_in(drew)) {
+                    wrong.push(format!("{at} is drawn with {not:?}, another edge"));
+                }
+                for finder in found {
+                    let Finder::Key(key) = finder else { continue };
+                    for number in drew.numbers.iter().filter(|number| number.key == key) {
+                        if number.greyed != (state == State::Greyed) {
+                            wrong.push(format!(
+                                "{at} is said to be {state:?}, and {key} is drawn with greyed {}",
+                                number.greyed
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The draft keys of the sliders on `screen` that answer a press, found by
+/// pressing below and to the right of each word in `labels`: a live
+/// number's slider sends `FieldSet` under its key, a greyed one's rail
+/// sends nothing.
+fn live_keys(screen: &mut Screen<'_>, labels: &[&str]) -> Vec<&'static str> {
+    let words = screen.words();
+    let mut live = Vec::new();
+    for (_, at) in words.iter().filter(|(word, _)| labels.contains(&word.as_str())) {
+        let below = (4..=48).step_by(4).flat_map(|dy| {
+            [8.0, 60.0, 120.0].map(|dx| Point::new(at.x + dx, at.y + at.height + dy as f32))
+        });
+        let beside =
+            (4..=160).step_by(6).map(|dx| Point::new(at.x + at.width + dx as f32, at.center_y()));
+        for point in below.chain(beside).collect::<Vec<_>>() {
+            for said in screen.press_at(point) {
+                if let Message::FieldSet(key, ..) = said {
+                    live.push(key);
+                }
+            }
+        }
+    }
+    live.sort();
+    live.dedup();
+    live
+}
+
+/// Tools that between them show each control the Screen test presses, live
+/// and greyed, on each surface it is shown on.
+const PRESSED: [Row; 9] = [
+    Row::Draw,
+    Row::Loaded,
+    Row::Mask,
+    Row::Cut,
+    Row::Gizmo,
+    Row::SketchedMask,
+    Row::Insert,
+    Row::Move,
+    Row::Fill,
+];
+
+/// What a Screen can press: the radius and the weight by their sliders,
+/// and each choice found by a tip, with its state on each surface.
+fn pressed_states(takes: &Takes) -> Vec<(&'static str, usize, State)> {
+    let mut states = Vec::new();
+    for (name, number) in [("radius", &takes.radius.number), ("weight", &takes.weight.number)] {
+        for (surface, state) in each(number.on).into_iter().enumerate() {
+            states.push((name, surface, state));
+        }
+    }
+    for choice in sought(takes) {
+        for (surface, state) in each(choice.on).into_iter().enumerate() {
+            let by_tip = choice.find[surface].iter().any(|finder| matches!(finder, Finder::Tip(_)));
+            if by_tip && state != State::Absent {
+                states.push((choice.name, surface, state));
+            }
+        }
+    }
+    states
+}
+
+/// The radius and the weight, and each choice found by a tip, answer a
+/// press on the bar, the Space card and the dock where the description
+/// says Live, and not where it says Greyed: for tools that between them
+/// show each of them each way on each surface ([`PRESSED`]).
+#[test]
+fn each_surface_greys_what_the_description_greys() {
+    if stands_down("what a tool takes greys") {
+        return;
+    }
+    let mut every = Vec::new();
+    for row in every_row() {
+        every.extend(pressed_states(&set_up(row).takes()));
+    }
+    let mut seen = Vec::new();
+    let labels = ["Radius", "Strength", "Opacity"];
+    for row in PRESSED {
+        let mut app = set_up(row);
+        app.expanded = [true; PanelSection::ALL.len()];
+        let now = app.desk.now;
+        app.desk.memory[now as usize].tab = DockTab::Tool;
+        let takes = app.takes();
+        seen.extend(pressed_states(&takes));
+        let choices = sought(&takes);
+        for (surface, name) in SURFACES.into_iter().enumerate() {
+            // One screen at a time: each holds the one renderer.
+            let mut screen = match surface {
+                0 => Screen::of(app.context_bar()),
+                1 => Screen::of(app.tool_menu(CARD_AT)),
+                _ => Screen::of(app.dock()),
+            };
+            let live = live_keys(&mut screen, &labels);
+            for number in [&takes.radius.number, &takes.weight.number] {
+                let state = each(number.on)[surface];
+                let Some(key) = keys(number.keys)[surface] else { continue };
+                assert_eq!(
+                    live.contains(&key),
+                    state == State::Live,
+                    "{row:?}: {key} on the {name} is said to be {state:?}, and its slider \
+                     answers {live:?}",
+                );
+            }
+            for choice in &choices {
+                let state = each(choice.on)[surface];
+                if state == State::Absent {
+                    continue;
+                }
+                let tips: Vec<&'static str> = choice.find[surface]
+                    .iter()
+                    .filter_map(|finder| match finder {
+                        Finder::Tip(tip) => Some(*tip),
+                        Finder::Key(_) => None,
+                    })
+                    .collect();
+                let Some(tip) = tips.into_iter().find(|tip| screen.has_tip(tip)) else {
+                    continue;
+                };
+                let answers = !screen.press_tip(tip).is_empty();
+                assert_eq!(
+                    answers,
+                    state == State::Live,
+                    "{row:?}: {} on the {name} is said to be {state:?}, and {tip:?} answers \
+                     a press: {answers}",
+                    choice.name,
+                );
+            }
+        }
+    }
+    every.sort_by_key(|(name, surface, state)| (*name, *surface, *state as u8));
+    every.dedup();
+    let missing: Vec<_> = every.iter().filter(|state| !seen.contains(state)).collect();
+    assert!(missing.is_empty(), "no tool of PRESSED shows {missing:?}");
+}
+
+/// A parameter's value, read so that two can be compared.
+type Read = fn(&Hani) -> String;
+
+/// A parameter set off its default in a tool, by the messages its control
+/// sends, and read back.
+struct Probe {
+    name: &'static str,
+    row: Row,
+    set: Vec<Message>,
+    read: Read,
+}
+
+fn probe(name: &'static str, row: Row, set: Vec<Message>, read: Read) -> Probe {
+    Probe { name, row, set, read }
+}
+
+/// One of each parameter the description says is kept, and the three
+/// weights, which are kept by which weight is shown.
+fn probes() -> Vec<Probe> {
+    use hani_core::PatternKind::Scales;
+    let studio = Message::Studio;
+    let clay = hani_core::brush::compound::Actions::of(BrushKind::Clay).expect("Clay's actions");
+    let x = hani_core::brush::MirrorAxis::X;
+    let line = Some(crate::sketch::Shape::Line);
+    vec![
+        probe("radius", Row::Draw, vec![Message::BrushRadiusChanged(7.25)], |app| {
+            app.brush.radius.to_string()
+        }),
+        probe("weight", Row::Draw, vec![Message::BrushStrengthChanged(0.37)], |app| {
+            app.own_strength().to_string()
+        }),
+        probe("weight", Row::Mask, vec![Message::BrushStrengthChanged(0.37)], |app| {
+            mask_strength(app).to_string()
+        }),
+        probe(
+            "weight",
+            Row::Loaded,
+            vec![Message::Painting(PaintingMessage::Opacity(0.37))],
+            |app| app.painting.opacity.to_string(),
+        ),
+        probe(
+            "falloff",
+            Row::Draw,
+            vec![Message::FalloffChanged(hani_core::FalloffCurve::Sharp)],
+            |app| format!("{:?}", app.brush.falloff),
+        ),
+        probe("pattern", Row::Draw, vec![Message::PatternChanged(Scales)], |app| {
+            format!("{:?}", app.brush.pattern.kind)
+        }),
+        probe(
+            "pattern feature",
+            Row::Draw,
+            vec![Message::PatternChanged(Scales), Message::PatternScaleChanged(3.5)],
+            |app| app.brush.pattern.scale_mm.to_string(),
+        ),
+        probe(
+            "pattern depth",
+            Row::Draw,
+            vec![Message::PatternChanged(Scales), Message::PatternDepthChanged(0.35)],
+            |app| app.brush.pattern.depth.to_string(),
+        ),
+        probe("effect", Row::Draw, vec![studio(StudioMessage::ActionsChosen(clay))], |app| {
+            format!("{:?}", app.made_of_in_hand())
+        }),
+        probe("dabs", Row::Draw, vec![studio(StudioMessage::DabsChanged(0.35))], |app| {
+            app.studio.dabs.to_string()
+        }),
+        probe(
+            "size from pressure",
+            Row::Draw,
+            vec![studio(StudioMessage::SizeFromPressureChanged(0.35))],
+            |app| app.studio.size_from_pressure.to_string(),
+        ),
+        probe("lazy", Row::Draw, vec![studio(StudioMessage::LazyChanged(12.0))], |app| {
+            app.studio.lazy_px.to_string()
+        }),
+        probe("pressure", Row::Draw, vec![Message::PressureToggled(false)], |app| {
+            app.pressure_enabled.to_string()
+        }),
+        probe("tilt", Row::Draw, vec![Message::TiltToggled(false)], |app| {
+            app.tilt_enabled.to_string()
+        }),
+        probe("stamp", Row::Draw, vec![studio(StudioMessage::StampToggled(true))], |app| {
+            app.studio.stamp_on.to_string()
+        }),
+        probe(
+            "stroke shape",
+            Row::Draw,
+            vec![Message::Sketch(SketchMessage::StrokeShape(line))],
+            |app| format!("{:?}", app.sketch.stroke_shape),
+        ),
+        probe("symmetry", Row::Draw, vec![Message::SymmetryAxisToggled(x)], |app| {
+            app.symmetry_settings().axis(hani_core::brush::MirrorAxis::X).to_string()
+        }),
+        probe("mask controls", Row::Mask, vec![Message::MaskTintChanged(0.8)], |app| {
+            app.mask_tint.to_string()
+        }),
+    ]
+}
+
+/// Where the description says each parameter is kept, by name. Every field
+/// is named, so a new one does not compile without a line here.
+fn said_kept(takes: &Takes) -> Vec<(&'static str, Kept)> {
+    let Takes {
+        radius,
+        weight,
+        falloff,
+        pattern,
+        effect,
+        dabs,
+        size_from_pressure,
+        lazy,
+        pressure,
+        tilt,
+        stamp,
+        stroke_shape,
+        symmetry,
+        mask,
+    } = takes;
+    vec![
+        ("radius", radius.number.kept),
+        ("weight", weight.number.kept),
+        ("falloff", falloff.kept),
+        ("pattern", pattern.choice.kept),
+        ("pattern feature", pattern.feature.kept),
+        ("pattern depth", pattern.depth.kept),
+        ("effect", effect.kept),
+        ("dabs", dabs.kept),
+        ("size from pressure", size_from_pressure.kept),
+        ("lazy", lazy.number.kept),
+        ("pressure", pressure.kept),
+        ("tilt", tilt.kept),
+        ("stamp", stamp.kept),
+        ("stroke shape", stroke_shape.kept),
+        ("symmetry", symmetry.kept),
+        ("mask controls", mask.kept),
+    ]
+}
+
+/// The name a brush is kept under in [`kept_by_trial`].
+const KEPT_AS: &str = "Kept round trip";
+
+/// Where a parameter is kept, found by keeping it: set off its default, the
+/// brush kept as a preset and the sculpt saved; then a new window over the
+/// same folders, where it must not be back until the preset is taken up,
+/// and another new window of its own, where the sculpt is opened.
+fn kept_by_trial(probe: &Probe) -> Kept {
+    let name = probe.name;
+    let mut first = set_up_in(app_of_its_own(), probe.row);
+    let default = (probe.read)(&first);
+    for message in probe.set.clone() {
+        update(&mut first, message);
+    }
+    let set = (probe.read)(&first);
+    assert_ne!(set, default, "{name}: the value did not move off its default");
+    update(&mut first, Message::Studio(StudioMessage::PresetNamed(KEPT_AS.to_string())));
+    update(&mut first, Message::Studio(StudioMessage::PresetSaved));
+    let file = format!("{}-{:?}.hani", name.replace(' ', "-"), probe.row);
+    let path = scratch("what-a-tool-keeps").join(file);
+    first.save_project(&path);
+    assert!(first.status.starts_with("saved"), "{name}: {}", first.status);
+
+    // A test build writes no brush to the machine (`Presets::write`), so
+    // the brushes are carried to the new window as the text of their files.
+    let brushes = first.studio.presets.to_config();
+    let mut again = set_up_in(app_over(first.places.clone()), probe.row);
+    assert_ne!(
+        (probe.read)(&again),
+        set,
+        "{name}: back in a new window, which the description has no word for"
+    );
+    again.studio.presets = super::super::presets::Presets::parse(&brushes);
+    let place = again
+        .studio
+        .presets
+        .palette()
+        .iter()
+        .position(|(preset, _)| preset.name == KEPT_AS)
+        .unwrap_or_else(|| panic!("{name}: the brush kept is not on the palette"));
+    update(&mut again, Message::Studio(StudioMessage::PresetChosen(place)));
+    let by_preset = (probe.read)(&again) == set;
+
+    let mut other = set_up_in(app_of_its_own(), probe.row);
+    update(&mut other, Message::OpenRecent(path.clone()));
+    // Each sculpt is about 40 MB, and eighteen of them a run filled the
+    // temporary folder; this test wrote it, and takes it away.
+    std::fs::remove_file(&path).ok();
+    assert!(other.status.starts_with("opened"), "{name}: {}", other.status);
+    let by_document = (probe.read)(&other) == set;
+
+    match (by_preset, by_document) {
+        (true, false) => Kept::Preset,
+        (false, true) => Kept::Document,
+        (false, false) => Kept::Not,
+        (true, true) => Kept::PresetAndDocument,
+    }
+}
+
+/// Where each parameter is kept is where the description says, found by
+/// keeping it ([`kept_by_trial`]): three windows a parameter, and a sculpt
+/// saved and opened, which makes it the slowest test here.
+#[test]
+fn where_each_parameter_is_kept() {
+    let probes = probes();
+    let draw = said_kept(&set_up(Row::Draw).takes());
+    for (name, _) in &draw {
+        assert!(probes.iter().any(|probe| probe.name == *name), "no probe of {name}");
+    }
+    let mut wrong = Vec::new();
+    for probe in &probes {
+        let said = said_kept(&set_up(probe.row).takes())
+            .into_iter()
+            .find(|(name, _)| *name == probe.name)
+            .map(|(_, kept)| kept)
+            .unwrap_or_else(|| panic!("the description has no {}", probe.name));
+        let found = kept_by_trial(probe);
+        if found != said {
+            wrong.push(format!(
+                "{} in {:?} is said to be kept {said:?}, and is kept {found:?}",
+                probe.name, probe.row
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
