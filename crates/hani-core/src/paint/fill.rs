@@ -1339,7 +1339,7 @@ mod tests {
         );
 
         let mut volume = banded();
-        let inside = volume.fill_colour(Vec3::new(-2.0, 6.0, HALF), red, 0, plain());
+        let inside = volume.fill_colour(Vec3::new(-2.0, 6.0, FLOOR), red, 0, plain());
         assert_eq!(inside.voxels, voxels(&volume).len(), "poured inside the 60% band: {inside:?}");
         assert!(inside.voxels > 1000, "{inside:?}");
     }
