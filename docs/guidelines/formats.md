@@ -10,9 +10,8 @@ paths:
 ---
 # Documents, import and export
 
-- **One format is read: the current one** (`io/project.rs`). The maintainer, 2026-12-15: "we have no users, no customers ... totally greenfield." One container version and one field version are read; nothing converts an older layout, and no `.hani` is committed as a fixture (issue 436). An older file is `ProjectError::OlderFile`, and the status line says "made by an older build; this build cannot open it". A new stream per body bumps the field version, any other change the container version.
-- **The sections are one table** (`io/project/sections.rs`), read by one loop and written by one; a new section is a row. Refused, with the file: a tag that is no row, a section twice or out of order, a length past its cap (before a byte is read), one cut short, one that does not decode.
-- **The words for a refusal are the application's:** `ProjectError` has no `Display`; `app/refused_project.rs` has an arm a variant.
+- **One format is read: the current one** (`io/project.rs`). The maintainer, 2026-12-15: "we have no users, no customers ... totally greenfield." One container version and one field version are read; nothing converts an older layout, and no `.hani` is committed as a fixture (issue 436). An older file is `ProjectError::OlderFile`. `ProjectError` has no `Display`: its words are the application's, an arm a variant in `app/refused_project.rs`. A new stream per body bumps the field version, any other change the container version.
+- **The sections are one table** (`io/project/sections.rs`), read by one loop, written by one; a new section is a row. Refused, with the file: a tag that is no row, a section twice or out of order, a length past its cap (before a byte is read), one cut short, one that does not decode.
 - **The layout,** container 5, field 2, little-endian:
 
   ```text
@@ -28,14 +27,14 @@ paths:
         (0: one f32; 1: 32,768 f32)
       mask_flags u8 (1 inverted), mask_count u64, then each:
         coord 3 x i32, tag u8 (0: one u8; 1: 32,768 u8)
-  sections, each at most once, in this order, to the end of the file:
+  sections, each at most once, in this order, to the file's end:
       tag [u8; 8], length u64, bytes
       HANIPAIN paint/file.rs    HANILAYR paint/layer_file.rs
       HANIREFS reference.rs     HANIBOOL combine.rs
       HANISYMM brush/symmetry_frames.rs
   ```
 
-  An empty one-body document is 125 bytes. Each section's bytes are written out at the head of its module.
+  An empty one-body document is 125 bytes. Each section's bytes are set out at its module's head.
 - **What is saved is everything a stroke can change:** the field, the mask, the paint layers with their flags, and the state the application asks to be kept. A new per-voxel channel or per-body value is saved, loaded, carried through transforms, merge, split and undo, and exported or said not to be, in the same pull request.
 - **An imported file is hostile.** `tests/hostile_meshes.rs` feeds broken and enormous input to every reader (`readers()` there): a new reader joins that list and the list of `a_test_a_format!` there, which makes its test; a check fails while the two differ. A reader returns a typed refusal; it does not panic and does not allocate what a header claims before checking it.
 - **Exports are held by golden files:** `tests/export_files.rs` against `tests/fixtures/export-cube.*`. An export that changes by a byte says why in the pull request.
