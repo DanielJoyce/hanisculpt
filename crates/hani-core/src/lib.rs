@@ -108,10 +108,7 @@ pub use pyramid::FormPyramid;
 pub use raycast::{Hit, SolidSpans, Span, first_solid_spans, raycast, raycast_with};
 pub use region::FieldRegion;
 pub use similarity::{Bake, Similarity};
-pub use split::{
-    MASKED_ENOUGH_TO_SPLIT, MaskedSplitOutcome, Part, SIGNIFICANT_MM3, SLOW_SPLIT, SplitOutcome,
-    SplitPlan,
-};
+pub use split::{MaskedSplitOutcome, Part, SIGNIFICANT_MM3, SLOW_SPLIT, SplitOutcome, SplitPlan};
 pub use stroke::{MAX_STAMPS_PER_EVENT, Stroke};
 pub use sweep::{Cutter, Frame, Projection, Side, Sweep};
 pub use symmetry_frames::Radial;

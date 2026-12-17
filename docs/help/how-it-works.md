@@ -122,10 +122,10 @@ break, even where the material looks joined: a sheet thinner than a voxel
 is drawn with holes in it, and a fill poured on one side of a wide hole
 does not reach the patches beyond it;
 two shapes set down near each other and joined softly have a gap between
-them that is drawn as nothing, and a fill does not cross it. The mask
-stops a fill only where it protects wholly. Where it protects in part, the
-fill runs on over it and lays less, by as much as the mask holds back, as
-every paint tool does.
+them that is drawn as nothing, and a fill does not cross it. A fill stops
+where the mask is half or more, and lays lighter as the mask rises toward
+it. A fill begun where the mask is half or more lays nothing, and the
+status line says so.
 
 Because paint belongs to the material, it moves when the surface is moved and
 is cut when the model is cut.

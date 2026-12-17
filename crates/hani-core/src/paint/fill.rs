@@ -18,10 +18,16 @@
 //! * **A crease**, when asked: a groove, a panel line, the foot of a rivet.
 //!   The fill runs up to it from one side and does not cross.
 //! * **An edge**, when asked: the rim of a plate, the corner of a block.
-//! * **The mask**, always, by the rule every paint tool keeps
-//!   ([`crate::mask::free`]): a fill runs over any voxel the mask leaves
-//!   some of free and lays it that share, and stops only where the mask
-//!   protects wholly.
+//! * **The mask**, always. A fill stops where the masked region begins,
+//!   at half protection ([`crate::mask::masked`]), and a fill begun there
+//!   lays nothing and says so ([`Ended::OnTheMask`]). Under the line it
+//!   lays the share the mask leaves free ([`crate::mask::free`]), as every
+//!   paint tool does, so it lays lighter as the mask rises toward the line
+//!   (issue 431). A line and not full protection, because a mask drawn by
+//!   hand is seldom full: the mask brush reaches 255 only where its falloff
+//!   and the pressure are both all but whole, so a stroke dips between its
+//!   stamps and a pen's stays under, and a ring drawn with it would not
+//!   hold a flood that stopped only at 255.
 //! * **A limit on how much**, so that a click on a model with no lines on it
 //!   is an answer and not a wait.
 //!
@@ -88,7 +94,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use contracts::debug_ensures;
 use glam::{IVec3, Vec3};
 
-use crate::mask::free;
+use crate::mask::{free, masked};
 use crate::paint::Finish;
 use crate::paint::field::{PaintField, Rgba};
 use crate::paint::stroke::{Lays, Pigment, laid};
@@ -153,14 +159,29 @@ pub struct Fill {
 pub struct Filled {
     /// How many voxels changed paint.
     pub voxels: usize,
-    /// Whether it stopped because it reached [`Fill::limit`] and not because
-    /// it ran out of area. What was painted up to then stays painted.
-    pub reached_the_limit: bool,
+    /// Why it ended.
+    pub ended: Ended,
+}
+
+/// Why a fill ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// It ran out of area: lines, other paint and the mask stopped it, or
+    /// it had nowhere to go.
+    RanOut,
+    /// It reached [`Fill::limit`]. What was painted up to then stays
+    /// painted.
+    AtTheLimit,
+    /// It began inside the masked region ([`crate::mask::masked`]) and laid
+    /// nothing.
+    OnTheMask,
 }
 
 impl Filled {
     /// A fill that had nowhere to go.
-    pub const NOTHING: Filled = Filled { voxels: 0, reached_the_limit: false };
+    pub const NOTHING: Filled = Filled { voxels: 0, ended: Ended::RanOut };
+    /// A fill begun inside the masked region.
+    pub const ON_THE_MASK: Filled = Filled { voxels: 0, ended: Ended::OnTheMask };
 }
 
 impl Volume {
@@ -177,14 +198,16 @@ impl Volume {
     /// pigment's own opacity and in its own mode, less what the mask holds
     /// off. `lines` gives the lines to stop at and the limit.
     ///
-    /// Nothing happens when the seed is not on the model, is protected, or
-    /// would not be changed by the pigment. One call is one edit: with an
-    /// undo recorder armed it is one entry, like a stroke.
+    /// Nothing happens when the seed is not on the model, is inside the
+    /// masked region ([`Ended::OnTheMask`]), or would not be changed by the
+    /// pigment. One call is one edit: with an undo recorder armed it is one
+    /// entry, like a stroke.
     ///
     /// [`Fill::limit`] counts the voxels of the shell, which is what the
     /// flood costs. [`Filled::voxels`] counts every voxel painted, through
     /// the band.
-    #[debug_ensures(ret.voxels > 0 || !ret.reached_the_limit, "a fill that reached its limit reached something")]
+    #[debug_ensures(ret.voxels > 0 || ret.ended != Ended::AtTheLimit, "a fill that reached its limit reached something")]
+    #[debug_ensures(ret.voxels == 0 || ret.ended != Ended::OnTheMask, "a fill begun on the mask laid something")]
     pub fn fill_colour(
         &mut self,
         seed: Vec3,
@@ -200,8 +223,9 @@ impl Volume {
         let same = |volume: &Volume, voxel: IVec3| {
             alike(volume.paint().at(voxel), like, tolerance, pigment.lays)
         };
-        let Some(flood) = self.flooded(seed, lines, &same) else {
-            return Filled::NOTHING;
+        let flood = match self.flooded(seed, lines, &same) {
+            Ok(flood) => flood,
+            Err(nothing) => return nothing,
         };
         let reached = &flood.reached;
         self.edit_paint(flood.lo, flood.hi, |voxel, _, held, protection| {
@@ -211,21 +235,25 @@ impl Volume {
             let free = free(protection);
             laid(held, pigment, free)
         });
-        Filled { voxels: flood.reached.len(), reached_the_limit: flood.reached_the_limit }
+        let ended = if flood.reached_the_limit { Ended::AtTheLimit } else { Ended::RanOut };
+        Filled { voxels: flood.reached.len(), ended }
     }
 
     /// The voxels a fill from `seed` reaches: over the shell until a line
     /// stops it, into the line, and through the band. `same` says whether
-    /// a voxel holds what the fill is replacing. `None` when the seed is
-    /// not on the model or is wholly protected.
+    /// a voxel holds what the fill is replacing. What the fill did instead
+    /// when the seed is not on the model or is inside the masked region.
     fn flooded(
         &self,
         seed: IVec3,
         fill: Fill,
         same: &dyn Fn(&Volume, IVec3) -> bool,
-    ) -> Option<Flood> {
-        if self.sample_voxel(seed).abs() > SHELL || free(self.mask().at(seed)) <= 0.0 {
-            return None;
+    ) -> Result<Flood, Filled> {
+        if self.sample_voxel(seed).abs() > SHELL {
+            return Err(Filled::NOTHING);
+        }
+        if masked(self.mask().at(seed)) {
+            return Err(Filled::ON_THE_MASK);
         }
 
         let mut judge = Judge { volume: self, fill, same, normals: HashMap::new() };
@@ -348,7 +376,7 @@ impl Volume {
             lo = lo.min(*voxel);
             hi = hi.max(*voxel);
         }
-        Some(Flood { reached, lo, hi, reached_the_limit })
+        Ok(Flood { reached, lo, hi, reached_the_limit })
     }
 }
 
@@ -403,13 +431,13 @@ struct Judge<'a> {
 
 impl Judge<'_> {
     /// Whether a voxel can be painted by this fill at all: it is in the
-    /// band, it holds the paint being replaced, and the mask leaves some of
-    /// it free. What it is then laid is that free share, as every paint tool
-    /// lays (issue 431).
+    /// band, it holds the paint being replaced, and it is outside the
+    /// masked region. What it is then laid is the share the mask leaves
+    /// free, as every paint tool lays (issue 431).
     fn takes(&self, voxel: IVec3) -> bool {
         PaintField::paintable(self.volume.sample_voxel(voxel))
             && (self.same)(self.volume, voxel)
-            && free(self.volume.mask().at(voxel)) > 0.0
+            && !masked(self.volume.mask().at(voxel))
     }
 
     /// Whether the flood itself can stand on a voxel: it can be painted,
@@ -918,14 +946,14 @@ mod tests {
         let mut volume = slotted_cube();
         let all = voxels(&volume).len();
         let filled = pour(&mut volume, ON_THE_TOP, plain());
-        assert_eq!(filled, Filled { voxels: all, reached_the_limit: false });
+        assert_eq!(filled, Filled { voxels: all, ended: Ended::RanOut });
         assert!(voxels(&volume).iter().all(|(_, rgba)| *rgba == POURED));
 
         // The limit is on the shell, which is what the flood costs, and the
         // band under what was reached is painted with it.
         let mut volume = slotted_cube();
         let filled = pour(&mut volume, ON_THE_TOP, Fill { limit: 1000, ..plain() });
-        assert!(filled.reached_the_limit, "a fill of a thousand took the whole body");
+        assert_eq!(filled.ended, Ended::AtTheLimit, "a fill of a thousand took the whole body");
         assert!(
             filled.voxels >= 1000 && filled.voxels < 4000,
             "a shell of 1000 voxels painted {} through the band",
@@ -949,7 +977,7 @@ mod tests {
         let mut volume = slotted_cube();
         let bounded = Fill { stop_at_creases: Some(0.3), stop_at_edges: Some(0.3), ..plain() };
         let filled = pour(&mut volume, ON_THE_FLOOR, bounded);
-        assert!(!filled.reached_the_limit);
+        assert_eq!(filled.ended, Ended::RanOut);
         let painted: Vec<Vec3> = voxels(&volume)
             .into_iter()
             .filter(|(_, rgba)| *rgba == POURED)
@@ -1165,7 +1193,7 @@ mod tests {
         for (at, rgba) in voxels(&volume) {
             assert_eq!(rgba == POURED, at.y >= 0.0, "at {at}");
         }
-        assert_eq!(pour(&mut volume, Vec3::new(-8.0, -6.0, HALF), plain()), Filled::NOTHING);
+        assert_eq!(pour(&mut volume, Vec3::new(-8.0, -6.0, HALF), plain()), Filled::ON_THE_MASK);
         assert_eq!(pour(&mut volume, Vec3::splat(40.0), plain()), Filled::NOTHING);
         assert_eq!(pour(&mut volume, Vec3::ZERO, plain()), Filled::NOTHING, "deep inside");
     }
@@ -1179,7 +1207,7 @@ mod tests {
         volume.seed_sphere(Vec3::ZERO, 12.0);
         let bounded = Fill { stop_at_creases: Some(0.3), stop_at_edges: Some(0.3), ..plain() };
         let filled = pour(&mut volume, Vec3::new(0.0, 0.0, 12.0), bounded);
-        assert!(!filled.reached_the_limit);
+        assert_eq!(filled.ended, Ended::RanOut);
         let all = voxels(&volume);
         let bare = all.iter().filter(|(_, rgba)| *rgba != POURED).count();
         assert!(all.len() > 40_000, "the ball is only {} voxels", all.len());
@@ -1370,68 +1398,73 @@ mod tests {
         assert!(held > 1000 && part > 1000 && free > 1000, "{held} {part} {free}");
     }
 
-    /// Issue 431. A fill floods by the rule it lays by: a voxel the mask
-    /// leaves any of free is passed and laid that share, and only full
-    /// protection stops the flood. Across a band masked at 49% and one
-    /// masked at 60% it goes on to the free clay beyond, laying a little
-    /// over half in the first band and two fifths in the second; and
-    /// poured inside the 60% band it fills. It used to stop at half
-    /// protection while laying in proportion below it, so the 60% band
-    /// and all beyond it were left bare, and a seed inside it filled
-    /// nothing.
+    /// Issue 431. A fill stops where the masked region begins, at half
+    /// protection, and lays the share the mask leaves free up to there.
+    /// Across a band masked at 49% and a second band, it goes on to the
+    /// free clay beyond when the second is at 49% too, laying a little over
+    /// half in both; when the second is at 50% or 60% it is a wall, and the
+    /// fill lays the first band and stops at it. Poured inside a wall it
+    /// lays nothing and says the mask is why.
     #[test]
     fn a_fill_runs_over_a_part_mask_and_lays_what_it_leaves_free() {
         const NEARLY_HALF: u8 = 125;
+        const HALF_HELD: u8 = 128;
         const THREE_FIFTHS: u8 = 153;
-        let banded = || {
+        let protection = |at: Vec3, wall: u8| {
+            if (0.0..4.0).contains(&at.x) {
+                NEARLY_HALF
+            } else if (-4.0..0.0).contains(&at.x) {
+                wall
+            } else {
+                0
+            }
+        };
+        let banded = |wall: u8| {
             let mut volume = slotted_cube();
-            volume.edit_mask(IVec3::splat(-40), IVec3::splat(40), |_, at, _| {
-                if (0.0..4.0).contains(&at.x) {
-                    NEARLY_HALF
-                } else if (-4.0..0.0).contains(&at.x) {
-                    THREE_FIFTHS
-                } else {
-                    0
-                }
-            });
+            volume.edit_mask(IVec3::splat(-40), IVec3::splat(40), |_, at, _| protection(at, wall));
             volume
         };
         let red = paint(RED, 1.0);
-        let wanted = |at: Vec3| {
-            let protection = if (0.0..4.0).contains(&at.x) {
-                NEARLY_HALF
-            } else if (-4.0..0.0).contains(&at.x) {
-                THREE_FIFTHS
+        for wall in [NEARLY_HALF, HALF_HELD, THREE_FIFTHS] {
+            let crossed = !masked(wall);
+            let mut volume = banded(wall);
+            let filled = volume.fill_colour(Vec3::new(8.0, 0.0, HALF), red, 0, plain());
+            let all = voxels(&volume);
+            let (mut first, mut second, mut beyond) = (0, 0, 0);
+            for (at, rgba) in &all {
+                let wanted = if crossed || at.x >= 0.0 {
+                    laid(BARE, red, free(protection(*at, wall)))
+                } else {
+                    BARE
+                };
+                assert_eq!(*rgba, wanted, "a wall at {wall}, at {at}");
+                first += usize::from((0.0..4.0).contains(&at.x));
+                second += usize::from((-4.0..0.0).contains(&at.x));
+                beyond += usize::from(at.x < -4.0);
+            }
+            let laid_on = all.iter().filter(|(_, rgba)| *rgba != BARE).count();
+            assert_eq!(filled.voxels, laid_on, "a wall at {wall}: {filled:?}");
+            assert_eq!(filled.ended, Ended::RanOut, "a wall at {wall}");
+            assert!(
+                first > 1000 && second > 1000 && beyond > 1000,
+                "{first} in the first band, {second} in the second, {beyond} beyond"
+            );
+            assert!(laid_on > first, "a wall at {wall} painted only {laid_on}");
+
+            let mut volume = banded(wall);
+            let inside = volume.fill_colour(Vec3::new(-2.0, 6.0, FLOOR), red, 0, plain());
+            if crossed {
+                assert_eq!(inside.voxels, all.len(), "poured inside a band at {wall}: {inside:?}");
             } else {
-                0
-            };
-            laid(BARE, red, free(protection))
-        };
-
-        let mut volume = banded();
-        let filled = volume.fill_colour(Vec3::new(8.0, 0.0, HALF), red, 0, plain());
-        let all = voxels(&volume);
-        assert_eq!(filled.voxels, all.len(), "{filled:?}");
-        let (mut nearly_half, mut three_fifths, mut beyond) = (0, 0, 0);
-        for (at, rgba) in &all {
-            assert_eq!(*rgba, wanted(*at), "at {at}");
-            nearly_half += usize::from((0.0..4.0).contains(&at.x));
-            three_fifths += usize::from((-4.0..0.0).contains(&at.x));
-            beyond += usize::from(at.x < -4.0);
+                assert_eq!(inside, Filled::ON_THE_MASK, "poured inside a wall at {wall}");
+                assert!(volume.paint().is_empty(), "a wall at {wall} was painted");
+            }
         }
-        assert!(
-            nearly_half > 1000 && three_fifths > 1000 && beyond > 1000,
-            "{nearly_half} at 49%, {three_fifths} at 60%, {beyond} beyond"
-        );
-
-        let mut volume = banded();
-        let inside = volume.fill_colour(Vec3::new(-2.0, 6.0, FLOOR), red, 0, plain());
-        assert_eq!(inside.voxels, voxels(&volume).len(), "poured inside the 60% band: {inside:?}");
-        assert!(inside.voxels > 1000, "{inside:?}");
     }
 
     /// A fill of colour that has nothing to do does nothing: off the
-    /// model, under the mask, or where the pigment would change nothing.
+    /// model, under the mask (and says so), or where the pigment would
+    /// change nothing.
     #[test]
     fn a_fill_of_colour_with_nothing_to_do_does_nothing() {
         let mut volume = slotted_cube();
@@ -1446,6 +1479,6 @@ mod tests {
         assert!(volume.end_stroke().is_none());
         volume.mask_mut().write((ON_THE_TOP / VOXEL).round().as_ivec3(), PROTECTED);
         let blue = paint([20, 40, 210], 1.0);
-        assert_eq!(volume.fill_colour(ON_THE_TOP, blue, 0, plain()), Filled::NOTHING);
+        assert_eq!(volume.fill_colour(ON_THE_TOP, blue, 0, plain()), Filled::ON_THE_MASK);
     }
 }

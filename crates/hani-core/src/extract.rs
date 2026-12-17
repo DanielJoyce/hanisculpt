@@ -30,8 +30,8 @@
 //! once from the masked surface and once from the rest. Near the surface,
 //! inside the band, `s` is the stored field itself, which is exact.
 //!
-//! A voxel is masked at half protection or more, so a feathered mask's edge
-//! is the middle of its feather.
+//! A voxel is masked at half protection or more ([`crate::mask::masked`]),
+//! so a feathered mask's edge is the middle of its feather.
 //!
 //! # Not done
 //!
@@ -49,9 +49,6 @@ use crate::reach::{Reach, limit_for, surface_seeds};
 use crate::shell::{settled, voxel_of};
 use crate::volume::Volume;
 use contracts::debug_requires;
-
-/// Half protection: at or over this a voxel is masked.
-const MASKED: u8 = 128;
 
 /// Feathered, any protection at all puts a voxel in the plate's footprint,
 /// at a thickness that share of the whole.
@@ -140,9 +137,11 @@ impl Volume {
         let mut rest = Vec::new();
         // Feathered, the plate reaches wherever the mask is anything at all,
         // and is as thick there as the mask is full.
-        let threshold = if how.feathered { FEATHERED } else { MASKED };
+        let in_the_plate = |protection: u8| {
+            if how.feathered { protection >= FEATHERED } else { crate::mask::masked(protection) }
+        };
         for seed in surface_seeds(self) {
-            if self.mask().at(seed.voxel) >= threshold {
+            if in_the_plate(self.mask().at(seed.voxel)) {
                 masked.push(seed.point);
             } else {
                 rest.push(seed.point);

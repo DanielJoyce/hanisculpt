@@ -110,6 +110,23 @@ pub fn free(protection: u8) -> f32 {
     1.0 - f32::from(protection) * STEP
 }
 
+/// Whether a voxel of this protection is inside the masked region: at half
+/// protection or more, which as a byte is 128 and over.
+///
+/// [`free`] says how much of an edit goes through; this says where a masked
+/// region ENDS, for what has to draw a line through a soft mask: a Fill's
+/// flood stops at it and does not start on it (issue 431), Extract takes
+/// the voxels inside it for its plate, and a split by the mask gives them to
+/// the masked body. A feathered edge's line is the middle of its feather.
+///
+/// `protection` is resolved, as [`MaskField::at`] hands it back.
+#[inline]
+#[contracts::debug_ensures(ret == (f32::from(protection) >= f32::from(PROTECTED) / 2.0), "the line is not at half")]
+#[contracts::debug_ensures(ret == (free(protection) < 0.5), "the line is not where less than half goes through")]
+pub fn masked(protection: u8) -> bool {
+    protection > PROTECTED / 2
+}
+
 /// The protection a STORED byte stands for under a polarity: itself, or its
 /// complement when the mask is inverted.
 ///
@@ -1539,6 +1556,16 @@ mod tests {
         }
         assert_eq!(free(PROTECTED), 0.0);
         assert_eq!(free(UNMASKED), 1.0);
+    }
+
+    /// Every byte, through the contracts on `masked`: the line is at half,
+    /// where less than half of an edit goes through, and 127 and 128 are
+    /// either side of it.
+    #[test]
+    fn a_masked_region_ends_at_half_protection() {
+        let inside: Vec<u8> = (UNMASKED..=PROTECTED).filter(|p| masked(*p)).collect();
+        assert_eq!(inside.first(), Some(&128), "the line moved");
+        assert_eq!(inside.len(), 128, "the region inside the line has a gap");
     }
 
     proptest::proptest! {
