@@ -791,3 +791,77 @@ fn resetting_discards_history_that_refers_to_the_old_model() {
     assert!(!app.history.can_undo(), "reset must clear history");
     assert!(!app.history.can_redo());
 }
+
+/// What syncing costs a replacement, for the rule of issue 477: the
+/// `sync_all` of the file before its rename and the sync of its folder
+/// after, each timed alone, for a settings-sized file, for the starting
+/// ball painted all over, and for that ball resampled to a third of the
+/// voxel. Printed, not asserted. The folder is `HANI_MEASURE_IN`, or the
+/// temporary directory, which on many machines is in memory and syncs for
+/// nothing: name a folder on the disk a user's files are kept on.
+///
+/// ```text
+/// HANI_MEASURE_IN=<folder> cargo test --release -p hani-app -- --ignored --nocapture what_syncing_costs
+/// ```
+#[test]
+#[ignore = "a measurement, not a test"]
+fn what_syncing_costs() {
+    use std::io::Write as _;
+    use std::time::Instant;
+    let folder = std::env::var_os("HANI_MEASURE_IN")
+        .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
+        .join(format!("hani-syncing-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+
+    let project = |app: &Hani| {
+        let mut bytes = Vec::new();
+        hani_core::project::write(&mut bytes, &app.doc, &app.project_state()).unwrap();
+        bytes
+    };
+    let mut app = app();
+    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+    update(&mut app, Message::PaintTouchChosen(crate::message::PaintTouch::Fill));
+    update(&mut app, Message::Painting(crate::message::PaintingMessage::FillLike(255)));
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
+    assert!(!app.doc.active_volume().paint().is_empty(), "the fill painted nothing");
+    let painted = project(&app);
+    update(&mut app, Message::Resample(VOXEL_SIZE_MM / 3.0));
+    let large = project(&app);
+
+    let median = |mut ms: Vec<f64>| {
+        ms.sort_by(f64::total_cmp);
+        ms[ms.len() / 2]
+    };
+    for (what, bytes) in
+        [("2 KB", vec![b'x'; 2048]), ("painted ball", painted), ("a third of the voxel", large)]
+    {
+        let (mut writes, mut files, mut folders) = (Vec::new(), Vec::new(), Vec::new());
+        let path = folder.join("kept");
+        for _ in 0..21 {
+            let part = folder.join(".part");
+            let began = Instant::now();
+            let mut file = std::fs::File::create(&part).unwrap();
+            file.write_all(&bytes).unwrap();
+            writes.push(began.elapsed().as_secs_f64() * 1000.0);
+            let began = Instant::now();
+            file.sync_all().unwrap();
+            files.push(began.elapsed().as_secs_f64() * 1000.0);
+            drop(file);
+            std::fs::rename(&part, &path).unwrap();
+            let began = Instant::now();
+            std::fs::File::open(&folder).unwrap().sync_all().unwrap();
+            folders.push(began.elapsed().as_secs_f64() * 1000.0);
+        }
+        let worst = files.iter().copied().fold(0.0, f64::max);
+        println!(
+            "{what}, {} bytes: write {:.2} ms, sync of the file {:.2} ms, sync of the folder \
+             {:.2} ms (medians of 21; the worst sync of the file {worst:.2} ms)",
+            bytes.len(),
+            median(writes),
+            median(files),
+            median(folders),
+        );
+    }
+    std::fs::remove_dir_all(&folder).ok();
+}
