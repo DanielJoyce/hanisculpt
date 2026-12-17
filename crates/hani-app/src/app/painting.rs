@@ -3,7 +3,6 @@
 //! The paint brush, painting: a colour under the brush, an opacity, and a
 //! way of laying it.
 //!
-//! `docs/STUDIO-PLAN.md` section 15 is the design, and
 //! [`hani_core::paint::stroke`] is the brush. This is what the panel
 //! offers of it and what a drag of the pointer does with it.
 //!

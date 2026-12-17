@@ -195,7 +195,7 @@ const NO_SELF_UPDATE: &str = "HANI_NO_SELF_UPDATE";
 /// What that buys a user who hits trouble: a way to stop it happening again
 /// that does not also switch off being TOLD about updates. `check_for_updates =
 /// never` silences the check entirely, which is a bigger hammer than "download
-/// it and let me install it myself" — and the download path is the one that is
+/// it and let me install it myself", and the download path is the one that is
 /// well tested on every platform.
 ///
 /// The risk being carried, stated so it is not discovered: a Windows build that

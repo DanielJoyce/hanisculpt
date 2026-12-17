@@ -2890,7 +2890,7 @@ new to the instrument.
 
 Not a change made for speed: one that is slower, and says by how much. A
 brush that lays one layer smoothed by one blend toward a voxel's six
-neighbours, which did nothing to see (section 16 of the plan). It now
+neighbours, which did nothing to see (section 16 of `docs/STUDIO-PLAN.md` before issue 466). It now
 smooths last, by a blur of the layer as laid, made again by each stamp
 that changes what was laid: the layer, a blurred copy on a coarse grid of
 what was laid, and a pass that takes each voxel toward where the blur puts

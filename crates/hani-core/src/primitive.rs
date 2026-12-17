@@ -263,7 +263,7 @@ pub fn build(kind: PrimitiveKind, voxel_size: f32, centre: Vec3, half: f32) -> V
 /// origin, and that is a decision rather than a convenience.** Sized to a third
 /// of the model, a primitive dropped at the origin lands inside the body the
 /// user is looking at and cannot be seen -- so the first press of the feature
-/// that this whole increment exists for would appear to do nothing. Its low
+/// would appear to do nothing. Its low
 /// face sits one whole brick clear of the document's box along +X instead,
 /// which is far enough that the two surfaces cannot share a brick and therefore
 /// cannot share an apron.

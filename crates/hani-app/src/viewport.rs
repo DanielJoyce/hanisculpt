@@ -78,8 +78,8 @@ const MAX_SPARE_MESHES: usize = 1024;
 /// `Volume::world_bounds` is a walk of the brick map's keys -- tens of
 /// microseconds where the surface scan is tens of milliseconds -- and it
 /// over-reports by up to one brick a side, so a body fills a little less of its
-/// cell than it could. **Revisit when split by loose parts lands** (plan
-/// increment 16): a `"<name> fragments"` body holds specks scattered across the
+/// cell than it could. **Split by loose parts wants more than this**: a
+/// `"<name> fragments"` body holds specks scattered across the
 /// whole source model's extent, and brick framing renders those into a blank
 /// square. The answer then is a cached surface box on the body, refreshed where
 /// split writes it, not a scan per request.
@@ -387,8 +387,8 @@ impl SharedFrame {
     /// would mesh to nothing and release their slices. All four of those loops
     /// were dead, because all four call `Hani::rebuild_everything`, which
     /// asks for this reset, and the reset drops every slot in the pool
-    /// regardless of what any key says. They were deleted in increment 6 on
-    /// exactly that reasoning -- so if the reset ever stops being asked for,
+    /// regardless of what any key says. They were deleted on exactly that
+    /// reasoning, so if the reset ever stops being asked for,
     /// the reasoning goes with it and four functions quietly start leaving the
     /// previous model on screen underneath the new one.
     #[cfg(test)]
@@ -426,8 +426,8 @@ impl SharedFrame {
     /// the silent-geometry-loss shape this project has shipped twice already.
     ///
     /// Its caller is `Hani::remove_body`, which is the delete gesture, and
-    /// which makes the pairing above. The channel landed here an increment
-    /// earlier than that gesture because the ordering above is the part that is
+    /// which makes the pairing above. The channel landed here before that
+    /// gesture because the ordering above is the part that is
     /// easy to get wrong and impossible to see, and it was worth having pinned
     /// by a test before anything depended on it.
     pub fn forget_body(&self, body: NodeId) {
@@ -736,7 +736,7 @@ impl SharedFrame {
     ///    the one place an extra full-body draw would be felt.
     ///
     /// Extracted out of `prepare` so that this ordering is testable at all;
-    /// nothing in the workspace tested this seam before increment 6.
+    /// nothing in the workspace tested this seam before.
     pub fn apply(&self, renderer: &mut SculptRenderer, device: &wgpu::Device, queue: &wgpu::Queue) {
         let reset_happened = self.reset_pool.swap(false, std::sync::atomic::Ordering::AcqRel);
         if reset_happened {
@@ -906,8 +906,8 @@ const RADIUS_STEP: f32 = 1.15;
 /// # This is a pure decode, and deliberately not a guard
 ///
 /// It answers "what does this key spell", never "may it fire now". Whether the
-/// application is in a state to accept a shortcut at all — a modal card up
-/// over the document, say — is `Hani::on_key`'s question, because it is the
+/// application is in a state to accept a shortcut at all (a modal card up
+/// over the document, say) is `Hani::on_key`'s question, because it is the
 /// only one of the two that can see the document. Keep it that way: a state
 /// check in here cannot be tested without building the state, which is the
 /// whole reason this function is separate.
@@ -1042,7 +1042,7 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
 }
 
 /// Translate an event into the pointer event the application should see, and
-/// whether the viewport may CAPTURE it — which stops every widget after it in
+/// whether the viewport may CAPTURE it, which stops every widget after it in
 /// traversal order from seeing the event at all.
 ///
 /// # Capture is the whole bug surface here, so the rule is stated once
@@ -1051,7 +1051,7 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
 /// deliberately handles cursor moves and button releases wherever the cursor
 /// is, because a sculpting drag that leaves the viewport must keep sculpting
 /// and its release must still end the stroke. From the day the viewport
-/// existed (M0, 2026-08-17) this function captured those too — and `iced`'s
+/// existed (M0, 2026-08-17) this function captured those too, and `iced`'s
 /// `button` is exactly the widget that
 /// honours capture (`if shell.is_event_captured() { return; }`), while slider,
 /// checkbox and text_input ignore it. The shader traverses before the right
@@ -1066,7 +1066,7 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
 /// button only fires when the press STARTED on it, so a sculpt release passing
 /// over the panel cannot click anything.
 ///
-/// Keyboard shortcuts used to be captured here too, which was its own bug —
+/// Keyboard shortcuts used to be captured here too, which was its own bug,
 /// the capture stole `1`–`7`, `s`, `u`, `x`, `y`, `z` from every text field in
 /// the application, because the shader traverses first. They now live in a
 /// subscription over events the widget tree IGNORED (`app.rs`), which is what

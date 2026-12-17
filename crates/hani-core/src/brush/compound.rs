@@ -2,8 +2,7 @@
 
 //! A brush as its settings: amounts of the few things a brush can do.
 //!
-//! `docs/STUDIO-PLAN.md` section 16 is the design. The brush engine that
-//! came before it (deleted in issue 428) made a brush out of parts, and one
+//! The brush engine that came before this one (deleted in issue 428) made a brush out of parts, and one
 //! of the parts was an operator chosen from a list: Draw, Clay, Smooth,
 //! Inflate, Pinch, Flatten. A brush was exactly one of them, and Crease had
 //! to be written as a seventh because it is Draw and Pinch at once.
@@ -449,7 +448,7 @@ impl Compound {
     /// choice costs one jump a stamp and nothing a voxel. Written the plain
     /// way first, with each action asked about at each voxel, a stamp of one
     /// action cost from a quarter to nine tenths more than the classic
-    /// kernel of that action (`docs/STUDIO-PLAN.md` section 16).
+    /// kernel of that action.
     #[debug_requires(self.actions.is_legal(), "a brush's amounts are within what a brush can be")]
     pub fn apply(
         &self,

@@ -421,8 +421,8 @@ brush model and was not made.
 Tests: `each_rail_button_lights_itself_and_brush_comes_back` (every pair
 of rail buttons, and a mode pressed twice lights the brush under it);
 `the_falloff_offered_follows_the_tool`;
-`the_digits_select_the_first_eight_brushes_of_the_palette`;
-`the_first_six_keys_are_upstreams_six`;
+`the_digits_select_the_first_eight_of_the_library`;
+`keys_one_to_six_are_draw_clay_smooth_inflate_pinch_and_flatten`;
 `a_typed_radius_arrives_on_enter_and_still_clamps`, which replaces the
 menu's own field test. A test of the studio typed a strength through the
 menu's field and now sends what the field sends.

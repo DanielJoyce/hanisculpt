@@ -10,7 +10,7 @@
 //! run of the surface is this.
 //!
 //! Those are the questions a wash, a detail preserving volume change and a
-//! seam hidden in a fold all ask (`docs/STUDIO-PLAN.md`, sections 8 to 10).
+//! seam hidden in a fold all ask.
 //! This answers them without widening the band: each level is a complete
 //! [`Volume`] of the same solid at twice the voxel size of the one below, with
 //! its own three voxel band, which at level `k` reaches `3 * 2^k` voxels of
@@ -81,7 +81,7 @@
 //! project file and not in an undo entry, and nothing here keeps it in step
 //! with the volume it was built from: a caller that edits the volume builds
 //! another. Rebuilding only what an edit touched is the obvious next step and
-//! is deliberately not in this increment.
+//! is not done.
 //!
 //! # What it costs, measured
 //!
@@ -94,7 +94,7 @@
 //! | 120 | 299 bricks, 37.4 MB | 13.8 MB | 37% | 0.58 s |
 //! | 240 | 1154 bricks, 144.3 MB | 51.4 MB | 36% | 1.71 s |
 //!
-//! **That is four times the 8% the plan estimated**, and the plan's figure was
+//! **That is four times the 8% first estimated**, and that figure was
 //! for one byte a cell where this stores an `f32`. The first level alone is
 //! 28% of the field: a quarter as many bricks, each the same size. The small
 //! ball's 52% is a floor of a few bricks a level that a real model does not
@@ -102,7 +102,7 @@
 //!
 //! Two ways down from here, neither taken yet because neither is needed to
 //! find out whether the signal is any good. A level could be stored as one
-//! byte a voxel once built, which is the plan's 8% again at a resolution of a
+//! byte a voxel once built, which is the estimated 8% again at a resolution of a
 //! fortieth of a voxel. And a consumer that only wants folds, not pores, can
 //! skip the first level's storage after the second has been derived from it.
 

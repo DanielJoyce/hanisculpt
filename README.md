@@ -28,13 +28,13 @@ treats it as the point of the exercise: it works in **solid material** rather
 than on a hollow surface, so the things that usually go wrong between sculpting
 and printing mostly cannot happen here.
 
-- **Eight brushes** — draw, clay, smooth, inflate, pinch, flatten, move and paint, which lays colour; a stroke can be laid along a line, a polyline or a curve
+- **Eight brushes**: draw, clay, smooth, inflate, pinch, flatten, move and paint, which lays colour; a stroke can be laid along a line, a polyline or a curve
 - **Symmetry** across any combination of the three axes, and **radial** copies, two to sixteen, round any one of them; each body has its own, and its planes move with it
-- **Surface patterns** — scales, weave, cracks, hair and noise
+- **Surface patterns**: scales, weave, cracks, hair and noise
 - **A cut** along a line, a polyline, a curve or a freehand line, open or closed, that leaves a closed, printable face
-- **Graphics tablet support** — pressure, tilt, and the eraser end
+- **Graphics tablet support**: pressure, tilt, and the eraser end
 - **Import** STL, OBJ and 3MF, including multi-part project files
-- **Copes with broken models** — holes, hollow shells and scanner noise
+- **Copes with broken models**: holes, hollow shells and scanner noise
 - **Export** that is checked before it is written, and refused if it would not print
 - **One click into OrcaSlicer**
 
@@ -75,7 +75,7 @@ before it was HaniSculpt.
 
 This is the one idea worth understanding, and it explains most of the rest.
 
-A normal 3D model is a **surface** — a shell of triangles with nothing behind
+A normal 3D model is a **surface**: a shell of triangles with nothing behind
 it. That is why models break. A hole in the shell is just a place where the
 surface stops, and pulling on a thin part can tear a new one.
 
@@ -96,13 +96,13 @@ and a mesh editor.
 Scans come back with holes where the light did not reach. Downloads turn out to
 be a paper-thin skin around nothing. A turntable wobble leaves a lump of noise.
 
-There is no "repair" button here, and that is deliberate — there is nothing to
+There is no "repair" button here, and that is deliberate: there is nothing to
 press because the work happens as the model comes in:
 
 - **Holes mostly stop existing.** Converting a surface into solid material means
   there is no surface left to have a gap in it.
 - **Hollow shells are filled.** A skin too thin to hold its shape is made solid,
-  so only the outside has to be represented — which also roughly halves the
+  so only the outside has to be represented, which also roughly halves the
   model.
 - **Scanner artefacts are removed** where they can be *proven* to be artefacts,
   never merely guessed at. Material that no closed surface could have produced
@@ -111,8 +111,8 @@ press because the work happens as the model comes in:
   repaired or lost. An auto-fix that quietly guesses is how you find out at the
   printer.
 
-**One honest limit.** A model that is both very thin *and* genuinely open —
-a car body with the windows missing, say — cannot be made solid, because there
+**One honest limit.** A model that is both very thin *and* genuinely open
+(a car body with the windows missing, say) cannot be made solid, because there
 is no inside to fill. It imports, but it stays fragile. Closing openings
 automatically is not built yet.
 
@@ -153,7 +153,7 @@ through; draw round a lump and it takes the lump. **The cut face closes
 itself**, so what is left still prints.
 
 Patterns are a **modifier on whichever brush you are holding**, not brushes of
-their own — so clay-with-scales and inflate-with-hair are both just there,
+their own, so clay-with-scales and inflate-with-hair are both just there,
 without a menu of every combination.
 
 ## Get it
@@ -167,7 +167,7 @@ without a menu of every combination.
 Those links always point at the newest build, which is rebuilt from `main` on
 every change. The app updates itself after that, so this is a one-time
 download. If you would rather see the whole release, it is
-[here](https://github.com/DanielJoyce/hanisculpt/releases/tag/beta) — the
+[here](https://github.com/DanielJoyce/hanisculpt/releases/tag/beta): the
 files named `update-…` there are what the built-in updater fetches, and you
 never need one by hand.
 
@@ -194,7 +194,7 @@ Two things worth knowing on the way in:
 
 - **Launch it natively on Wayland** if that is your session. On XWayland the
   window can land outside the X screen's bounds, and the compositor then stops
-  asking for frames — which looks exactly like a 1 fps bug and is not one.
+  asking for frames, which looks exactly like a 1 fps bug and is not one.
 - **A SpaceMouse needs the `input` group** on most distributions, and so does
   a tablet under X11, because both are read from `/dev/input` there. Without
   it neither device is seen and nothing else breaks. Under Wayland the pen
@@ -229,14 +229,14 @@ sudo usermod -aG input $USER
 
 ### Which platforms
 
-**All three, as of the open beta** — with the honest caveat that they are not
+**All three, as of the open beta**, with the honest caveat that they are not
 equally finished. Linux is where this is built and used every day. Windows and
 macOS compile, pass the same suite and are published from the same commit, but
 have had far less time in front of real hardware; [What works on which
 platform](#what-works-on-which-platform) says exactly where each one stands
 rather than leaving you to find out.
 
-**Tablets** — Android and iPad — come after that, because sculpting with a pen
+**Tablets** (Android and iPad) come after that, because sculpting with a pen
 on glass is the right way to do this and there is no good reason a voxel engine
 cannot go there. That part is not done. Saying so is not the same as not caring
 about it.
@@ -345,15 +345,15 @@ should have to discover for themselves.
   whole `.app`. Only the Linux one has actually been performed. Both of the
   others keep the build they replaced and write a `RECOVER-HANISCULPT.txt`
   beside the application saying how to put it back, and
-  `HANI_NO_SELF_UPDATE=1` downloads and verifies without installing — which
+  `HANI_NO_SELF_UPDATE=1` downloads and verifies without installing, which
   is what to set if you would rather not be the first.
 - **Stylus and SpaceMouse on Windows and macOS are written but have never met
   the hardware.** Windows reads them through Raw Input, macOS through IOKit,
-  and both compile on their own platform — but nobody involved owns a tablet or
+  and both compile on their own platform, but nobody involved owns a tablet or
   a puck on either, so "it works" is not a claim being made. Both panels say
   which state they are in rather than leaving you guessing:
 
-  > *"Listening for a pen through Raw Input; none has reported yet"* — against —
+  > *"Listening for a pen through Raw Input; none has reported yet"*, against
   > *"Reading the pen through Raw Input."*
 
   If it never leaves the first, strokes run at full pressure exactly as a mouse
@@ -365,7 +365,7 @@ should have to discover for themselves.
   project does not have yet.
 
   **macOS** will say the app *"is damaged and can't be opened."* It is not
-  damaged — that is what Gatekeeper says about any unsigned download. Move it
+  damaged: that is what Gatekeeper says about any unsigned download. Move it
   to Applications, then in Terminal:
 
   ```
@@ -376,7 +376,7 @@ should have to discover for themselves.
   → Open **no longer works**: Sequoia removed it. The supported route is now
   System Settings → Privacy & Security → **Open Anyway** after a failed launch,
   which needs an admin password and only offers the button for about an hour
-  afterwards — and an app with no signature at all may not appear there to be
+  afterwards, and an app with no signature at all may not appear there to be
   excused. Removing the quarantine flag is the one path that does not depend on
   any of that. It turns off nothing system-wide; it marks this one download as
   one you chose.
@@ -800,7 +800,7 @@ touched, never to the size of the model.** An average stroke step remeshes about
 
 ### Measured performance
 
-**Per stamp, at a 20 mm brush radius on a 0.25 mm voxel** — the largest brush the
+**Per stamp, at a 20 mm brush radius on a 0.25 mm voxel**: the largest brush the
 interface offers. The ceiling is measured rather than chosen: the slider stops
 at 20 mm because 25 mm failed the fast-drag row and 30 mm was refused outright.
 
@@ -826,7 +826,7 @@ trilinear interpolation, which is honest work rather than waste.
 | render, all 5435 bricks drawn | 1.13 ms | 16 ms |
 | volume plus mesh | 1027 MB | well under 3 GB |
 
-`cargo bench -p hani-core` is a **gate, not a report** — it exits non-zero when
+`cargo bench -p hani-core` is a **gate, not a report**: it exits non-zero when
 a budget is blown, and the build fails with it. Measure on an idle machine: the
 fast-drag row sits close enough to its budget that a busy desktop decides it.
 
@@ -876,8 +876,8 @@ that far out, and never more than the voxel a stamp of Draw may move the
 surface. A pass of a 3 mm brush, measured, is 0.10 mm at 0.15, 0.32 at 0.3 and
 1.13 at full strength, where Draw's is 0.96. *One layer* is as it was.
 
-Draw and pinch were both first written the obvious way — as a value the brush
-adds or amplifies — and both had to be rewritten. Anything with gain above one
+Draw and pinch were both first written the obvious way (as a value the brush
+adds or amplifies) and both had to be rewritten. Anything with gain above one
 turns its own rounding error into visible crust over a stroke. Both now resample
 the field from a shifted position instead, which cannot introduce detail that
 was not already there.
@@ -885,7 +885,7 @@ was not already there.
 **Move is not a stamping brush.** It snapshots the field when the gesture begins
 and re-applies the warp from the *total* drag on every pointer event, rather
 than integrating per-stamp increments. Its target is the pointer projected into
-the view plane through the grab point, never a raycast onto the surface — a
+the view plane through the grab point, never a raycast onto the surface: a
 raycast target crawls along the form, so dragging sideways across a ball dimples
 it instead of pulling it. The first version was incremental and moved the
 surface 0.02 mm; that failure and the two rejected fixes are recorded in the
@@ -894,7 +894,7 @@ source.
 ### Export is checked, not assumed
 
 **STL**, **OBJ** and **3MF**, to a path you choose. World units are millimetres
-throughout. **Exports are Z-up** — the sculpt world is Y-up and the printing
+throughout. **Exports are Z-up**: the sculpt world is Y-up and the printing
 world reads these formats as Z-up, so both directions are rotated at the one
 boundary that knows about it. Confirmed against the real slicer: a fixture 40 mm
 tall in sculpt Y comes back from `OrcaSlicer --info` as `size_z = 39.96,
@@ -916,7 +916,7 @@ Welding keys on the lattice cell each vertex came from, not on its position.
 That distinction is load bearing and was found the hard way: two bricks compute
 the same seam vertex from the same corner values but at different intermediate
 magnitudes, so the results differ in the last bits. Any scheme that rounds a
-position onto a grid splits such a pair whenever they straddle a boundary —
+position onto a grid splits such a pair whenever they straddle a boundary,
 about one vertex in a hundred, which left 576 holes in a model that looked
 perfect on screen. Surface nets puts at most one vertex per lattice cell, and
 both bricks derive that cell from the same world coordinate, so keying on it is
@@ -928,7 +928,7 @@ exact and needs no tolerance.
 
 Resolution is uniform and fixed, which is what keeps the sculpt loop's cost
 predictable. Getting finer detail means resampling the whole field onto a finer
-lattice — a deliberate button rather than something a brush does.
+lattice: a deliberate button rather than something a brush does.
 
 The **finer** and **coarser** buttons, in RESOLUTION on the Model tab, halve and double the voxel size, down to
 0.03 mm. The GPU mesh pool holds 11 million vertices and grows across up to
@@ -938,7 +938,7 @@ GPU.
 
 Two things a resample has to get right, both with tests. Distances are stored in
 voxels rather than world units, so they are rescaled by the ratio of the two
-sizes — copying them across unchanged would move the surface. And empty and
+sizes: copying them across unchanged would move the surface. And empty and
 solid regions are recognised from the brick structure without sampling anything,
 so resampling a solid ball does not allocate its whole interior.
 
@@ -982,7 +982,7 @@ There is no vendor list and no per-device configuration either way.
 
 **The eraser end** inverts the brush, the same as the modifier key. The two
 combine rather than override. The kernel reports tip and eraser as separate
-tools that are never in range together — anything checking only for the tip
+tools that are never in range together: anything checking only for the tip
 treats every eraser stroke as a mouse and quietly runs it at full pressure.
 
 **Tilt** rotates the direction the brush pushes, up to sixty degrees. Leaning
@@ -1010,7 +1010,7 @@ A 3Dconnexion puck drives pan, zoom, orbit and roll. All six axes and both
 buttons are rebindable, settings persist, and the panel has a live per-axis
 readout.
 
-Detection is a **capability rule** — all six of `REL_X` through `REL_RZ` — not a
+Detection is a **capability rule** (all six of `REL_X` through `REL_RZ`), not a
 vendor id. That is strictly stronger: mice and keyboards report two relative
 axes and a SpaceNavigator reports six, and it cannot repeat the bug where a
 Logitech mouse was taken for a puck because Logitech also owns `0x046d`.
@@ -1044,7 +1044,7 @@ The tests worth knowing about:
   a gap.
 - **`hani-gpu/tests/offscreen.rs`** renders to a texture with no window and
   checks the pixels. This is the only thing that catches the class of bug that
-  compiles, passes every numeric test, and looks wrong — which has now happened
+  compiles, passes every numeric test, and looks wrong, which has now happened
   three times.
 - **`hani-core/tests/hostile_meshes.rs`**, and fuzzes inside the 3MF and
   project readers, corrupt a valid file thousands of ways and require that every
@@ -1120,7 +1120,7 @@ choice reversible. CI fails the build if `iced`, `winit`, `wgpu`, `egui`,
 <summary>Two optimisations, and one the measurements talked us out of</summary>
 
 **The big brushes cost their surface, not their box.** `edit_voxels` used to
-visit every voxel in the brush's bounding box — over four million at a 20 mm
+visit every voxel in the brush's bounding box: over four million at a 20 mm
 radius and a 0.25 mm voxel, nearly all saturated interior or exterior where the
 edit is a no-op. Bricks are now classified before anything is touched. Draw at
 20 mm went from **12.8 ms to 3.9 ms**, from three times over budget to inside
@@ -1134,7 +1134,7 @@ table. Measuring first showed that was not what stood in the way. At the target
 size the CPU path had exactly one problem: a brush edit took 13.9 ms against a
 4 ms budget. Meshing across cores took a full mesh from 2547 ms to 233 ms;
 editing across cores took one stamp from 13.9 ms to 2.6 ms. Two things the plan
-called for turned out not to be needed — drawing all 5435 bricks individually
+called for turned out not to be needed: drawing all 5435 bricks individually
 costs 1.13 ms, so per-brick batching would buy nothing, and 16-bit distances
 would halve a volume already inside a third of its ceiling. There is also an
 argument against moving only the edits: with meshing on the CPU, GPU edits would
@@ -1148,7 +1148,7 @@ path is a working reference to check it against.
 
 AGPL-3.0-only. See [LICENSE](LICENSE).
 
-Every dependency is permissively licensed — 309 crates, all MIT, Apache-2.0,
+Every dependency is permissively licensed: 309 crates, all MIT, Apache-2.0,
 BSD, ISC, Zlib, Unlicense, CC0, CDLA-Permissive or Unicode-3.0. Exactly one
 names the GPL at all: `self_cell` is `Apache-2.0 OR GPL-2.0-only`, a choice,
 and it is taken under Apache-2.0. Nothing about the AGPL here is inherited.

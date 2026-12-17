@@ -2,7 +2,7 @@
 
 //! A join wider than the field knows distances for.
 //!
-//! `docs/STUDIO-PLAN.md` section 18, stage C9. A soft join is a smooth
+//! A soft join is a smooth
 //! minimum of two distances: the body's and the solid's. The body's field
 //! is a distance for three voxels either side of its surface and a clamp
 //! past that, so a join wider than [`NARROW`] voxels would round off
