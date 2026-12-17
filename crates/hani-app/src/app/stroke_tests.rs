@@ -722,6 +722,58 @@ fn dragging_with_move_selected_actually_changes_the_model() {
     );
 }
 
+/// Undoing a Move under a mask puts the mask back where it was, and redo
+/// carries it again (issue 424): the mask stayed where the Move had carried
+/// it. By the mask brush, the Move and Undo as a user gives them, with the
+/// mask shown and hidden, since hiding it is a tint and not a reason for
+/// the Move to stop carrying it.
+#[test]
+fn undoing_a_move_under_a_mask_puts_the_mask_back() {
+    for hidden in [false, true] {
+        let mut app = app();
+        app.camera.yaw = 0.0;
+        app.camera.pitch = 0.0;
+        app.publish_camera();
+        let centre = centre_of_viewport();
+        let drag = |app: &mut Hani, from: Vector, step: Vector, steps: usize| {
+            press(app, from);
+            for at in 1..=steps {
+                app.on_pointer(PointerEvent::Moved {
+                    position: from + step * at as f32,
+                    size: SIZE,
+                });
+            }
+            release(app);
+        };
+
+        update(&mut app, Message::ToolChanged(Tool::Mask));
+        update(&mut app, Message::BrushRadiusChanged(6.0));
+        drag(&mut app, centre - Vector::new(30.0, 0.0), Vector::new(15.0, 0.0), 4);
+        let masked = mask_bytes(&app);
+        assert!(masked.iter().any(|byte| *byte > 0), "the mask brush laid nothing");
+        if hidden {
+            update(&mut app, Message::ShowMaskToggled);
+        }
+
+        update(&mut app, Message::ToolChanged(Tool::Sculpt));
+        update(&mut app, Message::BrushKindChanged(BrushKind::Move));
+        update(&mut app, Message::BrushRadiusChanged(10.0));
+        let entries = app.history_stats.undo_entries;
+        drag(&mut app, centre, Vector::new(0.0, -4.0), 12);
+        let carried = mask_bytes(&app);
+        assert_eq!(app.history_stats.undo_entries, entries + 1, "one Move, one entry");
+        assert!(carried != masked, "hidden {hidden}: the Move did not carry the mask");
+
+        update(&mut app, Message::Undo);
+        assert!(
+            mask_bytes(&app) == masked,
+            "hidden {hidden}: undo left the mask where the Move carried it"
+        );
+        update(&mut app, Message::Redo);
+        assert!(mask_bytes(&app) == carried, "hidden {hidden}: redo did not carry the mask again");
+    }
+}
+
 /// Reach and cost together, since Move trades one against the other.
 ///
 /// Printed rather than asserted: these are the numbers the reach cap was
@@ -1437,7 +1489,10 @@ fn changing_the_active_body_does_not_resize_the_dynamic_brush() {
 fn a_typed_radius_arrives_on_enter_and_still_clamps() {
     let mut app = app();
     let set = |app: &mut Hani, carried: Message| {
-        update(app, Message::FieldSet("brush.radius", Box::new(carried)));
+        update(
+            app,
+            Message::FieldSet("brush.radius", Box::new(carried), crate::ui::Release::Nothing),
+        );
     };
     for typed in ["", "2", "2.", "2.5"] {
         update(&mut app, Message::FieldEdited("brush.radius", typed.to_string()));

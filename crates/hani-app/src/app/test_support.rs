@@ -27,6 +27,25 @@ pub(super) fn app() -> Hani {
     Hani::with_tablet(crate::tablet::Tablet::inert())
 }
 
+/// An application whose files are kept in folders no other application of
+/// the run is given, and empty: for a test that writes a settings file, so
+/// that what it writes is not read by the next test to build an
+/// application on its thread, as [`app`]'s folders are
+/// (`Places::of_this_test`).
+pub(super) fn app_of_its_own() -> Hani {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root = crate::paths::test_root().join(format!("own-{next}"));
+    let _ = std::fs::remove_dir_all(&root);
+    app_over(crate::paths::Places::under(&root))
+}
+
+/// An application built over `places`, as the application started again
+/// over the same folders would be.
+pub(super) fn app_over(places: crate::paths::Places) -> Hani {
+    Hani::with_devices(crate::tablet::Tablet::inert(), SpaceMouse::inert(), places)
+}
+
 /// An application whose document is a ball `radius_mm` across from its
 /// middle, framed as the starting ball is, in place of the 30 mm one.
 ///
@@ -51,6 +70,29 @@ pub(super) fn with_ball(radius_mm: f32) -> Hani {
 /// however their bricks are kept: [`hani_core::testing::same_field`].
 pub(super) fn same_field(one: &Hani, other: &Hani) -> bool {
     hani_core::testing::same_field(one.doc.active_volume(), other.doc.active_volume())
+}
+
+/// Every byte of the mask over every brick of the body, in order: what two
+/// masks are compared by, bit for bit. Resolved, so a test that changes
+/// the polarity compares that besides. Moved here from
+/// `sketch_mask_tests.rs` for the Move's (issue 424).
+pub(super) fn mask_bytes(app: &Hani) -> Vec<u8> {
+    let volume = app.doc.active_volume();
+    let mut coords: Vec<hani_core::BrickCoord> = volume.brick_coords().collect();
+    coords.sort_by_key(|coord| (coord.0.z, coord.0.y, coord.0.x));
+    let dim = hani_core::BRICK_DIM as i32;
+    let mask = volume.mask();
+    coords
+        .into_iter()
+        .flat_map(|coord| {
+            let origin = coord.origin();
+            (0..dim).flat_map(move |z| {
+                (0..dim)
+                    .flat_map(move |y| (0..dim).map(move |x| origin + glam::IVec3::new(x, y, z)))
+            })
+        })
+        .map(|cell| mask.at(cell))
+        .collect()
 }
 
 pub(super) fn press(app: &mut Hani, at: Vector) {

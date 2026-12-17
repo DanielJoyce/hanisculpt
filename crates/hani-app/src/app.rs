@@ -191,6 +191,7 @@ mod camera_ops;
 mod cutting;
 mod diagnostics;
 mod document_io;
+mod flush;
 mod gizmo_ops;
 mod input;
 mod lifecycle;
@@ -996,6 +997,10 @@ pub struct Hani {
     /// What is being typed into the panels' number fields, by key. See
     /// `ui.rs`.
     pub(crate) drafts: crate::ui::Drafts,
+    /// What the numbers' slider steps owe at their release, by key: paid
+    /// when the slider is let go, when a number is entered, and at a close.
+    /// See `app/flush.rs`.
+    pub(crate) owed: crate::ui::Owed,
     /// Whether the body list draws its thumbnail column.
     ///
     /// **Session state, and deliberately not in the file.** Photoshop's Panel
@@ -1537,9 +1542,6 @@ fn straddles((low, high): (Vec3, Vec3), axis: MirrorAxis, frame: hani_core::Symm
     }
     least <= 0.0 && 0.0 <= most
 }
-
-/// Where bug reports go.
-pub const ISSUE_URL: &str = "https://github.com/DanielJoyce/hanisculpt/issues/new";
 
 /// The extension a sculpt is saved with.
 pub const PROJECT_EXTENSION: &str = "hani";
@@ -2180,8 +2182,6 @@ impl Hani {
         app.studio.rows.budget = Some(rows::A_FRAMES_WORTH);
         // And the interface's size: `app/ui_scale.rs`.
         app.ui_scale = ui_scale::UiScale::kept();
-        // And the dock's width: `app/dock_width.rs`.
-        app.dock_width = dock_width::DockWidth::kept();
         // And the view's lens, the starting ball framed through it:
         // `app/view_lens.rs`.
         app.open_under(view_lens::kept());
@@ -2189,9 +2189,6 @@ impl Hani {
         app.sketch.settings = sketching::SketchSettings::kept();
         // And what the pen's buttons do: `app/pen_buttons.rs`.
         app.pen_buttons.bindings = crate::pen::PenButtons::kept();
-        // And the lights: `app/lighting.rs`.
-        app.lighting = lighting::LightingState::kept();
-        app.publish_lighting();
         // The library, and what is new in the folders pictures and maps
         // were kept in before: `app/library.rs`. Here and not in
         // `with_devices`, for the reason the presets are: the tests build
@@ -2481,6 +2478,7 @@ impl Hani {
             autosave: autosave::Autosave::default(),
             last_activity: Instant::now(),
             drafts: crate::ui::Drafts::new(),
+            owed: crate::ui::Owed::new(),
             // ON, which is what Thomas asked for, and the bench now supports
             // it: 8.03, 7.89 and 7.88 ms across three runs on a quiet machine
             // against an 8.0 ms budget, so the median passes and the one
@@ -2568,6 +2566,14 @@ impl Hani {
         let (racks, unread) = rack::RackState::kept(&app.places);
         app.painting.rack = racks;
         app.painting.decal = decal::DecalState::kept(&app.places);
+        // And the settings a close may owe a write to (`app/flush.rs`),
+        // from the same places, so that a test reads back what it wrote:
+        // the dock's width, the lights, the pooling, the puck.
+        app.dock_width = dock_width::DockWidth::kept(&app.places);
+        app.lighting = lighting::LightingState::kept(&app.places);
+        app.publish_lighting();
+        app.read_pooling();
+        app.spacemouse.config = crate::devices::spacemouse::Config::load(&app.places);
         if let Some(said) = unread {
             log::warn!("{said}");
             app.status = said;
@@ -2852,15 +2858,18 @@ impl Hani {
             return Task::none();
         }
         // A number's slider and its field send what they set inside a
-        // `FieldSet`, which says which draft to let go. Unwrapped first, so
-        // every guard below meets the message it carries and not the wrapper.
-        // See `ui.rs`.
-        let message = match message {
-            Message::FieldSet(key, carried) => {
-                self.drafts.remove(key);
-                *carried
-            }
-            message => message,
+        // `FieldSet`, which says which draft to let go and what its release
+        // owes. Unwrapped first, so every guard below meets the message it
+        // carries and not the wrapper; a release paid now is dispatched
+        // after it. A slider let go is what its steps owed, or nothing.
+        // See `ui.rs` and `app/flush.rs`.
+        let (message, then) = match message {
+            Message::FieldSet(key, carried, release) => (*carried, self.field_set(key, release)),
+            Message::FieldReleased(key) => match self.owed.remove(key) {
+                Some(owed) => (owed, None),
+                None => return Task::none(),
+            },
+            message => (message, None),
         };
         if self.renaming.is_some() && !keeps_the_rename_open(&message) {
             self.commit_rename();
@@ -2927,9 +2936,11 @@ impl Hani {
         // Whatever is about the document as something to keep finds the
         // document in its place and not a piece off the workbench. See
         // `app/workbench.rs`.
-        if self.on_the_bench() && workbench::leaves_the_bench(&message) {
-            self.leave_workbench();
-        }
+        let left = if self.on_the_bench() && workbench::leaves_the_bench(&message) {
+            self.leave_workbench()
+        } else {
+            Task::none()
+        };
         if self.gizmo.is_some() && !keeps_the_gizmo_armed(&message) {
             self.disarm_gizmo(true);
         }
@@ -2938,6 +2949,10 @@ impl Hani {
         let rows = folds::may_add_rows(&message).then(|| self.rows());
         let parting = self.tool == Tool::Part;
         let task = self.dispatch(message);
+        let task = match then {
+            Some(released) => Task::batch([left, task, self.dispatch(released)]),
+            None => Task::batch([left, task]),
+        };
         if let Some(rows) = rows {
             self.open_where_rows_were_added(rows);
         }
@@ -3381,10 +3396,18 @@ impl Hani {
                 self.top_menu = None;
                 return iced::clipboard::write(report);
             }
+            // Opened in the browser, and its address on the status line
+            // either way: the opener cannot tell whether a browser came up
+            // (a desktop opener with no handler, a blocked pop-up).
             Message::IssueOpened => {
                 self.top_menu = None;
-                self.status = format!("report bugs at {ISSUE_URL}");
-                log::info!("{}", self.diagnostics());
+                let issues = crate::links::ISSUES;
+                self.status = match crate::links::open_in_browser(issues) {
+                    Ok(()) => format!("opened the issue tracker at {issues}"),
+                    Err(why) => {
+                        format!("could not open the issue tracker: {why}; it is at {issues}")
+                    }
+                };
             }
             Message::OpenInSlicer => {
                 self.top_menu = None;
@@ -3682,12 +3705,22 @@ impl Hani {
             Message::FieldDropped(key) => {
                 self.drafts.remove(key);
             }
-            // Unwrapped in `update` before it reaches here. Kept as an arm
+            // Unwrapped in `update` before it reaches here. Kept as arms
             // rather than `unreachable!`, so a test that dispatches one
-            // directly still sees the message it carries acted on.
-            Message::FieldSet(key, carried) => {
-                self.drafts.remove(key);
-                return self.dispatch(*carried);
+            // directly still sees the message it carries acted on, and what
+            // its release owes paid or owed as `update` would.
+            Message::FieldSet(key, carried, release) => {
+                let then = self.field_set(key, release);
+                let task = self.dispatch(*carried);
+                return match then {
+                    Some(released) => Task::batch([task, self.dispatch(released)]),
+                    None => task,
+                };
+            }
+            Message::FieldReleased(key) => {
+                if let Some(owed) = self.owed.remove(key) {
+                    return self.dispatch(owed);
+                }
             }
             Message::OrientFace(to) => {
                 // Taken rather than read: the menu asked its question and has
@@ -3957,7 +3990,7 @@ impl Hani {
             Message::Models(message) => return self.models_changed(message),
             // See `app/maps.rs`.
             Message::Maps(message) => return self.maps_changed(message),
-            Message::Workbench(message) => self.workbench_changed(message),
+            Message::Workbench(message) => return self.workbench_changed(message),
             // One of the sizes on offer, or the setting stays as it is.
             Message::TextureSizeChanged(size) => {
                 if paints::TEXTURE_SIZES.contains(&size) {
@@ -4279,6 +4312,9 @@ mod camera_tests;
 mod cut_tests;
 #[cfg(test)]
 mod ghost_tests;
+// Help's Open the issue tracker (issue 433). See `app/help_menu_tests.rs`.
+#[cfg(test)]
+mod help_menu_tests;
 #[cfg(test)]
 mod import_tests;
 #[cfg(test)]
@@ -4289,6 +4325,10 @@ mod join_tests;
 mod message_class_tests;
 #[cfg(test)]
 mod paint_tabs_tests;
+// A picture refused, said one way by each that picks one (issue 433). See
+// `app/picture_picking_tests.rs`.
+#[cfg(test)]
+mod picture_picking_tests;
 #[cfg(test)]
 mod places_tests;
 #[cfg(test)]

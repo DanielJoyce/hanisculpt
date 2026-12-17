@@ -23,6 +23,32 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: undoing a Move left the mask where the Move had carried it
+
+Undo after a Move under a mask now puts the mask back with the shape, and
+redo carries it again. Undoing a merge of two bodies now puts back the mask
+of the body merged into.
+
+### Fixed: Help's issue tracker opened nothing, and a decal could not be picked in a browser
+
+*Help > Open the issue tracker* opens it in your browser and says its address,
+a picture for a decal can be picked in the web version, and a picture over
+64 MB is refused before it is read, wherever it is picked.
+
+### Fixed: a number typed in was not kept, and a quick quit lost settings
+
+A value typed into a number and entered now does what letting go of its slider
+does. Pooling, Pooling reach, Sparkle and the SpaceMouse's numbers typed in are
+kept for the next start, and a mask Amount, a Soft join or Radial copies typed
+in is one step of undo. Closing the window, or restarting for an update, now
+first keeps the lights changed in the last half second, the side bar's width
+while its edge is still being dragged, and a slider still held. A value changed
+by the arrow keys or by Ctrl and the wheel over a number is kept at the close,
+or when that slider is next dragged and let go, and not at once; before, it was
+not kept at all. Opening or leaving the workbench, closing the window from it
+included, first ends a mask Amount, Soft join or Radial copies change still in
+progress on the side being left, so it is never a step of undo on the other.
+
 ### Fixed: a comma in a filament slot's name broke the slot at the next start
 
 A comma typed in a filament slot's name or material split the slot when it

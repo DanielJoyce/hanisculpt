@@ -113,22 +113,23 @@ fn a_model_is_kept_under_a_name_of_its_own() {
 }
 
 /// A model over the limit is refused, saying how big it is and what the
-/// limit is, which is a mesh's or a body's; one at the limit is kept.
+/// limit is, which is a mesh's or a body's; one at the limit is kept. A
+/// byte over is said in bytes, which in megabytes would read as the limit.
 #[test]
 fn a_model_over_the_limit_is_refused_with_its_size() {
     let mut library = Library::session();
     let over = vec![b'v'; MOST_MESH_BYTES as usize + 1];
     let why = keep_in(&mut library, "Huge", &over, "obj").expect_err("kept");
-    assert_eq!(why, "Huge is 64.0 MB, over the 64.0 MB a model may be");
+    assert_eq!(why, "Huge is 67108865 bytes, over the 67108864 bytes a model may be");
     assert!(library.labels(library::Kind::Shape).is_empty());
     let why = keep_file("Huge.stl", &over).expect_err("kept");
-    assert!(why.starts_with("Huge is 64.0 MB, over"), "{why}");
+    assert!(why.starts_with("Huge is 67108865 bytes, over"), "{why}");
     assert!(too_big("At", MOST_MESH_BYTES, "3mf").is_none());
     // A body's field may be bigger: a figure at a fine voxel.
     assert!(too_big("Figure", MOST_MESH_BYTES + 1, "hani").is_none());
     assert_eq!(
         too_big("Figure", MOST_BYTES + 1, "HANI").as_deref(),
-        Some("Figure is 256.0 MB, over the 256.0 MB a model may be")
+        Some("Figure is 268435457 bytes, over the 268435456 bytes a model may be")
     );
 }
 
