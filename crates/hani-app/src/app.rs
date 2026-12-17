@@ -176,6 +176,8 @@ mod brush_in_hand;
 // What an action said, over the prompt of the tool in hand. See
 // `app/said.rs`.
 mod said;
+// The words for a refused project file. See `app/refused_project.rs`.
+mod refused_project;
 // What the guards of `update` ask of a message, for every message, in one
 // place. See `app/message_class.rs`.
 mod message_class;
@@ -1546,11 +1548,6 @@ fn straddles((low, high): (Vec3, Vec3), axis: MirrorAxis, frame: hani_core::Symm
 /// The extension a sculpt is saved with.
 pub const PROJECT_EXTENSION: &str = "hani";
 
-/// The extension a sculpt was saved with before the name was HaniSculpt.
-/// The Open dialog offers both; the file inside is read either way (see
-/// `hani_core::project`).
-pub const LEGACY_PROJECT_EXTENSION: &str = "brokkr";
-
 /// Ask for a sculpt to open.
 ///
 /// Async, and driven through a `Task`, because the portal dialog is a round trip
@@ -1565,7 +1562,7 @@ pub const LEGACY_PROJECT_EXTENSION: &str = "brokkr";
 async fn pick_project_to_open() -> Option<std::path::PathBuf> {
     let handle = rfd::AsyncFileDialog::new()
         .set_title("Open sculpt")
-        .add_filter("HaniSculpt", &[PROJECT_EXTENSION, LEGACY_PROJECT_EXTENSION])
+        .add_filter("HaniSculpt", &[PROJECT_EXTENSION])
         .pick_file()
         .await?;
     // In a browser the file has no path: its bytes are held under its

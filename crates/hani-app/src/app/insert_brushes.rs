@@ -24,9 +24,9 @@
 //!   model by its hash too, `model:Spur gear @9f86...`; this one reads that
 //!   and finds the model by its name ([`Model::named`]).
 //! * **Simple shapes** comes with the application and holds the five
-//!   shapes that were five buttons. A brush file from before, which names
-//!   one of the five (`Post = add:Cone, lift:1`), is a brush of those five
-//!   with that one in hand. Neither it nor any brush that came with the
+//!   shapes that were five buttons. A brush that names one of the five and
+//!   no models (`Post = add:Cone, lift:1`) is a brush of those five with
+//!   that one in hand. Neither it nor any brush that came with the
 //!   application can have models added or taken out, or be renamed.
 //! * **With one in hand**, its models are a row of pictures, wrapping, in
 //!   MODELS and in the palette at the pointer ([`Hani::models_block`],
@@ -91,21 +91,6 @@ impl Group {
     /// user's version of one.
     fn is_own(&self) -> bool {
         !super::presets::core().iter().any(|came| came.name == self.name)
-    }
-}
-
-/// The shape a brush of the palette's from before Simple shapes held them
-/// was, by its name: the five, and Knob, a ball. A key a user put on one
-/// picks Simple shapes with that shape in hand (`app/workspace.rs`).
-pub(super) fn old_shape_button(name: &str) -> Option<hani_core::solid::Form> {
-    use hani_core::solid::Form;
-    match name {
-        "Ball" | "Knob" => Some(Form::Ball),
-        "Box" => Some(Form::Box),
-        "Cylinder" => Some(Form::Cylinder),
-        "Cone" => Some(Form::Cone),
-        "Ring" => Some(Form::Torus),
-        _ => None,
     }
 }
 

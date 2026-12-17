@@ -23,6 +23,21 @@ before it, see the
 
 ## Unreleased
 
+### Changed: a project saved by an older build no longer opens
+
+The project file has a new version, and this build reads that one alone.
+A `.hani` saved by an earlier build, an autosave and a crash recovery
+among them, is refused, and the status line says it was made by an older
+build. Nothing is deleted: the file stays where it is.
+
+Settings kept by earlier builds are no longer carried over either: the
+printer's address in a file named `printer` (it is `printer.conf`), the
+brushes in one `brushes.conf`, the folders and autosave of a BrokkrSculpt
+build, the lighting file from before each preset kept a rig of its own, a
+rack's varnishes kept as the index's white and grey paints, and a key put
+on one of the shape buttons from before *Simple shapes*. None of those
+files is changed or removed.
+
 ### Fixed: undoing a Move left the mask where the Move had carried it
 
 Undo after a Move under a mask now puts the mask back with the shape, and

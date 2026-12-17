@@ -341,6 +341,39 @@ fn opening_a_missing_recent_file_drops_it_from_the_list() {
     std::fs::remove_dir_all(&directory).ok();
 }
 
+/// A project saved by an older build is refused by its number, and the
+/// status line says so in words a user can act on (issue 436): it was made
+/// by an older build, and this one cannot open it. Opened as a user opens
+/// one, from the recent list, so the words are the ones on the screen.
+///
+/// The older file is a real save with the container version (bytes 8..10)
+/// put back by one, which is the shape an older build's file has where it
+/// matters: everything after that number is never looked at.
+#[test]
+fn a_project_from_an_older_build_says_so_on_the_status_line() {
+    let directory = scratch("older-project");
+    let path = directory.join("older.hani");
+    let mut saver = app_with_unsaved_work();
+    saver.save_project(&path);
+    let mut bytes = std::fs::read(&path).expect("the save should be there");
+    let container = u16::from_le_bytes([bytes[8], bytes[9]]);
+    bytes[8..10].copy_from_slice(&(container - 1).to_le_bytes());
+    std::fs::write(&path, &bytes).expect("write failed");
+
+    let mut opener = app();
+    update(&mut opener, Message::OpenRecent(path.clone()));
+
+    assert!(
+        opener.status.starts_with("could not read ")
+            && opener.status.ends_with(": made by an older build; this build cannot open it"),
+        "the status line said: {}",
+        opener.status
+    );
+    assert_eq!(std::fs::read(&path).expect("read failed"), bytes, "the older file was changed");
+
+    std::fs::remove_dir_all(&directory).ok();
+}
+
 /// A crash net this build cannot read is kept, not overwritten.
 ///
 /// **This is a data-loss guard, and the loss is silent.** The updater
@@ -363,22 +396,15 @@ fn an_autosave_this_build_cannot_read_is_kept_rather_than_overwritten() {
     app.write_autosave();
     let good = std::fs::read(&path).expect("the autosave should be there");
 
-    // Bytes 10..12 are the field version. One past what this build can READ
-    // is a file from a newer build -- and that is NOT one past what it just
-    // wrote: an unpainted, unmasked document deliberately stamps the OLDEST
-    // encoding that can carry it, which is the whole backward-compatibility
-    // mechanism. So the boundary is found rather than assumed, which also
-    // stops this test rotting at the next field bump.
+    // Bytes 10..12 are the field version, and this build reads exactly the
+    // one it writes (issue 436), so one past it is a newer build's.
     let mut from_the_future = good.clone();
-    let mut version = u16::from_le_bytes([good[10], good[11]]);
-    loop {
-        version += 1;
-        assert!(version < 64, "no field version in range was refused");
-        from_the_future[10..12].copy_from_slice(&version.to_le_bytes());
-        if hani_core::project::read_outline(&mut from_the_future.as_slice()).is_err() {
-            break;
-        }
-    }
+    let version = u16::from_le_bytes([good[10], good[11]]) + 1;
+    from_the_future[10..12].copy_from_slice(&version.to_le_bytes());
+    assert!(
+        hani_core::project::read_outline(&mut from_the_future.as_slice()).is_err(),
+        "a field version past this build's was read"
+    );
     std::fs::write(&path, &from_the_future).expect("write failed");
 
     let mut older = Hani::with_tablet(crate::tablet::Tablet::inert());

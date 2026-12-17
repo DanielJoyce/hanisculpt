@@ -91,17 +91,6 @@ for a decal's slot.
 A varnish's picture on the rack is a slate grey ball varnished with it: a
 gloss one glossy, a matte one flat.
 
-A rack kept before varnishes were a kind of their own has each varnish from
-the index as the white or grey paint the index called it. It is read as the
-varnish it is, and written as one the next time that rack is changed. A paint
-you made yourself and named a varnish stays what you made it: open it in
-the paint card and choose *Varnish*. Paint already laid on a model by such a
-"varnish" is white paint on its layer (usually a layer named for the
-varnish); delete or hide that layer, and varnish again. Revell's Email
-Color Clear comes in gloss and in matt under one name and one colour, and
-an old rack cannot say which it held: it is read as a satin varnish.
-Choose its finish in the paint card.
-
 ## Choosing a layer
 
 A stroke goes onto the active layer, the row that is lit in the LAYERS

@@ -535,8 +535,8 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
 - **Ctrl+Z** undoes a whole stroke or action at a time, and **Ctrl+Shift+Z**
   redoes it.
 - A sculpt is saved as one `.hani` file holding everything: the bodies, the
-  mask, the paint and its layers, and the reference pictures. Older `.brokkr`
-  files open too.
+  mask, the paint and its layers, and the reference pictures. A file made
+  by an older build does not open: the status line says so.
 - Your work is saved aside now and then while you sculpt, so a crash costs
   little.
 - In a browser, **Save** keeps the sculpt in the browser, and *Save to

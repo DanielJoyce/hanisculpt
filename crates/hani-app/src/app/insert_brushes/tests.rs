@@ -298,10 +298,10 @@ fn a_model_over_the_limit_is_refused_on_the_status_line() {
     assert_eq!(app.inserts.what, Some(Insert::Nothing));
 }
 
-/// A brush file from before insert brushes held models, naming one of the
-/// five shapes, takes up *Simple shapes*'s five with that one in hand.
+/// A brush that names one of the five shapes and no models takes up
+/// *Simple shapes*'s five with that one in hand.
 #[test]
-fn an_old_brush_file_naming_a_shape_takes_up_the_five() {
+fn a_brush_naming_a_shape_takes_up_the_five() {
     let mut app = app();
     let old = Presets::parse("Post = brush:Draw, add:Cone, join:2, lift:1\n");
     for preset in old.list {
@@ -571,20 +571,6 @@ proptest! {
             }
         }
     }
-}
-
-/// A key a user put on one of the shapes' buttons from before they were
-/// Simple shapes picks Simple shapes with that shape in hand.
-#[test]
-fn a_key_on_an_old_shape_button_picks_simple_shapes_with_it() {
-    let mut app = app();
-    app.keys = super::super::keys::Keys::from_text("sculpt.3 = Cone\nsculpt.4 = Knob\n");
-    drop(app.library_key(2));
-    assert_eq!(app.inserts.what, Some(Insert::Shape(Form::Cone)));
-    assert_eq!(app.live_brush_name(), "SIMPLE SHAPES");
-    drop(app.library_key(3));
-    assert_eq!(app.inserts.what, Some(Insert::Shape(Form::Ball)));
-    assert_eq!(old_shape_button("Pipe"), None);
 }
 
 /// In Sculpt a model added is placed, to be moved before it is joined, and

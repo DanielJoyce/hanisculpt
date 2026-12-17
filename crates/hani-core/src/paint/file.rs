@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Paint in a project file: one optional section at the file's tail.
+//! Paint in a project file: one optional section,
+//! [`crate::project::Section::Paint`], and the encoding a stack of layers
+//! uses for its layers' paint ([`super::layer_file`]).
 //!
-//! The paint of every body ([`super::field`]), written after everything
-//! the container already holds, behind a tag of its own, for the reason
-//! `project.rs` gives for its optional tails: a document with no paint is written byte for byte as it always was, a reader from
-//! before paint stops where it always stopped and opens the sculpt, and a
-//! file from before paint has nothing here to find.
+//! The paint of every body ([`super::field`]) whose paint is one plain
+//! layer; a body with a stack has an empty field here and its paint in the
+//! layers' section. A document with no paint writes no section.
 //!
 //! # The bytes
 //!
@@ -34,22 +34,16 @@
 //! A brick that runs would make BIGGER (a gradient over every voxel) is
 //! written whole.
 //!
-//! # Reading is strict, and the caller is forgiving
+//! # Reading is strict
 //!
 //! [`decode`] refuses anything that is not exactly a section this writer
-//! could have written. What a refusal costs is the paint and never the
-//! sculpt: `project.rs` has read the geometry in full before it looks here.
+//! could have written, and the project's reader refuses the file with it.
 
 use contracts::debug_ensures;
 use glam::IVec3;
 
 use super::field::{BARE, PaintBrick, PaintField, Rgba, stored};
 use crate::brick::{BRICK_VOXELS, BrickCoord};
-
-/// What marks the section. An older file's paint table, if it has one,
-/// comes before it and is read past. The digit is the layout's version: a different layout is a
-/// different tag, which an older reader skips.
-pub(crate) const TAG: &[u8; 8] = b"BRKRGBA1";
 
 const UNIFORM: u8 = 0;
 const RUNS: u8 = 1;
@@ -472,7 +466,7 @@ mod tests {
         };
         let ends_with_paint = |bytes: &[u8], section: usize| {
             let at = bytes.len() - section - 16;
-            &bytes[at..at + 8] == TAG
+            bytes[at..at + 8] == crate::project::Section::Paint.tag()
                 && u64::from_le_bytes(bytes[at + 8..at + 16].try_into().expect("eight"))
                     == section as u64
         };
@@ -481,7 +475,8 @@ mod tests {
         let mut bare = Document::from_volume(painted());
         *bare.volume_mut(bare.active()).expect("the body").paint_mut() = PaintField::default();
         let plain = saved(&bare, &ProjectState::default());
-        assert!(!plain.windows(8).any(|window| window == TAG), "an unpainted file names paint");
+        let tag = crate::project::Section::Paint.tag();
+        assert!(!plain.windows(8).any(|window| window == tag), "an unpainted file names paint");
 
         // Two bodies, the second bare.
         let mut doc = Document::from_volume(painted());
@@ -536,13 +531,14 @@ mod tests {
         assert!(doc.volume(second).expect("second").paint().is_empty());
     }
 
-    /// A damaged paint tail costs the paint and never the sculpt: cut
-    /// short, its length wrong, or its bytes spoiled, the file opens with
-    /// every body as it was sculpted and bare.
+    /// A damaged paint section is refused, and the file with it, by what is
+    /// wrong with it: cut short, its length wrong, or its bytes spoiled
+    /// (issue 436: nothing in a file is skipped, so a section this build
+    /// could not have written is never read as half a document).
     #[test]
-    fn a_damaged_paint_tail_costs_the_paint_and_never_the_sculpt() {
+    fn a_damaged_paint_section_is_refused_by_what_is_wrong_with_it() {
         use crate::body::Document;
-        use crate::project::{ProjectState, read, write};
+        use crate::project::{ProjectError, ProjectState, Section, read, write};
 
         let doc = Document::from_volume(painted());
         let mut bytes = Vec::new();
@@ -551,30 +547,40 @@ mod tests {
             .expect("paint")
             .len();
         let tail = bytes.len() - section - 16;
-        let opens_bare = |bytes: &[u8], what: &str| {
-            let (back, _) = read(&mut &bytes[..]).unwrap_or_else(|why| panic!("{what}: {why}"));
-            let volume = back.volume(back.active()).expect("the body");
-            assert!(volume.paint().is_empty(), "{what}: paint was read anyway");
-            assert_eq!(volume.sample_voxel(IVec3::new(40, 0, 0)), {
-                let original = doc.volume(doc.active()).expect("the body");
-                original.sample_voxel(IVec3::new(40, 0, 0))
-            });
+        let refused = |bytes: &[u8], what: &str| match read(&mut &bytes[..]) {
+            Ok(_) => panic!("{what}: the file was read"),
+            Err(why) => why,
         };
-        opens_bare(&bytes[..bytes.len() - 5], "cut short");
-        opens_bare(&bytes[..tail + 12], "cut in its length");
-        opens_bare(&bytes[..tail + 3], "cut in its tag");
+        for (end, what) in [
+            (bytes.len() - 5, "cut short"),
+            (tail + 12, "cut in its length"),
+            (tail + 3, "cut in its tag"),
+        ] {
+            let why = refused(&bytes[..end], what);
+            assert!(matches!(why, ProjectError::Truncated), "{what}: {why:?}");
+        }
         let mut wrong = bytes.clone();
         wrong[tail + 8..tail + 16].copy_from_slice(&u64::MAX.to_le_bytes());
-        opens_bare(&wrong, "a length no file has");
+        let why = refused(&wrong, "a length no file has");
+        assert!(
+            matches!(
+                why,
+                ProjectError::SectionTooLong { section: Section::Paint, length: u64::MAX, .. }
+            ),
+            "{why:?}"
+        );
         let mut wrong = bytes.clone();
         wrong[tail + 8..tail + 16].copy_from_slice(&(section as u64 + 9).to_le_bytes());
-        opens_bare(&wrong, "a length past the end of the file");
+        let why = refused(&wrong, "a length past the end of the file");
+        assert!(matches!(why, ProjectError::Truncated), "{why:?}");
         let mut wrong = bytes.clone();
         wrong[tail + 16] = 7;
-        opens_bare(&wrong, "a section for seven bodies");
+        let why = refused(&wrong, "a section for seven bodies");
+        assert!(matches!(why, ProjectError::UnreadableSection(Section::Paint)), "{why:?}");
         let mut wrong = bytes.clone();
         wrong[tail] = b'X';
-        opens_bare(&wrong, "a tag that is not this one");
+        let why = refused(&wrong, "a tag that is not this one");
+        assert!(matches!(why, ProjectError::UnknownSection { .. }), "{why:?}");
 
         // Control: the file as written does open with its paint.
         let (back, _) = read(&mut &bytes[..]).expect("the file as written");

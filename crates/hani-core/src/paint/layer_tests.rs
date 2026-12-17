@@ -145,14 +145,13 @@ fn a_change_to_the_stack_undoes() {
     assert_eq!(doc.volume(body).expect("a body").layers().len(), 1);
 }
 
-/// A stack saved and opened is the stack, and what an older reader finds
-/// is the paint as it was seen.
+/// A stack saved and opened is the stack, and its paint is written once,
+/// in the layers' section, and not again in the paint section.
 #[test]
 fn a_stack_is_saved_with_the_document() {
-    use crate::project::{ProjectState, read, write};
+    use crate::project::{ProjectState, Section, read, write};
     let mut volume = two_layers();
     drained(&mut volume);
-    let seen = volume.display_paint().at(ON);
     let mut doc = Document::from_volume(volume);
     let mut bytes = Vec::new();
     write(&mut bytes, &doc, &ProjectState::default()).expect("writing to memory");
@@ -161,21 +160,16 @@ fn a_stack_is_saved_with_the_document() {
     assert_eq!(body.layers().metas(), doc.volume(doc.active()).expect("a body").layers().metas());
     assert_eq!(at(body, ON), vec![RED, BLUE]);
 
-    // Without its layers section, the file opens as the seen paint.
-    let tag = bytes
-        .windows(8)
-        .position(|window| window == super::layer_file::TAG)
-        .expect("a layers section");
-    let (older, _) = read(&mut &bytes[..tag]).expect("the file before the section");
-    let body = older.volume(older.active()).expect("the body");
-    assert!(body.layers().is_plain());
-    assert_eq!(body.paint().at(ON), seen);
+    let has = |bytes: &[u8], section: Section| bytes.windows(8).any(|w| w == section.tag());
+    assert!(has(&bytes, Section::Layers), "a stack with no layers section");
+    assert!(!has(&bytes, Section::Paint), "a stack's paint written twice");
 
     // And a document flattened back to one plain layer writes no section.
     doc.volume_mut(doc.active()).expect("a body").flatten_layers().expect("room");
     let mut plain = Vec::new();
     write(&mut plain, &doc, &ProjectState::default()).expect("writing to memory");
-    assert!(!plain.windows(8).any(|window| window == super::layer_file::TAG));
+    assert!(!has(&plain, Section::Layers));
+    assert!(has(&plain, Section::Paint), "the flattened paint was not written");
 }
 
 /// One change to a stack.

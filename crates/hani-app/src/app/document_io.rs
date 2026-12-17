@@ -157,8 +157,6 @@ impl Hani {
             view: self.current_view(),
             // See `app/references.rs`.
             references: self.references.clone(),
-            // See `app/symmetry_frame.rs`.
-            radial: hani_core::Radial::default(),
         }
     }
 
@@ -176,7 +174,6 @@ impl Hani {
             camera_roll: self.camera.roll,
             brush_radius: self.brush.radius,
             brush_strength: self.brush.strength,
-            mirror: MirrorAxis::ALL.map(|axis| self.symmetry_settings().axis(axis)),
         }
     }
 
@@ -188,10 +185,9 @@ impl Hani {
     /// once. A saved 12 mm brush is fine; a saved 40 mm one from some future
     /// build must not put the slider somewhere it cannot be dragged back from.
     ///
-    /// The mirror planes are put back and then **swept**, for the same reason
-    /// choosing a body sweeps them: a file can name a mirror the body it was
-    /// saved with does not straddle -- it was saved from a build without the
-    /// refusal, or with a different body active -- and a restored mirror
+    /// The bodies' mirror planes, which the file keeps with each body, are
+    /// **swept**, for the same reason choosing a body sweeps them: a file can
+    /// name a mirror its active body does not straddle, and a restored mirror
     /// carves twins into empty space exactly as an enabled one does. The sweep
     /// costs one measurement of the field, at a file open or a key press,
     /// which is a user action; see
@@ -307,9 +303,8 @@ impl Hani {
         self.refresh_camera_lattice();
         self.brush.radius = view.brush_radius.clamp(MIN_RADIUS_MM, self.max_radius());
         self.brush.strength = view.brush_strength.clamp(MIN_STRENGTH, MAX_STRENGTH);
-        // The planes are each body's own and kept with it; a file from
-        // before kept them here, for every body. See `app/symmetry_frame.rs`.
-        self.adopt_session_mirrors(view.mirror);
+        // The planes are each body's own and kept with it. See
+        // `app/symmetry_frame.rs`.
         self.refuse_mirrors_the_body_does_not_straddle("turned off");
     }
 
@@ -414,7 +409,11 @@ impl Hani {
                 // The message says what was expected as well as what was found,
                 // because "a file from a different build" and "a partial
                 // download" look identical without it.
-                self.status = format!("could not read {}: {error}", path.display());
+                self.status = format!(
+                    "could not read {}: {}",
+                    path.display(),
+                    super::refused_project::words(&error)
+                );
                 return;
             }
         };
@@ -435,9 +434,6 @@ impl Hani {
         // `select_body`.
         self.status = format!("opened {}", path.display());
         self.apply_view(&state.view);
-        // A file from before each body had its own radial copies. See
-        // `app/symmetry_frame.rs`.
-        self.adopt_session_radial(state.radial);
         // The pictures and the floor. See `app/references.rs`.
         self.adopt_references(state.references);
 
@@ -558,7 +554,11 @@ impl Hani {
         };
         let mut writer = std::io::BufWriter::new(file);
         if let Err(error) = hani_core::project::write(&mut writer, &self.doc, &state) {
-            self.status = format!("could not write {}: {error}", path.display());
+            self.status = format!(
+                "could not write {}: {}",
+                path.display(),
+                super::refused_project::words(&error)
+            );
             std::fs::remove_file(&temporary).ok();
             return;
         }
@@ -619,8 +619,8 @@ impl Hani {
     /// The check of [`Self::verify_written`], on bytes from anywhere: in a
     /// browser they are checked in memory. See `app/shelf.rs`.
     pub(super) fn check_written(&self, reader: &mut impl std::io::Read) -> Result<(), String> {
-        let outline =
-            hani_core::project::read_outline(reader).map_err(|error| error.to_string())?;
+        let outline = hani_core::project::read_outline(reader)
+            .map_err(|error| super::refused_project::words(&error))?;
         if outline.nodes != self.doc.node_count() || outline.bodies != self.doc.body_count() {
             return Err(format!(
                 "the file came back with {} rows and {} bodies, and the document has {} and {}",

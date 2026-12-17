@@ -56,14 +56,6 @@
 //! avoiding is a typo in one setting throwing away a brush, or a typed
 //! `size:900` costing a second a stamp.
 //!
-//! ## Where they were before
-//!
-//! All in one file, `brushes.conf`, first in the settings directory and
-//! then in the data directory. While there is no `brushes` directory that
-//! file is still read, from either place, and what it holds is written out
-//! as files of the new kind, so that nobody's brushes went missing when
-//! they moved. The old file is left where it is.
-//!
 //! # What a brush does not hold
 //!
 //! * **A stamp picture's file.** A brush kept with one of the user's own
@@ -90,9 +82,6 @@ use super::maps::MapOf;
 use super::models::{MOST_MODELS, Model, SIMPLE_SHAPES, simple_shapes};
 use super::studio::{ALONG_RANGE, HEIGHT_RANGE, LAZY_RANGE, SIZE_RANGE};
 use super::{MAX_STRENGTH, MIN_RADIUS_MM, MIN_STRENGTH};
-
-/// The one file the brushes used to be in.
-const BEFORE: &str = "brushes.conf";
 
 /// The directory the brushes are in, under the data directory.
 const DIRECTORY: &str = "brushes";
@@ -1083,39 +1072,22 @@ impl Presets {
 
     /// The brushes this machine has kept.
     pub fn load() -> Self {
-        let directory = crate::paths::data_file(DIRECTORY);
-        let earlier =
-            first_there(crate::paths::data_file(BEFORE), crate::paths::config_file(BEFORE));
-        Self::load_from(directory.as_deref(), earlier.as_deref(), !cfg!(test))
+        Self::load_from(crate::paths::data_file(DIRECTORY).as_deref())
     }
 
-    /// Split out so the tests can point it at a directory of their own.
-    ///
-    /// The directory's files when there is a directory. When there is
-    /// none, the one file the brushes used to be in, and with `move_in`
-    /// what that held is written out as files of the new kind.
-    pub fn load_from(directory: Option<&Path>, earlier: Option<&Path>, move_in: bool) -> Self {
-        if let Some(directory) = directory.filter(|directory| directory.is_dir()) {
-            let mut presets = Self::default();
-            for file in files_in(directory) {
-                let Ok(text) = std::fs::read_to_string(&file) else {
-                    continue;
-                };
-                for preset in Self::parse(&text).list {
-                    presets.put(preset);
-                }
-            }
+    /// Split out so the tests can point it at a directory of their own:
+    /// the brushes of its files, and none when there is no directory.
+    pub fn load_from(directory: Option<&Path>) -> Self {
+        let mut presets = Self::default();
+        let Some(directory) = directory.filter(|directory| directory.is_dir()) else {
             return presets;
-        }
-        let Some(text) = earlier.and_then(|file| std::fs::read_to_string(file).ok()) else {
-            return Self::default();
         };
-        let presets = Self::parse(&text);
-        if let (true, Some(directory)) = (move_in, directory) {
-            for preset in &presets.list {
-                if let Err(why) = write_in(directory, preset) {
-                    log::warn!("a brush was not moved to its own file: {why}");
-                }
+        for file in files_in(directory) {
+            let Ok(text) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            for preset in Self::parse(&text).list {
+                presets.put(preset);
             }
         }
         presets
@@ -1256,17 +1228,6 @@ fn write_in(directory: &Path, preset: &Preset) -> Result<(), String> {
     strike_but(directory, &preset.name, Some(&file))
 }
 
-/// The first of two files that is there: where the one file of brushes
-/// was last, and where it was first. The later place when neither is,
-/// which reads as no file at all.
-fn first_there(here: Option<PathBuf>, before: Option<PathBuf>) -> Option<PathBuf> {
-    match (here, before) {
-        (Some(here), _) if here.is_file() => Some(here),
-        (_, Some(before)) if before.is_file() => Some(before),
-        (here, _) => here,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1283,7 +1244,7 @@ mod tests {
         std::fs::create_dir_all(crate::files::part_of(&directory.join("crease.brush"))).unwrap();
         let why = write_in(&directory, &full("Crease")).expect_err("written through a folder");
         assert!(why.starts_with("crease.brush: "), "{why}");
-        let back = Presets::load_from(Some(&directory), None, false);
+        let back = Presets::load_from(Some(&directory));
         assert_eq!(back, Presets::parse(&pack.to_config()), "a write that failed changed the pack");
         assert!(back.list.iter().any(|held| held.name == "Crease"), "the brush was lost");
         std::fs::remove_dir_all(&directory).ok();
@@ -1305,7 +1266,7 @@ mod tests {
         let why = write_in(&directory, &changed).expect_err("written through a folder");
         assert!(why.starts_with("crease.brush: "), "{why}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
-        assert_eq!(Presets::load_from(Some(&directory), None, false).list, [crease]);
+        assert_eq!(Presets::load_from(Some(&directory)).list, [crease]);
         std::fs::remove_dir_all(&directory).ok();
     }
 
@@ -1834,7 +1795,7 @@ mod tests {
             names.sort();
             names
         };
-        let load = || Presets::load_from(Some(&directory), None, false);
+        let load = || Presets::load_from(Some(&directory));
         assert_eq!(load(), Presets::default(), "an empty directory is no brushes");
 
         let crease = made("Crease: FINE", Actions::CREASE);
@@ -1899,57 +1860,6 @@ mod tests {
                 "{stem:?} from {name:?}"
             );
         }
-    }
-
-    /// While there is no directory of brushes, the one file they used to
-    /// be in is read, from the data directory or from the settings
-    /// directory it was in before that, and what it holds is moved into
-    /// files of the new kind. Once there is a directory the old file is
-    /// not looked at again.
-    #[test]
-    fn brushes_kept_in_the_old_file_are_moved_to_their_own() {
-        let root = scratch("brush-places");
-        let (here, before) = (root.join("new.conf"), root.join("old.conf"));
-        let both = || (Some(here.clone()), Some(before.clone()));
-        // Neither is there: the later place, which reads as no file.
-        let (new, old) = both();
-        assert_eq!(first_there(new, old), Some(here.clone()));
-        // Only the first one.
-        std::fs::write(&before, "Old = brush:Clay\nLine = studio:Crease, lazy:12\n")
-            .expect("writing");
-        let (new, old) = both();
-        assert_eq!(first_there(new, old), Some(before.clone()));
-        // Both: the later one.
-        std::fs::write(&here, "New = brush:Draw\n").expect("writing");
-        let (new, old) = both();
-        assert_eq!(first_there(new, old), Some(here.clone()));
-        // No data directory at all on this machine: the first place.
-        assert_eq!(first_there(None, Some(before.clone())), Some(before.clone()));
-        assert_eq!(first_there(None, None), None);
-
-        let directory = root.join("brushes");
-        // Read without moving in, which is what a test of the application
-        // does: the brushes are found and nothing is written.
-        let found = Presets::load_from(Some(&directory), Some(&before), false);
-        let names: Vec<&str> = found.list.iter().map(|preset| preset.name.as_str()).collect();
-        assert_eq!(names, ["Line", "Old"]);
-        assert_eq!(found.list[0].custom, Some(Actions::CREASE));
-        assert!(!directory.exists());
-        // Moved in: the same brushes, now a file each, and the old file
-        // still where it was.
-        assert_eq!(Presets::load_from(Some(&directory), Some(&before), true), found);
-        assert_eq!(files_in(&directory).len(), 2);
-        assert!(before.is_file());
-        // And from then on the directory is what is read.
-        std::fs::write(&before, "Changed = brush:Draw\n").expect("writing");
-        assert_eq!(Presets::load_from(Some(&directory), Some(&before), true), found);
-        // No file anywhere is no brushes kept.
-        assert_eq!(Presets::load_from(None, None, true), Presets::default());
-        assert_eq!(
-            Presets::load_from(Some(&root.join("nowhere")), Some(&root.join("nothing")), false),
-            Presets::default()
-        );
-        std::fs::remove_dir_all(&root).ok();
     }
 
     /// The file is a user's to edit, so anything may be in it. Whatever is,

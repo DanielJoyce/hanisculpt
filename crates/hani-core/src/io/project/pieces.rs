@@ -24,8 +24,8 @@
 //! time through a buffered writer whatever the machine.
 
 use super::{
-    BrickCoord, Document, FIELD_VERSION_WITH_MASK, MASK_FLAG_INVERTED, MaskBrick, ProjectState,
-    Result, TAG_DENSE, TAG_MASK_DENSE, TAG_MASK_UNIFORM, TAG_UNIFORM, Volume,
+    BrickCoord, Document, MASK_FLAG_INVERTED, MaskBrick, ProjectState, Result, TAG_DENSE,
+    TAG_MASK_DENSE, TAG_MASK_UNIFORM, TAG_UNIFORM, Volume,
 };
 use crate::brick::Brick;
 
@@ -55,7 +55,6 @@ enum Stage {
 /// A write in progress.
 #[derive(Debug)]
 pub struct Pieces {
-    field: u16,
     stage: Stage,
     /// Which body, counted along [`Document::bodies`].
     body: usize,
@@ -70,13 +69,7 @@ impl Pieces {
     /// reader would refuse.
     pub fn begin(doc: &Document) -> Result<Pieces> {
         super::refuse_what_could_not_be_read_back(doc)?;
-        Ok(Pieces {
-            field: super::lowest_field_version(doc),
-            stage: Stage::Head,
-            body: 0,
-            coords: Vec::new(),
-            at: 0,
-        })
+        Ok(Pieces { stage: Stage::Head, body: 0, coords: Vec::new(), at: 0 })
     }
 
     /// Whether every byte has been made.
@@ -99,7 +92,7 @@ impl Pieces {
         while out.len() < budget.max(1) {
             match self.stage {
                 Stage::Head => {
-                    super::write_head(out, doc, state, self.field)?;
+                    super::write_head(out, doc, state)?;
                     self.stage = Stage::Body { stream: Stream::Bricks, opened: false };
                 }
                 Stage::Body { stream, opened } => {
@@ -107,10 +100,6 @@ impl Pieces {
                         self.stage = Stage::Tail;
                         continue;
                     };
-                    if !self.wanted(stream) {
-                        self.after(stream);
-                        continue;
-                    }
                     if !opened {
                         self.open(out, volume, stream)?;
                         self.stage = Stage::Body { stream, opened: true };
@@ -124,21 +113,13 @@ impl Pieces {
                     record(out, volume, stream, coord);
                 }
                 Stage::Tail => {
-                    super::write_tail(out, doc, state)?;
+                    super::sections::write(out, doc, state)?;
                     self.stage = Stage::Done;
                 }
                 Stage::Done => break,
             }
         }
         Ok(self.done())
-    }
-
-    /// Whether this file's field version has the stream at all.
-    fn wanted(&self, stream: Stream) -> bool {
-        match stream {
-            Stream::Bricks => true,
-            Stream::Mask => self.field >= FIELD_VERSION_WITH_MASK,
-        }
     }
 
     /// What follows a stream: the body's next, or the next body's first.
@@ -227,21 +208,39 @@ fn distances(out: &mut Vec<u8>, values: &[f32]) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{
-        MaskField, lowest_field_version, write, write_f32, write_head, write_tail, write_u64,
-    };
+    use super::super::{MaskField, read, sections, write, write_f32, write_head, write_u64};
     use super::*;
     use crate::brick::BRICK_DIM;
+    use crate::brush::{MirrorAxis, Symmetry};
+    use crate::combine::{BoolOp, BoolState};
+    use crate::paint::layers::Blend;
+    use crate::reference::{Reference, References};
     use glam::{IVec3, Vec3};
     use proptest::prelude::*;
     use std::io::Write;
+    use std::sync::Arc;
 
     /// Two bodies, one of them masked in part, so that the file has more
     /// than one stream with records in it.
     fn document() -> Document {
+        document_with(0).0
+    }
+
+    /// The same two bodies with each section of the file that `sections`
+    /// asks for, a bit for each row of the table in its order: paint on the
+    /// first body, a stack of layers on the second, a reference picture and
+    /// the floor, a combining folder over the first, and the second's own
+    /// symmetry.
+    fn document_with(sections: u8) -> (Document, ProjectState) {
         let mut volume = Volume::new(0.5);
         volume.seed_sphere(Vec3::ZERO, 14.0);
+        if sections & 1 != 0 {
+            volume.edit_paint(IVec3::splat(-40), IVec3::new(0, 40, 40), |_, _, _, _| {
+                [200, 40, 10, 255]
+            });
+        }
         let mut doc = Document::from_volume(volume);
+        let first = doc.active();
         let mut other = Volume::new(0.5);
         other.seed_sphere(Vec3::new(30.0, 4.0, -3.0), 9.0);
         let mask = other.mask_mut();
@@ -257,8 +256,35 @@ mod tests {
             }
         }
         mask.collapse();
-        doc.add_body("another", other);
-        doc
+        if sections & 2 != 0 {
+            other.add_layer("Wash", Blend::Wash).expect("room for a layer");
+            other.edit_paint(IVec3::new(40, -40, -40), IVec3::splat(80), |_, _, _, _| {
+                [20, 40, 210, 128]
+            });
+        }
+        let second = doc.add_body("another", other);
+        let mut state = ProjectState::default();
+        if sections & 4 != 0 {
+            let picture = Reference {
+                name: "front.png".to_string(),
+                picture: Arc::from(vec![7u8; 53]),
+                centre: [1.5, -2.25],
+                depth: -40.0,
+                width: 120.0,
+                opacity: 0.35,
+                shown: true,
+                flipped: false,
+            };
+            state.references = References { planes: [None, Some(picture), None], floor: true };
+        }
+        if sections & 8 != 0 {
+            let (folder, _) = doc.group(first, "Group").expect("room for a folder");
+            doc.set_bool_state(folder, BoolState { combines: true, op: BoolOp::Add, blend: 2 });
+        }
+        if sections & 16 != 0 {
+            doc.put_symmetry(second, Symmetry::X.with_radial(4, MirrorAxis::Y));
+        }
+        (doc, state)
     }
 
     /// The whole file by the encoder there was before this one: a body's
@@ -267,19 +293,16 @@ mod tests {
     /// them and comparing the two would compare a thing with itself.
     fn whole(doc: &Document, state: &ProjectState) -> Vec<u8> {
         let mut out = Vec::new();
-        let field = lowest_field_version(doc);
-        write_head(&mut out, doc, state, field).unwrap();
+        write_head(&mut out, doc, state).unwrap();
         for (_, volume) in doc.bodies() {
-            old_bricks(&mut out, volume).unwrap();
-            if field >= FIELD_VERSION_WITH_MASK {
-                old_mask(&mut out, volume.mask()).unwrap();
-            }
+            bricks_by_value(&mut out, volume).unwrap();
+            mask_whole(&mut out, volume.mask()).unwrap();
         }
-        write_tail(&mut out, doc, state).unwrap();
+        sections::write(&mut out, doc, state).unwrap();
         out
     }
 
-    fn old_bricks(out: &mut impl Write, volume: &Volume) -> Result<()> {
+    fn bricks_by_value(out: &mut impl Write, volume: &Volume) -> Result<()> {
         let mut coords: Vec<BrickCoord> = volume.brick_coords().collect();
         coords.sort_unstable();
         let pairs: Vec<(BrickCoord, &Brick)> = coords
@@ -311,7 +334,7 @@ mod tests {
         Ok(())
     }
 
-    fn old_mask(out: &mut impl Write, mask: &MaskField) -> Result<()> {
+    fn mask_whole(out: &mut impl Write, mask: &MaskField) -> Result<()> {
         let mut flags = 0u8;
         if mask.inverted() {
             flags |= MASK_FLAG_INVERTED;
@@ -403,14 +426,26 @@ mod tests {
         #![proptest_config(ProptestConfig::with_cases(24))]
 
         /// However it is cut, a write in pieces is the bytes of the write in
-        /// one go.
+        /// one go; and with any of the sections, those bytes read back to the
+        /// bit: what is read is written again as the same file.
         #[test]
-        fn pieces_of_any_size_are_the_whole(budget in 0usize..600_000) {
-            let doc = document();
-            let state = ProjectState::default();
+        fn pieces_of_any_size_are_the_whole_and_read_back_to_the_bit(
+            budget in 0usize..600_000,
+            sections in 0u8..32,
+        ) {
+            let (doc, state) = document_with(sections);
             let (bytes, _) = in_pieces(&doc, &state, budget);
             let same = bytes == whole(&doc, &state);
             prop_assert!(same, "pieces of {budget} bytes are not the whole");
+
+            let (back, back_state) = read(&mut bytes.as_slice()).expect("a file just written");
+            prop_assert_eq!(&back_state, &state);
+            for ((_, written), (_, read)) in doc.bodies().zip(back.bodies()) {
+                crate::testing::assert_same_bits(written, read, "a body read back");
+            }
+            let mut again = Vec::new();
+            write(&mut again, &back, &back_state).expect("a document just read");
+            prop_assert!(again == bytes, "sections {sections:#07b} did not read back to the bit");
         }
     }
 }
