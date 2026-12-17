@@ -451,4 +451,4 @@ const OPACITY_KEY: &str = "paint.opacity";
 
 #[cfg(test)]
 #[path = "takes_tests.rs"]
-mod tests;
+mod takes_tests;
