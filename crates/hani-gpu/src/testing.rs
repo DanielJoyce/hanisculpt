@@ -206,27 +206,51 @@ pub fn device() -> Option<TestDevice> {
     .map(TestDevice)
 }
 
-/// A device, or `None` on a developer's machine that has no adapter, and a
-/// failure on CI, where an adapter is always meant to be there.
-///
-/// A test with no adapter prints "skipping the ... test" and returns, and
-/// CI catches a runner that has none by running this crate's tests with
-/// `--nocapture` and failing on that phrase. `cargo test --workspace`
-/// captures what a test prints, so there the test would report `ok` having
-/// asserted nothing: hence the check here as well, which holds however the
-/// tests are run. `CI` is set to `true` by GitHub Actions for every step.
+/// A device, or `None` on a machine that has no adapter, where the test
+/// returns: see [`no_adapter`] for when it fails instead.
 pub fn device_or_skip(what: &str) -> Option<TestDevice> {
-    if let Some(device) = device() {
-        return Some(device);
+    let device = device();
+    if device.is_none() {
+        no_adapter(what);
     }
-    eprintln!("no usable wgpu adapter, skipping the {what} test");
+    device
+}
+
+/// The environment variable that says a graphics adapter is required here.
+/// CI and `scripts/gate.sh` set it to `1` for every test they run.
+pub const REQUIRE_ADAPTER: &str = "HANI_REQUIRE_ADAPTER";
+
+/// What a test that needs an adapter does when it found none: the one rule
+/// for every such test of the workspace (issue 483).
+///
+/// It says "skipping the {what} test" and returns, so that a person on a
+/// machine with no adapter can still run the tests. Where [`REQUIRE_ADAPTER`]
+/// is `1` it fails instead, with a sentence that says why: a test that
+/// returns early passes having asserted nothing, and `cargo test` keeps back
+/// what a passing test prints, so a skip there is a green tick nobody reads.
+///
+/// # Panics
+///
+/// Where [`REQUIRE_ADAPTER`] is `1`.
+pub fn no_adapter(what: &str) {
+    stand_down(what, required(std::env::var_os(REQUIRE_ADAPTER).as_deref()));
+}
+
+/// Whether the value of [`REQUIRE_ADAPTER`] asks for an adapter.
+fn required(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|value| value == "1")
+}
+
+/// [`no_adapter`], with whether an adapter is required already read.
+fn stand_down(what: &str, required: bool) {
     assert!(
-        std::env::var_os("CI").is_none(),
-        "no usable wgpu adapter on CI, so the {what} test asserted nothing. The runner image \
-         is meant to provide one (Mesa's lavapipe); if it no longer does, fix the image rather \
-         than letting this pass."
+        !required,
+        "no usable wgpu adapter, and {REQUIRE_ADAPTER}=1 says this machine has one, so the \
+         {what} test would have asserted nothing. scripts/gate.sh and CI set the variable. \
+         Install a Vulkan driver, such as Mesa's lavapipe, whose package the README names \
+         under \"Checking it\"; on CI, mend the runner rather than unsetting the variable."
     );
-    None
+    eprintln!("no usable wgpu adapter, skipping the {what} test");
 }
 
 #[cfg(test)]
@@ -300,5 +324,25 @@ mod tests {
     fn a_second_turn_on_the_same_thread_is_refused() {
         let _first = turn();
         let _second = turn();
+    }
+
+    /// Issue 483: where an adapter is required, a test that found none
+    /// fails, saying why, in place of passing having asserted nothing.
+    #[test]
+    #[should_panic(expected = "HANI_REQUIRE_ADAPTER=1 says this machine has one, so the \
+                               mesh pool test would have asserted nothing")]
+    fn where_an_adapter_is_required_a_test_without_one_fails() {
+        stand_down("mesh pool", true);
+    }
+
+    /// And where none is required it returns, so that the tests still run
+    /// on a machine with no adapter. Only `1` asks, as `HANI_TEST_UINPUT`.
+    #[test]
+    fn where_none_is_required_a_test_without_one_returns() {
+        stand_down("mesh pool", false);
+        assert!(required(Some(std::ffi::OsStr::new("1"))));
+        for value in [None, Some(""), Some("0"), Some("true")] {
+            assert!(!required(value.map(std::ffi::OsStr::new)), "{value:?} asked for an adapter");
+        }
     }
 }
