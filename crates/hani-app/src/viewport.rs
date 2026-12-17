@@ -1695,11 +1695,12 @@ mod tests {
 mod apply_tests {
     use super::*;
     use hani_core::Vertex;
-    // A device in this test's turn at it, and a failure on CI where there is
-    // none: `cargo test --workspace` captures output, so a test that printed
-    // "skipping" and returned would report `ok` having asserted nothing, and
-    // someone could put the uploads back above the forgets and leave CI
-    // green. `hani_gpu::testing` says why the tests that draw take turns.
+    // A device in this test's turn at it, and a failure where an adapter is
+    // required and there is none (CI and the gate): `cargo test` captures
+    // output, so a test that printed "skipping" and returned would report
+    // `ok` having asserted nothing, and someone could put the uploads back
+    // above the forgets and leave CI green. `hani_gpu::testing` says why
+    // the tests that draw take turns.
     use hani_gpu::testing::device_or_skip;
 
     fn renderer(device: &wgpu::Device, queue: &wgpu::Queue) -> SculptRenderer {
