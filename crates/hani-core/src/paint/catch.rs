@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! How a paint stroke touches the surface: all of what is under the brush,
-//! or only what a nearly dry brush or a sponge would catch.
+//! What a paint stroke catches on the surface: all of what is under the
+//! brush, or only what a nearly dry brush or a sponge would pick out.
 //!
 //! A loaded brush lays its colour over every voxel under it
 //! ([`crate::paint::stroke`]), and it is the right tool for a base coat and
@@ -435,20 +435,20 @@ const TURNED: glam::Mat3 = glam::Mat3::from_cols(
 /// Scratch a gated stamp works in, kept by the caller so that a stroke does
 /// not allocate once it is under way.
 #[derive(Default)]
-pub struct TouchScratch {
+pub struct CatchScratch {
     /// The field under the stamp, and a margin round it.
     pub(super) region: FieldRegion,
     /// The catch preview's: the mesher's scratch, a brick at a time, and
     /// what the preview gathers before it asks the relief.
     mesh: crate::mesh::MeshScratch,
-    catch: CatchScratch,
+    preview: PreviewScratch,
 }
 
 /// What the catch preview gathers from the mesher before it asks the
 /// relief: the voxels whose paint the drawn vertices show, each with its
 /// foot, and the vertices with their eight corners and weights.
 #[derive(Default)]
-struct CatchScratch {
+struct PreviewScratch {
     /// Each voxel of the brick's apron asked, once: where in `feet` it is,
     /// and which were asked, to put back.
     asked: Vec<u32>,
@@ -497,13 +497,13 @@ impl Dab {
     }
 }
 
-impl std::fmt::Debug for TouchScratch {
+impl std::fmt::Debug for CatchScratch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TouchScratch").finish_non_exhaustive()
+        f.debug_struct("CatchScratch").finish_non_exhaustive()
     }
 }
 
-impl TouchScratch {
+impl CatchScratch {
     pub fn new() -> Self {
         Self::default()
     }
@@ -548,7 +548,7 @@ impl Volume {
         &self,
         dab: &Dab,
         dry: Drybrush,
-        scratch: &mut TouchScratch,
+        scratch: &mut CatchScratch,
     ) -> CatchMesh {
         self.would_catch(dab, scratch, |up, _, _| dry.amount(up, 0.5, 0.5, 1.0))
     }
@@ -566,7 +566,7 @@ impl Volume {
         &self,
         dab: &Dab,
         sponge: Sponge,
-        scratch: &mut TouchScratch,
+        scratch: &mut CatchScratch,
     ) -> CatchMesh {
         self.would_catch(dab, scratch, |up, under, normal| {
             sponge.expected(up, under, normal.dot(sponge.light))
@@ -613,7 +613,7 @@ impl Volume {
     fn would_catch(
         &self,
         dab: &Dab,
-        scratch: &mut TouchScratch,
+        scratch: &mut CatchScratch,
         amount: impl Fn(f32, f32, Vec3) -> f32 + Sync,
     ) -> CatchMesh {
         use rayon::prelude::*;
@@ -641,8 +641,8 @@ impl Volume {
             return caught;
         }
         let relief = self.relief_near(ball, lo.as_vec3() * voxel_size, hi.as_vec3() * voxel_size);
-        let TouchScratch { mesh, catch, .. } = scratch;
-        let CatchScratch { asked, touched, feet, laid, seen, vertices, triangles } = catch;
+        let CatchScratch { mesh, preview, .. } = scratch;
+        let PreviewScratch { asked, touched, feet, laid, seen, vertices, triangles } = preview;
         asked.resize(crate::brick::APRON_VOXELS, u32::MAX);
         feet.clear();
         vertices.clear();
@@ -908,7 +908,7 @@ mod tests {
     #[test]
     fn a_drybrush_shows_what_it_would_catch() {
         let volume = cube();
-        let mut scratch = TouchScratch::new();
+        let mut scratch = CatchScratch::new();
         let at_edge = Vec3::new(HALF, HALF, 0.0);
         let mid_face = Vec3::new(0.0, HALF, 0.0);
         let light = Drybrush { catch: 0.4, ..Drybrush::default() };
@@ -943,7 +943,7 @@ mod tests {
     #[test]
     fn a_sponge_shows_what_it_would_catch() {
         let volume = cube();
-        let mut scratch = TouchScratch::new();
+        let mut scratch = CatchScratch::new();
         let top = Vec3::new(0.0, 0.0, HALF);
         let edge = Vec3::new(HALF, HALF, 0.0);
         let even = Sponge { density: 0.4, edges: 0.0, reach: 1.0, light: Vec3::Z, ..Sponge::PLAIN };
@@ -1029,7 +1029,7 @@ mod tests {
         // Shown against laid at each vertex the preview shows, with how far
         // across the ring it is.
         let compare = |what: &str, mut volume: Volume, dab: Dab, catch: Catch| {
-            let mut scratch = TouchScratch::new();
+            let mut scratch = CatchScratch::new();
             let shown = match catch {
                 Catch::Raised(dry) => volume.drybrush_would_catch(&dab, dry, &mut scratch),
                 Catch::Specks(sponge) => volume.sponge_would_catch(&dab, sponge, &mut scratch),
@@ -1193,7 +1193,7 @@ mod tests {
     #[test]
     fn a_sponge_shows_the_drawn_surface_and_only_it() {
         let sponge = Sponge::PLAIN;
-        let mut scratch = TouchScratch::new();
+        let mut scratch = CatchScratch::new();
         let mut check = |what: &str, volume: &Volume, centre: Vec3, radius: f32| {
             let drawn = drawn_triangles(volume);
             let shown = volume.sponge_would_catch(
@@ -1416,7 +1416,7 @@ mod timing {
             });
             let centre = Vec3::new(half, half, 0.0);
             let dry = Drybrush::default();
-            let mut scratch = TouchScratch::new();
+            let mut scratch = CatchScratch::new();
             let mut old = FieldRegion::new();
             for radius in [2.0_f32, 5.0, 10.0] {
                 let (mut before, mut now) = (f64::MAX, f64::MAX);

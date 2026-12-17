@@ -21,7 +21,7 @@
 //! each speck falls is drawn afresh each stroke, so the share is shown and
 //! not the specks.
 
-use hani_core::paint::catch::TouchScratch;
+use hani_core::paint::catch::CatchScratch;
 
 use super::Hani;
 use crate::message::PaintTouch;
@@ -42,7 +42,7 @@ const MOST: f32 = 0.85;
 /// The scratch the question is asked in, kept from one move to the next.
 #[derive(Debug, Default)]
 pub(super) struct DryPreview {
-    scratch: TouchScratch,
+    scratch: CatchScratch,
 }
 
 impl Hani {

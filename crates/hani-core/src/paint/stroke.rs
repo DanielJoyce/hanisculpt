@@ -58,7 +58,7 @@ use crate::brush::{Brush, Flip, Stamp, Symmetry};
 use crate::mask::free;
 use crate::paint::field::{PaintVisit, Rgba, bricks_between};
 
-use crate::paint::catch::{Drybrush, Frame, Sponge, TouchScratch, ball_for, raised, shut};
+use crate::paint::catch::{CatchScratch, Drybrush, Frame, Sponge, ball_for, raised, shut};
 use crate::paint::{Finish, linear, srgb};
 use crate::pattern::Prepared;
 use crate::surface;
@@ -309,7 +309,7 @@ pub struct PaintStroke {
     /// The last stamp of this stroke: the brush is swept from there to the
     /// next.
     last: Option<End>,
-    scratch: TouchScratch,
+    scratch: CatchScratch,
 }
 
 /// The brush's footprint between two stamps: a disc pressed onto the
