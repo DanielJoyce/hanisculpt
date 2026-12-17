@@ -1451,8 +1451,10 @@ mod tests {
                 assert_same_field(&with, &without, &what);
                 assert_eq!(with_undo, without_undo, "{what}: the undo entry differs");
                 assert_eq!(with_dirty, without_dirty, "{what}: different bricks to remesh");
-                // And what a user can see of the marks: no brick is left
-                // drawn as it was that the stamps changed.
+                // And what the marks are for: no brick is left with the
+                // mesh it had that the stamps changed (the mesh
+                // `mesh_brick` makes; the crease shading is not compared,
+                // issue 508).
                 for (volume, dirty, way) in
                     [(&with, &with_dirty, "settled"), (&without, &without_dirty, "none settled")]
                 {

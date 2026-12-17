@@ -3,7 +3,7 @@
 //! Pressing a stamp into the surface: one image, placed with one drag.
 //!
 //! A stroke lays hundreds of stamps and each moves the surface by no more
-//! than a voxel ([`super::engine`], rule 3), because they overlap and what
+//! than a voxel ([`super::MAX_STAMP_VOXELS`]), because they overlap and what
 //! each one does compounds. A rivet is not a stroke. It is one image, as
 //! tall as it is, put down once: press where it goes, drag to size it and
 //! turn it, let go.
