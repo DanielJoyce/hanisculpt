@@ -16,7 +16,7 @@ use web_time::Instant;
 
 use glam::{Vec2, Vec3};
 use hani_core::paint::field::PaintField;
-use hani_core::paint::stroke::{Lay, PaintStroke, Pigment};
+use hani_core::paint::stroke::{Lay, Lays, PaintStroke, Pigment};
 use hani_core::{
     BRICK_DIM, BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, ClipCounts,
     ClipPlane, Cutter, Document, Entry, FalloffCurve, Frame, History, INSIDE, MaskField,
@@ -303,7 +303,7 @@ fn stamp_once(
     paint: &mut PaintStroke,
 ) {
     if brush.kind == BrushKind::Paint {
-        let lay = Lay::loaded(Pigment { colour: [200, 40, 30], ..Pigment::default() });
+        let lay = Lay::loaded(Pigment { lays: Lays::Colour([200, 40, 30]), ..Pigment::default() });
         paint.begin();
         paint.stamp(volume, brush, stamp, &lay);
     } else {

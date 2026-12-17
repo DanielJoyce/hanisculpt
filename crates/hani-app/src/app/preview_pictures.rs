@@ -55,16 +55,11 @@ fn picture(name: &str, volume: &Volume, overlay: &OverlayBatch, camera: &Camera)
         eprintln!("HANI_DUMP_PREVIEW is not set: no picture of {name}");
         return;
     };
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-    let Ok(adapter) =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-    else {
+    let Some(gpu) = hani_gpu::testing::device() else {
         eprintln!("no adapter: no picture of {name}");
         return;
     };
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("a device");
+    let (device, queue) = (gpu.device(), gpu.queue());
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("picture"),
         size: wgpu::Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 },
@@ -76,11 +71,11 @@ fn picture(name: &str, volume: &Volume, overlay: &OverlayBatch, camera: &Camera)
         view_formats: &[],
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    let mut renderer = SculptRenderer::new(&device, &queue, FORMAT);
-    renderer.resize(&device, WIDTH, HEIGHT);
+    let mut renderer = SculptRenderer::new(device, queue, FORMAT);
+    renderer.resize(device, WIDTH, HEIGHT);
     let view_projection = camera.view_projection();
     renderer.write_uniforms(
-        &queue,
+        queue,
         &Uniforms {
             view_projection: view_projection.to_cols_array_2d(),
             view: camera.view().to_cols_array_2d(),
@@ -100,9 +95,9 @@ fn picture(name: &str, volume: &Volume, overlay: &OverlayBatch, camera: &Camera)
     let (mut scratch, mut mesh) = (MeshScratch::new(), BrickMesh::default());
     for coord in coords {
         volume.mesh_brick(coord, &mut scratch, &mut mesh);
-        renderer.upload_brick(&device, &queue, SlotKey { body: THE_ONLY_BODY, coord }, &mesh);
+        renderer.upload_brick(device, queue, SlotKey { body: THE_ONLY_BODY, coord }, &mesh);
     }
-    renderer.write_overlay(&device, &queue, overlay, view_projection);
+    renderer.write_overlay(device, queue, overlay, view_projection);
 
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     encoder

@@ -21,10 +21,6 @@
 # ones after it: the summary says which failed, and the
 # exit status is the number of steps that did.
 #
-# `cargo test -p hani-gpu` now and then ends in SIGSEGV in the graphics
-# driver (issue 247). It is run once more when it does, and the summary
-# says so.
-#
 # The gpu step runs as CI's does (`.github/workflows/ci.yml`, issue 427):
 # with `--nocapture`, and failed when a test printed "skipping the ... test",
 # which a render test does when it finds no graphics adapter and so checked
@@ -99,13 +95,6 @@ run() {
     local status=0
     "$@" >"$log" 2>&1 || status=$?
     local note=""
-    if [ "$step" = gpu ] && [ "$status" -ne 0 ] && grep -q "SIGSEGV" "$log"; then
-        echo "gate: gpu ended in SIGSEGV (issue 247), once more"
-        mv "$log" "$logs/$step.first.log"
-        status=0
-        "$@" >"$log" 2>&1 || status=$?
-        note=" (second run, the first ended in SIGSEGV: issue 247)"
-    fi
     if [ "$step" = gpu ] && [ "$status" -eq 0 ] && grep -qE "skipping the .* test" "$log"; then
         status=1
         note="$note (a render test found no graphics adapter and skipped)"

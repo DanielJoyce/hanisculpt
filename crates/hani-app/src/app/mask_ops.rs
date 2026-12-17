@@ -27,8 +27,8 @@ impl Hani {
     /// A mask is per BODY and `Uniforms::mask_inverted` is one word for the
     /// whole draw. The polarity published here is the ACTIVE body's, and every
     /// body that disagrees with it is named in a set the pool consults per
-    /// bucket -- see [`hani_gpu::MaskPolarity`]. Increment 24 shipped Invert
-    /// and Mask All without that set, and its review found what that costs: a
+    /// bucket (see [`hani_gpu::MaskPolarity`]). Invert and Mask All first came
+    /// without that set, and their review found what that costs: a
     /// Mask All on a body that is not the active one drew that body's stored
     /// zeros through the active body's polarity, so a fully protected body sat
     /// on screen with no tint on it at all.
@@ -95,7 +95,7 @@ impl Hani {
     ///
     /// The card is what makes "a mask is active and nothing on screen says so"
     /// unreachable, and that has to be a DOCUMENT-wide property rather than an
-    /// active-body one. Increment 24's review found it was not: only the active
+    /// active-body one. The review of Mask All found it was not: only the active
     /// body and the masked bodies that were HIDDEN were counted, so a body that
     /// was masked, visible and not active fell through both. Mask all on a
     /// cube, then click another body, and the card vanished while a fully
@@ -271,9 +271,9 @@ impl Hani {
     /// keep it usable rather than one: the uniform fast path in
     /// [`hani_core::MaskField::filtered`] walks only the shell where
     /// protection actually changes, and a slider emits nothing when the snapped
-    /// value has not moved. **If this becomes the complaint, the answer is the
-    /// two-halves `iced::Task` increment 25a already specifies for the
-    /// generators, not a coarser step.**
+    /// value has not moved. **If this becomes the complaint, the answer is an
+    /// `iced::Task` in two halves, as the generators were first planned, not a
+    /// coarser step.**
     pub(super) fn mask_amount_changed(&mut self, amount: f32) {
         let amount = amount.clamp(0.0, 1.0);
         self.mask_amount = amount;
@@ -412,7 +412,7 @@ impl Hani {
     ///
     /// # It runs on this thread, and the plan asked for two halves
     ///
-    /// Increment 25a specifies an `iced::Task` in two halves like
+    /// The plan for it was an `iced::Task` in two halves like
     /// `ImportRequested` / `ImportLoaded`, with a progress tick. **It is not
     /// written that way and the reason is the document, not the effort.** An
     /// import builds a fresh volume from a path, so the future owns everything
@@ -486,7 +486,7 @@ impl Hani {
     ///
     /// **The plane is the cut's own and so is the gesture**: ctrl held at the
     /// end of a cut drag writes protection instead of taking material away.
-    /// That is the whole of increment 25c's "no new gesture" -- the brick
+    /// So there is no new gesture: the brick
     /// classification, the ray pair and the plane are all the ones `apply_sketch`
     /// already had, and what changes is which field the half-space is written
     /// into.
@@ -943,7 +943,7 @@ mod mask_tool_tests {
     /// **A mask-only stroke sets `unsaved` and pushes exactly one history
     /// entry**, and undoing it puts the mask back and marks bricks dirty.
     ///
-    /// It did neither before this increment: `end_stroke` recorded field bricks
+    /// It once did neither: `end_stroke` recorded field bricks
     /// only, so a mask gesture produced no entry, never set `unsaved`, and did
     /// not even raise the discard prompt on the way out.
     #[test]
@@ -1181,8 +1181,8 @@ mod mask_tool_tests {
     ///
     /// Remembering it is how the two come to disagree, and what a disagreement
     /// looks like is protected material drawn as free -- the mask at its most
-    /// misleading. Nothing in the application can set the polarity yet, so this
-    /// sets it the way the increment that ships Invert will.
+    /// misleading. This sets the polarity directly,
+    /// as Invert does.
     #[test]
     fn the_published_polarity_is_the_active_bodys_own() {
         let mut app = app();
@@ -1298,8 +1298,8 @@ mod mask_tool_tests {
 
         // Showing it again is a real change, and the counts have to move with
         // it -- the hidden line goes and the body joins the visible ones.
-        // **The card does NOT go away**, which is increment 24's review
-        // finding: it used to, leaving two masked bodies on screen with the
+        // **The card does NOT go away**, which is what the review of Mask
+        // All found: it used to, leaving two masked bodies on screen with the
         // active body unmasked and nothing anywhere saying protection existed.
         update(&mut app, Message::BodyVisibilityToggled(first));
         let card = app.mask_card.as_ref().expect("two masked bodies on screen showed no card");
@@ -1938,8 +1938,8 @@ mod mask_verb_tests {
     }
 
     /// **A fully protected body VISIBLE on screen is announced even when it is
-    /// not the active one.** Increment 24's review finding, inverted into an
-    /// assertion.
+    /// not the active one.** What the review of Mask All found, inverted into
+    /// an assertion.
     ///
     /// The shape of it, as the review reproduced it: add a Cube, press Mask
     /// all, click the other body in the BODIES panel. The active body carries

@@ -22,8 +22,21 @@ glam.workspace = true
 log.workspace = true
 rustc-hash.workspace = true
 wgpu.workspace = true
+# Blocks on wgpu's adapter and device futures in `src/testing.rs`, and is
+# in a build only with `test-support`.
+pollster = { workspace = true, optional = true }
+
+# What tests may use of this crate: a device, one at a time in a process
+# (`src/testing.rs`, issue 493). On in this crate's own tests and benches by
+# the line under `dev-dependencies`, and in the application's tests by its
+# own, so no build of the application carries it.
+[features]
+test-support = ["dep:pollster"]
 
 [dev-dependencies]
+# This crate again, with its test helpers on: `tests/offscreen.rs` is a
+# crate of its own and sees only what the library makes public.
+hani-gpu = { workspace = true, features = ["test-support"] }
 hani-core.workspace = true
 glam.workspace = true
 pollster.workspace = true

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Workspaces: Sculpt, Kitbash, Paint and Print, and moving between them
+//! Workspaces: Sculpt, Transform, Paint and Print, and moving between them
 //! and back.
 //!
 //! `docs/WORKSPACES.md` is the design (stage U4), and the maintainer's
@@ -35,7 +35,7 @@ use crate::theme;
 pub(super) struct Memory {
     /// The rail's lit button when it was left: put back on the way in.
     pub rail: Option<Rail>,
-    /// The thing to add that was in hand in Kitbash.
+    /// The thing to add that was in hand in Transform.
     pub insert: Option<super::Insert>,
     pub tab: DockTab,
     pub expanded: [bool; PanelSection::ALL.len()],
@@ -238,7 +238,7 @@ impl Hani {
         self.expanded = self.desk.memory[to as usize].expanded;
         let mut tasks = Vec::new();
         // What a left drag does belongs to the workspace: what was being
-        // added is put away on the way out of Kitbash, and measuring and
+        // added is put away on the way out of Transform, and measuring and
         // the revolve's axis on the way out of any workspace, so none is
         // left armed under another workspace's tools. The revolve is only
         // to be had in Transform (issue 266).
@@ -352,8 +352,8 @@ impl Hani {
         self.rail_chosen(tool)
     }
 
-    /// The thing to add that Kitbash's Place button takes up: the one in
-    /// hand when Kitbash was left, or a ball.
+    /// The thing to add that Transform's Place button takes up: the one in
+    /// hand when Transform was left, or a ball.
     pub(super) fn kitbash_insert(&self) -> super::Insert {
         self.desk.memory[Workspace::Transform as usize]
             .insert
@@ -654,7 +654,7 @@ mod tests {
         assert_eq!(app.expanded[PanelSection::Reshape as usize], !form);
     }
 
-    /// Kitbash takes something to add up on the way in and puts it away
+    /// Transform takes something to add up on the way in and puts it away
     /// on the way out, so a drag in Sculpt is a stroke again; going back
     /// takes the same thing up.
     #[test]
@@ -813,7 +813,7 @@ mod tests {
         update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
         update(&mut app, Message::LibraryKey(2));
         let places =
-            Workspace::Transform.palette_places().expect("Kitbash's library is the palette's");
+            Workspace::Transform.palette_places().expect("Transform's library is the palette's");
         let now = app.preset_now(String::new());
         let palette = app.studio.presets.palette();
         assert_eq!(Hani::lit(&palette, &now), Some(places.start + 2));

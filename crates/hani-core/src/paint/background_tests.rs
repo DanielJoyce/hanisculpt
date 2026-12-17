@@ -13,7 +13,7 @@ use crate::brush::{Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve,
 use crate::paint::ball::{Relief, relief_in_background, set_relief_in_background};
 use crate::paint::field::Rgba;
 use crate::paint::layers::Blend;
-use crate::paint::stroke::{Catch, Lay, Mode, PaintStroke, Pigment};
+use crate::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
 use crate::paint::touch::{Drybrush, Sponge};
 use crate::volume::Volume;
 
@@ -73,7 +73,7 @@ fn settle(volume: &mut Volume) {
 /// laid as soon as it can be, the relief pumped between, as frames do.
 fn stroke(volume: &mut Volume, catch: Catch) {
     let brush = Brush { kind: BrushKind::Paint, radius: 1.2, ..Brush::default() };
-    let pigment = Pigment { colour: [240, 230, 210], opacity: 1.0, mode: Mode::Paint };
+    let pigment = Pigment { lays: Lays::Colour([240, 230, 210]), opacity: 1.0, mode: Mode::Paint };
     let lay = Lay { catch, seed: 3, ..Lay::loaded(pigment) };
     let mut stroke = PaintStroke::new();
     volume.begin_stroke();

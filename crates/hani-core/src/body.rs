@@ -261,8 +261,8 @@ pub struct Node {
 impl Node {
     /// A body row at a chosen depth.
     ///
-    /// **The depth is a parameter and not a zero, and the increment that made
-    /// folders reachable is the increment that had to stop it being a zero.** A
+    /// **The depth is a parameter and not a zero: folders are what had to stop
+    /// it being a zero.** A
     /// row's position in the tree IS (preorder index, depth), so a constructor
     /// that hard-codes one of the two can only ever build a top-level row --
     /// and the one caller that inserts mid-list, duplicate, then drops a
@@ -649,7 +649,7 @@ impl Document {
     /// **Re-orienting used to be its one caller and is not any more**, because
     /// a quarter turn turns every body rather than the active one; see
     /// [`Document::rotate`]. What is left is the application's own test
-    /// fixtures, which is honest about how much of this is load-bearing today —
+    /// fixtures, which is honest about how much of this is load-bearing today,
     /// it is the shape merge and split will want, and it is not on any path a
     /// user can reach right now.
     pub fn replace_active_volume(&mut self, volume: Volume) {
@@ -1822,7 +1822,7 @@ const DROP_EDGE: f32 = 1.0 / 3.0;
 /// An open folder has no "inside" band, and it needs none: the row directly
 /// below it already IS inside it, so the gap under its own row is its first
 /// child. That is also what makes a closed folder the only row that draws the
-/// filled indicator, which is what section 3 of the plan asks for.
+/// filled indicator.
 ///
 /// # Getting back OUT of a folder
 ///

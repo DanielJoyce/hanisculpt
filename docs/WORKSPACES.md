@@ -1,7 +1,8 @@
 # Workspaces, and one kit of controls
 
 The design for the window's panels, menus and controls, and for moving
-between sculpting, kitbashing, painting and getting a print ready. Written
+between sculpting, placing and moving parts, painting and getting a print
+ready. Written
 from a review of the application as it stood on 2026-11-25: screenshots of
 the running window under Xvfb and an inventory of `crates/hani-app/src`.
 
@@ -227,7 +228,7 @@ changes:
 | Workspace | Rail | Library | Inspector |
 |---|---|---|---|
 | Sculpt | Brush, Mask, Transform, Cut, Measure | The palette's sculpt brushes and lines and stamps, and the user's own | Brush, Falloff, Stroke, Tip, What it does, Pattern, Whole body |
-| Kitbash | Place, Transform, Cut, Measure | Shapes, displacement maps, copies of bodies, meshes | Placement, Join, Cable, Transform |
+| Transform | Place, Transform, Cut, Measure | Shapes, displacement maps, copies of bodies, meshes | Placement, Join, Cable, Transform |
 | Paint | Brush, Pick colour, Mask, Fill, Measure | Touches, colours, the machine's filaments | Colour, the touch's settings, Falloff, Stroke, Pressure |
 | Print | Inspect, Cut, Parting keys, Measure | Export formats, texture size, open in the slicer | Size, Overhangs, Parting keys and a fit test, Filament slots |
 
@@ -243,7 +244,8 @@ was left. Ctrl and 1 to 4 pick a workspace, Tab goes back to the last.
 
 ## Decided by the maintainer, 2026-11-25
 
-- **Four workspaces**: Sculpt, Kitbash, Paint and Print.
+- **Four workspaces**: Sculpt, Transform (first called Kitbash), Paint and
+  Print.
 - **Print is a workspace**, not an export dialog.
 - **Keys 1 to 8 pick the first eight of the open workspace's library**,
   numbered on its tiles. In Sculpt the order starts with today's eight.
@@ -254,7 +256,7 @@ was left. Ctrl and 1 to 4 pick a workspace, Tab goes back to the last.
 
 ## Stages
 
-One pull request each, into `feature/studio`.
+One pull request each.
 
 | Stage | State | What it is |
 |---|---|---|
@@ -262,7 +264,7 @@ One pull request each, into `feature/studio`.
 | U2 Menus, status bar, Preferences | **Done**, 2026-11-25 | Edit and View menus, a status bar at the foot, a Preferences card (the pen, the SpaceMouse, updates), a Keyboard shortcuts card on `?`, and every grey caption out of the panel |
 | U3 Context bar and one popup | **Done**, 2026-11-25 | The bar over the viewport and the tool card from the same functions; a rail of tool kinds; keys 1 to 8 pick the palette's first eight, numbered on their tiles |
 | U4 Workspaces | **Done**, 2026-11-25 | The switcher in the title bar, Ctrl and 1 to 4, Tab back; for each workspace a rail, a bar, a library and settings; what each remembers |
-| U5 Each workspace its own | **Part done**, 2026-11-25 | A drawn falloff (issue 78) and a drawn pressure curve (issue 76); what the core does to paint under a sculpt stroke, written up (issue 82). Kitbash's placement (issue 77) is not done |
+| U5 Each workspace its own | **Part done**, 2026-11-25 | A drawn falloff (issue 78) and a drawn pressure curve (issue 76); what the core does to paint under a sculpt stroke, written up (issue 82). Transform's placement (issue 77) is not done |
 
 ### U1: the kit
 
@@ -419,8 +421,8 @@ brush model and was not made.
 Tests: `each_rail_button_lights_itself_and_brush_comes_back` (every pair
 of rail buttons, and a mode pressed twice lights the brush under it);
 `the_falloff_offered_follows_the_tool`;
-`the_digits_select_the_first_eight_brushes_of_the_palette`;
-`the_first_six_keys_are_upstreams_six`;
+`the_digits_select_the_first_eight_of_the_library`;
+`keys_one_to_six_are_draw_clay_smooth_inflate_pinch_and_flatten`;
 `a_typed_radius_arrives_on_enter_and_still_clamps`, which replaces the
 menu's own field test. A test of the studio typed a strength through the
 menu's field and now sends what the field sends.
@@ -442,7 +444,7 @@ Not done in U3:
 ### U4: the workspaces
 
 `app/workspace.rs`. The switcher is in the middle of the title bar
-(Sculpt, Kitbash, Paint, Print; Ctrl and 1 to 4; Tab goes back to the
+(Sculpt, Transform, Paint, Print; Ctrl and 1 to 4; Tab goes back to the
 one before). The right-hand panel is the dock now, 276 wide where it was
 258 (and since issue 377 as wide as its handle is dragged, 276 to 640:
 `app/dock_width.rs`): two tabs, the workspace's library (named for what is in it:
@@ -452,7 +454,7 @@ at its foot in every workspace.
 | Workspace | Rail | Library | Settings |
 |---|---|---|---|
 | Sculpt | Brush, Move, Mask, Transform, Cut, Measure | The palette's Sculpt and Lines and stamps groups, and the user's own | BRUSH, STROKE, PATTERN, FORM, WORKBENCH, DETAIL |
-| Kitbash | Place, Transform, Cut, Measure | The palette's Add group; a copy of a body; maps taken in | ADD (how what is in hand meets the surface), DETAIL |
+| Transform | Place, Transform, Cut, Measure | The palette's Add group; a copy of a body; maps taken in | ADD (how what is in hand meets the surface), DETAIL |
 | Paint | Paint, Mask, Measure | The paint: modes, touches, colour, the machine's filaments | BRUSH (size and edge), STROKE, FILAMENT |
 | Print | Measure, Cut, Transform | Export: detail, overhangs, formats, textures, parting keys | DETAIL, FILAMENT |
 
@@ -465,7 +467,7 @@ cut and the gizmo, the mirror planes alone.
 
 A switch keeps the document as it was and each workspace as it was
 left. On the way out, a workspace's lit tool, its tab, its open
-sections and, for Kitbash, the part in hand are kept, and the part and
+sections and, for Transform, the part in hand are kept, and the part and
 a measurement are put down so neither is armed under another
 workspace's tools. On the way in, the workspace's tool is taken up
 again: Brush and the palette's brush that was in hand, Place and the
@@ -473,16 +475,15 @@ part, Paint, or Measure, which is what Print opens with, so that a drag
 in Print does not sculpt.
 
 Since issue 296 (2026-12-10) the brush comes back whole, as it was left,
-and not as the palette has it. Sculpt, Transform (Kitbash renamed) and
+and not as the palette has it. Sculpt, Transform and
 Print have one brush between them and Paint has its own. Sculpt keeps
 its part in hand as Transform does, and the brush is back before the
 tool is taken up over it. A part in hand is over the brush and does not
 change it: put away, the brush under it comes back as it was. Revolve's
-axis is put away on the way out of Transform. See
-[`STUDIO-PLAN.md`](STUDIO-PLAN.md), section 6.3.
+axis is put away on the way out of Transform (issues 296, 298 and 266).
 
 The keys 1 to 8 pick the open workspace's library: the Sculpt group's
-first eight in Sculpt, the Add group's in Kitbash (numbered on their
+first eight in Sculpt, the Add group's in Transform (numbered on their
 tiles), the five touches in Paint, nothing in Print.
 
 HISTORY and Reset sphere left the dock: undo and redo are the Edit menu
@@ -495,14 +496,14 @@ switches and Tabs keeps the camera, the mirror planes, the active body,
 the body count, the undo history and the field at four points, and
 lights only a tool the open workspace's rail has),
 `a_workspace_is_found_as_it_was_left`,
-`kitbash_holds_what_it_adds_and_only_there`,
+`transform_holds_its_part_and_only_there`,
 `the_number_keys_follow_the_workspace`, `ctrl_and_a_digit_is_a_workspace`,
 `tab_goes_back_and_a_card_holds_it`. `the_falloff_offered_follows_the_tool`
 covers Measure and Place.
 
 On a screen: each workspace's rail, bar and library; Settings; the
 switcher. The bar in Print first showed the paint brush's numbers, left
-from Paint, and in Kitbash the brush's; it follows the lit tool now.
+from Paint, and in Transform the brush's; it follows the lit tool now.
 
 Not done in U4:
 
@@ -529,7 +530,7 @@ Not done in U4:
   pen's own function. The first of issue 76's asks is a curve that can
   be drawn; this one can only be looked at, and it is still one curve
   for every brush.
-- **A map's caption** in Kitbash's settings is the status bar's prompt
+- **A map's caption** in Transform's settings is the status bar's prompt
   now, like the shapes'.
 
 Tests: `a_cross_section_is_the_same_either_side` (a property over the
@@ -550,7 +551,7 @@ the paint it grew from, buried paint not coming back).
 
 Not done in U5, and so not done in this design:
 
-- Kitbash's placement (issue 77): a height set during the drag, a
+- Transform's placement (issue 77): a height set during the drag, a
   preview, a lent mesh seated by its underside, the lift in millimetres.
   Seating by the underside needs a decision on which way is down for a
   body that is copied and turned.
@@ -653,8 +654,8 @@ and a drag sculpted. Shift over the paint brush still smooths, as over
 any brush. Lazy, size from pressure and the falloff are the one setting
 in every workspace, as they were. None of it is kept in a file. Not
 done: the brush itself comes back as the palette's brush last lit, and
-Sculpt is not held to its tools. `STUDIO-PLAN.md`, section 6.3,
-"Mended, 2026-12-05 (issues 275 and 265)".
+Sculpt is not held to its tools (issues 275 and 265); both were mended on
+2026-12-10 (issues 296, 298 and 266).
 
 ## R2: the keys 1 to 8 are the user's (2026-11-25)
 

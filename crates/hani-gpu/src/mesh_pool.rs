@@ -385,8 +385,8 @@ pub struct PoolStats {
 /// **They differ in exactly one word -- [`crate::Uniforms::mask_inverted`] --
 /// and in nothing else.** The mask is per BODY and a uniform is per draw, so a
 /// document where one body has been inverted and another has not cannot be
-/// drawn correctly from a single group. Increment 24 shipped Invert and Mask
-/// All and made that reachable; before this, every body was drawn through the
+/// drawn correctly from a single group. Invert and Mask All made that
+/// reachable; before this, every body was drawn through the
 /// ACTIVE body's polarity, which drew an unmasked body fully tinted and, in the
 /// direction that matters, drew a fully PROTECTED body with no tint at all.
 ///
@@ -425,7 +425,7 @@ pub struct MeshPool {
     /// The cost of the change is one extra pair of buffer binds per body per
     /// pair, since a pair holding two bodies is now bound twice. That is two
     /// commands against a whole extra walk of the slot map, and with one body
-    /// -- which is every model until increment 2 -- it is exactly what it was.
+    /// it is exactly what it was.
     ///
     /// The body half of the key is also what makes [`MeshPool::draw_body`] a
     /// lookup rather than a rescan of every slot in the pool.
@@ -450,9 +450,9 @@ pub struct MeshPool {
     /// own is left naming the wrong bit -- and the pool cannot repair it,
     /// because a body that had no bricks in the pool leaves no record of the
     /// position it used to occupy, and the shift is invisible from here. A
-    /// pool keyed on [`NodeId`] (which is what the buckets already are, since
-    /// increment 1) needs no position at all: an id is stable for the life of
-    /// the body, so nothing here can drift out of step with the document.
+    /// pool keyed on [`NodeId`] (which is what the buckets already are) needs
+    /// no position at all: an id is stable for the life of the body, so
+    /// nothing here can drift out of step with the document.
     ///
     /// Held as the HIDDEN set rather than the shown one because it is almost
     /// always empty, and an empty `Vec` makes the per-bucket test free.
@@ -461,7 +461,7 @@ pub struct MeshPool {
     /// replaced wholesale by [`MeshPool::set_opposite_polarity`].
     ///
     /// **A mask is per body and a uniform is per draw, and this is how the two
-    /// are reconciled.** Increment 24 shipped Invert and Mask All, which made a
+    /// are reconciled.** Invert and Mask All made a
     /// document whose bodies disagree about polarity reachable; the application
     /// publishes the ACTIVE body's polarity in the uniform, so without this
     /// every other body was drawn through it -- a Mask All on the head drew an
@@ -1087,8 +1087,7 @@ impl MeshPool {
     /// between two sculpt frames would overwrite them with numbers about a
     /// picture nobody is looking at.
     ///
-    /// No caller yet: increment 15 is the thumbnail pass. What exists today is
-    /// the pool half of it, which is the half that had to land with the
+    /// The thumbnail pass calls it. The pool half of it had to land with the
     /// bucketing rather than after it.
     ///
     /// It also ignores [`MeshPool::set_hidden`], deliberately: the panel draws
@@ -1332,46 +1331,14 @@ mod tests {
     // per pair, which is the only way to reach the ceiling: the real pool is
     // 5.28 GB at full stretch.
 
-    /// A device, or `None` when this machine has no adapter.
-    fn open_device() -> Option<(wgpu::Device, wgpu::Queue)> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-                .ok()?;
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()
-    }
-
-    /// A device, or `None` on a developer machine that has no adapter -- but a
-    /// FAILURE on CI, where an adapter is always meant to be there.
-    ///
-    /// The rest of this repo handles the adapter-less case by printing
-    /// "skipping the ... test" and returning, and CI catches a runner that
-    /// really has no adapter by running this crate's tests with `--nocapture`
-    /// and grepping that phrase out of the output (since issue 427 that grep
-    /// reads this LIB binary as well as `tests/offscreen.rs`; before, it read
-    /// the offscreen binary alone). Printing and returning would report `ok`
-    /// having asserted nothing, on the half of the increment
-    /// (reserve-before-release) that `tests/offscreen.rs` does not exercise at
-    /// all: someone could put the release back above the reserve, or collapse
-    /// the bucket key back to the bare coordinate, and only that grep would
-    /// say so.
-    ///
-    /// So the check is also made by the test, which holds however CI decides
-    /// to invoke `cargo test`. `CI` is set to `true` by GitHub Actions for
-    /// every step, and by every other runner worth naming.
-    fn device_or_skip(what: &str) -> Option<(wgpu::Device, wgpu::Queue)> {
-        if let Some(device) = open_device() {
-            return Some(device);
-        }
-        eprintln!("no usable wgpu adapter, skipping the {what} test");
-        assert!(
-            std::env::var_os("CI").is_none(),
-            "no usable wgpu adapter on CI, so the {what} test asserted nothing. \
-             The runner image is meant to provide one (Mesa's lavapipe); if it \
-             no longer does, fix the image rather than letting this pass."
-        );
-        None
-    }
+    // A device in this test's turn at it, or a failure on CI where there is
+    // none (`crate::testing`, which says why the tests that draw take turns).
+    // The check matters here: these tests are the half of the pool
+    // (reserve before release) that `tests/offscreen.rs` does not exercise
+    // at all, so one that skipped in silence would let someone put the
+    // release back above the reserve, or collapse the bucket key back to the
+    // bare coordinate, with nothing to say so.
+    use crate::testing::device_or_skip;
 
     /// A mesh of the requested size. The geometry is meaningless -- these tests
     /// are about which slice a brick lands in, not about what is in it.
@@ -1404,14 +1371,15 @@ mod tests {
     /// the first body's slice. Nothing logged it and `overflowed` stayed zero.
     #[test]
     fn two_bodies_sharing_a_brick_coordinate_keep_separate_slots() {
-        let Some((device, queue)) = device_or_skip("mesh pool slot key") else {
+        let Some(gpu) = device_or_skip("mesh pool slot key") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
-        let mut pool = MeshPool::with_capacities(&device, GRANULARITY * 8, GRANULARITY * 8);
+        let mut pool = MeshPool::with_capacities(device, GRANULARITY * 8, GRANULARITY * 8);
         let mesh = mesh_of(GRANULARITY as usize, GRANULARITY as usize - 1);
-        pool.upload(&device, &queue, key(1, 0), &mesh);
-        pool.upload(&device, &queue, key(2, 0), &mesh);
+        pool.upload(device, queue, key(1, 0), &mesh);
+        pool.upload(device, queue, key(2, 0), &mesh);
 
         let (_, first) = pool.find(key(1, 0)).expect("body 1 kept its slot");
         let (_, second) = pool.find(key(2, 0)).expect("body 2 got a slot of its own");
@@ -1431,7 +1399,7 @@ mod tests {
         // And a body whose brick meshes to nothing must free only its OWN
         // slice. This is the other half of the bug: an empty mesh at the shared
         // coordinate handed the surviving body's block back to the free list.
-        pool.upload(&device, &queue, key(2, 0), &BrickMesh::default());
+        pool.upload(device, queue, key(2, 0), &BrickMesh::default());
         let (_, still_there) = pool.find(key(1, 0)).expect("body 1 still has its slot");
         assert_eq!(still_there.vertices.offset, first.vertices.offset);
         assert_eq!(still_there.vertex_count, mesh.vertices.len() as u32);
@@ -1454,17 +1422,18 @@ mod tests {
     /// where the bug was.
     #[test]
     fn a_brick_that_grows_when_the_pool_is_full_keeps_the_space_it_had() {
-        let Some((device, queue)) = device_or_skip("mesh pool overflow") else {
+        let Some(gpu) = device_or_skip("mesh pool overflow") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
         // Two granules of each per pair, so a pair holds exactly two of the
         // small meshes below and eight pairs hold sixteen.
-        let mut pool = MeshPool::with_capacities(&device, GRANULARITY * 2, GRANULARITY * 2);
+        let mut pool = MeshPool::with_capacities(device, GRANULARITY * 2, GRANULARITY * 2);
         let small = mesh_of(GRANULARITY as usize, GRANULARITY as usize - 1);
         let filled = 2 * MAX_BUFFERS;
         for brick in 0..filled {
-            pool.upload(&device, &queue, key(1, brick as i32), &small);
+            pool.upload(device, queue, key(1, brick as i32), &small);
         }
 
         let full = pool.stats();
@@ -1476,7 +1445,7 @@ mod tests {
         // Now grow brick zero past its block. Nothing is free and no pair can
         // bump, so the reservation must fail.
         let grown = mesh_of(GRANULARITY as usize + 1, GRANULARITY as usize + 1);
-        pool.upload(&device, &queue, key(1, 0), &grown);
+        pool.upload(device, queue, key(1, 0), &grown);
 
         let after = pool.stats();
         assert_eq!(after.overflowed, 1, "the refused upload must be counted");
@@ -1498,7 +1467,7 @@ mod tests {
 
         // The same brick shrinking back to a mesh that fits is fine, which is
         // what makes the pool recoverable rather than merely not-worse.
-        pool.upload(&device, &queue, key(1, 0), &small);
+        pool.upload(device, queue, key(1, 0), &small);
         assert_eq!(pool.stats().bricks, filled);
         assert_eq!(pool.stats().overflowed, 1, "the count of refusals is cumulative");
     }
@@ -1513,20 +1482,21 @@ mod tests {
     /// forgotten, and the surviving body is checked slice by slice.
     #[test]
     fn forgetting_a_body_returns_the_pool_to_what_it_held_before_that_body() {
-        let Some((device, queue)) = device_or_skip("mesh pool forget body") else {
+        let Some(gpu) = device_or_skip("mesh pool forget body") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
-        let mut pool = MeshPool::with_capacities(&device, GRANULARITY * 16, GRANULARITY * 16);
+        let mut pool = MeshPool::with_capacities(device, GRANULARITY * 16, GRANULARITY * 16);
         let mesh = mesh_of(GRANULARITY as usize, GRANULARITY as usize - 1);
         for brick in 0..3 {
-            pool.upload(&device, &queue, key(1, brick), &mesh);
+            pool.upload(device, queue, key(1, brick), &mesh);
         }
         let before = pool.stats();
         let (_, kept) = pool.find(key(1, 0)).expect("body 1 has brick zero");
 
         for brick in 0..4 {
-            pool.upload(&device, &queue, key(2, brick), &mesh);
+            pool.upload(device, queue, key(2, brick), &mesh);
         }
         assert_eq!(pool.stats().bricks, before.bricks + 4, "the fixture published nothing");
 
@@ -1563,17 +1533,18 @@ mod tests {
     /// pool that refuses work it has room for.
     #[test]
     fn forgetting_the_body_that_filled_the_pool_clears_the_banner_and_the_watermark() {
-        let Some((device, queue)) = device_or_skip("mesh pool forget clears overflow") else {
+        let Some(gpu) = device_or_skip("mesh pool forget clears overflow") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
-        let mut pool = MeshPool::with_capacities(&device, GRANULARITY * 2, GRANULARITY * 2);
+        let mut pool = MeshPool::with_capacities(device, GRANULARITY * 2, GRANULARITY * 2);
         let small = mesh_of(GRANULARITY as usize, GRANULARITY as usize - 1);
         for brick in 0..2 * MAX_BUFFERS {
-            pool.upload(&device, &queue, key(1, brick as i32), &small);
+            pool.upload(device, queue, key(1, brick as i32), &small);
         }
         // One more than it can hold, so the overflow counter is really set.
-        pool.upload(&device, &queue, key(1, 900), &small);
+        pool.upload(device, queue, key(1, 900), &small);
         assert!(pool.stats().overflowed > 0, "the fixture never filled the pool");
         assert!(pool.stats().vertices_watermark > 0);
 
@@ -1590,7 +1561,7 @@ mod tests {
         // And the emptied pool is usable again to its full depth, which is the
         // point of resetting the pairs rather than merely freeing the blocks.
         for brick in 0..2 * MAX_BUFFERS {
-            pool.upload(&device, &queue, key(3, brick as i32), &small);
+            pool.upload(device, queue, key(3, brick as i32), &small);
         }
         assert_eq!(pool.stats().bricks, 2 * MAX_BUFFERS);
         assert_eq!(pool.stats().overflowed, 0, "the pool did not really recover its space");
@@ -1610,19 +1581,20 @@ mod tests {
     /// is why the delete gesture owes one.
     #[test]
     fn a_brick_refused_while_the_pool_was_full_stays_missing_after_a_delete() {
-        let Some((device, queue)) = device_or_skip("mesh pool refused brick after delete") else {
+        let Some(gpu) = device_or_skip("mesh pool refused brick after delete") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
-        let mut pool = MeshPool::with_capacities(&device, GRANULARITY * 2, GRANULARITY * 2);
+        let mut pool = MeshPool::with_capacities(device, GRANULARITY * 2, GRANULARITY * 2);
         let small = mesh_of(GRANULARITY as usize, GRANULARITY as usize - 1);
         for brick in 0..2 * MAX_BUFFERS {
-            pool.upload(&device, &queue, key(1, brick as i32), &small);
+            pool.upload(device, queue, key(1, brick as i32), &small);
         }
         // Body 2's one brick arrives at a pool with nothing left, and is
         // refused. Body 2 is NOT deleted below -- it is the survivor, and this
         // brick is a piece of the model the user can still see the rest of.
-        pool.upload(&device, &queue, key(2, 0), &small);
+        pool.upload(device, queue, key(2, 0), &small);
         assert_eq!(pool.stats().overflowed, 1, "the fixture never filled the pool");
         assert_eq!(pool.body_bricks(NodeId(2)), 0);
 
@@ -1638,7 +1610,7 @@ mod tests {
 
         // And the remesh is what fixes it. One re-offer of the same brick, into
         // the space the delete freed, and the model is whole again.
-        pool.upload(&device, &queue, key(2, 0), &small);
+        pool.upload(device, queue, key(2, 0), &small);
         assert_eq!(pool.body_bricks(NodeId(2)), 1);
         assert_eq!(pool.stats().overflowed, 0);
     }
@@ -1654,19 +1626,20 @@ mod tests {
     /// [`BlockAllocator`]) and is a cost the mask has no reason to pay.
     #[test]
     fn a_mask_only_remesh_keeps_the_slice_it_had_and_returns_nothing_to_the_free_list() {
-        let Some((device, queue)) = device_or_skip("mesh pool mask remesh") else {
+        let Some(gpu) = device_or_skip("mesh pool mask remesh") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
-        let mut pool = MeshPool::with_capacities(&device, GRANULARITY * 16, GRANULARITY * 16);
+        let mut pool = MeshPool::with_capacities(device, GRANULARITY * 16, GRANULARITY * 16);
         let mesh = mesh_of(GRANULARITY as usize, GRANULARITY as usize - 1);
-        pool.upload(&device, &queue, key(1, 0), &mesh);
+        pool.upload(device, queue, key(1, 0), &mesh);
         let (_, before) = pool.find(key(1, 0)).expect("the brick has a slot");
         let stats = pool.stats();
 
         // The same geometry, a different mask: what a mask stamp produces.
         let masked = BrickMesh { mask: vec![200; mesh.vertices.len()], ..mesh.clone() };
-        pool.upload(&device, &queue, key(1, 0), &masked);
+        pool.upload(device, queue, key(1, 0), &masked);
 
         let (_, after) = pool.find(key(1, 0)).expect("the brick still has a slot");
         assert_eq!(after.vertices.offset, before.vertices.offset, "it was given a new slice");
@@ -1691,15 +1664,16 @@ mod tests {
     /// here.
     #[test]
     fn hiding_a_body_moves_no_pool_space_at_all() {
-        let Some((device, queue)) = device_or_skip("mesh pool hidden set") else {
+        let Some(gpu) = device_or_skip("mesh pool hidden set") else {
             return;
         };
+        let (device, queue) = (gpu.device(), gpu.queue());
 
-        let mut pool = MeshPool::with_capacities(&device, GRANULARITY * 16, GRANULARITY * 16);
+        let mut pool = MeshPool::with_capacities(device, GRANULARITY * 16, GRANULARITY * 16);
         let mesh = mesh_of(GRANULARITY as usize, GRANULARITY as usize - 1);
         for body in 1..=2 {
             for brick in 0..3 {
-                pool.upload(&device, &queue, key(body, brick), &mesh);
+                pool.upload(device, queue, key(body, brick), &mesh);
             }
         }
         let before = pool.stats();

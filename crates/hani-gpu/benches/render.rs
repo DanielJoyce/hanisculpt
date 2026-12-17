@@ -176,6 +176,11 @@ thirty cuts in a row, mesh pool"
 }
 
 fn main() {
+    #[expect(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "a bench is a process of its own with one thread, and asks for the fast adapter"
+    )]
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
     let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
@@ -222,8 +227,8 @@ fn main() {
 
     let upload_start = Instant::now();
     for (coord, mesh) in coords.iter().zip(meshes.iter()) {
-        // One body, so one bucket per buffer pair. Increment 2 is what makes
-        // the body half of the key vary.
+        // One body, so one bucket per buffer pair. A second body is what
+        // makes the body half of the key vary.
         let key = SlotKey { body: THE_ONLY_BODY, coord: *coord };
         renderer.upload_brick(&device, &queue, key, mesh);
     }

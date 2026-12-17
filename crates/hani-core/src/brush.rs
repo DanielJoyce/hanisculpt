@@ -943,7 +943,7 @@ impl Brush {
 
     /// Paint the mask under one stamp, plus its mirrors when symmetry is on.
     ///
-    /// Mirroring is not in the plan's list for this increment and is here on
+    /// Mirroring was not in the mask's first plan and is here on
     /// purpose: the three mirror toggles stay lit in the tool strip while the
     /// mask tool is live, and the mirror planes stay drawn in the viewport, so a
     /// mask that ignored them would be the interface saying one thing and the
@@ -3834,7 +3834,7 @@ mod skipping_tests {
     /// Skipping leaves the same field and the same undo entry THROUGH A MASK
     /// too, and visits fewer bricks than the same stroke unmasked.
     ///
-    /// This is the answer to the question the increment asks, put as a test
+    /// This is the answer to the question the mask raised, put as a test
     /// rather than as an argument: does a mask leave the uniform-brick skip
     /// correct, merely conservative, or wrong?
     ///
