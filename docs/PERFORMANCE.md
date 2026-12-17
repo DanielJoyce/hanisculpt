@@ -3225,6 +3225,23 @@ s and 1667 s with them; `paint::` alone 67.69 s without, 68.61 s with.
 Their cost is under what this machine resolves at this load, nowhere near
 seconds, and they are kept as they are.
 
+## One table of sections (issue 436, 2026-12-17)
+
+The project file's sections became one table read and written by one
+loop each (`io/project/sections.rs`), and the reader takes one container
+and one field version. Measured with `what_a_save_and_an_open_cost`
+(`io/project.rs`, ignored; `cargo test --release -p hani-core --lib --
+--ignored --nocapture what_a_save_and_an_open_cost`), a document of
+9,295 bricks, 411 MB on disk, five rounds each, the median and the range:
+
+| | Save | Open | Load (1, 5, 15 min), before and after the run |
+|---|---|---|---|
+| Before (`origin/main`) | 299 ms (297 to 301) | 297 ms (296 to 300) | 2.38, 6.00, 6.77; 4.42, 6.08, 6.76 |
+| After | 297 ms (296 to 299) | 296 ms (295 to 297) | 6.45, 5.84, 6.84; 4.52, 8.71, 8.35 |
+
+The same within what this machine resolves at this load. Each section is
+still held whole in memory between its length and its decode, as it was.
+
 ## The renderer: looked at, and not built
 
 Nothing below was changed, because nothing below can be judged on a machine

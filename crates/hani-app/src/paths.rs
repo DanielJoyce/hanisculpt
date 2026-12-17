@@ -65,46 +65,6 @@ pub fn xdg_data_home() -> Option<PathBuf> {
     dir_spec::data_home()
 }
 
-/// What [`APPLICATION`] was before the name was HaniSculpt.
-const LEGACY_APPLICATION: &str = "brokkrsculpt";
-
-/// Move the settings, brushes and autosave a BrokkrSculpt build kept into
-/// HaniSculpt's folders, once: each old folder is renamed to the new name
-/// when the new one does not exist yet, and an autosave left under the old
-/// extension takes the new one. Called at startup before anything reads a
-/// setting. A failure is logged and leaves the old folder where it was.
-pub fn adopt_legacy_folders() {
-    for base in [dir_spec::config_home(), dir_spec::state_home(), dir_spec::data_home()]
-        .into_iter()
-        .flatten()
-    {
-        adopt_in(&base);
-    }
-    if let (Some(old), Some(new)) = (state_file("autosave.brokkr"), state_file("autosave.hani"))
-        && old.exists()
-        && !new.exists()
-        && let Err(why) = std::fs::rename(&old, &new)
-    {
-        log::warn!("could not rename {}: {why}", old.display());
-    }
-}
-
-/// The folder move under one base directory. Whether it moved one.
-fn adopt_in(base: &std::path::Path) -> bool {
-    let old = base.join(LEGACY_APPLICATION);
-    let new = base.join(APPLICATION);
-    if !old.is_dir() || new.exists() {
-        return false;
-    }
-    match std::fs::rename(&old, &new) {
-        Ok(()) => true,
-        Err(why) => {
-            log::warn!("could not move {} to {}: {why}", old.display(), new.display());
-            false
-        }
-    }
-}
-
 /// `base`, in the application's directory, and in `apart` inside that when
 /// it would otherwise be the settings' own directory.
 fn apart_from_config(base: Option<PathBuf>, apart: &str) -> Option<PathBuf> {
@@ -405,22 +365,5 @@ mod tests {
         if unset("XDG_STATE_HOME") {
             assert_eq!(user.state_file("x"), Some(home.join(".local/state/hanisculpt/x")));
         }
-    }
-
-    /// A BrokkrSculpt folder is taken over once, and a HaniSculpt folder
-    /// that already exists is never overwritten.
-    #[test]
-    fn the_old_folder_moves_once_and_never_over_a_new_one() {
-        let base = std::env::temp_dir().join(format!("hani-adopt-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(base.join(LEGACY_APPLICATION)).unwrap();
-        std::fs::write(base.join(LEGACY_APPLICATION).join("settings.conf"), "a = 1\n").unwrap();
-        assert!(adopt_in(&base));
-        assert!(base.join(APPLICATION).join("settings.conf").exists());
-        assert!(!base.join(LEGACY_APPLICATION).exists());
-        std::fs::create_dir_all(base.join(LEGACY_APPLICATION)).unwrap();
-        assert!(!adopt_in(&base), "a second old folder does not replace the new one");
-        assert!(base.join(APPLICATION).join("settings.conf").exists());
-        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the status line says when a `.hani` file is refused.
+//!
+//! The engine refuses a file with a [`ProjectError`] and has no words for
+//! it (`docs/guidelines/core.md`); these are the words, one arm a refusal,
+//! so a new refusal does not compile until it has some. Every door that
+//! opens or writes a project says them: Open, the recovery file, a model
+//! of the library and a shelf's thumbnail (issue 436).
+
+use hani_core::{ProjectError, Section};
+
+/// The words for a refused or failed project file, after "could not read
+/// <file>: " or "could not write <file>: ". A refusal both a read and a
+/// write can give says what a file may hold, not what this build reads.
+pub(crate) fn words(error: &ProjectError) -> String {
+    match error {
+        ProjectError::Io(error) => error.to_string(),
+        ProjectError::NotAHaniFile => "this is not a HaniSculpt file".into(),
+        ProjectError::OlderFile { .. } => {
+            "made by an older build; this build cannot open it".into()
+        }
+        ProjectError::NewerFile { .. } => "made by a newer build; this build cannot open it".into(),
+        ProjectError::FieldVersion { found, wanted } => {
+            format!("its field is written as version {found}, and this build reads {wanted}")
+        }
+        ProjectError::LatticeMismatch { field, found, expected } => format!(
+            "it was written with {field} of {found}, and this build uses {expected}; \
+             loading it would misread every value"
+        ),
+        ProjectError::TooLarge { bricks, limit } => {
+            format!("{bricks} bricks is past this build's limit of {limit}")
+        }
+        ProjectError::TooMuchData { bytes, limit } => {
+            format!("its bodies and masks come to {bytes} bytes, and a file holds at most {limit}")
+        }
+        ProjectError::NodeCount { found, limit } => {
+            format!("it claims {found} rows, and a document holds 1 to {limit}")
+        }
+        ProjectError::TooManyBodies { found, limit } => {
+            format!("it claims {found} bodies, and the limit is {limit}")
+        }
+        ProjectError::ReservedNodeId { found } => {
+            format!("it gives a body the reserved id {found}")
+        }
+        ProjectError::DuplicateNodeId { found } => {
+            format!("it gives two rows the same id, {found}")
+        }
+        ProjectError::ReservedFlags { found } => {
+            format!("it sets a reserved flag bit: {found:#018b}")
+        }
+        ProjectError::UnknownNodeKind(kind) => format!("unknown row kind {kind}"),
+        ProjectError::NoBodies => "it holds no bodies at all".into(),
+        ProjectError::UnknownBrickTag(tag) => format!("unknown brick kind {tag}"),
+        ProjectError::UnknownMaskTag(tag) => format!("unknown mask brick kind {tag}"),
+        ProjectError::ReservedMaskFlags { found } => {
+            format!("a mask sets a reserved flag bit: {found:#010b}")
+        }
+        ProjectError::NonFiniteValue => "it holds a distance that is not a finite number".into(),
+        ProjectError::OutsideTheBand { found } => {
+            format!("it holds a distance of {found}, outside the narrow band")
+        }
+        ProjectError::BrickOutOfRange { found, limit } => {
+            format!("it places a brick at {found:?}, and the lattice reaches {limit}")
+        }
+        ProjectError::UnknownSection { tag } => {
+            format!("it holds a section this build does not know, {}", tag_words(tag))
+        }
+        ProjectError::SectionTwice(section) => {
+            format!("it holds its {} twice", section_words(*section))
+        }
+        ProjectError::SectionOutOfOrder(section) => {
+            format!("its {} is out of place", section_words(*section))
+        }
+        ProjectError::SectionTooLong { section, length, cap } => format!(
+            "its {} is {length} bytes, and a file holds at most {cap}",
+            section_words(*section)
+        ),
+        ProjectError::UnreadableSection(section) => {
+            format!("its {} cannot be read", section_words(*section))
+        }
+        ProjectError::Truncated => "the file ends part way through".into(),
+    }
+}
+
+/// A section by what it holds.
+fn section_words(section: Section) -> &'static str {
+    match section {
+        Section::Paint => "paint",
+        Section::Layers => "paint layers",
+        Section::References => "reference pictures",
+        Section::Combine => "folders' combining",
+        Section::Symmetry => "symmetry",
+    }
+}
+
+/// A tag read from a file: its letters where they are printable, and an
+/// escape where not, so that the status line never carries a control byte.
+fn tag_words(tag: &[u8; 8]) -> String {
+    tag.iter().flat_map(|byte| std::ascii::escape_default(*byte)).map(char::from).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The sentence the maintainer's ticket asks for, word for word.
+    #[test]
+    fn an_older_file_says_it_was_made_by_an_older_build() {
+        assert_eq!(
+            words(&ProjectError::OlderFile { found: 4, wanted: 5 }),
+            "made by an older build; this build cannot open it"
+        );
+    }
+
+    /// A tag is the file's, and may be any eight bytes.
+    #[test]
+    fn an_unknown_tag_is_named_without_its_control_bytes() {
+        let said = words(&ProjectError::UnknownSection { tag: *b"HANI\x00\n\x1bX" });
+        assert!(said.ends_with(r"HANI\x00\n\x1bX"), "{said}");
+        assert!(!said.chars().any(char::is_control), "{said:?}");
+    }
+
+    /// These two are a save's refusals as well as an open's, so their words
+    /// must be true after "could not write".
+    #[test]
+    fn a_refusal_a_save_can_give_does_not_speak_of_reading() {
+        for said in [
+            words(&ProjectError::SectionTooLong { section: Section::Paint, length: 9, cap: 8 }),
+            words(&ProjectError::TooMuchData { bytes: 9, limit: 8 }),
+        ] {
+            assert!(said.ends_with("a file holds at most 8"), "{said}");
+        }
+    }
+}

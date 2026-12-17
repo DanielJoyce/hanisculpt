@@ -191,7 +191,12 @@ pub(super) fn exemplar_of_body(volume: &Volume) -> Result<Vec<u8>, String> {
     let doc = hani_core::Document::from_volume(volume.shape_only());
     let mut bytes = Vec::new();
     hani_core::project::write(&mut bytes, &doc, &hani_core::project::ProjectState::default())
-        .map_err(|why| format!("the body could not be written as a model: {why}"))?;
+        .map_err(|why| {
+            format!(
+                "the body could not be written as a model: {}",
+                super::refused_project::words(&why)
+            )
+        })?;
     Ok(bytes)
 }
 
@@ -440,8 +445,8 @@ pub(super) fn ready(name: MapName, fineness: Fineness) -> Result<Arc<Ready>, Str
 /// Make an exemplar the field that is set down.
 fn make(bytes: &[u8], extension: &str, fineness: Fineness) -> Result<Ready, String> {
     if extension == HANI {
-        let (mut doc, _) =
-            hani_core::project::read(&mut &bytes[..]).map_err(|why| why.to_string())?;
+        let (mut doc, _) = hani_core::project::read(&mut &bytes[..])
+            .map_err(|why| super::refused_project::words(&why))?;
         let bodies = doc.body_count();
         if bodies != 1 {
             return Err(format!("it holds {bodies} bodies, and a model is one"));
