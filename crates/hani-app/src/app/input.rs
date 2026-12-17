@@ -338,8 +338,8 @@ impl Hani {
     /// split this function in two.** That was written against a split preview
     /// whose gesture was dragging a plane across the model. The split that
     /// landed is split by loose parts, and its card is a question with two
-    /// buttons and no gesture at all -- so it belongs in both guards, as the
-    /// plan for increment 16 asks, and the function stays one list.
+    /// buttons and no gesture at all, so it belongs in both guards and the
+    /// function stays one list.
     ///
     /// The warning still stands for whatever modeless overlay does eventually
     /// take the pointer: **split this function in two at that point rather than
@@ -369,7 +369,7 @@ impl Hani {
     /// What a key press means, now that nothing in the widget tree wanted it.
     ///
     /// The decode itself is `viewport::shortcut`, which is a pure function of
-    /// the key and its modifiers so that it can be tested without a window —
+    /// the key and its modifiers so that it can be tested without a window,
     /// this is the half that needs the application, and it exists so that
     /// there is exactly one place where a key turns into a change.
     pub(super) fn on_key(

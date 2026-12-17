@@ -108,8 +108,8 @@
 //! The way out is to MOVE bricks instead of copying them: 99.3% of bricks
 //! belong to exactly one output, which would take the peak to about 1.01x. It
 //! is deferred, and the trigger is certain to fire -- the first person who
-//! splits a scan at a resin voxel size. That is an unfinished increment
-//! honestly labelled and not a real deferral.
+//! splits a scan at a resin voxel size. That is unfinished work honestly
+//! labelled and not a real deferral.
 
 use std::time::Duration;
 use web_time::Instant;
@@ -443,7 +443,7 @@ pub struct SplitOutcome {
     /// # The order is the opposite of the one the plan asked for, and it has to
     /// be
     ///
-    /// The plan for this increment says `[NodeRemoved{source}, NodeAdded x M]`.
+    /// The first plan for it was `[NodeRemoved{source}, NodeAdded x M]`.
     /// That cannot be built and cannot be undone. It cannot be built because
     /// [`Document::remove`] refuses to take the last body and the body being
     /// split is usually the only one there is; and it cannot be undone because
@@ -803,12 +803,12 @@ impl Document {
     /// mask divide this body": an empty mask and a Mask All are both one bool
     /// away from being obvious, so neither has to reach the walk.
     ///
-    /// # Memory, and where this parts company with the plan's 2.5 R
+    /// # Memory, and why it is not 2.5 R
     ///
-    /// The plan predicts `2 x (R + 0.25 R)` on the reading that both copies
-    /// carry a mask. They do not -- both halves arrive unmasked, which the same
-    /// paragraph also says -- so the number that binds is a different one: the
-    /// two halves together hold each brick once, PLUS a second copy of every
+    /// The first estimate was `2 x (R + 0.25 R)`, on the reading that both
+    /// copies carry a mask. They do not (both halves arrive unmasked), so the
+    /// number that binds is a different one: the two halves together hold
+    /// each brick once, PLUS a second copy of every
     /// brick the boundary passes through, and a generated mask's boundary
     /// passes through essentially every band brick. So the allowance here is
     /// **twice the FIELD**, on top of a source that is still resident with its

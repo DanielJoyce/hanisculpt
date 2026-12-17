@@ -256,8 +256,7 @@ const SMOOTHING_PASSES: usize = 2;
 /// measures a distance to the nearest of a cloud of surface points, each a
 /// fraction of a voxel out, so what it builds is bumpy at the voxel's own
 /// scale where the stored field is smooth. Measured with
-/// `what_the_faces_of_a_plate_measure`: see the commit and
-/// `docs/STUDIO-PLAN.md`.
+/// `what_the_faces_of_a_plate_measure`: see the commit that brought it.
 fn smooth_off_the_front(plate: &mut Volume, exact: &FxHashMap<BrickCoord, Vec<bool>>) {
     for _ in 0..SMOOTHING_PASSES {
         let coords: Vec<BrickCoord> = exact.keys().copied().collect();

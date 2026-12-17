@@ -3,10 +3,9 @@
 """Drive the running HaniSculpt window with a virtual input device.
 
 There is no ydotool, wtype or dotool on this machine and XTEST silently does
-nothing under KWin Wayland, which is why `scripts/shot.sh` says there is no
-input injection here. That was true of the routes tried; it is not true of
-`/dev/uinput`, which is writable by the `input` group and creates a device the
-kernel and the compositor cannot tell from real hardware.
+nothing under KWin Wayland. `/dev/uinput` does work: it is writable by the
+`input` group and creates a device the kernel and the compositor cannot tell
+from real hardware.
 
 # Two things that are not obvious and cost a session each
 

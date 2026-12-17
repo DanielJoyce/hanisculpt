@@ -761,13 +761,12 @@ impl Volume {
 
     /// This body's mask.
     ///
-    /// **`pub` rather than `pub(crate)`, which increment 18 wrote and this
-    /// increment had to widen.** The plan requires a masked row in
-    /// `benches/budget.rs`, or the budget gate only ever measures unmasked
+    /// **`pub` rather than `pub(crate)`, as it was first written.** A masked row
+    /// in `benches/budget.rs` is needed, or the budget gate only ever measures unmasked
     /// strokes and stays green through a regression to a map lookup per voxel;
     /// a bench links this crate as an ordinary dependency, so it cannot reach a
     /// `pub(crate)` item and there is no other route to a mask on a `Volume`.
-    /// Increment 21 needs one from `hani-app` for the same reason.
+    /// `hani-app` needs one for the same reason.
     ///
     /// The half of the original claim that was load-bearing survives: a mask is
     /// only reachable THROUGH the volume that owns it, so no expression can
@@ -3053,7 +3052,7 @@ impl Volume {
         let polarity = polarity.map(|was| {
             let now = self.mask.inverted();
             self.mask.set_inverted(was);
-            // **Nothing is marked dirty, deliberately.** Increment 21 wrote a
+            // **Nothing is marked dirty, deliberately.** It once had a
             // `mark_everything_dirty` here on the reading that polarity is
             // resolved at read, so every brick reads differently. It is
             // resolved at read by the SHADER: the vertex attribute carries the
@@ -4420,7 +4419,7 @@ mod tests {
     /// the viewport is empty for the rest of the session.
     ///
     /// The dirty set covers each stored brick's neighbours as well, because a
-    /// brick with no voxels of its own still owns the quads on its low faces —
+    /// brick with no voxels of its own still owns the quads on its low faces,
     /// so the count is at least the brick count and not equal to it.
     #[test]
     fn a_copy_arrives_with_every_brick_dirty() {

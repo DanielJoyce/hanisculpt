@@ -1438,7 +1438,7 @@ impl Hani {
     ///
     /// **The mesh-pool warning is deliberately outside the collapse and shows
     /// in both states.** It does not report a statistic, it reports that part
-    /// of the model is not on the screen — and this project has already shipped
+    /// of the model is not on the screen, and this project has already shipped
     /// that failure twice as something the user had to go looking for. It is
     /// also not a flicker: `overflowed` clears only when the pool actually gets
     /// space back -- a whole-model rebuild, or a body being deleted -- so once
@@ -1590,7 +1590,7 @@ impl Hani {
     /// (`iced_widget-0.14.2/src/stack.rs:266-273`), and both of those return
     /// `Interaction::None`. So without this wrapper a press on the card's
     /// padding falls straight through to the shader and starts a stroke on the
-    /// model behind it — this project's own recorded gotcha, walked back into.
+    /// model behind it: this project's own recorded gotcha, walked back into.
     /// `opaque` captures presses only, only inside its bounds, which is legal
     /// under the rule the viewport is written to; see [`modal_layer`].
     ///
@@ -2437,7 +2437,7 @@ impl Hani {
     /// is open.
     ///
     /// The body is a closure rather than an `Element` so a closed section
-    /// costs nothing to lay out — `view` runs every frame.
+    /// costs nothing to lay out: `view` runs every frame.
     ///
     /// The solo badge rides here rather than inside `bodies_panel` for one
     /// reason: it has to survive the section being collapsed. Soloing a body,
@@ -2587,7 +2587,7 @@ impl Hani {
     /// small allocation for the whole list beats one per row, and this function
     /// is already building an `Element` per visible row.
     pub(super) fn bodies_panel(&self) -> Element<'_, Message> {
-        /// Six rows with pictures, eight without — the same 190-odd pixels
+        /// Six rows with pictures, eight without: the same 190-odd pixels
         /// either way, so turning the pictures off buys rows rather than space.
         const VISIBLE_ROWS: f32 = 6.0;
         const VISIBLE_ROWS_BARE: f32 = 8.0;
@@ -2834,8 +2834,8 @@ impl Hani {
     ///
     /// The last two fall out of the first two rather than being written: the
     /// glyph reads this row's OWN eye and the colour reads the RESOLVED answer,
-    /// so a row whose own eye is on inside a hidden folder — or outside the solo
-    /// scope — shows a bright-shaped eye in a muted colour. That is Photoshop's
+    /// so a row whose own eye is on inside a hidden folder, or outside the solo
+    /// scope, shows a bright-shaped eye in a muted colour. That is Photoshop's
     /// grey eye, and it is what says "your bit is still on; something above you
     /// is not". The fourth adds the recessed background, because it is the one
     /// state where the eye is also REFUSED, and a control that will not do what
@@ -3057,8 +3057,7 @@ impl Hani {
         //
         // *Deliberate shortcut:* this makes a double click on the THUMBNAIL
         // rename too, where Photoshop opens layer styles. Revisit when the
-        // thumbnail gains an action of its own -- increment 15 draws it, and
-        // does not give it one.
+        // thumbnail gains an action of its own; drawing it gave it none.
         .on_double_click(Message::BodyRenameBegan(node.id));
 
         if !facts.dragging {
@@ -3793,7 +3792,7 @@ fn shorten(text: &str) -> String {
 /// comment saying the scrim "swallows presses". It did not. `theme::scrim` is
 /// a `container` *style*, and `container::update`
 /// (`iced_widget-0.14.2/src/container.rs:298`) forwards the event to its child
-/// and returns — it never calls `shell.capture_event`, so a press over the
+/// and returns: it never calls `shell.capture_event`, so a press over the
 /// dimmed area travelled straight on to the shader widget underneath and
 /// sculpted the model the card was asking about. `iced::widget::opaque` is the
 /// piece that was missing: it captures mouse presses inside its bounds
@@ -3803,7 +3802,7 @@ fn shorten(text: &str) -> String {
 ///
 /// This is a legal capture under the rule the viewport is written to: **only
 /// bounds-checked events may capture**. `opaque` captures presses only, only
-/// when the cursor is over it — never a move and never a release, so a drag
+/// when the cursor is over it, never a move and never a release, so a drag
 /// that started before the card appeared still ends properly.
 ///
 /// The window's resize strips are stacked *above* the card in `view`, so they
@@ -3831,7 +3830,7 @@ mod tests {
     /// `row`'s own spacing, and the line gets it from a single space. When they
     /// disagree the failure is 6 px of ambiguity in the only signal that
     /// distinguishes "stay in the folder" from "come out" -- exactly the
-    /// complaint section 3 of the plan is written against, and small enough to
+    /// ambiguity a folder's drop line is there to remove, and small enough to
     /// survive a visual pass.
     ///
     /// The expectation is spelled out from `body_row`'s children rather than

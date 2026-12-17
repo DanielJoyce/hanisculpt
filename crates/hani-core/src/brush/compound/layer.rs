@@ -2,7 +2,7 @@
 
 //! A stroke that lays one layer: a brush with build-up off.
 //!
-//! `docs/STUDIO-PLAN.md` section 16.3. A brush builds up: every stamp works
+//! A brush builds up: every stamp works
 //! on what the last one left, so a stroke that dwells, or crosses itself,
 //! is taller there. That is what clay does and it is the default. With
 //! build-up off a stroke lays **one layer**, as tall where it crossed
@@ -48,7 +48,7 @@
 //!
 //! # A line is one footprint, swept
 //!
-//! As the paint brush found (section 15.4 of the plan): keep the most any
+//! As the paint brush found: keep the most any
 //! stamp gives each voxel, and the middle of a line gets all of a stamp
 //! where a stamp landed and a little less half way to the next, which is
 //! ribs along the stroke. Seen on a screen here too. So the stamps of a

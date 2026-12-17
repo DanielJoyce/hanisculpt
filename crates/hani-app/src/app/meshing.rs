@@ -247,7 +247,7 @@ impl Hani {
 
 /// What the four whole-document swap sites owe the renderer.
 ///
-/// Increment 6 deleted eleven lines of stale-coordinate marking from
+/// Eleven lines of stale-coordinate marking were deleted from
 /// `reset_sculpt`, `open_project`, `adopt_import` and `orient` -- loops that
 /// collected the outgoing model's brick coordinates and marked them dirty in
 /// the incoming volume so they would mesh to nothing and release their pool

@@ -451,8 +451,8 @@ fn passes_to_half(voxel: f32, across: f32, brush: &Brush) -> Option<usize> {
 
 /// The default Smooth brush, 3 mm, at the strengths a user sets, on the two
 /// bumps the round-three brief names: passes to half, and the reach in
-/// voxels. Main's column in `docs/STUDIO-PLAN.md` was made with the wider
-/// smoothing turned off by hand, which leaves main's brush to the bit.
+/// voxels. Main's column in `docs/PERFORMANCE.md` ("Smooth that reaches")
+/// was made with the wider smoothing turned off by hand, which leaves main's brush to the bit.
 fn defaults() {
     println!(
         "| voxel mm | bump voxels | brush radius voxels | strength | reach voxels | passes to half |"

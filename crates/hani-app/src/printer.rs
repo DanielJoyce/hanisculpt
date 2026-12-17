@@ -26,13 +26,13 @@
 //! - `GET /printer/objects/query?print_task_config` carries what filament is
 //!   loaded, as **parallel arrays** — see [`filaments`].
 //!
-//! # Why this is its own HTTP call and not the report sender's
+//! # Why this is its own HTTP call
 //!
-//! A printer is plain HTTP on a local network; TinkerAtlas is HTTPS and could
-//! one day carry a credential. Sharing a request builder between them is how a
-//! token ends up going out in clear text to a machine on the LAN, so they are
-//! separate modules with separate constructors, and this one refuses anything
-//! that is not `http://` at a validated bare host.
+//! A printer is plain HTTP on a local network; the updater's fetches are
+//! HTTPS. Sharing a request builder between them is how something meant for
+//! the one ends up going out in clear text to a machine on the LAN, so they
+//! are separate modules with separate constructors, and this one refuses
+//! anything that is not `http://` at a validated bare host.
 
 /// Moonraker's default port, and the U1's.
 pub(crate) const MOONRAKER_PORT: u16 = 7125;

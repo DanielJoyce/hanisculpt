@@ -2,7 +2,7 @@
 
 //! Merging one body down into the body below it.
 //!
-//! This is the increment that shows what the one-lattice decision bought. Two
+//! This is what the one-lattice decision bought. Two
 //! bodies of a document share a voxel size and a lattice origin, so brick `c`
 //! of one covers **exactly** the same world box as brick `c` of the other. The
 //! union of two signed distance fields is their pointwise `min`, so a merge is
@@ -179,7 +179,7 @@ impl Volume {
     /// it is **silent total data loss**: [`Volume::record_for_undo`] returns
     /// `false` and does nothing at all when no recorder is open, so the source
     /// body is consumed, the target is rewritten, and the entry that is pushed
-    /// restores neither. That is the press-ordering bug increment 8 fixed for
+    /// restores neither. That is the press-ordering bug once fixed for
     /// one brush stamp, one whole body wide.
     ///
     /// # The assert on the lattice is a real one
@@ -516,7 +516,7 @@ mod tests {
     /// **Run on an OVERLAPPING pair as well as a separate one, and that is the
     /// half that earns the test.** Separate balls take [`Fold::Adopts`] at every
     /// brick -- a whole-brick clone -- so on that fixture alone the entire
-    /// arithmetic this increment exists for never executes: replace the body of
+    /// arithmetic the merge exists for never executes: replace the body of
     /// [`lower_in_place`] with a panic and the separate half still passes. An
     /// off-by-one in its `zip`, a transposed index or a `min` taken against the
     /// wrong operand is only observable where both bodies carry detail in the

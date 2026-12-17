@@ -385,8 +385,8 @@ pub struct PoolStats {
 /// **They differ in exactly one word -- [`crate::Uniforms::mask_inverted`] --
 /// and in nothing else.** The mask is per BODY and a uniform is per draw, so a
 /// document where one body has been inverted and another has not cannot be
-/// drawn correctly from a single group. Increment 24 shipped Invert and Mask
-/// All and made that reachable; before this, every body was drawn through the
+/// drawn correctly from a single group. Invert and Mask All made that
+/// reachable; before this, every body was drawn through the
 /// ACTIVE body's polarity, which drew an unmasked body fully tinted and, in the
 /// direction that matters, drew a fully PROTECTED body with no tint at all.
 ///
@@ -425,7 +425,7 @@ pub struct MeshPool {
     /// The cost of the change is one extra pair of buffer binds per body per
     /// pair, since a pair holding two bodies is now bound twice. That is two
     /// commands against a whole extra walk of the slot map, and with one body
-    /// -- which is every model until increment 2 -- it is exactly what it was.
+    /// it is exactly what it was.
     ///
     /// The body half of the key is also what makes [`MeshPool::draw_body`] a
     /// lookup rather than a rescan of every slot in the pool.
@@ -450,9 +450,9 @@ pub struct MeshPool {
     /// own is left naming the wrong bit -- and the pool cannot repair it,
     /// because a body that had no bricks in the pool leaves no record of the
     /// position it used to occupy, and the shift is invisible from here. A
-    /// pool keyed on [`NodeId`] (which is what the buckets already are, since
-    /// increment 1) needs no position at all: an id is stable for the life of
-    /// the body, so nothing here can drift out of step with the document.
+    /// pool keyed on [`NodeId`] (which is what the buckets already are) needs
+    /// no position at all: an id is stable for the life of the body, so
+    /// nothing here can drift out of step with the document.
     ///
     /// Held as the HIDDEN set rather than the shown one because it is almost
     /// always empty, and an empty `Vec` makes the per-bucket test free.
@@ -461,7 +461,7 @@ pub struct MeshPool {
     /// replaced wholesale by [`MeshPool::set_opposite_polarity`].
     ///
     /// **A mask is per body and a uniform is per draw, and this is how the two
-    /// are reconciled.** Increment 24 shipped Invert and Mask All, which made a
+    /// are reconciled.** Invert and Mask All made a
     /// document whose bodies disagree about polarity reachable; the application
     /// publishes the ACTIVE body's polarity in the uniform, so without this
     /// every other body was drawn through it -- a Mask All on the head drew an
@@ -1087,8 +1087,7 @@ impl MeshPool {
     /// between two sculpt frames would overwrite them with numbers about a
     /// picture nobody is looking at.
     ///
-    /// No caller yet: increment 15 is the thumbnail pass. What exists today is
-    /// the pool half of it, which is the half that had to land with the
+    /// The thumbnail pass calls it. The pool half of it had to land with the
     /// bucketing rather than after it.
     ///
     /// It also ignores [`MeshPool::set_hidden`], deliberately: the panel draws

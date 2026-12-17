@@ -34,7 +34,7 @@ impl Hani {
     /// Which rail button is lit.
     pub(super) fn rail_lit(&self) -> Rail {
         // Measuring takes the left click from every tool, so it is lit over
-        // them; and something to add in hand is Kitbash's Place.
+        // them; and something to add in hand is Transform's Place.
         if self.measure.armed {
             return Rail::Measure;
         }

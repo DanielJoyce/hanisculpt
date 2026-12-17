@@ -3,8 +3,6 @@
 //! A stroke of paint: one colour, laid over the surface once, however many
 //! stamps the stroke is made of.
 //!
-//! `docs/STUDIO-PLAN.md` section 15 is the design. This is the brush of it.
-//!
 //! # A stroke is a layer
 //!
 //! A brush that blended its colour into the surface at every stamp would

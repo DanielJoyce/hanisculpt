@@ -463,7 +463,7 @@ fn an_explicit_save_throws_the_crash_net_away() {
 }
 
 /// **A failed save must leave the file it was replacing exactly as it
-/// was.** Until this increment the save opened the user's real file with
+/// was.** Once the save opened the user's real file with
 /// `File::create`, which truncates it to zero before a byte of the new
 /// document is written -- so a failure part way through left the work in
 /// neither place.

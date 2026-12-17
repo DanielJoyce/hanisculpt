@@ -22,7 +22,8 @@ Read from the code on 2026-12-14, at `050c23e`. None of it has been
 reproduced in a test yet: stage K2 begins with the tests that fail this way.
 
 The cut has one gesture, a left drag, and guesses from the path what was
-meant (`cut::read_stroke`, `crates/hani-app/src/cut.rs`): a **line** when the
+meant (`cut::read_stroke`, then in `crates/hani-app/src/cut.rs`, both gone
+since K2): a **line** when the
 path stays within 10 px or 6 in a hundred of its chord, or turns anywhere
 through more than 60 degrees; a **lasso** when its ends come within 28 px; a
 **curve** otherwise. The three are not cut alike:
@@ -79,19 +80,44 @@ That module is the *sketch*: a line, a polyline, a curve or a freehand line,
 open or closed, drawn on the glass of the viewport, shown as it will be used,
 and, when the tool asks for it, left up to be edited before it is applied.
 
-This takes back two decisions of [`CUT-TOOL-PLAN.md`](CUT-TOOL-PLAN.md):
+This takes back two decisions of the cut tool's first plan (2026-08, retired
+with this document's stage K2; it is in git):
 
-- its section 4.1, "one drag and no shape picker, the shape is inferred". The
-  inference is what was reported. The strip of shapes it put off for want of
-  room goes on the bar over the viewport, which has had the room since the
-  tool strip became the rail;
-- its section 6, which left a cut that is not convex for later. A sketch is
-  cut as drawn (section 5 below).
+- "one drag and no shape picker, the shape is inferred". The inference is
+  what was reported. The strip of shapes it put off for want of room goes on
+  the bar over the viewport, which has had the room since the tool strip
+  became the rail;
+- leaving a cut that is not convex for later. A sketch is cut as drawn
+  (section 5 below).
 
-What it keeps from that plan: the straight line's plane through the eye, bit
-for bit; a closed shape cut the same width front and back; the depth cap, for
-a closed shape; Ctrl for a mask; one undo entry; the mirror; one shot per
-arming.
+### 3.1 What the cut keeps from its first plan
+
+These stand, and `app/cutting.rs` is where each is done:
+
+- **The straight line's plane through the eye**, bit for bit.
+- **The cut-off piece is destroyed**, driven to outside by `max(field,
+  cutter)`, so the cut face closes as arithmetic. Keeping both is the Ctrl
+  route.
+- **Ctrl turns the cut into a selection**: the same region written as a
+  feathered mask in place of a removal, which *Split off* on the mask's card
+  can lift off as a body of its own.
+- **The mirror**: with a plane of symmetry on, the twin is cut in the same
+  gesture, depth cap included.
+- **One undo entry** for the whole gesture across every body it crosses; a
+  cut that changes nothing records none. It acts on what is drawn (solo
+  narrows it; a hidden body comes back bit for bit), and a mask is honoured
+  in every shape.
+- **The depth cap** for a closed shape with Through off, measured by rays
+  (5.3), and said when it cannot help: *nothing behind it to spare, the cut
+  went through*.
+- **Loose pieces are counted** after a cut (`Document::split_plan`, within a
+  ceiling of bricks set from its measured cost) and appended to the status
+  line: *, 2 loose pieces*.
+- **What the status line says, in this order**: the mask that blocked the
+  cut and the body it is on; *the cut crossed 3 bodies and found nothing to
+  remove*; *the cut missed the model*; and on success *cut 812 bricks*, with
+  the bodies, the mirror and the depth after it.
+- One shot per arming.
 
 The name: `paths` is taken by the files on disk (`hani-app/src/paths.rs`) and
 `pen` by the tablet. A sketch is what a modeller calls a profile drawn to be
@@ -187,7 +213,7 @@ bias (`docs/WEB.md`).
 - `hani-core/src/outline.rs`: geometry in two dimensions with no screen in
   it. Distance to a segment, the even-odd test and the signed distance to a
   closed polyline (lifted from `revolve.rs`, which then uses it), thinning,
-  Douglas-Peucker (from `cut.rs`), the flattening of a run of knots.
+  Douglas-Peucker (from the old `cut.rs`), the flattening of a run of knots.
 - `hani-app/src/sketch.rs`: the sketch and its gestures as a state machine
   over press, move, release, keys and the clock for a double click. Pure: no
   camera, no document, no iced. This is where the property tests are.
