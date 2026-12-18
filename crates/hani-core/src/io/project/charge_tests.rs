@@ -121,19 +121,37 @@ fn assert_refused_at(read: (Result<(Document, ProjectState)>, u64), section: Sec
 fn a_file_whose_paint_would_pass_the_ceiling_is_refused_by_its_paint() {
     let doc = small_doc();
     let limit = bodies_of(&doc) + 50 * BrickOf::Paint.bytes(true);
-    let bytes = with(written(&doc, &ProjectState::default()), Section::Paint, &paint_section(&[2000], RUNS));
+    let bytes = with(
+        written(&doc, &ProjectState::default()),
+        Section::Paint,
+        &paint_section(&[2000], RUNS),
+    );
     assert_refused_at(read_under(&bytes, limit), Section::Paint, limit);
 }
 
 /// The same through a stack: each layer's paint is charged as the paint is.
+/// One plain layer, which is put together into nothing, so that its paint
+/// is all there is to refuse.
 #[test]
 fn a_file_whose_layers_would_pass_the_ceiling_is_refused_by_its_layers() {
     let doc = small_doc();
     let limit = bodies_of(&doc) + 50 * BrickOf::Paint.bytes(true);
-    let paint = paint_section(&[2000, 0], RUNS);
+    let paint = paint_section(&[2000], RUNS);
     let bytes =
-        with(written(&doc, &ProjectState::default()), Section::Layers, &layers_section(2, &paint));
+        with(written(&doc, &ProjectState::default()), Section::Layers, &layers_section(1, &paint));
     assert_refused_at(read_under(&bytes, limit), Section::Layers, limit);
+}
+
+/// A count no ceiling could hold is refused by the ceiling as soon as it is
+/// read, before a brick is: eight bytes that claim four thousand million
+/// bricks are too much paint, not a section cut short.
+#[test]
+fn a_paint_count_past_the_ceiling_is_refused_before_a_brick_is_read() {
+    let doc = small_doc();
+    let limit = bodies_of(&doc) + 50 * BrickOf::Paint.bytes(true);
+    let claim = [1u32.to_le_bytes(), u32::MAX.to_le_bytes()].concat();
+    let bytes = with(written(&doc, &ProjectState::default()), Section::Paint, &claim);
+    assert_refused_at(read_under(&bytes, limit), Section::Paint, limit);
 }
 
 /// The charge is what each brick costs, to the byte: 64 bricks of runs
@@ -143,7 +161,8 @@ fn a_file_whose_layers_would_pass_the_ceiling_is_refused_by_its_layers() {
 fn paint_is_charged_what_it_costs_to_the_byte() {
     let doc = small_doc();
     let exact = bodies_of(&doc) + 64 * BrickOf::Paint.bytes(true);
-    let bytes = with(written(&doc, &ProjectState::default()), Section::Paint, &paint_section(&[64], RUNS));
+    let bytes =
+        with(written(&doc, &ProjectState::default()), Section::Paint, &paint_section(&[64], RUNS));
     let (read, charged) = read_under(&bytes, exact);
     let (opened, _) = read.expect("paint at exactly the ceiling opens");
     assert_eq!(charged, exact);
@@ -245,7 +264,8 @@ fn the_writer_charges_what_the_reader_does_and_refuses_where_it_would() {
         })
         .sum();
     let paint = stats[0].paint_dense_bricks as u64 * BrickOf::Paint.bytes(true)
-        + (stats[0].paint_bricks - stats[0].paint_dense_bricks) as u64 * BrickOf::Paint.bytes(false);
+        + (stats[0].paint_bricks - stats[0].paint_dense_bricks) as u64
+            * BrickOf::Paint.bytes(false);
     assert!(paint > 0, "the fixture's first body took no paint");
     for (limit, at) in [
         (bodies - 1, Charged::Bodies),
@@ -256,7 +276,9 @@ fn the_writer_charges_what_the_reader_does_and_refuses_where_it_would() {
             Err(ProjectError::TooMuchData { at: found, limit: said, .. }) => {
                 assert_eq!((found, said), (at, limit));
             }
-            other => panic!("the writer under {limit}: expected a refusal at {at:?}, got {other:?}"),
+            other => {
+                panic!("the writer under {limit}: expected a refusal at {at:?}, got {other:?}")
+            }
         }
         match read_under(&bytes, limit).0 {
             Err(ProjectError::TooMuchData { at: found, .. }) => assert_eq!(found, at),
@@ -273,7 +295,11 @@ fn a_painted_and_stacked_document_still_opens_and_round_trips() {
     let doc = painted_and_stacked();
     let bytes = written(&doc, &ProjectState::default());
     let (opened, _) = super::read(&mut bytes.as_slice()).expect("it opens");
-    assert_eq!(written(&opened, &ProjectState::default()), bytes, "it did not come back as written");
+    assert_eq!(
+        written(&opened, &ProjectState::default()),
+        bytes,
+        "it did not come back as written"
+    );
 }
 
 /// A file with every section, damaged seven ways eight hundred times each,
@@ -352,7 +378,10 @@ fn no_damaged_file_is_held_past_what_it_was_charged() {
                 }
             }
             let (read, charged) = read_under(&bytes, limit);
-            assert!(charged <= limit, "strategy {strategy} run {run}: charged {charged} past {limit}");
+            assert!(
+                charged <= limit,
+                "strategy {strategy} run {run}: charged {charged} past {limit}"
+            );
             match read {
                 Ok((loaded, _)) => {
                     opened += 1;
@@ -381,12 +410,22 @@ fn no_damaged_file_is_held_past_what_it_was_charged() {
 /// whole brick, or varied), the first layer at the bottom.
 #[derive(Debug, Clone)]
 struct Drawn {
-    layers: Vec<(usize, bool, Vec<([i32; 3], u8)>)>,
+    layers: Vec<DrawnLayer>,
+}
+
+/// One layer as drawn: an index into [`Blend::ALL`], whether it is a metal,
+/// and its bricks, each a coordinate and a kind.
+#[derive(Debug, Clone)]
+struct DrawnLayer {
+    blend: usize,
+    metal: bool,
+    bricks: Vec<([i32; 3], u8)>,
 }
 
 fn drawn() -> impl Strategy<Value = Drawn> {
     let brick = (prop::array::uniform3(0..4_i32), 0..3_u8);
-    let layer = (0..Blend::ALL.len(), any::<bool>(), prop::collection::vec(brick, 0..6));
+    let layer = (0..Blend::ALL.len(), any::<bool>(), prop::collection::vec(brick, 0..6))
+        .prop_map(|(blend, metal, bricks)| DrawnLayer { blend, metal, bricks });
     prop::collection::vec(layer, 1..4).prop_map(|layers| Drawn { layers })
 }
 
@@ -401,14 +440,18 @@ fn build(bodies: &[Drawn]) -> Document {
             doc.add_body(format!("Body {index}"), volume)
         };
         let volume = doc.volume_mut(id).expect("the body");
-        for (at, &(blend, metal, ref bricks)) in body.layers.iter().enumerate() {
+        for (at, &DrawnLayer { blend, metal, ref bricks }) in body.layers.iter().enumerate() {
             if at > 0 {
                 volume.add_layer(format!("Layer {at}"), Blend::Normal).expect("room");
             }
             // The first layer of a body is left as it was made, plain, unless
             // it is drawn otherwise: a body with no stack at all is drawn too.
             if at > 0 || blend > 0 || metal {
-                let meta = LayerMeta { blend: Blend::ALL[blend], metal, ..volume.layers().metas()[at].clone() };
+                let meta = LayerMeta {
+                    blend: Blend::ALL[blend],
+                    metal,
+                    ..volume.layers().metas()[at].clone()
+                };
                 volume.set_layer_meta(at, meta);
             }
             volume.begin_stroke();
@@ -457,43 +500,4 @@ proptest! {
         };
         prop_assert_eq!(writer, reader);
     }
-}
-
-// PROBE: NOT TO BE COMMITTED.
-fn probe_hwm() -> u64 {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap();
-    let line = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap();
-    line.split_whitespace().nth(1).unwrap().parse().unwrap()
-}
-
-#[test]
-#[ignore]
-fn probe_peak() {
-    let doc = small_doc();
-    let base = bodies_of(&doc);
-    let shape = std::env::var("PROBE_SHAPE").unwrap_or_default();
-    let file = written(&doc, &ProjectState::default());
-    let bytes = match shape.as_str() {
-        "layers" => with(file, Section::Layers, &layers_section(2, &paint_section(&[1000, 1000], RUNS))),
-        "composite" => with(file, Section::Layers, &layers_section(2, &paint_section(&[2000, 0], UNIFORM))),
-        _ => with(file, Section::Paint, &paint_section(&[2000], RUNS)),
-    };
-    let limit = match std::env::var("PROBE_ROOM") {
-        Ok(room) => base + room.parse::<u64>().unwrap() * BrickOf::Paint.bytes(true),
-        Err(_) => MAX_DOCUMENT_BYTES,
-    };
-    std::fs::write("/proc/self/clear_refs", "5").unwrap();
-    let before = probe_hwm();
-    let (read, charged) = read_under(&bytes, limit);
-    let after = probe_hwm();
-    let outcome = match &read {
-        Ok(_) => "opened".to_string(),
-        Err(e) => format!("{e:?}"),
-    };
-    drop(read);
-    eprintln!(
-        "PROBE shape={shape:?} file={} bytes limit={limit} charged={charged} outcome={outcome} VmHWM {before} kB -> {after} kB (+{} kB)",
-        bytes.len(),
-        after - before
-    );
 }

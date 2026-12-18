@@ -239,7 +239,12 @@ fn encode_paint(doc: &Document, _: &ProjectState) -> Option<Vec<u8>> {
     crate::paint::file::encode(fields.iter().copied())
 }
 
-fn decode_paint(bytes: &[u8], doc: &mut Document, _: &mut ProjectState, charge: &mut Charge) -> Decoded {
+fn decode_paint(
+    bytes: &[u8],
+    doc: &mut Document,
+    _: &mut ProjectState,
+    charge: &mut Charge,
+) -> Decoded {
     let fields = crate::paint::file::decode(bytes, doc.body_count(), charge)?;
     for ((_, volume), field) in doc.bodies_mut().zip(fields) {
         *volume.paint_mut() = field;
@@ -256,7 +261,12 @@ fn encode_layers(doc: &Document, _: &ProjectState) -> Option<Vec<u8>> {
     crate::paint::layer_file::encode(&stacks)
 }
 
-fn decode_layers(bytes: &[u8], doc: &mut Document, _: &mut ProjectState, charge: &mut Charge) -> Decoded {
+fn decode_layers(
+    bytes: &[u8],
+    doc: &mut Document,
+    _: &mut ProjectState,
+    charge: &mut Charge,
+) -> Decoded {
     let stacks = crate::paint::layer_file::decode(bytes, doc.body_count(), charge)?;
     for ((_, volume), stack) in doc.bodies_mut().zip(stacks) {
         if let Some(stack) = stack {
@@ -266,7 +276,12 @@ fn decode_layers(bytes: &[u8], doc: &mut Document, _: &mut ProjectState, charge:
     Ok(())
 }
 
-fn decode_references(bytes: &[u8], _: &mut Document, state: &mut ProjectState, _: &mut Charge) -> Decoded {
+fn decode_references(
+    bytes: &[u8],
+    _: &mut Document,
+    state: &mut ProjectState,
+    _: &mut Charge,
+) -> Decoded {
     let references = crate::reference::References::decode(bytes).ok_or(Refused::Unreadable)?;
     state.references = references;
     Ok(())
@@ -278,7 +293,12 @@ fn ids(doc: &Document) -> Vec<NodeId> {
     doc.nodes().iter().map(|node| node.id).collect()
 }
 
-fn decode_combine(bytes: &[u8], doc: &mut Document, _: &mut ProjectState, _: &mut Charge) -> Decoded {
+fn decode_combine(
+    bytes: &[u8],
+    doc: &mut Document,
+    _: &mut ProjectState,
+    _: &mut Charge,
+) -> Decoded {
     let rows = crate::combine::decode(bytes, doc.node_count()).ok_or(Refused::Unreadable)?;
     let ids = ids(doc);
     for (index, state) in rows {
@@ -287,8 +307,14 @@ fn decode_combine(bytes: &[u8], doc: &mut Document, _: &mut ProjectState, _: &mu
     Ok(())
 }
 
-fn decode_symmetry(bytes: &[u8], doc: &mut Document, _: &mut ProjectState, _: &mut Charge) -> Decoded {
-    let rows = crate::symmetry_frames::decode(bytes, doc.node_count()).ok_or(Refused::Unreadable)?;
+fn decode_symmetry(
+    bytes: &[u8],
+    doc: &mut Document,
+    _: &mut ProjectState,
+    _: &mut Charge,
+) -> Decoded {
+    let rows =
+        crate::symmetry_frames::decode(bytes, doc.node_count()).ok_or(Refused::Unreadable)?;
     let ids = ids(doc);
     for (index, symmetry) in rows {
         let id = ids[index];

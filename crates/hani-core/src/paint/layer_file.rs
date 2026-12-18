@@ -129,7 +129,8 @@ pub(crate) fn decode(
             let id = word(take(4)?);
             let length = take(2)?;
             let length = u16::from_le_bytes([length[0], length[1]]) as usize;
-            let name = String::from_utf8(take(length)?.to_vec()).map_err(|_| Refused::Unreadable)?;
+            let name =
+                String::from_utf8(take(length)?.to_vec()).map_err(|_| Refused::Unreadable)?;
             let blend = Blend::from_code(take(1)?[0]).ok_or(Refused::Unreadable)?;
             let opacity = f32::from_le_bytes(take(4)?.try_into().map_err(|_| Refused::Unreadable)?);
             if !(0.0..=1.0).contains(&opacity) {

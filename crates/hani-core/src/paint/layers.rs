@@ -484,10 +484,7 @@ fn plain(metas: &[LayerMeta]) -> bool {
 /// before a byte goes out (`io/project/charge.rs`, issue 529): a layer of
 /// uniform bricks, 17 bytes each in a file, is put together into 131,072
 /// bytes a brick.
-fn most_composed<'a>(
-    metas: &[LayerMeta],
-    fields: impl Iterator<Item = &'a PaintField>,
-) -> u64 {
+fn most_composed<'a>(metas: &[LayerMeta], fields: impl Iterator<Item = &'a PaintField>) -> u64 {
     if plain(metas) {
         return 0;
     }

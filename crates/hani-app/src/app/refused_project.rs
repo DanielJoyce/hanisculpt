@@ -148,8 +148,11 @@ mod tests {
     #[test]
     fn a_document_past_the_ceiling_by_its_paint_says_so() {
         for (section, named) in [(Section::Paint, "paint"), (Section::Layers, "paint layers")] {
-            let said =
-                words(&ProjectError::TooMuchData { at: Charged::Section(section), bytes: 9, limit: 8 });
+            let said = words(&ProjectError::TooMuchData {
+                at: Charged::Section(section),
+                bytes: 9,
+                limit: 8,
+            });
             assert!(said.starts_with(&format!("with its {named} it comes to 9 bytes")), "{said}");
         }
     }

@@ -51,14 +51,12 @@ impl BrickOf {
     /// bounds their counts.
     pub(crate) const fn bytes(self, dense: bool) -> u64 {
         let (entry, array) = match self {
-            BrickOf::Field => (
-                size_of::<BrickCoord>() + size_of::<Brick>(),
-                size_of::<[f32; BRICK_VOXELS]>(),
-            ),
-            BrickOf::Mask => (
-                size_of::<BrickCoord>() + size_of::<MaskBrick>(),
-                size_of::<[u8; BRICK_VOXELS]>(),
-            ),
+            BrickOf::Field => {
+                (size_of::<BrickCoord>() + size_of::<Brick>(), size_of::<[f32; BRICK_VOXELS]>())
+            }
+            BrickOf::Mask => {
+                (size_of::<BrickCoord>() + size_of::<MaskBrick>(), size_of::<[u8; BRICK_VOXELS]>())
+            }
             BrickOf::Paint => (
                 size_of::<BrickCoord>() + size_of::<PaintBrick>(),
                 size_of::<[Rgba; BRICK_VOXELS]>(),
@@ -126,7 +124,12 @@ impl Charge {
     /// The reader charges one brick at a time, before it allocates it; the
     /// writer charges a census row at a time. The total is the same either
     /// way, and so is where it passes the ceiling.
-    pub(crate) fn bricks(&mut self, of: BrickOf, dense: bool, count: u64) -> Result<(), OverCeiling> {
+    pub(crate) fn bricks(
+        &mut self,
+        of: BrickOf,
+        dense: bool,
+        count: u64,
+    ) -> Result<(), OverCeiling> {
         let total = self.total.saturating_add(count.saturating_mul(of.bytes(dense)));
         if total > self.limit {
             return Err(OverCeiling { bytes: total, limit: self.limit });

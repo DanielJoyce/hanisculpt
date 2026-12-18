@@ -433,7 +433,9 @@ fn a_metal_layer_is_metallic_where_it_is_on_top() {
     assert_eq!(volume.finish_at(ON).to_bytes(), FinishAmounts::pure(Finish::Gloss).to_bytes());
 
     let bytes = super::layer_file::encode(&[Some(volume.layer_state())]).expect("a section");
-    let back = super::layer_file::decode(&bytes, 1, &mut crate::io::project::charge::Charge::document()).expect("it reads");
+    let back =
+        super::layer_file::decode(&bytes, 1, &mut crate::io::project::charge::Charge::document())
+            .expect("it reads");
     assert!(back[0].as_ref().expect("a stack").metas[1].metal, "the metal flag was lost");
 }
 

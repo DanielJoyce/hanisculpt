@@ -23,6 +23,14 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: a small project file could ask for far more memory than it held
+
+A project's paint and paint layers are now counted against the same limit
+as its sculpt, 6 GiB, when it is opened, recovered from an autosave or
+saved. A file that would need more is refused whole, and the status line
+says what its paint or its layers come to. Before, a file of about a
+megabyte could take a quarter of a gigabyte to open.
+
 ### Fixed: a crash or a full disk in the middle of a write could leave a file empty or half written
 
 Every file the application writes over, a saved sculpt, the autosave, an
