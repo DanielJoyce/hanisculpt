@@ -383,6 +383,26 @@ impl Far {
         Some(lerp(y0, y1, f.z))
     }
 
+    /// PROBE (temporary): a node's signed distance and the point it holds.
+    #[cfg(test)]
+    pub(crate) fn probe_node(&self, node: IVec3) -> Option<(f32, Vec3, Vec3)> {
+        let (home, _) = self.blocks.find(node)?;
+        let within = node - self.blocks.order[home] * BLOCK;
+        let index = local(within);
+        let held = self.nearest[home][index];
+        if held == NONE {
+            return None;
+        }
+        let seed = self.seeds[held as usize];
+        Some((self.signed[home][index], seed.at, seed.normal))
+    }
+
+    /// PROBE (temporary): the surface's points within `mm` of `near`.
+    #[cfg(test)]
+    pub(crate) fn probe_seeds(&self, near: Vec3, mm: f32) -> Vec<(Vec3, Vec3)> {
+        self.seeds.iter().filter(|s| s.at.distance(near) < mm).map(|s| (s.at, s.normal)).collect()
+    }
+
     /// The points where the distance crosses `target` along the edges from
     /// the nodes of the blocks at `places`, in the order of the blocks.
     fn level(&self, places: &[usize], target: f32) -> Vec<Seed> {

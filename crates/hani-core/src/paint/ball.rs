@@ -1576,6 +1576,22 @@ mod tests {
         let held = quantised(radius * 1.1);
         let relief = volume.relief(held);
         println!("at {at} normal {normal} held {held} read {:?} truth {}", relief.rolled(at, held), floor_shut(voxel, width, depth, at.x, held));
+        let spacing = spacing_of(voxel, lattice_for(voxel, held));
+        let far = crate::paint::far_field::Far::build(&volume, spacing, reach_for(held, spacing));
+        let half = width * 0.5;
+        for x in [-2, -1, 0, 1, 2] {
+            for y in [0, 1, 2, 3, 4] {
+                let node = IVec3::new(x, y, 0);
+                let p = node.as_vec3() * spacing;
+                let truth = (p - Vec3::new(-half, 0.0, 0.0)).length().min((p - Vec3::new(half, 0.0, 0.0)).length()).min(p.y + depth);
+                println!("far node {p} truth {truth:.4} {:?}", far.probe_node(node));
+            }
+        }
+        for (at, n) in far.probe_seeds(Vec3::new(-half, 0.0, 0.0), 0.3) {
+            if at.z.abs() < 0.07 {
+                println!("seed near the left lip {at} normal {n}");
+            }
+        }
         let closing = relief.closing_for(held).unwrap();
         println!("across slack {}", closing.across_for_probe());
         for (node, weight, seed, n, own, reading) in closing.probe(at) {
