@@ -140,12 +140,13 @@ impl Settings {
         Self { backend, values, owed: BTreeSet::new() }
     }
 
-    /// What `setting` is.
+    /// What `setting` is: a value within its range, since what is read and
+    /// what is set are both held to it ([`Described::read`]).
     pub fn get<T: Value>(&self, setting: &Setting<T>) -> T {
         self.values
             .get(&id(setting))
             .and_then(|text| T::parsed(text))
-            .map_or_else(|| setting.default().clone(), |value| value.held(setting.range()))
+            .unwrap_or_else(|| setting.default().clone())
     }
 
     /// Make `setting` this `value`, held to its range, and owe its file a

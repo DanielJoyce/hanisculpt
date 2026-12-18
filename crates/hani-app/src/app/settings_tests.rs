@@ -30,10 +30,7 @@ fn settings_file(app: &Hani) -> std::path::PathBuf {
 fn changes() -> [Vec<Message>; 4] {
     [
         vec![Message::Cores(CoresMessage::Chosen(ThreadsChoice(Some(1))))],
-        vec![
-            Message::Scale(ScaleMessage::Previewed(1.25)),
-            Message::Scale(ScaleMessage::Applied),
-        ],
+        vec![Message::Scale(ScaleMessage::Previewed(1.25)), Message::Scale(ScaleMessage::Applied)],
         vec![
             Message::DockWidth(DockWidthMessage::Grabbed),
             Message::DockWidth(DockWidthMessage::Dragged(1000.0)),
@@ -118,7 +115,10 @@ fn a_write_that_fails_is_said_on_the_status_line_and_is_still_owed() {
         );
         said.push(app.status.clone());
     }
-    assert!(said.iter().all(|words| *words == said[0]), "one failure in several wordings: {said:?}");
+    assert!(
+        said.iter().all(|words| *words == said[0]),
+        "one failure in several wordings: {said:?}"
+    );
     assert_changed(&app);
     assert!(app.settings.owes(), "what could not be written is no longer owed");
     std::fs::remove_dir(&file).expect("the folder goes");

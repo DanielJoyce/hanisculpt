@@ -23,6 +23,30 @@ before it, see the
 
 ## Unreleased
 
+### Changed: four settings are kept in one file, and start again at their defaults once
+
+The number of worker threads, the interface's size, the width of the
+panel on the right and the view's lens (the field of view, and
+perspective or not) were kept in four files, `cores.conf`,
+`interface.conf`, `dock.conf` and `view.conf`. They are now kept in one,
+`settings.conf`, in the same folder. The four old files are not read, so
+each of those settings is at its default the first time this build
+starts; the old files can be deleted.
+
+What else is different for them:
+
+- The field of view is kept as it was set. An angle between two whole
+  degrees came back rounded: 37.5 was 38 at the next start.
+- The field of view is written when its number is let go or entered, at
+  the next thing you do, or when the window closes, and no longer at
+  every degree of a drag.
+- The file is written beside itself and put in place when it is whole,
+  as the application's other files are, so a crash in the middle of a
+  write cannot leave it empty.
+- A setting that could not be written says so on the status line in the
+  same words whichever it was, *settings not kept*, with the reason, and
+  is tried again when the window closes.
+
 ### Fixed: a crash or a full disk in the middle of a write could leave a file empty or half written
 
 Every file the application writes over, a saved sculpt, the autosave, an

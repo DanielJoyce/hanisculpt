@@ -103,7 +103,8 @@ fn a_value_beyond_either_end_is_held_to_it() {
         walked += 1;
         let key = setting.key();
         assert!(least <= most, "{key}: {least} to {most}");
-        let (at_least, at_most) = (setting.read(&least.to_string()), setting.read(&most.to_string()));
+        let (at_least, at_most) =
+            (setting.read(&least.to_string()), setting.read(&most.to_string()));
         assert_eq!(at_least.parse::<f32>().ok(), Some(least), "{key}: its least is no value of it");
         assert_eq!(at_most.parse::<f32>().ok(), Some(most), "{key}: its most is no value of it");
         assert_eq!(setting.read(&(least - 1.0).to_string()), at_least, "{key}: below its least");
@@ -122,7 +123,8 @@ fn what_is_not_a_value_is_the_default() {
         }
     }
     // And through the store, from a file.
-    let lines: String = ALL.iter().map(|setting| format!("{} = garbage\n", setting.key())).collect();
+    let lines: String =
+        ALL.iter().map(|setting| format!("{} = garbage\n", setting.key())).collect();
     let (_, read) = over(&format!("format = 1\n{lines}"));
     let (_, fresh) = over("");
     assert_eq!(read.values, fresh.values);
@@ -366,7 +368,10 @@ fn the_store_and_what_is_ported_write_through_the_one_door() {
         }
     }
     let backend = of("settings/backend.rs");
-    assert!(backend.contains("files::write_replacing("), "the disk is not written by the one writer");
+    assert!(
+        backend.contains("files::write_replacing("),
+        "the disk is not written by the one writer"
+    );
     for banned in ["cfg!(test)", "fs::write", "File::create", "OpenOptions", "fs::rename"] {
         assert!(!backend.contains(banned), "settings/backend.rs has `{banned}`");
     }

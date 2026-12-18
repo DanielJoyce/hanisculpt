@@ -200,8 +200,7 @@ mod tests {
         assert_eq!(on_disk(&app), 52.0, "a close with the angle owed did not write it");
     }
 
-    /// The number is drawn under the setting's control and with its range,
-    /// and its release is the write.
+    /// The number is drawn under the setting's control and with its range.
     #[test]
     fn the_angles_number_is_the_settings_control() {
         let app = app();
