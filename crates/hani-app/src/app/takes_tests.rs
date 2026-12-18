@@ -20,13 +20,13 @@ use hani_core::brush::BrushKind;
 
 use iced::Point;
 
+use super::super::adding::Insert;
 use super::super::pressing::{Screen, stands_down};
 use super::super::test_support::{
     app, app_of_its_own, app_over, drag_holding, key_down, scratch, update,
 };
 use super::super::{Hani, MASK_STRENGTH_SLOT, Tool};
 use super::{Edge, Heeds, Kept, Number, Range, State, Surfaces, Takes, Weighs};
-use super::super::adding::Insert;
 use hani_core::solid::Form;
 
 use crate::message::{

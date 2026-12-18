@@ -209,7 +209,11 @@ fn a_cut_taken_up_under_a_held_s_cuts() {
     key_down(&mut plain, "c");
     cut(&mut plain);
     assert!(!same_field(&plain, &started()), "the fixture's line cuts nothing");
-    assert!(same_field(&held, &plain), "with S held the press and drag did not cut: {}", held.status);
+    assert!(
+        same_field(&held, &plain),
+        "with S held the press and drag did not cut: {}",
+        held.status
+    );
 }
 
 /// Where S is heeded, a press with it held is still the S drag's: it lays
