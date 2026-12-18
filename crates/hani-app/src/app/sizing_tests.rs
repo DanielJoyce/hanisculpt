@@ -193,18 +193,15 @@ fn a_cut_taken_up_under_a_held_s_cuts() {
     };
 
     let mut held = started();
-    eprintln!("PROBE start {}", held.brush.radius);
     moved(&mut held, middle);
     key_down(&mut held, "s");
-    eprintln!("PROBE s down {} {:?}", held.brush.radius, held.sizing);
     moved(&mut held, Vector::new(middle.x - 12.0, middle.y));
-    eprintln!("PROBE moved {} {:?}", held.brush.radius, held.sizing);
-    let radius = held.brush.radius;
     key_down(&mut held, "c");
-    eprintln!("PROBE c {} {:?} {:?}", held.brush.radius, held.sizing, held.tool);
     assert_eq!(held.tool, Tool::Cut, "`c` did not take up the cut");
+    // After `c`: the move's radius is paid by the next thing a person
+    // does (`Hani::pay_what_others_owe`), and `c` is that.
+    let radius = held.brush.radius;
     cut(&mut held);
-    eprintln!("PROBE cut {} {:?} {:?}", held.brush.radius, held.sizing, held.tool);
     key_up(&mut held, "s");
     assert_eq!(held.brush.radius, radius, "the cut's drag moved the radius");
 
