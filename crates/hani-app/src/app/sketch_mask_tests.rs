@@ -17,8 +17,8 @@
 //! * The mirror's twin masked; the shapes in Paint as in Sculpt.
 
 use super::sketch_cut_tests::{
-    JUDGE_MARGIN_PX, any_open_line, c_drawn, dense, distance_to_edges, down_the_ball_at,
-    facing_point_at, pixels, v,
+    JUDGE_MARGIN_PX, any_closed_loop, any_open_line, c_drawn, dense, distance_to_edges,
+    down_the_ball_at, facing_point_at, on_the_cube, pixels, v,
 };
 use super::test_support::*;
 use super::*;
@@ -27,6 +27,7 @@ use crate::sketch::Shape;
 use glam::IVec3;
 use iced::Vector;
 use proptest::prelude::*;
+use proptest::test_runner::TestCaseResult;
 
 /// The mask taken up in a new document, its view as it opens, with `shape`
 /// chosen on its strip (`None` for Brush).
@@ -179,30 +180,90 @@ proptest! {
         flip in any::<bool>(),
         orthographic in any::<bool>(),
     ) {
+        // Ends that meet close the line, which is then a loop and not open:
+        // closed loops are `the_shading_is_the_mask_for_any_closed_loop`'s.
         let (first, last) = (pixels(&path[..1])[0], pixels(&path[path.len() - 1..])[0]);
         prop_assume!(first.distance(last) > crate::sketch::CLOSE_REACH_PX + 4.0);
-        let (corner, side) = crate::navcube::corner_rect(Vec2::new(SIZE.x, SIZE.y));
-        let on_cube = first.cmpge(corner).all() && first.cmple(corner + side).all();
-        prop_assume!(!on_cube);
-        let mut app = mask_armed(Some(Shape::Freehand));
-        update(&mut app, Message::Sketch(SketchMessage::MaskFlip(flip)));
-        update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
-        let field = field_of(&app);
-        let to_shade = super::sketch_cut_tests::surely_shaded(&path, flip, &on_the_shell(&app));
-        let (agreement, app) = shaded_and_masked(app, &path);
-        prop_assert_eq!(agreement.bare, 0, "{} flip {} ortho {}: shaded and not masked: {:?} ({})", case, flip, orthographic, agreement, app.status);
-        prop_assert_eq!(agreement.stray, 0, "{} flip {} ortho {}: masked and not shaded: {:?} ({})", case, flip, orthographic, agreement, app.status);
-        prop_assert_eq!(field_of(&app), field, "{}: the mask changed the body", case);
-        // Agreeing is not enough: a layer that shades nothing agrees with a
-        // mask that masks nothing. Where the line, worked on the screen,
-        // surely shades the shell, the layer shaded it and the mask took it.
-        if to_shade >= super::sketch_cut_tests::ENOUGH_TO_SHADE {
-            prop_assert!(
-                agreement.shaded > 0 && app.unsaved,
-                "{} flip {} ortho {}: {} points to shade, and shaded {:?}, unsaved {} ({})",
-                case, flip, orthographic, to_shade, agreement, app.unsaved, app.status
-            );
-        }
+        masked_as_shaded(&case, &path, false, flip, orthographic)?;
+    }
+
+    /// **What is shaded is what is masked, for any closed loop**, in an
+    /// orthographic view: the loops the cut's closed-loop property draws,
+    /// drawn Freehand with the mask, Through on and Flip on or off. In
+    /// perspective a closed shape is masked as the cut takes it, a prism
+    /// along the view, which is the shading only at the anchor's depth
+    /// (issue 399; `the_shading_is_the_cut_for_any_closed_loop` says why).
+    #[test]
+    fn the_shading_is_the_mask_for_any_closed_loop(
+        (case, path) in any_closed_loop(),
+        flip in any::<bool>(),
+    ) {
+        masked_as_shaded(&case, &path, true, flip, true)?;
+    }
+}
+
+/// The mask's shading properties for one line, `case` its name, `closed`
+/// or open, with Flip on or off, orthographic or in perspective. A closed
+/// line masks with Through on.
+fn masked_as_shaded(
+    case: &str,
+    path: &[Vector],
+    closed: bool,
+    flip: bool,
+    orthographic: bool,
+) -> TestCaseResult {
+    prop_assume!(!on_the_cube(pixels(&path[..1])[0]));
+    let case = format!("{case} flip {flip} ortho {orthographic}");
+    let mut app = mask_armed(Some(Shape::Freehand));
+    update(&mut app, Message::Sketch(SketchMessage::MaskThrough(true)));
+    update(&mut app, Message::Sketch(SketchMessage::MaskFlip(flip)));
+    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
+    let field = field_of(&app);
+    let to_shade =
+        super::sketch_cut_tests::surely_shaded(path, closed, flip, &on_the_shell(&app));
+    let (agreement, app) = shaded_and_masked(app, path);
+    prop_assert_eq!(
+        agreement.bare,
+        0,
+        "{}: shaded and not masked: {:?} ({})",
+        case,
+        agreement,
+        app.status
+    );
+    prop_assert_eq!(
+        agreement.stray,
+        0,
+        "{}: masked and not shaded: {:?} ({})",
+        case,
+        agreement,
+        app.status
+    );
+    prop_assert_eq!(field_of(&app), field, "{}: the mask changed the body", case);
+    // Agreeing is not enough: a layer that shades nothing agrees with a
+    // mask that masks nothing. Where the line, worked on the screen,
+    // surely shades the shell, the layer shaded it and the mask took it.
+    if to_shade >= super::sketch_cut_tests::ENOUGH_TO_SHADE {
+        prop_assert!(
+            agreement.shaded > 0 && app.unsaved,
+            "{}: {} points to shade, and shaded {:?}, unsaved {} ({})",
+            case,
+            to_shade,
+            agreement,
+            app.unsaved,
+            app.status
+        );
+    }
+    Ok(())
+}
+
+/// [`the_shading_is_the_mask_for_any_closed_loop`] for the U the re-check
+/// of pull request 549 drew, whose ends are 4.2 px apart, with Flip off
+/// and on.
+#[test]
+fn the_review_s_closed_u_is_masked_as_shaded() {
+    let path = super::sketch_cut_tests::the_review_s_u();
+    for flip in [false, true] {
+        masked_as_shaded("the review's U", &path, true, flip, true).unwrap();
     }
 }
 
