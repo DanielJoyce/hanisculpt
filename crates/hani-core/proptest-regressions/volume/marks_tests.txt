@@ -5,4 +5,3 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 5a8122e794258306a131749adaffb1a88a4b54a4e05afc92713b4e5ef8125dea # shrinks to radius = 14.0, lo = [0, 0, 25], size = [0, 0, 7], by = -0.1
-cc 25477e35641918ac052cf03491f27a4b8afae998a65c5e5f309f08689122d771 # shrinks to radius = 23.443855, lo = [0, -12, -19], size = [0, 0, 0], axis = 0, below = false, by = -0.1

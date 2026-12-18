@@ -1947,6 +1947,7 @@ mod tests {
     mod properties {
         use super::*;
         use proptest::prelude::*;
+        use proptest::test_runner::TestCaseResult;
 
         fn actions() -> impl Strategy<Value = Actions> {
             // Mostly in range and on a slider's steps, sometimes well out.
@@ -1979,7 +1980,7 @@ mod tests {
                         crate::app::MapName::new(&name).expect("a name")
                     )),
             ];
-            prop::option::of((picture, 0.02_f32..=1.0))
+            prop::option::of((picture, hani_core::testing::float_in(0.02..=1.0)))
         }
 
         prop_compose! {
@@ -2014,7 +2015,7 @@ mod tests {
                 shape in prop::sample::select(Shape::ALL.to_vec()),
                 plateau in -0.5_f32..1.5,
                 size_mm in prop::option::of(MIN_RADIUS_MM..=BIGGEST_MM),
-                strength in prop::option::of(MIN_STRENGTH..=MAX_STRENGTH),
+                strength in prop::option::of(hani_core::testing::float_in(MIN_STRENGTH..=MAX_STRENGTH)),
                 stamp in stamp(),
                 tip in stamp(),
                 build_up in any::<bool>(),
@@ -2063,12 +2064,7 @@ mod tests {
             /// comes back the same brush.
             #[test]
             fn any_brush_settles_and_comes_back_from_its_file(preset in preset()) {
-                let settled = preset.settled();
-                prop_assert!(settled.is_settled(), "{:?}", settled);
-                prop_assert_eq!(settled.clone().settled(), settled.clone());
-                prop_assert!(settled.is(&settled));
-                let back = Presets::parse(&settled.line());
-                prop_assert_eq!(back.list, vec![settled]);
+                settles_and_comes_back(preset)?;
             }
 
             /// Amounts as a brush holds them are the same value for the
@@ -2082,6 +2078,56 @@ mod tests {
                 prop_assert_eq!(does.family(), kind);
                 prop_assert_eq!(held(does), (kind, custom));
             }
+        }
+
+        /// [`any_brush_settles_and_comes_back_from_its_file`] for one brush.
+        fn settles_and_comes_back(preset: Preset) -> TestCaseResult {
+            let settled = preset.settled();
+            prop_assert!(settled.is_settled(), "{:?}", settled);
+            prop_assert_eq!(settled.clone().settled(), settled.clone());
+            prop_assert!(settled.is(&settled));
+            let back = Presets::parse(&settled.line());
+            prop_assert_eq!(back.list, vec![settled]);
+            Ok(())
+        }
+
+        /// The brush [`any_brush_settles_and_comes_back_from_its_file`]
+        /// failed on when insert brushes came to hold models, in pull
+        /// request 229 (issue 218), as it shrank: a box set down, holding a
+        /// kept model and the box. Its seed drew it from the strategy before
+        /// `float_in`, which draws another from the same seed (issue 534).
+        #[test]
+        fn a_box_holding_a_kept_model_settles_and_comes_back_from_its_file() {
+            let preset = Preset {
+                name: "A brush".to_string(),
+                kind: BrushKind::Draw,
+                custom: None,
+                profile: Profile { shape: Shape::Smooth, plateau: 0.0 },
+                size_mm: None,
+                strength: None,
+                stamp: None,
+                along: 0.0,
+                tip: None,
+                build_up: false,
+                dabs: 0.0,
+                add: Some(Setup {
+                    what: Kind::Shape(Form::Box),
+                    separate: false,
+                    blend: 0.0,
+                    lift: 0.0,
+                    start: End::Round,
+                    end: End::Round,
+                    sag: 0.0,
+                    turn: glam::Quat::from_xyzw(0.0, 0.0, 0.0, 1.0),
+                }),
+                models: vec![
+                    Model::Kept(crate::app::MapName::new("Aa").expect("a name")),
+                    Model::BuiltIn(Form::Box),
+                ],
+                lazy_px: 0.0,
+                size_from_pressure: 0.0,
+            };
+            settles_and_comes_back(preset).unwrap();
         }
     }
 }

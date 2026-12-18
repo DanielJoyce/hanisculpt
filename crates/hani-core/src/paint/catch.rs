@@ -1530,7 +1530,7 @@ mod timing {
             /// Whatever the foam, the share of a flat a sponge catches is
             /// its density, near enough; with no specks, the paint it lays.
             #[test]
-            fn every_foam_covers_its_density(density in 0.1f32..0.9, foam in foam(), seed in 0u32..1000) {
+            fn every_foam_covers_its_density(density in crate::testing::float_in(0.1..0.9), foam in foam(), seed in 0u32..1000) {
                 let sponge = Sponge { density, grain_mm: 1.0, foam, ..Sponge::PLAIN };
                 let mut caught = 0.0;
                 let samples = 4000;

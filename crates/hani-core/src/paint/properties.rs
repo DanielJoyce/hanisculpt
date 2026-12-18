@@ -16,6 +16,7 @@
 
 use glam::{IVec3, Vec3};
 use proptest::prelude::*;
+use proptest::test_runner::TestCaseResult;
 
 use super::Finish;
 use super::catch::Sponge;
@@ -390,51 +391,13 @@ proptest! {
     /// direction catches.
     #[test]
     fn a_path_is_the_same_paint_walked_either_way(
-        stamps in prop::collection::vec((-4.0_f32..4.0, -4.0_f32..4.0, 0.1_f32..=1.0), 1..7),
+        stamps in prop::collection::vec((-4.0_f32..4.0, -4.0_f32..4.0, crate::testing::float_in(0.1..=1.0)), 1..7),
         radius in 1.0_f32..4.0,
         pigment in pigment(),
         catch in catch(),
         under in rgba(),
     ) {
-        let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
-        let lay = Lay { catch, seed: 3, ..Lay::loaded(pigment) };
-        let stamps: Vec<Stamp> = stamps.iter().map(|(x, y, p)| on_top(*x, *y, *p)).collect();
-        let painted = |order: &mut dyn Iterator<Item = &Stamp>| {
-            let mut volume = ball();
-            volume.edit_paint(IVec3::splat(-30), IVec3::splat(30), |_, _, _, _| under);
-            let mut stroke = PaintStroke::new();
-            volume.begin_stroke();
-            stroke.begin();
-            for stamp in order {
-                stroke.stamp(&mut volume, &brush, stamp, &lay);
-            }
-            let _ = volume.end_stroke();
-            volume
-        };
-        let forwards = painted(&mut stamps.iter());
-        let backwards = painted(&mut stamps.iter().rev());
-        let twice = painted(&mut stamps.iter().chain(stamps.iter().rev()));
-        prop_assert!(same(forwards.paint(), backwards.paint()), "the direction mattered");
-        // Walked back again it lays more where the first way was thin, and
-        // never more than a coat: where the first way laid a coat, the
-        // second leaves it be. See `paint/stroke.rs`.
-        let coat = laid(under, pigment, 1.0);
-        let thicker = |was: u8, now: u8| match pigment.mode {
-            Mode::Erase => now <= was,
-            Mode::Paint => now >= was,
-        };
-        for coord in forwards.paint().bricks().keys() {
-            let origin = coord.origin();
-            for index in 0..BRICK_VOXELS {
-                let (x, y, z) = crate::paint::layers::voxel_of(index);
-                let voxel = origin + IVec3::new(x, y, z);
-                let (once, again) = (forwards.paint().at(voxel), twice.paint().at(voxel));
-                if once == coat {
-                    prop_assert_eq!(again, coat, "more than a coat at {}", voxel);
-                }
-                prop_assert!(thicker(once[3], again[3]), "thinner at {}: {:?} {:?}", voxel, once, again);
-            }
-        }
+        walked_either_way(&stamps, radius, pigment, catch, under)?;
     }
 
     /// An edit across cores leaves what the same edit a brick at a time on
@@ -501,7 +464,7 @@ proptest! {
     /// stroke.
     #[test]
     fn a_stroke_undoes_to_what_was_there(
-        stamps in prop::collection::vec((-4.0_f32..4.0, -4.0_f32..4.0, 0.1_f32..=1.0), 1..5),
+        stamps in prop::collection::vec((-4.0_f32..4.0, -4.0_f32..4.0, crate::testing::float_in(0.1..=1.0)), 1..5),
         pigment in pigment(),
         under in rgba(),
     ) {
@@ -527,6 +490,76 @@ proptest! {
             }
         }
     }
+}
+
+/// [`a_path_is_the_same_paint_walked_either_way`] for one path, brush,
+/// pigment and paint under it.
+fn walked_either_way(
+    stamps: &[(f32, f32, f32)],
+    radius: f32,
+    pigment: Pigment,
+    catch: Catch,
+    under: Rgba,
+) -> TestCaseResult {
+    let brush = Brush { kind: BrushKind::Paint, radius, ..Brush::default() };
+    let lay = Lay { catch, seed: 3, ..Lay::loaded(pigment) };
+    let stamps: Vec<Stamp> = stamps.iter().map(|(x, y, p)| on_top(*x, *y, *p)).collect();
+    let painted = |order: &mut dyn Iterator<Item = &Stamp>| {
+        let mut volume = ball();
+        volume.edit_paint(IVec3::splat(-30), IVec3::splat(30), |_, _, _, _| under);
+        let mut stroke = PaintStroke::new();
+        volume.begin_stroke();
+        stroke.begin();
+        for stamp in order {
+            stroke.stamp(&mut volume, &brush, stamp, &lay);
+        }
+        let _ = volume.end_stroke();
+        volume
+    };
+    let forwards = painted(&mut stamps.iter());
+    let backwards = painted(&mut stamps.iter().rev());
+    let twice = painted(&mut stamps.iter().chain(stamps.iter().rev()));
+    prop_assert!(same(forwards.paint(), backwards.paint()), "the direction mattered");
+    // Walked back again it lays more where the first way was thin, and
+    // never more than a coat: where the first way laid a coat, the
+    // second leaves it be. See `paint/stroke.rs`.
+    let coat = laid(under, pigment, 1.0);
+    let thicker = |was: u8, now: u8| match pigment.mode {
+        Mode::Erase => now <= was,
+        Mode::Paint => now >= was,
+    };
+    for coord in forwards.paint().bricks().keys() {
+        let origin = coord.origin();
+        for index in 0..BRICK_VOXELS {
+            let (x, y, z) = crate::paint::layers::voxel_of(index);
+            let voxel = origin + IVec3::new(x, y, z);
+            let (once, again) = (forwards.paint().at(voxel), twice.paint().at(voxel));
+            if once == coat {
+                prop_assert_eq!(again, coat, "more than a coat at {}", voxel);
+            }
+            prop_assert!(
+                thicker(once[3], again[3]),
+                "thinner at {}: {:?} {:?}",
+                voxel,
+                once,
+                again
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The path [`a_path_is_the_same_paint_walked_either_way`] failed on when
+/// the colour brush came to the panel, in pull request 25, as it shrank:
+/// two stamps of the least pressure, a black at 0.415 opacity, over bare
+/// paint. Its seed drew it from the strategy before `float_in`, which
+/// draws another from the same seed (issue 534). The pigment was written
+/// `colour: [0, 0, 0]` then; it is `Lays::Colour` now.
+#[test]
+fn a_black_two_stamp_path_is_the_same_paint_walked_either_way() {
+    let pigment = Pigment { lays: Lays::Colour([0, 0, 0]), opacity: 0.41530663, mode: Mode::Paint };
+    walked_either_way(&[(0.0, 0.0, 0.1), (0.0, -3.6066175, 0.1)], 1.0, pigment, Catch::All, [0; 4])
+        .unwrap();
 }
 
 /// Every voxel's paint in the box the ball is in.
