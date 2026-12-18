@@ -56,8 +56,8 @@ impl std::fmt::Display for ThreadsChoice {
     }
 }
 
-/// What the list offers for `threads`: one a thread, then every count of
-/// the setting's own range, which is what a count read or set is held to.
+/// What the list offers for `threads`: all of them, then every count of the
+/// setting's own range, which is what a count read or set is held to.
 fn choices(threads: &Setting<Option<usize>>) -> Vec<ThreadsChoice> {
     std::iter::once(None).chain(threads.range().counts().map(Some)).map(ThreadsChoice).collect()
 }
@@ -129,9 +129,11 @@ impl Hani {
     pub(super) fn cores_row(&self) -> Element<'_, Message> {
         row![
             text("Worker threads").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
-            pick_list(choices(&WORKER_THREADS), Some(ThreadsChoice(self.settings.get(&WORKER_THREADS))), |choice| {
-                Message::Cores(CoresMessage::Chosen(choice))
-            })
+            pick_list(
+                choices(&WORKER_THREADS),
+                Some(ThreadsChoice(self.settings.get(&WORKER_THREADS))),
+                |choice| { Message::Cores(CoresMessage::Chosen(choice)) }
+            )
             .text_size(theme::LABEL_SIZE)
             .width(Length::Fill),
             crate::ui::tip(
