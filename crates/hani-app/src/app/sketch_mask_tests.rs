@@ -5,7 +5,8 @@
 //! a new document, seen from where a new document's view starts.
 //!
 //! * What the layer shades is what is masked, for any open line, with Flip
-//!   on or off, and for a closed shape through.
+//!   on or off; for any closed loop through, orthographic (issue 399); and
+//!   for a closed shape through, on the near half in perspective.
 //! * Brush is the mask as it was: the same pointer events lay the same
 //!   bytes whether or not a shape was ever chosen.
 //! * Add, Erase (Ctrl) and Soften (Shift) across the region's edge, for an
