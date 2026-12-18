@@ -86,6 +86,9 @@ pub(super) struct Autosave {
     /// The thread of the write that last began, to wait for where it matters
     /// that it is over.
     writer: Mutex<Option<JoinHandle<()>>>,
+    /// Whether the status line has said that the document cannot be
+    /// autosaved, since the last autosave that could be begun.
+    refusal_said: bool,
 }
 
 impl Autosave {
@@ -150,15 +153,17 @@ fn write_pieces(
 }
 
 impl Hani {
-    /// Begin writing the crash net. Reports only to the log.
+    /// Begin writing the crash net.
     ///
     /// Deliberately does NOT clear `unsaved` and does NOT touch
     /// `project_path`: this is not a save, it is something to recover from,
     /// and treating it as a save would suppress the very prompt that protects
     /// the real file. It also never writes over the user's own file.
     ///
-    /// Failures go to the log and nowhere else. `status` is the line the user
-    /// is reading for the action they asked for, and an autosave is not one.
+    /// Failures go to the log and nowhere else, but for a document the
+    /// writer refuses ([`Hani::autosave_refused`]). `status` is the line the
+    /// user is reading for the action they asked for, and an autosave is not
+    /// one.
     ///
     /// Returns whether a write is now in flight.
     pub(super) fn begin_autosave(&mut self) -> bool {
@@ -175,17 +180,14 @@ impl Hani {
             log::warn!("could not create {}: {error}", parent.display());
             return false;
         }
-        let pieces = match Pieces::begin(&self.doc) {
+        let pieces = match Pieces::begin(&self.doc, self.ceiling) {
             Ok(pieces) => pieces,
             Err(error) => {
-                log::warn!(
-                    "could not autosave to {}: {}",
-                    path.display(),
-                    super::refused_project::words(&error)
-                );
+                self.autosave_refused(&error);
                 return false;
             }
         };
+        self.autosave.refusal_said = false;
         let part = match Replacement::begin(&path, Links::Follow) {
             Ok(part) => part,
             Err(error) => {
@@ -221,6 +223,25 @@ impl Hani {
             frames: 0,
         });
         true
+    }
+
+    /// An autosave the writer refused before a byte: the document is one no
+    /// file can hold (past the memory ceiling, most likely by its paint).
+    ///
+    /// **Said on the status line, once.** Every other failure of the crash
+    /// net goes to the log alone, because it is not the action the person
+    /// asked for. This one is different: it is tried again every interval
+    /// and refused every time, so the net goes stale while the person works,
+    /// and nothing they can see says so until they press Save. So it is
+    /// said the first time, and again only after an autosave has been begun
+    /// since and one is refused anew; between, the log has it.
+    fn autosave_refused(&mut self, error: &hani_core::ProjectError) {
+        let why = super::refused_project::words(error);
+        log::warn!("could not autosave: {why}");
+        if !self.autosave.refusal_said {
+            self.autosave.refusal_said = true;
+            self.status = format!("could not autosave: {why}");
+        }
     }
 
     /// Give a write in flight up, because the document is wanted. The pause

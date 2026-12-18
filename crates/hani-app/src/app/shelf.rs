@@ -70,7 +70,7 @@ impl Hani {
     pub(super) fn project_bytes(&self) -> Result<Vec<u8>, String> {
         let state = self.project_state();
         let mut bytes = Vec::new();
-        hani_core::project::write(&mut bytes, &self.doc, &state)
+        hani_core::project::write_under(&mut bytes, &self.doc, &state, self.ceiling)
             .map_err(|error| super::refused_project::words(&error))?;
         self.check_written(&mut bytes.as_slice())?;
         Ok(bytes)

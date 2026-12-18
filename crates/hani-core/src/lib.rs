@@ -87,7 +87,7 @@ pub use mask::{generate, stroke as mask_stroke};
 
 pub use apron::ApronBuffer;
 pub use body::{
-    Document, DropRefusal, DropTarget, GrowthGuard, MAX_BODIES, MAX_DEPTH, MAX_NODES, Node, NodeId,
+    Document, DropRefusal, DropTarget, Gigabytes, GrowthGuard, MAX_BODIES, MAX_DEPTH, MAX_NODES, Node, NodeId,
     NodeMeta, drop_refusal, drop_target, resolve_visibility, subtree,
 };
 pub use brick::{

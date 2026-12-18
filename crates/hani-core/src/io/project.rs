@@ -100,7 +100,8 @@ pub(crate) mod charge;
 mod charge_tests;
 mod pieces;
 mod sections;
-use charge::{BrickOf, Charge, MAX_DOCUMENT_BYTES, OverCeiling};
+pub use charge::MAX_DOCUMENT_BYTES;
+use charge::{BrickOf, Charge, OverCeiling};
 pub use pieces::Pieces;
 pub use sections::Section;
 
@@ -659,8 +660,25 @@ fn read_view(input: &mut impl Read) -> Result<View> {
 /// call site while silently saving one body of many, which is a whole document
 /// lost with "saved" in the status line.
 pub fn write(out: &mut impl Write, doc: &Document, state: &ProjectState) -> Result<()> {
+    write_under(out, doc, state, MAX_DOCUMENT_BYTES)
+}
+
+/// [`write`] under a memory ceiling of `ceiling` bytes in place of
+/// [`MAX_DOCUMENT_BYTES`]: refused, before a byte goes out, where the
+/// document would cost more than that once read back.
+///
+/// The application holds its ceiling as a value so that its tests can make
+/// one small enough to reach (see [`refuse_bytes`] for why the real one
+/// cannot be). Nothing in a shipped build passes anything but
+/// [`MAX_DOCUMENT_BYTES`].
+pub fn write_under(
+    out: &mut impl Write,
+    doc: &Document,
+    state: &ProjectState,
+    ceiling: u64,
+) -> Result<()> {
     // A piece at a time, by the one encoder there is: `project/pieces.rs`.
-    let mut pieces = Pieces::begin(doc)?;
+    let mut pieces = Pieces::begin(doc, ceiling)?;
     let mut piece = Vec::new();
     loop {
         piece.clear();
@@ -719,7 +737,7 @@ fn write_head(out: &mut impl Write, doc: &Document, state: &ProjectState) -> Res
 ///
 /// Checked before a single byte goes out, so a refusal leaves the output
 /// untouched rather than half written.
-fn refuse_what_could_not_be_read_back(doc: &Document) -> Result<()> {
+fn refuse_what_could_not_be_read_back(doc: &Document, ceiling: u64) -> Result<()> {
     let nodes = doc.node_count();
     if nodes == 0 || nodes > MAX_NODES {
         return Err(ProjectError::NodeCount { found: nodes as u32, limit: MAX_NODES as u32 });
@@ -737,7 +755,7 @@ fn refuse_what_could_not_be_read_back(doc: &Document) -> Result<()> {
         return Err(ProjectError::TooLarge { bricks, limit: MAX_BRICKS });
     }
     // And the running BYTE total, which is the one the mask rides in.
-    refuse_bytes(doc, MAX_DOCUMENT_BYTES)?;
+    refuse_bytes(doc, ceiling)?;
     Ok(())
 }
 
@@ -759,8 +777,9 @@ fn refuse_what_could_not_be_read_back(doc: &Document) -> Result<()> {
 /// no test can enter, which is a gate that can be deleted outright with the
 /// suite still green. That is the exact shape of the save gate this file's
 /// history is about. `GrowthGuard::of` in `body.rs` is a `#[cfg(test)]`
-/// constructor for the same reason and says so. Production passes
-/// [`MAX_DOCUMENT_BYTES`] and nothing else does outside of tests.
+/// constructor for the same reason and says so. The application's tests
+/// reach it by [`write_under`] and [`Pieces::begin`] with a ceiling of
+/// their own; a shipped build passes [`MAX_DOCUMENT_BYTES`] and nothing else.
 fn refuse_bytes(doc: &Document, limit: u64) -> Result<u64> {
     let mut charge = Charge::under(limit);
     let censuses: Vec<(&Volume, VolumeStats)> =
@@ -886,6 +905,13 @@ pub fn name_that_fits(name: &str) -> &str {
 /// dropped at the other end would be ceremony.
 pub fn read(input: &mut impl Read) -> Result<(Document, ProjectState)> {
     read_reporting(input, &mut Progress::default())
+}
+
+/// [`read`] under a memory ceiling of `ceiling` bytes in place of
+/// [`MAX_DOCUMENT_BYTES`], for the application that holds its ceiling as a
+/// value (see [`write_under`]).
+pub fn read_under(input: &mut impl Read, ceiling: u64) -> Result<(Document, ProjectState)> {
+    read_within(input, &mut Progress::default(), &mut Charge::under(ceiling))
 }
 
 /// What a file says it holds, from its header and node table alone.

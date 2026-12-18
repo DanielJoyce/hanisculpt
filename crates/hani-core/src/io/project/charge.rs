@@ -6,8 +6,9 @@
 //! **One total and one ceiling for the whole document**: the bodies' bricks,
 //! their masks, the paint, each layer's paint and what a stack of layers is
 //! put together into. The reader charges each brick to a [`Charge`] before it
-//! is allocated, so a file can make the reader ask for at most the ceiling
-//! and one brick more, whatever its bytes claim. A run-length paint brick is
+//! is allocated, so the bricks a file makes the reader hold are at most the
+//! ceiling, whatever its bytes claim (what else a read holds while it reads
+//! is said at [`Charge::bricks`]). A run-length paint brick is
 //! 23 bytes in a file and 131,072 in memory: a ceiling on a section's length
 //! bounds its bytes, not what they expand to, which is why this is counted
 //! in memory and not in bytes read (issue 529).
@@ -26,7 +27,7 @@ use crate::paint::field::{PaintBrick, Rgba};
 /// a running total and compares, so it wants the integer, derived from the
 /// `f64` rather than written out again, because two spellings of one ceiling
 /// is how they drift apart.
-pub(crate) const MAX_DOCUMENT_BYTES: u64 = super::MAX_VOLUME_BYTES as u64;
+pub const MAX_DOCUMENT_BYTES: u64 = super::MAX_VOLUME_BYTES as u64;
 
 /// Which kind of brick is charged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,8 +94,13 @@ impl From<OverCeiling> for Refused {
 /// `limit` is a field rather than [`MAX_DOCUMENT_BYTES`] read straight out of
 /// the module because six gibibytes is unreachable from a test: a gate no
 /// test can enter is a gate that can be deleted with the suite still green.
-/// Every production charge is made [`Charge::document`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The reader's charges are made [`Charge::document`], and the writer's
+/// under the ceiling its caller names ([`super::write_under`]).
+///
+/// **Not `Copy` and not `Clone`:** it is a running ledger, and one charged
+/// on an accidental copy (`let mut c = *charge;`) loses what it was
+/// charged. It is passed `&mut` everywhere.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Charge {
     total: u64,
     limit: u64,
@@ -118,8 +124,20 @@ impl Charge {
 
     /// Charge `count` bricks of a kind, or refuse them, uncharged, where
     /// they would take the total past the ceiling: what was charged is then
-    /// never past it, and is what a read has asked the allocator for. A
-    /// total exactly at the ceiling is inside it.
+    /// never past it. A total exactly at the ceiling is inside it.
+    ///
+    /// **What is charged is the bricks, not all a read asks the allocator
+    /// for.** A map's spare buckets and its regrowth, and a section's bytes
+    /// held whole while it is decoded, are not charged. They are small
+    /// beside a dense brick and large beside a uniform one: a section of
+    /// uniform paint bricks read under exactly its charge peaked at 1.10
+    /// times it for 1,000 bricks, 2.50 for 100,000 and 4.76 for 1,000,000,
+    /// measured with a counting allocator in review of issue 529. So a read
+    /// is bounded to about five times the ceiling for a file of uniform
+    /// bricks. A dense brick written whole is as many bytes in its section
+    /// as in memory, and the section is grown by doubling as it is read, so
+    /// for those the bound is about three times the section's share, by
+    /// arithmetic and not measured.
     ///
     /// The reader charges one brick at a time, before it allocates it; the
     /// writer charges a census row at a time. The total is the same either

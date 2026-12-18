@@ -556,6 +556,12 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   file you had as it was. So a save or an export needs a folder it can
   write in, even over a file it could write, and a file you marked
   read-only is left as it is.
+- A sculpt holds at most 6 GB in memory, and a file is read and written
+  under the same ceiling. Paint is what takes a sculpt past it: each paint
+  layer laid all over a fine body is a copy of the surface's colours. A
+  sculpt past the ceiling is not saved, nor saved aside, and the status
+  line says how much it needs (of the saving aside, once, until a copy
+  fits again). Removing or merging paint layers brings it back under.
 - In a browser, **Save** keeps the sculpt in the browser, and *Save to
   computer* downloads it. The browser asks before you leave with work not
   saved.

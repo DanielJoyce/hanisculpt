@@ -66,9 +66,11 @@ pub struct Pieces {
 
 impl Pieces {
     /// Begin a write of `doc`. Refuses, before a byte is made, a document the
-    /// reader would refuse.
-    pub fn begin(doc: &Document) -> Result<Pieces> {
-        super::refuse_what_could_not_be_read_back(doc)?;
+    /// reader would refuse, with its memory held to `ceiling` bytes
+    /// ([`super::MAX_DOCUMENT_BYTES`] outside a test; see
+    /// [`super::write_under`]).
+    pub fn begin(doc: &Document, ceiling: u64) -> Result<Pieces> {
+        super::refuse_what_could_not_be_read_back(doc, ceiling)?;
         Ok(Pieces { stage: Stage::Head, body: 0, coords: Vec::new(), at: 0 })
     }
 
@@ -377,7 +379,7 @@ mod tests {
     }
 
     fn in_pieces(doc: &Document, state: &ProjectState, budget: usize) -> (Vec<u8>, usize) {
-        let mut pieces = Pieces::begin(doc).expect("a document that can be written");
+        let mut pieces = Pieces::begin(doc, super::super::MAX_DOCUMENT_BYTES).expect("a document that can be written");
         let mut bytes = Vec::new();
         let mut piece = Vec::new();
         let mut count = 0;

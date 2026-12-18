@@ -117,10 +117,10 @@ impl Hani {
             let finest = self.doc.voxel_size() / headroom.sqrt() as f32 * 1.03;
             return Some((
                 format!(
-                    "could not resample to {wanted:.3} mm: it needs about {:.1} GB of memory \
-                     against a {:.0} GB ceiling -- {finest:.3} mm is the finest that fits",
-                    bytes / (1024.0 * 1024.0 * 1024.0),
-                    MAX_VOLUME_BYTES / (1024.0 * 1024.0 * 1024.0),
+                    "could not resample to {wanted:.3} mm: it needs about {} of memory \
+                     against a {:.0} ceiling -- {finest:.3} mm is the finest that fits",
+                    hani_core::Gigabytes(bytes),
+                    hani_core::Gigabytes(MAX_VOLUME_BYTES),
                 ),
                 finest,
             ));
