@@ -306,7 +306,7 @@ fn a_folder_a_test_closed_is_not_left_behind() {
     std::fs::create_dir_all(&folder).expect("a folder");
     let net = folder.join("autosave.hani");
     std::fs::write(&net, b"not a project").expect("write failed");
-    std::fs::set_permissions(&net, std::fs::Permissions::from_mode(0)).expect("a mode");
+    std::fs::set_permissions(&net, std::fs::Permissions::from_mode(0o000)).expect("a mode");
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).expect("a mode");
     let path = scratch.to_path_buf();
     drop(scratch);
