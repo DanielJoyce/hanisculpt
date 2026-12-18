@@ -349,7 +349,8 @@ impl Hani {
     /// beside it, where no autosave will write, and say where it went.
     ///
     /// Named by the first free number rather than by a timestamp, so a test can
-    /// assert the name it lands on.
+    /// assert the name it lands on. Moved by [`crate::files::set_aside`],
+    /// which never puts it over a net kept before.
     fn set_autosave_aside(&self) -> Option<std::path::PathBuf> {
         let path = self.autosave_file.clone()?;
         // A bounded search: a directory already holding this many refused crash
@@ -357,14 +358,12 @@ impl Hani {
         // worse than giving up.
         for attempt in 1..100 {
             let aside = path.with_file_name(format!("autosave-unreadable-{attempt}.hani"));
-            if aside.exists() {
-                continue;
-            }
-            return match std::fs::rename(&path, &aside) {
+            return match crate::files::set_aside(&path, &aside) {
                 Ok(()) => {
                     log::warn!("kept an unreadable autosave as {}", aside.display());
                     Some(aside)
                 }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(error) => {
                     log::error!("could not move {} aside: {error}", path.display());
                     None

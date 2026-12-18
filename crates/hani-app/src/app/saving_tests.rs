@@ -486,6 +486,28 @@ fn an_autosave_this_build_cannot_read_is_kept_rather_than_overwritten() {
     std::fs::remove_dir_all(&directory).ok();
 }
 
+/// A net is set aside under a name where nothing is: a link there that
+/// names nothing, which a look by name does not find, is passed over and
+/// left a link, not renamed over.
+#[cfg(unix)]
+#[test]
+fn an_autosave_set_aside_is_not_put_over_what_is_there() {
+    let directory = scratch("autosave-aside-taken");
+    let path = directory.join("autosave.hani");
+    std::fs::write(&path, b"not a project").expect("write failed");
+    let link = directory.join("autosave-unreadable-1.hani");
+    std::os::unix::fs::symlink(directory.join("nowhere"), &link).expect("a link");
+
+    let mut older = Hani::with_tablet(crate::tablet::Tablet::inert());
+    older.autosave_file = Some(path.clone());
+    let aside = older.preserve_unreadable_autosave().expect("it should have been kept");
+
+    assert_eq!(aside.file_name().unwrap(), "autosave-unreadable-2.hani");
+    assert_eq!(std::fs::read(&aside).ok().as_deref(), Some(&b"not a project"[..]));
+    assert!(std::fs::symlink_metadata(&link).expect("the link").is_symlink());
+    std::fs::remove_dir_all(&directory).ok();
+}
+
 /// A crash net whose outline reads and whose sections do not is offered at
 /// start-up, since the outline is all that is looked at there, and refused
 /// whole by Recover. It is then set aside at once, as one refused at start-up

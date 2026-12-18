@@ -361,6 +361,37 @@ fn a_part_left_by_this_process_is_passed_over() {
     assert_eq!(parts_in(&folder).len(), 1, "{:?}", names_in(&folder));
 }
 
+/// A file set aside goes where nothing is, and is refused where a file is,
+/// or a link that names nothing (whose target a look by name does not
+/// find): both are left as they were, and so is the file that was to move.
+#[test]
+fn a_file_set_aside_is_never_put_over_another() {
+    let folder = folder("aside");
+    let net = folder.join("autosave.hani");
+    let kept = folder.join("kept-1.hani");
+    std::fs::write(&net, "the net").unwrap();
+    std::fs::write(&kept, "kept before").unwrap();
+    let why = set_aside(&net, &kept).unwrap_err();
+    assert_eq!(why.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&kept).unwrap(), b"kept before");
+    assert_eq!(std::fs::read(&net).unwrap(), b"the net");
+
+    #[cfg(unix)]
+    {
+        let link = folder.join("kept-2.hani");
+        std::os::unix::fs::symlink(folder.join("nowhere"), &link).unwrap();
+        let why = set_aside(&net, &link).unwrap_err();
+        assert_eq!(why.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read(&net).unwrap(), b"the net");
+    }
+
+    let free = folder.join("kept-3.hani");
+    set_aside(&net, &free).unwrap();
+    assert_eq!(std::fs::read(&free).unwrap(), b"the net");
+    assert!(std::fs::symlink_metadata(&net).is_err(), "{:?}", names_in(&folder));
+}
+
 /// Set when `path` was last written.
 fn written_at(path: &Path, when: SystemTime) {
     std::fs::File::options().write(true).open(path).unwrap().set_modified(when).unwrap();
