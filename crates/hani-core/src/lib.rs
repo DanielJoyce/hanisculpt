@@ -20,6 +20,13 @@
 //! Every step is proportional to what the brush touched and not to the size of
 //! the model. That is the property the whole design exists to protect.
 
+// The engine says nothing on standard output or standard error, and keeps
+// no `dbg!`: what a person should be told is returned as a value for the
+// application to word (issue 532). A test prints as it likes
+// (`allow-print-in-tests` in `clippy.toml`); anything else that prints on
+// purpose carries an `expect` with its reason.
+#![deny(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
+
 pub mod apron;
 pub mod body;
 pub mod brick;
