@@ -196,11 +196,11 @@ fn a_value_out_of_this_machines_range_survives_another_keys_write() {
 
 /// A file of a newer format is not read, and is never written over: after
 /// a set and a keep it is the bytes it was, the write is refused by name,
-/// and what was set is still owed and still what this run has. Any `format`
-/// line this build does not take as its own or an older one's is taken for
-/// a newer build's: a later number, with a comment after it or a mark
-/// before it, what is no whole number, and the line anywhere but at the
-/// head.
+/// and what was set is still owed and still what this run has. A format
+/// this build cannot place is taken for a newer build's: a later number,
+/// with a comment after it or a mark before it, and what is no whole
+/// number. The first `format` entry decides, wherever it stands, so one of
+/// this build's below it changes nothing.
 #[test]
 fn a_file_of_a_newer_format_is_not_read_and_is_never_written_over() {
     for newer in [
@@ -217,8 +217,9 @@ fn a_file_of_a_newer_format_is_not_read_and_is_never_written_over() {
         "format = 1 2\ndock.width = 400\n",
         "format =\ndock.width = 400\n",
         "format = # 1\ndock.width = 400\n",
-        "dock.width = 400\nformat = 1\n",
-        "dock.width = 400\nformat = 0\n",
+        "dock.width = 400\nformat = 2\n",
+        "dock.width = 400\nformat = one\n",
+        "dock.width = 400\nformat = 2\nformat = 1\n",
     ] {
         let backend = Rc::new(Fickle::default());
         backend.files.write(&SETTINGS, newer).expect("memory refuses nothing");
@@ -238,16 +239,19 @@ fn a_file_of_a_newer_format_is_not_read_and_is_never_written_over() {
     }
 }
 
-/// A file with no `format` line at all, or headed by an older one, is not
+/// A file with no `format` line at all, or of an older format, is not
 /// read: the defaults stand. The next write replaces it whole, and nothing
 /// of it is carried over. (A key that only ends in `format`, and the word
-/// in a comment, are no `format` line.)
+/// in a comment, are no `format` line. The first `format` entry decides,
+/// wherever it stands.)
 #[test]
 fn a_file_of_no_format_or_an_older_one_is_not_read_and_is_replaced_whole() {
     for old in [
         "dock.width = 300\n",
         "format = 0\ndock.width = 300\n",
         "format = 0 # the first\ndock.width = 300\n",
+        "dock.width = 300\nformat = 0\n",
+        "dock.width = 300\nformat = 0\nformat = 1\n",
         "width = 300\n",
         "export.format = 2\ndock.width = 300\n",
         "# format = 2\ndock.width = 300\n",
@@ -280,7 +284,9 @@ fn a_file_holds_a_line_for_what_was_set() {
         file(&memory),
         "format = 1\ncores.threads = auto\nview.perspective = false\ndock.width = 300\n"
     );
-    // Line endings and a last line with none are kept as they are.
+    // Line endings are kept as they are, and a line put at the foot ends as
+    // the file's first line does, with the last line ended the same way
+    // where it had no ending.
     let (memory, mut settings) =
         over("format = 1\r\ndock.width = 300\r\n\r\ndock.width=350\r\nbrush.size = 12");
     assert_eq!(settings.get(&DOCK_WIDTH), 350.0);
@@ -289,8 +295,8 @@ fn a_file_holds_a_line_for_what_was_set() {
     settings.keep().expect("kept");
     assert_eq!(
         file(&memory),
-        "format = 1\r\ndock.width = 400\r\n\r\ndock.width = 400\r\nbrush.size = 12\n\
-         view.perspective = false\n"
+        "format = 1\r\ndock.width = 400\r\n\r\ndock.width = 400\r\nbrush.size = 12\r\n\
+         view.perspective = false\r\n"
     );
     assert_eq!(Settings::over(memory).get(&DOCK_WIDTH), 400.0);
 }
@@ -612,7 +618,7 @@ fn a_mark_before_the_format_line_or_a_comment_after_it_is_still_ours() {
         ),
         (
             "\u{feff}# by hand\r\nformat=1#c\r\ndock.width = 400\r\n",
-            "\u{feff}# by hand\r\nformat=1#c\r\ndock.width = 400\r\nview.perspective = false\n",
+            "\u{feff}# by hand\r\nformat=1#c\r\ndock.width = 400\r\nview.perspective = false\r\n",
         ),
     ] {
         let (places, path) = disk("marked", ours.as_bytes());
@@ -622,6 +628,37 @@ fn a_mark_before_the_format_line_or_a_comment_after_it_is_still_ours() {
         settings.keep().expect("kept");
         assert_eq!(std::fs::read(&path).expect("the file reads"), written.as_bytes(), "{ours:?}");
         assert_eq!(Settings::load(&places).get(&DOCK_WIDTH), 400.0);
+    }
+}
+
+/// A file of this build's format is ours wherever its `format` line stands
+/// among its entries: with a setting above it, it is read, and a write of
+/// another key keeps that setting's line and every other where it was. The
+/// first `format` entry decides, so a later one that disagrees changes
+/// nothing.
+#[test]
+fn a_file_of_ours_with_a_setting_above_its_format_line_is_read_and_written_by_line() {
+    for (ours, written) in [
+        (
+            "dock.width = 400\nformat = 1\n",
+            "dock.width = 400\nformat = 1\nview.perspective = false\n",
+        ),
+        (
+            "# mine\ndock.width = 400\nbrush.size = 12\n\nformat = 1 # c\ncores.threads = 1\n",
+            "# mine\ndock.width = 400\nbrush.size = 12\n\nformat = 1 # c\ncores.threads = 1\n\
+             view.perspective = false\n",
+        ),
+        (
+            "dock.width = 400\nformat = 1\nformat = 2\n",
+            "dock.width = 400\nformat = 1\nformat = 2\nview.perspective = false\n",
+        ),
+    ] {
+        let (memory, mut settings) = over(ours);
+        assert_eq!(settings.get(&DOCK_WIDTH), 400.0, "{ours:?} was not read");
+        settings.set(&PERSPECTIVE, false);
+        settings.keep().expect("a file of ours was refused");
+        assert_eq!(file(&memory), written, "after {ours:?}");
+        assert_eq!(Settings::over(memory).get(&DOCK_WIDTH), 400.0, "{ours:?} lost a line");
     }
 }
 
@@ -747,10 +784,9 @@ fn bare_writes(code: &str) -> Vec<&str> {
 /// What it sees is a line that names a writer of the standard library:
 /// the call, or the import that brings it in (`use std::fs::write;`, and
 /// `use std::fs::{self, write};` on one line). What it cannot see: a
-/// braced import broken over several lines, a module or a function under
-/// another name (`use std::fs as disk;`, `use std::fs::write as put;`), a
-/// file written by another crate's call (a picture's `save`), and what
-/// `application_code` cannot.
+/// braced import broken over several lines, the module under another name
+/// (`use std::fs as disk;`), a file written by another crate's call (a
+/// picture's `save`), and what `application_code` cannot.
 #[test]
 fn no_file_is_written_but_through_the_one_writer() {
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

@@ -51,15 +51,22 @@ What else is different for them:
   other. A line this build does not read (a comment, a setting of a newer
   build) stays where it is, and so does a value beyond what this machine
   has: a thread count kept on a machine with more cores is used here as
-  the most this one has, and is still in the file as it was written.
+  the most this one has, and is still in the file as it was written. A
+  line added at the foot ends as the file's first line does, so a file
+  with Windows line endings keeps them.
 - A `settings.conf` from a newer version is not read and is never written
   over. The settings are at their defaults, a change holds until the
   window closes, and the status line says *settings not kept:
-  settings.conf is from a newer version*. The version is the `format`
-  line that heads the file. One this build cannot place, a number after
-  its own, something that is no whole number, or the line anywhere but
-  first, is taken for a newer version's. A mark an editor puts at the
-  head of a file, or a comment after the number, changes nothing.
+  settings.conf is from a newer version*. The version is the file's
+  `format` line: the application writes it first, and it is read
+  wherever it stands among the settings (the first, if there are
+  several). One this build cannot place, a number after its own or
+  something that is no whole number, is taken for a newer version's. A
+  comment after the number changes nothing.
+- A byte-order mark at the head of a file, which some editors put there,
+  is read past: in `settings.conf`, and in every other file of
+  `key = value` lines the application reads with the same reader. A
+  write of `settings.conf` leaves the mark where it was.
 - A `settings.conf` that cannot be read is not read in part and is never
   written over either: one that is not text (a single stray byte is
   enough), one you may not read, a folder of that name. The settings are
