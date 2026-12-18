@@ -51,16 +51,17 @@
 //!   file: the line of a key this run did not set is not touched.
 //! - *A value that is not one* (it does not parse, or it is a number that
 //!   is not finite) is the default.
-//! - *A `format` line heads every file,* and says which build can read it
-//!   (a byte-order mark before it, or a comment after its number, changes
-//!   nothing). A file of this format is read. A file with any other
-//!   `format` line is taken for a newer build's: one with a later number,
-//!   with what is no whole number, or with the line anywhere but at the
-//!   head. It is not read, so the defaults stand, and is never written
-//!   over: a write to it is refused ([`Unkept::Newer`]) and what was set
-//!   stays owed. A file with no `format` line at all, or headed by an older
-//!   one, is not read either, and the next write replaces it whole. Nothing
-//!   older is read or moved over.
+//! - *A `format` line heads every file the store begins,* and says which
+//!   build can read it (a byte-order mark before it, or a comment after
+//!   its number, changes nothing). The first `format` entry of a file
+//!   decides, wherever it stands among the others. A file of this format
+//!   is read. One of a format this build cannot place, a later number or
+//!   what is no whole number, is taken for a newer build's. It is not
+//!   read, so the defaults stand, and is never written over: a write to it
+//!   is refused ([`Unkept::Newer`]) and what was set stays owed. A file
+//!   with no `format` line at all, or of an older format, is not read
+//!   either, and the next write replaces it whole. Nothing older is read
+//!   or moved over.
 //! - *A file that is there and was not read is never written over.* The
 //!   backend says which of three it found ([`Found`]): nothing, which alone
 //!   may begin a file new; the text; or something it could not read as
@@ -113,7 +114,7 @@ pub use value::Value;
 /// layout does, and a build reads only its own.
 const FORMAT: u32 = 1;
 
-/// The key of the line that heads every file.
+/// The key of the line that heads every file the store begins.
 const FORMAT_KEY: &str = "format";
 
 /// A setting's name in the store: its file's name and its key.
@@ -279,39 +280,42 @@ enum Standing {
     /// which is taken for a later build's: not read, and never written
     /// over.
     Newer,
-    /// With no `format` line at all, or headed by an older one: not read,
-    /// and replaced whole at the next write.
+    /// With no `format` line at all, or of an older format: not read, and
+    /// replaced whole at the next write.
     Other,
 }
 
-/// How `text` stands. Its first entry is the `format` line, and a format is
-/// a whole number, which a comment may follow. Whatever else a `format`
-/// line says, and wherever else one is, the file is not ours to replace.
+/// How `text` stands, by the first `format` entry it has, wherever that
+/// stands among the others: a later one that disagrees decides nothing. A
+/// format is a whole number, which a comment may follow. Whatever else the
+/// entry says, the file is not ours to replace.
 fn standing(text: &str) -> Standing {
-    let mut entries = crate::paths::entries(text);
-    match entries.next() {
-        Some((FORMAT_KEY, format)) => {
-            let format = format.split('#').next().unwrap_or_default().trim_end();
-            match format.parse::<u32>() {
-                Ok(FORMAT) => Standing::Ours,
-                Ok(older) if older < FORMAT => Standing::Other,
-                _ => Standing::Newer,
-            }
-        }
-        _ if entries.any(|(key, _)| key == FORMAT_KEY) => Standing::Newer,
-        _ => Standing::Other,
+    let Some((_, format)) = crate::paths::entries(text).find(|(key, _)| *key == FORMAT_KEY) else {
+        return Standing::Other;
+    };
+    let format = format.split('#').next().unwrap_or_default().trim_end();
+    match format.parse::<u32>() {
+        Ok(FORMAT) => Standing::Ours,
+        Ok(older) if older < FORMAT => Standing::Other,
+        _ => Standing::Newer,
     }
 }
 
 /// `found` with every line of each key of `owed` made `key = value`, and
 /// every other line as it is, byte for byte. A key with no line gets one at
-/// the foot, in the order given. What a line's key is, is asked of
+/// the foot, in the order given, ended as the file's first line is; so is
+/// a last line that had no ending. What a line's key is, is asked of
 /// `paths::entry`, which is what reads it, and a byte-order mark at the
 /// head stays there.
 fn with(found: &str, owed: &[(&str, &str)]) -> String {
     let (mark, found) = crate::paths::marked(found);
     let mut text = String::with_capacity(mark.len() + found.len() + 32 * owed.len());
     text.push_str(mark);
+    let ends = if found.split_inclusive('\n').next().is_some_and(|first| first.ends_with("\r\n")) {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let mut met = BTreeSet::new();
     for line in found.split_inclusive('\n') {
         let key = crate::paths::entry(line).map(|(key, _)| key);
@@ -326,9 +330,9 @@ fn with(found: &str, owed: &[(&str, &str)]) -> String {
     }
     for (key, value) in owed.iter().filter(|(key, _)| !met.contains(key)) {
         if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
+            text.push_str(ends);
         }
-        text.push_str(&format!("{key} = {value}\n"));
+        text.push_str(&format!("{key} = {value}{ends}"));
     }
     text
 }
