@@ -2014,7 +2014,7 @@ mod tests {
                 shape in prop::sample::select(Shape::ALL.to_vec()),
                 plateau in -0.5_f32..1.5,
                 size_mm in prop::option::of(MIN_RADIUS_MM..=BIGGEST_MM),
-                strength in prop::option::of(MIN_STRENGTH..=MAX_STRENGTH),
+                strength in prop::option::of(hani_core::testing::float_in(MIN_STRENGTH..=MAX_STRENGTH)),
                 stamp in stamp(),
                 tip in stamp(),
                 build_up in any::<bool>(),
