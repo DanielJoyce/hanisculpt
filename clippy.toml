@@ -18,3 +18,10 @@ disallowed-methods = [
     { path = "wgpu::Instance::new", reason = "a test asks `hani_gpu::testing` for its device, one at a time in a process (issue 493); the application asks iced, whose instance it draws with (issue 507)" },
     { path = "wgpu::util::new_instance_with_webgpu_detection", reason = "a test asks `hani_gpu::testing` for its device, one at a time in a process (issue 493); the application asks iced, whose instance it draws with (issue 507)" },
 ]
+
+# The engine, the renderer and `hani-evdev` deny `print_stdout`,
+# `print_stderr` and `dbg_macro` in their `lib.rs` (issue 532). A test
+# prints on purpose: the reports `-- --nocapture` shows, and the sentence of a
+# skip. This lets it, in a `#[test]` and a `#[cfg(test)]` module, by one rule
+# and not by an `allow` on each. A `dbg!` is refused in a test as well.
+allow-print-in-tests = true
