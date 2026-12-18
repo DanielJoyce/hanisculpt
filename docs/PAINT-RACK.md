@@ -36,7 +36,7 @@ design builds on them rather than beside them.
 - **A colour per voxel.** `hani-core/src/paint/field.rs`: four bytes a
   voxel through the narrow band, sRGB red, green and blue and a coverage,
   beside the distance field. It is one layer.
-- **Touches.** `hani-core/src/paint/touch.rs`: Loaded, Drybrush (catch,
+- **Touches.** `hani-core/src/paint/catch.rs`: Loaded, Drybrush (catch,
   streak, bristle, runs out), Sponge (density, speck size, more on edges),
   Wash and Fill. Modes Paint, Glaze, Erase. Coat the body, Pick from
   model, an opacity, a soft edge.
@@ -838,7 +838,7 @@ indicator rather than a full preview if a preview cost too much.
 
 A drybrush here is not held at a height: it catches what stands up into it
 by as much as its *Catch* says, from the sharpest edges at the least to
-every raised form at the most (`paint/touch.rs`, `Drybrush::amount`). A
+every raised form at the most (`paint/catch.rs`, `Drybrush::amount`). A
 ring drawn at a height would show a rule the brush does not follow. So
 what is shown is its answer: with the Drybrush touch, the pointer over
 the model and no button down, each point of the surface under the ring
@@ -1114,7 +1114,7 @@ Readers, asked whether a ghost could mislead them:
   at two other tilts the holes are narrow and both reach every piece
   (`a_fill_stops_at_a_hole_in_a_plate_thinner_than_a_voxel`). Said in the
   help (`docs/help/how-it-works.md`).
-* the stamps (`paint/touch.rs`, `paint/stroke.rs`) and the pooling
+* the stamps (`paint/catch.rs`, `paint/stroke.rs`) and the pooling
   (`Volume::rolled_at`): they ask the relief at each voxel's step down the
   gradient, which now steps by the gradient's length where it is longer
   than one. On a true distance that is the step it was, to the bit. On a
@@ -1127,7 +1127,7 @@ Readers, asked whether a ghost could mislead them:
   the solid from outside, where the ball's reading is not the surface's.
   The extra voxels are those of the band away from the surface whose step
   now lands on it and takes its answer; which is what the band is for
-  (`paint/touch.rs`: every voxel along a line through the band gets the
+  (`paint/catch.rs`: every voxel along a line through the band gets the
   answer its surface point gets).
 * where paint on a ghost shows: a vertex of the mesh is coloured from the
   eight corners of its cell (`PaintField::rgba_weighted_at_cells`), and
@@ -1541,7 +1541,7 @@ The four steps of the sponge above, in one press:
 
 ### Stage 4, as built (2026-11-25)
 
-**The sponge** (`paint/touch.rs`) gained three settings beside covers,
+**The sponge** (`paint/catch.rs`) gained three settings beside covers,
 speck and more on edges: **Into recesses** (how far into a crease it
 reaches: at none a full crease takes nothing, at all a recess takes what
 a flat does; a third to start), **Toward the light** (how much a face

@@ -1219,7 +1219,7 @@ chosen in STROKE with the stamp, so no control is in two panels.
   these are Transform's PART and PARTING KEY, and Sculpt has no CUT
   panel: see "Part" below.)
 - **PATTERN is in Paint**: it stencils what the paint brush lays
-  (`paint/stroke.rs`, and the drybrush and the sponge in `paint/touch.rs`).
+  (`paint/stroke.rs`, and the drybrush and the sponge in `paint/catch.rs`).
   The Airbrush, a Fill and a decal pass it by, as Move does in Sculpt, and
   the panel stays, as it does for Move.
 - **CUT is not in Paint or Print.** Paint's rail has no cut. Print's cut

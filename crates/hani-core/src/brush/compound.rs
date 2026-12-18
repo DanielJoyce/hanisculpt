@@ -939,14 +939,13 @@ mod tests {
             return volume;
         }
         let masker = Brush { radius: 11.0, strength: 0.7, ..Brush::default() };
-        let mut scratch = BrushScratch::new();
         for towards in &stroke()[..2] {
             let at = CENTRE + *towards * RADIUS;
-            masker.apply_mask(
+            crate::testing::mask_dab(
                 &mut volume,
+                &masker,
                 &Stamp::new(at, *towards, BrushDirection::Add),
                 MaskOp::Raise,
-                &mut scratch,
             );
         }
         if masking == Masking::PartialInverted {

@@ -860,7 +860,7 @@ pub struct LoadedStamp {
 }
 
 /// How the paint brush is put to the model. See
-/// [`hani_core::paint::touch`].
+/// [`hani_core::paint::catch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PaintTouch {
     /// Everything under the brush: a base coat, or detail.
@@ -937,7 +937,7 @@ pub enum TouchSetting {
     SpongeReach(f32),
     /// How much it prefers what faces the light.
     SpongeLight(f32),
-    SpongeFoam(hani_core::paint::touch::Foam),
+    SpongeFoam(hani_core::paint::catch::Foam),
     /// Whether a fill stops at creases, and at edges.
     FillStopsAtCreases(bool),
     FillStopsAtEdges(bool),

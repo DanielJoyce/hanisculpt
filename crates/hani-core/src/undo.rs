@@ -1138,18 +1138,12 @@ mod tests {
     }
 
     /// One MASK stroke on the active body, as one entry.
-    fn mask_stroke(
-        doc: &mut Document,
-        brush: &Brush,
-        scratch: &mut BrushScratch,
-        at: Vec3,
-        op: crate::MaskOp,
-    ) -> Entry {
+    fn mask_stroke(doc: &mut Document, brush: &Brush, at: Vec3, op: crate::MaskOp) -> Entry {
         let body = doc.active();
         let volume = doc.volume_mut(body).expect("a body to mask");
         volume.begin_stroke();
         let normal = volume.gradient_world(at);
-        brush.apply_mask(volume, &Stamp::new(at, normal, BrushDirection::Add), op, scratch);
+        crate::testing::mask_dab(volume, brush, &Stamp::new(at, normal, BrushDirection::Add), op);
         Entry::stroke(body, volume.end_stroke().expect("the stroke changed something"))
     }
 
@@ -1981,7 +1975,7 @@ mod tests {
     fn a_sculpt_stroke_through_a_mask_records_no_mask_bytes() {
         let (mut doc, brush, mut scratch) = sculpted();
         let at = Vec3::new(24.0, 0.0, 0.0);
-        let masking = mask_stroke(&mut doc, &brush, &mut scratch, at, crate::MaskOp::Raise);
+        let masking = mask_stroke(&mut doc, &brush, at, crate::MaskOp::Raise);
         let mask_bricks = match masking.changes.first() {
             Some(Change::Bricks { edit, .. }) => edit.mask_len(),
             _ => panic!("a mask stroke is one brick change"),
@@ -2010,13 +2004,13 @@ mod tests {
     /// says which is right.
     #[test]
     fn undoing_a_mask_stroke_restores_it_and_marks_bricks_dirty() {
-        let (mut doc, brush, mut scratch) = sculpted();
+        let (mut doc, brush, _) = sculpted();
         let at = Vec3::new(24.0, 0.0, 0.0);
         let body = doc.active();
         doc.volume_mut(body).expect("a body").take_dirty(&mut Vec::new());
 
         let before = doc.volume(body).expect("a body").mask_fill();
-        let entry = mask_stroke(&mut doc, &brush, &mut scratch, at, crate::MaskOp::Raise);
+        let entry = mask_stroke(&mut doc, &brush, at, crate::MaskOp::Raise);
         let after = doc.volume(body).expect("a body").mask_fill();
         assert!(after > before, "the fixture painted nothing: {before} then {after}");
 
@@ -2056,17 +2050,17 @@ mod tests {
 
     /// A body with a real painted mask on it, and the mask's own byte count.
     fn masked() -> (Document, usize) {
-        let (mut doc, brush, mut scratch) = sculpted();
+        let (mut doc, brush, _) = sculpted();
         let body = doc.active();
         let volume = doc.volume_mut(body).expect("a body to mask");
         for step in 0..6 {
             let at = Vec3::new(24.0, step as f32 * 3.0 - 7.5, 0.0);
             let normal = volume.gradient_world(at);
-            brush.apply_mask(
+            crate::testing::mask_dab(
                 volume,
+                &brush,
                 &Stamp::new(at, normal, BrushDirection::Add),
                 crate::MaskOp::Raise,
-                &mut scratch,
             );
         }
         volume.mask_mut().collapse();

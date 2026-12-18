@@ -123,7 +123,7 @@ impl Hani {
                     // See `app/radial.rs`.
                     self.section(PanelSection::Symmetry, || self.symmetry_panel()),
                     // The pattern stencils what the paint brush lays
-                    // (`paint/stroke.rs`, `paint/touch.rs`); the airbrush,
+                    // (`paint/stroke.rs`, `paint/catch.rs`); the airbrush,
                     // a Fill and a decal pass it by, as Move does.
                     self.section(PanelSection::Pattern, || self.pattern_panel()),
                 ]);

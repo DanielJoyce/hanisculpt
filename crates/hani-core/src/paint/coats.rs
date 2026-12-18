@@ -15,12 +15,12 @@
 
 use glam::{IVec3, Vec3};
 
+use super::catch::{Frame, Sponge};
 use super::field::PaintField;
 #[cfg(test)]
 use super::field::Rgba;
 use super::layers::{Blend, LayerId, crease_from, voxel_of};
 use super::stroke::{Lays, Mode, Pigment, laid};
-use super::touch::{Frame, Sponge};
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord};
 use crate::mask::free;
 use crate::volume::Volume;
