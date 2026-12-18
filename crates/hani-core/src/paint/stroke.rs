@@ -1807,9 +1807,8 @@ mod tests {
     /// old loop's order, each swept from its own mirror of the last stamp:
     /// to the bit under one mirror, three and six round Y, and the first
     /// half of the old loop under sixteen round Y with three mirrors. Laid
-    /// as the old loop laid it, each place twice, that last is the same
-    /// paint: a stroke holds the most it has given each voxel, so a place
-    /// laid again gives nothing more. What issue 287 cost paint was time.
+    /// as the old loop laid it, each place twice, that last left other
+    /// paint (issue 287).
     #[test]
     fn paint_is_laid_at_each_place_once() {
         use crate::brush::symmetry_frames::symmetry_tests::{old_stamps, roads_symmetries};
@@ -1851,7 +1850,21 @@ mod tests {
             });
             assert!(!now.paint().is_empty(), "{name}: nothing was laid");
             assert!(now.paint().bricks() == old(places).paint().bricks(), "{name}: not the old loop");
-            assert!(now.paint().bricks() == old(0).paint().bricks(), "{name}: twice is more");
+            let doubled = old(0);
+            let repeats = places < old_stamps(symmetry, Vec3::ZERO, &stamps[0]).len();
+            assert_eq!(
+                now.paint().bricks() != doubled.paint().bricks(),
+                repeats,
+                "{name}: whether laying each place twice left other paint"
+            );
+            if repeats {
+                let alpha = |volume: &Volume| -> (u64, usize) {
+                    let voxels = near(volume, Vec3::ZERO, HALF + 3.0);
+                    let laid = voxels.iter().filter(|v| v.2[3] > 0).count();
+                    (voxels.iter().map(|v| u64::from(v.2[3])).sum(), laid)
+                };
+                println!("{name}: alpha and voxels laid once {:?}, twice {:?}", alpha(&now), alpha(&doubled));
+            }
         }
     }
 }

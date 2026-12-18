@@ -60,7 +60,7 @@ fn old_of(symmetry: Symmetry, stamp: &Stamp, name: &str) -> (Vec<Stamp>, Vec<Sta
 
 /// The one of [`roads_symmetries`] whose places the old loop walked twice.
 fn repeats(name: &str) -> bool {
-    name.starts_with("sixteen")
+    name.contains("sixteen")
 }
 
 /// Whether two volumes hold the same mask, voxel for voxel.
