@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The one verdict on a brick (`brush/skip.rs`), held to its oracle on each
+//! of the three roads that ask it: a stroke with the skipping on leaves the
+//! field, to the bit, that the same stroke leaves with [`Skipping::Off`],
+//! which takes every brick whole. Under four symmetries, four masks, the
+//! nine mixes of actions of a compound brush, and strokes whose stamps sit
+//! on brick borders, where the verdict's reach is decided. Lifted from the
+//! review of pull request 552, whose probe found the compound and the layer
+//! held to nothing but their own count of bricks skipped.
+
+use glam::{IVec3, Vec3};
+
+use super::compound::{Actions, Compound, Layer, Profile};
+use super::skip::Skipping;
+use crate::brick::BRICK_DIM;
+use crate::mask::PROTECTED;
+use crate::pattern::Pattern;
+use crate::testing::{Noise, same_field};
+use crate::{
+    Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve, MirrorAxis, Stamp, Symmetry,
+    Volume,
+};
+
+/// The ball's middle, which the planes and the axis go through.
+const CENTRE: Vec3 = Vec3::splat(48.0);
+const RADIUS: f32 = 30.0;
+
+/// Strokes for each road, symmetry and mask. Enough that each road fails
+/// with the verdict's reach cut to 0.8 of itself.
+const STROKES: u64 = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Road {
+    Classic,
+    Compound,
+    Layer,
+}
+
+/// The mixes of actions a compound brush and a layer are drawn from: the
+/// five that are a classic brush, and four that mix.
+fn actions() -> [Actions; 9] {
+    [
+        Actions::DRAW,
+        Actions::CLAY,
+        Actions::SMOOTH,
+        Actions::INFLATE,
+        Actions::FLATTEN,
+        Actions::PINCH,
+        Actions { smooth: 0.5, ..Actions::DRAW },
+        Actions { inflate: -0.5, ..Actions::default() },
+        Actions { level: 0.5, inflate: 0.3, ..Actions::default() },
+    ]
+}
+
+/// The ball, under one of four masks: none; a checker of whole bricks
+/// protected; a feathered ramp with noise in it; and all of it protected
+/// but a ball by the surface.
+fn ball(masking: usize) -> Volume {
+    let mut volume = Volume::new(1.0);
+    volume.seed_sphere(CENTRE, RADIUS);
+    let mut noise = Noise::seeded(7);
+    let hole = CENTRE + Vec3::new(RADIUS, 0.0, 0.0);
+    if masking > 0 {
+        for z in 8..88 {
+            for y in 8..88 {
+                for x in 8..88 {
+                    let cell = IVec3::new(x, y, z);
+                    let brick = cell.div_euclid(IVec3::splat(BRICK_DIM as i32));
+                    let value = match masking {
+                        1 if (brick.x + brick.y + brick.z) % 2 == 0 => PROTECTED,
+                        1 => 0,
+                        2 => ((x * 3 + y * 5 + z * 7) % 256) as u8 ^ (noise.byte() & 0x0f),
+                        _ if (cell.as_vec3() - hole).length() < 14.0 => 0,
+                        _ => PROTECTED,
+                    };
+                    if value != 0 {
+                        volume.mask_mut().write(cell, value);
+                    }
+                }
+            }
+        }
+    }
+    volume.take_dirty(&mut Vec::new());
+    volume
+}
+
+/// Off; one mirror; six round Y with both mirrors through the axis, where
+/// each place is reached once of two ways (issue 287); five round Y with
+/// all three mirrors, about a centre off the ball's.
+fn symmetries() -> [(&'static str, Symmetry, Vec3); 4] {
+    [
+        ("off", Symmetry::OFF, Vec3::ZERO),
+        ("X", Symmetry::OFF.with_axis(MirrorAxis::X, true), CENTRE),
+        (
+            "6 round Y with X and Z",
+            Symmetry::OFF
+                .with_radial(6, MirrorAxis::Y)
+                .with_axis(MirrorAxis::X, true)
+                .with_axis(MirrorAxis::Z, true),
+            CENTRE,
+        ),
+        (
+            "5 round Y with X, Y and Z",
+            Symmetry::OFF
+                .with_radial(5, MirrorAxis::Y)
+                .with_axis(MirrorAxis::X, true)
+                .with_axis(MirrorAxis::Y, true)
+                .with_axis(MirrorAxis::Z, true),
+            CENTRE + Vec3::new(1.5, -2.0, 0.5),
+        ),
+    ]
+}
+
+/// Ten stamps over the ball, each with one coordinate put on a brick border
+/// or within half a voxel of one. The step between them is drawn too, so
+/// that a layer's line starts some way from where each stamp is.
+fn path(noise: &mut Noise, direction: BrushDirection) -> Vec<Stamp> {
+    let theta = noise.below(628) as f32 / 100.0;
+    let phi = noise.below(300) as f32 / 100.0 - 1.5;
+    let step = [0.03, 0.07, 0.15][noise.below(3)];
+    (0..10)
+        .map(|at| {
+            let theta = theta + at as f32 * step;
+            let phi = phi + at as f32 * step * 0.4;
+            let towards = Vec3::new(phi.cos() * theta.cos(), phi.sin(), phi.cos() * theta.sin());
+            let mut centre = CENTRE + towards * RADIUS;
+            let axis = noise.below(3);
+            let border = (centre[axis] / BRICK_DIM as f32).round() * BRICK_DIM as f32;
+            centre[axis] = border + [-0.5, -0.01, 0.0, 0.01, 0.5][noise.below(5)];
+            Stamp::new(centre, towards, direction)
+                .with_tangent(towards.cross(Vec3::Y).normalize_or(Vec3::X))
+        })
+        .collect()
+}
+
+/// One stroke down `road`, drawn from `seed`, on the ball under mask
+/// `masking`: the field it leaves, and how many bricks its stamps skipped.
+fn stroke(
+    road: Road,
+    masking: usize,
+    seed: u64,
+    (symmetry, centre): (Symmetry, Vec3),
+    skipping: Skipping,
+) -> (Volume, usize) {
+    let mut volume = ball(masking);
+    let mut noise = Noise::seeded(seed);
+    let direction =
+        if noise.below(2) == 0 { BrushDirection::Add } else { BrushDirection::Subtract };
+    let radius = 3.0 + noise.below(12) as f32;
+    let stamps = path(&mut noise, direction);
+    let mut scratch = BrushScratch::new();
+    let mut skipped = 0;
+    volume.begin_stroke();
+    match road {
+        Road::Classic => {
+            let kinds: Vec<BrushKind> =
+                BrushKind::ALL.into_iter().filter(|kind| kind.stamps()).collect();
+            let brush = Brush {
+                kind: kinds[noise.below(kinds.len())],
+                radius,
+                strength: 0.6,
+                falloff: FalloffCurve::ALL[0],
+                pattern: Pattern::default(),
+            };
+            for stamp in &stamps {
+                brush.apply_symmetric_where(
+                    &mut volume,
+                    stamp,
+                    symmetry,
+                    centre,
+                    &mut scratch,
+                    skipping,
+                );
+                skipped += volume.last_plan().bricks_skipped;
+            }
+        }
+        Road::Compound | Road::Layer => {
+            let compound = Compound {
+                actions: actions()[noise.below(9)],
+                radius,
+                strength: 0.6,
+                profile: Profile::default(),
+                pattern: Pattern::default(),
+            };
+            let mut layer = Layer::new();
+            layer.begin(true);
+            for stamp in &stamps {
+                if road == Road::Compound {
+                    compound.apply_symmetric_where(
+                        &mut volume,
+                        stamp,
+                        None,
+                        symmetry,
+                        centre,
+                        &mut scratch,
+                        skipping,
+                    );
+                } else {
+                    compound.lay_symmetric_where(
+                        &mut volume,
+                        stamp,
+                        None,
+                        symmetry,
+                        centre,
+                        &mut layer,
+                        &mut scratch,
+                        skipping,
+                    );
+                }
+                skipped += volume.last_plan().bricks_skipped;
+            }
+        }
+    }
+    volume.end_stroke();
+    (volume, skipped)
+}
+
+/// Each road's strokes, with the skipping on and off, leave the same field
+/// to the bit; and the skipping skipped something on each, or the test
+/// would hold nothing to anything.
+#[test]
+fn the_verdict_leaves_the_field_its_oracle_leaves_on_every_road() {
+    let mut differ = Vec::new();
+    for road in [Road::Classic, Road::Compound, Road::Layer] {
+        let mut skipped = 0;
+        for (name, symmetry, centre) in symmetries() {
+            for masking in 0..4 {
+                for case in 0..STROKES {
+                    let seed = case * 7919 + masking as u64 * 31 + 1;
+                    let on = stroke(road, masking, seed, (symmetry, centre), Skipping::On);
+                    let off = stroke(road, masking, seed, (symmetry, centre), Skipping::Off);
+                    skipped += on.1;
+                    if !same_field(&on.0, &off.0) {
+                        differ.push(format!("{road:?}, {name}, mask {masking}, seed {seed}"));
+                    }
+                }
+            }
+        }
+        assert!(skipped > 0, "{road:?} skipped no brick, so nothing was held");
+    }
+    assert!(
+        differ.is_empty(),
+        "{} strokes left a different field with the skipping on:\n{}",
+        differ.len(),
+        differ.join("\n")
+    );
+}

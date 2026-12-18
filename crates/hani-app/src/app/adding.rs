@@ -462,12 +462,6 @@ impl AddState {
     }
 }
 
-/// The copies of a solid that symmetry asks for: a mirror's, a radial
-/// copy's, or one of each, but for the solid itself.
-fn flips(symmetry: hani_core::Symmetry) -> Vec<hani_core::Flip> {
-    symmetry.twins(super::MIRROR_CENTRE).copies().to_vec()
-}
-
 /// The pieces of a gesture, and their mirrors, as solids.
 fn with_solids<R>(
     pieces: &[Piece],
@@ -815,12 +809,12 @@ impl Hani {
     /// Join one more piece, and its mirrors, to the body in hand.
     fn add_piece(&mut self, piece: Piece) {
         let how = self.inserts.how();
-        let flips = flips(self.framed_symmetry());
+        let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
         let state = &mut self.inserts;
         let volume = self.doc.active_volume_mut();
         let mut join = |solid: &dyn Solid| {
             state.join.add(volume, solid, how);
-            for flip in &flips {
+            for flip in twins.copies() {
                 let twin = Mirrored { of: solid, flip: *flip };
                 state.join.add(volume, &twin, how);
             }
@@ -853,9 +847,9 @@ impl Hani {
     /// Draw what the gesture holds, coarse, without touching the body. See
     /// `app/insert_preview.rs`.
     fn preview_pieces(&mut self) {
-        let flips = flips(self.framed_symmetry());
+        let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
         let AddState { lent, pieces, preview, .. } = &mut self.inserts;
-        *preview = with_solids(pieces, lent.as_deref(), &flips, |solids| {
+        *preview = with_solids(pieces, lent.as_deref(), twins.copies(), |solids| {
             super::insert_preview::coarse_mesh(solids)
         });
         self.refresh_overlay();
@@ -1103,7 +1097,7 @@ impl Hani {
             self.status = "could not add a body: the document holds as many as it can".to_string();
             return;
         }
-        let flips = flips(self.framed_symmetry());
+        let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
         let voxel_size = self.doc.voxel_size();
         // A model made from a mesh is set down made again from its
         // exemplar at the size it was dragged to, one of its voxels to one
@@ -1131,7 +1125,7 @@ impl Hani {
         };
         let source = exact.as_deref().or(self.inserts.lent.as_deref());
         let made = stamped.unwrap_or_else(|| {
-            with_solids(&pieces, source, &flips, |solids| solid::body(voxel_size, solids))
+            with_solids(&pieces, source, twins.copies(), |solids| solid::body(voxel_size, solids))
         });
         if made.world_bounds().is_none() {
             self.status = match (only_lowers, self.inserts.cut) {
@@ -2861,14 +2855,20 @@ mod tests {
         let made = made.volume().expect("a field");
         assert!(made.sample_world(point + out * 1.0) < 0.0);
         assert!(made.sample_world((point + out * 1.0) * flip) < 0.0);
-        assert!(flips(hani_core::Symmetry::OFF).is_empty());
+        assert!(hani_core::Symmetry::OFF.twins(crate::app::MIRROR_CENTRE).copies().is_empty());
         let all = hani_core::Symmetry::OFF
             .with_axis(hani_core::MirrorAxis::X, true)
             .with_axis(hani_core::MirrorAxis::Y, true)
             .with_axis(hani_core::MirrorAxis::Z, true);
-        assert_eq!(flips(all).len(), 7);
+        assert_eq!(all.twins(crate::app::MIRROR_CENTRE).copies().len(), 7);
         // Radial copies as well: three round Y with the three planes.
-        assert_eq!(flips(all.with_radial(3, hani_core::MirrorAxis::Y)).len(), 23);
+        assert_eq!(
+            all.with_radial(3, hani_core::MirrorAxis::Y)
+                .twins(crate::app::MIRROR_CENTRE)
+                .copies()
+                .len(),
+            23
+        );
     }
 
     /// One thing is in hand at a time: a brush, the stamp, or something

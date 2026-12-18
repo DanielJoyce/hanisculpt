@@ -560,8 +560,36 @@ impl Compound {
         layer: &mut Layer,
         scratch: &mut BrushScratch,
     ) {
+        self.lay_symmetric_where(
+            volume,
+            stamp,
+            tip,
+            symmetry,
+            centre,
+            layer,
+            scratch,
+            Skipping::On,
+        );
+    }
+
+    /// [`Compound::lay_symmetric`], with the option of visiting every brick
+    /// of each box whether it can change or not, as
+    /// [`crate::brush::Brush::apply_symmetric_where`] has. Nothing outside
+    /// the tests asks for [`Skipping::Off`].
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::brush) fn lay_symmetric_where(
+        &self,
+        volume: &mut Volume,
+        stamp: &Stamp,
+        tip: Option<&Alpha>,
+        symmetry: Symmetry,
+        centre: Vec3,
+        layer: &mut Layer,
+        scratch: &mut BrushScratch,
+        skipping: Skipping,
+    ) {
         for (which, (_, twin)) in symmetry.twins(centre).stamps(stamp).enumerate() {
-            self.lay_one(volume, &twin, tip, layer, which, scratch);
+            self.lay_one(volume, &twin, tip, layer, which, scratch, skipping);
         }
     }
 
@@ -574,7 +602,7 @@ impl Compound {
         layer: &mut Layer,
         scratch: &mut BrushScratch,
     ) {
-        self.lay_one(volume, stamp, tip, layer, 0, scratch);
+        self.lay_one(volume, stamp, tip, layer, 0, scratch, Skipping::On);
     }
 
     /// Lay one stamp of the stroke, or of one of its mirrors: `which` says
@@ -590,6 +618,7 @@ impl Compound {
         "a layer is laid over the field as it was before the stroke, which is the open stroke's \
          undo record: with no stroke open every stamp would build on the last"
     )]
+    #[allow(clippy::too_many_arguments)]
     fn lay_one(
         &self,
         volume: &mut Volume,
@@ -598,6 +627,7 @@ impl Compound {
         layer: &mut Layer,
         which: usize,
         scratch: &mut BrushScratch,
+        skipping: Skipping,
     ) {
         let actions = self.actions;
         if self.radius <= 0.0
@@ -690,7 +720,7 @@ impl Compound {
         // See `brush/skip.rs`.
         let covered = |coord| covering.was_covered(coord);
         let verdict = Stamped {
-            skipping: Skipping::On,
+            skipping,
             voxel_size,
             // Further from both ends of the step than the brush reaches
             // from anywhere on it.
@@ -1772,7 +1802,7 @@ mod tests {
                     assert_eq!(twins.len(), places, "{name}: the old loop repeated");
                 }
                 for (which, (_, twin)) in twins[..places].iter().enumerate() {
-                    compound.lay_one(volume, twin, None, layer, which, scratch);
+                    compound.lay_one(volume, twin, None, layer, which, scratch, Skipping::On);
                 }
             });
             assert_same_bits(&now, &old, &format!("a layer, {name}"));

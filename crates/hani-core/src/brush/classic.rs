@@ -33,8 +33,25 @@ impl Brush {
         centre: Vec3,
         scratch: &mut BrushScratch,
     ) {
+        self.apply_symmetric_where(volume, stamp, symmetry, centre, scratch, Skipping::On);
+    }
+
+    /// [`Brush::apply_symmetric`], with the option of visiting every brick
+    /// of each box whether it can change or not. The compound and the
+    /// layer have the same door, so that one test holds the three roads'
+    /// verdicts to [`Skipping::Off`] (`brush/skip_both_ways_tests.rs`).
+    #[debug_requires(self.kind.stamps(), "Move is a MoveStroke and Paint a PaintStroke, not stamps")]
+    pub(in crate::brush) fn apply_symmetric_where(
+        &self,
+        volume: &mut Volume,
+        stamp: &Stamp,
+        symmetry: Symmetry,
+        centre: Vec3,
+        scratch: &mut BrushScratch,
+        skipping: Skipping,
+    ) {
         for (_, twin) in symmetry.twins(centre).stamps(stamp) {
-            self.apply(volume, &twin, scratch);
+            self.stamp(volume, &twin, scratch, skipping);
         }
     }
 

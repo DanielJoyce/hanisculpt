@@ -3379,8 +3379,9 @@ other symmetry walks fewer twins than before.
 
 `benches/budget.rs`, before (57deaee) and after (this branch), three runs
 a side, interleaved, on the i7-10850H shared with other agents' builds:
-load (`uptime`) before 5.8, 8.9, 10.5 and after 7.2, 10.2, 10.3. Medians
-of the three runs, in milliseconds an event or a stamp. Before / after.
+load (`uptime`) before 5.8, 8.9, 10.5 and after 7.2, 10.2, 10.3. Each
+run's median, in milliseconds an event or a stamp, the three runs in the
+order they were taken.
 
 | Row | Before | After |
 |---|---|---|

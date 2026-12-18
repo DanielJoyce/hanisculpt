@@ -340,3 +340,9 @@ mod tilt_tests;
 
 #[cfg(test)]
 mod twins_tests;
+
+// The verdict on a brick against its oracle, on each road that asks it.
+#[cfg(test)]
+mod skip_both_ways_tests;
+#[cfg(test)]
+mod covered_probe;

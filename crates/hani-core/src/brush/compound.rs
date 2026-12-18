@@ -456,8 +456,26 @@ impl Compound {
         centre: Vec3,
         scratch: &mut BrushScratch,
     ) {
+        self.apply_symmetric_where(volume, stamp, tip, symmetry, centre, scratch, Skipping::On);
+    }
+
+    /// [`Compound::apply_symmetric`], with the option of visiting every
+    /// brick of each box whether it can change or not, as
+    /// [`super::Brush::apply_symmetric_where`] has. Nothing outside the
+    /// tests asks for [`Skipping::Off`].
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::brush) fn apply_symmetric_where(
+        &self,
+        volume: &mut Volume,
+        stamp: &Stamp,
+        tip: Option<&Alpha>,
+        symmetry: Symmetry,
+        centre: Vec3,
+        scratch: &mut BrushScratch,
+        skipping: Skipping,
+    ) {
         for (_, twin) in symmetry.twins(centre).stamps(stamp) {
-            self.apply(volume, &twin, tip, scratch);
+            self.apply_where(volume, &twin, tip, scratch, skipping);
         }
     }
 
@@ -469,13 +487,26 @@ impl Compound {
     /// way first, with each action asked about at each voxel, a stamp of one
     /// action cost from a quarter to nine tenths more than the classic
     /// kernel of that action.
-    #[debug_requires(self.actions.is_legal(), "a brush's amounts are within what a brush can be")]
     pub fn apply(
         &self,
         volume: &mut Volume,
         stamp: &Stamp,
         tip: Option<&Alpha>,
         scratch: &mut BrushScratch,
+    ) {
+        self.apply_where(volume, stamp, tip, scratch, Skipping::On);
+    }
+
+    /// [`Compound::apply`], with the option of visiting every brick of the
+    /// box whether it can change or not.
+    #[debug_requires(self.actions.is_legal(), "a brush's amounts are within what a brush can be")]
+    fn apply_where(
+        &self,
+        volume: &mut Volume,
+        stamp: &Stamp,
+        tip: Option<&Alpha>,
+        scratch: &mut BrushScratch,
+        skipping: Skipping,
     ) {
         let actions = self.actions;
         let has = (
@@ -491,11 +522,11 @@ impl Compound {
                 match (has, tip.is_some()) {
                     $((($warps, $inflates, $smooths, $levels), false) => self
                         .run::<$warps, $inflates, $smooths, $levels, false>(
-                            volume, stamp, tip, scratch,
+                            volume, stamp, tip, scratch, skipping,
                         ),
                     (($warps, $inflates, $smooths, $levels), true) => self
                         .run::<$warps, $inflates, $smooths, $levels, true>(
-                            volume, stamp, tip, scratch,
+                            volume, stamp, tip, scratch, skipping,
                         ),)*
                 }
             };
@@ -531,6 +562,7 @@ impl Compound {
         stamp: &Stamp,
         tip: Option<&Alpha>,
         scratch: &mut BrushScratch,
+        skipping: Skipping,
     ) {
         let actions = self.actions;
         if self.radius <= 0.0
@@ -632,7 +664,7 @@ impl Compound {
         // is a different undo entry even where the field agrees. See
         // `brush/skip.rs`.
         let verdict = Stamped {
-            skipping: Skipping::On,
+            skipping,
             voxel_size,
             ends: [centre, centre],
             reach: radius,
