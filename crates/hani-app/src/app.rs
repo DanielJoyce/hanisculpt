@@ -11,6 +11,8 @@ mod adapter;
 mod adding;
 // The crash net, written without stopping the drawing. See `app/autosave.rs`.
 mod autosave;
+// Where the crash net is written, and a refused one kept. See `app/net.rs`.
+mod net;
 // Boolean groups in the list and on the model. See `app/booleans.rs`.
 mod booleans;
 // Radial symmetry. See `app/radial.rs`.
@@ -984,12 +986,13 @@ pub struct Hani {
     places: crate::paths::Places,
     /// Sculpts opened or saved recently, for the File menu.
     recent: crate::recent::Recent,
-    /// Where the crash net is written.
+    /// Where the crash net is written, and Recover reads: at its own name,
+    /// beside a refused net left there, or nowhere. See `app/net.rs`.
     ///
     /// Carried rather than recomputed from the environment so a test can point
     /// it at a temporary directory. Without that, running the suite would
     /// delete a real autosave belonging to a real session.
-    autosave_file: Option<std::path::PathBuf>,
+    net: net::Net,
     /// The memory a document may cost once read back, in bytes, which every
     /// project this application writes or reads is held to: Save, the
     /// autosave, Open and Recover.
@@ -2419,7 +2422,7 @@ impl Hani {
             confirm: None,
             tool: Tool::Sculpt,
             recent: crate::recent::Recent::load(&places),
-            autosave_file: Self::default_autosave_path(&places),
+            net: Self::default_autosave_path(&places).map_or(net::Net::Off, net::Net::At),
             ceiling: hani_core::project::MAX_DOCUMENT_BYTES,
             places,
             last_autosave: Instant::now(),
@@ -2529,24 +2532,24 @@ impl Hani {
         // A crash net left by a previous session is worth nothing if nobody
         // knows it is there, and the File menu is not somewhere you look
         // unprompted.
-        if app.has_autosave() {
-            // Checked BEFORE the offer, so nobody is invited to recover a file
-            // this build cannot open -- and, far more importantly, before the
-            // 120-second autosave timer gets a chance to overwrite it.
-            app.status = match app.preserve_unreadable_autosave() {
-                Some(aside) => format!(
-                    "an autosave from a previous session could not be read; kept as {}",
-                    crate::files::shown_path(&aside)
-                ),
-                None => "an autosave from a previous session is in File > Recover".to_string(),
-            };
+        //
+        // Settled BEFORE the offer, so nobody is invited to recover a file
+        // this build cannot open -- and, far more importantly, before the
+        // 120-second autosave timer gets a chance to overwrite it.
+        let net = app.settle_net_at_start();
+        if let Some(said) = &net {
+            app.status = said.clone();
         }
-        // **And a crash outranks it**, because it is the rarer message and the
-        // one with something to do about it. Taken rather than read, so it is
-        // said once; see `crash::take_pending`.
+        // **And a crash comes first**, because it is the rarer message and
+        // the one with something to do about it, and the net's line after
+        // it (issue 535). Taken rather than read, so it is said once; see
+        // `crash::take_pending`.
         if let Some(report) = crate::crash::take_pending(&app.places) {
-            app.status =
-                "the last session crashed: Help > Report a bug opens an issue for it".to_string();
+            let crashed = "the last session crashed: Help > Report a bug opens an issue for it";
+            app.status = match net {
+                Some(said) => format!("{crashed}; {said}"),
+                None => crashed.to_string(),
+            };
             // The path goes to the log rather than the status line: it is long
             // enough to wrap the title bar onto two lines, and it is the one
             // part of the message a user does not need in order to act.
@@ -4272,6 +4275,9 @@ mod ceiling_tests;
 mod row_tests;
 #[cfg(test)]
 mod saving_tests;
+// A crash net this build refuses (issue 535). See `app/net_tests.rs`.
+#[cfg(test)]
+mod net_tests;
 // The cut drawn with the sketch (issue 387). See `app/sketch_cut_tests.rs`.
 #[cfg(test)]
 mod sketch_cut_tests;

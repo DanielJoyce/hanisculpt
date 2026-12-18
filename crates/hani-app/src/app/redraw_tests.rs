@@ -440,7 +440,7 @@ fn the_crash_net_is_begun_by_the_timer_and_written_by_frames() {
     let mut app = app_with_unsaved_work();
     app.thumbnails = false;
     settle(&mut app);
-    let path = app.autosave_file.clone().expect("the tests' crash net");
+    let path = app.net.written().expect("the tests' crash net").to_path_buf();
     std::fs::remove_file(&path).ok();
     // Due a while ago.
     let long_ago = Instant::now() - Duration::from_secs(600);

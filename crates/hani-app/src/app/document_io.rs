@@ -78,7 +78,7 @@ impl Hani {
     pub(crate) fn default_autosave_path(
         places: &crate::paths::Places,
     ) -> Option<std::path::PathBuf> {
-        places.state_file("autosave.hani")
+        places.state_file(super::net::NET)
     }
 
     /// Write the crash net if it is due.
@@ -125,7 +125,7 @@ impl Hani {
     /// two cannot disagree about when.
     pub(super) fn autosave_due(&self) -> Option<Instant> {
         if self.autosave.in_flight()
-            || self.autosave_file.is_none()
+            || self.net.written().is_none()
             // The crash net is of the document, and on the workbench what
             // is in the document's place is not it.
             || self.on_the_bench()
@@ -307,13 +307,15 @@ impl Hani {
         self.refuse_mirrors_the_body_does_not_straddle("turned off");
     }
 
-    /// Whether there is a crash net to offer.
+    /// Whether there is a crash net to offer: a file, and not a link.
     pub(crate) fn has_autosave(&self) -> bool {
-        self.autosave_file.as_ref().is_some_and(|path| path.is_file())
+        self.net
+            .read()
+            .is_some_and(|path| std::fs::symlink_metadata(path).is_ok_and(|data| data.is_file()))
     }
 
-    /// Move an autosave this build cannot read out of the way, so the next one
-    /// cannot destroy it.
+    /// Settle the crash net a previous session left, before anything can
+    /// write over it, and say what was found, if anything. See `app/net.rs`.
     ///
     /// **The updater supports downgrade, and that is what makes this
     /// necessary.** Publishing a manifest naming an older build is how a bad
@@ -323,54 +325,15 @@ impl Hani {
     /// the older one refuses, the user is told an autosave is waiting, File >
     /// Recover fails with a version message, they shrug and start sculpting,
     /// and 120 seconds later the older build overwrites the only copy of their
-    /// work with an empty sphere. Nothing in the write path notices that the
-    /// file it is about to replace is one it could not read.
-    ///
-    /// Probed with [`read_outline`], which reads a header and a node table
-    /// rather than a document, so the check costs a few hundred bytes on a file
-    /// that may be a gigabyte. Any error moves it aside, not only a version
-    /// one: a truncated or corrupt crash net is equally worth keeping, since
-    /// it is the only copy of something and this application cannot say what a
-    /// later build or a hex editor will make of it. What the outline does not
-    /// reach (the bricks, the sections) is refused by Recover's whole read,
-    /// which sets the net aside by [`Self::set_autosave_aside`] in its turn.
-    pub(super) fn preserve_unreadable_autosave(&mut self) -> Option<std::path::PathBuf> {
-        let path = self.autosave_file.clone()?;
-        let file = std::fs::File::open(&path).ok()?;
-        let mut reader = std::io::BufReader::new(file);
-        if hani_core::project::read_outline(&mut reader).is_ok() {
-            return None;
-        }
-        drop(reader);
-        self.set_autosave_aside()
-    }
-
-    /// Rename the crash net to the first free `autosave-unreadable-N.hani`
-    /// beside it, where no autosave will write, and say where it went.
-    ///
-    /// Named by the first free number rather than by a timestamp, so a test can
-    /// assert the name it lands on. Moved by [`crate::files::set_aside`],
-    /// which never puts it over a net kept before.
-    fn set_autosave_aside(&self) -> Option<std::path::PathBuf> {
-        let path = self.autosave_file.clone()?;
-        // A bounded search: a directory already holding this many refused crash
-        // nets is a bigger problem than the naming, and spinning here would be
-        // worse than giving up.
-        for attempt in 1..100 {
-            let aside = path.with_file_name(format!("autosave-unreadable-{attempt}.hani"));
-            return match crate::files::set_aside(&path, &aside) {
-                Ok(()) => {
-                    log::warn!("kept an unreadable autosave as {}", aside.display());
-                    Some(aside)
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => {
-                    log::error!("could not move {} aside: {error}", path.display());
-                    None
-                }
-            };
-        }
-        None
+    /// work with an empty sphere. Any refusal sets it aside, not only a
+    /// version one: a truncated or corrupt crash net is equally worth keeping,
+    /// since it is the only copy of something and this application cannot say
+    /// what a later build or a hex editor will make of it.
+    pub(super) fn settle_net_at_start(&mut self) -> Option<String> {
+        let folder = self.net.written()?.parent()?.to_path_buf();
+        let settled = super::net::settle(&folder, super::net::look, crate::files::set_aside);
+        self.net = settled.net.clone();
+        settled.said_at_start()
     }
 
     /// Load the crash net, and deliberately do not adopt its path.
@@ -382,23 +345,34 @@ impl Hani {
     /// deliberately homeless and unsaved: Save behaves as Save As, which is
     /// what makes them name it somewhere real.
     ///
-    /// A net this build refuses is set aside before anything else can happen,
-    /// as one whose outline is refused at start-up is: the next autosave
-    /// would otherwise write the document on screen over the only copy.
+    /// A net this build refuses is settled before anything else can happen,
+    /// as one refused at start-up is: set aside, or left and written beside.
+    /// The next autosave would otherwise write the document on screen over
+    /// the only copy.
     pub(super) fn recover_autosave(&mut self) {
-        let Some(path) = self.autosave_file.clone() else {
+        use super::net::{Found, Why};
+        let Some(path) = self.net.read().map(std::path::Path::to_path_buf) else {
             return;
         };
         match self.read_project(&path) {
             Ok((doc, state)) => self.adopt_project(&path, doc, state),
-            Err(NotOpened::Unreadable) => {
-                if let Some(aside) = self.set_autosave_aside() {
-                    self.status =
-                        format!("{}; kept as {}", self.status, crate::files::shown_path(&aside));
-                }
+            Err(refused) => {
+                // One that did not open is looked at again: gone is not
+                // refused, and there is nothing then to keep.
+                let found = match refused {
+                    NotOpened::Unreadable => Found::Refused(Why::WillNotRead),
+                    NotOpened::Unopenable => super::net::look(&path),
+                };
+                let Some(folder) = path.parent() else { return };
+                let settled = super::net::settle(
+                    folder,
+                    |at| if at == path { found } else { super::net::look(at) },
+                    crate::files::set_aside,
+                );
+                self.status.push_str(&settled.said_after_refusal());
+                self.net = settled.net;
                 return;
             }
-            Err(NotOpened::Unopenable) => return,
         }
         self.project_path = None;
         self.unsaved = true;

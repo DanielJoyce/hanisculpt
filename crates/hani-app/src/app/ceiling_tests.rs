@@ -60,7 +60,7 @@ fn an_autosave_past_the_ceiling_is_said_once_and_again_after_one_fits() {
     let directory = scratch("ceiling-autosave");
     let (mut app, ceiling) = painted_twice();
     with_ceiling(&mut app, ceiling);
-    app.autosave_file = Some(directory.join("autosave.hani"));
+    app.net = crate::app::net::Net::At(directory.join("autosave.hani"));
 
     wait_out_the_interval(&mut app);
     assert!(
@@ -88,6 +88,26 @@ fn an_autosave_past_the_ceiling_is_said_once_and_again_after_one_fits() {
         "a refusal after an autosave that fitted was not said: {}",
         app.status
     );
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+/// Where no crash net is written (none at all, or one only read, as after a
+/// net this build refuses was left in place: `app/net.rs`), no autosave is
+/// due, so the ceiling's line is never said however long the person works.
+#[test]
+fn where_no_net_is_written_the_ceiling_is_not_said() {
+    let directory = scratch("ceiling-no-net");
+    let (mut app, ceiling) = painted_twice();
+    with_ceiling(&mut app, ceiling);
+    for net in
+        [crate::app::net::Net::Off, crate::app::net::Net::ReadOnly(directory.join("autosave.hani"))]
+    {
+        app.net = net;
+        app.status = "quiet".to_string();
+        wait_out_the_interval(&mut app);
+        assert_eq!(app.status, "quiet", "the ceiling was said where no net is written");
+        assert!(!app.has_autosave(), "a net was written where none is");
+    }
     std::fs::remove_dir_all(&directory).ok();
 }
 
@@ -155,7 +175,7 @@ fn an_autosave_past_the_ceiling_is_refused_by_recover_with_its_words() {
     let places = crate::paths::Places::under(&directory);
     let path = places.state_file("autosave.hani").expect("a test's places have a state folder");
     let (mut saver, ceiling) = painted_twice();
-    saver.autosave_file = Some(path.clone());
+    saver.net = crate::app::net::Net::At(path.clone());
     saver.write_autosave();
     assert!(saver.has_autosave(), "the crash net was not written");
 

@@ -7,6 +7,7 @@ paths:
   - crates/hani-app/src/files.rs
   - crates/hani-app/src/app/document_io.rs
   - crates/hani-app/src/app/autosave.rs
+  - crates/hani-app/src/app/net.rs
 ---
 # Documents, import and export
 
