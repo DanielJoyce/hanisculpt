@@ -595,7 +595,7 @@ mod tests {
         #[test]
         fn a_ring_is_as_far_as_the_swung_outline_says(
             middle in (3.0f32..6.0, -2.0f32..2.0),
-            radii in prop::collection::vec(0.8f32..2.5, 5..10),
+            radii in prop::collection::vec(crate::testing::float_in(0.8..2.5), 5..10),
             against in any::<bool>(),
             picks in prop::collection::vec((0.0f32..1.0, 0.0f32..1.0, 0.0f32..1.0), 40),
         ) {
@@ -743,7 +743,7 @@ mod tests {
         #[test]
         fn thinning_keeps_both_ends_and_the_spacing(
             points in prop::collection::vec((-8.0f32..8.0, -8.0f32..8.0), 2..40),
-            spacing in 0.1f32..3.0,
+            spacing in crate::testing::float_in(0.1..3.0),
         ) {
             let points: Vec<Vec2> = points.iter().map(|(x, y)| Vec2::new(*x, *y)).collect();
             let thin = thinned(&points, spacing);

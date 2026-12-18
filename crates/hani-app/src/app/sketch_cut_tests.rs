@@ -299,7 +299,7 @@ pub(super) fn any_open_line() -> impl Strategy<Value = (String, Vec<Vector>)> {
             (format!("bow {bow:.0} on {chord:.0} at {turn:.2}"), points)
         },
     );
-    let u = (centre.clone(), 0.0..TAU, -10.0f32..45.0, 0.4f32..1.1).prop_map(
+    let u = (centre.clone(), 0.0..TAU, -10.0f32..45.0, hani_core::testing::float_in(0.4..1.1)).prop_map(
         |(middle, turn, lean, scale)| {
             let slant = lean.to_radians().tan();
             let corners = [

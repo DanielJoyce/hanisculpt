@@ -791,8 +791,8 @@ struct Bump {
 fn bump() -> impl Strategy<Value = Bump> {
     (
         (-0.6_f32..0.6, -0.6_f32..0.6),
-        0.12_f32..0.5,
-        prop_oneof![0.06_f32..0.6, -0.4_f32..-0.06],
+        crate::testing::float_in(0.12..0.5),
+        prop_oneof![crate::testing::float_in(0.06..0.6), -0.4_f32..-0.06],
         (-0.35_f32..0.35, -0.35_f32..0.35),
     )
         .prop_map(|(at, wide, high, lean)| Bump { at, wide, high, lean })
@@ -823,7 +823,7 @@ proptest! {
     #[test]
     fn whatever_the_map_what_is_lifted_is_what_it_added(
         bumps in proptest::collection::vec(bump(), 1..4),
-        rim in prop_oneof![Just(0.0_f32), 0.04_f32..0.2, -0.2_f32..-0.04],
+        rim in prop_oneof![Just(0.0_f32), crate::testing::float_in(0.04..0.2), -0.2_f32..-0.04],
         out in (-1.0_f32..1.0, 0.25_f32..1.0, -1.0_f32..1.0),
         toward in (-1.0_f32..1.0, -1.0_f32..1.0, -1.0_f32..1.0),
         half in 12.0_f32..34.0,

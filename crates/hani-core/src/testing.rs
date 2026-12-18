@@ -13,8 +13,10 @@
 //! the features of the workspace's crates and they get it all the same.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::{Bound, RangeBounds};
 
 use glam::{IVec3, Vec3};
+use proptest::strategy::Strategy;
 
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
 use crate::brush::{Brush, BrushScratch, MaskOp, Stamp, Symmetry};
@@ -256,6 +258,49 @@ pub fn assert_marked_where_drawn_differently(
     assert!(stale.is_empty(), "{what}: drawn differently and not marked for the remesh: {stale:?}");
 }
 
+/// How many even steps [`float_in`] divides a range into: as many as an f32
+/// has bits of significand, so that a step is no coarser than the floats of
+/// the range's larger end.
+const FLOAT_STEPS: u32 = 1 << f32::MANTISSA_DIGITS;
+
+/// A property test's float, drawn evenly from `range` (`low..high` or
+/// `low..=high`), in place of proptest's own float range.
+///
+/// proptest 1.12.0's float sampler fails a debug assertion of its own when
+/// `|low| < |high|` and `|low|` is not a whole number of `high`'s last-place
+/// steps: its first split walks down from `high` in negative steps, overshoots
+/// `low`, and a draw that lands in the overshoot is held to
+/// `self.low - result < initial.step`, which a negative step never meets.
+/// By arithmetic `0.3..3.0` trips it once in 60 million draws (ten in a
+/// billion, counted); issue 534 has the arithmetic and a range that trips it
+/// one draw in eight.
+///
+/// So the draw is an integer, which proptest samples soundly, scaled into the
+/// range. It shrinks toward `low`.
+pub fn float_in(range: impl RangeBounds<f32>) -> impl Strategy<Value = f32> + Clone {
+    let Bound::Included(&low) = range.start_bound() else {
+        panic!("a float range starts at a value it includes");
+    };
+    let (high, last) = match range.end_bound() {
+        Bound::Included(&high) => (high, FLOAT_STEPS),
+        Bound::Excluded(&high) => (high, FLOAT_STEPS - 1),
+        Bound::Unbounded => panic!("a float range has an end"),
+    };
+    assert!(
+        (high - low).is_finite() && (low < high || last == FLOAT_STEPS && low == high),
+        "no float lies in {low}..{high}"
+    );
+    // The highest a value may be: `high`, or the float below it for a range
+    // that leaves it out. The sum below may round up onto `high`.
+    let most = if last == FLOAT_STEPS { high } else { high.next_down() };
+    (0..=last).prop_map(move |step| {
+        // Exact: `step` and `FLOAT_STEPS` are integers an f32 holds, and the
+        // second is a power of two.
+        let along = step as f32 / FLOAT_STEPS as f32;
+        (low + (high - low) * along).clamp(low, most)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,5 +467,38 @@ mod tests {
         assert!(!same_field(&dense(-1.0, &[]), &dense(-1.0, &[(77, -0.5)])));
         assert!(!same_field(&dense(0.0, &[]), &dense(-0.0, &[])));
         assert!(!same_field(&dense(0.25, &[(77, 0.0)]), &dense(0.25, &[(77, -0.0)])));
+    }
+
+    /// Every float [`float_in`] draws lies in its range, in ranges proptest's
+    /// own float range trips its sampler on (issue 534) and in one whose end
+    /// the scaled sum rounds onto. The first range here trips proptest's
+    /// sampler one draw in eight, `0.3..3.0` is the range of the test where
+    /// it was seen, and about half the steps of `1.0..1.0 + EPSILON` add up
+    /// to its end, which a half-open range leaves out.
+    #[test]
+    fn a_float_drawn_in_a_range_lies_in_it() {
+        use proptest::strategy::ValueTree;
+        use proptest::test_runner::TestRunner;
+        let ranges = [
+            (1.0 - f32::EPSILON / 2.0, 1.0 + f32::EPSILON),
+            (0.3, 3.0),
+            (-0.3, 3.0),
+            (-3.0, 0.3),
+            (0.001, 5000.0),
+            (1.0, 1.0 + f32::EPSILON),
+        ];
+        fn draw(runner: &mut TestRunner, strategy: impl Strategy<Value = f32>) -> f32 {
+            strategy.new_tree(runner).unwrap().current()
+        }
+        let mut runner = TestRunner::deterministic();
+        for _ in 0..1024 {
+            for (low, high) in ranges {
+                let value = draw(&mut runner, float_in(low..high));
+                assert!(low <= value && value < high, "{value} drawn in {low}..{high}");
+                let value = draw(&mut runner, float_in(low..=high));
+                assert!(low <= value && value <= high, "{value} drawn in {low}..={high}");
+            }
+            assert_eq!(draw(&mut runner, float_in(1.5..=1.5)), 1.5);
+        }
     }
 }

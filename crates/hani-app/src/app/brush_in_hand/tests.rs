@@ -965,7 +965,7 @@ fn a_step() -> impl Strategy<Value = Step> {
         .prop_map(Step::Enter),
         2 => (0usize..64).prop_map(Step::Choose),
         1 => (0.5f32..12.0).prop_map(Step::Radius),
-        1 => (0.05f32..1.0).prop_map(Step::Strength),
+        1 => hani_core::testing::float_in(0.05..1.0).prop_map(Step::Strength),
         1 => (0.0f32..40.0).prop_map(Step::Lazy),
         1 => prop::sample::select(vec![
             FalloffCurve::Smooth,
@@ -982,7 +982,7 @@ fn a_step() -> impl Strategy<Value = Step> {
         1 => any::<bool>().prop_map(Step::BuildUp),
         1 => (0.0f32..2.0).prop_map(Step::Dabs),
         1 => (0.0f32..1.0).prop_map(Step::SizeFromPressure),
-        1 => (0.05f32..1.0).prop_map(Step::StampHeight),
+        1 => hani_core::testing::float_in(0.05..1.0).prop_map(Step::StampHeight),
         1 => (0.0f32..2.0).prop_map(Step::StampAlong),
         1 => Just(Step::PartDown),
         3 => prop::sample::select(vec![

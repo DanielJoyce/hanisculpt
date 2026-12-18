@@ -390,7 +390,7 @@ proptest! {
     /// direction catches.
     #[test]
     fn a_path_is_the_same_paint_walked_either_way(
-        stamps in prop::collection::vec((-4.0_f32..4.0, -4.0_f32..4.0, 0.1_f32..=1.0), 1..7),
+        stamps in prop::collection::vec((-4.0_f32..4.0, -4.0_f32..4.0, crate::testing::float_in(0.1..=1.0)), 1..7),
         radius in 1.0_f32..4.0,
         pigment in pigment(),
         catch in catch(),
@@ -501,7 +501,7 @@ proptest! {
     /// stroke.
     #[test]
     fn a_stroke_undoes_to_what_was_there(
-        stamps in prop::collection::vec((-4.0_f32..4.0, -4.0_f32..4.0, 0.1_f32..=1.0), 1..5),
+        stamps in prop::collection::vec((-4.0_f32..4.0, -4.0_f32..4.0, crate::testing::float_in(0.1..=1.0)), 1..5),
         pigment in pigment(),
         under in rgba(),
     ) {

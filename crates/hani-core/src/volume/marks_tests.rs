@@ -100,7 +100,7 @@ proptest! {
         size in prop::array::uniform3(0i32..=9),
         axis in 0usize..3,
         below in any::<bool>(),
-        by in prop_oneof![-0.9f32..-0.1, 0.1f32..0.9],
+        by in prop_oneof![-0.9f32..-0.1, crate::testing::float_in(0.1..0.9)],
     ) {
         let mut lo = IVec3::from_array(lo);
         let mut hi = lo + IVec3::from_array(size);

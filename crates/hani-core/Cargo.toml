@@ -27,6 +27,9 @@ roxmltree.workspace = true
 rustc-hash.workspace = true
 yazi.workspace = true
 web-time.workspace = true
+# For `testing::float_in`, a strategy the application's tests draw floats
+# from too (issue 534). In a build only with `test-support`.
+proptest = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The mesher this crate's own is held to, bit for bit. It was the mesher, and
@@ -36,10 +39,11 @@ glam.workspace = true
 proptest.workspace = true
 
 # What the tests of another crate may use of this one's: the field
-# comparisons and the seeded noise of `src/testing.rs`. `hani-app` turns it
-# on in its `dev-dependencies`, so no build of the application carries it.
+# comparisons, the seeded noise and the float strategy of `src/testing.rs`.
+# `hani-app` turns it on in its `dev-dependencies`, so no build of the
+# application carries it.
 [features]
-test-support = []
+test-support = ["dep:proptest"]
 
 [[bench]]
 name = "budget"

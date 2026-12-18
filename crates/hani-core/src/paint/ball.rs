@@ -1473,7 +1473,7 @@ mod tests {
         /// in a 2 mm trench) and 1.15 at the fit itself, measured.
         #[test]
         fn a_larger_ball_is_never_nearer_the_floor(
-            width in 0.6f32..3.0,
+            width in crate::testing::float_in(0.6..3.0),
             depth in 0.5f32..2.0,
             across in -0.4f32..0.4,
             radius in 0.25f32..2.5,

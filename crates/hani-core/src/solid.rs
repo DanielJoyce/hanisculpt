@@ -1463,7 +1463,7 @@ mod tests {
             #[test]
             fn a_forms_distance_is_a_distance(
                 form in prop::sample::select(Form::ALL.to_vec()),
-                deep in 0.1_f32..=1.0,
+                deep in crate::testing::float_in(0.1..=1.0),
                 a in point(3.0),
                 b in point(3.0),
             ) {

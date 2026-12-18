@@ -1088,7 +1088,7 @@ mod tests {
             seed in any::<u64>(),
             size in (1..28_i32, 1..22_i32, 1..22_i32),
             most in (3.5_f32..12.0, 3.5_f32..12.0),
-            near_seed in prop_oneof![Just(SEED), 0.4_f32..2.5],
+            near_seed in prop_oneof![Just(SEED), crate::testing::float_in(0.4..2.5)],
             some in any::<bool>(),
         ) {
             let size = IVec3::new(size.0, size.1, size.2);

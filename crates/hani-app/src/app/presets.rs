@@ -1979,7 +1979,7 @@ mod tests {
                         crate::app::MapName::new(&name).expect("a name")
                     )),
             ];
-            prop::option::of((picture, 0.02_f32..=1.0))
+            prop::option::of((picture, hani_core::testing::float_in(0.02..=1.0)))
         }
 
         prop_compose! {

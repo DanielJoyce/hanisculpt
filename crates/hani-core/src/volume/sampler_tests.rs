@@ -122,7 +122,7 @@ fn point(voxel: f32) -> impl Strategy<Value = Vec3> {
 }
 
 fn voxel_size() -> impl Strategy<Value = f32> {
-    prop_oneof![Just(1.0f32), Just(0.25), Just(0.1), Just(0.37), (0.01f32..2.0)]
+    prop_oneof![Just(1.0f32), Just(0.25), Just(0.1), Just(0.37), crate::testing::float_in(0.01..2.0)]
 }
 
 /// A case: a voxel size, the lattice's bricks, the bricks a stroke wrote
