@@ -719,7 +719,7 @@ const BARE_WRITERS: [(&str, usize, Stands); 13] = [
     ("devices/pen/buttons.rs", 1, Stands::NotYetOnTheStore),
     ("devices/spacemouse.rs", 1, Stands::NotYetOnTheStore),
     ("update.rs", 3, Stands::NotYetOnTheStore),
-    ("update/apply.rs", 17, Stands::TheUpdater),
+    ("update/apply.rs", 18, Stands::TheUpdater),
     ("welcome.rs", 1, Stands::NotYetOnTheStore),
 ];
 
