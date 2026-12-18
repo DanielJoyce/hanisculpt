@@ -26,6 +26,8 @@
 //! On anything but Linux this crate is empty.
 
 #![cfg(target_os = "linux")]
+// No prints outside the tests and no `dbg!`, as in the engine (issue 532).
+#![deny(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
 
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64")))]
 compile_error!(

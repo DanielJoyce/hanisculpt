@@ -7,6 +7,12 @@
 //! and a target format, and draws into whatever texture view it is handed, so
 //! the Iced specific glue stays in `hani-app`.
 
+// The renderer says nothing on standard output or standard error, and keeps
+// no `dbg!` (issue 532). A test prints as it likes (`allow-print-in-tests`
+// in `clippy.toml`); anything else that prints on purpose, such as the skip
+// in `testing.rs`, carries an `expect` with its reason.
+#![deny(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
+
 // A metallic paint's flakes, the shader's hash in Rust. See `flakes.rs`.
 pub mod flakes;
 pub mod frustum;
