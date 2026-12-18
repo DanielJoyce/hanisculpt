@@ -1566,6 +1566,65 @@ mod tests {
         }
     }
 
+    #[test]
+    #[ignore = "instrument"]
+    fn probe_the_case() {
+        let (width, depth, across, radius) = (1.5895216_f32, 0.62301046_f32, -0.359045_f32, 0.7906891_f32);
+        let voxel = 0.125;
+        let volume = trench(voxel, width, depth);
+        let (at, normal) = on_surface(&volume, Vec3::new(across * width, -depth, 0.0));
+        let held = quantised(radius * 1.1);
+        let relief = volume.relief(held);
+        println!("at {at} normal {normal} held {held} read {:?} truth {}", relief.rolled(at, held), floor_shut(voxel, width, depth, at.x, held));
+        let closing = relief.closing_for(held).unwrap();
+        println!("across slack {}", closing.across_for_probe());
+        for (node, weight, seed, n, own, reading) in closing.probe(at) {
+            let true_own = (node - seed).length();
+            println!("node {node} w {weight:.3} centre {seed} normal {n} own {own:.4} (euclid {true_own:.4}) reading {reading:.4} euclid-from-point {:.4}", (at - seed).length());
+        }
+    }
+
+    #[test]
+    #[ignore = "instrument"]
+    fn sweep_near_the_fit() {
+        let voxel = 0.125;
+        for held in [quantised(0.7906891 * 1.1), quantised(1.414)] {
+            let spacing = spacing_of(voxel, lattice_for(voxel, held));
+            for depth in [0.62301046_f32, 1.1, 1.8] {
+                println!("held {held} spacing {spacing} depth {depth}");
+                for step in 0..=50 {
+                    let ratio = 0.85 + step as f32 * 0.005;
+                    let width = 2.0 * ratio * held;
+                    let volume = trench(voxel, width, depth);
+                    let relief = volume.relief(held);
+                    let mut worst = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+                    let mut over = Vec::new();
+                    for k in 0..=38 {
+                        let share = -(k as f32) * 0.025;
+                        let (at, _) = on_surface(&volume, Vec3::new(share * width * 0.5, -depth, 0.0));
+                        let read = relief.rolled(at, held).shut_mm;
+                        let truth = floor_shut(voxel, width, depth, at.x, held);
+                        let off = (read - truth) / spacing;
+                        if off.abs() > worst.0.abs() {
+                            worst = (off, share, read, truth);
+                        }
+                        if off.abs() >= 1.0 {
+                            over.push(format!("{share:.3}:{off:+.2}"));
+                        }
+                    }
+                    println!(
+                        "  ratio {ratio:.3} worst {:+.3} at {:.3} ({:.4} read, {:.4} true) over: {}",
+                        worst.0,
+                        worst.1,
+                        worst.2,
+                        worst.3,
+                        over.join(" ")
+                    );
+                }
+            }
+        }
+    }
+
     /// What a ball of `radius` reads shut at the point of the floor of
     /// [`trench`] `across` mm from its middle, truly: how far the nearest
     /// place its centre can be is from the point, less the radius, held to
