@@ -162,13 +162,28 @@ impl Hani {
     ///
     /// Returns whether a write is now in flight.
     pub(super) fn begin_autosave(&mut self) -> bool {
-        let Some(path) = self.autosave_file.clone() else {
+        let Some(path) = self.net.written().map(std::path::Path::to_path_buf) else {
             return false;
         };
         self.autosave.abandon();
         // One writer at a time, so that two autosaves never race to the one
         // file.
         self.autosave.settle();
+        // Nor over a net this build refuses, whoever put it there since the
+        // start settled it (issue 535): it is settled again, and the write
+        // goes where that says at the next pause.
+        if let super::net::Found::Refused(_) = super::net::look(&path) {
+            if let Some(folder) = path.parent() {
+                let settled = super::net::settle(folder, super::net::look, crate::files::set_aside);
+                log::warn!(
+                    "the autosave found a net it refuses at {}{}",
+                    path.display(),
+                    settled.said_after_refusal()
+                );
+                self.net = settled.net;
+            }
+            return false;
+        }
         if let Some(parent) = path.parent()
             && let Err(error) = std::fs::create_dir_all(parent)
         {
@@ -308,7 +323,9 @@ impl Hani {
         // one just ending must not land after the removal below.
         self.autosave.abandon();
         self.autosave.settle();
-        if let Some(path) = self.autosave_file.as_ref() {
+        // Only where this session writes: never a refused net left at its
+        // name beside it.
+        if let Some(path) = self.net.written() {
             std::fs::remove_file(path).ok();
         }
     }
@@ -317,7 +334,7 @@ impl Hani {
     /// for.
     #[cfg(test)]
     pub(super) fn autosave_left_a_part(&self) -> bool {
-        let path = self.autosave_file.as_deref().expect("an autosave file");
+        let path = self.net.written().expect("an autosave file");
         !crate::files::parts_in(path.parent().expect("a folder")).is_empty()
     }
 }
@@ -340,7 +357,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         let mut app = Hani::with_tablet(Tablet::inert());
-        app.autosave_file = Some(directory.join("autosave.hani"));
+        app.net = crate::app::net::Net::At(directory.join("autosave.hani"));
         carve(&mut app);
         (app, directory)
     }
@@ -399,7 +416,7 @@ mod tests {
         }
         app.autosave.settle();
         assert!(frames >= 4, "a document of tens of megabytes went out in {frames} frames");
-        let path = app.autosave_file.clone().unwrap();
+        let path = app.net.written().expect("the tests\' crash net").to_path_buf();
         assert!(
             std::fs::read(&path).unwrap() == bytes_of(&app),
             "the crash net is not the document"
@@ -419,7 +436,7 @@ mod tests {
     fn a_write_is_given_up_when_the_document_is_wanted() {
         let (mut app, directory) = app("given-up");
         app.write_autosave();
-        let path = app.autosave_file.clone().unwrap();
+        let path = app.net.written().expect("the tests\' crash net").to_path_buf();
         let before = std::fs::read(&path).unwrap();
         assert!(before == bytes_of(&app));
 

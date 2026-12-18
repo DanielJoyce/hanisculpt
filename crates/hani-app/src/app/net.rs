@@ -239,9 +239,9 @@ impl Settled {
 
     /// What follows Recover's refusal, which has said what was refused:
     /// where it went, and where the autosave writes.
-    pub(super) fn said_after_recover(&self) -> String {
-        let mut said = self.refusals.iter().map(|refusal| refusal.became.words(&refusal.at));
-        let mut said: Vec<String> = said.by_ref().collect();
+    pub(super) fn said_after_refusal(&self) -> String {
+        let mut said: Vec<String> =
+            self.refusals.iter().map(|refusal| refusal.became.words(&refusal.at)).collect();
         said.extend(self.after_refusals());
         said.iter().map(|words| format!("; {words}")).collect()
     }

@@ -39,7 +39,8 @@
 //!   at least [`STALE`] old that another process left: a part a running
 //!   copy is writing is younger than that.
 //! - **Setting aside.** [`set_aside`] moves a file to a name where nothing
-//!   is, and never over another.
+//!   is, and never over another. One kept at its new name whose old name
+//!   could not be taken away is kept, and says so: [`SetAside::Linked`].
 //!
 //! A writer dropped without [`Replacement::finish`] takes its part away and
 //! leaves the old file as it was. In a browser there are no files: a
@@ -279,21 +280,47 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
     }
 }
 
+/// What [`set_aside`] did with a file it kept.
+#[derive(Debug)]
+pub enum SetAside {
+    /// The file is at its new name and not at its old.
+    Moved,
+    /// The file is at its new name, and its old name, which could not be
+    /// taken away for the reason given, names it too.
+    Linked(std::io::Error),
+}
+
 /// Move the file at `from` to `to`, where nothing is: the one move that
 /// replaces nothing, for a file kept aside. Refused with `AlreadyExists`
 /// when anything is at `to`, a link that names nothing too. The file is
 /// linked under its new name and then its old name is taken away, so a
-/// crash between the two leaves both names on the one file. A volume that
-/// keeps no hard links (FAT) is looked at and renamed over, which another
-/// process could still race.
-pub fn set_aside(from: &Path, to: &Path) -> std::io::Result<()> {
-    match std::fs::hard_link(from, to) {
-        Ok(()) => std::fs::remove_file(from),
+/// crash between the two leaves both names on the one file, and so does an
+/// old name that cannot be taken away: [`SetAside::Linked`], a file kept,
+/// not a failure. A volume that keeps no hard links (FAT) is looked at and
+/// renamed over, which another process could still race.
+pub fn set_aside(from: &Path, to: &Path) -> std::io::Result<SetAside> {
+    set_aside_by(from, to, |from, to| std::fs::hard_link(from, to), |from| std::fs::remove_file(from))
+}
+
+/// [`set_aside`], with its link and its removal given, so that a test can
+/// refuse either: a removal refused, or a link refused as a volume without
+/// hard links refuses it, are each hard to bring about on a real disk.
+fn set_aside_by(
+    from: &Path,
+    to: &Path,
+    link: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+    remove: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<SetAside> {
+    match link(from, to) {
+        Ok(()) => Ok(match remove(from) {
+            Ok(()) => SetAside::Moved,
+            Err(why) => SetAside::Linked(why),
+        }),
         Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists => Err(why),
         Err(why) if std::fs::symlink_metadata(to).is_ok() => {
             Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, why))
         }
-        Err(_) => std::fs::rename(from, to),
+        Err(_) => std::fs::rename(from, to).map(|()| SetAside::Moved),
     }
 }
 

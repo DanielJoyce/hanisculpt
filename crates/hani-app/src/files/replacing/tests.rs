@@ -387,7 +387,52 @@ fn a_file_set_aside_is_never_put_over_another() {
     }
 
     let free = folder.join("kept-3.hani");
-    set_aside(&net, &free).unwrap();
+    assert!(matches!(set_aside(&net, &free), Ok(SetAside::Moved)));
+    assert_eq!(std::fs::read(&free).unwrap(), b"the net");
+    assert!(std::fs::symlink_metadata(&net).is_err(), "{:?}", names_in(&folder));
+}
+
+/// A file linked under its new name whose old name cannot be taken away
+/// (a folder whose sticky bit keeps another's names, a name marked not to
+/// be removed) is kept, and said to be kept at both: not said to have
+/// failed, when the copy is there.
+#[test]
+fn a_file_set_aside_whose_old_name_stays_is_kept_and_says_so() {
+    let folder = folder("aside-old-name-stays");
+    let net = folder.join("autosave.hani");
+    let kept = folder.join("kept-1.hani");
+    std::fs::write(&net, "the net").unwrap();
+    let refused = |_: &Path| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    let done = set_aside_by(&net, &kept, |from, to| std::fs::hard_link(from, to), refused);
+    assert!(
+        matches!(&done, Ok(SetAside::Linked(why)) if why.kind() == std::io::ErrorKind::PermissionDenied),
+        "{done:?}"
+    );
+    assert_eq!(std::fs::read(&kept).unwrap(), b"the net");
+    assert_eq!(std::fs::read(&net).unwrap(), b"the net");
+}
+
+/// On a volume that keeps no hard links (FAT, exFAT, some network shares),
+/// the file is renamed to a free name, and refused where anything is: on
+/// Windows a rename replaces what is there, so the look before it is all
+/// that keeps a kept file from being put over.
+#[test]
+fn a_file_set_aside_without_hard_links_is_renamed_and_never_over_another() {
+    let folder = folder("aside-no-links");
+    let net = folder.join("autosave.hani");
+    let kept = folder.join("kept-1.hani");
+    std::fs::write(&net, "the net").unwrap();
+    std::fs::write(&kept, "kept before").unwrap();
+    let no_links = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
+    let remove = |path: &Path| std::fs::remove_file(path);
+
+    let why = set_aside_by(&net, &kept, no_links, remove).unwrap_err();
+    assert_eq!(why.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&kept).unwrap(), b"kept before");
+    assert_eq!(std::fs::read(&net).unwrap(), b"the net");
+
+    let free = folder.join("kept-2.hani");
+    assert!(matches!(set_aside_by(&net, &free, no_links, remove), Ok(SetAside::Moved)));
     assert_eq!(std::fs::read(&free).unwrap(), b"the net");
     assert!(std::fs::symlink_metadata(&net).is_err(), "{:?}", names_in(&folder));
 }

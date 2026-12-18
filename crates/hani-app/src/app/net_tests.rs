@@ -75,7 +75,7 @@ fn a_net_recover_refuses_with_every_name_taken_is_not_written_over() {
     let places = scratch.places();
     let net = places.state_file("autosave.hani").expect("a state folder");
     let mut saver = app_with_unsaved_work();
-    saver.autosave_file = Some(net.clone());
+    saver.net = crate::app::net::Net::At(net.clone());
     saver.write_autosave();
     let mut damaged = std::fs::read(&net).expect("the autosave should be there");
     damaged.extend_from_slice(b"HANIXXXX");
@@ -235,4 +235,57 @@ fn the_next_start_offers_the_net_written_beside() {
     assert_eq!(std::fs::read(beside(&net)).ok(), Some(written));
     update(&mut third, Message::RecoverAutosave);
     assert_eq!(third.status, "recovered the autosave; save it somewhere");
+}
+
+/// A net linked under a kept name whose own name cannot be taken away (a
+/// folder whose sticky bit keeps another's names, a name marked not to be
+/// removed) is kept, and said to be, and is still at its name: the
+/// autosave writes beside it. Hard to bring about on a disk without root,
+/// so the link that reports its removal refused is given to `settle`.
+#[test]
+fn a_net_whose_name_stays_after_it_is_kept_is_not_written_over() {
+    let scratch = Scratch::new("net-name-stays");
+    let mut app = app_over(scratch.places());
+    let (net, bytes) = refused_net(&scratch.places());
+    let linked = |from: &std::path::Path, to: &std::path::Path| {
+        std::fs::hard_link(from, to)?;
+        let refused = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        Ok(crate::files::SetAside::Linked(refused))
+    };
+    let settled = super::net::settle(net.parent().expect("a folder"), super::net::look, linked);
+    let kept = net.with_file_name("autosave-unreadable-1.hani");
+    assert_eq!(
+        settled.said_at_start(),
+        Some(format!(
+            "an autosave from a previous session could not be read; kept as {}; autosaving to {}",
+            crate::files::shown_path(&kept),
+            crate::files::shown_path(&beside(&net))
+        ))
+    );
+    app.net = settled.net;
+    stroke_and_autosave(&mut app);
+
+    assert_eq!(std::fs::read(&net).ok(), Some(bytes.clone()), "the net at its name was written over");
+    assert_eq!(std::fs::read(&kept).ok(), Some(bytes), "the kept copy is not the net");
+    assert!(reads(&beside(&net)), "the autosave was not written beside it");
+}
+
+/// The timer asks too: a refused net put at the name after the start (by
+/// another copy running, or an older build) is not written over. It is
+/// settled again, and the next autosave goes where that says.
+#[test]
+fn a_net_refused_after_the_start_is_not_written_over_by_the_timer() {
+    let scratch = Scratch::new("net-after-start");
+    let mut app = app_over(scratch.places());
+    assert_eq!(app.status, "", "nothing was there to say at the start");
+    let (net, bytes) = refused_net(&scratch.places());
+    take_every_aside_name(&net);
+
+    stroke_and_autosave(&mut app);
+    assert_eq!(std::fs::read(&net).ok(), Some(bytes.clone()), "the refused net was written over");
+    assert_eq!(app.net, super::net::Net::Beside(beside(&net)));
+
+    app.write_autosave();
+    assert_eq!(std::fs::read(&net).ok(), Some(bytes), "the refused net was written over");
+    assert!(reads(&beside(&net)), "the autosave was not written beside it");
 }

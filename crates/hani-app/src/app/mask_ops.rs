@@ -1890,7 +1890,7 @@ mod mask_verb_tests {
     fn a_recovery_ends_the_gesture_first() {
         let path = a_plain_project("496-recover");
         the_gesture_stays_behind(|app| {
-            app.autosave_file = Some(path);
+            app.net = crate::app::net::Net::At(path);
             update(app, Message::RecoverAutosave);
         });
     }
