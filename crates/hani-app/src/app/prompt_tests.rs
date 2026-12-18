@@ -115,37 +115,6 @@ fn escape_cancels_the_prompt_rather_than_dropping_it() {
 // green suite: with the press arm deleted the whole keyboard is dead and
 // every guard test still passes, guarding a message nothing can produce.
 
-/// A window event carrying `character`, pressed or released.
-///
-/// The fields beyond `key` and `modifiers` are what a real winit press
-/// fills in and `key_event` ignores; they are here because the literal
-/// does not compile without them.
-fn key_window_event(character: &str, modifiers: iced::keyboard::Modifiers) -> iced::Event {
-    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-        key: iced::keyboard::Key::Character(character.into()),
-        modified_key: iced::keyboard::Key::Character(character.into()),
-        physical_key: iced::keyboard::key::Physical::Unidentified(
-            iced::keyboard::key::NativeCode::Unidentified,
-        ),
-        location: iced::keyboard::Location::Standard,
-        modifiers,
-        text: None,
-        repeat: false,
-    })
-}
-
-fn key_release_event(character: &str) -> iced::Event {
-    iced::Event::Keyboard(iced::keyboard::Event::KeyReleased {
-        key: iced::keyboard::Key::Character(character.into()),
-        modified_key: iced::keyboard::Key::Character(character.into()),
-        physical_key: iced::keyboard::key::Physical::Unidentified(
-            iced::keyboard::key::NativeCode::Unidentified,
-        ),
-        location: iced::keyboard::Location::Standard,
-        modifiers: iced::keyboard::Modifiers::empty(),
-    })
-}
-
 /// `listen_with` hands every event to `key_event` regardless of who wanted
 /// it, so dropping the captured ones is the whole of the focus awareness.
 /// Inverting this check is verbatim the bug that shipped for a year:

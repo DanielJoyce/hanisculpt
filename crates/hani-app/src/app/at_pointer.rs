@@ -317,10 +317,12 @@ impl Hani {
     /// holds nothing between them; a snip is a modal, so Space is inert already;
     /// the insert turn and a row dragged are with the pointer off the view; the
     /// gizmo, the group gizmo, the ring cut, a pen stroke, the mask and an insert
-    /// dragged out all set `drag`.
+    /// dragged out all set `drag`. S or U held under a tool that refuses it
+    /// moves nothing, so it is asked as heeded (`Hani::sizing_heeded`), not
+    /// as held.
     fn gesture_under_way(&self) -> bool {
         self.drag.is_some()
-            || self.sizing.is_some()
+            || self.sizing_heeded()
             || self.sketch.sketcher.is_up()
             || self.touches.any()
     }
@@ -554,6 +556,40 @@ mod tests {
         app.shortcuts = true;
         update(&mut app, space());
         assert!(app.menu.is_none(), "opened under a card");
+    }
+
+    /// S held where it sizes is a gesture, and Space opens no card under
+    /// it. Held under a tool that refuses it (the cut taken up with S down,
+    /// or S pressed with the cut in hand) it moves nothing, and Space opens
+    /// the card. Until round three of pull request 537, S held then `c`
+    /// left Space dead until S came up.
+    #[test]
+    fn space_opens_the_card_under_a_refused_s_and_not_under_a_heeded_one() {
+        let (x, y) = (200.0, 200.0);
+
+        let mut heeded = app();
+        move_to(&mut heeded, x, y);
+        key_down(&mut heeded, "s");
+        assert!(heeded.sizing_heeded(), "S held nothing in Sculpt");
+        update(&mut heeded, space());
+        assert!(heeded.menu.is_none(), "the card came up under a heeded S");
+
+        let mut cut_first = app();
+        move_to(&mut cut_first, x, y);
+        key_down(&mut cut_first, "c");
+        key_down(&mut cut_first, "s");
+        update(&mut cut_first, space());
+        assert!(cut_first.menu.is_some(), "with the cut in hand, S held kept the card down");
+
+        let mut s_first = app();
+        move_to(&mut s_first, x, y);
+        key_down(&mut s_first, "s");
+        move_to(&mut s_first, x - 12.0, y);
+        key_down(&mut s_first, "c");
+        assert!(s_first.sizing.is_some(), "S is no longer held, so nothing here is tried");
+        assert!(!s_first.sizing_heeded(), "the cut heeded S");
+        update(&mut s_first, space());
+        assert!(s_first.menu.is_some(), "S held, then the cut taken up, kept the card down");
     }
 
     /// A text field that has the caret takes Space as a space, and the
