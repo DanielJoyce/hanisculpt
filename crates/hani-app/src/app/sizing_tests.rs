@@ -159,10 +159,21 @@ fn s_and_the_brackets_size_a_cable_on_place_and_the_cable_laid_after_is_that_thi
 
     let mut typed = placing();
     update(&mut typed, Message::BrushRadiusChanged(radius));
-    hang(&mut sized);
-    hang(&mut typed);
-    assert!(!same_field(&typed, &started()), "the fixture hung no cable");
-    assert!(same_field(&sized, &typed), "the cable laid after S and `]` is not {radius} mm thick");
+    let mut wide = placing();
+    update(&mut wide, Message::BrushRadiusChanged(before));
+    // On Place a cable is a body of its own, not a change to the one in
+    // hand.
+    let cable = |app: &mut Hani| {
+        hang(app);
+        let node = app.doc.nodes().iter().find(|node| node.name == "Cable");
+        node.and_then(|node| node.volume()).expect("the fixture hung no cable").clone()
+    };
+    let (sized, typed, wide) = (cable(&mut sized), cable(&mut typed), cable(&mut wide));
+    assert!(!hani_core::testing::same_field(&typed, &wide), "the fixture's two sizes hang one cable");
+    assert!(
+        hani_core::testing::same_field(&sized, &typed),
+        "the cable hung after S and `]` is not {radius} mm thick"
+    );
 }
 
 /// S held where it is heeded, and then the cut taken up by its key: the
@@ -179,13 +190,18 @@ fn a_cut_taken_up_under_a_held_s_cuts() {
     };
 
     let mut held = started();
+    eprintln!("PROBE start {}", held.brush.radius);
     moved(&mut held, middle);
     key_down(&mut held, "s");
+    eprintln!("PROBE s down {} {:?}", held.brush.radius, held.sizing);
     moved(&mut held, Vector::new(middle.x - 12.0, middle.y));
+    eprintln!("PROBE moved {} {:?}", held.brush.radius, held.sizing);
     let radius = held.brush.radius;
     key_down(&mut held, "c");
+    eprintln!("PROBE c {} {:?} {:?}", held.brush.radius, held.sizing, held.tool);
     assert_eq!(held.tool, Tool::Cut, "`c` did not take up the cut");
     cut(&mut held);
+    eprintln!("PROBE cut {} {:?} {:?}", held.brush.radius, held.sizing, held.tool);
     key_up(&mut held, "s");
     assert_eq!(held.brush.radius, radius, "the cut's drag moved the radius");
 

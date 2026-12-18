@@ -402,8 +402,8 @@ fn today(row: Row) -> &'static str {
         Row::SketchedStroke => "LLL++ SLLL+ LLLsp -LL L LL LL Lx xx L L L-L+ ---",
         Row::SketchedMask => "GGGxx MGGGx GGGcc --L - -- LL L+ ++ L - L-L+ -LL",
         Row::Insert => "LL-++ SGG-x GG-sp -L- - -- -- -+ ++ - G L--+ ---",
-        Row::Place => "?",
-        Row::PlaceCable => "?",
+        Row::Place => "-L-xx S---x ---sp -L- - -- -- -+ ++ - - L-L+ ---",
+        Row::PlaceCable => "-L-++ S---x ---sp -L- - -- -- -+ ++ - - L-L+ ---",
         Row::Compound => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
     }
 }
@@ -566,6 +566,9 @@ fn the_drags_and_keys_do_what_the_description_says() {
         ];
         for (what, act, said) in gestures {
             let mut app = set_up(row);
+            // As if just saved, so that a gesture that leaves work unsaved
+            // is seen where the set-up has already (Wash and Contrast paint).
+            app.unsaved = false;
             let did = changed_by(&mut app, act);
             if did != said {
                 wrong.push(format!(
@@ -836,6 +839,7 @@ const LEFT_OUT: &[(&str, Under, &str)] = &[
     ("mask.tint", Under::Mask, "one of the mask's controls, described whole"),
     ("add.blend", Under::Own, "the insert brush's own, as its models are"),
     ("add.lift", Under::Own, "the insert brush's own, as its models are"),
+    ("add.sag", Under::Own, "a hung cable's own, as the insert brush's models are"),
     ("key.clearance", Under::Own, "Part's key, a tool's own and no brush's"),
     ("key.depth", Under::Own, "Part's key, a tool's own and no brush's"),
     ("key.radius", Under::Own, "Part's key, a tool's own and no brush's"),
