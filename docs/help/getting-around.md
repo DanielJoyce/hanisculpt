@@ -551,6 +551,11 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   little: **File > Recover** brings it back. A copy saved aside that this
   build cannot read is renamed `autosave-unreadable-1.hani` (the next free
   number) in its folder, where nothing writes over it.
+- A save is written beside the file and put in its place only when it is
+  whole, so a save that fails, or a crash in the middle of one, leaves the
+  file you had as it was. So a save or an export needs a folder it can
+  write in, even over a file it could write, and a file you marked
+  read-only is left as it is.
 - In a browser, **Save** keeps the sculpt in the browser, and *Save to
   computer* downloads it. The browser asks before you leave with work not
   saved.

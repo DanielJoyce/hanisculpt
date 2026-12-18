@@ -1239,12 +1239,8 @@ pub fn download(offer: &Offer, into: &std::path::Path) -> Result<std::path::Path
         crate::net::Patience::Stall(std::time::Duration::from_secs(30)),
     )?;
 
-    // Into a `.part` first, created `O_EXCL` at 0600 and `O_NOFOLLOW`, so a
-    // failed or refused download never leaves something at the final path that
-    // looks complete, unverified bytes are never world-readable while they are
-    // being written, and a symlink planted at that name is never followed.
-    let (partial, mut file) = apply::stage_in(&directory, &payload.name)?;
     let final_path = directory.join(&payload.name);
+    let mut file = stage(&final_path)?;
 
     // Bounded by `check_payload` against the signed size, itself bounded by
     // `MAX_UPDATE_BYTES`, so an endless body costs one buffer and no more.
@@ -1261,23 +1257,37 @@ pub fn download(offer: &Offer, into: &std::path::Path) -> Result<std::path::Path
         }
         (outcome, _) => outcome,
     };
-    if let Err(why) = outcome {
-        // Nothing verified is left lying about under a name suggesting it was.
-        drop(file);
-        let _ = std::fs::remove_file(&partial);
-        return Err(why);
+    // Nothing verified is left lying about under a name suggesting it was:
+    // the part is removed as it drops.
+    outcome?;
+    // Executable only AFTER the digest matched. Creating it 0755 and then
+    // filling it with unverified network bytes would invert the point of
+    // staging it private in the first place, and `~/.local/bin` is on `PATH`
+    // on most distributions.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.file().set_permissions(std::fs::Permissions::from_mode(0o755)).map_err(|why| {
+            Refusal::CannotReplace(format!("could not make it executable ({why})"))
+        })?;
     }
-    // Executable and flushed only AFTER the digest matched. Creating it 0755 and
-    // then filling it with unverified network bytes would invert the point of
-    // staging it private in the first place, and `~/.local/bin` is on `PATH` on
-    // most distributions.
-    apply::finish_staging(&file)?;
-    drop(file);
-    std::fs::rename(&partial, &final_path).map_err(|why| {
-        let _ = std::fs::remove_file(&partial);
-        Refusal::Unreachable(format!("could not finish the download ({why})"))
-    })?;
+    file.finish()
+        .map_err(|why| Refusal::Unreachable(format!("could not finish the download ({why})")))?;
     Ok(final_path)
+}
+
+/// Begin the file a download is written to, at `final_path`, by the one
+/// writer (`files/replacing.rs`), refusing links: into a part beside the
+/// final path, made `O_EXCL` at 0600, so a failed or refused download never
+/// leaves something at the final path that looks complete, unverified bytes
+/// are never readable by others while they are written, and neither a link
+/// planted at the part's name nor one at the final path is followed. **In
+/// the destination directory, never `/tmp`**: a rename across file systems
+/// degrades to a copy.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn stage(final_path: &std::path::Path) -> Result<crate::files::Replacement, Refusal> {
+    crate::files::Replacement::begin(final_path, crate::files::Links::Refuse)
+        .map_err(|why| Refusal::CannotReplace(format!("could not stage the update ({why})")))
 }
 
 /// In a browser there is nothing to download into.

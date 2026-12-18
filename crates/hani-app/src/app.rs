@@ -2128,6 +2128,10 @@ impl Hani {
         // `with_devices`, for the reason the presets are: the tests build
         // through that, and a library held for the session is theirs.
         library::open_at_start();
+        // What a write cut short left in the three folders, on a thread:
+        // `files/replacing.rs`. Not in `with_devices`, so that no test's
+        // folders are swept by another's.
+        crate::files::sweep_at_start(app.places.folders().map(Into::into).collect());
         // The maps that have been taken in: `app/maps.rs`.
         app.inserts.maps = maps::kept();
         // And the brush pictures: `app/brush_pictures.rs`.
