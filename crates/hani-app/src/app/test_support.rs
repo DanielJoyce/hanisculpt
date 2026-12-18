@@ -43,7 +43,8 @@ pub(super) fn app_of_its_own() -> Hani {
 /// An application built over `places`, as the application started again
 /// over the same folders would be.
 pub(super) fn app_over(places: crate::paths::Places) -> Hani {
-    Hani::with_devices(crate::tablet::Tablet::inert(), SpaceMouse::inert(), places)
+    let settings = crate::settings::Settings::load(&places);
+    Hani::with_devices(crate::tablet::Tablet::inert(), SpaceMouse::inert(), places, settings)
 }
 
 /// An application whose document is a ball `radius_mm` across from its

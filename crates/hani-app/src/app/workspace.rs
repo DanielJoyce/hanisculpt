@@ -547,14 +547,6 @@ impl Hani {
     }
 }
 
-/// How wide the dock comes, and the narrowest it is dragged to
-/// (`app/dock_width.rs`, issue 377). The panel it replaced was 258; the inspector's
-/// numbers and the five shapes of a profile were tight in that, seen on
-/// the screen. The four tabs fit it with 53.6 to spare: the widest row,
-/// Sculpt's, is 190.4 of the 244 inside the padding, by Inter's advances
-/// at 11 (the arithmetic is in `docs/WORKSPACES.md`, "The tabs").
-pub(super) const DOCK_WIDTH: f32 = 276.0;
-
 #[cfg(test)]
 mod tests {
     use super::*;
