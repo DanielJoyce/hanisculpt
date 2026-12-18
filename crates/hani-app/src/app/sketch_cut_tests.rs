@@ -116,17 +116,16 @@ struct Agreement {
 /// shaded just before the release, how it agrees with what went, and the
 /// status.
 fn shaded_and_cut(app: Hani, path: &[Vector]) -> (SketchDrawing, Agreement, Hani) {
-    shaded_and_cut_of(app, path, |_| true)
+    let points = inside_the_ball(&app);
+    shaded_and_cut_of(app, path, &points)
 }
 
-/// As [`shaded_and_cut`], of the points of the ball `judged` keeps.
+/// As [`shaded_and_cut`], judged at `points`, each with its pixel.
 fn shaded_and_cut_of(
     mut app: Hani,
     path: &[Vector],
-    judged: impl Fn(Vec3) -> bool,
+    points: &[(Vec3, Vec2)],
 ) -> (SketchDrawing, Agreement, Hani) {
-    let mut points = inside_the_ball(&app);
-    points.retain(|(at, _)| judged(*at));
     press(&mut app, path[0]);
     for at in &path[1..] {
         app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
@@ -561,21 +560,40 @@ fn the_review_s_closed_u_is_cut_as_shaded() {
     }
 }
 
-/// How far from the anchor's depth a point is judged by
-/// [`at_the_anchor_s_depth_a_closed_loop_is_cut_as_shaded`], in mm. The
-/// prism is off the cone by the offset from the view's axis times the
-/// change of depth over the distance to the eye (`docs/SKETCH.md` 5.1):
-/// for the ball, under 30 mm off the axis about 60 mm from the eye, at
-/// most half a millimetre at one millimetre from the anchor (arithmetic),
-/// well inside [`JUDGE_MARGIN_PX`].
-const ANCHOR_SLAB_MM: f32 = 1.0;
+/// The points of the ball, as [`inside_the_ball`] keeps them, on the plane
+/// facing the view `depth` mm from `eye` along `forward`, on a grid of half
+/// a millimetre, each with its pixel.
+fn across_the_ball_at(
+    app: &Hani,
+    (eye, forward): (Vec3, Vec3),
+    depth: f32,
+) -> Vec<(Vec3, Vec2)> {
+    let size = Vec2::new(SIZE.x, SIZE.y);
+    let (across, up) = forward.any_orthonormal_pair();
+    let middle = eye + forward * depth;
+    let step = 0.5;
+    let reach = (MODEL_RADIUS_MM / step) as i32;
+    let mut points = Vec::new();
+    for a in -reach..=reach {
+        for b in -reach..=reach {
+            let at = middle + (across * a as f32 + up * b as f32) * step;
+            if at.length() > MODEL_RADIUS_MM - 3.0 {
+                continue;
+            }
+            if let Some(pixel) = super::measure::to_pixels(&app.camera, at, size) {
+                points.push((at, pixel));
+            }
+        }
+    }
+    points
+}
 
 /// **At the anchor's depth, a closed loop in perspective is cut as it is
 /// shaded**: [`the_review_s_u`], closed, Through on, in a new document's
-/// perspective view, judged at the points within [`ANCHOR_SLAB_MM`] of the
-/// depth the outline is laid at. Off that depth the prism along the view
-/// and the cone the glass shows part (issue 399, the maintainer's to
-/// decide), and nothing is judged there.
+/// perspective view, judged on the plane the outline is laid on, at the
+/// anchor's depth. Off that plane the prism along the view and the cone
+/// the glass shows part (issue 399, the maintainer's to decide), and
+/// nothing is judged there.
 #[test]
 fn at_the_anchor_s_depth_a_closed_loop_is_cut_as_shaded() {
     let path = the_review_s_u();
@@ -598,8 +616,9 @@ fn at_the_anchor_s_depth_a_closed_loop_is_cut_as_shaded() {
         let axes = app.view_axes().expect("the view has no direction");
         (axes.eye, axes.forward, app.sketch_anchor(&axes, &shown.line))
     };
-    let at_anchor = |at: Vec3| ((at - eye).dot(forward) - anchor).abs() <= ANCHOR_SLAB_MM;
-    let (_, agreement, app) = shaded_and_cut_of(perspective(), &path, at_anchor);
+    let app = perspective();
+    let points = across_the_ball_at(&app, (eye, forward), anchor);
+    let (_, agreement, app) = shaded_and_cut_of(app, &path, &points);
     assert!(agreement.shaded >= ENOUGH_TO_SHADE, "too few judged: {agreement:?}");
     assert_eq!(
         (agreement.left, agreement.lost),
@@ -1258,49 +1277,4 @@ fn the_side_shaded_does_not_change_during_a_drag() {
         assert!(seen > 100, "{shape:?} bow {bow}: the drag was shaded at only {seen} steps");
         release(&mut app);
     }
-}
-
-// PROBE 554
-fn probe554(case: &str, path: &[Vector], orthographic: bool) {
-    let mut app = cut_armed(Shape::Freehand);
-    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
-    let points = inside_the_ball(&app);
-    press(&mut app, path[0]);
-    for at in &path[1..] {
-        app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
-    }
-    let shown = app.sketch_drawing().expect("drawn");
-    let axes = app.view_axes().unwrap();
-    let anchor = app.sketch_anchor(&axes, &shown.line);
-    let camera = app.camera.clone();
-    release(&mut app);
-    let volume = app.doc.active_volume();
-    let size = Vec2::new(SIZE.x, SIZE.y);
-    let (mut left, mut shaded, mut lost, mut plain) = (0, 0, 0, 0);
-    let (mut pleft, mut pshaded, mut plost, mut pplain) = (0, 0, 0, 0);
-    for (at, pixel) in &points {
-        let gone = volume.sample_world(*at) > 0.0;
-        if distance_to_edges(&shown.region, *pixel) > JUDGE_MARGIN_PX {
-            if shown.shades(*pixel) { shaded += 1; left += usize::from(!gone); } else { plain += 1; lost += usize::from(gone); }
-        }
-        // The prism: the point moved along the view to the anchor's depth.
-        let depth = (*at - axes.eye).dot(axes.forward);
-        let on_anchor = *at + axes.forward * (anchor - depth);
-        let Some(p) = super::measure::to_pixels(&camera, on_anchor, size) else { continue };
-        if distance_to_edges(&shown.region, p) > JUDGE_MARGIN_PX {
-            if shown.shades(p) { pshaded += 1; pleft += usize::from(!gone); } else { pplain += 1; plost += usize::from(gone); }
-        }
-    }
-    eprintln!("PROBE554 {case} ortho {orthographic} closed {} anchor {anchor:.1}: by the shading left {left} of {shaded}, lost {lost} of {plain}; by the prism left {pleft} of {pshaded}, lost {plost} of {pplain} ({})", shown.closed, app.status);
-}
-
-#[test]
-fn probe554_u() {
-    let path: Vec<Vector> = [(252.10307, 132.0), (250.80695, 134.66666), (249.51079, 137.33334), (248.21466, 140.0), (246.91853, 142.66667), (245.62238, 145.33333), (244.32625, 148.0), (243.0301, 150.66667), (241.73396, 153.33334), (240.43784, 156.0), (239.1417, 158.66666), (237.84555, 161.33333), (236.54942, 164.0), (235.25327, 166.66666), (233.95714, 169.33334), (232.66098, 172.0), (231.36487, 174.66669), (230.06871, 177.33333), (228.77258, 180.0), (227.47644, 182.66666), (226.18031, 185.33334), (224.88416, 188.0), (223.58804, 190.66667), (222.29187, 193.33333), (220.99576, 196.0), (219.6996, 198.66666), (218.40347, 201.33334), (217.10733, 204.0), (215.81119, 206.66667), (214.51505, 209.33334), (213.2189, 212.0), (211.92278, 214.66666), (210.62663, 217.33334), (209.33049, 220.0), (208.03436, 222.66667), (206.73822, 225.33333), (205.44208, 228.0), (204.14594, 230.66667), (202.84981, 233.33334), (201.55365, 236.0), (200.25752, 238.66666), (198.9614, 241.33334), (197.66524, 244.0), (196.36911, 246.66667), (195.07297, 249.33333), (193.77682, 252.0), (192.4807, 254.66667), (191.18454, 257.33334), (189.88841, 260.0), (188.59229, 262.6667), (187.29613, 265.3333), (186.0, 268.0), (188.97675, 267.99997), (191.95348, 268.0), (194.93024, 268.0), (197.90698, 268.0), (200.88373, 268.0), (203.86047, 268.0), (206.83722, 268.0), (209.81396, 268.0), (212.79071, 268.0), (215.76744, 268.0), (218.7442, 268.0), (221.72093, 268.0), (224.69766, 268.0), (227.67441, 268.0), (230.65115, 268.0), (233.6279, 268.0), (236.60464, 268.0), (239.5814, 268.0), (242.55814, 268.0), (245.53488, 268.0), (248.51163, 268.0), (251.48837, 268.0), (254.46512, 268.0), (257.44186, 268.0), (260.4186, 268.0), (263.39536, 268.0), (266.3721, 268.0), (269.34885, 268.0), (272.3256, 268.0), (275.30234, 268.0), (278.27905, 268.0), (281.25583, 268.0), (284.23254, 268.0), (287.20932, 268.0), (290.18604, 268.0), (293.1628, 268.0), (296.13953, 268.0), (299.11627, 268.0), (302.09302, 268.0), (305.06976, 268.0), (308.0465, 268.0), (311.02325, 268.0), (314.0, 268.0), (312.70386, 265.3333), (311.4077, 262.6667), (310.1116, 260.0), (308.81546, 257.33334), (307.51932, 254.66667), (306.22318, 252.00002), (304.92706, 249.33333), (303.6309, 246.66667), (302.33475, 244.0), (301.03864, 241.33334), (299.7425, 238.66666), (298.44635, 236.0), (297.15018, 233.33333), (295.85406, 230.66667), (294.55792, 227.99998), (293.26178, 225.33334), (291.96564, 222.66666), (290.66953, 220.00002), (289.37335, 217.33333), (288.07724, 214.66667), (286.78107, 212.0), (285.48495, 209.33334), (284.1888, 206.66666), (282.8927, 204.0), (281.59653, 201.33331), (280.30038, 198.66666), (279.00427, 196.0), (277.70813, 193.33333), (276.412, 190.66666), (275.11584, 188.0), (273.8197, 185.33333), (272.52356, 182.66666), (271.22742, 180.0), (269.93127, 177.33333), (268.63513, 174.66667), (267.339, 172.0), (266.04288, 169.33334), (264.74673, 166.66666), (263.4506, 164.0), (262.15445, 161.33333), (260.8583, 158.66666), (259.56216, 156.0), (258.26605, 153.33334), (256.9699, 150.66667), (255.67377, 148.0), (254.37762, 145.33333), (253.08148, 142.66666), (251.78534, 140.0), (250.4892, 137.33334), (249.19307, 134.66666), (247.89693, 132.0)].iter().map(|&(x, y)| Vector::new(x, y)).collect();
-    let pinned = the_review_s_u();
-    let far = path.iter().map(|p| pinned.iter().map(|q| Vec2::new(p.x - q.x, p.y - q.y).length()).fold(f32::MAX, f32::min)).fold(0.0f32, f32::max);
-    let back = pinned.iter().map(|p| path.iter().map(|q| Vec2::new(p.x - q.x, p.y - q.y).length()).fold(f32::MAX, f32::min)).fold(0.0f32, f32::max);
-    eprintln!("PROBE554 pinned U: {} points, first {:?} last {:?}, farthest from the review's {far:.2} px, back {back:.2} px", pinned.len(), pinned[0], pinned[pinned.len()-1]);
-    probe554("U of 829f50da", &path, false);
-    probe554("U of 829f50da", &path, true);
 }
