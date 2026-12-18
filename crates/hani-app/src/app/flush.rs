@@ -129,9 +129,8 @@ impl Hani {
         let paid = self.end_gestures();
         self.keep_lighting();
         self.keep_held_dock_width();
-        if self.settings.owes() {
-            self.keep_settings();
-        }
+        // Nothing owed is nothing written: the store's rule, not this one's.
+        self.keep_settings();
         paid
     }
 
