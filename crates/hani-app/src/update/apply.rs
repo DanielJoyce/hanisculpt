@@ -973,12 +973,15 @@ pub fn sha256_of(_path: &Path) -> Result<Hash, Refusal> {
     Err(Refusal::UnsupportedPlatform)
 }
 
-/// Remove `.part` and `.link` files left by an attempt that died.
+/// Remove what an attempt that died left in the install directory: a
+/// `.link`, a payload never installed, and a part of the one writer's
+/// (`files::sweep`, by its rules: not this process's, and an hour old).
 ///
-/// Both names, not just `.part`: a kill between the link and the rename leaves a
-/// second name on the superseded inode that nothing ever reclaims, which is one
-/// leaked 33 MB binary per crashed attempt.
+/// A `.link` matters most: a kill between the link and the rename leaves a
+/// second name on the superseded inode that nothing ever reclaims, which is
+/// one leaked 33 MB binary per crashed attempt.
 pub fn sweep(directory: &Path) {
+    crate::files::sweep(directory, std::time::SystemTime::now());
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
     };
@@ -991,23 +994,14 @@ pub fn sweep(directory: &Path) {
     }
 }
 
-/// Stage a file beside the target, ready to be renamed over it.
-///
-/// **In the destination directory, never `/tmp`.** A cross-filesystem rename
-/// degrades to a copy, and copy-over-a-running-image is precisely the operation
-/// that fails.
-///
-/// Created `0600` and `O_EXCL`, then chmod'd to `0755` **after** the caller has
-/// verified it. Creating at `0755` and then filling it with unverified network
-/// bytes would leave a file anyone may run holding bytes nobody has checked,
-/// and `~/.local/bin` is on `PATH` on most distributions.
 /// Whether a name in the install directory is ours to remove at startup.
 ///
-/// Three kinds, and the third is the one that was missing.
+/// Two kinds. A part of a download is the one writer's, and swept by its
+/// rules (`files::sweep`).
 ///
-/// `.part` and `.link` are half-finished staging left by an attempt that died;
-/// a `.link` in particular is a second name on the superseded inode, so leaving
-/// one leaks a whole binary per crashed attempt.
+/// A `.link` is half-finished staging left by an attempt that died: a second
+/// name on the superseded inode, so leaving one leaks a whole binary per
+/// crashed attempt.
 ///
 /// **A COMPLETED payload is also dead.** `hanisculpt-1024-windows-x86_64.exe`
 /// is what a finished download leaves beside the binary, and it is only ever
@@ -1026,7 +1020,7 @@ pub fn sweep(directory: &Path) {
 /// renamed `hanisculpt-<build>-…` -> `update-<build>-…` on 2026-08-31 so they
 /// stop burying the three human downloads on the release page. The name a
 /// download lands under is whatever the signed manifest called it (`update.rs`
-/// stages `.{name}.part` and finishes at `{name}`), so matching only the old
+/// finishes at `{name}`), so matching only the old
 /// spelling would silently stop sweeping every future abandoned download --
 /// reinstating the 19-33 MB-per-attempt leak this function exists to end, on
 /// every user's disk, with nothing failing anywhere. The old spelling stays
@@ -1035,71 +1029,15 @@ pub fn sweep(directory: &Path) {
 fn is_sweepable(name: &str) -> bool {
     const PAYLOAD_PREFIXES: [&str; 2] = ["update-", "hanisculpt-"];
 
-    // Half-finished staging: `.{payload name}.part` or `.link`. `.hanisculpt`
-    // without a dash is included on purpose -- that is the hard-link aside in
-    // `install_unix`, which is named after the RUNNING binary rather than after
-    // a payload, and it covers `.hanisculpt-<n>-….part` as well.
-    if name.ends_with(".part") || name.ends_with(".link") {
+    // Half-finished staging: a `.link`. `.hanisculpt` without a dash is
+    // included on purpose: that is the hard-link aside in `install_unix`,
+    // which is named after the RUNNING binary rather than after a payload.
+    if name.ends_with(".link") {
         return name.starts_with(".update-") || name.starts_with(".hanisculpt");
     }
     PAYLOAD_PREFIXES.iter().any(|prefix| {
         name.strip_prefix(prefix).is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
     })
-}
-
-/// Stage in a named directory. The directory decides whether the rename that
-/// follows stays on one filesystem, which is the whole point -- see the caller.
-pub fn stage_in(directory: &Path, name: &str) -> Result<(PathBuf, std::fs::File), Refusal> {
-    let path = directory.join(format!(".{name}.part"));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-        // Never follow a symlink someone else planted at this name.
-        options.custom_flags(libc_o_nofollow());
-    }
-    let file = options
-        .open(&path)
-        .map_err(|why| Refusal::CannotReplace(format!("could not stage the update ({why})")))?;
-    Ok((path, file))
-}
-
-/// `O_NOFOLLOW`, which is the same value on every Linux ABI we build for.
-#[cfg(unix)]
-const fn libc_o_nofollow() -> i32 {
-    // Linux: 0o400000. Named here rather than pulled from `libc` for the same
-    // reason `getuid` is declared by hand -- and it is a constant rather than a
-    // struct, so there is no layout to get wrong.
-    #[cfg(target_os = "linux")]
-    {
-        0o400000
-    }
-    #[cfg(target_os = "macos")]
-    {
-        0x0100
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        0
-    }
-}
-
-/// Make a staged file executable, then flush it.
-///
-/// Both after verification, in that order: a file that is executable before its
-/// digest is checked is a file someone else on the machine could have run.
-pub fn finish_staging(file: &std::fs::File) -> Result<(), Refusal> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o755)).map_err(|why| {
-            Refusal::CannotReplace(format!("could not make it executable ({why})"))
-        })?;
-    }
-    file.sync_all()
-        .map_err(|why| Refusal::CannotReplace(format!("could not flush the update ({why})")))
 }
 
 /// Write the marker the next launch reads to decide whether the update took.
@@ -1175,21 +1113,14 @@ pub fn marker_from(text: &str) -> Option<Pending> {
     Some(Pending { build: build?, attempt: attempt?, resume, path: path.unwrap_or_default() })
 }
 
-/// Write the marker, temp-and-rename with a **random** temp suffix.
-///
-/// Random rather than a fixed name such as `.json.tmp`: one fixed temp name
-/// shared by two instances is the race the rename was supposed to remove.
+/// Write the marker, by the one writer (`files/replacing.rs`), whose part
+/// is named for its process and thread, so that two instances never share
+/// one.
 pub fn write_marker(path: &Path, pending: &Pending) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let temporary = path.with_extension(format!("tmp{}", std::process::id()));
-    let mut file = std::fs::File::create(&temporary)?;
-    file.write_all(marker_text(pending).as_bytes())?;
-    file.sync_all()?;
-    std::fs::rename(&temporary, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&temporary);
-    })
+    crate::files::replace(path, |out| out.write_all(marker_text(pending).as_bytes()))
 }
 
 #[cfg(test)]
@@ -1384,41 +1315,51 @@ mod tests {
         assert!(!target.recovery_note().exists(), "the note describes a recovery that happened");
     }
 
+    /// What a download stages into (`update::stage`, which `download`
+    /// calls): a part beside the target, so the rename stays on one file
+    /// system, unreadable by others until it is checked, never written
+    /// through a link planted at the part's name, and given up whole if a
+    /// link stands at the target.
     #[test]
-    fn staging_refuses_to_reuse_a_name_and_lands_beside_the_target() {
+    fn a_download_is_staged_beside_its_target_privately_and_refuses_a_link() {
+        use std::io::Write;
         let dir = scratch("stage");
         let target = fake_target(&dir);
-        let (path, file) = stage_in(&target.directory, "hanisculpt.aaa").expect("staging works");
-        assert_eq!(path.parent().unwrap(), target.directory, "must be the SAME filesystem");
+        let payload = target.directory.join("update-1029-linux-x86_64");
+        let mut staged = crate::update::stage(&payload).expect("staging works");
+        let part = crate::files::part_of(&payload);
+        assert_eq!(part.parent().unwrap(), target.directory, "must be the SAME filesystem");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = file.metadata().unwrap().permissions().mode();
+            let mode = std::fs::metadata(&part).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "unverified bytes must not be readable by others");
         }
-        // O_EXCL: the same name a second time is a refusal, not a truncation.
-        assert!(
-            stage_in(&target.directory, "hanisculpt.aaa").is_err(),
-            "O_EXCL must refuse an existing name"
-        );
-        drop(file);
-    }
+        staged.write_all(b"verified bytes").unwrap();
+        staged.finish().unwrap();
+        assert_eq!(std::fs::read(&payload).unwrap(), b"verified bytes");
 
-    #[test]
-    fn finish_staging_makes_it_executable_only_after_it_is_written() {
-        let dir = scratch("chmod");
-        let target = fake_target(&dir);
-        let (staged_path, mut file) =
-            stage_in(&target.directory, "hanisculpt.bbb").expect("staging works");
-        file.write_all(b"verified bytes").expect("writable");
-        finish_staging(&file).expect("chmod and flush work");
-        // The mode assertion is Unix-only: Windows has no mode.
-        assert!(staged_path.exists(), "the staged file must survive being finished");
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&staged_path).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o755);
+            // A link where the part goes, to the running build: written
+            // round, not through.
+            let again = target.directory.join("update-1030-linux-x86_64");
+            let at_the_part = crate::files::part_of(&again);
+            std::os::unix::fs::symlink(&target.path, &at_the_part).unwrap();
+            let mut staged = crate::update::stage(&again).expect("staging round a link");
+            staged.write_all(b"other bytes").unwrap();
+            staged.finish().unwrap();
+            assert_eq!(std::fs::read(&target.path).unwrap(), b"the build that is running");
+            assert!(std::fs::symlink_metadata(&at_the_part).unwrap().is_symlink());
+            assert_eq!(std::fs::read(&again).unwrap(), b"other bytes");
+
+            // A link where the download goes, to the running build: refused.
+            let planted = target.directory.join("update-1031-linux-x86_64");
+            std::os::unix::fs::symlink(&target.path, &planted).unwrap();
+            let refused = crate::update::stage(&planted);
+            assert!(matches!(refused, Err(Refusal::CannotReplace(_))), "a link was followed");
+            assert_eq!(std::fs::read(&target.path).unwrap(), b"the build that is running");
+            assert!(std::fs::symlink_metadata(&planted).unwrap().is_symlink());
         }
     }
 
@@ -1427,8 +1368,27 @@ mod tests {
     #[test]
     fn the_sweep_takes_staging_and_dead_payloads_and_leaves_everything_else() {
         let dir = scratch("sweep");
+        // A download's part, of a copy that died, written long ago; and one
+        // of this process's, which is never swept. The clock is not what
+        // decides: an hour before the epoch's first day is an hour old on
+        // any clock this runs under.
+        let theirs = crate::files::Part {
+            process: crate::files::this_process().wrapping_add(1),
+            thread: 0,
+            slot: 0,
+        }
+        .name();
+        let ours = crate::files::part_of(&dir.join("update-1029-linux-x86_64"));
+        for part in [dir.join(&theirs), ours.clone()] {
+            std::fs::write(&part, b"x").expect("writable");
+            std::fs::File::options()
+                .write(true)
+                .open(&part)
+                .unwrap()
+                .set_modified(std::time::SystemTime::UNIX_EPOCH)
+                .unwrap();
+        }
         for name in [
-            ".hanisculpt.1.part",
             ".hanisculpt.2.link",
             ".hanisculpt.old",
             // A finished download nobody installed. Dead on the next launch,
@@ -1443,7 +1403,8 @@ mod tests {
         std::fs::write(dir.join("hanisculpt.exe"), b"x").expect("writable");
         sweep(&dir);
 
-        assert!(!dir.join(".hanisculpt.1.part").exists(), ".part must be swept");
+        assert!(!dir.join(&theirs).exists(), "a dead download's part must be swept");
+        assert!(ours.exists(), "a running copy's part must not be swept");
         assert!(!dir.join(".hanisculpt.2.link").exists(), ".link must be swept too");
         for dead in [
             "hanisculpt-1024-windows-x86_64.exe",
@@ -1466,7 +1427,6 @@ mod tests {
             "hanisculpt-1024-linux-x86_64",
             "hanisculpt-1-windows-x86_64.exe",
             "hanisculpt-999999-macos-arm64.zip",
-            ".hanisculpt.x.part",
             ".hanisculpt.x.link",
             // **The name payloads carry from 2026-08-31 onwards.** Missing
             // these would not fail anything -- it would quietly leave every
@@ -1475,8 +1435,6 @@ mod tests {
             "update-1029-linux-x86_64",
             "update-1029-windows-x86_64.exe",
             "update-1029-macos-arm64.zip",
-            ".update-1029-linux-x86_64.part",
-            ".update-1029-windows-x86_64.exe.part",
         ] {
             assert!(is_sweepable(dead), "{dead} should be swept");
         }

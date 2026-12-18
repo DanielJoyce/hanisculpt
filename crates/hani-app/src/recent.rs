@@ -82,15 +82,9 @@ impl Recent {
         let Some(path) = self.file.as_ref() else {
             return;
         };
-        if let Some(parent) = path.parent()
-            && let Err(error) = std::fs::create_dir_all(parent)
-        {
-            log::warn!("could not create {}: {error}", parent.display());
-            return;
-        }
         let body: String = self.paths.iter().map(|path| format!("{}\n", path.display())).collect();
-        if let Err(error) = std::fs::write(path, body) {
-            log::warn!("could not write {}: {error}", path.display());
+        if let Err(error) = crate::files::write_replacing(path, body.as_bytes()) {
+            log::warn!("could not write {error}");
         }
     }
 
@@ -212,6 +206,25 @@ mod tests {
             [absolute("one.hani"), absolute("two.hani")]
         );
 
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    /// A list that cannot be written leaves the one kept whole, and nothing
+    /// beside it (issue 477).
+    #[test]
+    fn a_list_that_cannot_be_written_leaves_the_kept_one_whole() {
+        let directory = crate::paths::test_root().join("recent-fails");
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = directory.join("recent");
+        let mut recent = Recent::load_from(Some(file.clone()));
+        recent.record(&absolute("one.hani"));
+        let kept = std::fs::read(&file).unwrap();
+
+        let blocked = crate::files::InTheWay::of(&file);
+        recent.record(&absolute("two.hani"));
+        assert_eq!(std::fs::read(&file).unwrap(), kept, "a failed write changed the list kept");
+        drop(blocked);
+        assert_eq!(crate::files::parts_in(&directory), Vec::<String>::new());
         std::fs::remove_dir_all(&directory).ok();
     }
 

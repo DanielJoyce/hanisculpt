@@ -1241,7 +1241,7 @@ mod tests {
         let directory = scratch("brush-write-fails");
         let pack = Presets { list: vec![full("Crease"), full("Other")] };
         std::fs::write(directory.join("pack.brush"), pack.to_config()).unwrap();
-        std::fs::create_dir_all(crate::files::part_of(&directory.join("crease.brush"))).unwrap();
+        let _blocked = crate::files::InTheWay::of(&directory.join("crease.brush"));
         let why = write_in(&directory, &full("Crease")).expect_err("written through a folder");
         assert!(why.starts_with("crease.brush: "), "{why}");
         let back = Presets::load_from(Some(&directory));
@@ -1261,7 +1261,7 @@ mod tests {
         write_in(&directory, &crease).expect("writing");
         let file = directory.join("crease.brush");
         let before = std::fs::read_to_string(&file).unwrap();
-        std::fs::create_dir_all(crate::files::part_of(&directory.join("crease.brush"))).unwrap();
+        let _blocked = crate::files::InTheWay::of(&directory.join("crease.brush"));
         let changed = Preset { lazy_px: 40.0, ..crease.clone() };
         let why = write_in(&directory, &changed).expect_err("written through a folder");
         assert!(why.starts_with("crease.brush: "), "{why}");
