@@ -60,12 +60,11 @@ use super::alpha::Alpha;
 use super::{
     BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, FalloffCurve, MAX_STAMP_VOXELS,
     PINCH_PULL_VOXELS, STAMP_FRACTION_OF_RADIUS, Stamp, Symmetry, admit,
-    blend_toward_plane_clamps_back,
 };
+use super::skip::{Alone, Plane, Skipping, Stamped};
 use crate::brick::{INSIDE, OUTSIDE};
-use crate::mask::PROTECTED;
 use crate::pattern::{Pattern, Prepared};
-use crate::volume::{BrickPreview, BrickVerdict, Volume};
+use crate::volume::{BrickPreview, Volume};
 
 /// How far a crease cuts at full weight, as a share of what Draw moves.
 /// Less than one, so that a groove is cut over a few stamps and can be
@@ -212,6 +211,33 @@ impl Actions {
             && self.gather == 0.0
             && self.smooth == 0.0
             && self.level == 0.0
+    }
+
+    /// Which ends of the band a stamp of these amounts leaves alone, laid
+    /// in `direction` (`brush/skip.rs`). A blend toward a plane varies
+    /// across a brick, so nothing is said of one. An offset lands back on
+    /// the clamp it started at only in the direction the clamp already
+    /// holds. A read of a constant from anywhere, and the mean of six equal
+    /// values, are that constant.
+    pub(super) fn alone(self, direction: BrushDirection) -> Alone {
+        // Which way the offset goes, with the amount's own sign.
+        let inflating = match direction {
+            BrushDirection::Add => self.inflate,
+            BrushDirection::Subtract => -self.inflate,
+        };
+        let unlevelled = self.level == 0.0;
+        Alone { inside: unlevelled && inflating >= 0.0, outside: unlevelled && inflating <= 0.0 }
+    }
+
+    /// Whether these amounts do nothing but blend toward the plane, if
+    /// that: what lets a brick wholly beyond the plane be left out
+    /// (`brush/skip.rs`).
+    pub(super) fn only_levels(self) -> bool {
+        self.push == 0.0
+            && self.inflate == 0.0
+            && self.pinch == 0.0
+            && self.gather == 0.0
+            && self.smooth == 0.0
     }
 
     /// What the classic brush of this kind does, or nothing for the two
@@ -603,68 +629,24 @@ impl Compound {
         // Which bricks of the box can change at all. Each action's own
         // answer, as the classic kernel of that action gives it, and the
         // brush's answer is the most cautious of them: a different verdict
-        // is a different undo entry even where the field agrees.
-        let level_alone = actions.push == 0.0
-            && actions.inflate == 0.0
-            && actions.pinch == 0.0
-            && actions.gather == 0.0
-            && actions.smooth == 0.0;
-        let inflating = match direction {
-            // Which way the offset goes, with the amount's own sign.
-            BrushDirection::Add => actions.inflate,
-            BrushDirection::Subtract => -actions.inflate,
+        // is a different undo entry even where the field agrees. See
+        // `brush/skip.rs`.
+        let verdict = Stamped {
+            skipping: Skipping::On,
+            voxel_size,
+            ends: [centre, centre],
+            reach: radius,
+            alone: actions.alone(direction),
+            plane: actions.only_levels().then_some(Plane { point: plane_point, normal }),
+            covered: None,
         };
-        let leaves_saturated_alone = move |value: f32| {
-            // A blend toward a plane varies across a brick, so nothing can
-            // be said of a constant. An offset lands back on the clamp it
-            // started at only in the direction the clamp already holds. A
-            // read of a constant from anywhere, and the mean of six equal
-            // values, are that constant.
-            actions.level == 0.0
-                && (inflating == 0.0
-                    || (inflating > 0.0 && value == INSIDE)
-                    || (inflating < 0.0 && value == OUTSIDE))
-        };
-        let decide = |preview: &BrickPreview| {
-            if preview.mask == Some(PROTECTED) {
-                return BrickVerdict::Skip;
-            }
-            let slack = Vec3::splat(voxel_size);
-            let box_min = preview.lo.as_vec3() * voxel_size - slack;
-            let box_max = preview.hi.as_vec3() * voxel_size + slack;
-            if centre.clamp(box_min, box_max).distance(centre) >= radius {
-                return BrickVerdict::Skip;
-            }
-            match preview.uniform {
-                Some(value)
-                    if (value == INSIDE || value == OUTSIDE) && leaves_saturated_alone(value) =>
-                {
-                    BrickVerdict::OnlyNearDifferentNeighbours
-                }
-                Some(value)
-                    if level_alone
-                        && blend_toward_plane_clamps_back(
-                            value,
-                            box_min,
-                            box_max,
-                            plane_point,
-                            normal,
-                            voxel_size,
-                        ) =>
-                {
-                    BrickVerdict::Skip
-                }
-                _ => BrickVerdict::Whole,
-            }
-        };
+        let decide = |preview: &BrickPreview| verdict.of(preview);
 
         let radius_squared = radius * radius;
 
         // What `decide` says of a brick that holds one value, said of a
         // voxel. See `volume/settled.rs`.
-        let settled =
-            crate::Settled::ends(leaves_saturated_alone(INSIDE), leaves_saturated_alone(OUTSIDE))
-                .inside_ball(centre, radius);
+        let settled = verdict.settled();
 
         // The same arithmetic a run of voxels at a time, where the brush
         // can be done that way: with no pattern and no picture across its
@@ -875,6 +857,7 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mask::PROTECTED;
     use crate::brush::{Brush, MaskOp, MirrorAxis};
     use crate::pattern::PatternKind;
     use crate::testing::{assert_marked_where_drawn_differently, assert_same_field, meshes};

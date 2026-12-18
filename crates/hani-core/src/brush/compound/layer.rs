@@ -180,11 +180,10 @@ use super::super::alpha::Alpha;
 use super::super::reach::{LaidScratch, UNLAID, laid_margin};
 use super::super::{
     BrushDirection, BrushScratch, PINCH_PULL_VOXELS, Stamp, Symmetry, admit,
-    blend_toward_plane_clamps_back,
 };
+use super::super::skip::{Plane, Skipping, Stamped};
 use super::{Compound, Frame, Side};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE, brick_index};
-use crate::mask::PROTECTED;
 use crate::pattern::Prepared;
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
@@ -690,62 +689,20 @@ impl Compound {
         // brick as it is NOW, and a layer is made from the brick as it was
         // BEFORE the stroke. For a brick the stroke has not covered those
         // are the same brick. One it has covered is done in full.
-        let level_alone = actions.push == 0.0
-            && actions.inflate == 0.0
-            && actions.pinch == 0.0
-            && actions.gather == 0.0
-            && actions.smooth == 0.0;
-        let inflating = match direction {
-            BrushDirection::Add => actions.inflate,
-            BrushDirection::Subtract => -actions.inflate,
-        };
-        let leaves_saturated_alone = move |value: f32| {
-            actions.level == 0.0
-                && (inflating == 0.0
-                    || (inflating > 0.0 && value == INSIDE)
-                    || (inflating < 0.0 && value == OUTSIDE))
-        };
-        let decide = |preview: &BrickPreview| {
-            if preview.mask == Some(PROTECTED) {
-                return BrickVerdict::Skip;
-            }
-            let slack = Vec3::splat(voxel_size);
-            let box_min = preview.lo.as_vec3() * voxel_size - slack;
-            let box_max = preview.hi.as_vec3() * voxel_size + slack;
+        // See `brush/skip.rs`.
+        let covered = |coord| covering.was_covered(coord);
+        let verdict = Stamped {
+            skipping: Skipping::On,
+            voxel_size,
             // Further from both ends of the step than the brush reaches
             // from anywhere on it.
-            let off = |end: Vec3| end.clamp(box_min, box_max).distance(end);
-            if off(centre).min(off(start)) >= within + stepped {
-                return BrickVerdict::Skip;
-            }
-            if covering.was_covered(preview.coord) {
-                return BrickVerdict::Whole;
-            }
-            match preview.uniform {
-                // A brick deep inside or far outside is left as it is by a
-                // read of it from anywhere and by an offset the way it is
-                // clamped.
-                Some(value)
-                    if (value == INSIDE || value == OUTSIDE) && leaves_saturated_alone(value) =>
-                {
-                    BrickVerdict::OnlyNearDifferentNeighbours
-                }
-                Some(value)
-                    if level_alone
-                        && blend_toward_plane_clamps_back(
-                            value,
-                            box_min,
-                            box_max,
-                            plane_point,
-                            normal,
-                            voxel_size,
-                        ) =>
-                {
-                    BrickVerdict::Skip
-                }
-                _ => BrickVerdict::Whole,
-            }
+            ends: [centre, start],
+            reach: within + stepped,
+            alone: actions.alone(direction),
+            plane: actions.only_levels().then_some(Plane { point: plane_point, normal }),
+            covered: Some(&covered),
         };
+        let decide = |preview: &BrickPreview| verdict.of(preview);
 
         // How near a brick holding something else a voxel of a brick deep
         // inside or far outside has to be for the stamp to visit it. For a
@@ -763,7 +720,7 @@ impl Compound {
             hi,
             near,
             true,
-            crate::Settled::NONE,
+            verdict.settled(),
             decide,
             move |voxel, position, value, free| {
                 // The foot of the voxel on the stroke's line: the nearest
@@ -937,6 +894,7 @@ impl Compound {
 mod tests {
     use super::super::{Actions, Profile, Shape};
     use super::*;
+    use crate::mask::PROTECTED;
     use crate::pattern::Pattern;
     use crate::testing::assert_same_field;
 

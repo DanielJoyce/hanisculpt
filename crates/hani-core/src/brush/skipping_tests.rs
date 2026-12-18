@@ -12,6 +12,7 @@
 use super::*;
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, OUTSIDE, brick_index};
 use crate::brush::FalloffCurve;
+use crate::mask::PROTECTED;
 use crate::testing::{assert_marked_where_drawn_differently, assert_same_field, meshes};
 
 /// Every FIELD brush, both ways round the stroke, which is the grid the
@@ -576,11 +577,11 @@ fn worst_difference(a: &Volume, b: &Volume, lo: IVec3, hi: IVec3) -> f32 {
 /// rather than as an argument: does a mask leave the uniform-brick skip
 /// correct, merely conservative, or wrong?
 ///
-/// Correct, and the reasoning is that every proof in `decide` is quantified
-/// over ALL weights in `0..=1` rather than over a particular one -- the
-/// radius cull is position-only, [`Brush::leaves_constant_alone`] argues
+/// Correct, and the reasoning is that every proof in the verdict
+/// (`brush/skip.rs`) is quantified over ALL weights in `0..=1` rather than
+/// over a particular one -- the radius cull is position-only, [`Brush::leaves_constant_alone`] argues
 /// from the constant value "whatever the weight and wherever inside it the
-/// read lands", `blend_toward_plane_clamps_back` states its premise as
+/// read lands", the plane rule of `brush/skip.rs` states its premise as
 /// "`weight` is somewhere in `0..=1`", and Move's verdict spans the
 /// displacement box from zero outwards. A mask factor in `0..=1` turns a
 /// legal weight into another legal weight, so all four survive verbatim.
