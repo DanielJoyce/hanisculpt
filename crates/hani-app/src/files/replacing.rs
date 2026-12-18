@@ -16,7 +16,7 @@
 //!   the rename stays on one file system and the link stays a link; a link
 //!   that names nothing has its file made where it points.
 //!   [`Links::Refuse`]: a link at the path is refused, for the updater's
-//!   download.
+//!   download and the crash net, which are this code's own files.
 //! - **Mode.** Under [`Links::Follow`] the old file's read, write and run
 //!   permissions are kept (Unix), from the moment the part is made; a new
 //!   file has the default. The file is a new one, so the set-user,
@@ -39,7 +39,8 @@
 //!   at least [`STALE`] old that another process left: a part a running
 //!   copy is writing is younger than that.
 //! - **Setting aside.** [`set_aside`] moves a file to a name where nothing
-//!   is, and never over another.
+//!   is, and never over another. One kept at its new name whose old name
+//!   could not be taken away is kept, and says so: [`SetAside::Linked`].
 //!
 //! A writer dropped without [`Replacement::finish`] takes its part away and
 //! leaves the old file as it was. In a browser there are no files: a
@@ -279,21 +280,128 @@ pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), String> {
     }
 }
 
+/// What [`set_aside`] did with a file it kept.
+#[derive(Debug)]
+pub enum SetAside {
+    /// The file is at its new name and not at its old.
+    Moved,
+    /// The file is at its new name, and its old name, which could not be
+    /// taken away for the reason given, names it too.
+    Linked(std::io::Error),
+}
+
 /// Move the file at `from` to `to`, where nothing is: the one move that
 /// replaces nothing, for a file kept aside. Refused with `AlreadyExists`
 /// when anything is at `to`, a link that names nothing too. The file is
 /// linked under its new name and then its old name is taken away, so a
-/// crash between the two leaves both names on the one file. A volume that
-/// keeps no hard links (FAT) is looked at and renamed over, which another
-/// process could still race.
-pub fn set_aside(from: &Path, to: &Path) -> std::io::Result<()> {
-    match std::fs::hard_link(from, to) {
-        Ok(()) => std::fs::remove_file(from),
+/// crash between the two leaves both names on the one file, and so does an
+/// old name that cannot be taken away: [`SetAside::Linked`], a file kept,
+/// not a failure. A volume that keeps no hard links (FAT) is looked at and
+/// renamed over, which another process could still race.
+pub fn set_aside(from: &Path, to: &Path) -> std::io::Result<SetAside> {
+    set_aside_by(
+        from,
+        to,
+        |from, to| std::fs::hard_link(from, to),
+        |from| std::fs::remove_file(from),
+    )
+}
+
+/// Whether a file in `folder` can be replaced, as far as the folder is
+/// concerned: a part is made there as [`Replacement::begin`] makes one, and
+/// taken away again. For saying where the next write goes only when it can
+/// go there. Never in a browser, which has no folders.
+pub fn takes_a_part(folder: &Path) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // The part's name is the slot's own; the file named only says the
+        // folder.
+        match open_part(&folder.join("probe"), &options) {
+            Ok((file, part, _slot)) => {
+                drop(file);
+                if let Err(why) = std::fs::remove_file(&part) {
+                    log::warn!("could not take away {}: {why}", part.display());
+                }
+                true
+            }
+            Err(_) => false,
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = folder;
+        false
+    }
+}
+
+/// Whether `a` and `b` name the one file, links not followed: so that a
+/// copy [`set_aside`] kept under a name ([`SetAside::Linked`]) is known
+/// again for what it is, and not kept a second time. On Unix, the same
+/// device and inode. Elsewhere the standard library gives no file's
+/// identity, and two names are taken for one file when what they hold is
+/// the same, byte for byte: a copy of the same bytes keeps what a link
+/// would.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    let (Ok(at_a), Ok(at_b)) = (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        at_a.dev() == at_b.dev() && at_a.ino() == at_b.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        at_a.is_file() && at_b.is_file() && at_a.len() == at_b.len() && same_bytes(a, b)
+    }
+}
+
+/// Whether the files at `a` and `b` hold the same bytes, read a block at a
+/// time and no further than the first that differs.
+#[cfg(not(unix))]
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    use std::io::BufRead;
+    let (Ok(a), Ok(b)) = (std::fs::File::open(a), std::fs::File::open(b)) else {
+        return false;
+    };
+    let (mut a, mut b) = (std::io::BufReader::new(a), std::io::BufReader::new(b));
+    loop {
+        let (Ok(of_a), Ok(of_b)) = (a.fill_buf(), b.fill_buf()) else {
+            return false;
+        };
+        let length = of_a.len().min(of_b.len());
+        if length == 0 {
+            return of_a.is_empty() && of_b.is_empty();
+        }
+        if of_a[..length] != of_b[..length] {
+            return false;
+        }
+        a.consume(length);
+        b.consume(length);
+    }
+}
+
+/// [`set_aside`], with its link and its removal given, so that a test can
+/// refuse either: a removal refused, or a link refused as a volume without
+/// hard links refuses it, are each hard to bring about on a real disk.
+fn set_aside_by(
+    from: &Path,
+    to: &Path,
+    link: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+    remove: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<SetAside> {
+    match link(from, to) {
+        Ok(()) => Ok(match remove(from) {
+            Ok(()) => SetAside::Moved,
+            Err(why) => SetAside::Linked(why),
+        }),
         Err(why) if why.kind() == std::io::ErrorKind::AlreadyExists => Err(why),
         Err(why) if std::fs::symlink_metadata(to).is_ok() => {
             Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, why))
         }
-        Err(_) => std::fs::rename(from, to),
+        Err(_) => std::fs::rename(from, to).map(|()| SetAside::Moved),
     }
 }
 
