@@ -19,7 +19,7 @@ use glam::{IVec3, Vec3};
 use hani_core::paint::stroke::{Lay, Lays, PaintStroke, Pigment};
 use hani_core::{
     BrickCoord, BrickMesh, Brush, BrushDirection, BrushKind, BrushScratch, INSIDE, MeshScratch,
-    NARROW_BAND, OUTSIDE, Pattern, PatternKind, Stamp, Volume,
+    MoveStroke, NARROW_BAND, OUTSIDE, Pattern, PatternKind, Stamp, Symmetry, Volume,
 };
 use hani_gpu::{
     Frustum, NodeId, OverlayBatch, PixelRect, SculptRenderer, SlotKey, THE_ONLY_BODY,
@@ -753,9 +753,20 @@ fn every_brush_leaves_a_visible_mark() {
         for step in -3..=3 {
             let at = front + Vec3::new(0.0, step as f32 * 3.0, 0.0);
             let normal = volume.gradient_world(at);
+            if kind == BrushKind::Move {
+                // Move has no stamp either: it is a gesture of its own, as
+                // the application drags it, pressed here and pulled 4 mm.
+                let mut drag = MoveStroke::new();
+                drag.begin(&volume, &brush, at, Symmetry::OFF, Vec3::ZERO);
+                for pulled in 1..=4 {
+                    drag.drag_to(&mut volume, at + Vec3::Y * pulled as f32, 1.0);
+                }
+                drag.end();
+                continue;
+            }
             for _ in 0..4 {
-                // The drag that move follows. Every other brush ignores it
-                // unless it is running a comb pattern, and none is here.
+                // The drag of the stroke. No brush here reads it unless it is
+                // running a comb pattern, and none is.
                 let stamp = Stamp::new(at, normal, BrushDirection::Add).with_tangent(Vec3::Y);
                 if kind == BrushKind::Paint {
                     coat.stamp(&mut volume, &brush, &stamp, &red);

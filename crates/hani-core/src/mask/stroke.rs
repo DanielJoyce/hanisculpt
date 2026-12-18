@@ -6,15 +6,16 @@
 //! fade to 0% at the ring ... almost always has some kind of edge / border
 //! when painting / masking".
 //!
-//! [`Brush::apply_mask`] blends each voxel toward its target by the stamp's
-//! weight, once a stamp, and a stroke is a stamp every few voxels. So a
-//! voxel the brush passes over is blended dozens of times, and with eight
-//! bits rounded to nearest it settles where one more step is under half a
+//! The mask was first blended toward its target by each stamp's weight,
+//! once a stamp, and a stroke is a stamp every few voxels. So a voxel the
+//! brush passed over was blended dozens of times, and with eight bits
+//! rounded to nearest it settled where one more step is under half a
 //! level: at `255 - 0.5 / weight`. Under the smooth falloff a weight of a
 //! two hundredth is 96 percent of the way out, so a stroke was protected
 //! nearly to the full at 96 percent of its radius and nothing beyond: the
-//! ring the maintainer saw. `apply_mask`'s own comment measured it: 300
-//! stamps at radius 8 left `[255 x 8, 0]`.
+//! ring the maintainer saw. Measured then: 300 stamps at radius 8 left
+//! `[255 x 8, 0]`, and a stroke at radius 10, a stamp every half
+//! millimetre, `[255 x 7, 247, 190, 59, 0, 0]`.
 //!
 //! A [`MaskStroke`] gives a voxel the most weight any stamp of the stroke
 //! gave it, applied once to what the voxel held when the stroke first
@@ -25,7 +26,7 @@
 //! share again of what is left, as a second coat of paint does
 //! (`paint/stroke.rs` lays its coats the same way).
 //!
-//! Blur has no target and is left to [`Brush::apply_mask`].
+//! Blur has no target and is left to [`Brush::blur_mask_symmetric`].
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -72,7 +73,7 @@ impl MaskStroke {
     }
 
     /// Mask under one stamp of the stroke, and under its mirrors when
-    /// symmetry is on, as [`Brush::apply_mask_symmetric`] does.
+    /// symmetry is on, as [`Brush::blur_mask_symmetric`] does.
     #[allow(clippy::too_many_arguments)]
     pub fn stamp(
         &mut self,
@@ -85,7 +86,7 @@ impl MaskStroke {
         scratch: &mut BrushScratch,
     ) {
         if op == MaskOp::Blur {
-            brush.apply_mask_symmetric(volume, stamp, op, symmetry, centre, scratch);
+            brush.blur_mask_symmetric(volume, stamp, symmetry, centre, scratch);
             return;
         }
         self.one(brush, volume, stamp, op);
@@ -143,9 +144,26 @@ impl MaskStroke {
             brick.most[index] = brick.most[index].max(weight);
             let before = f32::from(brick.before[index]);
             let next = before + (target - before) * f32::from(brick.most[index]) / 255.0;
-            // Toward the target where it is within a level, as `apply_mask`
-            // does, so a full weight lands on it exactly and an eraser
-            // leaves no residue: see there.
+            // **Toward the target only where it is within a level.** Eight
+            // bits cannot hold a proportional blend exactly, so the rounding
+            // has to go somewhere. To nearest alone can stop a level short
+            // of `PROTECTED`, and the planner's skip and the plane cut's
+            // spared-brick test both compare against `PROTECTED` exactly,
+            // so a mask a user had painted solid would still let a cut
+            // through. Toward the target everywhere would add a level to
+            // every voxel the brush touches at all, since a step of
+            // `(255 - before) * w` ceils to 1 however small `w` is, and
+            // stroke over stroke harden the feathered rim `crate::mask`
+            // requires. So Raise snaps in the last level alone.
+            //
+            // **Lower floors everywhere, because `UNMASKED` is not a value
+            // but the absent state.** [`crate::MaskField::collapse`] drops a
+            // brick only at exactly 0, so a residue of 2 left by a rounded
+            // erase is permanent: `is_free` stays false, the standing card
+            // goes on naming a body at 1%, Move's cap goes on being halved,
+            // and no amount of further erasing clears it. Falling short of
+            // 255 has no equivalent: it costs sparing at the rim of a cut
+            // and nothing else.
             let next = match op {
                 MaskOp::Raise if target - next < 1.0 => next.ceil(),
                 MaskOp::Lower => next.floor(),
@@ -211,21 +229,6 @@ mod tests {
             }
             assert!(profile[10] == 0 && profile[11] == 0);
         }
-
-        // What `apply_mask` stamp by stamp left, for the record: solid to 7
-        // millimetres of the 10, and gone by the 10th. Run on 2026-11-27 it
-        // was [255 x 7, 247, 190, 59, 0, 0].
-        let mut volume = floor();
-        let mut scratch = BrushScratch::new();
-        let mut y = -30.0;
-        while y <= 30.0 {
-            let stamp = Stamp::new(Vec3::new(0.0, y, 0.0), Vec3::Z, BrushDirection::Add);
-            brush.apply_mask(&mut volume, &stamp, MaskOp::Raise, &mut scratch);
-            y += 0.5;
-        }
-        let old = across(&volume, 11);
-        assert!(old[..7].iter().all(|level| *level == PROTECTED), "{old:?}");
-        assert!(old[8] > 150 && old[10] == 0, "{old:?}");
     }
 
     /// A stroke at half strength goes half way, and a second goes half of

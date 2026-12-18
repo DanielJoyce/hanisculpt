@@ -5,7 +5,7 @@
 //! carry colour.
 
 use glam::Vec3;
-use hani_core::paint::touch::{Coat, Drybrush, Sponge};
+use hani_core::paint::catch::{Coat, Drybrush, Sponge};
 use iced::widget::{button, checkbox, column, row, text};
 use iced::{Element, Length};
 
@@ -418,7 +418,7 @@ impl Hani {
 
     /// The coat the paint stroke lays with the stamp at `centre`. What of
     /// the shape a drybrush or a sponge catches is the brush's own ball's
-    /// to say (`hani_core::paint::touch`), and not the view's crease gain.
+    /// to say (`hani_core::paint::catch`), and not the view's crease gain.
     pub(super) fn coat_for(&mut self, centre: Vec3, first: bool) -> Coat {
         self.touch.coat(centre, first)
     }
@@ -598,7 +598,7 @@ impl Hani {
                         .shown(format!("{:.0}%", sponge.density * 100.0)),
                     )
                     // A smooth sponge has no specks to size.
-                    .extend((sponge.foam != hani_core::paint::touch::Foam::Smooth).then(|| {
+                    .extend((sponge.foam != hani_core::paint::catch::Foam::Smooth).then(|| {
                         crate::ui::number(
                             &self.drafts,
                             "paints.speck",
@@ -650,7 +650,7 @@ impl Hani {
                         .shown(format!("{:.2}", sponge.toward_light)),
                     )
                     .push(crate::ui::segmented_tips(
-                        hani_core::paint::touch::Foam::ALL
+                        hani_core::paint::catch::Foam::ALL
                             .map(|foam| (foam, foam.label(), super::tips::foam(foam))),
                         sponge.foam,
                         move |foam| changed(TouchSetting::SpongeFoam(foam)),

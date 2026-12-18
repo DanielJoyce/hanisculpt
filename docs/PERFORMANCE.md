@@ -3265,6 +3265,90 @@ with the old one gone. Moving the save's sync off the thread that draws,
 as the autosave's is (it runs on the writer's own thread), is issue
 518.
 
+### Marks that reach the crease stencil (2026-12-17, issue 508)
+
+Not a change made for speed: one that remeshes more, and says by how
+much. Every mark for the remesh now reaches two voxels past a change
+(`mesh::MESH_REACH`), where it reached one, so that the crease shading of
+a brick two voxels away is meshed again. By arithmetic, a box the size of
+a brick touches about (1 + 2/32)^3 = 1.20 bricks' worth of neighbours at
+one voxel and (1 + 4/32)^3 = 1.42 at two, so up to a fifth more for a
+small box; a long stroke shares its neighbours between stamps and gains
+less.
+
+Before is this branch with the reach put back to one voxel in
+`mesh::bricks_reached` (the marks `main` made); after is the branch. One
+run each, on the i7-10850H shared with other agents' builds: load
+(`uptime`) 6.05 to 10.09 for after, 7.57 to 9.65 for before.
+
+`what_a_stroke_costs` (`app/replay.rs`, release), which now plays Draw
+and Smooth with Creases off and on. A row of its own is headed ", creases
+on" only when Creases is on, so every row measured before keeps its name
+and its meaning, Draw over a partial mask (Creases off alone) among them.
+Before / after.
+
+| Stroke | Bricks meshed | Remesh, total ms | Remesh, 95th ms | Timed, total ms |
+|---|---|---|---|---|
+| Draw, the ball it opens with, 3 mm, creases off | 539 / 604 | 38 / 32 | 0.58 / 0.48 | 70 / 62 |
+| Draw, the ball it opens with, 3 mm, creases on | 539 / 604 | 69 / 71 | 1.04 / 1.03 | 102 / 105 |
+| Smooth, the ball it opens with, 3 mm, creases off | 535 / 602 | 35 / 34 | 0.50 / 0.50 | 94 / 94 |
+| Smooth, the ball it opens with, 3 mm, creases on | 535 / 602 | 70 / 72 | 0.99 / 1.09 | 134 / 138 |
+| Draw, four times the voxels, 3 mm, creases off | 5813 / 6051 | 147 / 182 | 3.76 / 3.26 | 418 / 523 |
+| Draw, four times the voxels, 3 mm, creases on | 5813 / 6051 | 261 / 262 | 4.27 / 4.55 | 546 / 546 |
+| Smooth, four times the voxels, 3 mm, creases off | 5750 / 6038 | 163 / 170 | 2.94 / 3.69 | 562 / 567 |
+| Smooth, four times the voxels, 3 mm, creases on | 5750 / 6038 | 297 / 252 | 5.87 / 3.64 | 692 / 586 |
+| Draw, four times, 3 mm, 8 events a frame, creases off | 2571 / 2741 | 57 / 54 | 2.67 / 2.32 | 333 / 300 |
+| Draw, four times, 3 mm, 8 events a frame, creases on | 2571 / 2741 | 101 / 120 | 5.72 / 6.52 | 345 / 401 |
+| Smooth, four times, 3 mm, 8 events a frame, creases off | 2579 / 2720 | 54 / 68 | 2.15 / 2.82 | 616 / 776 |
+| Smooth, four times, 3 mm, 8 events a frame, creases on | 2579 / 2720 | 155 / 110 | 7.06 / 4.14 | 1052 / 708 |
+| Draw, four times the voxels, 8 mm, creases off | 11105 / 11206 | 212 / 186 | 8.27 / 6.24 | 899 / 881 |
+| Draw, four times the voxels, 8 mm, creases on | 11105 / 11206 | 348 / 349 | 12.13 / 11.92 | 1056 / 1056 |
+| Smooth, four times the voxels, 8 mm, creases off | 10883 / 11055 | 203 / 222 | 6.10 / 8.54 | 851 / 839 |
+| Smooth, four times the voxels, 8 mm, creases on | 10883 / 11055 | 344 / 343 | 11.62 / 11.87 | 986 / 993 |
+
+`benches/budget.rs`, the drags round the ball, medians and the 95th in a
+hundred, in milliseconds an event. Before / after.
+
+| Drag | Bricks remeshed an event | Brush edit | Dirty remesh |
+|---|---|---|---|
+| slow | 6.5 / 7.2 | 0.62, 1.06 / 0.64, 1.15 | 0.32, 0.47 / 0.38, 0.59 |
+| fast | 8.2 / 8.9 | 1.28, 2.74 / 1.24, 2.78 | 0.60, 1.31 / 0.56, 1.26 |
+| fast, masked | 8.2 / 8.9 | 2.15, 2.79 / 2.25, 5.26 | 0.60, 0.77 / 0.67, 1.39 |
+| fast, painted | 8.2 / 8.9 | 1.07, 1.67 / 1.16, 1.72 | 0.79, 0.95 / 0.80, 0.95 |
+
+So a stroke meshes about 1 to 13 per cent more bricks (arithmetic, from
+the counts above: 11105 to 11206 is 0.9 per cent, 535 to 602 is 12.5),
+and what that costs is below what this machine, shared, can tell from one
+run: the remesh of a whole stroke moves by as much either way between rows
+that differ only in the noise. The masked drag's 95th for the edit doubled in the after run;
+the edit's own work is the same but for the size of the set it marks, and
+its median moved by a tenth of a millisecond. Nothing near the brief's 1 to
+2 ms a stamp that would have argued for widening only with Creases on, so
+the marks are widened always. The bench's rows over budget (the 40 and 80
+voxel brushes) were over in both runs.
+
+The reviewer of the pull request (#520) ran three interleaved pairs of
+`what_a_stroke_costs`, release, the same binary with the reach switched
+between one voxel and two by a probe: load 5.3 at the start, then 9.4 to
+10.9 throughout. Medians of the three runs of each arm, in milliseconds
+an event, Draw at 3 mm:
+
+| Stroke | Remesh, one voxel | Remesh, two | Frame, one voxel | Frame, two | Bricks meshed |
+|---|---|---|---|---|---|
+| the ball, Creases off | 0.389, 0.326, 0.301 | 0.355, 0.341, 0.326 | 0.701, 0.610, 0.608 | 0.654, 0.653, 0.627 | 539 / 604 |
+| the ball, Creases on | 0.706, 0.693, 0.753 | 0.675, 0.663, 0.624 | 1.015, 0.996, 1.064 | 1.047, 0.990, 0.919 | 539 / 604 |
+| four times across, Creases off | 1.445, 1.092, 1.147 | 1.269, 1.263, 1.941 | 4.164, 3.421, 3.535 | 3.738, 3.845, 5.752 | 5813 / 6051 |
+| four times across, Creases on | 2.308, 2.291, 2.272 | 2.283, 2.340, 2.555 | 4.933, 4.897, 4.777 | 4.811, 4.888, 5.321 | 5813 / 6051 |
+
+The remesh medians differ between the two reaches by less than the spread
+between runs of the same reach, and nothing moves by a millisecond a
+frame.
+
+The bricks a single stamp marks, of Draw and Smooth at 3 and 8 voxels on
+a ball of 20, at five places across the face between two bricks: 2.0
+before and 2.0 after (a probe, not kept): those stamps sit far from every
+other face, so neither reach took in a third brick.
+
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one

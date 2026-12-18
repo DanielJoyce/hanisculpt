@@ -81,7 +81,7 @@ impl Hani {
     /// when it is saved under the date and time rather than leave the prompt
     /// waiting on a second card.
     // Called only in a browser, and by the tests on every target.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    #[cfg(any(test, target_arch = "wasm32"))]
     pub(super) fn shelf_save(&mut self, then: AfterSave) -> Task<Message> {
         match self.sculpt_name() {
             Some(name) => self.keep(name, then),

@@ -33,10 +33,12 @@
 //!
 //! A target brick the merge never touched still changes its *mesh* when a
 //! neighbour changes, because a brick's apron reads one voxel into each of the
-//! 26 around it. So every brick that is written marks a voxel range rather than
-//! a coordinate: [`Volume::mark_dirty_voxel_range`] grows the range by one
-//! voxel on each side, which is precisely the 26 neighbours. Mark only what was
-//! written and there is a crack along the join that no slicer will accept.
+//! 26 around it, and its crease shading one more. So every brick that is
+//! written marks a voxel range rather than a coordinate:
+//! [`Volume::mark_dirty_voxel_range`] grows the range by as far as a mesh
+//! reads ([`crate::mesh::MESH_REACH`]), which for a whole brick is precisely
+//! the 26 neighbours. Mark only what was written and there is a crack along
+//! the join that no slicer will accept.
 //!
 //! # Whose paint survives
 //!
@@ -735,7 +737,7 @@ mod tests {
         let (lo, hi) = (IVec3::splat(-40), IVec3::splat(40));
         // The source's mask runs on to bricks 2 and 3 along x, out of reach
         // of the field's marking: its ball lies in brick 0, and the field
-        // marks a changed brick grown by one voxel, so bricks -2 to 1 on
+        // marks a changed brick and those round it, so bricks -2 to 1 on
         // every axis would be marked for the overlay whatever the mask did.
         let reach = IVec3::new(4 * crate::BRICK_DIM as i32 - 1, 40, 40);
         let bytes = |volume: &Volume| -> Vec<u8> {

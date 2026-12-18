@@ -138,7 +138,7 @@ fn the_seam_test_can_actually_detect_a_gap() {
 fn sculpting_keeps_the_surface_closed() {
     // Cracks that only appear after an edit are the more likely failure: the
     // edit dirties bricks and the remesh has to keep the tiling consistent.
-    use hani_core::{Brush, BrushDirection, BrushKind, BrushScratch, Stamp};
+    use hani_core::{Brush, BrushDirection, BrushKind, BrushScratch, MoveStroke, Stamp, Symmetry};
 
     let mut volume = sphere_spanning_several_bricks();
     let mut scratch = BrushScratch::new();
@@ -146,20 +146,28 @@ fn sculpting_keeps_the_surface_closed() {
     // Every brush, and deliberately stamped right on brick corners, which is
     // the worst case for tiling.
     for (index, kind) in BrushKind::ALL.into_iter().enumerate() {
+        // Paint writes no field, so it can open no seam.
+        if kind == BrushKind::Paint {
+            continue;
+        }
         let brush = Brush { kind, radius: 9.0, strength: 0.5, ..Brush::default() };
         for (centre, direction) in [
             (Vec3::new(64.0, 64.0, 64.0), BrushDirection::Add),
             (Vec3::new(32.0, 32.0, 48.0), BrushDirection::Subtract),
             (Vec3::new(48.0, 8.0, 48.0 + index as f32), BrushDirection::Add),
         ] {
+            // Move is steered by the drag rather than the surface: a gesture
+            // of its own, pressed here and dragged a millimetre along y.
+            if kind == BrushKind::Move {
+                let mut drag = MoveStroke::new();
+                drag.begin(&volume, &brush, centre, Symmetry::OFF, Vec3::ZERO);
+                drag.drag_to(&mut volume, centre + Vec3::Y, 1.0);
+                drag.end();
+                continue;
+            }
             let normal = volume.gradient_world(centre);
-            brush.apply(
-                &mut volume,
-                // Move is steered by the drag rather than the surface, and
-                // without one it would sit this test out entirely.
-                &Stamp::new(centre, normal, direction).with_tangent(Vec3::Y),
-                &mut scratch,
-            );
+            let stamp = Stamp::new(centre, normal, direction).with_tangent(Vec3::Y);
+            brush.apply(&mut volume, &stamp, &mut scratch);
         }
     }
 

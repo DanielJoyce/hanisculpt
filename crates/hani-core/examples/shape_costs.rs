@@ -17,9 +17,9 @@
 use glam::Vec3;
 use web_time::Instant;
 
+use hani_core::paint::catch::{Drybrush, Sponge};
 use hani_core::paint::layers::Blend;
 use hani_core::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment};
-use hani_core::paint::touch::{Drybrush, Sponge};
 use hani_core::{Brush, BrushDirection, BrushKind, BrushScratch, FalloffCurve, Stamp, Volume};
 
 /// A capsule from `a` to `b` of radius `r`, signed distance in mm.
@@ -466,7 +466,7 @@ fn round_three() {
         let mut ready_best = f64::INFINITY;
         for _ in 0..runs {
             let mut volume = figure(voxel);
-            let ball = hani_core::paint::touch::ball_for(voxel, radius);
+            let ball = hani_core::paint::catch::ball_for(voxel, radius);
             let at = Vec3::new(0.0, 15.0, 4.5);
             let (lo, hi) = (at - Vec3::splat(radius), at + Vec3::splat(radius));
             let began = Instant::now();

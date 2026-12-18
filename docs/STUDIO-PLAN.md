@@ -178,7 +178,7 @@ detail gain, `form.rs`).
 not tools of their own. A wash is a layer's blend, which pools in the
 creases (`paint/layers.rs`, `paint/occlusion.rs`); a drybrush and a
 sponge are the paint stamp with a gate on what the brush catches
-(`paint/touch.rs`).
+(`paint/catch.rs`).
 
 **D5. The field is the oracle for everything downstream of it.**
 Decimation accepts a collapse by sampling the field at the new vertex;
@@ -222,7 +222,7 @@ where one is named.
 - **Sponge and drybrush** (2026-11-27): *"You should be able to turn off
   the sponge and drybrush speckles/bristles/etc entirely"*; and
   (2026-11-28) *"the larger the sponge the less it should get into
-  crevices"* (`paint/touch.rs`, `paint/ball.rs`).
+  crevices"* (`paint/catch.rs`, `paint/ball.rs`).
 - **Paint under a sculpt** (2026-11-27): *"if I am sculpting over a painted
   voxel, try as much as possible to have the paint carry to the new voxels
   instead of getting the unpainted surface color"*.
