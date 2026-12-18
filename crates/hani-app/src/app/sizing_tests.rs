@@ -122,6 +122,13 @@ fn press_drag_release(app: &mut Hani, from: Vector, to: Vector) {
     pointer(app, PointerEvent::Released { button: left });
 }
 
+/// The cable hung on Transform's Place: a body of its own, not a change
+/// to the one in hand.
+fn cable(app: &Hani) -> &hani_core::Volume {
+    let node = app.doc.nodes().iter().find(|node| node.name == "Cable");
+    node.and_then(|node| node.volume()).expect("the fixture hung no cable")
+}
+
 /// The pointer seen at `at`.
 fn moved(app: &mut Hani, at: Vector) {
     pointer(app, PointerEvent::Moved { position: at, size: SIZE });
@@ -161,17 +168,13 @@ fn s_and_the_brackets_size_a_cable_on_place_and_the_cable_laid_after_is_that_thi
     update(&mut typed, Message::BrushRadiusChanged(radius));
     let mut wide = placing();
     update(&mut wide, Message::BrushRadiusChanged(before));
-    // On Place a cable is a body of its own, not a change to the one in
-    // hand.
-    let cable = |app: &mut Hani| {
+    for app in [&mut sized, &mut typed, &mut wide] {
         hang(app);
-        let node = app.doc.nodes().iter().find(|node| node.name == "Cable");
-        node.and_then(|node| node.volume()).expect("the fixture hung no cable").clone()
-    };
-    let (sized, typed, wide) = (cable(&mut sized), cable(&mut typed), cable(&mut wide));
-    assert!(!hani_core::testing::same_field(&typed, &wide), "the fixture's two sizes hang one cable");
+    }
+    let (sized, typed, wide) = (cable(&sized), cable(&typed), cable(&wide));
+    assert!(!hani_core::testing::same_field(typed, wide), "the fixture's two sizes hang one cable");
     assert!(
-        hani_core::testing::same_field(&sized, &typed),
+        hani_core::testing::same_field(sized, typed),
         "the cable hung after S and `]` is not {radius} mm thick"
     );
 }
