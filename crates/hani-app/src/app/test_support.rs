@@ -229,6 +229,61 @@ pub(super) fn scratch(name: &str) -> std::path::PathBuf {
     directory
 }
 
+/// A [`scratch`] directory taken away when the test ends, passed or failed:
+/// what in it a test made unreadable or unwritable is opened up first, so
+/// that a folder a test marked read-only is not left behind in the
+/// temporary directory.
+pub(super) struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    pub(super) fn new(name: &str) -> Self {
+        let directory = std::env::temp_dir().join(format!("hani-{name}-{}", std::process::id()));
+        Self::open_up(&directory);
+        let _ = std::fs::remove_dir_all(&directory);
+        Self(scratch(name))
+    }
+
+    /// The folders of an application started over this directory.
+    pub(super) fn places(&self) -> crate::paths::Places {
+        crate::paths::Places::under(&self.0)
+    }
+
+    fn open_up(path: &std::path::Path) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let Ok(data) = std::fs::symlink_metadata(path) else { return };
+            if data.is_symlink() {
+                return;
+            }
+            let mode = if data.is_dir() { 0o700 } else { 0o600 };
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+            if data.is_dir() {
+                for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+                    Self::open_up(&entry.path());
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = path;
+    }
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = std::path::Path;
+
+    fn deref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        Self::open_up(&self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Build what a finished import delivers, with a chosen guess about which
 /// way the mesh's own up pointed.
 pub(super) fn imported_with(resting_up: Option<hani_core::Facing>) -> crate::message::Imported {

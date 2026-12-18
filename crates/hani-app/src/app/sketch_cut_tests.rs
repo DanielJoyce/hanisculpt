@@ -115,8 +115,17 @@ struct Agreement {
 /// `path` drawn with the cut and released, in `app` as it is: what was
 /// shaded just before the release, how it agrees with what went, and the
 /// status.
-fn shaded_and_cut(mut app: Hani, path: &[Vector]) -> (SketchDrawing, Agreement, Hani) {
+fn shaded_and_cut(app: Hani, path: &[Vector]) -> (SketchDrawing, Agreement, Hani) {
     let points = inside_the_ball(&app);
+    shaded_and_cut_of(app, path, &points)
+}
+
+/// As [`shaded_and_cut`], judged at `points`, each with its pixel.
+fn shaded_and_cut_of(
+    mut app: Hani,
+    path: &[Vector],
+    points: &[(Vec3, Vec2)],
+) -> (SketchDrawing, Agreement, Hani) {
     press(&mut app, path[0]);
     for at in &path[1..] {
         app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
@@ -125,7 +134,7 @@ fn shaded_and_cut(mut app: Hani, path: &[Vector]) -> (SketchDrawing, Agreement, 
     release(&mut app);
     let volume = app.doc.active_volume();
     let mut agreement = Agreement::default();
-    for (at, pixel) in &points {
+    for (at, pixel) in points {
         // A point is judged only clear of every edge of the region: the
         // surface between what goes and what stays runs along the edges,
         // and a sliver narrower than the margin is not judged at all.
@@ -302,16 +311,7 @@ pub(super) fn any_open_line() -> impl Strategy<Value = (String, Vec<Vector>)> {
     );
     let u = (centre.clone(), 0.0..TAU, -10.0f32..45.0, hani_core::testing::float_in(0.4..1.1))
         .prop_map(|(middle, turn, lean, scale)| {
-            let slant = lean.to_radians().tan();
-            let corners = [
-                v(-160.0 + 340.0 * slant, -170.0),
-                v(-160.0, 170.0),
-                v(160.0, 170.0),
-                v(160.0 - 340.0 * slant, -170.0),
-            ];
-            let along = Vec2::from_angle(turn);
-            let points = corners.map(|corner| middle + along.rotate(corner * scale));
-            (format!("U leaning {lean:.1} turned {turn:.2}"), pixels(&dense(&points)))
+            (format!("U leaning {lean:.1} turned {turn:.2}"), u_turned(middle, turn, lean, scale))
         });
     let c = (centre.clone(), 80.0f32..200.0, 0.0..TAU, 30.0f32..150.0, any::<bool>()).prop_map(
         |(middle, radius, from, apart, backwards)| {
@@ -347,6 +347,44 @@ pub(super) fn any_open_line() -> impl Strategy<Value = (String, Vec<Vector>)> {
     )
 }
 
+/// The U of [`any_open_line`] round `middle`: down, across and up, 320 px
+/// wide and 340 px high times `scale`, its arms leaning in by `lean`
+/// degrees at the top, turned `turn` radians.
+fn u_turned(middle: Vec2, turn: f32, lean: f32, scale: f32) -> Vec<Vec2> {
+    let slant = lean.to_radians().tan();
+    let corners = [
+        v(-160.0 + 340.0 * slant, -170.0),
+        v(-160.0, 170.0),
+        v(160.0, 170.0),
+        v(160.0 - 340.0 * slant, -170.0),
+    ];
+    let along = Vec2::from_angle(turn);
+    let points = corners.map(|corner| middle + along.rotate(corner * scale));
+    pixels(&dense(&points))
+}
+
+/// A closed loop of any of the kinds [`any_open_line`] draws: the line with
+/// a straight run from its last point back to its first, so that its ends
+/// meet and the release closes it.
+pub(super) fn any_closed_loop() -> impl Strategy<Value = (String, Vec<Vector>)> {
+    any_open_line().prop_map(|(name, path)| (format!("{name}, closed"), closed_loop(path)))
+}
+
+/// `path` with a straight run from its last point back to its first.
+fn closed_loop(mut path: Vec<Vector>) -> Vec<Vector> {
+    let (first, last) = (pixels(&path[..1])[0], pixels(&path[path.len() - 1..])[0]);
+    path.extend(dense(&[last, first]).into_iter().skip(1));
+    path
+}
+
+/// Whether a press at `at` lands on the navigation cube, which turns the
+/// view and draws nothing: CI's run 49394364757 pressed at (715, 40),
+/// inside it.
+pub(super) fn on_the_cube(at: Vec2) -> bool {
+    let (corner, side) = crate::navcube::corner_rect(Vec2::new(SIZE.x, SIZE.y));
+    at.cmpge(corner).all() && at.cmple(corner + side).all()
+}
+
 pub(super) fn v(x: f32, y: f32) -> Vec2 {
     Vec2::new(x, y)
 }
@@ -361,23 +399,34 @@ pub(super) fn pixels(path: &[Vector]) -> Vec<Vec2> {
 /// application makes of it are apart.
 const SURELY_INSIDE_PX: f32 = 3.0 * JUDGE_MARGIN_PX;
 
-/// How many of `points` the open line `path` would shade, worked straight
-/// on the screen with `sketch::through_ends` and not through the camera:
-/// those inside the region more than [`SURELY_INSIDE_PX`] from its edges.
+/// How many of `points` the line `path` would shade, worked straight on the
+/// screen and not through the camera: an open line's region with
+/// `sketch::through_ends`, a `closed` one's inside, or with `flip` its
+/// outside; those in it more than [`SURELY_INSIDE_PX`] from its edges.
 /// What the layer shades is worked through the camera's picture, so a
 /// picture that put every pixel in one place would shade nothing where
 /// this says there is something to shade.
-pub(super) fn surely_shaded(path: &[Vector], flip: bool, points: &[(Vec3, Vec2)]) -> usize {
+pub(super) fn surely_shaded(
+    path: &[Vector],
+    closed: bool,
+    flip: bool,
+    points: &[(Vec3, Vec2)],
+) -> usize {
     let line = pixels(path);
-    let reach = crate::sketch::least_reach(&line, Vec2::new(SIZE.x, SIZE.y));
-    let Some(region) = crate::sketch::through_ends(&line, reach, flip) else {
-        return 0;
+    let (outline, outside) = if closed {
+        (line, flip)
+    } else {
+        let reach = crate::sketch::least_reach(&line, Vec2::new(SIZE.x, SIZE.y));
+        let Some(region) = crate::sketch::through_ends(&line, reach, flip) else {
+            return 0;
+        };
+        (region, false)
     };
-    let outlines = [region];
+    let outlines = [outline];
     points
         .iter()
         .filter(|(_, pixel)| {
-            hani_core::outline::contains(&outlines[0], *pixel)
+            hani_core::outline::contains(&outlines[0], *pixel) != outside
                 && distance_to_edges(&outlines, *pixel) > SURELY_INSIDE_PX
         })
         .count()
@@ -404,38 +453,78 @@ proptest! {
     ) {
         open_line_cut_as_shaded(&case, &path, orthographic)?;
     }
+
+    /// **What is shaded is what goes, for any closed loop**, in an
+    /// orthographic view: the lines of [`any_open_line`] with their ends
+    /// joined, drawn Freehand with Through on and Flip on or off, and
+    /// released in a new document's view. A point further than 8 px from
+    /// every edge of the region goes if it is shaded and stays if it is not.
+    ///
+    /// Orthographic alone. In perspective the layer shades a closed shape
+    /// as its outline on the glass, which is a cone from the eye, and the
+    /// cut sweeps it along the view, a prism of one width front and back,
+    /// by the maintainer's decision of 2026-12-14 (issue 399,
+    /// `docs/SKETCH.md` 5.1 and 5.3). The two agree at the anchor's depth,
+    /// which [`at_the_anchor_s_depth_a_closed_loop_is_cut_as_shaded`]
+    /// holds, and nowhere else; orthographic, sight lines are parallel and
+    /// the two are one prism.
+    #[test]
+    fn the_shading_is_the_cut_for_any_closed_loop(
+        (case, path) in any_closed_loop(),
+        flip in any::<bool>(),
+    ) {
+        closed_loop_cut_as_shaded(&case, &path, flip)?;
+    }
 }
 
 /// [`the_shading_is_the_cut_for_any_open_line`] for one line, `case` its
 /// name, in an orthographic view or in perspective.
 fn open_line_cut_as_shaded(case: &str, path: &[Vector], orthographic: bool) -> TestCaseResult {
-    // Ends that meet close the line, which is then a loop and not open.
+    // Ends that meet close the line, which is then a loop and not open:
+    // closed loops are [`the_shading_is_the_cut_for_any_closed_loop`]'s,
+    // in an orthographic view alone.
     let (first, last) = (pixels(&path[..1])[0], pixels(&path[path.len() - 1..])[0]);
     prop_assume!(first.distance(last) > crate::sketch::CLOSE_REACH_PX + 4.0);
-    // A press on the navigation cube turns the view and draws nothing:
-    // CI's run 49394364757 pressed at (715, 40), inside it.
-    let (corner, side) = crate::navcube::corner_rect(Vec2::new(SIZE.x, SIZE.y));
-    let on_cube = first.cmpge(corner).all() && first.cmple(corner + side).all();
-    prop_assume!(!on_cube);
+    prop_assume!(!on_the_cube(first));
     let mut app = cut_armed(Shape::Freehand);
     update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
-    let to_shade = surely_shaded(path, false, &inside_the_ball(&app));
-    let (_, agreement, app) = shaded_and_cut(app, path);
+    let to_shade = surely_shaded(path, false, false, &inside_the_ball(&app));
+    let (shown, agreement, app) = shaded_and_cut(app, path);
+    prop_assert!(!shown.closed, "{}: the line closed", case);
+    cut_as_shaded(&format!("{case} ortho {orthographic}"), to_shade, &agreement, &app)
+}
+
+/// [`the_shading_is_the_cut_for_any_closed_loop`] for one loop, `case` its
+/// name, with Flip on or off.
+fn closed_loop_cut_as_shaded(case: &str, path: &[Vector], flip: bool) -> TestCaseResult {
+    prop_assume!(!on_the_cube(pixels(&path[..1])[0]));
+    let mut app = cut_armed(Shape::Freehand);
+    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(false)));
+    update(&mut app, Message::Sketch(SketchMessage::Through(true)));
+    update(&mut app, Message::Sketch(SketchMessage::Flip(flip)));
+    let to_shade = surely_shaded(path, true, flip, &inside_the_ball(&app));
+    let (shown, agreement, app) = shaded_and_cut(app, path);
+    prop_assert!(shown.closed, "{}: the loop did not close", case);
+    cut_as_shaded(&format!("{case} flip {flip}"), to_shade, &agreement, &app)
+}
+
+/// Whether a cut agreed with its shading: no point shaded and left, none
+/// not shaded and gone, and something shaded and cut where the line,
+/// worked on the screen, has `to_shade` points to shade.
+fn cut_as_shaded(case: &str, to_shade: usize, agreement: &Agreement, app: &Hani) -> TestCaseResult {
     prop_assert_eq!(
         agreement.left,
         0,
-        "{} ortho {}: shaded and left: {:?} ({})",
+        "{}: shaded and left: {:?} ({})",
         case,
-        orthographic,
         agreement,
         app.status
     );
     prop_assert_eq!(
         agreement.lost,
         0,
-        "{} ortho {}: not shaded and gone: {:?} ({})",
+        "{}: not shaded and gone: {:?} ({})",
         case,
-        orthographic,
         agreement,
         app.status
     );
@@ -445,9 +534,8 @@ fn open_line_cut_as_shaded(case: &str, path: &[Vector], orthographic: bool) -> T
     if to_shade >= ENOUGH_TO_SHADE {
         prop_assert!(
             agreement.shaded > 0 && app.unsaved,
-            "{} ortho {}: {} points to shade, and shaded {:?}, unsaved {} ({})",
+            "{}: {} points to shade, and shaded {:?}, unsaved {} ({})",
             case,
-            orthographic,
             to_shade,
             agreement,
             app.unsaved,
@@ -457,6 +545,92 @@ fn open_line_cut_as_shaded(case: &str, path: &[Vector], orthographic: bool) -> T
     Ok(())
 }
 
+/// The U the re-check of pull request 549 drew (seed 829f50da): the U of
+/// [`any_open_line`] round (250, 200), leaning in 25.92 degrees at a
+/// scale of 0.4, which leaves its ends 4.2 px apart, so that it closes.
+/// Drawn in perspective, 176 of its 325 shaded points stayed and 76 points
+/// not shaded went (issue 554), which is the prism of issue 399.
+pub(super) fn the_review_s_u() -> Vec<Vector> {
+    let path = u_turned(v(250.0, 200.0), 0.0, 25.92, 0.4);
+    path.into_iter().map(|p| Vector::new(p.x, p.y)).collect()
+}
+
+/// [`the_review_s_u`], closed, is cut as it is shaded in an orthographic
+/// view, with Flip off and on.
+#[test]
+fn the_review_s_closed_u_is_cut_as_shaded() {
+    let path = the_review_s_u();
+    let (first, last) = (pixels(&path[..1])[0], pixels(&path[path.len() - 1..])[0]);
+    assert!(first.distance(last) < 4.5, "the U's ends are {} px apart", first.distance(last));
+    for flip in [false, true] {
+        closed_loop_cut_as_shaded("the review's U", &path, flip).unwrap();
+    }
+}
+
+/// The points of the ball, as [`inside_the_ball`] keeps them, on the plane
+/// facing the view `depth` mm from `eye` along `forward`, on a grid of half
+/// a millimetre, each with its pixel.
+fn across_the_ball_at(app: &Hani, (eye, forward): (Vec3, Vec3), depth: f32) -> Vec<(Vec3, Vec2)> {
+    let size = Vec2::new(SIZE.x, SIZE.y);
+    let (across, up) = forward.any_orthonormal_pair();
+    let middle = eye + forward * depth;
+    let step = 0.5;
+    let reach = (MODEL_RADIUS_MM / step) as i32;
+    let mut points = Vec::new();
+    for a in -reach..=reach {
+        for b in -reach..=reach {
+            let at = middle + (across * a as f32 + up * b as f32) * step;
+            if at.length() > MODEL_RADIUS_MM - 3.0 {
+                continue;
+            }
+            if let Some(pixel) = super::measure::to_pixels(&app.camera, at, size) {
+                points.push((at, pixel));
+            }
+        }
+    }
+    points
+}
+
+/// **At the anchor's depth, a closed loop in perspective is cut as it is
+/// shaded**: [`the_review_s_u`], closed, Through on, in a new document's
+/// perspective view, judged on the plane the outline is laid on, at the
+/// anchor's depth. Off that plane the prism along the view and the cone
+/// the glass shows part (issue 399, the maintainer's to decide), and
+/// nothing is judged there.
+#[test]
+fn at_the_anchor_s_depth_a_closed_loop_is_cut_as_shaded() {
+    let path = the_review_s_u();
+    let perspective = || {
+        let mut app = cut_armed(Shape::Freehand);
+        update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(true)));
+        update(&mut app, Message::Sketch(SketchMessage::Through(true)));
+        app
+    };
+    // The anchor of the line as drawn, in an application of its own that
+    // is never released.
+    let (eye, forward, anchor) = {
+        let mut app = perspective();
+        press(&mut app, path[0]);
+        for at in &path[1..] {
+            app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
+        }
+        let shown = app.sketch_drawing().expect("nothing was drawn");
+        assert!(shown.closed, "the U did not close");
+        let axes = app.view_axes().expect("the view has no direction");
+        (axes.eye, axes.forward, app.sketch_anchor(&axes, &shown.line))
+    };
+    let app = perspective();
+    let points = across_the_ball_at(&app, (eye, forward), anchor);
+    let (_, agreement, app) = shaded_and_cut_of(app, &path, &points);
+    assert!(agreement.shaded >= ENOUGH_TO_SHADE, "too few judged: {agreement:?}");
+    assert_eq!(
+        (agreement.left, agreement.lost),
+        (0, 0),
+        "anchor {anchor:.1} mm: {agreement:?} ({})",
+        app.status
+    );
+}
+
 /// The line [`the_shading_is_the_cut_for_any_open_line`] failed on when an
 /// open line became the straight line through its ends, in pull request 396
 /// (issue 387), as it shrank: a flat bow of 60 px, drawn in perspective,
@@ -464,9 +638,8 @@ fn open_line_cut_as_shaded(case: &str, path: &[Vector], orthographic: bool) -> T
 /// the strategy before `float_in`, which draws another from the same seed
 /// (issue 534).
 ///
-/// The other line recorded then, a U whose ends are 4.2 px apart, is not
-/// here: ends that near close a line since that pull request, and the
-/// property passes a closed line by.
+/// The other line recorded then, a U whose ends are 4.2 px apart, closes
+/// since that pull request: it is [`the_review_s_closed_u_is_cut_as_shaded`].
 #[test]
 fn the_open_line_once_cut_wrong_is_cut_as_shaded() {
     let path: Vec<Vector> = FLAT_BOW.iter().map(|&(x, y)| Vector::new(x, y)).collect();
