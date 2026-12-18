@@ -26,9 +26,10 @@ before it, see the
 ### Fixed: an even number of radial copies with two mirrors laid every stroke twice
 
 With an even number of radial copies and both mirrors through the radial
-axis on, each place round the axis was reached twice, so a stroke went
-down at twice the strength (and Move went twice as far) and cost twice the
-time. Each place is now stamped once (issue 287).
+axis on, each place round the axis was reached twice. A sculpting stroke
+went down twice over, Move carried the surface further than the pointer,
+paint went on heavier, the mask's Blur blurred twice, and each took twice
+the time. Each place is now stamped once (issue 287).
 
 ### Fixed: a crash or a full disk in the middle of a write could leave a file empty or half written
 
