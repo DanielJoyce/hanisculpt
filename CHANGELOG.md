@@ -997,7 +997,7 @@ real hardware.
   published, and can download and install it for you. Three things are worth
   knowing before you decide whether you want that.
 
-  It is **on by default and there is a tick to turn it off**, on the welcome
+  It is **on by default and there is a tick to turn it off**: on the welcome
   screen, and in the Help menu so it stays reachable once you have turned the
   welcome screen off. Turning it off stops the check as well as the offer;
   nothing phones home to display nothing.

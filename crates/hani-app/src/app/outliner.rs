@@ -589,7 +589,7 @@ impl Hani {
         // a space.
         let name = hani_core::name_that_fits(typed.trim()).trim_end();
         if name.is_empty() {
-            self.status = format!("a body needs a name; kept {}", before.name);
+            self.status = format!("a body needs a name: kept {}", before.name);
             return;
         }
         if name == before.name {

@@ -1,4 +1,7 @@
 /target
+
+# The web version scripts/web-build.sh builds, by default at the root.
+/site
 **/*.rs.bk
 *.pdb
 .DS_Store

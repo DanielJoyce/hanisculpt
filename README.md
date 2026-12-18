@@ -220,7 +220,7 @@ sudo usermod -aG input $USER
 | space | the current tool's settings, at the cursor; again, or escape, puts it away |
 | wheel | zoom |
 | `o` | perspective or orthographic view (also the View menu, with the field of view) |
-| `1` to `7` | select a brush, in the order the strip shows them |
+| `1` to `8` | select a brush, in the order the strip shows them |
 | `x` `y` `z` | toggle a mirror plane |
 | `[` `]` | scale the brush radius |
 | hold `s`, drag | resize the brush (ZBrush's Draw Size) |

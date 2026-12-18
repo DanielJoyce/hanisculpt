@@ -1473,7 +1473,7 @@ mod tests {
              margin-top:10px}}\n\
              </style>\n\
              <h1>HaniSculpt icons</h1>\n\
-             <p>Every icon at 24, 18 and 14 pixels &mdash; the three sizes the \
+             <p>Every icon at 24, 18 and 14 pixels, the three sizes the \
              application draws. Judge them here, at these sizes, never enlarged.</p>\n\
              <div class=\"grid\">\n{cells}</div>\n"
         );

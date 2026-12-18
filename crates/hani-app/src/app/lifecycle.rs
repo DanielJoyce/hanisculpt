@@ -25,10 +25,11 @@ impl Hani {
     ///
     /// iced re-evaluates this after every message through
     /// `program::with_title`, so the star appears the moment a stroke lands
-    /// with nothing else to wire.
+    /// with nothing else to wire. The spaced hyphen is a title bar's
+    /// separator, as Windows writes it, and not a dash in prose (issue 530).
     pub fn title(&self) -> String {
         let star = if self.unsaved { "*" } else { "" };
-        format!("{}{star} (HaniSculpt)", self.document_name())
+        format!("{}{star} - HaniSculpt", self.document_name())
     }
 
     pub fn subscription(&self) -> Subscription<Message> {

@@ -59,8 +59,8 @@
 # cargo and takes well under a second.
 #
 # The dashes step is `scripts/no-dashes.sh`: no text file of the checkout
-# outside `assets/` holds an em-dash or an en-dash (issue 530). It needs no
-# cargo either.
+# outside `assets/` holds an em-dash or an en-dash, or an HTML entity that
+# draws one (issue 530). It needs no cargo either.
 
 set -uo pipefail
 

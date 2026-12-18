@@ -113,7 +113,7 @@ moving to a point over the model and confirming the ring is where you aimed.
   pointer; a right *click* opens nothing now (a right click on the cube opens
   the cube's menu).
 - **Wheel** zooms about the surface under the cursor.
-- `w` arms the transform gizmo, `1`-`8` pick a brush, `x`/`y`/`z` toggle a
+- `w` arms the transform gizmo, `1` to `8` pick a brush, `x`/`y`/`z` toggle a
   mirror plane, `m` masks, `esc` cancels a live drag, `ctrl+z` undoes.
 - A **release with no motion is deliberately a no-op**: it will not re-bake.
   If you are testing a drag, move at least a few pixels.
@@ -166,10 +166,10 @@ only written every two minutes, and File > Recover is the way back.
 The status line names what actually happened, and it is usually a better oracle
 than the picture. Real examples, each of which confirmed a whole code path:
 
-- `moved 16.75 mm: exact, 14 ms, not one voxel recomputed`: the lossless
-  `Bake::Exact` route.
-- `resized to 100/45/100%: resampled in 122 ms`: a per-axis scale on the Y
-  axis alone, and it names the cost.
+- `moved 16.75 mm: exact, 14 ms, not one voxel recomputed` (the lossless
+  `Bake::Exact` route).
+- `resized to 100/45/100%: resampled in 122 ms` (a per-axis scale on the Y
+  axis alone, and it names the cost).
 - `cancelled the drag`: a gesture abandoned rather than committed.
 
 If a gesture produced no status change at all, the press probably missed the
