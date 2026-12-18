@@ -156,9 +156,10 @@ out there is in `app/in_browser.rs`, one function, and in
 | `pen.conf` | what each of the pen's and the tablet's buttons does | a choice a button | TABLET BUTTONS, Preferences |
 | `update.conf` | whether to check for updates; the build skipped | *Check for updates*; *Offer it again* | THIS APPLICATION, Preferences; the tick is in the Help menu and on the welcome screen too |
 | `welcome.conf` | whether the welcome screen shows at startup | *Welcome screen on startup* | THIS APPLICATION, Preferences; *Show this screen on startup* on the welcome screen |
-| `cores.conf` | the worker threads | *Worker threads*, *Measure* | THIS APPLICATION, Preferences |
-| `interface.conf` | the interface's size | *Size*, *Apply*, *Reset to auto* | INTERFACE SIZE, Preferences |
-| `dock.conf` | the dock's width | the handle, dragged; a double press puts it back | between the viewport and the dock, in every workspace |
+| `settings.conf` | the worker threads (`cores.threads`) | *Worker threads*, *Measure* | THIS APPLICATION, Preferences |
+| `settings.conf` | the interface's size (`interface.scale`) | *Size*, *Apply*, *Reset to auto* | INTERFACE SIZE, Preferences |
+| `settings.conf` | the dock's width (`dock.width`) | the handle, dragged; a double press puts it back | between the viewport and the dock, in every workspace |
+| `settings.conf` | the lens (`view.field_of_view`, `view.perspective`) | *Field of view*; *Perspective* and the `o` key | the View menu |
 | `paint.conf` | Pooling, Pooling reach, Sparkle | three numbers | FILM, Paint's Layers tab |
 | `printer.conf` | the printer's host and port | *Host*, *Port* | SLICER AND PRINTER, Print's Export tab |
 | `slicer.conf` | the slicer's presets folder | *Presets* | SLICER AND PRINTER, Print's Export tab |

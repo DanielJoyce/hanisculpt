@@ -220,7 +220,8 @@ impl Places {
 /// both halves are trimmed. What a key MEANS, and what to do about one that is
 /// unknown or unparseable, is the caller's business and differs per file --
 /// `printer.rs` falls back to a default port, `spacemouse.rs` leaves the
-/// binding alone, `welcome.rs` treats anything but `false` as yes.
+/// binding alone, `welcome.rs` treats anything but `false` as yes. For what
+/// is on the settings store (`settings.rs`) it is one rule, the registry's.
 ///
 /// **Extracted at the third copy and not before.** `printer.rs` and
 /// `spacemouse.rs` each grew this loop independently and each documented that

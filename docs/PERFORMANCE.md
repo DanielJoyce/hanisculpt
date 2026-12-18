@@ -970,7 +970,7 @@ On the build machine, twice: 1 thread 822 and 827 ms, 2 threads 490 and
 threads* from it; on the same machine, a debug build drawing its own window
 on the CPU, it found 1042, 645 and 604 ms, a flatter curve than the bare
 core's, which is what measuring where the work is done is for. *Worker
-threads* is `cores.conf` in the settings, and the pool is sized from it
+threads* is `cores.threads` in `settings.conf`, and the pool is sized from it
 once, as the application starts (`app/cores.rs`).
 
 ### The graphics card
@@ -1288,7 +1288,7 @@ What changed:
   worth of bricks a frame, then sent), worked out on a rayon pool of the
   relief's own, and filed when a frame finds it done. On the pool every
   other work runs on, a frame that put a wash together queued behind it.
-  The pool's size is the thread tuning's (`cores.conf`); no new setting.
+  The pool's size is the thread tuning's (`cores.threads`); no new setting.
 - **Stamps wait, films lie flat.** A drybrush or sponge stamp whose
   relief is not ready is kept and laid when it is; a film put together
   before its relief lies flat and is put together again, a brick a frame,

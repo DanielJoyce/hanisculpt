@@ -33,8 +33,8 @@
 //! A size chosen by hand is applied only with *Apply*. Until then the
 //! *Preview* beside the slider draws a few of the application's controls
 //! at the size chosen, so dragging the slider does not redraw the whole
-//! window under the pointer that is dragging it. The choice is a setting,
-//! `interface.conf`.
+//! window under the pointer that is dragging it. The choice is a setting
+//! (`settings::INTERFACE_SCALE`), whose range is the slider's.
 
 use iced::widget::{button, checkbox, column, container, row, slider, text};
 use iced::{Alignment, Element, Length, Task};
@@ -42,13 +42,8 @@ use iced::{Alignment, Element, Length, Task};
 use super::Hani;
 use crate::icon;
 use crate::message::{Message, ScaleMessage};
+use crate::settings::INTERFACE_SCALE;
 use crate::theme;
-
-/// The setting's file.
-const FILE: &str = "interface.conf";
-
-/// The smallest and largest factor that can be chosen.
-pub const RANGE: std::ops::RangeInclusive<f32> = 0.75..=2.0;
 
 /// The lines of the screen the interface was laid out on.
 const DESIGNED_LINES: f32 = 1080.0;
@@ -101,44 +96,21 @@ impl UiScale {
         if self.auto { self.lines.map_or(1.0, auto_for) } else { self.chosen }
     }
 
-    /// The setting as kept, or the default: Auto.
-    pub fn kept() -> Self {
-        if cfg!(test) {
-            return Self::default();
-        }
-        let value = crate::paths::config_file(FILE)
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .and_then(|text| {
-                crate::paths::entries(&text)
-                    .find(|(key, _)| *key == "scale")
-                    .map(|(_, value)| value.to_string())
-            });
-        Self::from_setting(value.as_deref())
+    /// The size the setting says: a factor chosen, or none for Auto.
+    pub fn of(setting: Option<f32>) -> Self {
+        let mut scale = Self::default();
+        scale.follow(setting);
+        scale.pending = scale.chosen;
+        scale
     }
 
-    fn from_setting(value: Option<&str>) -> Self {
-        match value.and_then(|value| value.parse::<f32>().ok()).filter(|value| value.is_finite()) {
-            Some(factor) => {
-                let factor = factor.clamp(*RANGE.start(), *RANGE.end());
-                Self { auto: false, chosen: factor, pending: factor, ..Self::default() }
-            }
-            None => Self::default(),
+    /// Take the setting as it now is: a factor chosen, or none for Auto,
+    /// which leaves the last factor chosen for the slider to start from.
+    fn follow(&mut self, setting: Option<f32>) {
+        self.auto = setting.is_none();
+        if let Some(factor) = setting {
+            self.chosen = factor;
         }
-    }
-
-    fn setting(&self) -> String {
-        if self.auto { "auto".to_string() } else { format!("{}", self.chosen) }
-    }
-
-    fn keep(&self) -> Result<(), String> {
-        if cfg!(test) {
-            return Ok(());
-        }
-        let path = crate::paths::config_file(FILE).ok_or("no settings directory")?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
-        }
-        std::fs::write(path, format!("scale = {}\n", self.setting())).map_err(|why| why.to_string())
     }
 }
 
@@ -194,20 +166,18 @@ impl Hani {
                 }
             }
             ScaleMessage::AutoToggled(on) => {
-                scale.auto = on;
-                if !on {
-                    scale.chosen = scale.factor();
-                    scale.pending = scale.chosen;
+                let chosen = (!on).then(|| scale.factor());
+                if let Some(factor) = chosen {
+                    scale.pending = factor;
                 }
-                self.keep_scale();
+                self.keep_scale(chosen);
             }
             ScaleMessage::Previewed(factor) => {
                 scale.pending = (factor * 20.0).round() / 20.0;
             }
             ScaleMessage::Applied => {
-                scale.auto = false;
-                scale.chosen = scale.pending.clamp(*RANGE.start(), *RANGE.end());
-                self.keep_scale();
+                let pending = scale.pending;
+                self.keep_scale(Some(pending));
             }
             ScaleMessage::Reset => {
                 *scale = UiScale {
@@ -218,7 +188,7 @@ impl Hani {
                     ..UiScale::default()
                 };
                 scale.pending = scale.factor();
-                self.keep_scale();
+                self.keep_scale(None);
             }
         }
         // The pictures kept were made for the pixels there were: when those
@@ -230,14 +200,20 @@ impl Hani {
         }
     }
 
-    fn keep_scale(&mut self) {
+    /// Make the setting `chosen` (none for Auto), draw at what the store
+    /// then holds, which is `chosen` held to the setting's range, and write
+    /// it.
+    fn keep_scale(&mut self, chosen: Option<f32>) {
+        self.settings.set(&INTERFACE_SCALE, chosen);
+        self.ui_scale.follow(self.settings.get(&INTERFACE_SCALE));
+        if !self.keep_settings() {
+            return;
+        }
         let factor = self.ui_scale.factor();
-        self.status = match self.ui_scale.keep() {
-            Ok(()) if self.ui_scale.auto => {
-                format!("interface size: auto, {:.0}%", factor * 100.0)
-            }
-            Ok(()) => format!("interface size: {:.0}%", factor * 100.0),
-            Err(why) => format!("interface size until the application closes: {why}"),
+        self.status = if self.ui_scale.auto {
+            format!("interface size: auto, {:.0}%", factor * 100.0)
+        } else {
+            format!("interface size: {:.0}%", factor * 100.0)
         };
     }
 
@@ -259,7 +235,9 @@ impl Hani {
                 .text_size(theme::LABEL_SIZE),
             row![
                 text("Size").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
-                slider(RANGE, pending, move |factor| send(ScaleMessage::Previewed(factor)))
+                slider(INTERFACE_SCALE.range().clone(), pending, move |factor| {
+                    send(ScaleMessage::Previewed(factor))
+                })
                     .step(0.05_f32)
                     .width(Length::Fill),
                 text(format!("{:.0}%", pending * 100.0))
@@ -338,6 +316,7 @@ fn preview<'a>(relative: f32) -> Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::{app_of_its_own, app_over};
 
     fn update(app: &mut Hani, message: Message) {
         drop(app.update(message));
@@ -391,15 +370,33 @@ mod tests {
         assert_eq!(app.interface_scale(), 1.0);
     }
 
+    /// A size applied is the size the application starts at the next time,
+    /// Auto chosen again is Auto the next time, and a fresh folder is Auto.
     #[test]
-    fn the_setting_reads_back_and_nonsense_is_auto() {
-        let chosen = UiScale { auto: false, chosen: 1.25, ..UiScale::default() };
-        assert_eq!(UiScale::from_setting(Some(&chosen.setting())).factor(), 1.25);
-        assert!(UiScale::from_setting(Some("auto")).auto);
-        assert!(UiScale::from_setting(Some("big")).auto);
-        assert!(UiScale::from_setting(None).auto);
-        assert_eq!(UiScale::from_setting(Some("9")).chosen, *RANGE.end());
-        assert!(UiScale::from_setting(Some("NaN")).auto);
+    fn a_size_applied_is_the_size_at_the_next_start() {
+        let mut app = app_of_its_own();
+        assert!(app.ui_scale.auto, "a fresh folder is not Auto");
+        update(&mut app, Message::Scale(ScaleMessage::Previewed(1.25)));
+        update(&mut app, Message::Scale(ScaleMessage::Applied));
+        let places = app.places.clone();
+        drop(app);
+        let mut app = app_over(places.clone());
+        assert!(!app.ui_scale.auto);
+        assert_eq!(app.interface_scale(), 1.25);
+        assert_eq!(app.ui_scale.pending, 1.25, "the slider does not start at the size kept");
+        update(&mut app, Message::Scale(ScaleMessage::AutoToggled(true)));
+        drop(app);
+        assert!(app_over(places).ui_scale.auto, "Auto was not kept");
+    }
+
+    /// A size beyond the slider's ends is held to them when it is applied,
+    /// by the one range the setting has.
+    #[test]
+    fn a_size_applied_is_held_to_the_sliders_range() {
+        let mut app = app();
+        app.ui_scale.pending = 9.0;
+        update(&mut app, Message::Scale(ScaleMessage::Applied));
+        assert_eq!(app.interface_scale(), *INTERFACE_SCALE.range().end());
     }
 
     /// A picture of our own is made at the pixels the screen has: the

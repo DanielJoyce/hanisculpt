@@ -981,6 +981,9 @@ pub struct Hani {
     /// Where this application keeps its files: the user's in [`Hani::new`],
     /// a scratch folder's in a test (issue 194). See [`crate::paths::Places`].
     places: crate::paths::Places,
+    /// What is kept between runs and is on the one store, read once before
+    /// the application was built and handed to it. See `settings.rs`.
+    settings: crate::settings::Settings,
     /// Sculpts opened or saved recently, for the File menu.
     recent: crate::recent::Recent,
     /// Where the crash net is written.
@@ -2092,12 +2095,11 @@ impl Hani {
     /// guard in `update` instead, which meant re-entering the one function
     /// every message passes through -- so every other guard in it had to be
     /// safe against running twice, to serve one request at startup.
-    pub fn new() -> (Self, Task<Message>) {
-        let mut app = Self::with_devices(
-            Tablet::start(),
-            SpaceMouse::start(),
-            crate::paths::Places::of_user(),
-        );
+    pub fn new(
+        places: crate::paths::Places,
+        settings: crate::settings::Settings,
+    ) -> (Self, Task<Message>) {
+        let mut app = Self::with_devices(Tablet::start(), SpaceMouse::start(), places, settings);
         // The keys a user set, from the settings directory. Not in
         // `with_devices`, which the tests build through.
         app.keys = keys::Keys::load();
@@ -2124,11 +2126,6 @@ impl Hani {
         // is a window to draw the frames in, and whole where there is not:
         // a test, a picture. See `app/rows.rs`.
         app.studio.rows.budget = Some(rows::A_FRAMES_WORTH);
-        // And the interface's size: `app/ui_scale.rs`.
-        app.ui_scale = ui_scale::UiScale::kept();
-        // And the view's lens, the starting ball framed through it:
-        // `app/view_lens.rs`.
-        app.open_under(view_lens::kept());
         // And the sketch's settings: `app/sketching.rs`.
         app.sketch.settings = sketching::SketchSettings::kept();
         // And what the pen's buttons do: `app/pen_buttons.rs`.
@@ -2280,13 +2277,21 @@ impl Hani {
     /// [`crate::paths::Places::of_this_test`].
     #[cfg(test)]
     fn with_tablet(tablet: Tablet) -> Self {
-        Self::with_devices(tablet, SpaceMouse::inert(), crate::paths::Places::of_this_test())
+        let places = crate::paths::Places::of_this_test();
+        let settings = crate::settings::Settings::load(&places);
+        Self::with_devices(tablet, SpaceMouse::inert(), places, settings)
     }
 
     /// Build with given input devices, so tests do not go looking through
     /// `/dev/input` and spawn reader threads, and given the places its files
-    /// are kept in, so tests do not read or write the user's.
-    fn with_devices(tablet: Tablet, spacemouse: SpaceMouse, places: crate::paths::Places) -> Self {
+    /// are kept in, so tests do not read or write the user's, with the
+    /// settings read from those places.
+    fn with_devices(
+        tablet: Tablet,
+        spacemouse: SpaceMouse,
+        places: crate::paths::Places,
+        settings: crate::settings::Settings,
+    ) -> Self {
         let shared = SharedFrame::new();
         let mut volume = Volume::new(VOXEL_SIZE_MM);
         volume.seed_sphere(Vec3::ZERO, MODEL_RADIUS_MM);
@@ -2464,8 +2469,9 @@ impl Hani {
             references: hani_core::reference::References::default(),
             reference_view: references::ReferencesState::default(),
             kept_as: keeping::KeepingState::default(),
-            ui_scale: ui_scale::UiScale::default(),
-            dock_width: dock_width::DockWidth::default(),
+            ui_scale: ui_scale::UiScale::of(settings.get(&crate::settings::INTERFACE_SCALE)),
+            dock_width: dock_width::DockWidth::of(settings.get(&crate::settings::DOCK_WIDTH)),
+            settings,
             hollow: hollow::HollowState::default(),
             overhang: overhang::OverhangState::default(),
             painting: painting::PaintingState::default(),
@@ -2502,7 +2508,9 @@ impl Hani {
         // the document's units from the first frame rather than from the
         // defaults `framing` leaves behind.
         app.refresh_camera_lattice();
-        app.publish_camera();
+        // Under the view's lens as kept, the starting ball framed through
+        // it (`app/view_lens.rs`), which publishes the camera.
+        app.open_under(view_lens::kept(&app.settings));
         app.refresh_detail_advice();
         app.refresh_overlay();
         // Before the first message, so the renderer is never acting on an empty
@@ -2516,8 +2524,7 @@ impl Hani {
         app.painting.decal = decal::DecalState::kept(&app.places);
         // And the settings a close may owe a write to (`app/flush.rs`),
         // from the same places, so that a test reads back what it wrote:
-        // the dock's width, the lights, the pooling, the puck.
-        app.dock_width = dock_width::DockWidth::kept(&app.places);
+        // the lights, the pooling, the puck.
         app.lighting = lighting::LightingState::kept(&app.places);
         app.publish_lighting();
         app.read_pooling();
@@ -4251,15 +4258,6 @@ impl Hani {
     }
 }
 
-impl Default for Hani {
-    /// The application without its boot task, which is what a `Default` can
-    /// promise. `Hani::new` is what `main` uses, and it returns the work to
-    /// be done before the first frame as well.
-    fn default() -> Self {
-        Self::new().0
-    }
-}
-
 #[cfg(test)]
 mod camera_tests;
 #[cfg(test)]
@@ -4285,6 +4283,8 @@ mod paint_tabs_tests;
 mod picture_picking_tests;
 #[cfg(test)]
 mod places_tests;
+#[cfg(test)]
+mod settings_tests;
 #[cfg(test)]
 mod preview_pictures;
 // A press on what a view draws (issue 345). See `app/pressing.rs`.

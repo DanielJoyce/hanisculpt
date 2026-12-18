@@ -7,8 +7,15 @@
 //! slider steps owe is written when the slider is let go (pooling, the
 //! puck's numbers; and the mask amount, Soft joins and Radial copies make
 //! their undo entry then), the lights once they have been still for half a
-//! second (`app/lighting.rs`), and the dock's width when its handle is let
-//! go (`app/dock_width.rs`). A window closed in between lost the change.
+//! second (`app/lighting.rs`), the dock's width when its handle is let
+//! go (`app/dock_width.rs`), and the field of view when its number is
+//! (`app/view_lens.rs`). A window closed in between lost the change.
+//!
+//! **The settings store.** What is on the store (`settings.rs`) is set
+//! there when it changes and written by [`Hani::keep_settings`], the one
+//! place that asks the store to write and the one that says a write
+//! failed. The store knows what it is owed, so the close asks it and no
+//! feature on it needs a line here.
 //!
 //! **The releases.** A slider's step is sent inside `Message::FieldSet` with
 //! `Release::Owed`, and what it owes is held in `Hani::owed` under the
@@ -39,8 +46,10 @@
 //! **The close.** [`Hani::flush_settings`] pays whatever is still owed when
 //! the window is asked to close, before the question of unsaved work is
 //! asked (so an undo entry a release makes is asked about too): every
-//! release owed, the lights if they changed and have not been kept, and the
-//! dock's width if its handle is held at a width it was not taken up at.
+//! release owed, the lights if they changed and have not been kept, the
+//! dock's width if its handle is held at a width it was not taken up at,
+//! and whatever the settings store is still owed (a write that failed
+//! earlier is tried once more).
 //! With nothing owed it writes nothing. It is asked by `Hani::guard`, for
 //! the two actions that close the window (`PendingAction::closes_the_window`),
 //! by the restart once an update is installed, and by a replay that quits.
@@ -57,7 +66,9 @@
 //! before it asks.
 //!
 //! **In the browser** nothing is kept but saved sculpts: every directory is
-//! `None` (`paths.rs`), so the flush pays the releases and writes no file.
+//! `None` (`paths.rs`), so the flush pays the releases and writes no file;
+//! the settings store there is over memory, and a write of it is kept for
+//! as long as the page is.
 //! A page hidden or unloaded closes nothing this code is told of, and has
 //! nothing to write.
 
@@ -118,7 +129,30 @@ impl Hani {
         let paid = self.end_gestures();
         self.keep_lighting();
         self.keep_held_dock_width();
+        if self.settings.owes() {
+            self.keep_settings();
+        }
         paid
+    }
+
+    /// Write what the settings store is owed (`settings.rs`), and say so on
+    /// the status line if it could not be: the one wording, for every
+    /// setting on the store. Whether it was kept.
+    ///
+    /// **Where the rule for when a setting is written goes** (issue 451).
+    /// Today each feature calls this at the moment it always wrote: a
+    /// choice, a release, a handle let go. The store knows what is owed
+    /// (`Settings::owes`), so a debounce is this function asked from the
+    /// frame in place of from each feature, and the flush above already
+    /// pays what is left at a close.
+    pub(super) fn keep_settings(&mut self) -> bool {
+        match self.settings.keep() {
+            Ok(()) => true,
+            Err(unkept) => {
+                self.status = unkept.to_string();
+                false
+            }
+        }
     }
 
     /// Pay what the numbers other than `message`'s own owe, when `message`
