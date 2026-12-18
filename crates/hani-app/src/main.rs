@@ -206,11 +206,7 @@ fn main() -> iced::Result {
     // The launcher's icon on Linux. See `desktop_entry.rs`.
     desktop_entry::install();
 
-    iced::application(
-        move || Hani::new(places.clone(), settings.clone()),
-        Hani::update,
-        Hani::view,
-    )
+    iced::application(move || Hani::new(places.clone(), settings.clone()), Hani::update, Hani::view)
         .title(Hani::title)
         .subscription(Hani::subscription)
         .theme(app_theme)

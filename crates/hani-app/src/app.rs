@@ -4284,9 +4284,9 @@ mod picture_picking_tests;
 #[cfg(test)]
 mod places_tests;
 #[cfg(test)]
-mod settings_tests;
-#[cfg(test)]
 mod preview_pictures;
+#[cfg(test)]
+mod settings_tests;
 // A press on what a view draws (issue 345). See `app/pressing.rs`.
 #[cfg(test)]
 mod pressing;

@@ -238,8 +238,8 @@ impl Hani {
                 slider(INTERFACE_SCALE.range().clone(), pending, move |factor| {
                     send(ScaleMessage::Previewed(factor))
                 })
-                    .step(0.05_f32)
-                    .width(Length::Fill),
+                .step(0.05_f32)
+                .width(Length::Fill),
                 text(format!("{:.0}%", pending * 100.0))
                     .size(theme::LABEL_SIZE)
                     .width(Length::Fixed(40.0)),
