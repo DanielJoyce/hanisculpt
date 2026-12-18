@@ -293,9 +293,10 @@ fn a_later_index_is_read_and_not_changed() {
     assert_eq!(std::fs::read_to_string(scratch.library().join(INDEX)).unwrap(), text);
 }
 
-/// What an interruption leaves, a file nothing names or one half written,
-/// is swept at the start once it is an hour old; a file of an item, one
-/// not old enough, and one that is not the library's own spelling, stay.
+/// What an interruption leaves, a file nothing names, is swept at the
+/// start once it is an hour old; a file of an item, one not old enough,
+/// and one that is not the library's own spelling, stay. (One half written
+/// is a part of the one writer's: `files/replacing/tests.rs`.)
 #[test]
 fn what_an_interruption_left_is_swept_once_it_is_old() {
     let scratch = Scratch::new("sweep");
@@ -313,14 +314,34 @@ fn what_an_interruption_left_is_swept_once_it_is_old() {
     };
     let orphan = write(&format!("{}.png", Hash::of(b"orphan").hex()), true);
     let young = write(&format!("{}.png", Hash::of(b"young").hex()), false);
-    let part = write(&format!(".{}.png.12345.part", Hash::of(b"part").hex()), true);
     let theirs = write("readme.txt", true);
     let kept = items.join(format!("{}.png", Hash::of(b"kept").hex()));
     std::fs::File::options().write(true).open(&kept).unwrap().set_modified(old).unwrap();
     let _ = Library::open(scratch.library());
     assert!(!orphan.exists(), "a file nothing names was kept");
-    assert!(!part.exists(), "a file half written was kept");
     assert!(young.exists() && theirs.exists() && kept.exists());
+}
+
+/// An item whose file cannot be written is not taken in: the index kept is
+/// as it was, byte for byte, and nothing is left among the items
+/// (issue 477).
+#[test]
+fn an_item_that_cannot_be_written_leaves_the_library_as_it_was() {
+    let scratch = Scratch::new("write-fails");
+    let mut library = Library::open(scratch.library());
+    library.take_in(Kind::Height, name("Kept"), &png(1), "png").unwrap();
+    let index = std::fs::read(scratch.library().join(INDEX)).unwrap();
+    let items = scratch.library().join(ITEMS);
+
+    // A part is named for the thread and not the file, so any name in the
+    // folder of items blocks the next one written there.
+    let blocked = crate::files::InTheWay::of(&items.join("any"));
+    let refused = library.take_in(Kind::Height, name("New"), &png(2), "png");
+    assert!(refused.is_err(), "an item was taken in that could not be written");
+    assert_eq!(std::fs::read(scratch.library().join(INDEX)).unwrap(), index);
+    drop(blocked);
+    assert_eq!(crate::files::parts_in(&items), Vec::<String>::new());
+    assert_eq!(Library::open(scratch.library()).index, library.index);
 }
 
 /// The folders used before, with a brush file naming what is in them.

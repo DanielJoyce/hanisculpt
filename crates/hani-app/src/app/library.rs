@@ -78,7 +78,8 @@ const ITEMS: &str = "items";
 
 /// How old a file nothing names must be before it is swept away: long
 /// enough that it is not one another window is half way through keeping.
-const STALE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+/// The one writer's, so that a part and an item's file wait alike.
+const STALE: std::time::Duration = crate::files::STALE;
 
 /// What comes with the application, by kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -328,9 +329,9 @@ impl Library {
         Ok((Taken { hash, label, new }, gone))
     }
 
-    /// Keep an item's bytes: its file written beside where it goes and
-    /// renamed into place, unless one of that name and size is there; or,
-    /// held for the session, held.
+    /// Keep an item's bytes: its file written by the one writer
+    /// (`files/replacing.rs`), unless one of that name and size is there;
+    /// or, held for the session, held.
     fn write_file(
         &mut self,
         hash: Hash,
@@ -358,22 +359,23 @@ impl Library {
         }
         moving::interruption()?;
         std::fs::create_dir_all(&items).map_err(|why| format!("{}: {why}", items.display()))?;
-        let part = items.join(format!(".{file_name}.{}.part", std::process::id()));
-        let written = match source {
-            Source::Bytes(bytes) => std::fs::write(&part, bytes).map_err(|why| why.to_string()),
-            Source::File(from) => moving::copy_hashing(from, &part).and_then(|copied| {
-                (copied == hash)
-                    .then_some(())
-                    .ok_or_else(|| format!("{} changed while it was being read", from.display()))
-            }),
-        };
-        let renamed =
-            written.and_then(|()| std::fs::rename(&part, &path).map_err(|why| why.to_string()));
-        if let Err(why) = renamed {
-            let _ = std::fs::remove_file(&part);
-            return Err(format!("{}: {why}", path.display()));
-        }
-        Ok(())
+        let written = (|| {
+            use std::io::Write;
+            let mut part = crate::files::Replacement::begin(&path, crate::files::Links::Follow)
+                .map_err(|why| why.to_string())?;
+            match source {
+                Source::Bytes(bytes) => part.write_all(bytes).map_err(|why| why.to_string())?,
+                Source::File(from) => {
+                    let copied = moving::copy_hashing(from, &mut part)?;
+                    if copied != hash {
+                        return Err(format!("{} changed while it was being read", from.display()));
+                    }
+                }
+            }
+            // Given up on any error above, the part is removed as it drops.
+            part.finish().map_err(|why| why.to_string())
+        })();
+        written.map_err(|why| format!("{}: {why}", path.display()))
     }
 
     /// Let the bytes of items the index has stopped naming go.
@@ -469,8 +471,9 @@ impl Library {
     }
 
     /// Sweep away what an interruption left in `items`: a file nothing
-    /// names, or one half written, an hour old. Nothing that is not the
-    /// library's own spelling of a file is touched.
+    /// names, an hour old. Nothing that is not the library's own spelling
+    /// of a file is touched. One half written is a part of the one writer's,
+    /// and swept with every other at start-up (`files::sweep_under`).
     fn sweep(&self) {
         let Some(items) = self.items_directory() else {
             return;
@@ -532,17 +535,17 @@ impl Library {
             if is_litter(&name, &owned) {
                 return Err(format!("{name} is not an item's"));
             }
+            if crate::files::is_part(&name) {
+                return Err(format!("{name} was left half written"));
+            }
         }
         Ok(())
     }
 }
 
 /// Whether a file of `items` called `name` is one the library wrote and
-/// nothing names: one half written, or one of a hash not `owned`.
+/// nothing names: one of a hash not `owned`.
 fn is_litter(name: &str, owned: &std::collections::HashSet<Hash>) -> bool {
-    if let Some(part) = name.strip_prefix('.').and_then(|rest| rest.strip_suffix(".part")) {
-        return part.split_once('.').and_then(|(hex, _)| Hash::from_hex(hex)).is_some();
-    }
     let Some((hex, extension)) = name.split_once('.') else {
         return false;
     };

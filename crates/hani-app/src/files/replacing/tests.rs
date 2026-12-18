@@ -1,0 +1,545 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The one writer's rules, each on a file of its own: the bytes are whole,
+//! a failure leaves the old file, links, the mode, and the sweep.
+
+use super::*;
+
+/// A folder of this test's own, empty.
+fn folder(name: &str) -> PathBuf {
+    let folder = crate::paths::test_root().join(format!("replacing-{name}"));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+/// The names in `folder`, sorted.
+fn names_in(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Write `bytes` at `path` by the streaming front.
+fn replace(path: &Path, links: Links, bytes: &[u8]) -> std::io::Result<()> {
+    let mut replacement = Replacement::begin(path, links)?;
+    replacement.write_all(bytes)?;
+    replacement.finish()
+}
+
+/// A file written replacing is the new one, whole, and nothing is left
+/// beside it; one written where there was none, in a folder not made yet,
+/// is there.
+#[test]
+fn a_file_written_replacing_is_the_new_one_whole() {
+    let folder = folder("whole");
+    let path = folder.join("Inks.rack");
+    std::fs::write(&path, "the old one").unwrap();
+    write_replacing(&path, b"the new one").unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "the new one");
+    let deeper = folder.join("not yet").join("Skin.rack");
+    write_replacing(&deeper, b"made").unwrap();
+    assert_eq!(std::fs::read_to_string(&deeper).unwrap(), "made");
+    assert_eq!(names_in(&folder), ["Inks.rack", "not yet"], "something was left beside");
+}
+
+/// A write that fails leaves the old file as it was, byte for byte, and no
+/// part, and says which file by its name and not its folder. It is made to
+/// fail by folders where the parts go, which fails for root as it does
+/// for anyone, as a folder made read-only would not.
+#[test]
+fn a_write_that_fails_leaves_the_old_file_whole() {
+    let folder = folder("failing");
+    let path = folder.join("Inks.rack");
+    std::fs::write(&path, "the old one").unwrap();
+    let _blocked = InTheWay::of(&path);
+    let why = write_replacing(&path, b"the new one").unwrap_err();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "the old one");
+    assert!(why.starts_with("Inks.rack: "), "{why}");
+    assert!(!why.contains(&*folder.to_string_lossy()), "{why}");
+    // Every slot was taken, and the last part in the way is named.
+    let last = Part { process: this_process(), thread: this_thread(), slot: SLOTS - 1 };
+    assert!(why.contains(&format!(": {} is in the way: ", last.name())), "{why}");
+}
+
+/// A rename that fails, because a folder is where the file goes, takes its
+/// part away.
+#[test]
+fn a_rename_that_fails_leaves_no_part() {
+    let folder = folder("rename");
+    let path = folder.join("Inks.rack");
+    std::fs::create_dir_all(path.join("in the way")).unwrap();
+    assert!(replace(&path, Links::Follow, b"the new one").is_err());
+    assert_eq!(names_in(&folder), ["Inks.rack"], "a part was left");
+}
+
+/// A replacement dropped before it is finished, as one is that stops at an
+/// error part way, leaves the old file whole and no part.
+#[test]
+fn a_replacement_given_up_leaves_the_old_file_and_no_part() {
+    let folder = folder("given-up");
+    let path = folder.join("sculpt.hani");
+    std::fs::write(&path, "the old one").unwrap();
+    let mut replacement = Replacement::begin(&path, Links::Follow).unwrap();
+    replacement.write_all(b"half of the new").unwrap();
+    drop(replacement);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "the old one");
+    assert_eq!(names_in(&folder), ["sculpt.hani"]);
+}
+
+/// What is written can be read back before it is finished, as a save
+/// checks it.
+#[test]
+fn what_is_written_reads_back_before_it_is_finished() {
+    let folder = folder("read-back");
+    let mut replacement = Replacement::begin(&folder.join("sculpt.hani"), Links::Follow).unwrap();
+    replacement.write_all(b"the new one").unwrap();
+    replacement.rewind().unwrap();
+    let mut read = String::new();
+    replacement.read_to_string(&mut read).unwrap();
+    assert_eq!(read, "the new one");
+}
+
+/// Two replacements open at once on one thread, as an export writes its
+/// picture while its mesh is open, have two parts, and each is written.
+#[test]
+fn two_replacements_open_on_one_thread_have_two_parts() {
+    let folder = folder("nested");
+    let mut mesh = Replacement::begin(&folder.join("Wolf.obj"), Links::Follow).unwrap();
+    let mut picture = Replacement::begin(&folder.join("Wolf.png"), Links::Follow).unwrap();
+    mesh.write_all(b"mesh").unwrap();
+    picture.write_all(b"picture").unwrap();
+    picture.finish().unwrap();
+    mesh.finish().unwrap();
+    assert_eq!(std::fs::read_to_string(folder.join("Wolf.obj")).unwrap(), "mesh");
+    assert_eq!(std::fs::read_to_string(folder.join("Wolf.png")).unwrap(), "picture");
+    assert_eq!(names_in(&folder), ["Wolf.obj", "Wolf.png"]);
+}
+
+/// Two writes of one file at once, on two threads of one process, as two
+/// pictures taken in on the thread pool can be, each write it whole, and
+/// it is one of them.
+#[test]
+fn two_writers_of_one_file_at_once_each_write_it_whole() {
+    let folder = folder("two-writers");
+    let path = folder.join("Inks.rack");
+    let together = std::sync::Barrier::new(2);
+    let written: Vec<Result<(), String>> = std::thread::scope(|scope| {
+        let writers = (*b"ab").map(|byte| {
+            let (path, together) = (&path, &together);
+            scope.spawn(move || {
+                let bytes = vec![byte; 64 * 1024];
+                (0..20)
+                    .map(|_| {
+                        together.wait();
+                        write_replacing(path, &bytes)
+                    })
+                    .collect::<Vec<_>>()
+            })
+        });
+        writers.into_iter().flat_map(|writer| writer.join().unwrap()).collect()
+    });
+    let failed: Vec<&String> = written.iter().filter_map(|one| one.as_ref().err()).collect();
+    assert!(failed.is_empty(), "{} of 40 failed: {:?}", failed.len(), failed.first());
+    let now = std::fs::read(&path).unwrap();
+    assert!(now == vec![b'a'; 64 * 1024] || now == vec![b'b'; 64 * 1024], "torn");
+    assert_eq!(names_in(&folder), ["Inks.rack"], "something was left beside");
+}
+
+/// A file whose name is the longest the file system takes, 255 bytes, is
+/// written: its part is not named longer than it.
+#[test]
+fn a_file_of_the_longest_name_is_written() {
+    let name = format!("{}.rack", "y".repeat(250));
+    assert_eq!(name.len(), 255);
+    let path = folder("long").join(name);
+    assert_eq!(write_replacing(&path, b"long"), Ok(()));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "long");
+}
+
+/// The process is named by a number it drew, the same at every write, and
+/// not by its id, which two processes in two process-id namespaces over one
+/// data directory can share. (Two such processes cannot be made inside one
+/// test; the review of pull request 473 ran them, as pid 1 each under
+/// `unshare`, outside the suite.)
+#[test]
+fn a_process_is_named_by_a_number_it_drew_and_not_its_id() {
+    assert_eq!(this_process(), this_process());
+    assert_ne!(this_process(), u64::from(std::process::id()), "named by the process id");
+}
+
+/// A link to a file is followed: the file it names is replaced, and the
+/// link is still a link. Relative, from the folder the link is in.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_file_is_followed_and_stays_a_link() {
+    let folder = folder("link");
+    std::fs::create_dir_all(folder.join("real")).unwrap();
+    std::fs::write(folder.join("real").join("sculpt.hani"), "the old one").unwrap();
+    let link = folder.join("sculpt.hani");
+    std::os::unix::fs::symlink(Path::new("real").join("sculpt.hani"), &link).unwrap();
+    replace(&link, Links::Follow, b"the new one").unwrap();
+    assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink(), "the link was replaced");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("real").join("sculpt.hani")).unwrap(),
+        "the new one"
+    );
+    assert_eq!(names_in(&folder.join("real")), ["sculpt.hani"], "a part was left");
+    assert_eq!(names_in(&folder), ["real", "sculpt.hani"]);
+}
+
+/// A link to nothing has its file made where it points.
+#[cfg(unix)]
+#[test]
+fn a_link_to_nothing_has_its_file_made_where_it_points() {
+    let folder = folder("dangling");
+    std::fs::create_dir_all(folder.join("real")).unwrap();
+    let link = folder.join("sculpt.hani");
+    std::os::unix::fs::symlink(folder.join("real").join("made.hani"), &link).unwrap();
+    replace(&link, Links::Follow, b"made").unwrap();
+    assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert_eq!(std::fs::read_to_string(folder.join("real").join("made.hani")).unwrap(), "made");
+}
+
+/// A link in a circle is refused, and nothing is made.
+#[cfg(unix)]
+#[test]
+fn a_link_in_a_circle_is_refused() {
+    let folder = folder("circle");
+    std::os::unix::fs::symlink("two", folder.join("one")).unwrap();
+    std::os::unix::fs::symlink("one", folder.join("two")).unwrap();
+    assert!(replace(&folder.join("one"), Links::Follow, b"x").is_err());
+    assert_eq!(names_in(&folder), ["one", "two"]);
+}
+
+/// Where links are refused, a link to a file and a link to nothing are
+/// each refused: the file the link names is as it was, and nothing is
+/// made.
+#[cfg(unix)]
+#[test]
+fn a_link_is_refused_where_links_are() {
+    let folder = folder("refused");
+    std::fs::write(folder.join("real"), "the old one").unwrap();
+    std::os::unix::fs::symlink(folder.join("real"), folder.join("live")).unwrap();
+    std::os::unix::fs::symlink(folder.join("nothing"), folder.join("dangling")).unwrap();
+    assert!(replace(&folder.join("live"), Links::Refuse, b"the new one").is_err());
+    assert!(replace(&folder.join("dangling"), Links::Refuse, b"the new one").is_err());
+    assert_eq!(std::fs::read_to_string(folder.join("real")).unwrap(), "the old one");
+    assert_eq!(names_in(&folder), ["dangling", "live", "real"]);
+}
+
+/// The mode of the file replaced is kept; where links are refused the part
+/// is its owner's alone until the caller sets a mode.
+#[cfg(unix)]
+#[test]
+fn the_old_files_mode_is_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+    let folder = folder("mode");
+    let path = folder.join("script.conf");
+    std::fs::write(&path, "the old one").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o751)).unwrap();
+    replace(&path, Links::Follow, b"the new one").unwrap();
+    assert_eq!(mode(&path), 0o751);
+
+    let download = folder.join("update-1");
+    let replacement = Replacement::begin(&download, Links::Refuse).unwrap();
+    let part = part_of(&download);
+    assert_eq!(mode(&part), 0o600, "unchecked bytes are readable by others");
+    replacement.file().set_permissions(std::fs::Permissions::from_mode(0o755)).unwrap();
+    replacement.finish().unwrap();
+    assert_eq!(mode(&download), 0o755);
+}
+
+/// A file kept private is no more readable while it is replaced than it
+/// was: the part is made with the old file's mode, not the default. It can
+/// fail only under a umask that leaves others read (022 or 002, as most
+/// are), and not under 077, which keeps the default private too. It does
+/// not set the umask: that is the whole process's, and the tests run in
+/// threads of one.
+#[cfg(unix)]
+#[test]
+fn a_private_file_is_not_readable_by_others_while_it_is_replaced() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let folder = folder("private");
+    let path = folder.join("sculpt.hani");
+    std::fs::write(&path, "the old one").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mut replacement = Replacement::begin(&path, Links::Follow).unwrap();
+    replacement.write_all(b"the new one, half written").unwrap();
+    assert_eq!(mode(&part_of(&path)), 0o600, "the new bytes are readable by others");
+    replacement.finish().unwrap();
+    assert_eq!(mode(&path), 0o600);
+}
+
+/// A file its person marked not to be written is refused, as a write in
+/// place of it was, before a part is made: the file stays as it was, with
+/// its mark, and nothing is left beside it. Only where this user may not
+/// write it: root may, and then there is nothing to refuse.
+#[test]
+fn a_file_marked_not_to_be_written_is_refused() {
+    let folder = folder("marked");
+    let path = folder.join("keepme.stl");
+    std::fs::write(&path, "the old one").unwrap();
+    if !mark_read_only(&path) {
+        return;
+    }
+    let refused = replace(&path, Links::Follow, b"the new one").unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied, "{refused}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"the old one");
+    assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
+    assert_eq!(names_in(&folder), ["keepme.stl"]);
+}
+
+/// A folder that cannot be written in refuses the part, even where the
+/// file in it can be written, and what is said names the folder, so that a
+/// person knows what to change, as a status line shows a name: a long one
+/// shortened, and none of the marks that turn the writing round, break the
+/// line or are not seen. Only where this user may not write in it.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_written_is_named_in_the_refusal() {
+    let Some(refused) = refused_in("shut", "Exports") else { return };
+    assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+    let refused = refused.to_string();
+    assert!(refused.starts_with("the folder Exports cannot be written: "), "{refused}");
+
+    let hostile = format!("{}\u{200f}\n\u{200b}{}", "Exports ".repeat(12), "Exports ".repeat(13));
+    assert!(hostile.chars().count() > 200);
+    let Some(refused) = refused_in("hostile", &hostile) else { return };
+    let refused = refused.to_string();
+    // The words round the name, the name as shown, and room for the
+    // system's own words for the refusal.
+    let words = "the folder  cannot be written: ".chars().count();
+    assert!(
+        refused.chars().count() <= words + crate::files::MOST_SHOWN + 40,
+        "{} characters: {refused}",
+        refused.chars().count()
+    );
+    assert!(!refused.contains(['\u{200f}', '\n', '\u{200b}', '\\']), "{refused:?}");
+    assert!(refused.starts_with("the folder Exports Exports"), "{refused}");
+}
+
+/// What replacing a file in a folder of `name` under a test folder of
+/// `test`, made read-only, answered; `None` where this user may write in it
+/// all the same (root). The file is left as it was either way.
+#[cfg(unix)]
+fn refused_in(test: &str, name: &str) -> Option<std::io::Error> {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = folder(test).join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("keepme.stl");
+    std::fs::write(&path, "the old one").unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let shut = std::fs::File::create(folder.join("probe")).is_err();
+    let answer = replace(&path, Links::Follow, b"the new one");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        if shut { &b"the old one"[..] } else { b"the new one" }
+    );
+    shut.then(|| answer.unwrap_err())
+}
+
+/// A part this process left (its removal failed) does not stop the next
+/// replacement in its folder: the next slot is taken, and the part left is
+/// not touched.
+#[test]
+fn a_part_left_by_this_process_is_passed_over() {
+    let folder = folder("left");
+    let path = folder.join("Inks.rack");
+    let left = part_of(&path);
+    std::fs::write(&left, "a part whose removal failed").unwrap();
+    replace(&path, Links::Follow, b"the new one").unwrap();
+    replace(&folder.join("Paints.rack"), Links::Follow, b"another").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"the new one");
+    assert_eq!(std::fs::read(&left).unwrap(), b"a part whose removal failed");
+    assert_eq!(parts_in(&folder).len(), 1, "{:?}", names_in(&folder));
+}
+
+/// A file set aside goes where nothing is, and is refused where a file is,
+/// or a link that names nothing (whose target a look by name does not
+/// find): both are left as they were, and so is the file that was to move.
+#[test]
+fn a_file_set_aside_is_never_put_over_another() {
+    let folder = folder("aside");
+    let net = folder.join("autosave.hani");
+    let kept = folder.join("kept-1.hani");
+    std::fs::write(&net, "the net").unwrap();
+    std::fs::write(&kept, "kept before").unwrap();
+    let why = set_aside(&net, &kept).unwrap_err();
+    assert_eq!(why.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&kept).unwrap(), b"kept before");
+    assert_eq!(std::fs::read(&net).unwrap(), b"the net");
+
+    #[cfg(unix)]
+    {
+        let link = folder.join("kept-2.hani");
+        std::os::unix::fs::symlink(folder.join("nowhere"), &link).unwrap();
+        let why = set_aside(&net, &link).unwrap_err();
+        assert_eq!(why.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read(&net).unwrap(), b"the net");
+    }
+
+    let free = folder.join("kept-3.hani");
+    set_aside(&net, &free).unwrap();
+    assert_eq!(std::fs::read(&free).unwrap(), b"the net");
+    assert!(std::fs::symlink_metadata(&net).is_err(), "{:?}", names_in(&folder));
+}
+
+/// Set when `path` was last written.
+fn written_at(path: &Path, when: SystemTime) {
+    std::fs::File::options().write(true).open(path).unwrap().set_modified(when).unwrap();
+}
+
+/// A time to sweep at, far enough from the epoch for a part to be an hour
+/// older. Not the clock: a test decides nothing by it.
+fn now() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1 << 30)
+}
+
+/// Another process's part.
+fn others(slot: u64) -> String {
+    Part { process: this_process().wrapping_add(1), thread: 0, slot }.name()
+}
+
+/// The sweep takes another process's parts an hour old, in the folder and
+/// the folders in it; it leaves a part younger, as a running copy's is, a
+/// part of this process's own, every name that is not a part, and a
+/// folder it reaches by a link.
+#[test]
+fn the_sweep_takes_old_parts_and_nothing_else() {
+    let root = folder("sweep");
+    let inner = root.join("library").join("items");
+    std::fs::create_dir_all(&inner).unwrap();
+    let old = now() - STALE;
+    let young = now() - STALE + Duration::from_secs(1);
+    let own = Part { process: this_process(), thread: 0, slot: 0 }.name();
+    for (folder, name, when) in [
+        (&root, others(0), old),
+        (&inner, others(1), old),
+        (&root, others(2), young),
+        (&root, own.clone(), old),
+        (&root, "notes.part".to_string(), old),
+        (&root, ".hidden.part".to_string(), old),
+        (&root, "sculpt.hani".to_string(), old),
+    ] {
+        let path = folder.join(&name);
+        std::fs::write(&path, "x").unwrap();
+        written_at(&path, when);
+    }
+    let elsewhere = folder("sweep-elsewhere");
+    std::fs::write(elsewhere.join(others(3)), "x").unwrap();
+    written_at(&elsewhere.join(others(3)), old);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&elsewhere, root.join("linked")).unwrap();
+
+    sweep_under(&root, now());
+
+    let mut left = vec![
+        ".hidden.part".to_string(),
+        others(2),
+        own,
+        "library".to_string(),
+        "notes.part".to_string(),
+        "sculpt.hani".to_string(),
+    ];
+    #[cfg(unix)]
+    left.push("linked".to_string());
+    left.sort();
+    assert_eq!(names_in(&root), left);
+    assert!(names_in(&inner).is_empty(), "a part in a folder within was left");
+    assert_eq!(names_in(&elsewhere), [others(3)], "the sweep followed a link");
+}
+
+/// `name` spelled as a part is, by a reading of the spelling of its own:
+/// a dot, sixteen digits of lower-case hexadecimal, a dash, a number, a
+/// dash, a number, `.part`, each number with no leading zero.
+fn spelled_as_a_part(name: &str) -> bool {
+    let number = |digits: &str| {
+        !digits.is_empty()
+            && digits.len() <= 20
+            && digits.bytes().all(|byte| byte.is_ascii_digit())
+            && (digits == "0" || !digits.starts_with('0'))
+            && digits.parse::<u64>().is_ok()
+    };
+    let Some(rest) = name.strip_prefix('.').and_then(|rest| rest.strip_suffix(".part")) else {
+        return false;
+    };
+    let fields: Vec<&str> = rest.split('-').collect();
+    matches!(fields.as_slice(), [hex, thread, slot]
+        if hex.len() == 16
+            && hex.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            && number(thread)
+            && number(slot))
+}
+
+#[test]
+fn names_a_person_gives_are_not_parts() {
+    for name in [
+        "Inks.rack",
+        "sculpt.hani",
+        "sculpt.hani.tmp",
+        "notes.part",
+        ".part",
+        ".hidden.part",
+        ".0123456789ABCDEF-0-0.part",
+        ".0123456789abcdef-00-0.part",
+        ".0123456789abcdef-0.part",
+        ".0123456789abcdef-0-0-0.part",
+        ".0123456789abcdef-0-0.part.part",
+        "0123456789abcdef-0-0.part",
+        ".0123456789abcde-0-0.part",
+    ] {
+        assert!(!is_part(name), "{name} was taken for a part");
+    }
+    assert!(is_part(".0123456789abcdef-0-0.part"));
+}
+
+proptest::proptest! {
+    /// Every name this code makes is a part, and is the part it was made
+    /// for.
+    #[test]
+    fn every_part_made_is_known_again(
+        process in proptest::prelude::any::<u64>(),
+        thread in proptest::prelude::any::<u64>(),
+        slot in proptest::prelude::any::<u64>(),
+    ) {
+        let part = Part { process, thread, slot };
+        proptest::prop_assert_eq!(Part::of(&part.name()), Some(part));
+    }
+
+    /// No name is taken for a part but one spelled exactly as a part is:
+    /// any name at all, and any name near a part's.
+    #[test]
+    fn only_a_part_is_taken_for_one(
+        name in proptest::prop_oneof![
+            ".*",
+            "\\.?[0-9a-fA-F]{14,18}-0?[0-9]{1,3}-0?[0-9]{1,3}(\\.part)?",
+            "[ -~]{0,8}\\.part",
+        ],
+    ) {
+        proptest::prop_assert_eq!(is_part(&name), spelled_as_a_part(&name), "{:?}", name);
+    }
+
+    /// Two processes, or two threads of one, or two slots of one thread,
+    /// have two parts for any file, whatever their numbers.
+    #[test]
+    fn two_writers_have_two_parts(
+        one in proptest::prelude::any::<u64>(),
+        other in proptest::prelude::any::<u64>(),
+        thread in 0u64..64,
+        slot in 0u64..64,
+    ) {
+        proptest::prop_assume!(one != other);
+        let part = |process, thread, slot| Part { process, thread, slot }.name();
+        proptest::prop_assert_ne!(part(one, thread, slot), part(other, thread, slot));
+        proptest::prop_assert_ne!(part(one, thread, slot), part(one, thread + 1, slot));
+        proptest::prop_assert_ne!(part(one, thread, slot), part(one, thread, slot + 1));
+    }
+}
