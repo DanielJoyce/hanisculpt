@@ -465,9 +465,7 @@ impl AddState {
 /// The copies of a solid that symmetry asks for: a mirror's, a radial
 /// copy's, or one of each, but for the solid itself.
 fn flips(symmetry: hani_core::Symmetry) -> Vec<hani_core::Flip> {
-    let mut out = [hani_core::Flip::IDENTITY; hani_core::Symmetry::MAX_MIRRORS];
-    let count = symmetry.flips(super::MIRROR_CENTRE, &mut out);
-    out[..count].to_vec()
+    symmetry.twins(super::MIRROR_CENTRE).copies().to_vec()
 }
 
 /// The pieces of a gesture, and their mirrors, as solids.
@@ -902,11 +900,10 @@ impl Hani {
     fn drapes(&self, relief: &solid::Relief, seat: Placed) -> Option<Vec<Drape>> {
         let volume = self.doc.active_volume();
         let turned = self.inserts.cut;
-        let mut sides = vec![hani_core::Flip::IDENTITY];
-        sides.extend(flips(self.framed_symmetry()));
+        let sides = self.framed_symmetry().twins(super::MIRROR_CENTRE);
         let mut samples = 0_i64;
         let mut drapes = Vec::with_capacity(sides.len());
-        for flip in &sides {
+        for flip in sides.iter() {
             let centre = flip.point(seat.centre);
             let frame = glam::Mat3::from_cols(
                 flip.direction(seat.frame.x_axis),

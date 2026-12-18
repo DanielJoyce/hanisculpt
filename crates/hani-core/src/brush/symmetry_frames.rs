@@ -30,6 +30,7 @@
 //! and [`Change::Symmetry`], and the project's table of sections
 //! (`io/project/sections.rs`) writes and reads the section.
 
+use contracts::debug_requires;
 use glam::{Quat, Vec3};
 use rustc_hash::FxHashMap;
 
@@ -72,7 +73,7 @@ impl MirrorAxis {
 ///
 /// # The centre is a parameter and not a field, and that is deliberate
 ///
-/// [`Symmetry::mirrors`] and [`Symmetry::flips`] both take a `centre: Vec3`
+/// [`Symmetry::twins`] takes a `centre: Vec3`
 /// rather than reading one from here, so the mirror plane is a property of the
 /// call and not of the switch. **The value passed today is always the lattice
 /// origin**, which is what this type meant before the parameter existed and
@@ -168,8 +169,8 @@ pub struct Flip {
 }
 
 impl Flip {
-    /// The copy that is not a copy: used to fill the caller's array before
-    /// [`Symmetry::flips`] says how much of it is real.
+    /// The copy that is not a copy: the stamp's own place, first of every
+    /// [`Twins`].
     pub const IDENTITY: Flip = Flip { linear: glam::Mat3::IDENTITY, offset: Vec3::ZERO };
 
     /// A reflection across the planes through `about` that `sign` turns
@@ -197,6 +198,53 @@ impl Flip {
     pub fn source_of(self, at: Vec3) -> Vec3 {
         self.linear.transpose() * (at - self.offset)
     }
+
+    /// A stamp carried to this copy's place. Its surface normal and the
+    /// direction the stroke is travelling turn with it: a twin that kept the
+    /// original tangent would comb its pattern, and drag its material, the
+    /// wrong way round.
+    #[inline]
+    pub fn carry(self, stamp: &Stamp) -> Stamp {
+        Stamp {
+            centre: self.point(stamp.centre),
+            normal: self.direction(stamp.normal),
+            tangent: self.direction(stamp.tangent),
+            ..*stamp
+        }
+    }
+}
+
+/// Every place a stamp goes under a [`Symmetry`], each once, the stamp's
+/// own first: what [`Symmetry::twins`] gives. A slice of [`Flip`]s.
+#[derive(Debug, Clone, Copy)]
+pub struct Twins {
+    flips: [Flip; Symmetry::MAX_TWINS],
+    len: usize,
+}
+
+impl std::ops::Deref for Twins {
+    type Target = [Flip];
+
+    fn deref(&self) -> &[Flip] {
+        &self.flips[..self.len]
+    }
+}
+
+impl Twins {
+    /// The copies alone, the stamp's own place left out: for what is laid
+    /// beside an original the caller already has, a cutter or a sketch line.
+    pub fn copies(&self) -> &[Flip] {
+        &self[1..]
+    }
+
+    /// Each place with `stamp` carried to it. The first is `stamp` itself,
+    /// untouched, and not the identity applied to it, which could turn a
+    /// -0.0 to a 0.0.
+    pub fn stamps<'a>(&'a self, stamp: &'a Stamp) -> impl Iterator<Item = (Flip, Stamp)> + 'a {
+        self.iter().enumerate().map(move |(index, flip)| {
+            (*flip, if index == 0 { *stamp } else { flip.carry(stamp) })
+        })
+    }
 }
 
 impl Symmetry {
@@ -215,9 +263,11 @@ impl Symmetry {
     /// The most radial copies, the stamp's own among them.
     pub const MAX_RADIAL: u8 = 16;
 
-    /// Most twins a single stamp can have: every radial copy of every
-    /// combination of three planes, but for the stamp itself.
-    pub const MAX_MIRRORS: usize = Self::MAX_RADIAL as usize * 8 - 1;
+    /// The most places a stamp can go, its own among them: fifteen turns of
+    /// all three planes (arithmetic, by the table at [`Symmetry::twins`]: an
+    /// odd count keeps every turn, so 15 x 8 = 120; an even count with all
+    /// three planes keeps half its turns, so at most 16 x 8 / 2 = 64).
+    pub const MAX_TWINS: usize = 120;
 
     pub fn is_off(self) -> bool {
         self.enabled.iter().all(|on| !on) && self.radial <= 1
@@ -269,17 +319,45 @@ impl Symmetry {
         self
     }
 
-    /// Write every twin as a [`Flip`], returning how many there are. Never
-    /// includes the identity.
+    /// Every place a stamp goes, each once: the stamp's own first, as
+    /// [`Flip::IDENTITY`] to the bit, then each copy, in the frame, its
+    /// origin moved by `centre`: `frame * turn_k * mirror_c * frame^-1`, for
+    /// the turns k of the radial count n and each set c of the enabled
+    /// planes, k outermost. Every loop over a symmetry's copies walks this,
+    /// in the engine and in the application (issue 438).
     ///
-    /// The twins are every radial turn of every combination of the enabled
-    /// planes, in the frame, its origin moved by `centre`: `frame * turn_k *
-    /// mirror_c * frame^-1`.
+    /// **Each place once (issue 287).** The copies are a group, and two of
+    /// its words name one map when `mirror_c' * mirror_c = turn_(k'-k)`. A
+    /// set of mirrors is a turn about the radial axis only when it is the
+    /// two planes the axis lies in, which is half a turn, and half a turn
+    /// is one of the n only when n is even. So the copies repeat exactly
+    /// when n is even and both planes through the axis are on, and then
+    /// `(k + n/2, c xor through)` is `(k, c)` again: the turns from n/2 on
+    /// are not walked. Decided by that arithmetic and not by comparing
+    /// matrices, whose rounding makes the repeat differ in the last bits.
+    /// What is kept is computed as it always was, in the order it always
+    /// was. The count is the order of the group:
     ///
-    /// Public because the cut preview mirrors its outline with the same flips
-    /// the cut itself uses, so what is drawn on the other side of the plane is
-    /// what goes there.
-    pub fn flips(self, centre: Vec3, out: &mut [Flip; Self::MAX_MIRRORS]) -> usize {
+    /// | Radial n | Planes through the axis | Places, with p planes on |
+    /// |---|---|---|
+    /// | any | not both on | n x 2^p |
+    /// | odd | both on | n x 2^p |
+    /// | even | both on | n x 2^p / 2 |
+    ///
+    /// So 16 round Y with X, Y and Z is 64 places, which were 128 with each
+    /// twice; 15 with all three is the most, [`Self::MAX_TWINS`].
+    ///
+    /// A stamp landing on a mirror plane is still applied twice at nearly
+    /// the same place, by two different copies. That is deliberate: the two
+    /// falloffs overlap smoothly, whereas suppressing the twin near the
+    /// plane would put a visible step in the stroke strength exactly where
+    /// the user is trying to work.
+    ///
+    /// A fixed array and not a `Vec`: this runs once a stamp, and a stroke
+    /// lays down thousands.
+    #[debug_requires(centre.is_finite(), "a symmetry about a centre that is not a place")]
+    #[contracts::debug_ensures(ret[0] == Flip::IDENTITY, "the stamp's own place is not first")]
+    pub fn twins(self, centre: Vec3) -> Twins {
         let origin = self.frame.origin + centre;
         let turn = glam::Mat3::from_quat(self.frame.rotation);
         let back = turn.transpose();
@@ -289,14 +367,18 @@ impl Symmetry {
             MirrorAxis::Z => Vec3::Z,
         };
         let copies = self.radial();
-        let mut count = 0;
-        for k in 0..copies {
+        let along = self.radial_axis.index();
+        let half_turn_is_mirrored =
+            copies.is_multiple_of(2) && (0..3).all(|index| index == along || self.enabled[index]);
+        let turns = if half_turn_is_mirrored { copies / 2 } else { copies };
+        let mut twins = Twins { flips: [Flip::IDENTITY; Self::MAX_TWINS], len: 1 };
+        for k in 0..turns {
             let spin = glam::Mat3::from_axis_angle(
                 axis,
                 std::f32::consts::TAU * f32::from(k) / f32::from(copies),
             );
             // Each combination is a bit per axis; 0 with no turn is the
-            // original, which is the caller's to apply and not a twin.
+            // stamp's own, which is first already.
             for combination in 0..8usize {
                 if k == 0 && combination == 0 {
                     continue;
@@ -313,45 +395,11 @@ impl Symmetry {
                 }
                 let local = spin * glam::Mat3::from_diagonal(sign);
                 let linear = turn * local * back;
-                out[count] = Flip { linear, offset: origin - linear * origin };
-                count += 1;
+                twins.flips[twins.len] = Flip { linear, offset: origin - linear * origin };
+                twins.len += 1;
             }
         }
-        count
-    }
-
-    /// Write every mirrored twin of a stamp into `out`, returning how many
-    /// there are. Never includes the stamp itself.
-    ///
-    /// `centre` moves the frame's origin; see [`Symmetry::flips`].
-    ///
-    /// Fills a caller owned array rather than returning a `Vec`, because this
-    /// runs once per stamp and a stroke lays down thousands: allocating here
-    /// would put the sculpt loop back in the allocator.
-    ///
-    /// A stamp landing on a mirror plane is applied twice at nearly the same
-    /// place. That is deliberate: the two falloffs overlap smoothly, whereas
-    /// suppressing the twin near the plane would put a visible step in the
-    /// stroke strength exactly where the user is trying to work.
-    pub fn mirrors(
-        self,
-        stamp: &Stamp,
-        centre: Vec3,
-        out: &mut [Stamp; Self::MAX_MIRRORS],
-    ) -> usize {
-        let mut flips = [Flip::IDENTITY; Self::MAX_MIRRORS];
-        let count = self.flips(centre, &mut flips);
-        for (twin, flip) in out.iter_mut().zip(&flips[..count]) {
-            *twin = *stamp;
-            // A twin moves to its copy's place and turns its surface normal
-            // and the direction the stroke is travelling with it: a twin that
-            // kept the original tangent would comb its pattern, and drag its
-            // material, the wrong way round.
-            twin.centre = flip.point(stamp.centre);
-            twin.normal = flip.direction(stamp.normal);
-            twin.tangent = flip.direction(stamp.tangent);
-        }
-        count
+        twins
     }
 
     /// The enabled planes as "Off", "X", or "XZ", and the radial copies.
@@ -551,7 +599,7 @@ fn axis_code(axis: MirrorAxis) -> u8 {
 
 #[cfg(test)]
 #[path = "symmetry_tests.rs"]
-mod symmetry_tests;
+pub(crate) mod symmetry_tests;
 
 #[cfg(test)]
 mod tests {

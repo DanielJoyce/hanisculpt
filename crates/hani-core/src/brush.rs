@@ -99,7 +99,7 @@ mod classic;
 pub use falloff::FalloffCurve;
 pub use kind::{BrushDirection, BrushKind};
 pub use move_stroke::MoveStroke;
-pub use symmetry_frames::{Flip, MirrorAxis, Symmetry, SymmetryFrame};
+pub use symmetry_frames::{Flip, MirrorAxis, Symmetry, SymmetryFrame, Twins};
 // The mask's operation is its stroke's.
 pub use crate::mask::stroke::MaskOp;
 
@@ -388,3 +388,6 @@ mod move_undo_tests;
 
 #[cfg(test)]
 mod tilt_tests;
+
+#[cfg(test)]
+mod twins_tests;

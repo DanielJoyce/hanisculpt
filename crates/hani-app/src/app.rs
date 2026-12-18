@@ -245,8 +245,8 @@ const VOXEL_SIZE_MM: f32 = 0.25;
 
 /// The point every enabled mirror plane passes through: the lattice origin.
 ///
-/// **One constant, so there is one answer.** `Symmetry::mirrors` and
-/// `Symmetry::flips` take the centre as a parameter rather than assuming it,
+/// **One constant, so there is one answer.** `Symmetry::twins` takes the
+/// centre as a parameter rather than assuming it,
 /// and `cursor::build` draws the planes where this says they are, so the
 /// mirroring the engine performs and the mirroring the viewport promises come
 /// from the same number.

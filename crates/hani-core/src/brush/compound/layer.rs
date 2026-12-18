@@ -250,7 +250,7 @@ pub struct Layer {
     line: bool,
     /// Where the last stamp of a line was put down: the stroke's own, and
     /// each of its mirrors'.
-    last: [Option<Vec3>; 1 + Symmetry::MAX_MIRRORS],
+    last: [Option<Vec3>; Symmetry::MAX_TWINS],
     /// What each voxel the stroke has covered was left holding by the
     /// layer before any of it was smoothed, as the bits of an `f32`, by
     /// brick, and [`UNLAID`] for a voxel that has not been laid on; and
@@ -268,7 +268,7 @@ impl Default for Layer {
         Self {
             coverage: FxHashMap::default(),
             line: false,
-            last: [None; 1 + Symmetry::MAX_MIRRORS],
+            last: [None; Symmetry::MAX_TWINS],
             plain: FxHashMap::default(),
             smoothing: LaidScratch::default(),
         }
@@ -286,7 +286,7 @@ impl Layer {
     pub fn begin(&mut self, line: bool) {
         self.coverage.clear();
         self.line = line;
-        self.last = [None; 1 + Symmetry::MAX_MIRRORS];
+        self.last = [None; Symmetry::MAX_TWINS];
         self.plain.clear();
     }
 
@@ -563,14 +563,8 @@ impl Compound {
         layer: &mut Layer,
         scratch: &mut BrushScratch,
     ) {
-        self.lay_one(volume, stamp, tip, layer, 0, scratch);
-        if symmetry.is_off() {
-            return;
-        }
-        let mut twins = [*stamp; Symmetry::MAX_MIRRORS];
-        let count = symmetry.mirrors(stamp, centre, &mut twins);
-        for (index, twin) in twins[..count].iter().enumerate() {
-            self.lay_one(volume, twin, tip, layer, 1 + index, scratch);
+        for (which, (_, twin)) in symmetry.twins(centre).stamps(stamp).enumerate() {
+            self.lay_one(volume, &twin, tip, layer, which, scratch);
         }
     }
 
@@ -1777,6 +1771,54 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// Issue 438: a layer walks each of a symmetry's places once, with the
+    /// `which` of each the old loop gave it, so that each twin's line is
+    /// joined to its own last stamp. To the bit under one mirror, three and
+    /// six round Y; under sixteen round Y with three mirrors, the first half
+    /// of the old loop (whose 128 twins are more than a layer now keeps a
+    /// line for, so the whole of it is not run here).
+    #[test]
+    fn a_layer_walks_each_place_once() {
+        use crate::brush::symmetry_frames::symmetry_tests::{old_stamps, roads_symmetries};
+        use crate::testing::assert_same_bits;
+        let compound = brush(Actions::of(crate::BrushKind::Draw).expect("Draw is actions"), 6.0, 0.5);
+        // Three stamps of a line, out along a way no plane or turn maps
+        // to itself.
+        let stamps: Vec<Stamp> = (0..3)
+            .map(|index| {
+                let towards = Vec3::new(0.48 + 0.03 * index as f32, 0.6, 0.64).normalize();
+                stamp(towards).with_tangent(Vec3::X)
+            })
+            .collect();
+        for (name, symmetry) in roads_symmetries() {
+            let places = symmetry.twins(CENTRE).len();
+            let lay = |by: &dyn Fn(&mut Volume, &Stamp, &mut Layer, &mut BrushScratch)| {
+                let mut volume = ball();
+                let (mut layer, mut scratch) = (Layer::new(), BrushScratch::new());
+                volume.begin_stroke();
+                layer.begin(true);
+                for stamp in &stamps {
+                    by(&mut volume, stamp, &mut layer, &mut scratch);
+                }
+                volume.end_stroke();
+                volume
+            };
+            let now = lay(&|volume, stamp, layer, scratch| {
+                compound.lay_symmetric(volume, stamp, None, symmetry, CENTRE, layer, scratch)
+            });
+            let old = lay(&|volume, stamp, layer, scratch| {
+                let twins = old_stamps(symmetry, CENTRE, stamp);
+                if !name.starts_with("sixteen") {
+                    assert_eq!(twins.len(), places, "{name}: the old loop repeated");
+                }
+                for (which, (_, twin)) in twins[..places].iter().enumerate() {
+                    compound.lay_one(volume, twin, None, layer, which, scratch);
+                }
+            });
+            assert_same_bits(&now, &old, &format!("a layer, {name}"));
         }
     }
 }

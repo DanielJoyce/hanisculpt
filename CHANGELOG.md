@@ -23,6 +23,13 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: an even number of radial copies with two mirrors laid every stroke twice
+
+With an even number of radial copies and both mirrors through the radial
+axis on, each place round the axis was reached twice, so a stroke went
+down at twice the strength (and Move went twice as far) and cost twice the
+time. Each place is now stamped once (issue 287).
+
 ### Fixed: a crash or a full disk in the middle of a write could leave a file empty or half written
 
 Every file the application writes over, a saved sculpt, the autosave, an

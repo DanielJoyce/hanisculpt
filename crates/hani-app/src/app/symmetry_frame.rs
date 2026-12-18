@@ -263,8 +263,9 @@ mod tests {
             "refused a plane the body is on: {}",
             app.status
         );
-        let mut flips = [hani_core::Flip::IDENTITY; Symmetry::MAX_MIRRORS];
-        assert_eq!(app.framed_symmetry().flips(super::super::MIRROR_CENTRE, &mut flips), 1);
+        let twins = app.framed_symmetry().twins(super::super::MIRROR_CENTRE);
+        let flips = twins.copies();
+        assert_eq!(flips.len(), 1);
         let across = frame.origin + turn * Vec3::new(5.0, 1.0, -2.0);
         let expected = frame.origin + turn * Vec3::new(-5.0, 1.0, -2.0);
         assert!(flips[0].point(across).distance(expected) < 1.0e-3);

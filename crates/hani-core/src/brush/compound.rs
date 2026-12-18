@@ -430,14 +430,8 @@ impl Compound {
         centre: Vec3,
         scratch: &mut BrushScratch,
     ) {
-        self.apply(volume, stamp, tip, scratch);
-        if symmetry.is_off() {
-            return;
-        }
-        let mut twins = [*stamp; Symmetry::MAX_MIRRORS];
-        let count = symmetry.mirrors(stamp, centre, &mut twins);
-        for twin in &twins[..count] {
-            self.apply(volume, twin, tip, scratch);
+        for (_, twin) in symmetry.twins(centre).stamps(stamp) {
+            self.apply(volume, &twin, tip, scratch);
         }
     }
 
