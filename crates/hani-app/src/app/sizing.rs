@@ -6,8 +6,10 @@
 //! ([`Hani::takes`]) and of nothing else: the S drag and the brackets move
 //! the radius, and the U drag the weight the bar shows (the strength, the
 //! mask's strength, or the paint's opacity), and each only where the bar
-//! shows that number live. Before this, `SizingStarted` and `apply_sizing`
-//! decided by a rule of their own (`Hani::weightless`), so U moved the
+//! shows that number live, or for a cable on Transform's Place the card.
+//! A refused gesture leaves the pointer to the tool
+//! ([`Hani::sizing_heeded`]). Before this, `SizingStarted` and
+//! `apply_sizing` decided by a rule of their own (`Hani::weightless`), so U moved the
 //! sculpt strength in Paint (issue 351) and S the radius under the cut and
 //! with a sketched mask up (issue 407).
 //!
@@ -66,8 +68,19 @@ impl Hani {
         self.sizing = Some(Sizing { what, from_pixel, anchor: Some((moved, self.sized(moved))) });
     }
 
+    /// Whether a sizing gesture is held and the tool in hand takes it now:
+    /// what decides that a press, or a move, is the gesture's. A gesture
+    /// refused part way, by a tool taken up under the key, does not take
+    /// the pointer, as one refused at the start does not; so a press with
+    /// S held and the cut in hand cuts, whichever key went down first.
+    pub(super) fn sizing_heeded(&self) -> bool {
+        self.sizing.is_some_and(|sizing| self.takes().drags(sizing.what).is_some())
+    }
+
     /// Move the number a sizing gesture is holding, from how far the
     /// pointer has travelled since it was anchored. Horizontal only.
+    /// Whether the move was the gesture's: not while it is refused, so
+    /// that the move goes on to what the press began.
     ///
     /// Asked again at each move: a part taken up, or a tool changed, while
     /// the key is held can refuse the drag or change what it moves. While
@@ -76,13 +89,13 @@ impl Hani {
     /// next move's travel and not by all the way travelled before (issue
     /// 333). A drag that comes to move another number is anchored afresh
     /// where the pointer is.
-    pub(super) fn apply_sizing(&mut self, to: Vec2) {
+    pub(super) fn apply_sizing(&mut self, to: Vec2) -> bool {
         let Some(sizing) = self.sizing else {
-            return;
+            return false;
         };
         let Some((moved, range)) = self.takes().drags(sizing.what) else {
             self.sizing = Some(Sizing { from_pixel: to, anchor: None, ..sizing });
-            return;
+            return false;
         };
         let (from_pixel, original) = match sizing.anchor {
             Some((anchored, original)) if anchored == moved => (sizing.from_pixel, original),
@@ -100,6 +113,7 @@ impl Hani {
             Moved::Weight(_) => original + travel * WEIGHT_PER_PIXEL,
         };
         self.set_sized(moved, value.clamp(*range.start(), *range.end()));
+        true
     }
 
     /// `[` or `]`: the radius times `factor`, where the tool in hand takes

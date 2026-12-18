@@ -581,7 +581,7 @@ impl Hani {
                 // worse of the two surprises, and the pointer belongs to that
                 // gesture whether or not a button is down.
                 if button == PointerButton::Left
-                    && self.sizing.is_none()
+                    && !self.sizing_heeded()
                     && let Some(gizmo) = self.gizmo
                     && let Some(handle) =
                         gizmo::pick(&self.camera, self.viewport_size, &gizmo, position)
@@ -635,7 +635,8 @@ impl Hani {
                     // one-shot may reasonably outrank a resize, an ongoing paint
                     // may not, and a resize whose press turned into a stroke is
                     // the worse of the two surprises.
-                    PointerButton::Left if self.sizing.is_some() => DragKind::Sizing,
+                    // Only while the tool in hand takes it (`sizing_heeded`).
+                    PointerButton::Left if self.sizing_heeded() => DragKind::Sizing,
                     PointerButton::Left => match self.tool {
                         // The mode was chosen deliberately and the next left
                         // drag is the line, not a stroke.
@@ -778,9 +779,9 @@ impl Hani {
                 self.sketch_moved(position);
 
                 // A held sizing key owns the pointer whether or not a button
-                // is down, so this comes before the drag cases.
-                if self.sizing.is_some() {
-                    self.apply_sizing(position);
+                // is down, so this comes before the drag cases; while the
+                // tool in hand refuses it, the move goes on to them.
+                if self.apply_sizing(position) {
                     self.refresh_overlay();
                     return;
                 }

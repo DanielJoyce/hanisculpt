@@ -11,8 +11,9 @@
 //! them is a control on a panel.
 //!
 //! **The drags and the keys are decided here** (issue 442): S, U, `[`,
-//! `]` and `x` move a number only where the bar shows it live, and U
-//! moves the weight the bar shows. [`Takes::drags`] is what the sizing
+//! `]` and `x` move a number only where the bar shows it live (and S and
+//! the brackets a cable's thickness on Transform's Place, where the card
+//! shows it), and U moves the weight the bar shows. [`Takes::drags`] is what the sizing
 //! gesture asks (`app/sizing.rs`), and `toggle_mirror` asks
 //! [`Symmetry::keys`]; nothing else decides them.
 //!
@@ -274,6 +275,7 @@ impl Hani {
 
         let radius_state = State::unless(sketches);
         let radius_bar = only(sized, radius_state);
+        let radius_read = if self.placing_a_cable() { radius_state } else { radius_bar };
         let radius = Radius {
             number: Number {
                 on: Surfaces {
@@ -293,9 +295,11 @@ impl Hani {
                 // A sculpt's view keeps the radius too (`apply_view`).
                 kept: Kept::PresetAndDocument,
             },
-            // Only where the bar shows it live (issue 442).
-            drag: heeded_on(radius_bar),
-            keys: heeded_on(radius_bar),
+            // Only where the bar shows it live (issue 442); and a cable on
+            // Transform's Place, which is as thick as the radius, where the
+            // card does (issue 443 has the bar show it there).
+            drag: heeded_on(radius_read),
+            keys: heeded_on(radius_read),
         };
 
         // The bar's and the dock's weight is `weight()`, asked here for
@@ -487,7 +491,8 @@ impl Hani {
 /// A drag or a key is heeded where the bar shows what it moves live, and
 /// refused where the bar greys it or does not show it (issue 442): a
 /// number moved where it cannot be seen is the fault of issues 351 and
-/// 407. The one rule for S, U, `[`, `]` and `x`.
+/// 407. The one rule for S, U, `[`, `]` and `x`; a cable on Transform's
+/// Place asks it of the card (`Hani::placing_a_cable`).
 fn heeded_on(bar: State) -> Heeds {
     match bar {
         State::Live => Heeds::Heeded,

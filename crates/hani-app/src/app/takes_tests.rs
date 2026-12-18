@@ -26,8 +26,11 @@ use super::super::test_support::{
 };
 use super::super::{Hani, MASK_STRENGTH_SLOT, Tool};
 use super::{Edge, Heeds, Kept, Number, Range, State, Surfaces, Takes, Weighs};
+use super::super::adding::Insert;
+use hani_core::solid::Form;
+
 use crate::message::{
-    DockTab, MeasureMessage, Message, PaintTouch, PaintingMessage, PanelSection, Rail,
+    AddMessage, DockTab, MeasureMessage, Message, PaintTouch, PaintingMessage, PanelSection, Rail,
     SketchMessage, StudioMessage, Workspace,
 };
 use crate::pen::{PenAction, PenButton};
@@ -65,7 +68,12 @@ enum Row {
     Gizmo,
     SketchedStroke,
     SketchedMask,
+    /// An insert brush in hand in Sculpt.
     Insert,
+    /// A shape in hand on Transform's Place.
+    Place,
+    /// A hung cable in hand on Transform's Place, as thick as the radius.
+    PlaceCable,
     Compound,
 }
 
@@ -119,7 +127,7 @@ fn row_of_tool(tool: Tool) -> Row {
 fn row_of_rail(rail: Rail) -> Row {
     match rail {
         Rail::Brush => Row::Draw,
-        Rail::Place => Row::Insert,
+        Rail::Place => Row::Place,
         Rail::Measure => Row::Measure,
         Rail::Move => Row::Move,
         Rail::Paint => Row::Loaded,
@@ -132,8 +140,8 @@ fn row_of_rail(rail: Rail) -> Row {
 }
 
 /// Every row: those of each kind, touch, filter, tool and rail, and the
-/// ones that are a setting of one (a stamp, a sketch, a part held, a
-/// compound brush).
+/// ones that are a setting of one (a stamp, a sketch, a part held in
+/// Sculpt, a cable on Place, a compound brush).
 fn every_row() -> Vec<Row> {
     let mut rows: Vec<Row> = BrushKind::ALL.into_iter().map(row_of_kind).collect();
     rows.extend(PaintTouch::ALL.into_iter().map(row_of_touch));
@@ -144,7 +152,14 @@ fn every_row() -> Vec<Row> {
             .map(row_of_tool),
     );
     rows.extend(Rail::ALL.into_iter().map(row_of_rail));
-    rows.extend([Row::Stamp, Row::SketchedStroke, Row::SketchedMask, Row::Compound]);
+    rows.extend([
+        Row::Stamp,
+        Row::SketchedStroke,
+        Row::SketchedMask,
+        Row::Insert,
+        Row::PlaceCable,
+        Row::Compound,
+    ]);
     rows.sort();
     rows.dedup();
     rows
@@ -174,6 +189,12 @@ fn set_up_in(mut app: Hani, row: Row) -> Hani {
         let mut messages = vec![Message::RailChosen(Rail::Mask)];
         messages.extend(also.map(Message::MaskFilterChosen));
         messages
+    };
+    let placing = |what| {
+        vec![
+            Message::WorkspaceChosen(Workspace::Transform),
+            Message::Add(AddMessage::Chosen(Some(what))),
+        ]
     };
     let messages = match row {
         Row::Draw => kind(BrushKind::Draw),
@@ -222,6 +243,8 @@ fn set_up_in(mut app: Hani, row: Row) -> Hani {
             Message::LibraryKey(0),
             Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))),
         ],
+        Row::Place => placing(Insert::Shape(Form::Ball)),
+        Row::PlaceCable => placing(Insert::Hung),
         Row::Compound => vec![
             Message::BrushKindChanged(BrushKind::Draw),
             Message::Studio(StudioMessage::ActionsChosen(
@@ -379,6 +402,8 @@ fn today(row: Row) -> &'static str {
         Row::SketchedStroke => "LLL++ SLLL+ LLLsp -LL L LL LL Lx xx L L L-L+ ---",
         Row::SketchedMask => "GGGxx MGGGx GGGcc --L - -- LL L+ ++ L - L-L+ -LL",
         Row::Insert => "LL-++ SGG-x GG-sp -L- - -- -- -+ ++ - G L--+ ---",
+        Row::Place => "?",
+        Row::PlaceCable => "?",
         Row::Compound => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
     }
 }
@@ -418,7 +443,10 @@ fn weight_name(shown: Weighs) -> &'static str {
 
 /// Every number and choice a tool keeps, by name, read so that two can be
 /// compared: each probe of [`probes`], the three weights apart, every
-/// other tool's strength, and the undo entries.
+/// other tool's strength, the undo entries, and what else a gesture over
+/// the view could reach: whether the document is unsaved, Part's key, the
+/// mirror on Y and Z, the view, and how Place sets a part down. Not the
+/// field itself, which no gesture here touches without an undo entry.
 fn everything_kept(app: &Hani) -> Vec<(&'static str, String)> {
     let mut kept: Vec<(&'static str, String)> = probes()
         .into_iter()
@@ -441,6 +469,23 @@ fn everything_kept(app: &Hani) -> Vec<(&'static str, String)> {
         .collect();
     kept.push(("other strengths", format!("{others:?}")));
     kept.push(("undo entries", app.history.stats().undo_entries.to_string()));
+    let mirror = app.symmetry_settings();
+    let mirrored = |axis| mirror.axis(axis).to_string();
+    let place = &app.inserts;
+    kept.extend([
+        ("unsaved", app.unsaved.to_string()),
+        ("part's key", format!("{:?}", app.key_spec)),
+        ("symmetry on Y", mirrored(hani_core::brush::MirrorAxis::Y)),
+        ("symmetry on Z", mirrored(hani_core::brush::MirrorAxis::Z)),
+        ("view", format!("{:?}", app.camera)),
+        (
+            "placing",
+            format!(
+                "{} {} {} {:?} {:?}",
+                place.blend, place.lift, place.sag, place.start, place.end
+            ),
+        ),
+    ]);
     kept
 }
 
@@ -491,7 +536,8 @@ type Gesture = (&'static str, Box<dyn Fn(&mut Hani)>, Vec<&'static str>);
 /// the number the description says, and that alone, where it says the
 /// drag or key is heeded; and nothing at all, no number of any tool and
 /// no undo entry, where it says refused. The description heeds them where
-/// the bar shows their number live (`heeded_on`), which
+/// the bar shows their number live (`heeded_on`), or for a cable on
+/// Place the card, which
 /// [`the_drags_are_heeded_where_the_bar_shows_their_number`] holds it to.
 #[test]
 fn the_drags_and_keys_do_what_the_description_says() {
@@ -499,7 +545,8 @@ fn the_drags_and_keys_do_what_the_description_says() {
     for row in every_row() {
         let said = set_up(row).takes();
         let weight = weight_name(said.weight.shown);
-        let mirror = may_change(said.symmetry.keys, &["symmetry", "undo entries"]);
+        // The mirror is the document's: a change to it is unsaved.
+        let mirror = may_change(said.symmetry.keys, &["symmetry", "undo entries", "unsaved"]);
         let gestures: [Gesture; 7] = [
             (
                 "the S drag",
@@ -532,13 +579,19 @@ fn the_drags_and_keys_do_what_the_description_says() {
 
 /// The description heeds a drag or a key where the bar shows its number
 /// live, and only there (issue 442's rule): a number greyed or not shown is
-/// not moved by a gesture the person cannot see the end of.
+/// not moved by a gesture the person cannot see the end of. One exception:
+/// a cable on Transform's Place is as thick as the radius, which the card
+/// shows there and the bar does not (issue 443), and S and the brackets
+/// size it where the card shows it live. Not the bar or the card in every
+/// row: the card shows the radius in Cut, Part, Measure, Look and Gizmo,
+/// and the weight in Cut, Measure and Look, where nothing reads them.
 #[test]
 fn the_drags_are_heeded_where_the_bar_shows_their_number() {
     let heeded_on = |bar: State| if bar == State::Live { Heeds::Heeded } else { Heeds::Refused };
     for row in every_row() {
         let takes = set_up(row).takes();
-        let radius = heeded_on(takes.radius.number.on.bar);
+        let on = takes.radius.number.on;
+        let radius = heeded_on(if row == Row::PlaceCable { on.card } else { on.bar });
         assert_eq!(takes.radius.drag, radius, "{row:?}: the S drag");
         assert_eq!(takes.radius.keys, radius, "{row:?}: `[` and `]`");
         assert_eq!(takes.weight.drag, heeded_on(takes.weight.number.on.bar), "{row:?}: U");

@@ -1343,7 +1343,10 @@ is: counted from where U went down, the first move after the part moved
 the strength by all the travel made with the part in hand, 0.144 in one
 move in the review's probe. **S** follows the same rule since issue
 442: it sizes where the bar shows the radius live, so not under the
-gizmo, Cut, Part, Measure or Look. A greyed number is its label in the
+gizmo, Cut, Part, Measure or Look; and a cable on Place, whose
+thickness is the radius, which the Space card shows there
+(`Hani::placing_a_cable`). A press with a refused key held is the
+tool's (`Hani::sizing_heeded`). A greyed number is its label in the
 muted colour, its value with no field to type in, and a rail in place of the slider
 (`crate::ui::Number::greyed`); greyed shapes are buttons with no press,
 the chosen one a dimmed accent (`crate::ui::segmented_greyed`,

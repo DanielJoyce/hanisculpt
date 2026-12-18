@@ -6,11 +6,15 @@
 //! moves. The table over every tool is `takes_tests.rs`'s
 //! `the_drags_and_keys_do_what_the_description_says`.
 
-use super::super::Hani;
+use super::super::adding::Insert;
 use super::super::test_support::{
-    SIZE, app, centre_of_viewport, drag_holding, key_down, most_covered, painted, update,
+    SIZE, app, centre_of_viewport, drag_holding, key_down, key_up, most_covered, painted,
+    same_field, update,
 };
-use crate::message::{Message, PointerButton, PointerEvent, Rail, SketchMessage, Workspace};
+use super::super::{DragKind, Hani, Tool};
+use crate::message::{
+    AddMessage, Message, PointerButton, PointerEvent, Rail, SketchMessage, Workspace,
+};
 use iced::Vector;
 
 /// What any of the four could move: the brush's size and strength, the
@@ -102,4 +106,112 @@ fn with_a_sketched_mask_up_s_u_and_the_brackets_change_nothing() {
     let before = numbers(&app);
     every_gesture(&mut app);
     assert_eq!(numbers(&app), before, "a gesture over a sketched mask moved a number");
+}
+
+/// A press, a move from `from` to `to` in twelve steps, and a release, as
+/// a person makes them.
+fn press_drag_release(app: &mut Hani, from: Vector, to: Vector) {
+    let left = PointerButton::Left;
+    pointer(app, PointerEvent::Pressed { button: left, position: from, size: SIZE });
+    for step in 1..=12 {
+        let along = step as f32 / 12.0;
+        let position =
+            Vector::new(from.x + (to.x - from.x) * along, from.y + (to.y - from.y) * along);
+        pointer(app, PointerEvent::Moved { position, size: SIZE });
+    }
+    pointer(app, PointerEvent::Released { button: left });
+}
+
+/// The pointer seen at `at`.
+fn moved(app: &mut Hani, at: Vector) {
+    pointer(app, PointerEvent::Moved { position: at, size: SIZE });
+}
+
+/// A hung cable on Transform's Place is as thick as the radius, which the
+/// Space card shows there though the bar does not: S and `]` size it, and
+/// the cable laid after is the one the card's own number would have laid
+/// at that size. In the first round of issue 442 both were refused there,
+/// as Place's bar shows no size.
+#[test]
+fn s_and_the_brackets_size_a_cable_on_place_and_the_cable_laid_after_is_that_thick() {
+    let placing = || {
+        let mut app = started();
+        update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
+        update(&mut app, Message::Add(AddMessage::Chosen(Some(Insert::Hung))));
+        update(&mut app, Message::Add(AddMessage::SagChanged(0.6)));
+        app
+    };
+    // Low on the ball either side of its middle, so that the cable hangs
+    // out under it (`adding.rs`'s `a_cable_is_hung_between_two_points`).
+    let hang = |app: &mut Hani| {
+        press_drag_release(app, Vector::new(250.0, 420.0), Vector::new(550.0, 420.0));
+    };
+
+    let mut sized = placing();
+    assert_eq!(sized.rail_lit(), Rail::Place, "the fixture has no cable on Place");
+    let before = sized.brush.radius;
+    drag_holding(&mut sized, "s");
+    let dragged = sized.brush.radius;
+    assert!(dragged < before * 0.7, "S took the cable's radius from {before} to {dragged}");
+    key_down(&mut sized, "]");
+    let radius = sized.brush.radius;
+    assert!(radius > dragged * 1.05, "`]` took the cable's radius from {dragged} to {radius}");
+
+    let mut typed = placing();
+    update(&mut typed, Message::BrushRadiusChanged(radius));
+    hang(&mut sized);
+    hang(&mut typed);
+    assert!(!same_field(&typed, &started()), "the fixture hung no cable");
+    assert!(same_field(&sized, &typed), "the cable laid after S and `]` is not {radius} mm thick");
+}
+
+/// S held where it is heeded, and then the cut taken up by its key: the
+/// drag is refused part way, and a press and drag cuts as it does with no
+/// key held, and as it does with `c` pressed before S. In the first round
+/// of issue 442 the press was the refused drag's, which moved nothing, and
+/// the cut was lost.
+#[test]
+fn a_cut_taken_up_under_a_held_s_cuts() {
+    let middle = centre_of_viewport();
+    let cut = |app: &mut Hani| {
+        let (from, to) = (Vector::new(SIZE.x * 0.1, middle.y), Vector::new(SIZE.x * 0.9, middle.y));
+        press_drag_release(app, from, to);
+    };
+
+    let mut held = started();
+    moved(&mut held, middle);
+    key_down(&mut held, "s");
+    moved(&mut held, Vector::new(middle.x - 12.0, middle.y));
+    let radius = held.brush.radius;
+    key_down(&mut held, "c");
+    assert_eq!(held.tool, Tool::Cut, "`c` did not take up the cut");
+    cut(&mut held);
+    key_up(&mut held, "s");
+    assert_eq!(held.brush.radius, radius, "the cut's drag moved the radius");
+
+    let mut plain = started();
+    key_down(&mut plain, "c");
+    cut(&mut plain);
+    assert!(!same_field(&plain, &started()), "the fixture's line cuts nothing");
+    assert!(same_field(&held, &plain), "with S held the press and drag did not cut: {}", held.status);
+}
+
+/// Where S is heeded, a press with it held is still the S drag's: it lays
+/// no stroke, and the drag moves the radius.
+#[test]
+fn a_press_under_a_heeded_s_is_the_drag_s() {
+    let middle = centre_of_viewport();
+    let left = PointerButton::Left;
+    let mut app = started();
+    moved(&mut app, middle);
+    key_down(&mut app, "s");
+    pointer(&mut app, PointerEvent::Pressed { button: left, position: middle, size: SIZE });
+    assert_eq!(app.drag.map(|drag| drag.kind), Some(DragKind::Sizing), "S lost the press");
+    let radius = app.brush.radius;
+    moved(&mut app, Vector::new(middle.x + 60.0, middle.y));
+    pointer(&mut app, PointerEvent::Released { button: left });
+    key_up(&mut app, "s");
+    let now = app.brush.radius;
+    assert!(now > radius * 1.2, "the drag took the radius from {radius} to {now}");
+    assert!(same_field(&app, &started()), "the press under S laid a stroke");
 }

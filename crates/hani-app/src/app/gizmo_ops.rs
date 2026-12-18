@@ -1395,6 +1395,36 @@ mod gizmo_tests {
         assert_eq!(app.brush.radius, radius, "S moved the radius under the gizmo");
     }
 
+    /// S held in Sculpt, where it is heeded, and then the gizmo taken up:
+    /// the drag is refused part way, and a press on a grip is the gizmo's,
+    /// as it is with S pressed over the gizmo. In the first round of issue
+    /// 442 the press was the refused drag's, and the grip was not taken.
+    #[test]
+    fn s_held_into_the_gizmo_leaves_the_grip_to_the_gizmo() {
+        let mut app = app();
+        arm(&mut app);
+        let (grip, _) = x_shaft_grip(&app);
+        update(&mut app, Message::ToolChanged(Tool::Sculpt));
+        moved(&mut app, grip);
+        update(&mut app, Message::SizingStarted(SizingTarget::Radius));
+        assert!(app.sizing.is_some(), "S held nothing in Sculpt");
+        let radius = app.brush.radius;
+
+        arm(&mut app);
+        assert_eq!(x_shaft_grip(&app).0, grip, "the gizmo came back elsewhere");
+        app.on_pointer(PointerEvent::Pressed {
+            button: PointerButton::Left,
+            position: Vector::new(grip.x, grip.y),
+            size: SIZE,
+        });
+        assert!(
+            matches!(app.drag.map(|drag| drag.kind), Some(DragKind::Transforming(_))),
+            "the press was not the gizmo's: {:?}",
+            app.drag.map(|drag| drag.kind)
+        );
+        assert_eq!(app.brush.radius, radius, "S moved the radius under the gizmo");
+    }
+
     /// **The draw order and the click order have to agree.** `on_pointer` tests
     /// the navigation cube before the gizmo may claim anything, so the renderer
     /// draws the gizmo first and the cube over it. Get that backwards and the
