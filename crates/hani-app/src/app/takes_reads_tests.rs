@@ -16,17 +16,31 @@ use iced::Vector;
 
 use super::super::test_support::{SIZE, app, centre_of_viewport, key_down, same_field, update};
 use super::super::{Hani, Tool};
-use super::State;
+use super::{Heeds, State};
 use crate::message::{
     MeasureMessage, Message, PaintTouch, PointerButton, PointerEvent, StudioMessage, Workspace,
 };
+use crate::tablet::PenState;
 
 /// A short stroke from `aside` pixels right of the middle, by the
 /// pointer's messages, through `update`'s guards as a person's goes.
 fn stroke(app: &mut Hani, aside: f32) {
+    stroke_held(app, aside, None);
+}
+
+/// [`stroke`], with the pen held as `pen` says before each move where it
+/// is given, as the tablet's reader sends it.
+fn stroke_held(app: &mut Hani, aside: f32, pen: Option<PenState>) {
     let from = centre_of_viewport() + Vector::new(aside, 0.0);
     let moved = |at: Vector| Message::Pointer(PointerEvent::Moved { position: at, size: SIZE });
+    let held = |app: &mut Hani| {
+        if let Some(pen) = pen {
+            update(app, Message::PenSample(pen));
+        }
+    };
+    held(app);
     update(app, moved(from));
+    held(app);
     update(
         app,
         Message::Pointer(PointerEvent::Pressed {
@@ -36,6 +50,7 @@ fn stroke(app: &mut Hani, aside: f32) {
         }),
     );
     for step in 1..=4 {
+        held(app);
         update(app, moved(from + Vector::new(6.0 * step as f32, -2.0 * step as f32)));
     }
     update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
@@ -92,6 +107,30 @@ fn painting(touch: PaintTouch) -> Hani {
     update(&mut app, Message::WorkspaceChosen(Workspace::Paint));
     update(&mut app, Message::PaintTouchChosen(touch));
     app
+}
+
+/// A brush that levels to a plane, Flatten and Clay, stroked with the pen
+/// upright and leaning, gives the same body to the bit: it takes no lean
+/// (`Hani::stroke_lean`), as `reads` says. Draw, which the lean steers,
+/// does not.
+#[test]
+fn a_brush_that_levels_reads_no_tilt() {
+    let stroked = |kind: BrushKind, tilt: glam::Vec2| {
+        let mut app = sculpting(kind);
+        let pen = PenState { in_proximity: true, pressure: 1.0, eraser: false, tilt };
+        stroke_held(&mut app, 0.0, Some(pen));
+        app
+    };
+    let leaning = glam::Vec2::new(0.8, 0.0);
+    for kind in [BrushKind::Flatten, BrushKind::Clay] {
+        assert_eq!(sculpting(kind).takes().tilt.heeds, Heeds::Refused, "{kind:?}'s tilt");
+        let upright = stroked(kind, glam::Vec2::ZERO);
+        let leant = stroked(kind, leaning);
+        assert!(same_field(&upright, &leant), "{kind:?} read the tilt");
+    }
+    let upright = stroked(BrushKind::Draw, glam::Vec2::ZERO);
+    let leant = stroked(BrushKind::Draw, leaning);
+    assert!(!same_field(&upright, &leant), "the fixture cannot see a tilt");
 }
 
 /// Move, with a pattern chosen and with none: the pattern is greyed on the

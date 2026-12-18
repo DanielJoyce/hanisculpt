@@ -58,7 +58,7 @@ use hani_core::BrushKind;
 use iced::widget::{column, text};
 
 use super::folds::{Block, Panel};
-use super::takes::{Edge, State};
+use super::takes::{Edge, Greyable};
 use super::{Hani, Tool};
 use crate::message::{Message, PanelSection, Workspace};
 use crate::theme;
@@ -196,8 +196,8 @@ impl Hani {
             let mut block = column![].push(self.radius_number(false, radius)).spacing(theme::S3);
             // A painter's brush sizes, greyed with the radius. See
             // `app/airbrush.rs`.
-            if self.desk.now == Workspace::Paint && self.brush.kind == BrushKind::Paint {
-                block = block.push(self.paint_sizes(radius == State::Greyed));
+            if let Some(greyed) = takes.radius.sizes.dock.drawn() {
+                block = block.push(self.paint_sizes(self.greyed_why(greyed, Greyable::Radius)));
             }
             block = block.push(self.weight_number(false, takes.weight.number.on.dock));
             let scale = takes.scale_with_model.on.dock;
@@ -207,7 +207,11 @@ impl Hani {
             block
                 .push(match scale.drawn() {
                     None => None,
-                    Some(true) => Some(crate::ui::tip_greyed(checkbox, SCALE_WITH_MODEL_TIP)),
+                    Some(true) => Some(crate::ui::tip_greyed(
+                        checkbox,
+                        SCALE_WITH_MODEL_TIP,
+                        self.why_greyed(Greyable::Radius),
+                    )),
                     Some(false) => Some(crate::ui::tip(
                         checkbox.on_toggle(Message::DynamicRadiusToggled),
                         SCALE_WITH_MODEL_TIP,

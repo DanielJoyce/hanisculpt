@@ -166,6 +166,10 @@ pub(super) struct Choice {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Radius {
     pub(super) number: Number,
+    /// A painter's sizes, named radii in a row, greyed with the number: on
+    /// SIZE with the paint brush in Paint, and on the PAINTS menu at the
+    /// pointer, which the card's state stands for (`palette_popup`).
+    pub(super) sizes: Surfaces,
     /// The S drag.
     pub(super) drag: Heeds,
     /// `[` and `]`.
@@ -255,11 +259,19 @@ pub(super) struct Lazy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ToolInHand {
     /// A brush on the field, Move aside: Draw, Clay and the rest, and one
-    /// made of actions.
-    Field,
+    /// made of actions. `levels` for one that levels to a plane, Flatten
+    /// and its kin, which the pen's lean does not steer
+    /// ([`Hani::levels_to_a_plane`]).
+    Field {
+        levels: bool,
+    },
     Move,
     /// The mask brush, with any of its filters.
     Mask,
+    /// The mask with a shape on its strip: the shape masks what it takes,
+    /// with none of the brush's size, weight, edge, pattern or pen
+    /// (`app/sketch_mask.rs`, issue 388).
+    MaskShape,
     /// A paint touch laid along the stroke: Loaded, Wash, Contrast,
     /// Drybrush, Sponge.
     PaintStroke,
@@ -329,7 +341,9 @@ impl ToolInHand {
     pub(super) fn reads(self) -> Reads {
         let nothing = Reads::NOTHING;
         match self {
-            ToolInHand::Field => Reads {
+            // A brush that levels to a plane is not steered by the lean
+            // (`Hani::stroke_lean`).
+            ToolInHand::Field { levels } => Reads {
                 radius: true,
                 weight: true,
                 falloff: true,
@@ -338,7 +352,7 @@ impl ToolInHand {
                 size_from_pressure: true,
                 lazy: true,
                 pressure: true,
-                tilt: true,
+                tilt: !levels,
                 stamp: true,
                 effect: true,
             },
@@ -364,6 +378,9 @@ impl ToolInHand {
                 tilt: true,
                 ..nothing
             },
+            // `Hani::mask_sketch_applied`: the shape and its twins, and
+            // nothing of the brush or the pen.
+            ToolInHand::MaskShape => Reads { symmetry: true, ..nothing },
             ToolInHand::PaintStroke => Reads {
                 radius: true,
                 weight: true,
@@ -447,7 +464,9 @@ impl Hani {
             return ToolInHand::Measure;
         }
         match self.tool {
-            Tool::Mask => return ToolInHand::Mask,
+            Tool::Mask => {
+                return if self.mask_sketches() { ToolInHand::MaskShape } else { ToolInHand::Mask };
+            }
             Tool::Cut => return ToolInHand::Cut,
             Tool::Part => return ToolInHand::Part,
             Tool::Look => return ToolInHand::Look,
@@ -476,7 +495,7 @@ impl Hani {
                 | PaintTouch::Wash
                 | PaintTouch::Contrast => ToolInHand::PaintStroke,
             },
-            _ => ToolInHand::Field,
+            _ => ToolInHand::Field { levels: self.levels_to_a_plane() },
         }
     }
 
@@ -493,9 +512,6 @@ impl Hani {
         let brushes = matches!(now, Workspace::Sculpt | Workspace::Paint);
         // The dock's brush panels and its STROKE panel.
         let docked = self.brush_docked();
-        // A shape on the mask's strip masks what it takes, with none of the
-        // brush's size, weight or edge (issue 388).
-        let sketches = self.mask_sketches();
         // A control of the brush: there in a workspace that has one, and
         // greyed where the tool in hand does not read it (issue 333).
         let brush = |read: bool| only(brushes, State::unless(!read));
@@ -505,9 +521,15 @@ impl Hani {
         // A cable on Transform's Place is as thick as the radius
         // (`Hani::cable_point`), and the bar and the card show it there.
         let radius_state =
-            if self.placing_a_cable() { State::Live } else { brush(reads.radius && !sketches) };
+            if self.placing_a_cable() { State::Live } else { brush(reads.radius) };
         let radius_on = everywhere(radius_state);
+        let in_paint = now == Workspace::Paint;
         let radius = Radius {
+            sizes: Surfaces {
+                bar: absent,
+                card: only(in_paint, radius_on.card),
+                dock: only(in_paint && self.brush.kind == BrushKind::Paint, radius_on.dock),
+            },
             number: Number {
                 on: radius_on,
                 keys: keyed(radius_on, RADIUS_KEY),
@@ -528,7 +550,7 @@ impl Hani {
         } else {
             Weighs::Strength
         };
-        let weight_on = everywhere(brush(reads.weight && !sketches));
+        let weight_on = everywhere(brush(reads.weight));
         let weight = Weight {
             shown,
             number: Number {
@@ -561,7 +583,7 @@ impl Hani {
             Edge::Shapes
         };
         let falloff = Falloff {
-            on: everywhere(brush(reads.falloff && !sketches)),
+            on: everywhere(brush(reads.falloff)),
             offers,
             dock_offers: if self.field_brush() { Edge::Profile } else { offers },
             kept: Kept::Preset,
@@ -693,6 +715,122 @@ impl Hani {
             symmetry,
             mask: mask_controls,
         }
+    }
+}
+
+/// A control [`Hani::takes`] can grey, by what it is greyed with: each says
+/// on hover the reason [`Hani::why_greyed`] gives for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Greyable {
+    /// The radius, the painter's sizes and "scale with model".
+    Radius,
+    /// The strength, the mask's strength or the opacity.
+    Weight,
+    /// The falloff, the profile and its flat middle.
+    Falloff,
+    /// The pattern's choice.
+    Pattern,
+    /// The pattern's Feature size and Depth.
+    PatternNumber,
+    /// EFFECT, TIP and how a stroke builds.
+    Effect,
+    Lazy,
+    SizeFromPressure,
+    /// Stamp, and what is under it while it is on.
+    Stamp,
+    /// The mirror planes, the radial copies and their axis.
+    Symmetry,
+    /// The bar's Stroke strip.
+    StrokeShape,
+}
+
+impl Greyable {
+    /// Every control that can be greyed, for the tests that ask each.
+    #[cfg(test)]
+    pub(super) const ALL: [Greyable; 11] = [
+        Greyable::Radius,
+        Greyable::Weight,
+        Greyable::Falloff,
+        Greyable::Pattern,
+        Greyable::PatternNumber,
+        Greyable::Effect,
+        Greyable::Lazy,
+        Greyable::SizeFromPressure,
+        Greyable::Stamp,
+        Greyable::Symmetry,
+        Greyable::StrokeShape,
+    ];
+}
+
+/// The one table of why a control is greyed, each reason written once and
+/// asked for by every control greyed for it (issue 443).
+mod why {
+    pub(super) const SHAPE_HAS_NO_BRUSH: &str =
+        "A shape masks what it takes, with no radius, strength or falloff";
+    pub(super) const SHAPE_LAYS_NO_PATTERN: &str = "A shape masks what it takes, with no pattern";
+    pub(super) const PART_HAS_NO_BRUSH: &str =
+        "A part in hand goes on whole: it has no strength or falloff";
+    pub(super) const PART_LAYS_NO_PATTERN: &str = "A part in hand goes on whole: it lays no pattern";
+    pub(super) const PART_LAYS_NO_BRUSH: &str =
+        "A part in hand goes on whole: it lays no brush's make-up";
+    pub(super) const FILL_HAS_NO_RADIUS: &str = "A Fill floods the region under the press";
+    pub(super) const STAMP_HAS_NO_RADIUS: &str = "A stamp set down once is as big as its drag";
+    pub(super) const OWN_COLOURS_UNWEIGHED: &str =
+        "A decal in its own colours lays them as they are";
+    pub(super) const NO_PATTERN_CHOSEN: &str = "Choose a pattern first";
+    pub(super) const LAID_TAKES_NO_LEAD: &str = "A stroke laid along a sketch takes no lead";
+    pub(super) const LAID_TAKES_NO_PEN: &str = "A stroke laid along a sketch takes no pen";
+    pub(super) const NO_RADIUS: &str = "The tool in hand has no radius";
+    pub(super) const NO_WEIGHT: &str = "The tool in hand has no strength or opacity";
+    pub(super) const NO_FALLOFF: &str = "The tool in hand has no falloff";
+    pub(super) const NO_PATTERN: &str = "The tool in hand lays no pattern";
+    pub(super) const NO_MAKE_UP: &str = "The tool in hand lays no brush's make-up";
+    pub(super) const NO_LEAD: &str = "The tool in hand takes no lead";
+    pub(super) const NO_SIZE_FROM_PRESSURE: &str = "The tool in hand takes no size from pressure";
+    pub(super) const DOES_NOT_STAMP: &str = "The tool in hand does not stamp";
+    pub(super) const NOT_MIRRORED: &str = "The tool in hand is not mirrored";
+    pub(super) const NO_RUN_OF_STAMPS: &str = "The tool in hand lays no run of stamps to stroke";
+}
+
+impl Hani {
+    /// What `control`, greyed by [`Hani::takes`], says on hover: the
+    /// reason the tool in hand gives for it, from the one table. Asked
+    /// only of a control drawn greyed.
+    pub(super) fn why_greyed(&self, control: Greyable) -> &'static str {
+        use Greyable as G;
+        use ToolInHand as T;
+        let in_hand = self.tool_in_hand();
+        let reads = in_hand.reads();
+        match (control, in_hand) {
+            (G::Radius | G::Weight | G::Falloff, T::MaskShape) => why::SHAPE_HAS_NO_BRUSH,
+            (G::Pattern | G::PatternNumber, T::MaskShape) => why::SHAPE_LAYS_NO_PATTERN,
+            (G::Weight | G::Falloff, T::Shape | T::Cable) => why::PART_HAS_NO_BRUSH,
+            (G::Pattern | G::PatternNumber, T::Shape | T::Cable) => why::PART_LAYS_NO_PATTERN,
+            (G::Effect, T::Shape | T::Cable) => why::PART_LAYS_NO_BRUSH,
+            (G::Radius, T::Fill) => why::FILL_HAS_NO_RADIUS,
+            (G::Radius, T::Stamp) => why::STAMP_HAS_NO_RADIUS,
+            (G::Weight, T::Decal { as_stamp: false }) => why::OWN_COLOURS_UNWEIGHED,
+            // Read, and greyed for another reason.
+            (G::PatternNumber, _) if reads.pattern => why::NO_PATTERN_CHOSEN,
+            (G::Lazy, _) if reads.lazy => why::LAID_TAKES_NO_LEAD,
+            (G::SizeFromPressure, _) if reads.size_from_pressure => why::LAID_TAKES_NO_PEN,
+            (G::Radius, _) => why::NO_RADIUS,
+            (G::Weight, _) => why::NO_WEIGHT,
+            (G::Falloff, _) => why::NO_FALLOFF,
+            (G::Pattern | G::PatternNumber, _) => why::NO_PATTERN,
+            (G::Effect, _) => why::NO_MAKE_UP,
+            (G::Lazy, _) => why::NO_LEAD,
+            (G::SizeFromPressure, _) => why::NO_SIZE_FROM_PRESSURE,
+            (G::Stamp, _) => why::DOES_NOT_STAMP,
+            (G::Symmetry, _) => why::NOT_MIRRORED,
+            (G::StrokeShape, _) => why::NO_RUN_OF_STAMPS,
+        }
+    }
+
+    /// The reason `control` says on hover where `greyed`, for a view to
+    /// hand a greyed control: `None` where it is live.
+    pub(super) fn greyed_why(&self, greyed: bool, control: Greyable) -> Option<&'static str> {
+        greyed.then(|| self.why_greyed(control))
     }
 }
 

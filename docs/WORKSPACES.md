@@ -1359,15 +1359,23 @@ above: greyed where another tool in this workspace reads it, not drawn
 where the workspace never has it. What each tool reads is
 `ToolInHand::reads` (`app/takes.rs`), read off what each passes to the
 engine; Help (`docs/help/getting-around.md`, Sculpting) lists it for
-the user. A greyed number's
-label tip says why; a greyed choice keeps its own tip. A value greyed is
+the user. A greyed control, a number or a choice, says on hover why it
+is greyed, from one table, `Hani::why_greyed`: its own reason (a
+pattern's is that the tool lays no pattern), or the tool's where there
+is one (a shape, a part in hand, a Fill, a stamp set down once). What
+belongs to a greyed toggle that is on, Stamp's picture, Height, *Along
+the stroke* and *One every*, and TIP's picker, is drawn greyed with
+it; what belongs to one that is off stays hidden. A value greyed is
 kept, and is live again with the next tool that reads it. The pattern's
 *Feature size* and *Depth* are greyed while the pattern is None, each
 drawn under one draft key on the card and in the dock
 (`app/pattern_controls.rs`). EFFECT, TIP and how a stroke builds are
 greyed for a tool that lays no stroke of the brush in hand (Measure
 over it in Sculpt), and *Lazy* and *Size from pressure* while a stroke
-is laid along a sketched line, which takes no pen. A key that would
+is laid along a sketched line, which takes no pen. Under a sketched
+mask the pattern is greyed, and the pen's pressure and tilt go by: a
+shape masks what it takes. Flatten and Clay take no tilt, which a
+levelling brush does not lean by (`Hani::stroke_lean`). A key that would
 change a greyed number (S, U, the brackets, the mirror keys) is
 refused, by the rule of issue 442.
 

@@ -47,6 +47,7 @@ use iced::widget::container;
 use iced::{Element, Length, Vector};
 
 use super::sketching::{STRIP_WIDTH, bar_toggle, shape_tip};
+use super::takes::Greyable;
 use super::{Hani, Tool};
 use crate::message::{Message, PaintTouch, PointerButton, PointerEvent, SketchMessage, Workspace};
 use crate::sketch::{self, Sketch};
@@ -205,7 +206,7 @@ impl Hani {
                 Message::Sketch(SketchMessage::StrokeShape(shape))
             })
         } else {
-            crate::ui::segmented_greyed(choices, shape)
+            crate::ui::segmented_greyed(choices, shape, self.why_greyed(Greyable::StrokeShape))
         };
         let mut controls: Vec<Element<'_, Message>> =
             vec![container(strip).width(Length::Fixed(STRIP_WIDTH)).into()];

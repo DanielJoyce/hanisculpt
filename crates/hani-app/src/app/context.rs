@@ -17,19 +17,11 @@ use hani_core::{BrushKind, FalloffCurve, MirrorAxis};
 use iced::widget::{container, row, text};
 use iced::{Alignment, Element, Length};
 
-use super::takes::{Edge, Heeds, State, ToolInHand};
+use super::takes::{Edge, Greyable, Heeds, State};
 use super::{Hani, Tool};
 use crate::message::{Message, Rail, StudioMessage};
 use crate::theme;
 
-/// The tip of the brush's numbers while the mask draws a shape.
-const SHAPE_HAS_NO_BRUSH: &str = "A shape masks what it takes, with no radius, strength or falloff";
-
-/// The tip of a brush's number greyed with a part in hand.
-const PART_HAS_NO_BRUSH: &str = "A part in hand goes on whole: it has no strength or falloff";
-
-/// The tip of a brush's control greyed for the tool in hand.
-pub(super) const NOT_TAKEN: &str = "The tool in hand does not take this";
 
 /// The radius's tip where the S drag moves it.
 const SIZE_DRAG_TIP: &str = "Or hold S and drag in the view";
@@ -52,16 +44,6 @@ impl Hani {
         self.brush.kind == BrushKind::Paint && self.tool != Tool::Mask
     }
 
-    /// What a brush's control greyed by [`Hani::takes`] says on hover.
-    pub(super) fn greyed_says(&self) -> &'static str {
-        if self.mask_sketches() {
-            return SHAPE_HAS_NO_BRUSH;
-        }
-        match self.tool_in_hand() {
-            ToolInHand::Shape | ToolInHand::Cable => PART_HAS_NO_BRUSH,
-            _ => NOT_TAKEN,
-        }
-    }
 
     /// The tool's size, as a number, drawn as `on` says (`Hani::takes`).
     /// `inline` for the bar.
@@ -77,10 +59,10 @@ impl Hani {
         )
         .step(0.05)
         .shown(format!("{:.2} mm", self.brush.radius))
-        .greyed(greyed);
+        .greyed_because(self.greyed_why(greyed, Greyable::Radius));
         // The S drag is named where the tool in hand takes it (issue 442).
         let number = if greyed {
-            number.tip(self.greyed_says())
+            number
         } else if self.takes().radius.drag == Heeds::Heeded {
             number.tip(SIZE_DRAG_TIP)
         } else {
@@ -130,14 +112,14 @@ impl Hani {
             .step(0.01)
             .shown(format!("{:.2}", self.brush.strength))
         };
-        Some(number.greyed_saying(greyed, self.greyed_says()))
+        Some(number.greyed_because(self.greyed_why(greyed, Greyable::Weight)))
     }
 
     /// How the tool's edge falls away, drawn as `on` says: the five shapes
     /// of a profile for a brush on the field, upstream's four curves for
     /// the mask, Move and the paint brush (`Takes::falloff`).
     pub(super) fn falloff_choice(&self, offers: Edge, on: State) -> Option<Element<'_, Message>> {
-        let greyed = on.drawn()?;
+        let greyed = self.greyed_why(on.drawn()?, Greyable::Falloff);
         if offers == Edge::Curves {
             let curves =
                 FalloffCurve::ALL.map(|curve| (curve, curve.label(), super::tips::falloff(curve)));
@@ -207,7 +189,7 @@ impl Hani {
         }
         items.extend(self.sketch_bar());
         if let Some(greyed) = takes.symmetry.on.bar.drawn() {
-            items.push(self.mirror_planes(greyed, |axis| match axis {
+            items.push(self.mirror_planes(self.greyed_why(greyed, Greyable::Symmetry), |axis| match axis {
                 MirrorAxis::X => "Mirror across X  X",
                 MirrorAxis::Y => "Mirror across Y  Y",
                 MirrorAxis::Z => "Mirror across Z  Z",

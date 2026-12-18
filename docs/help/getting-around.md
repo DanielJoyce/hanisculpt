@@ -170,8 +170,10 @@ Rest the pointer on a button to see what it does.
   does. With a cable in hand on Transform's Place, **S**, **[** and **]**
   set its thickness, which the bar and the Space card show.
 - **What the tool in hand does not use is greyed**, on the bar over the
-  view, on the Space card and in the Tool tab alike, and keeps its value
-  for the next tool that uses it:
+  view, on the Space card and in the Tool tab alike, says why when the
+  pointer rests on it, and keeps its value for the next tool that uses
+  it. Where *Stamp* or *TIP* is on and greyed, what is under it is
+  greyed with it. What is greyed:
   - Move: the pattern, *Lazy*, *Size from pressure* and *Stamp*.
   - The mask: *Lazy*, *Size from pressure* and *Stamp*.
   - Fill: the size, the falloff, the pattern, *Size from pressure* and
@@ -188,6 +190,8 @@ Rest the pointer on a button to see what it does.
   - Cut: all of the brush's controls but the mirror planes. Measure: all
     of them.
   - *Feature size* and *Depth*, while the pattern is None.
+
+  Flatten and Clay level to a plane and take no tilt from the pen.
 
   In Transform and Print the brush's controls are not shown at all.
 - **X**, **Y** and **Z** mirror strokes across a plane. Symmetry is each
@@ -221,8 +225,8 @@ Rest the pointer on a button to see what it does.
   - Held when the line is used: **Ctrl** or **Alt** unmasks; **Shift**
     softens the mask's edges inside the region, one pass of the mask's
     *Blur*. The pen's eraser and its Smooth button do the same.
-  - The brush's radius, strength and falloff are greyed while a shape is
-    chosen. With a mirror on, the mirror's side is masked too.
+  - The brush's radius, strength, falloff and pattern are greyed while a
+    shape is chosen, and the pen's pressure and tilt go by. With a mirror on, the mirror's side is masked too.
   - Each use is one step to undo, and the mask stays in hand.
 - **A stroke along a line.** With a brush in hand, in Sculpt or Paint,
   **Stroke** on the bar over the view offers **Drawn**, **Line**,

@@ -201,8 +201,9 @@ impl Hani {
     }
 
     /// The brush sizes, or the drybrush's: one lit when the radius is it.
-    /// Greyed with the radius, for a tool that does not read it (a Fill).
-    pub(super) fn paint_sizes(&self, greyed: bool) -> Element<'_, Message> {
+    /// Greyed with the radius, for a tool that does not read it (a Fill),
+    /// saying `greyed`'s reason on hover.
+    pub(super) fn paint_sizes(&self, greyed: Option<&'static str>) -> Element<'_, Message> {
         let sizes: &[(&str, f32)] =
             if self.touch.kind == PaintTouch::Drybrush { &DRY_SIZES } else { &SIZES };
         let radius = self.brush.radius;
@@ -370,7 +371,7 @@ mod tests {
         let mut app = app();
         update(&mut app, Message::BrushRadiusChanged(SIZES[1].1));
         assert_eq!(app.brush.radius, 0.6);
-        drop(app.paint_sizes(false));
+        drop(app.paint_sizes(None));
         update(&mut app, Message::Airbrush(AirbrushMessage::Flow(100.0)));
         assert_eq!(app.painting.airbrush.flow, *FLOW_RANGE.end());
         drop(app.airbrush_settings());

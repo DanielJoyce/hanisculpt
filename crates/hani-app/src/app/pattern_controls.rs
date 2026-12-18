@@ -15,7 +15,7 @@ use iced::Element;
 use iced::widget::{column, row};
 
 use super::Hani;
-use super::takes::State;
+use super::takes::{Greyable, State};
 use crate::icon::IconName;
 use crate::message::Message;
 use crate::theme;
@@ -29,9 +29,6 @@ pub(super) const DEPTH_KEY: &str = "pattern.depth";
 /// How deep a pattern goes, a share of what it can.
 pub(super) const DEPTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
 
-/// What a greyed pattern's choice says on hover where no pattern is
-/// chosen, for its numbers.
-const NO_PATTERN: &str = "Choose a pattern first";
 
 impl Hani {
     /// The feature size's range. The lower bound follows the voxel size: a
@@ -47,7 +44,7 @@ impl Hani {
         let greyed = on.drawn()?;
         let pattern = self.brush.pattern;
         let feature = self.pattern_feature_range();
-        let says = if pattern.kind == PatternKind::None { NO_PATTERN } else { self.greyed_says() };
+        let why = self.greyed_why(greyed, Greyable::PatternNumber);
         Some(
             column![
                 crate::ui::number(
@@ -60,7 +57,7 @@ impl Hani {
                 )
                 .step(0.05)
                 .shown(format!("{:.2} mm", pattern.scale_mm))
-                .greyed_saying(greyed, says),
+                .greyed_because(why),
                 crate::ui::number(
                     &self.drafts,
                     DEPTH_KEY,
@@ -71,7 +68,7 @@ impl Hani {
                 )
                 .step(0.02)
                 .shown(format!("{:.2}", pattern.depth))
-                .greyed_saying(greyed, says),
+                .greyed_because(why),
             ]
             .spacing(theme::S1)
             .into(),
@@ -86,7 +83,7 @@ impl Hani {
     /// lists is exactly the complexity the brief asks to avoid.
     pub(super) fn pattern_panel(&self) -> Element<'_, Message> {
         let pattern = &self.takes().pattern;
-        let greyed = pattern.choice.on.dock == State::Greyed;
+        let greyed = self.greyed_why(pattern.choice.on.dock == State::Greyed, Greyable::Pattern);
         let kinds =
             PatternKind::ALL.into_iter().fold(column![].spacing(theme::S1), |assembled, kind| {
                 assembled.push(
@@ -110,7 +107,7 @@ impl Hani {
     /// drawing of 14.
     pub(super) fn pattern_card(&self) -> Option<Element<'_, Message>> {
         let pattern = &self.takes().pattern;
-        let greyed = pattern.choice.on.card.drawn()?;
+        let greyed = self.greyed_why(pattern.choice.on.card.drawn()?, Greyable::Pattern);
         let kinds =
             PatternKind::ALL.into_iter().fold(row![].spacing(theme::S1), |assembled, kind| {
                 assembled.push(

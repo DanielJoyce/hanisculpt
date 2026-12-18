@@ -67,6 +67,7 @@ use super::brush_in_hand::Held;
 use super::folds::Block;
 use super::picture_in_hand::Bench;
 use super::presets::{Place, Preset, Presets, StampOf};
+use super::takes::Greyable;
 use crate::message::{LoadedStamp, Message, ModelsMessage, StudioMessage};
 use crate::theme;
 
@@ -935,10 +936,17 @@ impl Hani {
     /// The pen's lean, as far as the stroke in hand is steered by it: not
     /// at all for a brush that levels to a plane. See `app/pen_strokes.rs`.
     pub(super) fn stroke_lean(&self, lean: Vec3) -> Vec3 {
+        if self.levels_to_a_plane() { Vec3::ZERO } else { lean }
+    }
+
+    /// Whether the brush a stroke would lay now levels to a plane, Flatten
+    /// and its kin, and so takes no lean: what [`Hani::stroke_lean`] and
+    /// what the tool in hand reads ([`Hani::takes`]) both ask.
+    pub(super) fn levels_to_a_plane(&self) -> bool {
         let brush = self.effective_brush();
         let in_hand = brush.kind == self.brush.kind;
         let actions = self.studio.custom.filter(|_| in_hand).or_else(|| Actions::of(brush.kind));
-        if actions.is_some_and(|actions| actions.level != 0.0) { Vec3::ZERO } else { lean }
+        actions.is_some_and(|actions| actions.level != 0.0)
     }
 
     /// Where a stamp under `pixel` is aimed, given where the pointer's ray
@@ -1117,6 +1125,7 @@ impl Hani {
     /// field is in hand. The four are still the classic brush's setting,
     /// changed by its own message.
     pub(super) fn profile_row(&self, greyed: bool) -> Element<'_, Message> {
+        let greyed = self.greyed_why(greyed, Greyable::Falloff);
         let live = self.studio.profile(self.brush.falloff).shape;
         let plateau = crate::ui::number(
             &self.drafts,
@@ -1132,7 +1141,7 @@ impl Hani {
         } else {
             "none".to_string()
         });
-        let plateau = plateau.greyed_saying(greyed, self.greyed_says());
+        let plateau = plateau.greyed_because(greyed);
         column![
             crate::ui::sub_label("Profile"),
             crate::ui::segmented_unless(
@@ -1159,7 +1168,7 @@ impl Hani {
     /// Greyed, label and value alone, where the tool in hand reads no
     /// make-up (`Hani::takes`).
     pub(super) fn amounts_panel(&self, actions: Actions, greyed: bool) -> Element<'_, Message> {
-        let says = self.greyed_says();
+        let greyed = self.greyed_why(greyed, Greyable::Effect);
         let amount = |key: &'static str,
                       label: &'static str,
                       range: std::ops::RangeInclusive<f32>,
@@ -1177,7 +1186,7 @@ impl Hani {
             } else {
                 format!("{value:.2}")
             })
-            .greyed_saying(greyed, says)
+            .greyed_because(greyed)
         };
         // A stamp moves the surface a voxel at most, so the push and the
         // inflation share one: the one being moved takes what it is given
@@ -1565,10 +1574,15 @@ impl Hani {
                 column![
                     self.rack_swatches(POPUP_ACROSS + 2),
                     self.touch_picker(false),
-                    self.paint_sizes(
-                        self.takes().radius.number.on.card == super::takes::State::Greyed
-                    )
                 ]
+                .push(
+                    self.takes()
+                        .radius
+                        .sizes
+                        .card
+                        .drawn()
+                        .map(|greyed| self.paint_sizes(self.greyed_why(greyed, Greyable::Radius))),
+                )
                 .spacing(theme::S2)
                 .into(),
             ),
@@ -1591,14 +1605,16 @@ impl Hani {
     /// Which picture is in hand, for the stamp to press or to lay across
     /// a brush's tip: the six that come with the application and the
     /// user's own, three to a row, and a button that adds a picture.
-    fn picture_picker(&self) -> Element<'_, Message> {
-        let changed = |message: StudioMessage| Message::Studio(message);
+    /// Greyed, each shows which is in hand, takes no press and says why
+    /// on hover.
+    fn picture_picker(&self, greyed: Option<&'static str>) -> Element<'_, Message> {
+        let changed = |message: StudioMessage| greyed.is_none().then_some(Message::Studio(message));
         let mut pictures = column![].spacing(theme::S1);
         for kinds in BuiltIn::ALL.chunks(3) {
             pictures =
                 pictures.push(kinds.iter().fold(row![].spacing(theme::S1), |assembled, kind| {
                     let live = self.studio.built_in == Some(*kind);
-                    assembled.push(crate::ui::tip(
+                    assembled.push(crate::ui::tip_unless(
                         button(text(kind.label()).size(theme::LABEL_SIZE))
                             .width(Length::Fill)
                             .style(if live {
@@ -1606,8 +1622,9 @@ impl Hani {
                             } else {
                                 theme::tool_button
                             })
-                            .on_press(changed(StudioMessage::StampChosen(*kind))),
+                            .on_press_maybe(changed(StudioMessage::StampChosen(*kind))),
                         "This picture across the tip",
+                        greyed,
                     ))
                 }));
         }
@@ -1616,12 +1633,13 @@ impl Hani {
         for names in self.studio.own.chunks(3) {
             let mut line = names.iter().fold(row![].spacing(theme::S1), |assembled, name| {
                 let live = self.studio.built_in.is_none() && self.studio.own_in_hand == Some(*name);
-                assembled.push(crate::ui::tip(
+                assembled.push(crate::ui::tip_unless(
                     button(text(name.as_str().to_string()).size(theme::LABEL_SIZE))
                         .width(Length::Fill)
                         .style(if live { theme::tool_button_active } else { theme::tool_button })
-                        .on_press(changed(StudioMessage::OwnPictureChosen(*name))),
+                        .on_press_maybe(changed(StudioMessage::OwnPictureChosen(*name))),
                     "Your picture across the tip",
+                    greyed,
                 ))
             });
             for _ in names.len()..3 {
@@ -1632,7 +1650,7 @@ impl Hani {
         // A picture in hand that is not kept: one from before pictures were.
         let unkept = self.studio.built_in.is_none() && self.studio.own_in_hand.is_none();
         pictures
-            .push(crate::ui::tip(
+            .push(crate::ui::tip_unless(
                 button(
                     text(if unkept {
                         format!("Picture: {}", self.studio.alpha_name)
@@ -1643,8 +1661,9 @@ impl Hani {
                 )
                 .width(Length::Fill)
                 .style(if unkept { theme::tool_button_active } else { theme::tool_button })
-                .on_press(changed(StudioMessage::StampImageRequested)),
+                .on_press_maybe(changed(StudioMessage::StampImageRequested)),
                 "Take in a picture of your own for the tip",
+                greyed,
             ))
             .into()
     }
@@ -1662,9 +1681,11 @@ impl Hani {
     }
 
     /// TIP: a picture across the tip, the one in hand, which is the one the
-    /// stamp presses; and while it is across, which picture.
+    /// stamp presses; and while it is across, which picture, greyed with
+    /// the toggle (issue 443).
     pub(super) fn tip_controls(&self, greyed: bool) -> Element<'_, Message> {
         let changed = |message: StudioMessage| Message::Studio(message);
+        let greyed = self.greyed_why(greyed, Greyable::Effect);
         let tipped = self.studio.tip_on;
         let mut settings = column![crate::ui::toggle_unless(
             "Picture across the tip",
@@ -1674,8 +1695,8 @@ impl Hani {
             "Where the picture is bright the brush works, its top along the stroke",
         )]
         .spacing(theme::S2);
-        if tipped && !greyed {
-            settings = settings.push(self.picture_picker());
+        if tipped {
+            settings = settings.push(self.picture_picker(greyed));
         }
         settings.into()
     }
@@ -1685,6 +1706,7 @@ impl Hani {
     /// is in hand (`made_of_in_hand`).
     fn building_controls(&self, greyed: bool) -> Element<'_, Message> {
         let changed = |message: StudioMessage| Message::Studio(message);
+        let greyed = self.greyed_why(greyed, Greyable::Effect);
         column![
             crate::ui::segmented_unless(
                 [
@@ -1709,7 +1731,7 @@ impl Hani {
             } else {
                 "a line".to_string()
             })
-            .greyed_saying(greyed, self.greyed_says()),
+            .greyed_because(greyed),
         ]
         .spacing(theme::S2)
         .into()
@@ -1742,9 +1764,11 @@ impl Hani {
     /// Stamp, and what is under it once it is on: STROKE's, where the
     /// brushes shape the model ([`Hani::offers_stamp`]). Not made at all
     /// where it is not offered. Greyed with Move or the mask in hand,
-    /// showing what Stamp was left at (issue 443): neither stamps.
+    /// showing what Stamp was left at (issue 443): neither stamps. What is
+    /// under it is drawn while it is on, and greyed with it.
     fn stamp_controls(&self, greyed: bool) -> Element<'_, Message> {
         let changed = |message: StudioMessage| Message::Studio(message);
+        let greyed = self.greyed_why(greyed, Greyable::Stamp);
         let on = self.studio.stamp_on;
         let mut stamp = column![crate::ui::toggle_unless(
             "Stamp",
@@ -1754,12 +1778,12 @@ impl Hani {
             "Press the brush in once, sized and turned by the drag",
         )]
         .spacing(theme::S2);
-        if self.stamping() {
+        if on {
             // One stamp sized by the drag, or a row of them at the brush's
             // size: pressed again, the row is put away.
             let along = self.studio.stamp_along > 0.0;
             stamp = stamp
-                .push(self.picture_picker())
+                .push(self.picture_picker(greyed))
                 .push(
                     crate::ui::number(
                         &self.drafts,
@@ -1769,18 +1793,14 @@ impl Hani {
                         HEIGHT_RANGE,
                         move |share| changed(StudioMessage::StampHeightChanged(share)),
                     )
-                    .step(0.01),
+                    .step(0.01)
+                    .greyed_because(greyed),
                 )
-                .push(crate::ui::tip(
-                    crate::ui::toggle(
-                        "Along the stroke",
-                        along,
-                        changed(StudioMessage::StampAlongChanged(if along {
-                            0.0
-                        } else {
-                            DEFAULT_ALONG
-                        })),
-                    ),
+                .push(crate::ui::toggle_unless(
+                    "Along the stroke",
+                    along,
+                    changed(StudioMessage::StampAlongChanged(if along { 0.0 } else { DEFAULT_ALONG })),
+                    greyed,
                     "A row of stamps along the stroke, at the brush's size",
                 ));
             if along {
@@ -1794,7 +1814,8 @@ impl Hani {
                         move |widths| changed(StudioMessage::StampAlongChanged(widths)),
                     )
                     .step(0.1)
-                    .shown(format!("{:.1} wide", self.studio.stamp_along)),
+                    .shown(format!("{:.1} wide", self.studio.stamp_along))
+                    .greyed_because(greyed),
                 );
             }
         }
@@ -1835,7 +1856,7 @@ impl Hani {
                 } else {
                     "off".to_string()
                 })
-                .greyed_saying(greyed, self.greyed_says()),
+                .greyed_because(self.greyed_why(greyed, Greyable::Lazy)),
             );
         }
         if let Some(greyed) = takes.size_from_pressure.on.dock.drawn() {
@@ -1848,7 +1869,7 @@ impl Hani {
                     SIZE_RANGE,
                     move |share| changed(StudioMessage::SizeFromPressureChanged(share)),
                 )
-                .greyed_saying(greyed, self.greyed_says()),
+                .greyed_because(self.greyed_why(greyed, Greyable::SizeFromPressure)),
             );
         }
         panel.into()

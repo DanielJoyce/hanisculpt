@@ -81,7 +81,10 @@
 //! place of the slider, which iced 0.14 draws with no disabled look and
 //! cannot be built without a message to send, a bar as long, filled to
 //! the value, that takes no event. [`segmented_greyed`] is the same for
-//! a choice of a few (issue 333).
+//! a choice of a few (issue 333). A control greyed says on hover why it
+//! is, in place of what it does: the reason is given with the greying
+//! (`Number::greyed_because`, [`tip_greyed`]), and a greyed control has
+//! no form without one (issue 443).
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
@@ -230,16 +233,17 @@ pub fn toggle_greyed<'a>(
         .style(if selected { theme::tool_button_lit_greyed } else { theme::tool_button })
 }
 
-/// [`toggle`] with its tip, or [`toggle_greyed`] with it when `greyed`.
+/// [`toggle`] with its tip, or [`toggle_greyed`] saying why on hover
+/// when `greyed` gives a reason.
 pub fn toggle_unless<'a>(
     label: impl text::IntoFragment<'a>,
     selected: bool,
     on_press: Message,
-    greyed: bool,
+    greyed: Option<&'static str>,
     said_on_hover: impl text::IntoFragment<'a>,
 ) -> Element<'a, Message> {
-    if greyed {
-        tip_greyed(toggle_greyed(label, selected), said_on_hover)
+    if let Some(why) = greyed {
+        tip_greyed(toggle_greyed(label, selected), said_on_hover, why)
     } else {
         tip(toggle(label, selected, on_press), said_on_hover)
     }
@@ -271,62 +275,81 @@ pub fn segmented_tips<'a, T: Copy + PartialEq + 'a, W: text::IntoFragment<'a> + 
         .into()
 }
 
-/// [`segmented_tips`] greyed: the same buttons in the same shares, each
-/// with its tip, none taking a press. The chosen one is filled with the
-/// accent dimmed (`theme::tool_button_lit_greyed`), the others drawn as a
-/// button with nothing to do is (issue 333).
+/// [`segmented_tips`] greyed: the same buttons in the same shares, none
+/// taking a press, each saying `why` on hover. The chosen one is filled
+/// with the accent dimmed (`theme::tool_button_lit_greyed`), the others
+/// drawn as a button with nothing to do is (issue 333).
 pub fn segmented_greyed<'a, T: Copy + PartialEq + 'a, W: text::IntoFragment<'a> + 'a>(
     choices: impl IntoIterator<Item = (T, &'a str, W)>,
     selected: T,
+    why: &'static str,
 ) -> Element<'a, Message> {
     choices
         .into_iter()
         .fold(row![].spacing(theme::S1), |assembled, (value, name, what)| {
             let share = name.len() as u16 + 2;
             let greyed = toggle_greyed(name, value == selected);
-            assembled.push(container(tip_greyed(greyed, what)).width(Length::FillPortion(share)))
+            assembled
+                .push(container(tip_greyed(greyed, what, why)).width(Length::FillPortion(share)))
         })
         .into()
 }
 
-/// [`segmented_tips`], or [`segmented_greyed`] when `greyed`.
+/// [`segmented_tips`], or [`segmented_greyed`] when `greyed` gives a
+/// reason.
 pub fn segmented_unless<'a, T: Copy + PartialEq + 'a, W: text::IntoFragment<'a> + 'a>(
     choices: impl IntoIterator<Item = (T, &'a str, W)>,
     selected: T,
     on_choose: impl Fn(T) -> Message + 'a,
-    greyed: bool,
+    greyed: Option<&'static str>,
 ) -> Element<'a, Message> {
-    if greyed {
-        segmented_greyed(choices, selected)
+    if let Some(why) = greyed {
+        segmented_greyed(choices, selected, why)
     } else {
         segmented_tips(choices, selected, on_choose)
     }
 }
 
+/// A control drawn greyed, as [`tip_greyed`] was given it: its own tip,
+/// by which a test finds it, and the reason it says on hover. Only in a
+/// test build.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Greyed {
+    pub(crate) name: String,
+    pub(crate) why: &'static str,
+}
+
 #[cfg(test)]
 thread_local! {
-    /// The tips of the controls drawn greyed on this thread, in order: what
-    /// [`tip_greyed`] was given. Only in a test build.
-    static DRAWN_GREYED: std::cell::RefCell<Vec<String>> =
+    /// The controls drawn greyed on this thread, in order. Only in a test
+    /// build.
+    static DRAWN_GREYED: std::cell::RefCell<Vec<Greyed>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// [`tip`] on a control drawn greyed, recorded as greyed in a test build:
-/// a test finds a choice by its tip and asks whether it is greyed
-/// (`greyed_tips_drawn_by`).
+/// A control drawn greyed, saying `why` on hover in place of `name`, its
+/// own tip, as a greyed number does (`Number::greyed_because`). It is
+/// still found by `name`: what walks the widgets is told it
+/// (`named::Named`), and a test build records it among the tips drawn and
+/// among the greyed (`greyed_tips_drawn_by`).
 pub fn tip_greyed<'a>(
     content: impl Into<Element<'a, Message>>,
     name: impl text::IntoFragment<'a>,
+    why: &'static str,
 ) -> Element<'a, Message> {
-    let name = name.into_fragment();
+    let name = name.into_fragment().to_string();
     #[cfg(test)]
-    DRAWN_GREYED.with(|greyed| greyed.borrow_mut().push(name.to_string()));
-    tip(content, name)
+    {
+        DRAWN_TIPS.with(|tips| tips.borrow_mut().push(name.clone()));
+        DRAWN_GREYED.with(|greyed| greyed.borrow_mut().push(Greyed { name: name.clone(), why }));
+    }
+    shown_on_hover(content, why, name)
 }
 
-/// The tips of the controls `draw` makes greyed, in the order made.
+/// The controls `draw` makes greyed, in the order made.
 #[cfg(test)]
-pub(crate) fn greyed_tips_drawn_by<T>(draw: impl FnOnce() -> T) -> Vec<String> {
+pub(crate) fn greyed_tips_drawn_by<T>(draw: impl FnOnce() -> T) -> Vec<Greyed> {
     DRAWN_GREYED.with(|greyed| greyed.borrow_mut().clear());
     drop(draw());
     DRAWN_GREYED.with(|greyed| greyed.take())
@@ -361,17 +384,40 @@ pub fn tip<'a>(
     #[cfg(test)]
     DRAWN_TIPS.with(|tips| tips.borrow_mut().push(name.to_string()));
     let said = name.to_string();
+    shown_on_hover(content, name, said)
+}
+
+/// [`tip`], or [`tip_greyed`] where `greyed` gives a reason: for a
+/// control whose press its caller takes away when it is greyed.
+pub fn tip_unless<'a>(
+    content: impl Into<Element<'a, Message>>,
+    name: impl text::IntoFragment<'a>,
+    greyed: Option<&'static str>,
+) -> Element<'a, Message> {
+    match greyed {
+        Some(why) => tip_greyed(content, name, why),
+        None => tip(content, name),
+    }
+}
+
+/// `content` with `shown` in a tip under it, telling what walks the
+/// widgets that it is `named`: [`tip`]'s and [`tip_greyed`]'s one build.
+fn shown_on_hover<'a>(
+    content: impl Into<Element<'a, Message>>,
+    shown: impl text::IntoFragment<'a>,
+    named: String,
+) -> Element<'a, Message> {
     named::Named::new(
         tooltip(
             content,
-            container(text(name).size(theme::LABEL_SIZE).color(theme::TEXT))
+            container(text(shown).size(theme::LABEL_SIZE).color(theme::TEXT))
                 .padding(theme::PAD_TIP)
                 .style(theme::menu_card),
             tooltip::Position::Bottom,
         )
         .gap(theme::S1)
         .snap_within_viewport(true),
-        said,
+        named,
     )
     .into()
 }
@@ -427,7 +473,8 @@ pub struct IconButton<'a> {
     look: Look,
     ink: Option<iced::Color>,
     on_press: Option<Message>,
-    greyed: bool,
+    /// Greyed, saying why on hover.
+    greyed: Option<&'static str>,
 }
 
 /// What is drawn in it.
@@ -578,15 +625,16 @@ impl<'a> IconButton<'a> {
             look: Look::Tool,
             ink: None,
             on_press: None,
-            greyed: false,
+            greyed: None,
         }
     }
 
-    /// Greyed (issue 333): drawn where it is, lit or not, and taking no
-    /// press whatever `on_press` was given. Lit, it is filled with the
-    /// accent dimmed (`theme::tool_button_lit_greyed`).
-    pub fn greyed(mut self, greyed: bool) -> Self {
-        self.greyed = greyed;
+    /// Greyed (issue 333) when given a reason: drawn where it is, lit or
+    /// not, taking no press whatever `on_press` was given, and saying the
+    /// reason on hover ([`tip_greyed`]). Lit, it is filled with the accent
+    /// dimmed (`theme::tool_button_lit_greyed`).
+    pub fn greyed(mut self, why: Option<&'static str>) -> Self {
+        self.greyed = why;
         self
     }
 
@@ -770,7 +818,7 @@ impl<'a> IconButton<'a> {
     }
 
     fn style_and_ink(&self) -> (theme::ButtonStyle, iced::Color) {
-        if self.greyed {
+        if self.greyed.is_some() {
             let style: theme::ButtonStyle =
                 if self.lit { theme::tool_button_lit_greyed } else { theme::tool_button };
             return (style, theme::TEXT_MUTE);
@@ -839,8 +887,8 @@ impl<'a> From<IconButton<'a>> for Element<'a, Message> {
             Shape::Across => pressed.width(Length::Fill).height(side),
             Shape::Square(_) => pressed.width(side).height(side),
         };
-        if this.greyed {
-            return tip_greyed(pressed, this.said_on_hover);
+        if let Some(why) = this.greyed {
+            return tip_greyed(pressed, this.said_on_hover, why);
         }
         tip(pressed.on_press_maybe(this.on_press), this.said_on_hover)
     }
@@ -962,10 +1010,13 @@ impl<'a> Number<'a> {
         self
     }
 
-    /// Greyed, with `said` as its tip in place of its own, when `greyed`;
-    /// as it is otherwise (issue 443).
-    pub fn greyed_saying(self, greyed: bool, said: &'static str) -> Self {
-        if greyed { self.greyed(true).tip(said) } else { self }
+    /// Greyed, saying `why` on hover in place of its own tip, when given
+    /// a reason; as it is otherwise (issue 443).
+    pub fn greyed_because(self, why: Option<&'static str>) -> Self {
+        match why {
+            Some(why) => self.greyed(true).tip(why),
+            None => self,
+        }
     }
 
     /// Something beside the field, such as an Apply button.
@@ -1006,13 +1057,15 @@ impl Number<'_> {
 }
 
 /// A number as it was made an element: its draft key, the range its slider
-/// spans and whether it was greyed. Only in a test build.
+/// spans, whether it was greyed and what it says on hover. Only in a test
+/// build.
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Drawn {
     pub(crate) key: &'static str,
     pub(crate) range: RangeInclusive<f32>,
     pub(crate) greyed: bool,
+    pub(crate) said: Option<&'static str>,
 }
 
 #[cfg(test)]
@@ -1041,6 +1094,7 @@ impl<'a> From<Number<'a>> for Element<'a, Message> {
                 key: number.key,
                 range: number.range.clone(),
                 greyed: number.greyed,
+                said: number.tip,
             })
         });
         let submit = number.submitted();
@@ -1430,7 +1484,7 @@ mod tests {
     /// Read from the source (`application_code`): in each file but this one,
     /// outside its tests, every call of `button`, `button_secondary`,
     /// `toggle` or `Button::new` is the first argument of a `tip(` (or a
-    /// `tooltip(`, or a [`tip_greyed`]`(`). The folding headings made here, [`section`] and
+    /// `tooltip(`, or a [`tip_greyed`]`(` or [`tip_unless`]`(`). The folding headings made here, [`section`] and
     /// [`disclosure`], are left out: their caret says what they do. An import
     /// under another name cannot be caught.
     #[test]
@@ -1440,7 +1494,8 @@ mod tests {
             for (called, leading, inside) in buttons_in(code) {
                 if !(leading.ends_with("tip(")
                     || leading.ends_with("tooltip(")
-                    || leading.ends_with("tip_greyed("))
+                    || leading.ends_with("tip_greyed(")
+                    || leading.ends_with("tip_unless("))
                 {
                     let shown: String = inside.chars().take(60).collect();
                     untipped.push(format!("{}: {called}({shown}", path.display()));
