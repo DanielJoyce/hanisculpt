@@ -44,7 +44,7 @@ fn orbiting_moves_the_camera_without_touching_the_model() {
 ///
 /// Bodies share one lattice and have no transform, so their arrangement is
 /// the only positional state there is. `orient` turned `active_volume()`
-/// alone, which with two bodies scatters that arrangement — and makes its
+/// alone, which with two bodies scatters that arrangement and makes its
 /// own status line, "turn it back the same way to undo", untrue for every
 /// body that stayed put. The bit-exactness of four turns is measured in
 /// `hani-core`; this is the wiring.

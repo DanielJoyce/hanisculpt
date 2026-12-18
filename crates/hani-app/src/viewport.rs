@@ -983,7 +983,7 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
         // ZBrush's own keys for these two sliders, taken rather than invented so
         // muscle memory carries over: S is Draw Size, U is Z Intensity.
         "s" => Some(Message::SizingStarted(SizingTarget::Radius)),
-        "u" => Some(Message::SizingStarted(SizingTarget::Strength)),
+        "u" => Some(Message::SizingStarted(SizingTarget::Weight)),
         // Mask, and `m` rather than `8`. The digits index `BrushKind::ALL`, and
         // making the mask a `BrushKind` would force an arm in five exhaustive
         // matches inside `hani-core` for a variant that must never write the
@@ -1067,7 +1067,7 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
 /// over the panel cannot click anything.
 ///
 /// Keyboard shortcuts used to be captured here too, which was its own bug,
-/// the capture stole `1`–`7`, `s`, `u`, `x`, `y`, `z` from every text field in
+/// the capture stole `1` to `7`, `s`, `u`, `x`, `y`, `z` from every text field in
 /// the application, because the shader traverses first. They now live in a
 /// subscription over events the widget tree IGNORED (`app.rs`), which is what
 /// makes them focus-aware: a focused text input consumes its keystrokes, and

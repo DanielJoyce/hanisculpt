@@ -694,9 +694,9 @@ impl Offer {
         if self.known_bad {
             format!("build {} has a known problem; build {} fixes it", self.running, self.build)
         } else if self.build > self.running {
-            format!("Build {} is out — you are on {}", self.build, self.running)
+            format!("Build {} is out; you are on {}", self.build, self.running)
         } else {
-            format!("Build {} is being republished — you are on {}", self.build, self.running)
+            format!("Build {} is being republished; you are on {}", self.build, self.running)
         }
     }
 }
@@ -895,7 +895,7 @@ fn record_state_at(
 ///
 /// **The floor advances here and nowhere else.** Not on merely seeing an offer,
 /// which is what stops someone who can show a client a manifest from moving its
-/// floor by doing so — and not never, which is what an earlier revision did.
+/// floor by doing so, and not never, which is what an earlier revision did.
 /// The first real update on this machine installed correctly and left
 /// `floor_seq = 0`, so the install would have accepted an older manifest
 /// afterwards. Nothing in the suite caught it, because every test drove the
@@ -2049,7 +2049,7 @@ mod tests {
     /// Found by running the first real update on this machine: it installed
     /// correctly and left `floor_seq = 0`, so the install would have accepted an
     /// older manifest afterwards. Nothing in the suite caught it because every
-    /// other test drives the pure functions rather than the apply path — which
+    /// other test drives the pure functions rather than the apply path, which
     /// is exactly why the hop was worth doing by hand.
     #[test]
     fn a_successful_apply_raises_the_floor_and_names_what_it_installed() {

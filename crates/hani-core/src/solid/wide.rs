@@ -596,6 +596,7 @@ impl Join {
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
+    use proptest::test_runner::TestCaseResult;
 
     use super::super::{Form, How, Lent, MOST_BLEND, Placed, Step};
     use super::*;
@@ -1075,6 +1076,54 @@ mod tests {
         raw
     }
 
+    /// [`widening_is_what_it_was_one_neighbour_at_a_time`] for one field,
+    /// box, spread and part of the surface.
+    fn one_neighbour_at_a_time(
+        seed: u64,
+        size: (i32, i32, i32),
+        most: (f32, f32),
+        near_seed: f32,
+        some: bool,
+    ) -> TestCaseResult {
+        let size = IVec3::new(size.0, size.1, size.2);
+        let mut spread = Spread::default();
+        for round in 0..2_u64 {
+            let raw = a_field(seed.wrapping_add(round), size);
+            // All of the surface, or all of it but a part.
+            let from = |index: usize| !some || !(index as u64 ^ seed ^ round).is_multiple_of(5);
+            let one_by_one = widen_one_by_one(&raw, size, near_seed, most, from);
+            let by_threes = widen(&raw, size, near_seed, most, from, &mut spread);
+            prop_assert_eq!(one_by_one.len(), by_threes.len());
+            for (index, (one, three)) in one_by_one.iter().zip(&by_threes).enumerate() {
+                prop_assert_eq!(
+                    one.to_bits(),
+                    three.to_bits(),
+                    "voxel {} of a box of {}: {} one by one and {} by threes",
+                    index,
+                    size,
+                    one,
+                    three
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The fields and boxes [`widening_is_what_it_was_one_neighbour_at_a_time`]
+    /// failed on when a shape's set-down was profiled, in pull request 73,
+    /// as they shrank (seed, size, most, near the seed, from some of the
+    /// surface). Their seeds drew them from the strategy before `float_in`,
+    /// which draws others from the same seeds (issue 534).
+    #[test]
+    fn the_boxes_once_widened_wrong_are_widened_as_one_neighbour_at_a_time() {
+        for (seed, size, most, near_seed, some) in [
+            (11186264514271518755, (3, 9, 9), (3.5, 3.5), 1.8514999, false),
+            (16756490945139129, (4, 10, 11), (11.429147, 3.5), 1.5, false),
+        ] {
+            one_neighbour_at_a_time(seed, size, most, near_seed, some).unwrap();
+        }
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(96))]
 
@@ -1088,28 +1137,10 @@ mod tests {
             seed in any::<u64>(),
             size in (1..28_i32, 1..22_i32, 1..22_i32),
             most in (3.5_f32..12.0, 3.5_f32..12.0),
-            near_seed in prop_oneof![Just(SEED), 0.4_f32..2.5],
+            near_seed in prop_oneof![Just(SEED), crate::testing::float_in(0.4..2.5)],
             some in any::<bool>(),
         ) {
-            let size = IVec3::new(size.0, size.1, size.2);
-            let mut spread = Spread::default();
-            for round in 0..2_u64 {
-                let raw = a_field(seed.wrapping_add(round), size);
-                // All of the surface, or all of it but a part.
-                let from =
-                    |index: usize| !some || !(index as u64 ^ seed ^ round).is_multiple_of(5);
-                let one_by_one = widen_one_by_one(&raw, size, near_seed, most, from);
-                let by_threes = widen(&raw, size, near_seed, most, from, &mut spread);
-                prop_assert_eq!(one_by_one.len(), by_threes.len());
-                for (index, (one, three)) in one_by_one.iter().zip(&by_threes).enumerate() {
-                    prop_assert_eq!(
-                        one.to_bits(),
-                        three.to_bits(),
-                        "voxel {} of a box of {}: {} one by one and {} by threes",
-                        index, size, one, three
-                    );
-                }
-            }
+            one_neighbour_at_a_time(seed, size, most, near_seed, some)?;
         }
     }
 

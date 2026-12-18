@@ -58,7 +58,7 @@ const PLANE_ALPHA: f32 = 0.10;
 pub enum CursorMood {
     /// Adding material.
     Add,
-    /// Removing it — `ctrl`, or the eraser end of the stylus.
+    /// Removing it: `ctrl`, or the eraser end of the stylus.
     Subtract,
     /// Mid gesture, resizing the brush rather than sculpting with it.
     Sizing,
@@ -69,7 +69,7 @@ pub enum CursorMood {
     /// Holding ctrl over another body would otherwise draw the red ring that
     /// means "this takes away" over a press that takes nothing away at all.
     ///
-    /// Drawn as an unfilled ring — the outer ring alone, in a neutral colour —
+    /// Drawn as an unfilled ring (the outer ring alone, in a neutral colour)
     /// and deliberately not as a fourth hue: the three hues are spent, and the
     /// difference this is reporting is a verb rather than an intensity.
     Selecting,
@@ -82,10 +82,10 @@ pub enum CursorMood {
     /// different tool. A cool blue at full saturation cannot be mistaken for
     /// anything the model can be.
     Masking,
-    /// Taking it away — `ctrl`, `alt`, or the eraser end of the stylus.
+    /// Taking it away: `ctrl`, `alt`, or the eraser end of the stylus.
     ///
     /// Not [`CursorMood::Subtract`]'s red. Red means "this removes material",
-    /// and unmasking removes no material at all — it is the *reverse* of the
+    /// and unmasking removes no material at all: it is the *reverse* of the
     /// blue ring beside it, so it is drawn as the pale end of the same hue
     /// rather than as a different one. Add and Subtract can afford two hues
     /// because they really are two things; these two are one thing and its
@@ -385,12 +385,12 @@ fn push_ring(
 /// confident flat ring three millimetres below nothing.
 ///
 /// `mirror_centre` is where the enabled mirror planes are drawn, and it is the
-/// same number the engine mirrors about — see `MIRROR_CENTRE`. Drawing them at
+/// same number the engine mirrors about (see `MIRROR_CENTRE`). Drawing them at
 /// the world origin regardless would be a promise the sculpt does not keep the
 /// day the centre moves.
 ///
 /// `hover` is the surface point under the pointer, or `None` when the pointer is
-/// off the model — in which case there is no ring, which is itself the useful
+/// off the model, in which case there is no ring, which is itself the useful
 /// signal that a press would do nothing.
 #[allow(clippy::too_many_arguments)]
 pub fn build(

@@ -746,8 +746,8 @@ mod tests {
         /// Turning a dab a full turn lands every point where it was.
         #[test]
         fn a_point_of_the_picture_on_the_plane_is_that_point(
-            u in 0.01f32..0.99,
-            v in 0.01f32..0.99,
+            u in crate::testing::float_in(0.01..0.99),
+            v in crate::testing::float_in(0.01..0.99),
             turn in -3.0f32..3.0,
             size in 0.5f32..20.0,
         ) {

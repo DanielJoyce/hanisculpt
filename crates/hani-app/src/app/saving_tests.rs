@@ -290,17 +290,17 @@ fn resampling_to_the_current_size_leaves_the_flag_alone() {
 #[test]
 fn the_title_carries_the_file_name_and_the_unsaved_star() {
     let mut app = app();
-    assert_eq!(app.title(), "untitled — HaniSculpt");
+    assert_eq!(app.title(), "untitled - HaniSculpt");
 
     press(&mut app, centre_of_viewport());
     release(&mut app);
-    assert_eq!(app.title(), "untitled* — HaniSculpt");
+    assert_eq!(app.title(), "untitled* - HaniSculpt");
 
     app.project_path = Some(std::path::PathBuf::from("/tmp/dragon.hani"));
-    assert_eq!(app.title(), "dragon.hani* — HaniSculpt");
+    assert_eq!(app.title(), "dragon.hani* - HaniSculpt");
 
     app.unsaved = false;
-    assert_eq!(app.title(), "dragon.hani — HaniSculpt");
+    assert_eq!(app.title(), "dragon.hani - HaniSculpt");
 }
 
 #[test]

@@ -25,7 +25,7 @@ one of them has produced a confident wrong conclusion here.
 
 **1. Build, then check the binary is the one you built.** A GUI fix means
 nothing until the process is the one you just compiled, and the mistake is
-silent — a stale process looks exactly like a failed fix. This has wasted a
+silent: a stale process looks exactly like a failed fix. This has wasted a
 session here before.
 
 ```bash
@@ -102,7 +102,7 @@ the pointer.
 
 Verified: the brush ring drawn at the pointer lands at exactly
 `window_local * 1.5` in the capture, with no offset on either axis. Do not
-assume that survives a change of scale or a second monitor — re-check it by
+assume that survives a change of scale or a second monitor; re-check it by
 moving to a point over the model and confirming the ring is where you aimed.
 
 ## Controls worth knowing before you script anything
@@ -113,16 +113,16 @@ moving to a point over the model and confirming the ring is where you aimed.
   pointer; a right *click* opens nothing now (a right click on the cube opens
   the cube's menu).
 - **Wheel** zooms about the surface under the cursor.
-- `w` arms the transform gizmo, `1`-`8` pick a brush, `x`/`y`/`z` toggle a
+- `w` arms the transform gizmo, `1` to `8` pick a brush, `x`/`y`/`z` toggle a
   mirror plane, `m` masks, `esc` cancels a live drag, `ctrl+z` undoes.
-- A **release with no motion is deliberately a no-op** — it will not re-bake.
+- A **release with no motion is deliberately a no-op**: it will not re-bake.
   If you are testing a drag, move at least a few pixels.
 
 ## The traps, all of which have produced confident wrong conclusions here
 
 **Focus.** Everything typed goes to whatever the compositor thinks is focused.
 `drive.py` activates the window and **refuses to run** if it did not come
-forward, because the alternative is typing into the user's terminal — that is
+forward, because the alternative is typing into the user's terminal, and that is
 how a capture once showed a brush changed and a mirror plane on that no code
 had touched. If it refuses, something took focus back; do not work around it.
 
@@ -166,11 +166,11 @@ only written every two minutes, and File > Recover is the way back.
 The status line names what actually happened, and it is usually a better oracle
 than the picture. Real examples, each of which confirmed a whole code path:
 
-- `moved 16.75 mm — exact, 14 ms, not one voxel recomputed` — the lossless
-  `Bake::Exact` route.
-- `resized to 100/45/100% — resampled in 122 ms` — a per-axis scale on the Y
-  axis alone, and it names the cost.
-- `cancelled the drag` — a gesture abandoned rather than committed.
+- `moved 16.75 mm: exact, 14 ms, not one voxel recomputed` (the lossless
+  `Bake::Exact` route).
+- `resized to 100/45/100%: resampled in 122 ms` (a per-axis scale on the Y
+  axis alone, and it names the cost).
+- `cancelled the drag`: a gesture abandoned rather than committed.
 
 If a gesture produced no status change at all, the press probably missed the
 handle. Screenshot before assuming the feature is broken.

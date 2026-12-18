@@ -60,7 +60,7 @@ use super::MAX_STAMP_VOXELS;
 ///
 /// `plane` is in radii of the brush, `gain` is the strength times the
 /// pressure. The three kernels that build up (the classic one in
-/// `brush.rs`, the engine's Clay and the studio's compound brush) each
+/// `brush/classic.rs`, the engine's Clay and the studio's compound brush) each
 /// call this with the same numbers and nothing else, which is what keeps
 /// them the same to the bit.
 #[inline]
