@@ -83,7 +83,7 @@ pub(super) fn charged(app: &Hani) -> u64 {
         match hani_core::project::Pieces::begin(&app.doc, ceiling) {
             Ok(_) => return ceiling,
             Err(hani_core::ProjectError::TooMuchData { bytes, .. }) => ceiling = bytes,
-            Err(other) => panic!("the census was refused for another reason: {other}"),
+            Err(other) => panic!("the census was refused for another reason: {other:?}"),
         }
     }
 }

@@ -144,7 +144,8 @@ mod tests {
     /// must be true after "could not write".
     #[test]
     fn a_refusal_a_save_can_give_does_not_speak_of_reading() {
-        let said = words(&ProjectError::SectionTooLong { section: Section::Paint, length: 9, cap: 8 });
+        let said =
+            words(&ProjectError::SectionTooLong { section: Section::Paint, length: 9, cap: 8 });
         assert!(said.ends_with("a file holds at most 8"), "{said}");
         for at in [Charged::Bodies, Charged::Section(Section::Layers)] {
             let said = words(&ProjectError::TooMuchData { at, bytes: 9 << 30, limit: 6 << 30 });
@@ -178,6 +179,9 @@ mod tests {
             bytes: gigabytes(105),
             limit: gigabytes(60),
         });
-        assert_eq!(said, "its bodies and masks come to about 10.5 GB, and a file holds at most 6 GB");
+        assert_eq!(
+            said,
+            "its bodies and masks come to about 10.5 GB, and a file holds at most 6 GB"
+        );
     }
 }

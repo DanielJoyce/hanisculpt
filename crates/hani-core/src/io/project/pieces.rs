@@ -379,7 +379,8 @@ mod tests {
     }
 
     fn in_pieces(doc: &Document, state: &ProjectState, budget: usize) -> (Vec<u8>, usize) {
-        let mut pieces = Pieces::begin(doc, super::super::MAX_DOCUMENT_BYTES).expect("a document that can be written");
+        let mut pieces = Pieces::begin(doc, super::super::MAX_DOCUMENT_BYTES)
+            .expect("a document that can be written");
         let mut bytes = Vec::new();
         let mut piece = Vec::new();
         let mut count = 0;

@@ -4267,11 +4267,11 @@ mod pressing;
 mod prompt_tests;
 // A row of stamps as a hand lays one. See `app/row_tests.rs`.
 #[cfg(test)]
+mod ceiling_tests;
+#[cfg(test)]
 mod row_tests;
 #[cfg(test)]
 mod saving_tests;
-#[cfg(test)]
-mod ceiling_tests;
 // The cut drawn with the sketch (issue 387). See `app/sketch_cut_tests.rs`.
 #[cfg(test)]
 mod sketch_cut_tests;
