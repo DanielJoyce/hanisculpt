@@ -90,12 +90,10 @@ pub(super) fn look(path: &Path) -> Found {
     match std::fs::File::open(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Found::Nothing,
         Err(_) => Found::Refused(Why::WillNotOpen),
-        Ok(file) => {
-            match hani_core::project::read_outline(&mut std::io::BufReader::new(file)) {
-                Ok(_) => Found::Reads,
-                Err(_) => Found::Refused(Why::WillNotRead),
-            }
-        }
+        Ok(file) => match hani_core::project::read_outline(&mut std::io::BufReader::new(file)) {
+            Ok(_) => Found::Reads,
+            Err(_) => Found::Refused(Why::WillNotRead),
+        },
     }
 }
 

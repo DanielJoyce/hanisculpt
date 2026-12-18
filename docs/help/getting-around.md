@@ -541,7 +541,10 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
 - Your work is saved aside now and then while you sculpt, so a crash costs
   little: **File > Recover** brings it back. A copy saved aside that this
   build cannot read is renamed `autosave-unreadable-1.hani` (the next free
-  number) in its folder, where nothing writes over it.
+  number) in its folder, where nothing writes over it. One that cannot be
+  renamed is left as it is, and the copy is saved aside beside it as
+  `autosave-beside.hani` instead; the status line says which, and
+  **File > Recover** offers that one at the next start.
 - A save is written beside the file and put in its place only when it is
   whole, so a save that fails, or a crash in the middle of one, leaves the
   file you had as it was. So a save or an export needs a folder it can

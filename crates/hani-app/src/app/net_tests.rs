@@ -265,7 +265,11 @@ fn a_net_whose_name_stays_after_it_is_kept_is_not_written_over() {
     app.net = settled.net;
     stroke_and_autosave(&mut app);
 
-    assert_eq!(std::fs::read(&net).ok(), Some(bytes.clone()), "the net at its name was written over");
+    assert_eq!(
+        std::fs::read(&net).ok(),
+        Some(bytes.clone()),
+        "the net at its name was written over"
+    );
     assert_eq!(std::fs::read(&kept).ok(), Some(bytes), "the kept copy is not the net");
     assert!(reads(&beside(&net)), "the autosave was not written beside it");
 }

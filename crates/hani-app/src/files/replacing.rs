@@ -299,7 +299,12 @@ pub enum SetAside {
 /// not a failure. A volume that keeps no hard links (FAT) is looked at and
 /// renamed over, which another process could still race.
 pub fn set_aside(from: &Path, to: &Path) -> std::io::Result<SetAside> {
-    set_aside_by(from, to, |from, to| std::fs::hard_link(from, to), |from| std::fs::remove_file(from))
+    set_aside_by(
+        from,
+        to,
+        |from, to| std::fs::hard_link(from, to),
+        |from| std::fs::remove_file(from),
+    )
 }
 
 /// [`set_aside`], with its link and its removal given, so that a test can
