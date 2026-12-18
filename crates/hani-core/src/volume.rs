@@ -83,8 +83,40 @@ pub struct VolumeStats {
     pub mask_dense_bricks: usize,
     /// Bytes of mask data, excluding the map that indexes it.
     pub mask_bytes: usize,
+    /// Paint bricks a file holds, of which [`VolumeStats::paint_dense_bricks`]
+    /// carry an array: the paint and every layer's, and not what a stack is
+    /// put together into, which is worked out again on open.
+    pub paint_bricks: usize,
+    /// Paint bricks holding a full array, at 131,072 bytes each.
+    pub paint_dense_bricks: usize,
     /// Bytes of voxel data, mask data, and the maps that index them.
     pub resident_bytes: usize,
+}
+
+/// Two censuses summed, every counter of them: a destructure rather than a
+/// list of fields, so a counter added to [`VolumeStats`] cannot be left out
+/// of a document's totals.
+impl std::ops::AddAssign for VolumeStats {
+    fn add_assign(&mut self, other: VolumeStats) {
+        let VolumeStats {
+            dense_bricks,
+            uniform_bricks,
+            mask_bricks,
+            mask_dense_bricks,
+            mask_bytes,
+            paint_bricks,
+            paint_dense_bricks,
+            resident_bytes,
+        } = other;
+        self.dense_bricks += dense_bricks;
+        self.uniform_bricks += uniform_bricks;
+        self.mask_bricks += mask_bricks;
+        self.mask_dense_bricks += mask_dense_bricks;
+        self.mask_bytes += mask_bytes;
+        self.paint_bricks += paint_bricks;
+        self.paint_dense_bricks += paint_dense_bricks;
+        self.resident_bytes += resident_bytes;
+    }
 }
 
 thread_local! {
@@ -3428,6 +3460,13 @@ impl Volume {
         self.paint.add_to_stats(&mut stats);
         self.layers.add_to_stats(&mut stats);
         stats
+    }
+
+    /// The most bricks this body's stack of layers can be put together
+    /// into, colour and finish, each a full array: none for one plain layer.
+    /// What the project's writer charges for them, as the reader does.
+    pub(crate) fn most_composed(&self) -> u64 {
+        self.layers.most_composed(&self.paint)
     }
 
     #[inline]

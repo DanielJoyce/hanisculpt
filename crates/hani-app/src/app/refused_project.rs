@@ -8,7 +8,7 @@
 //! opens or writes a project says them: Open, the recovery file, a model
 //! of the library and a shelf's thumbnail (issue 436).
 
-use hani_core::{ProjectError, Section};
+use hani_core::{Charged, ProjectError, Section};
 
 /// The words for a refused or failed project file, after "could not read
 /// <file>: " or "could not write <file>: ". A refusal both a read and a
@@ -31,9 +31,13 @@ pub(crate) fn words(error: &ProjectError) -> String {
         ProjectError::TooLarge { bricks, limit } => {
             format!("{bricks} bricks is past this build's limit of {limit}")
         }
-        ProjectError::TooMuchData { bytes, limit } => {
+        ProjectError::TooMuchData { at: Charged::Bodies, bytes, limit } => {
             format!("its bodies and masks come to {bytes} bytes, and a file holds at most {limit}")
         }
+        ProjectError::TooMuchData { at: Charged::Section(section), bytes, limit } => format!(
+            "with its {} it comes to {bytes} bytes, and a file holds at most {limit}",
+            section_words(*section)
+        ),
         ProjectError::NodeCount { found, limit } => {
             format!("it claims {found} rows, and a document holds 1 to {limit}")
         }
@@ -121,15 +125,32 @@ mod tests {
         assert!(!said.chars().any(char::is_control), "{said:?}");
     }
 
-    /// These two are a save's refusals as well as an open's, so their words
+    /// These are a save's refusals as well as an open's, so their words
     /// must be true after "could not write".
     #[test]
     fn a_refusal_a_save_can_give_does_not_speak_of_reading() {
         for said in [
             words(&ProjectError::SectionTooLong { section: Section::Paint, length: 9, cap: 8 }),
-            words(&ProjectError::TooMuchData { bytes: 9, limit: 8 }),
+            words(&ProjectError::TooMuchData { at: Charged::Bodies, bytes: 9, limit: 8 }),
+            words(&ProjectError::TooMuchData {
+                at: Charged::Section(Section::Layers),
+                bytes: 9,
+                limit: 8,
+            }),
         ] {
             assert!(said.ends_with("a file holds at most 8"), "{said}");
+        }
+    }
+
+    /// A document past the ceiling by its paint is refused by the part
+    /// that took it past, so a user knows it is the paint and not the
+    /// sculpt (issue 529).
+    #[test]
+    fn a_document_past_the_ceiling_by_its_paint_says_so() {
+        for (section, named) in [(Section::Paint, "paint"), (Section::Layers, "paint layers")] {
+            let said =
+                words(&ProjectError::TooMuchData { at: Charged::Section(section), bytes: 9, limit: 8 });
+            assert!(said.starts_with(&format!("with its {named} it comes to 9 bytes")), "{said}");
         }
     }
 }

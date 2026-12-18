@@ -555,7 +555,18 @@ impl PaintField {
         });
     }
 
+    /// Add this field to the stats as paint a file holds: its bricks and
+    /// its memory.
     pub(crate) fn add_to_stats(&self, stats: &mut VolumeStats) {
+        stats.paint_bricks += self.bricks.len();
+        stats.paint_dense_bricks +=
+            self.bricks.values().filter(|brick| matches!(brick, PaintBrick::Dense(_))).count();
+        self.add_memory_to_stats(stats);
+    }
+
+    /// Add this field's memory alone to the stats: paint worked out from
+    /// other paint, which no file holds.
+    pub(crate) fn add_memory_to_stats(&self, stats: &mut VolumeStats) {
         let bytes: usize = self.bricks.values().map(PaintBrick::heap_bytes).sum();
         stats.resident_bytes += bytes + self.map_bytes();
     }

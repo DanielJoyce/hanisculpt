@@ -556,6 +556,43 @@ fn an_autosave_recover_refuses_is_kept_from_the_next_autosave() {
     std::fs::remove_dir_all(&directory).ok();
 }
 
+/// A crash net whose paint would take more memory than a document may is
+/// refused by Recover by the same road as Open, with the paint named, and
+/// set aside; the document on screen is left as it was (issue 529). Its
+/// paint says it holds four thousand million bricks, which the reader
+/// refuses before it makes one.
+#[test]
+fn an_autosave_whose_paint_would_pass_the_ceiling_is_refused_by_its_paint() {
+    let directory = scratch("autosave-past-the-ceiling");
+    let places = crate::paths::Places::under(&directory);
+    let path = places.state_file("autosave.hani").expect("a test's places have a state folder");
+
+    let mut saver = app_with_unsaved_work();
+    saver.autosave_file = Some(path.clone());
+    saver.write_autosave();
+    let mut net = std::fs::read(&path).expect("the autosave should be there");
+    let mut paint = 1_u32.to_le_bytes().to_vec();
+    paint.extend(u32::MAX.to_le_bytes());
+    net.extend_from_slice(b"HANIPAIN");
+    net.extend_from_slice(&(paint.len() as u64).to_le_bytes());
+    net.extend_from_slice(&paint);
+    std::fs::write(&path, &net).expect("write failed");
+
+    let mut app = app_over(places);
+    let before = app.doc.body_count();
+    update(&mut app, Message::RecoverAutosave);
+    assert!(
+        app.status.starts_with("could not read ")
+            && app.status.contains(": with its paint it comes to ")
+            && app.status.ends_with("autosave-unreadable-1.hani"),
+        "the refusal said: {}",
+        app.status
+    );
+    assert_eq!(app.doc.body_count(), before, "a refused net put something in the document");
+    assert!(!app.unsaved, "a refused net marked the document as changed");
+    std::fs::remove_dir_all(&directory).ok();
+}
+
 #[test]
 fn the_autosave_round_trips_but_is_not_a_save() {
     let directory = scratch("autosave");

@@ -20,12 +20,18 @@ use proptest::prelude::*;
 use super::Finish;
 use super::catch::Sponge;
 use super::field::{BARE, PaintBrick, PaintField, Rgba, stored};
-use super::file::{decode, encode};
+use super::file::{PaintFileError, encode};
 use super::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment, laid};
 use crate::brick::{BRICK_VOXELS, BrickCoord};
 use crate::brush::{Brush, BrushDirection, BrushKind, Stamp};
 use crate::orientation::AxisRotation;
 use crate::volume::Volume;
+
+/// A section read under the document's ceiling, which none drawn here
+/// comes near.
+fn decode(bytes: &[u8], bodies: usize) -> Result<Vec<PaintField>, PaintFileError> {
+    super::file::decode(bytes, bodies, &mut crate::io::project::charge::Charge::document())
+}
 
 /// Paint as a voxel may hold it.
 fn rgba() -> impl Strategy<Value = Rgba> {

@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The one memory ceiling a project is read and written under, and what each
+//! brick of it costs once loaded.
+//!
+//! **One total and one ceiling for the whole document**: the bodies' bricks,
+//! their masks, the paint, each layer's paint and what a stack of layers is
+//! put together into. The reader charges each brick to a [`Charge`] before it
+//! is allocated, so a file can make the reader ask for at most the ceiling
+//! and one brick more, whatever its bytes claim. A run-length paint brick is
+//! 23 bytes in a file and 131,072 in memory: a ceiling on a section's length
+//! bounds its bytes, not what they expand to, which is why this is counted
+//! in memory and not in bytes read (issue 529).
+//!
+//! The writer charges the same bricks at the same rates before a byte goes
+//! out ([`super::refuse_bytes`]), so a document that saves is one that opens.
+
+use crate::brick::{BRICK_VOXELS, Brick, BrickCoord};
+use crate::mask::MaskBrick;
+use crate::paint::field::{PaintBrick, Rgba};
+
+/// The ceiling, as the integer the format counts against.
+///
+/// [`super::MAX_VOLUME_BYTES`] is an `f64` because every other consumer
+/// multiplies it by a predicted growth factor. The reader adds whole bytes to
+/// a running total and compares, so it wants the integer, derived from the
+/// `f64` rather than written out again, because two spellings of one ceiling
+/// is how they drift apart.
+pub(crate) const MAX_DOCUMENT_BYTES: u64 = super::MAX_VOLUME_BYTES as u64;
+
+/// Which kind of brick is charged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BrickOf {
+    /// A body's distance field: an `f32` a voxel.
+    Field,
+    /// A body's mask: a byte a voxel.
+    Mask,
+    /// Paint, a layer's or the stack's put together: four bytes a voxel.
+    Paint,
+}
+
+impl BrickOf {
+    /// Memory one brick of this kind occupies once loaded: its map entry,
+    /// and its array where it has one.
+    ///
+    /// **The entry is load-bearing rather than pedantic.** Without it a
+    /// uniform brick would charge nothing, or four bytes, and a file claiming
+    /// billions of them would pass the ceiling while asking for hundreds of
+    /// gigabytes of hash map. A mask brick may exist where no field brick
+    /// does, and paint may lie anywhere within reach, so nothing but this
+    /// bounds their counts.
+    pub(crate) const fn bytes(self, dense: bool) -> u64 {
+        let (entry, array) = match self {
+            BrickOf::Field => (
+                size_of::<BrickCoord>() + size_of::<Brick>(),
+                size_of::<[f32; BRICK_VOXELS]>(),
+            ),
+            BrickOf::Mask => (
+                size_of::<BrickCoord>() + size_of::<MaskBrick>(),
+                size_of::<[u8; BRICK_VOXELS]>(),
+            ),
+            BrickOf::Paint => (
+                size_of::<BrickCoord>() + size_of::<PaintBrick>(),
+                size_of::<[Rgba; BRICK_VOXELS]>(),
+            ),
+        };
+        (entry + if dense { array } else { 0 }) as u64
+    }
+}
+
+/// A total that passed its ceiling: what it came to, and the ceiling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OverCeiling {
+    pub(crate) bytes: u64,
+    pub(crate) limit: u64,
+}
+
+/// Why a section's bytes went no further than they did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// They are not a section this build could have written.
+    Unreadable,
+    /// What they hold would pass the ceiling.
+    Over(OverCeiling),
+}
+
+impl From<OverCeiling> for Refused {
+    fn from(over: OverCeiling) -> Refused {
+        Refused::Over(over)
+    }
+}
+
+/// A document's running memory total, held to a ceiling.
+///
+/// `limit` is a field rather than [`MAX_DOCUMENT_BYTES`] read straight out of
+/// the module because six gibibytes is unreachable from a test: a gate no
+/// test can enter is a gate that can be deleted with the suite still green.
+/// Every production charge is made [`Charge::document`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Charge {
+    total: u64,
+    limit: u64,
+}
+
+impl Charge {
+    /// Nothing charged yet, under the document's ceiling.
+    pub(crate) const fn document() -> Charge {
+        Charge::under(MAX_DOCUMENT_BYTES)
+    }
+
+    /// Nothing charged yet, under `limit`.
+    pub(crate) const fn under(limit: u64) -> Charge {
+        Charge { total: 0, limit }
+    }
+
+    /// What has been charged so far.
+    pub(crate) fn total(&self) -> u64 {
+        self.total
+    }
+
+    /// Charge `count` bricks of a kind, or refuse them, uncharged, where
+    /// they would take the total past the ceiling: what was charged is then
+    /// never past it, and is what a read has asked the allocator for. A
+    /// total exactly at the ceiling is inside it.
+    ///
+    /// The reader charges one brick at a time, before it allocates it; the
+    /// writer charges a census row at a time. The total is the same either
+    /// way, and so is where it passes the ceiling.
+    pub(crate) fn bricks(&mut self, of: BrickOf, dense: bool, count: u64) -> Result<(), OverCeiling> {
+        let total = self.total.saturating_add(count.saturating_mul(of.bytes(dense)));
+        if total > self.limit {
+            return Err(OverCeiling { bytes: total, limit: self.limit });
+        }
+        self.total = total;
+        Ok(())
+    }
+
+    /// Whether `count` more bricks could fit at the least each can cost,
+    /// without charging them: a count read from a file, refused before a
+    /// brick of it is read. Each is charged at what it costs as it arrives.
+    pub(crate) fn could_hold(&self, of: BrickOf, count: u64) -> Result<(), OverCeiling> {
+        let floor = self.total.saturating_add(count.saturating_mul(of.bytes(false)));
+        if floor > self.limit {
+            return Err(OverCeiling { bytes: floor, limit: self.limit });
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rates the total is made of, pinned so that a change to either
+    /// side of the format has to move both. A dense mask brick is a quarter
+    /// of a dense field brick, the +25% every figure about masking is
+    /// arithmetic over; a dense paint brick is as large as a field brick,
+    /// four bytes a voxel.
+    #[test]
+    fn a_brick_costs_its_entry_and_its_array() {
+        let entry = |of: BrickOf| of.bytes(false);
+        for of in [BrickOf::Field, BrickOf::Mask, BrickOf::Paint] {
+            assert!(entry(of) > 0, "{of:?}: a uniform brick charging nothing bounds nothing");
+        }
+        assert_eq!(BrickOf::Field.bytes(true) - entry(BrickOf::Field), 131_072);
+        assert_eq!(BrickOf::Mask.bytes(true) - entry(BrickOf::Mask), 32_768);
+        assert_eq!(BrickOf::Paint.bytes(true) - entry(BrickOf::Paint), 131_072);
+    }
+
+    /// At the ceiling is inside it; one byte past is refused with the total
+    /// it would reach, and not charged; and a floor is not charged.
+    #[test]
+    fn the_ceiling_is_inside_and_one_byte_past_it_is_not() {
+        let each = BrickOf::Paint.bytes(true);
+        let mut charge = Charge::under(3 * each);
+        charge.bricks(BrickOf::Paint, true, 3).expect("exactly at the ceiling");
+        assert_eq!(charge.total(), 3 * each);
+        assert_eq!(
+            charge.could_hold(BrickOf::Paint, 1),
+            Err(OverCeiling { bytes: 3 * each + BrickOf::Paint.bytes(false), limit: 3 * each })
+        );
+        assert_eq!(charge.total(), 3 * each, "a floor was charged");
+        assert_eq!(
+            charge.bricks(BrickOf::Mask, false, 1),
+            Err(OverCeiling { bytes: 3 * each + BrickOf::Mask.bytes(false), limit: 3 * each })
+        );
+        assert_eq!(charge.total(), 3 * each, "a refused brick was charged");
+        let mut huge = Charge::document();
+        assert!(huge.bricks(BrickOf::Field, true, u64::MAX).is_err(), "a count that overflows");
+    }
+}

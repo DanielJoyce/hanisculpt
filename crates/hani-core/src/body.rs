@@ -1249,13 +1249,7 @@ impl Document {
     pub fn totals(&self) -> VolumeStats {
         let mut totals = VolumeStats::default();
         for (_, volume) in self.bodies() {
-            let stats = volume.stats();
-            totals.dense_bricks += stats.dense_bricks;
-            totals.uniform_bricks += stats.uniform_bricks;
-            totals.mask_bricks += stats.mask_bricks;
-            totals.mask_dense_bricks += stats.mask_dense_bricks;
-            totals.mask_bytes += stats.mask_bytes;
-            totals.resident_bytes += stats.resident_bytes;
+            totals += volume.stats();
         }
         totals
     }
