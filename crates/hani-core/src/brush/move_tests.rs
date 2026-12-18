@@ -7,7 +7,7 @@ use glam::IVec3;
 use super::move_stroke::MOVE_DRAG_MARGIN;
 use super::*;
 use crate::brick::{INSIDE, OUTSIDE};
-use crate::mask::UNMASKED;
+use crate::mask::{PROTECTED, UNMASKED};
 use crate::paint::field::{BARE, Rgba, tone};
 
 /// Where the sphere's surface is along a ray from the origin through

@@ -14,6 +14,7 @@ use super::move_tests::sphere_with_a_bump;
 use super::*;
 use crate::StrokeEdit;
 use crate::brick::BrickCoord;
+use crate::mask::PROTECTED;
 use crate::mask::stroke::MaskStroke;
 
 /// The Move every test here drags with, as `move_tests` does.
