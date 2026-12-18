@@ -1541,7 +1541,8 @@ mod tests {
     /// [`a_larger_ball_is_never_nearer_the_floor`] failed on while the
     /// rolling ball was built, in pull request 217, as they shrank. Their
     /// seeds drew them from the strategy before `float_in`, which draws
-    /// others from the same seeds (issue 534).
+    /// others from the same seeds (issue 534). The last failed on CI
+    /// (issue 556).
     #[test]
     fn a_larger_ball_is_never_nearer_the_floor_in_the_trenches_it_failed_in() {
         for (width, depth, across, radius) in [
@@ -1559,6 +1560,7 @@ mod tests {
             (1.939073, 1.2875924, 0.1032434, 1.0127311),
             (1.2171104, 1.6662405, 0.39501113, 0.31389526),
             (2.7686446, 1.333491, -0.35490927, 1.429665),
+            (1.5895216, 0.62301046, -0.359045, 0.7906891),
         ] {
             never_nearer_the_floor(width, depth, across, radius).unwrap();
         }
