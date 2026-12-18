@@ -16,13 +16,20 @@
 //!    kills the write, so nothing can reach in.
 //! 2. A brick out of the stamp's reach from the nearer end of its step is
 //!    left out: a voxel out of reach gets its own value back.
-//! 3. A brick a layer has covered is done in full: a layer is made from the
-//!    field as it was before the stroke, and the brick no longer holds that.
+//! 3. A brick a layer has covered is done in full, so that every stamp that
+//!    reaches a voxel of it gives the voxel its weight: a layer writes a
+//!    voxel only where a stamp gives it more than any stamp before it. With
+//!    the plane rule it narrowed how often a layer's field left its oracle's
+//!    (528 of 1,152 probe strokes differed without it, 366 with it). The
+//!    plane rule is not a layer's now, and no stroke tested since depends on
+//!    this one: it is kept, as the safe side, until it is shown dead or
+//!    needed (the review of issue 438 left that open).
 //! 4. A brick holding an end of the band that the brush leaves alone is done
 //!    only near its different neighbours.
 //! 5. A brick holding one value, of a brush that does nothing but blend
 //!    toward a plane, is left out where the plane is beyond that value
-//!    across the whole brick ([`blend_toward_plane_clamps_back`]).
+//!    across the whole brick ([`blend_toward_plane_clamps_back`]). Not for
+//!    a layer (`compound/layer.rs` says why).
 //!
 //! Each rule holds for any weight in `0..=1`, so a mask that scales the
 //! weight leaves every one of them true. What a brush leaves alone is asked
@@ -66,7 +73,8 @@ impl Alone {
 }
 
 /// The plane a brush blends toward, given only for a brush that does nothing
-/// else: Clay and Flatten, and a compound brush that only levels.
+/// else: Clay and Flatten, and a compound brush that only levels, set down
+/// with build-up on.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Plane {
     pub point: Vec3,

@@ -604,4 +604,4 @@ mod snapshot_tests;
 
 #[cfg(test)]
 #[path = "skipping_tests.rs"]
-mod skipping_tests;
+pub(in crate::brush) mod skipping_tests;

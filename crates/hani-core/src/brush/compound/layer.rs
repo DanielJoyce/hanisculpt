@@ -178,7 +178,7 @@ use rustc_hash::FxHashMap;
 
 use super::super::alpha::Alpha;
 use super::super::reach::{LaidScratch, UNLAID, laid_margin};
-use super::super::skip::{Plane, Skipping, Stamped};
+use super::super::skip::{Skipping, Stamped};
 use super::super::{BrushDirection, BrushScratch, PINCH_PULL_VOXELS, Stamp, Symmetry, admit};
 use super::{Compound, Frame, Side};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE, brick_index};
@@ -713,11 +713,16 @@ impl Compound {
         let covering = &taken;
 
         // Which bricks of the box can change at all: the generic brush's
-        // own answer, and one thing more. That answer is given of the
-        // brick as it is NOW, and a layer is made from the brick as it was
-        // BEFORE the stroke. For a brick the stroke has not covered those
-        // are the same brick. One it has covered is done in full.
-        // See `brush/skip.rs`.
+        // own answer, less the plane, and one thing more: a brick the
+        // stroke has covered is done in full. See `brush/skip.rs`.
+        //
+        // No plane: a stamp writes a voxel only where it gives more than
+        // any stamp before it, so a stamp that leaves a voxel out must
+        // also leave it out of `most`, which only a voxel that keeps its
+        // value whatever the stamp's weight and plane can afford. A brick
+        // left out because this stamp's plane lies beyond it is not one:
+        // a weaker stamp after it, its plane tilted to reach the brick,
+        // would write what the stroke with nothing left out would not.
         let covered = |coord| covering.was_covered(coord);
         let verdict = Stamped {
             skipping,
@@ -727,7 +732,7 @@ impl Compound {
             ends: [centre, start],
             reach: within + stepped,
             alone: actions.alone(direction),
-            plane: actions.only_levels().then_some(Plane { point: plane_point, normal }),
+            plane: None,
             covered: Some(&covered),
         };
         let decide = |preview: &BrickPreview| verdict.of(preview);
@@ -1828,6 +1833,7 @@ mod timing {
         let brushes = [
             ("Draw", Actions::DRAW),
             ("Clay", Actions::CLAY),
+            ("Flatten", Actions::FLATTEN),
             ("Smooth", Actions::SMOOTH),
             ("Draw that smooths", Actions { smooth: 0.5, ..Actions::DRAW }),
             ("Clay that smooths", Actions { smooth: 0.5, ..Actions::CLAY }),

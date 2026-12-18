@@ -43,7 +43,7 @@ fn stamp_at(centre: Vec3, normal: Vec3, direction: BrushDirection) -> Stamp {
 /// allowed to skip. The slab puts that within a radius the test can afford
 /// to run, and every dense brick in it is the same brick, so building one
 /// and cloning it costs a memcpy instead of a million evaluations.
-fn slab(surface: f32) -> Volume {
+pub(in crate::brush) fn slab(surface: f32) -> Volume {
     let mut volume = Volume::new(1.0);
     let span = -1..=7;
     let mut transition: Option<Brick> = None;

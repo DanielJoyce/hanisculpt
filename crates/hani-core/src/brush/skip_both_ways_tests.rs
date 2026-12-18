@@ -246,3 +246,81 @@ fn the_verdict_leaves_the_field_its_oracle_leaves_on_every_road() {
         differ.join("\n")
     );
 }
+
+/// Two dabs of a layer that levels, by a flat surface with empty bricks
+/// beyond it: one square to the surface at full pressure, then one tilted,
+/// at half. The first dab's plane lies beyond the empty brick past the
+/// surface, and with the plane rule a layer left that brick out, and so out
+/// of the most any stamp had given its voxels; the second, weaker, its
+/// plane tilted into the brick, then wrote there what the stroke with
+/// nothing left out does not. Found by a probe in the review of pull
+/// request 552: 366 of 1,152 such strokes.
+#[test]
+fn a_layer_that_levels_leaves_the_field_its_oracle_leaves_by_a_flat_surface() {
+    use super::classic::skipping_tests::slab;
+    use super::compound::Side;
+
+    // The surface four voxels short of a brick's face, so the brick past
+    // that face is empty and within the dabs' reach.
+    const SURFACE: f32 = 3.0 * BRICK_DIM as f32 - 4.0;
+    let lay = |actions: Actions, direction: BrushDirection, tilt: f32, skipping: Skipping| {
+        let mut volume = slab(SURFACE);
+        let compound = Compound {
+            actions,
+            radius: 20.0,
+            strength: 1.0,
+            profile: Profile::default(),
+            pattern: Pattern::default(),
+        };
+        let mut layer = Layer::new();
+        layer.begin(false);
+        let mut scratch = BrushScratch::new();
+        let mut skipped = 0;
+        volume.begin_stroke();
+        for (tilt, pressure) in [(0.0_f32, 1.0), (tilt, 0.5)] {
+            let normal = Vec3::new(tilt.cos(), tilt.sin(), 0.0);
+            let mut stamp = Stamp::new(Vec3::new(SURFACE, 112.0, 112.0), normal, direction)
+                .with_tangent(normal.cross(Vec3::Z).normalize_or(Vec3::Y));
+            stamp.pressure = pressure;
+            compound.lay_symmetric_where(
+                &mut volume,
+                &stamp,
+                None,
+                Symmetry::OFF,
+                Vec3::ZERO,
+                &mut layer,
+                &mut scratch,
+                skipping,
+            );
+            skipped += volume.last_plan().bricks_skipped;
+        }
+        volume.end_stroke();
+        (volume, skipped)
+    };
+    let levels = [
+        ("flatten", Actions::FLATTEN),
+        ("level both", Actions { level: 1.0, plane: -0.3, side: Side::Both, ..Actions::default() }),
+        ("level cut", Actions { level: 1.0, side: Side::Cut, ..Actions::default() }),
+    ];
+    let mut differ = Vec::new();
+    let mut skipped = 0;
+    for (name, actions) in levels {
+        for direction in [BrushDirection::Add, BrushDirection::Subtract] {
+            for tilt in [0.4, -0.4] {
+                let on = lay(actions, direction, tilt, Skipping::On);
+                let off = lay(actions, direction, tilt, Skipping::Off);
+                skipped += on.1;
+                if !same_field(&on.0, &off.0) {
+                    differ.push(format!("{name}, {direction:?}, tilted {tilt}"));
+                }
+            }
+        }
+    }
+    assert!(skipped > 0, "no brick was skipped, so nothing was held");
+    assert!(
+        differ.is_empty(),
+        "{} layers left a different field with the skipping on:\n{}",
+        differ.len(),
+        differ.join("\n")
+    );
+}
