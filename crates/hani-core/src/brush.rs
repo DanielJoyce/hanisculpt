@@ -3565,8 +3565,8 @@ mod skipping_tests {
                 "{kind} {direction:?} left different bricks to remesh"
             );
             // And what the marks are for: no brick is left with the mesh
-            // it had that the stroke changed (the mesh `mesh_brick` makes;
-            // the crease shading is not compared, issue 508).
+            // it had that the stroke changed, the crease shading with the
+            // rest.
             for (volume, dirty, way) in
                 [(&skipped, &skipped_dirty, "skipping"), (&whole, &whole_dirty, "visiting")]
             {

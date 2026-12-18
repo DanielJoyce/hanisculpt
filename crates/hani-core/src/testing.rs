@@ -168,10 +168,10 @@ fn same_brick(x: Option<&Brick>, y: Option<&Brick>) -> bool {
     }
 }
 
-/// The mesh of every brick of `volume` that has one, as
-/// [`Volume::mesh_brick`] makes it, flattened to bytes so that two are the
-/// same mesh when they are the same bytes. A brick with no triangles is not
-/// in the map.
+/// The mesh of every brick of `volume` that has one, as the application
+/// draws it with Creases on, flattened to bytes so that two are the same
+/// mesh when they are the same bytes. A brick with no triangles is not in
+/// the map.
 ///
 /// Every stored brick and the twenty-six round each is asked, because a
 /// brick with no voxels of its own still owns the quads on its low faces.
@@ -180,13 +180,13 @@ fn same_brick(x: Option<&Brick>, y: Option<&Brick>) -> bool {
 /// no brick is drawn from a mesh that is no longer the one its voxels make
 /// ([`bricks_drawn_differently`]).
 ///
-/// **What is compared is what `mesh_brick` makes: the geometry, the mask,
-/// the paint and the finish. It is not the whole of what is drawn.** The
-/// crease shading ([`BrickMesh::cavity`]) is filled by
-/// [`Volume::cavity_at_vertices`] and not by `mesh_brick`, and it reads two
-/// voxels past a brick's face where [`Volume::mark_dirty_voxel_range`]
-/// marks one past a box. So an edit can leave a brick with stale creases,
-/// unmarked, and nothing here sees it (issue 508).
+/// What is compared is the whole of what is drawn: what
+/// [`Volume::mesh_brick`] makes (the geometry, the mask, the paint and the
+/// finish) and the crease shading [`Volume::cavity_at_vertices`] adds to it
+/// ([`BrickMesh::cavity`]), which reads furthest past a brick's faces
+/// ([`crate::mesh::MESH_REACH`]). With Creases off the application draws
+/// the same mesh less the creases, so a brick drawn differently that way is
+/// drawn differently here too, and there is no second form to ask for.
 pub fn meshes(volume: &Volume) -> BTreeMap<BrickCoord, Vec<u8>> {
     let mut coords = BTreeSet::new();
     for coord in volume.brick_coords() {
@@ -203,11 +203,9 @@ pub fn meshes(volume: &Volume) -> BTreeMap<BrickCoord, Vec<u8>> {
         if mesh.is_empty() {
             continue;
         }
+        volume.cavity_at_vertices(coord, scratch.apron(), &mut mesh);
         // Taken apart by name, so that a field added to a mesh does not
-        // compile until it is counted here. `cavity` is named for that
-        // reason alone and compares nothing: `mesh_brick` never fills it,
-        // so it is empty in every mesh this makes. The creases are not
-        // checked (issue 508).
+        // compile until it is counted here.
         let BrickMesh { vertices, indices, cells, mask, paint, finish, cavity } = &mesh;
         let mut bytes = Vec::new();
         bytes.extend_from_slice(bytemuck::cast_slice(vertices));
@@ -238,13 +236,12 @@ pub fn bricks_drawn_differently(
 /// ([`meshes`], taken either side of the edit) is among `marked`, the
 /// bricks the edit marked for the remesh ([`Volume::take_dirty`]).
 ///
-/// It is the least the marks may be, for the geometry, mask, paint and
-/// finish that [`Volume::mesh_brick`] makes. It says nothing of the crease
-/// shading, which [`meshes`] does not compare and the marks do not always
-/// cover (issue 508). More may be marked than was drawn differently, and is: a
-/// writer marks by the voxels it visited and the voxel round them, not by
-/// the ones it changed (issue 356), so two writers that leave the same
-/// field need not have marked the same bricks.
+/// It is the least the marks may be, for everything drawn, the crease
+/// shading with the rest. More may be marked than was drawn differently,
+/// and is: a writer marks by the voxels it visited and as far round them as
+/// a mesh reads ([`crate::mesh::MESH_REACH`]), not by the ones it changed
+/// (issue 356), so two writers that leave the same field need not have
+/// marked the same bricks.
 pub fn assert_marked_where_drawn_differently(
     before: &BTreeMap<BrickCoord, Vec<u8>>,
     after: &BTreeMap<BrickCoord, Vec<u8>>,

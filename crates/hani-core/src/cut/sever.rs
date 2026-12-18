@@ -396,13 +396,6 @@ impl Volume {
                     }
                 })
                 .collect();
-            if std::env::var("PROBE").is_ok() {
-                eprintln!(
-                    "dir {:?}: {:?}",
-                    normal,
-                    slices.iter().map(|(o, a, _)| (*o, *a)).collect::<Vec<_>>()
-                );
-            }
             for (at, (offset, area, disc)) in slices.iter().enumerate() {
                 let (Some(area), Some(disc)) = (area, disc) else {
                     continue;
