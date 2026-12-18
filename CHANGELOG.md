@@ -903,7 +903,7 @@ physical Mac.
 ### The first public build
 
 HaniSculpt is now downloadable for **Linux, Windows and macOS**. Nothing is
-signed yet, so both Windows and macOS will warn you about the download — the
+signed yet, so both Windows and macOS will warn you about the download, and the
 release notes quote each warning and say what to do about it.
 
 The three are not equally finished, and
@@ -917,7 +917,7 @@ real hardware.
 - **Your own filaments in the exported 3MF.** A new **FILAMENT** section in the
   properties panel shows what is loaded in each of the printer's slots, and
   **Sync filaments from printer** reads it straight off a Snapmaker U1 over the
-  network — colour, material and vendor per tool head. Exporting a 3MF now
+  network: colour, material and vendor per tool head. Exporting a 3MF now
   declares those filaments, so the file opens in OrcaSlicer showing what is
   actually in your machine instead of four built-in colours nobody chose.
 
@@ -926,8 +926,8 @@ real hardware.
   beside your printer settings and can be edited by hand.
 
 - **Paint, in filament slots.** Brush **8** paints the surface under the
-  stroke with one of your printer's slots — pick which on the swatch row that
-  replaces the strength slider while the brush is live — and **ctrl** or
+  stroke with one of your printer's slots (pick which on the swatch row that
+  replaces the strength slider while the brush is live), and **ctrl** or
   **alt** drag erases. What you paint is a slot NUMBER, never a colour: the
   viewport shows it in whatever that slot's filament is today, the FILAMENT
   panel's **show paint** hides it without changing anything, and the exported
@@ -960,8 +960,8 @@ real hardware.
 - **Vendor forks and every packaging format are found, not just OrcaSlicer.**
   Snapmaker ships its own OrcaSlicer fork, BambuStudio is the same lineage again,
   and any of them can arrive as a native package, an AppImage, a flatpak or a
-  snap. Rather than a list of names times a list of install locations — a table
-  that is wrong the day somebody forks again — a preset directory is now
+  snap. Rather than a list of names times a list of install locations (a table
+  that is wrong the day somebody forks again), a preset directory is now
   recognised by its shape, and the slicer's config file is read by its own name
   instead of always `OrcaSlicer.conf`. Where several are installed, the one you
   used most recently wins.
@@ -971,7 +971,7 @@ real hardware.
 
 - **Opening an exported 3MF no longer changes your printer in OrcaSlicer.** The
   file named no machine, so Orca invented a printer, a process and four filaments
-  all called `(yourfile.3mf)` — and wrote that invented printer into its own
+  all called `(yourfile.3mf)`, and wrote that invented printer into its own
   settings, so the machine you had selected was displaced by opening a model. An
   export now names the presets your slicer already has.
 
@@ -986,7 +986,7 @@ real hardware.
 
 - **An exported 3MF now sits on the bed instead of half under it.** A 3MF opened
   as a *project* is placed exactly where the file says, unlike an STL, which the
-  slicer drops onto the bed for you — and the file said the origin, so the model
+  slicer drops onto the bed for you, and the file said the origin, so the model
   arrived on the plate's front-left corner with half of it below the bed. It now
   carries a transform that rests it on the bed and, when your OrcaSlicer machine
   preset can be read, centres it on your actual plate. Only 3MF was affected;
@@ -1000,7 +1000,7 @@ real hardware.
 
 - **Sign in to TinkerAtlas, optionally.** It exists for one reason: an
   anonymous bug report cannot be answered. Signed out, a report carries no
-  account and no credential; signed in, it goes under your name — and the line
+  account and no credential; signed in, it goes under your name, and the line
   above the Send button says which before you press it.
 - **A bug button in the corner of the viewport**, so reporting something does
   not require finding a menu.
@@ -1008,7 +1008,7 @@ real hardware.
   published, and can download and install it for you. Three things are worth
   knowing before you decide whether you want that.
 
-  It is **on by default and there is a tick to turn it off** — on the welcome
+  It is **on by default and there is a tick to turn it off**: on the welcome
   screen, and in the Help menu so it stays reachable once you have turned the
   welcome screen off. Turning it off stops the check as well as the offer;
   nothing phones home to display nothing.
@@ -1021,7 +1021,7 @@ real hardware.
 
   **Linux is the only platform where the swap itself has been run.** Windows and
   macOS use the same verified download and the same checks, and their
-  replacement step has been tested against everything except real hardware —
+  replacement step has been tested against everything except real hardware,
   which, on those two, is the part that can go wrong. Each keeps a copy of the
   build it replaced and writes a `RECOVER-HANISCULPT.txt` beside the
   application saying how to put it back. Set `HANI_NO_SELF_UPDATE=1` and the
@@ -1029,7 +1029,7 @@ real hardware.
   before this and what to fall back to if the swap ever misbehaves.
 - **Stylus and SpaceMouse on Windows and macOS.** Written, compiled on each
   platform, and never yet connected to hardware by anyone involved. The PEN and
-  PUCK panels say which state they are in — listening, or actually reading — so
+  PUCK panels say which state they are in (listening, or actually reading), so
   a single screenshot from someone with a tablet settles it. If it never starts
   reading, strokes run at full pressure exactly as a mouse does.
 
@@ -1046,7 +1046,7 @@ real hardware.
   a pin on a 200 mm one; the radius is now a proportion of what you are working
   on rather than a fixed number.
 - **Undo holds about four times as many steps** in the same memory. Nothing
-  about undo behaves differently — there is simply more of it.
+  about undo behaves differently: there is simply more of it.
 
 ### Fixed
 
@@ -1062,14 +1062,14 @@ real hardware.
   behind that screen, so a refused install left nothing on screen at all.
   Refusals appear on the welcome screen itself, and every update outcome is
   written to `update-log.txt` beside the crash report and included in
-  Help > Report a bug — on Windows there is no console, so until now a failed
+  Help > Report a bug. On Windows there is no console, so until now a failed
   update left no trace anywhere once the window was closed.
 - **A newly installed build that will not start is retried** for a couple of
   seconds before giving up, and the message says how many attempts it took.
   Windows antivirus can hold a file it has just seen appear.
 - **The "mesh pool full" warning now has a button instead of bad advice.**
   After a lot of cutting the pool can be fragmented rather than actually
-  full — there is room, it is just stranded. The warning used to tell you to
+  full: there is room, it is just stranded. The warning used to tell you to
   reopen the file, which meant closing a sculpt to fix a display problem.
   It now offers **Rebuild view**, which packs the pool in place. It is a
   button and not something a cut decides for you: it is a full remesh, and
@@ -1085,7 +1085,7 @@ real hardware.
 
 - **Masking renders wrong on macOS.** The tint spreads past the mask and shows a
   seam between bricks. The mask itself is correct, so brushes stop where they
-  should and exports are unaffected — but you cannot trust the blue to tell you
+  should and exports are unaffected, but you cannot trust the blue to tell you
   where it is. Linux and Windows are unaffected.
 - **Nothing is signed** on Windows or macOS, which is a cost rather than an
   oversight and is what the beta is partly for.

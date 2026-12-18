@@ -88,7 +88,7 @@ impl Hani {
         self.gizmo_baked = None;
         let body = self.doc.active();
         if !self.active_is_drawn() {
-            return Err("that body is hidden — turn its eye on to move it".to_string());
+            return Err("that body is hidden; turn its eye on to move it".to_string());
         }
         let volume = self.doc.active_volume();
         let Some((low, high)) = volume.world_bounds() else {
@@ -103,7 +103,7 @@ impl Hani {
             let headroom = hani_core::DEFAULT_RECLAIM_BUDGET as f64 / entry_bytes.max(1) as f64;
             return Err(format!(
                 "this body is {:.0} MB and undo can hold {:.0} MB, so the move could not be \
-                 undone — {:.3} mm is the coarsest voxel that would fit",
+                 undone; {:.3} mm is the coarsest voxel that would fit",
                 entry_bytes as f64 / (1024.0 * 1024.0),
                 hani_core::DEFAULT_RECLAIM_BUDGET as f64 / (1024.0 * 1024.0),
                 coarser(headroom),
@@ -115,7 +115,7 @@ impl Hani {
             let headroom = MAX_VOLUME_BYTES / peak.max(1.0);
             return Err(format!(
                 "moving this body needs about {:.1} GB while the gizmo is up, against a {:.0} GB \
-                 ceiling — {:.3} mm is the coarsest voxel that would fit",
+                 ceiling; {:.3} mm is the coarsest voxel that would fit",
                 peak / (1024.0 * 1024.0 * 1024.0),
                 MAX_VOLUME_BYTES / (1024.0 * 1024.0 * 1024.0),
                 coarser(headroom),
@@ -354,12 +354,12 @@ impl Hani {
         let ms = elapsed.as_secs_f64() * 1000.0;
         if route.is_lossy() {
             format!(
-                "{} — resampled in {ms:.0} ms; turning it back will not restore it exactly, \
+                "{}: resampled in {ms:.0} ms; turning it back will not restore it exactly, \
                  and undo will",
                 what.join(", ")
             )
         } else {
-            format!("{} — exact, {ms:.0} ms, not one voxel recomputed", what.join(", "))
+            format!("{}: exact, {ms:.0} ms, not one voxel recomputed", what.join(", "))
         }
     }
 
@@ -496,13 +496,13 @@ impl Hani {
             && gizmo.max_scale < gizmo::MAX_SCALE;
         if capped {
             self.status = format!(
-                "scale — {:.0}% is as large as this body fits in memory",
+                "scale: {:.0}% is as large as this body fits in memory",
                 gizmo.max_scale * 100.0
             );
             return;
         }
         self.status = format!(
-            "{} — {}",
+            "{}: {}",
             handle.verb(),
             if route.is_lossy() { "will resample" } else { "exact" }
         );

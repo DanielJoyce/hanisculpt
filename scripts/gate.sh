@@ -7,19 +7,39 @@
 #   scripts/gate.sh                 the whole gate
 #   scripts/gate.sh fmt clippy      only the steps named
 #
-# Steps: guides fmt clippy wasm core gpu app release
+# Steps: dashes guides fmt clippy wasm core gpu app release
 #
 # From its first step that builds to its end, the gate holds the machine's
 # cargo lock (scripts/cargo-serial.sh), so nothing else that builds through
 # it starts until the gate is done: a build of another worktree between two
 # steps would make the next one build the workspace's crates again. The
-# guides and fmt steps build nothing and do not take it, so
-# `scripts/gate.sh guides fmt` never waits behind another worktree's build.
-# Each step's output is kept in a folder printed at the start, which is
-# removed when every step has passed. The whole gate takes about fifteen
-# minutes on the maintainer's laptop. A step that fails does not stop the
-# ones after it: the summary says which failed, and the
-# exit status is the number of steps that did.
+# dashes, guides and fmt steps build nothing and do not take it, so
+# `scripts/gate.sh dashes guides fmt` never waits behind another worktree's
+# build.
+# Each step's output is kept in a folder printed at the start
+# (`hani-gate.XXXXXX` in the temporary directory). The folder of a
+# checkout's last gate is kept, passed or failed: the next gate of the same
+# checkout removes it, and any gate removes those of checkouts that are
+# gone, once their gate has ended (`run_folder_make` in cargo-serial.sh
+# says how that is known). The whole gate takes about fifteen minutes on
+# the maintainer's laptop. A step that fails does not stop the ones after
+# it: the summary says which failed, and the exit status is the number of
+# steps that did.
+#
+# At its end the gate says, on a line called `temporary`, what was left in
+# the temporary directory (issue 528: the tests had left 8.4 GB there and
+# filled its quota). It reports and does not fail: today every test that
+# does not tidy after itself would fail it, and that is stage two of the
+# issue, after which the first count becomes a failure.
+# * What its runs' tests left: what each run's own TMPDIR still held when
+#   the run ended, which cargo-serial.sh appends to `temporary-left` here
+#   before it removes the run's folder. This is the gate's alone.
+# * What appeared in the temporary directory outside the runs' folders:
+#   entries called `hani-*` there and in /tmp that were not there when the
+#   gate took the build lock, in `temporary-seen`. Holding the lock, no other
+#   test run starts, but another process may still write there, so this is
+#   what was seen during the gate, not what the gate left. A gate that takes
+#   no lock (no step of it builds) does not count it.
 #
 # Every test runs with HANI_REQUIRE_ADAPTER=1, as on CI
 # (`.github/workflows/ci.yml`): a test that needs a graphics adapter and
@@ -37,6 +57,10 @@
 # under docs/guidelines/ is short enough to be shown whole, has paths that
 # something falls under, and names only files that are there. It needs no
 # cargo and takes well under a second.
+#
+# The dashes step is `scripts/no-dashes.sh`: no text file of the checkout
+# outside `assets/` holds an em-dash or an en-dash, or an HTML entity that
+# draws one (issue 530). It needs no cargo either.
 
 set -uo pipefail
 
@@ -47,7 +71,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 70
 serial="$(pwd)/scripts/cargo-serial.sh"
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 
-all_steps="guides fmt clippy wasm core gpu app release"
+all_steps="dashes guides fmt clippy wasm core gpu app release"
 steps="${*:-$all_steps}"
 for step in $steps; do
     case " $all_steps " in
@@ -59,8 +83,38 @@ for step in $steps; do
     esac
 done
 
-logs=$(mktemp -d "${TMPDIR:-/tmp}/hani-gate.XXXXXX")
+# The logs of this checkout's last gate are kept, passed or failed, and those
+# of its earlier gates and of checkouts that are gone are removed: see the
+# head of this file. Sourced, cargo-serial.sh defines the run_folder_*
+# functions and runs nothing. A folder whose checkout reads as empty is left.
+# shellcheck source=/dev/null
+. "$serial"
+here=$(pwd)
+parent=$(run_folder_parent) || parent=""
+while IFS= read -r -d '' ended && IFS= read -r -d '' checkout; do
+    if [ -n "$checkout" ] && { [ "$checkout" = "$here" ] || [ ! -d "$checkout" ]; }; then
+        run_folder_remove hani-gate "$ended" "$parent"
+    fi
+done < <(run_folders_ended hani-gate)
+run_folder_make hani-gate "$here"
+# shellcheck disable=SC2154 # set by run_folder_make
+logs=$run_folder
 echo "gate: $(git rev-parse --short HEAD) on $(git branch --show-current), output in $logs"
+
+# What each run's tests left: see the head of this file.
+export HANI_RUN_LEFT="$logs/temporary-left"
+: >"$HANI_RUN_LEFT"
+
+# The entries in the temporary directory of the shapes the tests make:
+# anything called hani-*, less the folders of cargo-serial.sh's runs and of
+# gates, which are not the tests'. Both the caller's TMPDIR and /tmp, for a
+# test that names /tmp itself.
+tests_folders() {
+    printf '%s\n' "${TMPDIR:-/tmp}" /tmp | sort -u | while IFS= read -r directory; do
+        find "$directory" -mindepth 1 -maxdepth 1 -name 'hani-*' \
+            ! -name 'hani-test-home.*' ! -name 'hani-gate.*' -user "$(id -u)" 2>/dev/null
+    done | sort
+}
 
 # One lock for the rest of the gate, taken before its first step that builds.
 locked=""
@@ -73,6 +127,9 @@ take_the_lock() {
     fi
     export HANI_CARGO_NO_LOCK=1
     locked=yes
+    # Counted from here: what other checkouts' runs left while this gate
+    # waited is theirs. Holding the lock, no other test run starts.
+    tests_folders >"$logs/temporary-before"
 }
 
 summary=()
@@ -126,10 +183,11 @@ run() {
 
 for step in $steps; do
     case "$step" in
-        guides | fmt) ;;
+        dashes | guides | fmt) ;;
         *) take_the_lock ;;
     esac
     case "$step" in
+        dashes) run dashes scripts/no-dashes.sh ;;
         guides) run guides python3 .claude/hooks/guide-on-read.py --check ;;
         fmt) run fmt cargo fmt --all -- --check ;;
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;
@@ -141,12 +199,23 @@ for step in $steps; do
     esac
 done
 
+# What was left in the temporary directory: see the head of this file.
+entries=$(wc -l <"$logs/temporary-left")
+bytes=$(awk -F'\t' '{ bytes += $1 } END { print bytes + 0 }' "$logs/temporary-left")
+largest=$(sort -t$'\t' -k1,1nr "$logs/temporary-left" | head -3 | cut -f2 | paste -sd' ')
+if [ -n "$locked" ]; then
+    tests_folders | comm -13 "$logs/temporary-before" - >"$logs/temporary-seen"
+    seen="$(wc -l <"$logs/temporary-seen") seen beside them during the gate"
+else
+    seen="nothing counted beside them (no step took the build lock)"
+fi
+summary+=("note    temporary  left by its tests: $entries entries, $(numfmt --to=iec "$bytes")${largest:+ (largest: $largest)}; $seen  see $logs/temporary-*")
+
 echo
 echo "gate: $(git rev-parse --short HEAD), load average $(cut -d' ' -f1-3 /proc/loadavg)"
 printf '  %s\n' "${summary[@]}"
 if [ "$failed" -eq 0 ]; then
     echo "gate: passed"
-    rm -rf "$logs"
 else
     echo "gate: $failed step(s) FAILED"
     grep -h -E "^test .* FAILED$|panicked at|^error" "$logs"/*.log | sort -u | head -20

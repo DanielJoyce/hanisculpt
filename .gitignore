@@ -1,12 +1,15 @@
 /target
+
+# The web version scripts/web-build.sh builds, by default at the root.
+/site
 **/*.rs.bk
 *.pdb
 .DS_Store
 
-# Internal session-handoff doc — kept locally, never shipped
+# Internal session-handoff doc: kept locally, never shipped
 handoff.md
 
-# Working plan — kept locally, never shipped. It names an unprotected public
+# Working plan: kept locally, never shipped. It names an unprotected public
 # write endpoint, which a public repository is the wrong place for.
 plan.md
 

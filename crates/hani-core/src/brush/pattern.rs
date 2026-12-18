@@ -13,7 +13,7 @@
 //!
 //! Load bearing. Smooth, flatten and clay use the brush weight as a lerp
 //! factor toward a target value, and a factor outside the unit range would
-//! extrapolate *away* from the target — which is unstable across a stroke in
+//! extrapolate *away* from the target, which is unstable across a stroke in
 //! exactly the way [`crate::brush`] documents at length. Carving a pattern in
 //! rather than raising it is the invert modifier's job, not a negative weight.
 //!
@@ -102,7 +102,7 @@ impl std::fmt::Display for PatternKind {
 ///
 /// Below about three voxels the field cannot carry the feature: the ridges go
 /// razor thin and the surface pinches into a non-manifold edge where two
-/// sheets meet. Measured, not guessed — at two voxels the seam test finds an
+/// sheets meet. Measured, not guessed: at two voxels the seam test finds an
 /// edge shared by four triangles, at three it finds none. Four is that with a
 /// margin. Such a mesh is still closed, so it renders perfectly, and the
 /// export validator then refuses to write it, which is the worst way to find
@@ -267,7 +267,7 @@ fn hair(uv: Vec2) -> f32 {
     // than hair. The fractional part of the golden ratio rather than a hash:
     // it walks the unit interval without ever repeating, which is all the
     // variety a strand offset needs, and it is two operations where a hash is
-    // eight — in the hottest loop in the project.
+    // eight, in the hottest loop in the project.
     let jitter = fract(lane * 0.618_034);
     // A slow variation along the strand so it tapers rather than running dead
     // straight for ever.

@@ -162,7 +162,7 @@ impl Hani {
     ///
     /// The visibility mask is the one `publish_visibility` already keeps, so
     /// the pick, the renderer and the panel cannot disagree about what is on
-    /// screen — and a body the user cannot see cannot be picked, hovered or
+    /// screen, and a body the user cannot see cannot be picked, hovered or
     /// carved.
     pub(super) fn pick(&self, pixel: Vec2) -> Option<(NodeId, hani_core::Hit)> {
         let (origin, ray) = self.ray_through(pixel);

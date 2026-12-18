@@ -152,6 +152,17 @@ standing as a comment on either. A new session can pick up from there.
   read and delete the maintainer's real crash report and rename a real
   autosave (issue 194). `cargo-serial.sh` points the three XDG directories
   at a temporary folder for `cargo test`.
+- **A run leaves nothing in the temporary directory.** On 2026-12-17 the
+  tests' own folders, 2,234 of them and 8.4 GB, filled the temporary
+  volume's quota, and every shell of every session failed (issue 528).
+  `cargo-serial.sh` now points a run's `TMPDIR` into that same folder. The
+  run's trap removes it when nothing of the run holds it any longer, and the
+  next call removes the folders of runs that were killed or outlived their
+  trap, knowing them by a lock their processes hold and never by age. So a
+  run leaves nothing there wherever its trap or a later call runs. The
+  gate's `temporary` line reports what its runs' tests left in their
+  `TMPDIR` and what else appeared there during the gate. The first becomes
+  a failure in stage two of the issue, once the tests tidy after themselves.
 - **A merge is asked of the checks themselves.** On 2026-12-05 the lead
   merged pull request 300 while its "Format, lint and test" was red: it had
   watched the run through a pipe that ended in `tail` and read `tail`'s exit

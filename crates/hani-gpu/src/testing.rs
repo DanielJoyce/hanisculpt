@@ -242,6 +242,10 @@ fn required(value: Option<&std::ffi::OsStr>) -> bool {
 }
 
 /// [`no_adapter`], with whether an adapter is required already read.
+#[expect(
+    clippy::print_stderr,
+    reason = "the skip is said where a person running the tests reads it, and the gate reads it"
+)]
 fn stand_down(what: &str, required: bool) {
     assert!(
         !required,

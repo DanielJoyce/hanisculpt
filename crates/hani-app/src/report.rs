@@ -34,7 +34,7 @@ const MAX_STICKY_CRUMBS: usize = 24;
 ///
 /// Ported verbatim from SindriCAD, whose tests came with it. It handles the
 /// Windows drive form, the UNC form with the host preserved, and both unix
-/// forms, and a segment ends at a separator, whitespace or a quote — which is
+/// forms, and a segment ends at a separator, whitespace or a quote, which is
 /// what makes it work on log lines rather than only on bare paths.
 ///
 /// It is deliberately not clever. It knows about home directories and nothing
@@ -90,8 +90,8 @@ fn is_timestamped(crumb: &str) -> bool {
 ///
 /// Ported along with the bug it fixes, which is worth repeating because the
 /// obvious implementation has it. SindriCAD's was a plain "keep the last
-/// twenty", and the facts captured once at startup — the device inventory, the
-/// graphics adapter — sit at the front of the trail, so that dropped exactly
+/// twenty", and the facts captured once at startup (the device inventory, the
+/// graphics adapter) sit at the front of the trail, so that dropped exactly
 /// them the moment the session did anything. In other words it dropped them in
 /// every session busy enough to be worth reporting, paying the privacy cost of
 /// collecting an inventory and delivering none of its diagnostic value.

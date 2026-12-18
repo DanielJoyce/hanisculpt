@@ -1067,7 +1067,7 @@ pub(crate) fn shortcut(character: &str, command: bool, shift: bool, alt: bool) -
 /// over the panel cannot click anything.
 ///
 /// Keyboard shortcuts used to be captured here too, which was its own bug,
-/// the capture stole `1`–`7`, `s`, `u`, `x`, `y`, `z` from every text field in
+/// the capture stole `1` to `7`, `s`, `u`, `x`, `y`, `z` from every text field in
 /// the application, because the shader traverses first. They now live in a
 /// subscription over events the widget tree IGNORED (`app.rs`), which is what
 /// makes them focus-aware: a focused text input consumes its keystrokes, and

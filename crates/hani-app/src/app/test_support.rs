@@ -9,7 +9,7 @@ use super::*;
 use iced::Vector;
 
 /// `update` returns a `Task` now. Tests do not run the iced runtime, so
-/// there is nothing to hand it to and dropping it is correct — but it must
+/// there is nothing to hand it to and dropping it is correct, but it must
 /// be dropped deliberately rather than by `#[allow]`, or a test that should
 /// have driven a dialog would pass silently.
 pub(super) fn update(app: &mut Hani, message: Message) {
