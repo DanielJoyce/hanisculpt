@@ -3265,6 +3265,42 @@ with the old one gone. Moving the save's sync off the thread that draws,
 as the autosave's is (it runs on the writer's own thread), is issue
 518.
 
+### A write of the settings (2026-12-17, issue 450)
+
+The worker threads, the interface's size, the dock's width and the lens
+are kept by one store (`settings.rs`) in one file, `settings.conf`,
+which the store writes through that same writer: read again, made beside
+itself, synced, renamed into place. Each had a file of its own before,
+written by a plain write with no sync. Measured by
+`what_a_write_of_the_settings_costs` (`settings/tests.rs`, ignored;
+`HANI_MEASURE_IN=<a folder on the disk> cargo test --release -p hani-app
+-- --ignored --nocapture what_a_write_of_the_settings_costs`), 200 of
+each, on the same laptop and disk, load 5.43, 8.47, 9.35 at the start
+and 5.30, 6.13, 7.91 at the end:
+
+| | Least | Median | Most |
+|---|---|---|---|
+| A write through the store (`Settings::keep`) | 1.519 ms | 1.643 ms | 9.836 ms |
+| A plain write, as the four files had | 0.019 ms | 0.019 ms | 0.040 ms |
+| A read of the settings (`Settings::load`), the mean of 200 | | 0.006 ms | |
+
+So a write is about 1.6 ms where it was about 0.02 ms, and nearly all of
+it is the two syncs: the median agrees with the 0.76 ms and 0.74 ms of
+the table above. The read a write makes first is not a cost anyone
+meets. Three of the four settings write once for a thing a person did (a
+choice, Apply, the dock's edge let go), and 1.6 ms there, or 10 ms at
+the worst seen, is under what a change may cost.
+
+The lens's angle wrote at every degree of a drag of its number. By
+arithmetic, a drag across its 81 degrees was 81 writes of 0.019 ms,
+1.5 ms in all, and through the store would be 81 of 1.643 ms, 133 ms in
+all, on the thread that draws, each step within what a frame may cost
+but 81 syncs for one decision. So its moment changed with the port: the
+angle is set and owed at each degree, and written once when the number
+is let go or entered (`LensMessage::Kept`, `app/view_lens.rs`), at the
+next thing a person does, or at the close (`Hani::flush_settings`). One
+rule for when every setting is written is issue 451.
+
 ### Marks that reach the crease stencil (2026-12-17, issue 508)
 
 Not a change made for speed: one that remeshes more, and says by how
