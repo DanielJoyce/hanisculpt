@@ -1440,7 +1440,8 @@ mod tests {
         #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
 
         /// What reaches the floor of a trench is what is true, to within
-        /// the node spacing at the radius read, and so never rises as the
+        /// the node spacing at the radius read (and a voxel more under,
+        /// where the ball rests on the lips), and so never rises as the
         /// ball grows and is continuous in the radius, across a change of
         /// lattice, to within two spacings (arithmetic). The true answer is
         /// [`floor_shut`]'s.
@@ -1463,6 +1464,25 @@ mod tests {
         /// balls of 0.31 and 0.34 mm, where 0.044 and 0.054 are true; and
         /// 0.575 then 0.744 for balls of 1.0 and 1.044, where 0.539 and
         /// 0.637 are).
+        ///
+        /// A voxel more under, where the ball is wider than the trench and
+        /// rests on its lips (issue 556). The truth is the square lip's; the
+        /// field holds the lip only to a voxel, and its surface there runs
+        /// inside the voxel cell under the lip, from the wall a voxel down
+        /// to the top a fraction of a voxel back from it. The solid the field
+        /// holds is the trench's less some of that cell, so a ball resting on
+        /// it sits lower, by a voxel at the most, and a reading under it is
+        /// made shorter by as much at the most, never longer (arithmetic).
+        /// On CI a ball of 0.878 mm in a trench 1.59 wide and 0.62 deep
+        /// (0.905 of the half width over the radius) read 0.132 mm shut
+        /// where the square lip gives 0.264. With the wall 0.36 of a voxel
+        /// from the voxels in the trench, the field's lip rests the ball's
+        /// lowest centre 0.264 mm over the top, against 0.373 on the square
+        /// lip (arithmetic), and the lattice found it at 0.264. Measured with
+        /// [`sweep_near_the_fit`]: short by 1.22 spacings at the most, at
+        /// 0.900, where the ball on the lips all but touches a floor 0.62
+        /// deep, and by more than a spacing from 0.900 to 0.915 only; never
+        /// long by a spacing outside the band below.
         ///
         /// Not where the ball just fits the trench, told by the radius read
         /// (the asked one taken to a sixteenth of an octave, `quantised`):
@@ -1527,10 +1547,13 @@ mod tests {
                 continue;
             }
             let spacing = spacing_of(voxel, lattice_for(voxel, held));
+            // Resting on the lips, the ball rests on the lips the field
+            // holds, rounded inside the voxel under them.
+            let short = if fits < 1.0 { spacing + voxel } else { spacing };
             let read = volume.relief(radius).rolled(at, radius).shut_mm;
             let truth = floor_shut(voxel, width, depth, at.x, held);
             prop_assert!(
-                (read - truth).abs() < spacing,
+                read - truth < spacing && truth - read < short,
                 "{read} where {truth} is true, a ball of {held} on a lattice of {spacing}"
             );
         }
@@ -1541,7 +1564,8 @@ mod tests {
     /// [`a_larger_ball_is_never_nearer_the_floor`] failed on while the
     /// rolling ball was built, in pull request 217, as they shrank. Their
     /// seeds drew them from the strategy before `float_in`, which draws
-    /// others from the same seeds (issue 534).
+    /// others from the same seeds (issue 534). The last failed on CI
+    /// (issue 556).
     #[test]
     fn a_larger_ball_is_never_nearer_the_floor_in_the_trenches_it_failed_in() {
         for (width, depth, across, radius) in [
@@ -1559,8 +1583,61 @@ mod tests {
             (1.939073, 1.2875924, 0.1032434, 1.0127311),
             (1.2171104, 1.6662405, 0.39501113, 0.31389526),
             (2.7686446, 1.333491, -0.35490927, 1.429665),
+            (1.5895216, 0.62301046, -0.359045, 0.7906891),
         ] {
             never_nearer_the_floor(width, depth, across, radius).unwrap();
+        }
+    }
+
+    /// An instrument for [`a_larger_ball_is_never_nearer_the_floor`]'s
+    /// allowances (issue 556): for two balls (0.878 mm on a lattice of
+    /// 0.125, 1.414 on 0.25) and three depths (0.623, 1.1, 1.8 mm), the
+    /// ratio of the half width to the radius from 0.85 to 1.1 by 0.005, and
+    /// 39 points from the middle of the floor to 0.95 of the way to the
+    /// wall, it prints the worst of the reading less the truth, in
+    /// spacings, and each point out by a spacing or more. Run it when the
+    /// lattice, the far field or the closing changes, or the property's
+    /// allowances are to be changed:
+    /// `cargo test -p hani-core --lib -- sweep_near_the_fit --ignored --nocapture`.
+    #[test]
+    #[ignore = "instrument: issue 556, the property's allowances near the fit"]
+    fn sweep_near_the_fit() {
+        let voxel = 0.125;
+        for held in [quantised(0.7906891 * 1.1), quantised(1.414)] {
+            let spacing = spacing_of(voxel, lattice_for(voxel, held));
+            for depth in [0.62301046_f32, 1.1, 1.8] {
+                println!("held {held} spacing {spacing} depth {depth}");
+                for step in 0..=50 {
+                    let ratio = 0.85 + step as f32 * 0.005;
+                    let width = 2.0 * ratio * held;
+                    let volume = trench(voxel, width, depth);
+                    let relief = volume.relief(held);
+                    let mut worst = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+                    let mut over = Vec::new();
+                    for k in 0..=38 {
+                        let share = -(k as f32) * 0.025;
+                        let (at, _) =
+                            on_surface(&volume, Vec3::new(share * width * 0.5, -depth, 0.0));
+                        let read = relief.rolled(at, held).shut_mm;
+                        let truth = floor_shut(voxel, width, depth, at.x, held);
+                        let off = (read - truth) / spacing;
+                        if off.abs() > worst.0.abs() {
+                            worst = (off, share, read, truth);
+                        }
+                        if off.abs() >= 1.0 {
+                            over.push(format!("{share:.3}:{off:+.2}"));
+                        }
+                    }
+                    println!(
+                        "  ratio {ratio:.3} worst {:+.3} at {:.3} ({:.4} read, {:.4} true) over: {}",
+                        worst.0,
+                        worst.1,
+                        worst.2,
+                        worst.3,
+                        over.join(" ")
+                    );
+                }
+            }
         }
     }
 

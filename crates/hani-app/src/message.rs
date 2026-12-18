@@ -294,8 +294,10 @@ pub enum ScaleMessage {
 #[derive(Debug, Clone, PartialEq)]
 pub enum LensMessage {
     /// The field of view, in degrees, as the number is dragged or typed:
-    /// set and kept.
+    /// set, and owed a write.
     FieldOfView(f32),
+    /// The field of view's number let go, or entered: the setting written.
+    Kept,
     /// The Perspective switch: on, a perspective view; off, orthographic.
     Perspective(bool),
     /// The key: the other projection.

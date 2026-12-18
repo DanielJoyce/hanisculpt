@@ -217,10 +217,12 @@ impl Places {
 /// The `key = value` pairs in one of this application's flat config files.
 ///
 /// Blank lines and `#` comments are skipped, a line with no `=` is skipped, and
-/// both halves are trimmed. What a key MEANS, and what to do about one that is
-/// unknown or unparseable, is the caller's business and differs per file --
+/// both halves are trimmed. A byte-order mark at the head of the text, which
+/// some editors put there, is no part of the first line ([`marked`]). What a
+/// key MEANS, and what to do about one that is unknown or unparseable, is the caller's business and differs per file --
 /// `printer.rs` falls back to a default port, `spacemouse.rs` leaves the
-/// binding alone, `welcome.rs` treats anything but `false` as yes.
+/// binding alone, `welcome.rs` treats anything but `false` as yes. For what
+/// is on the settings store (`settings.rs`) it is one rule, the registry's.
 ///
 /// **Extracted at the third copy and not before.** `printer.rs` and
 /// `spacemouse.rs` each grew this loop independently and each documented that
@@ -229,14 +231,27 @@ impl Places {
 /// "config file" type that also owned the defaults would have to know all three
 /// schemas, which is the wrong abstraction rather than a missing one.
 pub fn entries(text: &str) -> impl Iterator<Item = (&str, &str)> {
-    text.lines().filter_map(|line| {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            return None;
-        }
-        let (key, value) = line.split_once('=')?;
-        Some((key.trim(), value.trim()))
-    })
+    marked(text).1.lines().filter_map(entry)
+}
+
+/// The `key = value` pair of one line of such a file, if it holds one: the
+/// one rule of [`entries`] for a line, for whoever writes a file back line
+/// by line (`settings.rs`).
+pub fn entry(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with('#') {
+        return None;
+    }
+    let (key, value) = line.split_once('=')?;
+    Some((key.trim(), value.trim()))
+}
+
+/// `text` as the byte-order mark at its head, or nothing, and what follows
+/// it. The mark is no part of the first line, and is kept by whoever writes
+/// the text back.
+pub fn marked(text: &str) -> (&str, &str) {
+    const MARK: char = '\u{feff}';
+    text.strip_prefix(MARK).map_or(("", text), |rest| text.split_at(text.len() - rest.len()))
 }
 
 /// The folder a test binary keeps its files in, in the temporary directory,
@@ -274,6 +289,23 @@ pub(crate) fn absolute(rest: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A byte-order mark at the head of a file is no part of its first
+    /// key, whichever reader asks; one anywhere else is what it is, a
+    /// letter of the line it is on.
+    #[test]
+    fn a_mark_at_the_head_of_a_file_is_no_part_of_its_first_key() {
+        let read = |text| entries(text).collect::<Vec<_>>();
+        assert_eq!(read("\u{feff}format = 1\nport = 7\n"), [("format", "1"), ("port", "7")]);
+        assert_eq!(read("\u{feff}# by hand\nport = 7\n"), [("port", "7")]);
+        assert_eq!(
+            read("format = 1\n\u{feff}port = 7\n"),
+            [("format", "1"), ("\u{feff}port", "7")]
+        );
+        assert_eq!(marked("\u{feff}port = 7\n"), ("\u{feff}", "port = 7\n"));
+        assert_eq!(marked("port = 7\n"), ("", "port = 7\n"));
+        assert_eq!(marked(""), ("", ""));
+    }
 
     /// The check a hand-rolled copy is most likely to drop, and the one
     /// the crate is trusted with now. A relative value resolves against

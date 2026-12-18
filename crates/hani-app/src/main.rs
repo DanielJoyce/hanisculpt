@@ -67,6 +67,7 @@ mod paths;
 mod printer;
 mod recent;
 mod report;
+mod settings;
 mod sha256;
 mod sketch;
 mod slicer;
@@ -171,13 +172,18 @@ fn main() -> iced::Result {
     // report's hook below chains to it. See `web.rs`.
     web::console_panics();
     crash::install();
+    // The settings, read once, here, and handed to the application: the
+    // worker threads are wanted before there is one. See `settings.rs`.
+    let places = paths::Places::of_user();
+    let settings = settings::Settings::load(&places);
+    let threads = settings.get(&settings::WORKER_THREADS);
     // The worker threads, sized before anything asks the pool for work. See
     // `app/cores.rs`.
-    app::cores::start_pool();
+    app::cores::start_pool(threads);
     // The rolling ball's relief is worked out on the pool, never on the
     // window's thread, which is this one. See `app/shape_reading.rs`.
     hani_core::paint::ball::set_relief_in_background(true);
-    if let Some(threads) = app::cores::kept() {
+    if let Some(threads) = threads {
         hani_core::paint::ball::set_relief_threads(threads);
     }
 
@@ -200,7 +206,7 @@ fn main() -> iced::Result {
     // The launcher's icon on Linux. See `desktop_entry.rs`.
     desktop_entry::install();
 
-    iced::application(Hani::new, Hani::update, Hani::view)
+    iced::application(move || Hani::new(places.clone(), settings.clone()), Hani::update, Hani::view)
         .title(Hani::title)
         .subscription(Hani::subscription)
         .theme(app_theme)

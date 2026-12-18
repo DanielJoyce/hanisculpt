@@ -88,7 +88,7 @@ impl Control {
 ///   shows the welcome screen, whatever the switch said.
 /// - **WorkerThreads**: no. The browser build has one core and no pool
 ///   (`docs/WEB.md`), and the count is read only at the next start, from
-///   `cores.conf`, which is not kept there.
+///   the settings, which are not kept there.
 /// - **SlicerAndPrinter** and **SyncFilaments**: no. A browser can start no
 ///   slicer and reach no printer (`printer.rs`'s `query` refuses there), and
 ///   `printer.conf` and `slicer.conf` are not kept.
