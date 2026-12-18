@@ -8,7 +8,7 @@
 //! `.gcode` at all, so that flow would be: export, open OrcaSlicer, slice,
 //! save, come back here, pick the file, upload. Orca's own "Upload and print"
 //! does the last three steps against the same machine from the window the user
-//! is already in. What is worth having from in here is the other thing — how
+//! is already in. What is worth having from in here is the other thing: how
 //! far along the print is, without alt-tabbing to find out.
 //!
 //! # What is pinned to the machine
@@ -20,11 +20,11 @@
 //! - Moonraker answers on **port 7125**.
 //! - `GET /printer/info` carries `result.state` and `result.hostname`.
 //! - `GET /printer/objects/query?print_stats&virtual_sdcard` carries
-//!   `result.status.print_stats.state` — `standby`, `printing`, `paused`,
-//!   `complete`, `error` — and `result.status.virtual_sdcard.progress`, a
+//!   `result.status.print_stats.state` (`standby`, `printing`, `paused`,
+//!   `complete`, `error`) and `result.status.virtual_sdcard.progress`, a
 //!   fraction from 0 to 1.
 //! - `GET /printer/objects/query?print_task_config` carries what filament is
-//!   loaded, as **parallel arrays** — see [`filaments`].
+//!   loaded, as **parallel arrays** (see [`filaments`]).
 //!
 //! # Why this is its own HTTP call
 //!
@@ -81,7 +81,7 @@ impl Status {
             "printing" | "paused" => {
                 let percent = (self.progress * 100.0).clamp(0.0, 100.0);
                 match &self.filename {
-                    Some(name) => format!("printer: {} {percent:.0}% — {name}", self.state),
+                    Some(name) => format!("printer: {} {percent:.0}% ({name})", self.state),
                     None => format!("printer: {} {percent:.0}%", self.state),
                 }
             }
@@ -332,7 +332,7 @@ mod tests {
         assert_eq!(status.state, "printing");
         assert_eq!(status.filename.as_deref(), Some("dragon.gcode"));
         assert!((status.progress - 0.4213).abs() < 1.0e-6);
-        assert_eq!(status.summary(), "printer: printing 42% — dragon.gcode");
+        assert_eq!(status.summary(), "printer: printing 42% (dragon.gcode)");
     }
 
     #[test]

@@ -31,6 +31,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # No text file of the checkout outside assets/ holds an em-dash or an
+      # en-dash, or an HTML entity that draws one (issue 530). The gate's
+      # `dashes` step is the same command.
+      - name: No em-dashes
+        run: scripts/no-dashes.sh
+
       # Each guide under docs/guidelines/ is short enough to be shown whole, has
       # paths that something falls under, and names only files that are there.
       # The gate's `guides` step is the same command.
