@@ -1616,7 +1616,8 @@ mod tests {
                     let mut over = Vec::new();
                     for k in 0..=38 {
                         let share = -(k as f32) * 0.025;
-                        let (at, _) = on_surface(&volume, Vec3::new(share * width * 0.5, -depth, 0.0));
+                        let (at, _) =
+                            on_surface(&volume, Vec3::new(share * width * 0.5, -depth, 0.0));
                         let read = relief.rolled(at, held).shut_mm;
                         let truth = floor_shut(voxel, width, depth, at.x, held);
                         let off = (read - truth) / spacing;
