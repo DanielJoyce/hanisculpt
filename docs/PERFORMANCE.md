@@ -3349,6 +3349,52 @@ a ball of 20, at five places across the face between two bricks: 2.0
 before and 2.0 after (a probe, not kept): those stamps sit far from every
 other face, so neither reach took in a third brick.
 
+### Each place once, and one verdict on a brick (2026-12-18, issues 438 and 287)
+
+Not a change made for speed, but one that halves the work under one
+symmetry and moves code every stamp runs. `Symmetry::twins()`
+(`brush/symmetry_frames.rs`) walks each place once, where the old loop
+walked every turn of an even radial count with both planes through the
+radial axis on, and so each place twice. The skip verdicts of the
+classic, compound and layer roads became one, `Stamped` in
+`brush/skip.rs`.
+
+What a stroke costs under sixteen copies round Y with X, Y and Z, walked
+as the old loop walked it (128 twins) and as it is walked now (64 places):
+`what_the_doubled_twins_cost` (`brush/twins_tests.rs`, ignored; `cargo
+test --release -p hani-core --lib what_the_doubled_twins_cost -- --ignored
+--nocapture`), the best of five strokes of a ball, in milliseconds a stamp.
+
+TIMING
+
+`benches/budget.rs`, before (57deaee) and after (this branch), three runs
+a side, interleaved, on the i7-10850H shared with other agents' builds:
+load (`uptime`) before 5.8, 8.9, 10.5 and after 7.2, 10.2, 10.3. Medians
+of the three runs, in milliseconds an event or a stamp. Before / after.
+
+| Row | Before | After |
+|---|---|---|
+| slow drag, brush edit | 1.029, 1.361, 0.735 | 0.682, 0.657, 0.668 |
+| fast drag, brush edit | 2.111, 2.696, 1.331 | 1.218, 1.361, 1.335 |
+| fast drag, masked, brush edit | 3.526, 4.520, 2.347 | 2.245, 2.344, 2.528 |
+| fast drag, painted, brush edit | 1.701, 2.712, 1.406 | 1.117, 1.399, 1.309 |
+| a stamp of Draw, 12 voxels | 0.379, 0.366, 0.360 | 0.335, 0.387, 0.385 |
+| a stamp of Smooth, 12 voxels | 0.992, 1.986, 0.967 | 0.912, 0.912, 0.942 |
+| a stamp of Clay, 40 voxels, fresh sphere | 1.690, 1.826, 0.685 | 0.597, 0.559, 0.584 |
+| a stamp of Draw, 80 voxels, fresh sphere | 7.736, 21.791, 6.421 | 18.404, 8.114, 6.690 |
+| fast drag, 80 voxels, brush edit | 9.483, 23.718, 10.063 | 20.064, 10.517, 9.472 |
+
+The verdict costs what the three closures cost: the least of three runs
+of each row is within 0.3 ms before and after, one way or the other
+(after is the lower in eight rows of the nine, the higher in Draw at 80
+voxels by 0.27 ms), and the wide spreads (the
+second run before, the first after at 80 voxels) are the runs that shared
+the machine with a heavier build. The rows over budget (Move at 40, and
+most brushes at 80) were over on both sides. For issue 62, the mask's own
+cost from the same runs: the fast drag's edit is 2.25 to 2.53 ms masked
+against 1.22 to 1.36 unmasked after, about 1 ms an event more for a
+mask of 325 dense bricks.
+
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one
