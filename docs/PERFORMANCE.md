@@ -3291,6 +3291,25 @@ meets. Three of the four settings write once for a thing a person did (a
 choice, Apply, the dock's edge let go), and 1.6 ms there, or 10 ms at
 the worst seen, is under what a change may cost.
 
+Measured again on 2026-12-18, after the write came to change only the
+lines of the keys set and to keep the rest of the file as text (the
+store's one rule for a write). The same instrument, the same folder
+and one binary, run twice, the second 26 minutes after the first; each
+load is from `uptime` as the command began, before it waited for its
+turn to build, and as it ended:
+
+| A write through the store | Least | Median | Most | Load before | Load after |
+|---|---|---|---|---|---|
+| First run | 4.617 ms | 4.897 ms | 12.489 ms | 6.11, 7.58, 8.12 | 7.68, 6.34, 6.95 |
+| Second run | 1.526 ms | 1.631 ms | 8.754 ms | 5.55, 5.95, 6.80 | 6.93, 9.55, 8.49 |
+
+A plain write was 0.019 ms at the median both times, and a read 0.006
+and 0.007 ms. A write does what it did, one read and the two syncs, and
+the second run agrees with the table above. The first is three times
+that with nothing changed but the minute: what a sync costs is the
+disk's to say, and what else was writing to it then was not found. At
+its worst seen, 12.5 ms, it is still under what a change may cost.
+
 The lens's angle wrote at every degree of a drag of its number. By
 arithmetic, a drag across its 81 degrees was 81 writes of 0.019 ms,
 1.5 ms in all, and through the store would be 81 of 1.643 ms, 133 ms in
