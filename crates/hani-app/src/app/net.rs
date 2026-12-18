@@ -161,8 +161,15 @@ impl Net {
         if number_of(&freed) >= number_of(writes) {
             return;
         }
-        let moved = match std::fs::rename(writes, &freed) {
-            Ok(()) => true,
+        // The move that replaces nothing: whatever came to the freed name
+        // since the look is not written over, and the session stays where
+        // it is.
+        let moved = match crate::files::set_aside(writes, &freed) {
+            Ok(SetAside::Moved) => true,
+            Ok(SetAside::Linked(error)) => {
+                log::warn!("{} is also at {}: {error}", freed.display(), writes.display());
+                true
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
             Err(error) => {
                 log::warn!("could not move {} to {}: {error}", writes.display(), freed.display());
