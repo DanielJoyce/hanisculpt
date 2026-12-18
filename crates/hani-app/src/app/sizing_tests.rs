@@ -216,6 +216,42 @@ fn a_cut_taken_up_under_a_held_s_cuts() {
     );
 }
 
+/// S held where it is heeded, and then Print chosen, which puts Look in
+/// hand: the drag is refused part way, and a left drag turns the view as it
+/// does with no key held. The press is Look's either way. This is for the
+/// moves after it: a move path that still returned whenever S was held
+/// took them all, and the view never turned.
+#[test]
+fn a_look_taken_up_under_a_held_s_turns_the_view() {
+    let middle = centre_of_viewport();
+    let mut held = started();
+    moved(&mut held, middle);
+    key_down(&mut held, "s");
+    moved(&mut held, Vector::new(middle.x - 12.0, middle.y));
+    update(&mut held, Message::WorkspaceChosen(Workspace::Print));
+    assert_eq!(held.tool, Tool::Look, "Print did not put Look in hand");
+    assert!(held.sizing.is_some(), "S is no longer held, so nothing here is tried");
+    assert!(!held.sizing_heeded(), "Look heeded S");
+
+    let to = Vector::new(middle.x + 120.0, middle.y);
+    let yaw = held.camera.yaw;
+    press_drag_release(&mut held, middle, to);
+    key_up(&mut held, "s");
+    let turned = (held.camera.yaw - yaw).abs();
+
+    let mut plain = started();
+    update(&mut plain, Message::WorkspaceChosen(Workspace::Print));
+    moved(&mut plain, middle);
+    let yaw = plain.camera.yaw;
+    press_drag_release(&mut plain, middle, to);
+    let plainly = (plain.camera.yaw - yaw).abs();
+    assert!(plainly > 0.0, "the fixture's drag turns nothing under Look");
+    assert!(
+        turned > plainly * 0.5,
+        "the drag turned the view by {turned} with S held, and by {plainly} with no key"
+    );
+}
+
 /// Where S is heeded, a press with it held is still the S drag's: it lays
 /// no stroke, and the drag moves the radius.
 #[test]

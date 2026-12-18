@@ -1488,6 +1488,7 @@ impl Hani {
     pub(super) fn request_a_thumbnail(&mut self) {
         if !self.thumbnails
             || self.drag.is_some()
+            // Held, heeded or not: a thumbnail waits until the key is up.
             || self.sizing.is_some()
             || !self.thumbs.settled()
             || self.shared.thumbnail_pending()
