@@ -135,12 +135,14 @@ fn holds(symmetry: Symmetry, centre: Vec3) -> Result<(), String> {
     let twins = symmetry.twins(centre);
     let old = old_twins(symmetry, centre);
     for (index, flip) in twins.iter().enumerate() {
-        if let Some(other) = twins[..index].iter().position(|other| same_place(*other, *flip, scale))
+        if let Some(other) =
+            twins[..index].iter().position(|other| same_place(*other, *flip, scale))
         {
             return Err(format!("{symmetry:?}: twins {other} and {index} are one place"));
         }
     }
-    if let Some(lost) = old.iter().position(|flip| !twins.iter().any(|t| same_place(*t, *flip, scale)))
+    if let Some(lost) =
+        old.iter().position(|flip| !twins.iter().any(|t| same_place(*t, *flip, scale)))
     {
         return Err(format!("{symmetry:?}: the old loop's place {lost} is not among the twins"));
     }

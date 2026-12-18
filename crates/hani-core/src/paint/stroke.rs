@@ -1849,7 +1849,10 @@ mod tests {
                 stroke.stamp_symmetric(volume, &wide, stamp, &speckled, symmetry, Vec3::ZERO)
             });
             assert!(!now.paint().is_empty(), "{name}: nothing was laid");
-            assert!(now.paint().bricks() == old(places).paint().bricks(), "{name}: not the old loop");
+            assert!(
+                now.paint().bricks() == old(places).paint().bricks(),
+                "{name}: not the old loop"
+            );
             let doubled = old(0);
             let repeats = places < old_stamps(symmetry, Vec3::ZERO, &stamps[0]).len();
             assert_eq!(
@@ -1863,7 +1866,11 @@ mod tests {
                     let laid = voxels.iter().filter(|v| v.2[3] > 0).count();
                     (voxels.iter().map(|v| u64::from(v.2[3])).sum(), laid)
                 };
-                println!("{name}: alpha and voxels laid once {:?}, twice {:?}", alpha(&now), alpha(&doubled));
+                println!(
+                    "{name}: alpha and voxels laid once {:?}, twice {:?}",
+                    alpha(&now),
+                    alpha(&doubled)
+                );
             }
         }
     }
@@ -1949,5 +1956,4 @@ mod timing {
             );
         }
     }
-
 }

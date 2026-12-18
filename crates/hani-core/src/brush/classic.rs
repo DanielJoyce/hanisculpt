@@ -8,12 +8,12 @@ use glam::{IVec3, Vec3};
 
 #[cfg(test)]
 use super::MoveStroke;
+use super::skip::{Alone, Plane, Stamped};
 use super::{
     Brush, BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, MAX_STAMP_VOXELS,
     PINCH_PULL_VOXELS, STAMP_FRACTION_OF_RADIUS, Skipping, Stamp, Symmetry, admit, build_up,
     compound, reach, runs,
 };
-use super::skip::{Alone, Plane, Stamped};
 use crate::brick::{INSIDE, OUTSIDE};
 use crate::pattern::Prepared;
 use crate::volume::{BrickPreview, Volume};

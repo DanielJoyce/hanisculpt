@@ -241,9 +241,9 @@ impl Twins {
     /// untouched, and not the identity applied to it, which could turn a
     /// -0.0 to a 0.0.
     pub fn stamps<'a>(&'a self, stamp: &'a Stamp) -> impl Iterator<Item = (Flip, Stamp)> + 'a {
-        self.iter().enumerate().map(move |(index, flip)| {
-            (*flip, if index == 0 { *stamp } else { flip.carry(stamp) })
-        })
+        self.iter()
+            .enumerate()
+            .map(move |(index, flip)| (*flip, if index == 0 { *stamp } else { flip.carry(stamp) }))
     }
 }
 

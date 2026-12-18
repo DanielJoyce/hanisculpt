@@ -2320,7 +2320,8 @@ mod tests {
         let placement = on_top(3.1, 2.3, 1.5, 0.5);
         let frame = Frame::of(&placement).expect("a frame");
         let bits = |frame: &Frame| {
-            [frame.centre, frame.normal, frame.right, frame.up].map(|way| way.to_array().map(f32::to_bits))
+            [frame.centre, frame.normal, frame.right, frame.up]
+                .map(|way| way.to_array().map(f32::to_bits))
         };
         for (name, symmetry) in roads_symmetries() {
             let mut volume = block();
@@ -2331,7 +2332,12 @@ mod tests {
             let old = old_twins(symmetry, Vec3::ZERO);
             for (index, twin) in gesture.twins[..gesture.count].iter().enumerate() {
                 let was = if index == 0 { frame } else { frame.flipped(old[index]) };
-                let now = Frame { centre: twin.centre, normal: twin.normal, right: twin.right, up: twin.up };
+                let now = Frame {
+                    centre: twin.centre,
+                    normal: twin.normal,
+                    right: twin.right,
+                    up: twin.up,
+                };
                 assert_eq!(bits(&now), bits(&was), "{name}: copy {index}");
             }
             gesture.end();

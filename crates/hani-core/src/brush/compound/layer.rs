@@ -178,10 +178,8 @@ use rustc_hash::FxHashMap;
 
 use super::super::alpha::Alpha;
 use super::super::reach::{LaidScratch, UNLAID, laid_margin};
-use super::super::{
-    BrushDirection, BrushScratch, PINCH_PULL_VOXELS, Stamp, Symmetry, admit,
-};
 use super::super::skip::{Plane, Skipping, Stamped};
+use super::super::{BrushDirection, BrushScratch, PINCH_PULL_VOXELS, Stamp, Symmetry, admit};
 use super::{Compound, Frame, Side};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE, brick_index};
 use crate::pattern::Prepared;
@@ -1742,7 +1740,8 @@ mod tests {
     fn a_layer_walks_each_place_once() {
         use crate::brush::symmetry_frames::symmetry_tests::{old_stamps, roads_symmetries};
         use crate::testing::assert_same_bits;
-        let compound = brush(Actions::of(crate::BrushKind::Draw).expect("Draw is actions"), 6.0, 0.5);
+        let compound =
+            brush(Actions::of(crate::BrushKind::Draw).expect("Draw is actions"), 6.0, 0.5);
         // Three stamps of a line, out along a way no plane or turn maps
         // to itself.
         let stamps: Vec<Stamp> = (0..3)

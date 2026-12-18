@@ -17,10 +17,10 @@ use glam::{IVec3, Vec3};
 use super::compound::{Actions, Compound, Profile};
 use super::symmetry_frames::symmetry_tests::{old_stamps, roads_symmetries};
 use crate::brick::BRICK_DIM;
-use crate::{ClipPlane, Cutter};
 use crate::pattern::Pattern;
 use crate::testing::assert_same_bits;
 use crate::{Brush, BrushDirection, BrushKind, BrushScratch, MaskOp, Stamp, Symmetry, Volume};
+use crate::{ClipPlane, Cutter};
 
 /// The ball's middle, which the planes and the axis go through, so that
 /// every twin lands on the ball.
@@ -140,7 +140,14 @@ fn a_compound_brush_walks_each_place_once() {
     held_to_the_old_loop(
         "compound Draw",
         &|volume, stamp, symmetry| {
-            compound.apply_symmetric(volume, stamp, None, symmetry, CENTRE, &mut BrushScratch::new())
+            compound.apply_symmetric(
+                volume,
+                stamp,
+                None,
+                symmetry,
+                CENTRE,
+                &mut BrushScratch::new(),
+            )
         },
         true,
     );
@@ -163,7 +170,15 @@ fn the_mask_walks_each_place_once() {
                         for (_, twin) in old_stamps(symmetry, CENTRE, &stamp) {
                             let mut scratch = BrushScratch::new();
                             let s = Symmetry::OFF;
-                            stroke.stamp(&brush, &mut volume, &twin, MaskOp::Raise, s, CENTRE, &mut scratch);
+                            stroke.stamp(
+                                &brush,
+                                &mut volume,
+                                &twin,
+                                MaskOp::Raise,
+                                s,
+                                CENTRE,
+                                &mut scratch,
+                            );
                         }
                     }
                 }
@@ -181,10 +196,18 @@ fn the_mask_walks_each_place_once() {
             let (mut now, mut kept, mut all) = (start(), start(), start());
             run(&mut now, &|stamp| vec![(*stamp, symmetry)]);
             run(&mut kept, &|stamp| {
-                old_of(symmetry, stamp, &said).1.into_iter().map(|twin| (twin, Symmetry::OFF)).collect()
+                old_of(symmetry, stamp, &said)
+                    .1
+                    .into_iter()
+                    .map(|twin| (twin, Symmetry::OFF))
+                    .collect()
             });
             run(&mut all, &|stamp| {
-                old_of(symmetry, stamp, &said).0.into_iter().map(|twin| (twin, Symmetry::OFF)).collect()
+                old_of(symmetry, stamp, &said)
+                    .0
+                    .into_iter()
+                    .map(|twin| (twin, Symmetry::OFF))
+                    .collect()
             });
             assert!(same_mask(&now, &kept), "{said}: not the old loop's mask");
             assert!(now.mask().brick_coords().next().is_some(), "{said}: nothing was masked");

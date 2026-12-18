@@ -57,11 +57,11 @@ mod layer;
 pub use layer::{LAYER_DEPTH, LAYER_STAMPS, Layer, MOST_OFFSET_VOXELS};
 
 use super::alpha::Alpha;
+use super::skip::{Alone, Plane, Skipping, Stamped};
 use super::{
     BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, FalloffCurve, MAX_STAMP_VOXELS,
     PINCH_PULL_VOXELS, STAMP_FRACTION_OF_RADIUS, Stamp, Symmetry, admit,
 };
-use super::skip::{Alone, Plane, Skipping, Stamped};
 use crate::brick::{INSIDE, OUTSIDE};
 use crate::pattern::{Pattern, Prepared};
 use crate::volume::{BrickPreview, Volume};
@@ -857,8 +857,8 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mask::PROTECTED;
     use crate::brush::{Brush, MaskOp, MirrorAxis};
+    use crate::mask::PROTECTED;
     use crate::pattern::PatternKind;
     use crate::testing::{assert_marked_where_drawn_differently, assert_same_field, meshes};
     use glam::IVec3;

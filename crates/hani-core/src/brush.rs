@@ -98,9 +98,9 @@ mod move_stroke;
 mod classic;
 
 pub use falloff::FalloffCurve;
-use skip::Skipping;
 pub use kind::{BrushDirection, BrushKind};
 pub use move_stroke::MoveStroke;
+use skip::Skipping;
 pub use symmetry_frames::{Flip, MirrorAxis, Symmetry, SymmetryFrame, Twins};
 // The mask's operation is its stroke's.
 pub use crate::mask::stroke::MaskOp;
