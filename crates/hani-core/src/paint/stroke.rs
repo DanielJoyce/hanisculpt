@@ -1871,7 +1871,10 @@ mod tests {
                     (voxels.iter().map(|v| u64::from(v.2[3])).sum(), laid)
                 };
                 let ((once, here), (twice, there)) = (alpha(&now), alpha(&doubled));
-                assert!(twice > once && here == there, "{name}: {once} on {here}, {twice} on {there}");
+                assert!(
+                    twice > once && here == there,
+                    "{name}: {once} on {here}, {twice} on {there}"
+                );
             }
         }
     }
