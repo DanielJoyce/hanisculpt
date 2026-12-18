@@ -331,7 +331,7 @@ impl Hani {
     /// what a later build or a hex editor will make of it.
     pub(super) fn settle_net_at_start(&mut self) -> Option<String> {
         let folder = self.net.written()?.parent()?.to_path_buf();
-        let settled = super::net::settle(&folder, super::net::look, crate::files::set_aside);
+        let settled = super::net::settle(&folder, None, super::net::look, crate::files::set_aside);
         self.net = settled.net.clone();
         settled.said_at_start()
     }
@@ -349,6 +349,10 @@ impl Hani {
     /// as one refused at start-up is: set aside, or left and written beside.
     /// The next autosave would otherwise write the document on screen over
     /// the only copy.
+    ///
+    /// The net recovered is this session's from now on: the autosave writes
+    /// there, and the save that follows takes it away (issue 558). Another
+    /// that stands is offered next.
     pub(super) fn recover_autosave(&mut self) {
         use super::net::{Found, Why};
         let Some(path) = self.net.read().map(std::path::Path::to_path_buf) else {
@@ -363,14 +367,7 @@ impl Hani {
                     NotOpened::Unreadable => Found::Refused(Why::WillNotRead),
                     NotOpened::Unopenable => super::net::look(&path),
                 };
-                let Some(folder) = path.parent() else { return };
-                let settled = super::net::settle(
-                    folder,
-                    |at| if at == path { found } else { super::net::look(at) },
-                    crate::files::set_aside,
-                );
-                self.status.push_str(&settled.said_after_refusal());
-                self.net = settled.net;
+                self.settle_refused_net(&path, found);
                 return;
             }
         }
@@ -379,7 +376,64 @@ impl Hani {
         // `adopt_project` records whatever it opened. The autosave is a crash
         // net, not a document, and has no business in the recent list.
         self.recent.forget(&path);
-        self.status = "recovered the autosave; save it somewhere".to_string();
+        // A write in flight is of what the recovery let go, to the name
+        // this session wrote at, which is taken away.
+        self.autosave.abandon();
+        self.autosave.settle();
+        self.net.recovered();
+        self.status = said_with_what_stands("recovered the autosave; save it somewhere", &self.net);
+    }
+
+    /// Take away the net offered, unopened (issue 558). Only a net that
+    /// reads, at one of the net names in the state folder, which is all
+    /// [`super::net::Net`] holds: one refused since the start is settled as
+    /// Recover settles it, kept and not taken away. Asks nothing, since the
+    /// document on screen is not touched; another that stands is offered
+    /// next.
+    pub(super) fn discard_autosave(&mut self) {
+        use super::net::Found;
+        let Some(path) = self.net.read().map(std::path::Path::to_path_buf) else {
+            return;
+        };
+        match super::net::look(&path) {
+            Found::Reads => {}
+            Found::Nothing => {}
+            Found::Refused(why) => {
+                self.status = why.words();
+                self.settle_refused_net(&path, Found::Refused(why));
+                return;
+            }
+        }
+        // A write in flight may be to the name this session's net is
+        // moved from.
+        self.autosave.abandon();
+        self.autosave.settle();
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                self.status =
+                    format!("could not discard {}: {error}", crate::files::shown_path(&path));
+                return;
+            }
+        }
+        self.net.discarded();
+        self.status = said_with_what_stands("discarded the autosave", &self.net);
+    }
+
+    /// Settle the nets again once the net at `path`, given to Recover or
+    /// Discard, was found to be `found`, and say what became of it after
+    /// what the status line says already.
+    fn settle_refused_net(&mut self, path: &std::path::Path, found: super::net::Found) {
+        let Some(folder) = path.parent() else { return };
+        let settled = super::net::settle(
+            folder,
+            self.net.written(),
+            |at| if at == path { found } else { super::net::look(at) },
+            crate::files::set_aside,
+        );
+        self.status.push_str(&settled.said_after_refusal());
+        self.net = settled.net;
     }
 
     pub(super) fn open_project(&mut self, path: &std::path::Path) {
@@ -845,6 +899,14 @@ enum NotOpened {
     Unopenable,
     /// It was opened and this build refused what it holds.
     Unreadable,
+}
+
+/// `done`, and that another net is offered if one stands.
+fn said_with_what_stands(done: &str, net: &super::net::Net) -> String {
+    match super::net::offered(net) {
+        Some(offered) => format!("{done}; {offered}"),
+        None => done.to_string(),
+    }
 }
 
 #[cfg(test)]

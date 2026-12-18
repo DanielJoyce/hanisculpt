@@ -309,9 +309,17 @@ pub fn set_aside(from: &Path, to: &Path) -> std::io::Result<SetAside> {
 
 /// Whether a file in `folder` can be replaced, as far as the folder is
 /// concerned: a part is made there as [`Replacement::begin`] makes one, and
-/// taken away again. For saying where the next write goes only when it can
-/// go there. Never in a browser, which has no folders.
+/// taken away again. A folder that takes a part and will not give it back
+/// does not take one: the autosave's parts would stay there. Nothing is
+/// taken away but the part it made. For saying where the next write goes
+/// only when it can go there. Never in a browser, which has no folders.
 pub fn takes_a_part(folder: &Path) -> bool {
+    takes_a_part_by(folder, |part| std::fs::remove_file(part))
+}
+
+/// [`takes_a_part`], with the part taken away by `remove`: a test's door to
+/// a part that will not go.
+fn takes_a_part_by(folder: &Path, remove: impl Fn(&Path) -> std::io::Result<()>) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let mut options = std::fs::OpenOptions::new();
@@ -321,17 +329,20 @@ pub fn takes_a_part(folder: &Path) -> bool {
         match open_part(&folder.join("probe"), &options) {
             Ok((file, part, _slot)) => {
                 drop(file);
-                if let Err(why) = std::fs::remove_file(&part) {
-                    log::warn!("could not take away {}: {why}", part.display());
+                match remove(&part) {
+                    Ok(()) => true,
+                    Err(why) => {
+                        log::warn!("could not take away {}: {why}", part.display());
+                        false
+                    }
                 }
-                true
             }
             Err(_) => false,
         }
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = folder;
+        let _ = (folder, remove);
         false
     }
 }

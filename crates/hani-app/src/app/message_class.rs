@@ -429,9 +429,9 @@ impl Message {
             | Message::OpenRequested
             | Message::ImportRequested
             | Message::OpenRecent(_) => OPENS_ANOTHER,
-            // The File menu's entry that asks after the printer, and
-            // nothing of the document.
-            Message::PrinterChecked => Class {
+            // The File menu's entries that ask after the printer, or take
+            // away a crash net unopened, and nothing of the document.
+            Message::PrinterChecked | Message::DiscardAutosave => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: true,

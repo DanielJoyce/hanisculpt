@@ -297,3 +297,9 @@ pub(super) fn imported_with(resting_up: Option<hani_core::Facing>) -> crate::mes
         resting_up,
     }
 }
+
+/// Whether this session's own crash net is on disk: not one a previous
+/// session left, which `Hani::has_autosave` asks.
+pub(super) fn wrote_a_net(app: &Hani) -> bool {
+    app.net.written().is_some_and(std::path::Path::is_file)
+}

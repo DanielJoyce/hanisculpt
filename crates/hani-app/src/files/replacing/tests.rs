@@ -588,3 +588,19 @@ proptest::proptest! {
         proptest::prop_assert_ne!(part(one, thread, slot), part(one, thread, slot + 1));
     }
 }
+
+/// A folder that takes a part and will not give it back does not take one,
+/// and what was in it before is left: the probe takes away only the part
+/// it made (issue 558).
+#[test]
+fn a_folder_whose_part_will_not_go_does_not_take_one() {
+    let folder = folder("takes-a-part");
+    std::fs::write(folder.join("theirs"), b"theirs").unwrap();
+    assert!(takes_a_part(&folder), "a folder that takes a part said it does not");
+    assert_eq!(names_in(&folder), ["theirs"], "the probe left its part, or took another");
+
+    let refused = |_: &Path| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    assert!(!takes_a_part_by(&folder, refused), "a part that would not go was taken for gone");
+    let names = names_in(&folder);
+    assert!(names.contains(&"theirs".to_string()), "the probe took another file: {names:?}");
+}

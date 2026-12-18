@@ -444,7 +444,7 @@ fn an_autosave_this_build_cannot_read_is_kept_rather_than_overwritten() {
 
     // A genuine autosave first, so the bytes are real in every other way.
     let mut app = app_with_unsaved_work();
-    app.net = crate::app::net::Net::At(path.clone());
+    app.net = crate::app::net::Net::at(path.clone());
     app.write_autosave();
     let good = std::fs::read(&path).expect("the autosave should be there");
 
@@ -460,7 +460,7 @@ fn an_autosave_this_build_cannot_read_is_kept_rather_than_overwritten() {
     std::fs::write(&path, &from_the_future).expect("write failed");
 
     let mut older = Hani::with_tablet(crate::tablet::Tablet::inert());
-    older.net = crate::app::net::Net::At(path.clone());
+    older.net = crate::app::net::Net::at(path.clone());
     let said = older.settle_net_at_start().expect("a refused net is said");
     let aside = directory.join("autosave-unreadable-1.hani");
     assert!(said.ends_with(&format!("kept as {}", crate::files::shown_path(&aside))), "{said}");
@@ -504,7 +504,7 @@ fn an_autosave_set_aside_is_not_put_over_what_is_there() {
     std::os::unix::fs::symlink(directory.join("nowhere"), &link).expect("a link");
 
     let mut older = Hani::with_tablet(crate::tablet::Tablet::inert());
-    older.net = crate::app::net::Net::At(path.clone());
+    older.net = crate::app::net::Net::at(path.clone());
     let said = older.settle_net_at_start().expect("it should have been kept");
     let aside = directory.join("autosave-unreadable-2.hani");
     assert!(said.ends_with(&format!("kept as {}", crate::files::shown_path(&aside))), "{said}");
@@ -527,7 +527,7 @@ fn an_autosave_recover_refuses_is_kept_from_the_next_autosave() {
     // A genuine net, with one section after it that this build has no row
     // for, so that its header and node table are sound.
     let mut saver = app_with_unsaved_work();
-    saver.net = crate::app::net::Net::At(path.clone());
+    saver.net = crate::app::net::Net::at(path.clone());
     saver.write_autosave();
     let mut damaged = std::fs::read(&path).expect("the autosave should be there");
     damaged.extend_from_slice(b"HANIXXXX");
@@ -565,18 +565,18 @@ fn an_autosave_recover_refuses_is_kept_from_the_next_autosave() {
 fn the_autosave_round_trips_but_is_not_a_save() {
     let directory = scratch("autosave");
     let mut app = app_with_unsaved_work();
-    app.net = crate::app::net::Net::At(directory.join("autosave.hani"));
+    app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
     let probe = Vec3::ZERO;
     let sculpted = app.doc.active_volume().sample_world(probe);
 
     app.write_autosave();
 
-    assert!(app.has_autosave(), "nothing was written");
+    assert!(wrote_a_net(&app), "nothing was written");
     assert!(app.unsaved, "the autosave cleared the unsaved marker, so quitting would not ask");
     assert!(app.project_path.is_none(), "the autosave claimed to be the document's file");
 
     let mut recovered = Hani::with_tablet(crate::tablet::Tablet::inert());
-    recovered.net = app.net.clone();
+    recovered.net = crate::app::net::Net::offering(app.net.written().expect("a net").to_path_buf());
     recovered.recover_autosave();
 
     assert_eq!(
@@ -599,15 +599,15 @@ fn the_autosave_round_trips_but_is_not_a_save() {
 fn an_explicit_save_throws_the_crash_net_away() {
     let directory = scratch("autosave-cleared");
     let mut app = app_with_unsaved_work();
-    app.net = crate::app::net::Net::At(directory.join("autosave.hani"));
+    app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
     app.recent = crate::recent::Recent::load_from(Some(directory.join("recent")));
     app.write_autosave();
-    assert!(app.has_autosave());
+    assert!(wrote_a_net(&app));
 
     app.save_project(&directory.join("sculpt.hani"));
     assert!(app.status.starts_with("saved"), "save reported: {}", app.status);
     assert!(
-        !app.has_autosave(),
+        !wrote_a_net(&app),
         "a stale crash net survived a real save, so File > Recover would offer to restore \
          something older than the file on disk"
     );
@@ -632,10 +632,10 @@ fn a_save_that_fails_leaves_the_previous_file_and_the_crash_net_alone() {
     std::fs::write(&path, b"the previous save, which must survive").unwrap();
 
     let mut app = app_with_unsaved_work();
-    app.net = crate::app::net::Net::At(directory.join("autosave.hani"));
+    app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
     app.recent = crate::recent::Recent::load_from(Some(directory.join("recent")));
     app.write_autosave();
-    assert!(app.has_autosave(), "the fixture needs a crash net to protect");
+    assert!(wrote_a_net(&app), "the fixture needs a crash net to protect");
 
     // Where `save_project` will try to put its part.
     let blocked = crate::files::InTheWay::of(&path);
@@ -651,7 +651,7 @@ fn a_save_that_fails_leaves_the_previous_file_and_the_crash_net_alone() {
     );
     assert!(app.unsaved, "a failed save cleared the unsaved marker");
     assert!(app.project_path.is_none(), "a failed save adopted the path anyway");
-    assert!(app.has_autosave(), "a failed save deleted the crash net");
+    assert!(wrote_a_net(&app), "a failed save deleted the crash net");
     drop(blocked);
     assert!(no_part_in(&directory), "a failed save left its part");
 
@@ -694,7 +694,7 @@ fn a_save_that_works_leaves_no_part_behind() {
     let directory = scratch("save-tidy");
     let path = directory.join("sculpt.hani");
     let mut app = app_with_unsaved_work();
-    app.net = crate::app::net::Net::At(directory.join("autosave.hani"));
+    app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
     app.recent = crate::recent::Recent::load_from(Some(directory.join("recent")));
 
     app.save_project(&path);
@@ -714,7 +714,7 @@ fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
     let directory = scratch("save-by-messages");
     let path = directory.join("sculpt.hani");
     let mut working = app_with_unsaved_work();
-    working.net = crate::app::net::Net::At(directory.join("autosave.hani"));
+    working.net = crate::app::net::Net::at(directory.join("autosave.hani"));
     working.recent = crate::recent::Recent::load_from(Some(directory.join("recent")));
     let open = |recent: &str| {
         let mut opened = app();
@@ -764,12 +764,12 @@ fn a_failed_autosave_leaves_the_last_one_recoverable_and_the_status_line_alone()
     let directory = scratch("autosave-fails");
     let path = directory.join("autosave.hani");
     let mut app = app_with_unsaved_work();
-    app.net = crate::app::net::Net::At(path.clone());
+    app.net = crate::app::net::Net::at(path.clone());
     app.write_autosave();
     let kept = std::fs::read(&path).expect("the first autosave was not written");
     let recovered = || {
         let mut recovered = Hani::with_tablet(crate::tablet::Tablet::inert());
-        recovered.net = crate::app::net::Net::At(path.clone());
+        recovered.net = crate::app::net::Net::offering(path.clone());
         recovered.recover_autosave();
         recovered
     };
@@ -809,7 +809,7 @@ fn the_save_verification_notices_a_file_that_is_not_this_document() {
     let directory = scratch("save-verify");
     let path = directory.join("sculpt.hani");
     let mut app = app_with_unsaved_work();
-    app.net = crate::app::net::Net::At(directory.join("autosave.hani"));
+    app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
     app.recent = crate::recent::Recent::load_from(Some(directory.join("recent")));
 
     app.save_project(&path);
@@ -890,17 +890,17 @@ fn a_save_that_cannot_replace_the_target_keeps_the_crash_net() {
     std::fs::create_dir_all(&path).unwrap();
 
     let mut app = app_with_unsaved_work();
-    app.net = crate::app::net::Net::At(directory.join("autosave.hani"));
+    app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
     app.recent = crate::recent::Recent::load_from(Some(directory.join("recent")));
     app.write_autosave();
-    assert!(app.has_autosave(), "the fixture needs a crash net to protect");
+    assert!(wrote_a_net(&app), "the fixture needs a crash net to protect");
 
     app.save_project(&path);
 
     assert!(app.status.contains("could not replace"), "a failed rename reported: {}", app.status);
     assert!(app.unsaved, "a failed rename cleared the unsaved marker");
     assert!(app.project_path.is_none(), "a failed rename adopted the path anyway");
-    assert!(app.has_autosave(), "a failed rename deleted the crash net");
+    assert!(wrote_a_net(&app), "a failed rename deleted the crash net");
     assert!(
         no_part_in(&directory),
         "a failed rename left the part behind, where the user would find a file \
@@ -914,34 +914,34 @@ fn a_save_that_cannot_replace_the_target_keeps_the_crash_net() {
 fn the_autosave_tick_waits_for_the_interval_and_for_the_stroke_to_end() {
     let directory = scratch("autosave-tick");
     let mut app = app();
-    app.net = crate::app::net::Net::At(directory.join("autosave.hani"));
+    app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
 
     // Clean document: nothing to protect, so nothing is written however
     // long it has been.
     app.last_autosave = Instant::now() - Duration::from_secs(600);
     app.maybe_autosave();
-    assert!(!app.has_autosave(), "a clean document was autosaved");
+    assert!(!wrote_a_net(&app), "a clean document was autosaved");
 
     // Dirty, but the interval has not elapsed.
     press(&mut app, centre_of_viewport());
     release(&mut app);
     app.last_autosave = Instant::now();
     app.maybe_autosave();
-    assert!(!app.has_autosave(), "it autosaved before the interval was up");
+    assert!(!wrote_a_net(&app), "it autosaved before the interval was up");
 
     // Dirty and overdue, but mid-drag: a write here reads as a stutter in
     // the brush.
     app.last_autosave = Instant::now() - Duration::from_secs(600);
     press(&mut app, centre_of_viewport());
     app.maybe_autosave();
-    assert!(!app.has_autosave(), "it autosaved in the middle of a stroke");
+    assert!(!wrote_a_net(&app), "it autosaved in the middle of a stroke");
 
     // Released, dirty and overdue -- but the pointer only just stopped, so
     // the write still waits for the pause.
     release(&mut app);
     app.maybe_autosave();
     assert!(
-        !app.has_autosave(),
+        !wrote_a_net(&app),
         "it autosaved the instant the pointer stopped, which is where a 400 ms write \
          lands as a visible hitch"
     );
@@ -954,7 +954,7 @@ fn the_autosave_tick_waits_for_the_interval_and_for_the_stroke_to_end() {
         app.maybe_autosave();
     }
     app.autosave.settle();
-    assert!(app.has_autosave(), "an overdue autosave never happened after a pause");
+    assert!(wrote_a_net(&app), "an overdue autosave never happened after a pause");
 
     std::fs::remove_dir_all(&directory).ok();
 }

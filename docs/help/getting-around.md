@@ -548,14 +548,20 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   by an older build does not open, and nor does a file damaged in any part:
   none of it opens, and the status line says why.
 - Your work is saved aside now and then while you sculpt, so a crash costs
-  little: **File > Recover** brings it back. A copy saved aside that this
-  build cannot read, or a link put where it goes, is renamed
-  `autosave-unreadable-1.hani` (the next free number) in its folder, where
-  nothing writes over it. One that cannot be renamed is left as it is, and
-  the copy is saved aside beside it as `autosave-beside.hani` instead,
-  which the status line names and **File > Recover** offers at the next
-  start. In a folder that cannot be written nothing is saved aside, and the
-  status line says the autosave is off.
+  little. At the next start the status line says so, and **File > Recover**
+  brings it back, or **File > Discard autosave** deletes it unopened. Until
+  you choose one, it is kept: the new session saves aside under the next
+  free name (`autosave-2.hani` and on), and a save of other work leaves it
+  to be offered again. Several waiting are offered the newest first. With
+  nine waiting nothing more is saved aside, and the status line says the
+  autosave is off.
+- A copy saved aside that this build cannot read, or a link put where it
+  goes, is renamed `autosave-unreadable-1.hani` (the next free number) in
+  its folder, where nothing writes over it. One that cannot be renamed, or
+  a folder at its name, is left as it is, and the work is saved aside under
+  the next free name instead, which the status line names. In a folder that
+  cannot be written nothing is saved aside, and the status line says the
+  autosave is off.
 - A save is written beside the file and put in its place only when it is
   whole, so a save that fails, or a crash in the middle of one, leaves the
   file you had as it was. So a save or an export needs a folder it can
