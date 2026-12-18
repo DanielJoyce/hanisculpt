@@ -71,7 +71,7 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(path, bytes)?;
+    crate::files::replace(path, |out| std::io::Write::write_all(out, bytes))?;
     Ok(true)
 }
 

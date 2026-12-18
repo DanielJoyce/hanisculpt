@@ -206,6 +206,12 @@ impl Places {
     pub fn state_file(&self, name: &str) -> Option<PathBuf> {
         Some(self.state.as_ref()?.join(name))
     }
+
+    /// The three folders there are, for what is asked of each: the sweep of
+    /// parts at start-up (`files/replacing.rs`).
+    pub fn folders(&self) -> impl Iterator<Item = &std::path::Path> {
+        [&self.config, &self.data, &self.state].into_iter().flatten().map(PathBuf::as_path)
+    }
 }
 
 /// The `key = value` pairs in one of this application's flat config files.

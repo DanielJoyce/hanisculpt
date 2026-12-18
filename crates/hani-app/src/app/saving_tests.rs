@@ -486,6 +486,28 @@ fn an_autosave_this_build_cannot_read_is_kept_rather_than_overwritten() {
     std::fs::remove_dir_all(&directory).ok();
 }
 
+/// A net is set aside under a name where nothing is: a link there that
+/// names nothing, which a look by name does not find, is passed over and
+/// left a link, not renamed over.
+#[cfg(unix)]
+#[test]
+fn an_autosave_set_aside_is_not_put_over_what_is_there() {
+    let directory = scratch("autosave-aside-taken");
+    let path = directory.join("autosave.hani");
+    std::fs::write(&path, b"not a project").expect("write failed");
+    let link = directory.join("autosave-unreadable-1.hani");
+    std::os::unix::fs::symlink(directory.join("nowhere"), &link).expect("a link");
+
+    let mut older = Hani::with_tablet(crate::tablet::Tablet::inert());
+    older.autosave_file = Some(path.clone());
+    let aside = older.preserve_unreadable_autosave().expect("it should have been kept");
+
+    assert_eq!(aside.file_name().unwrap(), "autosave-unreadable-2.hani");
+    assert_eq!(std::fs::read(&aside).ok().as_deref(), Some(&b"not a project"[..]));
+    assert!(std::fs::symlink_metadata(&link).expect("the link").is_symlink());
+    std::fs::remove_dir_all(&directory).ok();
+}
+
 /// A crash net whose outline reads and whose sections do not is offered at
 /// start-up, since the outline is all that is looked at there, and refused
 /// whole by Recover. It is then set aside at once, as one refused at start-up
@@ -594,9 +616,10 @@ fn an_explicit_save_throws_the_crash_net_away() {
 /// document is written -- so a failure part way through left the work in
 /// neither place.
 ///
-/// The failure is forced by putting a DIRECTORY where the temporary file
-/// wants to be, which is the cheapest way to make `File::create` fail
-/// without depending on permissions, a full disk or a mocked filesystem.
+/// The failure is forced by putting a DIRECTORY where the one writer puts
+/// its part, which is the cheapest way to make the write fail without
+/// depending on permissions (root may write anywhere), a full disk or a
+/// mocked filesystem.
 #[test]
 fn a_save_that_fails_leaves_the_previous_file_and_the_crash_net_alone() {
     let directory = scratch("save-atomic");
@@ -609,12 +632,13 @@ fn a_save_that_fails_leaves_the_previous_file_and_the_crash_net_alone() {
     app.write_autosave();
     assert!(app.has_autosave(), "the fixture needs a crash net to protect");
 
-    // Where `save_project` will try to put its temporary.
-    std::fs::create_dir_all(path.with_extension("hani.tmp")).unwrap();
+    // Where `save_project` will try to put its part.
+    let blocked = crate::files::InTheWay::of(&path);
 
     app.save_project(&path);
 
-    assert!(app.status.contains("could not"), "a failed save reported: {}", app.status);
+    assert!(app.status.starts_with("could not write"), "a failed save reported: {}", app.status);
+    assert!(app.status.contains(".part is in the way: "), "{}", app.status);
     assert_eq!(
         std::fs::read(&path).unwrap(),
         b"the previous save, which must survive",
@@ -623,14 +647,45 @@ fn a_save_that_fails_leaves_the_previous_file_and_the_crash_net_alone() {
     assert!(app.unsaved, "a failed save cleared the unsaved marker");
     assert!(app.project_path.is_none(), "a failed save adopted the path anyway");
     assert!(app.has_autosave(), "a failed save deleted the crash net");
+    drop(blocked);
+    assert!(no_part_in(&directory), "a failed save left its part");
 
     std::fs::remove_dir_all(&directory).ok();
 }
 
-/// A save that works leaves the file and nothing else -- no temporary
-/// beside it for the user to find and wonder about.
+/// A save over a file its person marked read-only is refused, as a write
+/// in place of it is: the file stays as it was and the work stays unsaved.
 #[test]
-fn a_save_that_works_leaves_no_temporary_behind() {
+fn a_save_over_a_file_marked_read_only_is_refused() {
+    let directory = scratch("save-marked");
+    let path = directory.join("sculpt.hani");
+    std::fs::write(&path, b"a save its person marked read-only").unwrap();
+    if !crate::files::mark_read_only(&path) {
+        return;
+    }
+    let mut app = app_with_unsaved_work();
+    app.recent = crate::recent::Recent::load_from(Some(directory.join("recent")));
+
+    app.save_project(&path);
+
+    assert!(app.status.starts_with("could not write"), "reported: {}", app.status);
+    assert!(app.status.contains("Permission denied"), "reported: {}", app.status);
+    assert_eq!(std::fs::read(&path).unwrap(), b"a save its person marked read-only");
+    assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
+    assert!(app.unsaved, "a refused save cleared the unsaved marker");
+    assert!(no_part_in(&directory), "a refused save left its part");
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+/// Whether nothing in `folder` is a part of the one writer's.
+fn no_part_in(folder: &std::path::Path) -> bool {
+    crate::files::parts_in(folder).is_empty()
+}
+
+/// A save that works leaves the file and nothing else: no part beside it
+/// for the user to find and wonder about.
+#[test]
+fn a_save_that_works_leaves_no_part_behind() {
     let directory = scratch("save-tidy");
     let path = directory.join("sculpt.hani");
     let mut app = app_with_unsaved_work();
@@ -641,10 +696,94 @@ fn a_save_that_works_leaves_no_temporary_behind() {
 
     assert!(app.status.starts_with("saved"), "save reported: {}", app.status);
     assert!(path.is_file(), "the file was not written");
+    assert!(no_part_in(&directory), "the part the save writes through was left on disk");
+
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+/// **Save, then a Save that fails, by the messages a user sends:** the
+/// first file still opens as the work it held, and the status line says
+/// the second did not happen (issue 477).
+#[test]
+fn a_failed_save_by_its_messages_leaves_the_last_save_openable_and_says_so() {
+    let directory = scratch("save-by-messages");
+    let path = directory.join("sculpt.hani");
+    let mut working = app_with_unsaved_work();
+    working.autosave_file = Some(directory.join("autosave.hani"));
+    working.recent = crate::recent::Recent::load_from(Some(directory.join("recent")));
+    let open = |recent: &str| {
+        let mut opened = app();
+        opened.recent = crate::recent::Recent::load_from(Some(directory.join(recent)));
+        update(&mut opened, Message::OpenChosen(Some(path.clone())));
+        assert_eq!(
+            opened.project_path.as_deref(),
+            Some(path.as_path()),
+            "it did not open: {}",
+            opened.status
+        );
+        opened
+    };
+
+    update(&mut working, Message::SaveChosen(Some(path.clone())));
+    assert!(working.status.starts_with("saved"), "the first save reported: {}", working.status);
+    let first = open("first-recent");
+    assert!(same_field(&first, &working), "the first save did not hold the work");
+
+    // More work, and a Save that cannot put its part down.
+    press(&mut working, centre_of_viewport());
+    release(&mut working);
+    assert!(working.unsaved, "the second stroke changed nothing");
+    assert!(!same_field(&first, &working), "the second stroke carved nothing");
+    let blocked = crate::files::InTheWay::of(&path);
+    update(&mut working, Message::SaveRequested);
+
     assert!(
-        !path.with_extension("hani.tmp").exists(),
-        "the temporary the save writes through was left on disk"
+        working.status.starts_with("could not write"),
+        "the failed save reported: {}",
+        working.status
     );
+    assert!(working.unsaved, "a failed save cleared the unsaved marker");
+    drop(blocked);
+    assert!(no_part_in(&directory), "the failed save left its part");
+
+    assert!(same_field(&open("opened-recent"), &first), "the file is not the first save's work");
+
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+/// **An autosave that fails leaves the last one whole, and tells only the
+/// log:** the status line is the user's for what they asked, and an
+/// autosave is not that (issue 477).
+#[test]
+fn a_failed_autosave_leaves_the_last_one_recoverable_and_the_status_line_alone() {
+    let directory = scratch("autosave-fails");
+    let path = directory.join("autosave.hani");
+    let mut app = app_with_unsaved_work();
+    app.autosave_file = Some(path.clone());
+    app.write_autosave();
+    let kept = std::fs::read(&path).expect("the first autosave was not written");
+    let recovered = || {
+        let mut recovered = Hani::with_tablet(crate::tablet::Tablet::inert());
+        recovered.autosave_file = Some(path.clone());
+        recovered.recover_autosave();
+        recovered
+    };
+    let first = recovered();
+    assert!(same_field(&first, &app), "the first autosave did not hold the work");
+
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
+    assert!(!same_field(&first, &app), "the second stroke carved nothing");
+    let blocked = crate::files::InTheWay::of(&path);
+    app.status = "what the user last did".to_string();
+    app.write_autosave();
+
+    assert_eq!(app.status, "what the user last did", "a failed autosave spoke on the status line");
+    assert_eq!(std::fs::read(&path).unwrap(), kept, "a failed autosave changed the last one");
+    drop(blocked);
+    assert!(!app.autosave_left_a_part(), "the failed autosave left its part");
+
+    assert!(same_field(&recovered(), &first), "the crash net was not the first's work");
 
     std::fs::remove_dir_all(&directory).ok();
 }
@@ -680,77 +819,49 @@ fn the_save_verification_notices_a_file_that_is_not_this_document() {
     std::fs::remove_dir_all(&directory).ok();
 }
 
-/// **`save_project` really returns on that verification** -- the test above
-/// proves the check works, not that anything calls it.
+/// **A save really refuses on that verification**: the test above shows
+/// the check works, not that anything calls it, and the gate it is in is
+/// the one standing between an unreadable file and `clear_autosave`.
 ///
-/// That distinction was measured, not assumed: deleting the whole
-/// `if let Err(problem) = self.verify_written(&temporary)` gate from
-/// `save_project` left all 279 tests in this crate green. A repair that is
-/// real, correct, unit-tested and never called is a shape this project has
-/// shipped before, and the gate is the one standing between an unreadable
-/// file and `clear_autosave`.
-///
-/// Driving it needs a temporary that swallows every write and hands back
-/// something else on the read, and `/dev/null` is exactly that: the save
-/// opens the symlink, `project::write` reports success at every step, and
-/// the read-back finds an empty file. Nothing is written through the link
-/// that survives, and the cleanup unlinks the LINK -- `remove_file` does
-/// not follow one -- so `/dev/null` itself is never touched.
-///
-/// Rejected first: making the document disagree with the file, the trick
-/// the test above uses. It cannot work here, because `save_project` writes
-/// and verifies against the same `self.doc` within one call, so the two can
-/// never disagree without an injection point that does not exist.
+/// Driven through the save's own door, [`replace_checked`], with the check
+/// the save makes and a writer that writes something else than the
+/// document: what a write that reported success and made garbage looks
+/// like. The file before it survives and nothing is left beside it.
 #[test]
-// The trick IS the symlink: a link to `/dev/null` is what makes the write
-// succeed and the read-back come up empty. Windows has neither piece, and
-// the behaviour under test -- keep the previous file when a save cannot be
-// read back -- is platform-independent, so it is covered here and taken on
-// trust there rather than faked with a second, weaker fixture.
-#[cfg(unix)]
-fn a_save_that_cannot_read_its_own_output_back_keeps_the_previous_file() {
+fn a_save_that_does_not_read_back_as_the_document_keeps_the_previous_file() {
+    use super::document_io::{Unsaved, replace_checked};
+    use std::io::Write;
     let directory = scratch("save-unreadable");
     let path = directory.join("sculpt.hani");
     std::fs::write(&path, b"the previous save, which must survive").unwrap();
+    let app = app_with_unsaved_work();
 
-    let mut app = app_with_unsaved_work();
-    app.autosave_file = Some(directory.join("autosave.hani"));
-    app.recent = crate::recent::Recent::load_from(Some(directory.join("recent")));
-    app.write_autosave();
-    assert!(app.has_autosave(), "the fixture needs a crash net to protect");
-
-    // Where `save_project` will put its temporary, pointed somewhere that
-    // accepts the write and gives nothing back.
-    let temporary = path.with_extension("hani.tmp");
-    std::os::unix::fs::symlink("/dev/null", &temporary).unwrap();
-
-    app.save_project(&path);
-
-    assert!(
-        app.status.contains("could not write"),
-        "a file that read back empty reported: {}",
-        app.status
+    let saved = replace_checked(
+        &path,
+        |out| out.write_all(b"not a sculpt at all, though every write reported success"),
+        |back| app.check_written(back),
     );
+
+    assert!(matches!(saved, Err(Unsaved::Written(_))), "garbage was let through: {saved:?}");
     assert_eq!(
         std::fs::read(&path).unwrap(),
         b"the previous save, which must survive",
         "an unverifiable save replaced the file it could not prove it had written"
     );
-    assert!(app.unsaved, "an unverifiable save cleared the unsaved marker");
-    assert!(app.project_path.is_none(), "an unverifiable save adopted the path anyway");
-    assert!(
-        app.has_autosave(),
-        "an unverifiable save deleted the crash net, which is the whole failure the \
-         verification exists to stop"
-    );
-    assert!(
-        std::fs::symlink_metadata(&temporary).is_err(),
-        "the temporary was left on disk after the verification refused it"
-    );
-    assert!(
-        std::path::Path::new("/dev/null").exists(),
-        "the cleanup followed the symlink instead of unlinking it"
-    );
+    assert!(no_part_in(&directory), "the part was left on disk after the check refused it");
+
+    // And the same door lets the real document through.
+    let state = app.project_state();
+    replace_checked(
+        &path,
+        |out| {
+            hani_core::project::write(out, &app.doc, &state)
+                .map_err(|e| super::refused_project::words(&e))
+        },
+        |back| app.check_written(back),
+    )
+    .expect("the document itself was refused");
+    assert!(app.verify_written(&path).is_ok());
 
     std::fs::remove_dir_all(&directory).ok();
 }
@@ -760,7 +871,7 @@ fn a_save_that_cannot_read_its_own_output_back_keeps_the_previous_file() {
 ///
 /// It is here for two reasons. It is the one arm that runs *after* the
 /// verification, so reaching it at all proves execution got past that gate
-/// rather than around it. And it is the arm where the temporary holds the
+/// rather than around it. And it is the arm where the part holds the
 /// user's only new copy, so leaving it behind, or clearing `unsaved`
 /// because the bytes did reach a disk somewhere, would both be wrong.
 ///
@@ -786,8 +897,8 @@ fn a_save_that_cannot_replace_the_target_keeps_the_crash_net() {
     assert!(app.project_path.is_none(), "a failed rename adopted the path anyway");
     assert!(app.has_autosave(), "a failed rename deleted the crash net");
     assert!(
-        !path.with_extension("hani.tmp").exists(),
-        "a failed rename left the temporary behind, where the user would find a file \
+        no_part_in(&directory),
+        "a failed rename left the part behind, where the user would find a file \
          holding work the application says is unsaved"
     );
 
@@ -886,4 +997,78 @@ fn resetting_discards_history_that_refers_to_the_old_model() {
 
     assert!(!app.history.can_undo(), "reset must clear history");
     assert!(!app.history.can_redo());
+}
+
+/// What syncing costs a replacement, for the rule of issue 477: the
+/// `sync_all` of the file before its rename and the sync of its folder
+/// after, each timed alone, for a settings-sized file, for the starting
+/// ball painted all over, and for that ball resampled to a third of the
+/// voxel. Printed, not asserted. The folder is `HANI_MEASURE_IN`, or the
+/// temporary directory, which on many machines is in memory and syncs for
+/// nothing: name a folder on the disk a user's files are kept on.
+///
+/// ```text
+/// HANI_MEASURE_IN=<folder> cargo test --release -p hani-app -- --ignored --nocapture what_syncing_costs
+/// ```
+#[test]
+#[ignore = "a measurement, not a test"]
+fn what_syncing_costs() {
+    use std::io::Write as _;
+    use std::time::Instant;
+    let folder = std::env::var_os("HANI_MEASURE_IN")
+        .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
+        .join(format!("hani-syncing-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+
+    let project = |app: &Hani| {
+        let mut bytes = Vec::new();
+        hani_core::project::write(&mut bytes, &app.doc, &app.project_state()).unwrap();
+        bytes
+    };
+    let mut app = app();
+    update(&mut app, Message::BrushKindChanged(BrushKind::Paint));
+    update(&mut app, Message::PaintTouchChosen(crate::message::PaintTouch::Fill));
+    update(&mut app, Message::Painting(crate::message::PaintingMessage::FillLike(255)));
+    press(&mut app, centre_of_viewport());
+    release(&mut app);
+    assert!(!app.doc.active_volume().paint().is_empty(), "the fill painted nothing");
+    let painted = project(&app);
+    update(&mut app, Message::Resample(VOXEL_SIZE_MM / 3.0));
+    let large = project(&app);
+
+    let median = |mut ms: Vec<f64>| {
+        ms.sort_by(f64::total_cmp);
+        ms[ms.len() / 2]
+    };
+    for (what, bytes) in
+        [("2 KB", vec![b'x'; 2048]), ("painted ball", painted), ("a third of the voxel", large)]
+    {
+        let (mut writes, mut files, mut folders) = (Vec::new(), Vec::new(), Vec::new());
+        let path = folder.join("kept");
+        for _ in 0..21 {
+            let part = folder.join(".part");
+            let began = Instant::now();
+            let mut file = std::fs::File::create(&part).unwrap();
+            file.write_all(&bytes).unwrap();
+            writes.push(began.elapsed().as_secs_f64() * 1000.0);
+            let began = Instant::now();
+            file.sync_all().unwrap();
+            files.push(began.elapsed().as_secs_f64() * 1000.0);
+            drop(file);
+            std::fs::rename(&part, &path).unwrap();
+            let began = Instant::now();
+            std::fs::File::open(&folder).unwrap().sync_all().unwrap();
+            folders.push(began.elapsed().as_secs_f64() * 1000.0);
+        }
+        let worst = files.iter().copied().fold(0.0, f64::max);
+        println!(
+            "{what}, {} bytes: write {:.2} ms, sync of the file {:.2} ms, sync of the folder \
+             {:.2} ms (medians of 21; the worst sync of the file {worst:.2} ms)",
+            bytes.len(),
+            median(writes),
+            median(files),
+            median(folders),
+        );
+    }
+    std::fs::remove_dir_all(&folder).ok();
 }

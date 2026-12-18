@@ -292,9 +292,7 @@ impl Hani {
                 image::ImageFormat::Png,
             )
             .map_err(std::io::Error::other)?;
-            let mut file = crate::files::create(&path.with_file_name(&picture))?;
-            file.write_all(&png)?;
-            file.flush()?;
+            crate::files::replace(&path.with_file_name(&picture), |file| file.write_all(&png))?;
             pictures.push(picture);
         }
         let textured: Vec<Textured<'_>> = bodies
@@ -310,10 +308,7 @@ impl Hani {
             .collect();
         let materials = format!("{stem}.mtl");
         write_obj(&textured, &materials, obj)?;
-        let mut file =
-            std::io::BufWriter::new(crate::files::create(&path.with_file_name(&materials))?);
-        write_mtl(&textured, &mut file)?;
-        file.flush()
+        crate::files::replace(&path.with_file_name(&materials), |file| write_mtl(&textured, file))
     }
 
     /// Write the bodies as one GLB, each with its picture inside the file.

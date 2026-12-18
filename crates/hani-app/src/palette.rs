@@ -263,12 +263,8 @@ impl Palette {
         let Some(path) = places.config_file(FILE) else {
             return Err("no config directory to write to".to_string());
         };
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|why| format!("could not create {}: {why}", parent.display()))?;
-        }
-        std::fs::write(&path, self.to_config())
-            .map_err(|why| format!("could not write {}: {why}", path.display()))
+        crate::files::write_replacing(&path, self.to_config().as_bytes())
+            .map_err(|why| format!("could not write {why}"))
     }
 
     /// What the 3MF writer needs.
@@ -619,5 +615,24 @@ slot3 = Green, #00B050, PLA
         // Never panics, never takes the window down mid-frame.
         let broken = Slot { name: text("x"), colour: "nonsense".into(), material: SlotText::pla() };
         assert_eq!(broken.swatch(), iced::Color::from_rgb(0.5, 0.5, 0.5));
+    }
+
+    /// A palette that cannot be written leaves the one kept whole, says it
+    /// could not, and leaves nothing beside it (issue 477).
+    #[test]
+    fn a_palette_that_cannot_be_written_leaves_the_kept_one_whole() {
+        let places = crate::paths::Places::under(&crate::paths::test_root().join("palette-fails"));
+        let mut palette = Palette::default();
+        palette.save(&places).expect("the first palette was not written");
+        let path = places.config_file(FILE).unwrap();
+        let kept = std::fs::read(&path).unwrap();
+
+        palette.slots[0].name = text("Changed");
+        let blocked = crate::files::InTheWay::of(&path);
+        let refused = palette.save(&places).expect_err("a blocked write was let through");
+        assert!(refused.starts_with("could not write"), "{refused}");
+        assert_eq!(std::fs::read(&path).unwrap(), kept, "a failed write changed the palette kept");
+        drop(blocked);
+        assert_eq!(crate::files::parts_in(path.parent().unwrap()), Vec::<String>::new());
     }
 }

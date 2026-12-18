@@ -439,8 +439,8 @@ impl Hani {
             return;
         };
         let written = card.png().and_then(|png| {
-            let mut out = crate::files::create(path).map_err(|error| error.to_string())?;
-            out.write_all(&png).and_then(|()| out.flush()).map_err(|error| error.to_string())
+            crate::files::replace(path, |out| out.write_all(&png))
+                .map_err(|error| error.to_string())
         });
         self.status = match written {
             Ok(()) => format!("saved the picture to {}", crate::files::shown_path(path)),

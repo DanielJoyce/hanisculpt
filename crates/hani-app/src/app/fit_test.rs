@@ -55,12 +55,9 @@ impl Hani {
         if let Some((mesh, _)) = &peg {
             parts.push(("Fit test peg", mesh));
         }
-        let write = || -> std::io::Result<()> {
-            // A file on the desktop, a download in a browser.
-            let mut file = std::io::BufWriter::new(crate::files::create(path)?);
-            hani_core::export::stl::write_all(&parts, &mut file)?;
-            std::io::Write::flush(&mut file)
-        };
+        // A file on the desktop, by the one writer; a download in a browser.
+        let write =
+            || crate::files::replace(path, |file| hani_core::export::stl::write_all(&parts, file));
         self.status = match write() {
             Ok(()) => format!(
                 "fit test written to {}: {} {} from {:.2} to {:.2} mm, tightest at the end with \
