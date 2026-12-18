@@ -171,9 +171,6 @@ fn main() -> iced::Result {
     // report's hook below chains to it. See `web.rs`.
     web::console_panics();
     crash::install();
-    // Settings, brushes and an autosave kept under the old name come along
-    // before anything reads them. See `paths.rs`.
-    paths::adopt_legacy_folders();
     // The worker threads, sized before anything asks the pool for work. See
     // `app/cores.rs`.
     app::cores::start_pool();

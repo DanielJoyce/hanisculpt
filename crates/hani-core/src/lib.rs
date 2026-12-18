@@ -102,7 +102,8 @@ pub use orientation::{AxisRotation, Facing, from_print_space, resting_up, to_pri
 pub use pattern::{MAX_SCALE_MM, MIN_SCALE_VOXELS, Pattern, PatternKind};
 pub use primitive::PrimitiveKind;
 pub use project::{
-    MAX_NAME_BYTES, MAX_VOLUME_BYTES, Outline, ProjectError, ProjectState, View, name_that_fits,
+    MAX_NAME_BYTES, MAX_VOLUME_BYTES, Outline, ProjectError, ProjectState, Section, View,
+    name_that_fits,
 };
 pub use pyramid::FormPyramid;
 pub use raycast::{Hit, SolidSpans, Span, first_solid_spans, raycast, raycast_with};
@@ -111,7 +112,6 @@ pub use similarity::{Bake, Similarity};
 pub use split::{MaskedSplitOutcome, Part, SIGNIFICANT_MM3, SLOW_SPLIT, SplitOutcome, SplitPlan};
 pub use stroke::{MAX_STAMPS_PER_EVENT, Stroke};
 pub use sweep::{Cutter, Frame, Projection, Side, Sweep};
-pub use symmetry_frames::Radial;
 pub use transform::warps_made_on_this_thread;
 pub use undo::{
     Change, DEFAULT_HISTORY_BUDGET, DEFAULT_RECLAIM_BUDGET, Entry, History, HistoryStats,

@@ -71,7 +71,7 @@ impl Hani {
         let state = self.project_state();
         let mut bytes = Vec::new();
         hani_core::project::write(&mut bytes, &self.doc, &state)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| super::refused_project::words(&error))?;
         self.check_written(&mut bytes.as_slice())?;
         Ok(bytes)
     }

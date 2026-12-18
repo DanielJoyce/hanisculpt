@@ -535,10 +535,13 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
 - **Ctrl+Z** undoes a whole stroke or action at a time, and **Ctrl+Shift+Z**
   redoes it.
 - A sculpt is saved as one `.hani` file holding everything: the bodies, the
-  mask, the paint and its layers, and the reference pictures. Older `.brokkr`
-  files open too.
+  mask, the paint and its layers, and the reference pictures. A file made
+  by an older build does not open, and nor does a file damaged in any part:
+  none of it opens, and the status line says why.
 - Your work is saved aside now and then while you sculpt, so a crash costs
-  little.
+  little: **File > Recover** brings it back. A copy saved aside that this
+  build cannot read is renamed `autosave-unreadable-1.hani` (the next free
+  number) in its folder, where nothing writes over it.
 - A save is written beside the file and put in its place only when it is
   whole, so a save that fails, or a crash in the middle of one, leaves the
   file you had as it was. So a save or an export needs a folder it can

@@ -1315,12 +1315,12 @@ fn a_button_pressed_in_preferences_lights_its_row_and_does_nothing() {
     assert!(app.symmetry_settings().axis(MirrorAxis::X), "a button stopped working after");
 }
 
-/// A view out of a file is a third way for a mirror to come on, and a
-/// restored one carves twins into empty space exactly as an enabled one
-/// does -- the file may have been written by a build without the refusal,
-/// or with a different body active.
+/// A file is a third way for a mirror to come on, and a restored one
+/// carves twins into empty space exactly as an enabled one does: the planes
+/// a file keeps with a body it does not straddle go off when its view is
+/// put back.
 #[test]
-fn a_mirror_restored_from_a_view_the_body_does_not_straddle_is_turned_off() {
+fn a_mirror_restored_from_a_file_the_body_does_not_straddle_is_turned_off() {
     let mut app = app();
     let mut off_centre = Volume::new(app.doc.voxel_size());
     off_centre.seed_sphere(Vec3::new(80.0, 0.0, 0.0), 10.0);
@@ -1329,8 +1329,12 @@ fn a_mirror_restored_from_a_view_the_body_does_not_straddle_is_turned_off() {
     app.publish_visibility();
     app.remesh_dirty();
 
-    let mut view = app.current_view();
-    view.mirror = [true, true, true];
+    let body = app.doc.active();
+    let all = MirrorAxis::ALL
+        .into_iter()
+        .fold(app.doc.symmetry(body), |set, axis| set.with_axis(axis, true));
+    drop(app.doc.set_symmetry_settings(body, all));
+    let view = app.current_view();
     app.apply_view(&view);
 
     assert!(

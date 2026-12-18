@@ -82,6 +82,32 @@ impl BrickCoord {
     pub fn max_voxel(self) -> IVec3 {
         self.origin() + IVec3::splat(BRICK_DIM as i32 - 1)
     }
+
+    /// How far from the origin a brick coordinate may sit, on any axis.
+    ///
+    /// Derived rather than chosen: [`Self::origin`] multiplies the coordinate
+    /// by [`BRICK_DIM`] and [`Self::max_voxel`] adds the last voxel, so this
+    /// is the largest coordinate whose own voxel range still fits in an `i32`.
+    /// Beyond it the multiply overflows, which is a panic in a debug build and
+    /// a wrapped coordinate in a release one: a brick that silently lands
+    /// somewhere else in the model.
+    ///
+    /// Nothing this build makes comes close: it is 67 million bricks, which at
+    /// the shipped 0.25 mm voxel is over five hundred kilometres. A corrupt
+    /// file is what reaches it, so every reader of brick coordinates from a
+    /// file asks [`Self::within_reach`]: the field's, the mask's and the
+    /// paint's.
+    pub const REACH: i32 = (i32::MAX - (BRICK_DIM as i32 - 1)) / BRICK_DIM as i32;
+
+    /// Whether the brick is no further than [`Self::REACH`] on every axis.
+    ///
+    /// Compared against both ends rather than through `abs`, because
+    /// `i32::MIN.abs()` overflows: the check would then panic on exactly the
+    /// value it exists to refuse.
+    pub fn within_reach(self) -> bool {
+        let limit = IVec3::splat(Self::REACH);
+        !(self.0.cmpgt(limit).any() || self.0.cmplt(-limit).any())
+    }
 }
 
 /// Index of a voxel within a brick's dense array.

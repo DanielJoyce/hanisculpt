@@ -455,15 +455,7 @@ mod tests {
             return;
         };
         let name = path.file_name().and_then(std::ffi::OsStr::to_str).unwrap_or_default();
-        assert!(
-            name == "printer.conf" || name == "printer",
-            "the printer config resolved to {name:?}, which is neither name"
-        );
-        // When neither file exists, the name offered is the modern one -- that
-        // is the string a "no printer set" message tells someone to create.
-        if !path.exists() {
-            assert_eq!(name, "printer.conf", "an absent config offered the legacy name");
-        }
+        assert_eq!(name, "printer.conf", "the printer config resolved to {name:?}");
     }
     /// Against the real machine, when there is one. Skips loudly otherwise, the
     /// way the uinput device tests do, because a test that needs hardware must
@@ -518,29 +510,10 @@ mod tests {
     }
 }
 
-/// Where the printer's address is kept.
-///
-/// **`printer.conf` first, then the extensionless `printer`.** The original
-/// name was `printer`, and it is the odd one out: `spacemouse.conf`,
-/// `welcome.conf`, `update.conf` and now `filaments.conf` all carry the
-/// extension, so a user writing this file by hand writes `printer.conf` by
-/// analogy and the application never looks at it. Found on the author's own
-/// machine, where a correct `printer.conf` had sat unread since 2026-08-19 and
-/// every "check the printer" said "no printer set".
-///
-/// The old name is still read so nobody who followed the old error message
-/// loses their setting; the new name is what a missing-file message names,
-/// because that is the one to write today.
+/// Where the printer's address is kept: `printer.conf`, named like every
+/// other configuration file of the application.
 pub(crate) fn config_path() -> Option<std::path::PathBuf> {
-    let preferred = crate::paths::config_file("printer.conf")?;
-    if preferred.exists() {
-        return Some(preferred);
-    }
-    let legacy = crate::paths::config_file("printer")?;
-    if legacy.exists() {
-        return Some(legacy);
-    }
-    Some(preferred)
+    crate::paths::config_file("printer.conf")
 }
 
 /// Where the printer's address is kept, and what is in it.
