@@ -268,16 +268,15 @@ pub fn flatten_segment(
     let after =
         if index + 2 < count || closed { knots[(index + 2) % count].at } else { 2.0 * b.at - a.at };
     let curve = Centripetal::new(before, a.at, b.at, after);
-    // Halved until the chord is within the tolerance of the curve at its
-    // quarters and its middle; at most 2^12 pieces a segment.
+    // Halved until the piece's Bezier points show that no point of it is
+    // further from its chord than the tolerance; at most 2^12 pieces a
+    // segment. (Samples of the piece are not enough: three of them, at its
+    // quarters and its middle, read a cubic up to 9% nearer its chord than
+    // it is, issue 481.)
     let mut pending = vec![(1.0f32, b.at, 0u32)];
     let mut from = (0.0f32, a.at);
     while let Some((t, at, depth)) = pending.pop() {
-        let off = |s: f32| {
-            let along = curve.at(from.0 + (t - from.0) * s);
-            distance_to_segment(along, from.1, at)
-        };
-        if depth < 12 && (depth == 0 || off(0.25).max(off(0.5)).max(off(0.75)) > tolerance) {
+        if depth < 12 && (depth == 0 || strays(curve.between(from.0, t)) > tolerance) {
             let middle = (from.0 + t) * 0.5;
             pending.push((t, at, depth + 1));
             pending.push((middle, curve.at(middle), depth + 1));
@@ -288,44 +287,78 @@ pub fn flatten_segment(
     }
 }
 
-/// One span of a centripetal Catmull-Rom curve, from `p1` at 0 to `p2` at 1,
-/// by the Barry and Goldman pyramid.
+/// One span of a centripetal Catmull-Rom curve, from `p1` at 0 to `p2` at 1.
+///
+/// The Barry and Goldman pyramid makes a cubic, which is held by its Bezier
+/// points: its ends, and a third of the pyramid's tangent at each end in
+/// from it.
 struct Centripetal {
-    points: [Vec2; 4],
-    /// The knot parameters, the square roots of the distances between them.
-    times: [f32; 4],
+    bezier: [Vec2; 4],
 }
 
 impl Centripetal {
     fn new(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2) -> Self {
-        // Never zero apart, so that no weight below divides by nothing: two
-        // neighbours on one place make that end straight, which is right.
+        // The knot parameters step by the square roots of the distances
+        // between the points. Never zero apart, so that no weight below
+        // divides by nothing: two neighbours on one place make that end
+        // straight, which is right.
         let step = |a: Vec2, b: Vec2| a.distance(b).sqrt().max(1e-4);
-        let t1 = step(p0, p1);
-        let t2 = t1 + step(p1, p2);
-        let t3 = t2 + step(p2, p3);
-        Centripetal { points: [p0, p1, p2, p3], times: [0.0, t1, t2, t3] }
+        let (d0, d1, d2) = (step(p0, p1), step(p1, p2), step(p2, p3));
+        // The pyramid's tangents at `p1` and `p2`, a unit of knot parameter
+        // at a time; the span is `d1` of them.
+        let m1 = (p1 - p0) / d0 - (p2 - p0) / (d0 + d1) + (p2 - p1) / d1;
+        let m2 = (p2 - p1) / d1 - (p3 - p1) / (d1 + d2) + (p3 - p2) / d2;
+        Centripetal { bezier: [p1, p1 + m1 * (d1 / 3.0), p2 - m2 * (d1 / 3.0), p2] }
     }
 
-    /// The point at `s` from 0 at `p1` to 1 at `p2`.
+    /// The point at `s` from 0 at `p1` to 1 at `p2`; the ends are the knots
+    /// themselves, to the bit.
     fn at(&self, s: f32) -> Vec2 {
-        let [p0, p1, p2, p3] = self.points;
-        let [t0, t1, t2, t3] = self.times;
+        let [b0, b1, b2, b3] = self.bezier;
         if s <= 0.0 {
-            return p1;
+            return b0;
         }
         if s >= 1.0 {
-            return p2;
+            return b3;
         }
-        let t = t1 + (t2 - t1) * s;
-        let mix = |a: Vec2, b: Vec2, ta: f32, tb: f32| a + (b - a) * ((t - ta) / (tb - ta));
-        let a1 = mix(p0, p1, t0, t1);
-        let a2 = mix(p1, p2, t1, t2);
-        let a3 = mix(p2, p3, t2, t3);
-        let b1 = mix(a1, a2, t0, t2);
-        let b2 = mix(a2, a3, t1, t3);
-        mix(b1, b2, t1, t2)
+        let u = 1.0 - s;
+        b0 * (u * u * u) + b1 * (3.0 * u * u * s) + b2 * (3.0 * u * s * s) + b3 * (s * s * s)
     }
+
+    /// How fast the point moves at `s`, per unit of `s`.
+    fn velocity(&self, s: f32) -> Vec2 {
+        let [b0, b1, b2, b3] = self.bezier;
+        let u = 1.0 - s;
+        ((b1 - b0) * (u * u) + (b2 - b1) * (2.0 * u * s) + (b3 - b2) * (s * s)) * 3.0
+    }
+
+    /// The Bezier points of the piece from `from` to `to`.
+    fn between(&self, from: f32, to: f32) -> [Vec2; 4] {
+        let third = (to - from) / 3.0;
+        let (start, end) = (self.at(from), self.at(to));
+        [start, start + self.velocity(from) * third, end - self.velocity(to) * third, end]
+    }
+}
+
+/// How far the cubic with Bezier points `q` can be from the chord between
+/// its ends: never less than the furthest it is.
+///
+/// When both inner points lie across the chord's own length, so does the
+/// whole curve, and its distance across is `3s(1-s)((1-s)d1 + s d2)` of the
+/// inner points' distances `d1` and `d2`, never more than three quarters of
+/// the larger. Otherwise the curve lies in the hull of its four points, and
+/// no point of the hull is further from the chord than its furthest corner.
+fn strays(q: [Vec2; 4]) -> f32 {
+    let chord = q[3] - q[0];
+    let length_squared = chord.length_squared();
+    if length_squared > f32::EPSILON {
+        let along = |p: Vec2| (p - q[0]).dot(chord) / length_squared;
+        if (0.0..=1.0).contains(&along(q[1])) && (0.0..=1.0).contains(&along(q[2])) {
+            let across = |p: Vec2| (p - q[0]).perp_dot(chord).abs() / length_squared.sqrt();
+            return 0.75 * across(q[1]).max(across(q[2]));
+        }
+    }
+    distance_to_segment(q[1], q[0], q[3]).max(distance_to_segment(q[2], q[0], q[3]))
 }
 
 /// The area a closed outline encloses by the even-odd rule, by rows `step`
@@ -418,6 +451,31 @@ mod tests {
             }
         }
 
+        /// The flatness the subdivision asks never reads a cubic nearer its
+        /// chord than it is (checked at two thousand points of it), however
+        /// its four points lie: bowed, S-shaped, looped or running back past
+        /// an end.
+        #[test]
+        fn a_cubic_never_strays_further_than_its_flatness_says(
+            q in proptest::array::uniform4((-400.0f32..400.0, -400.0f32..400.0)
+                .prop_map(|(x, y)| Vec2::new(x, y)))
+        ) {
+            let bound = strays(q);
+            let u = |s: f32| 1.0 - s;
+            let worst = (0..=2000)
+                .map(|step| {
+                    let s = step as f32 / 2000.0;
+                    let at = q[0] * u(s).powi(3) + q[1] * (3.0 * u(s) * u(s) * s)
+                        + q[2] * (3.0 * u(s) * s * s) + q[3] * s.powi(3);
+                    distance_to_segment(at, q[0], q[3])
+                })
+                .fold(0.0f32, f32::max);
+            // A thousandth of a pixel for the rounding of points some
+            // hundreds of pixels from the origin.
+            prop_assert!(worst <= bound + 1e-3,
+                "{:?} strays {} from its chord, and its flatness says {}", q, worst, bound);
+        }
+
         /// A convex polygon's even-odd area is its shoelace area, to the
         /// row height times its width.
         #[test]
@@ -460,6 +518,33 @@ mod tests {
         }
     }
 
+    /// Issue 481: a span that hooks round at its start, between two smooth
+    /// knots whose neighbours are corners far off, and then bows gently.
+    /// Halved until three samples of each piece were within a quarter
+    /// pixel of its chord, one piece was 0.27 px off between its samples.
+    #[test]
+    fn a_span_that_hooks_at_its_start_is_flattened_within_the_tolerance() {
+        let knots = [
+            Knot::smooth(Vec2::new(-52.604248, -109.45899)),
+            Knot::corner(Vec2::new(80.09185, -361.35394)),
+            Knot::corner(Vec2::new(-249.90187, -215.9663)),
+            Knot::smooth(Vec2::new(81.126205, 59.869614)),
+        ];
+        let mut piece = vec![knots[3].at];
+        flatten_segment(&knots, true, 3, 0.25, &mut piece);
+        let curve = Centripetal::new(knots[2].at, knots[3].at, knots[0].at, knots[1].at);
+        let worst = (0..=4000)
+            .map(|step| {
+                let p = curve.at(step as f32 / 4000.0);
+                piece
+                    .windows(2)
+                    .map(|pair| distance_to_segment(p, pair[0], pair[1]))
+                    .fold(f32::INFINITY, f32::min)
+            })
+            .fold(0.0f32, f32::max);
+        assert!(worst <= 0.25, "the span is {worst} px off its flattening");
+    }
+
     /// A figure of eight: the shoelace sum takes one loop from the other,
     /// the even-odd area counts both.
     #[test]
@@ -493,5 +578,95 @@ mod tests {
         let p = Vec2::new(3.0, 4.0);
         assert_eq!(distance_to_segment(p, Vec2::ZERO, Vec2::ZERO), 5.0);
         assert_eq!(segment_distance_squared(p, Vec2::ZERO, Vec2::ZERO), 25.0);
+    }
+
+    // PROBE-481: not to be committed.
+    fn probe_old(knots: &[Knot], closed: bool, tolerance: f32) -> Vec<Vec2> {
+        let mut out = vec![knots[0].at];
+        let count = knots.len();
+        for index in 0..segments(count, closed) {
+            let (a, b) = (knots[index], knots[(index + 1) % count]);
+            if !a.smooth || !b.smooth || a.at == b.at {
+                out.push(b.at);
+                continue;
+            }
+            let before = if index > 0 || closed {
+                knots[(index + count - 1) % count].at
+            } else {
+                2.0 * a.at - b.at
+            };
+            let after = if index + 2 < count || closed {
+                knots[(index + 2) % count].at
+            } else {
+                2.0 * b.at - a.at
+            };
+            let curve = Centripetal::new(before, a.at, b.at, after);
+            let mut pending = vec![(1.0f32, b.at, 0u32)];
+            let mut from = (0.0f32, a.at);
+            while let Some((t, at, depth)) = pending.pop() {
+                let off = |s: f32| {
+                    distance_to_segment(curve.at(from.0 + (t - from.0) * s), from.1, at)
+                };
+                if depth < 12 && (depth == 0 || off(0.25).max(off(0.5)).max(off(0.75)) > tolerance)
+                {
+                    let middle = (from.0 + t) * 0.5;
+                    pending.push((t, at, depth + 1));
+                    pending.push((middle, curve.at(middle), depth + 1));
+                    continue;
+                }
+                out.push(at);
+                from = (t, at);
+            }
+        }
+        out
+    }
+
+    #[test]
+    #[ignore]
+    fn probe_481_cost() {
+        let ring = |n: usize, r: f32| -> Vec<Knot> {
+            (0..n)
+                .map(|k| {
+                    let a = std::f32::consts::TAU * k as f32 / n as f32;
+                    Knot::smooth(Vec2::new(a.cos(), a.sin()) * r)
+                })
+                .collect()
+        };
+        let blob = |n: usize| -> Vec<Knot> {
+            (0..n)
+                .map(|k| {
+                    let a = std::f32::consts::TAU * k as f32 / n as f32;
+                    let r = 200.0 + 60.0 * (3.0 * a).sin() + 30.0 * (5.0 * a).cos();
+                    Knot::smooth(Vec2::new(a.cos(), a.sin()) * r + Vec2::new(500.0, 400.0))
+                })
+                .collect()
+        };
+        let s_curve: Vec<Knot> = [(0.0, 0.0), (120.0, 80.0), (240.0, 0.0), (360.0, -80.0), (480.0, 0.0)]
+            .iter()
+            .map(|&(x, y)| Knot::smooth(Vec2::new(x, y)))
+            .collect();
+        let cases: Vec<(&str, Vec<Knot>, bool)> = vec![
+            ("ring of 8, radius 100", ring(8, 100.0), true),
+            ("ring of 8, radius 300", ring(8, 300.0), true),
+            ("open S of 5 knots, 480 px", s_curve, false),
+            ("lasso of 24 knots, about 400 px across", blob(24), true),
+            ("lasso of 64 knots, about 400 px across", blob(64), true),
+        ];
+        for (name, knots, closed) in &cases {
+            let old = probe_old(knots, *closed, 0.25).len();
+            let new = flattened(knots, *closed, 0.25).len();
+            let runs = 2000;
+            let t = std::time::Instant::now();
+            for _ in 0..runs {
+                std::hint::black_box(probe_old(std::hint::black_box(knots), *closed, 0.25));
+            }
+            let old_us = t.elapsed().as_secs_f64() * 1e6 / runs as f64;
+            let t = std::time::Instant::now();
+            for _ in 0..runs {
+                std::hint::black_box(flattened(std::hint::black_box(knots), *closed, 0.25));
+            }
+            let new_us = t.elapsed().as_secs_f64() * 1e6 / runs as f64;
+            println!("PROBE {name}: points {old} -> {new}; {old_us:.1} us -> {new_us:.1} us");
+        }
     }
 }
