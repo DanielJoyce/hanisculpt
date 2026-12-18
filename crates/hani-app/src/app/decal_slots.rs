@@ -225,8 +225,7 @@ fn keep_in(
                     _ => Ok(()),
                 };
             }
-            std::fs::create_dir_all(directory).map_err(|why| why.to_string())?;
-            std::fs::write(path, written(held)).map_err(|why| why.to_string())
+            crate::files::write_replacing(&path, written(held).as_bytes())
         }
         KeptAt::BuiltIn(_) => {
             let Some(path) = file else { return Ok(()) };
@@ -239,10 +238,7 @@ fn keep_in(
                     out.push_str(&format!("{}.{line}\n", which.label()));
                 }
             }
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
-            }
-            std::fs::write(path, out).map_err(|why| why.to_string())
+            crate::files::write_replacing(path, out.as_bytes())
         }
     }
 }
@@ -540,6 +536,50 @@ mod tests {
                 Held::new(each.name.clone(), each.picture.clone(), each.kept.clone(), lines);
             assert_eq!(again.paints, wanted.paints, "{}", each.name);
         }
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// Slots that cannot be written, a picture's own or the built-in ones',
+    /// leave the file kept whole, say so, and leave nothing beside it
+    /// (issue 477).
+    #[test]
+    fn slots_that_cannot_be_written_leave_the_kept_file_whole() {
+        let directory = scratch("decal-slots-fail");
+        let picture = Arc::new(Picture::from_fn(8, 8, |u, _| {
+            if u < 0.5 { [200, 30, 35, 255] } else { [245, 245, 240, 255] }
+        }));
+        let mut own = Held::new("Test".to_string(), picture, KeptAt::Own("Test".into()), "");
+        own.paints[0] = SlotPaint { colour: [212, 175, 55], metal: Metal::Flakes };
+        let file = directory.join(BUILT_IN_FILE);
+        let mut built_in: Vec<Held> = BuiltInPicture::ALL
+            .into_iter()
+            .map(|which| {
+                Held::new(
+                    which.label().into(),
+                    Arc::new(which.picture()),
+                    KeptAt::BuiltIn(which),
+                    "",
+                )
+            })
+            .collect();
+        keep_in(&own, &[], Some(&directory), None).expect("kept");
+        keep_in(&built_in[0], &built_in, None, Some(&file)).expect("kept");
+        let own_path = own_file(&directory, "Test");
+        let kept = [std::fs::read(&own_path).unwrap(), std::fs::read(&file).unwrap()];
+
+        own.paints[0] = SlotPaint { colour: [1, 2, 3], metal: Metal::Chrome };
+        built_in[0].paints[0] = SlotPaint { colour: [1, 2, 3], metal: Metal::Chrome };
+        // A part is named for the thread and not the file, so the two, in
+        // one folder, are blocked by one.
+        let blocked = crate::files::InTheWay::of(&file);
+        assert!(
+            keep_in(&own, &[], Some(&directory), None).is_err(),
+            "a blocked write was let through"
+        );
+        assert!(keep_in(&built_in[0], &built_in, None, Some(&file)).is_err());
+        assert_eq!([std::fs::read(&own_path).unwrap(), std::fs::read(&file).unwrap()], kept);
+        drop(blocked);
+        assert_eq!(crate::files::parts_in(&directory), Vec::<String>::new());
         let _ = std::fs::remove_dir_all(&directory);
     }
 }

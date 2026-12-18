@@ -220,7 +220,8 @@ fn append_to(path: &Path, entry: &Entry<'_>, at: u64) -> std::io::Result<()> {
     }
     let mut text = std::fs::read_to_string(path).unwrap_or_default();
     text.push_str(&compose(entry, at));
-    std::fs::write(path, trim_to(&text, MAX_BYTES))
+    let trimmed = trim_to(&text, MAX_BYTES);
+    crate::files::replace(path, |out| std::io::Write::write_all(out, trimmed.as_bytes()))
 }
 
 /// Write down one update outcome at a stated path, dropping any failure.

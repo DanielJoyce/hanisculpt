@@ -3225,6 +3225,46 @@ s and 1667 s with them; `paint::` alone 67.69 s without, 68.61 s with.
 Their cost is under what this machine resolves at this load, nowhere near
 seconds, and they are kept as they are.
 
+### What syncing a replacement costs (2026-12-17, issue 477)
+
+Every file the application replaces is now written by one writer
+(`files::Replacement`), which syncs the file before it renames it over
+the old one and syncs its folder after. The project save and the library's
+items did neither before; the shared writer of the racks and the brushes
+synced the file. Measured before the rule was fixed, by
+`what_syncing_costs` (`app/saving_tests.rs`, release, 21 of each, the
+median), on a 12-thread i7-10850H laptop with an NVMe disk under btrfs,
+load 13.50, 9.61, 7.75 at the start (6.10 at the end):
+
+| File | Bytes | Write | Sync of the file | Sync of the folder | Worst sync of the file |
+|---|---|---|---|---|---|
+| A settings file | 2,048 | 0.03 ms | 0.76 ms | 0.74 ms | 7.89 ms |
+| The starting ball, painted all over | 42,547,878 | 4.88 ms | 17.29 ms | 0.73 ms | 22.73 ms |
+| That ball at a third of the voxel | 350,766,020 | 42.94 ms | 125.68 ms | 0.75 ms | 334.90 ms |
+
+The reviewer of pull request 525 ran the same instrument on the same
+machine and disk the same day, release, load 5.6 at the start and 4.5 at
+the end, and noted the sync of the file (the write was not noted):
+
+| File | Bytes | Sync of the file | Sync of the folder | Worst sync of the file |
+|---|---|---|---|---|
+| A settings file | 2,048 | 3.20 ms | 2.4 to 4.1 ms | not noted |
+| The starting ball, painted all over | 42,547,878 | 31.77 ms | 2.4 to 4.1 ms | not noted |
+| That ball at a third of the voxel | 350,766,020 | 325.28 ms | 2.4 to 4.1 ms | 348.09 ms |
+
+So the median moves with the state of the disk, by two and a half times
+for the large file between the two runs, and a person can meet either.
+The folder's sync is a few milliseconds at most whatever the file. The
+file's is about the time the disk takes to take the bytes: a save of the
+painted ball pays 17 to 32 ms on the thread that draws for it, about
+what a change may cost; a save of the large one pays from 126 to 325 ms,
+up to a third of a second, which it did not before. The rule keeps both
+syncs: a file that is renamed into place
+before its bytes are on the disk can be found empty after a power cut,
+with the old one gone. Moving the save's sync off the thread that draws,
+as the autosave's is (it runs on the writer's own thread), is issue
+518.
+
 ### Marks that reach the crease stencil (2026-12-17, issue 508)
 
 Not a change made for speed: one that remeshes more, and says by how

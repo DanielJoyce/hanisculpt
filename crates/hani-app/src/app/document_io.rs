@@ -349,7 +349,8 @@ impl Hani {
     /// beside it, where no autosave will write, and say where it went.
     ///
     /// Named by the first free number rather than by a timestamp, so a test can
-    /// assert the name it lands on.
+    /// assert the name it lands on. Moved by [`crate::files::set_aside`],
+    /// which never puts it over a net kept before.
     fn set_autosave_aside(&self) -> Option<std::path::PathBuf> {
         let path = self.autosave_file.clone()?;
         // A bounded search: a directory already holding this many refused crash
@@ -357,14 +358,12 @@ impl Hani {
         // worse than giving up.
         for attempt in 1..100 {
             let aside = path.with_file_name(format!("autosave-unreadable-{attempt}.hani"));
-            if aside.exists() {
-                continue;
-            }
-            return match std::fs::rename(&path, &aside) {
+            return match crate::files::set_aside(&path, &aside) {
                 Ok(()) => {
                     log::warn!("kept an unreadable autosave as {}", aside.display());
                     Some(aside)
                 }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(error) => {
                     log::error!("could not move {} aside: {error}", path.display());
                     None
@@ -551,66 +550,37 @@ impl Hani {
         self.refresh_overlay();
     }
 
-    /// Save the document, through a temporary file and a rename.
+    /// Save the document, by the one writer (`files/replacing.rs`): written
+    /// beside the file, read back, synced, and renamed over it, so that a
+    /// failed save leaves the previous file exactly as it was.
     ///
-    /// **Two things here used to be wrong, and both got worse with every body
-    /// added.**
-    ///
-    /// It opened the user's real file with `File::create`, which truncates it
-    /// to zero before a byte of the new document is written. The crash net
-    /// already had a temp-and-rename and the document did not, so the *net* was
-    /// better protected than the thing it protects -- and at the measured
-    /// 1.55 GB/s a three gigabyte document is about two seconds of the user's
-    /// file existing as a truncated stub. A failed save now leaves the previous
-    /// file exactly as it was.
-    ///
-    /// And it cleared `unsaved` and deleted the crash net **on the writer's
-    /// word**. So the file is read back before either happens: its header and
-    /// node table only, a few hundred bytes and no geometry, compared against
-    /// the document that was meant to go into it. On a mismatch the temporary
-    /// is thrown away, the previous file is untouched, `unsaved` stays set, the
-    /// autosave survives, and the status says "could not" -- which is what
-    /// `panel.rs` colours red.
+    /// `unsaved` is cleared and the crash net deleted only once the file
+    /// has been read back and found to be this document
+    /// ([`Self::check_written`]), not on the writer's word. On a mismatch
+    /// the part is thrown away, the previous file is untouched, `unsaved`
+    /// stays set, the autosave survives, and the status says "could not",
+    /// which is what `panel.rs` colours red.
     pub(super) fn save_project(&mut self, path: &std::path::Path) {
         let state = self.project_state();
-
-        // Beside the target rather than in a temp directory, so the rename is
-        // within one filesystem and therefore atomic.
-        let temporary = path.with_extension("hani.tmp");
-        let file = match std::fs::File::create(&temporary) {
-            Ok(file) => file,
-            Err(error) => {
-                self.status =
-                    format!("could not write {}: {error}", crate::files::shown_path(path));
+        let saved = replace_checked(
+            path,
+            |out| {
+                hani_core::project::write(out, &self.doc, &state)
+                    .map_err(|e| super::refused_project::words(&e))
+            },
+            |back| self.check_written(back),
+        );
+        let shown = crate::files::shown_path(path);
+        match saved {
+            Ok(()) => {}
+            Err(Unsaved::Written(why)) => {
+                self.status = format!("could not write {shown}: {why}");
                 return;
             }
-        };
-        let mut writer = std::io::BufWriter::new(file);
-        if let Err(error) = hani_core::project::write(&mut writer, &self.doc, &state) {
-            self.status = format!(
-                "could not write {}: {}",
-                crate::files::shown_path(path),
-                super::refused_project::words(&error)
-            );
-            std::fs::remove_file(&temporary).ok();
-            return;
-        }
-        // `project::write` ends with its own flush and reports a failure there
-        // as an error, so nothing is left in the buffer by the time this
-        // returns. The drop is to CLOSE the file before it is reopened for the
-        // check below.
-        drop(writer);
-
-        if let Err(problem) = self.verify_written(&temporary) {
-            self.status = format!("could not write {}: {problem}", crate::files::shown_path(path));
-            std::fs::remove_file(&temporary).ok();
-            return;
-        }
-
-        if let Err(error) = std::fs::rename(&temporary, path) {
-            self.status = format!("could not replace {}: {error}", crate::files::shown_path(path));
-            std::fs::remove_file(&temporary).ok();
-            return;
+            Err(Unsaved::Replaced(why)) => {
+                self.status = format!("could not replace {shown}: {why}");
+                return;
+            }
         }
 
         self.project_path = Some(path.to_path_buf());
@@ -622,35 +592,24 @@ impl Hani {
         // nothing left to protect and a stale one would only offer to restore
         // something older than what is on disk.
         self.clear_autosave();
-        self.status = format!("saved {}", crate::files::shown_path(path));
+        self.status = format!("saved {shown}");
     }
 
-    /// Read back what was just written, far enough to know it is this document.
-    ///
-    /// The header and the node table, which is a few hundred bytes whatever the
-    /// sculpt weighs -- the geometry is deliberately not re-read, because doing
-    /// that on the draw thread would double the cost of every save.
-    ///
-    /// What it catches is the class the old code could not: a write that
-    /// reported success and produced a file this build will not open, or opens
-    /// as a different document. That is not hypothetical -- the format grew a
-    /// node table this release, and the first thing to exercise it in the wild
-    /// is the autosave, unwatched, every two minutes.
-    ///
-    /// The check itself is pinned by
-    /// `the_save_verification_notices_a_file_that_is_not_this_document`, and
-    /// the *gate* in `save_project` that calls it -- a separate thing, and the
-    /// one that can be refactored away without a test noticing -- by
-    /// `a_save_that_cannot_read_its_own_output_back_keeps_the_previous_file`.
-    /// If you change the shape of the failure here, that second test is the one
-    /// to look at: it drives this through a temporary that reads back empty.
+    /// Read a file back far enough to know it is this document: the check a
+    /// save makes of what it wrote, for a test to make of a file.
+    #[cfg(test)]
     pub(super) fn verify_written(&self, path: &std::path::Path) -> Result<(), String> {
         let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
         self.check_written(&mut std::io::BufReader::new(file))
     }
 
-    /// The check of [`Self::verify_written`], on bytes from anywhere: in a
-    /// browser they are checked in memory. See `app/shelf.rs`.
+    /// Whether bytes read back are this document: their header and node
+    /// table, a few hundred bytes whatever the sculpt weighs. The geometry
+    /// is not read again, which on the thread that draws would double the
+    /// cost of a save. What it catches is a write that reported success and
+    /// made a file this build will not open, or opens as another document.
+    /// A save asks it of its part before the rename; in a browser the bytes
+    /// are checked in memory (`app/shelf.rs`).
     pub(super) fn check_written(&self, reader: &mut impl std::io::Read) -> Result<(), String> {
         let outline = hani_core::project::read_outline(reader)
             .map_err(|error| super::refused_project::words(&error))?;
@@ -679,11 +638,11 @@ impl Hani {
     /// with holes either rejects it or fills it wrong, and finding that out
     /// after a failed print is worse than being told here.
     ///
-    /// **The refusal happens before `File::create`, and that ordering is the
-    /// point.** `File::create` truncates, so a verdict taken after it would
-    /// leave the user with a zero-byte file where their last good export was.
-    /// Everything is welded and validated into memory, the verdict is taken,
-    /// and only then is a file opened.
+    /// **The refusal happens before a file is begun.** Everything is welded
+    /// and validated into memory, the verdict is taken, and only then is
+    /// the file written, by the one writer, beside the last export and
+    /// renamed over it, so that a refusal or a failure leaves the last good
+    /// export as it was.
     ///
     /// **The status line names how many bodies were omitted, unconditionally
     /// -- including when the answer is none.** The eye is one bit in a
@@ -742,40 +701,41 @@ impl Hani {
         let placement =
             hani_core::export::threemf::Placement { plate_centre: crate::slicer::plate_centre() };
         let settings = crate::slicer::project_settings_body(&self.palette);
-        let write = || -> std::io::Result<()> {
-            // In a browser, a download. See `files.rs`.
-            let file = crate::files::create(path)?;
-            let mut file = std::io::BufWriter::new(file);
-            match format {
-                ExportFormat::Stl => hani_core::export::stl::write_all(&parts, &mut file)?,
-                ExportFormat::Obj => hani_core::export::obj::write_all(&parts, &mut file)?,
-                // The 3MF carries the user's own filament slots, sits on their
-                // bed, and names the presets their slicer already has -- none of
-                // which the geometry knows anything about.
-                ExportFormat::ThreeMf => hani_core::export::threemf::write_project(
-                    &parts,
-                    &hani_core::export::threemf::Project {
-                        filaments: filaments.clone(),
-                        placement,
-                        settings: settings.as_deref(),
-                    },
-                    &mut file,
-                )?,
-                ExportFormat::Textured => self.write_textured(&bodies, path, &mut file)?,
-                ExportFormat::Glb => self.write_glb(&bodies, &mut file)?,
-                ExportFormat::Ply => {
-                    let coloured: Vec<hani_core::export::ply::Coloured<'_>> = bodies
-                        .iter()
-                        .zip(&colours)
-                        .map(|((_, mesh, _), colours)| hani_core::export::ply::Coloured {
-                            mesh,
-                            colours,
-                        })
-                        .collect();
-                    hani_core::export::ply::write_all(&coloured, &mut file)?;
+        // By the one writer: the file before it is left as it was by a
+        // failure. In a browser, a download. See `files.rs`.
+        let write = || {
+            crate::files::replace(path, |file| {
+                match format {
+                    ExportFormat::Stl => hani_core::export::stl::write_all(&parts, file)?,
+                    ExportFormat::Obj => hani_core::export::obj::write_all(&parts, file)?,
+                    // The 3MF carries the user's own filament slots, sits on their
+                    // bed, and names the presets their slicer already has -- none of
+                    // which the geometry knows anything about.
+                    ExportFormat::ThreeMf => hani_core::export::threemf::write_project(
+                        &parts,
+                        &hani_core::export::threemf::Project {
+                            filaments: filaments.clone(),
+                            placement,
+                            settings: settings.as_deref(),
+                        },
+                        file,
+                    )?,
+                    ExportFormat::Textured => self.write_textured(&bodies, path, file)?,
+                    ExportFormat::Glb => self.write_glb(&bodies, file)?,
+                    ExportFormat::Ply => {
+                        let coloured: Vec<hani_core::export::ply::Coloured<'_>> = bodies
+                            .iter()
+                            .zip(&colours)
+                            .map(|((_, mesh, _), colours)| hani_core::export::ply::Coloured {
+                                mesh,
+                                colours,
+                            })
+                            .collect();
+                        hani_core::export::ply::write_all(&coloured, file)?;
+                    }
                 }
-            }
-            std::io::Write::flush(&mut file)
+                Ok(())
+            })
         };
 
         match write() {
@@ -868,6 +828,40 @@ impl Hani {
             Err(why) => self.status = format!("could not open the slicer: {why}"),
         }
     }
+}
+
+/// Why a save did not happen.
+#[derive(Debug)]
+pub(super) enum Unsaved {
+    /// The file could not be written, or did not read back as what was
+    /// meant: the old one is as it was.
+    Written(String),
+    /// It was written and checked, and could not be put in place of the
+    /// old one.
+    Replaced(std::io::Error),
+}
+
+/// Replace the file at `path` with what `write` writes, through a buffer,
+/// once `check` has read it back from the part and agreed. A failure at any
+/// step leaves the old file as it was and no part beside it.
+pub(super) fn replace_checked<Why: std::fmt::Display>(
+    path: &std::path::Path,
+    write: impl FnOnce(&mut std::io::BufWriter<&mut crate::files::Replacement>) -> Result<(), Why>,
+    check: impl FnOnce(&mut std::io::BufReader<&mut crate::files::Replacement>) -> Result<(), String>,
+) -> Result<(), Unsaved> {
+    use std::io::{Seek, Write};
+    fn written(why: impl std::fmt::Display) -> Unsaved {
+        Unsaved::Written(why.to_string())
+    }
+    let mut part =
+        crate::files::Replacement::begin(path, crate::files::Links::Follow).map_err(written)?;
+    let mut out = std::io::BufWriter::new(&mut part);
+    write(&mut out).map_err(written)?;
+    out.flush().map_err(written)?;
+    drop(out);
+    part.rewind().map_err(written)?;
+    check(&mut std::io::BufReader::new(&mut part)).map_err(Unsaved::Written)?;
+    part.finish().map_err(Unsaved::Replaced)
 }
 
 /// Why a project was not put in place of the document. The words are on the
@@ -1456,10 +1450,8 @@ mod export_tests {
     /// **A body that would not print refuses the whole export, and refuses it
     /// before the file is opened.**
     ///
-    /// `File::create` truncates, so a verdict taken after it destroys the file
-    /// the user was about to print -- and the natural per-body refactor is
-    /// exactly the one that moves the check down past the open. The previous
-    /// export was left in place here, unread and unchanged.
+    /// The previous export is left in place here, unread and unchanged, and
+    /// nothing is left beside it.
     #[test]
     fn an_unprintable_body_refuses_before_the_file_is_opened() {
         let directory = scratch("export-refusal");
@@ -1481,7 +1473,49 @@ mod export_tests {
             b"the previous export, which must survive",
             "the refusal opened and truncated the file before deciding"
         );
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1, "something was left beside");
 
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    /// An export that fails part way, over a file there, leaves that file
+    /// as it was, byte for byte, and nothing beside it, and says so. Made to
+    /// fail by a folder where the one writer puts its part, which fails for
+    /// root as it does for anyone.
+    #[test]
+    fn an_export_that_fails_leaves_the_previous_file_whole() {
+        let directory = scratch("export-fails");
+        let path = directory.join("keepme.stl");
+        std::fs::write(&path, b"the previous export, which must survive").unwrap();
+        let blocked = crate::files::InTheWay::of(&path);
+
+        let mut app = app_with_bodies(1);
+        app.export(ExportFormat::Stl, &path);
+
+        assert!(app.status.contains("could not"), "reported: {}", app.status);
+        assert_eq!(std::fs::read(&path).unwrap(), b"the previous export, which must survive");
+        drop(blocked);
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1, "something was left beside");
+
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    /// An export over a file its person marked read-only is refused, as a
+    /// write in place of it is, and says so; the file stays as it was.
+    #[test]
+    fn an_export_over_a_file_marked_read_only_is_refused() {
+        let directory = scratch("export-marked");
+        let path = directory.join("keepme.stl");
+        std::fs::write(&path, b"an export its person marked read-only").unwrap();
+        if !crate::files::mark_read_only(&path) {
+            return;
+        }
+        let mut app = app_with_bodies(1);
+        app.export(ExportFormat::Stl, &path);
+
+        assert!(app.status.contains("Permission denied"), "reported: {}", app.status);
+        assert_eq!(std::fs::read(&path).unwrap(), b"an export its person marked read-only");
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1, "something was left beside");
         std::fs::remove_dir_all(&directory).ok();
     }
 

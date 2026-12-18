@@ -85,8 +85,7 @@ fn a_copy_that_fails_is_said() {
     let (kept, from) = folders();
     png(&from.join("Wolf.png"), [90, 90, 90, 255]);
     // Where the copy would be written whole before it is put in place.
-    std::fs::create_dir_all(crate::files::part_of(&kept.join("Wolf.png")))
-        .expect("a folder in the way");
+    let _blocked = crate::files::InTheWay::of(&kept.join("Wolf.png"));
     let taken = taken_from(picked(&from.join("Wolf.png")), Some(&kept)).expect("read");
     let why = taken.kept.clone().expect_err("the copy did not fail");
     assert!(why.starts_with("Wolf.png: "), "{why}");
@@ -107,8 +106,7 @@ fn a_copy_that_fails_does_not_take_a_kept_pictures_name() {
     png(&kept.join("Wolf.png"), [200, 0, 0, 255]);
     std::fs::write(kept.join("Wolf.slots"), "slot = 1\n").expect("a slot file");
     png(&from.join("Wolf.png"), [90, 90, 90, 255]);
-    std::fs::create_dir_all(crate::files::part_of(&kept.join("Wolf 2.png")))
-        .expect("a folder in the way");
+    let _blocked = crate::files::InTheWay::of(&kept.join("Wolf 2.png"));
     let taken = taken_from(picked(&from.join("Wolf.png")), Some(&kept)).expect("read");
     assert_eq!(taken.name, "Wolf 2");
     assert!(taken.kept.is_err(), "the copy did not fail");
