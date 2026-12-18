@@ -134,7 +134,7 @@ fn shaded_and_cut_of(
     release(&mut app);
     let volume = app.doc.active_volume();
     let mut agreement = Agreement::default();
-    for (at, pixel) in &points {
+    for (at, pixel) in points {
         // A point is judged only clear of every edge of the region: the
         // surface between what goes and what stays runs along the edges,
         // and a sliver narrower than the margin is not judged at all.
@@ -512,7 +512,14 @@ fn closed_loop_cut_as_shaded(case: &str, path: &[Vector], flip: bool) -> TestCas
 /// not shaded and gone, and something shaded and cut where the line,
 /// worked on the screen, has `to_shade` points to shade.
 fn cut_as_shaded(case: &str, to_shade: usize, agreement: &Agreement, app: &Hani) -> TestCaseResult {
-    prop_assert_eq!(agreement.left, 0, "{}: shaded and left: {:?} ({})", case, agreement, app.status);
+    prop_assert_eq!(
+        agreement.left,
+        0,
+        "{}: shaded and left: {:?} ({})",
+        case,
+        agreement,
+        app.status
+    );
     prop_assert_eq!(
         agreement.lost,
         0,
@@ -563,11 +570,7 @@ fn the_review_s_closed_u_is_cut_as_shaded() {
 /// The points of the ball, as [`inside_the_ball`] keeps them, on the plane
 /// facing the view `depth` mm from `eye` along `forward`, on a grid of half
 /// a millimetre, each with its pixel.
-fn across_the_ball_at(
-    app: &Hani,
-    (eye, forward): (Vec3, Vec3),
-    depth: f32,
-) -> Vec<(Vec3, Vec2)> {
+fn across_the_ball_at(app: &Hani, (eye, forward): (Vec3, Vec3), depth: f32) -> Vec<(Vec3, Vec2)> {
     let size = Vec2::new(SIZE.x, SIZE.y);
     let (across, up) = forward.any_orthonormal_pair();
     let middle = eye + forward * depth;

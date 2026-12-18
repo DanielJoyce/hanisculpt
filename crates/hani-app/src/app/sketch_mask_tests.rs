@@ -219,8 +219,7 @@ fn masked_as_shaded(
     update(&mut app, Message::Sketch(SketchMessage::MaskFlip(flip)));
     update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
     let field = field_of(&app);
-    let to_shade =
-        super::sketch_cut_tests::surely_shaded(path, closed, flip, &on_the_shell(&app));
+    let to_shade = super::sketch_cut_tests::surely_shaded(path, closed, flip, &on_the_shell(&app));
     let (agreement, app) = shaded_and_masked(app, path);
     prop_assert_eq!(
         agreement.bare,
