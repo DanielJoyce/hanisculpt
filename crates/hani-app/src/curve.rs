@@ -145,7 +145,7 @@ mod tests {
         /// A pressure curve drawn is the pen's own: what it draws at each
         /// pressure is what `tablet::shape` gives, and it runs from 0 to 1.
         #[test]
-        fn a_pressure_curve_is_the_pens(curve in 0.3_f32..3.0) {
+        fn a_pressure_curve_is_the_pens(curve in hani_core::testing::float_in(0.3..3.0)) {
             let points = response(|raw| crate::tablet::shape(raw, curve));
             for (x, y) in &points {
                 prop_assert_eq!(*y, crate::tablet::shape(*x, curve).clamp(0.0, 1.0));

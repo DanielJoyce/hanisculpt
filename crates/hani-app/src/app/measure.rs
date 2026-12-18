@@ -598,7 +598,7 @@ mod tests {
             /// to say more than two fifths of what it may be.
             #[test]
             fn the_scale_bar_is_a_round_length_that_fits(
-                px_per_mm in 0.001_f32..5000.0,
+                px_per_mm in hani_core::testing::float_in(0.001..5000.0),
                 most_px in 40.0_f32..400.0,
             ) {
                 let (millimetres, pixels) = scale(px_per_mm, most_px).expect("a bar");
