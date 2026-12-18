@@ -293,3 +293,22 @@ fn a_net_refused_after_the_start_is_not_written_over_by_the_timer() {
     assert_eq!(std::fs::read(&net).ok(), Some(bytes), "the refused net was written over");
     assert!(reads(&beside(&net)), "the autosave was not written beside it");
 }
+
+/// No folder is left behind: one whose leave to write a test took away,
+/// with a file of mode 000 in it, is taken away with the rest when the
+/// test ends, as the tests above leave theirs.
+#[cfg(unix)]
+#[test]
+fn a_folder_a_test_closed_is_not_left_behind() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("net-left-behind");
+    let folder = scratch.join("state");
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let net = folder.join("autosave.hani");
+    std::fs::write(&net, b"not a project").expect("write failed");
+    std::fs::set_permissions(&net, std::fs::Permissions::from_mode(0)).expect("a mode");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).expect("a mode");
+    let path = scratch.to_path_buf();
+    drop(scratch);
+    assert!(std::fs::symlink_metadata(&path).is_err(), "{} was left behind", path.display());
+}
