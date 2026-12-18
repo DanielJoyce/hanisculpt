@@ -394,7 +394,7 @@ fn the_falloff_pressed_over_a_part_sends_nothing() {
 
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))));
     assert!(app.holding_a_part());
-    // Each screen first presses a control that is live over a part, so
+    // The bar first presses a control that is live over a part, so
     // that "sent nothing" below is the shape's greying and not a press
     // that reached nothing (the review of pull request 362, T2).
     for shape in Shape::ALL {
@@ -406,10 +406,10 @@ fn the_falloff_pressed_over_a_part_sends_nothing() {
         assert!(said.is_empty(), "the bar's {} sent {said:?} over a part", shape.label());
         drop(bar);
         let mut card = Screen::of(app.tool_menu(MIDDLE));
-        // The size, live over a part; the pattern is greyed there now, as a
-        // part takes none (issue 443).
-        let live = card.press_tip(super::super::context::SIZE_DRAG_TIP);
-        assert!(!live.is_empty(), "the card's Radius sent nothing");
+        // Nothing on the card is a button live over a part since the
+        // pattern is greyed there too (issue 443): the card's shapes sent
+        // above with a brush in hand, and `press` refuses a shape drawn
+        // where no press can reach it.
         let said = card.press(shape.label());
         assert!(said.is_empty(), "the card's {} sent {said:?} over a part", shape.label());
     }

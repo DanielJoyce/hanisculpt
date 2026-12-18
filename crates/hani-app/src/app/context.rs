@@ -32,7 +32,7 @@ const PART_HAS_NO_BRUSH: &str = "A part in hand goes on whole: it has no strengt
 pub(super) const NOT_TAKEN: &str = "The tool in hand does not take this";
 
 /// The radius's tip where the S drag moves it.
-pub(super) const SIZE_DRAG_TIP: &str = "Or hold S and drag in the view";
+const SIZE_DRAG_TIP: &str = "Or hold S and drag in the view";
 
 /// The weight's tip where the U drag moves it.
 const WEIGHT_DRAG_TIP: &str = "Or hold U and drag in the view";
