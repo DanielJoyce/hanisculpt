@@ -383,26 +383,6 @@ impl Far {
         Some(lerp(y0, y1, f.z))
     }
 
-    /// PROBE (temporary): a node's signed distance and the point it holds.
-    #[cfg(test)]
-    pub(crate) fn probe_node(&self, node: IVec3) -> Option<(f32, Vec3, Vec3)> {
-        let (home, _) = self.blocks.find(node)?;
-        let within = node - self.blocks.order[home] * BLOCK;
-        let index = local(within);
-        let held = self.nearest[home][index];
-        if held == NONE {
-            return None;
-        }
-        let seed = self.seeds[held as usize];
-        Some((self.signed[home][index], seed.at, seed.normal))
-    }
-
-    /// PROBE (temporary): the surface's points within `mm` of `near`.
-    #[cfg(test)]
-    pub(crate) fn probe_seeds(&self, near: Vec3, mm: f32) -> Vec<(Vec3, Vec3)> {
-        self.seeds.iter().filter(|s| s.at.distance(near) < mm).map(|s| (s.at, s.normal)).collect()
-    }
-
     /// The points where the distance crosses `target` along the edges from
     /// the nodes of the blocks at `places`, in the order of the blocks.
     fn level(&self, places: &[usize], target: f32) -> Vec<Seed> {
@@ -926,49 +906,6 @@ impl Closing {
     /// Bytes its nodes and points hold.
     pub(crate) fn resident_bytes(&self) -> usize {
         self.chunks.values().map(|chunk| chunk.resident_bytes()).sum()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn across_for_probe(&self) -> f32 {
-        self.across
-    }
-
-    /// PROBE (temporary): each node round `at_mm`, its weight, its centre,
-    /// the centre's normal and the node's reading carried to the point.
-    #[cfg(test)]
-    pub(crate) fn probe(&self, at_mm: Vec3) -> Vec<(Vec3, f32, Vec3, Vec3, f32, f32)> {
-        let spacing = self.lattice.spacing;
-        let grid = at_mm / spacing;
-        let base = grid.floor();
-        let f = grid - base;
-        let b = base.as_ivec3();
-        let mut out = Vec::new();
-        for corner in 0..8 {
-            let offset = IVec3::new(corner & 1, corner >> 1 & 1, corner >> 2);
-            let node = b + offset;
-            let chunk = node.div_euclid(IVec3::splat(CHUNK_NODES));
-            let Some(data) = self.chunks.get(&chunk) else { continue };
-            let in_chunk = node - chunk * CHUNK_NODES;
-            let block = in_chunk.div_euclid(IVec3::splat(BLOCK));
-            let at = data.slots[chunk_slot(block)];
-            if at == NONE {
-                continue;
-            }
-            let index = local(in_chunk - block * BLOCK);
-            let weight = (if offset.x == 1 { f.x } else { 1.0 - f.x })
-                * (if offset.y == 1 { f.y } else { 1.0 - f.y })
-                * (if offset.z == 1 { f.z } else { 1.0 - f.z });
-            let held = data.shut[at as usize][index];
-            if held == NONE {
-                continue;
-            }
-            let seed = data.outside[held as usize];
-            let node = node.as_vec3() * spacing;
-            let own = distance_to(seed, node, self.across);
-            let reading = own - seed.normal.dot(at_mm - node);
-            out.push((node, weight, seed.at, seed.normal, own, reading));
-        }
-        out
     }
 }
 

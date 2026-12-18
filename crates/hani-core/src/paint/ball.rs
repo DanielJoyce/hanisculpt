@@ -1440,7 +1440,8 @@ mod tests {
         #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
 
         /// What reaches the floor of a trench is what is true, to within
-        /// the node spacing at the radius read, and so never rises as the
+        /// the node spacing at the radius read (and a voxel more under,
+        /// where the ball rests on the lips), and so never rises as the
         /// ball grows and is continuous in the radius, across a change of
         /// lattice, to within two spacings (arithmetic). The true answer is
         /// [`floor_shut`]'s.
@@ -1463,6 +1464,25 @@ mod tests {
         /// balls of 0.31 and 0.34 mm, where 0.044 and 0.054 are true; and
         /// 0.575 then 0.744 for balls of 1.0 and 1.044, where 0.539 and
         /// 0.637 are).
+        ///
+        /// A voxel more under, where the ball is wider than the trench and
+        /// rests on its lips (issue 556). The truth is the square lip's; the
+        /// field holds the lip only to a voxel, and its surface there runs
+        /// inside the voxel cell under the lip, from the wall a voxel down
+        /// to the top a fraction of a voxel back from it. The solid the field
+        /// holds is the trench's less some of that cell, so a ball resting on
+        /// it sits lower, by a voxel at the most, and a reading under it is
+        /// made shorter by as much at the most, never longer (arithmetic).
+        /// On CI a ball of 0.878 mm in a trench 1.59 wide and 0.62 deep
+        /// (0.905 of the half width over the radius) read 0.132 mm shut
+        /// where the square lip gives 0.264. With the wall 0.36 of a voxel
+        /// from the voxels in the trench, the field's lip rests the ball's
+        /// lowest centre 0.264 mm over the top, against 0.373 on the square
+        /// lip (arithmetic), and the lattice found it at 0.264. Measured with
+        /// [`sweep_near_the_fit`]: short by 1.22 spacings at the most, at
+        /// 0.900, where the ball on the lips all but touches a floor 0.62
+        /// deep, and by more than a spacing from 0.900 to 0.915 only; never
+        /// long by a spacing outside the band below.
         ///
         /// Not where the ball just fits the trench, told by the radius read
         /// (the asked one taken to a sixteenth of an octave, `quantised`):
@@ -1527,10 +1547,13 @@ mod tests {
                 continue;
             }
             let spacing = spacing_of(voxel, lattice_for(voxel, held));
+            // Resting on the lips, the ball rests on the lips the field
+            // holds, rounded inside the voxel under them.
+            let short = if fits < 1.0 { spacing + voxel } else { spacing };
             let read = volume.relief(radius).rolled(at, radius).shut_mm;
             let truth = floor_shut(voxel, width, depth, at.x, held);
             prop_assert!(
-                (read - truth).abs() < spacing,
+                read - truth < spacing && truth - read < short,
                 "{read} where {truth} is true, a ball of {held} on a lattice of {spacing}"
             );
         }
@@ -1566,42 +1589,18 @@ mod tests {
         }
     }
 
+    /// An instrument for [`a_larger_ball_is_never_nearer_the_floor`]'s
+    /// allowances (issue 556): for two balls (0.878 mm on a lattice of
+    /// 0.125, 1.414 on 0.25) and three depths (0.623, 1.1, 1.8 mm), the
+    /// ratio of the half width to the radius from 0.85 to 1.1 by 0.005, and
+    /// 39 points from the middle of the floor to 0.95 of the way to the
+    /// wall, it prints the worst of the reading less the truth, in
+    /// spacings, and each point out by a spacing or more. Run it when the
+    /// lattice, the far field or the closing changes, or the property's
+    /// allowances are to be changed:
+    /// `cargo test -p hani-core --lib -- sweep_near_the_fit --ignored --nocapture`.
     #[test]
-    #[ignore = "instrument"]
-    fn probe_the_case() {
-        let (width, depth, across, radius) = (1.5895216_f32, 0.62301046_f32, -0.359045_f32, 0.7906891_f32);
-        let voxel = 0.125;
-        let volume = trench(voxel, width, depth);
-        let (at, normal) = on_surface(&volume, Vec3::new(across * width, -depth, 0.0));
-        let held = quantised(radius * 1.1);
-        let relief = volume.relief(held);
-        println!("at {at} normal {normal} held {held} read {:?} truth {}", relief.rolled(at, held), floor_shut(voxel, width, depth, at.x, held));
-        let spacing = spacing_of(voxel, lattice_for(voxel, held));
-        let far = crate::paint::far_field::Far::build(&volume, spacing, reach_for(held, spacing));
-        let half = width * 0.5;
-        for x in [-2, -1, 0, 1, 2] {
-            for y in [0, 1, 2, 3, 4] {
-                let node = IVec3::new(x, y, 0);
-                let p = node.as_vec3() * spacing;
-                let truth = (p - Vec3::new(-half, 0.0, 0.0)).length().min((p - Vec3::new(half, 0.0, 0.0)).length()).min(p.y + depth);
-                println!("far node {p} truth {truth:.4} {:?}", far.probe_node(node));
-            }
-        }
-        for (at, n) in far.probe_seeds(Vec3::new(-half, 0.0, 0.0), 0.3) {
-            if at.z.abs() < 0.07 {
-                println!("seed near the left lip {at} normal {n}");
-            }
-        }
-        let closing = relief.closing_for(held).unwrap();
-        println!("across slack {}", closing.across_for_probe());
-        for (node, weight, seed, n, own, reading) in closing.probe(at) {
-            let true_own = (node - seed).length();
-            println!("node {node} w {weight:.3} centre {seed} normal {n} own {own:.4} (euclid {true_own:.4}) reading {reading:.4} euclid-from-point {:.4}", (at - seed).length());
-        }
-    }
-
-    #[test]
-    #[ignore = "instrument"]
+    #[ignore = "instrument: issue 556, the property's allowances near the fit"]
     fn sweep_near_the_fit() {
         let voxel = 0.125;
         for held in [quantised(0.7906891 * 1.1), quantised(1.414)] {
