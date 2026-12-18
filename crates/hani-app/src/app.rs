@@ -4297,6 +4297,9 @@ mod prompt_tests;
 mod row_tests;
 #[cfg(test)]
 mod saving_tests;
+// A crash net this build refuses (issue 535). See `app/net_tests.rs`.
+#[cfg(test)]
+mod net_tests;
 // The cut drawn with the sketch (issue 387). See `app/sketch_cut_tests.rs`.
 #[cfg(test)]
 mod sketch_cut_tests;

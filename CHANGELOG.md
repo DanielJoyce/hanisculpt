@@ -46,9 +46,13 @@ A `.hani` saved by an earlier build is refused, the status line says it
 was made by an older build, and the file stays where it is. An autosave
 from an earlier build is renamed `autosave-unreadable-1.hani` (the next
 free number) in its folder at start-up, and the status line says it could
-not be read and where it was kept, unless the last session ended in a
-crash: then the crash's line is shown in its place (issue 535). Nothing
-is deleted.
+not be read and where it was kept, after the crash's line when the last
+session ended in a crash. An autosave that is there and will not open is
+kept the same way. One that cannot be renamed (every number to 99 taken,
+a folder that cannot be written) is left as it is, never written over,
+and the autosave is written beside it as `autosave-beside.hani`, which
+the status line names and the next start offers in **File > Recover**
+(issue 535). Nothing is deleted.
 
 A file damaged in one part is now refused whole: where an earlier build
 opened the bodies of a file whose paint, layers, references, combine or
@@ -57,8 +61,8 @@ of it. A symmetry setting kept on a folder in place of a body is refused
 the same way, where an earlier build passed over it, and so is paint
 placed further out than a model can reach, which an earlier build read
 and then misplaced or stopped on. An autosave that
-**File > Recover** refuses is renamed as above at once, so that the next
-autosave cannot write over it.
+**File > Recover** refuses is renamed, or left and written beside, as
+above at once, so that the next autosave cannot write over it.
 
 Settings kept by earlier builds are no longer carried over either: the
 printer's address in a file named `printer` (it is `printer.conf`), the
