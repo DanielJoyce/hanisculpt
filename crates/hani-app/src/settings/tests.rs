@@ -21,16 +21,21 @@ use super::backend::Memory;
 use super::registry::{ALL, SETTINGS};
 use super::*;
 
-/// A backend that counts its writes and can be told to refuse them.
+/// A backend that counts its writes, and can be told to refuse them or to
+/// find its files unreadable.
 #[derive(Default)]
 struct Fickle {
     files: Memory,
     refuses: Cell<bool>,
+    unread: Cell<bool>,
     writes: Cell<usize>,
 }
 
 impl Backend for Fickle {
-    fn read(&self, file: &File) -> Option<String> {
+    fn read(&self, file: &File) -> Found {
+        if self.unread.get() {
+            return Found::Unread(format!("{} could not be read: a fault", file.name));
+        }
         self.files.read(file)
     }
 
@@ -53,7 +58,20 @@ fn over(text: &str) -> (Rc<Memory>, Settings) {
 
 /// The settings file as `memory` has it.
 fn file(memory: &Memory) -> String {
-    memory.read(&SETTINGS).expect("no settings file was written")
+    match memory.read(&SETTINGS) {
+        Found::Text(text) => text,
+        found => panic!("no settings file was written: {found:?}"),
+    }
+}
+
+/// Places of this test's own on the disk, holding `bytes` as the settings
+/// file, and where that file is.
+fn disk(name: &str, bytes: &[u8]) -> (crate::paths::Places, std::path::PathBuf) {
+    let places = places(name);
+    let path = places.config_file(SETTINGS.name).expect("a test's places have a folder");
+    std::fs::create_dir_all(path.parent().expect("a file is in a folder")).expect("its folder");
+    std::fs::write(&path, bytes).expect("the file as a person left it");
+    (places, path)
 }
 
 /// Places of this test's own, on the disk, empty.
@@ -178,7 +196,11 @@ fn a_value_out_of_this_machines_range_survives_another_keys_write() {
 
 /// A file of a newer format is not read, and is never written over: after
 /// a set and a keep it is the bytes it was, the write is refused by name,
-/// and what was set is still owed and still what this run has.
+/// and what was set is still owed and still what this run has. Any `format`
+/// line this build does not take as its own or an older one's is taken for
+/// a newer build's: a later number, with a comment after it or a mark
+/// before it, what is no whole number, and the line anywhere but at the
+/// head.
 #[test]
 fn a_file_of_a_newer_format_is_not_read_and_is_never_written_over() {
     for newer in [
@@ -186,6 +208,17 @@ fn a_file_of_a_newer_format_is_not_read_and_is_never_written_over() {
         "format=17\n",
         "# kept by a later build\n\nformat = 2\ndock.width = 400",
         "format = 99999999999999999999\ndock.width = 400\n",
+        "format = 2 # c\ndock.width = 400\n",
+        "format = 2#c\ndock.width = 400\n",
+        "\u{feff}format = 2\ndock.width = 400\n",
+        "format = one\ndock.width = 400\n",
+        "format = -2\ndock.width = 400\n",
+        "format = 1.0\ndock.width = 400\n",
+        "format = 1 2\ndock.width = 400\n",
+        "format =\ndock.width = 400\n",
+        "format = # 1\ndock.width = 400\n",
+        "dock.width = 400\nformat = 1\n",
+        "dock.width = 400\nformat = 0\n",
     ] {
         let backend = Rc::new(Fickle::default());
         backend.files.write(&SETTINGS, newer).expect("memory refuses nothing");
@@ -195,28 +228,29 @@ fn a_file_of_a_newer_format_is_not_read_and_is_never_written_over() {
         let unkept = settings.keep().expect_err("a newer file was written over");
         assert_eq!(unkept, Unkept::Newer("settings.conf"), "after {newer:?}");
         assert_eq!(unkept.to_string(), "settings not kept: settings.conf is from a newer version");
-        assert_eq!(backend.read(&SETTINGS).as_deref(), Some(newer));
+        assert_eq!(backend.read(&SETTINGS), Found::Text(newer.to_string()));
         assert_eq!(backend.writes.get(), 0, "the backend was asked to write over {newer:?}");
         assert!(settings.owes(), "what was refused is no longer owed");
         assert!(!settings.get(&PERSPECTIVE), "the run lost what it could not keep");
         // And again at the next keep: still refused, still the same bytes.
         assert_eq!(settings.keep(), Err(Unkept::Newer("settings.conf")));
-        assert_eq!(backend.read(&SETTINGS).as_deref(), Some(newer));
+        assert_eq!(backend.read(&SETTINGS), Found::Text(newer.to_string()));
     }
 }
 
-/// A file that no `format` line heads, or that is of an older format, is
-/// not read: the defaults stand. The next write replaces it whole, and
-/// nothing of it is carried over.
+/// A file with no `format` line at all, or headed by an older one, is not
+/// read: the defaults stand. The next write replaces it whole, and nothing
+/// of it is carried over. (A key that only ends in `format`, and the word
+/// in a comment, are no `format` line.)
 #[test]
 fn a_file_of_no_format_or_an_older_one_is_not_read_and_is_replaced_whole() {
     for old in [
         "dock.width = 300\n",
         "format = 0\ndock.width = 300\n",
-        "dock.width = 300\nformat = 1\n",
-        "format = one\ndock.width = 300\n",
-        "format = -2\ndock.width = 300\n",
+        "format = 0 # the first\ndock.width = 300\n",
         "width = 300\n",
+        "export.format = 2\ndock.width = 300\n",
+        "# format = 2\ndock.width = 300\n",
         "",
     ] {
         let (memory, mut settings) = over(old);
@@ -345,7 +379,7 @@ fn a_write_that_fails_says_so_once_and_is_still_owed() {
     assert_eq!(unkept.to_string(), "settings not kept: settings.conf: no room");
     assert!(settings.owes(), "a write that failed is no longer owed");
     assert_eq!(settings.get(&DOCK_WIDTH), 400.0, "the run lost what it could not keep");
-    assert_eq!(backend.read(&SETTINGS), None);
+    assert_eq!(backend.read(&SETTINGS), Found::Nothing);
     backend.refuses.set(false);
     settings.keep().expect("kept");
     assert!(!settings.owes());
@@ -406,19 +440,189 @@ fn the_disk_keeps_the_file_in_the_places_given() {
     assert_eq!(read.get(&INTERFACE_SCALE), Some(1.25));
 }
 
-/// On the disk, a file that cannot be replaced (a folder stands where it
-/// goes) is the one error, naming the file, and is still owed.
+/// On the disk, a file that is read and cannot be replaced (a person marked
+/// it read-only) is the one error, naming the file, and is still owed; the
+/// file is as it was.
 #[test]
 fn the_disk_says_a_write_that_failed() {
-    let places = places("refused");
-    let path = places.config_file(SETTINGS.name).expect("a test's places have a folder");
-    std::fs::create_dir_all(&path).expect("a folder where the file goes");
+    let ours = b"format = 1\ndock.width = 300\n";
+    let (places, path) = disk("refused", ours);
+    if !crate::files::mark_read_only(&path) {
+        // Root writes what is marked read-only: nothing to ask.
+        return;
+    }
     let mut settings = Settings::load(&places);
+    assert_eq!(settings.get(&DOCK_WIDTH), 300.0, "a file marked read-only was not read");
     settings.set(&DOCK_WIDTH, 412.0);
-    let said = settings.keep().expect_err("a folder was replaced by a file").to_string();
+    let unkept = settings.keep().expect_err("a file marked read-only was written");
+    assert!(matches!(unkept, Unkept::Refused(_)), "{unkept:?}");
+    let said = unkept.to_string();
     assert!(said.starts_with("settings not kept: settings.conf: "), "{said}");
     assert!(settings.owes());
+    assert_eq!(std::fs::read(&path).expect("the file reads"), ours);
+}
+
+/// On the disk, a folder where the file goes is something there that was
+/// not read: the defaults stand, the write is refused in words that name
+/// the file, it is still owed, and the folder is still there.
+#[test]
+fn a_folder_at_the_files_name_is_not_read_and_is_left_where_it_is() {
+    let places = places("folder");
+    let path = places.config_file(SETTINGS.name).expect("a test's places have a folder");
+    std::fs::create_dir_all(&path).expect("a folder where the file goes");
+    assert!(matches!(backend::of(&places).read(&SETTINGS), Found::Unread(_)));
+    let mut settings = Settings::load(&places);
+    settings.set(&DOCK_WIDTH, 412.0);
+    let unkept = settings.keep().expect_err("a folder was replaced by a file");
+    assert!(matches!(unkept, Unkept::Unread(_)), "{unkept:?}");
+    let said = unkept.to_string();
+    assert!(said.starts_with("settings not kept: settings.conf could not be read: "), "{said}");
+    assert!(settings.owes());
     assert!(path.is_dir(), "the folder in the way was removed");
+}
+
+/// On the disk, no file of the name, with or without a folder to hold it,
+/// is nothing found: the one case that begins a file new.
+#[test]
+fn nothing_at_the_files_name_is_nothing_found_and_begins_a_file() {
+    let places = places("nothing");
+    let backend = backend::of(&places);
+    assert_eq!(backend.read(&SETTINGS), Found::Nothing, "with no folder");
+    let path = places.config_file(SETTINGS.name).expect("a test's places have a folder");
+    std::fs::create_dir_all(path.parent().expect("a file is in a folder")).expect("its folder");
+    assert_eq!(backend.read(&SETTINGS), Found::Nothing, "with a folder and no file");
+    let mut settings = Settings::load(&places);
+    settings.set(&DOCK_WIDTH, 412.0);
+    settings.keep().expect("kept");
+    assert_eq!(std::fs::read(&path).expect("the file reads"), b"format = 1\ndock.width = 412\n");
+}
+
+/// A file with one byte that is no text is there and was not read. It is
+/// never written over, whatever its `format` line says: after a set and a
+/// keep, and another, it is every byte it was; the refusal says the file
+/// could not be read; what was set is still owed and still what this run
+/// has. The defaults stand at the start, for nothing of it was read.
+#[test]
+fn a_file_that_is_not_text_is_not_read_and_is_never_written_over() {
+    let cases: [(&str, &[u8]); 5] = [
+        ("ours", b"format = 1\ndock.width = 400\n# caf\xe9\nview.field_of_view = 60\n"),
+        ("newer", b"format = 2\ndock.width = 400\n# caf\xe9\n"),
+        ("none", b"dock.width = 400\n\xff\n"),
+        ("head", b"\xfe\xfff\0o\0r\0m\0a\0t\0"),
+        ("value", b"format = 1\ndock.width = 4\x800\n"),
+    ];
+    for (name, bytes) in cases {
+        let (places, path) = disk(&format!("not-text-{name}"), bytes);
+        let mut settings = Settings::load(&places);
+        assert_eq!(settings.get(&DOCK_WIDTH), *DOCK_WIDTH.default(), "{name} was read");
+        settings.set(&PERSPECTIVE, false);
+        for _ in 0..2 {
+            let unkept = settings.keep().expect_err("a file that was not read was written over");
+            assert!(matches!(unkept, Unkept::Unread(_)), "{name}: {unkept:?}");
+            let said = unkept.to_string();
+            let begins = "settings not kept: settings.conf could not be read: ";
+            assert!(said.starts_with(begins), "{name}: {said}");
+            assert_eq!(std::fs::read(&path).expect("the file reads"), bytes, "{name}");
+            assert!(settings.owes(), "{name}: what was refused is no longer owed");
+            assert!(!settings.get(&PERSPECTIVE), "{name}: the run lost what it could not keep");
+        }
+        assert_eq!(crate::files::parts_in(path.parent().expect("a folder")), Vec::<String>::new());
+        // Mended by its owner, the file takes what is still owed.
+        std::fs::write(&path, "format = 1\ndock.width = 400\n").expect("the file, mended");
+        settings.keep().expect("kept");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("the file reads"),
+            "format = 1\ndock.width = 400\nview.perspective = false\n",
+            "{name}"
+        );
+    }
+}
+
+/// A file of ours that this user may no longer read when the write comes
+/// is not written over either: it was read at the start, and is not at the
+/// write, which is when the store asks what is there.
+#[cfg(unix)]
+#[test]
+fn a_file_that_may_not_be_read_at_the_write_is_not_written_over() {
+    use std::os::unix::fs::PermissionsExt;
+    let ours = b"format = 1\ndock.width = 400\nbrush.size = 9\n";
+    let (places, path) = disk("may-not", ours);
+    let mut settings = Settings::load(&places);
+    assert_eq!(settings.get(&DOCK_WIDTH), 400.0);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).expect("marked");
+    if std::fs::read(&path).is_ok() {
+        // Root reads what nobody may: nothing to ask.
+        return;
+    }
+    settings.set(&PERSPECTIVE, false);
+    let unkept = settings.keep().expect_err("a file that was not read was written over");
+    assert!(matches!(unkept, Unkept::Unread(_)), "{unkept:?}");
+    assert!(settings.owes());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("marked");
+    assert_eq!(std::fs::read(&path).expect("the file reads"), ours);
+}
+
+/// A backend that finds its file unreadable is never asked to write it,
+/// and the store remembers why its last keep left something owed until a
+/// keep leaves nothing.
+#[test]
+fn what_was_not_read_is_never_written_and_the_last_refusal_is_remembered() {
+    let backend = Rc::new(Fickle::default());
+    let ours = "format = 1\ndock.width = 400\n";
+    backend.files.write(&SETTINGS, ours).expect("memory refuses nothing");
+    backend.unread.set(true);
+    let mut settings = Settings::over(backend.clone());
+    assert_eq!(settings.get(&DOCK_WIDTH), *DOCK_WIDTH.default(), "what was not read was read");
+    assert_eq!(settings.unkept(), None);
+    settings.set(&PERSPECTIVE, false);
+    let unread = Unkept::Unread("settings.conf could not be read: a fault".to_string());
+    assert_eq!(settings.keep(), Err(unread.clone()));
+    assert_eq!(unread.to_string(), "settings not kept: settings.conf could not be read: a fault");
+    assert_eq!(backend.writes.get(), 0, "the backend was asked to write over what it did not read");
+    assert_eq!(settings.unkept(), Some(&unread));
+    // A copy made while something is owed remembers the same.
+    assert_eq!(settings.clone().unkept(), Some(&unread));
+    backend.unread.set(false);
+    settings.keep().expect("kept");
+    assert_eq!(settings.unkept(), None, "a refusal was remembered past the keep that mended it");
+    assert_eq!(
+        file(&backend.files),
+        "format = 1\ndock.width = 400\nview.perspective = false\n",
+        "what the file held went with the write"
+    );
+    backend.refuses.set(true);
+    settings.set(&PERSPECTIVE, true);
+    let refused = settings.keep().expect_err("a refused write was not said");
+    assert_eq!(settings.unkept(), Some(&refused));
+}
+
+/// A file that begins with a byte-order mark is ours all the same: it is
+/// read, and a write keeps the mark and every line it did not set. A
+/// comment after the format's number changes nothing either.
+#[test]
+fn a_mark_before_the_format_line_or_a_comment_after_it_is_still_ours() {
+    for (ours, written) in [
+        (
+            "\u{feff}format = 1\ndock.width = 400\n# mine\n",
+            "\u{feff}format = 1\ndock.width = 400\n# mine\nview.perspective = false\n",
+        ),
+        (
+            "format = 1 # c\ndock.width = 400\n",
+            "format = 1 # c\ndock.width = 400\nview.perspective = false\n",
+        ),
+        (
+            "\u{feff}# by hand\r\nformat=1#c\r\ndock.width = 400\r\n",
+            "\u{feff}# by hand\r\nformat=1#c\r\ndock.width = 400\r\nview.perspective = false\n",
+        ),
+    ] {
+        let (places, path) = disk("marked", ours.as_bytes());
+        let mut settings = Settings::load(&places);
+        assert_eq!(settings.get(&DOCK_WIDTH), 400.0, "{ours:?} was not read");
+        settings.set(&PERSPECTIVE, false);
+        settings.keep().expect("kept");
+        assert_eq!(std::fs::read(&path).expect("the file reads"), written.as_bytes(), "{ours:?}");
+        assert_eq!(Settings::load(&places).get(&DOCK_WIDTH), 400.0);
+    }
 }
 
 /// What is on the store does nothing else in a test than it does for a
@@ -461,15 +665,28 @@ fn the_store_and_what_is_ported_do_in_a_test_what_they_do_for_a_person() {
 }
 
 /// A file written with no door: a file made or written whole by the
-/// standard library's own calls, or one renamed.
-const BARE_WRITES: [&str; 4] = ["fs::write", "File::create", "OpenOptions", "fs::rename"];
+/// standard library's own calls, or one renamed, copied or linked into
+/// place.
+const BARE_WRITES: [&str; 7] = [
+    "fs::write",
+    "File::create",
+    "File::options",
+    "OpenOptions",
+    "fs::rename",
+    "fs::copy",
+    "fs::hard_link",
+];
+
+/// The functions among those, which a braced import (`use std::fs::{self,
+/// write};`) brings in under a name with no `fs::` before it.
+const BARE_NAMES: [&str; 4] = ["write", "rename", "copy", "hard_link"];
 
 /// Why a bare write stands today.
 #[derive(Debug, Clone, Copy)]
 enum Stands {
-    /// A settings file with a writer of its own, not yet on the store: the
-    /// list of what issue 450 has still to port. A file ported loses its
-    /// row here.
+    /// A settings file with a bare writer of its own, not yet on the store:
+    /// of what issue 450 has still to port, those that write with no door.
+    /// A file ported loses its row here.
     NotYetOnTheStore,
     /// The updater puts a new build where the running one is, by a protocol
     /// of its own (the old set aside, the new moved in, the old put back if
@@ -484,7 +701,12 @@ enum Stands {
 
 /// Every file of the application, outside `files` and the tests, that
 /// writes a file with no door, with how many lines of it do and why they
-/// stand. The rows of [`Stands::NotYetOnTheStore`] are stage two's list.
+/// stand. The rows of [`Stands::NotYetOnTheStore`] are the settings files
+/// written bare, and are not all of stage two's list: a settings file
+/// already written through `files::write_replacing` (`palette.rs`,
+/// `app/rack.rs`, `app/presets.rs`, `recent.rs` and others) has no row
+/// here, and is stage two's as well. The count of all of them is in
+/// `docs/guidelines/settings.md`.
 const BARE_WRITERS: [(&str, usize, Stands); 13] = [
     ("app/kept_settings.rs", 1, Stands::NotYetOnTheStore),
     ("app/keys.rs", 1, Stands::NotYetOnTheStore),
@@ -501,9 +723,19 @@ const BARE_WRITERS: [(&str, usize, Stands); 13] = [
     ("welcome.rs", 1, Stands::NotYetOnTheStore),
 ];
 
-/// The lines of `code` that write a file with no door.
+/// The lines of `code` that write a file with no door, or bring a function
+/// that does in under a bare name.
 fn bare_writes(code: &str) -> Vec<&str> {
-    code.lines().filter(|line| BARE_WRITES.iter().any(|bare| line.contains(bare))).collect()
+    let imports_a_writer = |line: &str| {
+        line.split_once("fs::{").is_some_and(|(_, names)| {
+            names
+                .split(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
+                .any(|name| BARE_NAMES.contains(&name))
+        })
+    };
+    code.lines()
+        .filter(|line| BARE_WRITES.iter().any(|bare| line.contains(bare)) || imports_a_writer(line))
+        .collect()
 }
 
 /// No file of the application writes a file but through the one writer
@@ -512,8 +744,13 @@ fn bare_writes(code: &str) -> Vec<&str> {
 /// bare write anywhere fails here, and so does a row whose file has fewer
 /// than it says, so that the list only shrinks.
 ///
-/// What it cannot see: a call under another name (`use std::fs::write;`
-/// then `write(..)`), and what `application_code` cannot.
+/// What it sees is a line that names a writer of the standard library:
+/// the call, or the import that brings it in (`use std::fs::write;`, and
+/// `use std::fs::{self, write};` on one line). What it cannot see: a
+/// braced import broken over several lines, a module or a function under
+/// another name (`use std::fs as disk;`, `use std::fs::write as put;`), a
+/// file written by another crate's call (a picture's `save`), and what
+/// `application_code` cannot.
 #[test]
 fn no_file_is_written_but_through_the_one_writer() {
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -549,8 +786,9 @@ fn no_file_is_written_but_through_the_one_writer() {
 }
 
 /// The scan finds what it is for: a file made in a module ported to the
-/// store, by either spelling, and each of the other three; and it passes
-/// over the one writer's own name.
+/// store, by either spelling, each of the other writers, and the import
+/// that brings one in under a bare name; and it passes over the one
+/// writer's own name, a read, and an import that brings in no writer.
 #[test]
 fn the_scan_finds_a_file_made_in_a_ported_module() {
     let planted =
@@ -561,11 +799,25 @@ fn the_scan_finds_a_file_made_in_a_ported_module() {
         "let _ = std::fs::write(path, text);",
         "fs::write(path, text)",
         "std::fs::OpenOptions::new().append(true).open(path)",
+        "std::fs::File::options().write(true).open(path)",
         "std::fs::rename(&part, &path)",
+        "std::fs::copy(&part, &path)",
+        "std::fs::hard_link(&part, &path)",
+        "use std::fs::write;",
+        "use std::fs::{self, write};",
+        "use std::fs::{write};",
+        "use std::{fs::{read, rename}, path::Path};",
+        "use std::fs::{copy, hard_link};",
     ] {
         assert_eq!(bare_writes(line), [line]);
     }
-    for line in ["crate::files::write_replacing(&path, text.as_bytes())", "std::fs::read(path)"] {
+    for line in [
+        "crate::files::write_replacing(&path, text.as_bytes())",
+        "std::fs::read(path)",
+        "use std::fs::{self, read_to_string};",
+        "use std::fs::{Metadata, read};",
+        "write!(out, \"{text}\")",
+    ] {
         assert!(bare_writes(line).is_empty(), "{line}");
     }
 }
@@ -648,50 +900,79 @@ proptest! {
         ended in any::<bool>(),
         width in 0.0f32..900.0,
     ) {
-        let mut found = format!("format = 1\n{}", lines.concat());
-        if !ended {
-            found.truncate(found.trim_end_matches(['\n', '\r']).len());
+        // With and without a byte-order mark at the head, which is kept: it
+        // is in the first line of each side of the comparison below.
+        for mark in ["", "\u{feff}"] {
+            let mut found = format!("{mark}format = 1\n{}", lines.concat());
+            if !ended {
+                found.truncate(found.trim_end_matches(['\n', '\r']).len());
+            }
+            let (memory, mut settings) = over(&found);
+            settings.set(&DOCK_WIDTH, width);
+            settings.keep().expect("memory refuses nothing");
+            let written = file(&memory);
+            let is_the_keys = |line: &&str| {
+                crate::paths::entry(line).is_some_and(|(key, _)| key == DOCK_WIDTH.key())
+            };
+            let before: Vec<&str> = found.split_inclusive('\n').collect();
+            let after: Vec<&str> = written.split_inclusive('\n').collect();
+            let places = |lines: &[&str]| -> Vec<usize> {
+                (0..lines.len()).filter(|at| is_the_keys(&lines[*at])).collect()
+            };
+            // Every other line, as it was. A last line that had no ending has
+            // one where the key's line was put after it.
+            let mut others: Vec<String> = before
+                .iter()
+                .filter(|line| !is_the_keys(line))
+                .map(|line| line.to_string())
+                .collect();
+            if places(&before).is_empty()
+                && let Some(last) = others.last_mut()
+                && !last.ends_with('\n')
+            {
+                last.push('\n');
+            }
+            let others_after: Vec<String> = after
+                .iter()
+                .filter(|line| !is_the_keys(line))
+                .map(|line| line.to_string())
+                .collect();
+            prop_assert_eq!(others_after, others, "{:?} became {:?}", found, written);
+            // The key's own lines: as many as there were, or one, each in the
+            // place of one that was there, or at the foot.
+            if places(&before).is_empty() {
+                prop_assert_eq!(places(&after), [after.len() - 1], "{:?}", written);
+            } else {
+                let (was, is) = (places(&before), places(&after));
+                prop_assert_eq!(is, was, "{:?} became {:?}", found, written);
+            }
+            let held = width.held(DOCK_WIDTH.range());
+            prop_assert_eq!(Settings::over(memory).get(&DOCK_WIDTH), held);
         }
-        let (memory, mut settings) = over(&found);
-        settings.set(&DOCK_WIDTH, width);
-        settings.keep().expect("memory refuses nothing");
-        let written = file(&memory);
-        let is_the_keys = |line: &&str| {
-            crate::paths::entries(line).next().is_some_and(|(key, _)| key == DOCK_WIDTH.key())
-        };
-        let before: Vec<&str> = found.split_inclusive('\n').collect();
-        let after: Vec<&str> = written.split_inclusive('\n').collect();
-        let places = |lines: &[&str]| -> Vec<usize> {
-            (0..lines.len()).filter(|at| is_the_keys(&lines[*at])).collect()
-        };
-        // Every other line, as it was. A last line that had no ending has
-        // one where the key's line was put after it.
-        let mut others: Vec<String> = before
-            .iter()
-            .filter(|line| !is_the_keys(line))
-            .map(|line| line.to_string())
-            .collect();
-        if places(&before).is_empty()
-            && let Some(last) = others.last_mut()
-            && !last.ends_with('\n')
-        {
-            last.push('\n');
-        }
-        let others_after: Vec<String> = after
-            .iter()
-            .filter(|line| !is_the_keys(line))
-            .map(|line| line.to_string())
-            .collect();
-        prop_assert_eq!(others_after, others, "{:?} became {:?}", found, written);
-        // The key's own lines: as many as there were, or one, each in the
-        // place of one that was there, or at the foot.
-        if places(&before).is_empty() {
-            prop_assert_eq!(places(&after), [after.len() - 1], "{:?}", written);
-        } else {
-            prop_assert_eq!(places(&after), places(&before), "{:?} became {:?}", found, written);
-        }
-        let held = width.held(DOCK_WIDTH.range());
-        prop_assert_eq!(Settings::over(memory).get(&DOCK_WIDTH), held);
+    }
+
+    /// A file with one byte that is no text, anywhere in it, is every byte
+    /// it was after a set and a keep, whatever else it holds and whatever
+    /// heads it; nothing of it was read, and the keep says so. (The lines
+    /// are of the letters `a_line` makes, which are one byte each, so one
+    /// byte above them is never text.)
+    #[test]
+    fn a_file_with_a_byte_that_is_no_text_is_left_every_byte_it_has(
+        head in prop_oneof![Just("format = 1\n"), Just("format = 2\n"), Just("")],
+        lines in proptest::collection::vec(a_line(), 0..8),
+        stray in 0x80u8..=0xff,
+        at in any::<proptest::sample::Index>(),
+    ) {
+        let mut bytes = format!("{head}{}", lines.concat()).into_bytes();
+        bytes.insert(at.index(bytes.len() + 1), stray);
+        let (places, path) = disk("stray", &bytes);
+        let mut settings = Settings::load(&places);
+        prop_assert_eq!(settings.get(&DOCK_WIDTH), *DOCK_WIDTH.default());
+        settings.set(&DOCK_WIDTH, 412.0);
+        let kept = settings.keep();
+        prop_assert!(matches!(kept, Err(Unkept::Unread(_))), "{:?}", kept);
+        prop_assert!(settings.owes());
+        prop_assert_eq!(std::fs::read(&path).expect("the file reads"), bytes);
     }
 
     /// A number set, kept and read by another store is the number held to

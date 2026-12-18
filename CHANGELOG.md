@@ -45,7 +45,8 @@ What else is different for them:
   write cannot leave it empty.
 - A setting that could not be written says so on the status line in the
   same words whichever it was, *settings not kept*, with the reason, and
-  is tried again when the window closes.
+  is tried again at the next change and when the window closes. The
+  words are taken off the status line when it is kept.
 - A change to one setting changes that setting's line of the file and no
   other. A line this build does not read (a comment, a setting of a newer
   build) stays where it is, and so does a value beyond what this machine
@@ -54,7 +55,19 @@ What else is different for them:
 - A `settings.conf` from a newer version is not read and is never written
   over. The settings are at their defaults, a change holds until the
   window closes, and the status line says *settings not kept:
-  settings.conf is from a newer version*.
+  settings.conf is from a newer version*. The version is the `format`
+  line that heads the file. One this build cannot place, a number after
+  its own, something that is no whole number, or the line anywhere but
+  first, is taken for a newer version's. A mark an editor puts at the
+  head of a file, or a comment after the number, changes nothing.
+- A `settings.conf` that cannot be read is not read in part and is never
+  written over either: one that is not text (a single stray byte is
+  enough), one you may not read, a folder of that name. The settings are
+  at their defaults, a change holds until the window closes, and the
+  status line says *settings not kept: settings.conf could not be read*,
+  with the reason.
+- A `settings.conf` with no `format` line at all is not read, and is
+  replaced whole at the first change.
 
 ### Fixed: a crash or a full disk in the middle of a write could leave a file empty or half written
 

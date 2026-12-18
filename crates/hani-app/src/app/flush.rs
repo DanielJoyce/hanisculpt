@@ -136,7 +136,9 @@ impl Hani {
 
     /// Write what the settings store is owed (`settings.rs`), and say so on
     /// the status line if it could not be: the one wording, for every
-    /// setting on the store. Whether it was kept.
+    /// setting on the store. Whether it was kept. A write that is kept
+    /// after one that was not takes those words off the status line, if
+    /// they are still what it says: they are no longer so.
     ///
     /// **Where the rule for when a setting is written goes** (issue 451).
     /// Today each feature calls this at the moment it always wrote: a
@@ -145,8 +147,14 @@ impl Hani {
     /// frame in place of from each feature, and the flush above already
     /// pays what is left at a close.
     pub(super) fn keep_settings(&mut self) -> bool {
+        let said = self.settings.unkept().map(ToString::to_string);
         match self.settings.keep() {
-            Ok(()) => true,
+            Ok(()) => {
+                if said.is_some_and(|said| said == self.status) {
+                    self.status.clear();
+                }
+                true
+            }
             Err(unkept) => {
                 self.status = unkept.to_string();
                 false

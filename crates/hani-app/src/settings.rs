@@ -51,16 +51,29 @@
 //!   file: the line of a key this run did not set is not touched.
 //! - *A value that is not one* (it does not parse, or it is a number that
 //!   is not finite) is the default.
-//! - *A `format` line heads every file,* and says which build can read it.
-//!   A file of this format is read. A file of a newer format is not read,
-//!   so the defaults stand, and is never written over: a write to it is
-//!   refused ([`Unkept::Newer`]) and what was set stays owed. A file with
-//!   no `format` line, or with an older one, is not read either, and the
-//!   next write replaces it whole. Nothing older is read or moved over.
+//! - *A `format` line heads every file,* and says which build can read it
+//!   (a byte-order mark before it, or a comment after its number, changes
+//!   nothing). A file of this format is read. A file with any other
+//!   `format` line is taken for a newer build's: one with a later number,
+//!   with what is no whole number, or with the line anywhere but at the
+//!   head. It is not read, so the defaults stand, and is never written
+//!   over: a write to it is refused ([`Unkept::Newer`]) and what was set
+//!   stays owed. A file with no `format` line at all, or headed by an older
+//!   one, is not read either, and the next write replaces it whole. Nothing
+//!   older is read or moved over.
+//! - *A file that is there and was not read is never written over.* The
+//!   backend says which of three it found ([`Found`]): nothing, which alone
+//!   may begin a file new; the text; or something it could not read as
+//!   text (a file that is not UTF-8, one this user may not read, a folder
+//!   at the name). The last is not read, so the defaults stand, and a write
+//!   to it is refused ([`Unkept::Unread`]) and stays owed. So the one rule
+//!   for a write holds of bytes: the store writes only over text it read,
+//!   and a file with one byte that is no text is left every byte it has.
 //! - *What is written reads back the same.* A value is written whole, by
 //!   [`Value::written`], and never rounded for the file.
 //! - *A write that fails* is one error, [`Unkept`], with one wording. The
-//!   application shows it on the status line (`Hani::keep_settings`). What
+//!   application shows it on the status line (`Hani::keep_settings`), and
+//!   takes it off when a later write is kept ([`Settings::unkept`]). What
 //!   was owed stays owed, and the next write tries it again.
 //! - *Two copies that set the same key:* the last to write wins, and the
 //!   other goes on showing its own value until its next start, since a
@@ -86,7 +99,7 @@ mod tests;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-pub use backend::{Backend, File};
+pub use backend::{Backend, File, Found};
 pub use registry::{
     DOCK_WIDTH, Described, FIELD_OF_VIEW, INTERFACE_SCALE, PERSPECTIVE, Setting, WORKER_THREADS,
 };
@@ -112,15 +125,19 @@ type Id = (&'static str, &'static str);
 pub enum Unkept {
     /// The backend could not write the file: its own words, which name it.
     Refused(String),
-    /// The file of this name is of a newer format than this build writes,
-    /// and was left as it is.
+    /// The file of this name has a `format` line that is not this build's
+    /// or an older one's, and was left as it is.
     Newer(&'static str),
+    /// Something is at the file's name that the backend could not read as
+    /// text, and it was left as it is: the backend's own words, which name
+    /// it ([`Found::Unread`]).
+    Unread(String),
 }
 
 impl std::fmt::Display for Unkept {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Unkept::Refused(why) => write!(f, "settings not kept: {why}"),
+            Unkept::Refused(why) | Unkept::Unread(why) => write!(f, "settings not kept: {why}"),
             Unkept::Newer(name) => write!(f, "settings not kept: {name} is from a newer version"),
         }
     }
@@ -137,6 +154,8 @@ pub struct Settings {
     /// What has been set since its file was last written: what a write
     /// owes. Issue 451's policy asks this.
     owed: BTreeSet<Id>,
+    /// Why the last [`Settings::keep`] left something owed, if it did.
+    unkept: Option<Unkept>,
 }
 
 impl Settings {
@@ -150,12 +169,13 @@ impl Settings {
     pub fn over(backend: Rc<dyn Backend>) -> Self {
         let mut values = BTreeMap::new();
         for file in registry::files() {
-            let text = backend.read(&file);
-            let kept: BTreeMap<&str, &str> = match text.as_deref() {
-                Some(text) if standing(text) == Standing::Ours => {
+            let found = backend.read(&file);
+            let kept: BTreeMap<&str, &str> = match &found {
+                Found::Text(text) if standing(text) == Standing::Ours => {
                     crate::paths::entries(text).collect()
                 }
-                _ => BTreeMap::new(),
+                // Not ours, not there or not read: the defaults stand.
+                Found::Text(_) | Found::Nothing | Found::Unread(_) => BTreeMap::new(),
             };
             for setting in registry::of(file) {
                 let value = match kept.get(setting.key()) {
@@ -165,7 +185,7 @@ impl Settings {
                 values.insert(id(setting), value);
             }
         }
-        Self { backend, values, owed: BTreeSet::new() }
+        Self { backend, values, owed: BTreeSet::new(), unkept: None }
     }
 
     /// What `setting` is: a value within its range, since what is read and
@@ -191,10 +211,18 @@ impl Settings {
         !self.owed.is_empty()
     }
 
+    /// Why the last [`Settings::keep`] left something owed, until a keep
+    /// leaves nothing: what a status line was last told, for whoever would
+    /// take it back.
+    pub fn unkept(&self) -> Option<&Unkept> {
+        self.unkept.as_ref()
+    }
+
     /// Write every file that is owed a write. One that fails is still owed;
     /// the others are written all the same, and the first failure is what
     /// is said.
     #[contracts::debug_ensures(ret.is_ok() -> !self.owes())]
+    #[contracts::debug_ensures(ret.as_ref().err() == self.unkept())]
     pub fn keep(&mut self) -> Result<(), Unkept> {
         let mut failed = None;
         for file in registry::files() {
@@ -204,13 +232,16 @@ impl Settings {
                 failed.get_or_insert(unkept);
             }
         }
+        self.unkept = failed.clone();
         failed.map_or(Ok(()), Err)
     }
 
     /// Write what this run owes `file`, by the one rule for a write: the
     /// file as it now is, with the lines of the keys owed changed and no
-    /// other. A file of a newer format is left as it is. A file that is not
-    /// one of ours, or is not there, is begun again from its `format` line.
+    /// other. A file that was not read, or that has a `format` line not
+    /// ours or older, is left as it is. Only where nothing is there, or the
+    /// file has no `format` line or an older one, is it begun again from
+    /// its `format` line.
     fn write(&mut self, file: File) -> Result<(), Unkept> {
         let found = self.backend.read(&file);
         let owed: Vec<(&str, &str)> = registry::of(file)
@@ -219,10 +250,14 @@ impl Settings {
             .map(|(id, key)| (key, self.values[&id].as_str()))
             .collect();
         let begun = format!("{FORMAT_KEY} = {FORMAT}\n");
-        let text = match found.as_deref().map(|found| (standing(found), found)) {
-            Some((Standing::Newer, _)) => return Err(Unkept::Newer(file.name)),
-            Some((Standing::Ours, found)) => with(found, &owed),
-            Some((Standing::Other, _)) | None => with(&begun, &owed),
+        let text = match &found {
+            Found::Unread(why) => return Err(Unkept::Unread(why.clone())),
+            Found::Nothing => with(&begun, &owed),
+            Found::Text(found) => match standing(found) {
+                Standing::Newer => return Err(Unkept::Newer(file.name)),
+                Standing::Ours => with(found, &owed),
+                Standing::Other => with(&begun, &owed),
+            },
         };
         self.backend.write(&file, &text).map_err(Unkept::Refused)?;
         self.owed.retain(|(name, _)| *name != file.name);
@@ -235,31 +270,35 @@ fn id(setting: &dyn Described) -> Id {
     (setting.file().name, setting.key())
 }
 
-/// How a file stands to this build, by the `format` line that heads it.
+/// How a file stands to this build, by its `format` line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Standing {
     /// Of this build's format: read, and written line by line.
     Ours,
-    /// Of a format after this build's: not read, and never written over.
+    /// With a `format` line that is not this build's or an older one's,
+    /// which is taken for a later build's: not read, and never written
+    /// over.
     Newer,
-    /// Headed by no `format` line, or by an older one: not read, and
-    /// replaced whole at the next write.
+    /// With no `format` line at all, or headed by an older one: not read,
+    /// and replaced whole at the next write.
     Other,
 }
 
-/// How `text` stands: its first entry is the `format` line, and a format is
-/// a whole number.
+/// How `text` stands. Its first entry is the `format` line, and a format is
+/// a whole number, which a comment may follow. Whatever else a `format`
+/// line says, and wherever else one is, the file is not ours to replace.
 fn standing(text: &str) -> Standing {
-    let Some((FORMAT_KEY, format)) = crate::paths::entries(text).next() else {
-        return Standing::Other;
-    };
-    match format.parse::<u32>() {
-        Ok(FORMAT) => Standing::Ours,
-        Ok(format) if format > FORMAT => Standing::Newer,
-        // A whole number too long to read is still one after this build's.
-        Err(_) if !format.is_empty() && format.bytes().all(|digit| digit.is_ascii_digit()) => {
-            Standing::Newer
+    let mut entries = crate::paths::entries(text);
+    match entries.next() {
+        Some((FORMAT_KEY, format)) => {
+            let format = format.split('#').next().unwrap_or_default().trim_end();
+            match format.parse::<u32>() {
+                Ok(FORMAT) => Standing::Ours,
+                Ok(older) if older < FORMAT => Standing::Other,
+                _ => Standing::Newer,
+            }
         }
+        _ if entries.any(|(key, _)| key == FORMAT_KEY) => Standing::Newer,
         _ => Standing::Other,
     }
 }
@@ -267,12 +306,15 @@ fn standing(text: &str) -> Standing {
 /// `found` with every line of each key of `owed` made `key = value`, and
 /// every other line as it is, byte for byte. A key with no line gets one at
 /// the foot, in the order given. What a line's key is, is asked of
-/// `paths::entries`, which is what reads it.
+/// `paths::entry`, which is what reads it, and a byte-order mark at the
+/// head stays there.
 fn with(found: &str, owed: &[(&str, &str)]) -> String {
-    let mut text = String::with_capacity(found.len() + 32 * owed.len());
+    let (mark, found) = crate::paths::marked(found);
+    let mut text = String::with_capacity(mark.len() + found.len() + 32 * owed.len());
+    text.push_str(mark);
     let mut met = BTreeSet::new();
     for line in found.split_inclusive('\n') {
-        let key = crate::paths::entries(line).next().map(|(key, _)| key);
+        let key = crate::paths::entry(line).map(|(key, _)| key);
         match owed.iter().find(|(owed, _)| Some(*owed) == key) {
             Some((key, value)) => {
                 met.insert(*key);
