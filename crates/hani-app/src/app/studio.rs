@@ -1552,42 +1552,35 @@ impl Hani {
         let corner = self.popup_corner(self.studio.popup?);
         // The open mode's palette: brushes, parts, the paint's touches.
         // Print has none. See `app/workspace.rs`.
-        let (title, body): (&str, Element<'_, Message>) = match self.desk.now {
-            // With an insert brush in hand, its models over the brushes,
-            // to choose the one in hand. See `app/insert_brushes.rs`.
-            crate::message::Workspace::Sculpt => (
-                "BRUSHES",
-                column![self.popup_models(), self.brush_grid(POPUP_ACROSS, POPUP_ACROSS)]
-                    .spacing(theme::S2)
-                    .into(),
-            ),
-            crate::message::Workspace::Transform => (
-                "PARTS",
-                column![self.popup_models(), self.brush_grid(POPUP_ACROSS, POPUP_ACROSS)]
-                    .spacing(theme::S2)
-                    .into(),
-            ),
-            // The rack in hand over the touches, painting in colour. See
-            // `app/rack.rs`.
-            crate::message::Workspace::Paint => (
-                "PAINTS",
-                column![
-                    self.rack_swatches(POPUP_ACROSS + 2),
-                    self.touch_picker(false),
-                ]
-                .push(
-                    self.takes()
-                        .radius
-                        .sizes
-                        .card
-                        .drawn()
-                        .map(|greyed| self.paint_sizes(self.greyed_why(greyed, Greyable::Radius))),
-                )
-                .spacing(theme::S2)
-                .into(),
-            ),
-            crate::message::Workspace::Print => return None,
-        };
+        let (title, body): (&str, Element<'_, Message>) =
+            match self.desk.now {
+                // With an insert brush in hand, its models over the brushes,
+                // to choose the one in hand. See `app/insert_brushes.rs`.
+                crate::message::Workspace::Sculpt => (
+                    "BRUSHES",
+                    column![self.popup_models(), self.brush_grid(POPUP_ACROSS, POPUP_ACROSS)]
+                        .spacing(theme::S2)
+                        .into(),
+                ),
+                crate::message::Workspace::Transform => (
+                    "PARTS",
+                    column![self.popup_models(), self.brush_grid(POPUP_ACROSS, POPUP_ACROSS)]
+                        .spacing(theme::S2)
+                        .into(),
+                ),
+                // The rack in hand over the touches, painting in colour. See
+                // `app/rack.rs`.
+                crate::message::Workspace::Paint => (
+                    "PAINTS",
+                    column![self.rack_swatches(POPUP_ACROSS + 2), self.touch_picker(false),]
+                        .push(self.takes().radius.sizes.card.drawn().map(|greyed| {
+                            self.paint_sizes(self.greyed_why(greyed, Greyable::Radius))
+                        }))
+                        .spacing(theme::S2)
+                        .into(),
+                ),
+                crate::message::Workspace::Print => return None,
+            };
         let card = column![text(title).size(theme::HEADING_SIZE).color(theme::TEXT_MUTE), body]
             .spacing(theme::S2);
         Some(
@@ -1799,7 +1792,11 @@ impl Hani {
                 .push(crate::ui::toggle_unless(
                     "Along the stroke",
                     along,
-                    changed(StudioMessage::StampAlongChanged(if along { 0.0 } else { DEFAULT_ALONG })),
+                    changed(StudioMessage::StampAlongChanged(if along {
+                        0.0
+                    } else {
+                        DEFAULT_ALONG
+                    })),
                     greyed,
                     "A row of stamps along the stroke, at the brush's size",
                 ));

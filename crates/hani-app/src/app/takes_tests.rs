@@ -1296,7 +1296,9 @@ fn each_surface_greys_what_the_description_greys() {
             }
             let mut screen = match surface {
                 0 => Screen::of(app.context_bar()),
-                1 => Screen::of(iced::widget::column![app.tool_menu(CARD_AT)].push(app.palette_popup())),
+                1 => Screen::of(
+                    iced::widget::column![app.tool_menu(CARD_AT)].push(app.palette_popup()),
+                ),
                 _ => Screen::of(app.dock()),
             };
             let live = live_keys(&mut screen, &labels);

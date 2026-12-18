@@ -29,7 +29,6 @@ pub(super) const DEPTH_KEY: &str = "pattern.depth";
 /// How deep a pattern goes, a share of what it can.
 pub(super) const DEPTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
 
-
 impl Hani {
     /// The feature size's range. The lower bound follows the voxel size: a
     /// feature finer than a few voxels cannot be represented, and offering

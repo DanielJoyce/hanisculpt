@@ -172,7 +172,6 @@ impl Hani {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

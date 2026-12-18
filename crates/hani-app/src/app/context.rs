@@ -22,7 +22,6 @@ use super::{Hani, Tool};
 use crate::message::{Message, Rail, StudioMessage};
 use crate::theme;
 
-
 /// The radius's tip where the S drag moves it.
 const SIZE_DRAG_TIP: &str = "Or hold S and drag in the view";
 
@@ -43,7 +42,6 @@ impl Hani {
     pub(super) fn painting_now(&self) -> bool {
         self.brush.kind == BrushKind::Paint && self.tool != Tool::Mask
     }
-
 
     /// The tool's size, as a number, drawn as `on` says (`Hani::takes`).
     /// `inline` for the bar.
@@ -189,10 +187,12 @@ impl Hani {
         }
         items.extend(self.sketch_bar());
         if let Some(greyed) = takes.symmetry.on.bar.drawn() {
-            items.push(self.mirror_planes(self.greyed_why(greyed, Greyable::Symmetry), |axis| match axis {
-                MirrorAxis::X => "Mirror across X  X",
-                MirrorAxis::Y => "Mirror across Y  Y",
-                MirrorAxis::Z => "Mirror across Z  Z",
+            items.push(self.mirror_planes(self.greyed_why(greyed, Greyable::Symmetry), |axis| {
+                match axis {
+                    MirrorAxis::X => "Mirror across X  X",
+                    MirrorAxis::Y => "Mirror across Y  Y",
+                    MirrorAxis::Z => "Mirror across Z  Z",
+                }
             }));
         }
         items

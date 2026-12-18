@@ -520,8 +520,7 @@ impl Hani {
 
         // A cable on Transform's Place is as thick as the radius
         // (`Hani::cable_point`), and the bar and the card show it there.
-        let radius_state =
-            if self.placing_a_cable() { State::Live } else { brush(reads.radius) };
+        let radius_state = if self.placing_a_cable() { State::Live } else { brush(reads.radius) };
         let radius_on = everywhere(radius_state);
         let in_paint = now == Workspace::Paint;
         let radius = Radius {
@@ -770,7 +769,8 @@ mod why {
     pub(super) const SHAPE_LAYS_NO_PATTERN: &str = "A shape masks what it takes, with no pattern";
     pub(super) const PART_HAS_NO_BRUSH: &str =
         "A part in hand goes on whole: it has no strength or falloff";
-    pub(super) const PART_LAYS_NO_PATTERN: &str = "A part in hand goes on whole: it lays no pattern";
+    pub(super) const PART_LAYS_NO_PATTERN: &str =
+        "A part in hand goes on whole: it lays no pattern";
     pub(super) const PART_LAYS_NO_BRUSH: &str =
         "A part in hand goes on whole: it lays no brush's make-up";
     pub(super) const FILL_HAS_NO_RADIUS: &str = "A Fill floods the region under the press";
