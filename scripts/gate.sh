@@ -27,7 +27,8 @@
 #
 # At its end the gate says what the run left in the temporary directory,
 # and fails if it left anything: the entries called `hani-*` that were not
-# there at its start, less the folders of cargo-serial.sh's runs, which
+# there when it took the build lock (or at its start, if no step of it
+# builds), less the folders of cargo-serial.sh's runs, which
 # remove themselves, and of gates (issue 528: the tests had left 8.4 GB
 # there and filled its quota). A test run through cargo-serial.sh has a
 # TMPDIR of its own that goes when the run ends, so what is counted is what
@@ -111,6 +112,9 @@ take_the_lock() {
     fi
     export HANI_CARGO_NO_LOCK=1
     locked=yes
+    # Counted again from here: what other checkouts' runs left while this
+    # gate waited is theirs. Holding the lock, no other test run starts.
+    tests_folders >"$logs/temporary-before"
 }
 
 summary=()
