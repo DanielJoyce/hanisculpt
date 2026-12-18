@@ -28,7 +28,7 @@ impl Hani {
     /// with nothing else to wire.
     pub fn title(&self) -> String {
         let star = if self.unsaved { "*" } else { "" };
-        format!("{}{star} — HaniSculpt", self.document_name())
+        format!("{}{star} (HaniSculpt)", self.document_name())
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -282,7 +282,7 @@ impl Hani {
     /// the mesh it reads. With a saved five-body project open, `unsaved` is
     /// false, so it used to discard all five having asked nothing: no dialog,
     /// no prompt, nothing in the status line. The file on disk survives, which
-    /// is the only reason this is a prompt and not a refusal — reassembling
+    /// is the only reason this is a prompt and not a refusal. Reassembling
     /// five bodies by hand is not a recovery a user should have to make because
     /// a menu item did more than its name said.
     ///

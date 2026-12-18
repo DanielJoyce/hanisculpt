@@ -13,14 +13,14 @@
 //! **Ordinary crumbs** are things that happened, and they carry a `HH:MM:SS `
 //! prefix. Only the last [`MAX_ORDINARY`] are kept.
 //!
-//! **Sticky facts** are things that are true — the graphics adapter, whether a
-//! tablet was found — recorded once at startup. They carry no timestamp and
+//! **Sticky facts** are things that are true (the graphics adapter, whether a
+//! tablet was found), recorded once at startup. They carry no timestamp and
 //! they are never dropped to make room for ordinary crumbs.
 //!
 //! That timestamp is the whole discriminator, and
 //! [`crate::report::trim_breadcrumbs`] is the other half of the contract: it
 //! partitions on exactly this prefix. A sticky fact that gained one would
-//! silently become droppable, which is the bug SindriCAD shipped — its startup
+//! silently become droppable, which is the bug SindriCAD shipped: its startup
 //! facts sat at the front of one flat list, so keeping "the last twenty" threw
 //! them away in every session busy enough to be worth reporting.
 
@@ -95,7 +95,7 @@ impl Breadcrumbs {
 /// `HH:MM:SS`, UTC, exactly eight characters.
 ///
 /// UTC rather than local time, and without a date. A crumb is read against the
-/// crumbs around it — what happened just before the thing broke — so the offset
+/// crumbs around it (what happened just before the thing broke), so the offset
 /// from anybody's wall clock does not matter, and getting a local offset in
 /// `std` alone is not possible without a timezone database.
 ///

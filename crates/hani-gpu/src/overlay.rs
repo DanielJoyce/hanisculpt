@@ -5,7 +5,7 @@
 //! Four consumers share this one pipeline set: the brush cursor ring, the
 //! mirror planes, the navigation cube, and the transform gizmo. Building a
 //! mechanism each would have been four places to get depth and blending wrong,
-//! which is the part of this that is actually difficult — the geometry is a
+//! which is the part of this that is actually difficult: the geometry is a
 //! handful of circles and quads.
 //!
 //! # Where the geometry comes from
@@ -20,21 +20,21 @@
 //! They differ only in how they treat depth, and each difference is load
 //! bearing:
 //!
-//! * Lines — the brush ring lies *on* the surface it measures, so it needs a
+//! * Lines: the brush ring lies *on* the surface it measures, so it needs a
 //!   depth bias pulling it toward the viewer or it is z-fought into dashes.
-//! * Surfaces — a mirror plane is translucent and passes through the model, so
+//! * Surfaces: a mirror plane is translucent and passes through the model, so
 //!   it tests depth but must **not write** it, or it would occlude whatever is
 //!   drawn after it and self-occlude where it folds.
-//! * On the surface — the catch preview's tint is the model's own triangles,
+//! * On the surface: the catch preview's tint is the model's own triangles,
 //!   exactly on the drawn surface, so it is a surface with the lines' pull
 //!   toward the viewer, in a pipeline of its own: the other surfaces (the
 //!   floor, the mirror planes, the cut's fill) keep their depth as it is.
-//! * Solids — the navigation cube is opaque and convex and must occlude its own
+//! * Solids: the navigation cube is opaque and convex and must occlude its own
 //!   far faces, so it both tests and writes depth in its own pass.
 //!
 //! **Still three, and the gizmo is why that sentence is worth keeping.** It was
-//! the fourth consumer and it needed a fourth behaviour — always on top, in the
-//! sculpt's own matrix, self-occluding — and it got it by GENERALISING the
+//! the fourth consumer and it needed a fourth behaviour (always on top, in the
+//! sculpt's own matrix, self-occluding), and it got it by GENERALISING the
 //! third rather than adding to this list: the cube's own pass became
 //! `SculptRenderer::overlay_pass`, which clears depth and draws solids, and the
 //! gizmo is a second caller of it. The next overlay should do the same.

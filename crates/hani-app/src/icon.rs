@@ -2,7 +2,7 @@
 
 //! The icon set: minimal stroke icons on a 24 by 24 grid.
 //!
-//! The same house style as SindriCAD's `src/ui/icons.ts`, and deliberately so —
+//! The same house style as SindriCAD's `src/ui/icons.ts`, and deliberately so:
 //! the two applications are siblings and should look it.
 //!
 //! Every icon also exists as a file under `assets/icons/`, **generated from
@@ -25,7 +25,7 @@
 //! hover and selected states need no icon-specific rules.
 //!
 //! iced has no cascade. A canvas draws with an explicit colour and cannot see
-//! the button it sits inside — so the colour has to be handed in, and it has to
+//! the button it sits inside, so the colour has to be handed in, and it has to
 //! agree with the button's own style. That agreement is not decorative:
 //! [`crate::theme::tool_button`] draws its text `TEXT_DIM`, while
 //! [`crate::theme::tool_button_active`] fills with `ACCENT` and drops its text
@@ -44,7 +44,7 @@
 //! cannot cost six. That reasoning still holds for a logo. It does not hold for
 //! a set of two dozen icons with circles and diagonals in them, which
 //! axis-aligned rectangles cannot draw at 24 pixels. `svg` was measured at the
-//! same time and costs **thirty one** — resvg, usvg, rustybuzz and four raster
+//! same time and costs **thirty one**: resvg, usvg, rustybuzz and four raster
 //! decoders for bitmaps an icon never carries. Six is the price of the set.
 
 use hani_core::{BrushKind, PatternKind};
@@ -68,7 +68,7 @@ const STROKE_WIDTH: f32 = 1.6;
 /// One segment of an icon path, in grid coordinates.
 ///
 /// A small vocabulary on purpose. It is `&'static` data rather than a closure
-/// so the tests can walk every icon and check its bounds — which is how
+/// so the tests can walk every icon and check its bounds, which is how
 /// SindriCAD found paths that were empty or outside the viewBox.
 ///
 /// Named fields on everything past two numbers: `Rect(6.5, 6.5, 11.0, 11.0,
@@ -96,7 +96,7 @@ enum Seg {
 enum Ink {
     /// The default, and nearly everything: a stroked outline.
     Stroke,
-    /// Stroked, but broken — a *reference* rather than a thing.
+    /// Stroked, but broken: a *reference* rather than a thing.
     ///
     /// Worth its own variant because in several icons the dash carries the
     /// whole meaning. SindriCAD's draft angle is the clearest case: without the
@@ -106,7 +106,7 @@ enum Ink {
     /// solid with a line on it.
     Dashed,
     /// Solid. The house style reserves this for dots and for the one or two
-    /// shapes whose whole meaning is that they are solid — a play triangle
+    /// shapes whose whole meaning is that they are solid: a play triangle
     /// outlined reads as a direction, not as a button.
     Fill,
 }
@@ -137,7 +137,7 @@ const CLOSE: Glyph = Glyph {
 ///
 /// It sat four units lower than this at first, to keep it away from a centred
 /// rule that the collapse marker was going to be. The collapse marker became a
-/// caret instead, so that reason evaporated — and seen at 14 px beside the
+/// caret instead, so that reason evaporated, and seen at 14 px beside the
 /// square and the X, the low rule simply read as misaligned. Centred now,
 /// sharing their axis.
 const MINIMISE: Glyph = Glyph {
@@ -245,7 +245,7 @@ const PATTERN_NONE: Glyph = Glyph {
 ///
 /// Five fat dots rather than seven small ones. At `ICON_INLINE` a radius of
 /// 1.3 grid units is **0.6 of a pixel**, and seven of those is not a texture,
-/// it is a smudge — which is exactly how it looked in the pattern list before
+/// it is a smudge, which is exactly how it looked in the pattern list before
 /// anyone measured it.
 const PATTERN_NOISE: Glyph = Glyph {
     subs: &[
@@ -282,7 +282,7 @@ const PATTERN_SCALES: Glyph = Glyph {
 /// Hair: strokes that all comb the same way.
 ///
 /// Hair is the one pattern evaluated along the stroke rather than in world
-/// space — it combs along the drag — so every line leaning together is the
+/// space (it combs along the drag), so every line leaning together is the
 /// honest drawing of it.
 const PATTERN_HAIR: Glyph = Glyph {
     subs: &[
@@ -312,8 +312,8 @@ const PATTERN_HAIR: Glyph = Glyph {
 
 /// Weave: threads crossing, with the verticals broken where they pass under.
 ///
-/// The breaks are the whole icon. An unbroken grid is a grid — SindriCAD's
-/// `texture` — and says nothing about interlacing.
+/// The breaks are the whole icon. An unbroken grid is a grid (SindriCAD's
+/// `texture`) and says nothing about interlacing.
 const PATTERN_WEAVE: Glyph = Glyph {
     subs: &[
         Sub { segs: &[Seg::Move(4.0, 9.0), Seg::Line(20.0, 9.0)], ink: Ink::Stroke },
@@ -331,7 +331,7 @@ const PATTERN_WEAVE: Glyph = Glyph {
 ///
 /// **One** branch, not two. Two branches leave three strokes meeting near the
 /// middle, and at small sizes three strokes radiating from a point is a
-/// sparkle — which is what this drew in the pattern list, and a sparkle is
+/// sparkle, which is what this drew in the pattern list, and a sparkle is
 /// SindriCAD's `cleanUp`, the opposite of carving damage in.
 const PATTERN_CRACKS: Glyph = Glyph {
     subs: &[
@@ -363,7 +363,7 @@ const PATTERN_CRACKS: Glyph = Glyph {
 
 /// Draw: one dome deposited on a flat surface.
 ///
-/// The plainest of the seven on purpose — it is the default brush, and the
+/// The plainest of the seven on purpose: it is the default brush, and the
 /// baseline the other six read as departures from.
 const BRUSH_DRAW: Glyph = Glyph {
     subs: &[Sub {
@@ -424,7 +424,7 @@ const BRUSH_SMOOTH: Glyph = Glyph {
 /// Inflate: a closed form swelling along its own normals.
 ///
 /// A whole body rather than a patch of surface, because that is the actual
-/// difference from draw — inflate pushes everywhere at once, so the icon has
+/// difference from draw: inflate pushes everywhere at once, so the icon has
 /// to have an "everywhere" in it for the radiating ticks to mean anything.
 const BRUSH_INFLATE: Glyph = Glyph {
     subs: &[
@@ -439,7 +439,7 @@ const BRUSH_INFLATE: Glyph = Glyph {
 /// Pinch: two arrows squeezing material onto a crease.
 ///
 /// Deliberately NOT "a sharp peak instead of a round dome". That was the first
-/// drawing, and beside `BRUSH_DRAW` at 18 px it was a twin — the eye reads
+/// drawing, and beside `BRUSH_DRAW` at 18 px it was a twin: the eye reads
 /// "bump on a line" for both and the corner radius is a couple of pixels of
 /// difference. Arrows converging say what pinch does; a pointier lump does not.
 const BRUSH_PINCH: Glyph = Glyph {
@@ -461,12 +461,12 @@ const BRUSH_PINCH: Glyph = Glyph {
 /// Flatten: a bump with its top taken off, level with a plane.
 ///
 /// Two passes to get here, both driven by the contact sheet. It began as humps
-/// with a plane line through them, which was two curves plus a straight — and
+/// with a plane line through them, which was two curves plus a straight, and
 /// `BRUSH_SMOOTH` is two curves, so at 14 px both were "a squiggle" and
 /// `BRUSH_DRAW` was a third. Flattening the top fixed that pair and left a new
 /// one: round-topped bump against square-topped bump is a couple of pixels of
 /// difference. The dashed level is what separates them, and it is the honest
-/// drawing anyway — flatten blends toward a plane, and this is the plane.
+/// drawing anyway: flatten blends toward a plane, and this is the plane.
 const BRUSH_FLATTEN: Glyph = Glyph {
     subs: &[
         Sub {
@@ -487,7 +487,7 @@ const BRUSH_FLATTEN: Glyph = Glyph {
 /// Move: where the surface was, against where it is now.
 ///
 /// The dashed original is the icon. Without it this is a curve, and a curve is
-/// every other brush's result too — displacement is only visible as a
+/// every other brush's result too: displacement is only visible as a
 /// comparison, which is exactly why Move locks the field at stroke start and
 /// warps from that snapshot rather than integrating increments.
 const BRUSH_MOVE: Glyph = Glyph {
@@ -573,7 +573,7 @@ const EYE: Glyph = Glyph {
 /// design of this pair. `no_two_icons_are_the_same_drawing` is exact structural
 /// equality, so an eye and an eye-plus-hairline pass it trivially while being
 /// one dot apart at 11 px. Losing the dark centre changes the icon's whole
-/// weight, which is a difference that survives being small — and the row's name
+/// weight, which is a difference that survives being small, and the row's name
 /// is muted alongside it, so the eye is never the only signal.
 const EYE_OFF: Glyph = Glyph {
     subs: &[
@@ -678,7 +678,7 @@ const COPY: Glyph = Glyph {
     ],
 };
 
-/// Solo: a ring around a single dot — "this one, and nothing else".
+/// Solo: a ring around a single dot: "this one, and nothing else".
 ///
 /// **A bullseye and not a bare ring.** A lone stroked circle at
 /// [`crate::theme::ICON_INLINE`] is a 6 px `o` that reads as a letter, and it
@@ -687,7 +687,7 @@ const COPY: Glyph = Glyph {
 /// outer ring is the document and the dot is the one row inside it that is
 /// left, which is exactly what the mode does.
 ///
-/// The dot is [`EYE`]'s pupil at the same radius on purpose — 2.4 is the size
+/// The dot is [`EYE`]'s pupil at the same radius on purpose: 2.4 is the size
 /// this set has already settled on for a filled centre, and copying it is what
 /// keeps the two icons looking like they came from one hand. The ring is what
 /// carries the difference, and the two are never the same drawing because
@@ -747,7 +747,7 @@ const EXPLODE: Glyph = Glyph {
 ///
 /// It is also not [`CARET_DOWN`] with a line under it. The caret is the section
 /// heading's disclosure and appears on folder rows in this very panel, so the
-/// arrow carries a shaft the caret does not have — at
+/// arrow carries a shaft the caret does not have: at
 /// [`crate::theme::ICON_INLINE`] the shaft is the whole of the difference, and
 /// the two are never seen at the same size in the same column.
 const MERGE_DOWN: Glyph = Glyph {
@@ -947,7 +947,7 @@ impl IconName {
     /// The icon standing for a surface pattern.
     ///
     /// A match rather than a lookup table, so a new `PatternKind` cannot be
-    /// added without being given a drawing — the same guarantee SindriCAD gets
+    /// added without being given a drawing, the same guarantee SindriCAD gets
     /// from typing `FEATURE_META` against `IconName`, where a feature type with
     /// no icon is a compile error rather than a blank square at run time.
     pub fn for_pattern(kind: PatternKind) -> Self {
@@ -1008,7 +1008,7 @@ impl IconName {
 ///
 /// **It deliberately does not implement `update`.** The default returns `None`,
 /// and `Canvas` only captures an event when a program returns `Some` with
-/// `Captured` — so an icon inside a button never swallows the press that should
+/// `Captured`, so an icon inside a button never swallows the press that should
 /// have fired it. That failure is not hypothetical here: the viewport captured
 /// `ButtonReleased` window-wide from M0 until 2026-08-22 and made every button
 /// in the properties panel unclickable for two releases. Adding an `update` to
@@ -1114,7 +1114,7 @@ const DASH: [f32; 2] = [2.6, 2.2];
 
 /// An icon, `size` pixels square, in `colour`.
 ///
-/// The colour is not optional and has no default on purpose — see the module
+/// The colour is not optional and has no default on purpose: see the module
 /// header. Take it from [`crate::theme::tool_toggle`] wherever the control has
 /// a selected state.
 pub fn icon<'a, Message: 'a>(name: IconName, size: f32, colour: Color) -> Element<'a, Message> {
@@ -1143,7 +1143,7 @@ fn file_stem(name: IconName) -> String {
 /// the contact sheet cannot flatter a drawing the application does not have.
 ///
 /// `currentColor` throughout, so the files drop into a web page or a README and
-/// take their colour from it — which is how SindriCAD's set works, and the one
+/// take their colour from it, which is how SindriCAD's set works, and the one
 /// part of its design iced could not give us at run time.
 ///
 /// Test-only: the application draws from [`Glyph`] directly and never reads
@@ -1420,7 +1420,7 @@ mod tests {
 
     /// Write the SVG twins and a contact sheet, then go and look at them.
     ///
-    /// `#[ignore]`d because it writes into the repository — the same reason the
+    /// `#[ignore]`d because it writes into the repository, the same reason the
     /// bug reporter's live test is ignored for filing a real report. Run it
     /// with `cargo test -p hani-app -- --ignored write_the_svg_twins
     /// --nocapture` after changing any drawing.

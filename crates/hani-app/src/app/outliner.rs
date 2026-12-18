@@ -397,9 +397,9 @@ impl Hani {
         self.history.push(outcome.entry);
         self.unsaved = true;
         self.status = if outcome.bricks == 0 {
-            format!("merged {source_name} into {target_name} — it was already inside it")
+            format!("merged {source_name} into {target_name}; it was already inside it")
         } else {
-            format!("merged {source_name} into {target_name} — {} bricks changed", outcome.bricks)
+            format!("merged {source_name} into {target_name}; {} bricks changed", outcome.bricks)
         };
         // After the merge's own line, so an eviction wins the status.
         self.record_history(before);
@@ -589,7 +589,7 @@ impl Hani {
         // a space.
         let name = hani_core::name_that_fits(typed.trim()).trim_end();
         if name.is_empty() {
-            self.status = format!("a body needs a name — kept {}", before.name);
+            self.status = format!("a body needs a name; kept {}", before.name);
             return;
         }
         if name == before.name {
@@ -663,7 +663,7 @@ impl Hani {
         };
         if !self.in_solo_scope(id) {
             self.status =
-                format!("solo is on — leave it before changing {}'s eye", before_meta.name);
+                format!("solo is on; leave it before changing {}'s eye", before_meta.name);
             return;
         }
         let outline_before = self.doc.outline();
@@ -693,13 +693,13 @@ impl Hani {
                 .map(|(node, _)| (node.id, node.name.clone()));
             match replacement {
                 Some((next, name)) => {
-                    note = format!("hiding {} — {name} is now selected", after.name);
+                    note = format!("hiding {}; {name} is now selected", after.name);
                     moved_to = Some(next);
                 }
                 None => {
                     self.doc.set_meta(&before_meta);
                     self.status =
-                        "cannot hide the last visible body — there would be nothing to sculpt"
+                        "cannot hide the last visible body: there would be nothing to sculpt"
                             .to_string();
                     return;
                 }
@@ -746,7 +746,7 @@ impl Hani {
             .collect();
         if hidden.is_empty() {
             self.status = if left_solo {
-                "left solo — everything is showing".to_string()
+                "left solo; everything is showing".to_string()
             } else {
                 "everything is already showing".to_string()
             };
@@ -838,7 +838,7 @@ impl Hani {
 
         self.solo = Some(id);
         if closed.is_empty() {
-            self.status = format!("solo: {name} — escape leaves it");
+            self.status = format!("solo: {name}; escape leaves it");
             return;
         }
 
@@ -853,7 +853,7 @@ impl Hani {
         // Turning an eye on is written to the file, so this half of the gesture
         // is a change to the document even though the mode itself is not.
         self.unsaved = true;
-        self.status = format!("solo: {name} — its eye was off and is now on");
+        self.status = format!("solo: {name}; its eye was off and is now on");
     }
 
     /// Leave solo.
@@ -913,7 +913,7 @@ impl Hani {
     /// rather than the exception.
     fn delete_row(&mut self, id: NodeId) {
         if self.doc.subtree_body_count(id) >= self.doc.body_count() {
-            self.status = "cannot delete the last body — a sculpt always holds one".to_string();
+            self.status = "cannot delete the last body: a sculpt always holds one".to_string();
             return;
         }
         let Some(node) = self.doc.node(id) else {
@@ -1049,7 +1049,7 @@ impl Hani {
     /// then ctrl+shift+G leaves the document exactly as it was.
     pub(super) fn ungroup_active_body(&mut self) {
         let Some(parent) = self.doc.parent_of(self.doc.active()) else {
-            self.status = "nothing to ungroup — this row is not in a folder".to_string();
+            self.status = "nothing to ungroup: this row is not in a folder".to_string();
             return;
         };
         let name = self.doc.node(parent).map_or_else(String::new, |node| node.name.clone());
@@ -1551,7 +1551,7 @@ impl Hani {
             self.doc.node(id).map_or_else(|| "that row".to_string(), |node| node.name.clone());
         self.solo = None;
         self.doc.display_visibility(None, &mut self.shown);
-        self.status = format!("left solo — {name} is hidden, so it was showing nothing");
+        self.status = format!("left solo: {name} is hidden, so it was showing nothing");
     }
 
     /// Drop solo the moment the row it names stops existing.
