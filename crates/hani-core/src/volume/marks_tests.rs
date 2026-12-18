@@ -100,17 +100,41 @@ proptest! {
         size in prop::array::uniform3(0i32..=9),
         axis in 0usize..3,
         below in any::<bool>(),
-        by in prop_oneof![-0.9f32..-0.1, 0.1f32..0.9],
+        by in prop_oneof![-0.9f32..-0.1, crate::testing::float_in(0.1..0.9)],
     ) {
-        let mut lo = IVec3::from_array(lo);
-        let mut hi = lo + IVec3::from_array(size);
-        if below {
-            hi[axis] = LOWEST_READ_BELOW;
-            lo[axis] = hi[axis] - size[axis];
-        } else {
-            lo[axis] = HIGHEST_READ_ABOVE;
-            hi[axis] = lo[axis] + size[axis];
-        }
-        pushed_in(radius, lo, hi, by, &format!("{lo} to {hi} by {by} on a ball of {radius}"));
+        ending_short_of_a_face(radius, lo, size, axis, below, by);
     }
+}
+
+/// [`a_box_ending_short_of_a_face_marks_every_brick_drawn_differently`] for
+/// one ball and box: `lo` and `size` with the box's `axis` put two voxels
+/// short of the face, from `below` or above.
+fn ending_short_of_a_face(
+    radius: f32,
+    lo: [i32; 3],
+    size: [i32; 3],
+    axis: usize,
+    below: bool,
+    by: f32,
+) {
+    let mut lo = IVec3::from_array(lo);
+    let mut hi = lo + IVec3::from_array(size);
+    if below {
+        hi[axis] = LOWEST_READ_BELOW;
+        lo[axis] = hi[axis] - size[axis];
+    } else {
+        lo[axis] = HIGHEST_READ_ABOVE;
+        hi[axis] = lo[axis] + size[axis];
+    }
+    pushed_in(radius, lo, hi, by, &format!("{lo} to {hi} by {by} on a ball of {radius}"));
+}
+
+/// The box the property failed on while the marks were put back to
+/// `MESH_REACH`, in pull request 520, as it shrank: one voxel, starting at
+/// [`HIGHEST_READ_ABOVE`] in `x`, its field lowered by a tenth. Its seed drew it
+/// from the strategy before `float_in`, which draws another from the same
+/// seed (issue 534).
+#[test]
+fn a_one_voxel_box_starting_above_a_face_marks_every_brick_drawn_differently() {
+    ending_short_of_a_face(23.443855, [0, -12, -19], [0, 0, 0], 0, false, -0.1);
 }

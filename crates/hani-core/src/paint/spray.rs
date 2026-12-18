@@ -280,7 +280,7 @@ mod tests {
         /// out, with or without overspray.
         #[test]
         fn the_spot_falls_away_from_its_middle(
-            radius in 0.2f32..20.0,
+            radius in crate::testing::float_in(0.2..20.0),
             a in 0.0f32..1.0,
             b in 0.0f32..1.0,
             overspray in proptest::bool::ANY,
