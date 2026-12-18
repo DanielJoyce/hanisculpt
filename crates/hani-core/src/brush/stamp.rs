@@ -1758,9 +1758,9 @@ mod tests {
     }
 
     /// The bricks a gesture may mark for the remesh as it stands: those of
-    /// each copy's box and of the voxel round it, which is as far as a
-    /// brick's mesh reads. Asked of the volume's own rule, so that it is
-    /// written once.
+    /// each copy's box and as far round it as a brick's mesh reads
+    /// (`MESH_REACH`). Asked of the volume's own rule, so that it is written
+    /// once.
     fn within_reach(gesture: &StampGesture, into: &mut BTreeSet<BrickCoord>) {
         let mut rule = Volume::new(1.0);
         for twin in &gesture.twins[..gesture.count] {
@@ -1779,8 +1779,8 @@ mod tests {
     ///
     /// Of the bricks marked for the remesh, after each and for each of the
     /// two: every brick whose mesh is not what it was is marked, and no
-    /// brick is marked that is outside the gesture's boxes and the voxel
-    /// round them, as they were before the step and as they are after it.
+    /// brick is marked that is beyond a mesh's reach of the gesture's boxes,
+    /// as they were before the step and as they are after it.
     /// That the two mark the same bricks is not a rule, though this
     /// asserted it until issue 356: a writer marks by the part of its box
     /// in each brick it changed, not by the voxels it changed, and the two

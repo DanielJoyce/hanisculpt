@@ -12,7 +12,7 @@ use crate::brick::{
     OUTSIDE, StoredBrick, apron_index, brick_index,
 };
 use crate::mask::{self, MaskBrick, MaskEdit, MaskField, MaskSlab, PROTECTED, UNMASKED};
-use crate::mesh::{BrickMesh, MeshScratch, mesh_apron};
+use crate::mesh::{BrickMesh, MeshScratch, bricks_reached, mesh_apron};
 use crate::paint::field::{PaintBrick, PaintField};
 use crate::region::FieldRegion;
 use crate::undo::StrokeEdit;
@@ -41,6 +41,11 @@ pub use sampler::Sampler;
 // `volume/mask_region.rs`.
 mod mask_region;
 pub use mask_region::RegionOp;
+
+// The marks for the remesh reach as far as a mesh reads. See
+// `volume/marks_tests.rs`.
+#[cfg(test)]
+mod marks_tests;
 #[cfg(test)]
 pub(crate) use settled::without as without_settled;
 
@@ -1533,7 +1538,7 @@ impl Volume {
         high: IVec3,
         apron: &mut ApronBuffer,
     ) {
-        let full_lo = coord.origin() - IVec3::ONE;
+        let full_lo = coord.apron_origin();
         let apron_lo = full_lo + low;
         let apron_hi = full_lo + high;
         let samples = apron.samples_mut();
@@ -1863,19 +1868,13 @@ impl Volume {
 
     // ---------------------------------------------------------- dirty tracking
 
-    /// Mark every brick overlapping an inclusive world voxel range as needing a
-    /// remesh, expanded by one voxel because a brick's apron reads one voxel
-    /// into each neighbour.
+    /// Mark for the remesh every brick whose drawn mesh a change to an
+    /// inclusive world voxel range can change: the range grown by
+    /// [`crate::mesh::MESH_REACH`] on every side ([`bricks_reached`]),
+    /// because a brick's apron reads a voxel into each neighbour and its
+    /// crease shading reads one more.
     pub fn mark_dirty_voxel_range(&mut self, min_voxel: IVec3, max_voxel: IVec3) {
-        let lo = BrickCoord::containing(min_voxel - IVec3::ONE).0;
-        let hi = BrickCoord::containing(max_voxel + IVec3::ONE).0;
-        for z in lo.z..=hi.z {
-            for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    self.dirty.insert(BrickCoord::new(x, y, z));
-                }
-            }
-        }
+        self.dirty.extend(bricks_reached(min_voxel, max_voxel));
     }
 
     #[inline]
@@ -1890,15 +1889,8 @@ impl Volume {
     /// This is a load time operation, used after seeding or opening a model.
     /// It is proportional to the whole volume and so must never run per frame.
     pub fn mark_everything_dirty(&mut self) {
-        let stored: Vec<BrickCoord> = self.bricks.keys().copied().collect();
-        for coord in stored {
-            for dz in -1..=1 {
-                for dy in -1..=1 {
-                    for dx in -1..=1 {
-                        self.dirty.insert(BrickCoord(coord.0 + IVec3::new(dx, dy, dz)));
-                    }
-                }
-            }
+        for coord in self.bricks.keys() {
+            self.dirty.extend(bricks_reached(coord.origin(), coord.max_voxel()));
         }
     }
 
@@ -3126,40 +3118,24 @@ impl Volume {
                     if relief.is_held() {
                         note_touched(field_touched, coord, coord.origin(), coord.max_voxel());
                     }
-                    for index in 0..27 {
-                        let around = IVec3::new(index % 3, index / 3 % 3, index / 9) - IVec3::ONE;
-                        dirty.insert(BrickCoord(coord.0 + around));
-                    }
+                    dirty.extend(bricks_reached(coord.origin(), coord.max_voxel()));
                 }
             }
         }
     }
 
-    /// Mark a brick and the twenty-six around it as needing a remesh.
-    ///
-    /// A brick's apron reads one voxel into each neighbour, so a change inside
-    /// one moves triangles that belong to the bricks around it.
     /// Put the paint of `coord` together again and mesh it, and mesh the
     /// bricks round it, whose mesh reads its colours at their shared face.
     pub(crate) fn restack_brick(&mut self, coord: BrickCoord) {
-        for dz in -1..=1 {
-            for dy in -1..=1 {
-                for dx in -1..=1 {
-                    self.remesh_only.insert(BrickCoord(coord.0 + IVec3::new(dx, dy, dz)));
-                }
-            }
-        }
+        self.remesh_only.extend(bricks_reached(coord.origin(), coord.max_voxel()));
         self.dirty.insert(coord);
     }
 
+    /// Mark a brick and the twenty-six around it as needing a remesh: a
+    /// change anywhere in it reaches the bricks round it
+    /// ([`Volume::mark_dirty_voxel_range`] of the whole brick).
     fn mark_brick_and_neighbours_dirty(&mut self, coord: BrickCoord) {
-        for dz in -1..=1 {
-            for dy in -1..=1 {
-                for dx in -1..=1 {
-                    self.dirty.insert(BrickCoord(coord.0 + IVec3::new(dx, dy, dz)));
-                }
-            }
-        }
+        self.mark_dirty_voxel_range(coord.origin(), coord.max_voxel());
     }
 
     /// Apply `edit` to the protection of every voxel in an inclusive voxel box.
