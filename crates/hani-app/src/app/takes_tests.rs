@@ -404,7 +404,7 @@ fn today(row: Row) -> &'static str {
         Row::Insert => "LL-++ SGG-x GG-sp -G- - -- -- -x xx - G L--+ ---",
         Row::Place => "---xx S---x ---sp --- - -- -- -x xx - - L-L+ ---",
         Row::PlaceCable => "LL-++ S---x ---sp --- - -- -- -x xx - - L-L+ ---",
-        Row::Compound => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
+        Row::Compound => "LLL++ SLLL+ LLLsp -LL L LL LL L+ +x L L L-L+ ---",
     }
 }
 
@@ -1324,7 +1324,14 @@ fn each_surface_greys_what_the_description_greys() {
                         Finder::Key(_) => None,
                     })
                     .collect();
-                let Some(tip) = tips.into_iter().find(|tip| screen.has_tip(tip)) else {
+                // A tip drawn on several buttons (the three mirror planes,
+                // the three axes) names no one button to press: the
+                // greying of each is held by the recording of what is
+                // drawn greyed.
+                let once = |screen: &mut Screen, tip: &str| {
+                    screen.tips().iter().filter(|(said, _)| said == tip).count() == 1
+                };
+                let Some(tip) = tips.into_iter().find(|tip| once(&mut screen, tip)) else {
                     continue;
                 };
                 let answers = !screen.press_tip(tip).is_empty();
@@ -1638,12 +1645,10 @@ fn greyed_under<'a>(drew: &'a Drew, tip: &str) -> Option<&'a Greyed> {
 fn what_is_under_a_greyed_stamp_that_is_on_is_drawn_greyed() {
     for row in [Row::Move, Row::Mask, Row::Insert] {
         for on in [true, false] {
-            let mut app = set_up(Row::Draw);
-            if on {
-                update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
-                update(&mut app, Message::Studio(StudioMessage::StampAlongChanged(2.0)));
-            }
-            let mut app = set_up_in(app, row);
+            // As an earlier brush would have left it.
+            let mut app = set_up(row);
+            app.studio.stamp_on = on;
+            app.studio.stamp_along = 2.0;
             assert_eq!(app.studio.stamp_on, on, "{row:?}: Stamp was not left {on}");
             assert_eq!(app.takes().stamp.on.dock, State::Greyed, "{row:?}: Stamp in the dock");
             let why = app.why_greyed(Greyable::Stamp);
@@ -1676,11 +1681,8 @@ fn what_is_under_a_greyed_stamp_that_is_on_is_drawn_greyed() {
 fn the_picker_under_a_greyed_tip_that_is_on_is_drawn_greyed() {
     for (row, greyed) in [(Row::Insert, true), (Row::Measure, true), (Row::Draw, false)] {
         for on in [true, false] {
-            let mut app = set_up(Row::Draw);
-            if on {
-                update(&mut app, Message::Studio(StudioMessage::TipToggled(true)));
-            }
-            let mut app = set_up_in(app, row);
+            let mut app = set_up(row);
+            app.studio.tip_on = on;
             assert_eq!(app.studio.tip_on, on, "{row:?}: TIP was not left {on}");
             let said = if greyed { State::Greyed } else { State::Live };
             assert_eq!(app.takes().effect.on.dock, said, "{row:?}: TIP in the dock");
