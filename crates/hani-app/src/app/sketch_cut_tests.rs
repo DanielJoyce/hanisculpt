@@ -299,8 +299,8 @@ pub(super) fn any_open_line() -> impl Strategy<Value = (String, Vec<Vector>)> {
             (format!("bow {bow:.0} on {chord:.0} at {turn:.2}"), points)
         },
     );
-    let u = (centre.clone(), 0.0..TAU, -10.0f32..45.0, hani_core::testing::float_in(0.4..1.1)).prop_map(
-        |(middle, turn, lean, scale)| {
+    let u = (centre.clone(), 0.0..TAU, -10.0f32..45.0, hani_core::testing::float_in(0.4..1.1))
+        .prop_map(|(middle, turn, lean, scale)| {
             let slant = lean.to_radians().tan();
             let corners = [
                 v(-160.0 + 340.0 * slant, -170.0),
@@ -311,8 +311,7 @@ pub(super) fn any_open_line() -> impl Strategy<Value = (String, Vec<Vector>)> {
             let along = Vec2::from_angle(turn);
             let points = corners.map(|corner| middle + along.rotate(corner * scale));
             (format!("U leaning {lean:.1} turned {turn:.2}"), pixels(&dense(&points)))
-        },
-    );
+        });
     let c = (centre.clone(), 80.0f32..200.0, 0.0..TAU, 30.0f32..150.0, any::<bool>()).prop_map(
         |(middle, radius, from, apart, backwards)| {
             let gap = 2.0 * (apart / (2.0 * radius)).min(1.0).asin();
