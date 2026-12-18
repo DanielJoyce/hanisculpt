@@ -217,6 +217,34 @@ pub fn toggle<'a>(
         .on_press(on_press)
 }
 
+/// [`toggle`] greyed (issue 333): drawn where it is, lit or not as it is
+/// set, and taking no press. Lit, it is filled with the accent dimmed
+/// (`theme::tool_button_lit_greyed`): `theme::tool_button_active` disabled
+/// is drawn as live.
+pub fn toggle_greyed<'a>(
+    label: impl text::IntoFragment<'a>,
+    selected: bool,
+) -> iced::widget::Button<'a, Message> {
+    button(text(label).size(theme::LABEL_SIZE).align_x(Alignment::Center).width(Length::Fill))
+        .padding(theme::PAD_CHOICE)
+        .style(if selected { theme::tool_button_lit_greyed } else { theme::tool_button })
+}
+
+/// [`toggle`] with its tip, or [`toggle_greyed`] with it when `greyed`.
+pub fn toggle_unless<'a>(
+    label: impl text::IntoFragment<'a>,
+    selected: bool,
+    on_press: Message,
+    greyed: bool,
+    said_on_hover: impl text::IntoFragment<'a>,
+) -> Element<'a, Message> {
+    if greyed {
+        tip_greyed(toggle_greyed(label, selected), said_on_hover)
+    } else {
+        tip(toggle(label, selected, on_press), said_on_hover)
+    }
+}
+
 /// A choice of a few, side by side, one of them lit, each with what it
 /// does shown on hover. See `app/tips.rs`.
 ///
@@ -255,18 +283,53 @@ pub fn segmented_greyed<'a, T: Copy + PartialEq + 'a, W: text::IntoFragment<'a> 
         .into_iter()
         .fold(row![].spacing(theme::S1), |assembled, (value, name, what)| {
             let share = name.len() as u16 + 2;
-            let greyed = button(
-                text(name).size(theme::LABEL_SIZE).align_x(Alignment::Center).width(Length::Fill),
-            )
-            .padding(theme::PAD_CHOICE)
-            .style(if value == selected {
-                theme::tool_button_lit_greyed
-            } else {
-                theme::tool_button
-            });
-            assembled.push(container(tip(greyed, what)).width(Length::FillPortion(share)))
+            let greyed = toggle_greyed(name, value == selected);
+            assembled.push(container(tip_greyed(greyed, what)).width(Length::FillPortion(share)))
         })
         .into()
+}
+
+/// [`segmented_tips`], or [`segmented_greyed`] when `greyed`.
+pub fn segmented_unless<'a, T: Copy + PartialEq + 'a, W: text::IntoFragment<'a> + 'a>(
+    choices: impl IntoIterator<Item = (T, &'a str, W)>,
+    selected: T,
+    on_choose: impl Fn(T) -> Message + 'a,
+    greyed: bool,
+) -> Element<'a, Message> {
+    if greyed {
+        segmented_greyed(choices, selected)
+    } else {
+        segmented_tips(choices, selected, on_choose)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The tips of the controls drawn greyed on this thread, in order: what
+    /// [`tip_greyed`] was given. Only in a test build.
+    static DRAWN_GREYED: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// [`tip`] on a control drawn greyed, recorded as greyed in a test build:
+/// a test finds a choice by its tip and asks whether it is greyed
+/// (`greyed_tips_drawn_by`).
+pub fn tip_greyed<'a>(
+    content: impl Into<Element<'a, Message>>,
+    name: impl text::IntoFragment<'a>,
+) -> Element<'a, Message> {
+    let name = name.into_fragment();
+    #[cfg(test)]
+    DRAWN_GREYED.with(|greyed| greyed.borrow_mut().push(name.to_string()));
+    tip(content, name)
+}
+
+/// The tips of the controls `draw` makes greyed, in the order made.
+#[cfg(test)]
+pub(crate) fn greyed_tips_drawn_by<T>(draw: impl FnOnce() -> T) -> Vec<String> {
+    DRAWN_GREYED.with(|greyed| greyed.borrow_mut().clear());
+    drop(draw());
+    DRAWN_GREYED.with(|greyed| greyed.take())
 }
 
 #[cfg(test)]
@@ -364,6 +427,7 @@ pub struct IconButton<'a> {
     look: Look,
     ink: Option<iced::Color>,
     on_press: Option<Message>,
+    greyed: bool,
 }
 
 /// What is drawn in it.
@@ -514,7 +578,16 @@ impl<'a> IconButton<'a> {
             look: Look::Tool,
             ink: None,
             on_press: None,
+            greyed: false,
         }
+    }
+
+    /// Greyed (issue 333): drawn where it is, lit or not, and taking no
+    /// press whatever `on_press` was given. Lit, it is filled with the
+    /// accent dimmed (`theme::tool_button_lit_greyed`).
+    pub fn greyed(mut self, greyed: bool) -> Self {
+        self.greyed = greyed;
+        self
     }
 
     /// Lit, as the chosen one of a set or a switch that is on.
@@ -697,6 +770,11 @@ impl<'a> IconButton<'a> {
     }
 
     fn style_and_ink(&self) -> (theme::ButtonStyle, iced::Color) {
+        if self.greyed {
+            let style: theme::ButtonStyle =
+                if self.lit { theme::tool_button_lit_greyed } else { theme::tool_button };
+            return (style, theme::TEXT_MUTE);
+        }
         match (self.look, self.lit) {
             (Look::Tool, lit) => theme::tool_toggle(lit),
             (Look::Quiet, true) => theme::tool_toggle(true),
@@ -761,6 +839,9 @@ impl<'a> From<IconButton<'a>> for Element<'a, Message> {
             Shape::Across => pressed.width(Length::Fill).height(side),
             Shape::Square(_) => pressed.width(side).height(side),
         };
+        if this.greyed {
+            return tip_greyed(pressed, this.said_on_hover);
+        }
         tip(pressed.on_press_maybe(this.on_press), this.said_on_hover)
     }
 }
@@ -879,6 +960,12 @@ impl<'a> Number<'a> {
     pub fn greyed(mut self, greyed: bool) -> Self {
         self.greyed = greyed;
         self
+    }
+
+    /// Greyed, with `said` as its tip in place of its own, when `greyed`;
+    /// as it is otherwise (issue 443).
+    pub fn greyed_saying(self, greyed: bool, said: &'static str) -> Self {
+        if greyed { self.greyed(true).tip(said) } else { self }
     }
 
     /// Something beside the field, such as an Apply button.

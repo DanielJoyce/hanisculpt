@@ -67,6 +67,7 @@ use super::brush_in_hand::Held;
 use super::folds::Block;
 use super::picture_in_hand::Bench;
 use super::presets::{Place, Preset, Presets, StampOf};
+use super::takes::State;
 use crate::message::{LoadedStamp, Message, ModelsMessage, StudioMessage};
 use crate::theme;
 
@@ -1116,11 +1117,26 @@ impl Hani {
     /// In place of the classic brush's row of four while a brush on the
     /// field is in hand. The four are still the classic brush's setting,
     /// changed by its own message.
-    pub(super) fn profile_row(&self) -> Element<'_, Message> {
+    pub(super) fn profile_row(&self, greyed: bool) -> Element<'_, Message> {
         let live = self.studio.profile(self.brush.falloff).shape;
+        let plateau = crate::ui::number(
+            &self.drafts,
+            "studio.plateau",
+            "Flat middle",
+            self.studio.plateau,
+            PLATEAU_RANGE,
+            |share| Message::Studio(StudioMessage::PlateauChanged(share)),
+        )
+        .step(0.05)
+        .shown(if self.studio.plateau > 0.0 {
+            format!("{:.2}", self.studio.plateau)
+        } else {
+            "none".to_string()
+        });
+        let plateau = plateau.greyed_saying(greyed, self.greyed_says());
         column![
             crate::ui::sub_label("Profile"),
-            crate::ui::segmented_tips(
+            crate::ui::segmented_unless(
                 Shape::ALL.map(|shape| (shape, shape.label(), super::tips::profile(shape))),
                 live,
                 |shape| {
@@ -1128,22 +1144,10 @@ impl Hani {
                         Some(curve) => Message::FalloffChanged(curve),
                         None => Message::Studio(StudioMessage::RoundChosen),
                     }
-                }
+                },
+                greyed,
             ),
-            crate::ui::number(
-                &self.drafts,
-                "studio.plateau",
-                "Flat middle",
-                self.studio.plateau,
-                PLATEAU_RANGE,
-                |share| Message::Studio(StudioMessage::PlateauChanged(share)),
-            )
-            .step(0.05)
-            .shown(if self.studio.plateau > 0.0 {
-                format!("{:.2}", self.studio.plateau)
-            } else {
-                "none".to_string()
-            }),
+            plateau,
         ]
         .spacing(theme::S2)
         .into()
@@ -1557,7 +1561,9 @@ impl Hani {
                 column![
                     self.rack_swatches(POPUP_ACROSS + 2),
                     self.touch_picker(false),
-                    self.paint_sizes()
+                    self.paint_sizes(
+                        self.takes().radius.number.on.card == super::takes::State::Greyed
+                    )
                 ]
                 .spacing(theme::S2)
                 .into(),
@@ -1730,16 +1736,20 @@ impl Hani {
 
     /// Stamp, and what is under it once it is on: STROKE's, where the
     /// brushes shape the model ([`Hani::offers_stamp`]). Not made at all
-    /// where it is not offered.
-    fn stamp_controls(&self) -> Element<'_, Message> {
+    /// where it is not offered. Greyed with Move or the mask in hand,
+    /// showing what Stamp was left at (issue 443): neither stamps.
+    fn stamp_controls(&self, greyed: bool) -> Element<'_, Message> {
         let changed = |message: StudioMessage| Message::Studio(message);
-        let stamping = self.stamping();
-        let mut stamp = column![crate::ui::tip(
-            crate::ui::toggle("Stamp", stamping, changed(StudioMessage::StampToggled(!stamping)),),
-            "Press the brush in once, sized and turned by the drag"
+        let on = self.studio.stamp_on;
+        let mut stamp = column![crate::ui::toggle_unless(
+            "Stamp",
+            on,
+            changed(StudioMessage::StampToggled(!on)),
+            greyed,
+            "Press the brush in once, sized and turned by the drag",
         )]
         .spacing(theme::S2);
-        if stamping {
+        if self.stamping() {
             // One stamp sized by the drag, or a row of them at the brush's
             // size: pressed again, the row is put away.
             let along = self.studio.stamp_along > 0.0;
@@ -1790,20 +1800,22 @@ impl Hani {
     ///
     /// Stamp, and all that is under it, where the brushes shape the model:
     /// in Paint the section is the lead and the size from pressure, which
-    /// the paint brush has too. See `app/picture_in_hand.rs`.
+    /// the paint brush has too. See `app/picture_in_hand.rs`. Each drawn,
+    /// live or greyed, as [`Hani::takes`] says of the dock.
     pub(super) fn stroke_panel(&self) -> Element<'_, Message> {
         let changed = |message: StudioMessage| Message::Studio(message);
+        let takes = self.takes();
         let mut panel = column![].spacing(theme::S2);
-        if self.offers_stamp() {
-            panel = panel.push(self.stamp_controls());
+        if let Some(greyed) = takes.stamp.on.dock.drawn() {
+            panel = panel.push(self.stamp_controls(greyed));
         }
         // How a stroke builds, which was BRUSH's until issue 270, piece 3a:
         // for the brushes it was drawn for there.
-        if self.made_of_in_hand().is_some() {
+        if takes.builds_up.on.dock != State::Absent {
             panel = panel.push(self.building_controls());
         }
-        panel
-            .push(
+        if let Some(greyed) = takes.lazy.number.on.dock.drawn() {
+            panel = panel.push(
                 crate::ui::number(
                     &self.drafts,
                     "studio.lazy",
@@ -1817,17 +1829,24 @@ impl Hani {
                     format!("{:.0} px", self.studio.lazy_px)
                 } else {
                     "off".to_string()
-                }),
-            )
-            .push(crate::ui::number(
-                &self.drafts,
-                "studio.size_from_pressure",
-                "Size from pressure",
-                self.studio.size_from_pressure,
-                SIZE_RANGE,
-                move |share| changed(StudioMessage::SizeFromPressureChanged(share)),
-            ))
-            .into()
+                })
+                .greyed_saying(greyed, self.greyed_says()),
+            );
+        }
+        if let Some(greyed) = takes.size_from_pressure.on.dock.drawn() {
+            panel = panel.push(
+                crate::ui::number(
+                    &self.drafts,
+                    "studio.size_from_pressure",
+                    "Size from pressure",
+                    self.studio.size_from_pressure,
+                    SIZE_RANGE,
+                    move |share| changed(StudioMessage::SizeFromPressureChanged(share)),
+                )
+                .greyed_saying(greyed, self.greyed_says()),
+            );
+        }
+        panel.into()
     }
 }
 
@@ -2477,7 +2496,7 @@ mod tests {
         let panels = |app: &Hani| {
             drop(app.tool_tab(app.desk.now));
             drop(app.palette_blocks());
-            drop(app.profile_row());
+            drop(app.profile_row(false));
         };
         panels(&app);
         for actions in [Actions::CREASE, Actions::CLAY, Actions::default()] {
@@ -2899,7 +2918,7 @@ mod tests {
             assert_eq!(app.live_brush_name(), preset.name.to_uppercase());
             drop(app.palette_blocks());
             drop(app.tool_tab(app.desk.now));
-            drop(app.profile_row());
+            drop(app.profile_row(false));
         }
 
         // A brush that is not there is nothing, and not a panic.

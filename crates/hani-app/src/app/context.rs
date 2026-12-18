@@ -10,12 +10,14 @@
 //! a card at the pointer, built here by the same functions, so the two
 //! cannot come to offer different things: before this, the panel offered
 //! five falloff shapes and a flat middle while the menu offered four, and
-//! the menu's typed fields were its own.
+//! the menu's typed fields were its own. Whether each is drawn, and live
+//! or greyed, on each surface is [`Hani::takes`]'s to say (issue 443).
 
 use hani_core::{BrushKind, FalloffCurve, MirrorAxis};
-use iced::widget::{button, container, row, text};
+use iced::widget::{container, row, text};
 use iced::{Alignment, Element, Length};
 
+use super::takes::{Edge, Heeds, ToolInHand, State};
 use super::{Hani, Tool};
 use crate::message::{Message, Rail, StudioMessage};
 use crate::theme;
@@ -23,11 +25,26 @@ use crate::theme;
 /// The tip of the brush's numbers while the mask draws a shape.
 const SHAPE_HAS_NO_BRUSH: &str = "A shape masks what it takes, with no radius, strength or falloff";
 
+/// The tip of a brush's number greyed with a part in hand.
+const PART_HAS_NO_BRUSH: &str = "A part in hand goes on whole: it has no strength or falloff";
+
+/// The tip of a brush's control greyed for the tool in hand.
+pub(super) const NOT_TAKEN: &str = "The tool in hand does not take this";
+
 /// The radius's tip where the S drag moves it.
 const SIZE_DRAG_TIP: &str = "Or hold S and drag in the view";
 
 /// The weight's tip where the U drag moves it.
 const WEIGHT_DRAG_TIP: &str = "Or hold U and drag in the view";
+
+/// The radius's draft key, on every surface that draws it.
+pub(super) const RADIUS_KEY: &str = "brush.radius";
+
+/// The strength's draft key, the mask's strength's too.
+pub(super) const STRENGTH_KEY: &str = "brush.strength";
+
+/// The opacity's draft key: the bar's, the card's and SIZE's.
+pub(super) const OPACITY_KEY: &str = "paint.opacity";
 
 impl Hani {
     /// Whether the tool in hand lays colour rather than shaping the field.
@@ -35,17 +52,24 @@ impl Hani {
         self.brush.kind == BrushKind::Paint && self.tool != Tool::Mask
     }
 
-    /// Whether the tool in hand is sized and weighted at all: the cut and
-    /// the transform gizmo are neither.
-    pub(super) fn sized_now(&self) -> bool {
-        matches!(self.rail_lit(), Rail::Brush | Rail::Move | Rail::Paint | Rail::Mask)
+    /// What a brush's control greyed by [`Hani::takes`] says on hover.
+    pub(super) fn greyed_says(&self) -> &'static str {
+        if self.mask_sketches() {
+            return SHAPE_HAS_NO_BRUSH;
+        }
+        match self.tool_in_hand() {
+            ToolInHand::Shape | ToolInHand::Cable => PART_HAS_NO_BRUSH,
+            _ => NOT_TAKEN,
+        }
     }
 
-    /// The tool's size, as a number. `inline` for the bar.
-    pub(super) fn radius_number(&self, inline: bool) -> Element<'_, Message> {
+    /// The tool's size, as a number, drawn as `on` says (`Hani::takes`).
+    /// `inline` for the bar.
+    pub(super) fn radius_number(&self, inline: bool, on: State) -> Option<Element<'_, Message>> {
+        let greyed = on.drawn()?;
         let number = crate::ui::number(
             &self.drafts,
-            "brush.radius",
+            RADIUS_KEY,
             "Radius",
             self.brush.radius,
             super::MIN_RADIUS_MM..=self.max_radius(),
@@ -53,35 +77,25 @@ impl Hani {
         )
         .step(0.05)
         .shown(format!("{:.2} mm", self.brush.radius))
-        .greyed(self.mask_sketches());
+        .greyed(greyed);
         // The S drag is named where the tool in hand takes it (issue 442).
-        let number = if self.mask_sketches() {
-            number.tip(SHAPE_HAS_NO_BRUSH)
-        } else if self.takes().radius.drag == super::takes::Heeds::Heeded {
+        let number = if greyed {
+            number.tip(self.greyed_says())
+        } else if self.takes().radius.drag == Heeds::Heeded {
             number.tip(SIZE_DRAG_TIP)
         } else {
             number
         };
-        if inline { number.inline().into() } else { number.into() }
+        Some(if inline { number.inline().into() } else { number.into() })
     }
 
-    /// Whether the brush's strength and falloff are shown greyed and take
-    /// nothing: with a part in hand in Sculpt, which is set down whole and
-    /// reads neither (issue 333). Its size is still the part's size.
-    /// And with a shape chosen on the mask's strip, which masks what it
-    /// takes and reads none of the brush (issue 388).
-    pub(super) fn weight_greyed(&self) -> bool {
-        (self.holding_a_part() && !self.painting_now()) || self.mask_sketches()
-    }
-
-    /// The tool's weight: strength, or the paint's opacity. Always `Some`
-    /// since painting by filament slot, which had no half, was taken out.
-    /// Greyed with a part in hand (`weight_greyed`).
-    pub(super) fn weight_number(&self, inline: bool) -> Option<Element<'_, Message>> {
-        let number = self.weight();
+    /// The tool's weight: strength, or the paint's opacity, drawn as `on`
+    /// says, with the U drag named where it is heeded.
+    pub(super) fn weight_number(&self, inline: bool, on: State) -> Option<Element<'_, Message>> {
+        let number = self.weight(on)?;
         // The U drag is named where the tool in hand takes it (issue 442):
-        // asked here and not in `weight`, which `takes` asks.
-        let number = if self.takes().weight.drag == super::takes::Heeds::Heeded {
+        // asked here and not in `weight`, which the card's opacity shares.
+        let number = if on == State::Live && self.takes().weight.drag == Heeds::Heeded {
             number.tip(WEIGHT_DRAG_TIP)
         } else {
             number
@@ -89,74 +103,63 @@ impl Hani {
         Some(if inline { number.inline().into() } else { number.into() })
     }
 
-    /// What [`Hani::weight_number`] lays out, before it is laid out.
-    pub(super) fn weight(&self) -> crate::ui::Number<'_> {
-        if self.painting_now() {
-            return crate::ui::number(
+    /// What [`Hani::weight_number`] lays out, before it is laid out: the
+    /// one builder of the opacity, for the bar, SIZE and the card's colour
+    /// picker, and of the strength.
+    pub(super) fn weight(&self, on: State) -> Option<crate::ui::Number<'_>> {
+        let greyed = on.drawn()?;
+        let number = if self.painting_now() {
+            crate::ui::number(
                 &self.drafts,
-                "paint.opacity",
+                OPACITY_KEY,
                 "Opacity",
                 self.painting.opacity,
                 super::painting::OPACITY_RANGE,
                 |opacity| Message::Painting(crate::message::PaintingMessage::Opacity(opacity)),
             )
-            .shown(format!("{:.2}", self.painting.opacity));
-        }
-        let greyed = self.weight_greyed();
-        let number = crate::ui::number(
-            &self.drafts,
-            "brush.strength",
-            "Strength",
-            self.brush.strength,
-            super::MIN_STRENGTH..=self.max_strength(),
-            Message::BrushStrengthChanged,
-        )
-        .step(0.01)
-        .shown(format!("{:.2}", self.brush.strength))
-        .greyed(greyed);
-        if self.mask_sketches() {
-            number.tip(SHAPE_HAS_NO_BRUSH)
-        } else if greyed {
-            number.tip("A part in hand goes on whole: it has no strength")
+            .shown(format!("{:.2}", self.painting.opacity))
         } else {
-            number
-        }
+            crate::ui::number(
+                &self.drafts,
+                STRENGTH_KEY,
+                "Strength",
+                self.brush.strength,
+                super::MIN_STRENGTH..=self.max_strength(),
+                Message::BrushStrengthChanged,
+            )
+            .step(0.01)
+            .shown(format!("{:.2}", self.brush.strength))
+        };
+        Some(number.greyed_saying(greyed, self.greyed_says()))
     }
 
-    /// Whether [`Hani::falloff_choice`] offers the four curves, and not the
-    /// profile's shapes: for the mask and for the paint brush.
-    pub(super) fn falloff_is_curves(&self) -> bool {
-        self.painting_now() || self.tool == Tool::Mask
-    }
-
-    /// How the tool's edge falls away: the five shapes of a profile for a
-    /// brush on the field, upstream's four curves for the mask and for the
-    /// paint brush. Always `Some` since painting by filament slot, which
-    /// had no edge, was taken out. The five shapes are greyed with a part
-    /// in hand (`weight_greyed`).
-    pub(super) fn falloff_choice(&self) -> Option<Element<'_, Message>> {
-        if self.falloff_is_curves() {
+    /// How the tool's edge falls away, drawn as `on` says: the five shapes
+    /// of a profile for a brush on the field, upstream's four curves for
+    /// the mask, Move and the paint brush (`Takes::falloff`).
+    pub(super) fn falloff_choice(&self, offers: Edge, on: State) -> Option<Element<'_, Message>> {
+        let greyed = on.drawn()?;
+        if offers == Edge::Curves {
             let curves =
                 FalloffCurve::ALL.map(|curve| (curve, curve.label(), super::tips::falloff(curve)));
-            if self.weight_greyed() {
-                return Some(crate::ui::segmented_greyed(curves, self.brush.falloff));
-            }
-            return Some(crate::ui::segmented_tips(
+            return Some(crate::ui::segmented_unless(
                 curves,
                 self.brush.falloff,
                 Message::FalloffChanged,
+                greyed,
             ));
         }
         use hani_core::brush::compound::Shape;
         let live = self.studio.profile(self.brush.falloff).shape;
         let shapes = Shape::ALL.map(|shape| (shape, shape.label(), super::tips::profile(shape)));
-        if self.weight_greyed() {
-            return Some(crate::ui::segmented_greyed(shapes, live));
-        }
-        Some(crate::ui::segmented_tips(shapes, live, |shape| match shape.curve() {
-            Some(curve) => Message::FalloffChanged(curve),
-            None => Message::Studio(StudioMessage::RoundChosen),
-        }))
+        Some(crate::ui::segmented_unless(
+            shapes,
+            live,
+            |shape| match shape.curve() {
+                Some(curve) => Message::FalloffChanged(curve),
+                None => Message::Studio(StudioMessage::RoundChosen),
+            },
+            greyed,
+        ))
     }
 
     /// The bar over the viewport.
@@ -175,8 +178,8 @@ impl Hani {
     }
 
     /// What the bar lays out, in order: the name of what is in hand; its
-    /// size, weight and falloff while it is sized; Part's buttons; the
-    /// sketch's; and the mirror planes.
+    /// size, weight and falloff, live or greyed as [`Hani::takes`] says;
+    /// Part's buttons; the sketch's; and the mirror planes.
     pub(super) fn context_bar_items(&self) -> Vec<Element<'_, Message>> {
         let lit = self.rail_lit();
         let name = text(match lit {
@@ -186,17 +189,16 @@ impl Hani {
         })
         .size(theme::LABEL_SIZE)
         .color(theme::TEXT);
+        let takes = self.takes();
         let mut items = vec![container(name).width(Length::Fixed(NAME_WIDTH)).into()];
-        if self.sized_now() {
-            items.push(self.radius_number(true));
-            items.extend(self.weight_number(true));
-            if let Some(falloff) = self.falloff_choice() {
-                items.push(container(falloff).width(Length::Fixed(FALLOFF_WIDTH)).into());
-            }
+        items.extend(self.radius_number(true, takes.radius.number.on.bar));
+        items.extend(self.weight_number(true, takes.weight.number.on.bar));
+        if let Some(falloff) = self.falloff_choice(takes.falloff.offers, takes.falloff.on.bar) {
+            items.push(container(falloff).width(Length::Fixed(FALLOFF_WIDTH)).into());
         }
         // With Place in hand the bar has the part's name and the mirror
-        // planes: *Soft join* and *Held off* are PLACE's, on the Tool tab
-        // (issue 270, piece 3b, `app/place.rs`).
+        // planes, and a cable's thickness: *Soft join* and *Held off* are
+        // PLACE's, on the Tool tab (issue 270, piece 3b, `app/place.rs`).
         // Ring or Line, and Split in two: Part's (issue 270, piece 3c, see
         // `app/ring_cut.rs`). Then the sketch's, for the cut and for Part's
         // Line (issue 387, `app/sketching.rs`).
@@ -204,38 +206,16 @@ impl Hani {
             items.push(self.ring_cut_bar());
         }
         items.extend(self.sketch_bar());
-        items.push(self.mirror_toggles());
+        if let Some(greyed) = takes.symmetry.on.bar.drawn() {
+            items.push(self.mirror_planes(greyed, |axis| match axis {
+                MirrorAxis::X => "Mirror across X  X",
+                MirrorAxis::Y => "Mirror across Y  Y",
+                MirrorAxis::Z => "Mirror across Z  Z",
+            }));
+        }
         items
     }
-
-    /// The three mirror planes, as letters that light. They were on the
-    /// tool strip.
-    fn mirror_toggles(&self) -> Element<'_, Message> {
-        MirrorAxis::ALL
-            .into_iter()
-            .fold(
-                row![text("Mirror").size(theme::LABEL_SIZE).color(theme::TEXT_DIM)]
-                    .spacing(theme::S1)
-                    .align_y(Alignment::Center),
-                |assembled, axis| {
-                    let (style, _) = theme::tool_toggle(self.symmetry_settings().axis(axis));
-                    assembled.push(crate::ui::tip(
-                        button(text(axis.label()).size(theme::LABEL_SIZE))
-                            .padding(theme::PAD_BUTTON)
-                            .style(style)
-                            .on_press(Message::SymmetryAxisToggled(axis)),
-                        match axis {
-                            MirrorAxis::X => "Mirror across X  X",
-                            MirrorAxis::Y => "Mirror across Y  Y",
-                            MirrorAxis::Z => "Mirror across Z  Z",
-                        },
-                    ))
-                },
-            )
-            .into()
-    }
 }
-
 /// How wide the tool's name is on the bar, so that the controls after it do
 /// not move as it changes from DRAW to CLAY STRIPS.
 const NAME_WIDTH: f32 = 96.0;
@@ -254,43 +234,35 @@ mod tests {
         app
     }
 
-    /// The bar and the tool menu offer the same falloff, for every
-    /// kind of tool: they are built by one function, and this says which
-    /// choice that function makes for each.
+    /// The brush's size, weight and falloff on the bar, as `Hani::takes`
+    /// gives them: greyed in Sculpt under a tool that reads none of them
+    /// (the cut), and not laid out in a workspace that never has them
+    /// (Transform's Place, where the bar is the part's name and the mirror
+    /// planes). `takes_tests` holds every tool to it; this is the bar's
+    /// own count of what it lays out.
     #[test]
-    fn the_falloff_offered_follows_the_tool() {
+    fn the_bar_lays_out_what_the_tool_takes() {
         let mut app = app();
-        // A brush on the field: a profile's five shapes.
-        assert!(app.falloff_choice().is_some());
-        assert!(!app.painting_now());
-        // The mask: upstream's four curves.
-        drop(app.update(Message::ToolChanged(Tool::Mask)));
-        assert!(app.falloff_choice().is_some());
-        drop(app.update(Message::ToolChanged(Tool::Mask)));
-        // The cut and the gizmo have no size, no weight and no falloff on
-        // the bar; the bar still has the mirror planes.
+        let numbers = |app: &Hani| {
+            crate::ui::numbers_drawn_by(|| app.context_bar_items())
+                .into_iter()
+                .map(|drawn| (drawn.key, drawn.greyed))
+                .filter(|(key, _)| [RADIUS_KEY, STRENGTH_KEY, OPACITY_KEY].contains(key))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(numbers(&app), [(RADIUS_KEY, false), (STRENGTH_KEY, false)]);
         drop(app.update(Message::ToolChanged(Tool::Cut)));
-        assert!(!app.sized_now());
+        assert_eq!(numbers(&app), [(RADIUS_KEY, true), (STRENGTH_KEY, true)]);
+        assert_eq!(app.takes().falloff.on.bar, State::Greyed);
         drop(app.update(Message::ToolChanged(Tool::Cut)));
-        assert!(app.sized_now());
-        // Measuring has no size either, and a part to add has none of a
-        // brush's. Its own two numbers were on the bar until issue 270,
-        // piece 3b: they are PLACE's now, and the bar is the part's name
-        // and the mirror planes.
-        drop(app.update(Message::RailChosen(Rail::Measure)));
-        assert!(!app.sized_now());
-        drop(app.update(Message::RailChosen(Rail::Measure)));
         drop(app.update(Message::WorkspaceChosen(crate::message::Workspace::Transform)));
         drop(app.update(Message::RailChosen(Rail::Place)));
-        assert!(!app.sized_now());
-        assert_eq!(app.placing_numbers().len(), 2);
+        assert_eq!(numbers(&app), []);
         assert_eq!(app.context_bar_items().len(), 2, "the bar has more than the name and mirror");
         drop(app.update(Message::WorkspaceChosen(crate::message::Workspace::Sculpt)));
         // Paint, by colour: an opacity and a falloff.
         drop(app.update(Message::BrushKindChanged(BrushKind::Paint)));
-        assert!(app.painting_now());
-        assert!(app.weight_number(false).is_some());
-        assert!(app.falloff_choice().is_some());
-        let _ = app.context_bar();
+        assert_eq!(numbers(&app), [(RADIUS_KEY, false), (OPACITY_KEY, false)]);
+        assert_eq!(app.takes().falloff.offers, Edge::Curves);
     }
 }

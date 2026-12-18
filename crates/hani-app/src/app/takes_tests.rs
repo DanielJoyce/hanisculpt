@@ -10,9 +10,9 @@
 //! wildcard, and [`today`] matches every row. A new parameter does not
 //! compile without a column: [`line`] takes [`Takes`] apart with no `..`.
 //!
-//! Where two surfaces disagree, the table says what each does, and the
-//! disagreement is named, with its ticket, in [`DISAGREE`]. Nothing here
-//! mends one.
+//! The bar, the Space card and the dock draw by the description (issue
+//! 443), and the tests below hold each to it by key and tip, greyed and
+//! live alike.
 
 use glam::Vec2;
 use hani_core::MaskFilter;
@@ -35,7 +35,7 @@ use crate::message::{
 };
 use crate::pen::{PenAction, PenButton};
 use crate::spacemouse::ButtonAction;
-use crate::ui::{Drawn, numbers_drawn_by, tips_drawn_by};
+use crate::ui::{Drawn, greyed_tips_drawn_by, numbers_drawn_by, tips_drawn_by};
 
 /// A tool to ask the description about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -536,8 +536,7 @@ type Gesture = (&'static str, Box<dyn Fn(&mut Hani)>, Vec<&'static str>);
 /// the number the description says, and that alone, where it says the
 /// drag or key is heeded; and nothing at all, no number of any tool and
 /// no undo entry, where it says refused. The description heeds them where
-/// the bar shows their number live (`heeded_on`), or for a cable on
-/// Place the card, which
+/// the bar shows their number live (`heeded_on`), which
 /// [`the_drags_are_heeded_where_the_bar_shows_their_number`] holds it to.
 #[test]
 fn the_drags_and_keys_do_what_the_description_says() {
@@ -582,19 +581,15 @@ fn the_drags_and_keys_do_what_the_description_says() {
 
 /// The description heeds a drag or a key where the bar shows its number
 /// live, and only there (issue 442's rule): a number greyed or not shown is
-/// not moved by a gesture the person cannot see the end of. One exception:
-/// a cable on Transform's Place is as thick as the radius, which the card
-/// shows there and the bar does not (issue 443), and S and the brackets
-/// size it where the card shows it live. Not the bar or the card in every
-/// row: the card shows the radius in Cut, Part, Measure, Look and Gizmo,
-/// and the weight in Cut, Measure and Look, where nothing reads them.
+/// not moved by a gesture the person cannot see the end of. A cable on
+/// Transform's Place is as thick as the radius, which the bar shows live
+/// there (issue 443), so S and the brackets size it by the same rule.
 #[test]
 fn the_drags_are_heeded_where_the_bar_shows_their_number() {
     let heeded_on = |bar: State| if bar == State::Live { Heeds::Heeded } else { Heeds::Refused };
     for row in every_row() {
         let takes = set_up(row).takes();
-        let on = takes.radius.number.on;
-        let radius = heeded_on(if row == Row::PlaceCable { on.card } else { on.bar });
+        let radius = heeded_on(takes.radius.number.on.bar);
         assert_eq!(takes.radius.drag, radius, "{row:?}: the S drag");
         assert_eq!(takes.radius.keys, radius, "{row:?}: `[` and `]`");
         assert_eq!(takes.weight.drag, heeded_on(takes.weight.number.on.bar), "{row:?}: U");
@@ -626,16 +621,20 @@ fn numbers(takes: &Takes) -> [(&'static str, &Number); 7] {
     ]
 }
 
-/// What one surface drew: its numbers, and what its tips say.
+/// What one surface drew: its numbers, what its tips say, and what the
+/// tips of its greyed controls say.
 struct Drew {
     numbers: Vec<Drawn>,
     tips: Vec<String>,
+    greyed: Vec<String>,
 }
 
 fn drew<T>(draw: impl FnOnce() -> T) -> Drew {
     let mut tips = Vec::new();
-    let numbers = numbers_drawn_by(|| tips = tips_drawn_by(draw));
-    Drew { numbers, tips }
+    let mut greyed = Vec::new();
+    let numbers =
+        numbers_drawn_by(|| greyed = greyed_tips_drawn_by(|| tips = tips_drawn_by(draw)));
+    Drew { numbers, tips, greyed }
 }
 
 /// Where the Space card is opened.
@@ -752,7 +751,7 @@ fn sought(takes: &Takes) -> Vec<Sought> {
         Sought {
             name: "pattern",
             on: takes.pattern.choice.on,
-            find: [vec![pattern_tip, pattern_label], vec![pattern_label], vec![pattern_tip]],
+            find: [vec![pattern_tip, pattern_label], vec![pattern_tip], vec![pattern_tip]],
             not: none(),
         },
         Sought {
@@ -986,9 +985,9 @@ fn each_range_is_the_one_its_number_holds_to() {
 
         let range = carried(&said.weight.number.range);
         for (typed, end) in [("1000", *range.end()), ("-1000", *range.start())] {
-            let key = app.weight().key();
+            let key = app.weight(State::Live).expect("a weight").key();
             app.drafts.insert(key, typed.to_string());
-            let submitted = app.weight().submitted();
+            let submitted = app.weight(State::Live).expect("a weight").submitted();
             update(&mut app, submitted);
             let now = match said.weight.shown {
                 Weighs::Opacity => app.painting.opacity,
@@ -1001,8 +1000,8 @@ fn each_range_is_the_one_its_number_holds_to() {
 
 /// Every choice is drawn on each surface where the description says it
 /// is shown, and on no other, for every tool, with no pattern and with
-/// one; the falloff with the edge it says, and a choice found by a number
-/// greyed as it says.
+/// one; the falloff with the edge it says, and a choice greyed as it
+/// says, whether it is found by its number or by its tip.
 #[test]
 fn each_surface_draws_the_choices_the_description_says() {
     let mut wrong = Vec::new();
@@ -1026,7 +1025,19 @@ fn each_surface_draws_the_choices_the_description_says() {
                     wrong.push(format!("{at} is drawn with {not:?}, another edge"));
                 }
                 for finder in found {
-                    let Finder::Key(key) = finder else { continue };
+                    let key = match finder {
+                        Finder::Key(key) => key,
+                        Finder::Tip(tip) => {
+                            let greyed = drew.greyed.iter().any(|said| said == tip);
+                            if greyed != (state == State::Greyed) {
+                                wrong.push(format!(
+                                    "{at} is said to be {state:?}, and {tip:?} is drawn with \
+                                     greyed {greyed}"
+                                ));
+                            }
+                            continue;
+                        }
+                    };
                     for number in drew.numbers.iter().filter(|number| number.key == key) {
                         if number.greyed != (state == State::Greyed) {
                             wrong.push(format!(

@@ -58,6 +58,7 @@ use hani_core::BrushKind;
 use iced::widget::{column, text};
 
 use super::folds::{Block, Panel};
+use super::takes::{Edge, State};
 use super::{Hani, Tool};
 use crate::message::{Message, PanelSection, Workspace};
 use crate::theme;
@@ -139,6 +140,17 @@ impl Hani {
         blocks
     }
 
+    /// Whether the Tool tab is the brush's, with SIZE, FALLOFF, STROKE and
+    /// PATTERN: Sculpt's, unless a part is held, and Paint's. The arms of
+    /// [`Hani::tool_tab`], asked by [`Hani::takes`] for what the dock draws.
+    pub(super) fn brush_docked(&self) -> bool {
+        match self.desk.now {
+            Workspace::Sculpt => !self.holding_a_part(),
+            Workspace::Paint => true,
+            Workspace::Transform | Workspace::Print => false,
+        }
+    }
+
     /// Whether the brush in hand is one on the field, whose profile, amounts
     /// and tip are its own: Sculpt's tool, and neither the paint brush nor
     /// Move.
@@ -174,22 +186,30 @@ impl Hani {
         .color(theme::TEXT_DIM);
         // The heading's hover line is in `app/help.rs`.
         self.section_with(PanelSection::Size, Some(in_hand.into()), move || {
-            let mut block = column![self.radius_number(false)].spacing(theme::S3);
-            // A painter's brush sizes. See `app/airbrush.rs`.
+            // Each drawn as `Hani::takes` says of the dock (issue 443).
+            let takes = self.takes();
+            let radius = takes.radius.number.on.dock;
+            let mut block =
+                column![].push(self.radius_number(false, radius)).spacing(theme::S3);
+            // A painter's brush sizes, greyed with the radius. See
+            // `app/airbrush.rs`.
             if self.desk.now == Workspace::Paint && self.brush.kind == BrushKind::Paint {
-                block = block.push(self.paint_sizes());
+                block = block.push(self.paint_sizes(radius == State::Greyed));
             }
-            if let Some(weight) = self.weight_number(false) {
-                block = block.push(weight);
-            }
+            block = block.push(self.weight_number(false, takes.weight.number.on.dock));
+            let scale = takes.scale_with_model.on.dock;
+            let checkbox = iced::widget::checkbox(self.dynamic_radius)
+                .label("scale with model")
+                .text_size(theme::LABEL_SIZE);
             block
-                .push(crate::ui::tip(
-                    iced::widget::checkbox(self.dynamic_radius)
-                        .label("scale with model")
-                        .on_toggle(Message::DynamicRadiusToggled)
-                        .text_size(theme::LABEL_SIZE),
-                    SCALE_WITH_MODEL_TIP,
-                ))
+                .push(match scale.drawn() {
+                    None => None,
+                    Some(true) => Some(crate::ui::tip_greyed(checkbox, SCALE_WITH_MODEL_TIP)),
+                    Some(false) => Some(crate::ui::tip(
+                        checkbox.on_toggle(Message::DynamicRadiusToggled),
+                        SCALE_WITH_MODEL_TIP,
+                    )),
+                })
                 .into()
         })
     }
@@ -199,8 +219,9 @@ impl Hani {
     /// `curve.rs` and issue 78), and what shapes it.
     fn falloff_section(&self) -> Panel<'_> {
         self.section(PanelSection::Falloff, move || {
-            let field_brush = self.field_brush();
-            let profile = if field_brush {
+            let falloff = self.takes().falloff;
+            let on = falloff.on.dock;
+            let profile = if falloff.dock_offers == Edge::Profile {
                 self.studio.profile(self.brush.falloff)
             } else {
                 hani_core::brush::compound::Profile::of(self.brush.falloff)
@@ -208,13 +229,12 @@ impl Hani {
             let edge = crate::curve::curve(crate::curve::cross_section(move |distance| {
                 profile.weight(distance)
             }));
-            let mut block = column![edge].spacing(theme::S3);
-            if field_brush {
-                block = block.push(self.profile_row());
-            } else if let Some(falloff) = self.falloff_choice() {
-                block = block.push(falloff);
+            let block = column![edge].spacing(theme::S3);
+            match falloff.dock_offers {
+                Edge::Profile => block.push(on.drawn().map(|greyed| self.profile_row(greyed))),
+                offers => block.push(self.falloff_choice(offers, on)),
             }
-            block.into()
+            .into()
         })
     }
 

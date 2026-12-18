@@ -162,12 +162,30 @@ Rest the pointer on a button to see what it does.
 - **[** and **]** change the brush size, and dragging with **S** or **U** held
   changes the size or the weight the bar shows: the strength, the mask's
   strength with the mask in hand, or the opacity in Paint. Each works
-  only where the bar shows its number and it is not greyed: under Cut,
-  Part, Measure, Look and the gizmo, and with a sketched mask up, **S**,
-  **[**, **]** and **U** do nothing, and with an insert brush in hand
-  **U** does nothing. A press with the key held then does what the tool
+  only where the bar shows its number and it is not greyed (below): under
+  Cut, Part, Measure, Look and the gizmo, and with a sketched mask up,
+  **S**, **[**, **]** and **U** do nothing; with a stamp pressed once
+  **S**, **[** and **]** do nothing; and **U** does nothing where the
+  strength is greyed. A press with the key held then does what the tool
   does. With a cable in hand on Transform's Place, **S**, **[** and **]**
-  set its thickness, which the Space card shows.
+  set its thickness, which the bar and the Space card show.
+- **What the tool in hand does not use is greyed**, on the bar over the
+  view, on the Space card and in the Tool tab alike, and keeps its value
+  for the next tool that uses it:
+  - Move: the pattern, *Lazy*, *Size from pressure* and *Stamp*.
+  - The mask: *Lazy*, *Size from pressure* and *Stamp*.
+  - Fill: the size, the falloff, the pattern and the mirror planes.
+  - The airbrush: the falloff, the pattern and the mirror planes.
+  - A decal: the falloff, the pattern and the mirror planes, and the
+    opacity unless it lays the paint in hand.
+  - A stamp pressed once: it is its picture's own size, so the size,
+    strength, falloff, pattern and *Lazy*. Pressed along the stroke, the
+    strength, falloff and pattern.
+  - Cut, Part, Measure, Look and the gizmo, in Sculpt and Paint: the size,
+    strength and falloff, and the mirror planes but for Cut.
+  - *Feature size* and *Depth*, while the pattern is None.
+
+  In Transform and Print the brush's controls are not shown at all.
 - **X**, **Y** and **Z** mirror strokes across a plane. Symmetry is each
   body's own: the mirrors and the radial copies shown are the chosen
   body's, choosing another shows its own, and a new body starts with none.
@@ -267,7 +285,7 @@ Rest the pointer on a button to see what it does.
   **U** held does nothing. In Transform nothing reads a strength: the two
   are not shown, whatever is in hand, and **U** does nothing there.
   Nor does **S**, as the bar there shows no size, but for a cable on
-  Place: **S**, **[** and **]** set its thickness, as the Space card does.
+  Place: **S**, **[** and **]** set its thickness, shown on the bar and the Space card.
 
 ## Cutting away and parting
 

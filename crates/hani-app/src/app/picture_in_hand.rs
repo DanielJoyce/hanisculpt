@@ -167,9 +167,11 @@ impl Hani {
     }
 
     /// Whether a drag on the model is a stamp and not a stroke: with Stamp
-    /// on, and never in Paint, whatever Stamp was left at in Sculpt.
+    /// on, and never in Paint, whatever Stamp was left at in Sculpt. Nor
+    /// with Move or the mask in hand (issue 443): Stamp is greyed for them,
+    /// and kept, and a stroke stays the stroke the rail lights.
     pub(super) fn stamping(&self) -> bool {
-        self.studio.stamp_on && self.offers_stamp()
+        self.studio.stamp_on && self.offers_stamp() && self.field_brush()
     }
 
     /// The part of a studio message that is a bench's own, taken here

@@ -17,23 +17,29 @@
 //! gesture asks (`app/sizing.rs`), and `toggle_mirror` asks
 //! [`Symmetry::keys`]; nothing else decides them.
 //!
-//! What the surfaces draw is not decided here yet: the bar
-//! (`app/context.rs`), the card (`tool_menu` in `app/panel.rs`), the dock
-//! (`app/tool_tab.rs` and `stroke_panel` in `app/studio.rs`) and the
-//! preset (`app/presets.rs`) each decide on their own. [`Hani::takes`] is
-//! put together from the predicates they ask (`sized_now`,
-//! `painting_now`, `weight`, `weight_greyed`, `card_weighs`,
-//! `card_chooses_pattern`, `falloff_is_curves`, `field_brush`,
-//! `made_of_in_hand`, `offers_stamp`, `stroke_strip_shown`,
-//! `stroke_live`, `stroke_sketches`, `mask_sketches`), and says what each
-//! surface does where two disagree: the disagreements are named in
-//! `app/takes_tests.rs`.
+//! **What the surfaces draw is decided here too** (issue 443): the bar
+//! (`app/context.rs`), the Space card (`tool_menu` in `app/panel.rs`) and
+//! the dock's Tool tab (`app/tool_tab.rs`, `stroke_panel` in
+//! `app/studio.rs`, `pattern_panel` in `app/pattern_controls.rs`,
+//! `symmetry_panel` in `app/radial.rs`) draw each control by the
+//! [`State`] they are given from here, and decide nothing of it.
 //!
-//! Where a surface decides in the shape of its code and not by a predicate
-//! that can be asked (the arms of `tool_tab`, a draft key, where a value is
-//! kept), this restates it, says so where it does, and the tests of
-//! `app/takes_tests.rs` hold the two together. Issue 443 turns the
-//! surfaces round, so that they read it and nothing is restated.
+//! What is decided is said by the rule of issue 333, from two facts:
+//!
+//! - **What the tool in hand reads** ([`ToolInHand::reads`]): one exhaustive
+//!   `match`, a row a tool, found by reading what each passes to the
+//!   engine (the table is in the pull request of issue 443). A parameter a
+//!   tool does not read is greyed where the workspace has it, and never
+//!   live: nothing here is made to read what it did not.
+//! - **What the workspace has.** Sculpt and Paint have the brush, so a
+//!   brush's control is always there, live or greyed. Transform and Print
+//!   have none (but a cable's thickness on Place), so there it is absent.
+//!   The mirror planes are the body's own in Transform, and Print has none.
+//!
+//! The dock draws the brush only where the Tool tab is the brush's
+//! ([`Hani::brush_docked`], which `tool_tab` asks too). Where a value is
+//! kept is restated, and `where_each_parameter_is_kept` holds it to a
+//! preset, a project and a new window.
 //!
 //! A number's step and unit are not here: each lives only in the view
 //! that builds the number (a literal step, a unit inside its `shown`
@@ -43,6 +49,10 @@
 
 use std::ops::RangeInclusive;
 
+use hani_core::BrushKind;
+
+use super::context::{OPACITY_KEY, RADIUS_KEY, STRENGTH_KEY};
+use super::pattern_controls::{DEPTH_KEY, DEPTH_RANGE, FEATURE_KEY};
 use super::{Hani, MIN_RADIUS_MM, MIN_STRENGTH, SizingTarget, Tool};
 use crate::message::Workspace;
 
@@ -60,6 +70,24 @@ impl State {
     /// Live, or greyed when `greyed`.
     fn unless(greyed: bool) -> State {
         if greyed { State::Greyed } else { State::Live }
+    }
+
+    /// What a view draws: `None` for absent, or whether it is greyed.
+    pub(super) fn drawn(self) -> Option<bool> {
+        match self {
+            State::Live => Some(false),
+            State::Greyed => Some(true),
+            State::Absent => None,
+        }
+    }
+
+    /// Greyed as well where `also` holds and it is drawn at all: a
+    /// pattern's numbers with no pattern chosen.
+    fn greyed_also(self, also: bool) -> State {
+        match self {
+            State::Live if also => State::Greyed,
+            state => state,
+        }
     }
 }
 
@@ -189,8 +217,8 @@ pub(super) struct Falloff {
     pub(super) kept: Kept,
 }
 
-/// The surface pattern: its choice, and its two numbers, which are drawn
-/// only once a pattern is chosen.
+/// The surface pattern: its choice, and its two numbers, which are greyed
+/// while no pattern is chosen (issue 443; they were hidden).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Pattern {
     pub(super) choice: Choice,
@@ -219,6 +247,158 @@ pub(super) struct Pen {
 pub(super) struct Lazy {
     pub(super) number: Number,
     pub(super) heeds: Heeds,
+}
+
+/// What is in hand, as the brush's controls see it: one variant for each
+/// set of parameters a tool reads. Asked of the state the rail is lit by
+/// (`Hani::rail_lit`), and never of [`Hani::takes`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ToolInHand {
+    /// A brush on the field, Move aside: Draw, Clay and the rest, and one
+    /// made of actions.
+    Field,
+    Move,
+    /// The mask brush, with any of its filters.
+    Mask,
+    /// A paint touch laid along the stroke: Loaded, Wash, Contrast,
+    /// Drybrush, Sponge.
+    PaintStroke,
+    Fill,
+    Airbrush,
+    /// A decal; `as_stamp` when it lays the paint in hand through the
+    /// picture, and not the picture's own colours.
+    Decal { as_stamp: bool },
+    /// The stamp, set down once (Along 0).
+    Stamp,
+    /// The stamp set down along the stroke.
+    StampRow,
+    /// A part set down whole: a shape, a body, a map or a model.
+    Shape,
+    /// A cable, as thick as the radius.
+    Cable,
+    Cut,
+    Measure,
+    /// The transform gizmo.
+    Gizmo,
+    Part,
+    /// Print's nothing in hand.
+    Look,
+}
+
+/// What a tool reads of the brush's controls, a parameter each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Reads {
+    pub(super) radius: bool,
+    /// The strength, the mask's strength or the opacity.
+    pub(super) weight: bool,
+    pub(super) falloff: bool,
+    pub(super) pattern: bool,
+    pub(super) symmetry: bool,
+    pub(super) size_from_pressure: bool,
+    pub(super) lazy: bool,
+    pub(super) pressure: bool,
+    pub(super) tilt: bool,
+    /// The Stamp toggle.
+    pub(super) stamp: bool,
+    /// EFFECT, TIP and the dabs of a brush made of actions.
+    pub(super) effect: bool,
+}
+
+impl Reads {
+    const NOTHING: Reads = Reads {
+        radius: false,
+        weight: false,
+        falloff: false,
+        pattern: false,
+        symmetry: false,
+        size_from_pressure: false,
+        lazy: false,
+        pressure: false,
+        tilt: false,
+        stamp: false,
+        effect: false,
+    };
+}
+
+impl ToolInHand {
+    /// What it reads. Read from what each passes to the engine, not
+    /// assumed; where one ought to read a parameter and does not, it is
+    /// greyed here and the ticket is named beside it.
+    pub(super) fn reads(self) -> Reads {
+        let nothing = Reads::NOTHING;
+        match self {
+            ToolInHand::Field => Reads {
+                radius: true,
+                weight: true,
+                falloff: true,
+                pattern: true,
+                symmetry: true,
+                size_from_pressure: true,
+                lazy: true,
+                pressure: true,
+                tilt: true,
+                stamp: true,
+                effect: true,
+            },
+            // `move_to` takes the falloff's curve, not the profile (Round,
+            // the flat middle: issue 440), and no pattern, no lead, no
+            // tilt and no size from pressure.
+            ToolInHand::Move => Reads {
+                radius: true,
+                weight: true,
+                falloff: true,
+                symmetry: true,
+                pressure: true,
+                ..nothing
+            },
+            // `mask_to`: no lead and no size from pressure.
+            ToolInHand::Mask => Reads {
+                radius: true,
+                weight: true,
+                falloff: true,
+                pattern: true,
+                symmetry: true,
+                pressure: true,
+                tilt: true,
+                ..nothing
+            },
+            ToolInHand::PaintStroke => Reads {
+                radius: true,
+                weight: true,
+                falloff: true,
+                pattern: true,
+                symmetry: true,
+                size_from_pressure: true,
+                lazy: true,
+                pressure: true,
+                tilt: true,
+                ..nothing
+            },
+            // A Fill floods the region under the press with the opacity.
+            ToolInHand::Fill => Reads { weight: true, lazy: true, ..nothing },
+            // `app/airbrush.rs`: a cone of the radius, no edge of its own
+            // and no pattern. Not mirrored (issue 448).
+            ToolInHand::Airbrush => {
+                Reads { radius: true, weight: true, lazy: true, pressure: true, ..nothing }
+            }
+            // `app/decal.rs`: a dab twice the radius; the opacity only
+            // through a stamp's paint: a picture in its own colours is not
+            // weighed, and no decal is mirrored (issue 448).
+            ToolInHand::Decal { as_stamp } => {
+                Reads { radius: true, weight: as_stamp, lazy: true, ..nothing }
+            }
+            // The picture's own size, set down once where pressed.
+            ToolInHand::Stamp => Reads { symmetry: true, stamp: true, ..nothing },
+            ToolInHand::StampRow => {
+                Reads { radius: true, symmetry: true, lazy: true, stamp: true, ..nothing }
+            }
+            // A part is as big as its drag; its size stays live by the
+            // maintainer's word on issue 333 ("the part shares it").
+            ToolInHand::Shape | ToolInHand::Cable => Reads { radius: true, symmetry: true, ..nothing },
+            ToolInHand::Cut => Reads { symmetry: true, ..nothing },
+            ToolInHand::Measure | ToolInHand::Gizmo | ToolInHand::Part | ToolInHand::Look => nothing,
+        }
+    }
 }
 
 /// What the tool in hand takes, a field a parameter. A new parameter is a
@@ -252,62 +432,84 @@ pub(super) struct Takes {
 }
 
 impl Hani {
+    /// What is in hand, as the brush's controls see it. In the order
+    /// `rail_lit` asks: measuring over every tool, then the tool, a part
+    /// in hand, the stamp, and the brush's kind.
+    pub(super) fn tool_in_hand(&self) -> ToolInHand {
+        use crate::message::PaintTouch;
+        if self.measure.armed {
+            return ToolInHand::Measure;
+        }
+        match self.tool {
+            Tool::Mask => return ToolInHand::Mask,
+            Tool::Cut => return ToolInHand::Cut,
+            Tool::Part => return ToolInHand::Part,
+            Tool::Look => return ToolInHand::Look,
+            Tool::Transform => return ToolInHand::Gizmo,
+            Tool::Sculpt => {}
+        }
+        if let Some(what) = self.inserts.what {
+            return if what.is_cable() { ToolInHand::Cable } else { ToolInHand::Shape };
+        }
+        if self.stamping() {
+            return if self.studio.stamp_along > 0.0 { ToolInHand::StampRow } else { ToolInHand::Stamp };
+        }
+        match self.brush.kind {
+            BrushKind::Move => ToolInHand::Move,
+            BrushKind::Paint => match self.touch.kind {
+                PaintTouch::Fill => ToolInHand::Fill,
+                PaintTouch::Airbrush => ToolInHand::Airbrush,
+                PaintTouch::Decal => ToolInHand::Decal { as_stamp: self.painting.decal.as_stamp },
+                PaintTouch::Loaded
+                | PaintTouch::Drybrush
+                | PaintTouch::Sponge
+                | PaintTouch::Wash
+                | PaintTouch::Contrast => ToolInHand::PaintStroke,
+            },
+            _ => ToolInHand::Field,
+        }
+    }
+
     /// What the tool in hand takes, on each surface. See the module's
     /// heading.
     pub(super) fn takes(&self) -> Takes {
         let absent = State::Absent;
         let only = |shown: bool, state: State| if shown { state } else { absent };
+        let in_hand = self.tool_in_hand();
+        let reads = in_hand.reads();
+        let now = self.desk.now;
         let mask = self.tool == Tool::Mask;
-        // The bar's brush numbers (`context_bar_items`).
-        let sized = self.sized_now();
-        // The card's weight and falloff (`tool_menu`).
-        let weighs = self.card_weighs();
-        // The dock's brush panels and its STROKE panel: Sculpt's, unless a
-        // part is held, and Paint's. This restates the arms of `tool_tab`,
-        // which decides by the shape of its `match` and has no predicate to
-        // ask; issue 443 turns the tab round to read this.
-        let docked = match self.desk.now {
-            Workspace::Sculpt => !self.holding_a_part(),
-            Workspace::Paint => true,
-            Workspace::Transform | Workspace::Print => false,
-        };
+        // Sculpt and Paint have the brush; Transform and Print never do.
+        let brushes = matches!(now, Workspace::Sculpt | Workspace::Paint);
+        // The dock's brush panels and its STROKE panel.
+        let docked = self.brush_docked();
+        // A shape on the mask's strip masks what it takes, with none of the
+        // brush's size, weight or edge (issue 388).
         let sketches = self.mask_sketches();
+        // A control of the brush: there in a workspace that has one, and
+        // greyed where the tool in hand does not read it (issue 333).
+        let brush = |read: bool| only(brushes, State::unless(!read));
+        let everywhere = |state: State| Surfaces { bar: state, card: state, dock: only(docked, state) };
 
-        let radius_state = State::unless(sketches);
-        let radius_bar = only(sized, radius_state);
-        let radius_read = if self.placing_a_cable() { radius_state } else { radius_bar };
+        // A cable on Transform's Place is as thick as the radius
+        // (`Hani::cable_point`), and the bar and the card show it there.
+        let radius_state =
+            if self.placing_a_cable() { State::Live } else { brush(reads.radius && !sketches) };
+        let radius_on = everywhere(radius_state);
         let radius = Radius {
             number: Number {
-                on: Surfaces {
-                    bar: radius_bar,
-                    card: radius_state,
-                    dock: only(docked, radius_state),
-                },
-                keys: Keys {
-                    bar: sized.then_some(RADIUS_KEY),
-                    card: Some(RADIUS_KEY),
-                    dock: docked.then_some(RADIUS_KEY),
-                },
+                on: radius_on,
+                keys: keyed(radius_on, RADIUS_KEY),
                 range: Range::Carried(MIN_RADIUS_MM..=self.max_radius()),
-                // Where each parameter is kept is restated, and held to a
-                // preset, a project and a new window by
-                // `where_each_parameter_is_kept`, until issue 443.
                 // A sculpt's view keeps the radius too (`apply_view`).
                 kept: Kept::PresetAndDocument,
             },
-            // Only where the bar shows it live (issue 442); and a cable on
-            // Transform's Place, which is as thick as the radius, where the
-            // card does (issue 443 has the bar show it there).
-            drag: heeded_on(radius_read),
-            keys: heeded_on(radius_read),
+            // Only where the bar shows it live (issue 442).
+            drag: heeded_on(radius_on.bar),
+            keys: heeded_on(radius_on.bar),
         };
 
-        // The bar's and the dock's weight is `weight()`, asked here for
-        // which weight it is and whether it is greyed.
-        let number = self.weight();
-        let key = number.key();
         let painting = self.painting_now();
-        let weight_state = State::unless(number.is_greyed());
         let shown = if painting {
             Weighs::Opacity
         } else if mask {
@@ -315,22 +517,15 @@ impl Hani {
         } else {
             Weighs::Strength
         };
-        let weight_bar = only(sized, weight_state);
+        let weight_on = everywhere(brush(reads.weight && !sketches));
         let weight = Weight {
             shown,
             number: Number {
-                on: Surfaces {
-                    bar: weight_bar,
-                    // Painting, the card's opacity is the colour picker's,
-                    // which is never greyed.
-                    card: if painting { State::Live } else { only(weighs, weight_state) },
-                    dock: only(docked, weight_state),
-                },
-                keys: Keys {
-                    bar: sized.then_some(key),
-                    card: (painting || weighs).then_some(key),
-                    dock: docked.then_some(key),
-                },
+                on: weight_on,
+                keys: keyed(
+                    weight_on,
+                    if painting { OPACITY_KEY } else { STRENGTH_KEY },
+                ),
                 range: Range::Carried(if painting {
                     super::painting::OPACITY_RANGE
                 } else {
@@ -346,94 +541,98 @@ impl Hani {
             },
             // The weight the bar shows, and only where it shows it live
             // (issue 442): the opacity while painting (issue 351).
-            drag: heeded_on(weight_bar),
+            drag: heeded_on(weight_on.bar),
         };
 
-        // `falloff_choice`: greyed as the strength is.
-        let edge_greyed = State::unless(self.weight_greyed());
-        let offers = if self.falloff_is_curves() { Edge::Curves } else { Edge::Shapes };
-        let field_brush = self.field_brush();
+        // The paint, the mask and Move take the four curves; a brush on
+        // the field takes a profile's shapes, Round among them, and the
+        // dock draws its profile.
+        let offers = if painting || mask || in_hand == ToolInHand::Move {
+            Edge::Curves
+        } else {
+            Edge::Shapes
+        };
         let falloff = Falloff {
-            on: Surfaces {
-                bar: only(sized, edge_greyed),
-                card: only(weighs, edge_greyed),
-                dock: only(docked, if field_brush { State::Live } else { edge_greyed }),
-            },
+            on: everywhere(brush(reads.falloff && !sketches)),
             offers,
-            dock_offers: if field_brush { Edge::Profile } else { offers },
+            dock_offers: if self.field_brush() { Edge::Profile } else { offers },
             kept: Kept::Preset,
         };
 
-        // The card draws the pattern but for the mask; the numbers only once
-        // one is chosen (hidden and not greyed). `chosen` restates the test
-        // the card and `pattern_panel` each make inline, until issue 443.
-        let chosen = self.brush.pattern.kind != hani_core::PatternKind::None;
-        let card_pattern = self.card_chooses_pattern();
-        let pattern_number = |card: &'static str, dock: &'static str| Number {
-            on: Surfaces {
-                bar: absent,
-                card: only(card_pattern && chosen, State::Live),
-                dock: only(docked && chosen, State::Live),
-            },
-            keys: Keys {
-                bar: None,
-                card: (card_pattern && chosen).then_some(card),
-                dock: (docked && chosen).then_some(dock),
-            },
-            range: Range::NotCarried,
+        // The mask's card shows its block in the pattern's place, which
+        // reads the pattern out and does not choose it (`mask_block`).
+        let pattern_state = brush(reads.pattern);
+        let choice_on = Surfaces {
+            bar: absent,
+            card: only(!mask, pattern_state),
+            dock: only(docked, pattern_state),
+        };
+        // Greyed, and not hidden, while no pattern is chosen.
+        let none = self.brush.pattern.kind == hani_core::PatternKind::None;
+        let numbers_on = Surfaces {
+            bar: absent,
+            card: choice_on.card.greyed_also(none),
+            dock: choice_on.dock.greyed_also(none),
+        };
+        let pattern_number = |key: &'static str, range| Number {
+            on: numbers_on,
+            keys: keyed(numbers_on, key),
+            range: Range::Carried(range),
             kept: Kept::Not,
         };
         let pattern = Pattern {
-            choice: Choice {
-                on: Surfaces {
-                    bar: absent,
-                    card: only(card_pattern, State::Live),
-                    dock: only(docked, State::Live),
-                },
-                kept: Kept::Not,
-            },
-            feature: pattern_number("menu.pattern_feature", "pattern.feature"),
-            depth: pattern_number("menu.pattern_depth", "pattern.depth"),
+            choice: Choice { on: choice_on, kept: Kept::Not },
+            feature: pattern_number(
+                FEATURE_KEY,
+                self.pattern_feature_range(),
+            ),
+            depth: pattern_number(
+                DEPTH_KEY,
+                DEPTH_RANGE,
+            ),
         };
 
         // EFFECT, TIP and the dabs: the dock's, for a brush made of
         // actions (`brush_panels`, `building_controls`).
         let made_of = docked && self.made_of_in_hand().is_some();
-        let dock_only =
-            |shown: bool| Surfaces { bar: absent, card: absent, dock: only(shown, State::Live) };
-        let effect = Choice { on: dock_only(made_of), kept: Kept::Preset };
+        let dock_only = |state: State| Surfaces { bar: absent, card: absent, dock: state };
+        let effect_on = dock_only(only(made_of, brush(reads.effect)));
+        let effect = Choice { on: effect_on, kept: Kept::Preset };
         let dabs = Number {
-            on: dock_only(made_of),
-            keys: Keys { bar: None, card: None, dock: made_of.then_some("studio.dabs") },
+            on: effect_on,
+            keys: keyed(effect_on, "studio.dabs"),
             range: Range::NotCarried,
             kept: Kept::Preset,
         };
-        let builds_up = Choice { on: dock_only(made_of), kept: Kept::Preset };
+        let builds_up = Choice { on: effect_on, kept: Kept::Preset };
+        let pressure_on = dock_only(only(docked, brush(reads.size_from_pressure)));
         let size_from_pressure = Number {
-            on: dock_only(docked),
-            keys: Keys {
-                bar: None,
-                card: None,
-                dock: docked.then_some("studio.size_from_pressure"),
-            },
+            on: pressure_on,
+            keys: keyed(pressure_on, "studio.size_from_pressure"),
             range: Range::Carried(super::studio::SIZE_RANGE),
             kept: Kept::Preset,
         };
-        // Drawn under the dock's radius (`size_section`), never greyed.
-        let scale_with_model = Choice { on: dock_only(docked), kept: Kept::Not };
+        // Drawn under the dock's radius (`size_section`), and greyed with it.
+        let scale_with_model = Choice { on: dock_only(radius_on.dock), kept: Kept::Not };
         // A stroke laid along a sketch puts the pen and the lead off
-        // (`lay_stroke_along`).
-        let laid = if self.stroke_sketches() { Heeds::Refused } else { Heeds::Heeded };
+        // (`lay_stroke_along`), and a tool that does not read them never
+        // takes them.
+        let laid = !self.stroke_sketches();
+        let heeded = |read: bool| if laid && read { Heeds::Heeded } else { Heeds::Refused };
+        let lazy_on = dock_only(only(docked, brush(reads.lazy)));
         let lazy = Lazy {
             number: Number {
-                on: dock_only(docked),
-                keys: Keys { bar: None, card: None, dock: docked.then_some("studio.lazy") },
+                on: lazy_on,
+                keys: keyed(lazy_on, "studio.lazy"),
                 range: Range::Carried(super::studio::LAZY_RANGE),
                 kept: Kept::Preset,
             },
-            heeds: laid,
+            heeds: heeded(reads.lazy),
         };
-        let stamp = Choice { on: dock_only(docked && self.offers_stamp()), kept: Kept::Preset };
+        // Offered where the brushes shape the model. Its state is kept
+        // under a tool that does not read it, and shown greyed.
+        let stamp =
+            Choice { on: dock_only(only(docked && self.offers_stamp(), brush(reads.stamp))), kept: Kept::Preset };
         let strip = self.stroke_strip_shown();
         let stroke_shape = Choice {
             on: Surfaces {
@@ -443,17 +642,21 @@ impl Hani {
             },
             kept: Kept::Not,
         };
-        // The bar's mirror toggles are drawn whatever the tool; SYMMETRY is
-        // on Sculpt's and Paint's tabs, and on Transform's: the arms of
-        // `tool_tab` again, restated until issue 443.
-        let symmetry_bar = State::Live;
+        // The mirror planes are the body's own: in Transform what a part
+        // set down repeats, and the frame the gizmo carries; Print has
+        // none. Elsewhere they are greyed for a tool that does not mirror.
+        let symmetry_state = match now {
+            Workspace::Transform => State::Live,
+            Workspace::Print => absent,
+            Workspace::Sculpt | Workspace::Paint => State::unless(!reads.symmetry),
+        };
         let symmetry = Symmetry {
             on: Surfaces {
-                bar: symmetry_bar,
+                bar: symmetry_state,
                 card: absent,
-                dock: only(docked || self.desk.now == Workspace::Transform, State::Live),
+                dock: only(docked || now == Workspace::Transform, symmetry_state),
             },
-            keys: heeded_on(symmetry_bar),
+            keys: heeded_on(symmetry_state),
             kept: Kept::Document,
         };
         // The card's mask block is drawn where its pattern is not; MASK on
@@ -461,7 +664,7 @@ impl Hani {
         let mask_controls = Choice {
             on: Surfaces {
                 bar: absent,
-                card: only(!card_pattern, State::Live),
+                card: only(mask, State::Live),
                 dock: only(mask && docked, State::Live),
             },
             kept: Kept::Not,
@@ -478,8 +681,8 @@ impl Hani {
             size_from_pressure,
             scale_with_model,
             lazy,
-            pressure: Pen { heeds: laid, kept: Kept::Not },
-            tilt: Pen { heeds: laid, kept: Kept::Not },
+            pressure: Pen { heeds: heeded(reads.pressure), kept: Kept::Not },
+            tilt: Pen { heeds: heeded(reads.tilt), kept: Kept::Not },
             stamp,
             stroke_shape,
             symmetry,
@@ -488,11 +691,17 @@ impl Hani {
     }
 }
 
+/// A number's draft key on each surface that draws it.
+fn keyed(on: Surfaces, key: &'static str) -> Keys {
+    let drawn = |state: State| (state != State::Absent).then_some(key);
+    Keys { bar: drawn(on.bar), card: drawn(on.card), dock: drawn(on.dock) }
+}
+
 /// A drag or a key is heeded where the bar shows what it moves live, and
 /// refused where the bar greys it or does not show it (issue 442): a
 /// number moved where it cannot be seen is the fault of issues 351 and
 /// 407. The one rule for S, U, `[`, `]` and `x`; a cable on Transform's
-/// Place asks it of the card (`Hani::placing_a_cable`).
+/// Place has its thickness live on the bar (`Hani::placing_a_cable`).
 fn heeded_on(bar: State) -> Heeds {
     match bar {
         State::Live => Heeds::Heeded,
@@ -538,10 +747,10 @@ impl Range {
     }
 }
 
-/// The radius's draft key, on every surface that draws it: restated from
-/// `radius_number`, until issue 444 gives a number one home.
-const RADIUS_KEY: &str = "brush.radius";
-
 #[cfg(test)]
 #[path = "takes_tests.rs"]
 mod takes_tests;
+
+#[cfg(test)]
+#[path = "takes_reads_tests.rs"]
+mod reads_tests;

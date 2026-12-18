@@ -141,6 +141,7 @@ mod paint_carry;
 mod painting;
 mod paints;
 mod panel;
+mod pattern_controls;
 mod shape_reading;
 mod shelf;
 mod snip;

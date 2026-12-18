@@ -6,7 +6,7 @@
 //! ([`Hani::takes`]) and of nothing else: the S drag and the brackets move
 //! the radius, and the U drag the weight the bar shows (the strength, the
 //! mask's strength, or the paint's opacity), and each only where the bar
-//! shows that number live, or for a cable on Transform's Place the card.
+//! shows that number live, a cable's thickness on Transform's Place too.
 //! A refused gesture leaves the pointer to the tool
 //! ([`Hani::sizing_heeded`]). Before this, `SizingStarted` and
 //! `apply_sizing` decided by a rule of their own (`Hani::weightless`), so U moved the

@@ -1322,13 +1322,10 @@ and take no press. The size stays live: it is the part's size.
 
 In Transform nothing reads a strength: not Place, not the gizmo, not
 Measure. Neither the strength nor the falloff is on the bar or on the
-Space card there, whatever is lit (`Hani::card_weighs`, keyed on the
-workspace). It was keyed on Place being lit, and Measure taken up over a
-part lights Measure and leaves the part in hand, so the card had both
-back, greyed (the review of pull request 349). Keyed on the workspace it
-also takes them off the card under the gizmo and under Measure with
-nothing in hand, where they were live: half of the second item of issue
-350.
+Space card there, whatever is lit: `Hani::takes` has the brush's
+controls only in Sculpt and Paint. (Keyed on Place being lit, Measure
+taken up over a part had them back on the card, greyed: the review of
+pull request 349.)
 
 **U** moves no strength with a part in hand or in Transform. Since issue
 442 that is asked of what the tool in hand takes (`Hani::takes`), where
@@ -1344,7 +1341,7 @@ the strength by all the travel made with the part in hand, 0.144 in one
 move in the review's probe. **S** follows the same rule since issue
 442: it sizes where the bar shows the radius live, so not under the
 gizmo, Cut, Part, Measure or Look; and a cable on Place, whose
-thickness is the radius, which the Space card shows there
+thickness is the radius, which the bar and the Space card show there
 (`Hani::placing_a_cable`). A press with a refused key held is the
 tool's, and so are the moves after it, and Space opens the card
 (`Hani::sizing_heeded`). A greyed number is its label in the
@@ -1352,20 +1349,36 @@ muted colour, its value with no field to type in, and a rail in place of the sli
 (`crate::ui::Number::greyed`); greyed shapes are buttons with no press,
 the chosen one a dimmed accent (`crate::ui::segmented_greyed`,
 `theme::tool_button_lit_greyed`), since the lit style drawn without a
-press looks live. The pattern stays live, as it did.
+press looks live. The pattern is greyed too: a part reads none.
 
-Not done: the gizmo's snap has no control of its own. The Space card in Transform with the gizmo in
-hand still offers a radius and a pattern that the gizmo does not read
-(issue 350).
+### Each surface asks what the tool reads (issue 443)
+
+The bar, the Space card and the Tool tab draw the brush's controls as
+`Hani::takes` says, each control live, greyed or not drawn, by the rule
+above: greyed where another tool in this workspace reads it, not drawn
+where the workspace never has it. What each tool reads is
+`ToolInHand::reads` (`app/takes.rs`), read off what each passes to the
+engine; Help (`docs/help/getting-around.md`, Sculpting) lists it for
+the user. A greyed number's
+label tip says why; a greyed choice keeps its own tip. A value greyed is
+kept, and is live again with the next tool that reads it. The pattern's
+*Feature size* and *Depth* are greyed while the pattern is None, each
+drawn under one draft key on the card and in the dock
+(`app/pattern_controls.rs`). A key that would change a greyed number (S,
+U, the brackets, the mirror keys) is refused, by the rule of issue 442.
+
+Not done: the gizmo's snap has no control of its own (issue 350).
+Where a tool ought to read a parameter and does not, it is greyed and
+not mended: the airbrush and a decal are not mirrored, and a decal in
+its own colours takes no opacity (issue 448); Move and the mask take
+the falloff's curve and not the profile (issue 440).
 `BrushStrengthChanged` and `FalloffChanged` are still taken with a part
 in hand: no control sends them, and the tests of pull request 331 that
 send them say so. No test presses a greyed control: there is no
-renderer for an `Element` in the tests (issue 345), so the tests hold
-Strength's flag (`Number::is_greyed`), what the bar lays out
-(`Hani::context_bar_items`), and the two predicates the falloff's shapes
-and the Space card follow (`Hani::weight_greyed`, `Hani::card_weighs`).
-That the shapes and the card follow them rests on reading the code: with
-either use taken out, no test fails.
+renderer for an `Element` in the tests (issue 345). The tests of
+`app/takes_tests.rs` record what each surface draws (each number's key
+and whether it is greyed, each tip, and the tips of greyed controls) for
+every tool in every workspace, and hold it to `Hani::takes`.
 
 Tests: `each_of_add_s_controls_has_one_home` takes up each sort of part
 (a shape, a cable, a hung cable, a map, a map changed, a copy of a body,

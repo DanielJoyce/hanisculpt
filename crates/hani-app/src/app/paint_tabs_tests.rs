@@ -135,7 +135,7 @@ fn the_films_numbers_are_drawn_in_film_alone() {
     app.studio.popup = Some(glam::Vec2::new(300.0, 200.0));
     let elsewhere = [
         ("Preferences", keys_of(|| app.preferences_card())),
-        ("the Space card", keys_of(|| app.colour_picker())),
+        ("the Space card", keys_of(|| app.colour_picker(app.takes().weight.number.on.card))),
         ("the PAINTS menu", keys_of(|| app.palette_popup())),
     ];
     for (what, keys) in elsewhere {
@@ -155,7 +155,7 @@ fn the_space_card_and_the_paints_menu_are_as_they_were() {
         // Up at the pointer, as P puts it.
         app.studio.popup = Some(glam::Vec2::new(300.0, 200.0));
         assert!(app.palette_popup().is_some(), "the PAINTS menu is not up");
-        assert_eq!(keys_of(|| app.colour_picker()), ["paint.opacity"], "{touch:?}");
+        assert_eq!(keys_of(|| app.colour_picker(app.takes().weight.number.on.card)), ["paint.opacity"], "{touch:?}");
         assert_eq!(keys_of(|| app.palette_popup()), Vec::<&str>::new(), "{touch:?}");
     }
 }
