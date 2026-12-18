@@ -1161,6 +1161,7 @@ mod tests {
     use super::*;
     use crate::brick::{INSIDE, OUTSIDE};
     use proptest::prelude::*;
+    use proptest::test_runner::TestCaseResult;
 
     /// A slab: solid below a plane through `point`, at any tilt and phase,
     /// built from the plane's own distance so the field is exact.
@@ -1473,28 +1474,12 @@ mod tests {
         /// in a 2 mm trench) and 1.15 at the fit itself, measured.
         #[test]
         fn a_larger_ball_is_never_nearer_the_floor(
-            width in 0.6f32..3.0,
+            width in crate::testing::float_in(0.6..3.0),
             depth in 0.5f32..2.0,
             across in -0.4f32..0.4,
             radius in 0.25f32..2.5,
         ) {
-            let voxel = 0.125;
-            let volume = trench(voxel, width, depth);
-            let (at, _) = on_surface(&volume, Vec3::new(across * width, -depth, 0.0));
-            for radius in [radius, radius * 1.02, radius * 1.1] {
-                let held = quantised(radius);
-                let fits = width * 0.5 / held;
-                if (0.95..1.06).contains(&fits) {
-                    continue;
-                }
-                let spacing = spacing_of(voxel, lattice_for(voxel, held));
-                let read = volume.relief(radius).rolled(at, radius).shut_mm;
-                let truth = floor_shut(voxel, width, depth, at.x, held);
-                prop_assert!(
-                    (read - truth).abs() < spacing,
-                    "{read} where {truth} is true, a ball of {held} on a lattice of {spacing}"
-                );
-            }
+            never_nearer_the_floor(width, depth, across, radius)?;
         }
 
         /// A mirror image reads the same, to within a quarter of the node
@@ -1526,6 +1511,56 @@ mod tests {
             let apart = 0.24 * spacing;
             prop_assert!((a.shut_mm - b.shut_mm).abs() < apart, "{a:?} and {b:?}");
             prop_assert!((a.convex - b.convex).abs() < apart, "{a:?} and {b:?}");
+        }
+    }
+
+    /// [`a_larger_ball_is_never_nearer_the_floor`] for one trench, point
+    /// and ball.
+    fn never_nearer_the_floor(width: f32, depth: f32, across: f32, radius: f32) -> TestCaseResult {
+        let voxel = 0.125;
+        let volume = trench(voxel, width, depth);
+        let (at, _) = on_surface(&volume, Vec3::new(across * width, -depth, 0.0));
+        for radius in [radius, radius * 1.02, radius * 1.1] {
+            let held = quantised(radius);
+            let fits = width * 0.5 / held;
+            if (0.95..1.06).contains(&fits) {
+                continue;
+            }
+            let spacing = spacing_of(voxel, lattice_for(voxel, held));
+            let read = volume.relief(radius).rolled(at, radius).shut_mm;
+            let truth = floor_shut(voxel, width, depth, at.x, held);
+            prop_assert!(
+                (read - truth).abs() < spacing,
+                "{read} where {truth} is true, a ball of {held} on a lattice of {spacing}"
+            );
+        }
+        Ok(())
+    }
+
+    /// The trenches, points and balls (width, depth, across, radius) that
+    /// [`a_larger_ball_is_never_nearer_the_floor`] failed on while the
+    /// rolling ball was built, in pull request 217, as they shrank. Their
+    /// seeds drew them from the strategy before `float_in`, which draws
+    /// others from the same seeds (issue 534).
+    #[test]
+    fn a_larger_ball_is_never_nearer_the_floor_in_the_trenches_it_failed_in() {
+        for (width, depth, across, radius) in [
+            (0.6, 0.65966314, 0.0, 0.61252826),
+            (1.1173408, 1.3013519, 0.35527837, 1.175545),
+            (1.3589784, 1.8999765, -0.054059405, 2.0267327),
+            (0.6, 0.5, 0.0, 1.8827081),
+            (1.3671918, 0.5, 0.0, 0.9650112),
+            (0.6, 1.851466, 0.0, 2.1774952),
+            (2.1011086, 0.5, 0.0, 2.0314794),
+            (2.5631535, 0.8311175, -0.3757436, 1.1041248),
+            (2.210432, 0.7878335, 0.0, 1.1496838),
+            (0.6, 1.722644, 0.0, 1.0536858),
+            (1.4299713, 1.4049001, 0.0, 0.7225367),
+            (1.939073, 1.2875924, 0.1032434, 1.0127311),
+            (1.2171104, 1.6662405, 0.39501113, 0.31389526),
+            (2.7686446, 1.333491, -0.35490927, 1.429665),
+        ] {
+            never_nearer_the_floor(width, depth, across, radius).unwrap();
         }
     }
 

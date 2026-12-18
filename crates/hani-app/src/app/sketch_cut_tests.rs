@@ -34,6 +34,7 @@ use crate::message::SketchMessage;
 use crate::sketch::Shape;
 use iced::Vector;
 use proptest::prelude::*;
+use proptest::test_runner::TestCaseResult;
 
 /// A drag left to right from `from` to `to` (fractions of the view's
 /// width) along the row `row` (a fraction of its height), whose middle
@@ -299,8 +300,8 @@ pub(super) fn any_open_line() -> impl Strategy<Value = (String, Vec<Vector>)> {
             (format!("bow {bow:.0} on {chord:.0} at {turn:.2}"), points)
         },
     );
-    let u = (centre.clone(), 0.0..TAU, -10.0f32..45.0, 0.4f32..1.1).prop_map(
-        |(middle, turn, lean, scale)| {
+    let u = (centre.clone(), 0.0..TAU, -10.0f32..45.0, hani_core::testing::float_in(0.4..1.1))
+        .prop_map(|(middle, turn, lean, scale)| {
             let slant = lean.to_radians().tan();
             let corners = [
                 v(-160.0 + 340.0 * slant, -170.0),
@@ -311,8 +312,7 @@ pub(super) fn any_open_line() -> impl Strategy<Value = (String, Vec<Vector>)> {
             let along = Vec2::from_angle(turn);
             let points = corners.map(|corner| middle + along.rotate(corner * scale));
             (format!("U leaning {lean:.1} turned {turn:.2}"), pixels(&dense(&points)))
-        },
-    );
+        });
     let c = (centre.clone(), 80.0f32..200.0, 0.0..TAU, 30.0f32..150.0, any::<bool>()).prop_map(
         |(middle, radius, from, apart, backwards)| {
             let gap = 2.0 * (apart / (2.0 * radius)).min(1.0).asin();
@@ -402,32 +402,201 @@ proptest! {
         (case, path) in any_open_line(),
         orthographic in any::<bool>(),
     ) {
-        // Ends that meet close the line, which is then a loop and not open.
-        let (first, last) = (pixels(&path[..1])[0], pixels(&path[path.len() - 1..])[0]);
-        prop_assume!(first.distance(last) > crate::sketch::CLOSE_REACH_PX + 4.0);
-        // A press on the navigation cube turns the view and draws nothing:
-        // CI's run 49394364757 pressed at (715, 40), inside it.
-        let (corner, side) = crate::navcube::corner_rect(Vec2::new(SIZE.x, SIZE.y));
-        let on_cube = first.cmpge(corner).all() && first.cmple(corner + side).all();
-        prop_assume!(!on_cube);
-        let mut app = cut_armed(Shape::Freehand);
-        update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
-        let to_shade = surely_shaded(&path, false, &inside_the_ball(&app));
-        let (_, agreement, app) = shaded_and_cut(app, &path);
-        prop_assert_eq!(agreement.left, 0, "{} ortho {}: shaded and left: {:?} ({})", case, orthographic, agreement, app.status);
-        prop_assert_eq!(agreement.lost, 0, "{} ortho {}: not shaded and gone: {:?} ({})", case, orthographic, agreement, app.status);
-        // Agreeing is not enough: a layer that shades nothing agrees with a
-        // cut that takes nothing. Where the line, worked on the screen,
-        // surely shades the ball, the layer shaded it and the cut took it.
-        if to_shade >= ENOUGH_TO_SHADE {
-            prop_assert!(
-                agreement.shaded > 0 && app.unsaved,
-                "{} ortho {}: {} points to shade, and shaded {:?}, unsaved {} ({})",
-                case, orthographic, to_shade, agreement, app.unsaved, app.status
-            );
-        }
+        open_line_cut_as_shaded(&case, &path, orthographic)?;
     }
 }
+
+/// [`the_shading_is_the_cut_for_any_open_line`] for one line, `case` its
+/// name, in an orthographic view or in perspective.
+fn open_line_cut_as_shaded(case: &str, path: &[Vector], orthographic: bool) -> TestCaseResult {
+    // Ends that meet close the line, which is then a loop and not open.
+    let (first, last) = (pixels(&path[..1])[0], pixels(&path[path.len() - 1..])[0]);
+    prop_assume!(first.distance(last) > crate::sketch::CLOSE_REACH_PX + 4.0);
+    // A press on the navigation cube turns the view and draws nothing:
+    // CI's run 49394364757 pressed at (715, 40), inside it.
+    let (corner, side) = crate::navcube::corner_rect(Vec2::new(SIZE.x, SIZE.y));
+    let on_cube = first.cmpge(corner).all() && first.cmple(corner + side).all();
+    prop_assume!(!on_cube);
+    let mut app = cut_armed(Shape::Freehand);
+    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
+    let to_shade = surely_shaded(path, false, &inside_the_ball(&app));
+    let (_, agreement, app) = shaded_and_cut(app, path);
+    prop_assert_eq!(
+        agreement.left,
+        0,
+        "{} ortho {}: shaded and left: {:?} ({})",
+        case,
+        orthographic,
+        agreement,
+        app.status
+    );
+    prop_assert_eq!(
+        agreement.lost,
+        0,
+        "{} ortho {}: not shaded and gone: {:?} ({})",
+        case,
+        orthographic,
+        agreement,
+        app.status
+    );
+    // Agreeing is not enough: a layer that shades nothing agrees with a
+    // cut that takes nothing. Where the line, worked on the screen,
+    // surely shades the ball, the layer shaded it and the cut took it.
+    if to_shade >= ENOUGH_TO_SHADE {
+        prop_assert!(
+            agreement.shaded > 0 && app.unsaved,
+            "{} ortho {}: {} points to shade, and shaded {:?}, unsaved {} ({})",
+            case,
+            orthographic,
+            to_shade,
+            agreement,
+            app.unsaved,
+            app.status
+        );
+    }
+    Ok(())
+}
+
+/// The line [`the_shading_is_the_cut_for_any_open_line`] failed on when an
+/// open line became the straight line through its ends, in pull request 396
+/// (issue 387), as it shrank: a flat bow of 60 px, drawn in perspective,
+/// which was then the only view the property drew in. Its seed drew it from
+/// the strategy before `float_in`, which draws another from the same seed
+/// (issue 534).
+///
+/// The other line recorded then, a U whose ends are 4.2 px apart, is not
+/// here: ends that near close a line since that pull request, and the
+/// property passes a closed line by.
+#[test]
+fn the_open_line_once_cut_wrong_is_cut_as_shaded() {
+    let path: Vec<Vector> = FLAT_BOW.iter().map(|&(x, y)| Vector::new(x, y)).collect();
+    open_line_cut_as_shaded("bow 0 on 60 at 0.00", &path, false).unwrap();
+}
+
+/// The path of the bow of [`the_open_line_once_cut_wrong_is_cut_as_shaded`].
+const FLAT_BOW: [(f32, f32); 121] = [
+    (220.0, 200.0),
+    (220.5, 200.0),
+    (221.0, 200.0),
+    (221.5, 200.0),
+    (222.0, 200.0),
+    (222.5, 200.0),
+    (223.0, 200.0),
+    (223.5, 200.0),
+    (224.0, 200.0),
+    (224.5, 200.0),
+    (225.0, 200.0),
+    (225.5, 200.0),
+    (226.0, 200.0),
+    (226.5, 200.0),
+    (227.0, 200.0),
+    (227.5, 200.0),
+    (228.0, 200.0),
+    (228.5, 200.0),
+    (229.0, 200.0),
+    (229.5, 200.0),
+    (230.0, 200.0),
+    (230.5, 200.0),
+    (231.0, 200.0),
+    (231.5, 200.0),
+    (232.0, 200.0),
+    (232.5, 200.0),
+    (233.0, 200.0),
+    (233.5, 200.0),
+    (234.0, 200.0),
+    (234.5, 200.0),
+    (235.0, 200.0),
+    (235.5, 200.0),
+    (236.0, 200.0),
+    (236.5, 200.0),
+    (237.0, 200.0),
+    (237.5, 200.0),
+    (238.0, 200.0),
+    (238.5, 200.0),
+    (239.0, 200.0),
+    (239.5, 200.0),
+    (240.0, 200.0),
+    (240.5, 200.0),
+    (241.0, 200.0),
+    (241.5, 200.0),
+    (242.0, 200.0),
+    (242.5, 200.0),
+    (243.0, 200.0),
+    (243.5, 200.0),
+    (244.0, 200.0),
+    (244.5, 200.0),
+    (245.0, 200.0),
+    (245.5, 200.0),
+    (246.0, 200.0),
+    (246.5, 200.0),
+    (247.0, 200.0),
+    (247.5, 200.0),
+    (248.0, 200.0),
+    (248.5, 200.0),
+    (249.0, 200.0),
+    (249.5, 200.0),
+    (250.0, 200.0),
+    (250.5, 200.0),
+    (251.0, 200.0),
+    (251.5, 200.0),
+    (252.0, 200.0),
+    (252.5, 200.0),
+    (253.0, 200.0),
+    (253.5, 200.0),
+    (254.0, 200.0),
+    (254.5, 200.0),
+    (255.0, 200.0),
+    (255.5, 200.0),
+    (256.0, 200.0),
+    (256.5, 200.0),
+    (257.0, 200.0),
+    (257.5, 200.0),
+    (258.0, 200.0),
+    (258.5, 200.0),
+    (259.0, 200.0),
+    (259.5, 200.0),
+    (260.0, 200.0),
+    (260.5, 200.0),
+    (261.0, 200.0),
+    (261.5, 200.0),
+    (262.0, 200.0),
+    (262.5, 200.0),
+    (263.0, 200.0),
+    (263.5, 200.0),
+    (264.0, 200.0),
+    (264.5, 200.0),
+    (265.0, 200.0),
+    (265.5, 200.0),
+    (266.0, 200.0),
+    (266.5, 200.0),
+    (267.0, 200.0),
+    (267.5, 200.0),
+    (268.0, 200.0),
+    (268.5, 200.0),
+    (269.0, 200.0),
+    (269.5, 200.0),
+    (270.0, 200.0),
+    (270.5, 200.0),
+    (271.0, 200.0),
+    (271.5, 200.0),
+    (272.0, 200.0),
+    (272.5, 200.0),
+    (273.0, 200.0),
+    (273.5, 200.0),
+    (274.0, 200.0),
+    (274.5, 200.0),
+    (275.0, 200.0),
+    (275.5, 200.0),
+    (276.0, 200.0),
+    (276.5, 200.0),
+    (277.0, 200.0),
+    (277.5, 200.0),
+    (278.0, 200.0),
+    (278.5, 200.0),
+    (279.0, 200.0),
+    (279.5, 200.0),
+    (280.0, 200.0),
+];
 
 /// **The leftovers, and the short bow.** Drags across the ball that bow
 /// past the old straightness tolerance (10 px, or 6% of the chord) and turn
