@@ -359,7 +359,7 @@ def tracked_files(root: str) -> list[str]:
 
 
 # Where a guide's short names are looked for: `app/coats.rs` is the
-# application's, `paint/touch.rs` the engine's, `tests/offscreen.rs` a crate's.
+# application's, `paint/catch.rs` the engine's, `tests/offscreen.rs` a crate's.
 ROOTS = ["", "crates/hani-app/src/", "crates/hani-core/src/", "crates/hani-gpu/src/"]
 CRATES = ["crates/hani-app/", "crates/hani-core/", "crates/hani-gpu/", "crates/hani-evdev/"]
 A_PATH = re.compile(r"^[A-Za-z0-9_.*-]+(/[A-Za-z0-9_.*-]+)*/?$")
