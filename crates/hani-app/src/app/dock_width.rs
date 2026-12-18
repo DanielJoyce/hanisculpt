@@ -35,32 +35,30 @@
 //! # The limits
 //!
 //! No narrower than it came, which is what every block in it was laid out
-//! for, and no wider than [`WIDEST`]. The application does not know its
+//! for, and no wider than the setting's range ends (`settings::DOCK_WIDTH`),
+//! which is where the two are written. The application does not know its
 //! window's width, so a window narrower than the dock and the rail together
 //! gives the viewport nothing; the handle is still there to drag back.
 //!
 //! # Kept
 //!
-//! In `dock.conf`, `width = 320`, written when the handle is let go at a
-//! width it was not taken up at, when it is put back, and when the window
-//! is closed with it held at a width it was not taken up at
-//! (`app/flush.rs`). The handle is the
-//! setting's control. A browser keeps no settings file: there the width is
-//! as dragged until the page is left, and nothing is said of it.
+//! A setting, written when the handle is let go at a width it was not
+//! taken up at, when it is put back, and when the window is closed with it
+//! held at a width it was not taken up at (`app/flush.rs`). The handle is
+//! the setting's control. A browser keeps no settings file: there the width
+//! is as dragged until the page is left, and nothing is said of it.
 
 use iced::widget::{container, mouse_area, space};
 use iced::{Element, Length};
 
 use super::Hani;
-use super::workspace::DOCK_WIDTH;
 use crate::message::{DockWidthMessage, Message};
+use crate::settings::{DOCK_WIDTH as SETTING, Value as _};
 use crate::theme;
 
-/// The setting's file.
-const FILE: &str = "dock.conf";
-
-/// The widest the dock is dragged to.
-pub(super) const WIDEST: f32 = 640.0;
+/// How wide the dock comes, which is the narrowest it is dragged to: the
+/// setting's default.
+const DOCK_WIDTH: f32 = *SETTING.default();
 
 /// How wide the handle is: the room there was between the viewport and
 /// the dock.
@@ -95,7 +93,7 @@ pub(super) fn within(width: f32) -> f32 {
     if !width.is_finite() {
         return DOCK_WIDTH;
     }
-    width.round().clamp(DOCK_WIDTH, WIDEST)
+    width.round().held(SETTING.range())
 }
 
 impl DockWidth {
@@ -104,33 +102,9 @@ impl DockWidth {
         self.drag.is_some()
     }
 
-    /// The setting as kept in `places`, or the width the dock came at.
-    pub(super) fn kept(places: &crate::paths::Places) -> Self {
-        let text = places.config_file(FILE).and_then(|path| std::fs::read_to_string(path).ok());
-        Self::from_setting(text.as_deref().unwrap_or(""))
-    }
-
-    fn from_setting(text: &str) -> Self {
-        let width = crate::paths::entries(text)
-            .find(|(key, _)| *key == "width")
-            .and_then(|(_, value)| value.parse::<f32>().ok())
-            .map_or(DOCK_WIDTH, within);
-        Self { width, drag: None }
-    }
-
-    fn setting(&self) -> String {
-        format!("width = {}\n", self.width)
-    }
-
-    fn keep(&self, places: &crate::paths::Places) -> Result<(), String> {
-        if cfg!(target_arch = "wasm32") {
-            return Ok(());
-        }
-        let path = places.config_file(FILE).ok_or("no settings directory")?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
-        }
-        std::fs::write(path, self.setting()).map_err(|why| why.to_string())
+    /// A dock as wide as the setting says, to the whole pixel.
+    pub(super) fn of(setting: f32) -> Self {
+        Self { width: within(setting), drag: None }
     }
 }
 
@@ -190,9 +164,8 @@ impl Hani {
     }
 
     fn keep_dock_width(&mut self) {
-        if let Err(why) = self.dock_width.keep(&self.places) {
-            self.status = format!("side bar width until the application closes: {why}");
-        }
+        self.settings.set(&SETTING, self.dock_width.width);
+        self.keep_settings();
     }
 
     /// The handle, between the viewport and the dock.
@@ -232,6 +205,9 @@ impl Hani {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    /// The widest the dock is dragged to: the end of the setting's range.
+    const WIDEST: f32 = *SETTING.range().end();
 
     /// Folders of its own: a drag let go writes the setting, which an
     /// application built after it on the thread would otherwise read.
@@ -305,22 +281,35 @@ mod tests {
         assert_eq!(app.dock_width(), DOCK_WIDTH);
     }
 
-    /// The setting, there and back, and what is not a width.
+    /// The width the handle is let go at is the width of the dock the next
+    /// time the application starts, and a width put back is put back then
+    /// too. A fresh folder is the width the dock comes at.
     #[test]
-    fn the_setting_is_read_as_written() {
-        let wide = DockWidth { width: 412.0, drag: None };
-        assert_eq!(wide.setting(), "width = 412\n");
-        assert_eq!(DockWidth::from_setting(&wide.setting()), wide);
-        for (text, width) in [
-            ("", DOCK_WIDTH),
-            ("width = wide\n", DOCK_WIDTH),
-            ("width = NaN\n", DOCK_WIDTH),
-            ("width = 12\n", DOCK_WIDTH),
-            ("width = 90000\n", WIDEST),
-            ("# a note\nwidth = 300.4\n", 300.0),
-        ] {
-            assert_eq!(DockWidth::from_setting(text).width, width, "{text:?}");
-        }
+    fn the_width_let_go_at_is_the_width_at_the_next_start() {
+        let mut app = app();
+        assert_eq!(app.dock_width(), DOCK_WIDTH, "a fresh folder");
+        say(&mut app, DockWidthMessage::Grabbed);
+        say(&mut app, DockWidthMessage::Dragged(1000.0));
+        say(&mut app, DockWidthMessage::Dragged(864.0));
+        say(&mut app, DockWidthMessage::Dropped);
+        let places = app.places.clone();
+        drop(app);
+        let mut app = crate::app::test_support::app_over(places.clone());
+        assert_eq!(app.dock_width(), DOCK_WIDTH + 136.0);
+        say(&mut app, DockWidthMessage::Reset);
+        drop(app);
+        assert_eq!(crate::app::test_support::app_over(places).dock_width(), DOCK_WIDTH);
+    }
+
+    /// A width kept that is not whole is drawn whole: the store holds it to
+    /// the range, and the dock to the pixel.
+    #[test]
+    fn a_width_kept_between_pixels_is_drawn_whole() {
+        let places = app().places.clone();
+        let mut settings = crate::settings::Settings::load(&places);
+        settings.set(&SETTING, 300.4);
+        settings.keep().expect("kept");
+        assert_eq!(crate::app::test_support::app_over(places).dock_width(), 300.0);
     }
 
     /// The handle is where the room between the viewport and the dock is,

@@ -9,11 +9,18 @@
 //!
 //! # A setting of the application, not of the document
 //!
-//! Kept in `view.conf`, as the interface's size and the sketch's settings
-//! are kept: a project file keeps where the camera is and which way it
-//! looks, and nothing of how the view is projected. What it keeps of the
-//! distance is the reference lens's (`OrbitCamera::reference_distance`),
-//! so a file opens the same size at its target under any field of view.
+//! Two settings on the store (`settings::FIELD_OF_VIEW`,
+//! `settings::PERSPECTIVE`), as the interface's size is: a project file
+//! keeps where the camera is and which way it looks, and nothing of how the
+//! view is projected. What it keeps of the distance is the reference
+//! lens's (`OrbitCamera::reference_distance`), so a file opens the same
+//! size at its target under any field of view.
+//!
+//! The angle is kept as the degrees it was set to, whole or not: 37.5 is
+//! 37.5 at the next start. It is written when its number is let go or
+//! entered, and not at each degree of a drag (a write is synced and renamed
+//! into place: `docs/PERFORMANCE.md`, "A write of the settings"); the
+//! switch and its key are written as they are thrown.
 //!
 //! # A change of angle is a dolly
 //!
@@ -35,63 +42,13 @@
 use iced::Element;
 
 use super::{Hani, MODEL_RADIUS_MM};
-use crate::camera::{FOV_DEGREES, Lens, OrbitCamera};
+use crate::camera::{Lens, OrbitCamera};
 use crate::message::{LensMessage, Message};
+use crate::settings::{Described, FIELD_OF_VIEW, PERSPECTIVE, Settings};
 
-/// The setting's file.
-const FILE: &str = "view.conf";
-
-/// The lens as kept, or the default: 45 degrees, in perspective.
-pub(super) fn kept() -> Lens {
-    if cfg!(test) {
-        return Lens::default();
-    }
-    let text = crate::paths::config_file(FILE).and_then(|path| std::fs::read_to_string(path).ok());
-    from_setting(text.as_deref().unwrap_or(""))
-}
-
-/// Read from the file's text. What is not understood is the default:
-/// nonsense in the file does not stop the application.
-pub(super) fn from_setting(text: &str) -> Lens {
-    let mut lens = Lens::default();
-    for (key, value) in crate::paths::entries(text) {
-        if key == "field_of_view"
-            && let Ok(degrees) = value.parse::<f32>()
-        {
-            lens.fov_y = Lens::of_degrees(degrees).fov_y;
-        }
-        if key == "perspective"
-            && let Ok(on) = value.parse::<bool>()
-        {
-            lens.orthographic = !on;
-        }
-    }
-    lens
-}
-
-/// The file's text for `lens`.
-pub(super) fn setting(lens: &Lens) -> String {
-    format!("field_of_view = {}\nperspective = {}\n", lens.degrees().round(), !lens.orthographic)
-}
-
-#[cfg(test)]
-thread_local! {
-    /// What [`keep`] would have written to the file, in a test, which
-    /// writes none of the user's files.
-    static WRITTEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-}
-
-fn keep(lens: &Lens) -> Result<(), String> {
-    #[cfg(test)]
-    WRITTEN.with(|written| *written.borrow_mut() = Some(setting(lens)));
-    if cfg!(test) || cfg!(target_arch = "wasm32") {
-        return Ok(());
-    }
-    let path = crate::paths::config_file(FILE).ok_or("no settings directory")?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
-    }
-    std::fs::write(path, setting(lens)).map_err(|why| why.to_string())
+/// The lens the settings hold.
+pub(super) fn kept(settings: &Settings) -> Lens {
+    Lens::of_degrees(settings.get(&FIELD_OF_VIEW)).orthographic(!settings.get(&PERSPECTIVE))
 }
 
 /// The switch's tip.
@@ -110,10 +67,13 @@ impl Hani {
                 self.camera.set_lens(lens);
                 self.publish_camera();
                 self.refresh_overlay();
-                // Kept at every change: typed and entered, the number sends
-                // this and nothing after it. Dragged, it is sent once a
-                // whole degree, 81 at most from end to end.
-                self.keep_the_lens();
+                // Owed, and written when the number is let go or entered
+                // (`LensMessage::Kept`): dragged, this is sent once a whole
+                // degree, 81 at most from end to end.
+                self.settings.set(&FIELD_OF_VIEW, degrees);
+            }
+            LensMessage::Kept => {
+                self.keep_settings();
             }
             LensMessage::Perspective(on) => self.project(!on),
             LensMessage::Flipped => self.project(!self.camera.orthographic),
@@ -130,12 +90,6 @@ impl Hani {
         self.publish_camera();
     }
 
-    fn keep_the_lens(&mut self) {
-        if let Err(why) = keep(&self.camera.lens()) {
-            self.status = format!("the view's lens until the application closes: {why}");
-        }
-    }
-
     /// Orthographic or not. What is half drawn is ended first, while the
     /// camera is still the one it was drawn through.
     fn project(&mut self, orthographic: bool) {
@@ -146,7 +100,8 @@ impl Hani {
         self.camera.set_lens(self.camera.lens().orthographic(orthographic));
         self.publish_camera();
         self.refresh_overlay();
-        self.keep_the_lens();
+        self.settings.set(&PERSPECTIVE, !orthographic);
+        self.keep_settings();
     }
 
     /// The View menu's lens: the switch, and the field of view in degrees,
@@ -170,12 +125,13 @@ impl Hani {
         let degrees = lens.degrees();
         crate::ui::number(
             &self.drafts,
-            "view.field_of_view",
+            FIELD_OF_VIEW.key(),
             "Field of view",
             degrees,
-            FOV_DEGREES,
+            FIELD_OF_VIEW.range().clone(),
             |degrees| Message::Lens(LensMessage::FieldOfView(degrees)),
         )
+        .on_release(Message::Lens(LensMessage::Kept))
         .step(1.0)
         .shown(format!("{degrees:.0}\u{b0}"))
         .tip("How wide the view looks, top to bottom: wider looms more, narrower flattens")
@@ -189,41 +145,71 @@ mod tests {
     use super::*;
     use glam::Vec2;
 
-    /// What the file keeps is what is read back; nonsense and what is out
-    /// of range are the default and the nearest end.
-    #[test]
-    fn the_setting_reads_back_and_holds_to_its_range() {
-        for degrees in [10.0_f32, 30.0, 45.0, 72.0, 90.0] {
-            let lens = Lens::of_degrees(degrees);
-            let read = from_setting(&setting(&lens));
-            assert!((read.degrees() - degrees).abs() < 1.0e-3, "{degrees} read as {read:?}");
-        }
-        assert_eq!(from_setting(""), Lens::default());
-        assert_eq!(from_setting("field_of_view = wide\n"), Lens::default());
-        assert!((from_setting("field_of_view = 5\n").degrees() - 10.0).abs() < 1.0e-3);
-        assert!((from_setting("field_of_view = 170\n").degrees() - 90.0).abs() < 1.0e-3);
-        assert_eq!(Lens::of_degrees(f32::NAN), Lens::default());
-        for degrees in [10.0_f32, 45.0, 90.0] {
-            let lens = Lens::of_degrees(degrees).orthographic(true);
-            assert_eq!(from_setting(&setting(&lens)), lens);
-        }
-        assert!(!from_setting("perspective = maybe\n").orthographic);
-        assert!(from_setting("perspective = false\n").orthographic);
-    }
-
     /// The application opens under the lens it kept: its angle, its
     /// projection, and the starting ball framed through it, the same
-    /// height at its target orthographic as in perspective.
+    /// height at its target orthographic as in perspective. A fresh folder
+    /// is the reference lens, in perspective.
     #[test]
     fn the_application_opens_under_the_kept_lens() {
         for orthographic in [false, true] {
+            let mut app = app_of_its_own();
+            assert_eq!(app.camera.lens(), Lens::default(), "a fresh folder");
+            update(&mut app, Message::Lens(LensMessage::FieldOfView(30.0)));
+            update(&mut app, Message::Lens(LensMessage::Kept));
+            update(&mut app, Message::Lens(LensMessage::Perspective(!orthographic)));
+            let places = app.places.clone();
+            drop(app);
+            let app = app_over(places);
             let lens = Lens::of_degrees(30.0).orthographic(orthographic);
-            let mut app = app();
-            app.open_under(lens);
             assert_eq!(app.camera.lens(), lens);
             let framed = OrbitCamera::framing_through(app.camera.target, MODEL_RADIUS_MM, lens);
             assert_eq!(app.camera.distance, framed.distance, "orthographic {orthographic}");
         }
+    }
+
+    /// An angle between two whole degrees is kept as it was set, and not
+    /// rounded for the file: 37.5 came back 38.
+    #[test]
+    fn an_angle_between_degrees_is_kept_whole() {
+        let mut app = app_of_its_own();
+        update(&mut app, Message::Lens(LensMessage::FieldOfView(37.5)));
+        update(&mut app, Message::Lens(LensMessage::Kept));
+        let places = app.places.clone();
+        drop(app);
+        let app = app_over(places);
+        assert_eq!(app.settings.get(&FIELD_OF_VIEW), 37.5);
+        assert_eq!(app.camera.lens(), Lens::of_degrees(37.5));
+    }
+
+    /// A step of the number's slider owes the write and does not make it:
+    /// the file is written when the slider is let go, once, and at a close
+    /// with it still held.
+    #[test]
+    fn a_drag_of_the_angle_is_written_when_it_is_let_go() {
+        let mut app = app_of_its_own();
+        let on_disk = |app: &Hani| Settings::load(&app.places).get(&FIELD_OF_VIEW);
+        for degrees in [46.0, 47.0, 48.0] {
+            update(&mut app, Message::Lens(LensMessage::FieldOfView(degrees)));
+        }
+        assert_eq!(on_disk(&app), *FIELD_OF_VIEW.default(), "written at a step of the drag");
+        assert!(app.settings.owes());
+        update(&mut app, Message::Lens(LensMessage::Kept));
+        assert_eq!(on_disk(&app), 48.0, "not written when the number was let go");
+        update(&mut app, Message::Lens(LensMessage::FieldOfView(52.0)));
+        drop(app.flush_settings());
+        assert_eq!(on_disk(&app), 52.0, "a close with the angle owed did not write it");
+    }
+
+    /// The number is drawn under the setting's key and with its range.
+    #[test]
+    fn the_angles_number_is_the_settings() {
+        let app = app();
+        let drawn = crate::ui::numbers_drawn_by(|| drop(app.lens_controls()));
+        let number = drawn
+            .iter()
+            .find(|number| number.key == FIELD_OF_VIEW.key())
+            .expect("the field of view is not drawn under its setting's key");
+        assert_eq!(number.range, *FIELD_OF_VIEW.range());
     }
 
     /// The switch and the key: Perspective off is an orthographic view the
@@ -330,11 +316,10 @@ mod tests {
         }
     }
 
-    /// The View menu draws the number, with a tip, and its release keeps
-    /// it.
+    /// The View menu draws the number and the switch, each with its tip.
     #[test]
     fn the_view_menu_has_the_field_of_view() {
-        let mut app = app();
+        let app = app();
         crate::ui::DRAWN_TIPS.with(|tips| tips.borrow_mut().clear());
         drop(app.top_menu_panel_in(crate::message::TopMenu::View, false));
         let tips = crate::ui::DRAWN_TIPS.with(|tips| tips.take());
@@ -343,26 +328,22 @@ mod tests {
             "no field of view in the View menu: {tips:?}"
         );
         assert!(tips.iter().any(|tip| *tip == PERSPECTIVE_TIP), "no Perspective switch: {tips:?}");
-        update(&mut app, Message::Lens(LensMessage::FieldOfView(30.0)));
-        assert!(!app.status.contains("until the application closes"), "{}", app.status);
     }
 
     /// An angle typed into the field and entered is kept, as the slider's
-    /// and the switch's are: what the file would hold reads back as it
-    /// (review of pull request 417, T2).
+    /// and the switch's are: what the file holds reads back as it (review
+    /// of pull request 417, T2).
     #[test]
     fn an_angle_typed_and_entered_is_kept() {
-        let mut app = app();
-        WRITTEN.with(|written| written.borrow_mut().take());
-        update(&mut app, Message::FieldEdited("view.field_of_view", "30".to_string()));
+        let mut app = app_of_its_own();
+        let on_disk = |app: &Hani| kept(&Settings::load(&app.places));
+        update(&mut app, Message::FieldEdited(FIELD_OF_VIEW.key(), "30".to_string()));
         let entered = app.lens_angle().submitted();
         update(&mut app, entered);
         assert!((app.camera.lens().degrees() - 30.0).abs() < 1.0e-3, "{:?}", app.camera.lens());
-        let written = WRITTEN.with(|written| written.borrow_mut().take()).expect("nothing kept");
-        assert_eq!(from_setting(&written), app.camera.lens(), "{written}");
+        assert_eq!(on_disk(&app), app.camera.lens(), "the angle entered was not written");
         update(&mut app, Message::Lens(LensMessage::Perspective(false)));
-        let written = WRITTEN.with(|written| written.borrow_mut().take()).expect("nothing kept");
-        assert_eq!(from_setting(&written), Lens::of_degrees(30.0).orthographic(true), "{written}");
+        assert_eq!(on_disk(&app), Lens::of_degrees(30.0).orthographic(true));
     }
 
     /// A project file keeps the distance the reference lens would stand
