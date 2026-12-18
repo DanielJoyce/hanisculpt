@@ -19,7 +19,7 @@
 //!
 //! This is strictly stronger than matching a vendor id, and deliberately so.
 //! 3Dconnexion's older devices carry Logitech's `0x046d`, which Logitech also
-//! puts on every mouse it ships — SindriCAD shipped a version that took an MX
+//! puts on every mouse it ships: SindriCAD shipped a version that took an MX
 //! Anywhere for a puck and rotated the world whenever the mouse moved.
 //!
 //! # Two things about relative axes that are not obvious
@@ -285,7 +285,7 @@ impl Default for Config {
             //
             // SindriCAD drives `camera-controls`, whose `truck` and `tumble`
             // move the camera and leave it to the caller to negate for
-            // object-style motion — which is what its `modeSign` is for.
+            // object-style motion, which is what its `modeSign` is for.
             // `OrbitCamera` already bakes that negation in, because a mouse
             // drag has to carry the model with the cursor. Porting the sign
             // convention verbatim on top of that double-negates, and every
@@ -1783,7 +1783,7 @@ mod tests {
     }
 
     /// A broken config must never stop the application starting, and must
-    /// never leave an action unbound — an unbound action would be a hole in
+    /// never leave an action unbound: an unbound action would be a hole in
     /// the motion loop rather than a setting.
     #[test]
     fn a_corrupt_config_falls_back_to_the_defaults_without_unbinding_anything() {
@@ -1964,7 +1964,7 @@ mod uinput_tests {
             return;
         };
         // A mouse. If this were adopted, every mouse movement would fly the
-        // camera — which is exactly the bug SindriCAD shipped by matching on a
+        // camera, which is exactly the bug SindriCAD shipped by matching on a
         // Logitech vendor id.
         let _decoy =
             build("HaniSculpt test mouse", &[RelativeAxisCode::REL_X, RelativeAxisCode::REL_Y], 3);
@@ -2042,7 +2042,7 @@ mod uinput_tests {
         assert_eq!(puck.motion().axes, [0.0; 6]);
 
         // Buttons, including a press and release inside what would be one
-        // frame — the case a live pressed/released mask would lose entirely.
+        // frame: the case a live pressed/released mask would lose entirely.
         emit(&mut device, &[button_event(0, true), button_event(0, false)]);
         let mut fired = Vec::new();
         assert!(

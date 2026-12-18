@@ -8,8 +8,8 @@
 //!
 //! # Simpler than SindriCAD's, on purpose
 //!
-//! SindriCAD (`src/viewport/viewCube.ts`) builds twenty six pickable meshes — six
-//! faces, twelve edges, eight corners — and raycasts them. Here a click
+//! SindriCAD (`src/viewport/viewCube.ts`) builds twenty six pickable meshes (six
+//! faces, twelve edges, eight corners) and raycasts them. Here a click
 //! intersects **one box** and is then classified by how many of the hit point's
 //! components are near an extreme: one is a face, two an edge, three a corner.
 //! Same twenty six outcomes, no mesh soup, and it cannot drift out of step with
@@ -87,7 +87,7 @@ pub fn contains(viewport: Vec2, at: Vec2) -> bool {
 /// The matrix the cube is drawn with.
 ///
 /// Orthographic and centred on the origin, so the cube neither moves nor changes
-/// size — only its orientation carries information. Rotation comes from the
+/// size: only its orientation carries information. Rotation comes from the
 /// camera, including its roll, so a rolled view tips the cube too.
 pub fn view_projection(camera: &OrbitCamera) -> Mat4 {
     let direction = camera.backward();
@@ -291,7 +291,7 @@ fn classify(hit: Vec3) -> Option<Part> {
 ///
 /// Pitch is clamped the way [`OrbitCamera::orbit_radians`] clamps it, so a top
 /// or bottom face lands just short of the pole rather than collapsing the view
-/// matrix. Straight up has no meaningful yaw, so the current one is kept —
+/// matrix. Straight up has no meaningful yaw, so the current one is kept;
 /// otherwise clicking Top would also spin the model.
 pub fn orientation(direction: Vec3, current_yaw: f32) -> (f32, f32) {
     let d = direction.normalize_or(Vec3::Z);
@@ -496,7 +496,7 @@ mod tests {
     }
 
     /// Which way round each face's label goes is the one thing here that cannot
-    /// be derived by staring at it — a mirrored R and a skewed T both shipped in
+    /// be derived by staring at it: a mirrored R and a skewed T both shipped in
     /// the first version. So it is measured: project the label's own axes
     /// through the cube's matrix, with the camera square onto that face, and
     /// require +u to go right and +v to go up on screen.

@@ -7,14 +7,15 @@
 #   scripts/gate.sh                 the whole gate
 #   scripts/gate.sh fmt clippy      only the steps named
 #
-# Steps: guides fmt clippy wasm core gpu app release
+# Steps: dashes guides fmt clippy wasm core gpu app release
 #
 # From its first step that builds to its end, the gate holds the machine's
 # cargo lock (scripts/cargo-serial.sh), so nothing else that builds through
 # it starts until the gate is done: a build of another worktree between two
 # steps would make the next one build the workspace's crates again. The
-# guides and fmt steps build nothing and do not take it, so
-# `scripts/gate.sh guides fmt` never waits behind another worktree's build.
+# dashes, guides and fmt steps build nothing and do not take it, so
+# `scripts/gate.sh dashes guides fmt` never waits behind another worktree's
+# build.
 # Each step's output is kept in a folder printed at the start
 # (`hani-gate.XXXXXX` in the temporary directory). The folder of a
 # checkout's last gate is kept, passed or failed: the next gate of the same
@@ -56,6 +57,10 @@
 # under docs/guidelines/ is short enough to be shown whole, has paths that
 # something falls under, and names only files that are there. It needs no
 # cargo and takes well under a second.
+#
+# The dashes step is `scripts/no-dashes.sh`: no text file of the checkout
+# outside `assets/` holds an em-dash or an en-dash, or an HTML entity that
+# draws one (issue 530). It needs no cargo either.
 
 set -uo pipefail
 
@@ -66,7 +71,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 70
 serial="$(pwd)/scripts/cargo-serial.sh"
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 
-all_steps="guides fmt clippy wasm core gpu app release"
+all_steps="dashes guides fmt clippy wasm core gpu app release"
 steps="${*:-$all_steps}"
 for step in $steps; do
     case " $all_steps " in
@@ -178,10 +183,11 @@ run() {
 
 for step in $steps; do
     case "$step" in
-        guides | fmt) ;;
+        dashes | guides | fmt) ;;
         *) take_the_lock ;;
     esac
     case "$step" in
+        dashes) run dashes scripts/no-dashes.sh ;;
         guides) run guides python3 .claude/hooks/guide-on-read.py --check ;;
         fmt) run fmt cargo fmt --all -- --check ;;
         clippy) RUSTFLAGS="-D warnings" run clippy "$serial" clippy --workspace --all-targets ;;

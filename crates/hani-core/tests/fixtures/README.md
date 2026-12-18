@@ -17,7 +17,7 @@ live in `src/export.rs` under `mod golden`.
 
 **Why they exist.** Each writer's `write(mesh)` is now a one-line wrapper over
 `write_all(&[(name, mesh)])`, so asserting that the two agree asserts nothing:
-both sides are the same code and move together. That was measured, not argued —
+both sides are the same code and move together. That was measured, not argued:
 mutating the OBJ header comment and the STL 80-byte banner left the whole
 workspace suite green. Re-running that mutation with these goldens in place
 fails all three golden tests and names the first differing byte.
