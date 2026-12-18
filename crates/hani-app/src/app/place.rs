@@ -32,7 +32,7 @@ use hani_core::solid::End;
 use super::adding::{Insert, LIFT_RANGE, MOST_BLEND, SAG_RANGE, SOFT_JOIN_TIP};
 use super::folds::Panel;
 use super::{Hani, Tool};
-use crate::message::{AddMessage, Message, PanelSection, Workspace};
+use crate::message::{AddMessage, Message, PanelSection};
 use crate::theme;
 
 impl Hani {
@@ -45,12 +45,12 @@ impl Hani {
         self.inserting() && self.tool == Tool::Sculpt
     }
 
-    /// Whether nothing in hand reads the brush's strength, so that the U
-    /// drag has nothing to move and the Space card nothing to offer: a part
-    /// in hand, or anything in Transform, whose Place, gizmo and Measure
-    /// read none (issue 333). The S drag is not this: a part has a size.
-    pub(super) fn weightless(&self) -> bool {
-        self.holding_a_part() || self.desk.now == Workspace::Transform
+    /// Whether a cable is in hand on Transform's Place: as thick as the
+    /// brush's radius (`Hani::cable_point`), which Place's bar does not
+    /// show and the Space card does.
+    pub(super) fn placing_a_cable(&self) -> bool {
+        self.rail_lit() == crate::message::Rail::Place
+            && self.inserts.what.is_some_and(Insert::is_cable)
     }
 
     /// PLACE, and MODELS while the part is an insert brush's: on the Tool

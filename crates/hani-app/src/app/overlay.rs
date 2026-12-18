@@ -51,7 +51,7 @@ impl Hani {
             self.hover,
             cursor::mood(
                 self.stroke_direction(),
-                self.sizing.is_some(),
+                self.sizing_heeded(),
                 selecting && masking.is_none(),
                 masking,
             ),

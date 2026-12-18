@@ -99,10 +99,11 @@ mod model_tab;
 mod scene_tab;
 // The dock's Tool tab in Sculpt, Transform and Paint (issue 270, piece 3a).
 mod tool_tab;
-// What the tool in hand takes, on each surface (issue 441). Read by its
-// table test alone until issues 442 and 443 make the surfaces read it.
-#[cfg_attr(not(test), allow(dead_code))]
+// What the tool in hand takes, on each surface (issue 441), which the
+// drags and the keys ask (issue 442).
 mod takes;
+// The S and U drags and the `[` and `]` keys (issue 442).
+mod sizing;
 // PLACE and MODELS, what was ADD, on the Tool tab while a part is in hand
 // (issue 270, piece 3b).
 mod place;
@@ -778,7 +779,7 @@ pub struct Hani {
     /// mood cannot say that a press there would select rather than carve.
     hover_body: Option<NodeId>,
     /// A hold-and-drag brush resize in progress.
-    sizing: Option<Sizing>,
+    sizing: Option<sizing::Sizing>,
     /// Whether the radius tracks the model's size rather than staying a fixed
     /// number of millimetres.
     dynamic_radius: bool,
@@ -1581,18 +1582,6 @@ async fn pick_mesh_to_import() -> Option<std::path::PathBuf> {
     crate::files::pick_to_open("Import mesh", "Mesh", &hani_core::MESH_EXTENSIONS).await
 }
 
-/// A hold-and-drag gesture adjusting one brush number.
-///
-/// Holds where the pointer started and what the value was, so the gesture is
-/// absolute: a drag out and back returns to exactly where it began, where
-/// accumulating per-event deltas would drift.
-#[derive(Debug, Clone, Copy)]
-struct Sizing {
-    what: SizingTarget,
-    from_pixel: Vec2,
-    original: f32,
-}
-
 /// What the standing mask overlay says, cached.
 ///
 /// # Why there is a card at all, and why it is unconditional
@@ -1780,11 +1769,12 @@ struct MaskGrab {
     snapshot: MaskField,
 }
 
-/// Which number a sizing drag is moving.
+/// Which drag a sizing key begins: S's, of the radius, or U's, of the
+/// weight the bar shows (`app/sizing.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SizingTarget {
     Radius,
-    Strength,
+    Weight,
 }
 
 /// What a left drag in the viewport currently does.
@@ -3063,11 +3053,7 @@ impl Hani {
             Message::BrushRadiusChanged(radius) => {
                 self.brush.radius = radius.clamp(MIN_RADIUS_MM, self.max_radius())
             }
-            Message::BrushStrengthChanged(strength) => {
-                self.brush.strength = strength;
-                let slot = self.live_strength_slot();
-                self.strengths[slot] = strength;
-            }
+            Message::BrushStrengthChanged(strength) => self.strength_set(strength),
             // Cards of the menus: each takes the menu it was chosen from
             // away, as the welcome screen does below.
             Message::RailChosen(which) => return self.rail_chosen(which),
@@ -3319,28 +3305,8 @@ impl Hani {
             Message::PatternChanged(kind) => self.brush.pattern.kind = kind,
             Message::PatternScaleChanged(scale) => self.brush.pattern.scale_mm = scale,
             Message::PatternDepthChanged(depth) => self.brush.pattern.depth = depth,
-            Message::SizingStarted(what) => {
-                // Nothing to anchor the gesture to until the pointer has been
-                // seen; and a gesture already running must not restart, or
-                // holding the key through a drag would reset it every event.
-                // A part in hand has no strength, nor has anything in
-                // Transform, and U does nothing there (issue 333); S still
-                // sizes. See `Hani::weightless`.
-                let weightless = matches!(what, SizingTarget::Strength) && self.weightless();
-                if self.sizing.is_none()
-                    && !weightless
-                    && let Some(from_pixel) = self.cursor
-                {
-                    self.sizing = Some(Sizing {
-                        what,
-                        from_pixel,
-                        original: match what {
-                            SizingTarget::Radius => self.brush.radius,
-                            SizingTarget::Strength => self.brush.strength,
-                        },
-                    });
-                }
-            }
+            // See `app/sizing.rs`.
+            Message::SizingStarted(what) => self.sizing_started(what),
             Message::SizingEnded => self.sizing = None,
             Message::TopMenuToggled(which) => {
                 // Clicking the open one closes it, which is what a menu bar
@@ -4015,10 +3981,7 @@ impl Hani {
             // exists to prevent.
             Message::BodyRenameSubmitted => {}
 
-            Message::BrushRadiusScaled(factor) => {
-                self.brush.radius =
-                    (self.brush.radius * factor).clamp(MIN_RADIUS_MM, self.max_radius());
-            }
+            Message::BrushRadiusScaled(factor) => self.radius_stepped(factor),
             Message::PenButton(button, pressed) => self.pen_button(button, pressed),
             Message::PenButtonSet(button, action) => self.pen_button_set(button, action),
             Message::PressureToggled(on) => self.pressure_enabled = on,
