@@ -259,8 +259,11 @@ pub fn assert_marked_where_drawn_differently(
 }
 
 /// How many even steps [`float_in`] divides a range into: as many as an f32
-/// has bits of significand, so that a step is no coarser than the floats of
-/// the range's larger end.
+/// has bits of significand. A step is the range's width over this. On one
+/// side of zero the width is at most the larger end's size, so a step is no
+/// coarser than the floats just below that end; across zero the width may be
+/// twice it, and a step twice as coarse: 2^-23 for `-1.0..1.0`, where the
+/// floats below 1 are 2^-24 apart (arithmetic).
 const FLOAT_STEPS: u32 = 1 << f32::MANTISSA_DIGITS;
 
 /// A property test's float, drawn evenly from `range` (`low..high` or
@@ -276,7 +279,8 @@ const FLOAT_STEPS: u32 = 1 << f32::MANTISSA_DIGITS;
 /// one draw in eight.
 ///
 /// So the draw is an integer, which proptest samples soundly, scaled into the
-/// range. It shrinks toward `low`.
+/// range. It shrinks toward `low`. Its ends are finite, and so is their
+/// difference: `-f32::MAX..f32::MAX` is refused.
 pub fn float_in(range: impl RangeBounds<f32>) -> impl Strategy<Value = f32> + Clone {
     let Bound::Included(&low) = range.start_bound() else {
         panic!("a float range starts at a value it includes");
@@ -287,18 +291,26 @@ pub fn float_in(range: impl RangeBounds<f32>) -> impl Strategy<Value = f32> + Cl
         Bound::Unbounded => panic!("a float range has an end"),
     };
     assert!(
-        (high - low).is_finite() && (low < high || last == FLOAT_STEPS && low == high),
+        low.is_finite() && high.is_finite() && (low < high || last == FLOAT_STEPS && low == high),
         "no float lies in {low}..{high}"
     );
-    // The highest a value may be: `high`, or the float below it for a range
-    // that leaves it out. The sum below may round up onto `high`.
+    assert!((high - low).is_finite(), "{low}..{high} is wider than an f32 holds");
+    (0..=last).prop_map(move |step| float_at(low, high, last, step))
+}
+
+/// The float of step `step` of [`float_in`]'s range from `low` to `high`,
+/// whose last step is `last`: [`FLOAT_STEPS`] where the range holds `high`.
+fn float_at(low: f32, high: f32, last: u32, step: u32) -> f32 {
+    // The sum below may fall short of `high` at the last step (for
+    // `0.04..=0.2` it is 0.19999999), and may round up onto it before.
+    if step == FLOAT_STEPS {
+        return high;
+    }
+    // Exact: `step` and `FLOAT_STEPS` are integers an f32 holds, and the
+    // second is a power of two.
+    let along = step as f32 / FLOAT_STEPS as f32;
     let most = if last == FLOAT_STEPS { high } else { high.next_down() };
-    (0..=last).prop_map(move |step| {
-        // Exact: `step` and `FLOAT_STEPS` are integers an f32 holds, and the
-        // second is a power of two.
-        let along = step as f32 / FLOAT_STEPS as f32;
-        (low + (high - low) * along).clamp(low, most)
-    })
+    (low + (high - low) * along).clamp(low, most)
 }
 
 #[cfg(test)]
@@ -500,5 +512,42 @@ mod tests {
             }
             assert_eq!(draw(&mut runner, float_in(1.5..=1.5)), 1.5);
         }
+    }
+
+    /// The first step of a range is its low end, and the last step of one
+    /// that holds its high end is that end, where the scaled sum falls short
+    /// of it (`0.04..=0.2`, found in review) as where it does not; the last
+    /// step of one that leaves it out is below it. The steps are asked for
+    /// directly: an even draw meets the last one once in 2^24.
+    #[test]
+    fn a_float_range_draws_both_its_ends() {
+        let ranges = [
+            (0.04, 0.2),
+            (0.3, 3.0),
+            (-0.9, 0.3),
+            (0.02, 1.0),
+            (-1.0, 1.0),
+            (0.001, 5000.0),
+            (0.0, f32::MAX),
+        ];
+        for (low, high) in ranges {
+            assert_eq!(float_at(low, high, FLOAT_STEPS, 0), low, "the first of {low}..={high}");
+            assert_eq!(
+                float_at(low, high, FLOAT_STEPS, FLOAT_STEPS),
+                high,
+                "the last of {low}..={high}"
+            );
+            assert_eq!(float_at(low, high, FLOAT_STEPS - 1, 0), low, "the first of {low}..{high}");
+            let last = float_at(low, high, FLOAT_STEPS - 1, FLOAT_STEPS - 1);
+            assert!(low < last && last < high, "the last of {low}..{high} is {last}");
+        }
+    }
+
+    /// A range whose ends are floats but whose width is not is refused for
+    /// being too wide, and not as a range no float lies in (found in review).
+    #[test]
+    #[should_panic(expected = "is wider than an f32 holds")]
+    fn a_range_too_wide_to_measure_is_refused_as_too_wide() {
+        let _ = float_in(-f32::MAX..f32::MAX);
     }
 }

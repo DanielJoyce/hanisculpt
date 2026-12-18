@@ -9,6 +9,7 @@
 
 use glam::{IVec3, Mat3, Vec3};
 use proptest::prelude::*;
+use proptest::test_runner::TestCaseResult;
 
 use super::*;
 use crate::solid::{BuiltInMap, Draped, Heights, Join, Relief, VectorMap};
@@ -831,16 +832,112 @@ proptest! {
         turned in any::<bool>(),
         taken in any::<bool>(),
     ) {
-        let relief = Relief::of(&map_of(&bumps, rim));
-        prop_assume!(relief.is_ok());
-        let relief = relief.expect("a shape");
-        let seat = Seat::on(Vec3::from(out), Vec3::from(toward), half);
-        let seats = if twin { vec![seat, seat.mirrored()] } else { vec![seat] };
-        let lift = if taken { Lift::Taken } else { Lift::Added };
-        let (before, shown, made) = lift_of(&relief, &seats, turned, lift);
-        let judged = judge(&before, &shown, &made, &seats, lift);
-        if let Err(fault) = sound(&judged) {
-            return Err(TestCaseError::fail(fault));
-        }
+        lifts_what_it_added(&Lifting { bumps, rim, out, toward, half, twin, turned, taken })?;
+    }
+}
+
+/// What [`whatever_the_map_what_is_lifted_is_what_it_added`] draws: the
+/// map's bumps and rim, the seat's way out, its turn and half size, and
+/// whether it has a twin, is turned inside out and lifts what it took.
+#[derive(Debug, Clone)]
+struct Lifting {
+    bumps: Vec<Bump>,
+    rim: f32,
+    out: (f32, f32, f32),
+    toward: (f32, f32, f32),
+    half: f32,
+    twin: bool,
+    turned: bool,
+    taken: bool,
+}
+
+/// [`whatever_the_map_what_is_lifted_is_what_it_added`] for one map and
+/// seat.
+fn lifts_what_it_added(case: &Lifting) -> TestCaseResult {
+    let relief = Relief::of(&map_of(&case.bumps, case.rim));
+    prop_assume!(relief.is_ok());
+    let relief = relief.expect("a shape");
+    let seat = Seat::on(Vec3::from(case.out), Vec3::from(case.toward), case.half);
+    let seats = if case.twin { vec![seat, seat.mirrored()] } else { vec![seat] };
+    let lift = if case.taken { Lift::Taken } else { Lift::Added };
+    let (before, shown, made) = lift_of(&relief, &seats, case.turned, lift);
+    let judged = judge(&before, &shown, &made, &seats, lift);
+    if let Err(fault) = sound(&judged) {
+        return Err(TestCaseError::fail(fault));
+    }
+    Ok(())
+}
+
+/// The maps and seats [`whatever_the_map_what_is_lifted_is_what_it_added`]
+/// failed on, as they shrank: the first two when maps were held at their
+/// largest and a map's own body was lifted without its plate (pull request
+/// 280), the last three when a relief a voxel high was read at its surface
+/// (pull request 311). Their seeds drew them from the strategy before
+/// `float_in`, which draws others from the same seeds (issue 534).
+#[test]
+fn the_maps_once_lifted_wrong_lift_what_they_added() {
+    for case in [
+        Lifting {
+            bumps: vec![Bump { at: (0.0, 0.0), wide: 0.12, high: 0.06, lean: (0.0, 0.0) }],
+            rim: -0.15479329,
+            out: (0.0, 0.25, 0.0),
+            toward: (0.0, 0.0, 0.0),
+            half: 12.0,
+            twin: false,
+            turned: false,
+            taken: true,
+        },
+        Lifting {
+            bumps: vec![Bump {
+                at: (0.0, 0.14244318),
+                wide: 0.23257145,
+                high: -0.31899694,
+                lean: (0.24868634, 0.0),
+            }],
+            rim: 0.1342303,
+            out: (0.0, 0.69382197, -0.2649837),
+            toward: (0.0, 0.0, 0.97381574),
+            half: 12.0,
+            twin: false,
+            turned: true,
+            taken: false,
+        },
+        Lifting {
+            bumps: vec![Bump {
+                at: (-0.24097025, 0.0),
+                wide: 0.3795512,
+                high: 0.070363,
+                lean: (-0.3111529, -0.3411049),
+            }],
+            rim: 0.0,
+            out: (0.17420198, 0.7873809, -0.46273652),
+            toward: (0.0, 0.07246593, -0.4643308),
+            half: 18.259497,
+            twin: false,
+            turned: false,
+            taken: false,
+        },
+        Lifting {
+            bumps: vec![Bump { at: (0.0, 0.0), wide: 0.12, high: 0.30075404, lean: (0.0, 0.0) }],
+            rim: -0.04,
+            out: (0.2370748, 0.25, 0.0),
+            toward: (0.0, -0.42519382, 0.8140238),
+            half: 31.600716,
+            twin: false,
+            turned: true,
+            taken: false,
+        },
+        Lifting {
+            bumps: vec![Bump { at: (0.0, 0.0), wide: 0.12, high: 0.06, lean: (0.0, 0.0) }],
+            rim: 0.07036326,
+            out: (0.67893547, 0.6538671, -0.4878933),
+            toward: (0.8373795, -0.7721863, 0.7825979),
+            half: 32.2992,
+            twin: false,
+            turned: true,
+            taken: true,
+        },
+    ] {
+        lifts_what_it_added(&case).unwrap();
     }
 }

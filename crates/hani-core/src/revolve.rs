@@ -265,6 +265,7 @@ mod tests {
     use super::*;
     use crate::outline::{contains, signed_distance};
     use proptest::prelude::*;
+    use proptest::test_runner::TestCaseResult;
 
     fn solid(volume: &Volume, at: Vec3) -> bool {
         volume.sample_world(at) < 0.0
@@ -584,6 +585,110 @@ mod tests {
         nearest
     }
 
+    /// [`a_ring_is_as_far_as_the_swung_outline_says`] for one loop round
+    /// `middle`, put against the axis or not, sampled at `picks`.
+    fn swung_outline_says(
+        middle: (f32, f32),
+        radii: &[f32],
+        against: bool,
+        picks: &[(f32, f32, f32)],
+    ) -> TestCaseResult {
+        let voxel = 0.25;
+        let count = radii.len();
+        let mut profile: Vec<Vec2> = radii
+            .iter()
+            .enumerate()
+            .map(|(i, radius)| {
+                let angle = std::f32::consts::TAU * i as f32 / count as f32;
+                Vec2::new(middle.0 + radius * angle.cos(), middle.1 + radius * angle.sin())
+            })
+            .collect();
+        if against {
+            // Every point nearer the axis than the middle put on it.
+            for p in &mut profile {
+                if p.x < middle.0 {
+                    p.x = 0.0;
+                }
+            }
+        }
+        let snapped = ring(&profile, voxel * 0.5).expect("one side");
+        let volume = revolve(voxel, &ring_of(profile.clone())).expect("a solid");
+        let reach = profile.iter().fold(0.0f32, |most, p| most.max(p.x)) + 1.0;
+        for &(fr, fh, ft) in picks {
+            // Squared, so that more samples fall near the axis, where a
+            // ring against it is most easily wrong.
+            let r = fr * fr * reach;
+            let h = middle.1 - 4.0 + fh * 8.0;
+            let angle = ft * std::f32::consts::TAU;
+            let voxel_at = (Vec3::new(r * angle.cos(), h, r * angle.sin()) / voxel).round();
+            let at = voxel_at * voxel;
+            let across = Vec2::new(at.x, at.z).length();
+            let sign = if contains(&snapped, Vec2::new(across, at.y)) { -1.0 } else { 1.0 };
+            let truth = sign * swung_distance(&snapped, at) / voxel;
+            let got = volume.sample_voxel(voxel_at.as_ivec3());
+            if truth.abs() < NARROW_BAND - 1.0 {
+                prop_assert!((got - truth).abs() <= 1.0, "{got} against {truth} at {at}");
+            } else {
+                // Beyond the band the field is saturated, or the brick
+                // left out, on the side the truth says.
+                prop_assert!(got.signum() == truth.signum(), "{got} against {truth} at {at}");
+            }
+        }
+        Ok(())
+    }
+
+    /// The loop [`a_ring_is_as_far_as_the_swung_outline_says`] failed on
+    /// while the revolve's ring was built, in pull request 408, as it
+    /// shrank: five radii, four at the least, put against the axis. Its seed
+    /// drew it from the strategy before `float_in`, which draws another from
+    /// the same seed (issue 534).
+    #[test]
+    fn a_ring_of_four_least_radii_against_the_axis_is_as_far_as_the_swung_outline_says() {
+        let picks = [
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.56086826, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.14218695),
+            (0.27448887, 0.603911, 0.69299865),
+            (0.34415957, 0.6652913, 0.5634614),
+            (0.13172288, 0.7529229, 0.21686623),
+            (0.88105625, 0.64615375, 0.32044303),
+            (0.68181384, 0.404046, 0.29320425),
+            (0.9574738, 0.45772195, 0.55749923),
+            (0.87003684, 0.24382555, 0.68561995),
+            (0.3386824, 0.8585805, 0.8974501),
+            (0.39805326, 0.32263356, 0.11925499),
+            (0.6570607, 0.26385322, 0.24713519),
+            (0.8772708, 0.8890538, 0.35020894),
+            (0.2967053, 0.68769467, 0.7531983),
+        ];
+        swung_outline_says((3.0, 0.0), &[0.8, 0.8, 1.9624695, 0.8, 0.8], true, &picks).unwrap();
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(24))]
         /// **A ring is as far from a point as the point is from it.** A
@@ -599,47 +704,7 @@ mod tests {
             against in any::<bool>(),
             picks in prop::collection::vec((0.0f32..1.0, 0.0f32..1.0, 0.0f32..1.0), 40),
         ) {
-            let voxel = 0.25;
-            let count = radii.len();
-            let mut profile: Vec<Vec2> = radii
-                .iter()
-                .enumerate()
-                .map(|(i, radius)| {
-                    let angle = std::f32::consts::TAU * i as f32 / count as f32;
-                    Vec2::new(middle.0 + radius * angle.cos(), middle.1 + radius * angle.sin())
-                })
-                .collect();
-            if against {
-                // Every point nearer the axis than the middle put on it.
-                for p in &mut profile {
-                    if p.x < middle.0 {
-                        p.x = 0.0;
-                    }
-                }
-            }
-            let snapped = ring(&profile, voxel * 0.5).expect("one side");
-            let volume = revolve(voxel, &ring_of(profile.clone())).expect("a solid");
-            let reach = profile.iter().fold(0.0f32, |most, p| most.max(p.x)) + 1.0;
-            for (fr, fh, ft) in picks {
-                // Squared, so that more samples fall near the axis, where a
-                // ring against it is most easily wrong.
-                let r = fr * fr * reach;
-                let h = middle.1 - 4.0 + fh * 8.0;
-                let angle = ft * std::f32::consts::TAU;
-                let voxel_at = (Vec3::new(r * angle.cos(), h, r * angle.sin()) / voxel).round();
-                let at = voxel_at * voxel;
-                let across = Vec2::new(at.x, at.z).length();
-                let sign = if contains(&snapped, Vec2::new(across, at.y)) { -1.0 } else { 1.0 };
-                let truth = sign * swung_distance(&snapped, at) / voxel;
-                let got = volume.sample_voxel(voxel_at.as_ivec3());
-                if truth.abs() < NARROW_BAND - 1.0 {
-                    prop_assert!((got - truth).abs() <= 1.0, "{got} against {truth} at {at}");
-                } else {
-                    // Beyond the band the field is saturated, or the brick
-                    // left out, on the side the truth says.
-                    prop_assert!(got.signum() == truth.signum(), "{got} against {truth} at {at}");
-                }
-            }
+            swung_outline_says(middle, &radii, against, &picks)?;
         }
 
         /// **Any loop is as far as an independent distance says**: points in

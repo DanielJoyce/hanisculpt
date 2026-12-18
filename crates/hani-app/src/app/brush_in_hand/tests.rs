@@ -15,6 +15,7 @@ use hani_core::brush::alpha::{Alpha, BuiltIn};
 use hani_core::brush::compound::Actions;
 use hani_core::{BrushKind, FalloffCurve};
 use proptest::prelude::*;
+use proptest::test_runner::TestCaseResult;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::super::picture_in_hand::Bench;
@@ -1063,164 +1064,190 @@ proptest! {
     /// are of a road a user can no longer take.
     #[test]
     fn each_bench_finds_its_brush_as_it_was_left(steps in prop::collection::vec(a_step(), 1..32)) {
-        let mut app = app();
-        let fresh = whole(&app);
-        // The brush each bench was last left with: shaping, painting.
-        // Painting's is made on the way in the first time.
-        let mut left: [Option<Whole>; 2] = [None, None];
-        let mut painted = false;
-        let mut under: Option<Whole> = None;
-        // What the rail kept under Move and Paint, if it has kept one.
-        let mut kept: Option<Option<Whole>> = None;
-        let mut part: Option<Option<Insert>> = None;
-        let mut tools: [Option<Rail>; 4] = [None; 4];
-        let bench = |workspace: Workspace| usize::from(workspace == Workspace::Paint);
-        for step in steps {
-            // A brush of the palette or amounts of its own make a brush
-            // that shapes of the paint brush, which Paint turns back into
-            // the paint brush when a tool is next put down: Paint's rule
-            // (`Hani::keep_to_the_mode`), and not this test's case.
-            if app.desk.now == Workspace::Paint && matches!(step, Step::Choose(_) | Step::Actions(..)) {
-                continue;
+        finds_its_brush_as_it_was_left(steps)?;
+    }
+}
+
+/// [`each_bench_finds_its_brush_as_it_was_left`] for one run of steps.
+fn finds_its_brush_as_it_was_left(steps: Vec<Step>) -> TestCaseResult {
+    let mut app = app();
+    let fresh = whole(&app);
+    // The brush each bench was last left with: shaping, painting.
+    // Painting's is made on the way in the first time.
+    let mut left: [Option<Whole>; 2] = [None, None];
+    let mut painted = false;
+    let mut under: Option<Whole> = None;
+    // What the rail kept under Move and Paint, if it has kept one.
+    let mut kept: Option<Option<Whole>> = None;
+    let mut part: Option<Option<Insert>> = None;
+    let mut tools: [Option<Rail>; 4] = [None; 4];
+    let bench = |workspace: Workspace| usize::from(workspace == Workspace::Paint);
+    for step in steps {
+        // A brush of the palette or amounts of its own make a brush
+        // that shapes of the paint brush, which Paint turns back into
+        // the paint brush when a tool is next put down: Paint's rule
+        // (`Hani::keep_to_the_mode`), and not this test's case.
+        if app.desk.now == Workspace::Paint && matches!(step, Step::Choose(_) | Step::Actions(..)) {
+            continue;
+        }
+        let had = app.inserting();
+        let before = seen(&app, &under);
+        // What the brush of the open bench is after a step that is not
+        // a hand changing it: `None` for a step that is, `Some(None)`
+        // where the test cannot say.
+        let mut expected: Option<Option<Whole>> = None;
+        match step.clone() {
+            Step::Enter(to) => {
+                let from = app.desk.now;
+                if to == from {
+                    continue;
+                }
+                left[bench(from)] = before.clone();
+                tools[from as usize] = Some(app.rail_lit());
+                if from == Workspace::Sculpt {
+                    part = Some(app.inserts.what);
+                }
+                if to == Workspace::Paint && !painted {
+                    painted = true;
+                    left[1] = left[0].as_ref().map(|shaping| {
+                        let strength = match shaping.kind {
+                            BrushKind::Paint => shaping.strength,
+                            _ => app.strengths[Hani::strength_slot(BrushKind::Paint)],
+                        };
+                        first_paint(shaping, strength, &fresh)
+                    });
+                }
+                enter(&mut app, to);
+                expected = Some(left[bench(to)].clone());
+                // The tools of the workspace that are not the brush
+                // (a message may put up one it has not): the rail's Brush,
+                // Move, Paint and Place are what the brush in hand is.
+                if let Some(tool) = tools[to as usize]
+                    && matches!(tool, Rail::Mask | Rail::Cut | Rail::Measure | Rail::Transform)
+                    && to.tools().contains(&tool)
+                {
+                    prop_assert_eq!(app.rail_lit(), tool, "the tool of {:?}", to);
+                }
+                if to == Workspace::Sculpt
+                    && let Some(part) = part
+                {
+                    prop_assert_eq!(app.inserts.what, part, "Sculpt's part");
+                }
             }
-            let had = app.inserting();
-            let before = seen(&app, &under);
-            // What the brush of the open bench is after a step that is not
-            // a hand changing it: `None` for a step that is, `Some(None)`
-            // where the test cannot say.
-            let mut expected: Option<Option<Whole>> = None;
-            match step.clone() {
-                Step::Enter(to) => {
-                    let from = app.desk.now;
-                    if to == from {
-                        continue;
-                    }
-                    left[bench(from)] = before.clone();
-                    tools[from as usize] = Some(app.rail_lit());
-                    if from == Workspace::Sculpt {
-                        part = Some(app.inserts.what);
-                    }
-                    if to == Workspace::Paint && !painted {
-                        painted = true;
-                        left[1] = left[0].as_ref().map(|shaping| {
-                            let strength = match shaping.kind {
-                                BrushKind::Paint => shaping.strength,
-                                _ => app.strengths[Hani::strength_slot(BrushKind::Paint)],
-                            };
-                            first_paint(shaping, strength, &fresh)
-                        });
-                    }
-                    enter(&mut app, to);
-                    expected = Some(left[bench(to)].clone());
-                    // The tools of the workspace that are not the brush
-                    // (a message may put up one it has not): the rail's Brush,
-                    // Move, Paint and Place are what the brush in hand is.
-                    if let Some(tool) = tools[to as usize]
-                        && matches!(tool, Rail::Mask | Rail::Cut | Rail::Measure | Rail::Transform)
-                        && to.tools().contains(&tool)
+            Step::Choose(at) => {
+                let len = app.studio.presets.palette().len();
+                set(&mut app, StudioMessage::PresetChosen(at % len));
+                // Taken up in Transform, the part is Sculpt's too.
+                if app.desk.now != Workspace::Sculpt && app.desk.now != Workspace::Paint {
+                    part = Some(app.inserts.what);
+                }
+            }
+            Step::Radius(mm) => update(&mut app, Message::BrushRadiusChanged(mm)),
+            Step::Strength(of) => update(&mut app, Message::BrushStrengthChanged(of)),
+            Step::Lazy(px) => set(&mut app, StudioMessage::LazyChanged(px)),
+            Step::Falloff(curve) => update(&mut app, Message::FalloffChanged(curve)),
+            Step::Tip(on) => set(&mut app, StudioMessage::TipToggled(on)),
+            Step::Stamp(on) => set(&mut app, StudioMessage::StampToggled(on)),
+            Step::Picture(picture) => set(&mut app, StudioMessage::StampChosen(picture)),
+            Step::Actions(push, smooth) => {
+                set(
+                    &mut app,
+                    StudioMessage::ActionsChosen(Actions { push, smooth, ..Actions::default() }),
+                );
+            }
+            Step::Round => set(&mut app, StudioMessage::RoundChosen),
+            Step::Plateau(share) => set(&mut app, StudioMessage::PlateauChanged(share)),
+            Step::BuildUp(on) => set(&mut app, StudioMessage::BuildUpToggled(on)),
+            Step::Dabs(widths) => set(&mut app, StudioMessage::DabsChanged(widths)),
+            Step::SizeFromPressure(share) => {
+                set(&mut app, StudioMessage::SizeFromPressureChanged(share));
+            }
+            Step::StampHeight(share) => set(&mut app, StudioMessage::StampHeightChanged(share)),
+            Step::StampAlong(widths) => set(&mut app, StudioMessage::StampAlongChanged(widths)),
+            Step::PartDown => {
+                update(&mut app, Message::Add(AddMessage::Chosen(None)));
+                // The brush under comes back. Paint, which offers no
+                // brush of the palette, then takes up its painting
+                // over it, which is the paint brush
+                // (`Hani::keep_to_the_mode`); Transform's and Print's
+                // first tools leave the brush as it is.
+                if app.desk.now != Workspace::Paint {
+                    expected = Some(before.clone());
+                }
+            }
+            Step::Rail(rail) => {
+                let away = matches!(app.brush.kind, BrushKind::Move | BrushKind::Paint);
+                let shaping = app.bench() == Bench::Shaping;
+                if matches!(rail, Rail::Move | Rail::Paint) && !away && shaping {
+                    kept = Some(before.clone());
+                }
+                // A tool the workspace has not (by a message alone)
+                // falls back to its first; Paint's is its painting,
+                // which takes up the paint brush. Transform's and
+                // Print's leave the brush as it is.
+                let stays =
+                    app.desk.now.tools().contains(&rail) || app.desk.now != Workspace::Paint;
+                update(&mut app, Message::RailChosen(rail));
+                match rail {
+                    // Back from Move or Paint to the brush kept, or
+                    // the palette's first if none was.
+                    Rail::Brush if away && stays => expected = Some(kept.clone().flatten()),
+                    // Not a hand changing the brush.
+                    Rail::Mask | Rail::Cut | Rail::Measure | Rail::Transform | Rail::Place
+                        if stays =>
                     {
-                        prop_assert_eq!(app.rail_lit(), tool, "the tool of {:?}", to);
-                    }
-                    if to == Workspace::Sculpt
-                        && let Some(part) = part
-                    {
-                        prop_assert_eq!(app.inserts.what, part, "Sculpt's part");
-                    }
-                }
-                Step::Choose(at) => {
-                    let len = app.studio.presets.palette().len();
-                    set(&mut app, StudioMessage::PresetChosen(at % len));
-                    // Taken up in Transform, the part is Sculpt's too.
-                    if app.desk.now != Workspace::Sculpt && app.desk.now != Workspace::Paint {
-                        part = Some(app.inserts.what);
-                    }
-                }
-                Step::Radius(mm) => update(&mut app, Message::BrushRadiusChanged(mm)),
-                Step::Strength(of) => update(&mut app, Message::BrushStrengthChanged(of)),
-                Step::Lazy(px) => set(&mut app, StudioMessage::LazyChanged(px)),
-                Step::Falloff(curve) => update(&mut app, Message::FalloffChanged(curve)),
-                Step::Tip(on) => set(&mut app, StudioMessage::TipToggled(on)),
-                Step::Stamp(on) => set(&mut app, StudioMessage::StampToggled(on)),
-                Step::Picture(picture) => set(&mut app, StudioMessage::StampChosen(picture)),
-                Step::Actions(push, smooth) => {
-                    set(
-                        &mut app,
-                        StudioMessage::ActionsChosen(Actions {
-                            push,
-                            smooth,
-                            ..Actions::default()
-                        }),
-                    );
-                }
-                Step::Round => set(&mut app, StudioMessage::RoundChosen),
-                Step::Plateau(share) => set(&mut app, StudioMessage::PlateauChanged(share)),
-                Step::BuildUp(on) => set(&mut app, StudioMessage::BuildUpToggled(on)),
-                Step::Dabs(widths) => set(&mut app, StudioMessage::DabsChanged(widths)),
-                Step::SizeFromPressure(share) => {
-                    set(&mut app, StudioMessage::SizeFromPressureChanged(share));
-                }
-                Step::StampHeight(share) => set(&mut app, StudioMessage::StampHeightChanged(share)),
-                Step::StampAlong(widths) => set(&mut app, StudioMessage::StampAlongChanged(widths)),
-                Step::PartDown => {
-                    update(&mut app, Message::Add(AddMessage::Chosen(None)));
-                    // The brush under comes back. Paint, which offers no
-                    // brush of the palette, then takes up its painting
-                    // over it, which is the paint brush
-                    // (`Hani::keep_to_the_mode`); Transform's and Print's
-                    // first tools leave the brush as it is.
-                    if app.desk.now != Workspace::Paint {
                         expected = Some(before.clone());
                     }
-                }
-                Step::Rail(rail) => {
-                    let away = matches!(app.brush.kind, BrushKind::Move | BrushKind::Paint);
-                    let shaping = app.bench() == Bench::Shaping;
-                    if matches!(rail, Rail::Move | Rail::Paint) && !away && shaping {
-                        kept = Some(before.clone());
-                    }
-                    // A tool the workspace has not (by a message alone)
-                    // falls back to its first; Paint's is its painting,
-                    // which takes up the paint brush. Transform's and
-                    // Print's leave the brush as it is.
-                    let stays =
-                        app.desk.now.tools().contains(&rail) || app.desk.now != Workspace::Paint;
-                    update(&mut app, Message::RailChosen(rail));
-                    match rail {
-                        // Back from Move or Paint to the brush kept, or
-                        // the palette's first if none was.
-                        Rail::Brush if away && stays => expected = Some(kept.clone().flatten()),
-                        // Not a hand changing the brush.
-                        Rail::Mask | Rail::Cut | Rail::Measure | Rail::Transform | Rail::Place
-                            if stays =>
-                        {
-                            expected = Some(before.clone());
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            // What is under a part in hand, as far as this test has seen.
-            if !app.inserting() || matches!(step, Step::Choose(_)) {
-                // Under the part of a brush of the palette that adds is
-                // that brush, which the test does not follow.
-                under = None;
-            } else if let Some(expected) = &expected {
-                // A brush taken back with a part in hand goes under it.
-                under = expected.clone();
-            } else if !had {
-                under = before.clone();
-            }
-            prop_assert!(
-                !(app.inserting() && app.stamping()),
-                "a part and a stamp in hand at once after {:?}",
-                step
-            );
-            if let Some(Some(expected)) = expected {
-                prop_assert_eq!(&seen(&app, &under).expect("seen"), &expected, "after {:?}", step);
-                if !app.inserting() {
-                    prop_assert_eq!(&whole(&app), &expected, "after {:?}", step);
+                    _ => {}
                 }
             }
         }
+        // What is under a part in hand, as far as this test has seen.
+        if !app.inserting() || matches!(step, Step::Choose(_)) {
+            // Under the part of a brush of the palette that adds is
+            // that brush, which the test does not follow.
+            under = None;
+        } else if let Some(expected) = &expected {
+            // A brush taken back with a part in hand goes under it.
+            under = expected.clone();
+        } else if !had {
+            under = before.clone();
+        }
+        prop_assert!(
+            !(app.inserting() && app.stamping()),
+            "a part and a stamp in hand at once after {:?}",
+            step
+        );
+        if let Some(Some(expected)) = expected {
+            prop_assert_eq!(&seen(&app, &under).expect("seen"), &expected, "after {:?}", step);
+            if !app.inserting() {
+                prop_assert_eq!(&whole(&app), &expected, "after {:?}", step);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The runs [`each_bench_finds_its_brush_as_it_was_left`] failed on while
+/// the brush in hand was made one per bench, in pull request 331 (issues
+/// 266, 296 and 298), as they shrank. Their seeds drew them from the
+/// strategy before `float_in`, which draws others from the same seeds
+/// (issue 534).
+#[test]
+fn the_runs_that_once_lost_a_benchs_brush_find_it_as_it_was_left() {
+    use Rail::{Brush, Mask, Move, Place};
+    use Step::{Actions, Choose, Enter, PartDown, Rail as To, Round};
+    use Workspace::{Paint, Sculpt, Transform};
+    for steps in [
+        vec![To(Rail::Transform), Enter(Transform), Enter(Sculpt)],
+        vec![Choose(24), To(Rail::Paint), Enter(Transform), Enter(Sculpt)],
+        vec![Enter(Paint), Round, To(Rail::Cut)],
+        vec![To(Move), Enter(Paint), To(Brush)],
+        vec![Enter(Paint), To(Mask), Actions(0.0, 0.0), To(Mask)],
+        vec![To(Rail::Paint), To(Place), To(Brush)],
+        vec![Enter(Paint), To(Mask), Choose(0), To(Mask)],
+        vec![Enter(Transform), To(Move), To(Place), To(Brush), PartDown],
+    ] {
+        finds_its_brush_as_it_was_left(steps.clone()).unwrap_or_else(|e| panic!("{steps:?}: {e}"));
     }
 }
