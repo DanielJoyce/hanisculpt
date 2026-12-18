@@ -298,7 +298,10 @@ mod tests {
         let read = |text| entries(text).collect::<Vec<_>>();
         assert_eq!(read("\u{feff}format = 1\nport = 7\n"), [("format", "1"), ("port", "7")]);
         assert_eq!(read("\u{feff}# by hand\nport = 7\n"), [("port", "7")]);
-        assert_eq!(read("format = 1\n\u{feff}port = 7\n"), [("format", "1"), ("\u{feff}port", "7")]);
+        assert_eq!(
+            read("format = 1\n\u{feff}port = 7\n"),
+            [("format", "1"), ("\u{feff}port", "7")]
+        );
         assert_eq!(marked("\u{feff}port = 7\n"), ("\u{feff}", "port = 7\n"));
         assert_eq!(marked("port = 7\n"), ("", "port = 7\n"));
         assert_eq!(marked(""), ("", ""));
