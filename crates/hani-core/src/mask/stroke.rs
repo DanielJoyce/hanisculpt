@@ -26,7 +26,8 @@
 //! share again of what is left, as a second coat of paint does
 //! (`paint/stroke.rs` lays its coats the same way).
 //!
-//! Blur has no target and is left to [`Brush::blur_mask_symmetric`].
+//! Blur has no target and is left to [`Brush::blur_mask_symmetric`], which
+//! is here too, as is the [`MaskOp`] a stroke is given.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -34,10 +35,34 @@ use std::collections::HashMap;
 use glam::{IVec3, Vec3};
 
 use crate::brick::{BRICK_VOXELS, BrickCoord, brick_index};
-use crate::brush::{Brush, BrushScratch, MaskOp, Stamp, Symmetry};
+use crate::brush::{Brush, BrushScratch, Stamp, Symmetry};
 use crate::mask::{PROTECTED, UNMASKED};
 use crate::pattern::Prepared;
 use crate::volume::Volume;
+
+/// What a mask stroke does to the protection under the brush.
+///
+/// Three operations and no fourth, and the absence of one is worth naming: a
+/// destructive whole-mask operation is **never** the degenerate no-movement
+/// case of a local one. ZBrush's blur is the zero-drag case of its mask paint,
+/// which has been its top masking complaint since 2007 and which its vendor
+/// answers by telling people to set the blur strength to zero and leave the
+/// gesture firing. A mask stroke of zero length here is a zero-length stroke,
+/// full stop; Clear, Invert and the absolute Blur are buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaskOp {
+    /// Paint protection in. The plain left drag.
+    Raise,
+    /// Take it away. Control, alt, or the eraser end of the stylus -- the
+    /// direction is worked out by the caller and NOT by
+    /// [`BrushKind::is_directional`], which answers false for three of the seven
+    /// brushes and would silently invert this for them.
+    ///
+    /// [`BrushKind::is_directional`]: crate::brush::BrushKind::is_directional
+    Lower,
+    /// Soften what is already there, locally, under the brush. Shift.
+    Blur,
+}
 
 /// What one stroke has done to the voxels of one brick.
 struct Held {
@@ -174,6 +199,124 @@ impl MaskStroke {
         self.held = held.into_inner();
     }
 }
+
+impl Brush {
+    /// Blur the mask under one stamp, plus its mirrors when symmetry is on:
+    /// the mask tool's Blur, which [`crate::mask::stroke::MaskStroke`] sends
+    /// here. Raise and Lower are the stroke's own.
+    ///
+    /// Mirroring was not in the mask's first plan and is here on
+    /// purpose: the three mirror toggles stay lit in the tool strip while the
+    /// mask tool is live, and the mirror planes stay drawn in the viewport, so a
+    /// mask that ignored them would be the interface saying one thing and the
+    /// tool doing another. It costs the same twin loop the field already runs
+    /// and no new concept.
+    pub fn blur_mask_symmetric(
+        &self,
+        volume: &mut Volume,
+        stamp: &Stamp,
+        symmetry: Symmetry,
+        centre: Vec3,
+        scratch: &mut BrushScratch,
+    ) {
+        self.blur_mask(volume, stamp, scratch);
+        if symmetry.is_off() {
+            return;
+        }
+        let mut twins = [*stamp; Symmetry::MAX_MIRRORS];
+        let count = symmetry.mirrors(stamp, centre, &mut twins);
+        for twin in &twins[..count] {
+            self.blur_mask(volume, twin, scratch);
+        }
+    }
+
+    /// Blur the mask under one stamp.
+    ///
+    /// # Why this is not a `BrushKind`
+    ///
+    /// Masking is a TOOL and never a brush: the digits index
+    /// [`BrushKind::ALL`], and a `BrushKind` that must never write the field
+    /// would need an arm in five exhaustive matches inside this crate for a
+    /// variant every one of them would have to refuse. It borrows the brush's
+    /// radius, falloff, pattern and pressure -- which is what makes `s`, `[`,
+    /// `]` and the falloff curves work on it with no new code, and which is
+    /// what ZBrush does -- and it has its own strength, held by the caller.
+    ///
+    /// # Blend toward the target, never add to the value
+    ///
+    /// `new = old + (target - old) * weight`, with `weight` in `0..=1` by
+    /// construction, exactly as Smooth, Flatten and Clay blend toward theirs,
+    /// and the target is the voxel's neighbourhood average. Repeated stamps
+    /// converge on it instead of overshooting it, and the edge of every stamp
+    /// is FEATHERED because the falloff is a factor of the blend rather than
+    /// an addition to it. The second is a rule and not a preference --
+    /// [`crate::mask`] gives its three independent justifications, of which
+    /// the sharpest is that a step in the mask is a fold in the geometry
+    /// under Move.
+    ///
+    /// The pattern multiplies in here as it does on the field, and that is
+    /// deliberate: it is already pinned to `0..=1`, so blurring through
+    /// Scales or Cracks cannot escape the range. Turning it off would be code
+    /// added to remove capability.
+    ///
+    /// [`BrushKind::ALL`]: crate::brush::BrushKind::ALL
+    fn blur_mask(&self, volume: &mut Volume, stamp: &Stamp, scratch: &mut BrushScratch) {
+        if self.radius <= 0.0 || self.strength <= 0.0 || stamp.pressure <= 0.0 {
+            return;
+        }
+
+        let voxel_size = volume.voxel_size();
+        let inverse_radius = 1.0 / self.radius;
+        let gain = (self.strength * stamp.pressure).clamp(0.0, 1.0);
+        let extent = Vec3::splat(self.radius);
+        let (lo, hi) = volume.voxel_bounds(stamp.centre - extent, stamp.centre + extent);
+
+        // Blur is not a per voxel function, so it runs the same two-phase
+        // shape every field brush that reads its neighbours runs: copy the box
+        // out, then write back using only the copy. Without it a voxel would
+        // average a mixture of old and new values and the result would depend
+        // on visiting order.
+        volume.snapshot_mask(lo, hi, &mut scratch.region);
+        let region = &scratch.region;
+
+        let pattern = if self.pattern.is_off() {
+            Prepared::OFF
+        } else {
+            self.pattern.prepare(voxel_size, stamp.normal, stamp.tangent)
+        };
+
+        let falloff = self.falloff;
+        let centre = stamp.centre;
+        let radius_squared = self.radius * self.radius;
+
+        volume.edit_mask(lo, hi, |voxel, position, protection| {
+            let offset = position - centre;
+            if offset.length_squared() >= radius_squared {
+                return protection;
+            }
+            let distance = offset.length() * inverse_radius;
+            let weight = falloff.weight(distance) * gain * pattern.weight(position);
+            if weight <= 0.0 {
+                return protection;
+            }
+            // The kernel Smooth already uses on the field, over a snapshot of
+            // the mask instead of a snapshot of the distances.
+            let target = region.neighbour_average(voxel);
+            let held = protection as f32;
+            // To nearest, and snapped toward neither end: Blur has no exact
+            // target, and rounding its step away from the value would make a
+            // settled region dither one level either side of its own
+            // neighbourhood average forever. Raise and Lower snap, and say
+            // why, in `MaskStroke`.
+            let next = (held + (target - held) * weight).round();
+            next.clamp(UNMASKED as f32, PROTECTED as f32) as u8
+        });
+    }
+}
+
+#[cfg(test)]
+#[path = "stroke_tests.rs"]
+mod mask_tests;
 
 #[cfg(test)]
 mod tests {
