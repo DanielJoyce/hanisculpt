@@ -508,8 +508,9 @@ As built (`app/sketch_mask.rs`, `volume/mask_region.rs`):
   ends at the pointer, as the release does. Entering another
   workspace drops a sketch up (the mask is in both Sculpt and Paint).
 
-Not done: the feather has no control (it is the cut's 2 voxels); the S and
-U drags still change the brush's size and strength with a shape chosen;
+Not done: the feather has no control (it is the cut's 2 voxels, issue
+407). The S and U drags and the brackets, which changed the greyed size
+and strength with a shape chosen, do nothing there since issue 442;
 a closed shape, through, is shaded as a cone from the eye and masked as a
 prism along the view, so on the far side of the model the edge of what is
 masked is inside the edge of what is shaded (ticket 399, the cut's too);

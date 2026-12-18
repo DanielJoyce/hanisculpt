@@ -103,6 +103,13 @@ impl Hani {
         }
     }
 
+    /// Set the live tool's strength, and its slot's (`live_strength_slot`).
+    pub(super) fn strength_set(&mut self, strength: f32) {
+        self.brush.strength = strength;
+        let slot = self.live_strength_slot();
+        self.strengths[slot] = strength;
+    }
+
     /// The highest strength the live tool allows. See [`MAX_MASK_STRENGTH`].
     pub(crate) fn max_strength(&self) -> f32 {
         match self.tool {
@@ -119,7 +126,7 @@ impl Hani {
     /// `self.tool`.
     pub(crate) fn live_tool_label(&self) -> String {
         match (self.tool, self.smoothing()) {
-            (Tool::Mask, true) => "MASK — BLUR".to_string(),
+            (Tool::Mask, true) => "MASK, BLUR".to_string(),
             (Tool::Mask, false) => "MASK".to_string(),
             // CUT, whatever is being drawn: the shape is chosen on the strip
             // beside it before the drag, not read from the drag (issue 387,
@@ -300,9 +307,9 @@ impl Hani {
                 let name =
                     self.doc.node(active).map_or("the active body", |node| node.name.as_str());
                 self.status = if self.in_solo_scope(active) {
-                    format!("{name} is hidden — show it before sculpting it")
+                    format!("{name} is hidden; show it before sculpting it")
                 } else {
-                    format!("{name} is outside the solo scope — escape leaves solo")
+                    format!("{name} is outside the solo scope; escape leaves solo")
                 };
                 DragKind::Refused
             }
@@ -340,7 +347,7 @@ impl Hani {
         }
         let active = self.doc.active();
         let name = self.doc.node(active).map_or("this body", |node| node.name.as_str()).to_string();
-        self.status = format!("the mask on {name} protects this — m, then ctrl drag, unmasks");
+        self.status = format!("the mask on {name} protects this; m, then ctrl drag, unmasks");
     }
 
     /// Which way a mask stroke is going, and whether it is blurring instead.

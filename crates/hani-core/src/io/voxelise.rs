@@ -372,7 +372,7 @@ impl VoxeliseReport {
 /// The right voxel size is decided by the model's *thinnest wall*, and nothing
 /// in the file says what that is. It was worth trying: measured across two real
 /// generated models scaled to the same 200 mm, their triangles are the same
-/// size — median edge 0.303 mm against 0.270 mm — and yet one loses 0.02% of
+/// size (median edge 0.303 mm against 0.270 mm), and yet one loses 0.02% of
 /// its surface at a 0.25 mm voxel and the other loses **2.42%** and comes in
 /// perforated. A thin wall is tessellated exactly like a thick one, so the
 /// source cannot predict this. Only building it and looking can.
@@ -382,7 +382,7 @@ impl VoxeliseReport {
 /// not need it pays nothing, because the first attempt is the answer.
 ///
 /// This is the mirror of `coarsen_to_fit`, which moves the size the other way
-/// when the ceilings cannot hold it — and the two must not fight. A finer
+/// when the ceilings cannot hold it, and the two must not fight. A finer
 /// attempt that does not fit comes back *coarsened*, and that is taken as
 /// "there is no more resolution to be had here" rather than a reason to try
 /// again.

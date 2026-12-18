@@ -5,7 +5,7 @@
 //! The stylus and the SpaceMouse are found the same way: walk the event nodes,
 //! open each one, ask whether its capabilities make it interesting, and hand
 //! the interesting ones to a reader thread. Rescan on a timer, so hardware
-//! switched on after the application still works — a pen display routinely is.
+//! switched on after the application still works: a pen display routinely is.
 //!
 //! This is one module rather than a copy per device because the part that is
 //! easy to get wrong is the bookkeeping, not the capability test. Two of the

@@ -160,7 +160,14 @@ Rest the pointer on a button to see what it does.
   the brush in hand: choose Smooth and set its strength to change how hard
   Shift smooths. **Ctrl** or **Alt** held carves instead of adding.
 - **[** and **]** change the brush size, and dragging with **S** or **U** held
-  changes the size or the strength.
+  changes the size or the weight the bar shows: the strength, the mask's
+  strength with the mask in hand, or the opacity in Paint. Each works
+  only where the bar shows its number and it is not greyed: under Cut,
+  Part, Measure, Look and the gizmo, and with a sketched mask up, **S**,
+  **[**, **]** and **U** do nothing, and with an insert brush in hand
+  **U** does nothing. A press with the key held then does what the tool
+  does. With a cable in hand on Transform's Place, **S**, **[** and **]**
+  set its thickness, which the Space card shows.
 - **X**, **Y** and **Z** mirror strokes across a plane. Symmetry is each
   body's own: the mirrors and the radial copies shown are the chosen
   body's, choosing another shows its own, and a new body starts with none.
@@ -259,6 +266,8 @@ Rest the pointer on a button to see what it does.
   in Sculpt the two are greyed while it is in hand, and dragging with
   **U** held does nothing. In Transform nothing reads a strength: the two
   are not shown, whatever is in hand, and **U** does nothing there.
+  Nor does **S**, as the bar there shows no size, but for a cable on
+  Place: **S**, **[** and **]** set its thickness, as the Space card does.
 
 ## Cutting away and parting
 

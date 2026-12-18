@@ -585,7 +585,7 @@ impl OrbitCamera {
     ///
     /// Yaw is unbounded, so two headings that look identical can be many turns
     /// apart as numbers. Interpolating those directly makes the camera spin the
-    /// long way — several times round, in the worst case — for a click that
+    /// long way (several times round, in the worst case) for a click that
     /// should have moved it a few degrees.
     pub fn shortest_angle_delta(from: f32, to: f32) -> f32 {
         wrap_angle(to - from)

@@ -105,7 +105,7 @@ impl Hani {
         self.shared.request_pool_reset();
         self.doc.mark_everything_dirty();
         self.remesh_dirty();
-        self.status = "rebuilt the view — the pool is packed again".to_string();
+        self.status = "rebuilt the view; the pool is packed again".to_string();
     }
 
     pub(super) fn remesh_dirty(&mut self) {

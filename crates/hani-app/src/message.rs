@@ -1228,7 +1228,7 @@ pub struct Imported {
 /// A block of the dock, with a heading that folds.
 ///
 /// The panel has more in it than fits a 1080 high window, and a scrollable
-/// alone left every settings section below the fold — including the SpaceMouse
+/// alone left every settings section below the fold, including the SpaceMouse
 /// bindings, which made a deliberately rebindable puck practically
 /// unrebindable. Collapsing keeps every heading reachable without a scroll.
 ///
@@ -1597,7 +1597,7 @@ pub enum Message {
     /// takes a bare `fn` pointer (`iced_futures-0.14.0/src/event.rs:26`), so
     /// its callback captures nothing and can never see whether a modal card is
     /// up over the document. Decoding therefore happens in `Hani::on_key`,
-    /// which can — and that is the one place the modal guard has to live.
+    /// which can, and that is the one place the modal guard has to live.
     ///
     /// A press that spells nothing is still sent, and dropped there. The
     /// alternative, filtering in the subscription, would mean two places that
@@ -1979,17 +1979,17 @@ pub enum Message {
     ///
     /// A view MODE and never a document change: it is `Option<NodeId>` on
     /// `Hani`, it is passed to `resolve_visibility` as a parameter, and it is
-    /// written nowhere. Entering it on a row that is hidden is the one exception
-    /// — that turns the row's own eye and its ancestors' back on, because
+    /// written nowhere. Entering it on a row that is hidden is the one exception:
+    /// that turns the row's own eye and its ancestors' back on, because
     /// "show me only this" with nothing on screen is not a mode anyone asked
-    /// for — and *that* part is an ordinary undoable edit.
+    /// for, and *that* part is an ordinary undoable edit.
     SoloEntered(hani_core::NodeId),
     /// Leave solo. Escape, `ctrl+alt+comma`, and the header indicator's own
     /// exit all send this.
     ///
     /// It restores nothing, because it changed nothing: every hand-set eye is
     /// exactly where the user left it. That is the whole reason solo is a mode
-    /// rather than a saved-visibility vector — every shipped version of the
+    /// rather than a saved-visibility vector: every shipped version of the
     /// vector design loses the hand-set set on the way out.
     SoloExited,
     /// Push every drawn body apart on screen, or bring them back. A view and
@@ -2015,7 +2015,7 @@ pub enum Message {
     ShowMaskToggled,
     /// How strongly protection is tinted, 0..1.
     ///
-    /// A view strength and never a protection strength — see
+    /// A view strength and never a protection strength: see
     /// [`hani_gpu::Uniforms::mask_tint`].
     MaskTintChanged(f32),
     /// The held peek key went down, or came back up.

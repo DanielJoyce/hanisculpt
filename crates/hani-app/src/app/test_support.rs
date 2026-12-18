@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What the tests of the application share: an application at the
-//! viewport's size, a press and a release, a document with unsaved work, a
-//! scratch directory and an imported mesh. Moved out of `app.rs`'s
-//! `mod tests` (issue 189).
+//! viewport's size, a press and a release, a key as the window sends it,
+//! a document with unsaved work, a scratch directory and an imported
+//! mesh. Moved out of `app.rs`'s `mod tests` (issue 189).
 
 use super::*;
 use iced::Vector;
 
 /// `update` returns a `Task` now. Tests do not run the iced runtime, so
-/// there is nothing to hand it to and dropping it is correct — but it must
+/// there is nothing to hand it to and dropping it is correct, but it must
 /// be dropped deliberately rather than by `#[allow]`, or a test that should
 /// have driven a dialog would pass silently.
 pub(super) fn update(app: &mut Hani, message: Message) {
@@ -102,6 +102,109 @@ pub(super) fn press(app: &mut Hani, at: Vector) {
 
 pub(super) fn release(app: &mut Hani) {
     app.on_pointer(PointerEvent::Released { button: PointerButton::Left });
+}
+
+// --- the keyboard, as the window sends it ---------------------------------
+
+/// A window event carrying `character`, pressed or released.
+///
+/// The fields beyond `key` and `modifiers` are what a real winit press
+/// fills in and `key_event` ignores; they are here because the literal
+/// does not compile without them.
+pub(super) fn key_window_event(
+    character: &str,
+    modifiers: iced::keyboard::Modifiers,
+) -> iced::Event {
+    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+        key: iced::keyboard::Key::Character(character.into()),
+        modified_key: iced::keyboard::Key::Character(character.into()),
+        physical_key: iced::keyboard::key::Physical::Unidentified(
+            iced::keyboard::key::NativeCode::Unidentified,
+        ),
+        location: iced::keyboard::Location::Standard,
+        modifiers,
+        text: None,
+        repeat: false,
+    })
+}
+
+pub(super) fn key_release_event(character: &str) -> iced::Event {
+    iced::Event::Keyboard(iced::keyboard::Event::KeyReleased {
+        key: iced::keyboard::Key::Character(character.into()),
+        modified_key: iced::keyboard::Key::Character(character.into()),
+        physical_key: iced::keyboard::key::Physical::Unidentified(
+            iced::keyboard::key::NativeCode::Unidentified,
+        ),
+        location: iced::keyboard::Location::Standard,
+        modifiers: iced::keyboard::Modifiers::empty(),
+    })
+}
+
+/// `character` pressed with no modifier, as the window sends it: through
+/// `key_event`'s decode and then `Hani::on_key`'s guard, as a person's
+/// press goes.
+pub(super) fn key_down(app: &mut Hani, character: &str) {
+    let pressed = key_window_event(character, iced::keyboard::Modifiers::empty());
+    window_key(app, pressed);
+}
+
+/// `character` let go, as the window sends it: through `key_event`.
+pub(super) fn key_up(app: &mut Hani, character: &str) {
+    window_key(app, key_release_event(character));
+}
+
+fn window_key(app: &mut Hani, event: iced::Event) {
+    let unclaimed = iced::event::Status::Ignored;
+    if let Some(message) = key_event(event, unclaimed, iced::window::Id::unique()) {
+        update(app, message);
+    }
+}
+
+// --- the S and U drags ---------------------------------------------------
+
+/// A drag of S or U as a person makes it: the pointer over the middle of
+/// the viewport, the key held, ten moves of the pointer 12 pixels to the
+/// left, each taken in by a frame as on screen, and the key let go.
+/// Moved here from `takes_tests.rs` for `sizing_tests.rs` (issue 442).
+pub(super) fn drag_holding(app: &mut Hani, key: &str) {
+    let middle = centre_of_viewport();
+    let moved = |at: Vector| Message::Pointer(PointerEvent::Moved { position: at, size: SIZE });
+    update(app, moved(middle));
+    update(app, Message::Frame);
+    key_down(app, key);
+    for step in 1..=10 {
+        update(app, moved(Vector::new(middle.x - step as f32 * 12.0, middle.y)));
+        update(app, Message::Frame);
+    }
+    key_up(app, key);
+}
+
+// --- paint ---------------------------------------------------------------
+
+/// Every painted voxel of the active body. Moved here from
+/// `painting.rs`'s tests for `sizing_tests.rs` (issue 442).
+pub(super) fn painted(app: &Hani) -> Vec<hani_core::paint::field::Rgba> {
+    let volume = app.doc.active_volume();
+    let mut paint = Vec::new();
+    if volume.paint().is_empty() {
+        return paint;
+    }
+    for coord in volume.brick_coords() {
+        let origin = coord.origin();
+        for index in 0..32 * 32 * 32 {
+            let cell = origin + glam::IVec3::new(index % 32, (index / 32) % 32, index / 1024);
+            let rgba = volume.paint().at(cell);
+            if rgba != hani_core::paint::field::BARE {
+                paint.push(rgba);
+            }
+        }
+    }
+    paint
+}
+
+/// How covered the most covered of `paint` is, out of 255.
+pub(super) fn most_covered(paint: &[hani_core::paint::field::Rgba]) -> u8 {
+    paint.iter().map(|rgba| rgba[3]).max().unwrap_or(0)
 }
 
 // --- the confirm-before-discard prompt -----------------------------------
