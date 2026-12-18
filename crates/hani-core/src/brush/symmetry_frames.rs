@@ -4,6 +4,9 @@
 //! radial copies round which axis, and the frame the planes and the axis
 //! are in, carried with the body when the gizmo moves it.
 //!
+//! The types are here: [`Symmetry`], its [`SymmetryFrame`], the
+//! [`MirrorAxis`] planes and the [`Flip`] that carries a stamp to a twin.
+//!
 //! Asked for by the maintainer on 2026-11-28: "when you transform a node
 //! with the gizmo the symmetry transforms with it (ie symmetry is local to
 //! the object not global)", and then, of the settings, which were still one
@@ -31,8 +34,341 @@ use glam::{Quat, Vec3};
 use rustc_hash::FxHashMap;
 
 use crate::body::{Document, NodeId};
-use crate::brush::{MirrorAxis, Symmetry, SymmetryFrame};
+use crate::brush::Stamp;
 use crate::undo::Change;
+
+/// One of the three world planes a stamp can be mirrored across.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MirrorAxis {
+    /// Mirror across the plane x = 0.
+    X,
+    /// Mirror across the plane y = 0.
+    Y,
+    /// Mirror across the plane z = 0.
+    Z,
+}
+
+impl MirrorAxis {
+    pub const ALL: [MirrorAxis; 3] = [MirrorAxis::X, MirrorAxis::Y, MirrorAxis::Z];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MirrorAxis::X => "X",
+            MirrorAxis::Y => "Y",
+            MirrorAxis::Z => "Z",
+        }
+    }
+
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Which planes every stamp is mirrored across.
+///
+/// A set rather than a single choice, because the combinations are what make
+/// it useful: x and y together give the four way symmetry a face or a wheel
+/// wants, and all three give eight way.
+///
+/// # The centre is a parameter and not a field, and that is deliberate
+///
+/// [`Symmetry::mirrors`] and [`Symmetry::flips`] both take a `centre: Vec3`
+/// rather than reading one from here, so the mirror plane is a property of the
+/// call and not of the switch. **The value passed today is always the lattice
+/// origin**, which is what this type meant before the parameter existed and
+/// what the interface has always drawn.
+///
+/// The reason it is not a field is that the axis and the centre must have the
+/// same scope. This set is global -- one switch for the whole document -- and a
+/// global switch whose plane came from the selection would make "X on" a
+/// different physical plane depending on which row is highlighted, with the
+/// only evidence on screen a translucent patch. The day the axis becomes
+/// per-body, the centre moves with it, and the parameter is what makes that a
+/// change to the callers rather than to every mirroring formula.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Symmetry {
+    enabled: [bool; 3],
+    /// How many copies go round the radial axis, the stamp's own among
+    /// them: nought or one is no radial symmetry. Up to [`Symmetry::MAX_RADIAL`].
+    /// Asked for by the maintainer on 2026-11-28: "radial symmetry with a
+    /// configurable number".
+    radial: u8,
+    /// The axis the radial copies turn about, through the frame's origin.
+    radial_axis: MirrorAxis,
+    /// Where the planes and the axis are: the body's own frame, so that they
+    /// move and turn with it. See [`SymmetryFrame`].
+    frame: SymmetryFrame,
+}
+
+impl Default for Symmetry {
+    fn default() -> Self {
+        Self::OFF
+    }
+}
+
+/// Where a body's symmetry is: an origin and a turn, the planes and the
+/// radial axis being the frame's own X, Y and Z through its origin.
+///
+/// The identity is the world's planes through the lattice origin, which is
+/// what every body has until the gizmo moves it; the gizmo then carries the
+/// frame with the body (`app/symmetry_frame.rs`), so that a body turned on
+/// its side is still mirrored across its own middle. Asked for by the
+/// maintainer on 2026-11-28: "when you transform a node with the gizmo the
+/// symmetry transforms with it (ie symmetry is local to the object not
+/// global)".
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SymmetryFrame {
+    pub origin: Vec3,
+    pub rotation: glam::Quat,
+}
+
+impl SymmetryFrame {
+    pub const IDENTITY: SymmetryFrame =
+        SymmetryFrame { origin: Vec3::ZERO, rotation: glam::Quat::IDENTITY };
+
+    /// A world point in the frame's own coordinates.
+    pub fn to_local(self, at: Vec3) -> Vec3 {
+        self.rotation.inverse() * (at - self.origin)
+    }
+
+    /// The frame after a similarity: the origin carried, the turn added.
+    /// Scale has no place in a frame and is left out.
+    pub fn moved(self, placement: crate::similarity::Similarity) -> Self {
+        Self {
+            origin: placement.transform_point(self.origin),
+            rotation: (placement.rotation * self.rotation).normalize(),
+        }
+    }
+}
+
+impl Default for SymmetryFrame {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+/// One copy of a stamp: an isometry, a reflection, a turn, or both, about the
+/// symmetry's frame.
+///
+/// A position takes the whole map, `linear * at + offset`, and a direction (a
+/// surface normal, a stroke tangent, a Move drag vector) takes the linear
+/// part alone. Splitting it that way is the whole reason this is a type: a
+/// direction mapped through [`Flip::point`] would be silently right while the
+/// frame is at the lattice origin and wrong the day it is not.
+///
+/// It was a sign per axis and an offset while the only copies were mirrors
+/// across the world's planes; a radial copy is a turn, and a body's frame can
+/// be turned, so it is a matrix now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flip {
+    /// Orthonormal: a turn, a reflection, or one of each.
+    pub linear: glam::Mat3,
+    /// What a mapped position picks up from the frame's origin.
+    pub offset: Vec3,
+}
+
+impl Flip {
+    /// The copy that is not a copy: used to fill the caller's array before
+    /// [`Symmetry::flips`] says how much of it is real.
+    pub const IDENTITY: Flip = Flip { linear: glam::Mat3::IDENTITY, offset: Vec3::ZERO };
+
+    /// A reflection across the planes through `about` that `sign` turns
+    /// over: -1 on each mirrored axis, 1 on the rest.
+    pub fn mirror(sign: Vec3, about: Vec3) -> Self {
+        let linear = glam::Mat3::from_diagonal(sign);
+        Flip { linear, offset: about - linear * about }
+    }
+
+    /// Where a world position lands.
+    #[inline]
+    pub fn point(self, at: Vec3) -> Vec3 {
+        self.linear * at + self.offset
+    }
+
+    /// Where a direction turns. No offset: a direction has no position.
+    #[inline]
+    pub fn direction(self, along: Vec3) -> Vec3 {
+        self.linear * along
+    }
+
+    /// The world position this copy takes to `at`: the inverse, which for an
+    /// orthonormal map is the transpose.
+    #[inline]
+    pub fn source_of(self, at: Vec3) -> Vec3 {
+        self.linear.transpose() * (at - self.offset)
+    }
+}
+
+impl Symmetry {
+    /// No mirroring at all.
+    pub const OFF: Symmetry = Symmetry {
+        enabled: [false; 3],
+        radial: 0,
+        radial_axis: MirrorAxis::Y,
+        frame: SymmetryFrame::IDENTITY,
+    };
+
+    /// Mirroring across x = 0 only, which is the common case and the one the
+    /// application starts every other feature's tests from.
+    pub const X: Symmetry = Symmetry { enabled: [true, false, false], ..Self::OFF };
+
+    /// The most radial copies, the stamp's own among them.
+    pub const MAX_RADIAL: u8 = 16;
+
+    /// Most twins a single stamp can have: every radial copy of every
+    /// combination of three planes, but for the stamp itself.
+    pub const MAX_MIRRORS: usize = Self::MAX_RADIAL as usize * 8 - 1;
+
+    pub fn is_off(self) -> bool {
+        self.enabled.iter().all(|on| !on) && self.radial <= 1
+    }
+
+    /// Whether any plane is on, whatever the radial copies.
+    pub fn mirrors_any(self) -> bool {
+        self.enabled.iter().any(|on| *on)
+    }
+
+    pub fn axis(self, axis: MirrorAxis) -> bool {
+        self.enabled[axis.index()]
+    }
+
+    pub fn with_axis(mut self, axis: MirrorAxis, on: bool) -> Self {
+        self.enabled[axis.index()] = on;
+        self
+    }
+
+    pub fn toggled(self, axis: MirrorAxis) -> Self {
+        self.with_axis(axis, !self.axis(axis))
+    }
+
+    /// How many radial copies, the stamp's own among them: one when off.
+    pub fn radial(self) -> u8 {
+        self.radial.max(1)
+    }
+
+    /// The axis the radial copies turn about.
+    pub fn radial_axis(self) -> MirrorAxis {
+        self.radial_axis
+    }
+
+    /// With `copies` radial copies about `axis`, held to [`Self::MAX_RADIAL`].
+    pub fn with_radial(mut self, copies: u8, axis: MirrorAxis) -> Self {
+        self.radial = copies.clamp(1, Self::MAX_RADIAL);
+        self.radial_axis = axis;
+        self
+    }
+
+    /// The frame the planes and the axis are in.
+    pub fn frame(self) -> SymmetryFrame {
+        self.frame
+    }
+
+    /// The same symmetry in another frame: a body's own.
+    pub fn in_frame(mut self, frame: SymmetryFrame) -> Self {
+        self.frame = frame;
+        self
+    }
+
+    /// Write every twin as a [`Flip`], returning how many there are. Never
+    /// includes the identity.
+    ///
+    /// The twins are every radial turn of every combination of the enabled
+    /// planes, in the frame, its origin moved by `centre`: `frame * turn_k *
+    /// mirror_c * frame^-1`.
+    ///
+    /// Public because the cut preview mirrors its outline with the same flips
+    /// the cut itself uses, so what is drawn on the other side of the plane is
+    /// what goes there.
+    pub fn flips(self, centre: Vec3, out: &mut [Flip; Self::MAX_MIRRORS]) -> usize {
+        let origin = self.frame.origin + centre;
+        let turn = glam::Mat3::from_quat(self.frame.rotation);
+        let back = turn.transpose();
+        let axis = match self.radial_axis {
+            MirrorAxis::X => Vec3::X,
+            MirrorAxis::Y => Vec3::Y,
+            MirrorAxis::Z => Vec3::Z,
+        };
+        let copies = self.radial();
+        let mut count = 0;
+        for k in 0..copies {
+            let spin = glam::Mat3::from_axis_angle(
+                axis,
+                std::f32::consts::TAU * f32::from(k) / f32::from(copies),
+            );
+            // Each combination is a bit per axis; 0 with no turn is the
+            // original, which is the caller's to apply and not a twin.
+            for combination in 0..8usize {
+                if k == 0 && combination == 0 {
+                    continue;
+                }
+                let flips = |index: usize| combination & (1 << index) != 0;
+                if (0..3).any(|index| flips(index) && !self.enabled[index]) {
+                    continue;
+                }
+                let mut sign = Vec3::ONE;
+                for index in 0..3 {
+                    if flips(index) {
+                        sign[index] = -1.0;
+                    }
+                }
+                let local = spin * glam::Mat3::from_diagonal(sign);
+                let linear = turn * local * back;
+                out[count] = Flip { linear, offset: origin - linear * origin };
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Write every mirrored twin of a stamp into `out`, returning how many
+    /// there are. Never includes the stamp itself.
+    ///
+    /// `centre` moves the frame's origin; see [`Symmetry::flips`].
+    ///
+    /// Fills a caller owned array rather than returning a `Vec`, because this
+    /// runs once per stamp and a stroke lays down thousands: allocating here
+    /// would put the sculpt loop back in the allocator.
+    ///
+    /// A stamp landing on a mirror plane is applied twice at nearly the same
+    /// place. That is deliberate: the two falloffs overlap smoothly, whereas
+    /// suppressing the twin near the plane would put a visible step in the
+    /// stroke strength exactly where the user is trying to work.
+    pub fn mirrors(
+        self,
+        stamp: &Stamp,
+        centre: Vec3,
+        out: &mut [Stamp; Self::MAX_MIRRORS],
+    ) -> usize {
+        let mut flips = [Flip::IDENTITY; Self::MAX_MIRRORS];
+        let count = self.flips(centre, &mut flips);
+        for (twin, flip) in out.iter_mut().zip(&flips[..count]) {
+            *twin = *stamp;
+            // A twin moves to its copy's place and turns its surface normal
+            // and the direction the stroke is travelling with it: a twin that
+            // kept the original tangent would comb its pattern, and drag its
+            // material, the wrong way round.
+            twin.centre = flip.point(stamp.centre);
+            twin.normal = flip.direction(stamp.normal);
+            twin.tangent = flip.direction(stamp.tangent);
+        }
+        count
+    }
+
+    /// The enabled planes as "Off", "X", or "XZ", and the radial copies.
+    pub fn label(self) -> String {
+        let planes: String = MirrorAxis::ALL
+            .into_iter()
+            .filter(|axis| self.axis(*axis))
+            .map(|axis| axis.label())
+            .collect();
+        match (planes.is_empty(), self.radial()) {
+            (true, 1) => "Off".to_string(),
+            (false, 1) => planes,
+            (true, copies) => format!("{copies} round {}", self.radial_axis.label()),
+            (false, copies) => format!("{planes}, {copies} round {}", self.radial_axis.label()),
+        }
+    }
+}
 
 /// A row of the section: its place in the table (u32 LE), the planes (a bit
 /// each, X first), the radial copies, the radial axis, and the frame as seven
@@ -212,6 +548,10 @@ pub(crate) fn decode(bytes: &[u8], rows: usize) -> Option<Vec<(usize, Symmetry)>
 fn axis_code(axis: MirrorAxis) -> u8 {
     MirrorAxis::ALL.iter().position(|each| *each == axis).unwrap_or(1) as u8
 }
+
+#[cfg(test)]
+#[path = "symmetry_tests.rs"]
+mod symmetry_tests;
 
 #[cfg(test)]
 mod tests {
