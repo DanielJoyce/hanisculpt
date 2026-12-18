@@ -85,6 +85,12 @@ pub mod stamp;
 pub mod pattern;
 pub mod stroke;
 pub mod symmetry_frames;
+// How a brush's weight falls off from its centre.
+mod falloff;
+#[cfg(test)]
+mod falloff_tests;
+
+pub use falloff::FalloffCurve;
 
 /// How far outside the surface the clay plane sits, as a fraction of radius,
 /// at full strength and full pressure.
@@ -222,77 +228,6 @@ impl BrushDirection {
             BrushDirection::Add => BrushDirection::Subtract,
             BrushDirection::Subtract => BrushDirection::Add,
         }
-    }
-}
-
-/// Shape of the brush's radial weighting.
-///
-/// Every curve is 1 at the centre, 0 at the rim and monotonic in between, so
-/// swapping between them changes the shape of a stroke without changing how far
-/// it reaches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FalloffCurve {
-    /// Smoothstep. Zero slope at both ends, so repeated strokes leave no ring
-    /// at the brush edge. The default for good reason.
-    #[default]
-    Smooth,
-    /// Straight line. Predictable, with a faint edge where the slope stops.
-    Linear,
-    /// Concentrated at the centre, for detail work and small features.
-    Sharp,
-    /// Broad and flat with a quick roll off at the rim, for filling areas.
-    Wide,
-}
-
-impl FalloffCurve {
-    /// Weight at a distance from the centre, given as a fraction of the radius.
-    #[inline]
-    pub fn weight(self, normalised_distance: f32) -> f32 {
-        let t = (1.0 - normalised_distance).clamp(0.0, 1.0);
-        match self {
-            FalloffCurve::Smooth => t * t * (3.0 - 2.0 * t),
-            FalloffCurve::Linear => t,
-            FalloffCurve::Sharp => t * t * t,
-            FalloffCurve::Wide => {
-                let inverse = 1.0 - t;
-                1.0 - inverse * inverse * inverse
-            }
-        }
-    }
-
-    pub const ALL: [FalloffCurve; 4] =
-        [FalloffCurve::Smooth, FalloffCurve::Linear, FalloffCurve::Sharp, FalloffCurve::Wide];
-
-    /// Steepest the weight ever changes, per unit of normalised distance.
-    ///
-    /// Read off the derivative of each curve rather than measured: smoothstep
-    /// peaks at three halves in the middle, a line is 1 the whole way, and both
-    /// cubics reach 3 at the end where they are steepest.
-    ///
-    /// Only [`MoveStroke`] needs it, and it needs it because a displacement
-    /// spread over a falloff steeper than this folds the field through itself.
-    #[inline]
-    pub fn max_slope(self) -> f32 {
-        match self {
-            FalloffCurve::Smooth => 1.5,
-            FalloffCurve::Linear => 1.0,
-            FalloffCurve::Sharp | FalloffCurve::Wide => 3.0,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            FalloffCurve::Smooth => "Smooth",
-            FalloffCurve::Linear => "Linear",
-            FalloffCurve::Sharp => "Sharp",
-            FalloffCurve::Wide => "Wide",
-        }
-    }
-}
-
-impl std::fmt::Display for FalloffCurve {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.label())
     }
 }
 
@@ -2446,30 +2381,6 @@ mod tests {
 
     fn brush(kind: BrushKind) -> Brush {
         Brush { kind, radius: 8.0, strength: 0.4, ..Brush::default() }
-    }
-
-    #[test]
-    fn every_falloff_curve_runs_from_one_to_zero_and_never_rises() {
-        for curve in FalloffCurve::ALL {
-            assert!((curve.weight(0.0) - 1.0).abs() < 1.0e-6, "{curve} is not 1 at the centre");
-            assert_eq!(curve.weight(1.0), 0.0, "{curve} is not 0 at the rim");
-            assert_eq!(curve.weight(2.5), 0.0, "{curve} leaks past the rim");
-
-            let mut previous = f32::INFINITY;
-            for step in 0..=100 {
-                let value = curve.weight(step as f32 / 100.0);
-                assert!(value <= previous + 1.0e-6, "{curve} rose at step {step}");
-                assert!((0.0..=1.0).contains(&value), "{curve} left the unit range");
-                previous = value;
-            }
-        }
-    }
-
-    #[test]
-    fn sharp_is_tighter_than_smooth_and_wide_is_broader() {
-        let half = 0.5;
-        assert!(FalloffCurve::Sharp.weight(half) < FalloffCurve::Smooth.weight(half));
-        assert!(FalloffCurve::Wide.weight(half) > FalloffCurve::Smooth.weight(half));
     }
 
     #[test]
