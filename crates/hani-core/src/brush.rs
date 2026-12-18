@@ -61,6 +61,7 @@
 //! field stays well formed. A renormalisation pass belongs with the GPU
 //! rewrite, not here.
 
+use contracts::debug_requires;
 use glam::{IVec3, Vec3};
 
 use crate::brick::{BRICK_DIM, BrickCoord, INSIDE, OUTSIDE};
@@ -335,6 +336,10 @@ pub enum BrushKind {
     /// It drags along the surface rather than through it, because the pointer
     /// direction comes from where the cursor meets the model. Pulling a form
     /// out toward the camera is draw's job, not this one's.
+    ///
+    /// A gesture is not a stamp, and its only path is [`MoveStroke`]:
+    /// [`Brush::apply`] refuses this kind, as it does [`BrushKind::Paint`]
+    /// (see [`BrushKind::stamps`]).
     Move,
     /// Lay colour on the surface under the stamp, and nothing into the
     /// field.
@@ -348,10 +353,11 @@ pub enum BrushKind {
     ///
     /// The colour, the touch and the layer are the CALLER's, and the stroke
     /// that lays them is [`crate::paint::stroke::PaintStroke`], the way the
-    /// mask's operation is passed to [`Brush::apply_mask`], and for the same
-    /// reason: they are state of the interface, not of the brush.
-    /// [`Brush::apply`] with this kind therefore does nothing at all: it is
-    /// the field path, and there is no field work in a paint stroke.
+    /// mask's operation is passed to [`crate::mask::stroke::MaskStroke`], and
+    /// for the same reason: they are state of the interface, not of the
+    /// brush.
+    /// [`Brush::apply`] therefore refuses this kind: it is the field path,
+    /// and there is no field work in a paint stroke.
     Paint,
 }
 
@@ -414,6 +420,25 @@ impl BrushKind {
     /// Paint is directional: its opposite is the eraser.
     pub fn is_directional(self) -> bool {
         !matches!(self, BrushKind::Smooth | BrushKind::Flatten | BrushKind::Move)
+    }
+
+    /// Whether this brush is laid in stamps through [`Brush::apply`].
+    ///
+    /// Move is a gesture of its own ([`MoveStroke`]) and Paint has no field
+    /// work ([`crate::paint::stroke::PaintStroke`]). `apply` and
+    /// `apply_symmetric` require a brush that stamps, so a caller that sends
+    /// either of the two there is told in the dev profile rather than given
+    /// a stroke that silently does nothing.
+    pub fn stamps(self) -> bool {
+        match self {
+            BrushKind::Draw
+            | BrushKind::Clay
+            | BrushKind::Smooth
+            | BrushKind::Inflate
+            | BrushKind::Pinch
+            | BrushKind::Flatten => true,
+            BrushKind::Move | BrushKind::Paint => false,
+        }
     }
 }
 
@@ -789,16 +814,10 @@ pub struct Stamp {
     /// Stylus pressure from 0 to 1, scaling strength. Defaults to 1, which is
     /// what a mouse always reports.
     pub pressure: f32,
-    /// Which way the stroke is travelling, in world space. The patterns that
-    /// comb read it, and move is steered entirely by it. A zero vector means
-    /// "not known": the patterns cope by picking any direction across the
-    /// surface, and move declines to do anything at all, because a stroke that
-    /// has not travelled has not dragged anything.
-    ///
-    /// Its LENGTH matters to move and to nothing else. The patterns normalise
-    /// it, so a unit vector is the right thing to pass for them; move reads it
-    /// as the whole drag, because [`Brush::apply`] with
-    /// [`BrushKind::Move`] is one entire gesture rather than one stamp of one.
+    /// Which way the stroke is travelling, in world space, read by the
+    /// patterns that comb. A zero vector means "not known": the patterns cope
+    /// by picking any direction across the surface. They normalise it, so its
+    /// length does not matter.
     pub tangent: Vec3,
     pub direction: BrushDirection,
 }
@@ -814,10 +833,7 @@ impl Stamp {
     }
 
     /// Set the stroke's direction of travel, which is what combs a hair
-    /// pattern along the drag and what the move brush drags along.
-    ///
-    /// Move reads the whole vector, not just its direction. See
-    /// [`Stamp::tangent`].
+    /// pattern along the drag. See [`Stamp::tangent`].
     pub fn with_tangent(mut self, tangent: Vec3) -> Self {
         self.tangent = tangent;
         self
@@ -840,10 +856,6 @@ enum Skipping {
 #[derive(Debug, Default)]
 pub struct BrushScratch {
     region: FieldRegion,
-    /// Move's locked field, for the one shot [`Brush::apply`] path. The
-    /// interactive path keeps its own [`MoveStroke`] alive across the whole
-    /// gesture instead, which is the entire point of the brush.
-    locked: MoveStroke,
     /// The smoothed copy a Smooth stamp moves the surface toward. See
     /// `brush/reach.rs`.
     reach: reach::ReachScratch,
@@ -941,7 +953,9 @@ impl Brush {
         self.radius * MOVE_DRAG_MARGIN / self.falloff.max_slope()
     }
 
-    /// Paint the mask under one stamp, plus its mirrors when symmetry is on.
+    /// Blur the mask under one stamp, plus its mirrors when symmetry is on:
+    /// the mask tool's Blur, which [`crate::mask::stroke::MaskStroke`] sends
+    /// here. Raise and Lower are the stroke's own.
     ///
     /// Mirroring was not in the mask's first plan and is here on
     /// purpose: the three mirror toggles stay lit in the tool strip while the
@@ -949,27 +963,26 @@ impl Brush {
     /// mask that ignored them would be the interface saying one thing and the
     /// tool doing another. It costs the same twin loop the field already runs
     /// and no new concept.
-    pub fn apply_mask_symmetric(
+    pub fn blur_mask_symmetric(
         &self,
         volume: &mut Volume,
         stamp: &Stamp,
-        op: MaskOp,
         symmetry: Symmetry,
         centre: Vec3,
         scratch: &mut BrushScratch,
     ) {
-        self.apply_mask(volume, stamp, op, scratch);
+        self.blur_mask(volume, stamp, scratch);
         if symmetry.is_off() {
             return;
         }
         let mut twins = [*stamp; Symmetry::MAX_MIRRORS];
         let count = symmetry.mirrors(stamp, centre, &mut twins);
         for twin in &twins[..count] {
-            self.apply_mask(volume, twin, op, scratch);
+            self.blur_mask(volume, twin, scratch);
         }
     }
 
-    /// Paint the mask under one stamp.
+    /// Blur the mask under one stamp.
     ///
     /// # Why this is not a `BrushKind`
     ///
@@ -984,26 +997,20 @@ impl Brush {
     /// # Blend toward the target, never add to the value
     ///
     /// `new = old + (target - old) * weight`, with `weight` in `0..=1` by
-    /// construction, exactly as Smooth, Flatten and Clay blend toward theirs.
-    /// The two properties that buys are the reason it is written this way:
-    /// repeated stamps converge on the target instead of overshooting it, and
-    /// the edge of every stroke is FEATHERED because the falloff is a factor of
-    /// the blend rather than an addition to it. The second is a rule and not a
-    /// preference -- [`crate::mask`] gives its three independent
-    /// justifications, of which the sharpest is that a step in the mask is a
-    /// fold in the geometry under Move.
+    /// construction, exactly as Smooth, Flatten and Clay blend toward theirs,
+    /// and the target is the voxel's neighbourhood average. Repeated stamps
+    /// converge on it instead of overshooting it, and the edge of every stamp
+    /// is FEATHERED because the falloff is a factor of the blend rather than
+    /// an addition to it. The second is a rule and not a preference --
+    /// [`crate::mask`] gives its three independent justifications, of which
+    /// the sharpest is that a step in the mask is a fold in the geometry
+    /// under Move.
     ///
     /// The pattern multiplies in here as it does on the field, and that is
-    /// deliberate: it is already pinned to `0..=1`, so masking through Scales or
-    /// Cracks cannot escape the range, and it is ZBrush's alpha masking arriving
-    /// for free. Turning it off would be code added to remove capability.
-    pub fn apply_mask(
-        &self,
-        volume: &mut Volume,
-        stamp: &Stamp,
-        op: MaskOp,
-        scratch: &mut BrushScratch,
-    ) {
+    /// deliberate: it is already pinned to `0..=1`, so blurring through
+    /// Scales or Cracks cannot escape the range. Turning it off would be code
+    /// added to remove capability.
+    fn blur_mask(&self, volume: &mut Volume, stamp: &Stamp, scratch: &mut BrushScratch) {
         if self.radius <= 0.0 || self.strength <= 0.0 || stamp.pressure <= 0.0 {
             return;
         }
@@ -1014,14 +1021,12 @@ impl Brush {
         let extent = Vec3::splat(self.radius);
         let (lo, hi) = volume.voxel_bounds(stamp.centre - extent, stamp.centre + extent);
 
-        // Blur is the one mask operation that is not a per voxel function, so
-        // it runs the same two-phase shape every field brush that reads its
-        // neighbours runs: copy the box out, then write back using only the
-        // copy. Without it a voxel would average a mixture of old and new
-        // values and the result would depend on visiting order.
-        if op == MaskOp::Blur {
-            volume.snapshot_mask(lo, hi, &mut scratch.region);
-        }
+        // Blur is not a per voxel function, so it runs the same two-phase
+        // shape every field brush that reads its neighbours runs: copy the box
+        // out, then write back using only the copy. Without it a voxel would
+        // average a mixture of old and new values and the result would depend
+        // on visiting order.
+        volume.snapshot_mask(lo, hi, &mut scratch.region);
         let region = &scratch.region;
 
         let pattern = if self.pattern.is_off() {
@@ -1044,65 +1049,16 @@ impl Brush {
             if weight <= 0.0 {
                 return protection;
             }
-            let target = match op {
-                MaskOp::Raise => PROTECTED as f32,
-                MaskOp::Lower => UNMASKED as f32,
-                // The kernel Smooth already uses on the field, over a snapshot
-                // of the mask instead of a snapshot of the distances.
-                MaskOp::Blur => region.neighbour_average(voxel),
-            };
+            // The kernel Smooth already uses on the field, over a snapshot of
+            // the mask instead of a snapshot of the distances.
+            let target = region.neighbour_average(voxel);
             let held = protection as f32;
-            let next = held + (target - held) * weight;
-            // **Quantised toward the target only when the target is within
-            // reach**, and the asymmetry between the two directions is the
-            // whole of this.
-            //
-            // Eight bits cannot hold a proportional blend exactly, so the
-            // rounding has to go somewhere. To-nearest alone sends it the wrong
-            // way at the end: at a weight of 0.4 the blend reaches 254 and then
-            // stops -- `254 + (255 - 254) * 0.4` rounds back to 254 -- so "keep
-            // painting until it is protected" never arrives. That is not a
-            // cosmetic one level: the planner's skip and the plane cut's
-            // spared-brick test both compare against `PROTECTED` exactly, so a
-            // mask a user had painted solid would still let a cut through.
-            //
-            // Rounding TOWARD the target unconditionally fixes that and buys a
-            // worse bug, because a step of `(255 - held) * w` ceils to 1 however
-            // small `w` is: every voxel the brush touches at all then gains a
-            // level per stamp, the whole footprint ratchets to `PROTECTED` in a
-            // few hundred stamps, and the feathered rim `crate::mask` requires
-            // -- the rim `mask_drag_scale`'s half-margin rests on -- collapses
-            // into the single voxel at the radius. Measured at radius 8,
-            // strength 0.4: 300 stamps gave `[255 x 8, 0]` where one stamp gave
-            // `[102, 98, 87, 70, 51, 33, 16, 5, 0]`.
-            //
-            // So the snap is confined to the last level, where it is the only
-            // thing that can move the value at all, and everything before it
-            // rounds to nearest and settles at a plateau that varies smoothly
-            // with the weight. Exact arrival and a permanently graded rim are
-            // mutually exclusive for a memoryless 8-bit blend -- either the
-            // fixed point is the target for every non-zero weight, which is the
-            // ratchet, or it is weight-dependent, which cannot be the target
-            // everywhere -- so each direction takes the one that costs less.
-            //
-            // **Lower keeps the ratchet deliberately, because `UNMASKED` is not
-            // a value but the absent state.** [`crate::MaskField::collapse`]
-            // drops a brick only at exactly 0, so a residue of 2 left by a
-            // rounded erase is permanent: `is_free` stays false, the standing
-            // card goes on naming a body at 1%, Move's cap goes on being halved,
-            // and no amount of further erasing clears it. Falling short of 255
-            // has no equivalent -- it costs sparing at the rim of a cut and
-            // nothing else.
-            //
-            // Blur snaps at neither end, because it has no exact target:
-            // rounding its step away from the value would make a settled region
-            // dither one level either side of its own neighbourhood average
-            // forever.
-            let next = match op {
-                MaskOp::Raise if target - next < 1.0 => next.ceil(),
-                MaskOp::Lower => next.floor(),
-                _ => next.round(),
-            };
+            // To nearest, and snapped toward neither end: Blur has no exact
+            // target, and rounding its step away from the value would make a
+            // settled region dither one level either side of its own
+            // neighbourhood average forever. Raise and Lower snap, and say
+            // why, in `MaskStroke`.
+            let next = (held + (target - held) * weight).round();
             next.clamp(UNMASKED as f32, PROTECTED as f32) as u8
         });
     }
@@ -1112,6 +1068,7 @@ impl Brush {
     /// `centre` is the point the enabled mirror planes pass through. See
     /// [`Symmetry`] for why it is threaded through as a parameter and why every
     /// caller passes the lattice origin today.
+    #[debug_requires(self.kind.stamps(), "Move is a MoveStroke and Paint a PaintStroke, not stamps")]
     pub fn apply_symmetric(
         &self,
         volume: &mut Volume,
@@ -1120,15 +1077,6 @@ impl Brush {
         centre: Vec3,
         scratch: &mut BrushScratch,
     ) {
-        // Move mirrors itself, rather than being applied once per twin. Two
-        // twins whose boxes overlap near a mirror plane each warp from their
-        // own locked copy, so applying them in turn would have the second
-        // rewrite the first's work with the field as it stood before it.
-        if self.kind == BrushKind::Move {
-            self.drag_once(volume, stamp, symmetry, centre, scratch, Skipping::On);
-            return;
-        }
-
         self.apply(volume, stamp, scratch);
         if symmetry.is_off() {
             return;
@@ -1138,35 +1086,6 @@ impl Brush {
         for twin in &twins[..count] {
             self.apply(volume, twin, scratch);
         }
-    }
-
-    /// One whole Move gesture in a single call, dragging by `stamp.tangent`.
-    ///
-    /// The interactive path does not come through here -- it holds a
-    /// [`MoveStroke`] open for the length of the gesture, which is what makes
-    /// dragging out and back return the form. This is that same warp with the
-    /// field locked and released around one pointer event, which is what a
-    /// caller holding a `Brush` and a `Stamp` can express.
-    fn drag_once(
-        &self,
-        volume: &mut Volume,
-        stamp: &Stamp,
-        symmetry: Symmetry,
-        centre: Vec3,
-        scratch: &mut BrushScratch,
-        skipping: Skipping,
-    ) {
-        if stamp.tangent == Vec3::ZERO {
-            return;
-        }
-        scratch.locked.begin(volume, self, stamp.centre, symmetry, centre);
-        scratch.locked.drag_to_where(
-            volume,
-            stamp.centre + stamp.tangent,
-            stamp.pressure,
-            skipping,
-        );
-        scratch.locked.end();
     }
 
     /// How far past its own radius one stamp reads the field, in world units.
@@ -1212,8 +1131,8 @@ impl Brush {
     fn reads_the_field(&self) -> bool {
         match self.kind {
             BrushKind::Draw | BrushKind::Pinch | BrushKind::Smooth => true,
-            // Move never reaches this path at all; it has its own locked copy.
-            // Paint never reaches it either; it has no field work.
+            // Move and Paint never reach this path: Move is a gesture of its
+            // own (`MoveStroke`), and Paint has no field work.
             BrushKind::Clay
             | BrushKind::Flatten
             | BrushKind::Inflate
@@ -1296,6 +1215,7 @@ impl Brush {
     ///
     /// Work is proportional to the brush volume, never to the size of the
     /// model.
+    #[debug_requires(self.kind.stamps(), "Move is a MoveStroke and Paint a PaintStroke, not stamps")]
     pub fn apply(&self, volume: &mut Volume, stamp: &Stamp, scratch: &mut BrushScratch) {
         self.stamp(volume, stamp, scratch, Skipping::On);
     }
@@ -1329,19 +1249,11 @@ impl Brush {
         // A stamp of Smooth, whose writes the copy outlives.
         scratch.reach.smoothing = self.kind == BrushKind::Smooth;
 
-        // Move is a gesture rather than a stamp, and is steered by the drag
-        // rather than by the surface, so a stroke that has not travelled yet
-        // has nothing to tell it. Answered once per stamp rather than per
-        // voxel, and before any of the work below.
-        if self.kind == BrushKind::Move {
-            // Symmetry is OFF here, so there is nothing for a centre to be the
-            // centre OF; `ZERO` is the value that cannot be wrong.
-            self.drag_once(volume, stamp, Symmetry::OFF, Vec3::ZERO, scratch, skipping);
-            return;
-        }
-        // Paint has no field work: its stroke is the caller's to lay. See the
-        // variant for why this is not a bug.
-        if self.kind == BrushKind::Paint {
+        // Move is a gesture and not a stamp, and its path is `MoveStroke`;
+        // Paint has no field work, and its stroke is the caller's to lay. The
+        // public doors require a brush that stamps; this is what the release
+        // build does if one is sent here all the same.
+        if !self.kind.stamps() {
             return;
         }
 
@@ -1682,8 +1594,8 @@ impl Brush {
                         }
 
                         BrushKind::Move => {
-                            // Unreachable: `apply` sends Move to `drag_once` before any
-                            // of this, because a gesture is not a stamp.
+                            // Unreachable: `stamp` returns before any of this, because
+                            // a gesture is not a stamp.
                             value
                         }
 
@@ -2164,8 +2076,9 @@ impl MoveStroke {
     ///
     /// The two are meant to produce identical fields and identical undo
     /// entries, and `skipping_leaves_the_same_field_and_the_same_undo_entry`
-    /// holds Move to that alongside every other brush. Nothing outside the
-    /// tests asks for [`Skipping::Off`].
+    /// holds Move to that alongside every other brush, through
+    /// `Brush::stamp_or_drag`. Nothing outside the tests asks for
+    /// [`Skipping::Off`].
     fn drag_to_where(&mut self, volume: &mut Volume, to: Vec3, pressure: f32, skipping: Skipping) {
         let Some(anchor) = self.anchors.first() else {
             return;
@@ -2478,6 +2391,43 @@ fn move_displacement(
 }
 
 #[cfg(test)]
+impl Brush {
+    /// One stamp of any brush, for the tests that run every kind: Move as a
+    /// whole gesture of its own [`MoveStroke`], pressed at the stamp's centre
+    /// and dragged by `stamp.tangent` in one pointer event, and every other
+    /// kind through [`Brush::apply`]. A tangent of zero drags nothing, as a
+    /// gesture that has not moved does not.
+    pub(crate) fn stamp_or_drag(
+        &self,
+        volume: &mut Volume,
+        stamp: &Stamp,
+        scratch: &mut BrushScratch,
+    ) {
+        self.stamp_or_drag_where(volume, stamp, scratch, Skipping::On);
+    }
+
+    fn stamp_or_drag_where(
+        &self,
+        volume: &mut Volume,
+        stamp: &Stamp,
+        scratch: &mut BrushScratch,
+        skipping: Skipping,
+    ) {
+        if self.kind != BrushKind::Move {
+            self.stamp(volume, stamp, scratch, skipping);
+            return;
+        }
+        if stamp.tangent == Vec3::ZERO {
+            return;
+        }
+        let mut gesture = MoveStroke::new();
+        gesture.begin(volume, self, stamp.centre, Symmetry::OFF, Vec3::ZERO);
+        gesture.drag_to_where(volume, stamp.centre + stamp.tangent, stamp.pressure, skipping);
+        gesture.end();
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::brick::{INSIDE, OUTSIDE};
@@ -2551,6 +2501,50 @@ mod tests {
     }
 
     #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "Move is a MoveStroke and Paint a PaintStroke, not stamps")]
+    fn a_move_sent_to_the_stamp_road_is_refused() {
+        let mut volume = sphere();
+        let (point, normal) = surface(&volume);
+        brush(BrushKind::Move).apply(
+            &mut volume,
+            &Stamp::new(point, normal, BrushDirection::Add).with_tangent(Vec3::Y),
+            &mut BrushScratch::new(),
+        );
+    }
+
+    /// Paint is laid by `crate::paint::stroke`, and has no field work: the
+    /// stamp road refuses it, where it once did nothing (issue 190's slot
+    /// stamp had a test that it changed neither the field nor the paint).
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "Move is a MoveStroke and Paint a PaintStroke, not stamps")]
+    fn a_paint_sent_to_the_stamp_road_is_refused() {
+        let mut volume = sphere();
+        let (point, normal) = surface(&volume);
+        brush(BrushKind::Paint).apply(
+            &mut volume,
+            &Stamp::new(point, normal, BrushDirection::Add),
+            &mut BrushScratch::new(),
+        );
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "Move is a MoveStroke and Paint a PaintStroke, not stamps")]
+    fn a_paint_sent_to_the_mirrored_stamp_road_is_refused() {
+        let mut volume = sphere();
+        let (point, normal) = surface(&volume);
+        brush(BrushKind::Paint).apply_symmetric(
+            &mut volume,
+            &Stamp::new(point, normal, BrushDirection::Add),
+            Symmetry::OFF,
+            Vec3::ZERO,
+            &mut BrushScratch::new(),
+        );
+    }
+
+    #[test]
     fn every_brush_keeps_values_inside_the_narrow_band() {
         for kind in BrushKind::ALL {
             let mut volume = sphere();
@@ -2559,7 +2553,7 @@ mod tests {
             let brush = Brush { kind, radius: 8.0, strength: 0.9, ..Brush::default() };
 
             for _ in 0..40 {
-                brush.apply(
+                brush.stamp_or_drag(
                     &mut volume,
                     // Across the surface, so move has a drag to follow rather
                     // than declining to do anything and passing for free.
@@ -2820,7 +2814,7 @@ mod tests {
             for step in -4..=4 {
                 let at = point + Vec3::new(0.0, step as f32 * 2.0, 0.0);
                 for _ in 0..4 {
-                    brush.apply(
+                    brush.stamp_or_drag(
                         &mut volume,
                         &Stamp::new(at, normal, BrushDirection::Add).with_tangent(Vec3::Y),
                         &mut scratch,
@@ -3156,7 +3150,7 @@ mod snapshot_tests {
                 falloff: FalloffCurve::Smooth,
                 ..Brush::default()
             };
-            if brush.reads_the_field() || kind == BrushKind::Move {
+            if brush.reads_the_field() || !kind.stamps() {
                 continue;
             }
 
@@ -3262,8 +3256,7 @@ mod skipping_tests {
     /// claims in [`Brush::leaves_constant_alone`] are made over.
     ///
     /// Paint is left out because it has no field path to make claims about:
-    /// `apply` with it returns before the planner runs, and `paint_tests`
-    /// proves that it moves nothing rather than this module assuming it.
+    /// `apply` refuses it (`a_paint_sent_to_the_stamp_road_is_refused`).
     fn every_brush() -> impl Iterator<Item = (BrushKind, BrushDirection)> {
         BrushKind::ALL.into_iter().filter(|kind| *kind != BrushKind::Paint).flat_map(|kind| {
             [BrushDirection::Add, BrushDirection::Subtract].map(move |d| (kind, d))
@@ -3337,14 +3330,14 @@ mod skipping_tests {
     /// How many bricks one stamp visits, with and without the skipping.
     fn visits(brush: Brush, at: Vec3, direction: BrushDirection) -> (usize, usize) {
         let mut with = slab(SURFACE);
-        brush.stamp(
+        brush.stamp_or_drag_where(
             &mut with,
             &stamp_at(at, Vec3::X, direction),
             &mut BrushScratch::new(),
             Skipping::On,
         );
         let mut without = slab(SURFACE);
-        brush.stamp(
+        brush.stamp_or_drag_where(
             &mut without,
             &stamp_at(at, Vec3::X, direction),
             &mut BrushScratch::new(),
@@ -3387,7 +3380,7 @@ mod skipping_tests {
 
                 let mut volume = build();
                 let brush = Brush { kind, radius: 12.0, strength: 0.9, ..Brush::default() };
-                brush.stamp(
+                brush.stamp_or_drag_where(
                     &mut volume,
                     &stamp_at(centre, Vec3::X, direction),
                     &mut BrushScratch::new(),
@@ -3440,7 +3433,7 @@ mod skipping_tests {
                 let mut scratch = BrushScratch::new();
                 let mut visited = 0;
                 for at in stamps {
-                    brush.stamp(
+                    brush.stamp_or_drag_where(
                         &mut volume,
                         &stamp_at(at, Vec3::X, direction),
                         &mut scratch,
@@ -3498,7 +3491,7 @@ mod skipping_tests {
                     let angle = step as f32 / 24.0 * std::f32::consts::TAU;
                     let at = Vec3::splat(48.0) + Vec3::new(angle.cos(), angle.sin(), 0.35) * 30.0;
                     let normal = volume.gradient_world(at);
-                    brush.stamp(
+                    brush.stamp_or_drag_where(
                         &mut volume,
                         &stamp_at(at, normal, direction),
                         &mut scratch,
@@ -3544,7 +3537,7 @@ mod skipping_tests {
                     let angle = step as f32 / 40.0 * std::f32::consts::TAU;
                     let at = Vec3::splat(80.0) + Vec3::new(angle.cos(), angle.sin(), 0.35) * 60.0;
                     let normal = volume.gradient_world(at);
-                    brush.stamp(
+                    brush.stamp_or_drag_where(
                         &mut volume,
                         &stamp_at(at, normal, direction),
                         &mut scratch,
@@ -3654,7 +3647,7 @@ mod skipping_tests {
                         let angle = step as f32 * 0.21;
                         let towards = Vec3::new(angle.cos(), angle.sin(), 0.3).normalize();
                         let at = middle + towards * ball;
-                        brush.stamp(
+                        brush.stamp_or_drag_where(
                             &mut volume,
                             &stamp_at(at, towards, direction),
                             &mut scratch,
@@ -3896,7 +3889,7 @@ mod skipping_tests {
                     volume.mask_mut().collapse();
                 }
                 volume.begin_stroke();
-                brush.stamp(&mut volume, &stamp, &mut BrushScratch::new(), skipping);
+                brush.stamp_or_drag_where(&mut volume, &stamp, &mut BrushScratch::new(), skipping);
                 let visited = volume.last_visited_bricks();
                 (volume, visited)
             };
@@ -3991,7 +3984,7 @@ mod skipping_tests {
 
             // The control the other three rest on: this stamp does something.
             let mut plain = ball();
-            brush.apply(&mut plain, &stamp, &mut BrushScratch::new());
+            brush.stamp_or_drag(&mut plain, &stamp, &mut BrushScratch::new());
             let moved = worst_difference(&plain, &untouched, lo, hi);
             assert!(
                 moved > 1.0e-3,
@@ -4011,7 +4004,7 @@ mod skipping_tests {
                 }
 
                 volume.begin_stroke();
-                brush.apply(&mut volume, &stamp, &mut BrushScratch::new());
+                brush.stamp_or_drag(&mut volume, &stamp, &mut BrushScratch::new());
                 let visited = volume.last_visited_bricks();
 
                 assert_same_field(
@@ -4048,7 +4041,7 @@ mod skipping_tests {
             let mut half = ball();
             protect_bricks(&mut half, lo, hi, PROTECTED / 2);
             half.mask_mut().collapse();
-            brush.apply(&mut half, &stamp, &mut BrushScratch::new());
+            brush.stamp_or_drag(&mut half, &stamp, &mut BrushScratch::new());
             let from_untouched = worst_difference(&half, &untouched, lo, hi);
             let from_plain = worst_difference(&half, &plain, lo, hi);
             assert!(
@@ -4777,17 +4770,14 @@ mod move_tests {
 
     #[test]
     fn a_stroke_that_has_not_travelled_yet_drags_nothing() {
-        // The first stamp of every stroke arrives with no direction of travel.
-        // Picking one would drag the surface somewhere the user never pointed.
+        // A press with no drag yet has no direction of travel. Picking one
+        // would drag the surface somewhere the user never pointed.
         let mut volume = sphere_with_a_bump();
         let before: Vec<f32> =
             (-8..=8).map(|step| volume.sample_world(Vec3::new(24.0, step as f32, 0.0))).collect();
 
         let brush = Brush { kind: BrushKind::Move, radius: 9.0, strength: 0.8, ..Brush::default() };
         let at = Vec3::new(24.0, 0.0, 0.0);
-        let mut scratch = BrushScratch::new();
-        brush.apply(&mut volume, &Stamp::new(at, Vec3::X, BrushDirection::Add), &mut scratch);
-        // And a locked gesture that has not been dragged anywhere either.
         gesture(&mut volume, &brush, at, &[at]);
 
         for (step, was) in (-8..=8).zip(before) {
@@ -5139,7 +5129,7 @@ mod move_tests {
     /// it took to get there.
     ///
     /// **The suite has no analogue of this and cannot grow one by accident.**
-    /// `Skipping::Off` reaches Move only through `drag_once`, which locks,
+    /// `Skipping::Off` reaches Move only through `stamp_or_drag_where`, which locks,
     /// drags and releases around a SINGLE event, so every equivalence test in
     /// the file exercises the one-event path. The mask is read fresh on every
     /// event while the copy is locked once, and that is precisely where a
@@ -5441,35 +5431,10 @@ mod tilt_tests {
 /// above -- these all run against a masked fixture, and the assertions are
 /// about a different map from the one every test in `tests` is about.
 #[cfg(test)]
-mod paint_tests {
-    use super::*;
-
-    /// [`Brush::apply`] with Paint is the field path, and a paint stroke has
-    /// no field work: it changes neither the field nor the paint. Kept from
-    /// the slot stamp's tests (issue 190); the stroke that lays colour is
-    /// `crate::paint::stroke`'s, and its tests hold the rest.
-    #[test]
-    fn apply_with_paint_changes_neither_the_field_nor_the_paint() {
-        let mut volume = Volume::new(0.5);
-        volume.seed_sphere(Vec3::ZERO, 12.0);
-        let mut untouched = Volume::new(0.5);
-        untouched.seed_sphere(Vec3::ZERO, 12.0);
-        let brush = Brush { kind: BrushKind::Paint, radius: 4.0, ..Brush::default() };
-        let stamp = Stamp::new(Vec3::new(0.0, 0.0, 12.0), Vec3::Z, BrushDirection::Add);
-        brush.apply(&mut volume, &stamp, &mut BrushScratch::new());
-        crate::testing::assert_same_field(
-            &volume,
-            &untouched,
-            "`apply` with Paint moved the field",
-        );
-        assert!(volume.paint().is_empty(), "`apply` with Paint painted something");
-    }
-}
-
-#[cfg(test)]
 mod mask_tests {
     use super::*;
     use crate::brick::{BRICK_DIM, BrickCoord};
+    use crate::testing::mask_dab;
     use glam::IVec3;
 
     fn sphere() -> Volume {
@@ -5516,12 +5481,11 @@ mod mask_tests {
             })
             .collect();
 
-        let mut scratch = BrushScratch::new();
-        brush(BrushKind::Draw).apply_mask(
+        mask_dab(
             &mut volume,
+            &brush(BrushKind::Draw),
             &Stamp::new(point, normal, BrushDirection::Add),
             MaskOp::Raise,
-            &mut scratch,
         );
 
         assert!(volume.mask_fill() > 0.0, "the mask stamp painted nothing at all");
@@ -5556,15 +5520,14 @@ mod mask_tests {
         for kind in BrushKind::ALL {
             let mut volume = sphere();
             let (point, normal) = surface(&volume);
-            let mut scratch = BrushScratch::new();
             let stamp = Stamp::new(point, normal, BrushDirection::Add);
 
-            brush(kind).apply_mask(&mut volume, &stamp, MaskOp::Raise, &mut scratch);
+            mask_dab(&mut volume, &brush(kind), &stamp, MaskOp::Raise);
             let raised = volume.mask_fill();
             assert!(raised > 0.0, "{kind}: raising painted nothing");
 
             for _ in 0..12 {
-                brush(kind).apply_mask(&mut volume, &stamp, MaskOp::Lower, &mut scratch);
+                mask_dab(&mut volume, &brush(kind), &stamp, MaskOp::Lower);
             }
             assert!(
                 volume.mask_fill() < raised * 0.1,
@@ -5584,44 +5547,42 @@ mod mask_tests {
     /// being halved, and erasing again cannot help because the residue is
     /// exactly where the blend has stopped moving. That is why `Lower` floors
     /// unconditionally where `Raise` snaps only within a level of its target --
-    /// see the note in `apply_mask`.
+    /// see the note in `MaskStroke`.
     #[test]
     fn erasing_a_mask_clears_it_to_the_free_state_and_not_to_a_residue() {
         let mut volume = sphere();
         let (point, normal) = surface(&volume);
-        let mut scratch = BrushScratch::new();
         let stamp = Stamp::new(point, normal, BrushDirection::Add);
 
-        brush(BrushKind::Draw).apply_mask(&mut volume, &stamp, MaskOp::Raise, &mut scratch);
+        mask_dab(&mut volume, &brush(BrushKind::Draw), &stamp, MaskOp::Raise);
         assert!(!volume.mask().is_free(), "raising left the mask free");
 
-        // The same brush, at the same place, held until it has nothing left to
-        // take: a weak stamp removes a level at a time by design.
+        // The same brush, at the same place, stroked until it has nothing left
+        // to take: a weak stroke removes a level at a time by design.
         for _ in 0..64 {
-            brush(BrushKind::Draw).apply_mask(&mut volume, &stamp, MaskOp::Lower, &mut scratch);
+            mask_dab(&mut volume, &brush(BrushKind::Draw), &stamp, MaskOp::Lower);
         }
         volume.mask_mut().collapse();
         assert!(volume.mask().is_free(), "erasing left {} behind", volume.mask_fill());
     }
 
-    /// Repeated stamps converge on the target rather than overshooting it.
+    /// Repeated strokes converge on the target rather than overshooting it.
     ///
     /// This is what "blend toward a legal target with a weight in 0..=1" buys,
     /// and it is the same argument Smooth, Flatten and Clay rest on. A mask
-    /// painter written as `value += weight * 255` would pass a one-stamp test
-    /// and then saturate a whole brush footprint to a hard edge over a stroke,
+    /// painter written as `value += weight * 255` would pass a one-stroke test
+    /// and then saturate a whole brush footprint to a hard edge over a few,
     /// which is the step the storage design forbids.
     #[test]
     fn repeated_mask_stamps_converge_on_full_protection_and_never_pass_it() {
         let mut volume = sphere();
         let (point, normal) = surface(&volume);
-        let mut scratch = BrushScratch::new();
         let stamp = Stamp::new(point, normal, BrushDirection::Add);
         let cell = (point / volume.voxel_size()).round().as_ivec3();
 
         let mut previous = 0u8;
         for pass in 0..30 {
-            brush(BrushKind::Draw).apply_mask(&mut volume, &stamp, MaskOp::Raise, &mut scratch);
+            mask_dab(&mut volume, &brush(BrushKind::Draw), &stamp, MaskOp::Raise);
             let now = volume.mask().at(cell);
             assert!(now >= previous, "pass {pass} went backwards: {previous} then {now}");
             previous = now;
@@ -5639,12 +5600,11 @@ mod mask_tests {
     fn a_mask_stroke_leaves_a_feathered_rim_rather_than_a_step() {
         let mut volume = sphere();
         let (point, normal) = surface(&volume);
-        let mut scratch = BrushScratch::new();
-        brush(BrushKind::Draw).apply_mask(
+        mask_dab(
             &mut volume,
+            &brush(BrushKind::Draw),
             &Stamp::new(point, normal, BrushDirection::Add),
             MaskOp::Raise,
-            &mut scratch,
         );
 
         // Sampled along the surface away from the centre, out past the radius.
@@ -5660,33 +5620,29 @@ mod mask_tests {
         assert!(between >= 3, "only {between} intermediate values: this is a step, not a feather");
     }
 
-    /// And it still has a rim after a scrub, which the one-stamp test above
-    /// cannot see.
+    /// And it still has a rim after three hundred strokes over one place,
+    /// which the one-stroke test above cannot see.
     ///
-    /// The one-stamp profile is feathered whatever the arithmetic does, because
-    /// the falloff supplies the shape. What eats a feather is repetition: a
-    /// quantiser that moves every touched voxel by a level per stamp drives the
-    /// whole footprint to `PROTECTED` however small its weight was, and a few
-    /// seconds of scrubbing is a few hundred stamps. Measured on this fixture
-    /// before the fix, 300 stamps gave `[255 x 8, 0]` -- not one intermediate
-    /// value left, and a full 255 step against the untouched voxel outside the
-    /// radius, which is exactly the mask gradient [`mask_drag_scale`]'s
-    /// half-margin assumes cannot happen.
+    /// The one-stroke profile is feathered whatever the arithmetic does,
+    /// because the falloff supplies the shape. What eats a feather is
+    /// repetition: a quantiser that moves every touched voxel by a level a
+    /// stroke drives the whole footprint to `PROTECTED` however small its
+    /// weight was. When the mask was blended stamp by stamp, 300 stamps on
+    /// this fixture gave `[255 x 8, 0]` -- not one intermediate value left,
+    /// and a full 255 step against the untouched voxel outside the radius,
+    /// which is exactly the mask gradient [`mask_drag_scale`]'s half-margin
+    /// assumes cannot happen. Many stamps in one stroke are
+    /// `a_stroke_fades_to_nothing_at_its_radius_however_many_stamps`'s.
     ///
     /// **What is asserted is what the arithmetic can actually promise**: the
     /// centre still arrives at `PROTECTED`, and the grade in between survives.
-    /// The last voxel inside the radius against the first one outside is NOT
-    /// bounded here and cannot be -- that discontinuity belongs to the falloff's
-    /// support, not to the quantiser, and closing it needs a stroke-wide
-    /// accumulation buffer rather than a rounding rule.
     #[test]
-    fn three_hundred_stamps_still_leave_a_grade_between_the_centre_and_the_rim() {
+    fn three_hundred_strokes_still_leave_a_grade_between_the_centre_and_the_rim() {
         let mut volume = sphere();
         let (point, normal) = surface(&volume);
-        let mut scratch = BrushScratch::new();
         let stamp = Stamp::new(point, normal, BrushDirection::Add);
         for _ in 0..300 {
-            brush(BrushKind::Draw).apply_mask(&mut volume, &stamp, MaskOp::Raise, &mut scratch);
+            mask_dab(&mut volume, &brush(BrushKind::Draw), &stamp, MaskOp::Raise);
         }
 
         let mut seen = Vec::new();
@@ -5712,7 +5668,6 @@ mod mask_tests {
     fn blurring_pulls_a_hard_mask_edge_toward_its_neighbours() {
         let mut volume = sphere();
         let (point, normal) = surface(&volume);
-        let mut scratch = BrushScratch::new();
         let stamp = Stamp::new(point, normal, BrushDirection::Add);
 
         // A deliberately hard edge: a block of full protection with nothing
@@ -5730,7 +5685,7 @@ mod mask_tests {
         assert_eq!(volume.mask().at(edge), PROTECTED, "the fixture did not build an edge");
 
         for _ in 0..4 {
-            brush(BrushKind::Draw).apply_mask(&mut volume, &stamp, MaskOp::Blur, &mut scratch);
+            mask_dab(&mut volume, &brush(BrushKind::Draw), &stamp, MaskOp::Blur);
         }
         let softened = volume.mask().at(edge);
         assert!(softened < PROTECTED, "the edge stayed hard at {softened}");
@@ -5749,17 +5704,16 @@ mod mask_tests {
     fn the_mask_does_not_protect_itself_from_being_edited() {
         let mut volume = sphere();
         let (point, normal) = surface(&volume);
-        let mut scratch = BrushScratch::new();
         let stamp = Stamp::new(point, normal, BrushDirection::Add);
         let cell = (point / volume.voxel_size()).round().as_ivec3();
 
         for _ in 0..30 {
-            brush(BrushKind::Draw).apply_mask(&mut volume, &stamp, MaskOp::Raise, &mut scratch);
+            mask_dab(&mut volume, &brush(BrushKind::Draw), &stamp, MaskOp::Raise);
         }
         assert_eq!(volume.mask().at(cell), PROTECTED, "the fixture did not fully protect it");
 
         for _ in 0..30 {
-            brush(BrushKind::Draw).apply_mask(&mut volume, &stamp, MaskOp::Lower, &mut scratch);
+            mask_dab(&mut volume, &brush(BrushKind::Draw), &stamp, MaskOp::Lower);
         }
         assert_eq!(volume.mask().at(cell), UNMASKED, "a full mask could not be taken off again");
     }
@@ -5777,14 +5731,13 @@ mod mask_tests {
         let cell = (point / volume.voxel_size()).round().as_ivec3();
         assert_eq!(volume.mask().at(cell), PROTECTED, "inversion did not protect everything");
 
-        let mut scratch = BrushScratch::new();
         let stamp = Stamp::new(point, normal, BrushDirection::Add);
         for _ in 0..30 {
-            brush(BrushKind::Draw).apply_mask(&mut volume, &stamp, MaskOp::Lower, &mut scratch);
+            mask_dab(&mut volume, &brush(BrushKind::Draw), &stamp, MaskOp::Lower);
         }
         assert_eq!(volume.mask().at(cell), UNMASKED, "unmasking under inversion did not free it");
         for _ in 0..30 {
-            brush(BrushKind::Draw).apply_mask(&mut volume, &stamp, MaskOp::Raise, &mut scratch);
+            mask_dab(&mut volume, &brush(BrushKind::Draw), &stamp, MaskOp::Raise);
         }
         assert_eq!(volume.mask().at(cell), PROTECTED, "masking under inversion did not protect it");
     }
@@ -5805,7 +5758,7 @@ mod mask_tests {
         // it: the rim of a feathered mask is deliberately not full protection.
         let painter = Brush { radius: 20.0, strength: 1.0, ..brush(BrushKind::Draw) };
         for _ in 0..40 {
-            painter.apply_mask(&mut volume, &stamp, MaskOp::Raise, &mut scratch);
+            mask_dab(&mut volume, &painter, &stamp, MaskOp::Raise);
         }
 
         let before: Vec<f32> = (-6..=6)

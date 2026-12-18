@@ -336,11 +336,6 @@ impl Relief {
         self.closings.iter().map(|(_, closing)| closing.resident_bytes()).sum::<usize>()
     }
 
-    /// How many balls it answers for.
-    pub fn ball_count(&self) -> usize {
-        self.closings.len()
-    }
-
     /// What a ball of `radius_mm` finds at `at_mm`, a point of the surface.
     /// See the module documentation. A relief not worked out there for a
     /// ball this size finds nothing: a flat, which a film lies on flat.
@@ -398,16 +393,6 @@ pub fn set_relief_in_background(on: bool) {
 /// Whether the relief is worked out off this thread.
 pub fn relief_in_background() -> bool {
     IN_BACKGROUND.with(std::cell::Cell::get)
-}
-
-/// `work` with the relief worked out on this thread as it is asked, as
-/// pictures made off the screen want: a preview is put together at once.
-pub fn relief_in_foreground<T>(work: impl FnOnce() -> T) -> T {
-    let was = relief_in_background();
-    set_relief_in_background(false);
-    let out = work();
-    set_relief_in_background(was);
-    out
 }
 
 /// How many threads the relief is worked out on in the background: set by

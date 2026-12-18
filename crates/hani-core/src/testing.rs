@@ -14,9 +14,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, OUTSIDE};
+use crate::brush::{Brush, BrushScratch, MaskOp, Stamp, Symmetry};
+use crate::mask::stroke::MaskStroke;
 use crate::mesh::{BrickMesh, MeshScratch};
 use crate::volume::Volume;
 
@@ -55,6 +57,15 @@ impl Noise {
     pub fn byte(&mut self) -> u8 {
         (self.next() >> 24) as u8
     }
+}
+
+/// One stroke of the mask tool, of one stamp, through the door the
+/// application paints the mask by ([`MaskStroke`]). A test that wants
+/// stamps to compound calls it again: each call is a stroke of its own.
+pub fn mask_dab(volume: &mut Volume, brush: &Brush, stamp: &Stamp, op: MaskOp) {
+    let mut stroke = MaskStroke::new();
+    stroke.begin();
+    stroke.stamp(brush, volume, stamp, op, Symmetry::OFF, Vec3::ZERO, &mut BrushScratch::new());
 }
 
 /// Assert two volumes hold the same field, brick for brick.

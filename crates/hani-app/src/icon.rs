@@ -886,13 +886,10 @@ pub enum IconName {
 
 impl IconName {
     /// Every variant, so the tests can sweep the whole set and a new icon
-    /// cannot be added without being checked.
-    ///
-    /// Only the tests walk it today, hence the `allow`, the same argument
-    /// `theme.rs` makes for its unused tokens. This is the
-    /// set's index, and anything that needs the whole set rather than one icon
-    /// starts here.
-    #[allow(dead_code)]
+    /// cannot be added without being checked. Only the tests walk it; the
+    /// first thing outside them that needs the whole set takes the
+    /// `cfg(test)` off.
+    #[cfg(test)]
     pub const ALL: [IconName; 34] = [
         IconName::Close,
         IconName::Minimise,

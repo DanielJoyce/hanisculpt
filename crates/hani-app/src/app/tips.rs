@@ -15,8 +15,8 @@
 
 use hani_core::FalloffCurve;
 use hani_core::MaskFilter;
+use hani_core::paint::catch::Foam;
 use hani_core::paint::layers::Blend;
-use hani_core::paint::touch::Foam;
 
 use crate::message::{ExportFormat, MaskGenerator, PaintMode, PaintTouch, TopMenu};
 
