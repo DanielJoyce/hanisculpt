@@ -62,6 +62,9 @@ use super::{Hani, Tool};
 use crate::message::{Message, PanelSection, Workspace};
 use crate::theme;
 
+/// What "scale with model" does, on hover (`Hani::rescale_radius`).
+pub(super) const SCALE_WITH_MODEL_TIP: &str = "The brush grows and shrinks with the model";
+
 impl Hani {
     /// The Tool tab: the head row, when there is one, and then the panels,
     /// in order. Print has no Tool tab (`DockTab::of`), and nothing here.
@@ -180,12 +183,13 @@ impl Hani {
                 block = block.push(weight);
             }
             block
-                .push(
+                .push(crate::ui::tip(
                     iced::widget::checkbox(self.dynamic_radius)
                         .label("scale with model")
                         .on_toggle(Message::DynamicRadiusToggled)
                         .text_size(theme::LABEL_SIZE),
-                )
+                    SCALE_WITH_MODEL_TIP,
+                ))
                 .into()
         })
     }

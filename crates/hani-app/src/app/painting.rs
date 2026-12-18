@@ -582,6 +582,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::{most_covered, painted};
     use crate::message::{PointerButton, PointerEvent};
     use glam::IVec3;
     use hani_core::BrushKind;
@@ -633,30 +634,6 @@ mod tests {
             drag_to(app, Vector::new(CENTRE.x + step, CENTRE.y));
         }
         release(app);
-    }
-
-    /// Every painted voxel of the active body.
-    fn painted(app: &Hani) -> Vec<Rgba> {
-        let volume = app.doc.active_volume();
-        let mut paint = Vec::new();
-        if volume.paint().is_empty() {
-            return paint;
-        }
-        for coord in volume.brick_coords() {
-            let origin = coord.origin();
-            for index in 0..32 * 32 * 32 {
-                let cell = origin + IVec3::new(index % 32, (index / 32) % 32, index / 1024);
-                let rgba = volume.paint().at(cell);
-                if rgba != BARE {
-                    paint.push(rgba);
-                }
-            }
-        }
-        paint
-    }
-
-    fn most_covered(paint: &[Rgba]) -> u8 {
-        paint.iter().map(|rgba| rgba[3]).max().unwrap_or(0)
     }
 
     /// A drag lays the colour in hand, with a soft edge, on the paint and

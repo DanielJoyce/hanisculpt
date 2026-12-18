@@ -1352,7 +1352,13 @@ impl Hani {
     /// Turning one OFF is never refused: the refusal exists to stop material
     /// appearing where the user cannot see it, and nothing appears when a plane
     /// goes away.
+    ///
+    /// And the keys and buttons that toggle a plane are heeded where what
+    /// the tool in hand takes says (`Hani::takes`, issue 442).
     pub(super) fn toggle_mirror(&mut self, axis: MirrorAxis) {
+        if self.takes().symmetry.keys == super::takes::Heeds::Refused {
+            return;
+        }
         // The active body's own. See `app/symmetry_frame.rs`.
         let settings = self.symmetry_settings();
         if settings.axis(axis) {
@@ -1482,6 +1488,7 @@ impl Hani {
     pub(super) fn request_a_thumbnail(&mut self) {
         if !self.thumbnails
             || self.drag.is_some()
+            // Held, heeded or not: a thumbnail waits until the key is up.
             || self.sizing.is_some()
             || !self.thumbs.settled()
             || self.shared.thumbnail_pending()

@@ -178,6 +178,8 @@ impl Hani {
         match why {
             Why::Owed => self.redraw.owed,
             Why::FirstFrame => !self.redraw.framed,
+            // S or U held, heeded or not (not `sizing_heeded`): a refused
+            // key costs frames until it comes up, and no fault.
             Why::Gesture => self.drag.is_some() || self.sizing.is_some(),
             Why::Rows => self.rows_owed(),
             Why::Touch => self.touches.any(),

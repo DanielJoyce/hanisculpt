@@ -1367,35 +1367,72 @@ mod gizmo_tests {
         }
     }
 
-    /// A held resize owns the pointer whether or not a button is down, and the
-    /// press dispatch already settled that precedence between sizing and the
-    /// plane cut. The gizmo is the third claimant and does not get to jump it:
-    /// a resize whose press turned into a transform is the worse surprise.
+    /// The gizmo's bar shows no size, so S held over it holds nothing (issue
+    /// 442): the brush's radius stays where it was, and a press on a grip
+    /// is the gizmo's. Until then S held here sized a brush the gizmo does
+    /// not use, and took the press from the grip under it.
     #[test]
-    fn a_held_resize_outranks_the_gizmo() {
+    fn s_over_the_gizmo_holds_nothing_and_the_grip_is_the_gizmos() {
         let mut app = app();
         arm(&mut app);
         let (grip, _) = x_shaft_grip(&app);
-        // A resize anchors on the last cursor position, so the pointer has to
-        // have been seen before the key is pressed.
+        let radius = app.brush.radius;
+        // S anchors on the last cursor position, so the pointer has to have
+        // been seen before the key is pressed, or this would hold nothing
+        // for that reason.
         moved(&mut app, grip);
         update(&mut app, Message::SizingStarted(SizingTarget::Radius));
-        assert!(app.sizing.is_some(), "the fixture did not start a resize");
-        // `SizingStarted` is not on `keeps_the_gizmo_armed`, so it committed
-        // the session and the pass after `dispatch` re-armed on the same body.
-        // That is the state the precedence below is actually about.
-        assert!(app.gizmo.is_some(), "the gizmo did not come back after the commit");
+        assert!(app.sizing.is_none(), "S held a size over the gizmo");
+        assert!(app.gizmo.is_some(), "the gizmo did not come back after S");
 
         app.on_pointer(PointerEvent::Pressed {
             button: PointerButton::Left,
             position: Vector::new(grip.x, grip.y),
             size: SIZE,
         });
-        assert_eq!(
-            app.drag.map(|drag| drag.kind),
-            Some(DragKind::Sizing),
-            "the gizmo took a press that belonged to a held resize"
+        assert_ne!(app.drag.map(|drag| drag.kind), Some(DragKind::Sizing), "S took the press");
+        assert!(app.gizmo.expect("armed").grabbed.is_some(), "the grip was not taken");
+        assert_eq!(app.brush.radius, radius, "S moved the radius under the gizmo");
+    }
+
+    /// S held in Sculpt, where it is heeded, and then the gizmo taken up:
+    /// the drag is refused part way, and a press on a grip is the gizmo's,
+    /// as it is with S pressed over the gizmo, and the moves after it are the
+    /// gizmo's too. In the first round of issue 442 the press was the refused
+    /// drag's, and the grip was not taken; a move path that still returned
+    /// for any held key would take the press and move nothing.
+    #[test]
+    fn s_held_into_the_gizmo_leaves_the_grip_to_the_gizmo() {
+        let mut app = app();
+        arm(&mut app);
+        let (grip, along) = x_shaft_grip(&app);
+        update(&mut app, Message::ToolChanged(Tool::Sculpt));
+        moved(&mut app, grip);
+        update(&mut app, Message::SizingStarted(SizingTarget::Radius));
+        assert!(app.sizing.is_some(), "S held nothing in Sculpt");
+        let radius = app.brush.radius;
+
+        arm(&mut app);
+        assert_eq!(x_shaft_grip(&app).0, grip, "the gizmo came back elsewhere");
+        app.on_pointer(PointerEvent::Pressed {
+            button: PointerButton::Left,
+            position: Vector::new(grip.x, grip.y),
+            size: SIZE,
+        });
+        assert!(
+            matches!(app.drag.map(|drag| drag.kind), Some(DragKind::Transforming(_))),
+            "the press was not the gizmo's: {:?}",
+            app.drag.map(|drag| drag.kind)
         );
+        let before = app.gizmo.expect("armed").placement.translation;
+        moved(&mut app, grip + along * 40.0);
+        let after = app.gizmo.expect("armed").placement.translation;
+        assert!(
+            (after - before).length() > 0.5,
+            "the move along the shaft moved the body {} mm with S held",
+            (after - before).length()
+        );
+        assert_eq!(app.brush.radius, radius, "S moved the radius under the gizmo");
     }
 
     /// **The draw order and the click order have to agree.** `on_pointer` tests

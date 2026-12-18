@@ -394,7 +394,7 @@ mod tests {
             floor in any::<bool>(),
             held in proptest::collection::vec(any::<bool>(), 3),
             depth in -500.0f32..500.0,
-            width in 0.1f32..900.0,
+            width in crate::testing::float_in(0.1..900.0),
             opacity in 0.0f32..=1.0,
             picture in proptest::collection::vec(any::<u8>(), 0..64),
         ) {
