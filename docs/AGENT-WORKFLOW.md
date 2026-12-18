@@ -33,6 +33,13 @@ The hooks are named in `.claude/settings.json`. A session that was open
 before that file existed does not see them until `/hooks` is opened once
 or the session is started again.
 
+The same file sets `subagentPromptCacheTtl` to `1h`. An agent waits on the
+one build lock for longer than the five minutes a subagent's prompt cache
+is kept by default, and then writes its whole context again. Measured on
+2026-12-18 from the transcripts of six agents at work: every cache write
+at five minutes before the setting, at one hour after it, on agents that
+were already running. The lead's own cache is not this setting's.
+
 ## The loop
 
 1. The maintainer names tickets. The lead reads them, groups the ones with
