@@ -171,7 +171,7 @@ impl Hani {
         self.autosave.settle();
         // Nor over a net this build refuses, whoever put it there since the
         // start settled it (issue 535): it is settled again, and the write
-        // goes where that says at the next pause.
+        // goes where that says an interval later (`AUTOSAVE_INTERVAL`).
         if let super::net::Found::Refused(_) = super::net::look(&path) {
             if let Some(folder) = path.parent() {
                 let settled = super::net::settle(folder, super::net::look, crate::files::set_aside);
@@ -201,7 +201,9 @@ impl Hani {
                 return false;
             }
         };
-        let part = match Replacement::begin(&path, Links::Follow) {
+        // The net is the application's own file: a link at its name is
+        // refused, not written through to a file of somebody's.
+        let part = match Replacement::begin(&path, Links::Refuse) {
             Ok(part) => part,
             Err(error) => {
                 log::warn!("could not autosave to {}: {error}", path.display());

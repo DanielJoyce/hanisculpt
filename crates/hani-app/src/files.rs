@@ -55,7 +55,8 @@ pub(crate) use replacing::{
     InTheWay, Part, is_part, mark_read_only, part_of, parts_in, this_process,
 };
 pub use replacing::{
-    Links, Replacement, STALE, SetAside, replace, set_aside, sweep, sweep_at_start, write_replacing,
+    Links, Replacement, STALE, SetAside, replace, same_file, set_aside, sweep, sweep_at_start,
+    takes_a_part, write_replacing,
 };
 
 /// Picked files not yet read, by name. A few at most, and usually one.

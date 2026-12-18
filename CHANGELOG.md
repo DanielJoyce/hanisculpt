@@ -60,11 +60,13 @@ from an earlier build is renamed `autosave-unreadable-1.hani` (the next
 free number) in its folder at start-up, and the status line says it could
 not be read and where it was kept, after the crash's line when the last
 session ended in a crash. An autosave that is there and will not open is
-kept the same way. One that cannot be renamed (every number to 99 taken,
-a folder that cannot be written) is left as it is and never written
-over: the autosave goes beside it instead, as `autosave-beside.hani`
-where the folder lets it be written, which the status line names and the
-next start offers in **File > Recover** (issue 535). Nothing is deleted.
+kept the same way, and so is a link at its name, which is never written
+through. One that cannot be renamed (every number to 99 taken, a folder
+that cannot be written) is left as it is and never written over: the
+autosave goes beside it instead, as `autosave-beside.hani`, which the
+status line names and the next start offers in **File > Recover**. In a
+folder that cannot be written the status line says the autosave is off
+(issue 535). Nothing is deleted.
 
 A file damaged in one part is now refused whole: where an earlier build
 opened the bodies of a file whose paint, layers, references, combine or

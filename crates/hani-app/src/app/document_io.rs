@@ -307,9 +307,11 @@ impl Hani {
         self.refuse_mirrors_the_body_does_not_straddle("turned off");
     }
 
-    /// Whether there is a crash net to offer.
+    /// Whether there is a crash net to offer: a file, and not a link.
     pub(crate) fn has_autosave(&self) -> bool {
-        self.net.written().is_some_and(std::path::Path::is_file)
+        self.net
+            .read()
+            .is_some_and(|path| std::fs::symlink_metadata(path).is_ok_and(|data| data.is_file()))
     }
 
     /// Settle the crash net a previous session left, before anything can
@@ -349,7 +351,7 @@ impl Hani {
     /// the only copy.
     pub(super) fn recover_autosave(&mut self) {
         use super::net::{Found, Why};
-        let Some(path) = self.net.written().map(std::path::Path::to_path_buf) else {
+        let Some(path) = self.net.read().map(std::path::Path::to_path_buf) else {
             return;
         };
         match self.read_project(&path) {

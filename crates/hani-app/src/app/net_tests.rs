@@ -102,21 +102,70 @@ fn a_net_recover_refuses_with_every_name_taken_is_not_written_over() {
     assert!(reads(&beside(&net)), "the autosave was not written beside it");
 }
 
+/// Close `folder` to writing, or say why the test cannot ask what it asks.
+#[cfg(unix)]
+fn close(folder: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+    if std::fs::write(folder.join("probe"), b"").is_ok() {
+        // Root writes in a folder marked read-only, and there is nothing
+        // for the test to ask then.
+        eprintln!("skipped: a folder marked read-only is written here (run as root?)");
+        return false;
+    }
+    true
+}
+
 /// A state folder that cannot be written: the refused net cannot be set
-/// aside, and is not offered as if it could be recovered.
+/// aside, is not offered as if it could be recovered, and the start does not
+/// say that the autosave is written anywhere. By both roads a folder
+/// refuses: the rename refused, and every name taken (which a folder that
+/// cannot be written answers first).
 #[cfg(unix)]
 #[test]
 fn a_net_refused_in_a_folder_that_cannot_be_written_is_not_offered() {
-    use std::os::unix::fs::PermissionsExt;
-    let scratch = Scratch::new("net-read-only-folder");
+    for names_taken in [false, true] {
+        let scratch = Scratch::new(&format!("net-read-only-folder-{names_taken}"));
+        let places = scratch.places();
+        let (net, bytes) = refused_net(&places);
+        if names_taken {
+            take_every_aside_name(&net);
+        }
+        if !close(net.parent().expect("a folder")) {
+            return;
+        }
+
+        let mut app = app_over(places);
+        assert_eq!(
+            app.status,
+            format!(
+                "an autosave from a previous session could not be read; left as {}; autosave is off",
+                crate::files::shown_path(&net),
+            ),
+            "every name taken: {names_taken}"
+        );
+        assert_eq!(app.net, super::net::Net::Off);
+        assert!(!app.has_autosave(), "a net known unreadable is offered by File > Recover");
+        stroke_and_autosave(&mut app);
+        assert_eq!(std::fs::read(&net).ok(), Some(bytes), "the refused net was written over");
+        assert!(!beside(&net).exists(), "something was written beside it");
+    }
+}
+
+/// A state folder that cannot be written, with a refused net at the net's
+/// name and one that reads beside it: the one that reads is offered and
+/// recovered, and nothing is said to be written, or is.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_written_offers_the_net_that_reads_and_writes_none() {
+    let scratch = Scratch::new("net-read-only-beside");
     let places = scratch.places();
     let (net, bytes) = refused_net(&places);
-    let folder = net.parent().expect("a folder").to_path_buf();
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).expect("chmod");
-    if std::fs::write(folder.join("probe"), b"").is_ok() {
-        // Root writes in a folder marked read-only, and there is nothing
-        // for this test to ask then.
-        eprintln!("skipped: a folder marked read-only is written here (run as root?)");
+    let mut saver = app_with_unsaved_work();
+    saver.net = super::net::Net::At(beside(&net));
+    saver.write_autosave();
+    let written = std::fs::read(beside(&net)).expect("the net beside");
+    if !close(net.parent().expect("a folder")) {
         return;
     }
 
@@ -124,14 +173,17 @@ fn a_net_refused_in_a_folder_that_cannot_be_written_is_not_offered() {
     assert_eq!(
         app.status,
         format!(
-            "an autosave from a previous session could not be read; left as {}; autosaving to {}",
+            "an autosave from a previous session could not be read; left as {}; autosave is off; \
+             an autosave from a previous session is in File > Recover",
             crate::files::shown_path(&net),
-            crate::files::shown_path(&beside(&net))
         )
     );
-    assert!(!app.has_autosave(), "a net known unreadable is offered by File > Recover");
+    assert!(app.has_autosave());
+    update(&mut app, Message::RecoverAutosave);
+    assert_eq!(app.status, "recovered the autosave; save it somewhere");
     stroke_and_autosave(&mut app);
     assert_eq!(std::fs::read(&net).ok(), Some(bytes), "the refused net was written over");
+    assert_eq!(std::fs::read(beside(&net)).ok(), Some(written), "the net beside was written");
 }
 
 /// A net that is there and will not open (mode 000) is refused, not taken
@@ -292,6 +344,127 @@ fn a_net_refused_after_the_start_is_not_written_over_by_the_timer() {
     app.write_autosave();
     assert_eq!(std::fs::read(&net).ok(), Some(bytes), "the refused net was written over");
     assert!(reads(&beside(&net)), "the autosave was not written beside it");
+}
+
+/// A link at either of the net's names, to a project of somebody's that
+/// reads: it is refused without being followed, set aside as a link, never
+/// offered, and never written through. The project it names is as it was
+/// after a start, an autosave, a link put at the name during the session
+/// and the timer's next look, and a second start.
+#[cfg(unix)]
+#[test]
+fn a_link_at_a_nets_name_is_not_written_through() {
+    let scratch = Scratch::new("net-link");
+    let places = scratch.places();
+    let net = places.state_file("autosave.hani").expect("a state folder");
+    std::fs::create_dir_all(net.parent().expect("a folder")).expect("the state folder");
+    let theirs = scratch.join("theirs.hani");
+    app_with_unsaved_work().save_project(&theirs);
+    let bytes = std::fs::read(&theirs).expect("the fixture saved nothing");
+    std::os::unix::fs::symlink(&theirs, &net).expect("a link");
+    std::os::unix::fs::symlink(&theirs, beside(&net)).expect("a link");
+    let aside = |number: u32| net.with_file_name(format!("autosave-unreadable-{number}.hani"));
+
+    let mut first = app_over(places.clone());
+    assert_eq!(
+        first.status,
+        format!(
+            "an autosave from a previous session is a link; kept as {}; \
+             an autosave from a previous session is a link; kept as {}",
+            crate::files::shown_path(&aside(1)),
+            crate::files::shown_path(&aside(2)),
+        )
+    );
+    assert!(!first.has_autosave(), "a link is offered by File > Recover");
+    for kept in [aside(1), aside(2)] {
+        let data = std::fs::symlink_metadata(&kept).expect("the link kept");
+        assert!(data.is_symlink(), "{} is not the link", kept.display());
+    }
+    stroke_and_autosave(&mut first);
+    assert_eq!(std::fs::read(&theirs).ok(), Some(bytes.clone()), "written through a link");
+
+    // A link put at the name during the session, where the timer looks.
+    std::fs::remove_file(&net).expect("the session's net");
+    std::os::unix::fs::symlink(&theirs, &net).expect("a link");
+    first.write_autosave();
+    assert_eq!(std::fs::read(&theirs).ok(), Some(bytes.clone()), "written through a link");
+    drop(first);
+
+    let second = app_over(places);
+    assert!(!second.has_autosave(), "a link is offered by File > Recover");
+    assert!(
+        !std::fs::symlink_metadata(&net).is_ok_and(|data| data.is_symlink()),
+        "a link was left at the net's name"
+    );
+    assert_eq!(std::fs::read(&theirs).ok(), Some(bytes), "written through a link");
+}
+
+/// A net whose own name stays after a copy is kept (`SetAside::Linked`) is
+/// known for that copy at the next start, and the next: one name, and the
+/// same words, over three starts.
+#[test]
+fn a_net_kept_and_left_at_its_name_is_kept_once_over_three_starts() {
+    let scratch = Scratch::new("net-kept-once");
+    let (net, bytes) = refused_net(&scratch.places());
+    let linked = |from: &std::path::Path, to: &std::path::Path| {
+        std::fs::hard_link(from, to)?;
+        let refused = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        Ok(crate::files::SetAside::Linked(refused))
+    };
+    let kept = net.with_file_name("autosave-unreadable-1.hani");
+    for start in 1..=3 {
+        let settled = super::net::settle(net.parent().expect("a folder"), super::net::look, linked);
+        assert_eq!(
+            settled.said_at_start(),
+            Some(format!(
+                "an autosave from a previous session could not be read; kept as {}; autosaving to {}",
+                crate::files::shown_path(&kept),
+                crate::files::shown_path(&beside(&net))
+            )),
+            "start {start}"
+        );
+    }
+    assert_eq!(std::fs::read(&kept).ok(), Some(bytes));
+    for number in 2..=3 {
+        let another = net.with_file_name(format!("autosave-unreadable-{number}.hani"));
+        assert!(!another.exists(), "the one net was kept again as {}", another.display());
+    }
+}
+
+/// Recover meets a net offered at the start that will not open since (mode
+/// 000): it is refused, kept, and said to be, and the autosave goes on at
+/// the name made free, never over it.
+#[cfg(unix)]
+#[test]
+fn a_net_that_will_not_open_at_recover_is_kept_and_said_to_be() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("net-recover-will-not-open");
+    let places = scratch.places();
+    let net = places.state_file("autosave.hani").expect("a state folder");
+    let mut saver = app_with_unsaved_work();
+    saver.net = super::net::Net::At(net.clone());
+    saver.write_autosave();
+    let bytes = std::fs::read(&net).expect("the autosave should be there");
+
+    let mut app = app_over(places);
+    assert_eq!(app.status, "an autosave from a previous session is in File > Recover");
+    std::fs::set_permissions(&net, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    if std::fs::File::open(&net).is_ok() {
+        eprintln!("skipped: a file of mode 000 opens here (run as root?)");
+        return;
+    }
+    update(&mut app, Message::RecoverAutosave);
+    let kept = net.with_file_name("autosave-unreadable-1.hani");
+    let tail = format!("; kept as {}", crate::files::shown_path(&kept));
+    assert!(
+        app.status.starts_with("could not open ") && app.status.ends_with(&tail),
+        "the refusal said: {}",
+        app.status
+    );
+    stroke_and_autosave(&mut app);
+    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    assert_eq!(std::fs::read(&kept).ok(), Some(bytes), "the kept net is not the bytes that were");
+    assert!(reads(&net), "the autosave was not written at the net's name, now free");
 }
 
 /// No folder is left behind: one whose leave to write a test took away,
