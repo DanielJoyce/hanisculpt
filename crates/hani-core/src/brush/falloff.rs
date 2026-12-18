@@ -46,8 +46,10 @@ impl FalloffCurve {
     /// peaks at three halves in the middle, a line is 1 the whole way, and both
     /// cubics reach 3 at the end where they are steepest.
     ///
-    /// Only [`MoveStroke`](super::MoveStroke) needs it, and it needs it because a displacement
+    /// Only [`MoveStroke`] needs it, and it needs it because a displacement
     /// spread over a falloff steeper than this folds the field through itself.
+    ///
+    /// [`MoveStroke`]: super::MoveStroke
     #[inline]
     pub fn max_slope(self) -> f32 {
         match self {
