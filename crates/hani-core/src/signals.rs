@@ -110,11 +110,23 @@ pub fn decode_cavity(byte: u8) -> f32 {
     CAVITY_RANGE * t * t.abs()
 }
 
+/// Voxels the crease stencil ([`cell_cavity`]) reads past the corners of the
+/// cell it measures, on each axis: from `-CAVITY_STENCIL_REACH` to
+/// `1 + CAVITY_STENCIL_REACH` of the cell's base corner. The marks for the
+/// remesh reach this far past a brick's apron ([`crate::mesh::MESH_REACH`]).
+pub const CAVITY_STENCIL_REACH: usize = 1;
+
+/// The offsets of the stencil's outer reads from a cell's base corner, below
+/// it and above it.
+const STENCIL_LOW: i32 = -(CAVITY_STENCIL_REACH as i32);
+const STENCIL_HIGH: i32 = 1 + CAVITY_STENCIL_REACH as i32;
+
 /// Curvature at the centre of a lattice cell, in 1/voxel, positive where the
 /// surface is concave.
 ///
 /// `sample` takes an offset from the cell's base corner, each component in
-/// `-1..=2`, and returns the stored distance there. `None` when any of the 32
+/// `STENCIL_LOW..=STENCIL_HIGH` (`-1..=2`), and returns the stored distance
+/// there. `None` when any of the 32
 /// samples it reads is saturated or not finite: a stencil with a foot on the
 /// edge of the band measures the band.
 ///
@@ -138,15 +150,15 @@ pub(crate) fn cell_cavity(sample: impl Fn(i32, i32, i32) -> f32) -> Option<f32> 
     for a in 0..2 {
         for b in 0..2 {
             let (x0, x1) = (read(0, a, b), read(1, a, b));
-            laplacian += read(-1, a, b) - x0 - x1 + read(2, a, b);
+            laplacian += read(STENCIL_LOW, a, b) - x0 - x1 + read(STENCIL_HIGH, a, b);
             gradient.x += x1 - x0;
 
             let (y0, y1) = (read(a, 0, b), read(a, 1, b));
-            laplacian += read(a, -1, b) - y0 - y1 + read(a, 2, b);
+            laplacian += read(a, STENCIL_LOW, b) - y0 - y1 + read(a, STENCIL_HIGH, b);
             gradient.y += y1 - y0;
 
             let (z0, z1) = (read(a, b, 0), read(a, b, 1));
-            laplacian += read(a, b, -1) - z0 - z1 + read(a, b, 2);
+            laplacian += read(a, b, STENCIL_LOW) - z0 - z1 + read(a, b, STENCIL_HIGH);
             gradient.z += z1 - z0;
         }
     }
@@ -189,12 +201,14 @@ impl Volume {
         debug_assert_eq!(apron.coord(), Some(coord), "the apron is some other brick's");
 
         // Apron local `l` is world voxel `l + origin - 1`.
-        let apron_origin = coord.origin() - IVec3::ONE;
+        let apron_origin = coord.apron_origin();
         let last = APRON_DIM as i32 - 1;
         let byte_at = |cell: IVec3| {
             let local = cell - apron_origin;
-            // The block spans local - 1 through local + 2 on each axis.
-            let inside = local.cmpge(IVec3::ONE).all() && local.cmple(IVec3::splat(last - 2)).all();
+            // The block spans `local + STENCIL_LOW` through
+            // `local + STENCIL_HIGH` on each axis.
+            let inside = local.cmpge(IVec3::splat(-STENCIL_LOW)).all()
+                && local.cmple(IVec3::splat(last - STENCIL_HIGH)).all();
             let cavity = if inside {
                 cell_cavity(|x, y, z| {
                     apron.get(

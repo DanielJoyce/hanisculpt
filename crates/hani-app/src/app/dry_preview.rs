@@ -21,7 +21,7 @@
 //! each speck falls is drawn afresh each stroke, so the share is shown and
 //! not the specks.
 
-use hani_core::paint::touch::TouchScratch;
+use hani_core::paint::catch::CatchScratch;
 
 use super::Hani;
 use crate::message::PaintTouch;
@@ -42,7 +42,7 @@ const MOST: f32 = 0.85;
 /// The scratch the question is asked in, kept from one move to the next.
 #[derive(Debug, Default)]
 pub(super) struct DryPreview {
-    scratch: TouchScratch,
+    scratch: CatchScratch,
 }
 
 impl Hani {
@@ -62,7 +62,7 @@ impl Hani {
     /// stroke (`Hani::paint_to`): the brush in hand at a mouse's full
     /// pressure, square to the surface but for the pen's lean, and the
     /// paint's opacity.
-    pub(super) fn catch_points(&mut self) -> hani_core::paint::touch::CatchMesh {
+    pub(super) fn catch_points(&mut self) -> hani_core::paint::catch::CatchMesh {
         if !self.shows_the_catch() {
             return Default::default();
         }
@@ -76,7 +76,7 @@ impl Hani {
         );
         let stamp = hani_core::Stamp::new(centre, normal, hani_core::BrushDirection::Add);
         let opacity = self.pigment(hani_core::BrushDirection::Add).opacity;
-        let dab = hani_core::paint::touch::Dab { brush, stamp, opacity };
+        let dab = hani_core::paint::catch::Dab { brush, stamp, opacity };
         let (kind, dry, sponge) = (self.touch.kind, self.touch.dry, self.touch.sponge);
         let Hani { doc, dry_preview, .. } = self;
         let volume = doc.active_volume();

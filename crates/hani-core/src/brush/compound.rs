@@ -939,14 +939,13 @@ mod tests {
             return volume;
         }
         let masker = Brush { radius: 11.0, strength: 0.7, ..Brush::default() };
-        let mut scratch = BrushScratch::new();
         for towards in &stroke()[..2] {
             let at = CENTRE + *towards * RADIUS;
-            masker.apply_mask(
+            crate::testing::mask_dab(
                 &mut volume,
+                &masker,
                 &Stamp::new(at, *towards, BrushDirection::Add),
                 MaskOp::Raise,
-                &mut scratch,
             );
         }
         if masking == Masking::PartialInverted {
@@ -1451,9 +1450,8 @@ mod tests {
                 assert_eq!(with_undo, without_undo, "{what}: the undo entry differs");
                 assert_eq!(with_dirty, without_dirty, "{what}: different bricks to remesh");
                 // And what the marks are for: no brick is left with the
-                // mesh it had that the stamps changed (the mesh
-                // `mesh_brick` makes; the crease shading is not compared,
-                // issue 508).
+                // mesh it had that the stamps changed, the crease shading
+                // with the rest.
                 for (volume, dirty, way) in
                     [(&with, &with_dirty, "settled"), (&without, &without_dirty, "none settled")]
                 {

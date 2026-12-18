@@ -925,17 +925,25 @@ mod tests {
             ),
             ("four times the voxels across, 8 mm brush", super::super::VOXEL_SIZE_MM / 4.0, 8.0, 2),
         ] {
-            // Draw, which this has always measured, Smooth, which reaches
-            // further than its neighbours (`hani_core::brush::reach`), and
-            // Draw over a partial mask, which reads a mask byte a voxel.
-            for (kind, masked) in [
-                (hani_core::BrushKind::Draw, false),
-                (hani_core::BrushKind::Smooth, false),
-                (hani_core::BrushKind::Draw, true),
+            // Draw, which this has always measured, and Smooth, which reaches
+            // further than its neighbours (`hani_core::brush::reach`), each
+            // with Creases off and on, whose shading is meshed with the rest
+            // and reaches a voxel further (`hani_core::mesh::MESH_REACH`); and
+            // Draw over a partial mask, which reads a mask byte a voxel, with
+            // Creases off alone, as it is there to watch the mask's cost.
+            for (kind, masked, creases) in [
+                (hani_core::BrushKind::Draw, false, false),
+                (hani_core::BrushKind::Draw, false, true),
+                (hani_core::BrushKind::Smooth, false, false),
+                (hani_core::BrushKind::Smooth, false, true),
+                (hani_core::BrushKind::Draw, true, false),
             ] {
                 let mut app = app();
                 if voxel != super::super::VOXEL_SIZE_MM {
                     drop(app.update(Message::Resample(voxel)));
+                }
+                if creases != app.show_cavity {
+                    drop(app.update(Message::ShowCavityToggled));
                 }
                 drop(app.update(Message::BrushKindChanged(kind)));
                 drop(app.update(Message::BrushRadiusChanged(radius)));
@@ -947,8 +955,11 @@ mod tests {
                 let stats = app.doc.totals();
                 let frames = app.replay_now(Recording::drag(&ring(240, 120.0), SIZE, per_frame));
                 let over = if masked { " over a partial mask" } else { "" };
+                // Named only when on, so that every row measured before
+                // Creases had rows of its own keeps its name.
+                let shading = if creases { ", creases on" } else { "" };
                 println!(
-                    "\n== {kind}{over}, {label}: {} dense bricks, voxel {voxel} mm ==\n{}",
+                    "\n== {kind}{over}, {label}{shading}: {} dense bricks, voxel {voxel} mm ==\n{}",
                     stats.dense_bricks,
                     phases::table(&frames)
                 );

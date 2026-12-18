@@ -15,9 +15,9 @@
 //! nothing is painted until the next press.
 
 use glam::Vec3;
+use hani_core::paint::catch::Coat;
 use hani_core::paint::field::Rgba;
 use hani_core::paint::stroke::{Catch, Lay, Lays, Mode, PaintStroke, Pigment, laid};
-use hani_core::paint::touch::Coat;
 use hani_core::{Brush, BrushDirection, Stamp};
 use iced::widget::{button, checkbox, column, row, text};
 use iced::{Alignment, Element, Length};

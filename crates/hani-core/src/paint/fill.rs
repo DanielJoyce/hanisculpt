@@ -75,7 +75,7 @@
 //! The first judged each voxel where it stood, and ran under a groove
 //! through the voxels a little inside the model. The second judged each
 //! voxel by the point of the surface nearest it, which is how a drybrush
-//! judges ([`super::touch`]) and is right for a drybrush. It still leaked,
+//! judges ([`super::catch`]) and is right for a drybrush. It still leaked,
 //! at every sharp edge: inside a sharp convex edge NO voxel's nearest point
 //! is the edge. The voxels on one side of the diagonal are nearest one face
 //! and those on the other are nearest the other, and the flood stepped from

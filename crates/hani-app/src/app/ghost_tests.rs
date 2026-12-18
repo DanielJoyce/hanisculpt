@@ -100,10 +100,10 @@ fn mesh_near(volume: &Volume, centre: Vec3, reach: f32) -> Vec<[Vec3; 3]> {
 
 /// Ask the application for the sponge's preview at `hover`, the plain
 /// sponge, which lays something wherever it reaches, at `radius`.
-fn sponge_preview(app: &mut Hani, hover: Vec3, radius: f32) -> hani_core::paint::touch::CatchMesh {
+fn sponge_preview(app: &mut Hani, hover: Vec3, radius: f32) -> hani_core::paint::catch::CatchMesh {
     update(app, Message::BrushKindChanged(BrushKind::Paint));
     update(app, Message::PaintTouchChosen(PaintTouch::Sponge));
-    app.touch.sponge = hani_core::paint::touch::Sponge::PLAIN;
+    app.touch.sponge = hani_core::paint::catch::Sponge::PLAIN;
     app.brush.radius = radius;
     app.hover = Some(hover);
     app.catch_points()
