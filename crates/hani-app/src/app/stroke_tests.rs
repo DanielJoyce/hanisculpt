@@ -987,7 +987,7 @@ fn two_bodies_in_a_line(app: &mut Hani) -> (NodeId, NodeId) {
 /// Recording used to open in the `Pressed` arm before anything had been
 /// raycast. With two bodies that opens it on the wrong one, and
 /// `record_for_undo` does nothing at all when the volume it is called on
-/// has no recorder — so the carve lands, no entry is pushed, `unsaved` stays
+/// has no recorder, so the carve lands, no entry is pushed, `unsaved` stays
 /// false, and quitting does not even raise the discard prompt.
 ///
 /// The rule that falls out is the one Photoshop's layer list has: a press

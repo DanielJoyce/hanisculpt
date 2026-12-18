@@ -58,13 +58,13 @@ for p in hani-core hani-gpu hani-app hani-evdev; do cargo tree -q -p $p -e norma
 
 ## The one line that mentions the GPL, and why it is not a problem
 
-**`self_cell` 1.3.0** — `Apache-2.0 OR GPL-2.0-only` —
+**`self_cell` 1.3.0**, `Apache-2.0 OR GPL-2.0-only`,
 <https://github.com/Voultapher/self_cell>. This is a *disjunction*: a
 downstream user picks one. **HaniSculpt takes it under Apache-2.0**, so no
 GPL-2.0 term applies to this project or to anything built from it. It is
 recorded here rather than left for someone to find in a license scan and worry
-about. It arrives transitively through the text stack — `iced` → `iced_wgpu` →
-`cryoglyph` → `cosmic-text` → `self_cell` — not by direct choice.
+about. It arrives transitively through the text stack (`iced` → `iced_wgpu` →
+`cryoglyph` → `cosmic-text` → `self_cell`), not by direct choice.
 
 **`contracts`** 0.6 (MPL-2.0, <https://gitlab.com/karroffel/contracts>) is
 the one crate under a weak copyleft. It is a procedural macro: it runs inside
@@ -85,39 +85,39 @@ to be worth naming:
 
 ### Interface and rendering
 
-- **iced** and **iced_wgpu** 0.14 — MIT —
+- **iced** and **iced_wgpu** 0.14, MIT,
   <https://github.com/iced-rs/iced>. The application shell and the `shader`
   widget the viewport is drawn into.
-- **wgpu** 27 and **naga** — MIT OR Apache-2.0 —
+- **wgpu** 27 and **naga**, MIT OR Apache-2.0,
   <https://github.com/gfx-rs/wgpu>. Vulkan is the backend in practice.
-- **winit** — Apache-2.0 — <https://github.com/rust-windowing/winit>. Reached
+- **winit**, Apache-2.0, <https://github.com/rust-windowing/winit>. Reached
   through iced; the application does not use it directly.
-- **cosmic-text** — MIT OR Apache-2.0 —
+- **cosmic-text**, MIT OR Apache-2.0,
   <https://github.com/pop-os/cosmic-text>. Text shaping, via iced.
-- **tiny-skia** and **tiny-skia-path** — BSD-3-Clause —
+- **tiny-skia** and **tiny-skia-path**, BSD-3-Clause,
   <https://github.com/RazrFalcon/tiny-skia>. On Linux only, where winit's
   Wayland window decorations (`sctk-adwaita`) are drawn with it. iced's own
   software renderer is no longer built.
-- **miniz_oxide** — MIT OR Zlib OR Apache-2.0 —
+- **miniz_oxide**, MIT OR Zlib OR Apache-2.0,
   <https://github.com/Frommi/miniz_oxide>. Inflating the ZIP blocks of an
   OpenEXR picture, the file a vector displacement map comes in. The OpenEXR
   reader itself is this project's own (`hani-app/src/openexr.rs`) since
   2026-11-27. **exr** and **lebe** (BSD-3-Clause,
   <https://github.com/johannesvollmer/exrs>) are now a `dev-dependency` only:
   the reader's tests read what exr writes.
-- **arboard** — MIT OR Apache-2.0 — <https://github.com/1Password/arboard>.
+- **arboard**, MIT OR Apache-2.0, <https://github.com/1Password/arboard>.
   The clipboard, for the snip's picture and the report's text; it brings the
   `image` crate's PNG path and `moxcms` and `pxfm` (BSD-3-Clause OR
   Apache-2.0).
-- **bytemuck** — Zlib OR Apache-2.0 OR MIT —
+- **bytemuck**, Zlib OR Apache-2.0 OR MIT,
   <https://github.com/Lokathor/bytemuck>. Taken under Apache-2.0. Getting Rust
   structs safely to the GPU as bytes.
-- **glam** — MIT OR Apache-2.0 — <https://github.com/bitshifter/glam-rs>.
+- **glam**, MIT OR Apache-2.0, <https://github.com/bitshifter/glam-rs>.
   Vectors and matrices.
 
 ### Engine
 
-- **fast-surface-nets** — MIT OR Apache-2.0 —
+- **fast-surface-nets**, MIT OR Apache-2.0,
   <https://github.com/bonsairobo/fast-surface-nets-rs>. **No longer in a
   build**, since 2026-11-24: it was the isosurface extraction each brick's
   mesh came out of, and is now a `dev-dependency`, what this project's own
@@ -125,19 +125,19 @@ to be worth naming:
   method and its arithmetic are what that mesher follows, which is why it is
   still named here. It took `ndshape` and a second copy of `glam` out of the
   build with it, which took the count of that day from 312 to 309.
-- **rayon** — MIT OR Apache-2.0 — <https://github.com/rayon-rs/rayon>. The
+- **rayon**, MIT OR Apache-2.0, <https://github.com/rayon-rs/rayon>. The
   parallel path in `edit_voxels`.
-- **rustc-hash** — Apache-2.0 OR MIT —
+- **rustc-hash**, Apache-2.0 OR MIT,
   <https://github.com/rust-lang/rustc-hash>. The sparse brick map's hasher.
 
 ### Files
 
-- **roxmltree** 0.20 — MIT OR Apache-2.0 —
+- **roxmltree** 0.20, MIT OR Apache-2.0,
   <https://github.com/RazrFalcon/roxmltree>. 3MF is XML.
-- **yazi** 0.2.1 — Apache-2.0 OR MIT — <https://github.com/dfrg/yazi>. Raw
+- **yazi** 0.2.1, Apache-2.0 OR MIT, <https://github.com/dfrg/yazi>. Raw
   DEFLATE; a 3MF is a ZIP and the ZIP container is read by hand.
-- **serde_json** — MIT OR Apache-2.0 — <https://github.com/serde-rs/json>.
-- **rfd** 0.17.2 — MIT — <https://github.com/PolyMeilex/rfd>. Native file
+- **serde_json**, MIT OR Apache-2.0, <https://github.com/serde-rs/json>.
+- **rfd** 0.17.2, MIT, <https://github.com/PolyMeilex/rfd>. Native file
   dialogs. The version is pinned for dependency cost, not compatibility.
 
 ### Devices
@@ -171,9 +171,9 @@ link opened in the browser. `ureq`, `rustls`, `rustls-webpki` and
 
 ### Logging
 
-- **log** and **env_logger** — MIT OR Apache-2.0 — <https://github.com/rust-lang/log>
+- **log** and **env_logger**, MIT OR Apache-2.0, <https://github.com/rust-lang/log>
   and <https://github.com/rust-cli/env_logger>.
-- **pollster** — Apache-2.0/MIT — <https://github.com/zesterer/pollster>.
+- **pollster**, Apache-2.0/MIT, <https://github.com/zesterer/pollster>.
 
 ## Assets
 
@@ -181,14 +181,14 @@ link opened in the browser. `ureq`, `rustls`, `rustls-webpki` and
 made for it, and there are no third-party fonts, icons, textures or sample
 models to attribute.
 
-- `docs/images/*.jpg` — screenshots of the application, taken from it.
-- `assets/brand/haniko/` — Haniko, HaniSculpt's mascot: the badge, the
+- `docs/images/*.jpg`: screenshots of the application, taken from it.
+- Haniko, HaniSculpt's mascot, in `assets/brand/haniko/`: the badge, the
   mascot and the lockup, given by the maintainer, and the PNGs
   `scripts/brand-assets.py` makes from them. See `docs/HANIKO.md`.
-- `assets/icons/*.svg` — the user-interface icon set, **generated** from
+- `assets/icons/*.svg`: the user-interface icon set, **generated** from
   `crates/hani-app/src/icon.rs`, which is where the drawings live. Original
   work, drawn for this project. They follow the same house style as SindriCAD's
-  icons — a 24 by 24 grid, 1.6 stroke, round caps, `currentColor` throughout —
+  icons (a 24 by 24 grid, 1.6 stroke, round caps, `currentColor` throughout),
   because that is the same author's set too; no third-party icon library is
   used, vendored or traced.
 
@@ -199,7 +199,7 @@ noted in the files themselves.
 
 The clay matcap the model is shaded with is *generated in code*
 (`hani-gpu/src/matcap.rs`) rather than shipped, which keeps the largest asset
-the application needs out of the repository entirely — that was the reasoning
+the application needs out of the repository entirely. That was the reasoning
 before any of the above existed, and it still holds for anything the renderer
 consumes.
 

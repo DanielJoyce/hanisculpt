@@ -7,7 +7,7 @@ paths:
 ---
 # Documents and prose
 
-- **No em-dashes,** in prose, comments, documents or commit messages.
+- **No em-dashes,** in prose, comments, documents or commit messages, and no en-dash either: a range is "15 to 20". `scripts/no-dashes.sh` refuses both, and the HTML entities that draw them, in the checkout, as the gate's first step and in CI; where one is data, write its escape.
 - **A number is measured, and says with what, or is arithmetic, and says so.** "Measured" is not written for something worked out. A speed quotes a before and an after and the machine (`docs/PERFORMANCE.md`).
 - **Say what is not done.** Each row of the "Where it stands" table of `docs/STUDIO-PLAN.md` says it, and so does each pull request. The plan holds the state and the decisions, not the story of a finished stage: that is in the pull request and in the history.
 - **The plan and the README are kept current in the same pull request as the code:** the "Where it stands" table of `docs/STUDIO-PLAN.md` first.

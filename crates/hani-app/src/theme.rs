@@ -73,7 +73,7 @@ pub const ERROR: Color = rgb(0xff, 0x5c, 0x5c);
 /// `--error-tint`, a red wash behind a destructive control being hovered.
 ///
 /// A wash rather than a fill, because the icon on top of it is drawn at a fixed
-/// colour and cannot lighten to stay legible the way text does — see
+/// colour and cannot lighten to stay legible the way text does: see
 /// `icon.rs`'s header.
 pub const ERROR_TINT: Color = rgba(0xff, 0x5c, 0x5c, 0.22);
 
@@ -81,13 +81,13 @@ pub const ERROR_TINT: Color = rgba(0xff, 0x5c, 0x5c, 0.22);
 /// the hue the viewport tint shifts toward.
 ///
 /// **Not in SindriCAD's token set, and not derivable from one.** Every colour
-/// above is warm or neutral, deliberately — the clay matcap is warm and
+/// above is warm or neutral, deliberately: the clay matcap is warm and
 /// `--accent` already means "a press adds". This has to be a hue the matcap
 /// cannot produce, or a masked surface reads as a slightly different shade of
 /// clay. Generated from the matcap's own values: its whole luminance swing is
 /// 102 levels and its coolest pixel is a fill-lit cavity at `b - r = +17`,
 /// where this sits at `b - r = +100`. That is the measurement the choice rests
-/// on, and it is why a "gentle cool desaturation" was refused — at full
+/// on, and it is why a "gentle cool desaturation" was refused: at full
 /// strength it moves a lit pixel by 36 levels against the matcap's own 102, so
 /// a fully masked lit pixel would be brighter than an unmasked shadowed one.
 pub const MASK: Color = rgb(0x58, 0x87, 0xf0);
@@ -167,7 +167,7 @@ pub const ICON_CHROME: f32 = 14.0;
 /// mask have to fit a 768-high window without scrolling. A properties panel
 /// taller than its window has already happened here once and put every
 /// SpaceMouse binding out of reach. Adding the mask as the eleventh button was
-/// paid for by two subtractions rather than by shrinking this — see
+/// paid for by two subtractions rather than by shrinking this: see
 /// `panel.rs`'s `tool_strip`.
 pub const ICON_TOOL: f32 = 18.0;
 /// Inline with a line of text: a section's collapse marker.
@@ -414,7 +414,7 @@ pub fn key_badge(_theme: &iced::Theme) -> iced::widget::container::Style {
 /// stay visible behind it.
 ///
 /// **Decoration only.** This used to say its real job was swallowing presses,
-/// and that was simply false — a styled `container` forwards every event it is
+/// and that was simply false: a styled `container` forwards every event it is
 /// given. The widget that swallows them is `panel::modal_layer`'s `opaque`
 /// wrapper; this only makes the dead area look dead.
 pub fn scrim(_theme: &iced::Theme) -> iced::widget::container::Style {
@@ -472,8 +472,8 @@ pub type ButtonStyle =
 /// disagree badly if they drift: [`tool_button_active`] fills with `ACCENT` and
 /// drops its foreground to a near-black `ON_ACCENT`, where [`tool_button`]
 /// leaves it `TEXT_DIM` on a dark panel. Text follows that automatically
-/// because the button sets `text_color`. An icon cannot — it is a canvas drawn
-/// at a colour fixed when the widget is built — so a call site that chose the
+/// because the button sets `text_color`. An icon cannot (it is a canvas drawn
+/// at a colour fixed when the widget is built), so a call site that chose the
 /// style here and the colour by hand would eventually put a near-black icon on
 /// a near-black panel, and nothing would fail. See `icon.rs`'s header.
 pub fn tool_toggle(selected: bool) -> (ButtonStyle, Color) {
@@ -483,8 +483,8 @@ pub fn tool_toggle(selected: bool) -> (ButtonStyle, Color) {
 /// A window control: minimise, maximise, close.
 ///
 /// **Its hover feedback is the background, not the text colour, and that is
-/// forced rather than chosen.** [`section_heading`] — which these three used
-/// while they were Unicode characters — signals hover *only* by lifting its
+/// forced rather than chosen.** [`section_heading`] (which these three used
+/// while they were Unicode characters) signals hover *only* by lifting its
 /// text from `TEXT_MUTE` to `TEXT`. An icon is a canvas drawn at a colour fixed
 /// when the widget is built, so it cannot follow that, and keeping
 /// `section_heading` would have left the window controls with no hover response
@@ -580,7 +580,7 @@ pub fn body_row_active(_theme: &iced::Theme) -> iced::widget::container::Style {
 ///
 /// **The dim is the second signal, and it is not decoration.** While solo is on,
 /// an out-of-scope row's own eye is still on, so its glyph is still an open eye
-/// — ten rows claiming "visible" over a viewport drawing one. `ICON_INLINE` is
+/// (ten rows claiming "visible" over a viewport drawing one). `ICON_INLINE` is
 /// 11 px and the muted ink alone is a subtle difference at that size, so the
 /// row itself recedes: [`BG_DEEP`] is the inset-well colour, darker than the
 /// panel behind it, which reads as "this is switched off" rather than as "this

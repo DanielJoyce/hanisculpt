@@ -183,7 +183,7 @@ impl Hani {
         }
         self.hover = None;
         self.hover_body = None;
-        self.status = "pick a part — escape brings them back".to_string();
+        self.status = "pick a part; escape brings them back".to_string();
         self.publish_spread();
         self.frame_apart();
     }
@@ -322,7 +322,7 @@ impl Hani {
             // other.
             self.exit_solo();
             self.status = format!(
-                "{} solid, the rest see-through — escape leaves it",
+                "{} solid, the rest see-through; escape leaves it",
                 self.active_body_name()
             );
         } else {

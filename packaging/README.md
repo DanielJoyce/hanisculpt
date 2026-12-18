@@ -2,7 +2,7 @@
 
 # Packaging bits
 
-Not a packaged build — see the README's "Get it", which says to build from
+Not a packaged build: see the README's "Get it", which says to build from
 source and means it. These are the two files a Linux desktop needs in order to
 show HaniSculpt as an application rather than as an unnamed window.
 
@@ -31,5 +31,5 @@ update-desktop-database ~/.local/share/applications 2>/dev/null; gtk-update-icon
 ```
 
 `Exec=hanisculpt` assumes the binary is on `PATH`. Running it from
-`target/release` instead is fine — the icon matches on `StartupWMClass`, not on
+`target/release` instead is fine: the icon matches on `StartupWMClass`, not on
 the command.

@@ -767,7 +767,7 @@ impl Hani {
                 } else if self.downloaded_update.is_some() {
                     format!("Install build {} and restart", offer.build)
                 } else {
-                    format!("{} — get it", offer.headline())
+                    format!("{}. Get it", offer.headline())
                 };
                 // Three states, in the order a user meets them: install what is
                 // already verified on disk, download it, or -- for a build that
@@ -896,7 +896,7 @@ impl Hani {
         };
         let keys = row![
             column![
-                key("1 – 8", "pick a brush"),
+                key("1 to 8", "pick a brush"),
                 key("shift", "smooth, while held"),
                 key("ctrl / alt", "carve instead of add"),
                 key("[ and ]", "brush size"),
