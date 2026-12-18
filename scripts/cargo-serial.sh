@@ -49,19 +49,24 @@
 #   8.4 GB there and filled its quota). The state, data and configuration
 #   directories are pointed into it too, so that no test reads or writes the
 #   real ones (issue 194), unless the caller has pointed all three elsewhere.
-#   A run killed with SIGKILL (the harness ending an agent's background
-#   build, a usage limit) runs no trap, so every call first removes the
+#   The trap removes the folder only when nothing of the run still holds it:
+#   a signal to this script alone (SIGTERM, SIGHUP: how the harness ends an
+#   agent's background build) leaves cargo and the tests running in it. A run
+#   killed with SIGKILL runs no trap at all. So every call first removes the
 #   folders of runs that have ended. How one is known is below, at
 #   `run_folder_make`; never by its age, and nothing else is ever taken.
+#   With HANI_RUN_LEFT set to a file (the gate sets it), the trap first
+#   appends to it what the run's TMPDIR still held: the bytes and the name of
+#   each entry, a line each. That is what the tests did not tidy.
 #
 # Set HANI_CARGO_NO_LOCK=1 to skip the lock (the gate takes it once, before
 # its first step that builds, holds it to the end and calls cargo under it).
 #
 # Sourced (`. scripts/cargo-serial.sh`, as gate.sh does for its logs), it
-# defines `run_folder_make` and `run_folders_ended` and does nothing else.
+# defines the run_folder_* functions and does nothing else.
 
 # A folder of a run's own in the temporary directory: makes
-# ${TMPDIR:-/tmp}/PREFIX.XXXXXX and sets run_folder to it.
+# ${TMPDIR:-/tmp}/PREFIX.XXXXXX and sets run_folder to it, an absolute path.
 #
 #   run_folder_make PREFIX CHECKOUT
 #
@@ -80,23 +85,56 @@
 run_folder=""
 run_folder_make() {
     run_folder=$(mktemp -d "${TMPDIR:-/tmp}/$1.XXXXXX")
+    run_folder=$(cd "$run_folder" && pwd)
     exec {run_folder_lock}<"$run_folder"
     flock --nonblock "$run_folder_lock"
     printf '%s\t%s\n' "$$" "$2" >"$run_folder/owner"
 }
 
-# The folders of PREFIX under ${TMPDIR:-/tmp} whose run has ended, one a
-# line: the folder, a tab, and the checkout that made it.
+# Whether nothing holds FOLDER's lock. The folder is opened first and the
+# descriptor locked, so a folder another sweep has just removed is not made
+# again as an empty file (flock given a path creates it).
+run_folder_free() {
+    { flock --nonblock 3; } 2>/dev/null 3<"$1"
+}
+
+# The temporary directory these functions list, as an absolute path.
+run_folder_parent() {
+    (cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd)
+}
+
+# The folders of PREFIX in the temporary directory whose run has ended: for
+# each, the folder and then the checkout that made it, each ended by a NUL,
+# so that no character of a path can split a record.
 #
 #   run_folders_ended PREFIX
 run_folders_ended() {
-    local folder checkout
+    local parent folder checkout
+    parent=$(run_folder_parent) || return 0
     while IFS= read -r -d '' folder; do
-        checkout=$(cut -f2 "$folder/owner" 2>/dev/null) || continue
-        flock --nonblock "$folder" true 2>/dev/null || continue
-        printf '%s\t%s\n' "$folder" "$checkout"
-    done < <(find "${TMPDIR:-/tmp}" -mindepth 1 -maxdepth 1 -type d \
+        IFS=$'\t' read -r _ checkout 2>/dev/null <"$folder/owner" || continue
+        run_folder_free "$folder" || continue
+        printf '%s\0%s\0' "$folder" "$checkout"
+    done < <(find "$parent" -mindepth 1 -maxdepth 1 -type d \
         -name "$1.??????" -user "$(id -u)" -print0 2>/dev/null)
+}
+
+# Removes FOLDER only if it is what this code makes: a directory, not a
+# link, this user's, directly inside PARENT, named PREFIX and six letters or
+# digits. Anything else is left, and said on standard error.
+#
+#   run_folder_remove PREFIX FOLDER PARENT
+run_folder_remove() {
+    local prefix=$1 folder=$2 parent=$3 name
+    name=${folder##*/}
+    if [ "$folder" = "$parent/$name" ] &&
+        [[ $name =~ ^"$prefix"\.[A-Za-z0-9]{6}$ ]] &&
+        [ -d "$folder" ] && [ ! -L "$folder" ] && [ -O "$folder" ]; then
+        rm -rf -- "$folder"
+    else
+        printf 'cargo-serial: not removing %q: not a run folder of this code in %q\n' \
+            "$folder" "$parent" >&2
+    fi
 }
 
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
@@ -142,13 +180,25 @@ if [ "$here" != "$main" ] && [ -z "${CARGO_TARGET_DIR:-}" ]; then
 fi
 
 # The folders of runs that were killed: see the head of this file.
-while IFS=$'\t' read -r ended _; do
-    rm -rf "$ended" 2>/dev/null || true
+parent=$(run_folder_parent) || parent=""
+while IFS= read -r -d '' ended && IFS= read -r -d '' _; do
+    run_folder_remove hani-test-home "$ended" "$parent"
 done < <(run_folders_ended hani-test-home)
 
+# What the run's TMPDIR still holds is reported (see the head of this file),
+# and the folder is removed only if nothing of the run still holds it: else
+# it is left, with its `owner`, for the sweep of a later call.
 cleanup() {
-    if [ -n "$run_folder" ]; then
-        rm -rf "$run_folder"
+    if [ -z "$run_folder" ]; then
+        return
+    fi
+    if [ -n "${HANI_RUN_LEFT:-}" ] && [ -d "$run_folder/tmp" ]; then
+        find "$run_folder/tmp" -mindepth 1 -maxdepth 1 -exec du -sb -- {} + 2>/dev/null |
+            sed 's|\t.*/|\t|' >>"$HANI_RUN_LEFT" || true
+    fi
+    exec {run_folder_lock}<&-
+    if run_folder_free "$run_folder"; then
+        run_folder_remove hani-test-home "$run_folder" "$parent"
     fi
 }
 trap cleanup EXIT

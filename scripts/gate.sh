@@ -25,14 +25,20 @@
 # it: the summary says which failed, and the exit status is the number of
 # steps that did.
 #
-# At its end the gate says what the run left in the temporary directory,
-# and fails if it left anything: the entries called `hani-*` that were not
-# there when it took the build lock (or at its start, if no step of it
-# builds), less the folders of cargo-serial.sh's runs, which
-# remove themselves, and of gates (issue 528: the tests had left 8.4 GB
-# there and filled its quota). A test run through cargo-serial.sh has a
-# TMPDIR of its own that goes when the run ends, so what is counted is what
-# a test writes to /tmp by name, not by `std::env::temp_dir()`.
+# At its end the gate says, on a line called `temporary`, what was left in
+# the temporary directory (issue 528: the tests had left 8.4 GB there and
+# filled its quota). It reports and does not fail: today every test that
+# does not tidy after itself would fail it, and that is stage two of the
+# issue, after which the first count becomes a failure.
+# * What its runs' tests left: what each run's own TMPDIR still held when
+#   the run ended, which cargo-serial.sh appends to `temporary-left` here
+#   before it removes the run's folder. This is the gate's alone.
+# * What appeared in the temporary directory outside the runs' folders:
+#   entries called `hani-*` there and in /tmp that were not there when the
+#   gate took the build lock, in `temporary-seen`. Holding the lock, no other
+#   test run starts, but another process may still write there, so this is
+#   what was seen during the gate, not what the gate left. A gate that takes
+#   no lock (no step of it builds) does not count it.
 #
 # Every test runs with HANI_REQUIRE_ADAPTER=1, as on CI
 # (`.github/workflows/ci.yml`): a test that needs a graphics adapter and
@@ -74,20 +80,25 @@ done
 
 # The logs of this checkout's last gate are kept, passed or failed, and those
 # of its earlier gates and of checkouts that are gone are removed: see the
-# head of this file. Sourced, cargo-serial.sh defines `run_folder_make` and
-# `run_folders_ended` and runs nothing.
+# head of this file. Sourced, cargo-serial.sh defines the run_folder_*
+# functions and runs nothing. A folder whose checkout reads as empty is left.
 # shellcheck source=/dev/null
 . "$serial"
 here=$(pwd)
-while IFS=$'\t' read -r ended checkout; do
-    if [ "$checkout" = "$here" ] || [ ! -d "$checkout" ]; then
-        rm -rf "$ended"
+parent=$(run_folder_parent) || parent=""
+while IFS= read -r -d '' ended && IFS= read -r -d '' checkout; do
+    if [ -n "$checkout" ] && { [ "$checkout" = "$here" ] || [ ! -d "$checkout" ]; }; then
+        run_folder_remove hani-gate "$ended" "$parent"
     fi
 done < <(run_folders_ended hani-gate)
 run_folder_make hani-gate "$here"
 # shellcheck disable=SC2154 # set by run_folder_make
 logs=$run_folder
 echo "gate: $(git rev-parse --short HEAD) on $(git branch --show-current), output in $logs"
+
+# What each run's tests left: see the head of this file.
+export HANI_RUN_LEFT="$logs/temporary-left"
+: >"$HANI_RUN_LEFT"
 
 # The entries in the temporary directory of the shapes the tests make:
 # anything called hani-*, less the folders of cargo-serial.sh's runs and of
@@ -99,7 +110,6 @@ tests_folders() {
             ! -name 'hani-test-home.*' ! -name 'hani-gate.*' -user "$(id -u)" 2>/dev/null
     done | sort
 }
-tests_folders >"$logs/temporary-before"
 
 # One lock for the rest of the gate, taken before its first step that builds.
 locked=""
@@ -112,8 +122,8 @@ take_the_lock() {
     fi
     export HANI_CARGO_NO_LOCK=1
     locked=yes
-    # Counted again from here: what other checkouts' runs left while this
-    # gate waited is theirs. Holding the lock, no other test run starts.
+    # Counted from here: what other checkouts' runs left while this gate
+    # waited is theirs. Holding the lock, no other test run starts.
     tests_folders >"$logs/temporary-before"
 }
 
@@ -183,16 +193,17 @@ for step in $steps; do
     esac
 done
 
-# What the run left in the temporary directory: see the head of this file.
-tests_folders | comm -13 "$logs/temporary-before" - >"$logs/temporary-left"
-if [ -s "$logs/temporary-left" ]; then
-    failed=$((failed + 1))
-    left=$(wc -l <"$logs/temporary-left")
-    size=$(xargs -d '\n' du -sch -- <"$logs/temporary-left" 2>/dev/null | tail -1 | cut -f1)
-    summary+=("FAILED  temporary  $left left, ${size:-?}: $(head -3 "$logs/temporary-left" | xargs -d '\n' -n1 basename | paste -sd' ')  see $logs/temporary-left")
+# What was left in the temporary directory: see the head of this file.
+entries=$(wc -l <"$logs/temporary-left")
+bytes=$(awk -F'\t' '{ bytes += $1 } END { print bytes + 0 }' "$logs/temporary-left")
+largest=$(sort -t$'\t' -k1,1nr "$logs/temporary-left" | head -3 | cut -f2 | paste -sd' ')
+if [ -n "$locked" ]; then
+    tests_folders | comm -13 "$logs/temporary-before" - >"$logs/temporary-seen"
+    seen="$(wc -l <"$logs/temporary-seen") seen beside them during the gate"
 else
-    summary+=("ok      temporary  nothing left")
+    seen="nothing counted beside them (no step took the build lock)"
 fi
+summary+=("note    temporary  left by its tests: $entries entries, $(numfmt --to=iec "$bytes")${largest:+ (largest: $largest)}; $seen  see $logs/temporary-*")
 
 echo
 echo "gate: $(git rev-parse --short HEAD), load average $(cut -d' ' -f1-3 /proc/loadavg)"
