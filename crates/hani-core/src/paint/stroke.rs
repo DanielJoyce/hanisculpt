@@ -1807,8 +1807,8 @@ mod tests {
     /// old loop's order, each swept from its own mirror of the last stamp:
     /// to the bit under one mirror, three and six round Y, and the first
     /// half of the old loop under sixteen round Y with three mirrors. Laid
-    /// as the old loop laid it, each place twice, that last left other
-    /// paint (issue 287).
+    /// as the old loop laid it, each place twice, that last laid the same
+    /// voxels more heavily (issue 287).
     #[test]
     fn paint_is_laid_at_each_place_once() {
         use crate::brush::symmetry_frames::symmetry_tests::{old_stamps, roads_symmetries};
@@ -1860,17 +1860,18 @@ mod tests {
                 repeats,
                 "{name}: whether laying each place twice left other paint"
             );
+            assert_eq!(repeats, name.contains("sixteen"), "{name}: which symmetry repeated");
             if repeats {
+                // The same voxels, laid more heavily: 1,400,364 of alpha in
+                // all against 1,356,760, on 11,184 voxels, when this was
+                // written.
                 let alpha = |volume: &Volume| -> (u64, usize) {
                     let voxels = near(volume, Vec3::ZERO, HALF + 3.0);
                     let laid = voxels.iter().filter(|v| v.2[3] > 0).count();
                     (voxels.iter().map(|v| u64::from(v.2[3])).sum(), laid)
                 };
-                println!(
-                    "{name}: alpha and voxels laid once {:?}, twice {:?}",
-                    alpha(&now),
-                    alpha(&doubled)
-                );
+                let ((once, here), (twice, there)) = (alpha(&now), alpha(&doubled));
+                assert!(twice > once && here == there, "{name}: {once} on {here}, {twice} on {there}");
             }
         }
     }
