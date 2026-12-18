@@ -9,19 +9,9 @@
 //! one go, so there is no second list to remember.
 
 use crate::paths::Places;
-use std::path::PathBuf;
 
+use super::backend::File;
 use super::value::{Most, Value};
-
-/// A file the store keeps: which of the places it is in, by the door of
-/// [`Places`] that gives its path, and its name there. A name is one
-/// file's alone, whatever its place.
-#[derive(Clone, Copy)]
-pub struct File {
-    /// `Places::config_file`, `Places::data_file` or `Places::state_file`.
-    pub path: fn(&Places, &str) -> Option<PathBuf>,
-    pub name: &'static str,
-}
 
 /// The settings a person chooses, in the configuration directory: one
 /// file, a line a setting, each key headed by what it belongs to.

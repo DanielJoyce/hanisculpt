@@ -15,10 +15,23 @@
 //! [`Backend`] and one line of [`of`], the one place here that knows a
 //! platform.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
-use super::registry::File;
 use crate::paths::Places;
+
+/// A file the store keeps: which of the places it is in, by the door of
+/// [`Places`] that gives its path, and its name there. A name is one
+/// file's alone, whatever its place.
+#[derive(Clone, Copy)]
+pub struct File {
+    /// `Places::config_file`, `Places::data_file` or `Places::state_file`.
+    /// Memory keeps by name, so the browser's build asks no path of a file
+    /// until it has a backend that keeps (issue 453).
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
+    pub path: fn(&Places, &str) -> Option<PathBuf>,
+    pub name: &'static str,
+}
 
 /// What keeps the store's files.
 pub trait Backend {

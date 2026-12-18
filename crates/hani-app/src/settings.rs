@@ -71,10 +71,9 @@ mod tests;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-pub use backend::Backend;
+pub use backend::{Backend, File};
 pub use registry::{
-    DOCK_WIDTH, Described, FIELD_OF_VIEW, File, INTERFACE_SCALE, PERSPECTIVE, Setting,
-    WORKER_THREADS,
+    DOCK_WIDTH, Described, FIELD_OF_VIEW, INTERFACE_SCALE, PERSPECTIVE, Setting, WORKER_THREADS,
 };
 pub use value::Value;
 
