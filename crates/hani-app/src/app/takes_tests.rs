@@ -379,31 +379,31 @@ fn today(row: Row) -> &'static str {
         Row::Inflate => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
         Row::Pinch => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
         Row::Flatten => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
-        Row::Move => "LLL++ SLLL+ LLLss -LL - -- LL L+ ++ L G L-L+ ---",
+        Row::Move => "LLL++ SLLL+ LLLcc -GG - -- GL Gx +x G G L-L+ ---",
         Row::Loaded => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
         Row::Wash => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
         Row::Contrast => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
         Row::Drybrush => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
         Row::Sponge => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
-        Row::Fill => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - G L-L+ ---",
-        Row::Airbrush => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - G L-L+ ---",
-        Row::Decal => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - G L-L+ ---",
-        Row::Mask => "LLL++ MLLL+ LLLcc --L - -- LL L+ ++ L - L-L+ -LL",
-        Row::MaskBlur => "LLL++ MLLL+ LLLcc --L - -- LL L+ ++ L - L-L+ -LL",
-        Row::MaskSharpen => "LLL++ MLLL+ LLLcc --L - -- LL L+ ++ L - L-L+ -LL",
-        Row::MaskGrow => "LLL++ MLLL+ LLLcc --L - -- LL L+ ++ L - L-L+ -LL",
-        Row::MaskShrink => "LLL++ MLLL+ LLLcc --L - -- LL L+ ++ L - L-L+ -LL",
-        Row::Stamp => "LLL++ SLLL+ LLLsp -LL - -- LL L+ ++ L G L-L+ ---",
-        Row::Cut => "-LLxx S-LLx -LLss -LL - -- LL L+ ++ L - L-L+ ---",
-        Row::Part => "-L-xx S---x ---ss -L- - -- -- -+ ++ - - L-L+ ---",
-        Row::Measure => "-LLxx S-LLx -LLsp -LL L LL LL L+ ++ L - L-L+ ---",
-        Row::Look => "-L-xx S-L-x -L-ss -L- - -- -- -+ ++ - - L--+ ---",
-        Row::Gizmo => "-L-xx S---x ---ss -L- - -- -- -+ ++ - - L-L+ ---",
-        Row::SketchedStroke => "LLL++ SLLL+ LLLsp -LL L LL LL Lx xx L L L-L+ ---",
-        Row::SketchedMask => "GGGxx MGGGx GGGcc --L - -- LL L+ ++ L - L-L+ -LL",
-        Row::Insert => "LL-++ SGG-x GG-sp -L- - -- -- -+ ++ - G L--+ ---",
-        Row::Place => "-L-xx S---x ---sp -L- - -- -- -+ ++ - - L-L+ ---",
-        Row::PlaceCable => "-L-++ S---x ---sp -L- - -- -- -+ ++ - - L-L+ ---",
+        Row::Fill => "GGGxx OLLL+ GGGcc -GG - -- GG L+ xx - G G-Gx ---",
+        Row::Airbrush => "LLL++ OLLL+ GGGcc -GG - -- GL L+ +x - G G-Gx ---",
+        Row::Decal => "LLL++ OGGGx GGGcc -GG - -- GL L+ xx - G G-Gx ---",
+        Row::Mask => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
+        Row::MaskBlur => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
+        Row::MaskSharpen => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
+        Row::MaskGrow => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
+        Row::MaskShrink => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
+        Row::Stamp => "GGGxx SGGGx GGGsp -GG - -- GG Gx xx L G L-L+ ---",
+        Row::Cut => "GGGxx SGGGx GGGss -GG - -- GG Gx xx G - L-L+ ---",
+        Row::Part => "---xx S---x ---ss --- - -- -- -x xx - - L-L+ ---",
+        Row::Measure => "GGGxx SGGGx GGGsp -GG G GG GG Gx xx G - G-Gx ---",
+        Row::Look => "---xx S---x ---ss --- - -- -- -x xx - - ---x ---",
+        Row::Gizmo => "---xx S---x ---ss --- - -- -- -x xx - - L-L+ ---",
+        Row::SketchedStroke => "LLL++ SLLL+ LLLsp -LL L LL GL Gx xx L L L-L+ ---",
+        Row::SketchedMask => "GGGxx MGGGx GGGcc --L - -- GG Gx ++ G - L-L+ -LL",
+        Row::Insert => "LL-++ SGG-x GG-sp -G- - -- -- -x xx - G L--+ ---",
+        Row::Place => "---xx S---x ---sp --- - -- -- -x xx - - L-L+ ---",
+        Row::PlaceCable => "LL-++ S---x ---sp --- - -- -- -x xx - - L-L+ ---",
         Row::Compound => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
     }
 }
@@ -632,8 +632,7 @@ struct Drew {
 fn drew<T>(draw: impl FnOnce() -> T) -> Drew {
     let mut tips = Vec::new();
     let mut greyed = Vec::new();
-    let numbers =
-        numbers_drawn_by(|| greyed = greyed_tips_drawn_by(|| tips = tips_drawn_by(draw)));
+    let numbers = numbers_drawn_by(|| greyed = greyed_tips_drawn_by(|| tips = tips_drawn_by(draw)));
     Drew { numbers, tips, greyed }
 }
 
@@ -1081,7 +1080,7 @@ fn live_keys(screen: &mut Screen<'_>, labels: &[&str]) -> Vec<&'static str> {
 
 /// Tools that between them show each control the Screen test presses, live
 /// and greyed, on each surface it is shown on.
-const PRESSED: [Row; 9] = [
+const PRESSED: [Row; 10] = [
     Row::Draw,
     Row::Loaded,
     Row::Mask,
@@ -1091,6 +1090,7 @@ const PRESSED: [Row; 9] = [
     Row::Insert,
     Row::Move,
     Row::Fill,
+    Row::Measure,
 ];
 
 /// What a Screen can press: the radius and the weight by their sliders,

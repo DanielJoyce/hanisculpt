@@ -174,15 +174,19 @@ Rest the pointer on a button to see what it does.
   for the next tool that uses it:
   - Move: the pattern, *Lazy*, *Size from pressure* and *Stamp*.
   - The mask: *Lazy*, *Size from pressure* and *Stamp*.
-  - Fill: the size, the falloff, the pattern and the mirror planes.
-  - The airbrush: the falloff, the pattern and the mirror planes.
-  - A decal: the falloff, the pattern and the mirror planes, and the
-    opacity unless it lays the paint in hand.
+  - Fill: the size, the falloff, the pattern, *Size from pressure* and
+    the mirror planes.
+  - The airbrush: the falloff, the pattern, *Size from pressure* and the
+    mirror planes.
+  - A decal: the falloff, the pattern, *Size from pressure* and the
+    mirror planes, and the opacity unless it lays the paint in hand.
   - A stamp pressed once: it is its picture's own size, so the size,
-    strength, falloff, pattern and *Lazy*. Pressed along the stroke, the
-    strength, falloff and pattern.
-  - Cut, Part, Measure, Look and the gizmo, in Sculpt and Paint: the size,
-    strength and falloff, and the mirror planes but for Cut.
+    strength, falloff, pattern, *Lazy* and *Size from pressure*. Pressed
+    along the stroke, the strength, falloff, pattern and *Size from
+    pressure*.
+  - A stroke laid along a sketched line: *Lazy* and *Size from pressure*.
+  - Cut: all of the brush's controls but the mirror planes. Measure: all
+    of them.
   - *Feature size* and *Depth*, while the pattern is None.
 
   In Transform and Print the brush's controls are not shown at all.

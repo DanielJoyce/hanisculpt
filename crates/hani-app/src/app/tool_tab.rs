@@ -165,12 +165,16 @@ impl Hani {
     }
 
     /// What BRUSH was, in the panels it was split into: SIZE and FALLOFF
-    /// always, EFFECT and TIP for a brush whose make-up is in hand.
+    /// always, EFFECT and TIP for a brush whose make-up is in hand, greyed
+    /// where the tool in hand does not read it ([`Hani::takes`]).
     fn brush_panels(&self) -> Vec<Panel<'_>> {
         let mut panels = vec![self.size_section(), self.falloff_section()];
-        if let Some(actions) = self.made_of_in_hand() {
-            panels.push(self.section(PanelSection::Effect, move || self.amounts_panel(actions)));
-            panels.push(self.section(PanelSection::Tip, || self.tip_controls()));
+        let effect = self.takes().effect.on.dock.drawn();
+        if let (Some(actions), Some(greyed)) = (self.made_of_in_hand(), effect) {
+            panels.push(
+                self.section(PanelSection::Effect, move || self.amounts_panel(actions, greyed)),
+            );
+            panels.push(self.section(PanelSection::Tip, move || self.tip_controls(greyed)));
         }
         panels
     }
@@ -189,8 +193,7 @@ impl Hani {
             // Each drawn as `Hani::takes` says of the dock (issue 443).
             let takes = self.takes();
             let radius = takes.radius.number.on.dock;
-            let mut block =
-                column![].push(self.radius_number(false, radius)).spacing(theme::S3);
+            let mut block = column![].push(self.radius_number(false, radius)).spacing(theme::S3);
             // A painter's brush sizes, greyed with the radius. See
             // `app/airbrush.rs`.
             if self.desk.now == Workspace::Paint && self.brush.kind == BrushKind::Paint {

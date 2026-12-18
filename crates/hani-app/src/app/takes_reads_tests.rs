@@ -49,7 +49,11 @@ fn press_once(app: &mut Hani, aside: f32) {
     update(app, Message::Pointer(PointerEvent::Moved { position: at, size: SIZE }));
     update(
         app,
-        Message::Pointer(PointerEvent::Pressed { button: PointerButton::Left, position: at, size: SIZE }),
+        Message::Pointer(PointerEvent::Pressed {
+            button: PointerButton::Left,
+            position: at,
+            size: SIZE,
+        }),
     );
     update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
 }
@@ -64,7 +68,8 @@ fn paint_bits(app: &Hani) -> Vec<(glam::IVec3, hani_core::paint::field::Rgba)> {
     for coord in coords {
         let origin = coord.origin();
         for index in 0..dim * dim * dim {
-            let cell = origin + glam::IVec3::new(index % dim, (index / dim) % dim, index / (dim * dim));
+            let cell =
+                origin + glam::IVec3::new(index % dim, (index / dim) % dim, index / (dim * dim));
             let rgba = volume.paint().at(cell);
             if rgba != hani_core::paint::field::BARE {
                 paint.push((cell, rgba));
@@ -164,7 +169,11 @@ fn a_fill_reads_no_radius() {
     let small = laid(PaintTouch::Fill, 2.0);
     assert!(!small.is_empty(), "the Fill laid nothing");
     assert_eq!(small, laid(PaintTouch::Fill, 6.0), "a Fill read the radius");
-    assert_ne!(laid(PaintTouch::Loaded, 2.0), laid(PaintTouch::Loaded, 6.0), "the fixture is blind");
+    assert_ne!(
+        laid(PaintTouch::Loaded, 2.0),
+        laid(PaintTouch::Loaded, 6.0),
+        "the fixture is blind"
+    );
 }
 
 /// A stamp set down once (Along 0), at two strengths: the radius and the

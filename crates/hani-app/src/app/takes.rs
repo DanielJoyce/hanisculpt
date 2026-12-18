@@ -267,7 +267,9 @@ pub(super) enum ToolInHand {
     Airbrush,
     /// A decal; `as_stamp` when it lays the paint in hand through the
     /// picture, and not the picture's own colours.
-    Decal { as_stamp: bool },
+    Decal {
+        as_stamp: bool,
+    },
     /// The stamp, set down once (Along 0).
     Stamp,
     /// The stamp set down along the stroke.
@@ -394,9 +396,13 @@ impl ToolInHand {
             }
             // A part is as big as its drag; its size stays live by the
             // maintainer's word on issue 333 ("the part shares it").
-            ToolInHand::Shape | ToolInHand::Cable => Reads { radius: true, symmetry: true, ..nothing },
+            ToolInHand::Shape | ToolInHand::Cable => {
+                Reads { radius: true, symmetry: true, ..nothing }
+            }
             ToolInHand::Cut => Reads { symmetry: true, ..nothing },
-            ToolInHand::Measure | ToolInHand::Gizmo | ToolInHand::Part | ToolInHand::Look => nothing,
+            ToolInHand::Measure | ToolInHand::Gizmo | ToolInHand::Part | ToolInHand::Look => {
+                nothing
+            }
         }
     }
 }
@@ -452,7 +458,11 @@ impl Hani {
             return if what.is_cable() { ToolInHand::Cable } else { ToolInHand::Shape };
         }
         if self.stamping() {
-            return if self.studio.stamp_along > 0.0 { ToolInHand::StampRow } else { ToolInHand::Stamp };
+            return if self.studio.stamp_along > 0.0 {
+                ToolInHand::StampRow
+            } else {
+                ToolInHand::Stamp
+            };
         }
         match self.brush.kind {
             BrushKind::Move => ToolInHand::Move,
@@ -489,7 +499,8 @@ impl Hani {
         // A control of the brush: there in a workspace that has one, and
         // greyed where the tool in hand does not read it (issue 333).
         let brush = |read: bool| only(brushes, State::unless(!read));
-        let everywhere = |state: State| Surfaces { bar: state, card: state, dock: only(docked, state) };
+        let everywhere =
+            |state: State| Surfaces { bar: state, card: state, dock: only(docked, state) };
 
         // A cable on Transform's Place is as thick as the radius
         // (`Hani::cable_point`), and the bar and the card show it there.
@@ -522,10 +533,7 @@ impl Hani {
             shown,
             number: Number {
                 on: weight_on,
-                keys: keyed(
-                    weight_on,
-                    if painting { OPACITY_KEY } else { STRENGTH_KEY },
-                ),
+                keys: keyed(weight_on, if painting { OPACITY_KEY } else { STRENGTH_KEY }),
                 range: Range::Carried(if painting {
                     super::painting::OPACITY_RANGE
                 } else {
@@ -582,14 +590,8 @@ impl Hani {
         };
         let pattern = Pattern {
             choice: Choice { on: choice_on, kept: Kept::Not },
-            feature: pattern_number(
-                FEATURE_KEY,
-                self.pattern_feature_range(),
-            ),
-            depth: pattern_number(
-                DEPTH_KEY,
-                DEPTH_RANGE,
-            ),
+            feature: pattern_number(FEATURE_KEY, self.pattern_feature_range()),
+            depth: pattern_number(DEPTH_KEY, DEPTH_RANGE),
         };
 
         // EFFECT, TIP and the dabs: the dock's, for a brush made of
@@ -605,7 +607,9 @@ impl Hani {
             kept: Kept::Preset,
         };
         let builds_up = Choice { on: effect_on, kept: Kept::Preset };
-        let pressure_on = dock_only(only(docked, brush(reads.size_from_pressure)));
+        // A stroke laid along a sketch takes no pen (`lay_stroke_along`).
+        let laid = !self.stroke_sketches();
+        let pressure_on = dock_only(only(docked, brush(reads.size_from_pressure && laid)));
         let size_from_pressure = Number {
             on: pressure_on,
             keys: keyed(pressure_on, "studio.size_from_pressure"),
@@ -617,9 +621,8 @@ impl Hani {
         // A stroke laid along a sketch puts the pen and the lead off
         // (`lay_stroke_along`), and a tool that does not read them never
         // takes them.
-        let laid = !self.stroke_sketches();
         let heeded = |read: bool| if laid && read { Heeds::Heeded } else { Heeds::Refused };
-        let lazy_on = dock_only(only(docked, brush(reads.lazy)));
+        let lazy_on = dock_only(only(docked, brush(reads.lazy && laid)));
         let lazy = Lazy {
             number: Number {
                 on: lazy_on,
@@ -631,8 +634,10 @@ impl Hani {
         };
         // Offered where the brushes shape the model. Its state is kept
         // under a tool that does not read it, and shown greyed.
-        let stamp =
-            Choice { on: dock_only(only(docked && self.offers_stamp(), brush(reads.stamp))), kept: Kept::Preset };
+        let stamp = Choice {
+            on: dock_only(only(docked && self.offers_stamp(), brush(reads.stamp))),
+            kept: Kept::Preset,
+        };
         let strip = self.stroke_strip_shown();
         let stroke_shape = Choice {
             on: Surfaces {

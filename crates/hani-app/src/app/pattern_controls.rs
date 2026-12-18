@@ -98,10 +98,7 @@ impl Hani {
                         .on_press(Message::PatternChanged(kind)),
                 )
             });
-        column![kinds]
-            .push(self.pattern_numbers(pattern.feature.on.dock))
-            .spacing(theme::S2)
-            .into()
+        column![kinds].push(self.pattern_numbers(pattern.feature.on.dock)).spacing(theme::S2).into()
     }
 
     /// The Space card's pattern: a row of the patterns, each taking its
@@ -114,15 +111,16 @@ impl Hani {
     pub(super) fn pattern_card(&self) -> Option<Element<'_, Message>> {
         let pattern = &self.takes().pattern;
         let greyed = pattern.choice.on.card.drawn()?;
-        let kinds = PatternKind::ALL.into_iter().fold(row![].spacing(theme::S1), |assembled, kind| {
-            assembled.push(
-                crate::ui::icon_button(IconName::for_pattern(kind), super::tips::pattern(kind))
-                    .across()
-                    .lit(kind == self.brush.pattern.kind)
-                    .greyed(greyed)
-                    .on_press(Message::PatternChanged(kind)),
-            )
-        });
+        let kinds =
+            PatternKind::ALL.into_iter().fold(row![].spacing(theme::S1), |assembled, kind| {
+                assembled.push(
+                    crate::ui::icon_button(IconName::for_pattern(kind), super::tips::pattern(kind))
+                        .across()
+                        .lit(kind == self.brush.pattern.kind)
+                        .greyed(greyed)
+                        .on_press(Message::PatternChanged(kind)),
+                )
+            });
         Some(
             column![crate::ui::sub_label("Pattern"), kinds]
                 .push(self.pattern_numbers(pattern.feature.on.card))

@@ -1364,8 +1364,12 @@ label tip says why; a greyed choice keeps its own tip. A value greyed is
 kept, and is live again with the next tool that reads it. The pattern's
 *Feature size* and *Depth* are greyed while the pattern is None, each
 drawn under one draft key on the card and in the dock
-(`app/pattern_controls.rs`). A key that would change a greyed number (S,
-U, the brackets, the mirror keys) is refused, by the rule of issue 442.
+(`app/pattern_controls.rs`). EFFECT, TIP and how a stroke builds are
+greyed for a tool that lays no stroke of the brush in hand (Measure
+over it in Sculpt), and *Lazy* and *Size from pressure* while a stroke
+is laid along a sketched line, which takes no pen. A key that would
+change a greyed number (S, U, the brackets, the mirror keys) is
+refused, by the rule of issue 442.
 
 Not done: the gizmo's snap has no control of its own (issue 350).
 Where a tool ought to read a parameter and does not, it is greyed and
@@ -1374,11 +1378,15 @@ its own colours takes no opacity (issue 448); Move and the mask take
 the falloff's curve and not the profile (issue 440).
 `BrushStrengthChanged` and `FalloffChanged` are still taken with a part
 in hand: no control sends them, and the tests of pull request 331 that
-send them say so. No test presses a greyed control: there is no
-renderer for an `Element` in the tests (issue 345). The tests of
-`app/takes_tests.rs` record what each surface draws (each number's key
-and whether it is greyed, each tip, and the tips of greyed controls) for
-every tool in every workspace, and hold it to `Hani::takes`.
+send them say so. The tests of `app/takes_tests.rs` record what each
+surface draws (each number's key and whether it is greyed, each tip, and
+the tips of greyed controls) for every tool in every workspace, hold it
+to `Hani::takes`, and press the radius, the weight and each choice found
+by a tip on a renderer in the test. Those of `app/takes_reads_tests.rs`
+show a greyed control unread to the bit: Move with a pattern, the
+airbrush with a mirror, Fill with a radius, a stamp pressed once with a
+strength and a radius, Move with *Stamp* on; and a preset chosen under
+Measure is kept greyed and live again after.
 
 Tests: `each_of_add_s_controls_has_one_home` takes up each sort of part
 (a shape, a cable, a hung cable, a map, a map changed, a copy of a body,

@@ -1900,11 +1900,10 @@ impl Hani {
         let takes = self.takes();
         // The same controls as the context bar over the viewport, built by
         // the same functions, so the two cannot drift: see `app/context.rs`.
-        let mut body = column![
-            text(self.live_tool_label()).size(theme::LABEL_SIZE).color(theme::TEXT_MUTE),
-        ]
-        .push(self.radius_number(false, takes.radius.number.on.card))
-        .spacing(theme::S3);
+        let mut body =
+            column![text(self.live_tool_label()).size(theme::LABEL_SIZE).color(theme::TEXT_MUTE),]
+                .push(self.radius_number(false, takes.radius.number.on.card))
+                .spacing(theme::S3);
         // The same substitution the panel makes: while painting the thing to
         // offer beside the size is what is laid, which carries its own
         // opacity. A menu that listed a strength under PAINT contradicted

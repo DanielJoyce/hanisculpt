@@ -67,7 +67,6 @@ use super::brush_in_hand::Held;
 use super::folds::Block;
 use super::picture_in_hand::Bench;
 use super::presets::{Place, Preset, Presets, StampOf};
-use super::takes::State;
 use crate::message::{LoadedStamp, Message, ModelsMessage, StudioMessage};
 use crate::theme;
 
@@ -1157,7 +1156,10 @@ impl Hani {
     ///
     /// Each signed amount is named by what its plus side does, and the
     /// field shows the sign: a push of +0.30 pushes out, of -0.30 in.
-    pub(super) fn amounts_panel(&self, actions: Actions) -> Element<'_, Message> {
+    /// Greyed, label and value alone, where the tool in hand reads no
+    /// make-up (`Hani::takes`).
+    pub(super) fn amounts_panel(&self, actions: Actions, greyed: bool) -> Element<'_, Message> {
+        let says = self.greyed_says();
         let amount = |key: &'static str,
                       label: &'static str,
                       range: std::ops::RangeInclusive<f32>,
@@ -1175,6 +1177,7 @@ impl Hani {
             } else {
                 format!("{value:.2}")
             })
+            .greyed_saying(greyed, says)
         };
         // A stamp moves the surface a voxel at most, so the push and the
         // inflation share one: the one being moved takes what it is given
@@ -1229,12 +1232,13 @@ impl Hani {
                         format!("{:+.2}", actions.plane)
                     }),
                 )
-                .push(crate::ui::segmented_tips(
+                .push(crate::ui::segmented_unless(
                     Side::ALL.map(|side| (side, side.label(), super::tips::side(side))),
                     actions.side,
                     move |side| {
                         Message::Studio(StudioMessage::ActionsChosen(Actions { side, ..actions }))
                     },
+                    greyed,
                 ));
         }
         amounts.into()
@@ -1659,19 +1663,18 @@ impl Hani {
 
     /// TIP: a picture across the tip, the one in hand, which is the one the
     /// stamp presses; and while it is across, which picture.
-    pub(super) fn tip_controls(&self) -> Element<'_, Message> {
+    pub(super) fn tip_controls(&self, greyed: bool) -> Element<'_, Message> {
         let changed = |message: StudioMessage| Message::Studio(message);
         let tipped = self.studio.tip_on;
-        let mut settings = column![crate::ui::tip(
-            crate::ui::toggle(
-                "Picture across the tip",
-                tipped,
-                changed(StudioMessage::TipToggled(!tipped)),
-            ),
+        let mut settings = column![crate::ui::toggle_unless(
+            "Picture across the tip",
+            tipped,
+            changed(StudioMessage::TipToggled(!tipped)),
+            greyed,
             "Where the picture is bright the brush works, its top along the stroke",
         )]
         .spacing(theme::S2);
-        if tipped {
+        if tipped && !greyed {
             settings = settings.push(self.picture_picker());
         }
         settings.into()
@@ -1680,16 +1683,17 @@ impl Hani {
     /// Whether a stroke builds on itself, and whether it is a line or the
     /// brush set down every so often: STROKE's, for a brush whose make-up
     /// is in hand (`made_of_in_hand`).
-    fn building_controls(&self) -> Element<'_, Message> {
+    fn building_controls(&self, greyed: bool) -> Element<'_, Message> {
         let changed = |message: StudioMessage| Message::Studio(message);
         column![
-            crate::ui::segmented_tips(
+            crate::ui::segmented_unless(
                 [
                     (true, "Builds up", "Each pass over a place adds to the last"),
                     (false, "One layer", "A stroke lays one layer, however often it passes"),
                 ],
                 self.studio.build_up,
                 move |on| changed(StudioMessage::BuildUpToggled(on)),
+                greyed,
             ),
             crate::ui::number(
                 &self.drafts,
@@ -1704,7 +1708,8 @@ impl Hani {
                 format!("{:.1} wide", self.studio.dabs)
             } else {
                 "a line".to_string()
-            }),
+            })
+            .greyed_saying(greyed, self.greyed_says()),
         ]
         .spacing(theme::S2)
         .into()
@@ -1811,8 +1816,8 @@ impl Hani {
         }
         // How a stroke builds, which was BRUSH's until issue 270, piece 3a:
         // for the brushes it was drawn for there.
-        if takes.builds_up.on.dock != State::Absent {
-            panel = panel.push(self.building_controls());
+        if let Some(greyed) = takes.builds_up.on.dock.drawn() {
+            panel = panel.push(self.building_controls(greyed));
         }
         if let Some(greyed) = takes.lazy.number.on.dock.drawn() {
             panel = panel.push(

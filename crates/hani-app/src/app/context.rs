@@ -17,7 +17,7 @@ use hani_core::{BrushKind, FalloffCurve, MirrorAxis};
 use iced::widget::{container, row, text};
 use iced::{Alignment, Element, Length};
 
-use super::takes::{Edge, Heeds, ToolInHand, State};
+use super::takes::{Edge, Heeds, State, ToolInHand};
 use super::{Hani, Tool};
 use crate::message::{Message, Rail, StudioMessage};
 use crate::theme;

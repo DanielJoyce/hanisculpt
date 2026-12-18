@@ -692,7 +692,11 @@ fn with_a_shape_the_brush_s_numbers_are_greyed_and_no_ring_is_drawn() {
         app.on_pointer(PointerEvent::Moved { position: middle, size: SIZE });
         assert_eq!(app.hover.is_some(), live, "the ring under the pointer with {shape:?}");
         let weight = app.takes().weight.number.on.bar;
-        assert_eq!(weight == super::takes::State::Live, live, "strength and falloff with {shape:?}");
+        assert_eq!(
+            weight == super::takes::State::Live,
+            live,
+            "strength and falloff with {shape:?}"
+        );
         let tips = tips_of(|| app.radius_number(false, app.takes().radius.number.on.bar));
         let says_no_brush = tips.iter().any(|tip| tip.contains("no radius"));
         assert_eq!(says_no_brush, !live, "the radius's tip with {shape:?}: {tips:?}");
