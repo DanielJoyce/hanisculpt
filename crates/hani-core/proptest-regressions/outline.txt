@@ -4,4 +4,5 @@
 #
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
-cc 89c969a59183d0e8059899ad482b1bc7c7054f634eda0cef34c732102b16d993
+cc 89c969a59183d0e8059899ad482b1bc7c7054f634eda0cef34c732102b16d993 # issue 481: a closed span that hooks at its start, 0.27 px off its flattening
+cc c88d26bbdaea766a6cb542618e64886b0383b383e08f93d869d46142db56281f # shrinks to q = [Vec2(0.0, -217.09093), Vec2(275.3128, 0.0), Vec2(0.0, 0.0), Vec2(55.811913, -149.29034)]
