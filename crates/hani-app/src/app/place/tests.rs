@@ -152,10 +152,12 @@ fn soft_join_and_held_off_are_place_s_alone() {
                 assert_eq!(app.rail_lit(), Rail::Place, "{what}");
             }
             // The bar is the name and the mirror planes with Place in hand,
+            // and a cable's thickness besides (issue 443: Place heeds it);
             // and the size, the greyed strength and falloff, the mirror
             // planes and the greyed Stroke strip in Sculpt.
             let bar = app.context_bar_items().len();
-            let want = if now == Workspace::Transform { 2 } else { 6 };
+            let cable = app.inserts.what.is_some_and(|what| what.is_cable());
+            let want = if now == Workspace::Transform { 2 + usize::from(cable) } else { 6 };
             assert_eq!(bar, want, "the bar with {what} in {now:?}");
         }
     }
@@ -344,8 +346,11 @@ fn the_space_card_as_drawn_weighs_only_outside_transform() {
     }
     use super::super::pressing::Screen;
     for (what, app, _, _) in every_rail_of_transform() {
+        let label = app.live_tool_label();
         let mut card = Screen::of(app.tool_menu(MIDDLE));
-        assert!(card.shows("Radius"), "no card drawn under {what}");
+        assert!(card.shows(&label), "no card drawn under {what}");
+        // No size either, as on the bar (issue 443): none of these is a cable.
+        assert!(!card.shows("Radius"), "Radius on the Space card under {what}");
         assert!(!card.shows("Strength"), "Strength on the Space card under {what}");
         assert!(!card.shows("Falloff"), "Falloff on the Space card under {what}");
     }
@@ -401,8 +406,10 @@ fn the_falloff_pressed_over_a_part_sends_nothing() {
         assert!(said.is_empty(), "the bar's {} sent {said:?} over a part", shape.label());
         drop(bar);
         let mut card = Screen::of(app.tool_menu(MIDDLE));
-        let live = card.press_tip("Noise");
-        assert!(matches!(live[..], [Message::PatternChanged(_)]), "the card's Noise: {live:?}");
+        // The size, live over a part; the pattern is greyed there now, as a
+        // part takes none (issue 443).
+        let live = card.press_tip(super::super::context::SIZE_DRAG_TIP);
+        assert!(!live.is_empty(), "the card's Radius sent nothing");
         let said = card.press(shape.label());
         assert!(said.is_empty(), "the card's {} sent {said:?} over a part", shape.label());
     }

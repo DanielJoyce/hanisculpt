@@ -176,15 +176,17 @@ fn a_fill_reads_no_radius() {
     );
 }
 
-/// A stamp set down once (Along 0), at two strengths: the radius and the
-/// strength are greyed on every surface, S and the brackets are refused,
-/// and the stamp is the same, to the bit. Draw pressed once at the two
-/// strengths is not.
+/// A stamp set down once (Along 0), at two strengths and two radii: the
+/// radius and the strength are greyed on every surface, S, U and the
+/// brackets are refused, and the stamp, sized by its drag, is the same to
+/// the bit. Draw dragged the same way at the two strengths, and at the two
+/// radii, is not.
 #[test]
 fn a_single_stamp_reads_no_strength_and_no_radius() {
-    let pressed = |stamp: bool, strength: f32| {
+    let dragged = |stamp: bool, strength: f32, radius: f32| {
         let mut app = sculpting(BrushKind::Draw);
         update(&mut app, Message::BrushStrengthChanged(strength));
+        update(&mut app, Message::BrushRadiusChanged(radius));
         if stamp {
             update(&mut app, Message::Studio(StudioMessage::StampToggled(true)));
             update(&mut app, Message::Studio(StudioMessage::StampAlongChanged(0.0)));
@@ -201,25 +203,27 @@ fn a_single_stamp_reads_no_strength_and_no_radius() {
             super::super::test_support::drag_holding(&mut app, "u");
             assert_eq!(app.brush.strength, strength, "U weighed a stamp set down once");
         }
-        press_once(&mut app, 0.0);
+        stroke(&mut app, 0.0);
         app
     };
-    let light = pressed(true, 0.2);
+    let light = dragged(true, 0.2, 2.0);
     assert!(!same_field(&light, &app()), "the stamp laid nothing");
-    assert!(same_field(&light, &pressed(true, 0.9)), "the stamp read the strength");
-    assert!(!same_field(&pressed(false, 0.2), &pressed(false, 0.9)), "the fixture is blind");
+    assert!(same_field(&light, &dragged(true, 0.9, 2.0)), "the stamp read the strength");
+    assert!(same_field(&light, &dragged(true, 0.2, 4.0)), "the stamp read the radius");
+    assert!(!same_field(&dragged(false, 0.2, 2.0), &dragged(false, 0.9, 2.0)), "blind to strength");
+    assert!(!same_field(&dragged(false, 0.2, 2.0), &dragged(false, 0.2, 4.0)), "blind to radius");
 }
 
-/// Stamp turned on under Draw, and Move taken up: Stamp is greyed in the
-/// dock and still on, and Move's stroke is Move's, to the bit the same as
-/// with Stamp off (the lead's second decision: a stroke must not become a
-/// stamp). Draw's stroke with Stamp on is not Draw's without.
+/// Move with Stamp set: Stamp is greyed in the dock and still on, and
+/// Move's stroke is Move's, to the bit the same as with Stamp off (the
+/// lead's second decision: a stroke must not become a stamp). Choosing a
+/// brush puts Stamp away, so the fixture sets it after, as a message from
+/// elsewhere would. Draw's stroke with Stamp on is not Draw's without.
 #[test]
 fn move_with_stamp_set_strokes_and_does_not_stamp() {
     let stroked = |kind: BrushKind, stamp: bool| {
-        let mut app = sculpting(BrushKind::Draw);
+        let mut app = sculpting(kind);
         update(&mut app, Message::Studio(StudioMessage::StampToggled(stamp)));
-        update(&mut app, Message::BrushKindChanged(kind));
         assert_eq!(app.studio.stamp_on, stamp, "Stamp's state was not kept");
         if kind == BrushKind::Move {
             assert_eq!(app.takes().stamp.on.dock, State::Greyed, "Stamp under Move");

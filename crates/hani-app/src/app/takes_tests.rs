@@ -794,8 +794,8 @@ fn sought(takes: &Takes) -> Vec<Sought> {
 }
 
 /// What a number the description leaves out is drawn under: a choice it
-/// describes whole, and so is drawn only where that choice is live, or a
-/// tool's own.
+/// describes whole, and so is drawn only where that choice is drawn, and
+/// greyed where it is greyed (issue 443), or a tool's own.
 #[derive(Debug, Clone, Copy)]
 enum Under {
     Stamp,
@@ -805,22 +805,22 @@ enum Under {
 }
 
 impl Under {
-    /// Whether a number under this may be drawn on `surface` of `takes`.
-    fn drawn_on(self, takes: &Takes, surface: usize) -> bool {
-        let live = |on: Surfaces| each(on)[surface] == State::Live;
+    /// How what a number under this is under is drawn on `surface` of
+    /// `takes`: a tool's own is live wherever it is drawn.
+    fn on(self, takes: &Takes, surface: usize) -> State {
         match self {
-            Under::Stamp => live(takes.stamp.on),
-            Under::Effect => live(takes.effect.on),
-            Under::Mask => live(takes.mask.on),
-            Under::Own => true,
+            Under::Stamp => each(takes.stamp.on)[surface],
+            Under::Effect => each(takes.effect.on)[surface],
+            Under::Mask => each(takes.mask.on)[surface],
+            Under::Own => State::Live,
         }
     }
 }
 
 /// The numbers a surface draws that the description leaves out, each with
 /// what it is under and why. A number drawn under a key that is neither the
-/// description's nor here, or drawn where what it is under is not live,
-/// fails [`each_surface_draws_the_numbers_the_description_says`]; and a key
+/// description's nor here, or drawn where what it is under is not, or
+/// drawn live where that is greyed, fails [`each_surface_draws_the_numbers_the_description_says`]; and a key
 /// here that the description gives fails it too.
 const LEFT_OUT: &[(&str, Under, &str)] = &[
     ("studio.stamp_height", Under::Stamp, "under Stamp, which is described whole"),
@@ -859,8 +859,8 @@ const LEFT_OUT: &[(&str, Under, &str)] = &[
 /// Every number the bar, the Space card and the dock draw, for every tool,
 /// with no pattern and with one, is one the description says is drawn
 /// there, under the key it gives and greyed as it says, or is one it
-/// leaves out ([`LEFT_OUT`]) where what it is under is live; and every
-/// number it says is drawn there is. The keys of the choices ([`sought`])
+/// leaves out ([`LEFT_OUT`]) where what it is under is drawn, and greyed
+/// where that is; and every number it says is drawn there is. The keys of the choices ([`sought`])
 /// are the choices'. No key is both the description's and left out.
 #[test]
 fn each_surface_draws_the_numbers_the_description_says() {
@@ -909,9 +909,14 @@ fn each_surface_draws_the_numbers_the_description_says() {
                     each(choice.on)[surface] != State::Absent
                         && choice.find[surface].contains(&Finder::Key(number.key))
                 });
-                let left_out = LEFT_OUT
+                let under = LEFT_OUT
                     .iter()
-                    .any(|(key, under, _)| *key == number.key && under.drawn_on(&takes, surface));
+                    .find(|(key, _, _)| *key == number.key)
+                    .map(|(_, under, _)| under.on(&takes, surface));
+                let left_out = under.is_some_and(|under| under != State::Absent);
+                if under == Some(State::Greyed) && !number.greyed {
+                    wrong.push(format!("{at}: {} is drawn live under what is greyed", number.key));
+                }
                 if !said.contains(&number.key) && !a_choices && !left_out {
                     unknown.push((number.key, at.clone()));
                 }

@@ -1430,7 +1430,7 @@ mod tests {
     /// Read from the source (`application_code`): in each file but this one,
     /// outside its tests, every call of `button`, `button_secondary`,
     /// `toggle` or `Button::new` is the first argument of a `tip(` (or a
-    /// `tooltip(`). The folding headings made here, [`section`] and
+    /// `tooltip(`, or a [`tip_greyed`]`(`). The folding headings made here, [`section`] and
     /// [`disclosure`], are left out: their caret says what they do. An import
     /// under another name cannot be caught.
     #[test]
@@ -1438,7 +1438,10 @@ mod tests {
         let mut untipped = Vec::new();
         for (path, code) in application_code().iter().filter(|(path, _)| !path.ends_with("ui.rs")) {
             for (called, leading, inside) in buttons_in(code) {
-                if !(leading.ends_with("tip(") || leading.ends_with("tooltip(")) {
+                if !(leading.ends_with("tip(")
+                    || leading.ends_with("tooltip(")
+                    || leading.ends_with("tip_greyed("))
+                {
                     let shown: String = inside.chars().take(60).collect();
                     untipped.push(format!("{}: {called}({shown}", path.display()));
                 }

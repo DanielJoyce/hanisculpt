@@ -171,7 +171,10 @@ impl Hani {
     /// with Move or the mask in hand (issue 443): Stamp is greyed for them,
     /// and kept, and a stroke stays the stroke the rail lights.
     pub(super) fn stamping(&self) -> bool {
-        self.studio.stamp_on && self.offers_stamp() && self.field_brush()
+        self.studio.stamp_on
+            && self.offers_stamp()
+            && self.tool == super::Tool::Sculpt
+            && self.brush.kind != hani_core::BrushKind::Move
     }
 
     /// The part of a studio message that is a bench's own, taken here

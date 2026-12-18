@@ -758,4 +758,4 @@ mod takes_tests;
 
 #[cfg(test)]
 #[path = "takes_reads_tests.rs"]
-mod reads_tests;
+mod takes_reads_tests;

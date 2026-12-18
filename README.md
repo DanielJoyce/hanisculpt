@@ -760,7 +760,8 @@ true of it too, and what it adds is this.
   lines, and *Size from pressure*. A stamp dragged out past the largest
   it can be pressed at stays at its largest, and so does each stamp of
   a row laid with a brush larger than that. *Stamp* is Sculpt's: the
-  paint brush never presses one. The picture in hand, for the stamp or
+  paint brush never presses one, and nor do Move and the mask, under
+  which it is greyed. The picture in hand, for the stamp or
   across a brush's tip, is Sculpt's own, and Paint has its own.
 - **Each workspace keeps its brush.** Back from Paint, Sculpt has the
   brush you left it with, whole and as you changed it, under the tool you
