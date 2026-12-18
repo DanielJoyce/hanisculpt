@@ -3365,7 +3365,17 @@ as the old loop walked it (128 twins) and as it is walked now (64 places):
 test --release -p hani-core --lib what_the_doubled_twins_cost -- --ignored
 --nocapture`), the best of five strokes of a ball, in milliseconds a stamp.
 
-TIMING
+One run, load 9.6 at its start and 4.6 at its end.
+
+| Brush | The old loop | Now | |
+|---|---|---|---|
+| Draw, 3 voxels | 1.680 | 0.885 | 47% less |
+| Draw, 6 voxels | 5.291 | 2.701 | 49% less |
+| Smooth, 3 voxels | 1.213 | 0.662 | 45% less |
+| Smooth, 6 voxels | 3.627 | 1.861 | 49% less |
+
+Half, as the halved count says it should be (arithmetic: 64 of 128). No
+other symmetry walks fewer twins than before.
 
 `benches/budget.rs`, before (57deaee) and after (this branch), three runs
 a side, interleaved, on the i7-10850H shared with other agents' builds:
