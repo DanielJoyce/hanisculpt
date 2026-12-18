@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc ed97c691598f3cbdc1d985ec4ef9ebe66b6e84a89c4f50abf5032a702f1ca5ef # shrinks to width = 0.0
 cc 2a0d8e3c0fcb5ca0246ad2e5081bbede6ce3292f1733cd1dc505dee47c2d5e45 # shrinks to text = "0"
+cc 5d66219141a15c6e0aba9767adb42ee38f36b7825f1ef8af5f53660c1b03aca5 # shrinks to lines = ["interface.scale=0\n"], ended = false, width = 0.0
