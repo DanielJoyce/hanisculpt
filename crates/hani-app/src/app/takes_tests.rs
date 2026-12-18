@@ -1639,11 +1639,11 @@ fn greyed_under<'a>(drew: &'a Drew, tip: &str) -> Option<&'a Greyed> {
 
 /// What belongs to Stamp, greyed and on, is drawn greyed in the dock and
 /// says Stamp's reason: the picture, Height, Along the stroke and One
-/// every. With Stamp off none of it is drawn. Under Move, the mask and a
-/// part in hand, none of which stamps (issue 443).
+/// every. With Stamp off none of it is drawn. Under Move, the mask and
+/// Measure, none of which stamps (issue 443).
 #[test]
 fn what_is_under_a_greyed_stamp_that_is_on_is_drawn_greyed() {
-    for row in [Row::Move, Row::Mask, Row::Insert] {
+    for row in [Row::Move, Row::Mask, Row::Measure] {
         for on in [true, false] {
             // As an earlier brush would have left it.
             let mut app = set_up(row);
@@ -1675,11 +1675,11 @@ fn what_is_under_a_greyed_stamp_that_is_on_is_drawn_greyed() {
 
 /// TIP's picker, with a picture across the tip, is drawn greyed with the
 /// toggle and says its reason where the tool in hand lays no brush's
-/// make-up (a part in hand, Measure), and live under Draw. With TIP off
+/// make-up (Measure over Sculpt), and live under Draw. With TIP off
 /// it is not drawn (issue 443).
 #[test]
 fn the_picker_under_a_greyed_tip_that_is_on_is_drawn_greyed() {
-    for (row, greyed) in [(Row::Insert, true), (Row::Measure, true), (Row::Draw, false)] {
+    for (row, greyed) in [(Row::Measure, true), (Row::Draw, false)] {
         for on in [true, false] {
             let mut app = set_up(row);
             app.studio.tip_on = on;

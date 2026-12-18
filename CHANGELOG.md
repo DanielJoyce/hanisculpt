@@ -51,7 +51,7 @@ the falloff and the pattern for a stamp set down once; the pattern for a
 sketched mask. A greyed control takes no press, and its key or drag
 does nothing. Each says why when the pointer rests on it. What is under
 *Stamp* or *TIP* left on is greyed with it where it is greyed: Stamp's
-*Height* and *One every* are no longer shown live under a part in hand. Move and the mask never press a stamp, whatever
+*Height* and *One every* are no longer shown live under Measure. Move and the mask never press a stamp, whatever
 *Stamp* was left at. With no pattern chosen, *Feature size* and *Depth*
 are greyed.
 
