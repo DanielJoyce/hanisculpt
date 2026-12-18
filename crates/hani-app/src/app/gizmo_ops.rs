@@ -1397,13 +1397,15 @@ mod gizmo_tests {
 
     /// S held in Sculpt, where it is heeded, and then the gizmo taken up:
     /// the drag is refused part way, and a press on a grip is the gizmo's,
-    /// as it is with S pressed over the gizmo. In the first round of issue
-    /// 442 the press was the refused drag's, and the grip was not taken.
+    /// as it is with S pressed over the gizmo, and the moves after it are the
+    /// gizmo's too. In the first round of issue 442 the press was the refused
+    /// drag's, and the grip was not taken; a move path that still returned
+    /// for any held key would take the press and move nothing.
     #[test]
     fn s_held_into_the_gizmo_leaves_the_grip_to_the_gizmo() {
         let mut app = app();
         arm(&mut app);
-        let (grip, _) = x_shaft_grip(&app);
+        let (grip, along) = x_shaft_grip(&app);
         update(&mut app, Message::ToolChanged(Tool::Sculpt));
         moved(&mut app, grip);
         update(&mut app, Message::SizingStarted(SizingTarget::Radius));
@@ -1421,6 +1423,14 @@ mod gizmo_tests {
             matches!(app.drag.map(|drag| drag.kind), Some(DragKind::Transforming(_))),
             "the press was not the gizmo's: {:?}",
             app.drag.map(|drag| drag.kind)
+        );
+        let before = app.gizmo.expect("armed").placement.translation;
+        moved(&mut app, grip + along * 40.0);
+        let after = app.gizmo.expect("armed").placement.translation;
+        assert!(
+            (after - before).length() > 0.5,
+            "the move along the shaft moved the body {} mm with S held",
+            (after - before).length()
         );
         assert_eq!(app.brush.radius, radius, "S moved the radius under the gizmo");
     }
