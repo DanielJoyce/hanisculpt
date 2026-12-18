@@ -12,14 +12,13 @@
 //! **The shape.**
 //!
 //! - A setting is described once, in the registry: the file it is kept in,
-//!   its key, its type, its default, its range and the id of the control
-//!   that changes it ([`Setting`]). The reader, the writer, the clamp and
-//!   the control all ask that description. The registry can be walked
-//!   ([`ALL`]), which is how the rules below are tested for every setting
-//!   at once, and how issue 452 will ask that each has its control.
+//!   its key, its type, its default and its range ([`Setting`]). The
+//!   reader, the writer, the clamp and the control all ask that
+//!   description. The registry can be walked (`registry::ALL`), which is
+//!   how the rules below are tested for every setting at once.
 //! - A type that can be kept says how it is written, how it is read back
 //!   and how it is held to a range ([`Value`], `settings/value.rs`).
-//! - The store ([`Settings`]) holds every registered setting as its file
+//! - The store ([`Settings`]) holds every registered setting as this run
 //!   has it. [`Settings::get`] and [`Settings::set`] are typed by the
 //!   setting asked for; [`Settings::keep`] writes what is owed.
 //! - Where the files are is behind one seam ([`Backend`],
@@ -28,30 +27,46 @@
 //!   own, for the browser. The store knows no platform:
 //!   [`backend::of`] is the one place that does.
 //!
-//! **The rules, one each.**
+//! **The one rule for a write: it changes the lines of the keys this run
+//! set, and keeps every other line of the file as the text it found.**
+//! Before a file is written it is read again, and what is written is that
+//! text with the line of each key this run has set since its last write
+//! made `key = value` (a key with no line gets one at the foot). Every
+//! other line goes back byte for byte: a key the registry does not know, a
+//! value beyond this machine's range, a comment, a blank line, a line that
+//! is no entry at all. The file is shared: two copies of the application
+//! running side by side write it, and so may an installed copy beside a
+//! newer one, whose keys this one does not know. A copy that wrote back
+//! its own reading of the file would undo the other's changes, lower a
+//! thread count kept on a bigger machine to what this one has, and delete
+//! every key it had not heard of. What the rule costs: a line nobody reads
+//! any more stays in the file until a change of format removes it.
 //!
-//! - *A value out of range* is held to the range on read, as it is on
-//!   change: both go through [`Value::held`] with the setting's one range,
-//!   which is the range its control is given.
+//! **The other rules, one each.**
+//!
+//! - *A value out of range* is held to the range where it is asked for and
+//!   where it is set ([`Settings::get`], [`Settings::set`]): both go
+//!   through [`Value::held`] with the setting's one range, which is the
+//!   range its control is given. It is never held on its way back to the
+//!   file: the line of a key this run did not set is not touched.
 //! - *A value that is not one* (it does not parse, or it is a number that
 //!   is not finite) is the default.
-//! - *A key the registry does not know* is dropped at the next write, on
-//!   purpose: a file holds what the registry says and nothing else.
-//! - *A `format` line heads every file.* A file without it, or with
-//!   another format, is not read: the defaults stand, and the next write
-//!   replaces it whole. Nothing older is read or moved over.
+//! - *A `format` line heads every file,* and says which build can read it.
+//!   A file of this format is read. A file of a newer format is not read,
+//!   so the defaults stand, and is never written over: a write to it is
+//!   refused ([`Unkept::Newer`]) and what was set stays owed. A file with
+//!   no `format` line, or with an older one, is not read either, and the
+//!   next write replaces it whole. Nothing older is read or moved over.
 //! - *What is written reads back the same.* A value is written whole, by
 //!   [`Value::written`], and never rounded for the file.
 //! - *A write that fails* is one error, [`Unkept`], with one wording. The
 //!   application shows it on the status line (`Hani::keep_settings`). What
 //!   was owed stays owed, and the next write tries it again.
-//!
-//! **A write owes only what this run changed.** Before a file is written
-//! it is read again, and every setting this run has not changed since its
-//! last write is taken from the file as it now is. Two copies of the
-//! application running side by side share the one file, and without this
-//! each would put back its own start-up value of everything the other had
-//! changed.
+//! - *Two copies that set the same key:* the last to write wins, and the
+//!   other goes on showing its own value until its next start, since a
+//!   store reads its files once. Nothing locks the file between the read
+//!   and the rename of a write, so two copies that write in the same
+//!   instant can lose one's change.
 //!
 //! **When a setting is written is not decided here** (issue 451).
 //! [`Settings::set`] marks a setting as owed and [`Settings::keep`] writes
@@ -75,13 +90,15 @@ pub use backend::{Backend, File};
 pub use registry::{
     DOCK_WIDTH, Described, FIELD_OF_VIEW, INTERFACE_SCALE, PERSPECTIVE, Setting, WORKER_THREADS,
 };
+#[cfg(test)]
+pub use value::Most;
 pub use value::Value;
 
-/// The layout of a file the store writes: a `format` line, then one
-/// `key = value` line for each setting the registry has in that file. A
-/// file of another format is not read. A key whose meaning changes takes a
-/// new name; this number changes only when the layout does.
-const FORMAT: &str = "1";
+/// The layout of a file the store writes: a `format` line, then a
+/// `key = value` line for each setting that has been set. A key whose
+/// meaning changes takes a new name; this number changes only when the
+/// layout does, and a build reads only its own.
+const FORMAT: u32 = 1;
 
 /// The key of the line that heads every file.
 const FORMAT_KEY: &str = "format";
@@ -89,26 +106,33 @@ const FORMAT_KEY: &str = "format";
 /// A setting's name in the store: its file's name and its key.
 type Id = (&'static str, &'static str);
 
-/// A write of the settings that failed: the one error, with the one
-/// wording, for a status line.
+/// A write of the settings that did not happen: the one error, with the
+/// one wording, for a status line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unkept {
-    /// The backend's own words, which name the file.
-    why: String,
+pub enum Unkept {
+    /// The backend could not write the file: its own words, which name it.
+    Refused(String),
+    /// The file of this name is of a newer format than this build writes,
+    /// and was left as it is.
+    Newer(&'static str),
 }
 
 impl std::fmt::Display for Unkept {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "settings not kept: {}", self.why)
+        match self {
+            Unkept::Refused(why) => write!(f, "settings not kept: {why}"),
+            Unkept::Newer(name) => write!(f, "settings not kept: {name} is from a newer version"),
+        }
     }
 }
 
-/// Every registered setting, as its file has it or will.
+/// Every registered setting, as this run has it.
 #[derive(Clone)]
 pub struct Settings {
     backend: Rc<dyn Backend>,
-    /// Each setting as it is written: always a value of its type, within
-    /// its range, for every setting of the registry.
+    /// Each setting as it is written: what its file had when it was read,
+    /// or what has been set since. Always a value of its type, within its
+    /// range, for every setting of the registry.
     values: BTreeMap<Id, String>,
     /// What has been set since its file was last written: what a write
     /// owes. Issue 451's policy asks this.
@@ -127,9 +151,14 @@ impl Settings {
         let mut values = BTreeMap::new();
         for file in registry::files() {
             let text = backend.read(&file);
-            let kept = text.as_deref().and_then(entries);
+            let kept: BTreeMap<&str, &str> = match text.as_deref() {
+                Some(text) if standing(text) == Standing::Ours => {
+                    crate::paths::entries(text).collect()
+                }
+                _ => BTreeMap::new(),
+            };
             for setting in registry::of(file) {
-                let value = match kept.as_ref().and_then(|kept| kept.get(setting.key())) {
+                let value = match kept.get(setting.key()) {
                     Some(text) => setting.read(text),
                     None => setting.default_text(),
                 };
@@ -178,25 +207,24 @@ impl Settings {
         failed.map_or(Ok(()), Err)
     }
 
-    /// Write `file` whole: its `format` line and every setting the registry
-    /// has in it, what this run owes from the store and the rest from the
-    /// file as it now is.
+    /// Write what this run owes `file`, by the one rule for a write: the
+    /// file as it now is, with the lines of the keys owed changed and no
+    /// other. A file of a newer format is left as it is. A file that is not
+    /// one of ours, or is not there, is begun again from its `format` line.
     fn write(&mut self, file: File) -> Result<(), Unkept> {
-        let now = self.backend.read(&file);
-        let theirs = now.as_deref().and_then(entries);
-        let mut text = format!("{FORMAT_KEY} = {FORMAT}\n");
-        let mut written = Vec::new();
-        for setting in registry::of(file) {
-            let id = id(setting);
-            let value = match theirs.as_ref().and_then(|theirs| theirs.get(setting.key())) {
-                Some(theirs) if !self.owed.contains(&id) => setting.read(theirs),
-                _ => self.values[&id].clone(),
-            };
-            text.push_str(&format!("{} = {value}\n", setting.key()));
-            written.push((id, value));
-        }
-        self.backend.write(&file, &text).map_err(|why| Unkept { why })?;
-        self.values.extend(written);
+        let found = self.backend.read(&file);
+        let owed: Vec<(&str, &str)> = registry::of(file)
+            .map(|setting| (id(setting), setting.key()))
+            .filter(|(id, _)| self.owed.contains(id))
+            .map(|(id, key)| (key, self.values[&id].as_str()))
+            .collect();
+        let begun = format!("{FORMAT_KEY} = {FORMAT}\n");
+        let text = match found.as_deref().map(|found| (standing(found), found)) {
+            Some((Standing::Newer, _)) => return Err(Unkept::Newer(file.name)),
+            Some((Standing::Ours, found)) => with(found, &owed),
+            Some((Standing::Other, _)) | None => with(&begun, &owed),
+        };
+        self.backend.write(&file, &text).map_err(Unkept::Refused)?;
         self.owed.retain(|(name, _)| *name != file.name);
         Ok(())
     }
@@ -207,9 +235,58 @@ fn id(setting: &dyn Described) -> Id {
     (setting.file().name, setting.key())
 }
 
-/// The entries of a file of this format, by key, or none if `text` is not
-/// one: its first entry must be the `format` line.
-fn entries(text: &str) -> Option<BTreeMap<&str, &str>> {
-    let mut entries = crate::paths::entries(text);
-    (entries.next() == Some((FORMAT_KEY, FORMAT))).then(|| entries.collect())
+/// How a file stands to this build, by the `format` line that heads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    /// Of this build's format: read, and written line by line.
+    Ours,
+    /// Of a format after this build's: not read, and never written over.
+    Newer,
+    /// Headed by no `format` line, or by an older one: not read, and
+    /// replaced whole at the next write.
+    Other,
+}
+
+/// How `text` stands: its first entry is the `format` line, and a format is
+/// a whole number.
+fn standing(text: &str) -> Standing {
+    let Some((FORMAT_KEY, format)) = crate::paths::entries(text).next() else {
+        return Standing::Other;
+    };
+    match format.parse::<u32>() {
+        Ok(FORMAT) => Standing::Ours,
+        Ok(format) if format > FORMAT => Standing::Newer,
+        // A whole number too long to read is still one after this build's.
+        Err(_) if !format.is_empty() && format.bytes().all(|digit| digit.is_ascii_digit()) => {
+            Standing::Newer
+        }
+        _ => Standing::Other,
+    }
+}
+
+/// `found` with every line of each key of `owed` made `key = value`, and
+/// every other line as it is, byte for byte. A key with no line gets one at
+/// the foot, in the order given. What a line's key is, is asked of
+/// `paths::entries`, which is what reads it.
+fn with(found: &str, owed: &[(&str, &str)]) -> String {
+    let mut text = String::with_capacity(found.len() + 32 * owed.len());
+    let mut met = BTreeSet::new();
+    for line in found.split_inclusive('\n') {
+        let key = crate::paths::entries(line).next().map(|(key, _)| key);
+        match owed.iter().find(|(owed, _)| Some(*owed) == key) {
+            Some((key, value)) => {
+                met.insert(*key);
+                let ending = &line[line.trim_end_matches(['\n', '\r']).len()..];
+                text.push_str(&format!("{key} = {value}{ending}"));
+            }
+            None => text.push_str(line),
+        }
+    }
+    for (key, value) in owed.iter().filter(|(key, _)| !met.contains(key)) {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&format!("{key} = {value}\n"));
+    }
+    text
 }

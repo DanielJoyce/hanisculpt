@@ -44,7 +44,7 @@ use iced::Element;
 use super::{Hani, MODEL_RADIUS_MM};
 use crate::camera::{Lens, OrbitCamera};
 use crate::message::{LensMessage, Message};
-use crate::settings::{FIELD_OF_VIEW, PERSPECTIVE, Settings};
+use crate::settings::{Described, FIELD_OF_VIEW, PERSPECTIVE, Settings};
 
 /// The lens the settings hold.
 pub(super) fn kept(settings: &Settings) -> Lens {
@@ -125,7 +125,7 @@ impl Hani {
         let degrees = lens.degrees();
         crate::ui::number(
             &self.drafts,
-            FIELD_OF_VIEW.control().0,
+            FIELD_OF_VIEW.key(),
             "Field of view",
             degrees,
             FIELD_OF_VIEW.range().clone(),
@@ -200,15 +200,15 @@ mod tests {
         assert_eq!(on_disk(&app), 52.0, "a close with the angle owed did not write it");
     }
 
-    /// The number is drawn under the setting's control and with its range.
+    /// The number is drawn under the setting's key and with its range.
     #[test]
-    fn the_angles_number_is_the_settings_control() {
+    fn the_angles_number_is_the_settings() {
         let app = app();
         let drawn = crate::ui::numbers_drawn_by(|| drop(app.lens_controls()));
         let number = drawn
             .iter()
-            .find(|number| number.key == FIELD_OF_VIEW.control().0)
-            .expect("the field of view is not drawn under its setting's control");
+            .find(|number| number.key == FIELD_OF_VIEW.key())
+            .expect("the field of view is not drawn under its setting's key");
         assert_eq!(number.range, *FIELD_OF_VIEW.range());
     }
 
@@ -337,7 +337,7 @@ mod tests {
     fn an_angle_typed_and_entered_is_kept() {
         let mut app = app_of_its_own();
         let on_disk = |app: &Hani| kept(&Settings::load(&app.places));
-        update(&mut app, Message::FieldEdited(FIELD_OF_VIEW.control().0, "30".to_string()));
+        update(&mut app, Message::FieldEdited(FIELD_OF_VIEW.key(), "30".to_string()));
         let entered = app.lens_angle().submitted();
         update(&mut app, entered);
         assert!((app.camera.lens().degrees() - 30.0).abs() < 1.0e-3, "{:?}", app.camera.lens());

@@ -82,6 +82,14 @@ impl Value for bool {
 #[derive(Debug, Clone, Copy)]
 pub struct Most(pub fn() -> usize);
 
+impl Most {
+    /// Every count of the range: what a list of choices offers, and what a
+    /// count is held to.
+    pub fn counts(&self) -> RangeInclusive<usize> {
+        1..=(self.0)().max(1)
+    }
+}
+
 /// A count: a whole number, of one or more.
 impl Value for usize {
     type Range = Most;
@@ -95,12 +103,14 @@ impl Value for usize {
     }
 
     fn held(self, most: &Self::Range) -> Self {
-        self.clamp(1, (most.0)().max(1))
+        let counts = most.counts();
+        self.clamp(*counts.start(), *counts.end())
     }
 
     #[cfg(test)]
     fn ends(most: &Self::Range) -> Option<(f32, f32)> {
-        Some((1.0, (most.0)().max(1) as f32))
+        let counts = most.counts();
+        Some((*counts.start() as f32, *counts.end() as f32))
     }
 }
 

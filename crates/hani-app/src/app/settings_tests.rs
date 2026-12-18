@@ -82,12 +82,47 @@ fn every_control_changes_its_setting_and_the_next_start_has_them_all() {
     assert_changed(&app);
     assert_eq!(
         std::fs::read_to_string(settings_file(&app)).expect("the settings were written"),
-        "format = 1\ncores.threads = 1\ndock.width = 376\ninterface.scale = 1.25\n\
+        "format = 1\ncores.threads = 1\ninterface.scale = 1.25\ndock.width = 376\n\
          view.field_of_view = 30.5\nview.perspective = false\n"
     );
     let places = app.places.clone();
     drop(app);
     assert_changed(&app_over(places));
+}
+
+/// A settings file of a newer format is never written over: the
+/// application starts at its defaults, each control still changes what is
+/// drawn, the status line says why it was not kept in the one wording, and
+/// the file is the bytes it was after every change and after the close.
+#[test]
+fn a_settings_file_of_a_newer_format_is_left_as_it_is_and_the_status_line_says_why() {
+    let newer = "format = 2\ndock.width = 400\nview.field_of_view = 60\nbrush.size = 12\n";
+    let fresh = app_of_its_own();
+    let places = fresh.places.clone();
+    let file = settings_file(&fresh);
+    drop(fresh);
+    std::fs::create_dir_all(file.parent().expect("a file is in a folder")).expect("its folder");
+    std::fs::write(&file, newer).expect("a newer copy's file");
+    let mut app = app_over(places);
+    assert_eq!(app.dock_width(), *DOCK_WIDTH.default(), "a newer format was read");
+    assert_eq!(app.settings.get(&FIELD_OF_VIEW), *FIELD_OF_VIEW.default());
+    for change in changes() {
+        app.status.clear();
+        for message in change {
+            update(&mut app, message);
+        }
+        assert_eq!(app.status, "settings not kept: settings.conf is from a newer version");
+        assert_eq!(std::fs::read_to_string(&file).expect("the file is there"), newer);
+    }
+    assert_changed(&app);
+    assert!(app.settings.owes(), "what was refused is no longer owed");
+    close(&mut app);
+    assert_eq!(std::fs::read(&file).expect("the file is there"), newer.as_bytes());
+    let beside: Vec<_> = std::fs::read_dir(file.parent().expect("a file is in a folder"))
+        .expect("the folder is read")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    assert_eq!(beside, ["settings.conf"], "something was left beside the file");
 }
 
 /// A write that fails (a folder stands where the file goes) is said on the

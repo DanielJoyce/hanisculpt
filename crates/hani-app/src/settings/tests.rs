@@ -6,6 +6,11 @@
 //! settings is tested beside each (`app/cores.rs`, `app/ui_scale.rs`,
 //! `app/dock_width.rs`, `app/view_lens.rs`) and in
 //! `app/settings_tests.rs`.
+//!
+//! And one rule of the whole application, kept here because the store is
+//! what it is for: no file is written but through the one writer
+//! (`no_file_is_written_but_through_the_one_writer`, with the table of the
+//! writes that still stand and why).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -61,20 +66,17 @@ fn places(name: &str) -> crate::paths::Places {
 /// Texts that are no value of any type a setting can be.
 const NOT_VALUES: [&str; 9] = ["", "garbage", "nan", "NaN", "inf", "-inf", "1e400", "12 34", "-"];
 
-/// Each setting has a file, a key and a control, and no two share a key in
-/// one file, or a control: the store's map and issue 452's walk both go by
-/// them.
+/// Each setting has a file and a key, and no two share a key in one file:
+/// the store's map goes by them, and so does a line of the file.
 #[test]
-fn every_setting_has_a_key_and_a_control_of_its_own() {
+fn every_setting_has_a_key_of_its_own() {
     let mut ids = std::collections::BTreeSet::new();
-    let mut controls = std::collections::BTreeSet::new();
     for setting in ALL {
-        let (name, key, control) = (setting.file().name, setting.key(), setting.control());
-        assert!(!name.is_empty() && !key.is_empty() && !control.0.is_empty(), "{name} {key}");
+        let (name, key) = (setting.file().name, setting.key());
+        assert!(!name.is_empty() && !key.is_empty(), "{name} {key}");
         assert_ne!(key, FORMAT_KEY, "a setting has the key of the line that heads the file");
         assert!(!key.contains(['=', '#', ' ', '\n']), "{key:?} would not read back as a key");
         assert!(ids.insert((name, key)), "{key} is twice in {name}");
-        assert!(controls.insert(control), "{control:?} changes two settings");
     }
     // A file's name is one file's alone, whatever its place.
     let files = super::registry::files();
@@ -130,53 +132,133 @@ fn what_is_not_a_value_is_the_default() {
     assert_eq!(read.values, fresh.values);
 }
 
-/// A key the registry does not know is dropped at the next write, and the
-/// file written holds the `format` line and each setting once, in the
-/// registry's order.
+/// A key the registry does not know, and its value, stay in the file
+/// where they are through a write of another key: a newer copy's setting,
+/// or one of a copy this one runs beside. So do a comment and a line that
+/// is no entry. The key that was set gets its line at the foot.
 #[test]
-fn a_key_nobody_knows_is_dropped_at_the_next_write() {
-    let (memory, mut settings) =
-        over("format = 1\nold.key = 3\ndock.width = 300\n# a note\nold.other = x\n");
+fn a_key_nobody_knows_stays_where_it_is_through_a_write() {
+    let found = "format = 1\nbrush.size = 12\ndock.width = 300\n# a note\nold.other = x\n";
+    let (memory, mut settings) = over(found);
     assert_eq!(settings.get(&DOCK_WIDTH), 300.0);
     settings.set(&PERSPECTIVE, false);
     settings.keep().expect("kept");
+    assert_eq!(file(&memory), format!("{found}view.perspective = false\n"));
+    // And through a write of a key that has a line: only that line changes.
+    settings.set(&DOCK_WIDTH, 412.0);
+    settings.keep().expect("kept");
     assert_eq!(
         file(&memory),
-        "format = 1\ncores.threads = auto\ndock.width = 300\ninterface.scale = auto\n\
-         view.field_of_view = 45\nview.perspective = false\n"
+        "format = 1\nbrush.size = 12\ndock.width = 412\n# a note\nold.other = x\n\
+         view.perspective = false\n"
     );
-    let keys: Vec<String> = ALL.iter().map(|setting| format!("{} = ", setting.key())).collect();
-    let written = file(&memory);
-    let lines: Vec<&str> = written.lines().skip(1).collect();
-    assert_eq!(lines.len(), keys.len());
-    for (line, key) in lines.iter().zip(&keys) {
-        assert!(line.starts_with(key.as_str()), "{line:?} is not the line of {key:?}");
+}
+
+/// A value beyond this machine's range is held where it is asked for and
+/// never on its way back to the file: a thread count from a bigger machine
+/// and a width from a wider screen are still there, as text, after a write
+/// of another key.
+#[test]
+fn a_value_out_of_this_machines_range_survives_another_keys_write() {
+    let found = "format = 1\ncores.threads = 9999\ndock.width = 9000\n";
+    let (memory, mut settings) = over(found);
+    assert_eq!(settings.get(&WORKER_THREADS), Some(crate::app::cores::available()));
+    assert_eq!(settings.get(&DOCK_WIDTH), *DOCK_WIDTH.range().end());
+    settings.set(&PERSPECTIVE, false);
+    settings.keep().expect("kept");
+    assert_eq!(file(&memory), format!("{found}view.perspective = false\n"));
+    // What this run sets is held, and is the one line that changes.
+    settings.set(&DOCK_WIDTH, 8000.0);
+    settings.keep().expect("kept");
+    assert_eq!(
+        file(&memory),
+        "format = 1\ncores.threads = 9999\ndock.width = 640\nview.perspective = false\n"
+    );
+}
+
+/// A file of a newer format is not read, and is never written over: after
+/// a set and a keep it is the bytes it was, the write is refused by name,
+/// and what was set is still owed and still what this run has.
+#[test]
+fn a_file_of_a_newer_format_is_not_read_and_is_never_written_over() {
+    for newer in [
+        "format = 2\ndock.width = 400\nview.field_of_view = 60\nbrush.size = 12\n",
+        "format=17\n",
+        "# kept by a later build\n\nformat = 2\ndock.width = 400",
+        "format = 99999999999999999999\ndock.width = 400\n",
+    ] {
+        let backend = Rc::new(Fickle::default());
+        backend.files.write(&SETTINGS, newer).expect("memory refuses nothing");
+        let mut settings = Settings::over(backend.clone());
+        assert_eq!(settings.get(&DOCK_WIDTH), *DOCK_WIDTH.default(), "{newer:?} was read");
+        settings.set(&PERSPECTIVE, false);
+        let unkept = settings.keep().expect_err("a newer file was written over");
+        assert_eq!(unkept, Unkept::Newer("settings.conf"), "after {newer:?}");
+        assert_eq!(unkept.to_string(), "settings not kept: settings.conf is from a newer version");
+        assert_eq!(backend.read(&SETTINGS).as_deref(), Some(newer));
+        assert_eq!(backend.writes.get(), 0, "the backend was asked to write over {newer:?}");
+        assert!(settings.owes(), "what was refused is no longer owed");
+        assert!(!settings.get(&PERSPECTIVE), "the run lost what it could not keep");
+        // And again at the next keep: still refused, still the same bytes.
+        assert_eq!(settings.keep(), Err(Unkept::Newer("settings.conf")));
+        assert_eq!(backend.read(&SETTINGS).as_deref(), Some(newer));
     }
 }
 
-/// A file that the `format` line does not head, or that is of another
-/// format, is not read: the defaults stand. The next write replaces it
-/// whole, and nothing of it is carried over.
+/// A file that no `format` line heads, or that is of an older format, is
+/// not read: the defaults stand. The next write replaces it whole, and
+/// nothing of it is carried over.
 #[test]
-fn a_file_of_another_format_is_not_read_and_is_replaced_whole() {
+fn a_file_of_no_format_or_an_older_one_is_not_read_and_is_replaced_whole() {
     for old in [
         "dock.width = 300\n",
-        "format = 2\ndock.width = 300\n",
         "format = 0\ndock.width = 300\n",
         "dock.width = 300\nformat = 1\n",
+        "format = one\ndock.width = 300\n",
+        "format = -2\ndock.width = 300\n",
         "width = 300\n",
+        "",
     ] {
         let (memory, mut settings) = over(old);
         assert_eq!(settings.get(&DOCK_WIDTH), *DOCK_WIDTH.default(), "{old:?} was read");
         settings.set(&FIELD_OF_VIEW, 50.0);
         settings.keep().expect("kept");
-        assert_eq!(
-            file(&memory),
-            "format = 1\ncores.threads = auto\ndock.width = 276\ninterface.scale = auto\n\
-             view.field_of_view = 50\nview.perspective = true\n",
-            "after {old:?}"
-        );
+        assert_eq!(file(&memory), "format = 1\nview.field_of_view = 50\n", "after {old:?}");
     }
+}
+
+/// A file is begun with its `format` line and holds a line for each setting
+/// that has been set, and no line for one that has not: several set at once
+/// come in the registry's order, and a key that has a line keeps its place.
+/// A key given twice is read as its last, so both its lines are changed.
+#[test]
+fn a_file_holds_a_line_for_what_was_set() {
+    let memory = Rc::new(Memory::default());
+    let mut settings = Settings::over(memory.clone());
+    settings.set(&PERSPECTIVE, false);
+    settings.set(&WORKER_THREADS, Some(1));
+    settings.keep().expect("kept");
+    assert_eq!(file(&memory), "format = 1\ncores.threads = 1\nview.perspective = false\n");
+    settings.set(&DOCK_WIDTH, 300.0);
+    settings.set(&WORKER_THREADS, None);
+    settings.keep().expect("kept");
+    assert_eq!(
+        file(&memory),
+        "format = 1\ncores.threads = auto\nview.perspective = false\ndock.width = 300\n"
+    );
+    // Line endings and a last line with none are kept as they are.
+    let (memory, mut settings) =
+        over("format = 1\r\ndock.width = 300\r\n\r\ndock.width=350\r\nbrush.size = 12");
+    assert_eq!(settings.get(&DOCK_WIDTH), 350.0);
+    settings.set(&DOCK_WIDTH, 400.0);
+    settings.set(&PERSPECTIVE, false);
+    settings.keep().expect("kept");
+    assert_eq!(
+        file(&memory),
+        "format = 1\r\ndock.width = 400\r\n\r\ndock.width = 400\r\nbrush.size = 12\n\
+         view.perspective = false\n"
+    );
+    assert_eq!(Settings::over(memory).get(&DOCK_WIDTH), 400.0);
 }
 
 /// What is kept reads back the same, whole: an angle between two degrees,
@@ -270,9 +352,10 @@ fn a_write_that_fails_says_so_once_and_is_still_owed() {
     assert_eq!(Settings::over(backend).get(&DOCK_WIDTH), 400.0);
 }
 
-/// Two copies of the application over the same file: each writes what it
-/// changed and takes the rest from the file, so neither puts back what the
-/// other had changed.
+/// Two copies of the application over the same file: each writes the lines
+/// of what it changed and no other, so neither puts back what the other had
+/// changed. What both changed is the last to write's, and each goes on
+/// showing its own until its next start.
 #[test]
 fn a_second_copy_does_not_put_back_what_the_first_changed() {
     let memory = Rc::new(Memory::default());
@@ -285,10 +368,15 @@ fn a_second_copy_does_not_put_back_what_the_first_changed() {
     let read = Settings::over(memory.clone());
     assert_eq!(read.get(&DOCK_WIDTH), 400.0, "the second copy put the first's width back");
     assert_eq!(read.get(&FIELD_OF_VIEW), 60.0);
-    assert_eq!(other.get(&DOCK_WIDTH), 400.0, "the second copy holds what it did not write");
     // What both changed is the last one's.
     one.set(&FIELD_OF_VIEW, 30.0);
     one.keep().expect("kept");
+    assert_eq!(Settings::over(memory.clone()).get(&FIELD_OF_VIEW), 30.0);
+    assert_eq!(other.get(&FIELD_OF_VIEW), 60.0, "a copy took a value it did not set");
+    // And a write of another key by the one that lost does not put its own
+    // back: it no longer owes it.
+    other.set(&PERSPECTIVE, false);
+    other.keep().expect("kept");
     assert_eq!(Settings::over(memory).get(&FIELD_OF_VIEW), 30.0);
 }
 
@@ -306,8 +394,7 @@ fn the_disk_keeps_the_file_in_the_places_given() {
     settings.keep().expect("kept");
     assert_eq!(
         std::fs::read_to_string(&path).expect("the file reads"),
-        "format = 1\ncores.threads = auto\ndock.width = 412\ninterface.scale = 1.25\n\
-         view.field_of_view = 45\nview.perspective = true\n"
+        "format = 1\ndock.width = 412\ninterface.scale = 1.25\n"
     );
     let beside: Vec<_> = std::fs::read_dir(path.parent().expect("a folder"))
         .expect("the folder reads")
@@ -334,47 +421,180 @@ fn the_disk_says_a_write_that_failed() {
     assert!(path.is_dir(), "the folder in the way was removed");
 }
 
-/// The store and the modules ported to it touch no file themselves and do
-/// nothing else in a test than they do for a person: no `cfg!(test)`, and
-/// no `std::fs` but the backend's, whose one write is the application's one
-/// writer. So a test reaches the write path, and what it writes goes where
-/// the places it was given say. A module ported to the store is added to
-/// the list.
+/// What is on the store does nothing else in a test than it does for a
+/// person, and knows no platform: no `cfg!(test)` and no `target_arch` in
+/// the store or in a module ported to it, outside the backend. So a test
+/// reaches the write path. A module ported to the store is added here.
 #[test]
-fn the_store_and_what_is_ported_write_through_the_one_door() {
-    let ported = [
-        "settings.rs",
-        "settings/registry.rs",
-        "settings/value.rs",
-        "app/cores.rs",
-        "app/ui_scale.rs",
-        "app/dock_width.rs",
-        "app/view_lens.rs",
-    ];
+fn the_store_and_what_is_ported_do_in_a_test_what_they_do_for_a_person() {
+    let ported = ["app/cores.rs", "app/ui_scale.rs", "app/dock_width.rs", "app/view_lens.rs"];
     let code = crate::ui::tests::application_code();
-    let of = |name: &str| {
-        let found: Vec<&String> = code
-            .iter()
-            .filter(|(path, _)| path.ends_with(std::path::Path::new("src").join(name)))
-            .map(|(_, code)| code)
-            .collect();
-        assert_eq!(found.len(), 1, "{name} was found {} times", found.len());
-        found[0]
-    };
-    for name in ported {
-        let code = of(name);
-        for banned in ["cfg!(test)", "std::fs", "fs::write", "paths::config_file", "target_arch"] {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut read = 0;
+    for (path, code) in &code {
+        let name = path.strip_prefix(&source).expect("a source file is under src");
+        let name = name.to_string_lossy().replace('\\', "/");
+        let of_the_store = name == "settings.rs" || name.starts_with("settings/");
+        if !(of_the_store || ported.contains(&name.as_str())) {
+            continue;
+        }
+        read += 1;
+        let banned: &[&str] = if name == "settings/backend.rs" {
+            &["cfg!(test)"]
+        } else {
+            &["cfg!(test)", "target_arch", "std::fs", "config_file("]
+        };
+        for banned in banned {
             assert!(!code.contains(banned), "{name} has `{banned}`");
         }
     }
-    let backend = of("settings/backend.rs");
+    assert_eq!(read, 4 + ported.len(), "a file of the store or a ported module was not read");
+    let backend = code
+        .iter()
+        .find(|(path, _)| path.ends_with("settings/backend.rs"))
+        .map(|(_, code)| code)
+        .expect("the backend was read");
     assert!(
         backend.contains("files::write_replacing("),
         "the disk is not written by the one writer"
     );
-    for banned in ["cfg!(test)", "fs::write", "File::create", "OpenOptions", "fs::rename"] {
-        assert!(!backend.contains(banned), "settings/backend.rs has `{banned}`");
+}
+
+/// A file written with no door: a file made or written whole by the
+/// standard library's own calls, or one renamed.
+const BARE_WRITES: [&str; 4] = ["fs::write", "File::create", "OpenOptions", "fs::rename"];
+
+/// Why a bare write stands today.
+#[derive(Debug, Clone, Copy)]
+enum Stands {
+    /// A settings file with a writer of its own, not yet on the store: the
+    /// list of what issue 450 has still to port. A file ported loses its
+    /// row here.
+    NotYetOnTheStore,
+    /// The updater puts a new build where the running one is, by a protocol
+    /// of its own (the old set aside, the new moved in, the old put back if
+    /// that fails), which `files::Replacement` says it does not do.
+    TheUpdater,
+    /// A log written a line at a time while the application runs, to a path
+    /// a person names: a recording, the frame times.
+    ALogWrittenAsItGoes,
+    /// The report of a panic, written from the panic's own hook.
+    TheCrashReport,
+}
+
+/// Every file of the application, outside `files` and the tests, that
+/// writes a file with no door, with how many lines of it do and why they
+/// stand. The rows of [`Stands::NotYetOnTheStore`] are stage two's list.
+const BARE_WRITERS: [(&str, usize, Stands); 13] = [
+    ("app/kept_settings.rs", 1, Stands::NotYetOnTheStore),
+    ("app/keys.rs", 1, Stands::NotYetOnTheStore),
+    ("app/lighting.rs", 1, Stands::NotYetOnTheStore),
+    ("app/phases.rs", 1, Stands::ALogWrittenAsItGoes),
+    ("app/pooling.rs", 1, Stands::NotYetOnTheStore),
+    ("app/replay.rs", 1, Stands::ALogWrittenAsItGoes),
+    ("app/sketching.rs", 1, Stands::NotYetOnTheStore),
+    ("crash.rs", 1, Stands::TheCrashReport),
+    ("devices/pen/buttons.rs", 1, Stands::NotYetOnTheStore),
+    ("devices/spacemouse.rs", 1, Stands::NotYetOnTheStore),
+    ("update.rs", 3, Stands::NotYetOnTheStore),
+    ("update/apply.rs", 18, Stands::TheUpdater),
+    ("welcome.rs", 1, Stands::NotYetOnTheStore),
+];
+
+/// The lines of `code` that write a file with no door.
+fn bare_writes(code: &str) -> Vec<&str> {
+    code.lines().filter(|line| BARE_WRITES.iter().any(|bare| line.contains(bare))).collect()
+}
+
+/// No file of the application writes a file but through the one writer
+/// (`files`), except the lines [`BARE_WRITERS`] counts, each with its
+/// reason. The whole crate is read, so nothing has to be remembered: a new
+/// bare write anywhere fails here, and so does a row whose file has fewer
+/// than it says, so that the list only shrinks.
+///
+/// What it cannot see: a call under another name (`use std::fs::write;`
+/// then `write(..)`), and what `application_code` cannot.
+#[test]
+fn no_file_is_written_but_through_the_one_writer() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut found = std::collections::BTreeMap::new();
+    for (path, code) in crate::ui::tests::application_code() {
+        let name = path.strip_prefix(&source).expect("a source file is under src");
+        let name = name.to_string_lossy().replace('\\', "/");
+        if name == "files.rs" || name.starts_with("files/") {
+            continue;
+        }
+        let lines: Vec<String> = bare_writes(&code).into_iter().map(str::to_string).collect();
+        if !lines.is_empty() {
+            found.insert(name, lines);
+        }
     }
+    let stands: std::collections::BTreeMap<&str, usize> =
+        BARE_WRITERS.iter().map(|(name, lines, _)| (*name, *lines)).collect();
+    assert_eq!(stands.len(), BARE_WRITERS.len(), "a file is twice in the list");
+    for (name, lines) in &found {
+        let allowed = stands.get(name.as_str()).copied().unwrap_or(0);
+        assert!(
+            lines.len() <= allowed,
+            "{name} writes a file with no door on {} lines, and {allowed} stand:\n{}\n\
+             write through `files::write_replacing`, or the store",
+            lines.len(),
+            lines.join("\n")
+        );
+    }
+    for (name, allowed, why) in BARE_WRITERS {
+        let lines = found.get(name).map_or(0, Vec::len);
+        assert_eq!(lines, allowed, "{name} ({why:?}) has fewer bare writes: bring its row down");
+    }
+}
+
+/// The scan finds what it is for: a file made in a module ported to the
+/// store, by either spelling, and each of the other three; and it passes
+/// over the one writer's own name.
+#[test]
+fn the_scan_finds_a_file_made_in_a_ported_module() {
+    let planted =
+        "use std::fs::File;\nfn keep(path: &Path) {\n    let file = File::create(path);\n}\n";
+    assert_eq!(bare_writes(planted), ["    let file = File::create(path);"]);
+    for line in [
+        "std::fs::File::create(&path)?;",
+        "let _ = std::fs::write(path, text);",
+        "fs::write(path, text)",
+        "std::fs::OpenOptions::new().append(true).open(path)",
+        "std::fs::rename(&part, &path)",
+    ] {
+        assert_eq!(bare_writes(line), [line]);
+    }
+    for line in ["crate::files::write_replacing(&path, text.as_bytes())", "std::fs::read(path)"] {
+        assert!(bare_writes(line).is_empty(), "{line}");
+    }
+}
+
+/// A line a settings file may hold, with its ending.
+fn a_line() -> impl Strategy<Value = String> {
+    let keys: Vec<&str> = ALL.iter().map(|setting| setting.key()).collect();
+    let key = prop_oneof![
+        proptest::sample::select(keys).prop_map(str::to_string),
+        Just("brush.size".to_string()),
+        Just("format".to_string()),
+        "[a-z._]{1,12}",
+    ];
+    let value = prop_oneof![
+        any::<f32>().prop_map(|number| number.to_string()),
+        any::<i32>().prop_map(|number| number.to_string()),
+        any::<bool>().prop_map(|on| on.to_string()),
+        Just("auto".to_string()),
+        "[ -~]{0,12}",
+    ];
+    let line = prop_oneof![
+        4 => (key, "[ \t]{0,2}", "[ \t]{0,2}", value)
+            .prop_map(|(key, before, after, value)| format!("{key}{before}={after}{value}")),
+        1 => "#[ -~]{0,16}",
+        1 => "[ \t]{0,3}",
+        1 => "[ -<>-~]{1,16}",
+    ];
+    (line, prop_oneof![3 => Just("\n"), 1 => Just("\r\n")])
+        .prop_map(|(line, ending)| format!("{line}{ending}"))
 }
 
 proptest! {
@@ -414,6 +634,64 @@ proptest! {
         prop_assert_eq!(usize::parsed(&count.written()), Some(count));
         prop_assert_eq!(bool::parsed(&on.written()), Some(on));
         prop_assert_eq!(Option::<usize>::parsed(&None::<usize>.written()), Some(None));
+    }
+
+    /// A write of one key leaves every other line of the file as it found
+    /// it, byte for byte and in its place, whatever the file holds: a line
+    /// of another setting (in range or not, a value or not), of a key
+    /// nobody knows, a comment, a blank line, a line that is no entry, with
+    /// either line ending. The line of the key set is the last of its
+    /// lines' places, or the foot; and the file then reads as the value.
+    #[test]
+    fn a_write_of_one_key_leaves_every_other_line_as_it_was(
+        lines in proptest::collection::vec(a_line(), 0..12),
+        ended in any::<bool>(),
+        width in 0.0f32..900.0,
+    ) {
+        let mut found = format!("format = 1\n{}", lines.concat());
+        if !ended {
+            found.truncate(found.trim_end_matches(['\n', '\r']).len());
+        }
+        let (memory, mut settings) = over(&found);
+        settings.set(&DOCK_WIDTH, width);
+        settings.keep().expect("memory refuses nothing");
+        let written = file(&memory);
+        let is_the_keys = |line: &&str| {
+            crate::paths::entries(line).next().is_some_and(|(key, _)| key == DOCK_WIDTH.key())
+        };
+        let before: Vec<&str> = found.split_inclusive('\n').collect();
+        let after: Vec<&str> = written.split_inclusive('\n').collect();
+        let places = |lines: &[&str]| -> Vec<usize> {
+            (0..lines.len()).filter(|at| is_the_keys(&lines[*at])).collect()
+        };
+        // Every other line, as it was. A last line that had no ending has
+        // one where the key's line was put after it.
+        let mut others: Vec<String> = before
+            .iter()
+            .filter(|line| !is_the_keys(line))
+            .map(|line| line.to_string())
+            .collect();
+        if places(&before).is_empty()
+            && let Some(last) = others.last_mut()
+            && !last.ends_with('\n')
+        {
+            last.push('\n');
+        }
+        let others_after: Vec<String> = after
+            .iter()
+            .filter(|line| !is_the_keys(line))
+            .map(|line| line.to_string())
+            .collect();
+        prop_assert_eq!(others_after, others, "{:?} became {:?}", found, written);
+        // The key's own lines: as many as there were, or one, each in the
+        // place of one that was there, or at the foot.
+        if places(&before).is_empty() {
+            prop_assert_eq!(places(&after), [after.len() - 1], "{:?}", written);
+        } else {
+            prop_assert_eq!(places(&after), places(&before), "{:?} became {:?}", found, written);
+        }
+        let held = width.held(DOCK_WIDTH.range());
+        prop_assert_eq!(Settings::over(memory).get(&DOCK_WIDTH), held);
     }
 
     /// A number set, kept and read by another store is the number held to

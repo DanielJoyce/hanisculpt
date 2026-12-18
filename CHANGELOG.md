@@ -46,6 +46,15 @@ What else is different for them:
 - A setting that could not be written says so on the status line in the
   same words whichever it was, *settings not kept*, with the reason, and
   is tried again when the window closes.
+- A change to one setting changes that setting's line of the file and no
+  other. A line this build does not read (a comment, a setting of a newer
+  build) stays where it is, and so does a value beyond what this machine
+  has: a thread count kept on a machine with more cores is used here as
+  the most this one has, and is still in the file as it was written.
+- A `settings.conf` from a newer version is not read and is never written
+  over. The settings are at their defaults, a change holds until the
+  window closes, and the status line says *settings not kept:
+  settings.conf is from a newer version*.
 
 ### Fixed: a crash or a full disk in the middle of a write could leave a file empty or half written
 

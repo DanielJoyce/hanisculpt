@@ -4,9 +4,10 @@
 //! `settings.rs`.
 //!
 //! A setting is added as a row of the table at the foot of this file and
-//! nowhere else: a [`Setting`] cannot be made outside this module, and the
-//! table makes the constant a feature asks by and its place in [`ALL`] in
-//! one go, so there is no second list to remember.
+//! nowhere else: a [`Setting`] cannot be made outside this module (a test
+//! can ask a row for itself with another range, `Setting::ranged`), and
+//! the table makes the constant a feature asks by and its place in [`ALL`]
+//! in one go, so there is no second list to remember.
 
 use crate::paths::Places;
 
@@ -26,22 +27,19 @@ use super::value::{Most, Value};
 /// on the same store: a setting names its file.
 pub const SETTINGS: File = File { path: Places::config_file, name: "settings.conf" };
 
-/// The control that changes a setting, by the id it is drawn under.
-///
-/// For a number field (`crate::ui::number`) this is the key of its draft,
-/// which is recorded as it is drawn. A tick, a list, a slider or a handle
-/// is not recorded yet: issue 452 records them under this id and asks that
-/// every setting of [`ALL`] had its control drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Control(pub &'static str);
-
 /// One setting: everything that is said of it, said once.
+///
+/// Which control changes it is not said here. Only a number field is
+/// recorded as it is drawn today, so the id of a pick list, a slider or a
+/// handle would be a string nothing could check. Issue 452 records each
+/// control as it is drawn and asks that every setting of [`ALL`] had one;
+/// the one that is recorded today, the field of view's number, is drawn
+/// under its row's key.
 pub struct Setting<T: Value> {
     file: File,
     key: &'static str,
     default: T,
     range: T::Range,
-    control: Control,
 }
 
 impl<T: Value> Setting<T> {
@@ -56,9 +54,12 @@ impl<T: Value> Setting<T> {
         &self.range
     }
 
-    /// The control that changes it.
-    pub const fn control(&self) -> Control {
-        self.control
+    /// This setting with another range: for a test of what asks a row for
+    /// its range, which has no other way to a row whose range is not the
+    /// one it has on this machine.
+    #[cfg(test)]
+    pub fn ranged(&self, range: T::Range) -> Self {
+        Self { file: self.file, key: self.key, default: self.default.clone(), range }
     }
 }
 
@@ -77,10 +78,6 @@ pub trait Described {
 
     /// The default, as a file would have it.
     fn default_text(&self) -> String;
-
-    /// The control that changes it.
-    #[cfg(test)]
-    fn control(&self) -> Control;
 
     /// The least and the most it can be, as numbers, where it has them.
     #[cfg(test)]
@@ -104,11 +101,6 @@ impl<T: Value> Described for Setting<T> {
 
     fn default_text(&self) -> String {
         self.default.written()
-    }
-
-    #[cfg(test)]
-    fn control(&self) -> Control {
-        self.control
     }
 
     #[cfg(test)]
@@ -150,8 +142,7 @@ macro_rules! registry {
             file: $file:expr,
             key: $key:literal,
             default: $default:expr,
-            range: $range:expr,
-            control: $control:literal $(,)?
+            range: $range:expr $(,)?
         }
     )*) => {
         $(
@@ -161,7 +152,6 @@ macro_rules! registry {
                 key: $key,
                 default: $default,
                 range: $range,
-                control: Control($control),
             };
         )*
 
@@ -178,7 +168,6 @@ registry! {
         key: "cores.threads",
         default: None,
         range: Most(crate::app::cores::available),
-        control: "cores.threads",
     }
 
     /// How wide the dock is, in logical pixels: from the width it comes at
@@ -188,7 +177,6 @@ registry! {
         key: "dock.width",
         default: DOCK_COMES,
         range: DOCK_COMES..=640.0,
-        control: "dock.width",
     }
 
     /// How big the interface is drawn, as a factor, or `auto` for one
@@ -198,7 +186,6 @@ registry! {
         key: "interface.scale",
         default: None,
         range: 0.75..=2.0,
-        control: "interface.scale",
     }
 
     /// The view's field of view, in degrees. `app/view_lens.rs`.
@@ -207,7 +194,6 @@ registry! {
         key: "view.field_of_view",
         default: crate::camera::REFERENCE_FOV_DEGREES,
         range: crate::camera::FOV_DEGREES,
-        control: "view.field_of_view",
     }
 
     /// Whether the view is in perspective, and not orthographic.
@@ -217,6 +203,5 @@ registry! {
         key: "view.perspective",
         default: true,
         range: (),
-        control: "view.perspective",
     }
 }

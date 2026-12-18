@@ -23,7 +23,7 @@ use iced::{Alignment, Element, Length};
 
 use super::Hani;
 use crate::message::{CoresMessage, Message};
-use crate::settings::WORKER_THREADS;
+use crate::settings::{Setting, WORKER_THREADS};
 use crate::theme;
 
 /// How many threads the machine has.
@@ -54,6 +54,12 @@ impl std::fmt::Display for ThreadsChoice {
             Some(threads) => write!(f, "{threads}"),
         }
     }
+}
+
+/// What the list offers for `threads`: one a thread, then every count of
+/// the setting's own range, which is what a count read or set is held to.
+fn choices(threads: &Setting<Option<usize>>) -> Vec<ThreadsChoice> {
+    std::iter::once(None).chain(threads.range().counts().map(Some)).map(ThreadsChoice).collect()
 }
 
 /// A measurement under way. The choice itself is the setting.
@@ -121,12 +127,9 @@ impl Hani {
 
     /// The row in Preferences.
     pub(super) fn cores_row(&self) -> Element<'_, Message> {
-        let choices: Vec<ThreadsChoice> = std::iter::once(ThreadsChoice(None))
-            .chain((1..=available()).map(|threads| ThreadsChoice(Some(threads))))
-            .collect();
         row![
             text("Worker threads").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
-            pick_list(choices, Some(ThreadsChoice(self.settings.get(&WORKER_THREADS))), |choice| {
+            pick_list(choices(&WORKER_THREADS), Some(ThreadsChoice(self.settings.get(&WORKER_THREADS))), |choice| {
                 Message::Cores(CoresMessage::Chosen(choice))
             })
             .text_size(theme::LABEL_SIZE)
@@ -194,5 +197,39 @@ mod tests {
         assert_eq!(chosen(&app), if all > 1 { Some(1) } else { None });
         drop(app.cores_row());
         assert_eq!(ThreadsChoice(Some(3)).to_string(), "3");
+    }
+
+    /// The list offers the counts of the setting's range and no others, so
+    /// a count chosen from it is kept as it was chosen. The range is the
+    /// row's, whatever the machine has: asked of a row with a range of
+    /// three and of one with five, neither of which need be this machine's.
+    #[test]
+    fn the_choices_are_the_counts_of_the_settings_range() {
+        use crate::settings::Most;
+        for most in [Most(|| 3), Most(|| 5)] {
+            let row = WORKER_THREADS.ranged(most);
+            let offered: Vec<Option<usize>> =
+                choices(&row).into_iter().map(|choice| choice.0).collect();
+            let counts: Vec<Option<usize>> =
+                std::iter::once(None).chain(most.counts().map(Some)).collect();
+            assert_eq!(offered, counts);
+            assert_eq!(offered.len(), most.counts().count() + 1);
+        }
+        // And of the row itself: every count offered is held as itself, and
+        // one more than the last is not.
+        let offered = choices(&WORKER_THREADS);
+        let counts: Vec<usize> = offered.iter().filter_map(|choice| choice.0).collect();
+        assert_eq!(offered.first(), Some(&ThreadsChoice(None)));
+        assert_eq!(counts, WORKER_THREADS.range().counts().collect::<Vec<_>>());
+        let mut settings = crate::settings::Settings::over(std::rc::Rc::new(
+            crate::settings::backend::Memory::default(),
+        ));
+        for count in &counts {
+            settings.set(&WORKER_THREADS, Some(*count));
+            assert_eq!(settings.get(&WORKER_THREADS), Some(*count));
+        }
+        let beyond = counts.last().expect("a machine has a thread") + 1;
+        settings.set(&WORKER_THREADS, Some(beyond));
+        assert_eq!(settings.get(&WORKER_THREADS), Some(beyond - 1));
     }
 }
