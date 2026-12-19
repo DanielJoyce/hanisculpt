@@ -48,16 +48,16 @@ impl Hani {
         {
             return Vec::new();
         }
-        let mut flips = [hani_core::Flip::IDENTITY; hani_core::Symmetry::MAX_MIRRORS];
-        let count = self.framed_symmetry().flips(MIRROR_CENTRE, &mut flips);
-        if count == 0 {
+        let twins = self.framed_symmetry().twins(MIRROR_CENTRE);
+        if twins.copies().is_empty() {
             return Vec::new();
         }
         let Some(axes) = self.view_axes() else {
             return Vec::new();
         };
         let hits = self.cut_meets_surface(&axes, line, closed);
-        flips[..count]
+        twins
+            .copies()
             .iter()
             .map(|flip| {
                 let landed: Vec<Option<(Vec3, Vec2)>> = hits

@@ -226,6 +226,9 @@ impl Hani {
         let doc = next(self);
         let gone = std::mem::replace(&mut self.doc, doc);
         self.documents = self.documents.wrapping_add(1);
+        // A refusal said of the crash net was of the document that went;
+        // one of this document is said anew. See `app/autosave.rs`.
+        self.autosave.fits();
         // A ring proposed, or being dragged, names a body of the document
         // that went: Split on it was refused with "the ring does not go all
         // the way round" (the review of pull request 352, T1).

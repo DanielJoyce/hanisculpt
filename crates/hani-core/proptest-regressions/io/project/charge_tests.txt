@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c1761662e329b0083ebc2e89bc24a24437c7bd6153096f1996b80d7939df55d5 # shrinks to bodies = [Drawn { layers: [DrawnLayer { blend: 0, metal: false, bricks: [([0, 0, 0], 0)] }] }]

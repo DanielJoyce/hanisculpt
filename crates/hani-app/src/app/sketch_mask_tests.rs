@@ -194,6 +194,10 @@ proptest! {
     /// perspective a closed shape is masked as the cut takes it, a prism
     /// along the view, which is the shading only at the anchor's depth
     /// (issue 399; `the_shading_is_the_cut_for_any_closed_loop` says why).
+    /// A loop within 3 px of a line out and back encloses nothing and is
+    /// asked to shade and mask nothing, by the release's own measure, as
+    /// the cut's is; [`a_loop_that_encloses_nothing_masks_nothing`] holds
+    /// the rule.
     #[test]
     fn the_shading_is_the_mask_for_any_closed_loop(
         (case, path) in any_closed_loop(),
@@ -215,10 +219,7 @@ fn masked_as_shaded(
 ) -> TestCaseResult {
     prop_assume!(!on_the_cube(pixels(&path[..1])[0]));
     let case = format!("{case} flip {flip} ortho {orthographic}");
-    let mut app = mask_armed(Some(Shape::Freehand));
-    update(&mut app, Message::Sketch(SketchMessage::MaskThrough(true)));
-    update(&mut app, Message::Sketch(SketchMessage::MaskFlip(flip)));
-    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
+    let app = freehand_mask_armed(flip, orthographic);
     let field = field_of(&app);
     let to_shade = super::sketch_cut_tests::surely_shaded(path, closed, flip, &on_the_shell(&app));
     let (agreement, app) = shaded_and_masked(app, path);
@@ -264,6 +265,47 @@ fn the_review_s_closed_u_is_masked_as_shaded() {
     let path = super::sketch_cut_tests::the_review_s_u();
     for flip in [false, true] {
         masked_as_shaded("the review's U", &path, true, flip, true).unwrap();
+    }
+}
+
+/// The mask armed as the mask's shading properties draw: Freehand, Through
+/// on, Flip as `flip`, orthographic or in perspective.
+fn freehand_mask_armed(flip: bool, orthographic: bool) -> Hani {
+    let mut app = mask_armed(Some(Shape::Freehand));
+    update(&mut app, Message::Sketch(SketchMessage::MaskThrough(true)));
+    update(&mut app, Message::Sketch(SketchMessage::MaskFlip(flip)));
+    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(!orthographic)));
+    app
+}
+
+/// **A loop that encloses nothing masks nothing**, with Flip off or on:
+/// the layer shades nothing while `loops_of_no_area` are drawn, and the
+/// release refuses each as it refuses a click. The mask and the body are as
+/// they were, nothing is recorded for undo and the document is not
+/// changed. And [`the_shading_is_the_mask_for_any_closed_loop`] holds for
+/// them.
+#[test]
+fn a_loop_that_encloses_nothing_masks_nothing() {
+    for (case, path) in super::sketch_cut_tests::loops_of_no_area() {
+        for flip in [false, true] {
+            let mut app = freehand_mask_armed(flip, true);
+            let (mask, field) = (mask_bytes(&app), field_of(&app));
+            let entries = app.history.stats().undo_entries;
+            drawn(&mut app, &path);
+            let shown = app.sketch_drawing().expect("nothing was drawn during the drag");
+            assert!(shown.closed, "{case} flip {flip}: the loop did not close");
+            assert!(shown.region.is_empty(), "{case} flip {flip}: the layer shaded the loop");
+            release(&mut app);
+            assert_eq!(
+                app.status, "mask cancelled: draw a line across the model",
+                "{case} flip {flip}"
+            );
+            assert!(mask_bytes(&app) == mask, "{case} flip {flip}: the mask was changed");
+            assert_eq!(field_of(&app), field, "{case} flip {flip}: the body was changed");
+            assert!(!app.unsaved, "{case} flip {flip}: the document was changed");
+            assert_eq!(app.history.stats().undo_entries, entries, "{case} flip {flip}");
+            masked_as_shaded(case, &path, true, flip, true).unwrap();
+        }
     }
 }
 

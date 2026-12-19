@@ -6,7 +6,7 @@
 
 use glam::{IVec3, Vec3};
 
-use super::{Brush, FalloffCurve, Flip, Skipping, Symmetry};
+use super::{Brush, FalloffCurve, Skipping, Symmetry};
 use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::mask::PROTECTED;
 use crate::region::FieldRegion;
@@ -334,6 +334,13 @@ impl MoveStroke {
         !self.anchors.is_empty()
     }
 
+    /// Where each anchor is and the turn or reflection it gives the drag,
+    /// in order: what a test holds to the twins of the old loop.
+    #[cfg(test)]
+    pub(super) fn anchor_places(&self) -> Vec<(Vec3, glam::Mat3)> {
+        self.anchors.iter().map(|anchor| (anchor.origin, anchor.flip)).collect()
+    }
+
     /// Lock the field around `at`, plus one copy per mirror.
     ///
     /// `centre` is the point the enabled mirror planes pass through; see
@@ -358,10 +365,7 @@ impl MoveStroke {
             return;
         }
 
-        let mut flips = [Flip::IDENTITY; Symmetry::MAX_MIRRORS];
-        let mirrors = if symmetry.is_off() { 0 } else { symmetry.flips(centre, &mut flips) };
-
-        for flip in std::iter::once(Flip::IDENTITY).chain(flips[..mirrors].iter().copied()) {
+        for flip in symmetry.twins(centre).iter() {
             let origin = flip.point(at);
             let (lo, hi) = volume.voxel_bounds(
                 origin - Vec3::splat(brush.radius),

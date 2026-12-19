@@ -93,10 +93,15 @@ use glam::{IVec3, Vec3};
 use crate::body::{Document, MAX_BODIES, MAX_DEPTH, MAX_NODES, Node, NodeId, NodeMeta};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, NARROW_BAND, OUTSIDE};
 use crate::mask::{MaskBrick, MaskField};
-use crate::volume::Volume;
+use crate::volume::{Volume, VolumeStats};
 
+pub(crate) mod charge;
+#[cfg(test)]
+mod charge_tests;
 mod pieces;
 mod sections;
+pub use charge::MAX_DOCUMENT_BYTES;
+use charge::{BrickOf, Charge, OverCeiling};
 pub use pieces::Pieces;
 pub use sections::Section;
 
@@ -164,64 +169,6 @@ const MAX_BRICKS: u64 = 8 * 1024 * 1024 * 1024 / BRICK_BYTES as u64;
 /// predicted growth factor; see [`crate::voxelise`]'s `MAX_IMPORT_BYTES`,
 /// which is the same number in the same shape for the same reason.
 pub const MAX_VOLUME_BYTES: f64 = 6.0 * 1024.0 * 1024.0 * 1024.0;
-
-/// The same ceiling, as the integer the format counts against.
-///
-/// [`MAX_VOLUME_BYTES`] is an `f64` because every other consumer multiplies it
-/// by a predicted growth factor. The reader adds whole bytes to a running
-/// total and compares, so it wants the integer -- derived from the `f64`
-/// rather than written out again, because two spellings of one ceiling is how
-/// they drift apart.
-const MAX_DOCUMENT_BYTES: u64 = MAX_VOLUME_BYTES as u64;
-
-/// What one loaded field brick costs in memory beyond its voxels: the map's
-/// key and the enum slot that holds it.
-///
-/// **Load-bearing rather than pedantic.** Without the per-entry term a uniform
-/// brick would charge four bytes, and a file claiming billions of them would
-/// pass a byte cap while asking for hundreds of gigabytes of hash map. The
-/// mask makes that concrete: [`MAX_BRICKS`] bounds the field's declared count
-/// and there is no equivalent bound on `mask_count`, because a mask brick may
-/// exist where no field brick does.
-const FIELD_ENTRY_BYTES: u64 = (size_of::<BrickCoord>() + size_of::<Brick>()) as u64;
-
-/// The same, for one mask brick.
-const MASK_ENTRY_BYTES: u64 = (size_of::<BrickCoord>() + size_of::<MaskBrick>()) as u64;
-
-/// Memory one field brick occupies once loaded.
-const fn field_brick_bytes(dense: bool) -> u64 {
-    FIELD_ENTRY_BYTES + if dense { BRICK_BYTES as u64 } else { 0 }
-}
-
-/// Memory one mask brick occupies once loaded, at exactly a quarter of a dense
-/// field brick's voxels.
-const fn mask_brick_bytes(dense: bool) -> u64 {
-    MASK_ENTRY_BYTES + if dense { MASK_BRICK_BYTES as u64 } else { 0 }
-}
-
-/// Add `bytes` to a document's running total and refuse once it passes the
-/// ceiling.
-///
-/// **Counted as memory rather than as declared bricks, and the difference is
-/// what makes it bind.** [`MAX_BRICKS`] bounds the field stream's declared
-/// count and cannot bound the mask's: a mask brick may exist where no field
-/// brick does -- protection over empty space is exactly what stops Draw
-/// growing material there -- so a document that masks the gap between two
-/// fingers legitimately has more mask bricks than field bricks. This total is
-/// the bound that actually protects the allocation, and it is the same number
-/// on both sides of the format: [`refuse_bytes`] sums it over the document
-/// before a byte goes out.
-///
-/// `limit` is a parameter rather than [`MAX_DOCUMENT_BYTES`] read straight out
-/// of the module, and that is what makes the write side testable -- see
-/// [`refuse_bytes`]. Every production caller passes [`MAX_DOCUMENT_BYTES`].
-fn charge(total: &mut u64, bytes: u64, limit: u64) -> Result<()> {
-    *total = total.saturating_add(bytes);
-    if *total > limit {
-        return Err(ProjectError::TooMuchData { bytes: *total, limit });
-    }
-    Ok(())
-}
 
 /// Bytes in one node record, and it is FIXED at forty.
 ///
@@ -472,14 +419,17 @@ pub enum ProjectError {
         bricks: u64,
         limit: u64,
     },
-    /// The document's voxel and mask data together pass the memory ceiling.
+    /// The document's bricks pass the memory ceiling: its bodies and masks,
+    /// then its paint, then its layers' paint and what they are put together
+    /// into, counted up in that order to `bytes`, and `at` the part where the
+    /// total passed `limit`. See `project/charge.rs`.
     ///
     /// Separate from [`ProjectError::TooLarge`], which bounds the field
     /// stream's *declared count* before a brick of it is read. This one is the
-    /// running byte total, and it is what bounds the mask: `mask_count` cannot
-    /// be checked against the body's own brick count, because a mask brick may
-    /// exist where no field brick does.
+    /// running total of memory, charged before each brick is allocated, and it
+    /// is what bounds the mask and the paint, whose counts nothing else bounds.
     TooMuchData {
+        at: Charged,
         bytes: u64,
         limit: u64,
     },
@@ -566,6 +516,22 @@ pub enum ProjectError {
     UnreadableSection(Section),
     /// The file ended in the middle of something.
     Truncated,
+}
+
+/// Where in a document its running memory total passed the ceiling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Charged {
+    /// The bodies' bricks and their masks.
+    Bodies,
+    /// A section, after the bodies: the paint, or the layers.
+    Section(Section),
+}
+
+impl OverCeiling {
+    /// The refusal of a document whose total passed the ceiling `at` here.
+    fn at(self, at: Charged) -> ProjectError {
+        ProjectError::TooMuchData { at, bytes: self.bytes, limit: self.limit }
+    }
 }
 
 impl From<std::io::Error> for ProjectError {
@@ -694,8 +660,25 @@ fn read_view(input: &mut impl Read) -> Result<View> {
 /// call site while silently saving one body of many, which is a whole document
 /// lost with "saved" in the status line.
 pub fn write(out: &mut impl Write, doc: &Document, state: &ProjectState) -> Result<()> {
+    write_under(out, doc, state, MAX_DOCUMENT_BYTES)
+}
+
+/// [`write`] under a memory ceiling of `ceiling` bytes in place of
+/// [`MAX_DOCUMENT_BYTES`]: refused, before a byte goes out, where the
+/// document would cost more than that once read back.
+///
+/// The application holds its ceiling as a value so that its tests can make
+/// one small enough to reach (see [`refuse_bytes`] for why the real one
+/// cannot be). Nothing in a shipped build passes anything but
+/// [`MAX_DOCUMENT_BYTES`].
+pub fn write_under(
+    out: &mut impl Write,
+    doc: &Document,
+    state: &ProjectState,
+    ceiling: u64,
+) -> Result<()> {
     // A piece at a time, by the one encoder there is: `project/pieces.rs`.
-    let mut pieces = Pieces::begin(doc)?;
+    let mut pieces = Pieces::begin(doc, ceiling)?;
     let mut piece = Vec::new();
     loop {
         piece.clear();
@@ -754,7 +737,7 @@ fn write_head(out: &mut impl Write, doc: &Document, state: &ProjectState) -> Res
 ///
 /// Checked before a single byte goes out, so a refusal leaves the output
 /// untouched rather than half written.
-fn refuse_what_could_not_be_read_back(doc: &Document) -> Result<()> {
+fn refuse_what_could_not_be_read_back(doc: &Document, ceiling: u64) -> Result<()> {
     let nodes = doc.node_count();
     if nodes == 0 || nodes > MAX_NODES {
         return Err(ProjectError::NodeCount { found: nodes as u32, limit: MAX_NODES as u32 });
@@ -772,16 +755,20 @@ fn refuse_what_could_not_be_read_back(doc: &Document) -> Result<()> {
         return Err(ProjectError::TooLarge { bricks, limit: MAX_BRICKS });
     }
     // And the running BYTE total, which is the one the mask rides in.
-    refuse_bytes(doc, MAX_DOCUMENT_BYTES)?;
+    refuse_bytes(doc, ceiling)?;
     Ok(())
 }
 
-/// What the document will cost once read back, refused past `limit`.
+/// What the document will cost once read back, refused past `limit`, or
+/// that cost.
 ///
 /// Summed from the census rather than from a second walk of the maps, and
-/// charged per brick with exactly the arithmetic [`charge`] applies on the way
-/// back in -- a writer that counted this any other way would let a document out
-/// that the reader then refuses.
+/// charged at exactly the rates [`Charge`] applies on the way back in and in
+/// the order the reader meets them: every body's bricks and mask, then the
+/// paint of each body whose paint is one plain layer ([`Section::Paint`]),
+/// then each stack's layers and the most they can be put together into
+/// ([`Section::Layers`]). A writer that counted this any other way would let
+/// a document out that the reader then refuses.
 ///
 /// **`limit` is a parameter because the real ceiling is unreachable from a
 /// test.** Six gibibytes of resident bricks is six gibibytes of real
@@ -790,27 +777,45 @@ fn refuse_what_could_not_be_read_back(doc: &Document) -> Result<()> {
 /// no test can enter, which is a gate that can be deleted outright with the
 /// suite still green. That is the exact shape of the save gate this file's
 /// history is about. `GrowthGuard::of` in `body.rs` is a `#[cfg(test)]`
-/// constructor for the same reason and says so. Production passes
-/// [`MAX_DOCUMENT_BYTES`] and nothing else does outside of tests.
-fn refuse_bytes(doc: &Document, limit: u64) -> Result<()> {
-    let mut bytes = 0u64;
-    for (_, volume) in doc.bodies() {
-        let stats = volume.stats();
+/// constructor for the same reason and says so. The application's tests
+/// reach it by [`write_under`] and [`Pieces::begin`] with a ceiling of
+/// their own; a shipped build passes [`MAX_DOCUMENT_BYTES`] and nothing else.
+fn refuse_bytes(doc: &Document, limit: u64) -> Result<u64> {
+    let mut charge = Charge::under(limit);
+    let censuses: Vec<(&Volume, VolumeStats)> =
+        doc.bodies().map(|(_, volume)| (volume, volume.stats())).collect();
+    for (_, stats) in &censuses {
         // `mask_bricks` counts EVERY mask brick and `mask_dense_bricks` the
         // subset carrying an array, so the uniform ones are the difference.
         // Charging `mask_bricks` at the uniform rate on top of the dense rate
-        // would bill every dense mask brick twice.
+        // would bill every dense mask brick twice. The paint likewise.
         let uniform_masks = stats.mask_bricks.saturating_sub(stats.mask_dense_bricks);
-        for (count, each) in [
-            (stats.dense_bricks, field_brick_bytes(true)),
-            (stats.uniform_bricks, field_brick_bytes(false)),
-            (stats.mask_dense_bricks, mask_brick_bytes(true)),
-            (uniform_masks, mask_brick_bytes(false)),
+        for (of, dense, count) in [
+            (BrickOf::Field, true, stats.dense_bricks),
+            (BrickOf::Field, false, stats.uniform_bricks),
+            (BrickOf::Mask, true, stats.mask_dense_bricks),
+            (BrickOf::Mask, false, uniform_masks),
         ] {
-            charge(&mut bytes, (count as u64).saturating_mul(each), limit)?;
+            charge.bricks(of, dense, count as u64).map_err(|over| over.at(Charged::Bodies))?;
         }
     }
-    Ok(())
+    let paint = |charge: &mut Charge, stats: &VolumeStats, section: Section| {
+        let uniform = stats.paint_bricks.saturating_sub(stats.paint_dense_bricks);
+        charge
+            .bricks(BrickOf::Paint, true, stats.paint_dense_bricks as u64)
+            .and_then(|()| charge.bricks(BrickOf::Paint, false, uniform as u64))
+            .map_err(|over| over.at(Charged::Section(section)))
+    };
+    for (_, stats) in censuses.iter().filter(|(volume, _)| volume.layers().is_plain()) {
+        paint(&mut charge, stats, Section::Paint)?;
+    }
+    for (volume, stats) in censuses.iter().filter(|(volume, _)| !volume.layers().is_plain()) {
+        paint(&mut charge, stats, Section::Layers)?;
+        charge
+            .bricks(BrickOf::Paint, true, volume.most_composed())
+            .map_err(|over| over.at(Charged::Section(Section::Layers)))?;
+    }
+    Ok(charge.total())
 }
 
 /// Where the active body sits in the node table.
@@ -900,6 +905,13 @@ pub fn name_that_fits(name: &str) -> &str {
 /// dropped at the other end would be ceremony.
 pub fn read(input: &mut impl Read) -> Result<(Document, ProjectState)> {
     read_reporting(input, &mut Progress::default())
+}
+
+/// [`read`] under a memory ceiling of `ceiling` bytes in place of
+/// [`MAX_DOCUMENT_BYTES`], for the application that holds its ceiling as a
+/// value (see [`write_under`]).
+pub fn read_under(input: &mut impl Read, ceiling: u64) -> Result<(Document, ProjectState)> {
+    read_within(input, &mut Progress::default(), &mut Charge::under(ceiling))
 }
 
 /// What a file says it holds, from its header and node table alone.
@@ -1154,6 +1166,18 @@ pub(crate) fn read_reporting(
     input: &mut impl Read,
     progress: &mut Progress,
 ) -> Result<(Document, ProjectState)> {
+    read_within(input, progress, &mut Charge::document())
+}
+
+/// [`read_reporting`] under the ceiling `charge` holds, which a test sets
+/// lower than six gibibytes for the reason [`refuse_bytes`] takes a limit,
+/// and leaves holding what was charged, which a test compares with what the
+/// writer charged.
+fn read_within(
+    input: &mut impl Read,
+    progress: &mut Progress,
+    charge: &mut Charge,
+) -> Result<(Document, ProjectState)> {
     let header = read_header(input)?;
     let mut state = ProjectState { view: header.view, ..ProjectState::default() };
 
@@ -1164,11 +1188,11 @@ pub(crate) fn read_reporting(
     // is refused rather than repaired: a wrong `kind` would misalign every
     // stream after it.
     let mut total = 0u64;
-    // And the running byte total, which the mask rides in. Two counters rather
-    // than one because they bound different things: this one is memory and is
-    // the ceiling the running application is held to, while `total` bounds a
-    // *declared* count before the stream it describes is entered at all.
-    let mut bytes = 0u64;
+    // And `charge`, the running total of memory, which the mask and the
+    // sections after the bodies ride in. Two counters rather than one because
+    // they bound different things: `charge` is memory and is the ceiling the
+    // running application is held to, while `total` bounds a *declared* count
+    // before the stream it describes is entered at all.
     let mut loaded: Vec<(NodeMeta, Option<Volume>)> = Vec::with_capacity(rows.len());
     for row in rows {
         if !row.is_body {
@@ -1190,18 +1214,20 @@ pub(crate) fn read_reporting(
         if total > MAX_BRICKS {
             return Err(ProjectError::TooLarge { bricks: total, limit: MAX_BRICKS });
         }
-        let mut volume = read_bricks(input, count, header.voxel_size, &mut bytes, progress)?;
+        let mut volume = read_bricks(input, count, header.voxel_size, charge, progress)?;
         // This body's mask, immediately after its bricks and before the next
         // body's count.
         let mut mask = MaskField::default();
-        read_mask(input, &mut mask, &mut bytes)?;
+        read_mask(input, &mut mask, charge)?;
         volume.replace_mask(mask);
         loaded.push((row.meta, Some(volume)));
     }
 
     let mut doc = Document::from_table(header.voxel_size, loaded, active);
     // The sections, by the one table there is. See `project/sections.rs`.
-    sections::read(input, &mut doc, &mut state)?;
+    // They carry on the same charge: a run-length paint brick is 23 bytes
+    // here and 131,072 in memory (issue 529).
+    sections::read(input, &mut doc, &mut state, charge)?;
     // Nothing has been meshed yet, and the renderer holds whatever the previous
     // model left. Marking everything dirty is what makes the load visible.
     doc.mark_everything_dirty();
@@ -1213,7 +1239,7 @@ fn read_bricks(
     input: &mut impl Read,
     count: u64,
     voxel_size: f32,
-    document_bytes: &mut u64,
+    charge: &mut Charge,
     progress: &mut Progress,
 ) -> Result<Volume> {
     let mut volume = Volume::new(voxel_size);
@@ -1228,7 +1254,9 @@ fn read_bricks(
         // Charged before the array is allocated rather than after it is
         // inserted, so the ceiling bounds what this build asks the allocator
         // for and not merely what it ends up holding.
-        charge(document_bytes, field_brick_bytes(tag[0] == TAG_DENSE), MAX_DOCUMENT_BYTES)?;
+        charge
+            .bricks(BrickOf::Field, tag[0] == TAG_DENSE, 1)
+            .map_err(|over| over.at(Charged::Bodies))?;
         let brick = match tag[0] {
             TAG_UNIFORM => Brick::Uniform(read_distance(input)?),
             TAG_DENSE => {
@@ -1285,7 +1313,7 @@ fn read_brick_coord(input: &mut impl Read) -> Result<BrickCoord> {
 /// byte total, charged here at the *cheapest* a record can be -- a uniform
 /// brick, no array -- before one allocation is made, and then at what each
 /// record actually costs as it arrives.
-fn read_mask(input: &mut impl Read, mask: &mut MaskField, document_bytes: &mut u64) -> Result<()> {
+fn read_mask(input: &mut impl Read, mask: &mut MaskField, charge: &mut Charge) -> Result<()> {
     let flags = read_exact::<1>(input)?[0];
     if flags & RESERVED_MASK_FLAGS != 0 {
         return Err(ProjectError::ReservedMaskFlags { found: flags });
@@ -1295,18 +1323,16 @@ fn read_mask(input: &mut impl Read, mask: &mut MaskField, document_bytes: &mut u
     let count = read_u64(input)?;
     // The claim, at its floor, before anything is read from it: a count of a
     // billion is refused here rather than after a billion map insertions.
-    // Charged against a copy of the total, because the floor is a prediction
-    // about records that have not arrived and each one is charged what it
-    // really costs below.
-    let floor = document_bytes.saturating_add(count.saturating_mul(mask_brick_bytes(false)));
-    if floor > MAX_DOCUMENT_BYTES {
-        return Err(ProjectError::TooMuchData { bytes: floor, limit: MAX_DOCUMENT_BYTES });
-    }
+    // Not charged, because the floor is a prediction about records that have
+    // not arrived and each one is charged what it really costs below.
+    charge.could_hold(BrickOf::Mask, count).map_err(|over| over.at(Charged::Bodies))?;
 
     for _ in 0..count {
         let coord = read_brick_coord(input)?;
         let tag: [u8; 1] = read_exact(input)?;
-        charge(document_bytes, mask_brick_bytes(tag[0] == TAG_MASK_DENSE), MAX_DOCUMENT_BYTES)?;
+        charge
+            .bricks(BrickOf::Mask, tag[0] == TAG_MASK_DENSE, 1)
+            .map_err(|over| over.at(Charged::Bodies))?;
         let brick = match tag[0] {
             TAG_MASK_UNIFORM => MaskBrick::Uniform(read_exact::<1>(input)?[0]),
             TAG_MASK_DENSE => {
@@ -3191,7 +3217,7 @@ mod tests {
         bytes[count_at..count_at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
 
         match read(&mut bytes.as_slice()) {
-            Err(ProjectError::TooMuchData { bytes, limit }) => {
+            Err(ProjectError::TooMuchData { at: Charged::Bodies, bytes, limit }) => {
                 assert_eq!(limit, MAX_DOCUMENT_BYTES);
                 assert!(bytes > limit, "the refusal reported a total inside the ceiling");
             }
@@ -3225,27 +3251,6 @@ mod tests {
                 loaded.body_count()
             );
         }
-    }
-
-    /// The accounting the byte total is made of, pinned so that a future edit
-    /// to either side of the format has to move both.
-    ///
-    /// A dense mask brick is exactly a quarter of a dense field brick's
-    /// payload, which is the +25.000% every file-size figure about masking is
-    /// arithmetic over. The per-entry term is what stops a file claiming
-    /// billions of uniform mask bricks -- one byte of payload each -- from
-    /// passing a byte cap while asking for hundreds of gigabytes of hash map.
-    #[test]
-    fn a_dense_mask_brick_costs_a_quarter_of_a_dense_field_brick() {
-        assert_eq!(MASK_BRICK_BYTES * 4, BRICK_BYTES);
-        assert_eq!(mask_brick_bytes(true), MASK_ENTRY_BYTES + MASK_BRICK_BYTES as u64);
-        assert_eq!(mask_brick_bytes(false), MASK_ENTRY_BYTES);
-        assert!(
-            mask_brick_bytes(false) > 0,
-            "a uniform mask brick charging nothing bounds nothing: a file could claim billions \
-             of them and pass the byte cap"
-        );
-        assert_eq!(field_brick_bytes(true), FIELD_ENTRY_BYTES + BRICK_BYTES as u64);
     }
 
     /// The write side of the byte ceiling, entered at a limit a test can reach.
@@ -3290,26 +3295,29 @@ mod tests {
         ] {
             assert!(count > 0, "the fixture has no {what}, so this test cannot pin their row");
         }
-        let expected = dense * field_brick_bytes(true)
-            + uniform * field_brick_bytes(false)
-            + dense_masks * mask_brick_bytes(true)
-            + uniform_masks * mask_brick_bytes(false);
+        let expected = dense * BrickOf::Field.bytes(true)
+            + uniform * BrickOf::Field.bytes(false)
+            + dense_masks * BrickOf::Mask.bytes(true)
+            + uniform_masks * BrickOf::Mask.bytes(false);
 
         // A document that fits its ceiling exactly is accepted: the refusal is
         // past the limit, not at it.
-        refuse_bytes(&doc, expected).expect("a document at exactly the limit was refused");
+        assert_eq!(
+            refuse_bytes(&doc, expected).expect("a document at exactly the limit was refused"),
+            expected
+        );
 
         // One byte under, and the total is monotone, so the first charge that
         // crosses is the last one -- the reported total is the whole document.
         match refuse_bytes(&doc, expected - 1) {
-            Err(ProjectError::TooMuchData { bytes, limit }) => {
+            Err(ProjectError::TooMuchData { at: Charged::Bodies, bytes, limit }) => {
                 assert_eq!(limit, expected - 1);
                 assert_eq!(
                     bytes, expected,
                     "the refusal reported a total the census disagrees with"
                 );
             }
-            Ok(()) => panic!("a document over the limit was accepted by the writer"),
+            Ok(_) => panic!("a document over the limit was accepted by the writer"),
             Err(other) => panic!("expected a byte total refusal, got {other:?}"),
         }
 
@@ -3383,18 +3391,18 @@ mod tests {
     }
 
     /// Files of the sculpt for the tests of the sections.
-    struct Sectioned {
+    pub(super) struct Sectioned {
         /// The sculpt with no section.
-        plain: Vec<u8>,
+        pub(super) plain: Vec<u8>,
         /// The sculpt painted, in two layers, in a folder that combines, with
         /// a symmetry and with references: every section, in the table's
         /// order.
-        bytes: Vec<u8>,
+        pub(super) bytes: Vec<u8>,
         /// Where the sections of `bytes` begin.
-        at: usize,
+        pub(super) at: usize,
     }
 
-    fn sectioned() -> Sectioned {
+    pub(super) fn sectioned() -> Sectioned {
         use crate::brush::Symmetry;
         use crate::combine::{BoolOp, BoolState};
         use crate::reference::References;

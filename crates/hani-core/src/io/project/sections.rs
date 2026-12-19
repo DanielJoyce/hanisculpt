@@ -26,10 +26,18 @@
 //! not hold to its length is [`ProjectError::Truncated`], and one whose bytes
 //! do not decode is [`ProjectError::UnreadableSection`]. The same caps hold
 //! on the way out, so this build never writes a section its reader refuses.
+//!
+//! **What a section expands to is charged before it is made** (issue 529).
+//! The bodies' running total goes on through every decoder, which charges a
+//! brick of paint, and what a stack is put together into, at what it takes
+//! in memory and not what it took on disk: one past the document's ceiling
+//! is [`ProjectError::TooMuchData`], at the section's name. The writer
+//! charges the same at the same rates, in [`super::refuse_bytes`].
 
 use std::io::{Read, Write};
 
-use super::{ProjectError, ProjectState, Result, read_u64, write_u64};
+use super::charge::{Charge, Refused};
+use super::{Charged, ProjectError, ProjectState, Result, read_u64, write_u64};
 use crate::body::{Document, Node, NodeId};
 
 /// Which section a row of the table is.
@@ -70,9 +78,18 @@ struct Row {
     cap: u64,
     /// The section's bytes, or `None` where the document has nothing for it.
     encode: fn(&Document, &ProjectState) -> Option<Vec<u8>>,
-    /// The section's bytes into the document and the state: `false` where
-    /// they are not a section this build could have written.
-    decode: fn(&[u8], &mut Document, &mut ProjectState) -> bool,
+    /// The section's bytes into the document and the state, what they hold
+    /// in memory charged to the document's total as they are read (the paint
+    /// and the layers; the rest hold what their bytes hold, under their cap).
+    decode: fn(&[u8], &mut Document, &mut ProjectState, &mut Charge) -> Decoded,
+}
+
+/// What a row's decoder made of its bytes.
+type Decoded = std::result::Result<(), Refused>;
+
+/// A decoder's `true` or `false` as what a row returns.
+fn readable(read: bool) -> Decoded {
+    if read { Ok(()) } else { Err(Refused::Unreadable) }
 }
 
 /// Every section, in the order of the file.
@@ -151,6 +168,7 @@ pub(super) fn read(
     input: &mut impl Read,
     doc: &mut Document,
     state: &mut ProjectState,
+    charge: &mut Charge,
 ) -> Result<()> {
     // Where in the table the next section may be: past the last one read.
     let mut next = 0;
@@ -181,8 +199,10 @@ pub(super) fn read(
         if read as u64 != length {
             return Err(ProjectError::Truncated);
         }
-        if !(row.decode)(&bytes, doc, state) {
-            return Err(ProjectError::UnreadableSection(row.section));
+        match (row.decode)(&bytes, doc, state, charge) {
+            Ok(()) => {}
+            Err(Refused::Unreadable) => return Err(ProjectError::UnreadableSection(row.section)),
+            Err(Refused::Over(over)) => return Err(over.at(Charged::Section(row.section))),
         }
     }
     Ok(())
@@ -219,14 +239,17 @@ fn encode_paint(doc: &Document, _: &ProjectState) -> Option<Vec<u8>> {
     crate::paint::file::encode(fields.iter().copied())
 }
 
-fn decode_paint(bytes: &[u8], doc: &mut Document, _: &mut ProjectState) -> bool {
-    let Ok(fields) = crate::paint::file::decode(bytes, doc.body_count()) else {
-        return false;
-    };
+fn decode_paint(
+    bytes: &[u8],
+    doc: &mut Document,
+    _: &mut ProjectState,
+    charge: &mut Charge,
+) -> Decoded {
+    let fields = crate::paint::file::decode(bytes, doc.body_count(), charge)?;
     for ((_, volume), field) in doc.bodies_mut().zip(fields) {
         *volume.paint_mut() = field;
     }
-    true
+    Ok(())
 }
 
 /// Each body's stack, or nothing for a body whose paint is one plain layer.
@@ -238,26 +261,30 @@ fn encode_layers(doc: &Document, _: &ProjectState) -> Option<Vec<u8>> {
     crate::paint::layer_file::encode(&stacks)
 }
 
-fn decode_layers(bytes: &[u8], doc: &mut Document, _: &mut ProjectState) -> bool {
-    let Ok(stacks) = crate::paint::layer_file::decode(bytes, doc.body_count()) else {
-        return false;
-    };
+fn decode_layers(
+    bytes: &[u8],
+    doc: &mut Document,
+    _: &mut ProjectState,
+    charge: &mut Charge,
+) -> Decoded {
+    let stacks = crate::paint::layer_file::decode(bytes, doc.body_count(), charge)?;
     for ((_, volume), stack) in doc.bodies_mut().zip(stacks) {
         if let Some(stack) = stack {
             volume.restore_layers(stack);
         }
     }
-    true
+    Ok(())
 }
 
-fn decode_references(bytes: &[u8], _: &mut Document, state: &mut ProjectState) -> bool {
-    match crate::reference::References::decode(bytes) {
-        Some(references) => {
-            state.references = references;
-            true
-        }
-        None => false,
-    }
+fn decode_references(
+    bytes: &[u8],
+    _: &mut Document,
+    state: &mut ProjectState,
+    _: &mut Charge,
+) -> Decoded {
+    let references = crate::reference::References::decode(bytes).ok_or(Refused::Unreadable)?;
+    state.references = references;
+    Ok(())
 }
 
 /// The ids of the node table, in its order, which is what a section's rows
@@ -266,30 +293,35 @@ fn ids(doc: &Document) -> Vec<NodeId> {
     doc.nodes().iter().map(|node| node.id).collect()
 }
 
-fn decode_combine(bytes: &[u8], doc: &mut Document, _: &mut ProjectState) -> bool {
-    let Some(rows) = crate::combine::decode(bytes, doc.node_count()) else {
-        return false;
-    };
+fn decode_combine(
+    bytes: &[u8],
+    doc: &mut Document,
+    _: &mut ProjectState,
+    _: &mut Charge,
+) -> Decoded {
+    let rows = crate::combine::decode(bytes, doc.node_count()).ok_or(Refused::Unreadable)?;
     let ids = ids(doc);
     for (index, state) in rows {
         doc.set_bool_state(ids[index], state);
     }
-    true
+    Ok(())
 }
 
-fn decode_symmetry(bytes: &[u8], doc: &mut Document, _: &mut ProjectState) -> bool {
-    let Some(rows) = crate::symmetry_frames::decode(bytes, doc.node_count()) else {
-        return false;
-    };
+fn decode_symmetry(
+    bytes: &[u8],
+    doc: &mut Document,
+    _: &mut ProjectState,
+    _: &mut Charge,
+) -> Decoded {
+    let rows =
+        crate::symmetry_frames::decode(bytes, doc.node_count()).ok_or(Refused::Unreadable)?;
     let ids = ids(doc);
     for (index, symmetry) in rows {
         let id = ids[index];
-        if !doc.node(id).is_some_and(Node::is_body) {
-            return false;
-        }
+        readable(doc.node(id).is_some_and(Node::is_body))?;
         doc.put_symmetry(id, symmetry);
     }
-    true
+    Ok(())
 }
 
 #[cfg(test)]

@@ -44,6 +44,7 @@ use glam::IVec3;
 
 use super::field::{BARE, PaintBrick, PaintField, Rgba, stored};
 use crate::brick::{BRICK_VOXELS, BrickCoord};
+use crate::io::project::charge::{BrickOf, Charge, OverCeiling, Refused};
 
 const UNIFORM: u8 = 0;
 const RUNS: u8 = 1;
@@ -66,6 +67,9 @@ pub enum PaintFileError {
     /// A brick sits further out than the lattice reaches
     /// ([`BrickCoord::REACH`]).
     OutOfReach,
+    /// The paint would take the document past its memory ceiling: `bytes`
+    /// with what came before it, against `limit`.
+    TooMuch { bytes: u64, limit: u64 },
 }
 
 impl std::fmt::Display for PaintFileError {
@@ -81,6 +85,9 @@ impl std::fmt::Display for PaintFileError {
             PaintFileError::BadRuns => f.write_str("a paint brick's runs do not make a brick"),
             PaintFileError::Trailing => f.write_str("there is something after the last paint"),
             PaintFileError::OutOfReach => f.write_str("a paint brick lies out of reach"),
+            PaintFileError::TooMuch { bytes, limit } => {
+                write!(f, "with its paint the file comes to {bytes} bytes, past {limit}")
+            }
         }
     }
 }
@@ -155,12 +162,39 @@ pub(crate) fn encode<'a>(bodies: impl Iterator<Item = &'a PaintField> + Clone) -
     Some(out)
 }
 
+impl From<OverCeiling> for PaintFileError {
+    fn from(OverCeiling { bytes, limit }: OverCeiling) -> PaintFileError {
+        PaintFileError::TooMuch { bytes, limit }
+    }
+}
+
+impl From<PaintFileError> for Refused {
+    fn from(error: PaintFileError) -> Refused {
+        match error {
+            PaintFileError::TooMuch { bytes, limit } => Refused::Over(OverCeiling { bytes, limit }),
+            _ => Refused::Unreadable,
+        }
+    }
+}
+
 /// Read a section back into one field for each of `bodies` bodies.
+///
+/// Each brick is charged to `charge` at what it costs in memory before it
+/// is allocated, and each body's count at the least its bricks can cost
+/// before one of them is read: a brick of runs is a few dozen bytes here
+/// and 131,072 in memory, so the section's length bounds nothing of what
+/// it asks for (issue 529). A brick charged dense and stored as one paint
+/// once its body is read stays charged dense: the charge bounds what the
+/// read asks the allocator for on its way, not what it ends holding.
 #[debug_ensures(
     ret.as_ref().map_or(true, |fields| fields.len() == bodies),
     "a field for each body, or no fields"
 )]
-pub(crate) fn decode(bytes: &[u8], bodies: usize) -> Result<Vec<PaintField>, PaintFileError> {
+pub(crate) fn decode(
+    bytes: &[u8],
+    bodies: usize,
+    charge: &mut Charge,
+) -> Result<Vec<PaintField>, PaintFileError> {
     let mut rest = bytes;
     let mut take = |count: usize| -> Result<&[u8], PaintFileError> {
         if rest.len() < count {
@@ -181,6 +215,7 @@ pub(crate) fn decode(bytes: &[u8], bodies: usize) -> Result<Vec<PaintField>, Pai
     for _ in 0..bodies {
         let mut field = PaintField::default();
         let bricks = word(take(4)?);
+        charge.could_hold(BrickOf::Paint, u64::from(bricks))?;
         for _ in 0..bricks {
             let at = take(12)?;
             let component = |index: usize| {
@@ -190,7 +225,9 @@ pub(crate) fn decode(bytes: &[u8], bodies: usize) -> Result<Vec<PaintField>, Pai
             if !coord.within_reach() {
                 return Err(PaintFileError::OutOfReach);
             }
-            let brick = match take(1)?[0] {
+            let kind = take(1)?[0];
+            charge.bricks(BrickOf::Paint, kind != UNIFORM, 1)?;
+            let brick = match kind {
                 UNIFORM => PaintBrick::Uniform(rgba(take(4)?)),
                 RUNS => {
                     let runs = word(take(4)?);
@@ -238,6 +275,12 @@ pub(crate) fn decode(bytes: &[u8], bodies: usize) -> Result<Vec<PaintField>, Pai
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The section read under the document's ceiling, which no test here
+    /// comes near: the charge has tests of its own in the project's.
+    fn decode(bytes: &[u8], bodies: usize) -> Result<Vec<PaintField>, PaintFileError> {
+        super::decode(bytes, bodies, &mut Charge::document())
+    }
     use crate::volume::Volume;
     use glam::Vec3;
 

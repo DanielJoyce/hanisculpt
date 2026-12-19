@@ -298,15 +298,7 @@ pub(super) fn any_open_line() -> impl Strategy<Value = (String, Vec<Vector>)> {
     let centre = (250.0f32..550.0, 200.0f32..400.0).prop_map(|(x, y)| Vec2::new(x, y));
     let bow = (centre.clone(), 0.0..TAU, 60.0f32..700.0, -150.0f32..150.0).prop_map(
         |(middle, turn, chord, bow)| {
-            let along = Vec2::from_angle(turn);
-            let across = Vec2::new(along.y, -along.x);
-            let points: Vec<Vec2> = (0..=120)
-                .map(|step| {
-                    let t = step as f32 / 120.0;
-                    middle + along * chord * (t - 0.5) + across * bow * 4.0 * t * (1.0 - t)
-                })
-                .collect();
-            (format!("bow {bow:.0} on {chord:.0} at {turn:.2}"), points)
+            (format!("bow {bow:.0} on {chord:.0} at {turn:.2}"), bowed(middle, turn, chord, bow))
         },
     );
     let u = (centre.clone(), 0.0..TAU, -10.0f32..45.0, hani_core::testing::float_in(0.4..1.1))
@@ -345,6 +337,20 @@ pub(super) fn any_open_line() -> impl Strategy<Value = (String, Vec<Vector>)> {
             (name, inside)
         },
     )
+}
+
+/// The bow of [`any_open_line`] round `middle`: 121 points along a chord of
+/// `chord` px turned `turn` radians, whose middle stands `bow` px off the
+/// chord to its left (to its right for a negative `bow`), as a parabola.
+fn bowed(middle: Vec2, turn: f32, chord: f32, bow: f32) -> Vec<Vec2> {
+    let along = Vec2::from_angle(turn);
+    let across = Vec2::new(along.y, -along.x);
+    (0..=120)
+        .map(|step| {
+            let t = step as f32 / 120.0;
+            middle + along * chord * (t - 0.5) + across * bow * 4.0 * t * (1.0 - t)
+        })
+        .collect()
 }
 
 /// The U of [`any_open_line`] round `middle`: down, across and up, 320 px
@@ -406,6 +412,10 @@ const SURELY_INSIDE_PX: f32 = 3.0 * JUDGE_MARGIN_PX;
 /// What the layer shades is worked through the camera's picture, so a
 /// picture that put every pixel in one place would shade nothing where
 /// this says there is something to shade.
+///
+/// Nothing to shade for a closed loop the release takes for a click, asked
+/// as the release asks it ([`takes_for_a_click`]): one that encloses
+/// nothing.
 pub(super) fn surely_shaded(
     path: &[Vector],
     closed: bool,
@@ -414,6 +424,9 @@ pub(super) fn surely_shaded(
 ) -> usize {
     let line = pixels(path);
     let (outline, outside) = if closed {
+        if takes_for_a_click(&line) {
+            return 0;
+        }
         (line, flip)
     } else {
         let reach = crate::sketch::least_reach(&line, Vec2::new(SIZE.x, SIZE.y));
@@ -430,6 +443,18 @@ pub(super) fn surely_shaded(
                 && distance_to_edges(&outlines, *pixel) > SURELY_INSIDE_PX
         })
         .count()
+}
+
+/// Whether the release takes the Freehand loop `path`, closed, for a click,
+/// and refuses it: the line it makes of it spans less than
+/// `CLICK_SLOP_PX`, the question `Sketcher::finished` asks. A loop that
+/// strays no more than `sketch::FIT_PX` (3 px) from a line out and back is
+/// fitted as that line, whose out and back `sketch::cleaned` takes away,
+/// leaving one point: it encloses nothing, and shades and takes nothing
+/// (issue 563).
+fn takes_for_a_click(path: &[Vec2]) -> bool {
+    let knots = crate::sketch::fitted(path, true);
+    !crate::sketch::Sketch { shape: Shape::Freehand, knots, closed: true }.spans(CLICK_SLOP_PX)
 }
 
 /// Fewer points than this surely shaded and a case is not asked to have
@@ -459,6 +484,10 @@ proptest! {
     /// joined, drawn Freehand with Through on and Flip on or off, and
     /// released in a new document's view. A point further than 8 px from
     /// every edge of the region goes if it is shaded and stays if it is not.
+    /// A loop within 3 px of a line out and back encloses nothing and is
+    /// asked to shade and take nothing: the measure is the release's own,
+    /// [`takes_for_a_click`], and
+    /// [`a_loop_that_encloses_nothing_cuts_nothing`] holds the rule.
     ///
     /// Orthographic alone. In perspective the layer shades a closed shape
     /// as its outline on the glass, which is a cone from the eye, and the
@@ -498,14 +527,21 @@ fn open_line_cut_as_shaded(case: &str, path: &[Vector], orthographic: bool) -> T
 /// name, with Flip on or off.
 fn closed_loop_cut_as_shaded(case: &str, path: &[Vector], flip: bool) -> TestCaseResult {
     prop_assume!(!on_the_cube(pixels(&path[..1])[0]));
-    let mut app = cut_armed(Shape::Freehand);
-    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(false)));
-    update(&mut app, Message::Sketch(SketchMessage::Through(true)));
-    update(&mut app, Message::Sketch(SketchMessage::Flip(flip)));
+    let app = closed_cut_armed(flip);
     let to_shade = surely_shaded(path, true, flip, &inside_the_ball(&app));
     let (shown, agreement, app) = shaded_and_cut(app, path);
     prop_assert!(shown.closed, "{}: the loop did not close", case);
     cut_as_shaded(&format!("{case} flip {flip}"), to_shade, &agreement, &app)
+}
+
+/// The cut armed as [`the_shading_is_the_cut_for_any_closed_loop`] draws:
+/// Freehand, orthographic, Through on and Flip as `flip`.
+fn closed_cut_armed(flip: bool) -> Hani {
+    let mut app = cut_armed(Shape::Freehand);
+    update(&mut app, Message::Lens(crate::message::LensMessage::Perspective(false)));
+    update(&mut app, Message::Sketch(SketchMessage::Through(true)));
+    update(&mut app, Message::Sketch(SketchMessage::Flip(flip)));
+    app
 }
 
 /// Whether a cut agreed with its shading: no point shaded and left, none
@@ -564,6 +600,47 @@ fn the_review_s_closed_u_is_cut_as_shaded() {
     assert!(first.distance(last) < 4.5, "the U's ends are {} px apart", first.distance(last));
     for flip in [false, true] {
         closed_loop_cut_as_shaded("the review's U", &path, flip).unwrap();
+    }
+}
+
+/// The loop [`the_shading_is_the_cut_for_any_closed_loop`] failed on at
+/// c63c8cd (seed 51473a33, issue 563), a bow of 2 px on a chord of 246 px
+/// closed by its chord, and what it shrank to, a bow of none on 60 px: a
+/// line out and back. Both are fitted as a line out and back and enclose
+/// nothing.
+pub(super) fn loops_of_no_area() -> [(&'static str, Vec<Vector>); 2] {
+    let closed = |points: Vec<Vec2>| {
+        closed_loop(points.into_iter().map(|p| Vector::new(p.x, p.y)).collect())
+    };
+    [
+        ("bow -2 on 246 at 2.19, closed", closed(bowed(v(545.5, 277.3), 2.19, 246.0, -2.0))),
+        ("bow 0 on 60 at 0.00, closed", closed(bowed(v(250.0, 200.0), 0.0, 60.0, 0.0))),
+    ]
+}
+
+/// **A loop that encloses nothing cuts nothing**, with Flip off or on:
+/// the layer shades nothing while [`loops_of_no_area`] are drawn, and the
+/// release refuses each as it refuses a click. The body is as it was,
+/// nothing is recorded for undo and the document is not changed. And
+/// [`the_shading_is_the_cut_for_any_closed_loop`] holds for them.
+#[test]
+fn a_loop_that_encloses_nothing_cuts_nothing() {
+    for (case, path) in loops_of_no_area() {
+        for flip in [false, true] {
+            let (app, untouched) = (closed_cut_armed(flip), closed_cut_armed(flip));
+            let entries = app.history.stats().undo_entries;
+            let (shown, agreement, app) = shaded_and_cut(app, &path);
+            assert!(shown.closed, "{case} flip {flip}: the loop did not close");
+            assert!(shown.region.is_empty(), "{case} flip {flip}: shaded {:?}", agreement);
+            assert_eq!(
+                app.status, "cut cancelled: draw a line across the model",
+                "{case} flip {flip}"
+            );
+            assert!(!app.unsaved, "{case} flip {flip}: the document was changed");
+            assert_eq!(app.history.stats().undo_entries, entries, "{case} flip {flip}");
+            assert!(same_field(&app, &untouched), "{case} flip {flip}: the body was cut");
+            closed_loop_cut_as_shaded(case, &path, flip).unwrap();
+        }
     }
 }
 

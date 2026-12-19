@@ -673,10 +673,11 @@ impl StampGesture {
         };
 
         // The stamp and each of its mirrors.
-        let mut flips = [Flip::IDENTITY; Symmetry::MAX_MIRRORS];
-        let mirrors = if symmetry.is_off() { 0 } else { symmetry.flips(mirror_centre, &mut flips) };
-        let frames: Vec<Frame> = std::iter::once(frame)
-            .chain(flips[..mirrors].iter().map(|flip| frame.flipped(*flip)))
+        let frames: Vec<Frame> = symmetry
+            .twins(mirror_centre)
+            .iter()
+            .enumerate()
+            .map(|(index, flip)| if index == 0 { frame } else { frame.flipped(*flip) })
             .collect();
 
         let lift = placement.height.abs();
@@ -2305,6 +2306,41 @@ mod tests {
                 locks(largest * 1.05 + 2.0 * voxel_size).is_err(),
                 "past the largest, {}, a stamp is still pressed", largest
             );
+        }
+    }
+
+    /// Issue 438: a gesture presses at each of a symmetry's places once,
+    /// each copy's frame the old loop's to the bit, in its order: under one
+    /// mirror, three and six round Y, and the first half of the old loop
+    /// under sixteen round Y with three mirrors.
+    #[test]
+    fn a_gesture_presses_at_each_place_once() {
+        use crate::brush::symmetry_frames::symmetry_tests::{old_twins, roads_symmetries};
+        let rivet = Alpha::built_in(BuiltIn::Rivet);
+        let placement = on_top(3.1, 2.3, 1.5, 0.5);
+        let frame = Frame::of(&placement).expect("a frame");
+        let bits = |frame: &Frame| {
+            [frame.centre, frame.normal, frame.right, frame.up]
+                .map(|way| way.to_array().map(f32::to_bits))
+        };
+        for (name, symmetry) in roads_symmetries() {
+            let mut volume = block();
+            let mut gesture = StampGesture::new();
+            gesture.begin();
+            gesture.apply(&mut volume, &rivet, &placement, symmetry, Vec3::ZERO).expect("a stamp");
+            assert_eq!(gesture.count, symmetry.twins(Vec3::ZERO).len(), "{name}");
+            let old = old_twins(symmetry, Vec3::ZERO);
+            for (index, twin) in gesture.twins[..gesture.count].iter().enumerate() {
+                let was = if index == 0 { frame } else { frame.flipped(old[index]) };
+                let now = Frame {
+                    centre: twin.centre,
+                    normal: twin.normal,
+                    right: twin.right,
+                    up: twin.up,
+                };
+                assert_eq!(bits(&now), bits(&was), "{name}: copy {index}");
+            }
+            gesture.end();
         }
     }
 }

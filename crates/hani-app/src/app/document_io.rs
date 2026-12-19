@@ -465,7 +465,7 @@ impl Hani {
                 return Err(NotOpened::Unopenable);
             }
         };
-        hani_core::project::read(&mut reader).map_err(|error| {
+        hani_core::project::read_under(&mut reader, self.ceiling).map_err(|error| {
             // The message says what was expected as well as what was found,
             // because "a file from a different build" and "a partial
             // download" look identical without it.
@@ -599,7 +599,7 @@ impl Hani {
         let saved = replace_checked(
             path,
             |out| {
-                hani_core::project::write(out, &self.doc, &state)
+                hani_core::project::write_under(out, &self.doc, &state, self.ceiling)
                     .map_err(|e| super::refused_project::words(&e))
             },
             |back| self.check_written(back),

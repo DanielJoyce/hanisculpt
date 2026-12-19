@@ -1249,13 +1249,7 @@ impl Document {
     pub fn totals(&self) -> VolumeStats {
         let mut totals = VolumeStats::default();
         for (_, volume) in self.bodies() {
-            let stats = volume.stats();
-            totals.dense_bricks += stats.dense_bricks;
-            totals.uniform_bricks += stats.uniform_bricks;
-            totals.mask_bricks += stats.mask_bricks;
-            totals.mask_dense_bricks += stats.mask_dense_bricks;
-            totals.mask_bytes += stats.mask_bytes;
-            totals.resident_bytes += stats.resident_bytes;
+            totals += volume.stats();
         }
         totals
     }
@@ -2112,6 +2106,36 @@ pub fn resolve_visibility(nodes: &[Node], solo: Option<NodeId>, out: &mut Vec<bo
     }
 }
 
+/// A count of bytes as the document's memory ceiling is worded wherever it
+/// is quoted: in gigabytes of 2^30 bytes, to a tenth ("3.4 GB"), or to the
+/// precision asked for (`{:.0}` gives "6 GB").
+///
+/// One home for it, so that a refusal to add a body ([`GrowthGuard`]), to
+/// resample, and to save or open a file over the ceiling quote the same
+/// ceiling in the same words.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gigabytes(pub f64);
+
+impl Gigabytes {
+    /// `bytes` rounded UP to the next tenth of a gigabyte, for a size that
+    /// is past a ceiling: worded to a tenth, the default, it never reads as
+    /// the ceiling's own number. One byte over 6 GB is "6.1 GB"; a size
+    /// that is a whole tenth is itself. A size worded to the nearest tenth
+    /// read "6.0 GB, and a file holds at most 6 GB" for up to 0.05 GB over
+    /// (the re-check of pull request 555).
+    pub fn rounded_up(bytes: f64) -> Self {
+        const GIGABYTE: f64 = 1024.0 * 1024.0 * 1024.0;
+        Self((bytes / GIGABYTE * 10.0).ceil() / 10.0 * GIGABYTE)
+    }
+}
+
+impl std::fmt::Display for Gigabytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let places = f.precision().unwrap_or(1);
+        write!(f, "{:.*} GB", places, self.0 / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+
 /// The ceilings a growing document is measured against, and the one place the
 /// arithmetic that predicts a refusal lives.
 ///
@@ -2216,11 +2240,10 @@ impl GrowthGuard {
         // to completely different remedies.
         let why = if byte_fit <= vertex_fit {
             format!(
-                "it needs about {:.1} GB of memory and the document has {:.1} GB left of a \
-                 {:.0} GB ceiling",
-                bytes / (1024.0 * 1024.0 * 1024.0),
-                byte_headroom / (1024.0 * 1024.0 * 1024.0),
-                MAX_VOLUME_BYTES / (1024.0 * 1024.0 * 1024.0),
+                "it needs about {} of memory and the document has {} left of a {:.0} ceiling",
+                Gigabytes(bytes),
+                Gigabytes(byte_headroom),
+                Gigabytes(MAX_VOLUME_BYTES),
             )
         } else {
             format!(

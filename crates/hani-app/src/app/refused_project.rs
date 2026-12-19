@@ -8,7 +8,7 @@
 //! opens or writes a project says them: Open, the recovery file, a model
 //! of the library and a shelf's thumbnail (issue 436).
 
-use hani_core::{ProjectError, Section};
+use hani_core::{Charged, Gigabytes, ProjectError, Section};
 
 /// The words for a refused or failed project file, after "could not read
 /// <file>: " or "could not write <file>: ". A refusal both a read and a
@@ -31,9 +31,18 @@ pub(crate) fn words(error: &ProjectError) -> String {
         ProjectError::TooLarge { bricks, limit } => {
             format!("{bricks} bricks is past this build's limit of {limit}")
         }
-        ProjectError::TooMuchData { bytes, limit } => {
-            format!("its bodies and masks come to {bytes} bytes, and a file holds at most {limit}")
-        }
+        ProjectError::TooMuchData { at: Charged::Bodies, bytes, limit } => format!(
+            "its bodies and masks come to about {}, and a file holds at most {:.0}",
+            Gigabytes::rounded_up(*bytes as f64),
+            Gigabytes(*limit as f64)
+        ),
+        ProjectError::TooMuchData { at: Charged::Section(section), bytes, limit } => format!(
+            "with its {} it comes to about {}, and a file holds at most {:.0}{}",
+            section_words(*section),
+            Gigabytes::rounded_up(*bytes as f64),
+            Gigabytes(*limit as f64),
+            what_to_do(*section)
+        ),
         ProjectError::NodeCount { found, limit } => {
             format!("it claims {found} rows, and a document holds 1 to {limit}")
         }
@@ -94,6 +103,16 @@ fn section_words(section: Section) -> &'static str {
     }
 }
 
+/// What a person can do about a section that takes a document past the
+/// memory ceiling, after the sizes: only paint is charged to it, and a paint
+/// layer is what can be taken away or merged into another.
+fn what_to_do(section: Section) -> &'static str {
+    match section {
+        Section::Paint | Section::Layers => "; remove or merge paint layers",
+        Section::References | Section::Combine | Section::Symmetry => "",
+    }
+}
+
 /// A tag read from a file: its letters where they are printable, and an
 /// escape where not, so that the status line never carries a control byte.
 fn tag_words(tag: &[u8; 8]) -> String {
@@ -121,15 +140,74 @@ mod tests {
         assert!(!said.chars().any(char::is_control), "{said:?}");
     }
 
-    /// These two are a save's refusals as well as an open's, so their words
+    /// These are a save's refusals as well as an open's, so their words
     /// must be true after "could not write".
     #[test]
     fn a_refusal_a_save_can_give_does_not_speak_of_reading() {
-        for said in [
-            words(&ProjectError::SectionTooLong { section: Section::Paint, length: 9, cap: 8 }),
-            words(&ProjectError::TooMuchData { bytes: 9, limit: 8 }),
-        ] {
-            assert!(said.ends_with("a file holds at most 8"), "{said}");
+        let said =
+            words(&ProjectError::SectionTooLong { section: Section::Paint, length: 9, cap: 8 });
+        assert!(said.ends_with("a file holds at most 8"), "{said}");
+        for at in [Charged::Bodies, Charged::Section(Section::Layers)] {
+            let said = words(&ProjectError::TooMuchData { at, bytes: 9 << 30, limit: 6 << 30 });
+            assert!(said.contains("a file holds at most 6 GB"), "{said}");
         }
+    }
+
+    /// A document past the ceiling by its paint is refused by the part
+    /// that took it past, so a user knows it is the paint and not the
+    /// sculpt (issue 529), in the gigabytes the growth guard quotes the
+    /// same ceiling in, and with what to do about it.
+    #[test]
+    fn a_document_past_the_ceiling_by_its_paint_says_so() {
+        let gigabytes = |tenths: u64| tenths * (1 << 30) / 10;
+        for (section, named) in [(Section::Paint, "paint"), (Section::Layers, "paint layers")] {
+            let said = words(&ProjectError::TooMuchData {
+                at: Charged::Section(section),
+                bytes: gigabytes(105),
+                limit: gigabytes(60),
+            });
+            assert_eq!(
+                said,
+                format!(
+                    "with its {named} it comes to about 10.5 GB, and a file holds at most 6 GB; \
+                     remove or merge paint layers"
+                )
+            );
+        }
+        let said = words(&ProjectError::TooMuchData {
+            at: Charged::Bodies,
+            bytes: gigabytes(105),
+            limit: gigabytes(60),
+        });
+        assert_eq!(
+            said,
+            "its bodies and masks come to about 10.5 GB, and a file holds at most 6 GB"
+        );
+    }
+
+    /// What is past the ceiling never reads as the ceiling's own number:
+    /// the size is rounded up to the tenth, so one byte over 6 GB is 6.1 GB
+    /// (the re-check of pull request 555), and a size that is a whole tenth
+    /// is itself.
+    #[test]
+    fn a_size_just_past_the_ceiling_reads_as_past_it() {
+        let six = 6u64 << 30;
+        let said = |bytes| {
+            words(&ProjectError::TooMuchData {
+                at: Charged::Section(Section::Layers),
+                bytes,
+                limit: six,
+            })
+        };
+        assert_eq!(
+            said(six + 1),
+            "with its paint layers it comes to about 6.1 GB, and a file holds at most 6 GB; \
+             remove or merge paint layers"
+        );
+        assert_eq!(
+            said(six + (1 << 29)),
+            "with its paint layers it comes to about 6.5 GB, and a file holds at most 6 GB; \
+             remove or merge paint layers"
+        );
     }
 }

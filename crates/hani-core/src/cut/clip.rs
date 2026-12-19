@@ -209,7 +209,8 @@ impl ClipPlane {
 
 impl Symmetry {
     /// Every mirrored twin of a cutter about `centre`, never including the
-    /// cutter itself. Empty when no axis is on.
+    /// cutter itself: one for each of [`crate::brush::Twins::copies`]. Empty when no axis
+    /// is on.
     ///
     /// **A cut honours the mirror the same way a stroke does.** A stroke with X
     /// on lands on both sides, so a cut with X on has to take both sides too;
@@ -220,12 +221,10 @@ impl Symmetry {
     /// bounded lasso stays bounded on the other side. A sweep sends its frame
     /// through the same flips, and a radial copy is a flip too.
     ///
-    /// Allocates, unlike [`Symmetry::mirrors`], because a gesture produces one
+    /// Allocates, unlike [`Symmetry::twins`], because a gesture produces one
     /// cutter and not thousands of stamps.
     pub fn mirrored_cutters(self, cutter: &Cutter, centre: Vec3) -> Vec<Cutter> {
-        let mut flips = [Flip::IDENTITY; Self::MAX_MIRRORS];
-        let count = self.flips(centre, &mut flips);
-        flips[..count].iter().map(|flip| cutter.mirrored(*flip)).collect()
+        self.twins(centre).copies().iter().map(|flip| cutter.mirrored(*flip)).collect()
     }
 }
 
