@@ -3483,6 +3483,40 @@ level (Draw, Smooth, and the two that smooth), the two sides are within
 each other's runs. For issue 62: a layer that levels could have its
 skip back by a plane rule that knows what `most` holds.
 
+The per-brush rows of `benches/budget.rs`, retaken in the second round:
+ba33034 (before) against this branch before its last merge of `main`
+(after), six runs a side, interleaved, load 4.8 to 12.5. Each run's
+median, in milliseconds a stamp, the runs in the order they were taken.
+
+| Row | Before | After |
+|---|---|---|
+| a stamp of Draw | 0.324, 0.338, 0.335, 0.261, 0.517, 0.419 | 0.380, 0.402, 0.461, 0.332, 0.362, 0.292 |
+| a stamp of Clay | 0.122, 0.122, 0.126, 0.126, 0.205, 0.415 | 0.119, 0.375, 0.196, 0.124, 0.190, 0.123 |
+| a stamp of Smooth | 0.911, 0.916, 0.915, 0.973, 1.347, 1.876 | 0.937, 2.100, 1.722, 0.905, 0.961, 0.993 |
+| a stamp of Inflate | 0.107, 0.108, 0.109, 0.114, 0.193, 0.385 | 0.109, 0.242, 0.253, 0.107, 0.112, 0.115 |
+| a stamp of Pinch | 0.232, 0.232, 0.235, 0.245, 0.380, 0.455 | 0.232, 0.443, 0.398, 0.232, 0.242, 0.249 |
+| a stamp of Flatten | 0.114, 0.111, 0.119, 0.117, 0.123, 0.190 | 0.113, 0.333, 0.201, 0.115, 0.121, 0.119 |
+| a stamp of Move | 0.456, 0.458, 0.456, 0.473, 0.480, 0.913 | 0.453, 0.808, 0.896, 0.457, 0.478, 0.472 |
+| a stamp of Paint | 0.262, 0.271, 0.270, 0.326, 0.333, 0.669 | 0.300, 0.496, 0.641, 0.303, 0.343, 0.347 |
+| a stamp of Paint, fresh sphere | 0.237, 0.261, 0.268, 0.769, 0.321, 0.448 | 0.277, 0.823, 0.767, 0.293, 0.305, 0.311 |
+
+Every stamp is of 12 voxels. The least of six is within 0.01 ms before
+and after for Clay, Smooth, Inflate, Pinch, Flatten and Move. Draw's runs
+cross: after is the higher in rounds 1 to 4 (by 0.06 to 0.13 ms) and
+the lower in rounds 5 and 6, and its least is 0.03 ms higher after,
+from one run before (0.261) below that side's other five. A sighting for
+issue 62 beside Paint's, smaller and not steady. Paint is 0.03 to 0.04 ms a stamp
+slower after in the least of six and at like load (0.262 to 0.271 at
+load 4.8 to 7.4 before, 0.300 and 0.303 at 5.6 and 7.9 after). It is not
+the walk of `Symmetry::twins()`: the branch with an early return for
+`Symmetry::OFF` in `PaintStroke::stamp_symmetric`, set against the
+branch as it is, three runs a side, was no faster (the one pair at like
+load, 5.3 and 5.9: 0.299 against 0.282 a stamp, 0.308 against 0.277 a
+fresh stamp). Where it goes was not found (no `perf` on the machine),
+nor whether it is this branch's: the after side also carries what
+`main` gained from ba33034 to 387b989. A sighting for issue 62, under
+0.04 ms a stamp.
+
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one
