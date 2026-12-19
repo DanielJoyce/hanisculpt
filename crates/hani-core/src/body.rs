@@ -2116,6 +2116,19 @@ pub fn resolve_visibility(nodes: &[Node], solo: Option<NodeId>, out: &mut Vec<bo
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Gigabytes(pub f64);
 
+impl Gigabytes {
+    /// `bytes` rounded UP to the next tenth of a gigabyte, for a size that
+    /// is past a ceiling: worded to a tenth, the default, it never reads as
+    /// the ceiling's own number. One byte over 6 GB is "6.1 GB"; a size
+    /// that is a whole tenth is itself. A size worded to the nearest tenth
+    /// read "6.0 GB, and a file holds at most 6 GB" for up to 0.05 GB over
+    /// (the re-check of pull request 555).
+    pub fn rounded_up(bytes: f64) -> Self {
+        const GIGABYTE: f64 = 1024.0 * 1024.0 * 1024.0;
+        Self((bytes / GIGABYTE * 10.0).ceil() / 10.0 * GIGABYTE)
+    }
+}
+
 impl std::fmt::Display for Gigabytes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let places = f.precision().unwrap_or(1);

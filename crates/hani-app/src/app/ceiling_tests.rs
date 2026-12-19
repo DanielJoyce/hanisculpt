@@ -91,6 +91,72 @@ fn an_autosave_past_the_ceiling_is_said_once_and_again_after_one_fits() {
     std::fs::remove_dir_all(&directory).ok();
 }
 
+/// Refuse an autosave for the ceiling, and see it said.
+fn refused_and_said(app: &mut Hani) {
+    wait_out_the_interval(app);
+    assert!(
+        app.status.starts_with("could not autosave: ") && app.status.ends_with(WHAT_TO_DO),
+        "the refused autosave said: {}",
+        app.status
+    );
+}
+
+/// The re-check of pull request 555: a document that saved fits, so a
+/// refusal after the save is said anew, though no autosave was begun
+/// between.
+#[test]
+fn a_refusal_after_a_save_is_said_anew() {
+    let directory = scratch("ceiling-after-save");
+    let (mut app, ceiling) = painted_twice();
+    with_ceiling(&mut app, ceiling);
+    app.net = crate::app::net::Net::At(directory.join("autosave.hani"));
+    refused_and_said(&mut app);
+
+    update(&mut app, Message::Layers(LayersMessage::Deleted(1)));
+    update(&mut app, Message::SaveChosen(Some(directory.join("sculpt.hani"))));
+    assert!(app.status.starts_with("saved"), "the save under the ceiling said: {}", app.status);
+
+    add_a_coated_layer(&mut app);
+    app.status = "quiet".to_string();
+    wait_out_the_interval(&mut app);
+    assert!(
+        app.status.starts_with("could not autosave: ") && app.status.ends_with(WHAT_TO_DO),
+        "past the ceiling again after a Save, the interval said: {}",
+        app.status
+    );
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+/// A refusal said of one document is not one of the next: after Open, a
+/// refusal of the document opened is said, though no autosave was begun
+/// between.
+#[test]
+fn a_refusal_of_a_document_opened_after_one_is_said() {
+    let directory = scratch("ceiling-after-open");
+    let path = directory.join("one-layer.hani");
+    let (mut writer, _) = painted_twice();
+    update(&mut writer, Message::Layers(LayersMessage::Deleted(1)));
+    update(&mut writer, Message::SaveChosen(Some(path.clone())));
+    assert!(writer.status.starts_with("saved"), "the file was not written: {}", writer.status);
+
+    let (mut app, ceiling) = painted_twice();
+    with_ceiling(&mut app, ceiling);
+    app.net = crate::app::net::Net::At(directory.join("autosave.hani"));
+    refused_and_said(&mut app);
+
+    update(&mut app, Message::OpenChosen(Some(path.clone())));
+    assert_eq!(app.project_path.as_ref(), Some(&path), "the file under the ceiling: {}", app.status);
+    add_a_coated_layer(&mut app);
+    app.status = "quiet".to_string();
+    wait_out_the_interval(&mut app);
+    assert!(
+        app.status.starts_with("could not autosave: ") && app.status.ends_with(WHAT_TO_DO),
+        "past the ceiling in the document opened, the interval said: {}",
+        app.status
+    );
+    std::fs::remove_dir_all(&directory).ok();
+}
+
 /// Where no crash net is written (none at all, or one only read, as after a
 /// net this build refuses was left in place: `app/net.rs`), no autosave is
 /// due, so the ceiling's line is never said however long the person works.

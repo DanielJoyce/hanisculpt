@@ -87,11 +87,22 @@ pub(super) struct Autosave {
     /// that it is over.
     writer: Mutex<Option<JoinHandle<()>>>,
     /// Whether the status line has said that the document cannot be
-    /// autosaved, since the last autosave that could be begun.
+    /// autosaved, since it was last known to fit ([`Autosave::fits`]).
     refusal_said: bool,
 }
 
 impl Autosave {
+    /// The document in place is known to fit, or is another document: the
+    /// next refusal is said anew. The one place the flag is cleared, asked
+    /// by the three doors that know it: an autosave begun
+    /// ([`Hani::begin_autosave`]), a save that went through
+    /// ([`Hani::clear_autosave`]), and a document put in place of another
+    /// ([`Hani::replace_document`]: New, Open, Recover, an import, the
+    /// workbench).
+    pub(super) fn fits(&mut self) {
+        self.refusal_said = false;
+    }
+
     pub(super) fn in_flight(&self) -> bool {
         self.job.is_some()
     }
@@ -202,7 +213,7 @@ impl Hani {
                 return false;
             }
         };
-        self.autosave.refusal_said = false;
+        self.autosave.fits();
         // The net is the application's own file: a link at its name is
         // refused, not written through to a file of somebody's.
         let part = match Replacement::begin(&path, Links::Refuse) {
@@ -346,6 +357,8 @@ impl Hani {
         // one just ending must not land after the removal below.
         self.autosave.abandon();
         self.autosave.settle();
+        // A document that saved fits: the next refusal is said anew.
+        self.autosave.fits();
         // Only where this session writes: never a refused net left at its
         // name beside it.
         if let Some(path) = self.net.written() {

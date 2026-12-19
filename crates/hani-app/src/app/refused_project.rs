@@ -33,13 +33,13 @@ pub(crate) fn words(error: &ProjectError) -> String {
         }
         ProjectError::TooMuchData { at: Charged::Bodies, bytes, limit } => format!(
             "its bodies and masks come to about {}, and a file holds at most {:.0}",
-            Gigabytes(*bytes as f64),
+            Gigabytes::rounded_up(*bytes as f64),
             Gigabytes(*limit as f64)
         ),
         ProjectError::TooMuchData { at: Charged::Section(section), bytes, limit } => format!(
             "with its {} it comes to about {}, and a file holds at most {:.0}{}",
             section_words(*section),
-            Gigabytes(*bytes as f64),
+            Gigabytes::rounded_up(*bytes as f64),
             Gigabytes(*limit as f64),
             what_to_do(*section)
         ),
@@ -182,6 +182,32 @@ mod tests {
         assert_eq!(
             said,
             "its bodies and masks come to about 10.5 GB, and a file holds at most 6 GB"
+        );
+    }
+
+    /// What is past the ceiling never reads as the ceiling's own number:
+    /// the size is rounded up to the tenth, so one byte over 6 GB is 6.1 GB
+    /// (the re-check of pull request 555), and a size that is a whole tenth
+    /// is itself.
+    #[test]
+    fn a_size_just_past_the_ceiling_reads_as_past_it() {
+        let six = 6u64 << 30;
+        let said = |bytes| {
+            words(&ProjectError::TooMuchData {
+                at: Charged::Section(Section::Layers),
+                bytes,
+                limit: six,
+            })
+        };
+        assert_eq!(
+            said(six + 1),
+            "with its paint layers it comes to about 6.1 GB, and a file holds at most 6 GB; \
+             remove or merge paint layers"
+        );
+        assert_eq!(
+            said(six + (1 << 29)),
+            "with its paint layers it comes to about 6.5 GB, and a file holds at most 6 GB; \
+             remove or merge paint layers"
         );
     }
 }
