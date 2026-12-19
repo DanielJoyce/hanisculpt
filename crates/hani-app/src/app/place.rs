@@ -46,8 +46,8 @@ impl Hani {
     }
 
     /// Whether a cable is in hand on Transform's Place: as thick as the
-    /// brush's radius (`Hani::cable_point`), which Place's bar does not
-    /// show and the Space card does.
+    /// brush's radius (`Hani::cable_point`), which Place's bar and the Space
+    /// card show live there (`Hani::takes`).
     pub(super) fn placing_a_cable(&self) -> bool {
         self.rail_lit() == crate::message::Rail::Place
             && self.inserts.what.is_some_and(Insert::is_cable)

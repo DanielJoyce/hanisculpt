@@ -10,9 +10,9 @@
 //! wildcard, and [`today`] matches every row. A new parameter does not
 //! compile without a column: [`line`] takes [`Takes`] apart with no `..`.
 //!
-//! Where two surfaces disagree, the table says what each does, and the
-//! disagreement is named, with its ticket, in [`DISAGREE`]. Nothing here
-//! mends one.
+//! The bar, the Space card and the dock draw by the description (issue
+//! 443), and the tests below hold each to it by key and tip, greyed and
+//! live alike.
 
 use glam::Vec2;
 use hani_core::MaskFilter;
@@ -26,7 +26,7 @@ use super::super::test_support::{
     app, app_of_its_own, app_over, drag_holding, key_down, scratch, update,
 };
 use super::super::{Hani, MASK_STRENGTH_SLOT, Tool};
-use super::{Edge, Heeds, Kept, Number, Range, State, Surfaces, Takes, Weighs};
+use super::{Edge, Greyable, Heeds, Kept, Number, Range, State, Surfaces, Takes, Weighs};
 use hani_core::solid::Form;
 
 use crate::message::{
@@ -35,7 +35,7 @@ use crate::message::{
 };
 use crate::pen::{PenAction, PenButton};
 use crate::spacemouse::ButtonAction;
-use crate::ui::{Drawn, numbers_drawn_by, tips_drawn_by};
+use crate::ui::{Drawn, Greyed, greyed_tips_drawn_by, numbers_drawn_by, tips_drawn_by};
 
 /// A tool to ask the description about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -374,37 +374,37 @@ fn line(takes: &Takes) -> String {
 fn today(row: Row) -> &'static str {
     match row {
         Row::Draw => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
-        Row::Clay => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
+        Row::Clay => "LLL++ SLLL+ LLLsp -LL L LL LL L+ +x L L L-L+ ---",
         Row::Smooth => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
         Row::Inflate => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
         Row::Pinch => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
-        Row::Flatten => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
-        Row::Move => "LLL++ SLLL+ LLLss -LL - -- LL L+ ++ L G L-L+ ---",
+        Row::Flatten => "LLL++ SLLL+ LLLsp -LL L LL LL L+ +x L L L-L+ ---",
+        Row::Move => "LLL++ SLLL+ LLLcc -GG - -- GL Gx +x G G L-L+ ---",
         Row::Loaded => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
         Row::Wash => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
         Row::Contrast => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
         Row::Drybrush => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
         Row::Sponge => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - L L-L+ ---",
-        Row::Fill => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - G L-L+ ---",
-        Row::Airbrush => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - G L-L+ ---",
-        Row::Decal => "LLL++ OLLL+ LLLcc -LL - -- LL L+ ++ - G L-L+ ---",
-        Row::Mask => "LLL++ MLLL+ LLLcc --L - -- LL L+ ++ L - L-L+ -LL",
-        Row::MaskBlur => "LLL++ MLLL+ LLLcc --L - -- LL L+ ++ L - L-L+ -LL",
-        Row::MaskSharpen => "LLL++ MLLL+ LLLcc --L - -- LL L+ ++ L - L-L+ -LL",
-        Row::MaskGrow => "LLL++ MLLL+ LLLcc --L - -- LL L+ ++ L - L-L+ -LL",
-        Row::MaskShrink => "LLL++ MLLL+ LLLcc --L - -- LL L+ ++ L - L-L+ -LL",
-        Row::Stamp => "LLL++ SLLL+ LLLsp -LL - -- LL L+ ++ L G L-L+ ---",
-        Row::Cut => "-LLxx S-LLx -LLss -LL - -- LL L+ ++ L - L-L+ ---",
-        Row::Part => "-L-xx S---x ---ss -L- - -- -- -+ ++ - - L-L+ ---",
-        Row::Measure => "-LLxx S-LLx -LLsp -LL L LL LL L+ ++ L - L-L+ ---",
-        Row::Look => "-L-xx S-L-x -L-ss -L- - -- -- -+ ++ - - L--+ ---",
-        Row::Gizmo => "-L-xx S---x ---ss -L- - -- -- -+ ++ - - L-L+ ---",
-        Row::SketchedStroke => "LLL++ SLLL+ LLLsp -LL L LL LL Lx xx L L L-L+ ---",
-        Row::SketchedMask => "GGGxx MGGGx GGGcc --L - -- LL L+ ++ L - L-L+ -LL",
-        Row::Insert => "LL-++ SGG-x GG-sp -L- - -- -- -+ ++ - G L--+ ---",
-        Row::Place => "-L-xx S---x ---sp -L- - -- -- -+ ++ - - L-L+ ---",
-        Row::PlaceCable => "-L-++ S---x ---sp -L- - -- -- -+ ++ - - L-L+ ---",
-        Row::Compound => "LLL++ SLLL+ LLLsp -LL L LL LL L+ ++ L L L-L+ ---",
+        Row::Fill => "GGGxx OLLL+ GGGcc -GG - -- GG L+ xx - G G-Gx ---",
+        Row::Airbrush => "LLL++ OLLL+ GGGcc -GG - -- GL L+ +x - G G-Gx ---",
+        Row::Decal => "LLL++ OGGGx GGGcc -GG - -- GL L+ xx - G G-Gx ---",
+        Row::Mask => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
+        Row::MaskBlur => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
+        Row::MaskSharpen => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
+        Row::MaskGrow => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
+        Row::MaskShrink => "LLL++ MLLL+ LLLcc --L - -- GL Gx ++ G - L-L+ -LL",
+        Row::Stamp => "GGGxx SGGGx GGGsp -GG - -- GG Gx xx L G L-L+ ---",
+        Row::Cut => "GGGxx SGGGx GGGss -GG - -- GG Gx xx G - L-L+ ---",
+        Row::Part => "---xx S---x ---ss --- - -- -- -x xx - - L-L+ ---",
+        Row::Measure => "GGGxx SGGGx GGGsp -GG G GG GG Gx xx G - G-Gx ---",
+        Row::Look => "---xx S---x ---ss --- - -- -- -x xx - - ---x ---",
+        Row::Gizmo => "---xx S---x ---ss --- - -- -- -x xx - - L-L+ ---",
+        Row::SketchedStroke => "LLL++ SLLL+ LLLsp -LL L LL GL Gx xx L L L-L+ ---",
+        Row::SketchedMask => "GGGxx MGGGx GGGcc --G - -- GG Gx xx G - L-L+ -LL",
+        Row::Insert => "LL-++ SGG-x GG-sp -G- - -- -- -x xx - G L--+ ---",
+        Row::Place => "---xx S---x ---sp --- - -- -- -x xx - - L-L+ ---",
+        Row::PlaceCable => "LL-++ S---x ---sp --- - -- -- -x xx - - L-L+ ---",
+        Row::Compound => "LLL++ SLLL+ LLLsp -LL L LL LL L+ +x L L L-L+ ---",
     }
 }
 
@@ -536,8 +536,7 @@ type Gesture = (&'static str, Box<dyn Fn(&mut Hani)>, Vec<&'static str>);
 /// the number the description says, and that alone, where it says the
 /// drag or key is heeded; and nothing at all, no number of any tool and
 /// no undo entry, where it says refused. The description heeds them where
-/// the bar shows their number live (`heeded_on`), or for a cable on
-/// Place the card, which
+/// the bar shows their number live (`heeded_on`), which
 /// [`the_drags_are_heeded_where_the_bar_shows_their_number`] holds it to.
 #[test]
 fn the_drags_and_keys_do_what_the_description_says() {
@@ -582,19 +581,15 @@ fn the_drags_and_keys_do_what_the_description_says() {
 
 /// The description heeds a drag or a key where the bar shows its number
 /// live, and only there (issue 442's rule): a number greyed or not shown is
-/// not moved by a gesture the person cannot see the end of. One exception:
-/// a cable on Transform's Place is as thick as the radius, which the card
-/// shows there and the bar does not (issue 443), and S and the brackets
-/// size it where the card shows it live. Not the bar or the card in every
-/// row: the card shows the radius in Cut, Part, Measure, Look and Gizmo,
-/// and the weight in Cut, Measure and Look, where nothing reads them.
+/// not moved by a gesture the person cannot see the end of. A cable on
+/// Transform's Place is as thick as the radius, which the bar shows live
+/// there (issue 443), so S and the brackets size it by the same rule.
 #[test]
 fn the_drags_are_heeded_where_the_bar_shows_their_number() {
     let heeded_on = |bar: State| if bar == State::Live { Heeds::Heeded } else { Heeds::Refused };
     for row in every_row() {
         let takes = set_up(row).takes();
-        let on = takes.radius.number.on;
-        let radius = heeded_on(if row == Row::PlaceCable { on.card } else { on.bar });
+        let radius = heeded_on(takes.radius.number.on.bar);
         assert_eq!(takes.radius.drag, radius, "{row:?}: the S drag");
         assert_eq!(takes.radius.keys, radius, "{row:?}: `[` and `]`");
         assert_eq!(takes.weight.drag, heeded_on(takes.weight.number.on.bar), "{row:?}: U");
@@ -626,36 +621,74 @@ fn numbers(takes: &Takes) -> [(&'static str, &Number); 7] {
     ]
 }
 
-/// What one surface drew: its numbers, and what its tips say.
+/// What a greyed number of the description is greyed as, for the reason
+/// it says on hover.
+fn greyed_as(name: &str) -> Greyable {
+    match name {
+        "radius" => Greyable::Radius,
+        "weight" => Greyable::Weight,
+        "pattern feature" | "pattern depth" => Greyable::PatternNumber,
+        "dabs" => Greyable::Effect,
+        "size from pressure" => Greyable::SizeFromPressure,
+        "lazy" => Greyable::Lazy,
+        other => panic!("no number {other:?}"),
+    }
+}
+
+/// What one surface drew: its numbers, what its tips say, and its greyed
+/// controls with what each says on hover.
 struct Drew {
     numbers: Vec<Drawn>,
     tips: Vec<String>,
+    greyed: Vec<Greyed>,
+}
+
+/// What each control greyed with the tool in hand says on hover
+/// ([`Hani::why_greyed`]).
+type Reasons = Vec<(Greyable, &'static str)>;
+
+fn reasons(app: &Hani) -> Reasons {
+    Greyable::ALL.into_iter().map(|control| (control, app.why_greyed(control))).collect()
+}
+
+/// The reason `control` gives in `reasons`.
+fn reason(reasons: &Reasons, control: Greyable) -> &'static str {
+    reasons.iter().find(|(each, _)| *each == control).map(|(_, why)| *why).expect("every control")
 }
 
 fn drew<T>(draw: impl FnOnce() -> T) -> Drew {
     let mut tips = Vec::new();
-    let numbers = numbers_drawn_by(|| tips = tips_drawn_by(draw));
-    Drew { numbers, tips }
+    let mut greyed = Vec::new();
+    let numbers = numbers_drawn_by(|| greyed = greyed_tips_drawn_by(|| tips = tips_drawn_by(draw)));
+    Drew { numbers, tips, greyed }
 }
 
 /// Where the Space card is opened.
 const CARD_AT: Vec2 = Vec2::new(400.0, 300.0);
 
 /// The bar, the Space card and the dock's Tool tab, drawn with every
-/// panel open.
+/// panel open. In Paint the card is drawn with the PAINTS menu at the
+/// pointer, whose sizes the card's state stands for (`Radius::sizes`).
 fn drawn(app: &mut Hani) -> [Drew; 3] {
     app.expanded = [true; PanelSection::ALL.len()];
     let now = app.desk.now;
+    if now == Workspace::Paint {
+        app.studio.popup = Some(CARD_AT);
+    }
     [
         drew(|| app.context_bar_items()),
-        drew(|| app.tool_menu(CARD_AT)),
+        drew(|| (app.tool_menu(CARD_AT), app.palette_popup())),
         drew(|| app.dock_blocks(now, DockTab::Tool)),
     ]
 }
 
+/// One case: its name, its description, what each surface drew, and what
+/// each greyed control says on hover.
+type Case = (String, Takes, [Drew; 3], Reasons);
+
 /// Every tool, with no pattern chosen and with one, and the stamp laid
-/// in a row: its description, and what each surface drew.
-fn every_case() -> Vec<(String, Takes, [Drew; 3])> {
+/// in a row: its description, what each surface drew, and the reasons.
+fn every_case() -> Vec<Case> {
     let mut cases = Vec::new();
     for row in every_row() {
         for pattern in [None, Some(hani_core::PatternKind::Scales)] {
@@ -664,7 +697,8 @@ fn every_case() -> Vec<(String, Takes, [Drew; 3])> {
                 update(&mut app, Message::PatternChanged(kind));
             }
             let takes = app.takes();
-            cases.push((format!("{row:?} with {pattern:?}"), takes, drawn(&mut app)));
+            let drew = drawn(&mut app);
+            cases.push((format!("{row:?} with {pattern:?}"), takes, drew, reasons(&app)));
         }
     }
     // Along on: the only case that draws `studio.stamp_along`.
@@ -672,7 +706,8 @@ fn every_case() -> Vec<(String, Takes, [Drew; 3])> {
     update(&mut app, Message::Studio(StudioMessage::StampAlongChanged(2.0)));
     assert!(app.studio.stamp_along > 0.0, "Along did not go on");
     let takes = app.takes();
-    cases.push(("Stamp with Along on".to_string(), takes, drawn(&mut app)));
+    let drew = drawn(&mut app);
+    cases.push(("Stamp with Along on".to_string(), takes, drew, reasons(&app)));
     cases
 }
 
@@ -695,6 +730,17 @@ impl Finder {
 
 /// The Stamp toggle's tip (`stamp_controls`).
 const STAMP_TIP: &str = "Press the brush in once, sized and turned by the drag";
+/// Along the stroke's tip, under Stamp (`stamp_controls`).
+const ALONG_TIP: &str = "A row of stamps along the stroke, at the brush's size";
+/// TIP's toggle's tip (`tip_controls`).
+const TIP_TIP: &str = "Where the picture is bright the brush works, its top along the stroke";
+/// A picture of the picker under TIP and Stamp (`picture_picker`).
+const PICTURE_TIP: &str = "This picture across the tip";
+/// Radial's Axis (`symmetry_panel`).
+const AXIS_TIP: &str = "The axis the radial copies turn about";
+/// The largest of a painter's sizes, and of a drybrush's
+/// (`paint_sizes`).
+const SIZES_TIPS: [&str; 2] = ["A brush of radius 5 mm", "A brush of radius 6 mm"];
 /// The stroke strip's first choice (`stroke_sketch_bar`).
 const STRIP_TIP: &str = "The brush as the pointer draws it";
 /// The bar's mirror across X (`mirror_toggles`).
@@ -708,12 +754,14 @@ const SCALE_TIP: &str = super::super::tool_tab::SCALE_WITH_MODEL_TIP;
 
 /// A choice of the description, and how each surface's drawing of it is
 /// found: drawn where any of `find` is, and where it is drawn, none of
-/// `not` (the other edges of the falloff).
+/// `not` (the other edges of the falloff). Greyed, it says the reason
+/// [`Hani::why_greyed`] gives for `why`; one that is never greyed has none.
 struct Sought {
     name: &'static str,
     on: Surfaces,
     find: [Vec<Finder>; 3],
     not: [Vec<Finder>; 3],
+    why: Option<Greyable>,
 }
 
 /// The choices of the description, each with how it is found.
@@ -729,7 +777,7 @@ fn sought(takes: &Takes) -> Vec<Sought> {
         (State::Absent, _) => (vec![curves, shapes, profile], vec![]),
         (_, Edge::Curves) => (vec![curves], vec![shapes, profile]),
         (_, Edge::Shapes) => (vec![shapes], vec![profile]),
-        (_, Edge::Profile) => (vec![profile], vec![]),
+        (_, Edge::Profile) => (vec![profile, shapes], vec![]),
     };
     let [bar, card, dock] = [
         edge(falloff.on.bar, falloff.offers),
@@ -742,62 +790,96 @@ fn sought(takes: &Takes) -> Vec<Sought> {
     let pattern_label = Finder::Tip(Scales.label());
     let radial = Finder::Key("symmetry.radial");
     let mirror = Finder::Tip(MIRROR_TIP);
+    let axis = Finder::Tip(AXIS_TIP);
+    // Each side of a levelling brush's plane, drawn with EFFECT where it
+    // levels.
+    let sides = hani_core::brush::compound::Side::ALL.map(|side| Finder::Tip(tips::side(side)));
+    let sizes = SIZES_TIPS.map(Finder::Tip).to_vec();
     vec![
         Sought {
             name: "falloff",
             on: falloff.on,
             find: [bar.0, card.0, dock.0],
             not: [bar.1, card.1, dock.1],
+            why: Some(Greyable::Falloff),
         },
         Sought {
             name: "pattern",
             on: takes.pattern.choice.on,
-            find: [vec![pattern_tip, pattern_label], vec![pattern_label], vec![pattern_tip]],
+            find: [vec![pattern_tip, pattern_label], vec![pattern_tip], vec![pattern_tip]],
             not: none(),
+            why: Some(Greyable::Pattern),
         },
         Sought {
             name: "effect",
             on: takes.effect.on,
-            find: same(Finder::Key("amount.push")),
+            find: same(Finder::Key("amount.push")).map(|find| [find, sides.to_vec()].concat()),
             not: none(),
+            why: Some(Greyable::Effect),
+        },
+        // TIP is the dock's alone, drawn with EFFECT.
+        Sought {
+            name: "tip",
+            on: Surfaces { bar: State::Absent, card: State::Absent, dock: takes.effect.on.dock },
+            find: [vec![], vec![], vec![Finder::Tip(TIP_TIP)]],
+            not: none(),
+            why: Some(Greyable::Effect),
         },
         Sought {
             name: "builds up",
             on: takes.builds_up.on,
             find: same(Finder::Tip(BUILDS_UP_TIP)),
             not: none(),
+            why: Some(Greyable::Effect),
         },
         Sought {
             name: "scale with model",
             on: takes.scale_with_model.on,
             find: same(Finder::Tip(SCALE_TIP)),
             not: none(),
+            why: Some(Greyable::Radius),
+        },
+        Sought {
+            name: "paint sizes",
+            on: takes.radius.sizes,
+            find: [vec![], sizes.clone(), sizes],
+            not: none(),
+            why: Some(Greyable::Radius),
         },
         Sought {
             name: "stamp",
             on: takes.stamp.on,
             find: same(Finder::Tip(STAMP_TIP)),
             not: none(),
+            why: Some(Greyable::Stamp),
         },
         Sought {
             name: "stroke strip",
             on: takes.stroke_shape.on,
             find: same(Finder::Tip(STRIP_TIP)),
             not: none(),
+            why: Some(Greyable::StrokeShape),
         },
         Sought {
             name: "symmetry",
             on: takes.symmetry.on,
-            find: [vec![mirror], vec![mirror, radial], vec![radial]],
+            find: [vec![mirror], vec![mirror, radial, axis], vec![radial, axis]],
             not: none(),
+            why: Some(Greyable::Symmetry),
         },
-        Sought { name: "mask", on: takes.mask.on, find: same(Finder::Tip(CLEAR_TIP)), not: none() },
+        Sought {
+            name: "mask",
+            on: takes.mask.on,
+            find: same(Finder::Tip(CLEAR_TIP)),
+            not: none(),
+            why: None,
+        },
     ]
 }
 
 /// What a number the description leaves out is drawn under: a choice it
-/// describes whole, and so is drawn only where that choice is live, or a
-/// tool's own.
+/// describes whole, and so is drawn only where that choice is drawn, and
+/// greyed where it is greyed (issue 443), or a tool's own.
 #[derive(Debug, Clone, Copy)]
 enum Under {
     Stamp,
@@ -807,22 +889,32 @@ enum Under {
 }
 
 impl Under {
-    /// Whether a number under this may be drawn on `surface` of `takes`.
-    fn drawn_on(self, takes: &Takes, surface: usize) -> bool {
-        let live = |on: Surfaces| each(on)[surface] == State::Live;
+    /// What a number under this says on hover where it is greyed: what
+    /// it is under says. The mask's and a tool's own are never greyed.
+    fn greyed_as(self) -> Option<Greyable> {
         match self {
-            Under::Stamp => live(takes.stamp.on),
-            Under::Effect => live(takes.effect.on),
-            Under::Mask => live(takes.mask.on),
-            Under::Own => true,
+            Under::Stamp => Some(Greyable::Stamp),
+            Under::Effect => Some(Greyable::Effect),
+            Under::Mask | Under::Own => None,
+        }
+    }
+
+    /// How what a number under this is under is drawn on `surface` of
+    /// `takes`: a tool's own is live wherever it is drawn.
+    fn on(self, takes: &Takes, surface: usize) -> State {
+        match self {
+            Under::Stamp => each(takes.stamp.on)[surface],
+            Under::Effect => each(takes.effect.on)[surface],
+            Under::Mask => each(takes.mask.on)[surface],
+            Under::Own => State::Live,
         }
     }
 }
 
 /// The numbers a surface draws that the description leaves out, each with
 /// what it is under and why. A number drawn under a key that is neither the
-/// description's nor here, or drawn where what it is under is not live,
-/// fails [`each_surface_draws_the_numbers_the_description_says`]; and a key
+/// description's nor here, or drawn where what it is under is not, or
+/// drawn live where that is greyed, fails [`each_surface_draws_the_numbers_the_description_says`]; and a key
 /// here that the description gives fails it too.
 const LEFT_OUT: &[(&str, Under, &str)] = &[
     ("studio.stamp_height", Under::Stamp, "under Stamp, which is described whole"),
@@ -861,15 +953,15 @@ const LEFT_OUT: &[(&str, Under, &str)] = &[
 /// Every number the bar, the Space card and the dock draw, for every tool,
 /// with no pattern and with one, is one the description says is drawn
 /// there, under the key it gives and greyed as it says, or is one it
-/// leaves out ([`LEFT_OUT`]) where what it is under is live; and every
-/// number it says is drawn there is. The keys of the choices ([`sought`])
+/// leaves out ([`LEFT_OUT`]) where what it is under is drawn, and greyed
+/// where that is; and every number it says is drawn there is. The keys of the choices ([`sought`])
 /// are the choices'. No key is both the description's and left out.
 #[test]
 fn each_surface_draws_the_numbers_the_description_says() {
     let mut wrong = Vec::new();
     let mut unknown: Vec<(&'static str, String)> = Vec::new();
     let cases = every_case();
-    for (case, takes, _) in &cases {
+    for (case, takes, ..) in &cases {
         let described = numbers(takes).into_iter().flat_map(|(_, number)| keys(number.keys));
         let chosen = sought(takes).into_iter().flat_map(|choice| choice.find).flatten();
         let chosen = chosen.filter_map(|finder| match finder {
@@ -882,10 +974,20 @@ fn each_surface_draws_the_numbers_the_description_says() {
             }
         }
     }
-    for (case, takes, drew) in cases {
+    for (case, takes, drew, reasons) in cases {
         let sought = sought(&takes);
         for (surface, drew) in drew.iter().enumerate() {
             let at = format!("{case}, on the {}", SURFACES[surface]);
+            // A greyed number says the reason of the one table, and not a
+            // wording of its own (issue 443).
+            for number in drew.numbers.iter().filter(|number| number.greyed) {
+                if !reasons.iter().any(|(_, why)| number.said == Some(*why)) {
+                    wrong.push(format!(
+                        "{at}: {} is greyed saying {:?}, which is no reason of the table",
+                        number.key, number.said
+                    ));
+                }
+            }
             let mut said = Vec::new();
             for (name, number) in numbers(&takes) {
                 let state = each(number.on)[surface];
@@ -897,11 +999,18 @@ fn each_surface_draws_the_numbers_the_description_says() {
                 if found.is_empty() {
                     wrong.push(format!("{at}: {name} is said to be {state:?} and is not drawn"));
                 }
+                let why = reason(&reasons, greyed_as(name));
                 for number in found {
                     if number.greyed != (state == State::Greyed) {
                         wrong.push(format!(
                             "{at}: {name} is said to be {state:?} and is drawn with greyed {}",
                             number.greyed
+                        ));
+                    }
+                    if number.greyed && number.said != Some(why) {
+                        wrong.push(format!(
+                            "{at}: {name} is greyed saying {:?}, and not {why:?}",
+                            number.said
                         ));
                     }
                 }
@@ -911,9 +1020,22 @@ fn each_surface_draws_the_numbers_the_description_says() {
                     each(choice.on)[surface] != State::Absent
                         && choice.find[surface].contains(&Finder::Key(number.key))
                 });
-                let left_out = LEFT_OUT
-                    .iter()
-                    .any(|(key, under, _)| *key == number.key && under.drawn_on(&takes, surface));
+                let out = LEFT_OUT.iter().find(|(key, _, _)| *key == number.key);
+                let under = out.map(|(_, under, _)| under.on(&takes, surface));
+                let left_out = under.is_some_and(|under| under != State::Absent);
+                if under == Some(State::Greyed) && !number.greyed {
+                    wrong.push(format!("{at}: {} is drawn live under what is greyed", number.key));
+                }
+                let why = out.and_then(|(_, under, _)| under.greyed_as());
+                if let (true, Some(why)) = (number.greyed, why) {
+                    let why = reason(&reasons, why);
+                    if number.said != Some(why) {
+                        wrong.push(format!(
+                            "{at}: {} is greyed saying {:?}, and not {why:?}",
+                            number.key, number.said
+                        ));
+                    }
+                }
                 if !said.contains(&number.key) && !a_choices && !left_out {
                     unknown.push((number.key, at.clone()));
                 }
@@ -942,7 +1064,7 @@ fn carried(range: &Range) -> std::ops::RangeInclusive<f32> {
 #[test]
 fn each_number_is_drawn_with_the_range_the_description_carries() {
     let mut wrong = Vec::new();
-    for (case, takes, drew) in every_case() {
+    for (case, takes, drew, _) in every_case() {
         for (name, number) in numbers(&takes) {
             let mut ranges = Vec::new();
             for (surface, key) in keys(number.keys).into_iter().enumerate() {
@@ -986,9 +1108,9 @@ fn each_range_is_the_one_its_number_holds_to() {
 
         let range = carried(&said.weight.number.range);
         for (typed, end) in [("1000", *range.end()), ("-1000", *range.start())] {
-            let key = app.weight().key();
+            let key = app.weight(State::Live).expect("a weight").key();
             app.drafts.insert(key, typed.to_string());
-            let submitted = app.weight().submitted();
+            let submitted = app.weight(State::Live).expect("a weight").submitted();
             update(&mut app, submitted);
             let now = match said.weight.shown {
                 Weighs::Opacity => app.painting.opacity,
@@ -1001,13 +1123,26 @@ fn each_range_is_the_one_its_number_holds_to() {
 
 /// Every choice is drawn on each surface where the description says it
 /// is shown, and on no other, for every tool, with no pattern and with
-/// one; the falloff with the edge it says, and a choice found by a number
-/// greyed as it says.
+/// one; the falloff with the edge it says, and a choice greyed as it
+/// says, whether it is found by its number or by its tip; and greyed, it
+/// says the reason the one table gives for it (issue 443).
 #[test]
 fn each_surface_draws_the_choices_the_description_says() {
     let mut wrong = Vec::new();
-    for (case, takes, drew) in every_case() {
+    for (case, takes, drew, reasons) in every_case() {
+        for (surface, drew) in drew.iter().enumerate() {
+            for greyed in &drew.greyed {
+                if !reasons.iter().any(|(_, why)| *why == greyed.why) {
+                    wrong.push(format!(
+                        "{case}: {:?} on the {} is greyed saying {:?}, which is no reason of \
+                         the table",
+                        greyed.name, SURFACES[surface], greyed.why
+                    ));
+                }
+            }
+        }
         for choice in sought(&takes) {
+            let why = choice.why.map(|control| reason(&reasons, control));
             for (surface, drew) in drew.iter().enumerate() {
                 let state = each(choice.on)[surface];
                 let found: Vec<Finder> = choice.find[surface]
@@ -1026,12 +1161,39 @@ fn each_surface_draws_the_choices_the_description_says() {
                     wrong.push(format!("{at} is drawn with {not:?}, another edge"));
                 }
                 for finder in found {
-                    let Finder::Key(key) = finder else { continue };
+                    let key = match finder {
+                        Finder::Key(key) => key,
+                        Finder::Tip(tip) => {
+                            let said = drew.greyed.iter().find(|greyed| greyed.name == tip);
+                            let greyed = said.is_some();
+                            if greyed != (state == State::Greyed) {
+                                wrong.push(format!(
+                                    "{at} is said to be {state:?}, and {tip:?} is drawn with \
+                                     greyed {greyed}"
+                                ));
+                            }
+                            if let Some(said) = said
+                                && Some(said.why) != why
+                            {
+                                wrong.push(format!(
+                                    "{at}: {tip:?} is greyed saying {:?}, and not {why:?}",
+                                    said.why
+                                ));
+                            }
+                            continue;
+                        }
+                    };
                     for number in drew.numbers.iter().filter(|number| number.key == key) {
                         if number.greyed != (state == State::Greyed) {
                             wrong.push(format!(
                                 "{at} is said to be {state:?}, and {key} is drawn with greyed {}",
                                 number.greyed
+                            ));
+                        }
+                        if number.greyed && number.said != why {
+                            wrong.push(format!(
+                                "{at}: {key} is greyed saying {:?}, and not {why:?}",
+                                number.said
                             ));
                         }
                     }
@@ -1070,7 +1232,7 @@ fn live_keys(screen: &mut Screen<'_>, labels: &[&str]) -> Vec<&'static str> {
 
 /// Tools that between them show each control the Screen test presses, live
 /// and greyed, on each surface it is shown on.
-const PRESSED: [Row; 9] = [
+const PRESSED: [Row; 10] = [
     Row::Draw,
     Row::Loaded,
     Row::Mask,
@@ -1080,6 +1242,7 @@ const PRESSED: [Row; 9] = [
     Row::Insert,
     Row::Move,
     Row::Fill,
+    Row::Measure,
 ];
 
 /// What a Screen can press: the radius and the weight by their sliders,
@@ -1126,10 +1289,16 @@ fn each_surface_greys_what_the_description_greys() {
         seen.extend(pressed_states(&takes));
         let choices = sought(&takes);
         for (surface, name) in SURFACES.into_iter().enumerate() {
-            // One screen at a time: each holds the one renderer.
+            // One screen at a time: each holds the one renderer. The card
+            // with the PAINTS menu, as `drawn` draws it.
+            if now == Workspace::Paint {
+                app.studio.popup = Some(CARD_AT);
+            }
             let mut screen = match surface {
                 0 => Screen::of(app.context_bar()),
-                1 => Screen::of(app.tool_menu(CARD_AT)),
+                1 => Screen::of(
+                    iced::widget::column![app.tool_menu(CARD_AT)].push(app.palette_popup()),
+                ),
                 _ => Screen::of(app.dock()),
             };
             let live = live_keys(&mut screen, &labels);
@@ -1155,7 +1324,14 @@ fn each_surface_greys_what_the_description_greys() {
                         Finder::Key(_) => None,
                     })
                     .collect();
-                let Some(tip) = tips.into_iter().find(|tip| screen.has_tip(tip)) else {
+                // A tip drawn on several buttons (the three mirror planes,
+                // the three axes) names no one button to press: the
+                // greying of each is held by the recording of what is
+                // drawn greyed.
+                let once = |screen: &mut Screen, tip: &str| {
+                    screen.tips().iter().filter(|(said, _)| said == tip).count() == 1
+                };
+                let Some(tip) = tips.into_iter().find(|tip| once(&mut screen, tip)) else {
                     continue;
                 };
                 let answers = !screen.press_tip(tip).is_empty();
@@ -1431,4 +1607,115 @@ fn where_each_parameter_is_kept() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// [`Greyable::ALL`] holds each control at most once, in the order of this
+/// match, which a new control does not compile without. That it leaves none
+/// out is not held here. [`reasons`] is built from `ALL`, so
+/// `each_surface_draws_the_choices_the_description_says` or
+/// `each_surface_draws_the_numbers_the_description_says` fails for a control
+/// greyed for a reason `ALL` leaves out: [`reason`] finds none for it
+/// ("every control"), or it says "which is no reason of the table".
+#[test]
+fn greyable_all_holds_each_control_in_its_place() {
+    for control in Greyable::ALL {
+        let at = match control {
+            Greyable::Radius => 0,
+            Greyable::Weight => 1,
+            Greyable::Falloff => 2,
+            Greyable::Pattern => 3,
+            Greyable::PatternNumber => 4,
+            Greyable::Effect => 5,
+            Greyable::Lazy => 6,
+            Greyable::SizeFromPressure => 7,
+            Greyable::Stamp => 8,
+            Greyable::Symmetry => 9,
+            Greyable::StrokeShape => 10,
+        };
+        assert_eq!(Greyable::ALL[at], control);
+    }
+}
+
+/// What a surface drew greyed under `tip`, if it drew it greyed.
+fn greyed_under<'a>(drew: &'a Drew, tip: &str) -> Option<&'a Greyed> {
+    drew.greyed.iter().find(|greyed| greyed.name == tip)
+}
+
+/// What belongs to Stamp, greyed and on, is drawn greyed in the dock and
+/// says Stamp's reason: the picture, Height, Along the stroke and One
+/// every. With Stamp off none of it is drawn. Under Move, the mask and
+/// Measure, none of which stamps (issue 443).
+#[test]
+fn what_is_under_a_greyed_stamp_that_is_on_is_drawn_greyed() {
+    for row in [Row::Move, Row::Mask, Row::Measure] {
+        for on in [true, false] {
+            // As an earlier brush would have left it.
+            let mut app = set_up(row);
+            app.studio.stamp_on = on;
+            app.studio.stamp_along = 2.0;
+            assert_eq!(app.studio.stamp_on, on, "{row:?}: Stamp was not left {on}");
+            assert_eq!(app.takes().stamp.on.dock, State::Greyed, "{row:?}: Stamp in the dock");
+            let why = app.why_greyed(Greyable::Stamp);
+            let [_, _, dock] = drawn(&mut app);
+            for key in ["studio.stamp_height", "studio.stamp_along"] {
+                let found: Vec<&Drawn> = dock.numbers.iter().filter(|n| n.key == key).collect();
+                assert_eq!(found.is_empty(), !on, "{row:?} with Stamp {on}: {key} drawn");
+                for number in found {
+                    assert!(number.greyed, "{row:?}: {key} is drawn live under a greyed Stamp");
+                    assert_eq!(number.said, Some(why), "{row:?}: what {key} says");
+                }
+            }
+            for tip in [PICTURE_TIP, ALONG_TIP] {
+                let drawn = dock.tips.iter().any(|said| said == tip);
+                assert_eq!(drawn, on, "{row:?} with Stamp {on}: {tip:?} drawn");
+                if on {
+                    let greyed = greyed_under(&dock, tip);
+                    assert_eq!(greyed.map(|greyed| greyed.why), Some(why), "{row:?}: {tip:?}");
+                }
+            }
+        }
+    }
+}
+
+/// The Stroke strip's Edit, with a shape chosen, is greyed with the strip
+/// and says the strip's reason where the tool in hand lays no run of stamps
+/// (Move), and is live under Draw (issue 443).
+#[test]
+fn the_stroke_strips_edit_says_the_strips_reason() {
+    const EDIT_TIP: &str =
+        "Keep the finished line up to move its points before the brush is laid along it";
+    for (row, greyed) in [(Row::Move, true), (Row::Draw, false)] {
+        let mut app = set_up(row);
+        app.sketch.stroke_shape = Some(crate::sketch::Shape::Line);
+        let said = if greyed { State::Greyed } else { State::Live };
+        assert_eq!(app.takes().stroke_shape.on.bar, said, "{row:?}: the strip on the bar");
+        let why = app.why_greyed(Greyable::StrokeShape);
+        let [bar, _, _] = drawn(&mut app);
+        assert!(bar.tips.iter().any(|tip| tip == EDIT_TIP), "{row:?}: Edit is not drawn");
+        let found = greyed_under(&bar, EDIT_TIP).map(|greyed| greyed.why);
+        assert_eq!(found, greyed.then_some(why), "{row:?}: Edit");
+    }
+}
+
+/// TIP's picker, with a picture across the tip, is drawn greyed with the
+/// toggle and says its reason where the tool in hand lays no brush's
+/// make-up (Measure over Sculpt), and live under Draw. With TIP off
+/// it is not drawn (issue 443).
+#[test]
+fn the_picker_under_a_greyed_tip_that_is_on_is_drawn_greyed() {
+    for (row, greyed) in [(Row::Measure, true), (Row::Draw, false)] {
+        for on in [true, false] {
+            let mut app = set_up(row);
+            app.studio.tip_on = on;
+            assert_eq!(app.studio.tip_on, on, "{row:?}: TIP was not left {on}");
+            let said = if greyed { State::Greyed } else { State::Live };
+            assert_eq!(app.takes().effect.on.dock, said, "{row:?}: TIP in the dock");
+            let why = app.why_greyed(Greyable::Effect);
+            let [_, _, dock] = drawn(&mut app);
+            let drawn = dock.tips.iter().any(|tip| tip == PICTURE_TIP);
+            assert_eq!(drawn, on, "{row:?} with TIP {on}: the picker drawn");
+            let found = greyed_under(&dock, PICTURE_TIP).map(|greyed| greyed.why);
+            assert_eq!(found, (on && greyed).then_some(why), "{row:?} with TIP {on}");
+        }
+    }
 }

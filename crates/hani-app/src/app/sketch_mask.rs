@@ -158,6 +158,7 @@ impl Hani {
             true,
             Message::Sketch(SketchMessage::MaskEdit(!settings.mask_edit)),
             "Keep the finished line up to move its points before it masks",
+            None,
         ));
         let flip = self.sketch.mask_flip;
         controls.push(bar_toggle(
@@ -166,6 +167,7 @@ impl Hani {
             true,
             Message::Sketch(SketchMessage::MaskFlip(!flip)),
             "Mask the other side of the line",
+            None,
         ));
         controls.push(bar_toggle(
             "Through",
@@ -173,6 +175,7 @@ impl Hani {
             self.mask_through_is_live(),
             Message::Sketch(SketchMessage::MaskThrough(!settings.mask_through)),
             "A closed shape masks all the way through, not only to behind what it circles",
+            None,
         ));
         controls
     }

@@ -6,6 +6,7 @@
 use glam::Vec2;
 
 use super::super::folds::Panel;
+use super::super::takes::State;
 use super::super::{Hani, Insert, SizingTarget};
 use crate::message::{
     AddMessage, DockTab, Message, ModelsMessage, PanelSection, PointerEvent, Rail, StudioMessage,
@@ -151,10 +152,12 @@ fn soft_join_and_held_off_are_place_s_alone() {
                 assert_eq!(app.rail_lit(), Rail::Place, "{what}");
             }
             // The bar is the name and the mirror planes with Place in hand,
+            // and a cable's thickness besides (issue 443: Place heeds it);
             // and the size, the greyed strength and falloff, the mirror
             // planes and the greyed Stroke strip in Sculpt.
             let bar = app.context_bar_items().len();
-            let want = if now == Workspace::Transform { 2 } else { 6 };
+            let cable = app.inserts.what.is_some_and(|what| what.is_cable());
+            let want = if now == Workspace::Transform { 2 + usize::from(cable) } else { 6 };
             assert_eq!(bar, want, "the bar with {what} in {now:?}");
         }
     }
@@ -168,31 +171,32 @@ fn strength_and_falloff_are_greyed_over_a_part_in_sculpt() {
     let mut app = app();
     update(&mut app, Message::WorkspaceChosen(Workspace::Sculpt));
     update(&mut app, Message::LibraryKey(0));
-    assert!(!app.weight().is_greyed(), "greyed with a brush in hand");
-    assert!(!app.weight_greyed());
+    let weight = |app: &Hani| app.takes().weight.number.on;
+    assert_eq!(weight(&app).bar, State::Live, "greyed with a brush in hand");
+    assert_eq!(app.takes().falloff.on.bar, State::Live);
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))));
     assert!(app.holding_a_part());
-    assert!(app.weight().is_greyed(), "Strength is live with a shape in hand");
-    assert!(app.weight_greyed(), "the falloff is live with a shape in hand");
-    assert!(app.sized_now(), "the bar has no size with a shape in hand");
+    assert_eq!(weight(&app).bar, State::Greyed, "Strength with a shape in hand");
+    assert_eq!(app.takes().falloff.on.bar, State::Greyed, "the falloff with a shape in hand");
+    assert_eq!(app.takes().radius.number.on.bar, State::Live, "the size with a shape in hand");
     // Size, the greyed strength and falloff, the name, the mirror planes
     // and the greyed Stroke strip.
     assert_eq!(app.context_bar_items().len(), 6);
     // The Space card, which Space and the pen's Menu button both open,
-    // offers them as the bar does: by `weight_number` and
-    // `falloff_choice`, so greyed.
-    assert!(app.card_weighs(), "the card has no strength in Sculpt");
+    // offers them as the bar does: as `Hani::takes` says, so greyed.
+    assert_eq!(weight(&app).card, State::Greyed, "the card's strength in Sculpt");
     // The mask taken up over the part: the mask's strength is its own.
     update(&mut app, Message::RailChosen(Rail::Mask));
-    assert!(app.inserting() && !app.weight().is_greyed(), "the mask's strength is greyed");
+    assert!(app.inserting());
+    assert_eq!(weight(&app).bar, State::Live, "the mask's strength is greyed");
     update(&mut app, Message::RailChosen(Rail::Mask));
-    assert!(app.weight().is_greyed());
+    assert_eq!(weight(&app).bar, State::Greyed);
     // Transform: Place in hand, and neither is on the bar or the card.
     update(&mut app, Message::WorkspaceChosen(Workspace::Transform));
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))));
     assert_eq!(app.rail_lit(), Rail::Place);
     assert_eq!(app.context_bar_items().len(), 2, "strength or falloff on the bar in Transform");
-    assert!(!app.card_weighs(), "strength or falloff on the Space card in Transform");
+    assert_eq!(weight(&app).card, State::Absent, "strength on the Space card in Transform");
 }
 
 /// The pointer over the view, somewhere in its middle.
@@ -318,7 +322,8 @@ fn the_space_card_has_no_strength_in_transform() {
     for (what, app, lit, holding) in every_rail_of_transform() {
         assert_eq!(app.rail_lit(), lit, "{what}");
         assert_eq!(app.holding_a_part(), holding, "{what}");
-        assert!(!app.card_weighs(), "strength and falloff on the Space card under {what}");
+        let card = app.takes().weight.number.on.card;
+        assert_eq!(card, State::Absent, "strength on the Space card under {what}");
     }
     // In Sculpt, with Measure up and nothing in hand, the card has both.
     let mut app = app();
@@ -326,13 +331,14 @@ fn the_space_card_has_no_strength_in_transform() {
     update(&mut app, Message::LibraryKey(0));
     update(&mut app, Message::RailChosen(Rail::Measure));
     assert_eq!(app.rail_lit(), Rail::Measure);
-    assert!(app.card_weighs(), "no strength on the Space card under Measure in Sculpt");
+    let card = app.takes().weight.number.on.card;
+    assert_ne!(card, State::Absent, "no strength on the Space card under Measure in Sculpt");
 }
 
 /// The Space card as drawn: in Transform no Strength and no Falloff under
 /// whatever is lit, and in Sculpt both, with a brush in hand and with a
-/// part (issue 345: what `card_weighs` decides, read off the card and not
-/// off the predicate).
+/// part (issue 345: what `Hani::takes` decides, read off the card and not
+/// off the description).
 #[test]
 fn the_space_card_as_drawn_weighs_only_outside_transform() {
     if super::super::pressing::stands_down("Space card as drawn") {
@@ -340,8 +346,11 @@ fn the_space_card_as_drawn_weighs_only_outside_transform() {
     }
     use super::super::pressing::Screen;
     for (what, app, _, _) in every_rail_of_transform() {
+        let label = app.live_tool_label();
         let mut card = Screen::of(app.tool_menu(MIDDLE));
-        assert!(card.shows("Radius"), "no card drawn under {what}");
+        assert!(card.shows(&label), "no card drawn under {what}");
+        // No size either, as on the bar (issue 443): none of these is a cable.
+        assert!(!card.shows("Radius"), "Radius on the Space card under {what}");
         assert!(!card.shows("Strength"), "Strength on the Space card under {what}");
         assert!(!card.shows("Falloff"), "Falloff on the Space card under {what}");
     }
@@ -385,7 +394,7 @@ fn the_falloff_pressed_over_a_part_sends_nothing() {
 
     update(&mut app, Message::Studio(StudioMessage::PresetChosen(palette_place("Simple shapes"))));
     assert!(app.holding_a_part());
-    // Each screen first presses a control that is live over a part, so
+    // The bar first presses a control that is live over a part, so
     // that "sent nothing" below is the shape's greying and not a press
     // that reached nothing (the review of pull request 362, T2).
     for shape in Shape::ALL {
@@ -397,8 +406,10 @@ fn the_falloff_pressed_over_a_part_sends_nothing() {
         assert!(said.is_empty(), "the bar's {} sent {said:?} over a part", shape.label());
         drop(bar);
         let mut card = Screen::of(app.tool_menu(MIDDLE));
-        let live = card.press_tip("Noise");
-        assert!(matches!(live[..], [Message::PatternChanged(_)]), "the card's Noise: {live:?}");
+        // Nothing on the card is a button live over a part since the
+        // pattern is greyed there too (issue 443): the card's shapes sent
+        // above with a brush in hand, and `press` refuses a shape drawn
+        // where no press can reach it.
         let said = card.press(shape.label());
         assert!(said.is_empty(), "the card's {} sent {said:?} over a part", shape.label());
     }

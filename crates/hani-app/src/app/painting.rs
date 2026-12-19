@@ -446,23 +446,13 @@ impl Hani {
     /// the colour, and how much of it, in the room a card has (no touch's
     /// settings). The dock draws these in PAINT IN HAND, TOUCH and SIZE on
     /// Paint's Tool tab (issue 270, piece 4): see [`Hani::paint_in_hand`].
-    pub(super) fn colour_picker(&self) -> Element<'_, Message> {
-        column![
-            self.paint_modes(),
-            self.touch_picker(false),
-            self.colour_in_hand(),
-            crate::ui::number(
-                &self.drafts,
-                "paint.opacity",
-                "Opacity",
-                self.painting.opacity,
-                OPACITY_RANGE,
-                |opacity| Message::Painting(PaintingMessage::Opacity(opacity)),
-            )
-            .shown(format!("{:.2}", self.painting.opacity)),
-        ]
-        .spacing(theme::S2)
-        .into()
+    /// The opacity is the bar's, drawn as `opacity` says (`Hani::takes`):
+    /// greyed for a decal in its own colours.
+    pub(super) fn colour_picker(&self, opacity: super::takes::State) -> Element<'_, Message> {
+        column![self.paint_modes(), self.touch_picker(false), self.colour_in_hand()]
+            .push(self.weight(opacity))
+            .spacing(theme::S2)
+            .into()
     }
 
     /// PAINT IN HAND, first on Paint's Tool tab under the head row, with the
@@ -1260,7 +1250,7 @@ mod tests {
                 // Library tab), and as the Space card has them.
                 drop(app.library(crate::message::Workspace::Paint));
                 drop(app.tool_tab(crate::message::Workspace::Paint));
-                drop(app.colour_picker());
+                drop(app.colour_picker(app.takes().weight.number.on.card));
             }
         }
         // The whole window, with the colour brush up.

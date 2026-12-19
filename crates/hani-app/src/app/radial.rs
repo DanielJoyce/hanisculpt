@@ -17,6 +17,7 @@ use iced::Element;
 use iced::widget::{button, column, row, text};
 
 use super::Hani;
+use super::takes::{Greyable, State};
 use crate::message::Message;
 use crate::theme;
 
@@ -62,11 +63,14 @@ impl Hani {
     /// SYMMETRY in the panel: the planes, as the context bar has them, the
     /// number of radial copies and the axis they turn about. The context
     /// bar had no room for the radial copies at a 1280 pixel window (seen
-    /// on a screen: they were cut off after Z).
+    /// on a screen: they were cut off after Z). All but Recentre greyed
+    /// for a tool that mirrors nothing (`Hani::takes`, issue 443).
     pub(super) fn symmetry_panel(&self) -> Element<'_, Message> {
         let settings = self.symmetry_settings();
         let copies = settings.radial();
         let axis = settings.radial_axis();
+        let greyed =
+            self.greyed_why(self.takes().symmetry.on.dock == State::Greyed, Greyable::Symmetry);
         // In Transform there is no stroke: what the mirrors and the copies
         // repeat is a part set down.
         let transforming = self.desk.now == crate::message::Workspace::Transform;
@@ -81,23 +85,8 @@ impl Hani {
                 "Copies of every stroke turned evenly round the axis; 1 is off",
             )
         };
-        let planes = MirrorAxis::ALL.into_iter().fold(
-            row![text("Mirror").size(theme::LABEL_SIZE).color(theme::TEXT_DIM)]
-                .spacing(theme::S1)
-                .align_y(iced::Alignment::Center),
-            |assembled, plane| {
-                let (style, _) = theme::tool_toggle(settings.axis(plane));
-                assembled.push(crate::ui::tip(
-                    button(text(plane.label()).size(theme::LABEL_SIZE))
-                        .padding(theme::PAD_BUTTON)
-                        .style(style)
-                        .on_press(Message::SymmetryAxisToggled(plane)),
-                    mirror_tip,
-                ))
-            },
-        );
         column![
-            planes,
+            self.mirror_planes(greyed, |_| mirror_tip),
             crate::ui::number(
                 &self.drafts,
                 "symmetry.radial",
@@ -109,10 +98,11 @@ impl Hani {
             .step(1.0)
             .shown(if copies == 1 { "off".to_string() } else { copies.to_string() })
             .on_release(Message::Radial(RadialMessage::CopiesDone))
-            .tip(copies_tip),
+            .tip(copies_tip)
+            .greyed_because(greyed),
             row![
-                text("Round").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
-                crate::ui::segmented_tips(
+                crate::ui::sub_label("Axis"),
+                crate::ui::segmented_unless(
                     MirrorAxis::ALL.map(|each| (
                         each,
                         each.label(),
@@ -120,6 +110,7 @@ impl Hani {
                     )),
                     axis,
                     |each| Message::Radial(RadialMessage::Axis(each)),
+                    greyed,
                 ),
             ]
             .spacing(theme::S2)
@@ -137,6 +128,48 @@ impl Hani {
         ]
         .spacing(theme::S2)
         .into()
+    }
+
+    /// The three mirror planes, as letters that light: the bar's and
+    /// SYMMETRY's, each with its own words on hover. Greyed, each shows
+    /// whether it is on, takes no press and says why on hover.
+    pub(super) fn mirror_planes(
+        &self,
+        greyed: Option<&'static str>,
+        said: impl Fn(MirrorAxis) -> &'static str,
+    ) -> Element<'_, Message> {
+        let settings = self.symmetry_settings();
+        MirrorAxis::ALL
+            .into_iter()
+            .fold(
+                row![text("Mirror").size(theme::LABEL_SIZE).color(theme::TEXT_DIM)]
+                    .spacing(theme::S1)
+                    .align_y(iced::Alignment::Center),
+                |assembled, plane| {
+                    let on = settings.axis(plane);
+                    let letter = text(plane.label()).size(theme::LABEL_SIZE);
+                    if let Some(why) = greyed {
+                        let style: theme::ButtonStyle =
+                            if on { theme::tool_button_lit_greyed } else { theme::tool_button };
+                        return assembled.push(crate::ui::tip_greyed(
+                            button(letter.color(theme::TEXT_MUTE))
+                                .padding(theme::PAD_BUTTON)
+                                .style(style),
+                            said(plane),
+                            why,
+                        ));
+                    }
+                    let (style, _) = theme::tool_toggle(on);
+                    assembled.push(crate::ui::tip(
+                        button(letter)
+                            .padding(theme::PAD_BUTTON)
+                            .style(style)
+                            .on_press(Message::SymmetryAxisToggled(plane)),
+                        said(plane),
+                    ))
+                },
+            )
+            .into()
     }
 }
 
