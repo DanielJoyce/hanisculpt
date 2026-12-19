@@ -8,15 +8,15 @@ use glam::{IVec3, Vec3};
 
 #[cfg(test)]
 use super::MoveStroke;
+use super::skip::{Alone, Plane, Stamped};
 use super::{
     Brush, BrushDirection, BrushKind, BrushScratch, CLAY_OFFSET, MAX_STAMP_VOXELS,
-    PINCH_PULL_VOXELS, STAMP_FRACTION_OF_RADIUS, Skipping, Stamp, Symmetry, admit,
-    blend_toward_plane_clamps_back, build_up, compound, reach, runs,
+    PINCH_PULL_VOXELS, STAMP_FRACTION_OF_RADIUS, Skipping, Stamp, Symmetry, admit, build_up,
+    compound, reach, runs,
 };
 use crate::brick::{INSIDE, OUTSIDE};
-use crate::mask::PROTECTED;
 use crate::pattern::Prepared;
-use crate::volume::{BrickPreview, BrickVerdict, Volume};
+use crate::volume::{BrickPreview, Volume};
 
 impl Brush {
     /// Apply one stamp, plus its mirrors when symmetry is on.
@@ -33,14 +33,25 @@ impl Brush {
         centre: Vec3,
         scratch: &mut BrushScratch,
     ) {
-        self.apply(volume, stamp, scratch);
-        if symmetry.is_off() {
-            return;
-        }
-        let mut twins = [*stamp; Symmetry::MAX_MIRRORS];
-        let count = symmetry.mirrors(stamp, centre, &mut twins);
-        for twin in &twins[..count] {
-            self.apply(volume, twin, scratch);
+        self.apply_symmetric_where(volume, stamp, symmetry, centre, scratch, Skipping::On);
+    }
+
+    /// [`Brush::apply_symmetric`], with the option of visiting every brick
+    /// of each box whether it can change or not. The compound and the
+    /// layer have the same door, so that one test holds the three roads'
+    /// verdicts to [`Skipping::Off`] (`brush/skip_both_ways_tests.rs`).
+    #[debug_requires(self.kind.stamps(), "Move is a MoveStroke and Paint a PaintStroke, not stamps")]
+    pub(in crate::brush) fn apply_symmetric_where(
+        &self,
+        volume: &mut Volume,
+        stamp: &Stamp,
+        symmetry: Symmetry,
+        centre: Vec3,
+        scratch: &mut BrushScratch,
+        skipping: Skipping,
+    ) {
+        for (_, twin) in symmetry.twins(centre).stamps(stamp) {
+            self.stamp(volume, &twin, scratch, skipping);
         }
     }
 
@@ -164,9 +175,8 @@ impl Brush {
             // Both blend toward a plane, and the plane's own value varies
             // across the region. Far enough behind it the blend does clamp
             // straight back, but proving that needs the region's box and the
-            // plane together, and neither of them is the expensive case: these
-            // two are the cheapest brushes there are. They get the radius
-            // culling and nothing more.
+            // plane together, which the verdict's plane rule has in hand
+            // (`brush/skip.rs`).
             BrushKind::Clay | BrushKind::Flatten => false,
         }
     }
@@ -323,57 +333,22 @@ impl Brush {
             // and the value brushes that warp nothing still read their six
             // axis neighbours.
             + 1;
-        let radius = self.radius;
-        let decide = |preview: &BrickPreview| {
-            if skipping == Skipping::Off {
-                return BrickVerdict::Whole;
-            }
-            // Nothing here may be written at all, and unlike every other skip
-            // in this function that needs no reasoning about neighbours: the
-            // mask kills the write rather than the read. Resolved protection,
-            // so this fires on a Mask All rather than in spite of one.
-            if preview.mask == Some(PROTECTED) {
-                return BrickVerdict::Skip;
-            }
-            // A voxel further from the centre than the radius gets its own
-            // value back, so a brick the ball misses cannot change. Grown by a
-            // voxel so this is a bound on the per voxel test rather than a race
-            // with the last bit of its rounding.
-            let slack = Vec3::splat(voxel_size);
-            let box_min = preview.lo.as_vec3() * voxel_size - slack;
-            let box_max = preview.hi.as_vec3() * voxel_size + slack;
-            if centre.clamp(box_min, box_max).distance(centre) >= radius {
-                return BrickVerdict::Skip;
-            }
-            match preview.uniform {
-                Some(value) if self.leaves_constant_alone(value, direction) => {
-                    BrickVerdict::OnlyNearDifferentNeighbours
-                }
-                // The two that blend toward a plane, which the claim above
-                // cannot make because the target varies across the brick.
-                // Here the brick's own box is in hand, so the target's range
-                // over it can be worked out and the claim made properly. See
-                // `blend_toward_plane_clamps_back`.
-                Some(value)
-                    if matches!(kind, BrushKind::Clay | BrushKind::Flatten)
-                        && blend_toward_plane_clamps_back(
-                            value,
-                            box_min,
-                            box_max,
-                            plane_point,
-                            stroke_normal,
-                            voxel_size,
-                        ) =>
-                {
-                    // Not `OnlyNearDifferentNeighbours`: these two read the
-                    // voxel they write and nothing else, so there is no
-                    // neighbour that could reach in, and the whole box is
-                    // provably left alone rather than all but a rim of it.
-                    BrickVerdict::Skip
-                }
-                _ => BrickVerdict::Whole,
-            }
+        // Which bricks of the box can change at all. See `brush/skip.rs`.
+        let verdict = Stamped {
+            skipping,
+            voxel_size,
+            ends: [centre, centre],
+            reach: self.radius,
+            alone: Alone {
+                inside: self.leaves_constant_alone(INSIDE, direction),
+                outside: self.leaves_constant_alone(OUTSIDE, direction),
+            },
+            // The two that do nothing but blend toward a plane.
+            plane: matches!(kind, BrushKind::Clay | BrushKind::Flatten)
+                .then_some(Plane { point: plane_point, normal: stroke_normal }),
+            covered: None,
         };
+        let decide = |preview: &BrickPreview| verdict.of(preview);
 
         // Squared, so the voxels outside the brush never pay for a square root.
         // The box handed to `edit_voxels_where` is a CUBE and the brush is a
@@ -385,19 +360,9 @@ impl Brush {
         let radius_squared = self.radius * self.radius;
 
         // What `decide` says of a brick that holds one value, said of a
-        // voxel: wherever everything this stamp can read holds one end of the
-        // band, and this brush leaves that end alone, the voxel is not
-        // visited. See `volume/settled.rs`.
-        let settled = match skipping {
-            // And outside the brush's ball nothing changes, which the edit
-            // below begins by asking of every voxel it is given.
-            Skipping::On => crate::Settled::ends(
-                self.leaves_constant_alone(INSIDE, direction),
-                self.leaves_constant_alone(OUTSIDE, direction),
-            )
-            .inside_ball(centre, self.radius),
-            Skipping::Off => crate::Settled::NONE,
-        };
+        // voxel. And outside the brush's ball nothing changes, which the edit
+        // below begins by asking of every voxel it is given.
+        let settled = verdict.settled();
 
         // Every brush here is offered runs of voxels, where it can take
         // them: with no pattern, and with the shortcuts on, so that with
@@ -639,4 +604,4 @@ mod snapshot_tests;
 
 #[cfg(test)]
 #[path = "skipping_tests.rs"]
-mod skipping_tests;
+pub(in crate::brush) mod skipping_tests;

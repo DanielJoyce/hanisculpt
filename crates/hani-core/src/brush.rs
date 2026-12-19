@@ -63,7 +63,6 @@
 
 use glam::Vec3;
 
-use crate::brick::{INSIDE, OUTSIDE};
 use crate::pattern::Pattern;
 use crate::region::FieldRegion;
 use crate::volume::Volume;
@@ -76,6 +75,8 @@ pub mod compound;
 pub mod reach;
 // A brush's arithmetic, a run of voxels at a time. See `brush/runs.rs`.
 mod runs;
+// Whether a brick of a stamp's box can be left out. See `brush/skip.rs`.
+mod skip;
 pub mod stamp;
 // What a brush is drawn with and along: the surface pattern, the path between
 // two pointer events, and the symmetry a body keeps. They were in the crate's
@@ -99,7 +100,8 @@ mod classic;
 pub use falloff::FalloffCurve;
 pub use kind::{BrushDirection, BrushKind};
 pub use move_stroke::MoveStroke;
-pub use symmetry_frames::{Flip, MirrorAxis, Symmetry, SymmetryFrame};
+use skip::Skipping;
+pub use symmetry_frames::{Flip, MirrorAxis, Symmetry, SymmetryFrame, Twins};
 // The mask's operation is its stroke's.
 pub use crate::mask::stroke::MaskOp;
 
@@ -217,16 +219,6 @@ impl Stamp {
     }
 }
 
-/// Whether a stamp may leave out the bricks it can prove it would not change.
-///
-/// Two spellings of one operation, which is the shape that goes quietly wrong,
-/// so they are pinned against each other by a test rather than trusted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Skipping {
-    On,
-    Off,
-}
-
 /// Reusable working memory for stamping.
 ///
 /// Holding one across a stroke is what keeps sculpting out of the allocator.
@@ -336,49 +328,6 @@ fn admit(value: f32, target: f32, free: f32) -> f32 {
     if free >= 1.0 { target } else { value + (target - value) * free }
 }
 
-/// Whether clay's and flatten's blend toward a plane provably clamps straight
-/// back to `value` everywhere in a world space box already holding `value`.
-///
-/// Both compute `value + (plane - value) * weight` and clamp the result to the
-/// narrow band, where `plane` is the signed distance to the reference plane in
-/// voxels and `weight` is somewhere in `0..=1`. So whenever `plane` sits at or
-/// beyond a saturated `value` on the same side, the blend can only push further
-/// out and the clamp puts it straight back. Clay's extra `min`/`max` against
-/// `value` moves it the same way or not at all, so it does not weaken this.
-///
-/// That is a claim about a whole box rather than about one value, which is why
-/// it cannot live in [`Brush::leaves_constant_alone`] alongside the others: the
-/// plane's distance varies across a brick, so the brick's extent has to be in
-/// hand. `plane` is linear in position, so its range over the box is its value
-/// at the centre give or take the box's half extent projected onto the normal
-/// -- there is no need to visit the eight corners.
-///
-/// Conservative in the only direction that matters: a box grown by slack widens
-/// that range and so makes the claim harder to satisfy, never easier.
-fn blend_toward_plane_clamps_back(
-    value: f32,
-    box_min: Vec3,
-    box_max: Vec3,
-    plane_point: Vec3,
-    plane_normal: Vec3,
-    voxel_size: f32,
-) -> bool {
-    // In voxels, because that is the unit `apply` puts the plane distance in
-    // and the unit the band's own bounds are expressed in.
-    let middle = ((box_min + box_max) * 0.5 - plane_point).dot(plane_normal) / voxel_size;
-    let spread = ((box_max - box_min) * 0.5).dot(plane_normal.abs()) / voxel_size;
-    if value == INSIDE {
-        middle + spread <= INSIDE
-    } else if value == OUTSIDE {
-        middle - spread >= OUTSIDE
-    } else {
-        // Same floor as `leaves_constant_alone`: a constant part way through
-        // the band is a flat patch of real surface, which is where these two
-        // are meant to be doing something.
-        false
-    }
-}
-
 #[cfg(test)]
 mod move_tests;
 
@@ -388,3 +337,10 @@ mod move_undo_tests;
 
 #[cfg(test)]
 mod tilt_tests;
+
+#[cfg(test)]
+mod twins_tests;
+
+// The verdict on a brick against its oracle, on each road that asks it.
+#[cfg(test)]
+mod skip_both_ways_tests;

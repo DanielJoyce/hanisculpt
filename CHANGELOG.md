@@ -33,6 +33,36 @@ sculpt whose paint passes the limit while you work is not saved aside,
 and the status line says so once, not at every try. Before, a file of
 about a megabyte could take a quarter of a gigabyte to open.
 
+### Fixed: an even number of copies round an axis, with both mirrors through it, laid every stroke twice
+
+With symmetry set to an even number of copies round an axis and both
+mirrors through that axis on (6 round Y with X and Z on, say), each place
+round the axis was reached twice. A sculpting stroke went down twice
+over, Move carried the surface further than the pointer, paint went on
+heavier, the mask's Blur blurred twice, and each took twice the time.
+Each place is now reached once (issue 287).
+
+So a stroke there now does about half what it did with the same
+settings: raise the strength if a brush was set lower to make up for it.
+A displacement map can be dragged larger there, since the most a map may
+be is shared among the places: with sixteen copies and all three mirrors
+there are 64 places where there were 128, so a map is held at about 78
+voxels across where it was 62 (62 as measured, 78 by arithmetic).
+
+### Fixed: a levelling brush with build-up off could reach where it should not under a tilting pen
+
+With build-up off, a brush that only levels (Flatten, or Clay) lays a
+stroke as one layer, which takes at each point the most any dab of the
+stroke gives it. When the pen's tilt or pressure changed during the
+stroke, a lighter dab with its plane tilted could level or cut places
+that the firmer dabs before it had passed over, beyond where the stroke
+should have reached. It now reaches only where it should (issue 438).
+
+It costs some speed with a large brush: a stamp of such a stroke at a
+radius of 48 voxels takes about 12 ms where it took 7.5 to 9.5 (measured
+with `what_a_layer_costs`). At 24 voxels and under it is under 0.1 ms
+more, and every other brush is as fast as before.
+
 ### Changed: four settings are kept in one file, and start again at their defaults once
 
 The number of worker threads, the interface's size, the width of the

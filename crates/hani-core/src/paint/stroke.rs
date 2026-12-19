@@ -454,6 +454,11 @@ impl End {
     fn of(stamp: &Stamp) -> Self {
         Self { at: stamp.centre, facing: stamp.normal, pressure: stamp.pressure }
     }
+
+    /// The end as a twin's copy sees it.
+    fn flipped(self, flip: Flip) -> Self {
+        Self { at: flip.point(self.at), facing: flip.direction(self.facing), ..self }
+    }
 }
 
 impl PaintStroke {
@@ -521,17 +526,10 @@ impl PaintStroke {
             volume.relief_ready(ball, lo.as_vec3() * voxel, hi.as_vec3() * voxel)
         };
         // Every box asked for, so that all of them are worked out together.
-        let mut ready = ready_over(from, stamp);
-        if !symmetry.is_off() {
-            let mut twins = [*stamp; Symmetry::MAX_MIRRORS];
-            let mut flips = [Flip::IDENTITY; Symmetry::MAX_MIRRORS];
-            let count = symmetry.mirrors(stamp, centre, &mut twins);
-            symmetry.flips(centre, &mut flips);
-            for (twin, flip) in twins[..count].iter().zip(&flips[..count]) {
-                let from =
-                    End { at: flip.point(from.at), facing: flip.direction(from.facing), ..from };
-                ready &= ready_over(from, twin);
-            }
+        let mut ready = true;
+        for (index, (flip, twin)) in symmetry.twins(centre).stamps(stamp).enumerate() {
+            let from = if index == 0 { from } else { from.flipped(flip) };
+            ready &= ready_over(from, &twin);
         }
         ready
     }
@@ -557,22 +555,12 @@ impl PaintStroke {
         let here = End::of(stamp);
         // The first stamp of a stroke is swept from itself.
         let from = self.last.unwrap_or(here);
-        let own = Mirror { of: stamp, flip: Flip::IDENTITY, from };
-        self.stamp_flipped(volume, brush, stamp, own, lay);
-        if !symmetry.is_off() {
-            let mut twins = [*stamp; Symmetry::MAX_MIRRORS];
-            let mut flips = [Flip::IDENTITY; Symmetry::MAX_MIRRORS];
-            let count = symmetry.mirrors(stamp, centre, &mut twins);
-            let flipped = symmetry.flips(centre, &mut flips);
-            debug_assert_eq!(count, flipped, "a stamp has one twin a flip");
-            for (twin, flip) in twins[..count].iter().zip(&flips[..count]) {
-                // Where the twin is swept from is the mirror image of
-                // where the stamp is.
-                let from =
-                    End { at: flip.point(from.at), facing: flip.direction(from.facing), ..from };
-                let mirror = Mirror { of: stamp, flip: *flip, from };
-                self.stamp_flipped(volume, brush, twin, mirror, lay);
-            }
+        for (index, (flip, twin)) in symmetry.twins(centre).stamps(stamp).enumerate() {
+            // Where a twin is swept from is the mirror image of where the
+            // stamp is.
+            let from = if index == 0 { from } else { from.flipped(flip) };
+            let mirror = Mirror { of: stamp, flip, from };
+            self.stamp_flipped(volume, brush, &twin, mirror, lay);
         }
         self.last = Some(here);
     }
@@ -1814,6 +1802,81 @@ mod tests {
             after.len()
         );
         crate::testing::assert_same_field(&volume, &untouched, "a paint stamp moved the field");
+    }
+    /// Issue 438: paint is laid at each of a symmetry's places once, in the
+    /// old loop's order, each swept from its own mirror of the last stamp:
+    /// to the bit under one mirror, three and six round Y, and the first
+    /// half of the old loop under sixteen round Y with three mirrors. Laid
+    /// as the old loop laid it, each place twice, that last laid the same
+    /// voxels more heavily (issue 287).
+    #[test]
+    fn paint_is_laid_at_each_place_once() {
+        use crate::brush::symmetry_frames::symmetry_tests::{old_stamps, roads_symmetries};
+        let sponge = Sponge { density: 0.5, grain_mm: 1.0, edges: 0.0, ..Sponge::PLAIN };
+        let speckled = lay(pigment(RED, 0.8), Catch::Specks(sponge));
+        let wide = Brush { falloff: FalloffCurve::Wide, ..brush(3.0) };
+        let stamps: Vec<Stamp> = (0..3)
+            .map(|index| on(Vec3::new(3.1 + 0.7 * index as f32, 2.3, HALF), Vec3::Z))
+            .collect();
+        for (name, symmetry) in roads_symmetries() {
+            let places = symmetry.twins(Vec3::ZERO).len();
+            let laid = |by: &dyn Fn(&mut PaintStroke, &mut Volume, &Stamp)| {
+                let mut volume = cube();
+                let mut stroke = PaintStroke::new();
+                volume.begin_stroke();
+                stroke.begin();
+                for stamp in &stamps {
+                    by(&mut stroke, &mut volume, stamp);
+                }
+                let _ = volume.end_stroke();
+                volume
+            };
+            let old = |of: usize| {
+                laid(&|stroke, volume, stamp| {
+                    let here = End::of(stamp);
+                    let from = stroke.last.unwrap_or(here);
+                    let twins = old_stamps(symmetry, Vec3::ZERO, stamp);
+                    let take = if of == 0 { twins.len() } else { of };
+                    for (index, (flip, twin)) in twins[..take].iter().enumerate() {
+                        let from = if index == 0 { from } else { from.flipped(*flip) };
+                        let mirror = Mirror { of: stamp, flip: *flip, from };
+                        stroke.stamp_flipped(volume, &wide, twin, mirror, &speckled);
+                    }
+                    stroke.last = Some(here);
+                })
+            };
+            let now = laid(&|stroke, volume, stamp| {
+                stroke.stamp_symmetric(volume, &wide, stamp, &speckled, symmetry, Vec3::ZERO)
+            });
+            assert!(!now.paint().is_empty(), "{name}: nothing was laid");
+            assert!(
+                now.paint().bricks() == old(places).paint().bricks(),
+                "{name}: not the old loop"
+            );
+            let doubled = old(0);
+            let repeats = places < old_stamps(symmetry, Vec3::ZERO, &stamps[0]).len();
+            assert_eq!(
+                now.paint().bricks() != doubled.paint().bricks(),
+                repeats,
+                "{name}: whether laying each place twice left other paint"
+            );
+            assert_eq!(repeats, name.contains("sixteen"), "{name}: which symmetry repeated");
+            if repeats {
+                // The same voxels, laid more heavily: 1,400,364 of alpha in
+                // all against 1,356,760, on 11,184 voxels, when this was
+                // written.
+                let alpha = |volume: &Volume| -> (u64, usize) {
+                    let voxels = near(volume, Vec3::ZERO, HALF + 3.0);
+                    let laid = voxels.iter().filter(|v| v.2[3] > 0).count();
+                    (voxels.iter().map(|v| u64::from(v.2[3])).sum(), laid)
+                };
+                let ((once, here), (twice, there)) = (alpha(&now), alpha(&doubled));
+                assert!(
+                    twice > once && here == there,
+                    "{name}: {once} on {here}, {twice} on {there}"
+                );
+            }
+        }
     }
 }
 
