@@ -759,7 +759,7 @@ impl Hani {
     /// The cut's controls on the bar, Part's Line's, the mask's, or
     /// nothing.
     pub(super) fn sketch_bar(&self) -> Vec<Element<'_, Message>> {
-        let switch = |label, on, message, says| bar_toggle(label, on, true, message, says);
+        let switch = |label, on, message, says| bar_toggle(label, on, true, message, says, None);
         let settings = self.sketch.settings;
         let mut controls: Vec<Element<'_, Message>> = Vec::new();
         let what = match self.tool {
@@ -809,6 +809,7 @@ impl Hani {
                 self.through_is_live(),
                 Message::Sketch(SketchMessage::Through(!settings.cut_through)),
                 "A closed shape cuts all the way through, not only to behind what it circles",
+                None,
             ));
         } else {
             controls.push(switch(
@@ -864,14 +865,18 @@ impl Hani {
 
 /// A toggle of the sketch's bar, with its tip: lit when on, and greyed
 /// when it cannot be pressed now but can be again in this workspace.
+/// Greyed, it says `why` on hover, the reason [`Hani::why_greyed`] gives
+/// where it is greyed for the tool in hand; a toggle greyed for another
+/// cause gives `None` and says `says` (issue 564).
 pub(super) fn bar_toggle<'a>(
     label: &'static str,
     on: bool,
     live: bool,
     message: Message,
     says: &'static str,
+    why: Option<&'static str>,
 ) -> Element<'a, Message> {
-    crate::ui::tip(
+    crate::ui::tip_unless(
         button(text(label).size(theme::LABEL_SIZE))
             .padding(theme::PAD_CHOICE)
             .style(match (on, live) {
@@ -880,6 +885,7 @@ pub(super) fn bar_toggle<'a>(
             })
             .on_press_maybe(live.then_some(message)),
         says,
+        why.filter(|_| !live),
     )
 }
 

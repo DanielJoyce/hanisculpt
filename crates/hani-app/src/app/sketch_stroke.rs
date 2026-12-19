@@ -220,6 +220,7 @@ impl Hani {
             live,
             Message::Sketch(SketchMessage::StrokeEdit(!edit)),
             "Keep the finished line up to move its points before the brush is laid along it",
+            Some(self.why_greyed(Greyable::StrokeShape)),
         ));
         controls
     }

@@ -1609,11 +1609,15 @@ fn where_each_parameter_is_kept() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Each control that can be greyed is in [`Greyable::ALL`], which the
-/// tests ask for every reason: a new one does not compile until it is
-/// matched here, and fails until it is in the list.
+/// [`Greyable::ALL`] holds each control at most once, in the order of this
+/// match, which a new control does not compile without. That it leaves none
+/// out is not held here: a control greyed for a reason `ALL` leaves out says
+/// what [`reasons`] does not hold, and
+/// `each_surface_draws_the_choices_the_description_says` or
+/// `each_surface_draws_the_numbers_the_description_says` fails ("which is
+/// no reason of the table").
 #[test]
-fn every_greyable_control_is_asked() {
+fn greyable_all_holds_each_control_in_its_place() {
     for control in Greyable::ALL {
         let at = match control {
             Greyable::Radius => 0,
@@ -1670,6 +1674,26 @@ fn what_is_under_a_greyed_stamp_that_is_on_is_drawn_greyed() {
                 }
             }
         }
+    }
+}
+
+/// The Stroke strip's Edit, with a shape chosen, is greyed with the strip
+/// and says the strip's reason where the tool in hand lays no run of stamps
+/// (Move), and is live under Draw (issue 443).
+#[test]
+fn the_stroke_strips_edit_says_the_strips_reason() {
+    const EDIT_TIP: &str =
+        "Keep the finished line up to move its points before the brush is laid along it";
+    for (row, greyed) in [(Row::Move, true), (Row::Draw, false)] {
+        let mut app = set_up(row);
+        app.sketch.stroke_shape = Some(crate::sketch::Shape::Line);
+        let said = if greyed { State::Greyed } else { State::Live };
+        assert_eq!(app.takes().stroke_shape.on.bar, said, "{row:?}: the strip on the bar");
+        let why = app.why_greyed(Greyable::StrokeShape);
+        let [bar, _, _] = drawn(&mut app);
+        assert!(bar.tips.iter().any(|tip| tip == EDIT_TIP), "{row:?}: Edit is not drawn");
+        let found = greyed_under(&bar, EDIT_TIP).map(|greyed| greyed.why);
+        assert_eq!(found, greyed.then_some(why), "{row:?}: Edit");
     }
 }
 
