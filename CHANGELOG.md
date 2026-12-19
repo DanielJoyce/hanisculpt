@@ -23,6 +23,59 @@ before it, see the
 
 ## Unreleased
 
+### Changed: four settings are kept in one file, and start again at their defaults once
+
+The number of worker threads, the interface's size, the width of the
+panel on the right and the view's lens (the field of view, and
+perspective or not) were kept in four files, `cores.conf`,
+`interface.conf`, `dock.conf` and `view.conf`. They are now kept in one,
+`settings.conf`, in the same folder. The four old files are not read, so
+each of those settings is at its default the first time this build
+starts; the old files can be deleted.
+
+What else is different for them:
+
+- The field of view is kept as it was set. An angle between two whole
+  degrees came back rounded: 37.5 was 38 at the next start.
+- The field of view is written when its number is let go or entered, at
+  the next thing you do, or when the window closes, and no longer at
+  every degree of a drag.
+- The file is written beside itself and put in place when it is whole,
+  as the application's other files are, so a crash in the middle of a
+  write cannot leave it empty.
+- A setting that could not be written says so on the status line in the
+  same words whichever it was, *settings not kept*, with the reason, and
+  is tried again at the next change and when the window closes. The
+  words are taken off the status line when it is kept.
+- A change to one setting changes that setting's line of the file and no
+  other. A line this build does not read (a comment, a setting of a newer
+  build) stays where it is, and so does a value beyond what this machine
+  has: a thread count kept on a machine with more cores is used here as
+  the most this one has, and is still in the file as it was written. A
+  line added at the foot ends as the file's first line does, so a file
+  with Windows line endings keeps them.
+- A `settings.conf` from a newer version is not read and is never written
+  over. The settings are at their defaults, a change holds until the
+  window closes, and the status line says *settings not kept:
+  settings.conf is from a newer version*. The version is the file's
+  `format` line: the application writes it first, and it is read
+  wherever it stands among the settings (the first, if there are
+  several). One this build cannot place, a number after its own or
+  something that is no whole number, is taken for a newer version's. A
+  comment after the number changes nothing.
+- A byte-order mark at the head of a file, which some editors put there,
+  is read past: in `settings.conf`, and in every other file of
+  `key = value` lines the application reads with the same reader. A
+  write of `settings.conf` leaves the mark where it was.
+- A `settings.conf` that cannot be read is not read in part and is never
+  written over either: one that is not text (a single stray byte is
+  enough), one you may not read, a folder of that name. The settings are
+  at their defaults, a change holds until the window closes, and the
+  status line says *settings not kept: settings.conf could not be read*,
+  with the reason.
+- A `settings.conf` with no `format` line at all is not read, and is
+  replaced whole at the first change.
+
 ### Fixed: a crash or a full disk in the middle of a write could leave a file empty or half written
 
 Every file the application writes over, a saved sculpt, the autosave, an
@@ -74,9 +127,15 @@ A `.hani` saved by an earlier build is refused, the status line says it
 was made by an older build, and the file stays where it is. An autosave
 from an earlier build is renamed `autosave-unreadable-1.hani` (the next
 free number) in its folder at start-up, and the status line says it could
-not be read and where it was kept, unless the last session ended in a
-crash: then the crash's line is shown in its place (issue 535). Nothing
-is deleted.
+not be read and where it was kept, after the crash's line when the last
+session ended in a crash. An autosave that is there and will not open is
+kept the same way, and so is a link at its name, which is never written
+through. One that cannot be renamed (every number to 99 taken, a folder
+that cannot be written) is left as it is and never written over: the
+autosave goes beside it instead, as `autosave-beside.hani`, which the
+status line names and the next start offers in **File > Recover**. In a
+folder that cannot be written the status line says the autosave is off
+(issue 535). Nothing is deleted.
 
 A file damaged in one part is now refused whole: where an earlier build
 opened the bodies of a file whose paint, layers, references, combine or
@@ -85,8 +144,8 @@ of it. A symmetry setting kept on a folder in place of a body is refused
 the same way, where an earlier build passed over it, and so is paint
 placed further out than a model can reach, which an earlier build read
 and then misplaced or stopped on. An autosave that
-**File > Recover** refuses is renamed as above at once, so that the next
-autosave cannot write over it.
+**File > Recover** refuses is renamed, or left and written beside, as
+above at once, so that the next autosave cannot write over it.
 
 Settings kept by earlier builds are no longer carried over either: the
 printer's address in a file named `printer` (it is `printer.conf`), the

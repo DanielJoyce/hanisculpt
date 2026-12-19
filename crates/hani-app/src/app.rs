@@ -11,6 +11,8 @@ mod adapter;
 mod adding;
 // The crash net, written without stopping the drawing. See `app/autosave.rs`.
 mod autosave;
+// Where the crash net is written, and a refused one kept. See `app/net.rs`.
+mod net;
 // Boolean groups in the list and on the model. See `app/booleans.rs`.
 mod booleans;
 // Radial symmetry. See `app/radial.rs`.
@@ -983,14 +985,18 @@ pub struct Hani {
     /// Where this application keeps its files: the user's in [`Hani::new`],
     /// a scratch folder's in a test (issue 194). See [`crate::paths::Places`].
     places: crate::paths::Places,
+    /// What is kept between runs and is on the one store, read once before
+    /// the application was built and handed to it. See `settings.rs`.
+    settings: crate::settings::Settings,
     /// Sculpts opened or saved recently, for the File menu.
     recent: crate::recent::Recent,
-    /// Where the crash net is written.
+    /// Where the crash net is written, and Recover reads: at its own name,
+    /// beside a refused net left there, or nowhere. See `app/net.rs`.
     ///
     /// Carried rather than recomputed from the environment so a test can point
     /// it at a temporary directory. Without that, running the suite would
     /// delete a real autosave belonging to a real session.
-    autosave_file: Option<std::path::PathBuf>,
+    net: net::Net,
     /// When the crash net was last written. See [`Hani::maybe_autosave`].
     last_autosave: Instant,
     /// A crash net being written a piece a frame. See `app/autosave.rs`.
@@ -2083,12 +2089,11 @@ impl Hani {
     /// guard in `update` instead, which meant re-entering the one function
     /// every message passes through -- so every other guard in it had to be
     /// safe against running twice, to serve one request at startup.
-    pub fn new() -> (Self, Task<Message>) {
-        let mut app = Self::with_devices(
-            Tablet::start(),
-            SpaceMouse::start(),
-            crate::paths::Places::of_user(),
-        );
+    pub fn new(
+        places: crate::paths::Places,
+        settings: crate::settings::Settings,
+    ) -> (Self, Task<Message>) {
+        let mut app = Self::with_devices(Tablet::start(), SpaceMouse::start(), places, settings);
         // The keys a user set, from the settings directory. Not in
         // `with_devices`, which the tests build through.
         app.keys = keys::Keys::load();
@@ -2115,11 +2120,6 @@ impl Hani {
         // is a window to draw the frames in, and whole where there is not:
         // a test, a picture. See `app/rows.rs`.
         app.studio.rows.budget = Some(rows::A_FRAMES_WORTH);
-        // And the interface's size: `app/ui_scale.rs`.
-        app.ui_scale = ui_scale::UiScale::kept();
-        // And the view's lens, the starting ball framed through it:
-        // `app/view_lens.rs`.
-        app.open_under(view_lens::kept());
         // And the sketch's settings: `app/sketching.rs`.
         app.sketch.settings = sketching::SketchSettings::kept();
         // And what the pen's buttons do: `app/pen_buttons.rs`.
@@ -2271,13 +2271,21 @@ impl Hani {
     /// [`crate::paths::Places::of_this_test`].
     #[cfg(test)]
     fn with_tablet(tablet: Tablet) -> Self {
-        Self::with_devices(tablet, SpaceMouse::inert(), crate::paths::Places::of_this_test())
+        let places = crate::paths::Places::of_this_test();
+        let settings = crate::settings::Settings::load(&places);
+        Self::with_devices(tablet, SpaceMouse::inert(), places, settings)
     }
 
     /// Build with given input devices, so tests do not go looking through
     /// `/dev/input` and spawn reader threads, and given the places its files
-    /// are kept in, so tests do not read or write the user's.
-    fn with_devices(tablet: Tablet, spacemouse: SpaceMouse, places: crate::paths::Places) -> Self {
+    /// are kept in, so tests do not read or write the user's, with the
+    /// settings read from those places.
+    fn with_devices(
+        tablet: Tablet,
+        spacemouse: SpaceMouse,
+        places: crate::paths::Places,
+        settings: crate::settings::Settings,
+    ) -> Self {
         let shared = SharedFrame::new();
         let mut volume = Volume::new(VOXEL_SIZE_MM);
         volume.seed_sphere(Vec3::ZERO, MODEL_RADIUS_MM);
@@ -2411,7 +2419,7 @@ impl Hani {
             confirm: None,
             tool: Tool::Sculpt,
             recent: crate::recent::Recent::load(&places),
-            autosave_file: Self::default_autosave_path(&places),
+            net: Self::default_autosave_path(&places).map_or(net::Net::Off, net::Net::At),
             places,
             last_autosave: Instant::now(),
             autosave: autosave::Autosave::default(),
@@ -2455,8 +2463,9 @@ impl Hani {
             references: hani_core::reference::References::default(),
             reference_view: references::ReferencesState::default(),
             kept_as: keeping::KeepingState::default(),
-            ui_scale: ui_scale::UiScale::default(),
-            dock_width: dock_width::DockWidth::default(),
+            ui_scale: ui_scale::UiScale::of(settings.get(&crate::settings::INTERFACE_SCALE)),
+            dock_width: dock_width::DockWidth::of(settings.get(&crate::settings::DOCK_WIDTH)),
+            settings,
             hollow: hollow::HollowState::default(),
             overhang: overhang::OverhangState::default(),
             painting: painting::PaintingState::default(),
@@ -2493,7 +2502,9 @@ impl Hani {
         // the document's units from the first frame rather than from the
         // defaults `framing` leaves behind.
         app.refresh_camera_lattice();
-        app.publish_camera();
+        // Under the view's lens as kept, the starting ball framed through
+        // it (`app/view_lens.rs`), which publishes the camera.
+        app.open_under(view_lens::kept(&app.settings));
         app.refresh_detail_advice();
         app.refresh_overlay();
         // Before the first message, so the renderer is never acting on an empty
@@ -2507,8 +2518,7 @@ impl Hani {
         app.painting.decal = decal::DecalState::kept(&app.places);
         // And the settings a close may owe a write to (`app/flush.rs`),
         // from the same places, so that a test reads back what it wrote:
-        // the dock's width, the lights, the pooling, the puck.
-        app.dock_width = dock_width::DockWidth::kept(&app.places);
+        // the lights, the pooling, the puck.
         app.lighting = lighting::LightingState::kept(&app.places);
         app.publish_lighting();
         app.read_pooling();
@@ -2520,24 +2530,24 @@ impl Hani {
         // A crash net left by a previous session is worth nothing if nobody
         // knows it is there, and the File menu is not somewhere you look
         // unprompted.
-        if app.has_autosave() {
-            // Checked BEFORE the offer, so nobody is invited to recover a file
-            // this build cannot open -- and, far more importantly, before the
-            // 120-second autosave timer gets a chance to overwrite it.
-            app.status = match app.preserve_unreadable_autosave() {
-                Some(aside) => format!(
-                    "an autosave from a previous session could not be read; kept as {}",
-                    crate::files::shown_path(&aside)
-                ),
-                None => "an autosave from a previous session is in File > Recover".to_string(),
-            };
+        //
+        // Settled BEFORE the offer, so nobody is invited to recover a file
+        // this build cannot open -- and, far more importantly, before the
+        // 120-second autosave timer gets a chance to overwrite it.
+        let net = app.settle_net_at_start();
+        if let Some(said) = &net {
+            app.status = said.clone();
         }
-        // **And a crash outranks it**, because it is the rarer message and the
-        // one with something to do about it. Taken rather than read, so it is
-        // said once; see `crash::take_pending`.
+        // **And a crash comes first**, because it is the rarer message and
+        // the one with something to do about it, and the net's line after
+        // it (issue 535). Taken rather than read, so it is said once; see
+        // `crash::take_pending`.
         if let Some(report) = crate::crash::take_pending(&app.places) {
-            app.status =
-                "the last session crashed: Help > Report a bug opens an issue for it".to_string();
+            let crashed = "the last session crashed: Help > Report a bug opens an issue for it";
+            app.status = match net {
+                Some(said) => format!("{crashed}; {said}"),
+                None => crashed.to_string(),
+            };
             // The path goes to the log rather than the status line: it is long
             // enough to wrap the title bar onto two lines, and it is the one
             // part of the message a user does not need in order to act.
@@ -4215,15 +4225,6 @@ impl Hani {
     }
 }
 
-impl Default for Hani {
-    /// The application without its boot task, which is what a `Default` can
-    /// promise. `Hani::new` is what `main` uses, and it returns the work to
-    /// be done before the first frame as well.
-    fn default() -> Self {
-        Self::new().0
-    }
-}
-
 #[cfg(test)]
 mod camera_tests;
 #[cfg(test)]
@@ -4251,6 +4252,8 @@ mod picture_picking_tests;
 mod places_tests;
 #[cfg(test)]
 mod preview_pictures;
+#[cfg(test)]
+mod settings_tests;
 // A press on what a view draws (issue 345). See `app/pressing.rs`.
 #[cfg(test)]
 mod pressing;
@@ -4261,6 +4264,9 @@ mod prompt_tests;
 mod row_tests;
 #[cfg(test)]
 mod saving_tests;
+// A crash net this build refuses (issue 535). See `app/net_tests.rs`.
+#[cfg(test)]
+mod net_tests;
 // The cut drawn with the sketch (issue 387). See `app/sketch_cut_tests.rs`.
 #[cfg(test)]
 mod sketch_cut_tests;

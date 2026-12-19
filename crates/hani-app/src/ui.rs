@@ -1197,7 +1197,7 @@ pub fn parse_number(typed: &str) -> Option<f32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use proptest::prelude::*;
 
@@ -1230,7 +1230,7 @@ mod tests {
     /// What it cannot do: follow an import under another name (`use
     /// iced::widget::button as b`, then `b(..)`), or a macro that makes a
     /// button.
-    fn application_code() -> Vec<(std::path::PathBuf, String)> {
+    pub(crate) fn application_code() -> Vec<(std::path::PathBuf, String)> {
         fn rust_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(dir).expect("the source directory reads") {
                 let path = entry.expect("an entry reads").path();

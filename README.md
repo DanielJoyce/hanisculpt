@@ -501,10 +501,10 @@ true of it too, and what it adds is this.
   interface larger on a screen with many lines at the system's own density
   (1 to 2 times, in eighths, from the monitor's height over 1080), or a
   size from 75% to 200% is chosen on a slider, shown first in a preview of
-  a few controls and applied with *Apply*. Kept in `interface.conf`.
+  a few controls and applied with *Apply*. Kept in `settings.conf`.
 - **The panel's width.** The gap between the viewport and the panel on
   the right is a handle: dragged, the panel is 276 to 640 wide, and a
-  double click puts it back. Kept in `dock.conf`.
+  double click puts it back. Kept in `settings.conf`.
 - **Help in the application.** The **?** in the title bar opens four
   pages, what HaniSculpt is, getting around, how it works, and lighting
   and materials, in tabs with

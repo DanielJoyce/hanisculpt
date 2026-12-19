@@ -6,7 +6,6 @@
 //! test drives the application by its messages, in folders of
 //! its own, and reads back what the folders hold.
 
-use super::super::dock_width::DockWidth;
 use super::super::lighting::{LightingMessage, LightingState};
 use super::super::pooling;
 use super::super::test_support::{app_of_its_own, update};
@@ -61,9 +60,11 @@ fn a_close_mid_drag_keeps_the_width_held() {
     update(&mut app, Message::DockWidth(DockWidthMessage::Dragged(1000.0)));
     update(&mut app, Message::DockWidth(DockWidthMessage::Dragged(940.0)));
     let width = app.dock_width();
-    assert_ne!(DockWidth::kept(&app.places).width, width, "written before the close");
+    let on_disk =
+        |app: &Hani| crate::settings::Settings::load(&app.places).get(&crate::settings::DOCK_WIDTH);
+    assert_ne!(on_disk(&app), width, "written before the close");
     close(&mut app);
-    assert_eq!(DockWidth::kept(&app.places).width, width, "the width held was not written");
+    assert_eq!(on_disk(&app), width, "the width held was not written");
     assert!(app.dock_width.held(), "the close let go of the handle");
 }
 
