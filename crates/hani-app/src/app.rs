@@ -2428,7 +2428,7 @@ impl Hani {
             confirm: None,
             tool: Tool::Sculpt,
             recent: crate::recent::Recent::load(&places),
-            net: Self::default_autosave_path(&places).map_or(net::Net::Off, net::Net::At),
+            net: Self::default_autosave_path(&places).map_or(net::Net::off(), net::Net::at),
             ceiling: hani_core::project::MAX_DOCUMENT_BYTES,
             places,
             last_autosave: Instant::now(),
@@ -3269,7 +3269,10 @@ impl Hani {
                 match outcome {
                     // What changed while the update was put in place is
                     // paid as the close pays it (`app/flush.rs`).
-                    Ok(_) => return self.flush_settings().chain(iced::window::close(id)),
+                    Ok(_) => {
+                        let flushed = self.flush_settings();
+                        return flushed.chain(self.close_for_good(id));
+                    }
                     // The install refused, and this is the one that has never
                     // been read: on Windows the swap completes and the relaunch
                     // is what fails, so the user is left looking at the old
@@ -4106,6 +4109,9 @@ impl Hani {
                 self.status = "recent files cleared".to_string();
             }
             Message::RecoverAutosave => return self.guard(PendingAction::RecoverAutosave),
+            // Asks nothing: it touches no document, only a net left by
+            // another session.
+            Message::DiscardAutosave => self.discard_autosave(),
 
             // --- importing a mesh --------------------------------------------
             Message::ImportRequested => return self.guard(PendingAction::Import),
@@ -4279,6 +4285,10 @@ mod saving_tests;
 // A crash net this build refuses (issue 535). See `app/net_tests.rs`.
 #[cfg(test)]
 mod net_tests;
+// A crash net offered and not yet dealt with (issue 558). See
+// `app/offered_net_tests.rs`.
+#[cfg(test)]
+mod offered_net_tests;
 // The cut drawn with the sketch (issue 387). See `app/sketch_cut_tests.rs`.
 #[cfg(test)]
 mod sketch_cut_tests;

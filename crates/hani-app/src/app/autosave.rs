@@ -133,6 +133,13 @@ impl Autosave {
     }
 }
 
+/// The part the net is written to. The net is the application's own file:
+/// a link at its name is refused, not written through to a file of
+/// somebody's.
+pub(super) fn net_part(path: &std::path::Path) -> std::io::Result<Replacement> {
+    Replacement::begin(path, Links::Refuse)
+}
+
 /// What the writing thread does: every piece into the part, then the part
 /// put in place of the autosave if the pieces were the whole document, and
 /// given up (which removes it) if they were not.
@@ -190,7 +197,12 @@ impl Hani {
         // goes where that says an interval later (`AUTOSAVE_INTERVAL`).
         if let super::net::Found::Refused(_) = super::net::look(&path) {
             if let Some(folder) = path.parent() {
-                let settled = super::net::settle(folder, super::net::look, crate::files::set_aside);
+                let settled = super::net::settle(
+                    folder,
+                    Some(&path),
+                    super::net::look,
+                    crate::files::set_aside,
+                );
                 log::warn!(
                     "the autosave found a net it refuses at {}{}",
                     path.display(),
@@ -214,9 +226,7 @@ impl Hani {
             }
         };
         self.autosave.fits();
-        // The net is the application's own file: a link at its name is
-        // refused, not written through to a file of somebody's.
-        let part = match Replacement::begin(&path, Links::Refuse) {
+        let part = match net_part(&path) {
             Ok(part) => part,
             Err(error) => {
                 log::warn!("could not autosave to {}: {error}", path.display());
@@ -359,8 +369,8 @@ impl Hani {
         self.autosave.settle();
         // A document that saved fits: the next refusal is said anew.
         self.autosave.fits();
-        // Only where this session writes: never a refused net left at its
-        // name beside it.
+        // Only where this session writes: never a net that stands, offered
+        // and not dealt with (issue 558), nor a refused net left at its name.
         if let Some(path) = self.net.written() {
             std::fs::remove_file(path).ok();
         }
@@ -378,6 +388,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::test_support::wrote_a_net;
     use crate::message::{Message, PointerButton, PointerEvent};
     use crate::tablet::Tablet;
     use iced::Vector;
@@ -393,7 +404,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         let mut app = Hani::with_tablet(Tablet::inert());
-        app.net = crate::app::net::Net::At(directory.join("autosave.hani"));
+        app.net = crate::app::net::Net::at(directory.join("autosave.hani"));
         carve(&mut app);
         (app, directory)
     }
@@ -435,7 +446,7 @@ mod tests {
         overdue(&mut app);
         frame(&mut app);
         assert!(app.autosave.in_flight(), "an overdue autosave did not begin");
-        assert!(!app.has_autosave(), "the file was there after one frame's piece");
+        assert!(!wrote_a_net(&app), "the file was there after one frame's piece");
 
         let mut frames = 1;
         while app.autosave.in_flight() {
@@ -520,7 +531,7 @@ mod tests {
         app.remesh_dirty();
         assert!(!app.autosave.in_flight(), "the document was remeshed under a write");
         app.autosave.settle();
-        assert!(!app.has_autosave());
+        assert!(!wrote_a_net(&app));
         assert!(!app.autosave_left_a_part());
         std::fs::remove_dir_all(&directory).ok();
     }
@@ -531,13 +542,13 @@ mod tests {
     fn clearing_the_crash_net_ends_a_write_in_flight() {
         let (mut app, directory) = app("cleared");
         app.write_autosave();
-        assert!(app.has_autosave());
+        assert!(wrote_a_net(&app));
         overdue(&mut app);
         frame(&mut app);
         assert!(app.autosave.in_flight());
         app.clear_autosave();
         assert!(!app.autosave.in_flight());
-        assert!(!app.has_autosave(), "the crash net is still there after it was cleared");
+        assert!(!wrote_a_net(&app), "the crash net is still there after it was cleared");
         assert!(!app.autosave_left_a_part());
         std::fs::remove_dir_all(&directory).ok();
     }

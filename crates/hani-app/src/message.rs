@@ -1733,6 +1733,8 @@ pub enum Message {
     RecentCleared,
     /// Load the crash net left behind by a session that did not save.
     RecoverAutosave,
+    /// Take that net away unopened (issue 558).
+    DiscardAutosave,
     /// Show the welcome screen, from the Help menu.
     WelcomeOpened,
     /// Dismiss it. Escape does this too.

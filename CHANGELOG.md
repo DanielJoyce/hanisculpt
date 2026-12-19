@@ -23,6 +23,21 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: an autosave waiting in File > Recover was written over by the next session
+
+An earlier build offered the autosave a crashed session left in **File >
+Recover**, and two minutes into the next session's work, if it was not
+recovered, wrote the new work over it. It is now kept until you choose:
+**File > Recover** opens it, and saving what was recovered deletes it, or
+the new **File > Discard autosave** puts it away unopened, kept as
+`autosave-discarded.hani` until the next is discarded. Until then the new
+session saves aside under the next free name, and a save of other work
+leaves it, so it is offered again at the next start. Several waiting are
+offered the newest first. With nine waiting nothing more is saved aside,
+and the status line says the autosave is off, until a Recover or a
+Discard frees a name. A quit on which you let the work go takes its
+autosave with it (issue 558).
+
 ### Fixed: a small project file could ask for far more memory than it held
 
 A project's paint and paint layers are now counted against the same limit
@@ -172,8 +187,9 @@ session ended in a crash. An autosave that is there and will not open is
 kept the same way, and so is a link at its name, which is never written
 through. One that cannot be renamed (every number to 99 taken, a folder
 that cannot be written) is left as it is and never written over: the
-autosave goes beside it instead, as `autosave-beside.hani`, which the
-status line names and the next start offers in **File > Recover**. In a
+autosave goes under the next free name instead (`autosave-2.hani` and
+on), which the status line names and the next start offers in **File >
+Recover**. In a
 folder that cannot be written the status line says the autosave is off
 (issue 535). Nothing is deleted.
 
