@@ -2,6 +2,8 @@
 title: settings and what is kept between runs
 paths:
   - crates/hani-app/src/paths.rs
+  - crates/hani-app/src/settings.rs
+  - crates/hani-app/src/settings/
   - crates/hani-app/src/recent.rs
   - crates/hani-app/src/palette.rs
   - crates/hani-app/src/printer.rs
@@ -34,15 +36,18 @@ paths:
 # Settings and what is kept between runs
 
 - **Every setting kept in a file is editable in the UI.** The maintainer, 2026-11-28. A new kept setting comes with its control in the same pull request; one that is not kept says so in the pull request. What still has no control is in issues 268 and 232.
-- **Three directories, one value.** `paths::Places` gives the configuration directory (settings), the data directory (brushes, racks, decals, the library) and the state directory (autosave, the updater: machine state, no control expected). A test builds its own `Places` under a scratch folder, and in a test build `Places::of_user` is a test folder too (issue 194), so no test reads or writes the user's own files.
-- **There are 18 settings files, each with a reader and a writer of its own,** all flat `key = value`. One store is to replace them (issue 450), with a typed registry of key, default, range and control. Do not write a nineteenth reader: until the store lands a new key goes in the file and module nearest to it; after, in the registry.
-- **A file is written whole and then renamed into place,** by the one writer (`files::write_replacing`, `files::replace`; issue 477, the rule in `docs/guidelines/app.md`): the library, the racks, the brushes, the decals, the palette, the recent list. The settings files are not yet (issue 450).
-- **Only files this code wrote are ever deleted.** `save_all` in `app/rack.rs` deleted every `.rack` it did not list, until each rack was given the file it owns (issue 423). Write the new before removing the old.
-- **One rule for when:** written when a change is finished (a release, Enter, a choice), not at every step of a drag, and flushed at quit. There are five rules today (issue 451). A close writes what is still owed (`Hani::flush_settings`, `app/flush.rs`): add to it any setting written later than its change.
-- **A value has one range,** applied the same on read and on change. `stale_ms` is 20 to 1000 on change and only at least 1 on read today.
-- **A write that fails says so on the status line.** Three files fail silently and two only to the log.
-- **No early return under `cfg!(test)`.** Ten modules have one, so no test runs their write paths. The filament slots, pooling, the dock's width, the lights and the SpaceMouse write through `Hani::places` instead (tested with `test_support::app_of_its_own`): the way for the rest until the store, with its in-memory backend for tests.
-- **Nothing old is read.** The maintainer, 2026-12-15: "we have no users, no customers ... totally greenfield." No legacy file names, no migration of an old key, no reader of an old layout (issue 436). What is left of it is the library's move out of its old folders, `brush-pictures` and `maps` (`app/library/moving.rs`), part of issue 436. A key that changes meaning changes name.
+- **Three directories, one value.** `paths::Places` gives the configuration directory (settings), the data directory (brushes, racks, decals, the library) and the state directory (autosave, the updater: machine state, no control). A test builds its own `Places` under a scratch folder, and in a test build `Places::of_user` is a test folder too (issue 194).
+- **One store, `settings.rs`.** A setting is a row of `settings/registry.rs`: file, key, type, default and range, written once; the reader, the writer and the clamp ask it, and the store's tests walk every row. A new setting is a row, never a reader of its own. On it, in `settings.conf`: the worker threads, the interface's size, the dock's width, the lens. Fourteen files still have a reader and a writer each, all flat `key = value` (issue 450); a new key of one of those is ported with it.
+- **The store's one rule for a write:** it changes the lines of the keys this run set, and keeps every other line of the file as the text it found, known or not, in range or not. The cost: a stale key stays until a format change removes it.
+- **`format = 1` heads the file;** the first `format` entry decides. A file with none, or an older one, is not read and is replaced whole at the next write. One with any other (a newer build's), or unreadable (`Found::Unread`), is not read and never written over: the write is refused (`Unkept`) and stays owed.
+- **Two copies that set the same key:** the last to write wins, the other shows its own until its next start. No lock between the re-read and the rename (about 1.6 ms, `docs/PERFORMANCE.md`): two writes in that instant can lose one. Accepted.
+- **A file is written whole and then renamed into place,** by the one writer (`files::write_replacing`, `files::replace`; issue 477, `docs/guidelines/app.md`). The store writes through it (`settings/backend.rs`, where the browser's backend goes, issue 453). A test (`settings/tests.rs`) reads the whole crate and fails on a bare write; its table lists the bare writers that stand.
+- **Only files this code wrote are ever deleted** (issue 423). Write the new before removing the old.
+- **One rule for when:** written when a change is finished (a release, Enter, a choice), not at every step of a drag, and flushed at quit. Five rules today (issue 451); the store's one place is `Hani::keep_settings`. A close writes what is still owed (`Hani::flush_settings`, `app/flush.rs`), the store's with it: add to it any setting off the store written later than its change.
+- **A value has one range:** on the store, the row's (`Setting::range`), asked by its control and held at `get` and `set`, never on the way back to the file; what is not a value is the default. Off it, `stale_ms` is 20 to 1000 on change and at least 1 on read.
+- **A write that fails says so on the status line,** until a later one is kept: on the store in one wording (`Unkept`). Off it, three files fail silently and two only to the log.
+- **No early return under `cfg!(test)`.** Seven modules have one, so no test runs their write paths. What is on the store has none: a test's application is built over a store on the test's own `Places`, or on `settings::backend::Memory`. Until ported, the rest use `Hani::places`, as the lights do.
+- **Nothing old is read.** The maintainer, 2026-12-15: "we have no users, no customers ... totally greenfield." No legacy file names, no migration of an old key, no reader of an old layout. What is left is the library's move out of its old folders (`app/library/moving.rs`, issue 436). A key that changes meaning changes name.
 - **A preset** (`app/presets.rs`) has no version and ignores unknown keys, so a renamed key silently becomes its default; radius and falloff are global where strength is per kind; pattern is in neither. One struct of what a preset holds is issue 445.
 - **The browser keeps nothing but saved sculpts:** every directory is `None` there (issues 453, 420). A control that cannot keep its value in the browser is not drawn there (`app/in_browser.rs`).
-- **The rule as a test** is issue 452: open every panel in every workspace and ask that each registered key's control was drawn.
+- **Which control changes a row** is not in the registry; that rule as a test is issue 452: open every panel in every workspace and ask that each key's control was drawn.

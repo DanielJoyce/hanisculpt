@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The types a setting can be: how each is written, read back and held to
+//! a range. See `settings.rs`.
+//!
+//! A number's range is a `RangeInclusive<f32>`, the very thing a number
+//! field (`crate::ui::number`) and a slider are given, so a setting and its
+//! control are held to one range and not to two that agree.
+
+use std::ops::RangeInclusive;
+
+/// A type a setting can be.
+pub trait Value: Clone + PartialEq + std::fmt::Debug + 'static {
+    /// What holds a value of this type to what its control can show.
+    type Range: 'static;
+
+    /// `text` as a value, or none if it is not one. Not yet held to a
+    /// range.
+    fn parsed(text: &str) -> Option<Self>;
+
+    /// This value as a file has it, whole: [`Value::parsed`] of it is this
+    /// value again.
+    fn written(&self) -> String;
+
+    /// This value, held to `range`.
+    fn held(self, range: &Self::Range) -> Self;
+
+    /// The least and the most of `range` as numbers, where it has them:
+    /// what the walk of the registry reads a value beyond each end against.
+    #[cfg(test)]
+    fn ends(range: &Self::Range) -> Option<(f32, f32)>;
+}
+
+/// A number: one that is finite. `nan` and `inf` parse as an `f32` and are
+/// not values.
+impl Value for f32 {
+    type Range = RangeInclusive<f32>;
+
+    fn parsed(text: &str) -> Option<Self> {
+        text.parse().ok().filter(|number: &f32| number.is_finite())
+    }
+
+    fn written(&self) -> String {
+        // The shortest text that parses back to this very number.
+        format!("{self}")
+    }
+
+    fn held(self, range: &Self::Range) -> Self {
+        self.clamp(*range.start(), *range.end())
+    }
+
+    #[cfg(test)]
+    fn ends(range: &Self::Range) -> Option<(f32, f32)> {
+        Some((*range.start(), *range.end()))
+    }
+}
+
+/// A switch: `true` or `false`.
+impl Value for bool {
+    type Range = ();
+
+    fn parsed(text: &str) -> Option<Self> {
+        text.parse().ok()
+    }
+
+    fn written(&self) -> String {
+        format!("{self}")
+    }
+
+    fn held(self, (): &Self::Range) -> Self {
+        self
+    }
+
+    #[cfg(test)]
+    fn ends((): &Self::Range) -> Option<(f32, f32)> {
+        None
+    }
+}
+
+/// From one to what a function gives: the range of a count whose most is
+/// known only on the machine, as the worker threads' is.
+#[derive(Debug, Clone, Copy)]
+pub struct Most(pub fn() -> usize);
+
+impl Most {
+    /// Every count of the range: what a list of choices offers, and what a
+    /// count is held to.
+    pub fn counts(&self) -> RangeInclusive<usize> {
+        1..=(self.0)().max(1)
+    }
+}
+
+/// A count: a whole number, of one or more.
+impl Value for usize {
+    type Range = Most;
+
+    fn parsed(text: &str) -> Option<Self> {
+        text.parse().ok()
+    }
+
+    fn written(&self) -> String {
+        format!("{self}")
+    }
+
+    fn held(self, most: &Self::Range) -> Self {
+        let counts = most.counts();
+        self.clamp(*counts.start(), *counts.end())
+    }
+
+    #[cfg(test)]
+    fn ends(most: &Self::Range) -> Option<(f32, f32)> {
+        let counts = most.counts();
+        Some((*counts.start() as f32, *counts.end() as f32))
+    }
+}
+
+/// A value of its own, or `auto`: left to the application.
+impl<T: Value> Value for Option<T> {
+    type Range = T::Range;
+
+    fn parsed(text: &str) -> Option<Self> {
+        if text == AUTO { Some(None) } else { T::parsed(text).map(Some) }
+    }
+
+    fn written(&self) -> String {
+        self.as_ref().map_or_else(|| AUTO.to_string(), T::written)
+    }
+
+    fn held(self, range: &Self::Range) -> Self {
+        self.map(|value| value.held(range))
+    }
+
+    #[cfg(test)]
+    fn ends(range: &Self::Range) -> Option<(f32, f32)> {
+        T::ends(range)
+    }
+}
+
+/// How a setting left to the application is written.
+const AUTO: &str = "auto";

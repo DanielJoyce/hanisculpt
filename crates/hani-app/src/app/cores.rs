@@ -12,8 +12,9 @@
 //! not best (hyper-threads, small efficiency cores) *Measure*, in
 //! Preferences, times a stroke's kind of work with each count
 //! ([`hani_core::calibrate`]) and chooses the fewest threads within a
-//! few parts in a hundred of the fastest. The choice is a setting,
-//! `cores.conf`, and the pool is sized once, as the application starts.
+//! few parts in a hundred of the fastest. The choice is a setting
+//! (`settings::WORKER_THREADS`), read once as the application starts, which
+//! is when the pool is sized.
 
 use hani_core::calibrate::{self, Trial};
 use iced::Task;
@@ -22,49 +23,19 @@ use iced::{Alignment, Element, Length};
 
 use super::Hani;
 use crate::message::{CoresMessage, Message};
+use crate::settings::{Setting, WORKER_THREADS};
 use crate::theme;
-
-/// The setting's file.
-const FILE: &str = "cores.conf";
 
 /// How many threads the machine has.
 pub(crate) fn available() -> usize {
     std::thread::available_parallelism().map_or(1, usize::from)
 }
 
-/// The count the settings hold, or `None` for one a thread.
-pub(crate) fn kept() -> Option<usize> {
-    if cfg!(test) {
-        return None;
-    }
-    crate::paths::config_file(FILE)
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|text| {
-            crate::paths::entries(&text)
-                .find(|(key, _)| *key == "threads")
-                .and_then(|(_, value)| value.parse::<usize>().ok())
-        })
-        .filter(|threads| *threads >= 1)
-        .map(|threads| threads.min(available()))
-}
-
-fn keep(threads: Option<usize>) -> Result<(), String> {
-    if cfg!(test) {
-        return Ok(());
-    }
-    let path = crate::paths::config_file(FILE).ok_or("no settings directory")?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|why| why.to_string())?;
-    }
-    let value = threads.map_or_else(|| "auto".to_string(), |threads| threads.to_string());
-    std::fs::write(path, format!("threads = {value}\n")).map_err(|why| why.to_string())
-}
-
-/// Size the pool every core's work runs on, from the setting: before the
-/// window opens and before anything asks the pool for work. With no
-/// setting it is left as it comes, a worker a thread.
-pub(crate) fn start_pool() {
-    let Some(threads) = kept() else {
+/// Size the pool every core's work runs on to `threads`, the setting as it
+/// was read: before the window opens and before anything asks the pool for
+/// work. With none it is left as it comes, a worker a thread.
+pub(crate) fn start_pool(threads: Option<usize>) {
+    let Some(threads) = threads else {
         return;
     };
     if let Err(why) = rayon::ThreadPoolBuilder::new().num_threads(threads).build_global() {
@@ -85,17 +56,16 @@ impl std::fmt::Display for ThreadsChoice {
     }
 }
 
-/// The choice and a measurement under way.
-#[derive(Debug)]
-pub(super) struct CoresState {
-    pub chosen: Option<usize>,
-    pub measuring: bool,
+/// What the list offers for `threads`: all of them, then every count of the
+/// setting's own range, which is what a count read or set is held to.
+fn choices(threads: &Setting<Option<usize>>) -> Vec<ThreadsChoice> {
+    std::iter::once(None).chain(threads.range().counts().map(Some)).map(ThreadsChoice).collect()
 }
 
-impl Default for CoresState {
-    fn default() -> Self {
-        Self { chosen: kept(), measuring: false }
-    }
+/// A measurement under way. The choice itself is the setting.
+#[derive(Debug, Default)]
+pub(super) struct CoresState {
+    pub measuring: bool,
 }
 
 /// Time the workload with each count, off the window's thread.
@@ -111,7 +81,7 @@ impl Hani {
     pub(super) fn cores_changed(&mut self, message: CoresMessage) -> Task<Message> {
         match message {
             CoresMessage::Chosen(choice) => {
-                self.cores.chosen = choice.0;
+                self.settings.set(&WORKER_THREADS, choice.0);
                 self.say_threads_kept(None);
             }
             CoresMessage::Measure => {
@@ -131,7 +101,7 @@ impl Hani {
                     return Task::none();
                 };
                 // Every thread is "All", so the setting follows the machine.
-                self.cores.chosen = (best < available()).then_some(best);
+                self.settings.set(&WORKER_THREADS, (best < available()).then_some(best));
                 let times: Vec<String> = trials
                     .iter()
                     .map(|trial| format!("{}: {:.0} ms", trial.threads, trial.millis))
@@ -143,27 +113,27 @@ impl Hani {
     }
 
     fn say_threads_kept(&mut self, measured: Option<String>) {
-        let threads = self.cores.chosen.unwrap_or_else(available);
-        let kept = keep(self.cores.chosen);
-        self.status = match (kept, measured) {
-            (Err(why), _) => format!("the worker threads were not kept: {why}"),
-            (Ok(()), Some(times)) => {
+        if !self.keep_settings() {
+            return;
+        }
+        let threads = self.settings.get(&WORKER_THREADS).unwrap_or_else(available);
+        self.status = match measured {
+            Some(times) => {
                 format!("measured {times}; {threads} worker threads from the next start")
             }
-            (Ok(()), None) => format!("{threads} worker threads from the next start"),
+            None => format!("{threads} worker threads from the next start"),
         };
     }
 
     /// The row in Preferences.
     pub(super) fn cores_row(&self) -> Element<'_, Message> {
-        let choices: Vec<ThreadsChoice> = std::iter::once(ThreadsChoice(None))
-            .chain((1..=available()).map(|threads| ThreadsChoice(Some(threads))))
-            .collect();
         row![
             text("Worker threads").size(theme::LABEL_SIZE).color(theme::TEXT_DIM),
-            pick_list(choices, Some(ThreadsChoice(self.cores.chosen)), |choice| {
-                Message::Cores(CoresMessage::Chosen(choice))
-            })
+            pick_list(
+                choices(&WORKER_THREADS),
+                Some(ThreadsChoice(self.settings.get(&WORKER_THREADS))),
+                |choice| { Message::Cores(CoresMessage::Chosen(choice)) }
+            )
             .text_size(theme::LABEL_SIZE)
             .width(Length::Fill),
             crate::ui::tip(
@@ -198,10 +168,11 @@ mod tests {
     /// row draws.
     #[test]
     fn the_worker_threads_are_chosen_and_measured() {
-        let mut app = Hani::with_tablet(crate::tablet::Tablet::inert());
-        assert_eq!(app.cores.chosen, None);
+        let mut app = crate::app::test_support::app_of_its_own();
+        let chosen = |app: &Hani| app.settings.get(&WORKER_THREADS);
+        assert_eq!(chosen(&app), None, "a fresh folder");
         drop(update(&mut app, Message::Cores(CoresMessage::Chosen(ThreadsChoice(Some(1))))));
-        assert_eq!(app.cores.chosen, Some(1));
+        assert_eq!(chosen(&app), Some(1));
         drop(update(&mut app, Message::Cores(CoresMessage::Measure)));
         assert!(app.cores.measuring);
         let trial = |threads, millis| Trial { threads, millis };
@@ -215,13 +186,52 @@ mod tests {
         ));
         assert!(!app.cores.measuring);
         // Every thread was fastest: "All", which follows the machine.
-        assert_eq!(app.cores.chosen, None);
+        assert_eq!(chosen(&app), None);
         drop(update(
             &mut app,
             Message::Cores(CoresMessage::Measured(vec![trial(1, 50.0), trial(all.max(2), 60.0)])),
         ));
-        assert_eq!(app.cores.chosen, if all > 1 { Some(1) } else { None });
+        assert_eq!(chosen(&app), if all > 1 { Some(1) } else { None });
+        // And it is what the next start is given.
+        let places = app.places.clone();
+        drop(app);
+        let app = crate::app::test_support::app_over(places);
+        assert_eq!(chosen(&app), if all > 1 { Some(1) } else { None });
         drop(app.cores_row());
         assert_eq!(ThreadsChoice(Some(3)).to_string(), "3");
+    }
+
+    /// The list offers the counts of the setting's range and no others, so
+    /// a count chosen from it is kept as it was chosen. The range is the
+    /// row's, whatever the machine has: asked of a row with a range of
+    /// three and of one with five, neither of which need be this machine's.
+    #[test]
+    fn the_choices_are_the_counts_of_the_settings_range() {
+        use crate::settings::Most;
+        for most in [Most(|| 3), Most(|| 5)] {
+            let row = WORKER_THREADS.ranged(most);
+            let offered: Vec<Option<usize>> =
+                choices(&row).into_iter().map(|choice| choice.0).collect();
+            let counts: Vec<Option<usize>> =
+                std::iter::once(None).chain(most.counts().map(Some)).collect();
+            assert_eq!(offered, counts);
+            assert_eq!(offered.len(), most.counts().count() + 1);
+        }
+        // And of the row itself: every count offered is held as itself, and
+        // one more than the last is not.
+        let offered = choices(&WORKER_THREADS);
+        let counts: Vec<usize> = offered.iter().filter_map(|choice| choice.0).collect();
+        assert_eq!(offered.first(), Some(&ThreadsChoice(None)));
+        assert_eq!(counts, WORKER_THREADS.range().counts().collect::<Vec<_>>());
+        let mut settings = crate::settings::Settings::over(std::rc::Rc::new(
+            crate::settings::backend::Memory::default(),
+        ));
+        for count in &counts {
+            settings.set(&WORKER_THREADS, Some(*count));
+            assert_eq!(settings.get(&WORKER_THREADS), Some(*count));
+        }
+        let beyond = counts.last().expect("a machine has a thread") + 1;
+        settings.set(&WORKER_THREADS, Some(beyond));
+        assert_eq!(settings.get(&WORKER_THREADS), Some(beyond - 1));
     }
 }

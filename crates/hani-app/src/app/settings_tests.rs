@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The settings on the store (`settings.rs`), through the application:
+//! each control changes its setting by its message, all of them are kept
+//! in the one file and read at the next start, a fresh folder shows the
+//! defaults and is written nothing, a file not ours to write is left as it
+//! is, and a write that fails or is refused is said on the status line, is
+//! still owed, and is no longer said once a later one is kept. What the
+//! store does with a file is in `settings/tests.rs`; what each control
+//! does besides is tested beside it.
+
+use super::test_support::{app, app_of_its_own, app_over, update};
+use super::*;
+use crate::camera::Lens;
+use crate::message::{CoresMessage, DockWidthMessage, LensMessage, ScaleMessage};
+use crate::settings::{DOCK_WIDTH, FIELD_OF_VIEW, INTERFACE_SCALE, PERSPECTIVE, WORKER_THREADS};
+
+fn close(app: &mut Hani) {
+    update(app, Message::CloseRequested(iced::window::Id::unique()));
+}
+
+/// Where the application given keeps its settings.
+fn settings_file(app: &Hani) -> std::path::PathBuf {
+    app.places.config_file("settings.conf").expect("a test's places have a settings folder")
+}
+
+/// What a person does to each control, as the messages it sends: one
+/// worker thread, the interface a quarter larger, the dock 100 wider, the
+/// lens at 30.5 degrees and orthographic. The last of each is the one that
+/// writes.
+fn changes() -> [Vec<Message>; 4] {
+    [
+        vec![Message::Cores(CoresMessage::Chosen(ThreadsChoice(Some(1))))],
+        vec![Message::Scale(ScaleMessage::Previewed(1.25)), Message::Scale(ScaleMessage::Applied)],
+        vec![
+            Message::DockWidth(DockWidthMessage::Grabbed),
+            Message::DockWidth(DockWidthMessage::Dragged(1000.0)),
+            Message::DockWidth(DockWidthMessage::Dragged(900.0)),
+            Message::DockWidth(DockWidthMessage::Dropped),
+        ],
+        vec![
+            Message::Lens(LensMessage::FieldOfView(30.5)),
+            Message::Lens(LensMessage::Kept),
+            Message::Lens(LensMessage::Perspective(false)),
+        ],
+    ]
+}
+
+/// The application as [`changes`] leaves it, by what it draws with.
+fn assert_changed(app: &Hani) {
+    assert_eq!(app.settings.get(&WORKER_THREADS), Some(1));
+    assert!(!app.ui_scale.auto);
+    assert_eq!(app.interface_scale(), 1.25);
+    assert_eq!(app.dock_width(), DOCK_WIDTH.default() + 100.0);
+    assert_eq!(app.camera.lens(), Lens::of_degrees(30.5).orthographic(true));
+}
+
+/// A fresh folder shows each setting's default, and an application opened
+/// and closed with nothing changed writes no settings file.
+#[test]
+fn a_fresh_folder_shows_the_defaults_and_is_written_nothing() {
+    let mut app = app_of_its_own();
+    assert_eq!(app.settings.get(&WORKER_THREADS), None);
+    assert!(app.ui_scale.auto);
+    assert_eq!(app.settings.get(&INTERFACE_SCALE), None);
+    assert_eq!(app.dock_width(), 276.0);
+    assert_eq!(app.camera.lens(), Lens::default());
+    assert_eq!(app.settings.get(&FIELD_OF_VIEW), 45.0);
+    assert!(app.settings.get(&PERSPECTIVE));
+    close(&mut app);
+    assert!(!settings_file(&app).exists(), "a file was written with nothing changed");
+}
+
+/// Each of the four controls changes its setting; all are kept in the one
+/// file, none over another; and the application started again over the
+/// same folders draws with them.
+#[test]
+fn every_control_changes_its_setting_and_the_next_start_has_them_all() {
+    let mut app = app_of_its_own();
+    for message in changes().into_iter().flatten() {
+        update(&mut app, message);
+    }
+    assert_changed(&app);
+    assert_eq!(
+        std::fs::read_to_string(settings_file(&app)).expect("the settings were written"),
+        "format = 1\ncores.threads = 1\ninterface.scale = 1.25\ndock.width = 376\n\
+         view.field_of_view = 30.5\nview.perspective = false\n"
+    );
+    let places = app.places.clone();
+    drop(app);
+    assert_changed(&app_over(places));
+}
+
+/// An application started over folders of its own whose settings file is
+/// `bytes`, as another copy or a person left it, and where that file is.
+fn app_finding(bytes: &[u8]) -> (Hani, std::path::PathBuf) {
+    let fresh = app_of_its_own();
+    let places = fresh.places.clone();
+    let file = settings_file(&fresh);
+    drop(fresh);
+    std::fs::create_dir_all(file.parent().expect("a file is in a folder")).expect("its folder");
+    std::fs::write(&file, bytes).expect("the file as it was left");
+    (app_over(places), file)
+}
+
+/// A settings file this build must not write over, a newer build's or one
+/// that is not text, is never written over: the application starts at its
+/// defaults, each control still changes what is drawn, the status line
+/// says why it was not kept, in the same words whichever control it was,
+/// and the file is the bytes it was after every change and after the close.
+#[test]
+fn a_settings_file_not_ours_to_write_is_left_as_it_is_and_the_status_line_says_why() {
+    let newer: &[u8] = b"format = 2\ndock.width = 400\nview.field_of_view = 60\nbrush.size = 12\n";
+    let not_text: &[u8] = b"format = 1\ndock.width = 400\n# caf\xe9\nview.field_of_view = 60\n";
+    let newer_and_not_text: &[u8] = b"format = 2\ndock.width = 400\n# caf\xe9\n";
+    for (found, says) in [
+        (newer, "settings not kept: settings.conf is from a newer version"),
+        (not_text, "settings not kept: settings.conf could not be read: "),
+        (newer_and_not_text, "settings not kept: settings.conf could not be read: "),
+    ] {
+        let (mut app, file) = app_finding(found);
+        assert_eq!(app.dock_width(), *DOCK_WIDTH.default(), "a file not ours was read");
+        assert_eq!(app.settings.get(&FIELD_OF_VIEW), *FIELD_OF_VIEW.default());
+        let mut said = Vec::new();
+        for change in changes() {
+            app.status.clear();
+            for message in change {
+                update(&mut app, message);
+            }
+            assert!(app.status.starts_with(says), "{:?}, not {says:?}", app.status);
+            assert_eq!(std::fs::read(&file).expect("the file is there"), found);
+            said.push(app.status.clone());
+        }
+        assert!(said.iter().all(|words| *words == said[0]), "in several wordings: {said:?}");
+        if found == newer {
+            assert_eq!(said[0], says);
+        }
+        assert_changed(&app);
+        assert!(app.settings.owes(), "what was refused is no longer owed");
+        close(&mut app);
+        assert_eq!(std::fs::read(&file).expect("the file is there"), found);
+        let beside: Vec<_> = std::fs::read_dir(file.parent().expect("a file is in a folder"))
+            .expect("the folder is read")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect();
+        assert_eq!(beside, ["settings.conf"], "something was left beside the file");
+    }
+}
+
+/// The status line's "not kept" is taken off by the next keep that
+/// succeeds, whichever control's it is, for it is no longer so; and words
+/// that are something else's are left where they are.
+#[test]
+fn a_keep_that_succeeds_takes_the_refusal_off_the_status_line() {
+    let refusal = "settings not kept: settings.conf is from a newer version";
+    let [_, _, dock, lens] = changes();
+    // Refused, then mended by its owner, then the lens kept: nothing stale.
+    let (mut app, file) = app_finding(b"format = 2\n");
+    for message in dock.clone() {
+        update(&mut app, message);
+    }
+    assert_eq!(app.status, refusal);
+    std::fs::write(&file, "format = 1\n").expect("the file, mended");
+    for message in lens.clone() {
+        update(&mut app, message);
+    }
+    assert_eq!(app.status, "", "a refusal was still said after a keep that succeeded");
+    assert!(!app.settings.owes());
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("the file is there"),
+        "format = 1\ndock.width = 376\nview.field_of_view = 30.5\nview.perspective = false\n"
+    );
+    // Refused, then something else was said, then kept: those words stay.
+    let (mut app, file) = app_finding(b"format = 2\n");
+    for message in dock {
+        update(&mut app, message);
+    }
+    assert_eq!(app.status, refusal);
+    app.status = "Saved".to_string();
+    std::fs::write(&file, "format = 1\n").expect("the file, mended");
+    for message in lens {
+        update(&mut app, message);
+    }
+    assert_eq!(app.status, "Saved", "a keep took off words that were not its own");
+    // And a refusal mended at the close is not said after it.
+    let (mut app, file) = app_finding(b"format = 2\n");
+    update(&mut app, Message::Lens(LensMessage::Perspective(false)));
+    assert_eq!(app.status, refusal);
+    std::fs::write(&file, "format = 1\n").expect("the file, mended");
+    close(&mut app);
+    assert_eq!(app.status, "", "a refusal was still said after the close kept it");
+}
+
+/// A write that fails (a person marked the file read-only) is said on the
+/// status line, in the same words whichever control was changed, and is
+/// still owed; the file is as it was.
+#[test]
+fn a_write_that_fails_is_said_on_the_status_line_and_is_still_owed() {
+    let ours = b"format = 1\nview.field_of_view = 60\n";
+    let (mut app, file) = app_finding(ours);
+    assert_eq!(app.settings.get(&FIELD_OF_VIEW), 60.0, "the file was not read");
+    if !crate::files::mark_read_only(&file) {
+        // Root writes what is marked read-only: nothing to ask.
+        return;
+    }
+    let mut said = Vec::new();
+    for change in changes() {
+        app.status.clear();
+        for message in change {
+            update(&mut app, message);
+        }
+        assert!(
+            app.status.starts_with("settings not kept: settings.conf: "),
+            "a write that failed said {:?}",
+            app.status
+        );
+        assert_eq!(std::fs::read(&file).expect("the file is there"), ours);
+        said.push(app.status.clone());
+    }
+    assert!(said.iter().all(|words| *words == said[0]), "in several wordings: {said:?}");
+    assert_changed(&app);
+    assert!(app.settings.owes(), "what could not be written is no longer owed");
+}
+
+/// A folder where the file goes is something there that was not read: it
+/// is said on the status line, in the same words whichever control was
+/// changed. What was changed is still drawn and still owed, the folder is
+/// left where it is, and the close writes what is owed once the folder is
+/// out of the way.
+#[test]
+fn a_folder_where_the_file_goes_is_said_on_the_status_line_and_is_still_owed() {
+    let fresh = app_of_its_own();
+    let places = fresh.places.clone();
+    let file = settings_file(&fresh);
+    drop(fresh);
+    std::fs::create_dir_all(&file).expect("a folder where the file goes");
+    let mut app = app_over(places.clone());
+    let mut said = Vec::new();
+    for change in changes() {
+        app.status.clear();
+        for message in change {
+            update(&mut app, message);
+        }
+        assert!(
+            app.status.starts_with("settings not kept: settings.conf could not be read: "),
+            "a folder in the way said {:?}",
+            app.status
+        );
+        assert!(file.is_dir(), "the folder in the way was removed");
+        said.push(app.status.clone());
+    }
+    assert!(
+        said.iter().all(|words| *words == said[0]),
+        "one failure in several wordings: {said:?}"
+    );
+    assert_changed(&app);
+    assert!(app.settings.owes(), "what could not be written is no longer owed");
+    std::fs::remove_dir(&file).expect("the folder goes");
+    close(&mut app);
+    assert!(!app.settings.owes(), "the close did not write what was owed");
+    drop(app);
+    assert_changed(&app_over(places));
+}
+
+/// An application built by a test keeps its settings under the run's own
+/// root, by what it was built with: the write is reached, and it lands
+/// there.
+#[test]
+fn an_application_built_by_a_test_keeps_its_settings_in_the_tests_own_folders() {
+    for mut app in [app(), app_of_its_own()] {
+        let file = settings_file(&app);
+        assert!(file.starts_with(crate::paths::test_root()), "{file:?} is not this run's own");
+        let _ = std::fs::remove_file(&file);
+        update(&mut app, Message::Lens(LensMessage::Perspective(false)));
+        assert!(file.is_file(), "the write did not reach {file:?}");
+        // Put back, for whatever is built next on this thread's folders.
+        update(&mut app, Message::Lens(LensMessage::Perspective(true)));
+    }
+}

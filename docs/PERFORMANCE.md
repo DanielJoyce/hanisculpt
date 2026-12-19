@@ -970,7 +970,7 @@ On the build machine, twice: 1 thread 822 and 827 ms, 2 threads 490 and
 threads* from it; on the same machine, a debug build drawing its own window
 on the CPU, it found 1042, 645 and 604 ms, a flatter curve than the bare
 core's, which is what measuring where the work is done is for. *Worker
-threads* is `cores.conf` in the settings, and the pool is sized from it
+threads* is `cores.threads` in `settings.conf`, and the pool is sized from it
 once, as the application starts (`app/cores.rs`).
 
 ### The graphics card
@@ -1288,7 +1288,7 @@ What changed:
   worth of bricks a frame, then sent), worked out on a rayon pool of the
   relief's own, and filed when a frame finds it done. On the pool every
   other work runs on, a frame that put a wash together queued behind it.
-  The pool's size is the thread tuning's (`cores.conf`); no new setting.
+  The pool's size is the thread tuning's (`cores.threads`); no new setting.
 - **Stamps wait, films lie flat.** A drybrush or sponge stamp whose
   relief is not ready is kept and laid when it is; a film put together
   before its relief lies flat and is put together again, a brick a frame,
@@ -3264,6 +3264,61 @@ before its bytes are on the disk can be found empty after a power cut,
 with the old one gone. Moving the save's sync off the thread that draws,
 as the autosave's is (it runs on the writer's own thread), is issue
 518.
+
+### A write of the settings (2026-12-17, issue 450)
+
+The worker threads, the interface's size, the dock's width and the lens
+are kept by one store (`settings.rs`) in one file, `settings.conf`,
+which the store writes through that same writer: read again, made beside
+itself, synced, renamed into place. Each had a file of its own before,
+written by a plain write with no sync. Measured by
+`what_a_write_of_the_settings_costs` (`settings/tests.rs`, ignored;
+`HANI_MEASURE_IN=<a folder on the disk> cargo test --release -p hani-app
+-- --ignored --nocapture what_a_write_of_the_settings_costs`), 200 of
+each, on the same laptop and disk, load 5.43, 8.47, 9.35 at the start
+and 5.30, 6.13, 7.91 at the end:
+
+| | Least | Median | Most |
+|---|---|---|---|
+| A write through the store (`Settings::keep`) | 1.519 ms | 1.643 ms | 9.836 ms |
+| A plain write, as the four files had | 0.019 ms | 0.019 ms | 0.040 ms |
+| A read of the settings (`Settings::load`), the mean of 200 | | 0.006 ms | |
+
+So a write is about 1.6 ms where it was about 0.02 ms, and nearly all of
+it is the two syncs: the median agrees with the 0.76 ms and 0.74 ms of
+the table above. The read a write makes first is not a cost anyone
+meets. Three of the four settings write once for a thing a person did (a
+choice, Apply, the dock's edge let go), and 1.6 ms there, or 10 ms at
+the worst seen, is under what a change may cost.
+
+Measured again on 2026-12-18, after the write came to change only the
+lines of the keys set and to keep the rest of the file as text (the
+store's one rule for a write). The same instrument, the same folder
+and one binary, run twice, the second 26 minutes after the first; each
+load is from `uptime` as the command began, before it waited for its
+turn to build, and as it ended:
+
+| A write through the store | Least | Median | Most | Load before | Load after |
+|---|---|---|---|---|---|
+| First run | 4.617 ms | 4.897 ms | 12.489 ms | 6.11, 7.58, 8.12 | 7.68, 6.34, 6.95 |
+| Second run | 1.526 ms | 1.631 ms | 8.754 ms | 5.55, 5.95, 6.80 | 6.93, 9.55, 8.49 |
+
+A plain write was 0.019 ms at the median both times, and a read 0.006
+and 0.007 ms. A write does what it did, one read and the two syncs, and
+the second run agrees with the table above. The first is three times
+that with nothing changed but the minute: what a sync costs is the
+disk's to say, and what else was writing to it then was not found. At
+its worst seen, 12.5 ms, it is still under what a change may cost.
+
+The lens's angle wrote at every degree of a drag of its number. By
+arithmetic, a drag across its 81 degrees was 81 writes of 0.019 ms,
+1.5 ms in all, and through the store would be 81 of 1.643 ms, 133 ms in
+all, on the thread that draws, each step within what a frame may cost
+but 81 syncs for one decision. So its moment changed with the port: the
+angle is set and owed at each degree, and written once when the number
+is let go or entered (`LensMessage::Kept`, `app/view_lens.rs`), at the
+next thing a person does, or at the close (`Hani::flush_settings`). One
+rule for when every setting is written is issue 451.
 
 ### Marks that reach the crease stencil (2026-12-17, issue 508)
 

@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The registry: every setting on the store, each written once. See
+//! `settings.rs`.
+//!
+//! A setting is added as a row of the table at the foot of this file and
+//! nowhere else: a [`Setting`] cannot be made outside this module (a test
+//! can ask a row for itself with another range, `Setting::ranged`), and
+//! the table makes the constant a feature asks by and its place in [`ALL`]
+//! in one go, so there is no second list to remember.
+
+use crate::paths::Places;
+
+use super::backend::File;
+use super::value::{Most, Value};
+
+/// The settings a person chooses, in the configuration directory: one
+/// file, a line a setting, each key headed by what it belongs to.
+///
+/// **One file and not one a concern.** A person who looks in the folder
+/// finds one file to read, to copy to another machine or to delete, and
+/// each line says what it is. And the policy for when to write (issue 451)
+/// has one file to owe a write to: a drag of the field of view and then of
+/// the dock is one write and one sync, where a file a concern is one each.
+/// What is a list or a table and not a line (the lights, the key bindings,
+/// the filament slots) would bury the lines and can be a file of its own
+/// on the same store: a setting names its file.
+pub const SETTINGS: File = File { path: Places::config_file, name: "settings.conf" };
+
+/// One setting: everything that is said of it, said once.
+///
+/// Which control changes it is not said here. Only a number field is
+/// recorded as it is drawn today, so the id of a pick list, a slider or a
+/// handle would be a string nothing could check. Issue 452 records each
+/// control as it is drawn and asks that every setting of [`ALL`] had one;
+/// the one that is recorded today, the field of view's number, is drawn
+/// under its row's key.
+pub struct Setting<T: Value> {
+    file: File,
+    key: &'static str,
+    default: T,
+    range: T::Range,
+}
+
+impl<T: Value> Setting<T> {
+    /// What it is in a folder that keeps nothing yet.
+    pub const fn default(&self) -> &T {
+        &self.default
+    }
+
+    /// What holds it to what its control can show: what the control is
+    /// given, and what a value read or set is held to.
+    pub const fn range(&self) -> &T::Range {
+        &self.range
+    }
+
+    /// This setting with another range: for a test of what asks a row for
+    /// its range, which has no other way to a row whose range is not the
+    /// one it has on this machine.
+    #[cfg(test)]
+    pub fn ranged(&self, range: T::Range) -> Self {
+        Self { file: self.file, key: self.key, default: self.default.clone(), range }
+    }
+}
+
+/// A setting of whatever type, as the store and a walk of the registry ask
+/// of it.
+pub trait Described {
+    /// The file it is kept in.
+    fn file(&self) -> File;
+
+    /// Its key there.
+    fn key(&self) -> &'static str;
+
+    /// What `text` is read as, as a file would have it: held to the range
+    /// if it is a value, the default if it is not.
+    fn read(&self, text: &str) -> String;
+
+    /// The default, as a file would have it.
+    fn default_text(&self) -> String;
+
+    /// The least and the most it can be, as numbers, where it has them.
+    #[cfg(test)]
+    fn ends(&self) -> Option<(f32, f32)>;
+}
+
+impl<T: Value> Described for Setting<T> {
+    fn file(&self) -> File {
+        self.file
+    }
+
+    fn key(&self) -> &'static str {
+        self.key
+    }
+
+    fn read(&self, text: &str) -> String {
+        T::parsed(text)
+            .map_or_else(|| self.default.clone(), |value| value.held(&self.range))
+            .written()
+    }
+
+    fn default_text(&self) -> String {
+        self.default.written()
+    }
+
+    #[cfg(test)]
+    fn ends(&self) -> Option<(f32, f32)> {
+        T::ends(&self.range)
+    }
+}
+
+/// How wide the dock comes, and the narrowest it is dragged to
+/// (`app/dock_width.rs`, issue 377). The panel it replaced was 258; the
+/// inspector's numbers and the five shapes of a profile were tight in that,
+/// seen on the screen. The four tabs fit it with 53.6 to spare: the widest
+/// row, Sculpt's, is 190.4 of the 244 inside the padding, by Inter's
+/// advances at 11 (the arithmetic is in `docs/WORKSPACES.md`, "The tabs").
+const DOCK_COMES: f32 = 276.0;
+
+/// The files the registry has settings in, each once, in the order they
+/// first come.
+pub(super) fn files() -> Vec<File> {
+    let mut files: Vec<File> = Vec::new();
+    for setting in ALL {
+        if files.iter().all(|file| file.name != setting.file().name) {
+            files.push(setting.file());
+        }
+    }
+    files
+}
+
+/// The settings kept in `file`, in the order it has them.
+pub(super) fn of(file: File) -> impl Iterator<Item = &'static dyn Described> {
+    ALL.iter().copied().filter(move |setting| setting.file().name == file.name)
+}
+
+/// The table: each row a constant of its name, and its place in [`ALL`].
+macro_rules! registry {
+    ($(
+        $(#[$about:meta])*
+        $name:ident: $kind:ty = {
+            file: $file:expr,
+            key: $key:literal,
+            default: $default:expr,
+            range: $range:expr $(,)?
+        }
+    )*) => {
+        $(
+            $(#[$about])*
+            pub const $name: Setting<$kind> = Setting {
+                file: $file,
+                key: $key,
+                default: $default,
+                range: $range,
+            };
+        )*
+
+        /// Every setting on the store, in the order its file has them.
+        pub const ALL: &[&dyn Described] = &[$(&$name),*];
+    };
+}
+
+registry! {
+    /// How many worker threads the pool has, or `auto` for one to each
+    /// thread of the machine. `app/cores.rs`.
+    WORKER_THREADS: Option<usize> = {
+        file: SETTINGS,
+        key: "cores.threads",
+        default: None,
+        range: Most(crate::app::cores::available),
+    }
+
+    /// How wide the dock is, in logical pixels: from the width it comes at
+    /// to the widest it can be dragged. `app/dock_width.rs`.
+    DOCK_WIDTH: f32 = {
+        file: SETTINGS,
+        key: "dock.width",
+        default: DOCK_COMES,
+        range: DOCK_COMES..=640.0,
+    }
+
+    /// How big the interface is drawn, as a factor, or `auto` for one
+    /// worked out from the monitor. `app/ui_scale.rs`.
+    INTERFACE_SCALE: Option<f32> = {
+        file: SETTINGS,
+        key: "interface.scale",
+        default: None,
+        range: 0.75..=2.0,
+    }
+
+    /// The view's field of view, in degrees. `app/view_lens.rs`.
+    FIELD_OF_VIEW: f32 = {
+        file: SETTINGS,
+        key: "view.field_of_view",
+        default: crate::camera::REFERENCE_FOV_DEGREES,
+        range: crate::camera::FOV_DEGREES,
+    }
+
+    /// Whether the view is in perspective, and not orthographic.
+    /// `app/view_lens.rs`.
+    PERSPECTIVE: bool = {
+        file: SETTINGS,
+        key: "view.perspective",
+        default: true,
+        range: (),
+    }
+}
