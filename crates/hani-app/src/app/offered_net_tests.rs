@@ -5,9 +5,10 @@
 //! it, Recover or Discard puts it away, and two of them are offered one
 //! after the other.
 
-use super::net::{Found, NET_NAMES, Net, Why, net_name, settle};
+use super::net::{DISCARDED, Found, NET, NET_NAMES, Net, Why, net_name, settle};
 use super::test_support::*;
 use super::*;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -61,7 +62,7 @@ fn an_offered_net_is_not_written_over_by_the_sessions_autosave() {
 
     let mut app = app_over(places);
     assert_eq!(app.status, "an autosave from a previous session is in File > Recover");
-    assert!(app.has_autosave(), "the net was not offered");
+    assert!(app.offers_a_net(), "the net was not offered");
     for _ in 0..3 {
         stroke_and_autosave(&mut app);
     }
@@ -113,17 +114,17 @@ fn a_net_recovered_and_saved_is_taken_away() {
     assert_eq!(app.status, "recovered the autosave; save it somewhere");
     assert_eq!(app.net.written(), Some(net.as_path()), "the recovered net is not this session's");
     assert!(!own.exists(), "what this session wrote before the recovery was left to be offered");
-    assert!(!app.has_autosave(), "the net recovered is offered still");
+    assert!(!app.offers_a_net(), "the net recovered is offered still");
 
     app.save_project(&scratch.join("mine.hani"));
     assert!(!app.unsaved, "the save failed: {}", app.status);
     assert!(!net.exists(), "the save left the net recovered");
     drop(app);
     let next = app_over(places);
-    assert!(!next.has_autosave(), "the next start offered a net: {}", next.status);
+    assert!(!next.offers_a_net(), "the next start offered a net: {}", next.status);
 }
 
-/// Discard takes the net away unopened, and this session's net, at the
+/// Discard puts the net away unopened, and this session's net, at the
 /// name after it, takes its name: the next autosave writes at the first
 /// name again.
 #[test]
@@ -139,7 +140,7 @@ fn a_net_discarded_is_taken_away_and_the_session_takes_its_name() {
     update(&mut app, Message::DiscardAutosave);
 
     assert_eq!(app.status, "discarded the autosave");
-    assert!(!app.has_autosave(), "the net discarded is offered still");
+    assert!(!app.offers_a_net(), "the net discarded is offered still");
     assert!(app.unsaved, "the discard took this session's work for saved");
     assert_eq!(app.net.written(), Some(net.as_path()), "the session did not take the first name");
     assert!(!own.exists(), "this session's net was left at the second name");
@@ -345,6 +346,7 @@ fn a_folder_at_a_nets_name_is_left_where_it_is() {
 
 /// The net's own writer refuses a link at its name, whoever put it there
 /// after the timer looked: the file it names is not written.
+#[cfg(unix)]
 #[test]
 fn the_nets_writer_refuses_a_link_at_its_name() {
     let scratch = Scratch::new("offered-writer-link");
@@ -359,4 +361,229 @@ fn the_nets_writer_refuses_a_link_at_its_name() {
         "{} changed",
         theirs.display()
     );
+}
+
+/// Every file in the state folder of `places`, by name, with its bytes.
+fn the_state_folder(places: &crate::paths::Places) -> BTreeMap<String, Vec<u8>> {
+    let net = places.state_file(NET).expect("a state folder");
+    let Ok(entries) = std::fs::read_dir(net.parent().expect("a folder")) else {
+        return BTreeMap::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let bytes = std::fs::read(entry.path()).ok()?;
+            Some((entry.file_name().to_string_lossy().into_owned(), bytes))
+        })
+        .collect()
+}
+
+/// The net names in the state folder of `places` that hold a file.
+fn nets_on_disk(places: &crate::paths::Places) -> Vec<String> {
+    let names: Vec<String> = (1..=NET_NAMES).map(net_name).collect();
+    the_state_folder(places).into_keys().filter(|name| names.contains(name)).collect()
+}
+
+/// Close the window as the person does, and answer Discard if asked.
+fn quit_letting_the_work_go(app: &mut Hani) {
+    update(app, Message::CloseRequested(iced::window::Id::unique()));
+    if app.confirm.is_some() {
+        update(app, Message::ConfirmAnswered(ConfirmChoice::Discard));
+    }
+}
+
+/// Nine sessions that stop as a crash or a kill does: each leaves its net.
+fn nine_sessions_killed(places: &crate::paths::Places) {
+    for _ in 0..NET_NAMES {
+        let mut app = app_over(places.clone());
+        stroke_and_autosave(&mut app);
+        assert!(wrote_a_net(&app), "a session wrote no net: {}", app.status);
+    }
+    assert_eq!(nets_on_disk(places).len(), NET_NAMES as usize, "a kill took a net away");
+}
+
+/// A quit on which the person lets the work go takes the session's own net
+/// with it: nine of them leave no net at all, and the tenth start writes at
+/// the first name.
+#[test]
+fn nine_quits_that_let_the_work_go_leave_no_net() {
+    let scratch = Scratch::new("offered-nine-quits");
+    let places = scratch.places();
+    for session in 1..=NET_NAMES {
+        let mut app = app_over(places.clone());
+        stroke_and_autosave(&mut app);
+        assert!(wrote_a_net(&app), "session {session} wrote no net: {}", app.status);
+        quit_letting_the_work_go(&mut app);
+        assert_eq!(nets_on_disk(&places), Vec::<String>::new(), "session {session} left a net");
+    }
+    let tenth = app_over(places.clone());
+    assert!(!tenth.offers_a_net(), "the tenth start offered a net: {}", tenth.status);
+    assert_eq!(tenth.net.written(), places.state_file(NET).as_deref());
+}
+
+/// A restart for an update, once it is installed, closes the window as a
+/// quit does, and takes the session's own net with it.
+#[test]
+fn a_restart_once_installed_takes_the_sessions_net_away() {
+    let scratch = Scratch::new("offered-restart");
+    let places = scratch.places();
+    let mut app = app_over(places.clone());
+    stroke_and_autosave(&mut app);
+    assert!(wrote_a_net(&app), "the session wrote no net");
+    update(&mut app, Message::UpdateInstalled(iced::window::Id::unique(), Ok(1)));
+    assert_eq!(nets_on_disk(&places), Vec::<String>::new(), "the restart left the net");
+}
+
+/// Nine kills turn the autosave off at the tenth start, which says so. A
+/// Discard frees a name, the autosave comes on there and says so, and the
+/// next interval writes the session's net at it.
+#[test]
+fn after_nine_kills_a_discard_turns_the_autosave_on() {
+    let scratch = Scratch::new("offered-nine-discard");
+    let places = scratch.places();
+    nine_sessions_killed(&places);
+
+    let mut app = app_over(places.clone());
+    assert_eq!(
+        app.status,
+        "autosave is off; an autosave from a previous session is in File > Recover"
+    );
+    assert_eq!(app.net.written(), None);
+    let offered = app.net.read().expect("a net is offered").to_path_buf();
+    let bytes = std::fs::read(&offered).expect("the net offered");
+    update(&mut app, Message::DiscardAutosave);
+
+    assert_eq!(
+        app.status,
+        "discarded the autosave; autosave is on; an autosave from a previous session is in \
+         File > Recover"
+    );
+    assert_eq!(app.net.written(), Some(offered.as_path()), "the autosave is not on at the name");
+    assert!(
+        std::fs::read(offered.with_file_name(DISCARDED)).ok() == Some(bytes),
+        "the net discarded was not kept"
+    );
+    stroke_and_autosave(&mut app);
+    assert!(reads(&offered), "the next interval wrote no net at the name freed");
+}
+
+/// The same by Recover: the autosave comes on at the recovered net's name,
+/// which is the session's from then on, and the save that follows takes it
+/// away; the next start writes there.
+#[test]
+fn after_nine_kills_a_recover_turns_the_autosave_on_and_the_save_takes_it_away() {
+    let scratch = Scratch::new("offered-nine-recover");
+    let places = scratch.places();
+    nine_sessions_killed(&places);
+
+    let mut app = app_over(places.clone());
+    assert_eq!(app.net.written(), None);
+    let recovered = app.net.read().expect("a net is offered").to_path_buf();
+    update(&mut app, Message::RecoverAutosave);
+    assert_eq!(
+        app.status,
+        "recovered the autosave; save it somewhere; autosave is on; an autosave from a previous \
+         session is in File > Recover"
+    );
+    assert_eq!(app.net.written(), Some(recovered.as_path()), "the net is not the session's");
+    stroke_and_autosave(&mut app);
+    assert!(reads(&recovered), "the next interval wrote no net at the recovered net's name");
+
+    app.save_project(&scratch.join("mine.hani"));
+    assert!(!app.unsaved, "the save failed: {}", app.status);
+    assert!(!recovered.exists(), "the save left the net recovered");
+    assert_eq!(nets_on_disk(&places).len(), NET_NAMES as usize - 1);
+    drop(app);
+    let next = app_over(places);
+    assert_eq!(next.net.written(), Some(recovered.as_path()), "the next start is off");
+}
+
+/// Discard keeps the net under one name beside the nets, in place of the
+/// one discarded before it: after two, the bytes of the one discarded
+/// second are there, the first's are gone, and nothing else in the folder
+/// changed.
+#[test]
+fn a_second_discard_replaces_the_first_and_changes_nothing_else() {
+    let scratch = Scratch::new("offered-discard-twice");
+    let places = scratch.places();
+    let (older, older_bytes) = a_net_left_at(&places, NET);
+    // One stroke, so that its bytes are not the older net's.
+    let newer = older.with_file_name(net_name(2));
+    let mut saver = app_with_unsaved_work();
+    saver.net = Net::at(newer.clone());
+    saver.write_autosave();
+    drop(saver);
+    assert!(std::fs::read(&newer).ok() != Some(older_bytes.clone()), "the two nets are one");
+    written_at(&older, 1_000);
+    written_at(&newer, 2_000);
+    let mut expected = the_state_folder(&places);
+
+    let mut app = app_over(places.clone());
+    update(&mut app, Message::DiscardAutosave);
+    assert_eq!(
+        app.status,
+        "discarded the autosave; an autosave from a previous session is in File > Recover"
+    );
+    update(&mut app, Message::DiscardAutosave);
+    assert_eq!(app.status, "discarded the autosave");
+
+    expected.remove(&net_name(2));
+    let discarded_second = expected.remove(NET).expect("the older net");
+    expected.insert(DISCARDED.to_string(), discarded_second);
+    assert!(the_state_folder(&places) == expected, "the folder is not as two Discards leave it");
+}
+
+/// The look again before Discard: a net that stopped reading since the
+/// start is not the net that was offered, and is set aside as one refused,
+/// not kept where the next Discard would replace it.
+#[test]
+fn a_net_that_stopped_reading_since_the_start_is_set_aside_by_discard() {
+    let scratch = Scratch::new("offered-discard-look");
+    let places = scratch.places();
+    let (net, _) = a_net_left_at(&places, NET);
+    let mut app = app_over(places.clone());
+    assert_eq!(app.net.read(), Some(net.as_path()));
+    std::fs::write(&net, b"not a project").expect("write failed");
+
+    update(&mut app, Message::DiscardAutosave);
+    let aside = net.with_file_name("autosave-unreadable-1.hani");
+    assert!(
+        app.status.contains(&format!("kept as {}", crate::files::shown_path(&aside))),
+        "{}",
+        app.status
+    );
+    assert_eq!(std::fs::read(&aside).ok(), Some(b"not a project".to_vec()));
+    assert!(!net.with_file_name(DISCARDED).exists(), "the refused net was kept as discarded");
+}
+
+/// A Recover that refuses settles again with this session's net as its
+/// own: it is written there still and is never offered, though it reads.
+#[test]
+fn the_sessions_own_net_is_never_offered_when_settled_again() {
+    let scratch = Scratch::new("offered-own");
+    let folder = scratch.join("state");
+    let name = |number: u32| folder.join(net_name(number));
+    let reads_at = |path: &Path| {
+        if path == name(1) || path == name(2) { Found::Reads } else { Found::Nothing }
+    };
+    let own = name(2);
+    let settled =
+        settle(&folder, Some(&own), reads_at, |_, _| Err(std::io::Error::other("refused")));
+    assert_eq!(settled.net.written(), Some(own.as_path()));
+    assert_eq!(settled.net.standing(), &[name(1)], "the session's own net is offered");
+}
+
+/// Two nets that read, written at one time: the sooner name is offered
+/// first.
+#[test]
+fn of_two_nets_written_at_one_time_the_sooner_name_is_offered_first() {
+    let scratch = Scratch::new("offered-tie");
+    let places = scratch.places();
+    let (first, bytes) = a_net_left_at(&places, NET);
+    let second = first.with_file_name(net_name(2));
+    std::fs::write(&second, &bytes).expect("write failed");
+    written_at(&first, 1_000);
+    written_at(&second, 1_000);
+    let app = app_over(places);
+    assert_eq!(app.net.standing(), &[first, second]);
 }

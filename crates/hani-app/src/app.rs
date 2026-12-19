@@ -3258,7 +3258,10 @@ impl Hani {
                 match outcome {
                     // What changed while the update was put in place is
                     // paid as the close pays it (`app/flush.rs`).
-                    Ok(_) => return self.flush_settings().chain(iced::window::close(id)),
+                    Ok(_) => {
+                        let flushed = self.flush_settings();
+                        return flushed.chain(self.close_for_good(id));
+                    }
                     // The install refused, and this is the one that has never
                     // been read: on Windows the swap completes and the relaunch
                     // is what fails, so the user is left looking at the old

@@ -549,12 +549,18 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   none of it opens, and the status line says why.
 - Your work is saved aside now and then while you sculpt, so a crash costs
   little. At the next start the status line says so, and **File > Recover**
-  brings it back, or **File > Discard autosave** deletes it unopened. Until
-  you choose one, it is kept: the new session saves aside under the next
-  free name (`autosave-2.hani` and on), and a save of other work leaves it
-  to be offered again. Several waiting are offered the newest first. With
-  nine waiting nothing more is saved aside, and the status line says the
-  autosave is off.
+  brings it back, or **File > Discard autosave** puts it away unopened.
+  Until you choose one, it is kept: the new session saves aside under the
+  next free name (`autosave-2.hani` and on), and a save of other work
+  leaves it to be offered again. Several waiting are offered the newest
+  first. With nine waiting nothing more is saved aside, and the status line
+  says the autosave is off until you recover or discard one. Quitting
+  without saving, when you choose to let the work go, leaves no autosave
+  of that session.
+- The copy discarded last is kept as `autosave-discarded.hani` until the
+  next is discarded, in `~/.local/state/hanisculpt` on Linux,
+  `~/Library/Application Support/hanisculpt/State` on macOS and
+  `%LOCALAPPDATA%\hanisculpt` on Windows.
 - A copy saved aside that this build cannot read, or a link put where it
   goes, is renamed `autosave-unreadable-1.hani` (the next free number) in
   its folder, where nothing writes over it. One that cannot be renamed, or

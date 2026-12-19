@@ -100,9 +100,24 @@ impl Hani {
                 crate::web::tell_host("close");
                 Task::none()
             }
-            PendingAction::Quit(id) => iced::window::close(id),
+            PendingAction::Quit(id) => self.close_for_good(id),
             PendingAction::Restart(id) => self.install_and_restart(id),
         }
+    }
+
+    /// Close the window, which ends the application: a quit, or a restart
+    /// for an update once it is installed. Both come by
+    /// [`Hani::run_pending`], so with nothing unsaved, after a save, which
+    /// took the net away already, or on the person's answer to let the work
+    /// go. This session's own crash net goes with it (issue 558): left, it
+    /// would stand and be offered at the next start, and nine such quits
+    /// would turn the autosave off. A crash or a kill does not come here,
+    /// and leaves the net. The restart takes it away here and not when it
+    /// is asked for, since the work it let go is still unsaved while the
+    /// update installs, and the autosave would write it again.
+    pub(super) fn close_for_good(&mut self, id: iced::window::Id) -> Task<Message> {
+        self.clear_autosave();
+        iced::window::close(id)
     }
 
     /// Swap the binary and relaunch, or say why not.

@@ -145,7 +145,7 @@ fn a_net_refused_in_a_folder_that_cannot_be_written_is_not_offered() {
             "every name taken: {names_taken}"
         );
         assert_eq!(app.net, super::net::Net::off());
-        assert!(!app.has_autosave(), "a net known unreadable is offered by File > Recover");
+        assert!(!app.offers_a_net(), "a net known unreadable is offered by File > Recover");
         stroke_and_autosave(&mut app);
         assert_eq!(std::fs::read(&net).ok(), Some(bytes), "the refused net was written over");
         assert!(!beside(&net).exists(), "something was written beside it");
@@ -178,7 +178,7 @@ fn a_folder_that_cannot_be_written_offers_the_net_that_reads_and_writes_none() {
             crate::files::shown_path(&net),
         )
     );
-    assert!(app.has_autosave());
+    assert!(app.offers_a_net());
     update(&mut app, Message::RecoverAutosave);
     assert_eq!(app.status, "recovered the autosave; save it somewhere");
     stroke_and_autosave(&mut app);
@@ -210,7 +210,7 @@ fn a_net_that_will_not_open_is_kept_and_not_offered() {
             crate::files::shown_path(&kept)
         )
     );
-    assert!(!app.has_autosave(), "a net that will not open is offered by File > Recover");
+    assert!(!app.offers_a_net(), "a net that will not open is offered by File > Recover");
     stroke_and_autosave(&mut app);
 
     std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o600)).expect("chmod");
@@ -377,7 +377,7 @@ fn a_link_at_a_nets_name_is_not_written_through() {
             crate::files::shown_path(&aside(2)),
         )
     );
-    assert!(!first.has_autosave(), "a link is offered by File > Recover");
+    assert!(!first.offers_a_net(), "a link is offered by File > Recover");
     for kept in [aside(1), aside(2)] {
         let data = std::fs::symlink_metadata(&kept).expect("the link kept");
         assert!(data.is_symlink(), "{} is not the link", kept.display());
@@ -393,7 +393,7 @@ fn a_link_at_a_nets_name_is_not_written_through() {
     drop(first);
 
     let second = app_over(places);
-    assert!(!second.has_autosave(), "a link is offered by File > Recover");
+    assert!(!second.offers_a_net(), "a link is offered by File > Recover");
     assert!(
         !std::fs::symlink_metadata(&net).is_ok_and(|data| data.is_symlink()),
         "a link was left at the net's name"

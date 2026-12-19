@@ -12,7 +12,10 @@
 //! name that holds nothing. A net put away frees its name, and a net
 //! discarded at a name before this session's takes this session's net to
 //! it, so the names are used from the first. When every name holds a net,
-//! the autosave is off for the session, and the start says so.
+//! the autosave is off, and the start says so, until Recover or Discard
+//! frees a name: the autosave comes on there. A net discarded is not
+//! destroyed: it is kept under [`DISCARDED`] beside the nets, which is not
+//! a net name and is never offered, until the next Discard replaces it.
 //!
 //! A net this build refuses, because it will not open or because what is
 //! read of it does not read, is the only copy of somebody's work: nothing
@@ -57,6 +60,13 @@ const ASIDE_NAMES: u32 = 99;
 
 /// What the status line says while a net is offered.
 const OFFERED: &str = "an autosave from a previous session is in File > Recover";
+
+/// What the status line says when Recover or Discard turned the autosave on.
+pub(super) const ON: &str = "autosave is on";
+
+/// Where the net discarded last is kept, beside the nets: not a net name,
+/// so never offered, and replaced by the next one discarded.
+pub(super) const DISCARDED: &str = "autosave-discarded.hani";
 
 /// The net name numbered `number`: [`NET`] for the first, and
 /// `autosave-N.hani` after it.
@@ -131,35 +141,46 @@ impl Net {
         self.standing.first().map(PathBuf::as_path)
     }
 
-    /// The net offered, put away once it is recovered. Where this session
-    /// writes, it writes at the recovered net's name from now on, and the
-    /// save that follows takes it away; what it wrote before is let go by
-    /// the recovery, and is taken away here, so that the next start does
-    /// not offer it. Where the autosave is off, it stays off, and the net
-    /// is left to be offered at the next start. The caller has abandoned
-    /// any write in flight.
-    pub(super) fn recovered(&mut self) {
+    /// The net offered, put away once it is recovered: this session
+    /// writes at its name from now on, and the save that follows takes it
+    /// away. What the session wrote before is let go by the recovery, and
+    /// is taken away here, so that the next start does not offer it. Where
+    /// the autosave was off, it comes on at the recovered net's name if the
+    /// folder takes a part there; one that does not leaves it off, and the
+    /// net to be offered at the next start. Says whether the autosave came
+    /// on. The caller has abandoned any write in flight.
+    #[must_use]
+    pub(super) fn recovered(&mut self) -> bool {
         if self.standing.is_empty() {
-            return;
+            return false;
         }
         let recovered = self.standing.remove(0);
-        if let Some(writes) = &mut self.writes {
-            take_away(&std::mem::replace(writes, recovered));
+        match &mut self.writes {
+            Some(writes) => {
+                take_away(&std::mem::replace(writes, recovered));
+                false
+            }
+            None => self.comes_on_at(recovered),
         }
     }
 
     /// The net offered, put away once it is discarded: its name is free,
     /// and this session's net moves to it if it is the sooner name. A net
-    /// that cannot be moved stays where it is, and is written there. The
-    /// caller has abandoned any write in flight.
-    pub(super) fn discarded(&mut self) {
+    /// that cannot be moved stays where it is, and is written there. Where
+    /// the autosave was off, it comes on at the freed name if the folder
+    /// takes a part there. Says whether the autosave came on. The caller
+    /// has abandoned any write in flight.
+    #[must_use]
+    pub(super) fn discarded(&mut self) -> bool {
         if self.standing.is_empty() {
-            return;
+            return false;
         }
         let freed = self.standing.remove(0);
-        let Some(writes) = &self.writes else { return };
+        let Some(writes) = &self.writes else {
+            return self.comes_on_at(freed);
+        };
         if number_of(&freed) >= number_of(writes) {
-            return;
+            return false;
         }
         // The move that replaces nothing: whatever came to the freed name
         // since the look is not written over, and the session stays where
@@ -179,7 +200,36 @@ impl Net {
         if moved {
             self.writes = Some(freed);
         }
+        false
     }
+
+    /// The autosave, off, comes on at `freed`, a name put away, if its
+    /// folder takes a part. Whether it came on.
+    fn comes_on_at(&mut self, freed: PathBuf) -> bool {
+        let on = freed.parent().is_some_and(crate::files::takes_a_part);
+        if on {
+            self.writes = Some(freed);
+        }
+        on
+    }
+}
+
+/// Keep the net at `path`, discarded, under [`DISCARDED`] beside it, in
+/// place of the one discarded before it, which this code put there. The
+/// one move that replaces a file: [`crate::files::set_aside`] replaces
+/// nothing, and the one writer follows a link. A link or a folder there
+/// was not put there by this code, and the net is not moved.
+pub(super) fn keep_discarded(path: &Path) -> std::io::Result<()> {
+    let kept = path.with_file_name(DISCARDED);
+    if let Ok(data) = std::fs::symlink_metadata(&kept)
+        && !data.is_file()
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("{} is not a file", crate::files::shown_path(&kept)),
+        ));
+    }
+    std::fs::rename(path, kept)
 }
 
 /// Take away a net this session wrote, if it is there.

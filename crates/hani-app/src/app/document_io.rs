@@ -307,8 +307,9 @@ impl Hani {
         self.refuse_mirrors_the_body_does_not_straddle("turned off");
     }
 
-    /// Whether there is a crash net to offer: a file, and not a link.
-    pub(crate) fn has_autosave(&self) -> bool {
+    /// Whether a crash net left by another session is offered: a file, and
+    /// not a link. Not whether this session wrote one (issue 558).
+    pub(crate) fn offers_a_net(&self) -> bool {
         self.net
             .read()
             .is_some_and(|path| std::fs::symlink_metadata(path).is_ok_and(|data| data.is_file()))
@@ -351,8 +352,9 @@ impl Hani {
     /// the only copy.
     ///
     /// The net recovered is this session's from now on: the autosave writes
-    /// there, and the save that follows takes it away (issue 558). Another
-    /// that stands is offered next.
+    /// there, and the save that follows takes it away (issue 558), the
+    /// autosave coming on there if it was off. Another that stands is
+    /// offered next.
     pub(super) fn recover_autosave(&mut self) {
         use super::net::{Found, Why};
         let Some(path) = self.net.read().map(std::path::Path::to_path_buf) else {
@@ -380,16 +382,20 @@ impl Hani {
         // this session wrote at, which is taken away.
         self.autosave.abandon();
         self.autosave.settle();
-        self.net.recovered();
-        self.status = said_with_what_stands("recovered the autosave; save it somewhere", &self.net);
+        let on = self.net.recovered();
+        self.status =
+            said_with_what_stands("recovered the autosave; save it somewhere", on, &self.net);
     }
 
-    /// Take away the net offered, unopened (issue 558). Only a net that
-    /// reads, at one of the net names in the state folder, which is all
+    /// Put away the net offered, unopened (issue 558): kept under one name
+    /// beside the nets, in place of the one discarded before it
+    /// ([`super::net::keep_discarded`]). Only a net that reads, at one of
+    /// the net names in the state folder, which is all
     /// [`super::net::Net`] holds: one refused since the start is settled as
-    /// Recover settles it, kept and not taken away. Asks nothing, since the
-    /// document on screen is not touched; another that stands is offered
-    /// next.
+    /// Recover settles it, set aside and not replaced by the next Discard.
+    /// Asks nothing, since the document on screen is not touched; another
+    /// that stands is offered next, and the autosave, if it was off, comes
+    /// on at the name freed.
     pub(super) fn discard_autosave(&mut self) {
         use super::net::Found;
         let Some(path) = self.net.read().map(std::path::Path::to_path_buf) else {
@@ -408,7 +414,7 @@ impl Hani {
         // moved from.
         self.autosave.abandon();
         self.autosave.settle();
-        match std::fs::remove_file(&path) {
+        match super::net::keep_discarded(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
@@ -417,8 +423,8 @@ impl Hani {
                 return;
             }
         }
-        self.net.discarded();
-        self.status = said_with_what_stands("discarded the autosave", &self.net);
+        let on = self.net.discarded();
+        self.status = said_with_what_stands("discarded the autosave", on, &self.net);
     }
 
     /// Settle the nets again once the net at `path`, given to Recover or
@@ -901,12 +907,15 @@ enum NotOpened {
     Unreadable,
 }
 
-/// `done`, and that another net is offered if one stands.
-fn said_with_what_stands(done: &str, net: &super::net::Net) -> String {
-    match super::net::offered(net) {
-        Some(offered) => format!("{done}; {offered}"),
-        None => done.to_string(),
+/// `done`, that the autosave came on if it did, and that another net is
+/// offered if one stands.
+fn said_with_what_stands(done: &str, autosave_on: bool, net: &super::net::Net) -> String {
+    let mut said = vec![done.to_string()];
+    if autosave_on {
+        said.push(super::net::ON.to_string());
     }
+    said.extend(super::net::offered(net));
+    said.join("; ")
 }
 
 #[cfg(test)]

@@ -1152,7 +1152,7 @@ impl Hani {
                 // would say "this application crashes" every time the menu is
                 // opened. Discard with it: once none is offered, none is
                 // offered again until the next start (issue 558).
-                if self.has_autosave() {
+                if self.offers_a_net() {
                     items = items
                         .push(entry(
                             "Recover autosave",
@@ -1161,7 +1161,7 @@ impl Hani {
                         ))
                         .push(entry(
                             "Discard autosave",
-                            "Delete what was kept when the application last stopped, unopened",
+                            "Put away what was kept when the application last stopped, unopened",
                             Message::DiscardAutosave,
                         ));
                 }
