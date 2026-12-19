@@ -996,6 +996,15 @@ pub struct Hani {
     /// it at a temporary directory. Without that, running the suite would
     /// delete a real autosave belonging to a real session.
     net: net::Net,
+    /// The memory a document may cost once read back, in bytes, which every
+    /// project this application writes or reads is held to: Save, the
+    /// autosave, Open and Recover.
+    ///
+    /// Carried rather than read from `hani_core::project::MAX_DOCUMENT_BYTES`
+    /// at each door so that a test can set one small enough to reach by
+    /// painting (`test_support::with_ceiling`); six gigabytes cannot be built
+    /// in a test. Nothing in a shipped build sets it.
+    ceiling: u64,
     /// When the crash net was last written. See [`Hani::maybe_autosave`].
     last_autosave: Instant,
     /// A crash net being written a piece a frame. See `app/autosave.rs`.
@@ -2419,6 +2428,7 @@ impl Hani {
             tool: Tool::Sculpt,
             recent: crate::recent::Recent::load(&places),
             net: Self::default_autosave_path(&places).map_or(net::Net::Off, net::Net::At),
+            ceiling: hani_core::project::MAX_DOCUMENT_BYTES,
             places,
             last_autosave: Instant::now(),
             autosave: autosave::Autosave::default(),
@@ -4259,6 +4269,8 @@ mod pressing;
 #[cfg(test)]
 mod prompt_tests;
 // A row of stamps as a hand lays one. See `app/row_tests.rs`.
+#[cfg(test)]
+mod ceiling_tests;
 #[cfg(test)]
 mod row_tests;
 #[cfg(test)]

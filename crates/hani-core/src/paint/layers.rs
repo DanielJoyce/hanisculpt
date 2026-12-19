@@ -72,7 +72,7 @@
 //! tried: `Film`, below, and `docs/PAINT-RACK.md` section 1.
 
 use contracts::debug_ensures;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::field::{BARE, PaintBrick, PaintField, Rgba};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord};
@@ -467,7 +467,47 @@ impl TakenLayers {
     }
 }
 
+/// Whether a stack of these layers is one plain layer, whose paint is the
+/// composite: nothing is put together for it.
+fn plain(metas: &[LayerMeta]) -> bool {
+    metas.len() <= 1 && metas.first().is_none_or(LayerMeta::is_plain)
+}
+
+/// The most bricks a stack of these layers can be put together into, colour
+/// and finish together, each a full array: what [`Layers::composed`] can make
+/// of them, with every layer shown, whatever is shown now.
+///
+/// A brick of colour where a layer that is no varnish has paint, and a brick
+/// of finish where a varnish or a metal has paint; none for one plain layer.
+/// Counted by coordinates alone, not by voxels, so that the project's reader
+/// can charge it before the stack is put together and its writer the same
+/// before a byte goes out (`io/project/charge.rs`, issue 529): a layer of
+/// uniform bricks, 17 bytes each in a file, is put together into 131,072
+/// bytes a brick.
+fn most_composed<'a>(metas: &[LayerMeta], fields: impl Iterator<Item = &'a PaintField>) -> u64 {
+    if plain(metas) {
+        return 0;
+    }
+    let (mut colour, mut finish) = (FxHashSet::default(), FxHashSet::default());
+    for (meta, field) in metas.iter().zip(fields) {
+        // The two conditions `composed` puts a brick together under.
+        if meta.blend != Blend::Varnish {
+            colour.extend(field.bricks().keys().copied());
+        }
+        if meta.blend == Blend::Varnish || meta.metal {
+            finish.extend(field.bricks().keys().copied());
+        }
+    }
+    (colour.len() + finish.len()) as u64
+}
+
 impl LayerState {
+    /// The most bricks this stack can be put together into once restored.
+    /// See [`most_composed`].
+    pub(crate) fn most_composed(&self) -> u64 {
+        most_composed(&self.metas, self.fields.iter())
+    }
+
     /// What it holds: its paint bricks and its names.
     pub fn bytes(&self) -> usize {
         let mut stats = crate::volume::VolumeStats::default();
@@ -507,7 +547,14 @@ impl Layers {
 
     /// Whether the stack is one plain layer, whose paint is the composite.
     pub fn is_plain(&self) -> bool {
-        self.metas.len() <= 1 && self.metas.first().is_none_or(LayerMeta::is_plain)
+        plain(&self.metas)
+    }
+
+    /// The most bricks this stack can be put together into, the active
+    /// layer's paint given. See [`most_composed`].
+    pub(crate) fn most_composed(&self, active_paint: &PaintField) -> u64 {
+        let metas = self.metas();
+        most_composed(&metas, (0..metas.len()).map(|index| self.field(index, active_paint)))
     }
 
     /// Whether the composite reads the shape of the surface, so that a
@@ -1079,7 +1126,9 @@ impl Layers {
                 field.add_to_stats(stats);
             }
         }
-        self.composite.add_to_stats(stats);
+        // Its memory and no count: it is worked out again on open, and the
+        // count is of what a file holds.
+        self.composite.add_memory_to_stats(stats);
     }
 
     /// Forget the composite, so every brick is put together again.

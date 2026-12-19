@@ -87,8 +87,8 @@ pub use mask::{generate, stroke as mask_stroke};
 
 pub use apron::ApronBuffer;
 pub use body::{
-    Document, DropRefusal, DropTarget, GrowthGuard, MAX_BODIES, MAX_DEPTH, MAX_NODES, Node, NodeId,
-    NodeMeta, drop_refusal, drop_target, resolve_visibility, subtree,
+    Document, DropRefusal, DropTarget, Gigabytes, GrowthGuard, MAX_BODIES, MAX_DEPTH, MAX_NODES,
+    Node, NodeId, NodeMeta, drop_refusal, drop_target, resolve_visibility, subtree,
 };
 pub use brick::{
     APRON_DIM, APRON_VOXELS, BRICK_DIM, BRICK_VOXELS, Brick, BrickCoord, INSIDE, NARROW_BAND,
@@ -109,7 +109,7 @@ pub use orientation::{AxisRotation, Facing, from_print_space, resting_up, to_pri
 pub use pattern::{MAX_SCALE_MM, MIN_SCALE_VOXELS, Pattern, PatternKind};
 pub use primitive::PrimitiveKind;
 pub use project::{
-    MAX_NAME_BYTES, MAX_VOLUME_BYTES, Outline, ProjectError, ProjectState, Section, View,
+    Charged, MAX_NAME_BYTES, MAX_VOLUME_BYTES, Outline, ProjectError, ProjectState, Section, View,
     name_that_fits,
 };
 pub use pyramid::FormPyramid;
