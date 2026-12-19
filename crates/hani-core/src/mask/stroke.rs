@@ -114,14 +114,8 @@ impl MaskStroke {
             brush.blur_mask_symmetric(volume, stamp, symmetry, centre, scratch);
             return;
         }
-        self.one(brush, volume, stamp, op);
-        if symmetry.is_off() {
-            return;
-        }
-        let mut twins = [*stamp; Symmetry::MAX_MIRRORS];
-        let count = symmetry.mirrors(stamp, centre, &mut twins);
-        for twin in &twins[..count] {
-            self.one(brush, volume, twin, op);
+        for (_, twin) in symmetry.twins(centre).stamps(stamp) {
+            self.one(brush, volume, &twin, op);
         }
     }
 
@@ -219,14 +213,8 @@ impl Brush {
         centre: Vec3,
         scratch: &mut BrushScratch,
     ) {
-        self.blur_mask(volume, stamp, scratch);
-        if symmetry.is_off() {
-            return;
-        }
-        let mut twins = [*stamp; Symmetry::MAX_MIRRORS];
-        let count = symmetry.mirrors(stamp, centre, &mut twins);
-        for twin in &twins[..count] {
-            self.blur_mask(volume, twin, scratch);
+        for (_, twin) in symmetry.twins(centre).stamps(stamp) {
+            self.blur_mask(volume, &twin, scratch);
         }
     }
 

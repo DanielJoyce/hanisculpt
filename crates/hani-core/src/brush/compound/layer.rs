@@ -178,13 +178,10 @@ use rustc_hash::FxHashMap;
 
 use super::super::alpha::Alpha;
 use super::super::reach::{LaidScratch, UNLAID, laid_margin};
-use super::super::{
-    BrushDirection, BrushScratch, PINCH_PULL_VOXELS, Stamp, Symmetry, admit,
-    blend_toward_plane_clamps_back,
-};
+use super::super::skip::{Skipping, Stamped};
+use super::super::{BrushDirection, BrushScratch, PINCH_PULL_VOXELS, Stamp, Symmetry, admit};
 use super::{Compound, Frame, Side};
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, INSIDE, OUTSIDE, brick_index};
-use crate::mask::PROTECTED;
 use crate::pattern::Prepared;
 use crate::volume::{BrickPreview, BrickVerdict, Volume};
 
@@ -250,7 +247,7 @@ pub struct Layer {
     line: bool,
     /// Where the last stamp of a line was put down: the stroke's own, and
     /// each of its mirrors'.
-    last: [Option<Vec3>; 1 + Symmetry::MAX_MIRRORS],
+    last: [Option<Vec3>; Symmetry::MAX_TWINS],
     /// What each voxel the stroke has covered was left holding by the
     /// layer before any of it was smoothed, as the bits of an `f32`, by
     /// brick, and [`UNLAID`] for a voxel that has not been laid on; and
@@ -268,7 +265,7 @@ impl Default for Layer {
         Self {
             coverage: FxHashMap::default(),
             line: false,
-            last: [None; 1 + Symmetry::MAX_MIRRORS],
+            last: [None; Symmetry::MAX_TWINS],
             plain: FxHashMap::default(),
             smoothing: LaidScratch::default(),
         }
@@ -286,7 +283,7 @@ impl Layer {
     pub fn begin(&mut self, line: bool) {
         self.coverage.clear();
         self.line = line;
-        self.last = [None; 1 + Symmetry::MAX_MIRRORS];
+        self.last = [None; Symmetry::MAX_TWINS];
         self.plain.clear();
     }
 
@@ -563,14 +560,36 @@ impl Compound {
         layer: &mut Layer,
         scratch: &mut BrushScratch,
     ) {
-        self.lay_one(volume, stamp, tip, layer, 0, scratch);
-        if symmetry.is_off() {
-            return;
-        }
-        let mut twins = [*stamp; Symmetry::MAX_MIRRORS];
-        let count = symmetry.mirrors(stamp, centre, &mut twins);
-        for (index, twin) in twins[..count].iter().enumerate() {
-            self.lay_one(volume, twin, tip, layer, 1 + index, scratch);
+        self.lay_symmetric_where(
+            volume,
+            stamp,
+            tip,
+            symmetry,
+            centre,
+            layer,
+            scratch,
+            Skipping::On,
+        );
+    }
+
+    /// [`Compound::lay_symmetric`], with the option of visiting every brick
+    /// of each box whether it can change or not, as
+    /// [`crate::brush::Brush::apply_symmetric_where`] has. Nothing outside
+    /// the tests asks for [`Skipping::Off`].
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::brush) fn lay_symmetric_where(
+        &self,
+        volume: &mut Volume,
+        stamp: &Stamp,
+        tip: Option<&Alpha>,
+        symmetry: Symmetry,
+        centre: Vec3,
+        layer: &mut Layer,
+        scratch: &mut BrushScratch,
+        skipping: Skipping,
+    ) {
+        for (which, (_, twin)) in symmetry.twins(centre).stamps(stamp).enumerate() {
+            self.lay_one(volume, &twin, tip, layer, which, scratch, skipping);
         }
     }
 
@@ -583,7 +602,7 @@ impl Compound {
         layer: &mut Layer,
         scratch: &mut BrushScratch,
     ) {
-        self.lay_one(volume, stamp, tip, layer, 0, scratch);
+        self.lay_one(volume, stamp, tip, layer, 0, scratch, Skipping::On);
     }
 
     /// Lay one stamp of the stroke, or of one of its mirrors: `which` says
@@ -599,6 +618,7 @@ impl Compound {
         "a layer is laid over the field as it was before the stroke, which is the open stroke's \
          undo record: with no stroke open every stamp would build on the last"
     )]
+    #[allow(clippy::too_many_arguments)]
     fn lay_one(
         &self,
         volume: &mut Volume,
@@ -607,6 +627,7 @@ impl Compound {
         layer: &mut Layer,
         which: usize,
         scratch: &mut BrushScratch,
+        skipping: Skipping,
     ) {
         let actions = self.actions;
         if self.radius <= 0.0
@@ -692,66 +713,29 @@ impl Compound {
         let covering = &taken;
 
         // Which bricks of the box can change at all: the generic brush's
-        // own answer, and one thing more. That answer is given of the
-        // brick as it is NOW, and a layer is made from the brick as it was
-        // BEFORE the stroke. For a brick the stroke has not covered those
-        // are the same brick. One it has covered is done in full.
-        let level_alone = actions.push == 0.0
-            && actions.inflate == 0.0
-            && actions.pinch == 0.0
-            && actions.gather == 0.0
-            && actions.smooth == 0.0;
-        let inflating = match direction {
-            BrushDirection::Add => actions.inflate,
-            BrushDirection::Subtract => -actions.inflate,
-        };
-        let leaves_saturated_alone = move |value: f32| {
-            actions.level == 0.0
-                && (inflating == 0.0
-                    || (inflating > 0.0 && value == INSIDE)
-                    || (inflating < 0.0 && value == OUTSIDE))
-        };
-        let decide = |preview: &BrickPreview| {
-            if preview.mask == Some(PROTECTED) {
-                return BrickVerdict::Skip;
-            }
-            let slack = Vec3::splat(voxel_size);
-            let box_min = preview.lo.as_vec3() * voxel_size - slack;
-            let box_max = preview.hi.as_vec3() * voxel_size + slack;
+        // own answer, less the plane, and one thing more: a brick the
+        // stroke has covered is done in full. See `brush/skip.rs`.
+        //
+        // No plane: a stamp writes a voxel only where it gives more than
+        // any stamp before it, so a stamp that leaves a voxel out must
+        // also leave it out of `most`, which only a voxel that keeps its
+        // value whatever the stamp's weight and plane can afford. A brick
+        // left out because this stamp's plane lies beyond it is not one:
+        // a weaker stamp after it, its plane tilted to reach the brick,
+        // would write what the stroke with nothing left out would not.
+        let covered = |coord| covering.was_covered(coord);
+        let verdict = Stamped {
+            skipping,
+            voxel_size,
             // Further from both ends of the step than the brush reaches
             // from anywhere on it.
-            let off = |end: Vec3| end.clamp(box_min, box_max).distance(end);
-            if off(centre).min(off(start)) >= within + stepped {
-                return BrickVerdict::Skip;
-            }
-            if covering.was_covered(preview.coord) {
-                return BrickVerdict::Whole;
-            }
-            match preview.uniform {
-                // A brick deep inside or far outside is left as it is by a
-                // read of it from anywhere and by an offset the way it is
-                // clamped.
-                Some(value)
-                    if (value == INSIDE || value == OUTSIDE) && leaves_saturated_alone(value) =>
-                {
-                    BrickVerdict::OnlyNearDifferentNeighbours
-                }
-                Some(value)
-                    if level_alone
-                        && blend_toward_plane_clamps_back(
-                            value,
-                            box_min,
-                            box_max,
-                            plane_point,
-                            normal,
-                            voxel_size,
-                        ) =>
-                {
-                    BrickVerdict::Skip
-                }
-                _ => BrickVerdict::Whole,
-            }
+            ends: [centre, start],
+            reach: within + stepped,
+            alone: actions.alone(direction),
+            plane: None,
+            covered: Some(&covered),
         };
+        let decide = |preview: &BrickPreview| verdict.of(preview);
 
         // How near a brick holding something else a voxel of a brick deep
         // inside or far outside has to be for the stamp to visit it. For a
@@ -769,7 +753,7 @@ impl Compound {
             hi,
             near,
             true,
-            crate::Settled::NONE,
+            verdict.settled(),
             decide,
             move |voxel, position, value, free| {
                 // The foot of the voxel on the stroke's line: the nearest
@@ -943,6 +927,7 @@ impl Compound {
 mod tests {
     use super::super::{Actions, Profile, Shape};
     use super::*;
+    use crate::mask::PROTECTED;
     use crate::pattern::Pattern;
     use crate::testing::assert_same_field;
 
@@ -1779,6 +1764,55 @@ mod tests {
             }
         }
     }
+
+    /// Issue 438: a layer walks each of a symmetry's places once, with the
+    /// `which` of each the old loop gave it, so that each twin's line is
+    /// joined to its own last stamp. To the bit under one mirror, three and
+    /// six round Y; under sixteen round Y with three mirrors, the first half
+    /// of the old loop (whose 128 twins are more than a layer now keeps a
+    /// line for, so the whole of it is not run here).
+    #[test]
+    fn a_layer_walks_each_place_once() {
+        use crate::brush::symmetry_frames::symmetry_tests::{old_stamps, roads_symmetries};
+        use crate::testing::assert_same_bits;
+        let compound =
+            brush(Actions::of(crate::BrushKind::Draw).expect("Draw is actions"), 6.0, 0.5);
+        // Three stamps of a line, out along a way no plane or turn maps
+        // to itself.
+        let stamps: Vec<Stamp> = (0..3)
+            .map(|index| {
+                let towards = Vec3::new(0.48 + 0.03 * index as f32, 0.6, 0.64).normalize();
+                stamp(towards).with_tangent(Vec3::X)
+            })
+            .collect();
+        for (name, symmetry) in roads_symmetries() {
+            let places = symmetry.twins(CENTRE).len();
+            let lay = |by: &dyn Fn(&mut Volume, &Stamp, &mut Layer, &mut BrushScratch)| {
+                let mut volume = ball();
+                let (mut layer, mut scratch) = (Layer::new(), BrushScratch::new());
+                volume.begin_stroke();
+                layer.begin(true);
+                for stamp in &stamps {
+                    by(&mut volume, stamp, &mut layer, &mut scratch);
+                }
+                volume.end_stroke();
+                volume
+            };
+            let now = lay(&|volume, stamp, layer, scratch| {
+                compound.lay_symmetric(volume, stamp, None, symmetry, CENTRE, layer, scratch)
+            });
+            let old = lay(&|volume, stamp, layer, scratch| {
+                let twins = old_stamps(symmetry, CENTRE, stamp);
+                if !name.starts_with("sixteen") {
+                    assert_eq!(twins.len(), places, "{name}: the old loop repeated");
+                }
+                for (which, (_, twin)) in twins[..places].iter().enumerate() {
+                    compound.lay_one(volume, twin, None, layer, which, scratch, Skipping::On);
+                }
+            });
+            assert_same_bits(&now, &old, &format!("a layer, {name}"));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1799,6 +1833,7 @@ mod timing {
         let brushes = [
             ("Draw", Actions::DRAW),
             ("Clay", Actions::CLAY),
+            ("Flatten", Actions::FLATTEN),
             ("Smooth", Actions::SMOOTH),
             ("Draw that smooths", Actions { smooth: 0.5, ..Actions::DRAW }),
             ("Clay that smooths", Actions { smooth: 0.5, ..Actions::CLAY }),

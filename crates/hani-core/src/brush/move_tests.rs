@@ -935,3 +935,85 @@ fn an_event_that_has_not_moved_the_pointer_costs_nothing() {
     assert!(dirty.is_empty(), "dragging further past the cap redid the warp for nothing");
     stroke.end();
 }
+
+/// Issue 438: a Move gesture has an anchor at each of a symmetry's places
+/// once, each the old loop's to the bit, in its order: under one mirror,
+/// three and six round Y, and the first half of the old loop under
+/// sixteen round Y with three mirrors.
+#[test]
+fn a_gesture_is_anchored_at_each_place_once() {
+    use super::symmetry_frames::symmetry_tests::{old_twins, roads_symmetries};
+    let volume = sphere_with_a_bump();
+    let brush = Brush { kind: BrushKind::Move, radius: 6.0, strength: 1.0, ..Brush::default() };
+    let at = Vec3::new(14.1, 9.7, 17.3);
+    let centre = Vec3::new(0.5, -0.25, 0.75);
+    for (name, symmetry) in roads_symmetries() {
+        let mut stroke = MoveStroke::new();
+        stroke.begin(&volume, &brush, at, symmetry, centre);
+        let places = stroke.anchor_places();
+        assert_eq!(places.len(), symmetry.twins(centre).len(), "{name}");
+        let old = old_twins(symmetry, centre);
+        for (index, (origin, flip)) in places.into_iter().enumerate() {
+            let bits = |origin: Vec3, flip: glam::Mat3| {
+                (origin.to_array().map(f32::to_bits), flip.to_cols_array().map(f32::to_bits))
+            };
+            assert_eq!(
+                bits(origin, flip),
+                bits(old[index].point(at), old[index].linear),
+                "{name}: anchor {index}"
+            );
+        }
+        stroke.end();
+    }
+}
+
+/// What issue 287 cost Move, which sums every anchor's drag: under sixteen
+/// round Y with three mirrors each place had two anchors, and the material
+/// under the pointer went twice as far as the pointer did. Now, where no
+/// other copy reaches, it goes as far as with symmetry off, to the bit.
+///
+/// The press is where every mirror image of it falls between two turns,
+/// a sixteenth of a turn apart: so the 64 places are 32 round a ring a
+/// little under 7 mm apart, and a brush of 3 mm reaches none but its own.
+#[test]
+fn under_sixteen_turns_and_three_mirrors_the_material_goes_as_far_as_the_pointer() {
+    let ball = || {
+        let mut volume = Volume::new(1.0);
+        volume.seed_sphere(Vec3::ZERO, 40.0);
+        volume
+    };
+    // A sixteenth of a turn is 22.5 degrees; at 61.875 degrees round from
+    // X, each mirror image is half of that from the nearest turn.
+    let round = 61.875_f32.to_radians();
+    let out = (40.0_f32 * 40.0 - 20.0 * 20.0).sqrt();
+    let at = Vec3::new(out * round.cos(), 20.0, out * round.sin());
+    let brush = Brush { kind: BrushKind::Move, radius: 3.0, strength: 1.0, ..Brush::default() };
+    let (_, all) = super::symmetry_frames::symmetry_tests::roads_symmetries()[3];
+    let dragged = |symmetry: Symmetry| {
+        let mut volume = ball();
+        let mut stroke = MoveStroke::new();
+        volume.begin_stroke();
+        stroke.begin(&volume, &brush, at, symmetry, Vec3::ZERO);
+        stroke.drag_to(&mut volume, at + Vec3::Y * 1.5, 1.0);
+        stroke.end();
+        let _ = volume.end_stroke();
+        volume
+    };
+    let (alone, mirrored, still) = (dragged(Symmetry::OFF), dragged(all), ball());
+    let (lo, hi) = alone.voxel_bounds(at - Vec3::splat(3.0), at + Vec3::splat(3.0));
+    let mut moved = 0;
+    for z in lo.z..=hi.z {
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let voxel = IVec3::new(x, y, z);
+                if (voxel.as_vec3() - at).length() > 3.2 {
+                    continue;
+                }
+                let one = alone.sample_voxel(voxel);
+                assert_eq!(one.to_bits(), mirrored.sample_voxel(voxel).to_bits(), "at {voxel}");
+                moved += usize::from(one != still.sample_voxel(voxel));
+            }
+        }
+    }
+    assert!(moved > 0, "the drag moved nothing");
+}

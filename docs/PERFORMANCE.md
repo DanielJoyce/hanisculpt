@@ -3423,6 +3423,119 @@ branch, 5.98 at the end:
 About 15 µs more for a redraw of all three (arithmetic on the medians
 above), under a tenth of a millisecond.
 
+### Each place once, and one verdict on a brick (2026-12-18, issues 438 and 287)
+
+Not a change made for speed, but one that halves the work under one
+symmetry and moves code every stamp runs. `Symmetry::twins()`
+(`brush/symmetry_frames.rs`) walks each place once, where the old loop
+walked every turn of an even radial count with both planes through the
+radial axis on, and so each place twice. The skip verdicts of the
+classic, compound and layer roads became one, `Stamped` in
+`brush/skip.rs`.
+
+What a stroke costs under sixteen copies round Y with X, Y and Z, walked
+as the old loop walked it (128 twins) and as it is walked now (64 places):
+`what_the_doubled_twins_cost` (`brush/twins_tests.rs`, ignored; `cargo
+test --release -p hani-core --lib what_the_doubled_twins_cost -- --ignored
+--nocapture`), the best of five strokes of a ball, in milliseconds a stamp.
+
+One run, load 9.6 at its start and 4.6 at its end.
+
+| Brush | The old loop | Now | |
+|---|---|---|---|
+| Draw, 3 voxels | 1.680 | 0.885 | 47% less |
+| Draw, 6 voxels | 5.291 | 2.701 | 49% less |
+| Smooth, 3 voxels | 1.213 | 0.662 | 45% less |
+| Smooth, 6 voxels | 3.627 | 1.861 | 49% less |
+
+Half, as the halved count says it should be (arithmetic: 64 of 128). No
+other symmetry walks fewer twins than before.
+
+`benches/budget.rs`, before (57deaee) and after (this branch), three runs
+a side, interleaved, on the i7-10850H shared with other agents' builds:
+load (`uptime`) before 5.8, 8.9, 10.5 and after 7.2, 10.2, 10.3. Each
+run's median, in milliseconds an event or a stamp, the three runs in the
+order they were taken.
+
+| Row | Before | After |
+|---|---|---|
+| slow drag, brush edit | 1.029, 1.361, 0.735 | 0.682, 0.657, 0.668 |
+| fast drag, brush edit | 2.111, 2.696, 1.331 | 1.218, 1.361, 1.335 |
+| fast drag, masked, brush edit | 3.526, 4.520, 2.347 | 2.245, 2.344, 2.528 |
+| fast drag, painted, brush edit | 1.701, 2.712, 1.406 | 1.117, 1.399, 1.309 |
+| a stamp of Draw, 12 voxels | 0.379, 0.366, 0.360 | 0.335, 0.387, 0.385 |
+| a stamp of Smooth, 12 voxels | 0.992, 1.986, 0.967 | 0.912, 0.912, 0.942 |
+| a stamp of Clay, 40 voxels, fresh sphere | 1.690, 1.826, 0.685 | 0.597, 0.559, 0.584 |
+| a stamp of Draw, 80 voxels, fresh sphere | 7.736, 21.791, 6.421 | 18.404, 8.114, 6.690 |
+| fast drag, 80 voxels, brush edit | 9.483, 23.718, 10.063 | 20.064, 10.517, 9.472 |
+
+The verdict costs what the three closures cost: the least of three runs
+of each row is within 0.3 ms before and after, one way or the other
+(after is the lower in eight rows of the nine, the higher in Draw at 80
+voxels by 0.27 ms), and the wide spreads (the
+second run before, the first after at 80 voxels) are the runs that shared
+the machine with a heavier build. The rows over budget (Move at 40, and
+most brushes at 80) were over on both sides. For issue 62, the mask's own
+cost from the same runs: the fast drag's edit is 2.25 to 2.53 ms masked
+against 1.22 to 1.36 unmasked after, about 1 ms an event more for a
+mask of 325 dense bricks.
+
+The review's second round took the plane rule away from a layer, which
+it had let skip bricks that a weaker stamp after them, its plane tilted,
+then wrote (`brush/compound/layer.rs` says why). What that costs a layer:
+`what_a_layer_costs` (`brush/compound/layer.rs`, ignored; `cargo test
+--release -p hani-core --lib what_a_layer_costs -- --ignored
+--nocapture`), the layer's column, in milliseconds a stamp, before (the
+first round, with the rule) and after (without it), three runs a side,
+interleaved, load 3.6 to 8.2.
+
+| Brush, radius in voxels | Before | After |
+|---|---|---|
+| Flatten, 24 | 1.262, 1.242, 1.261 | 1.323, 1.360, 1.355 |
+| Flatten, 48 | 7.649, 7.257, 7.881 | 11.860, 11.925, 11.854 |
+| Clay, 24 | 1.286, 1.287, 1.288 | 1.354, 1.367, 1.358 |
+| Clay, 48 | 9.365, 9.489, 9.398 | 11.948, 11.781, 12.109 |
+
+About 4.3 ms a stamp more for a layer of Flatten at 48 voxels, and 2.5
+for Clay; at 8 and 12 voxels, and for every brush that does more than
+level (Draw, Smooth, and the two that smooth), the two sides are within
+each other's runs. For issue 62: a layer that levels could have its
+skip back by a plane rule that knows what `most` holds.
+
+The per-brush rows of `benches/budget.rs`, retaken in the second round:
+ba33034 (before) against this branch before its last merge of `main`
+(after), six runs a side, interleaved, load 4.8 to 12.5. Each run's
+median, in milliseconds a stamp, the runs in the order they were taken.
+
+| Row | Before | After |
+|---|---|---|
+| a stamp of Draw | 0.324, 0.338, 0.335, 0.261, 0.517, 0.419 | 0.380, 0.402, 0.461, 0.332, 0.362, 0.292 |
+| a stamp of Clay | 0.122, 0.122, 0.126, 0.126, 0.205, 0.415 | 0.119, 0.375, 0.196, 0.124, 0.190, 0.123 |
+| a stamp of Smooth | 0.911, 0.916, 0.915, 0.973, 1.347, 1.876 | 0.937, 2.100, 1.722, 0.905, 0.961, 0.993 |
+| a stamp of Inflate | 0.107, 0.108, 0.109, 0.114, 0.193, 0.385 | 0.109, 0.242, 0.253, 0.107, 0.112, 0.115 |
+| a stamp of Pinch | 0.232, 0.232, 0.235, 0.245, 0.380, 0.455 | 0.232, 0.443, 0.398, 0.232, 0.242, 0.249 |
+| a stamp of Flatten | 0.114, 0.111, 0.119, 0.117, 0.123, 0.190 | 0.113, 0.333, 0.201, 0.115, 0.121, 0.119 |
+| a stamp of Move | 0.456, 0.458, 0.456, 0.473, 0.480, 0.913 | 0.453, 0.808, 0.896, 0.457, 0.478, 0.472 |
+| a stamp of Paint | 0.262, 0.271, 0.270, 0.326, 0.333, 0.669 | 0.300, 0.496, 0.641, 0.303, 0.343, 0.347 |
+| a stamp of Paint, fresh sphere | 0.237, 0.261, 0.268, 0.769, 0.321, 0.448 | 0.277, 0.823, 0.767, 0.293, 0.305, 0.311 |
+
+Every stamp is of 12 voxels. The least of six is within 0.01 ms before
+and after for Clay, Smooth, Inflate, Pinch, Flatten and Move. Draw's runs
+cross: after is the higher in rounds 1 to 4 (by 0.06 to 0.13 ms) and
+the lower in rounds 5 and 6, and its least is 0.03 ms higher after,
+from one run before (0.261) below that side's other five. A sighting for
+issue 62 beside Paint's, smaller and not steady. Paint is 0.03 to 0.04 ms a stamp
+slower after in the least of six and at like load (0.262 to 0.271 at
+load 4.8 to 7.4 before, 0.300 and 0.303 at 5.6 and 7.9 after). It is not
+the walk of `Symmetry::twins()`: the branch with an early return for
+`Symmetry::OFF` in `PaintStroke::stamp_symmetric`, set against the
+branch as it is, three runs a side, was no faster (the one pair at like
+load, 5.3 and 5.9: 0.299 against 0.282 a stamp, 0.308 against 0.277 a
+fresh stamp). Where it goes was not found (no `perf` on the machine),
+nor whether it is this branch's: the after side also carries what
+`main` gained from ba33034 to 387b989. A sighting for issue 62, under
+0.04 ms a stamp.
+
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one

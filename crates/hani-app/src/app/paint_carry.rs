@@ -8,7 +8,7 @@
 //! symmetry is on, since a field brush changes nothing outside its ball.
 
 use glam::Vec3;
-use hani_core::{Brush, Stamp, Symmetry};
+use hani_core::{Brush, Stamp};
 
 use super::{Hani, MIRROR_CENTRE};
 
@@ -25,18 +25,11 @@ impl Hani {
         // One box for the stamps and one for each mirror of them: a box
         // round a stamp and its mirror would take in the body between.
         let mut boxes: Vec<(Vec3, Vec3)> = Vec::new();
-        let mut twins = [Stamp::new(Vec3::ZERO, Vec3::Z, hani_core::BrushDirection::Add);
-            Symmetry::MAX_MIRRORS];
+        let twins = self.framed_symmetry().twins(MIRROR_CENTRE);
         for centre in &self.stamp_centres {
             let stamp = Stamp::new(*centre, Vec3::Z, hani_core::BrushDirection::Add);
-            let count = if self.symmetry_settings().is_off() {
-                0
-            } else {
-                self.framed_symmetry().mirrors(&stamp, MIRROR_CENTRE, &mut twins)
-            };
-            let places =
-                std::iter::once(*centre).chain(twins[..count].iter().map(|twin| twin.centre));
-            for (index, at) in places.enumerate() {
+            for (index, (_, twin)) in twins.stamps(&stamp).enumerate() {
+                let at = twin.centre;
                 let (low, high) = (at - Vec3::splat(reach), at + Vec3::splat(reach));
                 match boxes.get_mut(index) {
                     Some(held) => *held = (held.0.min(low), held.1.max(high)),

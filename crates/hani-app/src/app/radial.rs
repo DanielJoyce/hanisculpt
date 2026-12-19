@@ -5,8 +5,9 @@
 //!
 //! Asked for by the maintainer on 2026-11-28: "add radial symmetry with a
 //! configurable number". The copies are made in the core
-//! (`hani_core::Symmetry::flips`): every turn of every combination of the
-//! mirror planes that are on, so X and six round Y gives twelve. The axis
+//! (`hani_core::Symmetry::twins`): every turn of every combination of the
+//! mirror planes that are on, each place once, so X and six round Y gives
+//! twelve. The axis
 //! goes through the symmetry's frame, which is the body's own (see
 //! `app/symmetry_frame.rs`). Like the mirror planes it is the active body's
 //! own setting, kept in a file with the body.
@@ -197,8 +198,7 @@ mod tests {
         assert_eq!(app.symmetry_settings().radial_axis(), MirrorAxis::Z);
         assert_eq!(app.symmetry_settings().radial(), 6, "the axis took the copies with it");
         update(&mut app, Message::Radial(RadialMessage::Axis(MirrorAxis::Y)));
-        let mut flips = [hani_core::Flip::IDENTITY; Symmetry::MAX_MIRRORS];
-        assert_eq!(app.symmetry_settings().flips(glam::Vec3::ZERO, &mut flips), 5);
+        assert_eq!(app.symmetry_settings().twins(glam::Vec3::ZERO).len(), 6);
         update(&mut app, Message::Radial(RadialMessage::Copies(1.0)));
         assert!(app.symmetry_settings().is_off());
     }

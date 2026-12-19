@@ -815,11 +815,11 @@ fn radial_and_framed_copies_carry_the_sweep_round() {
     ];
     for (what, sweep) in sweeps() {
         for symmetry in symmetries {
-            let mut flips = [Flip::IDENTITY; Symmetry::MAX_MIRRORS];
-            let count = symmetry.flips(Vec3::ZERO, &mut flips);
+            let places = symmetry.twins(Vec3::ZERO);
+            let flips = places.copies();
             let twins = symmetry.mirrored_cutters(&Cutter::Sweep(sweep.clone()), Vec3::ZERO);
-            assert_eq!(twins.len(), count);
-            for (twin, flip) in twins.iter().zip(&flips[..count]) {
+            assert_eq!(twins.len(), flips.len());
+            for (twin, flip) in twins.iter().zip(flips) {
                 let Cutter::Sweep(twin) = twin else { panic!("a sweep turns to a sweep") };
                 for index in 0..200 {
                     let t = index as f32;
