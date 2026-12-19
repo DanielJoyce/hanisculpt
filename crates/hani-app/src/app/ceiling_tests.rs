@@ -145,7 +145,12 @@ fn a_refusal_of_a_document_opened_after_one_is_said() {
     refused_and_said(&mut app);
 
     update(&mut app, Message::OpenChosen(Some(path.clone())));
-    assert_eq!(app.project_path.as_ref(), Some(&path), "the file under the ceiling: {}", app.status);
+    assert_eq!(
+        app.project_path.as_ref(),
+        Some(&path),
+        "the file under the ceiling: {}",
+        app.status
+    );
     add_a_coated_layer(&mut app);
     app.status = "quiet".to_string();
     wait_out_the_interval(&mut app);
