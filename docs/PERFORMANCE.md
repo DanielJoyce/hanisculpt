@@ -3461,6 +3461,28 @@ cost from the same runs: the fast drag's edit is 2.25 to 2.53 ms masked
 against 1.22 to 1.36 unmasked after, about 1 ms an event more for a
 mask of 325 dense bricks.
 
+The review's second round took the plane rule away from a layer, which
+it had let skip bricks that a weaker stamp after them, its plane tilted,
+then wrote (`brush/compound/layer.rs` says why). What that costs a layer:
+`what_a_layer_costs` (`brush/compound/layer.rs`, ignored; `cargo test
+--release -p hani-core --lib what_a_layer_costs -- --ignored
+--nocapture`), the layer's column, in milliseconds a stamp, before (the
+first round, with the rule) and after (without it), three runs a side,
+interleaved, load 3.6 to 8.2.
+
+| Brush, radius in voxels | Before | After |
+|---|---|---|
+| Flatten, 24 | 1.262, 1.242, 1.261 | 1.323, 1.360, 1.355 |
+| Flatten, 48 | 7.649, 7.257, 7.881 | 11.860, 11.925, 11.854 |
+| Clay, 24 | 1.286, 1.287, 1.288 | 1.354, 1.367, 1.358 |
+| Clay, 48 | 9.365, 9.489, 9.398 | 11.948, 11.781, 12.109 |
+
+About 4.3 ms a stamp more for a layer of Flatten at 48 voxels, and 2.5
+for Clay; at 8 and 12 voxels, and for every brush that does more than
+level (Draw, Smooth, and the two that smooth), the two sides are within
+each other's runs. For issue 62: a layer that levels could have its
+skip back by a plane rule that knows what `most` holds.
+
 ## One table of sections (issue 436, 2026-12-17)
 
 The project file's sections became one table read and written by one
