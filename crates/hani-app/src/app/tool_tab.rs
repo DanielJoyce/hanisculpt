@@ -58,6 +58,7 @@ use hani_core::BrushKind;
 use iced::widget::{column, text};
 
 use super::folds::{Block, Panel};
+use super::takes::{Edge, Greyable};
 use super::{Hani, Tool};
 use crate::message::{Message, PanelSection, Workspace};
 use crate::theme;
@@ -139,6 +140,17 @@ impl Hani {
         blocks
     }
 
+    /// Whether the Tool tab is the brush's, with SIZE, FALLOFF, STROKE and
+    /// PATTERN: Sculpt's, unless a part is held, and Paint's. The arms of
+    /// [`Hani::tool_tab`], asked by [`Hani::takes`] for what the dock draws.
+    pub(super) fn brush_docked(&self) -> bool {
+        match self.desk.now {
+            Workspace::Sculpt => !self.holding_a_part(),
+            Workspace::Paint => true,
+            Workspace::Transform | Workspace::Print => false,
+        }
+    }
+
     /// Whether the brush in hand is one on the field, whose profile, amounts
     /// and tip are its own: Sculpt's tool, and neither the paint brush nor
     /// Move.
@@ -153,12 +165,16 @@ impl Hani {
     }
 
     /// What BRUSH was, in the panels it was split into: SIZE and FALLOFF
-    /// always, EFFECT and TIP for a brush whose make-up is in hand.
+    /// always, EFFECT and TIP for a brush whose make-up is in hand, greyed
+    /// where the tool in hand does not read it ([`Hani::takes`]).
     fn brush_panels(&self) -> Vec<Panel<'_>> {
         let mut panels = vec![self.size_section(), self.falloff_section()];
-        if let Some(actions) = self.made_of_in_hand() {
-            panels.push(self.section(PanelSection::Effect, move || self.amounts_panel(actions)));
-            panels.push(self.section(PanelSection::Tip, || self.tip_controls()));
+        let effect = self.takes().effect.on.dock.drawn();
+        if let (Some(actions), Some(greyed)) = (self.made_of_in_hand(), effect) {
+            panels.push(
+                self.section(PanelSection::Effect, move || self.amounts_panel(actions, greyed)),
+            );
+            panels.push(self.section(PanelSection::Tip, move || self.tip_controls(greyed)));
         }
         panels
     }
@@ -174,22 +190,33 @@ impl Hani {
         .color(theme::TEXT_DIM);
         // The heading's hover line is in `app/help.rs`.
         self.section_with(PanelSection::Size, Some(in_hand.into()), move || {
-            let mut block = column![self.radius_number(false)].spacing(theme::S3);
-            // A painter's brush sizes. See `app/airbrush.rs`.
-            if self.desk.now == Workspace::Paint && self.brush.kind == BrushKind::Paint {
-                block = block.push(self.paint_sizes());
+            // Each drawn as `Hani::takes` says of the dock (issue 443).
+            let takes = self.takes();
+            let radius = takes.radius.number.on.dock;
+            let mut block = column![].push(self.radius_number(false, radius)).spacing(theme::S3);
+            // A painter's brush sizes, greyed with the radius. See
+            // `app/airbrush.rs`.
+            if let Some(greyed) = takes.radius.sizes.dock.drawn() {
+                block = block.push(self.paint_sizes(self.greyed_why(greyed, Greyable::Radius)));
             }
-            if let Some(weight) = self.weight_number(false) {
-                block = block.push(weight);
-            }
+            block = block.push(self.weight_number(false, takes.weight.number.on.dock));
+            let scale = takes.scale_with_model.on.dock;
+            let checkbox = iced::widget::checkbox(self.dynamic_radius)
+                .label("scale with model")
+                .text_size(theme::LABEL_SIZE);
             block
-                .push(crate::ui::tip(
-                    iced::widget::checkbox(self.dynamic_radius)
-                        .label("scale with model")
-                        .on_toggle(Message::DynamicRadiusToggled)
-                        .text_size(theme::LABEL_SIZE),
-                    SCALE_WITH_MODEL_TIP,
-                ))
+                .push(match scale.drawn() {
+                    None => None,
+                    Some(true) => Some(crate::ui::tip_greyed(
+                        checkbox,
+                        SCALE_WITH_MODEL_TIP,
+                        self.why_greyed(Greyable::Radius),
+                    )),
+                    Some(false) => Some(crate::ui::tip(
+                        checkbox.on_toggle(Message::DynamicRadiusToggled),
+                        SCALE_WITH_MODEL_TIP,
+                    )),
+                })
                 .into()
         })
     }
@@ -199,8 +226,9 @@ impl Hani {
     /// `curve.rs` and issue 78), and what shapes it.
     fn falloff_section(&self) -> Panel<'_> {
         self.section(PanelSection::Falloff, move || {
-            let field_brush = self.field_brush();
-            let profile = if field_brush {
+            let falloff = self.takes().falloff;
+            let on = falloff.on.dock;
+            let profile = if falloff.dock_offers == Edge::Profile {
                 self.studio.profile(self.brush.falloff)
             } else {
                 hani_core::brush::compound::Profile::of(self.brush.falloff)
@@ -208,13 +236,12 @@ impl Hani {
             let edge = crate::curve::curve(crate::curve::cross_section(move |distance| {
                 profile.weight(distance)
             }));
-            let mut block = column![edge].spacing(theme::S3);
-            if field_brush {
-                block = block.push(self.profile_row());
-            } else if let Some(falloff) = self.falloff_choice() {
-                block = block.push(falloff);
+            let block = column![edge].spacing(theme::S3);
+            match falloff.dock_offers {
+                Edge::Profile => block.push(on.drawn().map(|greyed| self.profile_row(greyed))),
+                offers => block.push(self.falloff_choice(offers, on)),
             }
-            block.into()
+            .into()
         })
     }
 

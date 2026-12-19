@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use hani_core::{BrushKind, MaskFilter, PatternKind};
+use hani_core::{MaskFilter, PatternKind};
 use iced::widget::{
     button, checkbox, column, container, mouse_area, opaque, pick_list, rich_text, row, scrollable,
     space, span, stack, text, text_editor, text_input,
@@ -24,7 +24,7 @@ use super::{
 };
 use glam::Vec2;
 
-use crate::app::{MaskCard, Tool};
+use crate::app::MaskCard;
 use crate::icon;
 use crate::message::{
     ConfirmChoice, ExportDetail, ExportFormat, MaskGenerator, Message, PanelSection, TopMenu,
@@ -1883,23 +1883,6 @@ impl Hani {
         modal_layer(card)
     }
 
-    /// Whether the Space card offers a strength (or opacity) and a falloff:
-    /// not in Transform, whatever is lit there, as Place, the gizmo and
-    /// Measure read neither (issue 333, and the card under the gizmo of
-    /// issue 350). It was keyed on Place being lit, and Measure taken up
-    /// over a part lights Measure and leaves the part in hand, which put
-    /// both back. In Sculpt with a part in hand they are offered greyed, as
-    /// on the bar (`Hani::weight_greyed`).
-    pub(super) fn card_weighs(&self) -> bool {
-        self.desk.now != crate::message::Workspace::Transform
-    }
-
-    /// Whether the Space card offers the pattern: not with the mask in
-    /// hand, whose block shows the pattern and does not choose it.
-    pub(super) fn card_chooses_pattern(&self) -> bool {
-        self.tool != Tool::Mask
-    }
-
     /// The current tool's own controls, at the cursor.
     ///
     /// This is ZBrush's QuickMenu: the documented point of it there is reaching
@@ -1910,91 +1893,43 @@ impl Hani {
     ///
     /// Radius and strength get a typed field as well as a slider, because that
     /// is the thing a slider genuinely cannot do: name an exact 2.5 mm.
+    ///
+    /// What it draws, and whether live or greyed, is what [`Hani::takes`]
+    /// says of the card: the bar's controls in Sculpt and Paint, greyed as
+    /// the bar greys them, and in Transform and Print none of the brush's
+    /// but a cable's thickness on Place (issues 333, 350 and 443).
     pub(super) fn tool_menu(&self, at: Vec2) -> Element<'_, Message> {
         // As wide as the falloff's five choices are on the bar, and the
         // card's padding either side. It was 210, which left those five 186
         // and made "Smooth" run past its button (seen on a screen, issue 240).
         const WIDTH: f32 = super::FALLOFF_WIDTH + 2.0 * theme::S4;
 
-        // Each pattern is an icon button made by the one component
-        // (`ui::icon_button`), taking its share of the row. They were bare
-        // drawings in a button with iced's own padding, so six in a row of
-        // 186 had 6 pixels each for a drawing of 14.
-        let patterns = || {
-            PatternKind::ALL.into_iter().fold(row![].spacing(theme::S1), |assembled, kind| {
-                assembled.push(
-                    crate::ui::icon_button(icon::IconName::for_pattern(kind), kind.label())
-                        .across()
-                        .lit(kind == self.brush.pattern.kind)
-                        .on_press(Message::PatternChanged(kind)),
-                )
-            })
-        };
-
+        let takes = self.takes();
         // The same controls as the context bar over the viewport, built by
         // the same functions, so the two cannot drift: see `app/context.rs`.
-        let mut body = column![
-            text(self.live_tool_label()).size(theme::LABEL_SIZE).color(theme::TEXT_MUTE),
-            self.radius_number(false),
-        ]
-        .spacing(theme::S3);
+        let mut body =
+            column![text(self.live_tool_label()).size(theme::LABEL_SIZE).color(theme::TEXT_MUTE),]
+                .push(self.radius_number(false, takes.radius.number.on.card))
+                .spacing(theme::S3);
         // The same substitution the panel makes: while painting the thing to
         // offer beside the size is what is laid, which carries its own
         // opacity. A menu that listed a strength under PAINT contradicted
         // the panel beside it.
-        //
-        // In Transform this card has no strength and no falloff, whatever
-        // is lit; in Sculpt, with a part in hand, both are greyed here as on
-        // the bar (issue 333).
-        let weighs = self.card_weighs();
-        if self.brush.kind == BrushKind::Paint && self.tool != Tool::Mask {
-            body = body.push(self.colour_picker());
-        } else if weighs && let Some(weight) = self.weight_number(false) {
-            body = body.push(weight);
+        let weight = takes.weight.number.on.card;
+        if self.painting_now() && weight != super::takes::State::Absent {
+            body = body.push(self.colour_picker(weight));
+        } else {
+            body = body.push(self.weight_number(false, weight));
         }
-        if weighs && let Some(falloff) = self.falloff_choice() {
+        if let Some(falloff) = self.falloff_choice(takes.falloff.offers, takes.falloff.on.card) {
             body = body.push(crate::ui::sub_label("Falloff")).push(falloff);
         }
-
-        if !self.card_chooses_pattern() {
-            // The pattern's own row is NOT built here, and the mask block
-            // carries a readout of it instead. See `mask_block`.
+        // The mask's block in the pattern's place: it carries a readout of
+        // the pattern. See `mask_block`.
+        if takes.mask.on.card != super::takes::State::Absent {
             body = body.push(self.mask_block());
-        } else {
-            body = body
-                .push(text("Pattern").size(theme::LABEL_SIZE).color(theme::TEXT_DIM))
-                .push(patterns());
-
-            // The pattern's own numbers only mean anything once one is chosen.
-            if self.brush.pattern.kind != PatternKind::None {
-                let floor = self.doc.voxel_size() * hani_core::MIN_SCALE_VOXELS;
-                body = body.push(
-                    column![
-                        crate::ui::number(
-                            &self.drafts,
-                            "menu.pattern_feature",
-                            "Feature",
-                            self.brush.pattern.scale_mm.clamp(floor, hani_core::MAX_SCALE_MM),
-                            floor..=hani_core::MAX_SCALE_MM,
-                            Message::PatternScaleChanged
-                        )
-                        .step(0.05)
-                        .shown(format!("{:.2} mm", self.brush.pattern.scale_mm)),
-                        crate::ui::number(
-                            &self.drafts,
-                            "menu.pattern_depth",
-                            "Depth",
-                            self.brush.pattern.depth,
-                            0.0..=1.0,
-                            Message::PatternDepthChanged
-                        )
-                        .step(0.02)
-                        .shown(format!("{:.2}", self.brush.pattern.depth)),
-                    ]
-                    .spacing(theme::S1),
-                );
-            }
         }
+        body = body.push(self.pattern_card());
 
         // At the pointer, turned about it where it would run out of the
         // viewport, by the size it comes out at: `app/at_pointer.rs`, which
@@ -3364,69 +3299,6 @@ impl Hani {
         .style(theme::menu_card);
 
         modal_layer(card)
-    }
-
-    /// The surface pattern, which multiplies into whichever brush is selected.
-    ///
-    /// One control rather than a brush per pattern: Clay plus Scales and
-    /// Inflate plus Hair are both useful, and enumerating the product of two
-    /// lists is exactly the complexity the brief asks to avoid.
-    pub(super) fn pattern_panel(&self) -> Element<'_, Message> {
-        let pattern = self.brush.pattern;
-
-        let kinds =
-            PatternKind::ALL.into_iter().fold(column![].spacing(theme::S1), |assembled, kind| {
-                assembled.push(
-                    crate::ui::icon_button(
-                        icon::IconName::for_pattern(kind),
-                        super::tips::pattern(kind),
-                    )
-                    .drawing(crate::ui::Drawing::Chrome)
-                    .label(kind.label())
-                    .lit(kind == pattern.kind)
-                    .on_press(Message::PatternChanged(kind)),
-                )
-            });
-
-        // The size and depth sliders only mean anything once a pattern is
-        // chosen, so they are hidden rather than shown greyed: an empty row is
-        // less to read than a disabled one.
-        let settings: Element<'_, Message> = if pattern.kind == PatternKind::None {
-            column![].into()
-        } else {
-            column![
-                // The lower bound follows the voxel size: a feature finer
-                // than a few voxels cannot be represented, and offering it
-                // would only produce a model the exporter then refuses.
-                crate::ui::number(
-                    &self.drafts,
-                    "pattern.feature",
-                    "Feature size",
-                    pattern.scale_mm.clamp(
-                        self.doc.voxel_size() * hani_core::MIN_SCALE_VOXELS,
-                        hani_core::MAX_SCALE_MM
-                    ),
-                    (self.doc.voxel_size() * hani_core::MIN_SCALE_VOXELS)..=hani_core::MAX_SCALE_MM,
-                    Message::PatternScaleChanged
-                )
-                .step(0.05)
-                .shown(format!("{:.2} mm", pattern.scale_mm)),
-                crate::ui::number(
-                    &self.drafts,
-                    "pattern.depth",
-                    "Depth",
-                    pattern.depth,
-                    0.0..=1.0,
-                    Message::PatternDepthChanged
-                )
-                .step(0.02)
-                .shown(format!("{:.2}", pattern.depth)),
-            ]
-            .spacing(theme::S1)
-            .into()
-        };
-
-        column![kinds, settings].spacing(theme::S2).into()
     }
 
     /// RESOLUTION: the voxel, halved or doubled. The first half of what

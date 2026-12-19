@@ -162,12 +162,38 @@ Rest the pointer on a button to see what it does.
 - **[** and **]** change the brush size, and dragging with **S** or **U** held
   changes the size or the weight the bar shows: the strength, the mask's
   strength with the mask in hand, or the opacity in Paint. Each works
-  only where the bar shows its number and it is not greyed: under Cut,
-  Part, Measure, Look and the gizmo, and with a sketched mask up, **S**,
-  **[**, **]** and **U** do nothing, and with an insert brush in hand
-  **U** does nothing. A press with the key held then does what the tool
+  only where the bar shows its number and it is not greyed (below): under
+  Cut, Part, Measure, Look and the gizmo, and with a sketched mask up,
+  **S**, **[**, **]** and **U** do nothing; with a stamp pressed once
+  **S**, **[** and **]** do nothing; and **U** does nothing where the
+  strength is greyed. A press with the key held then does what the tool
   does. With a cable in hand on Transform's Place, **S**, **[** and **]**
-  set its thickness, which the Space card shows.
+  set its thickness, which the bar and the Space card show.
+- **What the tool in hand does not use is greyed**, on the bar over the
+  view, on the Space card and in the Tool tab alike, says why when the
+  pointer rests on it, and keeps its value for the next tool that uses
+  it. Where *Stamp* or *TIP* is on and greyed, what is under it is
+  greyed with it. What is greyed:
+  - Move: the pattern, *Lazy*, *Size from pressure* and *Stamp*.
+  - The mask: *Lazy*, *Size from pressure* and *Stamp*.
+  - Fill: the size, the falloff, the pattern, *Size from pressure* and
+    the mirror planes.
+  - The airbrush: the falloff, the pattern, *Size from pressure* and the
+    mirror planes.
+  - A decal: the falloff, the pattern, *Size from pressure* and the
+    mirror planes, and the opacity unless it lays the paint in hand.
+  - A stamp pressed once: it is its picture's own size, so the size,
+    strength, falloff, pattern, *Lazy* and *Size from pressure*. Pressed
+    along the stroke, the strength, falloff, pattern and *Size from
+    pressure*.
+  - A stroke laid along a sketched line: *Lazy* and *Size from pressure*.
+  - Cut: all of the brush's controls but the mirror planes. Measure: all
+    of them.
+  - *Feature size* and *Depth*, while the pattern is None.
+
+  Flatten and Clay level to a plane and take no tilt from the pen.
+
+  In Transform and Print the brush's controls are not shown at all.
 - **X**, **Y** and **Z** mirror strokes across a plane. Symmetry is each
   body's own: the mirrors and the radial copies shown are the chosen
   body's, choosing another shows its own, and a new body starts with none.
@@ -199,8 +225,8 @@ Rest the pointer on a button to see what it does.
   - Held when the line is used: **Ctrl** or **Alt** unmasks; **Shift**
     softens the mask's edges inside the region, one pass of the mask's
     *Blur*. The pen's eraser and its Smooth button do the same.
-  - The brush's radius, strength and falloff are greyed while a shape is
-    chosen. With a mirror on, the mirror's side is masked too.
+  - The brush's radius, strength, falloff and pattern are greyed while a
+    shape is chosen, and the pen's pressure and tilt go by. With a mirror on, the mirror's side is masked too.
   - Each use is one step to undo, and the mask stays in hand.
 - **A stroke along a line.** With a brush in hand, in Sculpt or Paint,
   **Stroke** on the bar over the view offers **Drawn**, **Line**,
@@ -267,7 +293,7 @@ Rest the pointer on a button to see what it does.
   **U** held does nothing. In Transform nothing reads a strength: the two
   are not shown, whatever is in hand, and **U** does nothing there.
   Nor does **S**, as the bar there shows no size, but for a cable on
-  Place: **S**, **[** and **]** set its thickness, as the Space card does.
+  Place: **S**, **[** and **]** set its thickness, shown on the bar and the Space card.
 
 ## Cutting away and parting
 

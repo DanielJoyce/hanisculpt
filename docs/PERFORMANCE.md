@@ -3404,6 +3404,25 @@ a ball of 20, at five places across the face between two bricks: 2.0
 before and 2.0 after (a probe, not kept): those stamps sit far from every
 other face, so neither reach took in a third brick.
 
+### The bar, the card and the dock asking what is read (2026-12-18, issue 443)
+
+The context bar, the Space card and the dock's Tool tab now ask
+`Hani::takes` (`app/takes.rs`) for every control, on each redraw.
+Measured by a probe, not kept, that builds each view's elements 4,000
+times on the test fixture with every section open (`context_bar_items`,
+`tool_menu`, `dock_blocks` on the Tool tab) and takes the median, the dev
+profile, on the 12-thread i7-10850H laptop; load 7.10 at the start of the
+run on `main` and 5.68 at its end and at the start of the run on the
+branch, 5.98 at the end:
+
+| Tool in hand | Bar before, after | Card before, after | Dock before, after |
+|---|---|---|---|
+| Draw | 9.99, 9.48 µs | 9.19, 13.65 µs | 52.86, 63.90 µs |
+| Move | 8.63, 8.76 µs | 8.15, 13.22 µs | 36.92, 47.06 µs |
+
+About 15 µs more for a redraw of all three (arithmetic on the medians
+above), under a tenth of a millisecond.
+
 ### Each place once, and one verdict on a brick (2026-12-18, issues 438 and 287)
 
 Not a change made for speed, but one that halves the work under one

@@ -392,6 +392,7 @@ impl Hani {
                 true,
                 Message::Sketch(SketchMessage::RevolveEdit(!settings.revolve_edit)),
                 "Keep the finished line up to move its points before it is spun",
+                None,
             ),
         ]
     }
