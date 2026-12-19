@@ -1611,11 +1611,11 @@ fn where_each_parameter_is_kept() {
 
 /// [`Greyable::ALL`] holds each control at most once, in the order of this
 /// match, which a new control does not compile without. That it leaves none
-/// out is not held here: a control greyed for a reason `ALL` leaves out says
-/// what [`reasons`] does not hold, and
+/// out is not held here. [`reasons`] is built from `ALL`, so
 /// `each_surface_draws_the_choices_the_description_says` or
-/// `each_surface_draws_the_numbers_the_description_says` fails ("which is
-/// no reason of the table").
+/// `each_surface_draws_the_numbers_the_description_says` fails for a control
+/// greyed for a reason `ALL` leaves out: [`reason`] finds none for it
+/// ("every control"), or it says "which is no reason of the table".
 #[test]
 fn greyable_all_holds_each_control_in_its_place() {
     for control in Greyable::ALL {
