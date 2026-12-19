@@ -307,6 +307,26 @@ pub fn set_aside(from: &Path, to: &Path) -> std::io::Result<SetAside> {
     )
 }
 
+/// Move the file at `from` to `to`, in place of the file there, which the
+/// caller's code wrote: the one move that replaces, for a file kept under
+/// one name until the next replaces it (the crash net discarded last,
+/// `app/net.rs`). A link or a folder at `to` was not written there by this
+/// code: refused with `AlreadyExists`, and nothing moves. [`set_aside`]
+/// replaces nothing, and [`Replacement`] follows a link and writes bytes.
+/// A link put at `to` between the look and the rename would be replaced,
+/// the link and not the file it names.
+pub fn put_over_own(from: &Path, to: &Path) -> std::io::Result<()> {
+    if let Ok(data) = std::fs::symlink_metadata(to)
+        && !data.is_file()
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("{} is not a file", super::shown_path(to)),
+        ));
+    }
+    std::fs::rename(from, to)
+}
+
 /// Whether a file in `folder` can be replaced, as far as the folder is
 /// concerned: a part is made there as [`Replacement::begin`] makes one, and
 /// taken away again. A folder that takes a part and will not give it back

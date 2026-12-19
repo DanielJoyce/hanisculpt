@@ -392,6 +392,41 @@ fn a_file_set_aside_is_never_put_over_another() {
     assert!(std::fs::symlink_metadata(&net).is_err(), "{:?}", names_in(&folder));
 }
 
+/// The move that replaces puts a file in place of a file, and refuses a
+/// folder or a link at its new name, leaving both where they were.
+#[test]
+fn a_file_put_over_its_own_replaces_a_file_and_nothing_else() {
+    let folder = folder("put-over");
+    let net = folder.join("autosave.hani");
+    let kept = folder.join("kept.hani");
+    std::fs::write(&net, "the net").unwrap();
+    std::fs::write(&kept, "kept before").unwrap();
+    put_over_own(&net, &kept).unwrap();
+    assert_eq!(std::fs::read(&kept).unwrap(), b"the net");
+    assert!(std::fs::symlink_metadata(&net).is_err(), "{:?}", names_in(&folder));
+
+    std::fs::write(&net, "the next net").unwrap();
+    let theirs = folder.join("theirs");
+    std::fs::create_dir(&theirs).unwrap();
+    let why = put_over_own(&net, &theirs).unwrap_err();
+    assert_eq!(why.kind(), std::io::ErrorKind::AlreadyExists);
+    assert!(theirs.is_dir());
+    assert_eq!(std::fs::read(&net).unwrap(), b"the next net");
+
+    #[cfg(unix)]
+    {
+        let target = folder.join("target");
+        std::fs::write(&target, "theirs").unwrap();
+        let link = folder.join("link.hani");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let why = put_over_own(&net, &link).unwrap_err();
+        assert_eq!(why.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read(&target).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(&net).unwrap(), b"the next net");
+    }
+}
+
 /// A file linked under its new name whose old name cannot be taken away
 /// (a folder whose sticky bit keeps another's names, a name marked not to
 /// be removed) is kept, and said to be kept at both: not said to have

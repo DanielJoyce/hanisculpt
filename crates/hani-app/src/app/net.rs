@@ -215,21 +215,11 @@ impl Net {
 }
 
 /// Keep the net at `path`, discarded, under [`DISCARDED`] beside it, in
-/// place of the one discarded before it, which this code put there. The
-/// one move that replaces a file: [`crate::files::set_aside`] replaces
-/// nothing, and the one writer follows a link. A link or a folder there
-/// was not put there by this code, and the net is not moved.
+/// place of the one discarded before it, which this code put there
+/// ([`crate::files::put_over_own`]: a link or a folder there is refused,
+/// and the net is not moved).
 pub(super) fn keep_discarded(path: &Path) -> std::io::Result<()> {
-    let kept = path.with_file_name(DISCARDED);
-    if let Ok(data) = std::fs::symlink_metadata(&kept)
-        && !data.is_file()
-    {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            format!("{} is not a file", crate::files::shown_path(&kept)),
-        ));
-    }
-    std::fs::rename(path, kept)
+    crate::files::put_over_own(path, &path.with_file_name(DISCARDED))
 }
 
 /// Take away a net this session wrote, if it is there.
