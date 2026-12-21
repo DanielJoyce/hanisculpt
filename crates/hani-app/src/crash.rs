@@ -155,10 +155,7 @@ pub fn report_path(places: &crate::paths::Places) -> Option<std::path::PathBuf> 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn scratch(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("hani-crash-test-{name}-{}", std::process::id()))
-    }
+    use hani_core::testing::Scratch;
 
     /// **A crash is announced once, not for ever.**
     ///
@@ -168,7 +165,8 @@ mod tests {
     /// notice that is always there is one nobody reads.
     #[test]
     fn a_pending_report_is_taken_rather_than_read() {
-        let path = scratch("taken");
+        let folder = Scratch::new("crash-taken");
+        let path = folder.join(CRASH_FILE);
         put(&path, "a crash from a previous run").expect("the temp dir is writable");
 
         assert_eq!(take_from(&path).as_deref(), Some("a crash from a previous run"));
@@ -205,7 +203,8 @@ mod tests {
     /// the message that matters.
     #[test]
     fn an_empty_report_file_is_not_announced() {
-        let path = scratch("empty");
+        let folder = Scratch::new("crash-empty");
+        let path = folder.join(CRASH_FILE);
         put(&path, "   \n\t\n ").expect("the temp dir is writable");
         assert_eq!(take_from(&path), None);
     }

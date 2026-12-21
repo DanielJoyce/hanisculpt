@@ -517,9 +517,7 @@ mod tests {
 
     #[test]
     fn references_are_saved_with_the_sculpt_and_come_back_on_open() {
-        let directory =
-            std::env::temp_dir().join(format!("hani-references-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
+        let directory = hani_core::testing::Scratch::new("references");
         let path = directory.join("with-references.hani");
 
         let mut app = app();
@@ -544,7 +542,6 @@ mod tests {
         }
         assert!(reopened.references.is_empty(), "a new sculpt kept the references");
         assert!(reopened.shared.reference_quads().is_empty());
-        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

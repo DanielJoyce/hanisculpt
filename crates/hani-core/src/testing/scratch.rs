@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! A folder of one test's own, removed when the test is done (issue 528).
+//!
+//! The one maker of a test's folder in every crate of the workspace: the
+//! engine's tests through [`crate::testing`], the application's through
+//! `app/test_support.rs`, which hands this on, and the engine's integration
+//! tests by including this file (`tests/export_files.rs`), since under
+//! `cargo test -p hani-core` they link the crate without its
+//! `test-support` feature. It needs nothing but the standard library for
+//! that reason.
+//!
+//! Before it, the tests made 13 folders that nothing removed, by hand, in
+//! the temporary directory, named for the process: 2,234 of them filled the
+//! temporary volume's quota on 2026-12-17. A scan in the application's
+//! tests (`app/scratch_tests.rs`) refuses `temp_dir` anywhere else.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// A folder made for one test, empty, and removed with all that is in it
+/// when the value is dropped: when the test passes, and when it fails,
+/// since a failed assertion unwinds through it.
+///
+/// Its name is `hani-<name>-<process>-<count>`, made with `create_dir` and
+/// not `create_dir_all`, so a test never shares a folder with another
+/// running beside it, never takes over one an earlier process left, and
+/// what is removed is only ever a folder this value made.
+#[derive(Debug)]
+pub struct Scratch(PathBuf);
+
+impl Scratch {
+    /// A folder in the temporary directory.
+    pub fn new(name: &str) -> Self {
+        Self::under(&std::env::temp_dir(), name)
+    }
+
+    /// A folder in `parent`, which is there: for an instrument that is told
+    /// to measure on another disk.
+    pub fn under(parent: &Path, name: &str) -> Self {
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let count = MADE.fetch_add(1, Ordering::Relaxed);
+            let folder = parent.join(format!("hani-{name}-{}-{count}", std::process::id()));
+            match std::fs::create_dir(&folder) {
+                Ok(()) => return Self(folder),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("could not make {}: {error}", folder.display()),
+            }
+        }
+    }
+
+    /// Takes the folder away now, as a drop does: what in it a test made
+    /// unreadable or unwritable is opened up first, so that a folder marked
+    /// read-only is not left behind. For a folder that is never dropped
+    /// (one kept in a `static` for a whole process).
+    pub fn remove(&self) {
+        open_up(&self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Scratch {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        self.remove();
+    }
+}
+
+/// `path` and all under it made readable and writable by this user, so that
+/// it can be removed. A link is not followed: what it points at is not the
+/// test's.
+fn open_up(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(data) = std::fs::symlink_metadata(path) else { return };
+        if data.is_symlink() {
+            return;
+        }
+        let mode = if data.is_dir() { 0o700 } else { 0o600 };
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+        if data.is_dir() {
+            for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+                open_up(&entry.path());
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}

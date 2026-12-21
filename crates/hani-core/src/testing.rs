@@ -24,6 +24,9 @@ use crate::mask::stroke::MaskStroke;
 use crate::mesh::{BrickMesh, MeshScratch};
 use crate::volume::Volume;
 
+mod scratch;
+pub use scratch::Scratch;
+
 /// A seeded xorshift.
 ///
 /// Hand rolled rather than pulled in: `rand` is not a dependency of this
@@ -549,5 +552,49 @@ mod tests {
     #[should_panic(expected = "is wider than an f32 holds")]
     fn a_range_too_wide_to_measure_is_refused_as_too_wide() {
         let _ = float_in(-f32::MAX..f32::MAX);
+    }
+
+    /// A test's [`Scratch`] is gone when the test is done, passed or failed:
+    /// with a file in it, with a folder in it a test made read-only, and
+    /// when the test panics (a failed assertion is a panic).
+    #[test]
+    fn a_scratch_folder_is_gone_when_its_test_is_done() {
+        let kept = Scratch::new("scratch-passed");
+        let passed = kept.to_path_buf();
+        std::fs::write(kept.join("a file"), b"bytes").unwrap();
+        std::fs::create_dir(kept.join("shut")).unwrap();
+        std::fs::write(kept.join("shut").join("inside"), b"bytes").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let shut = std::fs::Permissions::from_mode(0o500);
+            std::fs::set_permissions(kept.join("shut"), shut).unwrap();
+        }
+        assert!(passed.is_dir(), "no folder was made");
+        drop(kept);
+        assert!(!passed.exists(), "a folder of a test that passed is left");
+
+        let mut failed = None;
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let kept = Scratch::new("scratch-failed");
+            std::fs::write(kept.join("a file"), b"bytes").unwrap();
+            failed = Some(kept.to_path_buf());
+            assert_eq!(1, 2, "the test fails here");
+        }));
+        assert!(unwound.is_err(), "the test did not fail");
+        let failed = failed.expect("the folder was made");
+        assert!(!failed.exists(), "a folder of a test that failed is left");
+    }
+
+    /// Two tests that ask for a folder of one name, side by side, are given
+    /// two folders, and the one dropped first leaves the other's alone.
+    #[test]
+    fn two_scratch_folders_of_one_name_are_two_folders() {
+        let (first, second) = (Scratch::new("scratch-twice"), Scratch::new("scratch-twice"));
+        assert_ne!(first.to_path_buf(), second.to_path_buf());
+        std::fs::write(first.join("mine"), b"first").unwrap();
+        assert!(!second.join("mine").exists(), "the second sees the first's file");
+        drop(second);
+        assert_eq!(std::fs::read(first.join("mine")).unwrap(), b"first", "the second took it");
     }
 }

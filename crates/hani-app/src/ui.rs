@@ -1316,7 +1316,7 @@ pub(crate) mod tests {
 
     /// `source` without its comments, line and block, the block ones nested as
     /// Rust's are; strings and characters are copied through whole.
-    fn without_comments(source: &str) -> String {
+    pub(crate) fn without_comments(source: &str) -> String {
         let bytes = source.as_bytes();
         let mut out = String::with_capacity(source.len());
         let mut at = 0;
