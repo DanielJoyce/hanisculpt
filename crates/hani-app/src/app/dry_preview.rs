@@ -223,10 +223,11 @@ mod tests {
     /// its place. Over every other tool of every workspace, with the paint
     /// brush under it or not, it is not (issue 585).
     ///
-    /// On `main` it failed at Paint with the mask up, the maintainer's own
-    /// case, and at measuring, Cut, Part, Look and the gizmo with the
-    /// paint brush under them: each drew the catch, which asked only the
-    /// brush's kind.
+    /// On `main` it failed at Paint with the mask up (Shift held or not),
+    /// the maintainer's own case, at Paint with Measure, and at Transform
+    /// and Print with the paint brush's button pressed, where Transform and
+    /// Look are lit: each drew the catch, which asked only the brush's
+    /// kind.
     #[test]
     fn the_catch_is_shown_only_where_a_press_would_paint() {
         use super::super::test_support::app;
@@ -242,7 +243,8 @@ mod tests {
                     update(&mut app, Message::RailChosen(rail));
                     app.hover = Some(Vec3::ZERO);
                     for shift in [false, true] {
-                        let modifiers = PointerEvent::Modifiers { shift, control: false, alt: false };
+                        let modifiers =
+                            PointerEvent::Modifiers { shift, control: false, alt: false };
                         update(&mut app, Message::Pointer(modifiers));
                         let paints = app.rail_lit() == Rail::Paint
                             && matches!(touch, PaintTouch::Drybrush | PaintTouch::Sponge)

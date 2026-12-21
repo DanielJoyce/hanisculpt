@@ -460,7 +460,10 @@ fn with_the_mask_up_the_ring_under_shift_is_the_brush_it_blurs_with() {
 /// What `act` did to the tools: those of the ones in hand before it whose
 /// numbers it changed, each with its numbers before and after; and the
 /// tools in hand for the first time after it, each with its numbers.
-fn owns_changed_by(app: &mut Hani, act: impl FnOnce(&mut Hani)) -> (Vec<String>, Vec<(Owner, Own)>) {
+fn owns_changed_by(
+    app: &mut Hani,
+    act: impl FnOnce(&mut Hani),
+) -> (Vec<String>, Vec<(Owner, Own)>) {
     let before = app.every_own();
     act(app);
     let changed = before
@@ -520,7 +523,8 @@ fn a_change_of_workspace_is_one_change_of_tool() {
 /// Sculpt starts with Sculpt's numbers in hand, not with Paint's; and
 /// each bench's paint brush then finds its own.
 ///
-/// On `main` it failed on the first assertion: 1.25 mm and Sharp, Paint's.
+/// On `main` it failed at "not the numbers in hand": 1.25 mm and Sharp,
+/// Paint's.
 #[test]
 fn the_paint_brush_first_taken_up_in_sculpt_starts_with_sculpts_numbers() {
     let mut app = app();
@@ -550,7 +554,7 @@ fn the_paint_brush_first_taken_up_in_sculpt_starts_with_sculpts_numbers() {
 /// change of tool goes through; Draw keeps its own, and Clay its own.
 ///
 /// On `main` it failed on the first assertion: the brush made kept
-/// Draw's falloff, Wide, and wrote it over Clay's.
+/// Draw's size and falloff, 3 mm and Wide, and wrote them over Clay's.
 #[test]
 fn a_brush_given_another_familys_actions_takes_that_familys_numbers() {
     let mut app = app();
@@ -577,8 +581,8 @@ fn a_brush_given_another_familys_actions_takes_that_familys_numbers() {
 /// family, so every row changes family under one of the two.
 ///
 /// On `main` it failed at every row with a sculpt brush of the other
-/// family in hand or under the tool: the new family's falloff became the
-/// old's.
+/// family in hand or under the tool: the new family's size, falloff and
+/// strength became the old's.
 #[test]
 fn a_change_of_actions_changes_no_tools_numbers() {
     let mut wrong = Vec::new();
@@ -586,10 +590,11 @@ fn a_change_of_actions_changes_no_tools_numbers() {
         for family in [BrushKind::Clay, BrushKind::Draw] {
             let actions = Actions::of(family).expect("made of actions");
             let mut app = app();
-            for (kind_, mm, curve) in
-                [(BrushKind::Clay, 1.0, FalloffCurve::Linear), (BrushKind::Draw, 3.0, FalloffCurve::Wide)]
-            {
-                kind(&mut app, kind_);
+            for (brush, mm, curve) in [
+                (BrushKind::Clay, 1.0, FalloffCurve::Linear),
+                (BrushKind::Draw, 3.0, FalloffCurve::Wide),
+            ] {
+                kind(&mut app, brush);
                 radius(&mut app, mm);
                 falloff(&mut app, curve);
             }
