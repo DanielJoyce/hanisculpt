@@ -254,6 +254,124 @@ fn settle(app: &mut Hani) {
     panic!("the smoothing did not come in");
 }
 
+/// Measuring armed and its first point taken: what that press said is
+/// shown over measuring's prompt. The line every test of issue 488 starts
+/// from.
+fn with_measuring_said() -> Hani {
+    let mut app = app();
+    update(&mut app, Message::Measure(MeasureMessage::Armed(true)));
+    click(&mut app, Vector::new(330.0, 260.0));
+    assert_eq!(shown(&app), MEASURING_SAID);
+    assert!(app.prompt().is_some_and(|prompt| prompt != MEASURING_SAID), "no prompt to cover");
+    app
+}
+
+const MEASURING_SAID: &str = "measure: and the second point";
+
+/// Issue 488: a background job that ends while the person is measuring,
+/// and says nothing, leaves what their last press said where it is,
+/// through the wake after it. Each reply of the ticket that has an outcome
+/// which says nothing, and the two more that come back from a task in the
+/// same way (a stamp's picture, a picture of the window); the rest always
+/// say something.
+///
+/// This pins what is so and was so before the ticket: it passes with
+/// every reply made by-itself, since what is not an action is never
+/// judged, and as an action, since one that writes nothing and keeps the
+/// hand changes nothing. The ticket's premise, that a silent job took the
+/// line down, was not so.
+#[test]
+fn a_job_that_says_nothing_leaves_what_an_action_said() {
+    use crate::message::{
+        DecalMessage, ImportPayload, MapsMessage, ModelsMessage, ReferenceMessage, ShelfMessage,
+        SnipMessage,
+    };
+    let jobs = [
+        Message::ImportLoaded(ImportPayload(std::sync::Arc::new(std::sync::Mutex::new(None)))),
+        Message::Shelf(ShelfMessage::Listed(Ok(Vec::new()))),
+        Message::Maps(MapsMessage::Taken(None)),
+        Message::Decal(DecalMessage::TakenIn(None)),
+        Message::Models(ModelsMessage::FileTaken(None)),
+        Message::Reference(ReferenceMessage::Loaded(hani_core::reference::Plane::Front, None)),
+        Message::Studio(StudioMessage::BrushImported(None)),
+        Message::Studio(StudioMessage::StampImageLoaded(None)),
+        // Not waiting for one: a picture that comes late is dropped.
+        Message::Snip(SnipMessage::Captured(iced::window::Screenshot::new(
+            vec![0; 4],
+            iced::Size::new(1, 1),
+            1.0,
+        ))),
+    ];
+    for job in jobs {
+        let name = format!("{job:?}");
+        let mut app = with_measuring_said();
+        update(&mut app, job);
+        update(&mut app, Message::Wake);
+        assert_eq!(app.status, MEASURING_SAID, "{name} wrote");
+        assert_eq!(shown(&app), MEASURING_SAID, "{name} took the line down");
+    }
+}
+
+/// A job's own line, on success and on failure, is seen over the prompt:
+/// what a printer answered, or why it could not be reached. A reply to
+/// something a person asked is an action, and what it writes wins as its
+/// asking's would; one made by-itself writes under the prompt. Two jobs
+/// that end in one frame: what the last to say something said is shown,
+/// and one that says nothing after it leaves it.
+#[test]
+fn what_a_job_says_of_its_own_is_seen_over_a_prompt() {
+    use crate::message::DecalMessage;
+    let answered = Message::PrinterAnswered(Ok("idle, nozzle 24 C".to_string()));
+    let unreached = Message::PrinterAnswered(Err("connection refused".to_string()));
+    for (job, says) in [
+        (answered, "idle, nozzle 24 C"),
+        (unreached, "could not reach the printer: connection refused"),
+    ] {
+        let mut app = with_measuring_said();
+        update(&mut app, job);
+        assert_eq!(app.status, says);
+        assert_eq!(shown(&app), says, "under the prompt");
+        update(&mut app, Message::Wake);
+        assert_eq!(shown(&app), says, "taken down by a wake");
+    }
+
+    let mut app = with_measuring_said();
+    drop(app.update(Message::PrinterAnswered(Ok("idle".to_string()))));
+    drop(app.update(Message::Decal(DecalMessage::TakenIn(Some(Err("not a PNG".to_string()))))));
+    drop(app.update(Message::Decal(DecalMessage::TakenIn(None))));
+    drop(app.update(Message::Frame));
+    assert_eq!(shown(&app), "could not read the picture: not a PNG");
+}
+
+/// A file dialog's answer is an action, the end of the person's own: what
+/// it says is seen over the prompt in place of what was said before, and
+/// a dialog shut with nothing picked says nothing and leaves it.
+#[test]
+fn a_file_dialogs_answer_says_its_line_as_an_action() {
+    let mut app = with_measuring_said();
+    update(&mut app, Message::OpenChosen(None));
+    assert_eq!(shown(&app), MEASURING_SAID, "a dialog shut took the line down");
+
+    let missing = std::env::temp_dir().join("issue-488-there-is-no-such-sculpt.hani");
+    update(&mut app, Message::OpenChosen(Some(missing)));
+    assert!(app.status.starts_with("could not open "), "{}", app.status);
+    assert_eq!(shown(&app), app.status, "under the prompt");
+}
+
+/// The rebuild banner's button pressed while measuring: what it says is
+/// seen over the prompt, through the wake after it. The press is
+/// somebody's action (issue 488); before, it was classed with the frame
+/// and its line was written under measuring's prompt.
+#[test]
+fn the_rebuild_button_says_its_line_over_a_prompt() {
+    let mut app = with_measuring_said();
+    update(&mut app, Message::ViewRebuilt);
+    assert_eq!(app.status, "rebuilt the view; the pool is packed again");
+    assert_eq!(shown(&app), app.status, "under the prompt");
+    update(&mut app, Message::Wake);
+    assert_eq!(shown(&app), app.status, "taken down by a wake");
+}
+
 /// The same words said by two releases in a row, or by two presses, are
 /// seen both times: the press between them brought the prompt back.
 #[test]
