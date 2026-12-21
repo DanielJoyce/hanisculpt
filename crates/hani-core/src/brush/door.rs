@@ -12,11 +12,15 @@
 //! scratch already, and a layer inside its stamp for the same reason. Move
 //! and the press hold no scratch: they are given the field only as a
 //! [`Writable`], which nothing but [`BrushScratch::settle`] makes, so a call
-//! that has not ended the frame does not compile. Until issue 430 the layer,
-//! Move and the press wrote over a frame Smooth had not finished, and the
-//! frame's end then dropped its stamps without a word: up to 2.5 voxels of
-//! 12,000 across a ball's top, against the same stroke with the frame ended
-//! by hand (`reach/door_tests.rs`).
+//! that has not settled a scratch does not compile; which scratch is the
+//! caller's to get right, and the application's callers all pass the one it
+//! strokes with. Until issue 430 the layer, Move and the press wrote over a
+//! frame Smooth had not finished, and the frame's end then dropped its
+//! stamps without a word: up to 2.5 voxels of 12,000 across a ball's top,
+//! against the same stroke with the frame ended by hand
+//! (`reach/door_tests.rs`). An insert's join (`solid::Join`) takes a bare
+//! field, for its callers that hold no stroke; the application's insert
+//! settles the scratch it strokes with and joins through what it is given.
 //!
 //! Every other writer of the field (an undo, a merge, a cut, an import, the
 //! transform) is the application's, between gestures, and the application
@@ -24,8 +28,10 @@
 //! written since anyway is a fault, which a debug build stops at.
 //!
 //! **The gain.** Strength times pressure, held to `0..=1`: [`gain`], asked by
-//! every writer that weighs a stamp by its strength. Four rules stood before
-//! it (none, none, at most 1, and 0 to 1), and a fifth for Move.
+//! every writer that weighs a stamp by its strength, and by Smooth all over
+//! at a pressure of 1. Four rules stood before it (none, none, at most 1,
+//! and 0 to 1), a fifth for Move and a sixth, the same as the fourth, for
+//! Smooth all over.
 
 use std::ops::{Deref, DerefMut};
 
