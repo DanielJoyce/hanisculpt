@@ -10,6 +10,7 @@
 //! opacity, or its name typed, is one entry however many messages it is,
 //! by [`hani_core::History::revision`].
 
+use hani_core::paint::growth::PaintChange;
 use hani_core::paint::layers::{Blend, LayerId, LayerMeta};
 use hani_core::{Change, Entry, NodeId};
 use iced::widget::{button, checkbox, column, pick_list, row, text, text_input};
@@ -97,6 +98,15 @@ impl Hani {
         let len = metas.len();
         let meta_of = |index: usize| metas.get(index).cloned();
         let was = self.layer_in_hand();
+        // What the change would add to the document, asked before it is
+        // made (issue 557, `app/ceiling.rs`). A layer settled or put
+        // together by a blend can compose more than it did; a merge, a
+        // delete and a flatten bring the charge down or keep it.
+        if let Some((what, change)) = layer_growth(&message, meta_of)
+            && self.no_room_to_paint(what, &change)
+        {
+            return;
+        }
         let mut gesture = None;
         let status: Option<String> = {
             let volume = self.doc.active_volume_mut();
@@ -457,6 +467,18 @@ impl Hani {
         } else {
             Before::Added(metas, active_id)
         };
+        // See `app/ceiling.rs`.
+        let change = if empty && !meta.locked {
+            let metal = keep_metal != Metal::No;
+            PaintChange::Meta(active, LayerMeta { blend, metal, ..meta.clone() })
+        } else {
+            let metal = metal != Metal::No;
+            let new = LayerMeta { blend, metal, ..LayerMeta::plain(0, name) };
+            PaintChange::Added { metas: vec![new], laid: Vec::new() }
+        };
+        if self.no_room_to_paint("a new layer", &change) {
+            return;
+        }
         let volume = self.doc.active_volume_mut();
         let said = if empty && !meta.locked {
             volume.set_layer_meta(
@@ -746,6 +768,39 @@ impl MetalBoxes {
             metal_live: takes,
             chrome_live: takes && meta.metal,
         }
+    }
+}
+
+/// What a message of the layers would do to the paint's charge, as
+/// [`hani_core::paint::growth::PaintChange`], with the words for its
+/// refusal: a layer added or copied, and a setting that can make the stack
+/// compose more (a blend, metal, shown, opacity). `None` for a message
+/// that cannot add to the document.
+fn layer_growth(
+    message: &LayersMessage,
+    meta_of: impl Fn(usize) -> Option<LayerMeta>,
+) -> Option<(&'static str, PaintChange)> {
+    let setting = |index: usize, change: &dyn Fn(LayerMeta) -> LayerMeta| {
+        meta_of(index).map(|meta| ("the layer's setting", PaintChange::Meta(index, change(meta))))
+    };
+    match *message {
+        LayersMessage::Added => Some((
+            "a new layer",
+            PaintChange::Added { metas: vec![LayerMeta::plain(0, "")], laid: Vec::new() },
+        )),
+        LayersMessage::Duplicated(index) => {
+            Some(("a copy of the layer", PaintChange::Duplicated(index)))
+        }
+        LayersMessage::Shown(index) => {
+            setting(index, &|meta| LayerMeta { visible: !meta.visible, ..meta })
+        }
+        LayersMessage::Blended(index, blend) => setting(index, &|meta| LayerMeta { blend, ..meta }),
+        LayersMessage::Opacity(index, opacity) => {
+            let opacity = opacity.clamp(0.0, 1.0);
+            setting(index, &|meta| LayerMeta { opacity, ..meta })
+        }
+        LayersMessage::Metal(index, on) => setting(index, &|meta| LayerMeta { metal: on, ..meta }),
+        _ => None,
     }
 }
 

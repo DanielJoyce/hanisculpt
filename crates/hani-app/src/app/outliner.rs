@@ -124,7 +124,7 @@ impl Hani {
             pool.vertex_capacity.saturating_sub(pool.vertices_watermark)
         };
         let (bytes, vertices) = hani_core::primitive::cost(kind, self.doc.voxel_size(), half);
-        if let Some((why, workable)) = self.doc.growth_guard(headroom).no_room_for(bytes, vertices)
+        if let Some((why, workable)) = self.doc.growth_guard(headroom, self.ceiling).no_room_for(bytes, vertices)
         {
             self.status = format!(
                 "could not add a {} {:.1} mm across: {why} ({:.1} mm)",
@@ -296,7 +296,7 @@ impl Hani {
             let share = bytes / self.doc_stats.resident_bytes.max(1) as f64;
             (headroom, pool.vertices_reserved as f64 * share)
         };
-        self.doc.growth_guard(headroom).no_room_for_a_copy(bytes, vertices)
+        self.doc.growth_guard(headroom, self.ceiling).no_room_for_a_copy(bytes, vertices)
     }
 
     /// Merge the active body down into the body directly below it, asking first
@@ -448,7 +448,7 @@ impl Hani {
             return;
         }
 
-        if let Some(why) = self.doc.split_guard(source) {
+        if let Some(why) = self.doc.split_guard(source, self.ceiling) {
             self.status = format!("could not split {name}: {why}");
             return;
         }

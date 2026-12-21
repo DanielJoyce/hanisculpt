@@ -4,7 +4,10 @@
 //! Save, Open and Recover (issue 529). Each test sets a ceiling of its own
 //! with `test_support::with_ceiling`, between what a painted ball with one
 //! paint layer is charged and what it is charged with two, so that a layer
-//! added takes it over and a layer removed brings it back.
+//! added takes it over and a layer removed brings it back. A layer is
+//! refused under the ceiling (issue 557), so it is added past it with the
+//! ceiling raised and set back (`add_a_coated_layer_past`); what the roads
+//! of paint themselves refuse is `ceiling_preference_tests.rs`.
 
 use super::test_support::*;
 use super::*;
@@ -32,6 +35,16 @@ fn add_a_coated_layer(app: &mut Hani) {
     update(app, Message::Layers(LayersMessage::Added));
     update(app, Message::Painting(PaintingMessage::Colour([0, 0, 200])));
     update(app, Message::Painting(PaintingMessage::Coated));
+}
+
+/// Take `app` past `ceiling` again by a coated layer. The layer is refused
+/// under the ceiling (issue 557), so it is added with the ceiling at its
+/// most and the ceiling set back after: a document past a ceiling set under
+/// it, as a person gets by lowering the Preference.
+fn add_a_coated_layer_past(app: &mut Hani, ceiling: u64) {
+    with_ceiling(app, hani_core::project::MAX_DOCUMENT_BYTES);
+    add_a_coated_layer(app);
+    with_ceiling(app, ceiling);
 }
 
 fn layer_count(app: &Hani) -> usize {
@@ -68,7 +81,7 @@ fn an_autosave_past_the_ceiling_is_said_once_and_again_after_one_fits() {
     assert!(wrote_a_net(&app), "with a layer removed the autosave did not go through");
     assert_eq!(app.status, "quiet", "an autosave that fitted spoke");
 
-    add_a_coated_layer(&mut app);
+    add_a_coated_layer_past(&mut app, ceiling);
     wait_out_the_interval(&mut app);
     assert!(
         app.status.starts_with("could not autosave: ") && app.status.ends_with(WHAT_TO_DO),
@@ -103,7 +116,7 @@ fn a_refusal_after_a_save_is_said_anew() {
     update(&mut app, Message::SaveChosen(Some(directory.join("sculpt.hani"))));
     assert!(app.status.starts_with("saved"), "the save under the ceiling said: {}", app.status);
 
-    add_a_coated_layer(&mut app);
+    add_a_coated_layer_past(&mut app, ceiling);
     app.status = "quiet".to_string();
     wait_out_the_interval(&mut app);
     assert!(
@@ -138,7 +151,7 @@ fn a_refusal_of_a_document_opened_after_one_is_said() {
         "the file under the ceiling: {}",
         app.status
     );
-    add_a_coated_layer(&mut app);
+    add_a_coated_layer_past(&mut app, ceiling);
     app.status = "quiet".to_string();
     wait_out_the_interval(&mut app);
     assert!(

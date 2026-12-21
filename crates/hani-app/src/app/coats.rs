@@ -13,6 +13,8 @@
 //! it.
 
 use hani_core::paint::coats::{ABOVE, Spongechop, Zenithal, light_from};
+use hani_core::paint::growth::PaintChange;
+use hani_core::paint::layers::{Blend, LayerMeta};
 use iced::widget::{button, checkbox, column, container, row, text};
 use iced::{Alignment, Element, Length};
 
@@ -119,16 +121,22 @@ impl Hani {
             CoatsMessage::Contrast(on) => coats.chop.contrast = on.then_some(coats.contrast),
             CoatsMessage::BaseCoat => {
                 let colour = self.painting.colour;
-                self.apply_coat("base coat", move |volume| volume.base_coat(colour));
+                self.apply_coat("base coat", &[Blend::Normal], move |volume| {
+                    volume.base_coat(colour)
+                });
             }
             CoatsMessage::Zenithal => {
                 let zenithal = Zenithal { light: coats.light(), ..coats.zenithal };
-                self.apply_coat("zenithal", move |volume| volume.zenithal(&zenithal));
+                self.apply_coat("zenithal", &[Blend::Normal], move |volume| {
+                    volume.zenithal(&zenithal)
+                });
             }
             CoatsMessage::Varnish(finish) => coats.varnish = finish,
             CoatsMessage::VarnishCoat => {
                 let finish = coats.varnish;
-                self.apply_coat("varnish", move |volume| volume.varnish_coat(finish));
+                self.apply_coat("varnish", &[Blend::Varnish], move |volume| {
+                    volume.varnish_coat(finish)
+                });
                 // The coat's layer is active: the varnish is in hand, as a
                 // Varnish layer chosen puts it (`PaintingState::varnish`).
                 self.painting.varnish = self.on_a_varnish_layer();
@@ -139,15 +147,32 @@ impl Hani {
                 coats.chop.seed = coats.chop.seed.wrapping_add(1);
                 let chop =
                     Spongechop { light: coats.light(), sponge: self.touch.sponge, ..coats.chop };
-                self.apply_coat("spongechop", move |volume| volume.spongechop(&chop));
+                let blends: &[Blend] = match chop.contrast {
+                    Some(_) => &[Blend::Normal, Blend::Normal, Blend::Normal, Blend::Contrast],
+                    None => &[Blend::Normal, Blend::Normal, Blend::Normal],
+                };
+                self.apply_coat("spongechop", blends, move |volume| volume.spongechop(&chop));
             }
         }
         // The sponge prefers what faces the same light.
         self.touch.sponge.light = self.painting.coats.light();
     }
 
-    /// Lay a coat on the active body, as one undo entry.
-    fn apply_coat(&mut self, name: &str, coat: impl FnOnce(&mut hani_core::Volume) -> bool) {
+    /// Lay a coat on the active body, as one undo entry. `blends` are the
+    /// layers the coat adds (`hani_core::paint::coats`), each over every
+    /// brick that can hold paint, asked of the ceiling before it is laid
+    /// (`app/ceiling.rs`).
+    fn apply_coat(
+        &mut self,
+        name: &str,
+        blends: &[Blend],
+        coat: impl FnOnce(&mut hani_core::Volume) -> bool,
+    ) {
+        let metas = blends.iter().map(|&blend| LayerMeta { blend, ..LayerMeta::plain(0, name) });
+        let change = PaintChange::Added { metas: metas.collect(), laid: self.paintable() };
+        if self.no_room_to_paint(&format!("the {name}"), &change) {
+            return;
+        }
         let body = self.doc.active();
         let layers = self.doc.active_volume().layers();
         let before = super::layers::Before::Added(layers.metas(), layers.active_id());

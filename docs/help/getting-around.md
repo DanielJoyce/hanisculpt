@@ -592,8 +592,9 @@ that what it raised is dug.
 Edit, *Preferences…*. Five blocks that fold, all open to start with:
 PEN (what the pen reads, *Pressure*, *Curve*, *Tilt steers stroke*),
 TABLET BUTTONS (above), SPACEMOUSE, INTERFACE SIZE (below) and THIS
-APPLICATION (*Check for updates*, *Welcome screen on startup* and
-*Worker threads*, with *Measure* to find the fastest count). Which are
+APPLICATION (*Check for updates*, *Welcome screen on startup*,
+*Worker threads*, with *Measure* to find the fastest count, and *Memory
+ceiling*, below). Which are
 open is remembered until the application closes. In a browser only
 INTERFACE SIZE is there: the rest would do nothing in a page.
 
@@ -639,13 +640,28 @@ screen with many lines, by the monitor the window is on. Or untick it, drag
   file you had as it was. So a save or an export needs a folder it can
   write in, even over a file it could write, and a file you marked
   read-only is left as it is.
-- A sculpt is saved and opened only while it comes to at most 6 GB in
-  memory, with its paint layers. Paint is what takes a sculpt past that
-  while you work: each paint layer laid all over a fine body is a copy of
-  the surface's colours. A sculpt past it is not saved, nor saved aside,
-  and the status line says how much it comes to (of the saving aside,
-  once, until the sculpt fits again or another is opened). Removing or
-  merging paint layers brings it back under.
+- **The memory ceiling.** A sculpt may come to at most the *Memory
+  ceiling* in memory, bodies and paint together: 6 GB to start with, set in
+  Edit, *Preferences…*, THIS APPLICATION, in whole gigabytes from 1 to what
+  the computer has. Paint is what takes a sculpt toward it while you work:
+  each paint layer laid all over a fine body is a copy of the surface's
+  colours. What would take the sculpt past it is refused as you do it, and
+  the status line says how much the sculpt would come to and what the
+  ceiling is: a new or copied layer, a layer's blend, opacity, metal or
+  showing changed where that would put the layers together, a coat, a
+  Fill, a decal's own layer, and a stroke, of paint or of a sculpting
+  brush, begun on a sculpt already past it. A stroke begun under the
+  ceiling is finished, so one stroke can take a sculpt over it; the next
+  is refused.
+- A sculpt past the ceiling is not saved, nor saved aside, and the status
+  line says how much it comes to (of the saving aside, once, until the
+  sculpt fits again or another is opened). Removing or merging paint
+  layers brings it back under. A file or a model that comes to more than
+  the ceiling is not opened, and the status line says both numbers.
+- Setting the ceiling under the sculpt you have loses nothing: the status
+  line says so, the sculpt stays as it is, and what would make it larger
+  is refused until it is smaller or the ceiling higher. In a browser the
+  ceiling is 4 GB and cannot be set.
 - In a browser, **Save** keeps the sculpt in the browser, and *Save to
   computer* downloads it. The browser asks before you leave with work not
   saved.

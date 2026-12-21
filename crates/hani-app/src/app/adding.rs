@@ -582,7 +582,7 @@ impl Hani {
                 // it is taken up, from its exemplar, and one that cannot be
                 // is not taken up. See `app/models.rs`.
                 if let Insert::Model(name) = what {
-                    match super::models::ready(name, Fineness::Preview) {
+                    match super::models::ready(name, Fineness::Preview, self.ceiling) {
                         Ok(ready) => state.lent = Some(ready),
                         Err(why) => {
                             self.status = format!("{}: {why}", name.as_str());
@@ -1238,6 +1238,7 @@ impl Hani {
         }
         let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
         let voxel_size = self.doc.voxel_size();
+        let ceiling = self.ceiling;
         // A model made from a mesh is set down made again from its
         // exemplar at the size it was dragged to, one of its voxels to one
         // of the document's; what the drag was shown with stays in hand for
@@ -1250,7 +1251,9 @@ impl Hani {
                 });
                 let made = half
                     .filter(|half| *half > 0.0)
-                    .map(|half| super::models::ready(name, ready.fineness_for(half, voxel_size)));
+                    .map(|half| {
+                        super::models::ready(name, ready.fineness_for(half, voxel_size), ceiling)
+                    });
                 match made {
                     Some(Ok(made)) => Some(made),
                     Some(Err(why)) => {

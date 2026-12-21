@@ -23,6 +23,20 @@ before it, see the
 
 ## Unreleased
 
+### Added: the memory ceiling, set in Preferences
+
+What a sculpt may take, bodies and paint together, was a fixed 6 GB that
+paint could pass without a word until Save refused it. It is now
+*Memory ceiling* in Preferences, 6 GB to begin with, from 1 GB up to
+what the machine has. A new paint layer, a coat, a Fill or a decal that
+would take the sculpt past it is refused at once, with the sculpt's size
+and the ceiling on the status line, and nothing is changed or added to
+undo. A stroke is refused when the sculpt is already past it. A project
+or a library model too big for the ceiling is refused with both numbers.
+Set the ceiling under a sculpt already open and nothing is lost: it can
+still be edited, and Save says what it needs. In a browser the ceiling
+is 4 GB and cannot be set.
+
 ### Added: a cable laid along a drawn line, shown before it is added
 
 With *Cable* or *Hung cable* in hand, the Stroke strip in Sculpt now

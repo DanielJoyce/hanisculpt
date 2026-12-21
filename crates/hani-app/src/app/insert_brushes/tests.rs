@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
+use hani_core::project::MAX_DOCUMENT_BYTES;
 use crate::message::{PointerButton, PointerEvent};
 use glam::{Vec2, Vec3};
 use hani_core::solid::Form;
@@ -192,7 +193,7 @@ fn a_body_added_to_a_new_insert_brush_is_set_down_in_a_new_document() {
     let item =
         library::library().find(library::Kind::Shape, model).expect("in the library").clone();
     assert_eq!(item.extension, models::HANI);
-    let ready = models::ready(model, Fineness::Preview).expect("made ready");
+    let ready = models::ready(model, Fineness::Preview, MAX_DOCUMENT_BYTES).expect("made ready");
     assert!(same_field(&ready.volume, app.doc.active_volume()), "the field was not kept exactly");
     assert!(ready.volume.paint().is_empty(), "the paint was kept");
 
@@ -288,7 +289,7 @@ fn a_model_over_the_limit_is_refused_on_the_status_line() {
     let name = "Brush for the huge model";
     new_brush(&mut app, name);
     let huge = vec![b' '; models::MOST_MESH_BYTES as usize + 1];
-    let refused = models::keep_file("Huge thing.stl", &huge);
+    let refused = models::keep_file("Huge thing.stl", &huge, MAX_DOCUMENT_BYTES);
     send(&mut app, ModelsMessage::FileTaken(Some(refused.map(|_| unreachable!()))));
     assert_eq!(
         app.status,
@@ -419,9 +420,9 @@ fn the_panel_and_the_palette_build_with_an_insert_brush_in_hand() {
 #[test]
 fn a_model_s_picture_is_drawn_from_it() {
     let lit = |pixels: &[u8]| pixels.chunks(4).filter(|pixel| pixel[0] > 60).count();
-    let ball = picture_pixels(Model::BuiltIn(Form::Ball)).expect("a picture");
-    let ring = picture_pixels(Model::BuiltIn(Form::Torus)).expect("a picture");
-    let gear = picture_pixels(Model::Kept(kept_gear("Gear to picture", 12))).expect("a picture");
+    let ball = picture_pixels(Model::BuiltIn(Form::Ball), MAX_DOCUMENT_BYTES).expect("a picture");
+    let ring = picture_pixels(Model::BuiltIn(Form::Torus), MAX_DOCUMENT_BYTES).expect("a picture");
+    let gear = picture_pixels(Model::Kept(kept_gear("Gear to picture", 12)), MAX_DOCUMENT_BYTES).expect("a picture");
     assert_eq!(ball.len(), (PICTURE_WIDTH * PICTURE_HEIGHT * 4) as usize);
     let area = (PICTURE_WIDTH * PICTURE_HEIGHT) as usize;
     for (what, pixels) in [("ball", &ball), ("ring", &ring), ("gear", &gear)] {
@@ -430,7 +431,7 @@ fn a_model_s_picture_is_drawn_from_it() {
     assert_ne!(ball, ring);
     assert_ne!(ring, gear);
     assert!(
-        picture_pixels(Model::Kept(MapName::new("Never kept anywhere").expect("a name"))).is_none()
+        picture_pixels(Model::Kept(MapName::new("Never kept anywhere").expect("a name")), MAX_DOCUMENT_BYTES).is_none()
     );
 }
 
@@ -464,7 +465,7 @@ fn pictures_of_models_to_look_at() {
     };
     let mut row = ::image::RgbaImage::new(PICTURE_WIDTH * (shown.len() as u32 + 1), PICTURE_HEIGHT);
     for (at, (_, model)) in shown.iter().chain([&("Body".to_string(), body_model)]).enumerate() {
-        let pixels = picture_pixels(*model).expect("a picture");
+        let pixels = picture_pixels(*model, MAX_DOCUMENT_BYTES).expect("a picture");
         let picture = ::image::RgbaImage::from_raw(PICTURE_WIDTH, PICTURE_HEIGHT, pixels).unwrap();
         ::image::imageops::overlay(&mut row, &picture, (at as u32 * PICTURE_WIDTH) as i64, 0);
     }
@@ -482,7 +483,7 @@ fn pictures_of_models_to_look_at() {
     // And its palette button, drawn by the brush.
     let palette = gears.studio.presets.palette();
     let (preset, _) = palette.iter().find(|(preset, _)| preset.name == "Gears looked at").unwrap();
-    let swatch = super::super::swatch::pixels(preset);
+    let swatch = super::super::swatch::pixels(preset, MAX_DOCUMENT_BYTES);
     let picture = ::image::RgbaImage::from_raw(
         super::super::swatch::WIDTH as u32,
         super::super::swatch::HEIGHT as u32,

@@ -79,26 +79,19 @@ pub(super) fn with_ball(radius_mm: f32) -> Hani {
     app
 }
 
-/// Give `app` a memory ceiling of `bytes` in place of the document's
-/// (`hani_core::project::MAX_DOCUMENT_BYTES`), for Save, the autosave, Open
-/// and Recover alike: so that a test can take a small document past it
-/// (issue 529).
+/// Give `app` a memory ceiling of `bytes` in place of the one set in
+/// Preferences (`app/ceiling.rs`), for every door that asks it: Save, the
+/// autosave, Open, Recover, a model, and every road that grows the
+/// document. So that a test can take a small document past it (issues 529,
+/// 557).
 pub(super) fn with_ceiling(app: &mut Hani, bytes: u64) {
     app.ceiling = bytes;
 }
 
 /// What the document of `app` is charged against the ceiling, to the byte:
-/// the writer's census, asked by beginning a write under ceilings each as
-/// high as the last refusal said it needed, until one is not refused.
+/// the writer's census (`hani_core::project::charged`).
 pub(super) fn charged(app: &Hani) -> u64 {
-    let mut ceiling = 0;
-    loop {
-        match hani_core::project::Pieces::begin(&app.doc, ceiling) {
-            Ok(_) => return ceiling,
-            Err(hani_core::ProjectError::TooMuchData { bytes, .. }) => ceiling = bytes,
-            Err(other) => panic!("the census was refused for another reason: {other:?}"),
-        }
-    }
+    hani_core::project::charged(&app.doc)
 }
 
 /// Whether two applications' active bodies hold the same field, to the bit,

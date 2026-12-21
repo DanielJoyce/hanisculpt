@@ -32,12 +32,12 @@ pub(crate) fn words(error: &ProjectError) -> String {
             format!("{bricks} bricks is past this build's limit of {limit}")
         }
         ProjectError::TooMuchData { at: Charged::Bodies, bytes, limit } => format!(
-            "its bodies and masks come to about {}, and a file holds at most {:.0}",
+            "its bodies and masks come to about {}, past the {:.0} memory ceiling",
             Gigabytes::rounded_up(*bytes as f64),
             Gigabytes(*limit as f64)
         ),
         ProjectError::TooMuchData { at: Charged::Section(section), bytes, limit } => format!(
-            "with its {} it comes to about {}, and a file holds at most {:.0}{}",
+            "with its {} it comes to about {}, past the {:.0} memory ceiling{}",
             section_words(*section),
             Gigabytes::rounded_up(*bytes as f64),
             Gigabytes(*limit as f64),
@@ -149,7 +149,7 @@ mod tests {
         assert!(said.ends_with("a file holds at most 8"), "{said}");
         for at in [Charged::Bodies, Charged::Section(Section::Layers)] {
             let said = words(&ProjectError::TooMuchData { at, bytes: 9 << 30, limit: 6 << 30 });
-            assert!(said.contains("a file holds at most 6 GB"), "{said}");
+            assert!(said.contains("past the 6 GB memory ceiling"), "{said}");
         }
     }
 
@@ -169,7 +169,7 @@ mod tests {
             assert_eq!(
                 said,
                 format!(
-                    "with its {named} it comes to about 10.5 GB, and a file holds at most 6 GB; \
+                    "with its {named} it comes to about 10.5 GB, past the 6 GB memory ceiling; \
                      remove or merge paint layers"
                 )
             );
@@ -181,7 +181,7 @@ mod tests {
         });
         assert_eq!(
             said,
-            "its bodies and masks come to about 10.5 GB, and a file holds at most 6 GB"
+            "its bodies and masks come to about 10.5 GB, past the 6 GB memory ceiling"
         );
     }
 
@@ -201,12 +201,12 @@ mod tests {
         };
         assert_eq!(
             said(six + 1),
-            "with its paint layers it comes to about 6.1 GB, and a file holds at most 6 GB; \
+            "with its paint layers it comes to about 6.1 GB, past the 6 GB memory ceiling; \
              remove or merge paint layers"
         );
         assert_eq!(
             said(six + (1 << 29)),
-            "with its paint layers it comes to about 6.5 GB, and a file holds at most 6 GB; \
+            "with its paint layers it comes to about 6.5 GB, past the 6 GB memory ceiling; \
              remove or merge paint layers"
         );
     }

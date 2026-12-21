@@ -75,7 +75,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::brick::{BRICK_DIM, BRICK_VOXELS, BrickCoord, brick_index};
 use crate::orientation::AxisRotation;
-use crate::project::MAX_VOLUME_BYTES;
 use crate::similarity::Similarity;
 use crate::volume::VolumeStats;
 
@@ -741,23 +740,28 @@ impl MaskField {
     /// whole shell, mask included, by `k * k`), so it cannot be produced from
     /// `&self` alone. Recorded as a deviation from the four-signature API rather
     /// than worked around.
+    ///
+    /// `ceiling` is the application's (issue 557), the one bodies and paint
+    /// are held to.
     pub fn would_fit(
         &self,
         extra: usize,
         resident_bytes: usize,
         voxel_size: f32,
+        ceiling: u64,
     ) -> Option<(String, f32)> {
         let wanted = resident_bytes as f64 + extra as f64;
-        if wanted <= MAX_VOLUME_BYTES {
+        let ceiling = ceiling as f64;
+        if wanted <= ceiling {
             return None;
         }
         let gigabyte = 1024.0 * 1024.0 * 1024.0;
-        let coarser = voxel_size * (wanted / MAX_VOLUME_BYTES).sqrt() as f32 * MARGIN;
+        let coarser = voxel_size * (wanted / ceiling).sqrt() as f32 * MARGIN;
         let why = format!(
             "it needs about {:.1} GB of memory against a {:.0} GB ceiling -- {coarser:.3} mm is \
              the finest voxel that fits",
             wanted / gigabyte,
-            MAX_VOLUME_BYTES / gigabyte,
+            ceiling / gigabyte,
         );
         Some((why, coarser))
     }
@@ -1542,6 +1546,7 @@ fn kernel(padded: &[u8], filter: MaskFilter, x: usize, y: usize, z: usize) -> f3
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project::{MAX_DOCUMENT_BYTES, MAX_VOLUME_BYTES};
 
     fn cell(x: i32, y: i32, z: i32) -> IVec3 {
         IVec3::new(x, y, z)
@@ -1727,7 +1732,7 @@ mod tests {
     #[test]
     fn a_mask_that_fits_the_ceiling_says_nothing() {
         let mask = MaskField::default();
-        assert_eq!(mask.would_fit(1024, 1024 * 1024, 0.25), None);
+        assert_eq!(mask.would_fit(1024, 1024 * 1024, 0.25, MAX_DOCUMENT_BYTES), None);
     }
 
     #[test]
@@ -1736,7 +1741,7 @@ mod tests {
         // Four times the ceiling, so the square law wants twice the voxel size.
         let resident = (MAX_VOLUME_BYTES * 4.0) as usize;
         let (why, coarser) =
-            mask.would_fit(0, resident, 0.25).expect("four times the ceiling has to refuse");
+            mask.would_fit(0, resident, 0.25, MAX_DOCUMENT_BYTES).expect("four times the ceiling has to refuse");
         assert!(why.contains("24.0 GB"), "the message should name the cost: {why}");
         assert!(why.contains("0.515 mm"), "the message should name a coarser voxel: {why}");
         assert!((coarser - 0.515).abs() < 0.001, "the suggested size was {coarser}");
@@ -2173,12 +2178,12 @@ mod tests {
         let painted = field / 4;
 
         assert_eq!(
-            mask.would_fit(painted, field + painted, 0.0565),
+            mask.would_fit(painted, field + painted, 0.0565, MAX_DOCUMENT_BYTES),
             None,
             "1.5 x 4 GiB is exactly the ceiling, so it has to be allowed through"
         );
         let (why, coarser) = mask
-            .would_fit(painted + 1, field + painted, 0.0565)
+            .would_fit(painted + 1, field + painted, 0.0565, MAX_DOCUMENT_BYTES)
             .expect("one byte past the ceiling has to refuse");
         assert!(why.contains("6.0 GB"), "the refusal should name the cost: {why}");
         assert!(coarser > 0.0565, "the suggestion has to be COARSER: {coarser}");

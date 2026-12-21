@@ -254,7 +254,7 @@ pub(super) fn keep(name: &str, bytes: &[u8], extension: &str) -> Result<MapName,
 /// Read a file to be a model: refused if it is not a kind that can be one,
 /// too big, or not what it says it is, and kept if it is. What it is
 /// called is its file's name without the extension.
-pub(super) fn keep_file(file_name: &str, bytes: &[u8]) -> Result<MapName, String> {
+pub(super) fn keep_file(file_name: &str, bytes: &[u8], ceiling: u64) -> Result<MapName, String> {
     let path = Path::new(file_name);
     let extension =
         path.extension().map(|extension| extension.to_string_lossy().to_ascii_lowercase());
@@ -270,12 +270,14 @@ pub(super) fn keep_file(file_name: &str, bytes: &[u8]) -> Result<MapName, String
     // Read through once now, so that a file that is not what it says is
     // refused here and not the first time it is set down. Nothing of what
     // is read is kept.
-    let preview = make(bytes, &extension, Fineness::Preview)
+    let preview = make(bytes, &extension, Fineness::Preview, ceiling)
         .map_err(|why| format!("{}: {why}", crate::files::shown(file_name)))?;
     let kept = keep(&stem, bytes, &extension)?;
     // What was read is what its first use makes, and is held as that.
-    let fineness = (extension != HANI).then(|| fineness_bits(Fineness::Preview));
-    made().put(Key { hash: Hash::of(bytes), fineness }, Arc::new(preview));
+    let field = extension == HANI;
+    let fineness = (!field).then(|| fineness_bits(Fineness::Preview));
+    let ceiling = field.then_some(ceiling);
+    made().put(Key { hash: Hash::of(bytes), fineness, ceiling }, Arc::new(preview));
     Ok(kept)
 }
 
@@ -331,11 +333,14 @@ impl Ready {
 }
 
 /// What a made model is kept under: the exemplar's hash, and the fineness
-/// for one made from a mesh (nothing for a field, which is made one way).
+/// for one made from a mesh (nothing for a field, which is made one way),
+/// and the memory ceiling a field was read under, so that one read under a
+/// higher ceiling is not handed out under a lower (issue 557).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Key {
     hash: Hash,
     fineness: Option<u32>,
+    ceiling: Option<u64>,
 }
 
 /// What has been made, the most lately wanted last, and its bytes, and
@@ -402,7 +407,7 @@ pub(super) fn times_made(hash: Hash) -> usize {
 /// `fineness`, for the tests.
 #[cfg(test)]
 pub(super) fn is_made(hash: Hash, fineness: Option<Fineness>) -> bool {
-    let key = Key { hash, fineness: fineness.map(fineness_bits) };
+    let key = Key { hash, fineness: fineness.map(fineness_bits), ceiling: None };
     made().entries.iter().any(|(held, _, _)| *held == key)
 }
 
@@ -414,8 +419,14 @@ fn fineness_bits(fineness: Fineness) -> u32 {
 }
 
 /// The model kept as `name`, made ready at `fineness`: from what was made
-/// before at exactly that fineness, or from its exemplar.
-pub(super) fn ready(name: MapName, fineness: Fineness) -> Result<Arc<Ready>, String> {
+/// before at exactly that fineness, or from its exemplar. A field kept as
+/// a project is read under the application's memory ceiling, `ceiling`
+/// bytes (`Hani::ceiling`, issue 557), and refused as a file over it is.
+pub(super) fn ready(
+    name: MapName,
+    fineness: Fineness,
+    ceiling: u64,
+) -> Result<Arc<Ready>, String> {
     let (located, extension) = {
         let library = library::library();
         let item = library
@@ -427,13 +438,17 @@ pub(super) fn ready(name: MapName, fineness: Fineness) -> Result<Arc<Ready>, Str
             .ok_or_else(|| format!("the model {} has nothing kept", name.as_str()))?;
         (located, extension)
     };
-    let key =
-        Key { hash: located.hash, fineness: (extension != HANI).then(|| fineness_bits(fineness)) };
+    let field = extension == HANI;
+    let key = Key {
+        hash: located.hash,
+        fineness: (!field).then(|| fineness_bits(fineness)),
+        ceiling: field.then_some(ceiling),
+    };
     if let Some(ready) = made().get(key) {
         return Ok(ready);
     }
     let bytes = located.at.bytes()?;
-    let ready = Arc::new(make(&bytes, &extension, fineness)?);
+    let ready = Arc::new(make(&bytes, &extension, fineness, ceiling)?);
     #[cfg(test)]
     {
         *makes().entry(located.hash).or_default() += 1;
@@ -443,9 +458,9 @@ pub(super) fn ready(name: MapName, fineness: Fineness) -> Result<Arc<Ready>, Str
 }
 
 /// Make an exemplar the field that is set down.
-fn make(bytes: &[u8], extension: &str, fineness: Fineness) -> Result<Ready, String> {
+fn make(bytes: &[u8], extension: &str, fineness: Fineness, ceiling: u64) -> Result<Ready, String> {
     if extension == HANI {
-        let (mut doc, _) = hani_core::project::read(&mut &bytes[..])
+        let (mut doc, _) = hani_core::project::read_under(&mut &bytes[..], ceiling)
             .map_err(|why| super::refused_project::words(&why))?;
         let bodies = doc.body_count();
         if bodies != 1 {

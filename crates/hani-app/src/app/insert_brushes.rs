@@ -194,8 +194,8 @@ fn pictures() -> std::sync::MutexGuard<'static, HashMap<PictureOf, Handle>> {
 
 /// The pixels of a model's picture, standing as it goes on: `PICTURE_WIDTH`
 /// by `PICTURE_HEIGHT` RGBA. Nothing for a model that cannot be found or
-/// made ready.
-pub(super) fn picture_pixels(model: Model) -> Option<Vec<u8>> {
+/// made ready, or a project over `ceiling` bytes (`app/models.rs`).
+pub(super) fn picture_pixels(model: Model, ceiling: u64) -> Option<Vec<u8>> {
     let sheet =
         Sheet { width: PICTURE_WIDTH, height: PICTURE_HEIGHT, span: PICTURE_SPAN, surface: false };
     match model {
@@ -203,7 +203,7 @@ pub(super) fn picture_pixels(model: Model) -> Option<Vec<u8>> {
             Some(super::insert_turn::small_picture(&Pictured::Shape(form), &sheet))
         }
         Model::Kept(name) => {
-            let ready = models::ready(name, Fineness::Preview).ok()?;
+            let ready = models::ready(name, Fineness::Preview, ceiling).ok()?;
             Some(super::insert_turn::small_picture(
                 &Pictured::Model(&ready.volume, ready.extent),
                 &sheet,
@@ -214,7 +214,7 @@ pub(super) fn picture_pixels(model: Model) -> Option<Vec<u8>> {
 
 /// A model's picture, drawn the first time it is wanted and kept for the
 /// session by what the model is made of.
-fn picture(model: Model) -> Option<Handle> {
+fn picture(model: Model, ceiling: u64) -> Option<Handle> {
     let key = match model {
         Model::BuiltIn(form) => PictureOf::BuiltIn(form as u8),
         Model::Kept(name) => {
@@ -224,20 +224,21 @@ fn picture(model: Model) -> Option<Handle> {
     if let Some(handle) = pictures().get(&key) {
         return Some(handle.clone());
     }
-    let handle = Handle::from_rgba(PICTURE_WIDTH, PICTURE_HEIGHT, picture_pixels(model)?);
+    let handle = Handle::from_rgba(PICTURE_WIDTH, PICTURE_HEIGHT, picture_pixels(model, ceiling)?);
     pictures().insert(key, handle.clone());
     Some(handle)
 }
 
 /// Ask for a file to be a model, and keep it. `None` when the dialog is
 /// dismissed. A file too big to be a model is refused by `files::pick`
-/// before it is read, on the desktop and in a browser.
-async fn pick() -> Option<Result<MapName, String>> {
+/// before it is read, on the desktop and in a browser, and a project
+/// over `ceiling` bytes as it is read (`app/models.rs`).
+async fn pick(ceiling: u64) -> Option<Result<MapName, String>> {
     let picked = crate::files::pick("Model", models::READABLE).await?;
     Some(
         picked
             .map_err(|refused| refused.to_string())
-            .and_then(|crate::files::Picked { name, bytes }| models::keep_file(&name, &bytes)),
+            .and_then(|crate::files::Picked { name, bytes }| models::keep_file(&name, &bytes, ceiling)),
     )
 }
 
@@ -264,7 +265,7 @@ impl Hani {
                     self.status = why;
                     return iced::Task::none();
                 }
-                return iced::Task::perform(pick(), |taken| {
+                return iced::Task::perform(pick(self.ceiling), |taken| {
                     Message::Models(ModelsMessage::FileTaken(taken))
                 });
             }
@@ -465,7 +466,7 @@ impl Hani {
         let in_hand = self.inserts.what.and_then(model_of);
         let tiles = group.models.iter().map(|model| {
             let lit = in_hand == Some(*model);
-            let face: Element<'_, Message> = match picture(*model) {
+            let face: Element<'_, Message> = match picture(*model, self.ceiling) {
                 Some(handle) => image(handle)
                     .width(Length::Fixed(PICTURE_WIDTH as f32))
                     .height(Length::Fixed(PICTURE_HEIGHT as f32))

@@ -110,14 +110,15 @@ impl Hani {
             ));
         }
         // Base and baked are both resident for as long as the gizmo is up.
+        let ceiling = self.ceiling as f64;
         let peak = self.doc_stats.resident_bytes as f64 + resident as f64;
-        if peak > MAX_VOLUME_BYTES {
-            let headroom = MAX_VOLUME_BYTES / peak.max(1.0);
+        if peak > ceiling {
+            let headroom = ceiling / peak.max(1.0);
             return Err(format!(
                 "moving this body needs about {:.1} GB while the gizmo is up, against a {:.0} GB \
                  ceiling; {:.3} mm is the coarsest voxel that would fit",
                 peak / (1024.0 * 1024.0 * 1024.0),
-                MAX_VOLUME_BYTES / (1024.0 * 1024.0 * 1024.0),
+                ceiling / (1024.0 * 1024.0 * 1024.0),
                 coarser(headroom),
             ));
         }
@@ -171,7 +172,7 @@ impl Hani {
         // as the gizmo is up and `doc_stats` was measured with it still in the
         // document, so the two cancel: the room left for the baked field is the
         // room left beside the document as it stands.
-        let headroom = MAX_VOLUME_BYTES - self.doc_stats.resident_bytes as f64;
+        let headroom = self.ceiling as f64 - self.doc_stats.resident_bytes as f64;
         let mask = stats.mask_bytes as f64;
         let field = (stats.resident_bytes as f64 - mask).max(0.0);
         let cost =

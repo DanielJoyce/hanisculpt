@@ -398,6 +398,13 @@ impl Hani {
         if self.layer_refuses_paint() {
             return;
         }
+        // Erase takes paint off and lays no brick. See `app/ceiling.rs`.
+        if self.painting.mode != PaintMode::Erase {
+            let change = hani_core::paint::growth::PaintChange::Laid(self.paintable());
+            if self.no_room_to_paint("the coat", &change) {
+                return;
+            }
+        }
         let pigment = self.pigment(BrushDirection::Add);
         self.arm_recorder();
         let volume = self.doc.active_volume_mut();

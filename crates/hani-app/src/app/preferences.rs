@@ -77,7 +77,7 @@ impl PreferencesPanel {
             }
             PreferencesPanel::InterfaceSize => "How big the whole interface is drawn",
             PreferencesPanel::ThisApplication => {
-                "Updates, the welcome screen and the worker threads"
+                "Updates, the welcome screen, the worker threads and the memory ceiling"
             }
         }
     }
@@ -90,7 +90,12 @@ impl PreferencesPanel {
             PreferencesPanel::SpaceMouse => &[Control::SpaceMouse],
             PreferencesPanel::InterfaceSize => &[Control::InterfaceSize],
             PreferencesPanel::ThisApplication => {
-                &[Control::CheckForUpdates, Control::WelcomeOnStartup, Control::WorkerThreads]
+                &[
+                    Control::CheckForUpdates,
+                    Control::WelcomeOnStartup,
+                    Control::WorkerThreads,
+                    Control::MemoryCeiling,
+                ]
             }
         }
     }
@@ -234,6 +239,10 @@ impl Hani {
         if drawn(Control::WorkerThreads, browser) {
             // See `app/cores.rs`.
             block = block.push(self.cores_row());
+        }
+        if drawn(Control::MemoryCeiling, browser) {
+            // See `app/ceiling.rs`.
+            block = block.push(self.ceiling_row());
         }
         block.into()
     }

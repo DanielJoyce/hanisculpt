@@ -484,28 +484,42 @@ fn plain(metas: &[LayerMeta]) -> bool {
 /// before a byte goes out (`io/project/charge.rs`, issue 529): a layer of
 /// uniform bricks, 17 bytes each in a file, is put together into 131,072
 /// bytes a brick.
-fn most_composed<'a>(metas: &[LayerMeta], fields: impl Iterator<Item = &'a PaintField>) -> u64 {
+///
+/// Each layer is given as the coordinates of its bricks, so that what a
+/// change WOULD make of the stack is counted the same way before it is
+/// made (`paint/growth.rs`, issue 557).
+pub(crate) fn most_composed<C>(metas: &[LayerMeta], layers: impl Iterator<Item = C>) -> u64
+where
+    C: IntoIterator<Item = BrickCoord>,
+    C::IntoIter: Clone,
+{
     if plain(metas) {
         return 0;
     }
     let (mut colour, mut finish) = (FxHashSet::default(), FxHashSet::default());
-    for (meta, field) in metas.iter().zip(fields) {
+    for (meta, coords) in metas.iter().zip(layers) {
+        let coords = coords.into_iter();
         // The two conditions `composed` puts a brick together under.
         if meta.blend != Blend::Varnish {
-            colour.extend(field.bricks().keys().copied());
+            colour.extend(coords.clone());
         }
         if meta.blend == Blend::Varnish || meta.metal {
-            finish.extend(field.bricks().keys().copied());
+            finish.extend(coords);
         }
     }
     (colour.len() + finish.len()) as u64
+}
+
+/// The coordinates of a field's bricks, as [`most_composed`] counts them.
+pub(crate) fn coords_of(field: &PaintField) -> impl Iterator<Item = BrickCoord> + Clone + '_ {
+    field.bricks().keys().copied()
 }
 
 impl LayerState {
     /// The most bricks this stack can be put together into once restored.
     /// See [`most_composed`].
     pub(crate) fn most_composed(&self) -> u64 {
-        most_composed(&self.metas, self.fields.iter())
+        most_composed(&self.metas, self.fields.iter().map(coords_of))
     }
 
     /// What it holds: its paint bricks and its names.
@@ -554,7 +568,7 @@ impl Layers {
     /// layer's paint given. See [`most_composed`].
     pub(crate) fn most_composed(&self, active_paint: &PaintField) -> u64 {
         let metas = self.metas();
-        most_composed(&metas, (0..metas.len()).map(|index| self.field(index, active_paint)))
+        most_composed(&metas, (0..metas.len()).map(|index| coords_of(self.field(index, active_paint))))
     }
 
     /// Whether the composite reads the shape of the surface, so that a

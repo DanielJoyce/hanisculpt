@@ -61,6 +61,7 @@ use rayon::prelude::*;
 
 use crate::brick::{BRICK_VOXELS, Brick, BrickCoord, NARROW_BAND};
 use crate::mesh::{BrickMesh, MeshScratch};
+#[cfg(test)]
 use crate::project::MAX_VOLUME_BYTES;
 use crate::raycast::{Hit, raycast};
 use crate::undo::Change;
@@ -1320,10 +1321,16 @@ impl Document {
     /// Taken as a parameter rather than read, because the number lives in the
     /// renderer and `hani-core` may not depend on a GPU crate. A `u64`
     /// because that is what `PoolStats` carries.
-    pub fn growth_guard(&self, pool_headroom: u64) -> GrowthGuard {
+    ///
+    /// **`ceiling` is the application's**, the Preference a person sets
+    /// (issue 557), and the document is measured as the writer charges it
+    /// ([`crate::project::charged`]): so a body or a coat of paint the guard
+    /// admits is one Save writes and Open reads back under the same ceiling.
+    pub fn growth_guard(&self, pool_headroom: u64, ceiling: u64) -> GrowthGuard {
         GrowthGuard {
-            resident_bytes: self.totals().resident_bytes as f64,
+            charged: crate::project::charged(self) as f64,
             pool_headroom: pool_headroom as f64,
+            ceiling: ceiling as f64,
         }
     }
 
@@ -2151,12 +2158,22 @@ impl std::fmt::Display for Gigabytes {
 ///
 /// Build one with [`Document::growth_guard`], which is what makes the byte
 /// figure a sum over every body rather than the active one's.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GrowthGuard {
-    /// Voxel bytes the whole document already holds.
-    resident_bytes: f64,
+    /// What the whole document is charged now, as the writer charges it.
+    charged: f64,
     /// Vertices the mesh pool can still hand out: capacity minus WATERMARK.
     pool_headroom: f64,
+    /// The most the document may be charged: the application's ceiling.
+    ceiling: f64,
+}
+
+/// A growth refused for the memory ceiling: what the document would come
+/// to, and the ceiling. The application words it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PastCeiling {
+    pub bytes: u64,
+    pub ceiling: u64,
 }
 
 impl GrowthGuard {
@@ -2168,8 +2185,21 @@ impl GrowthGuard {
     /// directly -- and a refusal that lives in another module, such as
     /// [`crate::split::SplitPlan`]'s, has no way to do that without this.
     #[cfg(test)]
-    pub(crate) fn of(resident_bytes: f64, pool_headroom: f64) -> Self {
-        Self { resident_bytes, pool_headroom }
+    pub(crate) fn of(charged: f64, pool_headroom: f64) -> Self {
+        Self { charged, pool_headroom, ceiling: MAX_VOLUME_BYTES }
+    }
+
+    /// What the document would come to with `growth` bytes more, refused
+    /// where that passes the ceiling. A total exactly at the ceiling is
+    /// inside it, as the writer's charge has it.
+    ///
+    /// The one question every road that grows paint asks before it writes
+    /// (issue 557); a body's add asks [`GrowthGuard::no_room_for`], over the
+    /// same two numbers.
+    pub fn past_the_ceiling(&self, growth: u64) -> Option<PastCeiling> {
+        let bytes = (self.charged as u64).saturating_add(growth);
+        let ceiling = self.ceiling as u64;
+        (bytes > ceiling).then_some(PastCeiling { bytes, ceiling })
     }
 
     /// How much under an exact fit a suggested size lands.
@@ -2227,7 +2257,7 @@ impl GrowthGuard {
     /// The fraction is of the COST, not of the linear size; squaring it back
     /// into a size belongs to the caller that has a size to offer.
     fn shortfall(&self, bytes: f64, vertices: f64) -> Option<(String, f64)> {
-        let byte_headroom = (MAX_VOLUME_BYTES - self.resident_bytes).max(0.0);
+        let byte_headroom = (self.ceiling - self.charged).max(0.0);
         let byte_fit = if bytes > 0.0 { byte_headroom / bytes } else { f64::INFINITY };
         let vertex_fit = if vertices > 0.0 { self.pool_headroom / vertices } else { f64::INFINITY };
         let fit = byte_fit.min(vertex_fit);
@@ -2243,7 +2273,7 @@ impl GrowthGuard {
                 "it needs about {} of memory and the document has {} left of a {:.0} ceiling",
                 Gigabytes(bytes),
                 Gigabytes(byte_headroom),
-                Gigabytes(MAX_VOLUME_BYTES),
+                Gigabytes(self.ceiling),
             )
         } else {
             format!(
@@ -3579,7 +3609,7 @@ mod tests {
     #[test]
     fn a_body_that_fits_is_not_refused() {
         let doc = Document::new(0.5);
-        let guard = doc.growth_guard(80_000_000);
+        let guard = doc.growth_guard(80_000_000, crate::project::MAX_DOCUMENT_BYTES);
         assert!(guard.no_room_for(100.0 * 1024.0 * 1024.0, 1_000_000.0).is_none());
     }
 
@@ -3595,10 +3625,7 @@ mod tests {
         doc.active_volume_mut().seed_sphere(Vec3::ZERO, 6.0);
         let held = doc.totals().resident_bytes as f64;
         // Everything but a gigabyte of the ceiling is already spoken for.
-        let guard = GrowthGuard {
-            resident_bytes: MAX_VOLUME_BYTES - 1024.0 * 1024.0 * 1024.0,
-            pool_headroom: 80_000_000.0,
-        };
+        let guard = GrowthGuard::of(MAX_VOLUME_BYTES - 1024.0 * 1024.0 * 1024.0, 80_000_000.0);
         assert!(held > 0.0, "the fixture body must cost something");
 
         let wanted = 4.0 * 1024.0 * 1024.0 * 1024.0;
@@ -3629,7 +3656,7 @@ mod tests {
     fn a_body_the_pool_cannot_hold_is_refused_in_vertices() {
         let doc = Document::new(0.5);
         // Plenty of RAM, almost no pool.
-        let guard = doc.growth_guard(2_000_000);
+        let guard = doc.growth_guard(2_000_000, crate::project::MAX_DOCUMENT_BYTES);
         let (why, workable) =
             guard.no_room_for(1024.0 * 1024.0, 8_000_000.0).expect("8M vertices do not fit in 2M");
         assert!(why.contains("vertices"), "the pool ceiling should be named: {why}");
@@ -3646,7 +3673,7 @@ mod tests {
     /// still answer with a finite fraction rather than a negative or a NaN.
     #[test]
     fn a_document_already_over_the_ceiling_refuses_without_arithmetic_nonsense() {
-        let guard = GrowthGuard { resident_bytes: MAX_VOLUME_BYTES * 2.0, pool_headroom: 0.0 };
+        let guard = GrowthGuard::of(MAX_VOLUME_BYTES * 2.0, 0.0);
         let (_, workable) = guard.no_room_for(1024.0, 1024.0).expect("there is no room at all");
         assert!(workable.is_finite(), "the refusal named {workable} as a size");
         assert_eq!(workable, 0.0, "nothing fits, so no fraction of it fits either");
@@ -3664,7 +3691,7 @@ mod tests {
     #[test]
     fn a_copy_that_does_not_fit_is_refused_with_both_numbers_and_no_size_to_try() {
         let gigabyte = 1024.0 * 1024.0 * 1024.0;
-        let guard = GrowthGuard { resident_bytes: 4.0 * gigabyte, pool_headroom: 80_000_000.0 };
+        let guard = GrowthGuard::of(4.0 * gigabyte, 80_000_000.0);
 
         let why = guard
             .no_room_for_a_copy(4.0 * gigabyte, 1_000_000.0)
@@ -3680,7 +3707,7 @@ mod tests {
     /// the two cannot drift into disagreeing about whether a body fits.
     #[test]
     fn the_two_refusals_admit_and_refuse_exactly_the_same_bodies() {
-        let guard = GrowthGuard { resident_bytes: MAX_VOLUME_BYTES / 2.0, pool_headroom: 4_000.0 };
+        let guard = GrowthGuard::of(MAX_VOLUME_BYTES / 2.0, 4_000.0);
         for bytes in [0.0, 1.0, MAX_VOLUME_BYTES / 2.0 - 1.0, MAX_VOLUME_BYTES] {
             for vertices in [0.0, 1.0, 4_000.0, 4_001.0] {
                 assert_eq!(
