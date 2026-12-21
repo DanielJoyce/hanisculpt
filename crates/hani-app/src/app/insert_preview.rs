@@ -281,7 +281,7 @@ pub(super) fn tube_mesh(points: &[Vec3], radius: f32, closed: bool) -> Vec<[Vec3
 /// the one to the other by at most that.
 fn corner(rings: &mut Vec<(Vec3, Vec3)>, at: Vec3, before: Vec3, after: Vec3) {
     let turn = before.angle_between(after);
-    if !(turn > MOST_TURN) {
+    if turn.is_nan() || turn <= MOST_TURN {
         rings.push((at, (before + after).normalize_or(after)));
         return;
     }
