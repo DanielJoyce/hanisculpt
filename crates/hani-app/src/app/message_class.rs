@@ -21,6 +21,12 @@
 //! `folds::may_add_rows`. `app/message_class_tests.rs` pins what each
 //! answers for every message.
 //!
+//! Being an action is what lets the line a message writes win over the
+//! prompt of the tool in hand (`app/said.rs`). So the reply to something a
+//! person asked for, a file picked, a download or a printer's answer, is
+//! one, and so is a press of the rebuild banner's button; a reply that
+//! writes nothing leaves the line as it was (issue 488).
+//!
 //! A message that carries a message of its own is matched inside where
 //! the answers differ there (the pointer's events, a finger's phases, the
 //! shelf's messages, an answer that comes back among a feature's
@@ -294,7 +300,6 @@ impl Message {
             Message::Wake
             | Message::UpdateChecked(_)
             | Message::GraphicsNamed(_)
-            | Message::ViewRebuilt
             | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
             | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left) => BY_ITSELF,
             // A modifier or a lock pressed alone is held round a gesture
@@ -429,9 +434,9 @@ impl Message {
             | Message::OpenRequested
             | Message::ImportRequested
             | Message::OpenRecent(_) => OPENS_ANOTHER,
-            // The File menu's entry that asks after the printer, and
-            // nothing of the document.
-            Message::PrinterChecked => Class {
+            // The File menu's entries that ask after the printer, or take
+            // away a crash net unopened, and nothing of the document.
+            Message::PrinterChecked | Message::DiscardAutosave => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: true,
@@ -586,6 +591,8 @@ impl Message {
             | Message::SectionToggled(..)
             | Message::PreferencesFolded(..)
             | Message::StatsToggled
+            // The rebuild banner's button, pressed (issue 488).
+            | Message::ViewRebuilt
             | Message::BodySelected(..)
             | Message::BodyVisibilityToggled(..)
             | Message::ActiveBodyVisibilityToggled
