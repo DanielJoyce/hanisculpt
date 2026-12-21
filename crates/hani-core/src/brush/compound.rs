@@ -232,11 +232,9 @@ impl Actions {
     /// Whether these amounts do nothing but smooth, if that: what lets a
     /// stamp's copy of the field serve the next (`brush/reach.rs`).
     pub(super) fn only_smooths(self) -> bool {
-        self.push == 0.0
-            && self.inflate == 0.0
-            && self.pinch == 0.0
-            && self.gather == 0.0
-            && self.level == 0.0
+        // Every field named, so that a new action is asked here.
+        let Actions { push, inflate, pinch, gather, smooth: _, level, plane: _, side: _ } = self;
+        push == 0.0 && inflate == 0.0 && pinch == 0.0 && gather == 0.0 && level == 0.0
     }
 
     /// Whether these amounts do nothing but blend toward the plane, if

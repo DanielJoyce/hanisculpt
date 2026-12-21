@@ -3573,10 +3573,27 @@ load: higher after in both runs in some (Draw at 48 with build-up on, by
 lower in others (Clay at 48 with build-up on; a layer of Flatten at 24).
 Neither a layer nor a brush that does one thing uses the copy, and their
 one new call ends a frame that holds nothing, so I read these as the
-load's; the whole table is in the pull request. For issue 62: the copy could be brought up to date over the
-bricks the brush's own write touched, in place of made again.
+load's; the whole table is in the pull request. For issue 62: the copy
+could be brought up to date over the bricks the brush's own write
+touched, in place of made again.
 
-STROKE
+`what_a_stroke_costs` (`app/replay.rs`, ignored; `cargo test --release
+-p hani-app -- --ignored --nocapture what_a_stroke_costs`), two runs a
+side, the first pair before then after and the second after then before,
+load 7.3 to 12.3. On the ball the app opens with, every row's edit
+median is the same to 0.01 ms before and after, and the timed medians
+move by up to 0.14 ms, down as often as up. On four times the voxels, two rows were higher after
+in both pairs: Smooth at 8 events a frame (edit median 16.3 and 16.6 ms
+before, 30.1 and 23.9 after) and Draw over a partial mask at 8 events a
+frame (9.7 and 10.2 before, 18.3 and 15.5 after). Neither brush is
+touched by this beyond a clamp of its gain at 1, and Smooth with creases
+on, whose edit is the same work, went the other way (21.5 and 16.0
+before, 15.9 and 17.0 after). Those rows alone, three times a run, two
+runs a side interleaved (load 4.5 to 12.5), gave edit medians of 17.1 to
+31.4 ms for Smooth before and 14.4 to 27.0 after, 13.4 to 32.5 for Smooth
+with creases on before and 15.1 to 24.5 after, and 10.7 to 20.2 for Draw
+over a mask before and 10.7 to 18.6 after: the spread of one row on
+one side is wider than the difference. I read no change in a stroke.
 
 ## One table of sections (issue 436, 2026-12-17)
 
