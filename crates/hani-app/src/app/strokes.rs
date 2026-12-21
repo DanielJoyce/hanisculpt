@@ -174,11 +174,12 @@ impl Hani {
             // Past the last early return, so the recorder opens on the body
             // that is about to be warped and not a moment sooner.
             self.arm_recorder();
+            let symmetry = self.framed_symmetry();
             self.move_stroke.begin(
-                self.doc.active_volume(),
+                self.brush_scratch.settle(self.doc.active_volume_mut()),
                 &brush,
                 point,
-                self.framed_symmetry(),
+                symmetry,
                 MIRROR_CENTRE,
             );
             self.move_grab = Some(point);
@@ -188,7 +189,8 @@ impl Hani {
         };
 
         let target = self.view_plane_point(pixel, grab);
-        self.move_stroke.drag_to(self.doc.active_volume_mut(), target, pressure);
+        let volume = self.brush_scratch.settle(self.doc.active_volume_mut());
+        self.move_stroke.drag_to(volume, target, pressure);
 
         // Re-anchor once this lock has warped as far as it safely can, and let
         // the drag carry on from where the material now is.
@@ -208,11 +210,12 @@ impl Hani {
         // one undo entry.
         if self.move_stroke.is_at_the_limit() {
             let carried = grab + self.move_stroke.applied();
+            let symmetry = self.framed_symmetry();
             self.move_stroke.begin(
-                self.doc.active_volume(),
+                self.brush_scratch.settle(self.doc.active_volume_mut()),
                 &brush,
                 carried,
-                self.framed_symmetry(),
+                symmetry,
                 MIRROR_CENTRE,
             );
             self.move_grab = Some(carried);

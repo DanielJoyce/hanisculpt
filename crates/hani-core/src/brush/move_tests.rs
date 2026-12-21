@@ -89,9 +89,9 @@ fn ramp_along_x(slope: f32) -> Volume {
 /// while the drag is happening and leave no trace in where it ends up.
 fn gesture(volume: &mut Volume, brush: &Brush, at: Vec3, through: &[Vec3]) {
     let mut stroke = MoveStroke::new();
-    stroke.begin(volume, brush, at, Symmetry::OFF, Vec3::ZERO);
+    stroke.begin(BrushScratch::new().settle(volume), brush, at, Symmetry::OFF, Vec3::ZERO);
     for point in through {
-        stroke.drag_to(volume, *point, 1.0);
+        stroke.drag_to(BrushScratch::new().settle(volume), *point, 1.0);
     }
     stroke.end();
 }
@@ -444,8 +444,8 @@ fn a_mirrored_gesture_drags_the_twin_the_other_way() {
     let brush = Brush { kind: BrushKind::Move, radius: 9.0, strength: 1.0, ..Brush::default() };
     let at = Vec3::new(24.0, 0.0, 0.0);
     let mut stroke = MoveStroke::new();
-    stroke.begin(&volume, &brush, at, Symmetry::X, Vec3::ZERO);
-    stroke.drag_to(&mut volume, at + Vec3::Y * 3.0, 1.0);
+    stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::X, Vec3::ZERO);
+    stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::Y * 3.0, 1.0);
     stroke.end();
 
     // Both bumps rose along plus Y, because the mirror is across x and Y is
@@ -509,8 +509,14 @@ fn a_masked_body_gives_a_move_gesture_half_the_drag_cap() {
             volume.mask_mut().write(IVec3::new(400, 400, 400), PROTECTED);
         }
         let mut stroke = MoveStroke::new();
-        stroke.begin(&volume, &brush, at, Symmetry::OFF, Vec3::ZERO);
-        stroke.drag_to(&mut volume, far, 1.0);
+        stroke.begin(
+            BrushScratch::new().settle(&mut volume),
+            &brush,
+            at,
+            Symmetry::OFF,
+            Vec3::ZERO,
+        );
+        stroke.drag_to(BrushScratch::new().settle(&mut volume), far, 1.0);
         let applied = stroke.applied().length();
         stroke.end();
         applied
@@ -578,8 +584,8 @@ fn material_dragged_into_masked_space_does_not_pick_up_its_mask() {
     }
 
     let mut stroke = MoveStroke::new();
-    stroke.begin(&volume, &brush, at, Symmetry::OFF, Vec3::ZERO);
-    stroke.drag_to(&mut volume, at + Vec3::X * 8.0, 1.0);
+    stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::OFF, Vec3::ZERO);
+    stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
     stroke.end();
 
     // The material that arrived brought its own protection with it, which
@@ -624,8 +630,8 @@ fn every_layer_travels_with_the_material_under_a_move() {
 
     let mut stroke = MoveStroke::new();
     volume.begin_stroke();
-    stroke.begin(&volume, &brush, at, Symmetry::OFF, Vec3::ZERO);
-    stroke.drag_to(&mut volume, at + Vec3::X * 8.0, 1.0);
+    stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::OFF, Vec3::ZERO);
+    stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
     stroke.end();
     let edit = volume.end_stroke().expect("a stroke");
 
@@ -681,8 +687,8 @@ fn paint_under_protection_stays_put_under_a_move() {
         .collect();
 
     let mut stroke = MoveStroke::new();
-    stroke.begin(&volume, &brush, at, Symmetry::OFF, Vec3::ZERO);
-    stroke.drag_to(&mut volume, at + Vec3::X * 8.0, 1.0);
+    stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::OFF, Vec3::ZERO);
+    stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
     stroke.end();
 
     assert!(before.iter().any(|(_, paint)| *paint != BARE), "the fixture holds no paint");
@@ -712,8 +718,8 @@ fn undoing_a_move_puts_the_paint_back() {
 
     volume.begin_stroke();
     let mut stroke = MoveStroke::new();
-    stroke.begin(&volume, &brush, at, Symmetry::OFF, Vec3::ZERO);
-    stroke.drag_to(&mut volume, at + Vec3::X * 8.0, 1.0);
+    stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::OFF, Vec3::ZERO);
+    stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
     stroke.end();
     let edit = volume.end_stroke().expect("a drag recorded nothing");
     assert!(edit.paint_len() > 0, "the gesture recorded no paint brick");
@@ -850,10 +856,10 @@ fn a_gesture_straddling_a_mirror_plane_still_reads_the_field() {
 
     let mut volume = ramp_along_x(slope);
     let mut stroke = MoveStroke::new();
-    stroke.begin(&volume, &brush, at, Symmetry::X, Vec3::ZERO);
+    stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::X, Vec3::ZERO);
     // Away from the plane, so the read at `at` goes further from the twin
     // rather than back toward it.
-    stroke.drag_to(&mut volume, at - Vec3::X * cap, 1.0);
+    stroke.drag_to(BrushScratch::new().settle(&mut volume), at - Vec3::X * cap, 1.0);
     stroke.end();
 
     // At the brush centre the falloff is 1 and the twin's is 0, so the
@@ -883,9 +889,13 @@ fn a_whole_gesture_is_one_undo_entry_however_many_events_it_takes() {
 
     volume.begin_stroke();
     let mut stroke = MoveStroke::new();
-    stroke.begin(&volume, &brush, at, Symmetry::OFF, Vec3::ZERO);
+    stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::OFF, Vec3::ZERO);
     for step in 1..=10 {
-        stroke.drag_to(&mut volume, at + Vec3::Y * step as f32 * 0.4, 1.0);
+        stroke.drag_to(
+            BrushScratch::new().settle(&mut volume),
+            at + Vec3::Y * step as f32 * 0.4,
+            1.0,
+        );
     }
     stroke.end();
     let edit = volume.end_stroke().expect("a gesture that moved the surface recorded nothing");
@@ -916,21 +926,21 @@ fn an_event_that_has_not_moved_the_pointer_costs_nothing() {
     let mut dirty = Vec::new();
 
     let mut stroke = MoveStroke::new();
-    stroke.begin(&volume, &brush, at, Symmetry::OFF, Vec3::ZERO);
-    stroke.drag_to(&mut volume, at + Vec3::Y * 3.0, 1.0);
+    stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, Symmetry::OFF, Vec3::ZERO);
+    stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::Y * 3.0, 1.0);
     volume.take_dirty(&mut dirty);
     assert!(!dirty.is_empty(), "the first event of a gesture must do the work");
 
-    stroke.drag_to(&mut volume, at + Vec3::Y * 3.0, 1.0);
+    stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::Y * 3.0, 1.0);
     volume.take_dirty(&mut dirty);
     assert!(dirty.is_empty(), "the same drag was applied twice");
 
     // And so does dragging on past the cap, because the displacement has
     // already clamped and is no longer changing.
-    stroke.drag_to(&mut volume, at + Vec3::Y * 500.0, 1.0);
+    stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::Y * 500.0, 1.0);
     volume.take_dirty(&mut dirty);
     assert!(!dirty.is_empty(), "reaching the cap is still a change");
-    stroke.drag_to(&mut volume, at + Vec3::Y * 900.0, 1.0);
+    stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::Y * 900.0, 1.0);
     volume.take_dirty(&mut dirty);
     assert!(dirty.is_empty(), "dragging further past the cap redid the warp for nothing");
     stroke.end();
@@ -943,13 +953,13 @@ fn an_event_that_has_not_moved_the_pointer_costs_nothing() {
 #[test]
 fn a_gesture_is_anchored_at_each_place_once() {
     use super::symmetry_frames::symmetry_tests::{old_twins, roads_symmetries};
-    let volume = sphere_with_a_bump();
+    let mut volume = sphere_with_a_bump();
     let brush = Brush { kind: BrushKind::Move, radius: 6.0, strength: 1.0, ..Brush::default() };
     let at = Vec3::new(14.1, 9.7, 17.3);
     let centre = Vec3::new(0.5, -0.25, 0.75);
     for (name, symmetry) in roads_symmetries() {
         let mut stroke = MoveStroke::new();
-        stroke.begin(&volume, &brush, at, symmetry, centre);
+        stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, symmetry, centre);
         let places = stroke.anchor_places();
         assert_eq!(places.len(), symmetry.twins(centre).len(), "{name}");
         let old = old_twins(symmetry, centre);
@@ -993,8 +1003,8 @@ fn under_sixteen_turns_and_three_mirrors_the_material_goes_as_far_as_the_pointer
         let mut volume = ball();
         let mut stroke = MoveStroke::new();
         volume.begin_stroke();
-        stroke.begin(&volume, &brush, at, symmetry, Vec3::ZERO);
-        stroke.drag_to(&mut volume, at + Vec3::Y * 1.5, 1.0);
+        stroke.begin(BrushScratch::new().settle(&mut volume), &brush, at, symmetry, Vec3::ZERO);
+        stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::Y * 1.5, 1.0);
         stroke.end();
         let _ = volume.end_stroke();
         volume

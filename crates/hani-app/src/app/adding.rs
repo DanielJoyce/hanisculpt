@@ -811,7 +811,10 @@ impl Hani {
         let how = self.inserts.how();
         let twins = self.framed_symmetry().twins(super::MIRROR_CENTRE);
         let state = &mut self.inserts;
-        let volume = self.doc.active_volume_mut();
+        // Through the door: a Smooth held over the field is finished first.
+        // See `hani_core::brush::door`.
+        let mut field = self.brush_scratch.settle(self.doc.active_volume_mut());
+        let volume: &mut Volume = &mut field;
         let mut join = |solid: &dyn Solid| {
             state.join.add(volume, solid, how);
             for flip in twins.copies() {
@@ -1073,7 +1076,9 @@ impl Hani {
         let voxel_size = self.doc.voxel_size();
         let turned = self.inserts.cut;
         let join = &mut self.inserts.join;
-        let volume = self.doc.active_volume_mut();
+        // Through the door, as `add_piece` is.
+        let mut field = self.brush_scratch.settle(self.doc.active_volume_mut());
+        let volume: &mut Volume = &mut field;
         join.clear(volume);
         for Drape { centre, frame, half, heights } in &drapes {
             if let Some(stamp) =
@@ -1121,7 +1126,8 @@ impl Hani {
         if !self.let_go_of_the_press() {
             return;
         }
-        self.inserts.join.clear(self.doc.active_volume_mut());
+        // Through the door, as every write of the field here is.
+        self.inserts.join.clear(&mut self.brush_scratch.settle(self.doc.active_volume_mut()));
         drop(self.doc.active_volume_mut().end_stroke());
         self.remesh_dirty();
         self.refresh_overlay();
@@ -1217,7 +1223,7 @@ impl Hani {
             _ => false,
         };
         // A body of its own: nothing of it stays in the body in hand.
-        self.inserts.join.clear(self.doc.active_volume_mut());
+        self.inserts.join.clear(&mut self.brush_scratch.settle(self.doc.active_volume_mut()));
         drop(self.doc.active_volume_mut().end_stroke());
         self.remesh_dirty();
         let pieces = std::mem::take(&mut self.inserts.pieces);
@@ -1448,6 +1454,7 @@ mod tests {
     use super::*;
     use crate::app::test_support::same_field;
     use crate::message::{PointerButton, PointerEvent, Workspace};
+    use hani_core::{BrushKind, BrushScratch};
 
     const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
 
@@ -2873,6 +2880,98 @@ mod tests {
         // A body that is gone cannot be lent.
         choose(&mut app, Insert::Body(NodeId(987_654)));
         assert_eq!(app.status, "that body is not in the document any more");
+    }
+
+    /// Stamps of Smooth kept back, in a stroke left open, on the far side
+    /// of the ball from the pointer: as a frame of Smooth leaves them before
+    /// its end. Bumps are drawn there first, so that the smoothing has
+    /// something to move. Then `after`, with the frame still open.
+    fn smooth_kept_behind(app: &mut Hani, after: fn(&mut Hani)) {
+        let (front, _) = on_the_ball(MIDDLE);
+        let back = -front;
+        let across = back.normalize().any_orthogonal_vector();
+        let brush =
+            |kind, radius| hani_core::Brush { kind, radius, strength: 0.8, ..Default::default() };
+        let volume = app.doc.active_volume_mut();
+        volume.begin_stroke();
+        for (brush, steps) in
+            [(brush(BrushKind::Draw, 4.0), -2..=2), (brush(BrushKind::Smooth, 8.0), -3..=3)]
+        {
+            for step in steps {
+                let point = (back + across * (step as f32 * 2.0)).normalize() * back.length();
+                let normal = volume.gradient_world(point);
+                let stamp = hani_core::Stamp::new(point, normal, BrushDirection::Add);
+                brush.apply(volume, &stamp, &mut app.brush_scratch);
+            }
+        }
+        assert!(app.brush_scratch.frame_open(), "the fixture keeps no stamp of Smooth back");
+        after(app);
+    }
+
+    /// An insert set down while a frame of Smooth holds stamps back
+    /// finishes the frame before it writes, through the door
+    /// (`hani_core::brush::door`, issue 430): the same field as with the
+    /// frame ended by hand first. A laid cable writes by `add_piece`, dragged
+    /// or along a sketch at Apply (`lay_cable`), and a map by `set_map`.
+    /// Before, the first write went over the field the kept stamps were made
+    /// against, and the frame's end stopped a debug build; a release build
+    /// dropped the stamps.
+    #[test]
+    fn an_insert_finishes_a_held_smooth_before_it_writes() {
+        // Its state is reached by hand: Smooth stamped straight onto
+        // `app.brush_scratch`. No road a person can take leads there today,
+        // since every event handled ends the frame and a change of the
+        // modifiers handles the moves waiting (the review of pull request
+        // 587). The settle guards a later change to how moves are batched.
+        let (from, to) = (Vec2::new(340.0, 300.0), Vec2::new(460.0, 300.0));
+        // The press, then the moves of the drag in one frame: a frame
+        // handled with nothing set down in it ends Smooth's frame at its
+        // end (`Hani::handle_moves`), and the first write would come after
+        // that.
+        let dragged = |app: &mut Hani| {
+            press(app, from);
+            for step in 1..=12 {
+                let at = from.lerp(to, step as f32 / 12.0);
+                let position = iced::Vector::new(at.x, at.y);
+                drop(app.update(Message::Pointer(PointerEvent::Moved { position, size: SIZE })));
+            }
+            app.handle_moves();
+            release(app);
+        };
+        // The cable at a sketch's Apply, along the same line on the model.
+        let line: Vec<Vec3> =
+            (0..=6).map(|step| on_the_ball(from.lerp(to, step as f32 / 6.0)).0).collect();
+        let applied = |app: &mut Hani| app.lay_cable(&line, false, BrushDirection::Add);
+        type Lay<'a> = &'a dyn Fn(&mut Hani);
+        let cases: [(&str, Insert, Lay); 3] = [
+            ("a laid cable dragged", Insert::Laid, &dragged),
+            ("a map dragged", Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud)), &dragged),
+            ("a laid cable at Apply", Insert::Laid, &applied),
+        ];
+        for (case, what, lay) in cases {
+            let set_down = |after: fn(&mut Hani)| {
+                let mut app = app();
+                choose(&mut app, what);
+                update(&mut app, Message::BrushRadiusChanged(2.0));
+                smooth_kept_behind(&mut app, after);
+                lay(&mut app);
+                app
+            };
+            let by_hand =
+                set_down(|app| app.brush_scratch.finish_frame(app.doc.active_volume_mut()));
+            // The kept stamps forgotten, as a release build forgot them: the
+            // fixture's smoothing is something to lose.
+            let forgotten = set_down(|app| {
+                app.brush_scratch = BrushScratch::new();
+                app.brush_scratch.smooth_by_frames(true);
+            });
+            assert!(!same_field(&by_hand, &forgotten), "{case}: the kept stamps move nothing");
+            let through_the_door = set_down(|_| {});
+            assert!(
+                same_field(&by_hand, &through_the_door),
+                "{case} did not finish the held Smooth before it wrote"
+            );
+        }
     }
 
     /// A cable laid by a drag follows the model: it is on it from end to

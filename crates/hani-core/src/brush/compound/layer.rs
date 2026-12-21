@@ -638,11 +638,15 @@ impl Compound {
             return;
         }
 
+        // A frame's kept stamps of Smooth have their wider move made first.
+        // See `brush/door.rs`.
+        scratch.finish_frame(volume);
+
         let voxel_size = volume.voxel_size();
         let radius = self.radius;
         let inverse_radius = 1.0 / radius;
         // No more than all of a layer, however hard the brush is set.
-        let gain = (self.strength * stamp.pressure).min(1.0);
+        let gain = crate::brush::gain(self.strength, stamp.pressure);
         // How far a push moves the surface at full weight, in voxels, and
         // an inflation.
         let depth = radius / voxel_size * LAYER_DEPTH;

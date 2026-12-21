@@ -6,7 +6,7 @@
 
 use glam::{IVec3, Vec3};
 
-use super::{Brush, FalloffCurve, Skipping, Symmetry};
+use super::{Brush, FalloffCurve, Skipping, Symmetry, Writable};
 use crate::brick::{BRICK_DIM, BrickCoord};
 use crate::mask::PROTECTED;
 use crate::region::FieldRegion;
@@ -349,14 +349,20 @@ impl MoveStroke {
     /// Reuses whatever storage the last gesture left behind. The snapshots are
     /// the whole cost of a Move gesture that is not a pointer event, and they
     /// are taken exactly once.
+    ///
+    /// The field comes through the door ([`BrushScratch::settle`]), so what
+    /// is locked is not a field a frame of Smooth has yet to finish.
+    ///
+    /// [`BrushScratch::settle`]: super::BrushScratch::settle
     pub fn begin(
         &mut self,
-        volume: &Volume,
+        volume: Writable<'_>,
         brush: &Brush,
         at: Vec3,
         symmetry: Symmetry,
         centre: Vec3,
     ) {
+        let volume: &Volume = &volume;
         self.anchors.clear();
         self.applied = Vec3::ZERO;
         self.brush = *brush;
@@ -428,7 +434,7 @@ impl MoveStroke {
     /// and however many events it has taken to get there. Nothing accumulates:
     /// this writes the same answer whether it is the first event of the gesture
     /// or the thousandth.
-    pub fn drag_to(&mut self, volume: &mut Volume, to: Vec3, pressure: f32) {
+    pub fn drag_to(&mut self, volume: Writable<'_>, to: Vec3, pressure: f32) {
         self.drag_to_where(volume, to, pressure, Skipping::On);
     }
 
@@ -442,15 +448,16 @@ impl MoveStroke {
     /// [`Skipping::Off`].
     pub(super) fn drag_to_where(
         &mut self,
-        volume: &mut Volume,
+        mut volume: Writable<'_>,
         to: Vec3,
         pressure: f32,
         skipping: Skipping,
     ) {
+        let volume: &mut Volume = &mut volume;
         let Some(anchor) = self.anchors.first() else {
             return;
         };
-        let gain = (self.brush.strength * pressure).max(0.0);
+        let gain = super::gain(self.brush.strength, pressure);
         let drag = ((to - anchor.origin) * gain).clamp_length_max(self.max_drag);
         if !drag.is_finite() {
             return;

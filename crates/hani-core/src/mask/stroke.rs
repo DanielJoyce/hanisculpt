@@ -110,6 +110,10 @@ impl MaskStroke {
         centre: Vec3,
         scratch: &mut BrushScratch,
     ) {
+        // A frame's kept stamps of Smooth are let through by the mask they
+        // were laid under: their wider move is made before the mask changes.
+        // See `brush/door.rs`.
+        scratch.finish_frame(volume);
         if op == MaskOp::Blur {
             brush.blur_mask_symmetric(volume, stamp, symmetry, centre, scratch);
             return;
@@ -125,7 +129,7 @@ impl MaskStroke {
         }
         let voxel_size = volume.voxel_size();
         let inverse_radius = 1.0 / brush.radius;
-        let gain = (brush.strength * stamp.pressure).clamp(0.0, 1.0);
+        let gain = crate::brush::gain(brush.strength, stamp.pressure);
         let extent = Vec3::splat(brush.radius);
         let (lo, hi) = volume.voxel_bounds(stamp.centre - extent, stamp.centre + extent);
         let pattern = if brush.pattern.is_off() {
@@ -255,7 +259,7 @@ impl Brush {
 
         let voxel_size = volume.voxel_size();
         let inverse_radius = 1.0 / self.radius;
-        let gain = (self.strength * stamp.pressure).clamp(0.0, 1.0);
+        let gain = crate::brush::gain(self.strength, stamp.pressure);
         let extent = Vec3::splat(self.radius);
         let (lo, hi) = volume.voxel_bounds(stamp.centre - extent, stamp.centre + extent);
 

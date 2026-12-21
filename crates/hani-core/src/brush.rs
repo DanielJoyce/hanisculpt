@@ -96,7 +96,13 @@ mod kind_tests;
 mod move_stroke;
 // The classic path: one stamp of one of the six brushes.
 mod classic;
+// The door before a write, and how hard a stamp bites.
+mod door;
+#[cfg(test)]
+mod gain_tests;
 
+pub use door::Writable;
+pub(crate) use door::gain;
 pub use falloff::FalloffCurve;
 pub use kind::{BrushDirection, BrushKind};
 pub use move_stroke::MoveStroke;
@@ -244,8 +250,8 @@ impl BrushScratch {
     }
 
     /// The end of a frame: the wider move of Smooth's stamps since the last
-    /// call, made once. Nothing if none waits, or if the field has been
-    /// written since by something other than those stamps.
+    /// call, made once. Nothing if none waits. Every writer of the field
+    /// calls it before it writes (`brush/door.rs`).
     pub fn finish_frame(&mut self, volume: &mut Volume) {
         self.reach.finish_frame(volume, &mut self.region);
     }

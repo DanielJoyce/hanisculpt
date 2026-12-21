@@ -118,7 +118,8 @@ impl Volume {
         strength: f32,
         progress: &PressProgress,
     ) -> SmoothedAllOver {
-        let strength = if strength.is_nan() { 0.0 } else { strength.clamp(0.0, 1.0) };
+        // The one rule for how hard a stamp bites, at a pressure of 1.
+        let strength = crate::brush::gain(strength, 1.0);
         if strength <= 0.0 {
             return SmoothedAllOver { edit: None, pieces: 0 };
         }

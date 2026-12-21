@@ -1318,7 +1318,7 @@ impl PaintRegion {
 mod tests {
     use super::*;
     use crate::body::Document;
-    use crate::brush::{Brush, BrushKind, MoveStroke, Symmetry};
+    use crate::brush::{Brush, BrushKind, BrushScratch, MoveStroke, Symmetry};
     use crate::mesh::{BrickMesh, MeshScratch};
     use crate::orientation::Facing;
 
@@ -2002,8 +2002,14 @@ mod tests {
         assert!(red > 100 && blue > 50, "the fixture: {red} red and {blue} blue");
 
         let mut stroke = MoveStroke::new();
-        stroke.begin(&volume, &brush, at, Symmetry::OFF, Vec3::ZERO);
-        stroke.drag_to(&mut volume, at + Vec3::X * 8.0, 1.0);
+        stroke.begin(
+            BrushScratch::new().settle(&mut volume),
+            &brush,
+            at,
+            Symmetry::OFF,
+            Vec3::ZERO,
+        );
+        stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
         stroke.end();
         for (cell, paint) in before {
             assert_eq!(volume.paint().at(cell), paint, "protected paint moved at {cell}");
@@ -2024,8 +2030,8 @@ mod tests {
         // is still some voxels.
         let wide = Brush { radius: 14.0, strength: 1.0, ..brush };
         let mut stroke = MoveStroke::new();
-        stroke.begin(&volume, &wide, at, Symmetry::OFF, Vec3::ZERO);
-        stroke.drag_to(&mut volume, at + Vec3::X * 12.0, 1.0);
+        stroke.begin(BrushScratch::new().settle(&mut volume), &wide, at, Symmetry::OFF, Vec3::ZERO);
+        stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 12.0, 1.0);
         stroke.end();
 
         let (mut judged, mut furthest) = (0, 0.0_f32);
@@ -2080,8 +2086,14 @@ mod tests {
 
         let mut stroke = MoveStroke::new();
         volume.begin_stroke();
-        stroke.begin(&volume, &brush, at, Symmetry::OFF, Vec3::ZERO);
-        stroke.drag_to(&mut volume, at + Vec3::X * 8.0, 1.0);
+        stroke.begin(
+            BrushScratch::new().settle(&mut volume),
+            &brush,
+            at,
+            Symmetry::OFF,
+            Vec3::ZERO,
+        );
+        stroke.drag_to(BrushScratch::new().settle(&mut volume), at + Vec3::X * 8.0, 1.0);
         stroke.end();
         let edit = volume.end_stroke().expect("the move changed the body");
 

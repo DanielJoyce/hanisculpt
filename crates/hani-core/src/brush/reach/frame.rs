@@ -183,6 +183,11 @@ struct Group {
 /// to 0.078 by frames of 8.
 pub(crate) const MOST_KEPT: usize = 3;
 
+/// What a debug build says of kept stamps that meet a field written since,
+/// or a stroke after their own.
+const UNFINISHED: &str = "a frame's kept stamps of Smooth met a field written since, or another \
+                          stroke: a writer, or the stroke's end, did not end the frame";
+
 /// The stamps of the frame so far.
 #[derive(Debug, Default)]
 pub(crate) struct Frame {
@@ -193,6 +198,10 @@ pub(crate) struct Frame {
     /// nothing.
     body: usize,
     written: u64,
+    /// Of which of the body's strokes ([`Volume::strokes_begun`]): one that
+    /// has ended has had its undo entry, and its stamps' move is not the
+    /// next stroke's to make.
+    stroke: u64,
     groups: Vec<Group>,
     /// Each group's middle at the last frame's end, for which way the stroke
     /// is going, and how many stamps the largest group had.
@@ -265,9 +274,15 @@ impl ReachScratch {
         }
         let body = volume as *const Volume as usize;
         let generation = volume.field_generation();
-        if !self.frame.groups.is_empty()
-            && (self.frame.body != body || self.frame.written != generation)
-        {
+        let stroke = volume.strokes_begun();
+        let stale = !self.frame.groups.is_empty()
+            && (self.frame.body != body
+                || self.frame.written != generation
+                || self.frame.stroke != stroke);
+        // Every writer ends the frame first (`brush/door.rs`): kept stamps of
+        // another field are a writer that did not.
+        debug_assert!(!stale, "{UNFINISHED}");
+        if stale {
             self.frame.forget();
         }
         let extent = Vec3::splat(radius);
@@ -285,6 +300,7 @@ impl ReachScratch {
         let frame = &mut self.frame;
         frame.body = body;
         frame.written = generation;
+        frame.stroke = stroke;
         let kept = Kept {
             centre,
             radius_squared: radius * radius,
@@ -368,15 +384,23 @@ impl ReachScratch {
     }
 
     /// Make the wider move of the frame's stamps, once: see the module
-    /// documentation. Nothing if there were none, or if the field has been
-    /// written since by something else, or the body is not theirs.
+    /// documentation. Nothing if there were none.
     pub(crate) fn finish_frame(&mut self, volume: &mut Volume, region: &mut FieldRegion) {
         self.frame.begun = false;
         if self.frame.groups.is_empty() {
             return;
         }
         let body = volume as *const Volume as usize;
-        if self.frame.body == body && self.frame.written == volume.field_generation() {
+        let theirs = self.frame.body == body
+            && self.frame.written == volume.field_generation()
+            && self.frame.stroke == volume.strokes_begun();
+        // Every writer ends the frame first (`brush/door.rs`), and so does
+        // every way out of a stroke, so the field is still the one the
+        // stamps were kept against, in their stroke. In a release build they
+        // are forgotten, which leaves the field whole and short of their
+        // wider move.
+        debug_assert!(theirs, "{UNFINISHED}");
+        if theirs {
             let groups = std::mem::take(&mut self.frame.groups);
             let mut heres = Vec::with_capacity(groups.len());
             for group in &groups {

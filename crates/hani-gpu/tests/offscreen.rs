@@ -757,9 +757,16 @@ fn every_brush_leaves_a_visible_mark() {
                 // Move has no stamp either: it is a gesture of its own, as
                 // the application drags it, pressed here and pulled 4 mm.
                 let mut drag = MoveStroke::new();
-                drag.begin(&volume, &brush, at, Symmetry::OFF, Vec3::ZERO);
+                drag.begin(
+                    brush_scratch.settle(&mut volume),
+                    &brush,
+                    at,
+                    Symmetry::OFF,
+                    Vec3::ZERO,
+                );
                 for pulled in 1..=4 {
-                    drag.drag_to(&mut volume, at + Vec3::Y * pulled as f32, 1.0);
+                    let to = at + Vec3::Y * pulled as f32;
+                    drag.drag_to(brush_scratch.settle(&mut volume), to, 1.0);
                 }
                 drag.end();
                 continue;

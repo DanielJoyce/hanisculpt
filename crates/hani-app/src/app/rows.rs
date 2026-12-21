@@ -397,7 +397,7 @@ impl Hani {
             let studio = &mut self.studio;
             studio.gesture.begin();
             let pressed = studio.gesture.apply(
-                self.doc.active_volume_mut(),
+                self.brush_scratch.settle(self.doc.active_volume_mut()),
                 &studio.alpha,
                 &placement,
                 symmetry,
