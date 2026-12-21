@@ -489,9 +489,15 @@ impl Hani {
     }
 
     pub(super) fn sculpt_to(&mut self, pixel: Vec2, direction: BrushDirection, start: bool) {
+        // Shift over an insert or the stamp smooths, and what the drag is
+        // is taken at its press. See `app/shift_smooths.rs`.
+        if start {
+            self.take_what_the_drag_is();
+        }
+        let smooths_over = self.smooths_over();
         // A shape or a cable being added is a gesture of its own too. See
         // `app/adding.rs`.
-        if self.inserting() {
+        if self.inserting() && !smooths_over {
             self.add_to(pixel, direction, start);
             return;
         }
@@ -500,7 +506,7 @@ impl Hani {
         // in Sculpt: every touch of the paint brush is reached from here,
         // and with Stamp on each of them pressed the picture into the model
         // (issue 265). See `app/picture_in_hand.rs`.
-        if self.stamping() {
+        if self.stamping() && !smooths_over {
             self.stamp_to(pixel, direction, start);
             return;
         }
@@ -629,13 +635,21 @@ impl Hani {
     /// **And with Smooth's own falloff** (its Round shape too, in
     /// [`Hani::profile_for`]), since each tool has its own (issue 446). The
     /// radius is the one exception, above.
+    ///
+    /// Over an insert, a cable or the stamp in Sculpt too, and a drag of
+    /// Sculpt begun with one in hand is what it began as, whatever Shift
+    /// does after the press: see `app/shift_smooths.rs`.
     pub(super) fn effective_brush(&self) -> Brush {
         // Shift, or a pen's button set to smooth. See `app/pen_buttons.rs`.
+        let smoothing = match self.begun_over() {
+            Some(over) => over == shift_smooths::Over::Smooths,
+            None => self.smoothing(),
+        };
         // With the mask up, Shift is the mask's Blur at the mask's own size,
         // falloff and strength (`mask_stroke_to` strokes with `self.brush`),
         // so the ring shows those and none of Smooth's (the review of pull
         // request 574, T2).
-        if !self.smoothing() || self.tool == Tool::Mask {
+        if !smoothing || self.tool == Tool::Mask {
             return self.brush;
         }
         let smooth = self.own(self.owner_of(BrushKind::Smooth));
@@ -645,8 +659,10 @@ impl Hani {
         // issue 446: "Radius coming over is fine. I think it makes the most
         // sense for quickly smoothing on toggle." Smooth's own is held to
         // what the document allows, as it is when Smooth is taken up: a
-        // file opened while it was kept may allow less.
-        let radius = if self.tool_in_hand_with(|_| false).reads().radius {
+        // file opened while it was kept may allow less. The tool in hand is
+        // asked Shift aside: Shift over a cable is Smooth's field tool, which
+        // reads a radius whatever the cable does.
+        let radius = if self.tool_in_hand_shift_aside(|_| false).reads().radius {
             self.brush.radius
         } else {
             smooth.radius.clamp(MIN_RADIUS_MM, self.max_radius())

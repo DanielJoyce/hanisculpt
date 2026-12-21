@@ -457,16 +457,29 @@ pub(super) struct Takes {
 impl Hani {
     /// What is in hand, as the brush's controls see it. In the order
     /// `rail_lit` asks: measuring over every tool, then the tool, a part
-    /// in hand, the stamp, and the brush's kind.
+    /// in hand, the stamp, and the brush's kind; Shift over a part or the
+    /// stamp in Sculpt is the Smooth brush, before either.
     pub(super) fn tool_in_hand(&self) -> ToolInHand {
-        self.tool_in_hand_with(Self::levels_to_a_plane)
+        // Shift over an insert or the stamp is the Smooth brush. See
+        // `app/shift_smooths.rs`: only with the Sculpt tool, where the tool
+        // in hand, Shift aside, is that part or the stamp. Measuring is
+        // before it, as before every tool.
+        if !self.measure.armed && self.smooths_over() {
+            return ToolInHand::Field { levels: self.levels_to_a_plane() };
+        }
+        self.tool_in_hand_shift_aside(Self::levels_to_a_plane)
     }
 
-    /// [`Self::tool_in_hand`], with `levels` asked only of a brush of the
-    /// field. For [`Self::effective_brush`], which `levels_to_a_plane` asks
-    /// in turn, and which wants only whether the tool reads a radius: the
-    /// same whether it levels or not.
-    pub(super) fn tool_in_hand_with(&self, levels: impl FnOnce(&Self) -> bool) -> ToolInHand {
+    /// [`Self::tool_in_hand`], Shift aside: the insert, cable or stamp in
+    /// hand even while Shift smooths over it, with `levels` asked only of a
+    /// brush of the field. For [`Self::effective_brush`], which wants the
+    /// radius of the tool in hand under Shift, and which `levels_to_a_plane`
+    /// asks in turn: it passes `|_| false`, since whether a tool reads a
+    /// radius is the same whether it levels or not.
+    pub(super) fn tool_in_hand_shift_aside(
+        &self,
+        levels: impl FnOnce(&Self) -> bool,
+    ) -> ToolInHand {
         use crate::message::PaintTouch;
         if self.measure.armed {
             return ToolInHand::Measure;

@@ -210,7 +210,8 @@ reach is a quarter of the brush's radius (`REACH`) whatever the strength;
 the strength says only how much a stamp lays. The maintainer, 2026-12-01:
 *"Smooth is smooth. Sharp edges and fine details go away. Strength should
 not affect area."* Shift smooths at the Smooth brush's strength whatever
-brush is in hand (`brush/reach.rs`).
+brush is in hand (`brush/reach.rs`), an insert, a cable and the stamp in
+Sculpt too (issue 570, `app/shift_smooths.rs`).
 
 ### The maintainer's words that still rule a tool
 
