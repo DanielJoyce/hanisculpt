@@ -327,6 +327,43 @@ fn a_mirrored_stroke_carries_the_mirror_image_of_its_pattern() {
     assert!(wrong.is_empty(), "off the mirror image:\n{}", wrong.join("\n"));
 }
 
+/// Every writer under every symmetry, the patterns taken in turn. The
+/// property below draws its stroke at random, and a plane and four turns
+/// together (planes 45 degrees apart) leave it so little room clear of
+/// its copies that it seldom draws one; here a stroke is found for each.
+#[test]
+fn every_writer_under_every_symmetry_carries_the_image_of_its_pattern() {
+    // Its permutations: off every plane of every symmetry here by at
+    // least a third of the ball's radius, for one of them or another.
+    let (a, b, c) = (0.85, 0.5, 0.35);
+    let ways = [(a, b, c), (a, c, b), (b, a, c), (b, c, a), (c, a, b), (c, b, a)];
+    let mut wrong = Vec::new();
+    for (index, (name, symmetry)) in symmetries().into_iter().enumerate() {
+        let stamps = ways
+            .iter()
+            .map(|&(x, y, z)| stroke(Vec3::new(x, y, z).normalize()))
+            .find(|stamps| nearest_copy(symmetry, stamps) > CLEAR)
+            .unwrap_or_else(|| panic!("no stroke clear of its copies under {name}"));
+        for (turn, writer) in WRITERS.into_iter().enumerate() {
+            let kind = KINDS[(index + turn) % KINDS.len()];
+            // Not a scale that divides the lattice. At 5.0 a weave cell's
+            // edge falls exactly on a voxel (50 / 5 = 10.0), and a turn's
+            // rounding (a quarter turn's cosine is -4.4e-8 in f32, not 0)
+            // reads 49.99999 there and floors it into the cell before: an
+            // edge one voxel off on a turned copy, measured at up to 936
+            // voxel pairs. The rounding of the turn, not the image.
+            let pattern = Pattern { kind, scale_mm: 4.7, depth: 0.8 };
+            let volume = laid(writer, pattern, symmetry, &stamps);
+            let (count, most) =
+                off_its_image(writer, &volume, symmetry, &stamps, tolerance(writer));
+            if count > 0 {
+                wrong.push(format!("{writer:?} {kind} under {name}: {count} voxels, by {most}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "off the image:\n{}", wrong.join("\n"));
+}
+
 proptest::proptest! {
     #![proptest_config(proptest::prelude::ProptestConfig::with_cases(48))]
 
@@ -347,7 +384,6 @@ proptest::proptest! {
         let (name, symmetry) = &all[which % all.len()];
         let stamps = stroke(Vec3::from(towards).normalize());
         proptest::prop_assume!(nearest_copy(*symmetry, &stamps) > CLEAR);
-        println!("CASE {writer:?} {kind} {name}");
         let pattern = Pattern { kind, scale_mm: scale, depth };
         let volume = laid(writer, pattern, *symmetry, &stamps);
         let (count, most) = off_its_image(writer, &volume, *symmetry, &stamps, tolerance(writer));
