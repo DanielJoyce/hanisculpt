@@ -1031,7 +1031,8 @@ impl Hani {
         if !self.let_go_of_the_press() {
             return;
         }
-        self.inserts.join.clear(self.doc.active_volume_mut());
+        // Through the door, as every write of the field here is.
+        self.inserts.join.clear(&mut self.brush_scratch.settle(self.doc.active_volume_mut()));
         drop(self.doc.active_volume_mut().end_stroke());
         self.remesh_dirty();
         self.refresh_overlay();
@@ -2814,6 +2815,11 @@ mod tests {
     /// build; a release build dropped the stamps.
     #[test]
     fn an_insert_finishes_a_held_smooth_before_it_writes() {
+        // Its state is reached by hand: Smooth stamped straight onto
+        // `app.brush_scratch`. No road a person can take leads there today,
+        // since every event handled ends the frame and a change of the
+        // modifiers handles the moves waiting (the review of pull request
+        // 587). The settle guards a later change to how moves are batched.
         let set_down = |what: Insert, after: fn(&mut Hani)| {
             let mut app = app();
             choose(&mut app, what);
