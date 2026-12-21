@@ -349,11 +349,10 @@ fn a_file_dialogs_answer_says_its_line_as_an_action() {
     assert_eq!(shown(&app), MEASURING_SAID, "a dialog shut took the line down");
 
     let missing = std::env::temp_dir().join("issue-488-there-is-no-such-sculpt.hani");
-    let chosen = Message::OpenChosen(Some(missing));
-    assert!(super::is_an_action(&chosen), "a dialog's answer is not an action");
-    update(&mut app, chosen);
+    update(&mut app, Message::OpenChosen(Some(missing)));
     assert!(app.status.starts_with("could not open "), "{}", app.status);
     assert_eq!(shown(&app), app.status, "under the prompt");
+    assert!(super::is_an_action(&Message::OpenChosen(None)), "a dialog's answer is not an action");
 }
 
 /// The same words said by two releases in a row, or by two presses, are
