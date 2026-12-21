@@ -390,7 +390,10 @@ fn the_tube_drawn_is_the_surface_of_what_apply_adds() {
             } else {
                 continue;
             };
-            assert!(field < tolerance, "{case}: the tube's corner {corner} is {field} outside the cable");
+            assert!(
+                field < tolerance,
+                "{case}: the tube's corner {corner} is {field} outside the cable"
+            );
             tried += 1;
             on += usize::from(field.abs() < tolerance);
         }

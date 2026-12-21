@@ -387,6 +387,58 @@ mod tests {
         }
     }
 
+    /// How far along the ray from `from` along `way` (a unit vector) it
+    /// first meets one of `triangles`, if it does.
+    fn first_hit(triangles: &[[Vec3; 3]], from: Vec3, way: Vec3) -> Option<f32> {
+        let mut nearest: Option<f32> = None;
+        for &[a, b, c] in triangles {
+            let (ab, ac) = (b - a, c - a);
+            let p = way.cross(ac);
+            let det = ab.dot(p);
+            if det.abs() < 1.0e-9 {
+                continue;
+            }
+            let to = from - a;
+            let u = to.dot(p) / det;
+            let q = to.cross(ab);
+            let v = way.dot(q) / det;
+            let t = ac.dot(q) / det;
+            if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 {
+                nearest = Some(nearest.map_or(t, |n| n.min(t)));
+            }
+        }
+        nearest
+    }
+
+    /// **A sharp corner of a tube is round on its outside**, as the round
+    /// ends of the steps meeting there make it: a path that turns a right
+    /// angle, and every way out of the corner's point over the outside of
+    /// the turn, in its plane and tilted out of it, meets the tube the
+    /// radius away, to a twentieth of it. The rings round the corner turn
+    /// by at most `MOST_TURN`, so a band between two sags inside by the
+    /// radius times 1 - cos(`MOST_TURN` / 2), 0.015, and a side of a ring
+    /// of 16 by 1 - cos(pi / 16), 0.019: 0.034 at most, together.
+    #[test]
+    fn a_sharp_corner_of_a_tube_is_round_outside() {
+        let radius = 1.5;
+        let at = Vec3::new(10.0, 0.0, 0.0);
+        let bent = [Vec3::ZERO, at, Vec3::new(10.0, 10.0, 0.0)];
+        let triangles = tube_mesh(&bent, radius, false);
+        for round in 0..=9 {
+            let turned = std::f32::consts::FRAC_PI_2 * round as f32 / 9.0;
+            for tilt in [-60.0_f32, -30.0, 0.0, 30.0, 60.0] {
+                let tilt = tilt.to_radians();
+                let way =
+                    Vec3::new(turned.cos(), -turned.sin(), 0.0) * tilt.cos() + Vec3::Z * tilt.sin();
+                let hit = first_hit(&triangles, at, way);
+                assert!(
+                    hit.is_some_and(|far| far <= radius * 1.0001 && far >= radius * 0.95),
+                    "out of the corner along {way}, the tube is met at {hit:?}, not {radius}"
+                );
+            }
+        }
+    }
+
     /// One point, or several in one place, is a ball of the radius.
     #[test]
     fn a_tube_of_one_point_is_a_ball() {
