@@ -309,7 +309,7 @@ impl Hani {
             return;
         };
         match drag.kind {
-            super::DragKind::Sculpt(_) | super::DragKind::Masking => {
+            super::DragKind::Sculpt(..) | super::DragKind::Masking(_) => {
                 // A drag that adds sets nothing down without its release.
                 self.give_up_the_insert();
                 self.finish_stroke();

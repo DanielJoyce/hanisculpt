@@ -23,6 +23,18 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: Shift pressed or let go partway through a stroke changed it
+
+A stroke now smooths, or does not, as Shift or a pen's Smooth button was
+when the button went down, and keeps to it until the button comes up,
+with every sculpt brush, Move, the mask and the paint brush. Until now
+Shift pressed partway through a stroke of Draw, of Move or of paint
+smoothed the rest of it, and with the mask in hand blurred the rest of
+the stroke; let go partway through a smoothing, the rest was laid by the
+brush in hand. The ring, the bar and
+the brush's name show what the stroke is doing until the button comes
+up, and then what a press would do.
+
 ### Added: a cable laid along a drawn line, shown before it is added
 
 With *Cable* or *Hung cable* in hand, the Stroke strip in Sculpt now

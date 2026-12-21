@@ -206,7 +206,7 @@ impl Hani {
     pub(super) fn stroke_under_way(&self) -> bool {
         matches!(
             self.drag.map(|drag| drag.kind),
-            Some(DragKind::Sculpt(_)) | Some(DragKind::Masking)
+            Some(DragKind::Sculpt(..)) | Some(DragKind::Masking(_))
         ) || self.rows_owed()
     }
 

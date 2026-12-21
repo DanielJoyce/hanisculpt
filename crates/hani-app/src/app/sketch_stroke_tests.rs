@@ -575,7 +575,7 @@ fn a_line_up_is_put_down_when_the_brush_strip_workspace_or_document_changes() {
     let (middle, _) = ball(&app);
     pressed(&mut app, middle);
     assert!(
-        app.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Sculpt(_))),
+        app.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Sculpt(..))),
         "after Drawn a press did not stroke"
     );
 }

@@ -70,7 +70,7 @@ impl Hani {
     pub(super) fn note_a_stroke(&self) {
         if matches!(
             self.drag.map(|drag| drag.kind),
-            Some(DragKind::Sculpt(_)) | Some(DragKind::Masking)
+            Some(DragKind::Sculpt(..)) | Some(DragKind::Masking(_))
         ) {
             self.phases.count(|frame| frame.stroke = true);
         }
@@ -102,10 +102,10 @@ impl Hani {
         });
 
         let timed = self.phases.enter(phases::Phase::Edit);
-        if let DragKind::Sculpt(direction) = kind {
+        if let DragKind::Sculpt(direction, _) = kind {
             self.sculpt_to(position, direction, true);
         }
-        if kind == DragKind::Masking {
+        if matches!(kind, DragKind::Masking(_)) {
             self.mask_to(position, true);
         }
         self.phases.leave(timed);
@@ -668,7 +668,7 @@ impl Hani {
                             self.sketch_pressed(position, CutDrag::Mask);
                             DragKind::Cutting(CutDrag::Mask)
                         }
-                        Tool::Mask => DragKind::Masking,
+                        Tool::Mask => DragKind::Masking(self.begun_now()),
                         // With a shape chosen on the brush's Stroke strip,
                         // the drag is a point of the sketch the brush is
                         // then laid along (issue 390). See
@@ -718,7 +718,7 @@ impl Hani {
                 // first then finds nothing: a drag that adds is given up,
                 // nothing set down. See `app/adding.rs`.
                 if self.drag.is_some_and(|drag| {
-                    drag.button != button && matches!(drag.kind, DragKind::Sculpt(_))
+                    drag.button != button && matches!(drag.kind, DragKind::Sculpt(..))
                 }) {
                     self.give_up_the_insert();
                 }
@@ -760,7 +760,7 @@ impl Hani {
                     // through the same function: both opened the same recorder,
                     // and one gesture is one entry whichever of the two maps it
                     // wrote.
-                    if matches!(drag.kind, DragKind::Sculpt(_) | DragKind::Masking) {
+                    if matches!(drag.kind, DragKind::Sculpt(..) | DragKind::Masking(_)) {
                         // What a drag that adds does when the button comes
                         // up: a cable's far end, or a body of its own. Not
                         // a smoothing's: see `app/shift_smooths.rs`.
@@ -818,12 +818,12 @@ impl Hani {
                         // on a surface that is about to move.
                         return;
                     }
-                    Some(DragKind::Sculpt(direction)) => {
+                    Some(DragKind::Sculpt(direction, _)) => {
                         let timed = self.phases.enter(phases::Phase::Edit);
                         self.sculpt_to(position, direction, false);
                         self.phases.leave(timed);
                     }
-                    Some(DragKind::Masking) => {
+                    Some(DragKind::Masking(_)) => {
                         let timed = self.phases.enter(phases::Phase::Edit);
                         self.mask_to(position, false);
                         self.phases.leave(timed);

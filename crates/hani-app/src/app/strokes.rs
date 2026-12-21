@@ -104,9 +104,9 @@ impl Hani {
     /// What the tool menu's heading should read.
     ///
     /// The menu is contextual on the live tool, so in mask mode it has to say
-    /// MASK -- and it has to say BLUR while shift is held, which is the same
-    /// live substitution the strip makes and the reason this is not just
-    /// `self.tool`.
+    /// MASK -- and it has to say BLUR while shift is held, or while a stroke
+    /// begun under it is down, which is the same substitution the strip
+    /// makes and the reason this is not just `self.tool`.
     pub(crate) fn live_tool_label(&self) -> String {
         match (self.tool, self.smoothing()) {
             (Tool::Mask, true) => "MASK, BLUR".to_string(),
@@ -252,7 +252,7 @@ impl Hani {
             }
             Some(_) => {
                 self.warn_if_masked(position);
-                DragKind::Sculpt(self.stroke_direction())
+                DragKind::Sculpt(self.stroke_direction(), self.begun_now())
             }
             // Nothing drawn under the pointer. That is normally a press beside
             // the model, which is allowed to become a stroke the moment it is
@@ -279,7 +279,7 @@ impl Hani {
                 };
                 DragKind::Refused
             }
-            None => DragKind::Sculpt(self.stroke_direction()),
+            None => DragKind::Sculpt(self.stroke_direction(), self.begun_now()),
         }
     }
 
@@ -328,7 +328,8 @@ impl Hani {
     /// Shift outranks the pair, which mirrors the field side: shift is Smooth
     /// there whatever the invert modifier says, and it is Blur here.
     pub(super) fn mask_op(&self) -> MaskOp {
-        // Shift, or a pen's button set to smooth. See `app/pen_buttons.rs`.
+        // Shift, or a pen's button set to smooth, as the stroke under way
+        // took it at its press. See `app/shift_smooths.rs`.
         if self.smoothing() {
             return MaskOp::Blur;
         }
@@ -493,9 +494,9 @@ impl Hani {
 
     pub(super) fn sculpt_to(&mut self, pixel: Vec2, direction: BrushDirection, start: bool) {
         // Shift over an insert or the stamp smooths, and what the drag is
-        // is taken at its press. See `app/shift_smooths.rs`.
+        // was taken at its press. See `app/shift_smooths.rs`.
         if start {
-            self.take_what_the_drag_is();
+            self.drop_a_stale_preview();
         }
         let smooths_over = self.smooths_over();
         // A shape or a cable being added is a gesture of its own too. See
@@ -639,15 +640,13 @@ impl Hani {
     /// [`Hani::profile_for`]), since each tool has its own (issue 446). The
     /// radius is the one exception, above.
     ///
-    /// Over an insert, a cable or the stamp in Sculpt too, and a drag of
-    /// Sculpt begun with one in hand is what it began as, whatever Shift
-    /// does after the press: see `app/shift_smooths.rs`.
+    /// Over an insert, a cable or the stamp in Sculpt too. A stroke is what
+    /// it began as, whatever Shift does after the press: see
+    /// `app/shift_smooths.rs`.
     pub(super) fn effective_brush(&self) -> Brush {
-        // Shift, or a pen's button set to smooth. See `app/pen_buttons.rs`.
-        let smoothing = match self.begun_over() {
-            Some(over) => over == shift_smooths::Over::Smooths,
-            None => self.smoothing(),
-        };
+        // Shift, or a pen's button set to smooth, the stroke under way's as
+        // it was at its press. See `app/shift_smooths.rs`.
+        let smoothing = self.smoothing();
         // With the mask up, Shift is the mask's Blur at the mask's own size,
         // falloff and strength (`mask_stroke_to` strokes with `self.brush`),
         // so the ring shows those and none of Smooth's (the review of pull
@@ -665,7 +664,7 @@ impl Hani {
         // file opened while it was kept may allow less. The tool in hand is
         // asked Shift aside: Shift over a cable is Smooth's field tool, which
         // reads a radius whatever the cable does.
-        let radius = if self.tool_in_hand_shift_aside(|_| false).reads().radius {
+        let radius = if self.tool_in_hand_shift_aside().reads().radius {
             self.brush.radius
         } else {
             smooth.radius.clamp(MIN_RADIUS_MM, self.max_radius())

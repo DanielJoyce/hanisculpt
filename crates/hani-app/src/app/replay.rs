@@ -530,7 +530,7 @@ impl Hani {
         }
         // A stroke left down by a recording that was cut short is ended, so
         // that its undo entry is in the table and the document is whole.
-        if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Sculpt(_))) {
+        if self.drag.is_some_and(|drag| matches!(drag.kind, DragKind::Sculpt(..))) {
             self.pointer_in(PointerEvent::Released { button: PointerButton::Left });
         }
         // And the replay is not over while a row of stamps is owed any: it

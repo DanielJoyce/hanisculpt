@@ -211,7 +211,10 @@ the strength says only how much a stamp lays. The maintainer, 2026-12-01:
 *"Smooth is smooth. Sharp edges and fine details go away. Strength should
 not affect area."* Shift smooths at the Smooth brush's strength whatever
 brush is in hand (`brush/reach.rs`), an insert, a cable and the stamp in
-Sculpt too (issue 570, `app/shift_smooths.rs`).
+Sculpt too (issue 570, `app/shift_smooths.rs`). Whether a stroke smooths
+is taken at its press and held to its release, for every tool (issue
+576). The maintainer, 2026-12-21: *"In general shift should be disabled
+while in a stroke."*
 
 ### The maintainer's words that still rule a tool
 

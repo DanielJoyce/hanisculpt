@@ -89,8 +89,10 @@ impl Hani {
         crate::pen::Routing { buttons: self.pen_buttons.bindings, trying: self.preferences }
     }
 
-    /// Every stroke smooths: Shift is held, or a button of the pen set to.
-    pub(super) fn smoothing(&self) -> bool {
+    /// Shift is held, or a button of the pen set to smooth: what a press
+    /// now would take its smoothing from. A stroke under way asks what it
+    /// took at its press, `Hani::smoothing` (`app/shift_smooths.rs`).
+    pub(super) fn smooth_held(&self) -> bool {
         self.shift || self.pen_buttons.holding(Doing::Smooth)
     }
 

@@ -1428,7 +1428,7 @@ impl Hani {
         let what = self.inserts.what?;
         // A map dragged out past the largest it can be stamped at, while
         // the drag that holds it there is on.
-        let dragging = matches!(self.drag.map(|drag| drag.kind), Some(super::DragKind::Sculpt(_)));
+        let dragging = matches!(self.drag.map(|drag| drag.kind), Some(super::DragKind::Sculpt(..)));
         if self.inserts.held && self.inserts.press.is_some() && dragging {
             return Some(AT_ITS_LARGEST);
         }
