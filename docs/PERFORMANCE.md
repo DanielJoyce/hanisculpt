@@ -3147,6 +3147,28 @@ same work over the frames it is drawn in: within 15 to 20 ms at the
 default brush, about twice that at 12 mm. Laying a long line over several
 frames is not done here; it is a ticket for the lead.
 
+### A move of a knot with a cable in hand (2026-12-20, issue 571)
+
+Not a change made for speed: stage K6 of [`SKETCH.md`](SKETCH.md), which
+draws the tube a cable will make along a sketched line, and makes it
+again at each move of a knot. What a move costs
+(`what_a_move_of_a_knot_costs`, `app/sketch_tube_tests.rs`, ignored;
+`cargo test --release -p hani-app -- --ignored what_a_move_of_a_knot_costs
+--nocapture`): a Curve of twelve knots over the ball of a new document,
+481 pixels of line, the X and Y mirrors on, each move one pointer event
+and the frame after it, each seen to change the tube drawn; the best and
+the worst of 20. One run on the i7-10850H, shared with other agents'
+builds; load (`uptime`) 6.35 before and 4.45 after.
+
+| Cable | Radius 3 mm | Radius 12 mm |
+|---|---|---|
+| Laid | 2.02 to 2.29 ms, 6,656 triangles | 2.27 to 2.45 ms, 3,968 triangles |
+| Hung | 1.01 to 1.12 ms, 6,272 triangles | 1.29 to 1.41 ms, 4,224 triangles |
+
+A laid cable costs about twice a hung one: each sample of its line is
+cast onto the model. Uploading the mesh to the graphics card is not in
+these numbers (the build machine draws offscreen in the tests, not here).
+
 ### Test time in the core (2026-12-15, issue 197)
 
 Not a change to the engine: the slowest tests of `hani-core` cut to what

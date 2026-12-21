@@ -721,7 +721,11 @@ As built (`app/sketch_tube.rs`, the tube's mesh in
 - Shift at Apply is the brush's Shift, as in K5: the line goes to
   `lay_stroke_along`, which lays it as a drag along it would. Whether a
   key should mean something else with a sketch is issue 570.
-- What a move of a knot costs: MEASURE.
+- A move of a knot remakes the tube in 1 to 2.5 ms in release, measured
+  with `what_a_move_of_a_knot_costs` on a Curve of twelve knots; the
+  table and the load are under "A move of a knot with a cable in hand"
+  in [`PERFORMANCE.md`](PERFORMANCE.md). Well within 15 to 20 ms. The
+  cable added at Apply costs what it did before this stage.
 
 Not done: the soft join is not drawn by the tube, as for every insert;
 where a path doubles back tighter than the radius, or crosses itself,
