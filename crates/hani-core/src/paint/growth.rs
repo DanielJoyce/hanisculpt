@@ -11,11 +11,16 @@
 //! change asked about here is charged as Save will charge it.
 //!
 //! **Which way it errs.** A brick a change lays in is counted dense, as an
-//! edit leaves it (`Volume::edit_paint`), so the growth is never less than
-//! what the change makes; it is more where a brick the change touches is
-//! left with nothing laid in it, as a coat's brick wholly under the mask.
-//! The bricks a Fill reaches and a coat covers are the bricks it can write
-//! in, which the edit opens and nothing else does.
+//! edit leaves it (`Volume::edit_paint`). A brick the edit leaves unchanged
+//! goes back as it was, so a brick wholly under the mask, which every paint
+//! tool leaves be by [`crate::mask::free`] (issue 431), is not counted: a
+//! tool that ignored the mask would be charged late, never early. What is
+//! left is a brick the change names and finds already holding what it
+//! lays: counted, and added to by nothing. A coat over itself on a dense
+//! brick is counted nothing; on a uniform one it is counted the difference
+//! between a dense and a uniform brick, its array of 128 KiB, early by
+//! that much a brick. The bricks a Fill reaches and a coat covers are the bricks
+//! it can write in, which the edit opens and nothing else does.
 
 use rustc_hash::FxHashSet;
 
@@ -59,7 +64,8 @@ impl Volume {
                 let active = layers.active().min(after.len() - 1);
                 let held = fields[active].bricks();
                 let mut seen: FxHashSet<BrickCoord> = FxHashSet::default();
-                for coord in laid.iter().copied().filter(|coord| seen.insert(*coord)) {
+                let laid = laid.iter().copied().filter(|coord| !self.wholly_masked(*coord));
+                for coord in laid.filter(|coord| seen.insert(*coord)) {
                     bricks += match held.get(&coord) {
                         None => {
                             after[active].push(coord);
@@ -71,8 +77,13 @@ impl Volume {
                 }
             }
             PaintChange::Added { metas: added, laid } => {
-                let laid: Vec<BrickCoord> =
-                    laid.iter().copied().collect::<FxHashSet<_>>().into_iter().collect();
+                let laid: Vec<BrickCoord> = laid
+                    .iter()
+                    .copied()
+                    .filter(|coord| !self.wholly_masked(*coord))
+                    .collect::<FxHashSet<_>>()
+                    .into_iter()
+                    .collect();
                 let at = (layers.active() + 1).min(metas.len());
                 for meta in added.iter().rev() {
                     metas.insert(at, meta.clone());
@@ -97,6 +108,13 @@ impl Volume {
         }
         let composed = most_composed(&metas, after.iter().map(|coords| coords.iter().copied()));
         bricks.saturating_add(composed.saturating_sub(before) * dense)
+    }
+
+    /// Whether every voxel of the brick at `coord` is held whole by the
+    /// mask, so that no tool lays paint in it: one lookup in the mask.
+    fn wholly_masked(&self, coord: BrickCoord) -> bool {
+        let mask = self.mask();
+        mask.slab(coord).fill().is_some_and(|byte| mask.resolve(byte) == crate::mask::PROTECTED)
     }
 
     /// The bricks of the body that can hold paint: every brick of its field
