@@ -94,7 +94,9 @@ impl Clone for SeenCache {
 impl std::fmt::Debug for SeenCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        f.debug_tuple("SeenCache").field(&kept.as_ref().map(|seen| (seen.columns, seen.rows))).finish()
+        f.debug_tuple("SeenCache")
+            .field(&kept.as_ref().map(|seen| (seen.columns, seen.rows)))
+            .finish()
     }
 }
 
@@ -176,9 +178,10 @@ type CellSide = (i32, i32, bool);
 /// corners are kept apart.
 fn trace(seen: &Seen, taken: &[bool], sweep: &Sweep) -> Vec<Vec<Vec2>> {
     let is_taken = |i: i32, j: i32| {
-        usize::try_from(i).ok().zip(usize::try_from(j).ok()).is_some_and(|(i, j)| {
-            i < seen.columns && j < seen.rows && taken[j * seen.columns + i]
-        })
+        usize::try_from(i)
+            .ok()
+            .zip(usize::try_from(j).ok())
+            .is_some_and(|(i, j)| i < seen.columns && j < seen.rows && taken[j * seen.columns + i])
     };
     let mut crossing: HashMap<CellSide, usize> = HashMap::new();
     let mut points: Vec<Vec2> = Vec::new();

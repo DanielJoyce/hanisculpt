@@ -172,7 +172,8 @@ const TWIN_OFF_CUTTER_PX: f32 = 1.0;
 /// cut's edge meets the surface it was anchored on, it is the line.
 pub(super) fn judged(shown: &SketchDrawing, pixel: Vec2) -> bool {
     distance_to_edges(&shown.region, pixel) > JUDGE_MARGIN_PX
-        && (!shown.closed || distance_to_edges(std::slice::from_ref(&shown.line), pixel) > JUDGE_MARGIN_PX)
+        && (!shown.closed
+            || distance_to_edges(std::slice::from_ref(&shown.line), pixel) > JUDGE_MARGIN_PX)
 }
 
 /// How far `pixel` is from the nearest edge of any of `outlines`, each
@@ -564,8 +565,11 @@ impl Drawn {
 
 /// Any of [`Drawn::every`].
 pub(super) fn any_way_of_drawing() -> impl Strategy<Value = Drawn> {
-    (any::<bool>(), any::<bool>(), any::<bool>())
-        .prop_map(|(flip, through, orthographic)| Drawn { flip, through, orthographic })
+    (any::<bool>(), any::<bool>(), any::<bool>()).prop_map(|(flip, through, orthographic)| Drawn {
+        flip,
+        through,
+        orthographic,
+    })
 }
 
 /// How far under the surface seen a point is judged, in voxels: deep

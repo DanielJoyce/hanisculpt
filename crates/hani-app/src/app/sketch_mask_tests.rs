@@ -19,9 +19,8 @@
 //! * The mirror's twin masked; the shapes in Paint as in Sculpt.
 
 use super::sketch_cut_tests::{
-    Drawn, JUDGE_MARGIN_PX, any_closed_loop, any_open_line, any_way_of_drawing, c_drawn, dense,
-    distance_to_edges, down_the_ball_at, facing_point_at, judged, on_the_cube, pixels,
-    under_the_surface_seen, v,
+    Drawn, any_closed_loop, any_open_line, any_way_of_drawing, c_drawn, dense, down_the_ball_at,
+    facing_point_at, judged, on_the_cube, pixels, under_the_surface_seen, v,
 };
 use super::test_support::*;
 use super::*;
@@ -136,17 +135,35 @@ struct Agreement {
 /// `path` drawn with the mask and released, in `app` as it is: how what was
 /// shaded just before the release agrees with what was masked at `points`,
 /// each with its pixel.
+///
+/// Not judged, besides what [`judged`] leaves: for a closed line, a point
+/// within the mask's feather of the wall of the prism it is masked by, and
+/// one voxel more. The feather (`HALFSPACE_FEATHER_VOXELS`, 2 voxels each
+/// way) is partly masked by design; the voxel is for `protection`, which
+/// reads the nearest voxel and not the point. On the screen the feather is
+/// usually inside the 8 px margin, but not where the surface is seen at a
+/// slant: on the loop half off the body, with Flip on, a point 9.6 px from
+/// the region's edge was 0.36 mm from the wall, masked 23 of 255.
 fn shaded_and_masked_of(
     mut app: Hani,
     path: &[Vector],
     points: &[(Vec3, Vec2)],
+    how: Drawn,
 ) -> (Agreement, Hani) {
     drawn(&mut app, path);
     let shown = app.sketch_drawing().expect("nothing was drawn during the drag");
+    let wall = shown
+        .closed
+        .then(|| app.closed_cutter(&shown.line, how.flip, how.through).ok())
+        .flatten()
+        .map(|(sweep, _)| sweep);
+    let feathered = (HALFSPACE_FEATHER_VOXELS + 1.0) * app.doc.voxel_size();
     release(&mut app);
     let mut agreement = Agreement::default();
     for (at, pixel) in points {
-        if !judged(&shown, *pixel) {
+        if !judged(&shown, *pixel)
+            || wall.as_ref().is_some_and(|wall| wall.value(*at).abs() <= feathered)
+        {
             continue;
         }
         let masked = protection(&app, *at);
@@ -235,7 +252,7 @@ pub(super) fn masked_as_shaded_in(
         points.extend(on_the_shell(&app));
     }
     let to_shade = super::sketch_cut_tests::surely_shaded(path, closed, how.flip, &points);
-    let (agreement, app) = shaded_and_masked_of(app, path, &points);
+    let (agreement, app) = shaded_and_masked_of(app, path, &points, how);
     prop_assert_eq!(
         agreement.bare,
         0,
@@ -357,7 +374,8 @@ fn a_closed_shape_through_masks_what_it_shades_on_the_near_half() {
     update(&mut app, Message::Sketch(SketchMessage::MaskThrough(true)));
     let mut points = on_the_shell(&app);
     points.retain(|(at, _)| at.z > 0.0);
-    let (agreement, app) = shaded_and_masked_of(app, &ring, &points);
+    let how = Drawn { flip: false, through: true, orthographic: false };
+    let (agreement, app) = shaded_and_masked_of(app, &ring, &points, how);
     assert!(agreement.shaded > 200 && agreement.plain > 1000, "{agreement:?}");
     assert_eq!((agreement.bare, agreement.stray), (0, 0), "{agreement:?} ({})", app.status);
     assert!(app.status.contains("through"), "{}", app.status);
@@ -876,50 +894,5 @@ fn what_a_sketched_mask_costs() {
             status = app.status.clone();
         }
         eprintln!("{name}: {best:.1} ms ({status})");
-    }
-}
-
-#[test]
-fn zz_probe_stray() {
-    let half_off = super::sketch_shade_tests::the_ticket_s_loops().remove(2).1;
-    let cases = [
-        (
-            "U orth",
-            super::sketch_cut_tests::the_review_s_u(),
-            Drawn { flip: false, through: false, orthographic: true },
-        ),
-        ("half off flip", half_off, Drawn { flip: true, through: false, orthographic: false }),
-    ];
-    for (name, path, how) in cases {
-        let mut app = freehand_mask_armed(how);
-        let points = under_the_surface_seen(&app);
-        drawn(&mut app, &path);
-        let shown = app.sketch_drawing().unwrap();
-        release(&mut app);
-        let eye = app.camera.eye();
-        let line = pixels(&path);
-        for (at, pixel) in &points {
-            let d = distance_to_edges(&shown.region, *pixel);
-            if d <= JUDGE_MARGIN_PX || shown.shades(*pixel) {
-                continue;
-            }
-            let masked = protection(&app, *at);
-            if masked > 0 {
-                let to_line = line
-                    .windows(2)
-                    .map(|w| {
-                        let (a, b) = (w[0], w[1]);
-                        let t = ((*pixel - a).dot(b - a) / (b - a).length_squared().max(1e-6))
-                            .clamp(0.0, 1.0);
-                        (a + (b - a) * t).distance(*pixel)
-                    })
-                    .fold(f32::INFINITY, f32::min);
-                println!(
-                    "PROBE {name}: pixel {pixel} at {at} masked {masked} edge {d:.1} px line {to_line:.1} px eye {:.1} voxel {}",
-                    at.distance(eye),
-                    app.doc.voxel_size()
-                );
-            }
-        }
     }
 }

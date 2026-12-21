@@ -350,6 +350,17 @@ prism.
 - What is shaded is only what is seen: the far side of the model, and a
   part of it hidden behind another, are not shaded, though the prism goes
   through them with Through on.
+- **How it is held** (`app/sketch_shade_tests.rs`, and the closed-loop
+  properties of `app/sketch_cut_tests.rs` and `app/sketch_mask_tests.rs`,
+  which now draw in perspective too): at the points just under the
+  surface seen, more than 8 px from the region's edge and from the line,
+  a point is cut, or masked, if and only if it is shaded. On the surface
+  seen the old shading of the U agreed, as the U is anchored on what it
+  was drawn over; what the surface seen showed wrong was a loop half off
+  the body, a part standing in front of another, a rod seen nearly end
+  on, and Through off. Two tolerances: a loop narrower than a step may be
+  cut and shade nothing, and the mask is judged outside its feather of 2
+  voxels and one voxel more, as it is read at the nearest voxel.
 - A mirror's twin stays a faint line (K2, round three); an open line is
   shaded as before, the very region its cut takes (`Hani::open_region`).
 

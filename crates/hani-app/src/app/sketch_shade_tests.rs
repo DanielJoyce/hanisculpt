@@ -39,7 +39,8 @@ fn figure_of_eight(centre: Vec2, width: f32, height: f32) -> Vec<Vector> {
     (0..=steps)
         .map(|step| {
             let turn = std::f32::consts::TAU * step as f32 / steps as f32;
-            let at = centre + Vec2::new(width / 2.0 * turn.sin(), height / 2.0 * (2.0 * turn).sin());
+            let at =
+                centre + Vec2::new(width / 2.0 * turn.sin(), height / 2.0 * (2.0 * turn).sin());
             Vector::new(at.x, at.y)
         })
         .collect()
@@ -103,7 +104,11 @@ fn a_rod_nearly_end_on(app: &mut Hani) {
         *volume = hani_core::Volume::new(volume.voxel_size());
         volume.seed_sphere(target - along * 45.0, 8.0);
         for step in 0..=45 {
-            super::cut_tests::union_sphere(volume, target + along * (step as f32 * 2.0 - 45.0), 8.0);
+            super::cut_tests::union_sphere(
+                volume,
+                target + along * (step as f32 * 2.0 - 45.0),
+                8.0,
+            );
         }
         volume.mark_everything_dirty();
     }
@@ -245,38 +250,6 @@ fn what_a_closed_shading_costs() {
                 "{name}, through {}: first move {first:.2} ms, then {best:.2} to {worst:.2} ms \
                  over {later} moves",
                 if through { "on" } else { "off" }
-            );
-        }
-    }
-}
-
-#[test]
-fn zz_probe_399() {
-    use super::sketch_cut_tests::{distance_to_edges, under_the_surface_seen};
-    for (case, path) in the_ticket_s_loops() {
-        for how in Drawn::in_perspective() {
-            let mut app = super::sketch_cut_tests::closed_cut_armed(how);
-            let points = under_the_surface_seen(&app);
-            press(&mut app, path[0]);
-            for at in &path[1..] {
-                app.on_pointer(PointerEvent::Moved { position: *at, size: SIZE });
-            }
-            let shown = app.sketch_drawing().expect("nothing drawn");
-            release(&mut app);
-            let volume = app.doc.active_volume();
-            let (mut wrong, mut farthest, mut shaded) = (0, 0.0_f32, 0);
-            for (at, pixel) in &points {
-                let gone = volume.sample_world(*at) > 0.0;
-                let says = shown.shades(*pixel);
-                shaded += usize::from(says);
-                if gone != says {
-                    wrong += 1;
-                    farthest = farthest.max(distance_to_edges(&shown.region, *pixel));
-                }
-            }
-            println!(
-                "PROBE {case} {how:?}: {wrong} of {} wrong, {shaded} shaded, farthest {farthest:.1} px",
-                points.len()
             );
         }
     }
