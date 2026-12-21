@@ -16,7 +16,6 @@
 //! which of its sections are open, so Sculpt, then Paint, then Sculpt again
 //! lands where it was left.
 
-use hani_core::BrushKind;
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Element, Length};
 
@@ -547,6 +546,7 @@ impl Hani {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hani_core::BrushKind;
     use proptest::prelude::*;
 
     fn app() -> Hani {

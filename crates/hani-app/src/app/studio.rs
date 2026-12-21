@@ -612,7 +612,9 @@ impl Hani {
     }
 
     /// The brush's own strength, which with the mask tool up is not the
-    /// one in hand: that one is the mask's.
+    /// one in hand: that one is the mask's. For the tests, which ask it
+    /// of every surface (`app/takes_tests.rs`).
+    #[cfg(test)]
     pub(super) fn own_strength(&self) -> f32 {
         self.own(self.brush_owners().strength).strength
     }
