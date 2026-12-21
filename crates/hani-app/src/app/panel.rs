@@ -1150,13 +1150,20 @@ impl Hani {
                 .spacing(1);
                 // Only when there is one to recover. A permanently greyed item
                 // would say "this application crashes" every time the menu is
-                // opened.
-                if self.has_autosave() {
-                    items = items.push(entry(
-                        "Recover autosave",
-                        "Open what was kept when the application last stopped",
-                        Message::RecoverAutosave,
-                    ));
+                // opened. Discard with it: once none is offered, none is
+                // offered again until the next start (issue 558).
+                if self.offers_a_net() {
+                    items = items
+                        .push(entry(
+                            "Recover autosave",
+                            "Open what was kept when the application last stopped",
+                            Message::RecoverAutosave,
+                        ))
+                        .push(entry(
+                            "Discard autosave",
+                            "Put away what was kept when the application last stopped, unopened",
+                            Message::DiscardAutosave,
+                        ));
                 }
                 if !self.recent.is_empty() {
                     items = items.push(separator()).push(
