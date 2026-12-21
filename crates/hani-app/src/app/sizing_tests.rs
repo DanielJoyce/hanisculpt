@@ -18,13 +18,14 @@ use crate::message::{
 use iced::Vector;
 
 /// What any of the four could move: the brush's size and strength, the
-/// paint's opacity, every strength kept for another tool, and the length
+/// paint's opacity, every number kept for another tool, and the length
 /// of the undo history.
 fn numbers(app: &Hani) -> String {
     let entries = app.history.stats().undo_entries;
     let brush = (app.brush.radius, app.brush.strength);
-    format!("{brush:?} {} {:?} {entries}", app.painting.opacity, app.strengths)
+    format!("{brush:?} {} {:?} {entries}", app.painting.opacity, app.every_own())
 }
+
 
 /// S and U dragged, then `[` and `]` pressed.
 fn every_gesture(app: &mut Hani) {

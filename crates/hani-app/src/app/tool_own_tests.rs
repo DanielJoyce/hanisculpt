@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Each tool's own radius, falloff and strength (issue 446), through the
+//! application's messages and pointer events.
+//!
+//! Before this, the radius and the falloff were one number each for every
+//! tool: the radius set with Draw was Smooth's too, and a falloff chosen
+//! with the mask in hand put the sculpt brush's Round shape away. Each
+//! test here failed on that, and says how.
+
+use hani_core::BrushKind;
+use hani_core::FalloffCurve;
+use hani_core::brush::compound::Shape;
+use iced::Vector;
+
+use super::super::takes::takes_tests::{Row, every_row, set_up_in};
+use super::super::test_support::{SIZE, app, centre_of_viewport, key_down, key_up, update};
+use super::super::{Hani, Tool};
+use crate::message::{
+    AddMessage, MeasureMessage, Message, PointerEvent, Rail, SketchMessage, StudioMessage,
+    Workspace,
+};
+
+fn studio(app: &mut Hani, message: StudioMessage) {
+    update(app, Message::Studio(message));
+}
+
+fn radius(app: &mut Hani, mm: f32) {
+    update(app, Message::BrushRadiusChanged(mm));
+}
+
+fn falloff(app: &mut Hani, curve: FalloffCurve) {
+    update(app, Message::FalloffChanged(curve));
+}
+
+fn kind(app: &mut Hani, kind: BrushKind) {
+    update(app, Message::BrushKindChanged(kind));
+}
+
+fn modifiers(app: &mut Hani, shift: bool, control: bool, alt: bool) {
+    update(app, Message::Pointer(PointerEvent::Modifiers { shift, control, alt }));
+}
+
+/// Back to Draw on the field in Sculpt, from wherever a row of the table
+/// left the window, by the messages a person's clicks send.
+fn back_to_draw(app: &mut Hani) {
+    for message in [
+        Message::WorkspaceChosen(Workspace::Sculpt),
+        Message::Measure(MeasureMessage::Armed(false)),
+        Message::Sketch(SketchMessage::StrokeShape(None)),
+        Message::Sketch(SketchMessage::MaskShape(None)),
+        Message::RailChosen(Rail::Brush),
+        Message::Add(AddMessage::Chosen(None)),
+        Message::Studio(StudioMessage::StampToggled(false)),
+        Message::BrushKindChanged(BrushKind::Draw),
+    ] {
+        update(app, message);
+    }
+    assert_eq!((app.tool, app.brush.kind), (Tool::Sculpt, BrushKind::Draw), "not back at Draw");
+    assert!(!app.inserting() && !app.stamping(), "not back at Draw on the field");
+}
+
+/// Whose numbers a row of the table uses, as a person would say it: the
+/// rows that are Draw in another setting use Draw's (a sketched stroke, a
+/// brush of Draw made of actions, one stamp at a time, and a shape, which
+/// shares the brush's size as the maintainer said on issue 333); the mask's
+/// filters use the mask's; every other row is a tool of its own.
+fn whose(row: Row) -> Row {
+    match row {
+        Row::SketchedStroke | Row::Compound | Row::Stamp | Row::Place | Row::Insert => Row::Draw,
+        Row::MaskBlur | Row::MaskSharpen | Row::MaskGrow | Row::MaskShrink => Row::Mask,
+        row => row,
+    }
+}
+
+/// Every row of `app/takes_tests.rs` that reads a radius, each set to a
+/// radius of its own in turn, then visited again: each finds the radius
+/// last set with a tool whose numbers it uses, and no other's. Draw first
+/// and last, so that a row that took Draw's shows.
+///
+/// Today's rule failed it at the first row after Draw: Clay found the
+/// radius set with Draw's successor in the walk, since there was one
+/// radius for every tool.
+#[test]
+fn each_tool_finds_the_radius_it_was_left_at() {
+    // A brush of the palette sets the numbers of the tool it is in hand
+    // as, which here is Draw's: `a_brush_of_the_palette_sets_its_own_tools_numbers`.
+    let rows: Vec<Row> = every_row().into_iter().filter(|row| *row != Row::Insert).collect();
+    let mut app = app();
+    let mut set: Vec<(Row, f32)> = Vec::new();
+    for (at, row) in rows.iter().enumerate() {
+        back_to_draw(&mut app);
+        app = set_up_in(app, *row);
+        if !app.tool_in_hand().reads().radius {
+            continue;
+        }
+        let mm = 0.5 + 0.25 * at as f32;
+        radius(&mut app, mm);
+        assert_eq!(app.brush.radius, mm, "{row:?} did not take its radius");
+        set.retain(|(whose_, _)| *whose_ != whose(*row));
+        set.push((whose(*row), mm));
+    }
+    let mut wrong = Vec::new();
+    for row in rows {
+        back_to_draw(&mut app);
+        app = set_up_in(app, row);
+        if !app.tool_in_hand().reads().radius {
+            continue;
+        }
+        let left = set.iter().find(|(whose_, _)| *whose_ == whose(row)).map(|(_, mm)| *mm);
+        if left != Some(app.brush.radius) {
+            wrong.push(format!("{row:?} found {} where it was left at {left:?}", app.brush.radius));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Draw's falloff set, then each row that reads a falloff set to another,
+/// and Draw taken up again: Draw's is its own, but where the row uses
+/// Draw's. And the row, taken up again, finds its own.
+///
+/// Today's rule failed it at Clay: Draw found Sharp, set with Clay.
+#[test]
+fn each_tool_finds_the_falloff_it_was_left_at() {
+    let mut wrong = Vec::new();
+    for row in every_row() {
+        let mut app = app();
+        falloff(&mut app, FalloffCurve::Linear);
+        app = set_up_in(app, row);
+        if !app.tool_in_hand().reads().falloff {
+            continue;
+        }
+        falloff(&mut app, FalloffCurve::Sharp);
+        back_to_draw(&mut app);
+        let draws = if whose(row) == Row::Draw { FalloffCurve::Sharp } else { FalloffCurve::Linear };
+        if app.brush.falloff != draws {
+            wrong.push(format!("Draw found {:?} after {row:?}", app.brush.falloff));
+        }
+        app = set_up_in(app, row);
+        if app.brush.falloff != FalloffCurve::Sharp {
+            wrong.push(format!("{row:?} found {:?}", app.brush.falloff));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The maintainer's own case on the ticket: a falloff chosen with the mask
+/// in hand leaves the sculpt brush's Round shape, and the mask has the
+/// falloff it was given when it is taken up again.
+///
+/// Today's rule failed it: the brush came back with Sharp in place of
+/// Round, which `Message::FalloffChanged` put away whoever's it was.
+#[test]
+fn a_falloff_chosen_with_the_mask_leaves_the_brushs_round_shape() {
+    let mut app = app();
+    studio(&mut app, StudioMessage::RoundChosen);
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    assert!(!app.studio.round, "the mask came up with the brush's Round");
+    falloff(&mut app, FalloffCurve::Sharp);
+    update(&mut app, Message::RailChosen(Rail::Brush));
+    assert_eq!(app.studio.profile(app.brush.falloff).shape, Shape::Round);
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    assert_eq!(app.brush.falloff, FalloffCurve::Sharp, "the mask lost its falloff");
+}
+
+/// A tool never in hand starts with the radius and falloff in hand the
+/// first time it is taken up, so that the ring does not jump; its
+/// strength is its kind's own. From then on they are its own.
+///
+/// With the seed taken from the application's first brush in place of
+/// the one in hand, it failed at the first assertion: Clay came up at
+/// 3 mm.
+#[test]
+fn a_tool_never_in_hand_starts_with_what_is_in_hand() {
+    let mut app = app();
+    radius(&mut app, 5.0);
+    falloff(&mut app, FalloffCurve::Wide);
+    kind(&mut app, BrushKind::Clay);
+    assert_eq!(app.effective_brush().radius, 5.0, "the ring jumped when Clay was first taken up");
+    assert_eq!(app.brush.falloff, FalloffCurve::Wide);
+    assert_eq!(app.brush.strength, BrushKind::Clay.default_strength());
+    radius(&mut app, 2.0);
+    kind(&mut app, BrushKind::Draw);
+    assert_eq!(app.brush.radius, 5.0);
+    kind(&mut app, BrushKind::Clay);
+    assert_eq!(app.brush.radius, 2.0);
+}
+
+/// Shift is Smooth, at the radius of the tool in hand where it reads one
+/// and Smooth's own where it does not, and with Smooth's own falloff,
+/// Round shape and strength (decided by the maintainer on issue 446,
+/// 2026-12-20). Ctrl and Alt change none of it.
+///
+/// Today's rule failed it on the falloff: Shift over Draw smoothed with
+/// Draw's Wide. With the radius taken from Smooth's own it failed on the
+/// first assertion, and with the stamp's shape taken from the hand it
+/// failed on the Round.
+#[test]
+fn shift_smooths_at_the_radius_in_hand_with_smooths_own_falloff() {
+    let mut app = app();
+    kind(&mut app, BrushKind::Smooth);
+    radius(&mut app, 2.0);
+    falloff(&mut app, FalloffCurve::Sharp);
+    update(&mut app, Message::BrushStrengthChanged(0.4));
+    kind(&mut app, BrushKind::Draw);
+    radius(&mut app, 6.0);
+    falloff(&mut app, FalloffCurve::Wide);
+    studio(&mut app, StudioMessage::RoundChosen);
+    for (control, alt) in [(false, false), (true, false), (false, true)] {
+        modifiers(&mut app, true, control, alt);
+        let brush = app.effective_brush();
+        let said = format!("Shift, Ctrl {control}, Alt {alt}");
+        assert_eq!(brush.kind, BrushKind::Smooth, "{said}");
+        assert_eq!(brush.radius, 6.0, "{said}: not the radius in hand");
+        assert_eq!((brush.falloff, brush.strength), (FalloffCurve::Sharp, 0.4), "{said}");
+        assert_ne!(app.profile_for(brush).shape, Shape::Round, "{said}: Draw's Round");
+    }
+    modifiers(&mut app, false, false, false);
+    assert_eq!(app.effective_brush().falloff, FalloffCurve::Wide, "Draw's own lost");
+    assert_eq!(app.profile_for(app.effective_brush()).shape, Shape::Round);
+    // The cut reads no radius: Shift there is Smooth's own.
+    update(&mut app, Message::RailChosen(Rail::Cut));
+    assert!(!app.tool_in_hand().reads().radius);
+    modifiers(&mut app, true, false, false);
+    assert_eq!(app.effective_brush().radius, 2.0, "not Smooth's own where none is read");
+}
+
+/// A brush of the palette sets the size and falloff of the tool it is in
+/// hand as, and of no other: not of the tool in hand before it, nor of
+/// the mask, nor of another brush.
+///
+/// With the numbers set before the kind was changed, as before, it failed
+/// on Draw, which took the brush's size.
+#[test]
+fn a_brush_of_the_palette_sets_its_own_tools_numbers() {
+    let mut app = app();
+    let (at, preset) = app
+        .studio
+        .presets
+        .palette()
+        .iter()
+        .enumerate()
+        .find(|(_, (preset, _))| {
+            preset.kind == BrushKind::Clay
+                && preset.size_mm.is_some()
+                && preset.profile.shape.curve().is_some()
+        })
+        .map(|(at, (preset, _))| (at, (*preset).clone()))
+        .expect("a Clay with a size on the palette");
+    kind(&mut app, BrushKind::Smooth);
+    radius(&mut app, 2.0);
+    falloff(&mut app, FalloffCurve::Sharp);
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    radius(&mut app, 1.25);
+    falloff(&mut app, FalloffCurve::Wide);
+    update(&mut app, Message::RailChosen(Rail::Brush));
+    kind(&mut app, BrushKind::Draw);
+    radius(&mut app, 4.0);
+    falloff(&mut app, FalloffCurve::Linear);
+
+    studio(&mut app, StudioMessage::PresetChosen(at));
+    assert_eq!(app.brush.kind, BrushKind::Clay);
+    let size = preset.size_mm.expect("found with a size").min(app.max_radius());
+    assert_eq!(app.brush.radius, size, "the brush's size");
+    assert_eq!(Some(app.brush.falloff), preset.profile.shape.curve(), "the brush's falloff");
+
+    kind(&mut app, BrushKind::Draw);
+    assert_eq!((app.brush.radius, app.brush.falloff), (4.0, FalloffCurve::Linear), "Draw's");
+    kind(&mut app, BrushKind::Smooth);
+    assert_eq!((app.brush.radius, app.brush.falloff), (2.0, FalloffCurve::Sharp), "Smooth's");
+    update(&mut app, Message::RailChosen(Rail::Mask));
+    assert_eq!((app.brush.radius, app.brush.falloff), (1.25, FalloffCurve::Wide), "the mask's");
+    update(&mut app, Message::RailChosen(Rail::Brush));
+    kind(&mut app, BrushKind::Clay);
+    assert_eq!(app.brush.radius, size, "Clay's own was not kept");
+}
+
+/// S held over Draw and dragged, Smooth taken up under the key, and the
+/// drag carried on: the drag goes on from Smooth's own radius, by the
+/// travel after the change, and leaves Draw where the drag had brought
+/// it (issue 539 asks the rest of that question).
+///
+/// With the drag anchored on the number moved alone, it failed: Smooth
+/// was set from Draw's radius at the start, by the whole travel.
+#[test]
+fn an_s_drag_goes_on_from_the_tool_taken_up_under_it() {
+    let mut app = app();
+    kind(&mut app, BrushKind::Smooth);
+    radius(&mut app, 2.0);
+    kind(&mut app, BrushKind::Draw);
+    radius(&mut app, 4.0);
+    let middle = centre_of_viewport();
+    let to = |left: f32| {
+        Message::Pointer(PointerEvent::Moved {
+            position: Vector::new(middle.x - left, middle.y),
+            size: SIZE,
+        })
+    };
+    update(&mut app, to(0.0));
+    update(&mut app, Message::Frame);
+    key_down(&mut app, "s");
+    for step in 1..=5 {
+        update(&mut app, to(12.0 * step as f32));
+        update(&mut app, Message::Frame);
+    }
+    let draws = app.brush.radius;
+    assert!(draws < 4.0, "the drag did not move Draw's radius");
+    kind(&mut app, BrushKind::Smooth);
+    assert_eq!(app.brush.radius, 2.0, "Smooth came up at Draw's radius");
+    // The first move after the change anchors the drag where it is.
+    update(&mut app, to(72.0));
+    update(&mut app, Message::Frame);
+    assert_eq!(app.brush.radius, 2.0, "the travel before the change moved Smooth");
+    update(&mut app, to(84.0));
+    update(&mut app, Message::Frame);
+    key_up(&mut app, "s");
+    let smooths = app.brush.radius;
+    assert!(smooths < 2.0, "the drag did not go on with Smooth");
+    kind(&mut app, BrushKind::Draw);
+    assert_eq!(app.brush.radius, draws, "Draw's radius moved after Smooth was taken up");
+}
+
+/// A file opened that allows a smaller brush than a kept tool was left at
+/// brings that tool out at the most the file allows: taken up, and under
+/// Shift where the tool in hand reads no radius.
+///
+/// With Smooth's own radius not held to the document under Shift, it
+/// failed on the cut, which smoothed at 16 mm on a lattice that allows 5.
+#[test]
+fn a_kept_size_is_held_to_the_document_it_is_brought_out_on() {
+    let mut app = app();
+    kind(&mut app, BrushKind::Smooth);
+    radius(&mut app, 16.0);
+    assert_eq!(app.brush.radius, 16.0, "the lattice of the fixture allows less than 16 mm");
+    kind(&mut app, BrushKind::Draw);
+    radius(&mut app, 2.0);
+    app.put_document(hani_core::Document::from_volume(hani_core::Volume::new(0.05)));
+    let most = app.max_radius();
+    assert!(most < 16.0, "the document allows {most} mm");
+    update(&mut app, Message::RailChosen(Rail::Cut));
+    modifiers(&mut app, true, false, false);
+    assert_eq!(app.effective_brush().radius, most, "Shift over the cut is Smooth's own, unheld");
+    modifiers(&mut app, false, false, false);
+    back_to_draw(&mut app);
+    assert_eq!(app.brush.radius, 2.0, "Draw's own lost at the swap");
+    kind(&mut app, BrushKind::Smooth);
+    assert_eq!(app.brush.radius, most, "Smooth came out larger than the document allows");
+}

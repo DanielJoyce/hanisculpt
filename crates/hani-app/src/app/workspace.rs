@@ -256,12 +256,9 @@ impl Hani {
         // after, over whatever the tool's way in did to it.
         let entering = if crossed {
             // The first time Paint is opened its brush is made from the
-            // shaping brush, at the strength the paint brush was last at.
-            let strength = match was.kind {
-                BrushKind::Paint => was.strength,
-                _ => self.strengths[Self::strength_slot(BrushKind::Paint)],
-            };
-            let first = Held::paint_from(&was, strength);
+            // shaping brush.
+            let first = Held::paint_from(&was);
+
             self.studio.other.replace(was).unwrap_or(first)
         } else {
             was

@@ -22,6 +22,7 @@ use super::super::picture_in_hand::Bench;
 use super::super::row_tests::{
     CENTRE, app, digest, drag, line, moved, pressed, released, set, update,
 };
+use super::super::tool_own::Owner;
 use super::super::{Hani, Insert, MapName, Tool};
 use crate::message::{
     AddMessage, KeepMessage, Message, Rail, RevolveMessage, StudioMessage, Workspace,
@@ -34,8 +35,10 @@ type Named = (&'static str, fn(&mut Hani));
 #[derive(Debug, Clone, PartialEq)]
 struct Whole {
     kind: BrushKind,
+    /// The size, strength, falloff and round of its kind, which are its
+    /// kind's own (`app/tool_own.rs`): under the mask, or with a cable or a
+    /// row of stamps in hand, the ones kept for it.
     radius: f32,
-    /// Its own: under the mask, the one waiting in its kind's slot.
     strength: f32,
     falloff: FalloffCurve,
     custom: Option<Actions>,
@@ -58,20 +61,22 @@ struct Whole {
     from: Option<String>,
 }
 
+/// The numbers the brush `kind` has now, in hand or kept.
+fn own_of(app: &Hani, kind: BrushKind) -> (f32, f32, FalloffCurve, bool) {
+    let own = app.own(Owner::of_brush(kind, app.touch.kind));
+    (own.radius, own.strength, own.falloff, own.round)
+}
+
 fn whole(app: &Hani) -> Whole {
-    let strength = if app.tool == Tool::Mask {
-        app.strengths[Hani::strength_slot(app.brush.kind)]
-    } else {
-        app.brush.strength
-    };
+    let (radius, strength, falloff, round) = own_of(app, app.brush.kind);
     let studio = &app.studio;
     Whole {
         kind: app.brush.kind,
-        radius: app.brush.radius,
+        radius,
         strength,
-        falloff: app.brush.falloff,
+        falloff,
         custom: studio.custom,
-        round: studio.round,
+        round,
         plateau: studio.plateau,
         build_up: studio.build_up,
         dabs: studio.dabs,
@@ -211,12 +216,18 @@ fn every_change_of_a_brush_comes_back_and_paint_has_its_own() {
     let mut app = app();
     clay_changed(&mut app);
     let left = whole(&app);
-    let strength = app.strengths[Hani::strength_slot(BrushKind::Paint)];
     enter(&mut app, Workspace::Paint);
     let paint = whole(&app);
+    // A paint tool never in hand starts with the size and falloff in
+    // hand, and with the paint brush's own strength (issue 446).
+    let numbers = Whole {
+        strength: BrushKind::Paint.default_strength(),
+        round: false,
+        ..left.clone()
+    };
     assert_eq!(
         paint,
-        first_paint(&left, strength, &whole(&self::app())),
+        first_paint(&left, &numbers, &whole(&self::app())),
         "Paint's brush is not the one it starts with"
     );
     enter(&mut app, Workspace::Sculpt);
@@ -1002,15 +1013,16 @@ fn a_step() -> impl Strategy<Value = Step> {
 
 /// The brush of the open bench as this test has seen it: the one in hand,
 /// or with a part in hand the one this test saw in hand before the part
-/// was taken up over it, with the size and the kept brush it is in hand as,
-/// which are the hand's. `None` where the test cannot say: under the part
-/// of a brush of the palette that adds, which is that brush.
+/// was taken up over it, with its kind's numbers as they are now (a shape
+/// shares the brush's size, and the falloff and strength set with a part
+/// in hand are the brush's) and the kept brush it is in hand as, which is
+/// the hand's. `None` where the test cannot say: under the part of a brush
+/// of the palette that adds, which is that brush.
 fn seen(app: &Hani, under: &Option<Whole>) -> Option<Whole> {
     if app.inserting() {
-        under.clone().map(|under| Whole {
-            radius: app.brush.radius,
-            from: app.kept_as.from.clone(),
-            ..under
+        under.clone().map(|under| {
+            let (radius, strength, falloff, round) = own_of(app, under.kind);
+            Whole { radius, strength, falloff, round, from: app.kept_as.from.clone(), ..under }
         })
     } else {
         Some(whole(app))
@@ -1018,15 +1030,18 @@ fn seen(app: &Hani, under: &Option<Whole>) -> Option<Whole> {
 }
 
 /// The paint brush the first time Paint is opened, as the paint brush
-/// taken up on `main` was: the shaping brush of the paint brush's kind, at
-/// the strength that kind was last used at, with no amounts of its own,
-/// Stamp off, and the picture a fresh application has.
-fn first_paint(shaping: &Whole, strength: f32, fresh: &Whole) -> Whole {
+/// taken up on `main` was: the shaping brush of the paint brush's kind,
+/// with no amounts of its own, Stamp off, and the picture a fresh
+/// application has; and with the numbers of `numbers`, which are the
+/// paint tool's own (`app/tool_own.rs`).
+fn first_paint(shaping: &Whole, numbers: &Whole, fresh: &Whole) -> Whole {
     Whole {
         kind: BrushKind::Paint,
-        strength,
+        radius: numbers.radius,
+        strength: numbers.strength,
+        falloff: numbers.falloff,
+        round: numbers.round,
         custom: None,
-        round: false,
         plateau: 0.0,
         build_up: true,
         dabs: 0.0,
@@ -1107,17 +1122,19 @@ fn finds_its_brush_as_it_was_left(steps: Vec<Step>) -> TestCaseResult {
                 if from == Workspace::Sculpt {
                     part = Some(app.inserts.what);
                 }
-                if to == Workspace::Paint && !painted {
-                    painted = true;
-                    left[1] = left[0].as_ref().map(|shaping| {
-                        let strength = match shaping.kind {
-                            BrushKind::Paint => shaping.strength,
-                            _ => app.strengths[Hani::strength_slot(BrushKind::Paint)],
-                        };
-                        first_paint(shaping, strength, &fresh)
-                    });
-                }
+                let first = to == Workspace::Paint && !painted;
                 enter(&mut app, to);
+                if first {
+                    // The paint tool's numbers the first time are what
+                    // was in hand when it was first brought out, which a
+                    // tool taken up on the way in may change: decision 3
+                    // of issue 446, which `app/tool_own_tests.rs` states.
+                    // Here they are read and the rest is checked.
+                    painted = true;
+                    let numbers = whole(&app);
+                    left[1] = left[0].as_ref().map(|shaping| first_paint(shaping, &numbers, &fresh));
+                }
+
                 expected = Some(left[bench(to)].clone());
                 // The tools of the workspace that are not the brush
                 // (a message may put up one it has not): the rail's Brush,

@@ -25,7 +25,8 @@ use super::super::pressing::{Screen, stands_down};
 use super::super::test_support::{
     app, app_of_its_own, app_over, drag_holding, key_down, scratch, update,
 };
-use super::super::{Hani, MASK_STRENGTH_SLOT, Tool};
+use super::super::tool_own::Owner;
+use super::super::{Hani, Tool};
 use super::{Edge, Greyable, Heeds, Kept, Number, Range, State, Surfaces, Takes, Weighs};
 use hani_core::solid::Form;
 
@@ -39,7 +40,7 @@ use crate::ui::{Drawn, Greyed, greyed_tips_drawn_by, numbers_drawn_by, tips_draw
 
 /// A tool to ask the description about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum Row {
+pub(in crate::app) enum Row {
     Draw,
     Clay,
     Smooth,
@@ -142,7 +143,7 @@ fn row_of_rail(rail: Rail) -> Row {
 /// Every row: those of each kind, touch, filter, tool and rail, and the
 /// ones that are a setting of one (a stamp, a sketch, a part held in
 /// Sculpt, a cable on Place, a compound brush).
-fn every_row() -> Vec<Row> {
+pub(in crate::app) fn every_row() -> Vec<Row> {
     let mut rows: Vec<Row> = BrushKind::ALL.into_iter().map(row_of_kind).collect();
     rows.extend(PaintTouch::ALL.into_iter().map(row_of_touch));
     rows.extend(MaskFilter::ALL.into_iter().map(row_of_filter));
@@ -180,7 +181,7 @@ fn set_up(row: Row) -> Hani {
 }
 
 /// `app` with the row's tool in hand, by the messages its clicks send.
-fn set_up_in(mut app: Hani, row: Row) -> Hani {
+pub(in crate::app) fn set_up_in(mut app: Hani, row: Row) -> Hani {
     app.welcome = false;
     let kind = |kind| vec![Message::BrushKindChanged(kind)];
     let painting =
@@ -422,14 +423,10 @@ fn what_each_tool_takes_today() {
     assert!(wrong.is_empty(), "the description now says:\n{}", wrong.join("\n"));
 }
 
-/// The mask's strength, in the brush while the mask is in hand and in its
-/// own slot while it is not.
+/// The mask's strength, in the brush while the mask is in hand and kept
+/// with the mask while it is not.
 fn mask_strength(app: &Hani) -> f32 {
-    if app.live_strength_slot() == MASK_STRENGTH_SLOT {
-        app.brush.strength
-    } else {
-        app.strengths[MASK_STRENGTH_SLOT]
-    }
+    app.own(Owner::Mask).strength
 }
 
 /// The name the weight `shown` goes by in [`everything_kept`].
@@ -460,12 +457,12 @@ fn everything_kept(app: &Hani) -> Vec<(&'static str, String)> {
         (weight_name(Weighs::MaskStrength), mask_strength(app).to_string()),
         (weight_name(Weighs::Opacity), app.painting.opacity.to_string()),
     ]);
-    let own = Hani::strength_slot(app.brush.kind);
-    let others: Vec<f32> = (0..MASK_STRENGTH_SLOT)
-        .filter(|slot| *slot != own)
-        .map(|slot| {
-            if app.live_strength_slot() == slot { app.brush.strength } else { app.strengths[slot] }
-        })
+    let own = app.brush_owners().strength;
+    let others: Vec<(Owner, f32)> = app
+        .every_own()
+        .into_iter()
+        .filter(|(owner, _)| *owner != own && *owner != Owner::Mask)
+        .map(|(owner, numbers)| (owner, numbers.strength))
         .collect();
     kept.push(("other strengths", format!("{others:?}")));
     kept.push(("undo entries", app.history.stats().undo_entries.to_string()));

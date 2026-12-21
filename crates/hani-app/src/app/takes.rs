@@ -892,7 +892,7 @@ impl Range {
 
 #[cfg(test)]
 #[path = "takes_tests.rs"]
-mod takes_tests;
+pub(super) mod takes_tests;
 
 #[cfg(test)]
 #[path = "takes_reads_tests.rs"]

@@ -769,7 +769,8 @@ mod mask_tool_tests {
     /// The second half is the one worth pinning. Mask is a TOOL and not an
     /// eighth brush, so entering it must not disturb which brush a user will be
     /// back on when they leave -- and the digits, `s`, `[` and `]` all keep
-    /// working on the mask because it borrows the brush's radius and falloff.
+    /// working on the mask, on a radius and falloff of its own (issue 446).
+
     #[test]
     fn m_enters_and_leaves_mask_mode_and_leaves_the_brush_alone() {
         let mut app = app();

@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Each tool's own radius, falloff and strength (issue 446).
+//!
+//! The maintainer, on 2026-12-20: radius and falloff are remembered per
+//! tool, both of them, as strength was; and the mask has a falloff of its
+//! own. Until then strength alone was kept per brush kind, with a slot for
+//! the mask (`Hani::strengths`), and the radius and the falloff were one
+//! number each for every tool: the radius set with Draw in hand was
+//! Smooth's, the mask's, a cable's and the paint brush's too, and a falloff
+//! chosen with the mask in hand put the sculpt brush's Round shape away.
+//!
+//! # Whose a number is
+//!
+//! The live numbers are where they always were, and every reader reads
+//! them there: `Hani::brush`'s radius, falloff and strength, and
+//! `StudioState::round`, the Round shape the falloff can be in place of a
+//! curve. What this adds is whose each of them is ([`Owner`], one for each
+//! number: [`Owners`]) and a table of the numbers of every tool not in hand
+//! ([`Owned`]). When whose a number is changes, it is put away with the
+//! tool it was and the new tool's is brought out
+//! ([`Hani::settle_own`]). That is asked after every message
+//! (`Hani::update`), so a change of tool, of brush, of paint tool, of part
+//! or of the stamp's spacing cannot be missed by a handler that forgot;
+//! and before and after a change that must set the new tool's numbers in
+//! the same message (a brush from the palette, a bench's brush taken back:
+//! [`Hani::retool`]).
+//!
+//! Every tool that reads a radius has one of its own, and every tool that
+//! reads a falloff one of its own (`ToolInHand::reads`):
+//!
+//! - each sculpt brush, by its kind, Move among them;
+//! - the mask, its shapes included, which read none and keep the mask's;
+//! - each paint tool, by its touch (Loaded, Drybrush, Sponge, Wash,
+//!   Contrast, Airbrush, Decal; Fill reads no radius and keeps one unread);
+//! - a row of stamps, whose radius is the size of each stamp (`StampRow`);
+//! - a cable, whose radius is its thickness, on Sculpt and on Transform's
+//!   Place.
+//!
+//! A tool that reads no radius keeps the one of the tool under it, so that
+//! taking it up and putting it down changes nothing: the cut, Part,
+//! Measure, the gizmo, Look, a stamp set down once. A part that is no
+//! cable shares the brush's radius, as the maintainer said of it on issue
+//! 333 ("the part shares it"). A row of stamps and a cable read no falloff
+//! and no strength, and those stay the brush's under them.
+//!
+//! # A tool never set
+//!
+//! starts with what is in hand the first time it is: its radius and its
+//! falloff are the ones in hand, and its strength is its kind's own
+//! default (`BrushKind::default_strength`, the mask's
+//! [`super::MAX_MASK_STRENGTH`]), as the strength table was seeded. From
+//! then on they are its own. This is not a table of defaults for each
+//! tool (issue 444).
+//!
+//! # Not kept between runs
+//!
+//! The table starts empty at each run, as the strength table was seeded
+//! afresh. A document keeps the radius and strength in hand with its view
+//! (`Hani::apply_view`), which is the live tool's.
+
+use hani_core::brush::compound::{Profile, Shape};
+use hani_core::{Brush, BrushKind, FalloffCurve};
+
+use super::presets::Preset;
+use super::{Hani, MAX_MASK_STRENGTH, MIN_RADIUS_MM, Tool};
+use crate::message::PaintTouch;
+
+/// Whose a radius, a falloff or a strength is: a tool, as a person would
+/// name one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Owner {
+    /// A sculpt brush, by its kind. Never `BrushKind::Paint`, which is
+    /// `Paint` by its touch.
+    Brush(BrushKind),
+    /// The mask, with its shapes.
+    Mask,
+    /// A paint tool.
+    Paint(PaintTouch),
+    /// A row of stamps: its radius is the size of each stamp.
+    StampRow,
+    /// A cable: its radius is the thickness.
+    Cable,
+}
+
+impl Owner {
+    /// The brush `kind` in hand, the mask aside: a sculpt brush, or the
+    /// paint tool `touch`.
+    pub(crate) fn of_brush(kind: BrushKind, touch: PaintTouch) -> Self {
+        match kind {
+            BrushKind::Paint => Self::Paint(touch),
+            kind => Self::Brush(kind),
+        }
+    }
+
+    /// Whether its falloff can be the Round shape: a field brush's, which
+    /// the dock offers the shapes for (`app/takes.rs`).
+    fn takes_round(self) -> bool {
+        matches!(self, Self::Brush(kind) if kind != BrushKind::Move)
+    }
+
+    /// Its numbers the first time it is in hand, with `in_hand` in hand.
+    /// See the module's heading.
+    fn first(self, in_hand: Own) -> Own {
+        let strength = match self {
+            Self::Brush(kind) => kind.default_strength(),
+            Self::Paint(_) => BrushKind::Paint.default_strength(),
+            Self::Mask => MAX_MASK_STRENGTH,
+            // Neither reads a strength, so neither is ever whose one is.
+            Self::StampRow | Self::Cable => in_hand.strength,
+        };
+        Own { round: in_hand.round && self.takes_round(), strength, ..in_hand }
+    }
+}
+
+/// A tool's own numbers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Own {
+    pub radius: f32,
+    pub falloff: FalloffCurve,
+    /// The Round shape in place of the curve. See `StudioState::profile`.
+    pub round: bool,
+    pub strength: f32,
+}
+
+/// Whose each live number is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Owners {
+    pub radius: Owner,
+    /// The falloff and the Round shape.
+    pub falloff: Owner,
+    pub strength: Owner,
+}
+
+impl Owners {
+    /// All three `owner`'s.
+    pub(crate) fn all(owner: Owner) -> Self {
+        Self { radius: owner, falloff: owner, strength: owner }
+    }
+}
+
+/// The table: whose the live numbers are, and the numbers of every tool
+/// that has been in hand.
+#[derive(Debug, Clone)]
+pub(crate) struct Owned {
+    of: Owners,
+    /// A handful at most, one for each tool: looked through, not hashed.
+    kept: Vec<(Owner, Own)>,
+}
+
+impl Owned {
+    /// The table at the start, with the live numbers `of`'s.
+    pub(crate) fn new(of: Owners) -> Self {
+        Self { of, kept: Vec::new() }
+    }
+
+    /// `owner`'s numbers as last put away, if it has been in hand.
+    fn kept(&self, owner: Owner) -> Option<Own> {
+        self.kept.iter().find(|(whose, _)| *whose == owner).map(|(_, own)| *own)
+    }
+
+    /// `owner`'s numbers, as kept or as they start with `in_hand` in hand,
+    /// changed by `change` and kept.
+    fn change(&mut self, owner: Owner, in_hand: Own, change: impl FnOnce(&mut Own)) -> Own {
+        let mut own = self.kept(owner).unwrap_or_else(|| owner.first(in_hand));
+        change(&mut own);
+        match self.kept.iter_mut().find(|(whose, _)| *whose == owner) {
+            Some((_, kept)) => *kept = own,
+            None => self.kept.push((owner, own)),
+        }
+        own
+    }
+}
+
+impl Hani {
+    /// Whose the brush's numbers are, the mask aside: what the brush in
+    /// hand keeps (`Hani::preset_now`) and what a brush from the palette
+    /// sets.
+    pub(super) fn brush_owners(&self) -> Owners {
+        let brush = Owner::of_brush(self.brush.kind, self.touch.kind);
+        let cable = self.inserts.what.is_some_and(|what| what.is_cable());
+        let radius = if cable || self.placing_a_cable() {
+            Owner::Cable
+        } else if self.stamping() && self.studio.stamp_along > 0.0 {
+            Owner::StampRow
+        } else {
+            brush
+        };
+        Owners { radius, falloff: brush, strength: brush }
+    }
+
+    /// Whose the live numbers are to be, by the tool in hand.
+    pub(super) fn owners(&self) -> Owners {
+        match self.tool {
+            Tool::Mask => Owners::all(Owner::Mask),
+            Tool::Sculpt | Tool::Cut | Tool::Part | Tool::Transform | Tool::Look => {
+                self.brush_owners()
+            }
+        }
+    }
+
+    /// The live numbers.
+    fn live_own(&self) -> Own {
+        Own {
+            radius: self.brush.radius,
+            falloff: self.brush.falloff,
+            round: self.studio.round,
+            strength: self.brush.strength,
+        }
+    }
+
+    /// `owner`'s numbers: the live ones where they are its, and the kept
+    /// ones where not, or what it would start with if it has not been in
+    /// hand.
+    pub(super) fn own(&self, owner: Owner) -> Own {
+        let live = self.live_own();
+        let of = self.owned.of;
+        let mut own = self.owned.kept(owner).unwrap_or_else(|| owner.first(live));
+        if of.radius == owner {
+            own.radius = live.radius;
+        }
+        if of.falloff == owner {
+            own.falloff = live.falloff;
+            own.round = live.round;
+        }
+        if of.strength == owner {
+            own.strength = live.strength;
+        }
+        own
+    }
+
+    /// Change `owner`'s numbers, in hand or kept.
+    pub(super) fn set_own(&mut self, owner: Owner, change: impl FnOnce(&mut Own)) {
+        let mut own = self.own(owner);
+        change(&mut own);
+        let own = self.owned.change(owner, own, |kept| *kept = own);
+        let of = self.owned.of;
+        if of.radius == owner {
+            self.brush.radius = own.radius;
+        }
+        if of.falloff == owner {
+            self.brush.falloff = own.falloff;
+            self.studio.round = own.round;
+        }
+        if of.strength == owner {
+            self.brush.strength = own.strength;
+        }
+    }
+
+    /// Put each live number away with whose it was, and bring out the one
+    /// of whose it is now, where that has changed. See the module's
+    /// heading.
+    ///
+    /// The radius brought out is held to what the document allows, which
+    /// a file opened while it was kept may have made smaller.
+    pub(super) fn settle_own(&mut self) {
+        let now = self.owners();
+        let was = self.owned.of;
+        if now == was {
+            return;
+        }
+        let live = self.live_own();
+        let owned = &mut self.owned;
+        owned.change(was.radius, live, |own| own.radius = live.radius);
+        owned.change(was.falloff, live, |own| {
+            own.falloff = live.falloff;
+            own.round = live.round;
+        });
+        owned.change(was.strength, live, |own| own.strength = live.strength);
+        // A tool never in hand starts with what is in hand, `live`, and is
+        // kept from then on.
+        let radius = owned.change(now.radius, live, |_| {}).radius;
+        let falloff = owned.change(now.falloff, live, |_| {});
+        let strength = owned.change(now.strength, live, |_| {}).strength;
+        owned.of = now;
+        if now.radius != was.radius {
+            self.brush.radius = radius.clamp(MIN_RADIUS_MM, self.max_radius());
+        }
+        if now.falloff != was.falloff {
+            self.brush.falloff = falloff.falloff;
+            self.studio.round = falloff.round;
+        }
+        if now.strength != was.strength {
+            self.brush.strength = strength;
+        }
+    }
+
+    /// Make a change that may change whose the live numbers are, with the
+    /// old tool's put away before it and the new tool's brought out after
+    /// it: for a handler that sets the new tool's numbers in the same
+    /// message.
+    pub(super) fn retool(&mut self, change: impl FnOnce(&mut Self)) {
+        self.settle_own();
+        change(self);
+        self.settle_own();
+    }
+
+    /// A brush from the palette taken up, the rest of it set: its size,
+    /// falloff and strength go to the tool it is in hand as, and to no
+    /// other's. With the mask up they wait with the brush, as its strength
+    /// always did; a brush that adds a cable sets the cable's thickness,
+    /// and one that lays a row of stamps the size of the row's stamps. A
+    /// brush that says nothing of its strength keeps what its kind was last
+    /// used at, as the classic brush's own button does.
+    pub(super) fn preset_numbers(&mut self, preset: &Preset) {
+        self.settle_own();
+        let owners = self.brush_owners();
+        if let Some(size) = preset.size_mm {
+            let size = size.clamp(MIN_RADIUS_MM, self.max_radius());
+            self.set_own(owners.radius, |own| own.radius = size);
+        }
+        let shape = preset.profile.shape;
+        self.set_own(owners.falloff, |own| {
+            if let Some(curve) = shape.curve() {
+                own.falloff = curve;
+            }
+            own.round = shape == Shape::Round;
+        });
+        if let Some(strength) = preset.strength {
+            self.set_own(owners.strength, |own| own.strength = strength);
+        }
+    }
+
+    /// The cross-section a stamp of `brush` has: the one in hand for the
+    /// brush in hand, and Smooth's own under Shift
+    /// ([`Hani::effective_brush`]).
+    pub(super) fn profile_for(&self, brush: Brush) -> Profile {
+        let round = if brush.kind == self.brush.kind {
+            self.studio.round
+        } else {
+            self.own(Owner::of_brush(brush.kind, self.touch.kind)).round
+        };
+        self.studio.profile_of(brush.falloff, round)
+    }
+
+    /// The size of every tool not in hand, made `size` of what it was and
+    /// held to what the lattice allows: for a change to the model that
+    /// changes the size in hand too.
+    pub(super) fn sizes_kept(&mut self, size: impl Fn(f32) -> f32) {
+        let most = self.max_radius();
+        for (_, own) in &mut self.owned.kept {
+            own.radius = size(own.radius).clamp(MIN_RADIUS_MM, most);
+        }
+    }
+
+    /// The numbers of every tool that has been in hand, and of those whose
+    /// the live ones are, as they are now: for a test that a gesture
+    /// changed none of them.
+    #[cfg(test)]
+    pub(super) fn every_own(&self) -> Vec<(Owner, Own)> {
+        let of = self.owned.of;
+        let mut owners: Vec<Owner> = self.owned.kept.iter().map(|(owner, _)| *owner).collect();
+        for owner in [of.radius, of.falloff, of.strength] {
+            if !owners.contains(&owner) {
+                owners.push(owner);
+            }
+        }
+        owners.into_iter().map(|owner| (owner, self.own(owner))).collect()
+    }
+}
+
+#[cfg(test)]
+#[path = "tool_own_tests.rs"]
+mod tool_own_tests;

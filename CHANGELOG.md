@@ -23,6 +23,18 @@ before it, see the
 
 ## Unreleased
 
+### Changed: each tool keeps its own size and falloff
+
+Each sculpt brush, Move, the mask, each paint tool, a row of stamps and a
+cable now keep their own size and falloff, as they kept their own
+strength: setting Draw large no longer makes Smooth large, and a falloff
+chosen with the mask in hand no longer takes the brush's Round shape
+away. A tool not yet used this run starts at the size and falloff in hand
+when it is first picked. Shift smooths at the size of the tool in hand
+with the Smooth brush's own falloff and strength. A brush of the palette
+sets only the tool it becomes. None of it is kept when the application
+closes.
+
 ### Fixed: a small project file could ask for far more memory than it held
 
 A project's paint and paint layers are now counted against the same limit

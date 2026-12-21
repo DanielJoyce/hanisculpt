@@ -5,6 +5,7 @@
 //! `app.rs` (issue 189).
 
 use super::*;
+use super::tool_own::Owner;
 
 impl Hani {
     /// Count the stamps just laid into the frame being timed.
@@ -84,30 +85,9 @@ impl Hani {
     /// when the button went down and re-warps that same copy by the whole drag
     /// so far, so it wants the raw pointer position and one pass, not a trail
     /// of stamps that each build on the last. See `MoveStroke`.
-    /// Index of a brush in the per-kind strength table.
-    pub(super) fn strength_slot(kind: BrushKind) -> usize {
-        BrushKind::ALL.iter().position(|candidate| *candidate == kind).unwrap_or(0)
-    }
-
-    /// Where the LIVE tool's strength lives in the table.
-    ///
-    /// The mask has a slot of its own; the cut has none and borrows the
-    /// brush's, which is correct because arming the cut must not disturb what
-    /// the brush was set to and a cut has no strength to remember.
-    pub(super) fn live_strength_slot(&self) -> usize {
-        match self.tool {
-            Tool::Mask => MASK_STRENGTH_SLOT,
-            Tool::Sculpt | Tool::Cut | Tool::Part | Tool::Transform | Tool::Look => {
-                Self::strength_slot(self.brush.kind)
-            }
-        }
-    }
-
-    /// Set the live tool's strength, and its slot's (`live_strength_slot`).
+    /// Set the live tool's strength. See `app/tool_own.rs`.
     pub(super) fn strength_set(&mut self, strength: f32) {
         self.brush.strength = strength;
-        let slot = self.live_strength_slot();
-        self.strengths[slot] = strength;
     }
 
     /// The highest strength the live tool allows. See [`MAX_MASK_STRENGTH`].
@@ -143,26 +123,6 @@ impl Hani {
             (Tool::Transform, _) => "MOVE".to_string(),
             (Tool::Sculpt, _) => self.effective_brush().kind.label().to_uppercase(),
         }
-    }
-
-    /// Put the live strength away and bring out the one the incoming tool or
-    /// brush was last set to.
-    ///
-    /// One function and two callers -- a brush change and a tool change --
-    /// because the swap has to happen on both and two copies of it would drift.
-    ///
-    /// **Deliberately does not clamp on the way out.** `MAX_STRENGTH` is the
-    /// slider's ceiling and not a hard one: `BrushKind::Move`'s own default is
-    /// 1.0, deliberately above it, because for Move strength is the fraction of
-    /// the drag the surface follows and a grab tool at 0.15 crawls. Clamping
-    /// here would silently cap Move at 0.80 on every tool change, which
-    /// `each_brush_remembers_its_own_strength` catches. Nothing needs the
-    /// clamp anyway: the mask's 1.0 lives in its own slot and is never loaded
-    /// into a brush's.
-    pub(super) fn swap_strength(&mut self, into: impl FnOnce(&mut Self)) {
-        self.strengths[self.live_strength_slot()] = self.brush.strength;
-        into(self);
-        self.brush.strength = self.strengths[self.live_strength_slot()];
     }
 
     /// Where the pointer is, in the plane through `through` that faces the
@@ -662,19 +622,35 @@ impl Hani {
     /// Smooth is mostly used. Over Paint, whose card has its colour where a
     /// strength would be, it is Smooth's strength too. The strength is set by
     /// choosing Smooth and setting it there; Draw's own is left alone.
+    ///
+    /// **And with Smooth's own falloff** (its Round shape too, in
+    /// [`Hani::profile_for`]), since each tool has its own (issue 446). The
+    /// radius is the one exception, above.
     pub(super) fn effective_brush(&self) -> Brush {
         // Shift, or a pen's button set to smooth. See `app/pen_buttons.rs`.
         if !self.smoothing() {
             return self.brush;
         }
-        let slot = Self::strength_slot(BrushKind::Smooth);
-        // The live brush's strength is held on it and not in the table.
-        let strength = if self.live_strength_slot() == slot {
-            self.brush.strength
+        let smooth = self.own(Owner::Brush(BrushKind::Smooth));
+        // The radius of the tool in hand where it reads one, so that the
+        // ring does not jump when Shift goes down over Draw; Smooth's own
+        // where it reads none. Decided by the maintainer on 2026-12-20, of
+        // issue 446: "Radius coming over is fine. I think it makes the most
+        // sense for quickly smoothing on toggle." Smooth's own is held to
+        // what the document allows, as it is when Smooth is taken up: a
+        // file opened while it was kept may allow less.
+        let radius = if self.tool_in_hand().reads().radius {
+            self.brush.radius
         } else {
-            self.strengths[slot]
+            smooth.radius.clamp(MIN_RADIUS_MM, self.max_radius())
         };
-        Brush { kind: BrushKind::Smooth, strength, ..self.brush }
+        Brush {
+            kind: BrushKind::Smooth,
+            radius,
+            strength: smooth.strength,
+            falloff: smooth.falloff,
+            ..self.brush
+        }
     }
 
     /// Direction for a new stroke, honouring the invert modifier, the eraser
