@@ -321,6 +321,36 @@ fn a_closed_line_lays_a_loop() {
 
 // --- the tube drawn while the line is up ----------------------------------------------
 
+/// **A cable along a line has the ends of the card**, drawn and added: a
+/// Ball at the start and a Flange at the end, laid and hung. The tube
+/// drawn has corners round the start further from the cable's centre
+/// line than the cable is thick, and after Enter the cable holds a point
+/// that far out beside its start that it did not hold before.
+#[test]
+fn a_cable_along_a_line_has_the_ends_of_the_card() {
+    for cable in [Insert::Laid, Insert::Hung] {
+        let mut app = sketching(cable, Shape::Line);
+        update(&mut app, Message::Add(AddMessage::StartChosen(hani_core::solid::End::Ball)));
+        update(&mut app, Message::Add(AddMessage::EndChosen(hani_core::solid::End::Flange)));
+        let line = [on_ball(&app, -0.6, 0.0), on_ball(&app, 0.6, 0.0)];
+        let sketch = draw_up(&mut app, Shape::Line, &line, false);
+        let path = app.cable_line(&sketch).expect("no cable along the line").points;
+        let (start, along) = (path[0], (path[1] - path[0]).normalize());
+        let side = along.cross(Vec3::Z).normalize();
+        let wide = app.inserts.preview.iter().flatten().filter(|corner| {
+            let off = **corner - start;
+            let ahead = off.dot(along);
+            ahead.abs() < RADIUS * 0.3 && (off - along * ahead).length() > RADIUS * 1.4
+        });
+        assert!(wide.count() > 10, "{cable:?}: the tube drawn has no ball at its start");
+        let beside = start + side * RADIUS * 1.5;
+        assert!(!inside(app.doc.active_volume(), beside), "{cable:?}: beside the start was held");
+        key(&mut app, Named::Enter);
+        let body = if cable == Insert::Hung { hung_cable(&app) } else { app.doc.active_volume() };
+        assert!(inside(body, beside), "{cable:?}: no ball at the start of the cable added");
+    }
+}
+
 /// **The tube drawn is the surface of what Apply adds**: a laid Line, a
 /// laid closed Polyline and a hung Line, each up in Edit with its tube
 /// drawn. After Enter no corner of the tube is outside the cable, and
