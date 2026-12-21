@@ -30,14 +30,14 @@
 
 use super::*;
 use crate::message::{
-    AddMessage, AirbrushMessage, CeilingMessage, CoatsMessage, ConfirmChoice, CoresMessage, DecalMessage,
-    DeformMessage, DesignerMessage, DockTab, DockWidthMessage, ExportDetail, ExportFormat,
-    FacingMessage, FormMessage, HelpMessage, HollowMessage, ImportPayload, KeepMessage, KeySetting,
-    LayersMessage, LensMessage, MapsMessage, MaskGenerator, MeasureMessage, ModelsMessage,
-    OverhangMessage, PaintTouch, PaintingMessage, PanelSection, PointerButton, PointerEvent,
-    RackMessage, Rail, ReferenceMessage, RevolveMessage, RingMessage, ScaleMessage, ShelfMessage,
-    SketchMessage, SmoothBodyMessage, SnipMessage, SpaceMouseSetting, StudioMessage, TopMenu,
-    TouchPhase, TouchSetting, TurnMessage, WorkbenchMessage, Workspace,
+    AddMessage, AirbrushMessage, CeilingMessage, CoatsMessage, ConfirmChoice, CoresMessage,
+    DecalMessage, DeformMessage, DesignerMessage, DockTab, DockWidthMessage, ExportDetail,
+    ExportFormat, FacingMessage, FormMessage, HelpMessage, HollowMessage, ImportPayload,
+    KeepMessage, KeySetting, LayersMessage, LensMessage, MapsMessage, MaskGenerator,
+    MeasureMessage, ModelsMessage, OverhangMessage, PaintTouch, PaintingMessage, PanelSection,
+    PointerButton, PointerEvent, RackMessage, Rail, ReferenceMessage, RevolveMessage, RingMessage,
+    ScaleMessage, ShelfMessage, SketchMessage, SmoothBodyMessage, SnipMessage, SpaceMouseSetting,
+    StudioMessage, TopMenu, TouchPhase, TouchSetting, TurnMessage, WorkbenchMessage, Workspace,
 };
 use iced::Vector;
 

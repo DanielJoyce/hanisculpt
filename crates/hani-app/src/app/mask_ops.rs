@@ -364,8 +364,12 @@ impl Hani {
     /// with a mask they cannot remove at exactly the moment they need to.
     fn refuse_the_filter(&self, filter: MaskFilter) -> Option<String> {
         let mask = self.doc.active_volume().mask();
-        let (why, _coarser) =
-            mask.would_fit(mask.bytes(), self.doc_stats.resident_bytes, self.doc.voxel_size(), self.ceiling)?;
+        let (why, _coarser) = mask.would_fit(
+            mask.bytes(),
+            self.doc_stats.resident_bytes,
+            self.doc.voxel_size(),
+            self.ceiling,
+        )?;
         Some(format!("could not {} the mask on {}: {why}", filter.verb(), self.active_body_name()))
     }
 
@@ -453,8 +457,12 @@ impl Hani {
     fn refuse_the_generator(&self, recipe: MaskRecipe) -> Option<String> {
         let volume = self.doc.active_volume();
         let extra = volume.generated_mask_demand(recipe);
-        let (why, _coarser) =
-            volume.mask().would_fit(extra, self.doc_stats.resident_bytes, self.doc.voxel_size(), self.ceiling)?;
+        let (why, _coarser) = volume.mask().would_fit(
+            extra,
+            self.doc_stats.resident_bytes,
+            self.doc.voxel_size(),
+            self.ceiling,
+        )?;
         Some(format!("could not {} on {}: {why}", recipe.verb(), self.active_body_name()))
     }
 

@@ -89,14 +89,12 @@ impl PreferencesPanel {
             PreferencesPanel::TabletButtons => &[Control::TabletButtons],
             PreferencesPanel::SpaceMouse => &[Control::SpaceMouse],
             PreferencesPanel::InterfaceSize => &[Control::InterfaceSize],
-            PreferencesPanel::ThisApplication => {
-                &[
-                    Control::CheckForUpdates,
-                    Control::WelcomeOnStartup,
-                    Control::WorkerThreads,
-                    Control::MemoryCeiling,
-                ]
-            }
+            PreferencesPanel::ThisApplication => &[
+                Control::CheckForUpdates,
+                Control::WelcomeOnStartup,
+                Control::WorkerThreads,
+                Control::MemoryCeiling,
+            ],
         }
     }
 

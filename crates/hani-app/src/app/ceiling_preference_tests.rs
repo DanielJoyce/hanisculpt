@@ -113,7 +113,11 @@ fn a_stroke() -> Vec<Message> {
     let moved = |at: Vector| Message::Pointer(PointerEvent::Moved { position: at, size: SIZE });
     vec![
         moved(at),
-        Message::Pointer(PointerEvent::Pressed { button: PointerButton::Left, position: at, size: SIZE }),
+        Message::Pointer(PointerEvent::Pressed {
+            button: PointerButton::Left,
+            position: at,
+            size: SIZE,
+        }),
         moved(at + Vector::new(12.0, 0.0)),
         moved(at + Vector::new(24.0, 4.0)),
         Message::Pointer(PointerEvent::Released { button: PointerButton::Left }),
@@ -152,7 +156,8 @@ fn the_ceiling_is_set_kept_read_back_and_held_to_its_range() {
 
     for (written, held) in [("0", FLOOR), ("999999", machine())] {
         let text = format!("format = 1\nmemory.ceiling = {written}\n");
-        crate::files::write_replacing(&file, text.as_bytes()).expect("the file as a person left it");
+        crate::files::write_replacing(&file, text.as_bytes())
+            .expect("the file as a person left it");
         assert_eq!(app_over(places.clone()).ceiling, bytes(held), "{written} in the file");
     }
 }
@@ -342,7 +347,11 @@ fn a_sculpt_stroke_is_refused_on_a_document_past_the_ceiling() {
             "{kind:?} past the ceiling said: {}",
             app.status
         );
-        assert_eq!(kept(&app), before, "{kind:?} past the ceiling changed the paint or the history");
+        assert_eq!(
+            kept(&app),
+            before,
+            "{kind:?} past the ceiling changed the paint or the history"
+        );
         assert!(
             hani_core::testing::same_field(app.doc.active_volume(), &body),
             "{kind:?} past the ceiling changed the body"

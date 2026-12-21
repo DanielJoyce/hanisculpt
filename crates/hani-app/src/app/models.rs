@@ -422,11 +422,7 @@ fn fineness_bits(fineness: Fineness) -> u32 {
 /// before at exactly that fineness, or from its exemplar. A field kept as
 /// a project is read under the application's memory ceiling, `ceiling`
 /// bytes (`Hani::ceiling`, issue 557), and refused as a file over it is.
-pub(super) fn ready(
-    name: MapName,
-    fineness: Fineness,
-    ceiling: u64,
-) -> Result<Arc<Ready>, String> {
+pub(super) fn ready(name: MapName, fineness: Fineness, ceiling: u64) -> Result<Arc<Ready>, String> {
     let (located, extension) = {
         let library = library::library();
         let item = library

@@ -236,9 +236,9 @@ fn picture(model: Model, ceiling: u64) -> Option<Handle> {
 async fn pick(ceiling: u64) -> Option<Result<MapName, String>> {
     let picked = crate::files::pick("Model", models::READABLE).await?;
     Some(
-        picked
-            .map_err(|refused| refused.to_string())
-            .and_then(|crate::files::Picked { name, bytes }| models::keep_file(&name, &bytes, ceiling)),
+        picked.map_err(|refused| refused.to_string()).and_then(
+            |crate::files::Picked { name, bytes }| models::keep_file(&name, &bytes, ceiling),
+        ),
     )
 }
 

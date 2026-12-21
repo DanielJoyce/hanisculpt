@@ -297,7 +297,8 @@ fn stroked(preset: &Preset, ceiling: u64) -> Volume {
                             ..seat
                         },
                     );
-                let ready = super::models::ready(name, super::models::Fineness::Preview, ceiling).ok();
+                let ready =
+                    super::models::ready(name, super::models::Fineness::Preview, ceiling).ok();
                 if let (Some(ready), Some(seat)) = (ready, seat) {
                     let lent = solid::Lent::on(
                         &ready.volume,
@@ -520,8 +521,10 @@ mod tests {
         assert_eq!(flat.len(), WIDTH * HEIGHT * 4);
         assert!(apart(flat, rippled) > WIDTH * HEIGHT / 3, "the rippled slab is not rippled");
         assert!(apart(flat, ridged) > 150, "the ridged slab has no ridge");
-        let pictures: Vec<(&str, Vec<u8>)> =
-            core().iter().map(|preset| (preset.name.as_str(), pixels(preset, MAX_DOCUMENT_BYTES))).collect();
+        let pictures: Vec<(&str, Vec<u8>)> = core()
+            .iter()
+            .map(|preset| (preset.name.as_str(), pixels(preset, MAX_DOCUMENT_BYTES)))
+            .collect();
         for (name, picture) in &pictures {
             assert_eq!(picture.len(), WIDTH * HEIGHT * 4, "{name}");
             assert!(picture.chunks(4).all(|pixel| pixel[3] == 255), "{name} has holes in it");
@@ -554,7 +557,10 @@ mod tests {
         };
         // The stroke's line crosses the middle of the picture half way.
         let (mid_x, mid_y) = (WIDTH as f32 * 0.5, HEIGHT as f32 * 0.5);
-        let (draw, band) = (stroked(&named("Draw"), MAX_DOCUMENT_BYTES), stroked(&named("Band"), MAX_DOCUMENT_BYTES));
+        let (draw, band) = (
+            stroked(&named("Draw"), MAX_DOCUMENT_BYTES),
+            stroked(&named("Band"), MAX_DOCUMENT_BYTES),
+        );
         let (top, shoulder) = (height(&draw, mid_x, mid_y), height(&draw, mid_x, mid_y + 3.0));
         assert!(top > 1.0, "Draw raised its picture by only {top} voxels");
         let (flat_top, flat_shoulder) =
@@ -568,7 +574,10 @@ mod tests {
             "half way out Band keeps {flat_kept} of its height and Draw {kept}"
         );
 
-        assert!(height(&stroked(&named("Crease"), MAX_DOCUMENT_BYTES), mid_x, mid_y) < -0.5, "Crease is no groove");
+        assert!(
+            height(&stroked(&named("Crease"), MAX_DOCUMENT_BYTES), mid_x, mid_y) < -0.5,
+            "Crease is no groove"
+        );
 
         // Rivets in a row: up at one, down between two.
         let row = stroked(&named("Rivet row"), MAX_DOCUMENT_BYTES);
@@ -639,14 +648,30 @@ mod tests {
     #[test]
     fn a_picture_is_made_once_and_follows_its_brush() {
         let draw = core().iter().find(|preset| preset.name == "Draw").expect("Draw").clone();
-        assert_eq!(pixels(&draw, MAX_DOCUMENT_BYTES), pixels(&draw, MAX_DOCUMENT_BYTES), "a picture came out two ways");
-        assert_eq!(handle(&draw, MAX_DOCUMENT_BYTES).id(), handle(&draw, MAX_DOCUMENT_BYTES).id(), "the picture was made twice");
+        assert_eq!(
+            pixels(&draw, MAX_DOCUMENT_BYTES),
+            pixels(&draw, MAX_DOCUMENT_BYTES),
+            "a picture came out two ways"
+        );
+        assert_eq!(
+            handle(&draw, MAX_DOCUMENT_BYTES).id(),
+            handle(&draw, MAX_DOCUMENT_BYTES).id(),
+            "the picture was made twice"
+        );
         // The same brush under another name is the same picture.
         let renamed = Preset { name: "Mine".to_string(), ..draw.clone() };
-        assert_eq!(handle(&renamed, MAX_DOCUMENT_BYTES).id(), handle(&draw, MAX_DOCUMENT_BYTES).id());
+        assert_eq!(
+            handle(&renamed, MAX_DOCUMENT_BYTES).id(),
+            handle(&draw, MAX_DOCUMENT_BYTES).id()
+        );
         let changed = Presets::parse("Mine = brush:Draw, plateau:0.8").list.remove(0);
-        assert_ne!(handle(&changed, MAX_DOCUMENT_BYTES).id(), handle(&draw, MAX_DOCUMENT_BYTES).id());
-        assert!(apart(&pixels(&changed, MAX_DOCUMENT_BYTES), &pixels(&draw, MAX_DOCUMENT_BYTES)) > 20);
+        assert_ne!(
+            handle(&changed, MAX_DOCUMENT_BYTES).id(),
+            handle(&draw, MAX_DOCUMENT_BYTES).id()
+        );
+        assert!(
+            apart(&pixels(&changed, MAX_DOCUMENT_BYTES), &pixels(&draw, MAX_DOCUMENT_BYTES)) > 20
+        );
     }
 
     mod properties {

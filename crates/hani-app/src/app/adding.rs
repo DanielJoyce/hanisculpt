@@ -1249,11 +1249,9 @@ impl Hani {
                     Piece::Lent(seat) => Some(seat.half),
                     _ => None,
                 });
-                let made = half
-                    .filter(|half| *half > 0.0)
-                    .map(|half| {
-                        super::models::ready(name, ready.fineness_for(half, voxel_size), ceiling)
-                    });
+                let made = half.filter(|half| *half > 0.0).map(|half| {
+                    super::models::ready(name, ready.fineness_for(half, voxel_size), ceiling)
+                });
                 match made {
                     Some(Ok(made)) => Some(made),
                     Some(Err(why)) => {

@@ -621,10 +621,8 @@ impl Hani {
             return false;
         }
         let new = hani_core::paint::layers::LayerMeta::plain(0, "");
-        let change = hani_core::paint::growth::PaintChange::Added {
-            metas: vec![new],
-            laid: Vec::new(),
-        };
+        let change =
+            hani_core::paint::growth::PaintChange::Added { metas: vec![new], laid: Vec::new() };
         self.no_room_to_paint("the decal's layer", &change)
     }
 

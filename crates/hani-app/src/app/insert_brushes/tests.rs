@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
-use hani_core::project::MAX_DOCUMENT_BYTES;
 use crate::message::{PointerButton, PointerEvent};
 use glam::{Vec2, Vec3};
+use hani_core::project::MAX_DOCUMENT_BYTES;
 use hani_core::solid::Form;
 use hani_core::testing::same_field;
 use proptest::prelude::*;
@@ -422,7 +422,8 @@ fn a_model_s_picture_is_drawn_from_it() {
     let lit = |pixels: &[u8]| pixels.chunks(4).filter(|pixel| pixel[0] > 60).count();
     let ball = picture_pixels(Model::BuiltIn(Form::Ball), MAX_DOCUMENT_BYTES).expect("a picture");
     let ring = picture_pixels(Model::BuiltIn(Form::Torus), MAX_DOCUMENT_BYTES).expect("a picture");
-    let gear = picture_pixels(Model::Kept(kept_gear("Gear to picture", 12)), MAX_DOCUMENT_BYTES).expect("a picture");
+    let gear = picture_pixels(Model::Kept(kept_gear("Gear to picture", 12)), MAX_DOCUMENT_BYTES)
+        .expect("a picture");
     assert_eq!(ball.len(), (PICTURE_WIDTH * PICTURE_HEIGHT * 4) as usize);
     let area = (PICTURE_WIDTH * PICTURE_HEIGHT) as usize;
     for (what, pixels) in [("ball", &ball), ("ring", &ring), ("gear", &gear)] {
@@ -431,7 +432,11 @@ fn a_model_s_picture_is_drawn_from_it() {
     assert_ne!(ball, ring);
     assert_ne!(ring, gear);
     assert!(
-        picture_pixels(Model::Kept(MapName::new("Never kept anywhere").expect("a name")), MAX_DOCUMENT_BYTES).is_none()
+        picture_pixels(
+            Model::Kept(MapName::new("Never kept anywhere").expect("a name")),
+            MAX_DOCUMENT_BYTES
+        )
+        .is_none()
     );
 }
 

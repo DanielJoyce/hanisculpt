@@ -240,8 +240,10 @@ impl Volume {
         let reached = &flood.reached;
         // Asked of the bricks the flood reached, before a voxel is laid: a
         // brick the fill writes in is left dense, which is what is charged.
-        let bricks: Vec<BrickCoord> = reached.iter().map(|&voxel| BrickCoord::containing(voxel)).collect();
-        if let Some(past) = lines.room.past_the_ceiling(self.paint_growth(&PaintChange::Laid(bricks)))
+        let bricks: Vec<BrickCoord> =
+            reached.iter().map(|&voxel| BrickCoord::containing(voxel)).collect();
+        if let Some(past) =
+            lines.room.past_the_ceiling(self.paint_growth(&PaintChange::Laid(bricks)))
         {
             return Filled { voxels: 0, ended: Ended::PastTheCeiling(past) };
         }

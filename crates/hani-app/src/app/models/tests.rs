@@ -165,11 +165,13 @@ fn a_file_that_is_not_a_model_is_refused() {
 #[test]
 fn a_mesh_is_made_ready_from_its_exemplar_alone() {
     let gear = gear_obj(10, 8.0, 10.0, 3.0);
-    let preview = make(gear.as_bytes(), "obj", Fineness::Preview, MAX_DOCUMENT_BYTES).expect("made");
+    let preview =
+        make(gear.as_bytes(), "obj", Fineness::Preview, MAX_DOCUMENT_BYTES).expect("made");
     assert!(preview.meshed);
     // Ninety-six voxels across its longest side, give or take the band.
     assert!((preview.volume.voxel_size() - 20.0 / PREVIEW_ACROSS).abs() < 1.0e-4);
-    let fine = make(gear.as_bytes(), "obj", Fineness::Voxel(0.1), MAX_DOCUMENT_BYTES).expect("made");
+    let fine =
+        make(gear.as_bytes(), "obj", Fineness::Voxel(0.1), MAX_DOCUMENT_BYTES).expect("made");
     assert!((fine.volume.voxel_size() - 0.1).abs() < 1.0e-6);
     assert!(fine.volume.brick_count() > preview.volume.brick_count());
     // Lying on the bed in the file, it stands up the sculpt's Y as an
@@ -177,18 +179,21 @@ fn a_mesh_is_made_ready_from_its_exemplar_alone() {
     let (low, high) = fine.extent;
     let size = high - low;
     assert!(size.y < size.x * 0.5 && size.y < size.z * 0.5, "{size}");
-    let again = make(gear.as_bytes(), "obj", Fineness::Voxel(0.1), MAX_DOCUMENT_BYTES).expect("made");
+    let again =
+        make(gear.as_bytes(), "obj", Fineness::Voxel(0.1), MAX_DOCUMENT_BYTES).expect("made");
     assert!(same_field(&fine.volume, &again.volume), "made twice, it is two things");
 
     // Through the application's library and the cache.
     let name = keep("Ready gear made twice", gear.as_bytes(), "obj").expect("kept");
     let hash = Hash::of(gear.as_bytes());
-    let first = ready(name, Fineness::Voxel(0.1), hani_core::project::MAX_DOCUMENT_BYTES).expect("made");
+    let first =
+        ready(name, Fineness::Voxel(0.1), hani_core::project::MAX_DOCUMENT_BYTES).expect("made");
     assert!(is_made(hash, Some(Fineness::Voxel(0.1))));
     assert!(same_field(&first.volume, &fine.volume));
     forget_made();
     assert!(!is_made(hash, Some(Fineness::Voxel(0.1))));
-    let after = ready(name, Fineness::Voxel(0.1), hani_core::project::MAX_DOCUMENT_BYTES).expect("made again");
+    let after = ready(name, Fineness::Voxel(0.1), hani_core::project::MAX_DOCUMENT_BYTES)
+        .expect("made again");
     assert!(same_field(&after.volume, &first.volume), "made again, it is not what it was");
     // The exemplar is what went in, whatever has been made of it.
     let located = library::library().locate(library::Kind::Shape, name).expect("there");
@@ -332,7 +337,9 @@ fn what_a_model_costs() {
         let mut bytes = Vec::new();
         let write = time(&mut || bytes = exemplar_of_body(&body).expect("written"));
         let mut made = None;
-        let read = time(&mut || made = Some(make(&bytes, HANI, Fineness::Preview, MAX_DOCUMENT_BYTES).expect("read")));
+        let read = time(&mut || {
+            made = Some(make(&bytes, HANI, Fineness::Preview, MAX_DOCUMENT_BYTES).expect("read"))
+        });
         let hash = time(&mut || assert_ne!(Hash::of(&bytes), Hash::of(b"")));
         eprintln!(
             "figure at {voxel} mm: {} dense bricks, {:.1} MB in memory; exemplar {:.1} MB, \
@@ -387,13 +394,19 @@ fn what_a_model_costs() {
             assert!(read.is_ok());
         });
         let mut checked = Ok(MapName::new("x").expect("a name"));
-        let check = time(&mut || checked = keep_file(&format!("Bumpy.{kind}"), bytes, MAX_DOCUMENT_BYTES));
+        let check =
+            time(&mut || checked = keep_file(&format!("Bumpy.{kind}"), bytes, MAX_DOCUMENT_BYTES));
         checked.expect("kept");
-        let preview = time(&mut || drop(make(bytes, kind, Fineness::Preview, MAX_DOCUMENT_BYTES).expect("made")));
+        let preview = time(&mut || {
+            drop(make(bytes, kind, Fineness::Preview, MAX_DOCUMENT_BYTES).expect("made"))
+        });
         for voxel in [0.25_f32, 0.1] {
             let mut made = None;
-            let set_down =
-                time(&mut || made = Some(make(bytes, kind, Fineness::Voxel(voxel), MAX_DOCUMENT_BYTES).expect("made")));
+            let set_down = time(&mut || {
+                made = Some(
+                    make(bytes, kind, Fineness::Voxel(voxel), MAX_DOCUMENT_BYTES).expect("made"),
+                )
+            });
             let made = made.expect("made");
             eprintln!(
                 "{} triangles as {kind}: {:.1} MB; parsed in {parse:.0} ms, read through to be \

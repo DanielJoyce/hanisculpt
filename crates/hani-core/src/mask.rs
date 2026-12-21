@@ -1740,8 +1740,9 @@ mod tests {
         let mask = MaskField::default();
         // Four times the ceiling, so the square law wants twice the voxel size.
         let resident = (MAX_VOLUME_BYTES * 4.0) as usize;
-        let (why, coarser) =
-            mask.would_fit(0, resident, 0.25, MAX_DOCUMENT_BYTES).expect("four times the ceiling has to refuse");
+        let (why, coarser) = mask
+            .would_fit(0, resident, 0.25, MAX_DOCUMENT_BYTES)
+            .expect("four times the ceiling has to refuse");
         assert!(why.contains("24.0 GB"), "the message should name the cost: {why}");
         assert!(why.contains("0.515 mm"), "the message should name a coarser voxel: {why}");
         assert!((coarser - 0.515).abs() < 0.001, "the suggested size was {coarser}");

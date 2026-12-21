@@ -568,7 +568,10 @@ impl Layers {
     /// layer's paint given. See [`most_composed`].
     pub(crate) fn most_composed(&self, active_paint: &PaintField) -> u64 {
         let metas = self.metas();
-        most_composed(&metas, (0..metas.len()).map(|index| coords_of(self.field(index, active_paint))))
+        most_composed(
+            &metas,
+            (0..metas.len()).map(|index| coords_of(self.field(index, active_paint))),
+        )
     }
 
     /// Whether the composite reads the shape of the surface, so that a

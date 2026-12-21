@@ -53,8 +53,7 @@ use crate::settings::{Described, MEMORY_CEILING};
 pub(crate) const GIBIBYTE: u64 = 1 << 30;
 
 /// The ceiling a build ships with, in gibibytes: the engine's.
-pub(crate) const SHIPPED: usize =
-    (hani_core::project::MAX_DOCUMENT_BYTES / GIBIBYTE) as usize;
+pub(crate) const SHIPPED: usize = (hani_core::project::MAX_DOCUMENT_BYTES / GIBIBYTE) as usize;
 
 /// The least the ceiling can be set to, in gibibytes.
 pub(crate) const FLOOR: usize = 1;

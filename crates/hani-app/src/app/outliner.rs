@@ -124,7 +124,8 @@ impl Hani {
             pool.vertex_capacity.saturating_sub(pool.vertices_watermark)
         };
         let (bytes, vertices) = hani_core::primitive::cost(kind, self.doc.voxel_size(), half);
-        if let Some((why, workable)) = self.doc.growth_guard(headroom, self.ceiling).no_room_for(bytes, vertices)
+        if let Some((why, workable)) =
+            self.doc.growth_guard(headroom, self.ceiling).no_room_for(bytes, vertices)
         {
             self.status = format!(
                 "could not add a {} {:.1} mm across: {why} ({:.1} mm)",
