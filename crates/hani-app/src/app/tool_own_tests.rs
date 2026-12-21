@@ -238,7 +238,7 @@ fn shift_smooths_at_the_radius_in_hand_with_smooths_own_falloff() {
 /// the mask, nor of another brush.
 ///
 /// With the numbers set before the kind was changed, as before, it failed
-/// on Draw, which took the brush's size.
+/// on Clay, the brush in hand before, which took the palette brush's size.
 #[test]
 fn a_brush_of_the_palette_sets_its_own_tools_numbers() {
     let mut app = app();
@@ -249,13 +249,13 @@ fn a_brush_of_the_palette_sets_its_own_tools_numbers() {
         .iter()
         .enumerate()
         .find(|(_, (preset, _))| {
-            !matches!(preset.kind, BrushKind::Draw | BrushKind::Smooth)
+            !matches!(preset.kind, BrushKind::Clay | BrushKind::Smooth)
                 && preset.size_mm.is_some()
                 && preset.profile.shape.curve().is_some()
                 && preset.along == 0.0
         })
         .map(|(at, (preset, _))| (at, (*preset).clone()))
-        .expect("a brush with a size on the palette, of neither Draw nor Smooth");
+        .expect("a brush with a size on the palette, of neither Clay nor Smooth");
     kind(&mut app, BrushKind::Smooth);
     radius(&mut app, 2.0);
     falloff(&mut app, FalloffCurve::Sharp);
@@ -263,7 +263,7 @@ fn a_brush_of_the_palette_sets_its_own_tools_numbers() {
     radius(&mut app, 1.25);
     falloff(&mut app, FalloffCurve::Wide);
     update(&mut app, Message::RailChosen(Rail::Brush));
-    kind(&mut app, BrushKind::Draw);
+    kind(&mut app, BrushKind::Clay);
     radius(&mut app, 4.0);
     falloff(&mut app, FalloffCurve::Linear);
 
@@ -273,8 +273,8 @@ fn a_brush_of_the_palette_sets_its_own_tools_numbers() {
     assert_eq!(app.brush.radius, size, "the brush's size");
     assert_eq!(Some(app.brush.falloff), preset.profile.shape.curve(), "the brush's falloff");
 
-    kind(&mut app, BrushKind::Draw);
-    assert_eq!((app.brush.radius, app.brush.falloff), (4.0, FalloffCurve::Linear), "Draw's");
+    kind(&mut app, BrushKind::Clay);
+    assert_eq!((app.brush.radius, app.brush.falloff), (4.0, FalloffCurve::Linear), "Clay's");
     kind(&mut app, BrushKind::Smooth);
     assert_eq!((app.brush.radius, app.brush.falloff), (2.0, FalloffCurve::Sharp), "Smooth's");
     update(&mut app, Message::RailChosen(Rail::Mask));

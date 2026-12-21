@@ -99,7 +99,7 @@ impl Owner {
 
     /// Whether its falloff can be the Round shape: a field brush's, which
     /// the dock offers the shapes for (`app/takes.rs`).
-    fn takes_round(self) -> bool {
+    pub(super) fn takes_round(self) -> bool {
         matches!(self, Self::Brush(_, kind) if kind != BrushKind::Move)
     }
 
