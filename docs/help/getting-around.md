@@ -95,7 +95,9 @@ Rest the pointer on a button to see what it does.
   do, but for what an action has just said: that stays until the next
   press on the model or the view with the left button, an undo or a redo,
   or a change of the tool, the part, the brush or the workspace. Turning
-  or sliding the view leaves it.
+  or sliding the view leaves it, and so does something finishing by
+  itself (a download, a printer's answer, a picture read in) unless it
+  has something to say, which is then shown in its place.
 - **Help, About HaniSculpt** says which version and build this is, where it
   runs, which graphics adapter it draws with and what it was built with:
   what to give in a bug report.

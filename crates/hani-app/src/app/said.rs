@@ -40,7 +40,12 @@
 //! - Any other message that is an action ([`is_an_action`]): what it
 //!   wrote, if it left the same thing in hand. One that changes the tool,
 //!   the part or the workspace brings the prompt back instead, which is
-//!   what the prompt is for.
+//!   what the prompt is for. The reply to something a person asked for
+//!   is an action too: a file dialog's answer, a download, a printer's
+//!   answer, a picture read in. What it writes wins over the prompt as
+//!   its asking's would, and one that writes nothing and leaves what is in
+//!   hand changes nothing, so a job that ends while the person does
+//!   something else leaves their last line where it is (issue 488).
 //! - What a drag said as it went, where the moves are taken on the frame
 //!   and not as an action: a stamp too big to press ([`Hani::say`]).
 //!
