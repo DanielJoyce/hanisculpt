@@ -23,6 +23,15 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: a mirrored stroke laid the pattern unmirrored
+
+With a pattern chosen and a mirror or copies round an axis on, each copy
+of a stroke laid the pattern as it lies at the copy's own place, so the
+two sides of a model came out with different scales, hair, weave, cracks
+or noise: on a test ball, up to 1.5 voxels apart. Each copy now lays the
+mirror image, or the turned image, of the pattern under the stroke,
+whether the brush sculpts, masks or paints.
+
 ### Added: a cable laid along a drawn line, shown before it is added
 
 With *Cable* or *Hung cable* in hand, the Stroke strip in Sculpt now

@@ -28,6 +28,14 @@
 //! * No UV unwrapping is needed, which matters because unwrapping is on the
 //!   build spec's do-not-build list.
 //!
+//! A copy that a symmetry made of the stroke's own stamp reads the world
+//! through that copy's flip, back at the stroke's own stamp, so the copy
+//! carries the mirror or turned image of the pattern under the stroke
+//! (issue 432). The other side of the model is therefore the image of this
+//! side, not the world pattern at its own place; a later stroke made on the
+//! other side itself lays the world pattern there, as paint's rule for a
+//! caught twin does.
+//!
 //! The plane the world position is projected onto is chosen once per stamp
 //! from the stamp's normal, so a single stamp is internally seam free. Across
 //! a strongly curved surface two stamps can pick different planes and leave a
@@ -36,6 +44,8 @@
 //! the seam is ever visible in practice.
 
 use glam::{Vec2, Vec3};
+
+use crate::{Flip, Stamp};
 
 /// Which pattern is multiplied into the brush.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -137,13 +147,45 @@ impl Pattern {
         self.kind == PatternKind::None || self.depth <= 0.0 || self.scale_mm <= 0.0
     }
 
-    /// Resolve everything that is constant across one stamp.
+    /// Resolve everything that is constant across one stamp:
+    /// [`Prepared::OFF`] for a pattern that changes nothing.
     ///
     /// The projection axes and the reciprocal scale do not vary per voxel, and
     /// this is called once per voxel inside the hottest loop in the project,
     /// so working them out here rather than there is the difference between a
     /// pattern that fits the budget and one that does not.
-    pub fn prepare(&self, voxel_size: f32, normal: Vec3, tangent: Vec3) -> Prepared {
+    ///
+    /// A stamp a symmetry carried reads the pattern where the stroke's own
+    /// stamp is, through the inverse of the copy that carried it
+    /// ([`Stamp::twin`]), so that each copy lays the mirror or turned image
+    /// of the pattern under the stroke, and not the pattern as it lies at
+    /// the copy's own place (issue 432). The stroke's own stamp reads the
+    /// world as it is.
+    pub fn prepare(&self, voxel_size: f32, stamp: &Stamp) -> Prepared {
+        if self.is_off() {
+            return Prepared::OFF;
+        }
+        if stamp.twin == Flip::IDENTITY {
+            return self.prepare_at(voxel_size, stamp.normal, stamp.tangent, None);
+        }
+        let back = stamp.twin.inverse();
+        self.prepare_at(
+            voxel_size,
+            back.direction(stamp.normal),
+            back.direction(stamp.tangent),
+            Some(back),
+        )
+    }
+
+    /// [`Pattern::prepare`] for a stamp with `normal` and `tangent` where
+    /// the stroke's own stamp is, read at positions taken there by `back`.
+    fn prepare_at(
+        &self,
+        voxel_size: f32,
+        normal: Vec3,
+        tangent: Vec3,
+        back: Option<Flip>,
+    ) -> Prepared {
         let (u_axis, v_axis) = if self.kind.follows_the_stroke() {
             // Comb along the stroke: u runs with the travel direction, v
             // across it, so strands lie the way the brush was dragged.
@@ -167,6 +209,7 @@ impl Pattern {
             depth: self.depth.clamp(0.0, 1.0),
             u_axis,
             v_axis,
+            back,
         }
     }
 }
@@ -179,6 +222,9 @@ pub struct Prepared {
     depth: f32,
     u_axis: Vec3,
     v_axis: Vec3,
+    /// For a stamp a symmetry carried, what takes a position to where the
+    /// stroke's own stamp reads the pattern: see [`Pattern::prepare`].
+    back: Option<Flip>,
 }
 
 impl Prepared {
@@ -189,6 +235,7 @@ impl Prepared {
         depth: 0.0,
         u_axis: Vec3::X,
         v_axis: Vec3::Y,
+        back: None,
     };
 
     /// Whether [`Prepared::weight`] is one everywhere: no pattern, or one of
@@ -206,7 +253,11 @@ impl Prepared {
         if matches!(self.kind, PatternKind::None) || self.depth <= 0.0 {
             return 1.0;
         }
-        let raw = self.raw(position);
+        let read_at = match self.back {
+            None => position,
+            Some(back) => back.point(position),
+        };
+        let raw = self.raw(read_at);
         // depth 0 is a no-op and depth 1 is the pattern at full contrast. The
         // clamp is belt and braces: every branch of `raw` is already in 0..=1,
         // and a test holds it there.
@@ -415,12 +466,17 @@ mod tests {
     /// Fine enough that the voxel floor never clamps the scales under test.
     const TEST_VOXEL: f32 = 0.05;
 
+    /// A stroke's own stamp, facing `normal` and travelling along `tangent`.
+    fn facing(normal: Vec3, tangent: Vec3) -> Stamp {
+        Stamp::new(Vec3::ZERO, normal, crate::BrushDirection::Add).with_tangent(tangent)
+    }
+
     fn every_kind_prepared(scale: f32, depth: f32) -> Vec<(PatternKind, Prepared)> {
         PatternKind::ALL
             .into_iter()
             .map(|kind| {
                 let pattern = Pattern { kind, scale_mm: scale, depth };
-                (kind, pattern.prepare(TEST_VOXEL, Vec3::Y, Vec3::X))
+                (kind, pattern.prepare(TEST_VOXEL, &facing(Vec3::Y, Vec3::X)))
             })
             .collect()
     }
@@ -448,7 +504,7 @@ mod tests {
     /// different brush.
     #[test]
     fn no_pattern_multiplies_every_weight_by_exactly_one() {
-        let prepared = Pattern::default().prepare(TEST_VOXEL, Vec3::Y, Vec3::X);
+        let prepared = Pattern::default().prepare(TEST_VOXEL, &facing(Vec3::Y, Vec3::X));
         assert!(Pattern::default().is_off());
         for i in 0..500 {
             let at = Vec3::splat(i as f32 * 0.13);
@@ -476,10 +532,10 @@ mod tests {
             if kind == PatternKind::None {
                 continue;
             }
-            let full =
-                Pattern { kind, scale_mm: 2.0, depth: 1.0 }.prepare(TEST_VOXEL, Vec3::Y, Vec3::X);
-            let half =
-                Pattern { kind, scale_mm: 2.0, depth: 0.5 }.prepare(TEST_VOXEL, Vec3::Y, Vec3::X);
+            let full = Pattern { kind, scale_mm: 2.0, depth: 1.0 }
+                .prepare(TEST_VOXEL, &facing(Vec3::Y, Vec3::X));
+            let half = Pattern { kind, scale_mm: 2.0, depth: 0.5 }
+                .prepare(TEST_VOXEL, &facing(Vec3::Y, Vec3::X));
             let expected = 0.5 + 0.5 * full.weight(at);
             assert!(
                 (half.weight(at) - expected).abs() < 1.0e-5,
@@ -515,7 +571,7 @@ mod tests {
         // A finer scale has to cross more often.
         let crossings = |scale: f32| {
             let prepared = Pattern { kind: PatternKind::Scales, scale_mm: scale, depth: 1.0 }
-                .prepare(TEST_VOXEL, Vec3::Y, Vec3::X);
+                .prepare(TEST_VOXEL, &facing(Vec3::Y, Vec3::X));
             let mut count = 0;
             let mut previous = prepared.weight(Vec3::ZERO) > 0.5;
             // Diagonally, and at an awkward ratio. Straight along one axis
@@ -548,8 +604,9 @@ mod tests {
                 continue;
             }
             let pattern = Pattern { kind, scale_mm: 2.0, depth: 1.0 };
-            let one = pattern.prepare(TEST_VOXEL, Vec3::Y, Vec3::X);
-            let other = pattern.prepare(TEST_VOXEL, Vec3::Y, Vec3::new(0.3, 0.0, 0.95).normalize());
+            let one = pattern.prepare(TEST_VOXEL, &facing(Vec3::Y, Vec3::X));
+            let other = pattern
+                .prepare(TEST_VOXEL, &facing(Vec3::Y, Vec3::new(0.3, 0.0, 0.95).normalize()));
 
             for i in 0..200 {
                 let at = Vec3::new(i as f32 * 0.19, 3.0, i as f32 * -0.07);
@@ -568,8 +625,8 @@ mod tests {
         let pattern = Pattern { kind: PatternKind::Hair, scale_mm: 2.0, depth: 1.0 };
         assert!(PatternKind::Hair.follows_the_stroke());
 
-        let along_x = pattern.prepare(TEST_VOXEL, Vec3::Y, Vec3::X);
-        let along_z = pattern.prepare(TEST_VOXEL, Vec3::Y, Vec3::Z);
+        let along_x = pattern.prepare(TEST_VOXEL, &facing(Vec3::Y, Vec3::X));
+        let along_z = pattern.prepare(TEST_VOXEL, &facing(Vec3::Y, Vec3::Z));
 
         let differences = (0..200)
             .filter(|i| {
@@ -586,7 +643,7 @@ mod tests {
         // A tangent of zero, and one parallel to the normal: both leave the
         // cross product with nothing to work from.
         for tangent in [Vec3::ZERO, Vec3::Y, -Vec3::Y] {
-            let prepared = pattern.prepare(TEST_VOXEL, Vec3::Y, tangent);
+            let prepared = pattern.prepare(TEST_VOXEL, &facing(Vec3::Y, tangent));
             assert!(prepared.u_axis.is_finite() && prepared.u_axis.length() > 0.5);
             assert!(prepared.v_axis.is_finite() && prepared.v_axis.length() > 0.5);
             for i in 0..50 {

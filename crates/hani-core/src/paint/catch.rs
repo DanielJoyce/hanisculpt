@@ -74,7 +74,6 @@ use glam::{IVec3, Vec3};
 use crate::brush::{Brush, Stamp};
 use crate::mask::free;
 use crate::paint::ball::Rolled;
-use crate::pattern::Prepared;
 use crate::region::FieldRegion;
 use crate::surface;
 use crate::volume::Volume;
@@ -625,11 +624,7 @@ impl Volume {
             return caught;
         }
         let dab_reach = crate::paint::stroke::dab_reach(&brush, &stamp);
-        let pattern = if brush.pattern.is_off() {
-            Prepared::OFF
-        } else {
-            brush.pattern.prepare(voxel_size, stamp.normal, stamp.tangent)
-        };
+        let pattern = brush.pattern.prepare(voxel_size, &stamp);
         let mask = self.mask();
         let (lo, hi) =
             self.voxel_bounds(centre - Vec3::splat(radius), centre + Vec3::splat(radius));
