@@ -42,7 +42,7 @@ impl Hani {
     /// (`Hani::rail_lit`). The mask or the cut taken up over it leaves it
     /// held and is not this.
     pub(super) fn holding_a_part(&self) -> bool {
-        self.inserting() && self.tool == Tool::Sculpt && !(std::env::var("MEND_OUT").as_deref() == Ok("tab") && self.smooths_over())
+        self.inserting() && self.tool == Tool::Sculpt
     }
 
     /// Whether a cable is in hand on Transform's Place: as thick as the
