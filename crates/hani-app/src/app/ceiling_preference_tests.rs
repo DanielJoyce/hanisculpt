@@ -8,10 +8,12 @@
 //! ceiling at the shipped one. A refusal says both numbers, writes nothing
 //! and makes no undo entry.
 
+use super::ceiling::{FLOOR, SHIPPED, bytes, machine};
 use super::*;
 use crate::app::test_support::*;
 use crate::message::{
-    CoatsMessage, LayersMessage, PaintTouch, PaintingMessage, PointerButton, PointerEvent,
+    CeilingMessage, CoatsMessage, LayersMessage, PaintTouch, PaintingMessage, PointerButton,
+    PointerEvent,
 };
 use crate::settings::MEMORY_CEILING;
 use hani_core::BrushKind;
@@ -149,8 +151,8 @@ fn the_ceiling_is_set_kept_read_back_and_held_to_its_range() {
     drop(again);
 
     for (written, held) in [("0", FLOOR), ("999999", machine())] {
-        std::fs::write(&file, format!("format = 1\nmemory.ceiling = {written}\n"))
-            .expect("the file as a person left it");
+        let text = format!("format = 1\nmemory.ceiling = {written}\n");
+        crate::files::write_replacing(&file, text.as_bytes()).expect("the file as a person left it");
         assert_eq!(app_over(places.clone()).ceiling, bytes(held), "{written} in the file");
     }
 }

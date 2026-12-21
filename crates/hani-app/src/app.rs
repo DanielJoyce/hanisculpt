@@ -4306,6 +4306,10 @@ mod prompt_tests;
 // A row of stamps as a hand lays one. See `app/row_tests.rs`.
 #[cfg(test)]
 mod ceiling_tests;
+// The memory ceiling as a Preference, and every road of paint held to it
+// (issue 557). See `app/ceiling.rs`.
+#[cfg(test)]
+mod ceiling_preference_tests;
 #[cfg(test)]
 mod row_tests;
 #[cfg(test)]

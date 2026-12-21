@@ -193,7 +193,3 @@ impl Hani {
         .into()
     }
 }
-
-#[cfg(test)]
-#[path = "ceiling_preference_tests.rs"]
-mod tests;
