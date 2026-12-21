@@ -57,8 +57,8 @@ const WRITERS: [Writer; 9] = [
     Writer::Paint,
 ];
 
-/// A short stroke on the ball, out along `towards`, which no plane or
-/// turn of [`SYMMETRIES`] maps near itself.
+/// A short stroke on the ball, out along `towards`: three stamps, about
+/// two voxels from first to last.
 fn stroke(towards: Vec3) -> Vec<Stamp> {
     let side = towards.cross(Vec3::new(0.3, 1.0, -0.2)).normalize();
     (0..3)
@@ -202,6 +202,33 @@ fn off_its_image(
     (count, most)
 }
 
+/// How near any copy of the stroke comes to the stroke itself.
+///
+/// Where a copy overlaps the stamp it was made from, which is what a stamp
+/// on a mirror plane of the group does (issue 287 applies both on
+/// purpose), the two are laid one after the other, and the image of "this,
+/// then its mirror" is "the mirror, then this". A writer that does not
+/// commute with itself, as Clay's one-sided blend does not, then leaves a
+/// field that is not quite its own image, pattern or no pattern. That is
+/// the order of the copies, not the pattern this file is about, so the
+/// property is asked only of a stroke whose copies stay clear of it.
+fn nearest_copy(symmetry: Symmetry, stamps: &[Stamp]) -> f32 {
+    let twins = symmetry.twins(CENTRE);
+    let mut nearest = f32::INFINITY;
+    for flip in twins.copies() {
+        for one in stamps {
+            for other in stamps {
+                nearest = nearest.min(one.centre.distance(flip.point(other.centre)));
+            }
+        }
+    }
+    nearest
+}
+
+/// Far enough apart that no voxel one copy writes or reads is written by
+/// another: two radii, and the reach of Smooth and Blur past them.
+const CLEAR: f32 = 2.0 * RADIUS + 4.0;
+
 /// How many voxels round the stamps two volumes differ at, by more than
 /// `writer`'s tolerance.
 fn differs(writer: Writer, one: &Volume, other: &Volume, stamps: &[Stamp]) -> usize {
@@ -276,6 +303,7 @@ const KINDS: [PatternKind; 5] = [
 fn a_mirrored_stroke_carries_the_mirror_image_of_its_pattern() {
     let stamps = stroke(Vec3::new(0.62, 0.5, 0.6).normalize());
     let symmetry = Symmetry::X;
+    assert!(nearest_copy(symmetry, &stamps) > CLEAR, "the fixture's copies overlap");
     let mut wrong = Vec::new();
     for writer in WRITERS {
         let plain = laid(writer, Pattern::default(), symmetry, &stamps);
@@ -303,8 +331,8 @@ proptest::proptest! {
     #![proptest_config(proptest::prelude::ProptestConfig::with_cases(48))]
 
     /// Any writer, any pattern, any of the symmetries, a stroke anywhere
-    /// off the planes and the axes: what is left is its own image under
-    /// every copy.
+    /// its copies stay clear of it ([`nearest_copy`]): what is left is its
+    /// own image under every copy.
     #[test]
     fn a_stroke_under_any_symmetry_carries_the_image_of_its_pattern(
         writer in 0..WRITERS.len(),
@@ -312,18 +340,38 @@ proptest::proptest! {
         scale in float_in(4.0..=9.0),
         depth in float_in(0.3..=1.0),
         which in 0..20usize,
-        towards in proptest::array::uniform3(float_in(0.45..=0.75)),
+        towards in proptest::array::uniform3(float_in(0.1..=1.0)),
     ) {
         let (writer, kind) = (WRITERS[writer], KINDS[kind]);
         let all = symmetries();
         let (name, symmetry) = &all[which % all.len()];
         let stamps = stroke(Vec3::from(towards).normalize());
+        proptest::prop_assume!(nearest_copy(*symmetry, &stamps) > CLEAR);
         let pattern = Pattern { kind, scale_mm: scale, depth };
         let volume = laid(writer, pattern, *symmetry, &stamps);
         let (count, most) = off_its_image(writer, &volume, *symmetry, &stamps, tolerance(writer));
         proptest::prop_assert_eq!(
             count, 0, "{:?} {} under {}: off its image by {} at most", writer, kind, name, most
         );
+    }
+}
+
+// TEMPORARY diagnostic.
+#[test]
+#[ignore]
+fn temporary_plain_under_every_symmetry() {
+    let stamps = stroke(Vec3::splat(0.45).normalize());
+    for (name, symmetry) in symmetries() {
+        for writer in WRITERS {
+            let plain = laid(writer, Pattern::default(), symmetry, &stamps);
+            let (count, most) = off_its_image(writer, &plain, symmetry, &stamps, tolerance(writer));
+            let pattern = Pattern { kind: PatternKind::Noise, scale_mm: 4.0, depth: 0.3 };
+            let noisy = laid(writer, pattern, symmetry, &stamps);
+            let (c2, m2) = off_its_image(writer, &noisy, symmetry, &stamps, tolerance(writer));
+            if count > 0 || c2 > 0 {
+                println!("DIAG {writer:?} under {name}: plain {count} by {most}; noise {c2} by {m2}");
+            }
+        }
     }
 }
 
