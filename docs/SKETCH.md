@@ -321,6 +321,38 @@ along lines from a centroid that a shape that is not convex may not contain.
 An open sketch has no cap and no toggle: a line that divides the view cuts
 through, which is the first fault of the report.
 
+### 5.4 What a closed sketch shades (issue 399)
+
+The maintainer, on 2026-12-20: "Shade what goes". The layer shaded the
+closed outline on the glass, which in perspective is a cone from the eye,
+while the cut is the prism of 5.1. Of the Freehand U the review drew on the
+ball, 176 of 325 points shaded stayed and 76 not shaded went, judged at
+every depth inside the ball. So the layer now shades each surface point
+seen whose material the cut, or the mask, will take, and the cut stays the
+prism.
+
+- **What is seen** is the first surface of the bodies drawn under a grid of
+  points 4 px apart over the view (`STEP_PX`), one ray each, on every core.
+  It is kept while the view, the viewport, the history and the bodies
+  drawn stay as they were, and looked at afresh for each new sketch, so a
+  view turned while a line is up is shaded as it now is.
+- **What goes** is asked of the cutter itself: at each move
+  `Hani::closed_cutter` builds the sweep the Apply would, with Flip and
+  Through as they are, and each point seen is asked of it
+  (`Sweep::takes`, the sign of `Sweep::value`). The prism's rule is
+  written once, in the core. A point with no surface under it is not
+  shaded, in perspective and orthographic alike: nothing there goes.
+- **The region** is traced between the points taken and those not by
+  marching squares, each crossing placed where the sweep's value is
+  nothing between the two points of the side it crosses, and filled
+  even-odd as before. The traced edge is within a step (4 px) of the true
+  one (arithmetic: it lies on a side whose two ends disagree).
+- What is shaded is only what is seen: the far side of the model, and a
+  part of it hidden behind another, are not shaded, though the prism goes
+  through them with Through on.
+- A mirror's twin stays a faint line (K2, round three); an open line is
+  shaded as before, the very region its cut takes (`Hani::open_region`).
+
 ## 6. The stages
 
 One a pull request, in this order. Each ends with what is not done. All
@@ -404,7 +436,8 @@ cut), rewritten. Where it went otherwise than written here:
 - What is shaded is what goes is said of an open line, where the layer
   shades the very region the cut takes. A closed shape is exact where it is
   anchored, on the surface it was drawn on, and off elsewhere as section
-  5.1 says.
+  5.1 says. (Since issue 399 a closed shape shades the surface seen that
+  its cut takes: section 5.4.)
 - A Freehand line is fitted within 6 px of the path drawn (twice `FIT_PX`):
   a span whose curve strays further is made straight between its knots.
   The review measured the first round's fit 41.9 px astray at a square
@@ -511,9 +544,6 @@ As built (`app/sketch_mask.rs`, `volume/mask_region.rs`):
 Not done: the feather has no control (it is the cut's 2 voxels, issue
 407). The S and U drags and the brackets, which changed the greyed size
 and strength with a shape chosen, do nothing there since issue 442;
-a closed shape, through, is shaded as a cone from the eye and masked as a
-prism along the view, so on the far side of the model the edge of what is
-masked is inside the edge of what is shaded (ticket 399, the cut's too);
 the twin carries ticket 401's faults; it was not seen on a screen.
 
 ### K4. The revolve's profile (issue 389)

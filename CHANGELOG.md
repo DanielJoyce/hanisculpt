@@ -23,6 +23,16 @@ before it, see the
 
 ## Unreleased
 
+### Fixed: a closed cut or mask shades what it will take
+
+While a closed shape is drawn for the cut or the mask, the shading now
+lies on the surface the cut or the mask will take, with Flip and Through
+as they are. Before, it was the shape on the screen, which in a
+perspective view is not what a cut straight along the view takes: of a
+loop drawn on the ball, about a quarter of what went had not been shaded,
+and nearly half of what was shaded stayed. Nothing is shaded where the
+loop circles empty space, nor on the far side of the model.
+
 ### Added: a cable laid along a drawn line, shown before it is added
 
 With *Cable* or *Hung cable* in hand, the Stroke strip in Sculpt now

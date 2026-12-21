@@ -54,6 +54,9 @@ mod ring_cut;
 mod sketching;
 // The sketch's twin through a mirror. See `app/sketch_twin.rs`.
 mod sketch_twin;
+// What a closed sketch shades: what its cut takes (issue 399). See
+// `app/sketch_shade.rs`.
+mod sketch_shade;
 // The mask's shapes (issue 388). See `app/sketch_mask.rs`.
 mod sketch_mask;
 // A brush's stroke laid along a sketch (issue 390). See
@@ -4317,6 +4320,10 @@ mod sketch_cut_tests;
 // The mask drawn with the sketch (issue 388). See `app/sketch_mask_tests.rs`.
 #[cfg(test)]
 mod sketch_mask_tests;
+// What a closed sketch shades is what its cut takes (issue 399). See
+// `app/sketch_shade_tests.rs`.
+#[cfg(test)]
+mod sketch_shade_tests;
 // A brush's stroke laid along a sketch (issue 390). See
 // `app/sketch_stroke_tests.rs`.
 #[cfg(test)]

@@ -603,6 +603,12 @@ impl OrbitCamera {
         (near, (far - near).normalize())
     }
 
+    /// The world space ray through `pixel` of a viewport of `size`, in
+    /// widget pixels: [`Self::ray`] at [`Self::ndc_from_pixels`].
+    pub fn ray_through_pixel(&self, pixel: Vec2, size: Vec2) -> (Vec3, Vec3) {
+        self.ray(Self::ndc_from_pixels(pixel, size), size.x / size.y.max(1.0))
+    }
+
     /// Convert a position in widget pixels to normalised device coordinates.
     ///
     /// Screen y grows downward and clip space y grows upward, hence the flip.
