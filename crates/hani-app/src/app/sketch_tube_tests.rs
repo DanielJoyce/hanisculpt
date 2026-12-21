@@ -546,13 +546,14 @@ fn no_tube_is_drawn_while_the_body_in_hand_is_not() {
     let mut app = sketching(Insert::Laid, Shape::Line);
     let line = [on_ball(&app, -0.6, 0.0), on_ball(&app, 0.6, 0.0)];
     draw_up(&mut app, Shape::Line, &line, false);
-    let tube = app.inserts.preview.clone();
-    assert!(!tube.is_empty(), "no tube is drawn");
     let mut volume = hani_core::Volume::new(app.doc.voxel_size());
     volume.seed_sphere(Vec3::new(60.0, 0.0, 0.0), 6.0);
     volume.mark_everything_dirty();
     let other = app.doc.add_body("Other", volume);
     app.remesh_dirty();
+    update(&mut app, Message::Frame);
+    let tube = app.inserts.preview.clone();
+    assert!(!tube.is_empty(), "no tube is drawn");
     update(&mut app, Message::SoloEntered(other));
     assert!(!app.active_is_drawn(), "the ball is still drawn");
     assert!(app.sketch.sketcher.editing(), "solo took the line down");
