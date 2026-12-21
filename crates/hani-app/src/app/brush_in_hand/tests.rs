@@ -22,7 +22,6 @@ use super::super::picture_in_hand::Bench;
 use super::super::row_tests::{
     CENTRE, app, digest, drag, line, moved, pressed, released, set, update,
 };
-use super::super::tool_own::Owner;
 use super::super::{Hani, Insert, MapName, Tool};
 use crate::message::{
     AddMessage, KeepMessage, Message, Rail, RevolveMessage, StudioMessage, Workspace,
@@ -63,7 +62,7 @@ struct Whole {
 
 /// The numbers the brush `kind` has now, in hand or kept.
 fn own_of(app: &Hani, kind: BrushKind) -> (f32, f32, FalloffCurve, bool) {
-    let own = app.own(Owner::of_brush(kind, app.touch.kind));
+    let own = app.own(app.owner_of(kind));
     (own.radius, own.strength, own.falloff, own.round)
 }
 

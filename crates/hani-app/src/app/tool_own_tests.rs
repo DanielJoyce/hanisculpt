@@ -61,16 +61,24 @@ fn back_to_draw(app: &mut Hani) {
 }
 
 /// Whose numbers a row of the table uses, as a person would say it: the
-/// rows that are Draw in another setting use Draw's (a sketched stroke, a
-/// brush of Draw made of actions, one stamp at a time, and a shape, which
+/// rows that are Draw in another setting use Draw's (a sketched stroke,
+/// one stamp at a time, and a shape, which
 /// shares the brush's size as the maintainer said on issue 333); the mask's
 /// filters use the mask's; every other row is a tool of its own.
 fn whose(row: Row) -> Row {
     match row {
-        Row::SketchedStroke | Row::Compound | Row::Stamp | Row::Place | Row::Insert => Row::Draw,
+        Row::SketchedStroke | Row::Stamp | Row::Place => Row::Draw,
         Row::MaskBlur | Row::MaskSharpen | Row::MaskGrow | Row::MaskShrink => Row::Mask,
         row => row,
     }
+}
+
+/// The rows whose numbers are the brush's they were made from each time
+/// they are set up, and which have none of their own to find again: a part
+/// from the palette, and a brush of Draw given Clay's actions, which is a
+/// brush of Clay's family still at Draw's numbers (`Hani::actions_changed`).
+fn carried(row: Row) -> bool {
+    matches!(row, Row::Insert | Row::Compound)
 }
 
 /// Every row of `app/takes_tests.rs` that reads a radius, each set to a
@@ -85,7 +93,7 @@ fn whose(row: Row) -> Row {
 fn each_tool_finds_the_radius_it_was_left_at() {
     // A brush of the palette sets the numbers of the tool it is in hand
     // as, which here is Draw's: `a_brush_of_the_palette_sets_its_own_tools_numbers`.
-    let rows: Vec<Row> = every_row().into_iter().filter(|row| *row != Row::Insert).collect();
+    let rows: Vec<Row> = every_row().into_iter().filter(|row| !carried(*row)).collect();
     let mut app = app();
     let mut set: Vec<(Row, f32)> = Vec::new();
     for (at, row) in rows.iter().enumerate() {
@@ -123,7 +131,7 @@ fn each_tool_finds_the_radius_it_was_left_at() {
 #[test]
 fn each_tool_finds_the_falloff_it_was_left_at() {
     let mut wrong = Vec::new();
-    for row in every_row() {
+    for row in every_row().into_iter().filter(|row| !carried(*row)) {
         let mut app = app();
         falloff(&mut app, FalloffCurve::Linear);
         app = set_up_in(app, row);
@@ -241,12 +249,13 @@ fn a_brush_of_the_palette_sets_its_own_tools_numbers() {
         .iter()
         .enumerate()
         .find(|(_, (preset, _))| {
-            preset.kind == BrushKind::Clay
+            !matches!(preset.kind, BrushKind::Draw | BrushKind::Smooth)
                 && preset.size_mm.is_some()
                 && preset.profile.shape.curve().is_some()
+                && preset.along == 0.0
         })
         .map(|(at, (preset, _))| (at, (*preset).clone()))
-        .expect("a Clay with a size on the palette");
+        .expect("a brush with a size on the palette, of neither Draw nor Smooth");
     kind(&mut app, BrushKind::Smooth);
     radius(&mut app, 2.0);
     falloff(&mut app, FalloffCurve::Sharp);
@@ -259,7 +268,7 @@ fn a_brush_of_the_palette_sets_its_own_tools_numbers() {
     falloff(&mut app, FalloffCurve::Linear);
 
     studio(&mut app, StudioMessage::PresetChosen(at));
-    assert_eq!(app.brush.kind, BrushKind::Clay);
+    assert_eq!(app.brush.kind, preset.kind);
     let size = preset.size_mm.expect("found with a size").min(app.max_radius());
     assert_eq!(app.brush.radius, size, "the brush's size");
     assert_eq!(Some(app.brush.falloff), preset.profile.shape.curve(), "the brush's falloff");
@@ -271,8 +280,8 @@ fn a_brush_of_the_palette_sets_its_own_tools_numbers() {
     update(&mut app, Message::RailChosen(Rail::Mask));
     assert_eq!((app.brush.radius, app.brush.falloff), (1.25, FalloffCurve::Wide), "the mask's");
     update(&mut app, Message::RailChosen(Rail::Brush));
-    kind(&mut app, BrushKind::Clay);
-    assert_eq!(app.brush.radius, size, "Clay's own was not kept");
+    kind(&mut app, preset.kind);
+    assert_eq!(app.brush.radius, size, "its own was not kept");
 }
 
 /// S held over Draw and dragged, Smooth taken up under the key, and the

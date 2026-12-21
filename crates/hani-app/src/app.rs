@@ -2330,8 +2330,10 @@ impl Hani {
             },
             mask_stroke: hani_core::mask_stroke::MaskStroke::new(),
             owned: tool_own::Owned::new(tool_own::Owners::all(tool_own::Owner::Brush(
+                picture_in_hand::Bench::Shaping,
                 Brush::default().kind,
             ))),
+
             move_grab: None,
             move_stroke: MoveStroke::new(),
             stamp_centres: Vec::new(),
@@ -3045,8 +3047,11 @@ impl Hani {
                 // leaves the mask's numbers exactly where the user put them --
                 // which is the whole point of the mask having its own.
                 self.retool(|app| app.brush.kind = kind);
-                // A classic brush chosen is the classic brush wanted.
+                // A classic brush chosen is the classic brush wanted: with
+                // its own curve and not the Round shape, which no classic
+                // brush has. Its own, and not the mask's with the mask up.
                 self.studio.put_away();
+                self.set_own(self.brush_owners().falloff, |own| own.round = false);
                 // And it is the one in hand as. See `app/keeping.rs`.
                 self.kept_as.from = None;
                 self.kept_as.took_up();

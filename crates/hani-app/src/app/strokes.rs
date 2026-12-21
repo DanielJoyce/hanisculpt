@@ -5,7 +5,6 @@
 //! `app.rs` (issue 189).
 
 use super::*;
-use super::tool_own::Owner;
 
 impl Hani {
     /// Count the stamps just laid into the frame being timed.
@@ -631,7 +630,7 @@ impl Hani {
         if !self.smoothing() {
             return self.brush;
         }
-        let smooth = self.own(Owner::Brush(BrushKind::Smooth));
+        let smooth = self.own(self.owner_of(BrushKind::Smooth));
         // The radius of the tool in hand where it reads one, so that the
         // ring does not jump when Shift goes down over Draw; Smooth's own
         // where it reads none. Decided by the maintainer on 2026-12-20, of

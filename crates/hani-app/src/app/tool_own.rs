@@ -29,7 +29,10 @@
 //! Every tool that reads a radius has one of its own, and every tool that
 //! reads a falloff one of its own (`ToolInHand::reads`):
 //!
-//! - each sculpt brush, by its kind, Move among them;
+//! - each sculpt brush, by its kind, Move among them, and by its bench:
+//!   Draw taken up in Paint is Paint's own and leaves Sculpt's Draw as it
+//!   was, as each bench has always found its brush as it was left
+//!   (`app/brush_in_hand.rs`);
 //! - the mask, its shapes included, which read none and keep the mask's;
 //! - each paint tool, by its touch (Loaded, Drybrush, Sponge, Wash,
 //!   Contrast, Airbrush, Decal; Fill reads no radius and keeps one unread);
@@ -63,6 +66,7 @@ use hani_core::brush::compound::{Profile, Shape};
 use hani_core::{Brush, BrushKind, FalloffCurve};
 
 use super::presets::Preset;
+use super::picture_in_hand::Bench;
 use super::{Hani, MAX_MASK_STRENGTH, MIN_RADIUS_MM, Tool};
 use crate::message::PaintTouch;
 
@@ -70,9 +74,9 @@ use crate::message::PaintTouch;
 /// name one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Owner {
-    /// A sculpt brush, by its kind. Never `BrushKind::Paint`, which is
-    /// `Paint` by its touch.
-    Brush(BrushKind),
+    /// A sculpt brush, by the bench it is on and its kind. Never
+    /// `BrushKind::Paint`, which is `Paint` by its touch.
+    Brush(Bench, BrushKind),
     /// The mask, with its shapes.
     Mask,
     /// A paint tool.
@@ -84,26 +88,26 @@ pub(crate) enum Owner {
 }
 
 impl Owner {
-    /// The brush `kind` in hand, the mask aside: a sculpt brush, or the
-    /// paint tool `touch`.
-    pub(crate) fn of_brush(kind: BrushKind, touch: PaintTouch) -> Self {
+    /// The brush `kind` in hand on `bench`, the mask aside: a sculpt
+    /// brush, or the paint tool `touch`.
+    pub(crate) fn of_brush(bench: Bench, kind: BrushKind, touch: PaintTouch) -> Self {
         match kind {
             BrushKind::Paint => Self::Paint(touch),
-            kind => Self::Brush(kind),
+            kind => Self::Brush(bench, kind),
         }
     }
 
     /// Whether its falloff can be the Round shape: a field brush's, which
     /// the dock offers the shapes for (`app/takes.rs`).
     fn takes_round(self) -> bool {
-        matches!(self, Self::Brush(kind) if kind != BrushKind::Move)
+        matches!(self, Self::Brush(_, kind) if kind != BrushKind::Move)
     }
 
     /// Its numbers the first time it is in hand, with `in_hand` in hand.
     /// See the module's heading.
     fn first(self, in_hand: Own) -> Own {
         let strength = match self {
-            Self::Brush(kind) => kind.default_strength(),
+            Self::Brush(_, kind) => kind.default_strength(),
             Self::Paint(_) => BrushKind::Paint.default_strength(),
             Self::Mask => MAX_MASK_STRENGTH,
             // Neither reads a strength, so neither is ever whose one is.
@@ -177,7 +181,7 @@ impl Hani {
     /// hand keeps (`Hani::preset_now`) and what a brush from the palette
     /// sets.
     pub(super) fn brush_owners(&self) -> Owners {
-        let brush = Owner::of_brush(self.brush.kind, self.touch.kind);
+        let brush = self.owner_of(self.brush.kind);
         let cable = self.inserts.what.is_some_and(|what| what.is_cable());
         let radius = if cable || self.placing_a_cable() {
             Owner::Cable
@@ -187,6 +191,11 @@ impl Hani {
             brush
         };
         Owners { radius, falloff: brush, strength: brush }
+    }
+
+    /// The brush `kind` on the bench open, with the paint tool in hand.
+    pub(super) fn owner_of(&self, kind: BrushKind) -> Owner {
+        Owner::of_brush(self.bench(), kind, self.touch.kind)
     }
 
     /// Whose the live numbers are to be, by the tool in hand.
@@ -328,7 +337,7 @@ impl Hani {
         let round = if brush.kind == self.brush.kind {
             self.studio.round
         } else {
-            self.own(Owner::of_brush(brush.kind, self.touch.kind)).round
+            self.own(self.owner_of(brush.kind)).round
         };
         self.studio.profile_of(brush.falloff, round)
     }
