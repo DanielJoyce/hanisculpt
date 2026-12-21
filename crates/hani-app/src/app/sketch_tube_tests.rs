@@ -157,8 +157,7 @@ fn a_cable_in_hand_takes_the_strip_and_a_line_lays_it() {
 fn a_laid_cable_lies_on_the_model_under_the_line_for_every_shape() {
     for shape in Shape::ALL {
         let mut app = sketching(Insert::Laid, shape);
-        let points =
-            [on_ball(&app, -0.6, 0.2), on_ball(&app, -0.1, -0.4), on_ball(&app, 0.6, 0.1)];
+        let points = [on_ball(&app, -0.6, 0.2), on_ball(&app, -0.1, -0.4), on_ball(&app, 0.6, 0.1)];
         let sketch = draw_up(&mut app, shape, &points, false);
         key(&mut app, Named::Enter);
         assert!(!app.sketch.sketcher.is_up(), "{shape:?}: Enter left the line up");
@@ -226,7 +225,10 @@ fn a_hung_cable_hangs_between_the_knots_with_its_sag() {
             assert!(low < span[0].y.min(span[1].y) - 1.0, "{shape:?}: the fixture does not sag");
             for at in hang {
                 assert!(inside(cable, at), "{shape:?}: no cable at {at}");
-                assert!(!inside(cable, at + Vec3::Z * RADIUS * 2.0), "{shape:?}: too thick at {at}");
+                assert!(
+                    !inside(cable, at + Vec3::Z * RADIUS * 2.0),
+                    "{shape:?}: too thick at {at}"
+                );
             }
         }
     }
@@ -240,18 +242,13 @@ fn a_hung_cable_hangs_between_the_knots_with_its_sag() {
 fn a_hung_curve_goes_through_space_at_the_depth_of_the_model_under_it() {
     for shape in [Shape::Curve, Shape::Freehand] {
         let mut app = sketching(Insert::Hung, shape);
-        let points =
-            [on_ball(&app, -0.6, 0.2), on_ball(&app, -0.1, -0.5), on_ball(&app, 0.6, 0.1)];
+        let points = [on_ball(&app, -0.6, 0.2), on_ball(&app, -0.1, -0.5), on_ball(&app, 0.6, 0.1)];
         let sketch = draw_up(&mut app, shape, &points, false);
         let pixels = stroke_pixels(&sketch.line(), false);
-        let depths: Vec<f32> = pixels
-            .iter()
-            .filter_map(|pixel| on_sphere(&app, *pixel))
-            .map(|(at, _)| at.z)
-            .collect();
-        let (low, high) = depths.iter().fold((f32::MAX, f32::MIN), |(low, high), z| {
-            (low.min(*z), high.max(*z))
-        });
+        let depths: Vec<f32> =
+            pixels.iter().filter_map(|pixel| on_sphere(&app, *pixel)).map(|(at, _)| at.z).collect();
+        let (low, high) =
+            depths.iter().fold((f32::MAX, f32::MIN), |(low, high), z| (low.min(*z), high.max(*z)));
         let rays: Vec<(Vec3, Vec3)> =
             pixels.iter().step_by(4).map(|pixel| app.ray_through(*pixel)).collect();
         key(&mut app, Named::Enter);
@@ -292,9 +289,8 @@ fn a_hung_knot_off_the_model_hangs_nothing() {
 /// span hangs.
 #[test]
 fn a_closed_line_lays_a_loop() {
-    let corners = |app: &Hani| {
-        [on_ball(app, -0.5, 0.3), on_ball(app, 0.0, -0.5), on_ball(app, 0.5, 0.3)]
-    };
+    let corners =
+        |app: &Hani| [on_ball(app, -0.5, 0.3), on_ball(app, 0.0, -0.5), on_ball(app, 0.5, 0.3)];
     for closed in [true, false] {
         let mut app = sketching(Insert::Laid, Shape::Polyline);
         let points = corners(&app);
@@ -390,9 +386,8 @@ fn the_tube_follows_the_line_a_knot_dragged_and_the_view() {
     let first = app.inserts.preview.clone();
     update(&mut app, Message::Frame);
     assert_eq!(app.inserts.preview, first, "the tube changed with nothing else");
-    let furthest = |tube: &[[Vec3; 3]]| {
-        tube.iter().flatten().map(|corner| corner.x).fold(f32::MIN, f32::max)
-    };
+    let furthest =
+        |tube: &[[Vec3; 3]]| tube.iter().flatten().map(|corner| corner.x).fold(f32::MIN, f32::max);
     let reach = furthest(&first);
     // The end knot dragged further right.
     let further = on_ball(&app, 0.6, 0.0);
@@ -439,8 +434,7 @@ fn the_tube_and_the_cable_are_mirrored() {
 fn one_undo_takes_the_cable_back() {
     for cable in [Insert::Laid, Insert::Hung] {
         let mut app = sketching(cable, Shape::Polyline);
-        let points =
-            [on_ball(&app, -0.6, 0.2), on_ball(&app, -0.1, -0.4), on_ball(&app, 0.6, 0.1)];
+        let points = [on_ball(&app, -0.6, 0.2), on_ball(&app, -0.1, -0.4), on_ball(&app, 0.6, 0.1)];
         draw_up(&mut app, Shape::Polyline, &points, false);
         let (field, nodes) =
             (app.doc.active_volume().duplicated(glam::IVec3::ZERO), app.doc.node_count());

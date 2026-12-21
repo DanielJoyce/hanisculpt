@@ -303,7 +303,9 @@ mod tests {
             })
             .collect();
         let looped = spaced(walk.into_iter(), 1.0, true);
-        assert!(looped.iter().all(|point| point.distance(Vec3::ZERO) >= 1.0 || *point == Vec3::ZERO));
+        assert!(
+            looped.iter().all(|point| point.distance(Vec3::ZERO) >= 1.0 || *point == Vec3::ZERO)
+        );
         assert_eq!(looped.len(), 16, "{looped:?}");
     }
 }
