@@ -302,10 +302,13 @@ mod tests {
                 square[side].lerp(square[(side + 1) % 4], at - side as f32)
             })
             .collect();
+        // Round a square of side 4 in steps of 0.4: each third step kept,
+        // a corner cut short, and none at the end within a gap of the start.
         let looped = spaced(walk.into_iter(), 1.0, true);
-        assert!(
-            looped.iter().all(|point| point.distance(Vec3::ZERO) >= 1.0 || *point == Vec3::ZERO)
-        );
-        assert_eq!(looped.len(), 16, "{looped:?}");
+        assert_eq!(looped.len(), 12, "{looped:?}");
+        for (at, point) in looped.iter().enumerate() {
+            let next = looped[(at + 1) % looped.len()];
+            assert!(point.distance(next) >= 1.0 - 1.0e-5, "{looped:?}");
+        }
     }
 }

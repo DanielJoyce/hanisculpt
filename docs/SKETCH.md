@@ -324,7 +324,7 @@ through, which is the first fault of the report.
 ## 6. The stages
 
 One a pull request, in this order. Each ends with what is not done. All
-five are built.
+six are built; the sixth came after, from a report of the maintainer's.
 
 ### K1. The sweep, in the core (issue 386)
 
@@ -674,6 +674,61 @@ instead of in one message; a preview of the brush's width along the line;
 a rectangle or an ellipse; Freehand, which is the drawn stroke; a sketch
 kept after it is laid, to lay again. It was not seen on a screen.
 
+### K6. A cable along a sketch (issue 571)
+
+Reported by the maintainer on 2026-12-20: *"the pipe/tube brushes don't
+seem to actually use the new curve settings. It would be nice to preview
+the actual state of the tube mesh to be created/added when dragging the
+line nodes around."*
+
+**Built**, 2026-12-20.
+
+As built (`app/sketch_tube.rs`, the tube's mesh in
+`app/insert_preview.rs`):
+
+- With a cable in hand, *Cable* (laid) or *Hung cable*, the Stroke strip
+  of K5 is live, in Sculpt and Paint, and offers Freehand besides
+  (`Offer::CABLE`). With Drawn the drag lays or hangs the cable as it
+  always did. With a shape a press draws the sketch, through the same
+  state machine, keys and Edit as K5's.
+- What the cable follows is `Hani::cable_line`. Laid: each pixel of the
+  line, in steps of 2 px (`stroke_pixels`), is dropped onto the model
+  along the view as the drag's pointer is (`Hani::cable_point`), and a
+  point kept each `LAID_STEP` of the radius, as the drag keeps them, with
+  the line's last. Off the model nothing is found and the cable runs
+  straight to where the line comes back, as the drag's does; it begins
+  where the line first meets the model. Hung, a Line or a Polyline: each
+  knot is an end on the model and between each two the cable hangs by
+  *Sag* (`solid::hang`, as the hung drag's); a knot off the model hangs
+  nothing and the status line says so. Hung, a Curve or Freehand: the
+  line itself, through the air, at the depth of the model under it
+  (`Hani::sketch_anchor`, as a cut's outline is put), with no sag.
+- A closed sketch is a loop, with a last run back to the first point and
+  no ends.
+- The tube is drawn from the very points and radius Apply joins
+  (`Hani::preview_cable`, which the hung drag uses too): a mesh swept
+  round the path (`insert_preview::tube_mesh`, 16 sides, the rings
+  turned by parallel transport, extra rings at a turn), the ends on the
+  coarse grid as before, mirrored as the symmetry says, and red with
+  the invert key down. It is made again only when what it is made from
+  changes (`Sketched`: the sketch, the view and the viewport, the radius,
+  *Held off*, *Sag*, the ends, the symmetry, the active body and the
+  history's revision), after every message. A knot dragged moves it at
+  the next frame, as the line itself moves.
+- Apply (Enter) is `Hani::lay_cable`: the drag's own pieces, join and
+  setting down (`set_down`, taken out of `add_released` without change),
+  so one gesture and one undo entry. Escape adds nothing.
+- Shift at Apply is the brush's Shift, as in K5: the line goes to
+  `lay_stroke_along`, which lays it as a drag along it would. Whether a
+  key should mean something else with a sketch is issue 570.
+- What a move of a knot costs: MEASURE.
+
+Not done: the soft join is not drawn by the tube, as for every insert;
+where a path doubles back tighter than the radius, or crosses itself,
+the tube's mesh overlaps itself (what is added is right); Transform has
+no Stroke strip, so a cable along a line is in Sculpt and Paint only. It
+was not seen on a screen.
+
 ## 7. Not in any stage
 
 Each is a ticket when someone wants it.
@@ -681,7 +736,7 @@ Each is a ticket when someone wants it.
 - **A rectangle and an ellipse.** Two more ways to make a closed sketch.
 - **Parting along a curve.** A parting needs a face to raster and a
   direction for its pegs (`part.rs`), and has them for a plane only.
-- **Measure, the cables and the ring's handles** on the sketch's knots and
-  its pixel-to-world helpers.
+- **Measure and the ring's handles** on the sketch's knots and its
+  pixel-to-world helpers. (The cables are K6.)
 - **Pressure along a sketched stroke**: it is laid at full strength.
 - **A sketch kept after it is applied**, to be applied again or changed.

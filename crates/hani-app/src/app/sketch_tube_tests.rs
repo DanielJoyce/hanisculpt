@@ -321,16 +321,11 @@ fn a_closed_line_lays_a_loop() {
 
 // --- the tube drawn while the line is up ----------------------------------------------
 
-/// How far `point` is from the nearest surface of `volume`, by its field,
-/// in millimetres.
-fn off_the_surface(volume: &hani_core::Volume, point: Vec3) -> f32 {
-    volume.sample_world(point).abs()
-}
-
 /// **The tube drawn is the surface of what Apply adds**: a laid Line, a
 /// laid closed Polyline and a hung Line, each up in Edit with its tube
-/// drawn. After Enter every corner of the tube is on the cable's surface,
-/// to a voxel and a half: the hung cable's own body, and of the ball with
+/// drawn. After Enter no corner of the tube is outside the cable, and
+/// three in four are on its surface, to a voxel and a half: the hung
+/// cable's own body, and of the ball with
 /// the laid cable, the corners clear of the ball as it was by half the
 /// radius (nearer it the soft join fills in, which the tube does not show).
 #[test]
@@ -356,19 +351,23 @@ fn the_tube_drawn_is_the_surface_of_what_apply_adds() {
         assert!(app.inserts.preview.is_empty(), "{case}: the tube stayed after Apply");
         assert!(app.inserts.sketched.is_none(), "{case}: the tube's key stayed after Apply");
         let tolerance = app.doc.voxel_size() * 1.5;
-        let mut tried = 0;
+        let (mut tried, mut on) = (0, 0);
         for corner in tube.iter().flatten() {
-            let off = if cable == Insert::Hung {
-                off_the_surface(hung_cable(&app), *corner)
+            let field = if cable == Insert::Hung {
+                hung_cable(&app).sample_world(*corner)
             } else if before.sample_world(*corner) > RADIUS * 0.5 {
-                off_the_surface(app.doc.active_volume(), *corner)
+                app.doc.active_volume().sample_world(*corner)
             } else {
                 continue;
             };
-            assert!(off < tolerance, "{case}: the tube's corner {corner} is {off} off the cable");
+            assert!(field < tolerance, "{case}: the tube's corner {corner} is {field} outside the cable");
             tried += 1;
+            on += usize::from(field.abs() < tolerance);
         }
         assert!(tried > 200, "{case}: only {tried} corners tried");
+        // The rest are inside, on the inner side of a turn, where the
+        // rings of the bend cross into the cable either side of it.
+        assert!(on * 4 >= tried * 3, "{case}: only {on} of {tried} corners on the cable");
     }
 }
 
@@ -381,6 +380,8 @@ fn the_tube_follows_the_line_a_knot_dragged_and_the_view() {
     let (from, to) = (on_ball(&app, -0.6, 0.0), on_ball(&app, 0.2, 0.0));
     pressed(&mut app, from);
     moved(&mut app, to);
+    // The moves are taken in at the next frame, as the window's are.
+    update(&mut app, Message::Frame);
     assert!(!app.inserts.preview.is_empty(), "no tube while the Line is dragged out");
     released(&mut app);
     let first = app.inserts.preview.clone();
@@ -393,6 +394,7 @@ fn the_tube_follows_the_line_a_knot_dragged_and_the_view() {
     let further = on_ball(&app, 0.6, 0.0);
     pressed(&mut app, to);
     moved(&mut app, further);
+    update(&mut app, Message::Frame);
     let dragging = app.inserts.preview.clone();
     released(&mut app);
     assert!(
