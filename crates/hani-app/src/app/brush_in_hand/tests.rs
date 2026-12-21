@@ -219,11 +219,8 @@ fn every_change_of_a_brush_comes_back_and_paint_has_its_own() {
     let paint = whole(&app);
     // A paint tool never in hand starts with the size and falloff in
     // hand, and with the paint brush's own strength (issue 446).
-    let numbers = Whole {
-        strength: BrushKind::Paint.default_strength(),
-        round: false,
-        ..left.clone()
-    };
+    let numbers =
+        Whole { strength: BrushKind::Paint.default_strength(), round: false, ..left.clone() };
     assert_eq!(
         paint,
         first_paint(&left, &numbers, &whole(&self::app())),
@@ -1141,7 +1138,8 @@ fn finds_its_brush_as_it_was_left(steps: Vec<Step>) -> TestCaseResult {
                     // Here they are read and the rest is checked.
                     painted = true;
                     let numbers = whole(&app);
-                    left[1] = left[0].as_ref().map(|shaping| first_paint(shaping, &numbers, &fresh));
+                    left[1] =
+                        left[0].as_ref().map(|shaping| first_paint(shaping, &numbers, &fresh));
                 }
 
                 expected = Some(left[bench(to)].clone());

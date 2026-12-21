@@ -67,8 +67,8 @@
 use hani_core::brush::compound::{Profile, Shape};
 use hani_core::{Brush, BrushKind, FalloffCurve};
 
-use super::presets::Preset;
 use super::picture_in_hand::Bench;
+use super::presets::Preset;
 use super::{Hani, MAX_MASK_STRENGTH, MIN_RADIUS_MM, Tool};
 use crate::message::PaintTouch;
 

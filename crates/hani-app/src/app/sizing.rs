@@ -140,7 +140,6 @@ impl Hani {
             Moved::Radius => self.brush.radius,
             // Each number in hand is the tool in hand's own: the mask's
             // while the mask is (`app/tool_own.rs`).
-
             Moved::Weight(Weighs::Strength | Weighs::MaskStrength) => self.brush.strength,
             Moved::Weight(Weighs::Opacity) => self.painting.opacity,
         }

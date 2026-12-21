@@ -140,7 +140,8 @@ fn each_tool_finds_the_falloff_it_was_left_at() {
         }
         falloff(&mut app, FalloffCurve::Sharp);
         back_to_draw(&mut app);
-        let draws = if whose(row) == Row::Draw { FalloffCurve::Sharp } else { FalloffCurve::Linear };
+        let draws =
+            if whose(row) == Row::Draw { FalloffCurve::Sharp } else { FalloffCurve::Linear };
         if app.brush.falloff != draws {
             wrong.push(format!("Draw found {:?} after {row:?}", app.brush.falloff));
         }

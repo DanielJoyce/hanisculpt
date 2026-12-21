@@ -26,7 +26,6 @@ fn numbers(app: &Hani) -> String {
     format!("{brush:?} {} {:?} {entries}", app.painting.opacity, app.every_own())
 }
 
-
 /// S and U dragged, then `[` and `]` pressed.
 fn every_gesture(app: &mut Hani) {
     drag_holding(app, "s");
