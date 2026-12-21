@@ -5,3 +5,6 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc b2d10bed8af604278b6a4fc6c4a7831c80550cdb70c47649eeb3278eb24fb837 # shrinks to steps = [Enter(Transform), Rail(Paint), Enter(Sculpt)]
+cc a07f13f883d421359b87f58779f656142463adbecb4bb6f4d105df644aab494d # shrinks to steps = [Falloff(Sharp), Enter(Paint), Rail(Brush), Enter(Sculpt)]
+cc e0490be5601387227a0314cf49ee37e1847ba77b74763d15c4aafdb6e2b46213 # shrinks to steps = [Enter(Paint), Round, Enter(Transform), Enter(Paint)]
+cc efcf339d8036a049ea1f3e09a4be0211369c651f59fbf9cb56cdeb082a7a444a # shrinks to steps = [Rail(Paint), Enter(Paint), Enter(Sculpt), Round, Enter(Paint)]

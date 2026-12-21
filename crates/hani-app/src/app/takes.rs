@@ -459,6 +459,14 @@ impl Hani {
     /// `rail_lit` asks: measuring over every tool, then the tool, a part
     /// in hand, the stamp, and the brush's kind.
     pub(super) fn tool_in_hand(&self) -> ToolInHand {
+        self.tool_in_hand_with(Self::levels_to_a_plane)
+    }
+
+    /// [`Self::tool_in_hand`], with `levels` asked only of a brush of the
+    /// field. For [`Self::effective_brush`], which `levels_to_a_plane` asks
+    /// in turn, and which wants only whether the tool reads a radius: the
+    /// same whether it levels or not.
+    pub(super) fn tool_in_hand_with(&self, levels: impl FnOnce(&Self) -> bool) -> ToolInHand {
         use crate::message::PaintTouch;
         if self.measure.armed {
             return ToolInHand::Measure;
@@ -495,7 +503,7 @@ impl Hani {
                 | PaintTouch::Wash
                 | PaintTouch::Contrast => ToolInHand::PaintStroke,
             },
-            _ => ToolInHand::Field { levels: self.levels_to_a_plane() },
+            _ => ToolInHand::Field { levels: levels(self) },
         }
     }
 
@@ -892,7 +900,7 @@ impl Range {
 
 #[cfg(test)]
 #[path = "takes_tests.rs"]
-mod takes_tests;
+pub(super) mod takes_tests;
 
 #[cfg(test)]
 #[path = "takes_reads_tests.rs"]

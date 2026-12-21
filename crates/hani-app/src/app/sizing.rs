@@ -20,6 +20,7 @@
 use glam::Vec2;
 
 use super::takes::{Moved, Weighs};
+use super::tool_own::Owners;
 use super::{Hani, SizingTarget};
 use crate::message::PaintingMessage;
 
@@ -41,9 +42,9 @@ const WEIGHT_PER_PIXEL: f32 = 0.002;
 pub(super) struct Sizing {
     what: SizingTarget,
     from_pixel: Vec2,
-    /// The number the drag moves and what it was at `from_pixel`; `None`
-    /// while the tool in hand refuses the drag.
-    anchor: Option<(Moved, f32)>,
+    /// The number the drag moves, whose it was, and what it was at
+    /// `from_pixel`; `None` while the tool in hand refuses the drag.
+    anchor: Option<(Moved, Owners, f32)>,
 }
 
 impl Hani {
@@ -65,7 +66,8 @@ impl Hani {
         let Some((moved, _)) = self.takes().drags(what) else {
             return;
         };
-        self.sizing = Some(Sizing { what, from_pixel, anchor: Some((moved, self.sized(moved))) });
+        let anchor = Some((moved, self.owners(), self.sized(moved)));
+        self.sizing = Some(Sizing { what, from_pixel, anchor });
     }
 
     /// Whether a sizing gesture is held and the tool in hand takes it now:
@@ -87,8 +89,10 @@ impl Hani {
     /// refused the drag follows the pointer and moves nothing; heeded again,
     /// it is anchored where the pointer last was, so that it goes on by the
     /// next move's travel and not by all the way travelled before (issue
-    /// 333). A drag that comes to move another number is anchored afresh
-    /// where the pointer is.
+    /// 333). A drag that comes to move another number, or another tool's
+    /// (each tool has its own, issue 446), is anchored afresh where the
+    /// pointer is: Draw's radius dragged and Smooth taken up under the key
+    /// goes on from Smooth's own, and does not set Smooth to Draw's.
     pub(super) fn apply_sizing(&mut self, to: Vec2) -> bool {
         let Some(sizing) = self.sizing else {
             return false;
@@ -97,13 +101,16 @@ impl Hani {
             self.sizing = Some(Sizing { from_pixel: to, anchor: None, ..sizing });
             return false;
         };
+        let owners = self.owners();
         let (from_pixel, original) = match sizing.anchor {
-            Some((anchored, original)) if anchored == moved => (sizing.from_pixel, original),
+            Some((anchored, whose, original)) if anchored == moved && whose == owners => {
+                (sizing.from_pixel, original)
+            }
             anchor => {
                 let from_pixel = if anchor.is_none() { sizing.from_pixel } else { to };
                 let original = self.sized(moved);
                 self.sizing =
-                    Some(Sizing { from_pixel, anchor: Some((moved, original)), ..sizing });
+                    Some(Sizing { from_pixel, anchor: Some((moved, owners, original)), ..sizing });
                 (from_pixel, original)
             }
         };
@@ -131,8 +138,8 @@ impl Hani {
     fn sized(&self, moved: Moved) -> f32 {
         match moved {
             Moved::Radius => self.brush.radius,
-            // Each strength is the brush's while its tool is in hand: the
-            // mask's while the mask is (`live_strength_slot`).
+            // Each number in hand is the tool in hand's own: the mask's
+            // while the mask is (`app/tool_own.rs`).
             Moved::Weight(Weighs::Strength | Weighs::MaskStrength) => self.brush.strength,
             Moved::Weight(Weighs::Opacity) => self.painting.opacity,
         }

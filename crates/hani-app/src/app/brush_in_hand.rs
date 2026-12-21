@@ -28,14 +28,16 @@
 //! brush file keeps of a brush (`Hani::preset_now`), and which kept brush
 //! it was taken up as.
 //!
-//! - **Its kind, size, own strength and falloff**, with the mask up or not:
-//!   under the mask the strength in hand is the mask's and the brush's waits
-//!   in its slot (`Hani::own_strength`).
+//! - **Its kind**, and with it its size, strength, falloff and round
+//!   cross-section, which are its kind's own and are taken back with it
+//!   (`app/tool_own.rs`, issue 446): with the mask up or not, since under
+//!   the mask the numbers in hand are the mask's and the brush's wait
+//!   with it.
 //! - **What it does and how its stroke goes:** the amounts of its own, the
-//!   round cross-section and the plateau, building up, the dabs, the lead
-//!   and the size from pressure. The lead, the size from pressure and the
-//!   falloff were one setting in every workspace until this; a brush file
-//!   keeps them, so they are the brush's now, and Paint's brush has its own.
+//!   plateau, building up, the dabs, the lead and the size from pressure.
+//!   The lead and the size from pressure were one setting in every
+//!   workspace until this; a brush file keeps them, so they are the
+//!   brush's now, and Paint's brush has its own.
 //! - **Stamp, its height and its spacing, and the picture in hand and
 //!   whether it is across the tip** ([`InHand`], the set pull request 295
 //!   made, now part of this one).
@@ -47,13 +49,15 @@
 //!
 //! Paint's brush, the first time Paint is opened, is the shaping brush made
 //! the paint brush, as `BrushKindChanged(Paint)` made it before there were
-//! two: the shaping brush's size, falloff, lead, size from pressure and
-//! stamp height and spacing, the paint brush's strength, and what is the
-//! paint brush's alone put away ([`Held::paint_from`]). So a mesh taken in
-//! before Paint is first opened sizes Paint's first brush too.
+//! two: the shaping brush's lead, size from pressure and stamp height and
+//! spacing, and what is the paint brush's alone put away
+//! ([`Held::paint_from`]). Its size and falloff are a paint tool's own, and
+//! the first time one is in hand they are the ones in hand, the shaping
+//! brush's (`app/tool_own.rs`). So a mesh taken in before Paint is first
+//! opened sizes Paint's first brush too.
 //!
 //! Not the brush's, and kept as they were: the pattern multiplied into
-//! every brush's weight; the strength each kind was last used at; and a
+//! every brush's weight; the numbers each tool was last used at; and a
 //! part in hand. A part is the workspace's: Transform keeps its own for
 //! Place, and Sculpt now keeps its own, a shape baked in, the same way
 //! (`workspace::Memory::insert`), taken up again on the way back over the
@@ -71,10 +75,10 @@
 //! (`StudioState::under_part`), and the part is over the brush and does
 //! not change it: put away, the brush comes back as it was
 //! ([`Hani::give_back_the_brush_under`]), and the workspace left, it is
-//! the brush under that is kept ([`Hani::brush_under`]). The size is the
-//! hand's, shared with the part (a cable's thickness is the brush's size),
-//! and so is the kept brush it says it is; what else is changed with a part
-//! in hand goes with the part. The stamp taken up, or amounts of the
+//! the brush under that is kept ([`Hani::brush_under`]). A shape shares the
+//! brush's size; a cable has a thickness of its own (issue 446). The kept
+//! brush it says it is is the hand's; what else is changed with a part in
+//! hand goes with the part. The stamp taken up, or amounts of the
 //! brush's own, put the part away first and are taken up on the brush
 //! under it, so that a part and a stamp are never in hand at once.
 //!
@@ -116,11 +120,11 @@
 //! A brush's size is in millimetres. A change of the working size scales
 //! the brush in hand with the model (`app/working_size.rs`), and a mesh
 //! taken in sets it to a twentieth of the mesh (`Hani::adopt_import`): the
-//! brushes kept, the other bench's and the one the rail keeps under Move,
-//! are scaled and set the same way ([`Hani::sizes_kept`]), or they would
-//! come back the size they were against a model that is not. A file opened
-//! sets the brush in hand from the file and leaves the kept ones, which
-//! are held to what the file's lattice allows when taken back.
+//! size of every other tool is scaled and set the same way
+//! ([`Hani::sizes_kept`]), or it would come back the size it was against a
+//! model that is not. A file opened sets the size in hand from the file
+//! and leaves the others, which are held to what the file's lattice allows
+//! when brought out (`Hani::settle_own`).
 //!
 //! A stroke open on the way out is ended there, as letting go would end it,
 //! and the drag is let go: it does not go on in the workspace entered with
@@ -135,22 +139,19 @@
 
 use std::sync::Arc;
 
-use hani_core::{BrushKind, FalloffCurve};
+use hani_core::BrushKind;
 
 use super::picture_in_hand::{Bench, InHand};
-use super::{Hani, Insert, MIN_RADIUS_MM};
+use super::{Hani, Insert};
 use crate::message::{AddMessage, Message, Workspace};
 
 /// A brush, whole, as a bench keeps it while it is not in hand.
 #[derive(Debug, Clone)]
 pub(super) struct Held {
+    /// And with it its size, strength and falloff, which are its kind's
+    /// own (`app/tool_own.rs`).
     pub kind: BrushKind,
-    pub radius: f32,
-    /// Its own strength, and not the mask's.
-    pub strength: f32,
-    pub falloff: FalloffCurve,
     pub custom: Option<hani_core::brush::compound::Actions>,
-    pub round: bool,
     pub plateau: f32,
     pub build_up: bool,
     pub dabs: f32,
@@ -167,17 +168,15 @@ pub(super) struct Held {
 
 impl Held {
     /// The paint brush the first time Paint is opened: the shaping brush
-    /// as it is then, of the paint brush's kind and at the strength that
-    /// kind was last used at, with its own amounts and its stamp put away
-    /// and the picture the application starts with, as the paint brush
-    /// taken up on `main` had it (`BrushKindChanged`). Its size is the
-    /// shaping brush's, which is the model's.
-    pub(super) fn paint_from(shaping: &Held, strength: f32) -> Self {
+    /// as it is then, of the paint brush's kind, with its own amounts and
+    /// its stamp put away and the picture the application starts with, as
+    /// the paint brush taken up on `main` had it (`BrushKindChanged`). Its
+    /// numbers are the paint tool's own, the shaping brush's the first
+    /// time (`app/tool_own.rs`).
+    pub(super) fn paint_from(shaping: &Held) -> Self {
         Self {
             kind: BrushKind::Paint,
-            strength,
             custom: None,
-            round: false,
             plateau: 0.0,
             build_up: true,
             dabs: 0.0,
@@ -195,11 +194,7 @@ impl Hani {
         let studio = &self.studio;
         Held {
             kind: self.brush.kind,
-            radius: self.brush.radius,
-            strength: self.own_strength(),
-            falloff: self.brush.falloff,
             custom: studio.custom,
-            round: studio.round,
             plateau: studio.plateau,
             build_up: studio.build_up,
             dabs: studio.dabs,
@@ -214,19 +209,12 @@ impl Hani {
     }
 
     /// Put a brush kept whole back in hand, as it was, whichever tool is
-    /// up: under the mask its strength waits in its slot, as a brush's
-    /// does. The size is held to what the document allows, which a file
-    /// opened while it was kept may have made smaller.
+    /// up: its kind's own numbers come out with it, and under the mask
+    /// they wait with it, as the brush's do (`app/tool_own.rs`).
     pub(super) fn take_back(&mut self, held: &Held) {
-        self.swap_strength(|app| {
-            app.brush.kind = held.kind;
-            app.strengths[Self::strength_slot(held.kind)] = held.strength;
-        });
-        self.brush.radius = held.radius.clamp(MIN_RADIUS_MM, self.max_radius());
-        self.brush.falloff = held.falloff;
+        self.retool(|app| app.brush.kind = held.kind);
         let studio = &mut self.studio;
         studio.custom = held.custom;
-        studio.round = held.round;
         studio.plateau = held.plateau;
         studio.build_up = held.build_up;
         studio.dabs = held.dabs;
@@ -245,13 +233,12 @@ impl Hani {
     }
 
     /// The brush of the bench that is open, whole: the one in hand, or the
-    /// one under the part in hand if there is a part. The size and the kept
-    /// brush it is in hand as are the hand's, the part's and the brush's
-    /// under it alike: a cable is as thick as the brush.
+    /// one under the part in hand if there is a part. The kept brush it is
+    /// in hand as is the hand's, the part's and the brush's under it alike.
     pub(super) fn brush_under(&self) -> Held {
         match &self.studio.under_part {
             Some(under) if self.inserting() => {
-                Held { radius: self.brush.radius, from: self.kept_as.from.clone(), ..under.clone() }
+                Held { from: self.kept_as.from.clone(), ..under.clone() }
             }
             _ => self.brush_held(),
         }
@@ -265,13 +252,12 @@ impl Hani {
     }
 
     /// The part in hand put away: the brush under it comes back as it was
-    /// taken up over, but for the size and the kept brush it is in hand
-    /// as, which are the hand's ([`Hani::brush_under`]).
+    /// taken up over, with its own size, but for the kept brush it is in
+    /// hand as, which is the hand's ([`Hani::brush_under`]).
     pub(super) fn give_back_the_brush_under(&mut self) {
         if let Some(under) = self.studio.under_part.take() {
-            let (radius, from) = (self.brush.radius, self.kept_as.from.clone());
+            let from = self.kept_as.from.clone();
             self.take_back(&under);
-            self.brush.radius = radius;
             self.kept_as.from = from;
         }
     }
@@ -281,7 +267,6 @@ impl Hani {
     fn take_back_under(&mut self, held: &Held) {
         if self.inserting() {
             self.studio.under_part = Some(held.clone());
-            self.brush.radius = held.radius.clamp(MIN_RADIUS_MM, self.max_radius());
             self.kept_as.from = held.from.clone();
             self.kept_as.took_up();
         } else {
@@ -302,23 +287,6 @@ impl Hani {
         match part {
             Some(part) => self.update(Message::Add(AddMessage::Chosen(Some(part)))),
             None => iced::Task::none(),
-        }
-    }
-
-    /// The size of every brush kept and not in hand, the other bench's and
-    /// the one the rail keeps under Move and Paint, made `size` of what it
-    /// was and held to what the lattice allows: for a change to the model
-    /// that changes the brush in hand's size too.
-    pub(super) fn sizes_kept(&mut self, size: impl Fn(f32) -> f32) {
-        let most = self.max_radius();
-        let kept = self
-            .studio
-            .other
-            .as_mut()
-            .into_iter()
-            .chain(self.rail_last_brush.as_mut().map(|(held, _)| held));
-        for held in kept {
-            held.radius = size(held.radius).clamp(MIN_RADIUS_MM, most);
         }
     }
 
