@@ -161,7 +161,10 @@ Rest the pointer on a button to see what it does.
 - **Shift** held smooths, with the Smooth brush's strength and falloff and
   the radius of the tool in hand (Smooth's own under a tool that has no
   size): choose Smooth and set its strength and falloff to change how
-  Shift smooths. **Ctrl** or **Alt** held carves instead of adding.
+  Shift smooths. It smooths with an insert, a cable or the stamp in hand
+  too, in place of setting it down; a drag stays what it was when the
+  button went down, whatever Shift does after. **Ctrl** or **Alt** held
+  carves instead of adding.
 - **Each tool keeps its own size, strength and falloff**: each sculpt
   brush, Move, the mask, each paint tool, a row of stamps (the size of its
   stamps) and a cable (its thickness). A sculpt brush is one tool wherever

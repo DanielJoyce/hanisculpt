@@ -1729,6 +1729,10 @@ impl Hani {
     /// `app/cards.rs`. Nothing in Paint, where no drag is a stamp
     /// (`Hani::stamping`).
     pub(super) fn stamp_prompt(&self) -> Option<&'static str> {
+        // Nothing while Shift smooths over it: `app/shift_smooths.rs`.
+        if self.smooths_over() {
+            return None;
+        }
         // A stamp dragged out past the largest it can be pressed at, while
         // the drag that holds it there is on: not after it, and not under
         // a drag that turns the view. See `stamp_to`.
