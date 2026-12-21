@@ -1315,8 +1315,8 @@ impl Hani {
 mod tests {
     use super::*;
     use crate::app::test_support::same_field;
-    use hani_core::{BrushKind, BrushScratch};
     use crate::message::{PointerButton, PointerEvent, Workspace};
+    use hani_core::{BrushKind, BrushScratch};
 
     const SIZE: iced::Vector = iced::Vector { x: 800.0, y: 600.0 };
 
@@ -2752,7 +2752,8 @@ mod tests {
         let (front, _) = on_the_ball(MIDDLE);
         let back = -front;
         let across = back.normalize().any_orthogonal_vector();
-        let brush = |kind, radius| hani_core::Brush { kind, radius, strength: 0.8, ..Default::default() };
+        let brush =
+            |kind, radius| hani_core::Brush { kind, radius, strength: 0.8, ..Default::default() };
         let volume = app.doc.active_volume_mut();
         volume.begin_stroke();
         for (brush, steps) in
@@ -2769,35 +2770,51 @@ mod tests {
         after(app);
     }
 
-    /// A cable laid while a frame of Smooth holds stamps back finishes the
-    /// frame before it writes, through the door (`hani_core::brush::door`,
-    /// issue 430): the same field as with the frame ended by hand first.
-    /// Before, the cable's first run wrote over the field the kept stamps
-    /// were made against, and the frame's end stopped a debug build; a
-    /// release build dropped the stamps.
+    /// An insert set down while a frame of Smooth holds stamps back
+    /// finishes the frame before it writes, through the door
+    /// (`hani_core::brush::door`, issue 430): the same field as with the
+    /// frame ended by hand first. A laid cable writes by `add_piece` and a
+    /// map by `set_map`. Before, the first write went over the field the
+    /// kept stamps were made against, and the frame's end stopped a debug
+    /// build; a release build dropped the stamps.
     #[test]
     fn an_insert_finishes_a_held_smooth_before_it_writes() {
-        let laid = |after: fn(&mut Hani)| {
+        let set_down = |what: Insert, after: fn(&mut Hani)| {
             let mut app = app();
-            choose(&mut app, Insert::Laid);
+            choose(&mut app, what);
             update(&mut app, Message::BrushRadiusChanged(2.0));
             smooth_kept_behind(&mut app, after);
-            drag(&mut app, Vec2::new(340.0, 300.0), Vec2::new(460.0, 300.0));
+            // The press, then the moves of the drag in one frame: a frame
+            // handled with nothing set down in it ends Smooth's frame at its
+            // end (`Hani::handle_moves`), and the first write would come
+            // after that.
+            let (from, to) = (Vec2::new(340.0, 300.0), Vec2::new(460.0, 300.0));
+            press(&mut app, from);
+            for step in 1..=12 {
+                let at = from.lerp(to, step as f32 / 12.0);
+                let position = iced::Vector::new(at.x, at.y);
+                drop(app.update(Message::Pointer(PointerEvent::Moved { position, size: SIZE })));
+            }
+            app.handle_moves();
+            release(&mut app);
             app
         };
-        let by_hand = laid(|app| app.brush_scratch.finish_frame(app.doc.active_volume_mut()));
-        // The kept stamps forgotten, as a release build forgot them: the
-        // fixture's smoothing is something to lose.
-        let forgotten = laid(|app| {
-            app.brush_scratch = BrushScratch::new();
-            app.brush_scratch.smooth_by_frames(true);
-        });
-        assert!(!same_field(&by_hand, &forgotten), "the kept stamps of the fixture move nothing");
-        let through_the_door = laid(|_| {});
-        assert!(
-            same_field(&by_hand, &through_the_door),
-            "the cable did not finish the held Smooth before it wrote"
-        );
+        for what in [Insert::Laid, Insert::Map(MapOf::BuiltIn(BuiltInMap::Stud))] {
+            let by_hand =
+                set_down(what, |app| app.brush_scratch.finish_frame(app.doc.active_volume_mut()));
+            // The kept stamps forgotten, as a release build forgot them: the
+            // fixture's smoothing is something to lose.
+            let forgotten = set_down(what, |app| {
+                app.brush_scratch = BrushScratch::new();
+                app.brush_scratch.smooth_by_frames(true);
+            });
+            assert!(!same_field(&by_hand, &forgotten), "{what:?}: the kept stamps move nothing");
+            let through_the_door = set_down(what, |_| {});
+            assert!(
+                same_field(&by_hand, &through_the_door),
+                "{what:?} did not finish the held Smooth before it wrote"
+            );
+        }
     }
 
     /// A cable laid by a drag follows the model: it is on it from end to
