@@ -324,7 +324,7 @@ fn a_closed_line_lays_a_loop() {
 /// **The tube drawn is the surface of what Apply adds**: a laid Line, a
 /// laid closed Polyline and a hung Line, each up in Edit with its tube
 /// drawn. After Enter no corner of the tube is outside the cable, and
-/// three in four are on its surface, to a voxel and a half: the hung
+/// two in three are on its surface, to a voxel and a half: the hung
 /// cable's own body, and of the ball with
 /// the laid cable, the corners clear of the ball as it was by half the
 /// radius (nearer it the soft join fills in, which the tube does not show).
@@ -366,8 +366,9 @@ fn the_tube_drawn_is_the_surface_of_what_apply_adds() {
         }
         assert!(tried > 200, "{case}: only {tried} corners tried");
         // The rest are inside, on the inner side of a turn, where the
-        // rings of the bend cross into the cable either side of it.
-        assert!(on * 4 >= tried * 3, "{case}: only {on} of {tried} corners on the cable");
+        // rings of the bend cross into the cable either side of it: the
+        // loop's three corners turn by about two thirds of a half turn.
+        assert!(on * 3 >= tried * 2, "{case}: only {on} of {tried} corners on the cable");
     }
 }
 
