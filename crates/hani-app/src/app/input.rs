@@ -762,8 +762,11 @@ impl Hani {
                     // wrote.
                     if matches!(drag.kind, DragKind::Sculpt(_) | DragKind::Masking) {
                         // What a drag that adds does when the button comes
-                        // up: a cable's far end, or a body of its own.
-                        self.add_released();
+                        // up: a cable's far end, or a body of its own. Not
+                        // a smoothing's: see `app/shift_smooths.rs`.
+                        if self.sets_down_at_release() {
+                            self.add_released();
+                        }
                         self.finish_stroke();
                     }
                     // A right click opens nothing: the tool's own controls are

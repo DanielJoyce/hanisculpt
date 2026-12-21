@@ -427,3 +427,58 @@ fn under_shift_the_tool_tab_stays_the_tool_in_hands() {
         assert_eq!(tab(&app), without, "{insert:?}: the Tool tab changed under Shift");
     }
 }
+
+/// An insert's drag ended by a road that leaves its press behind, and then
+/// a Shift drag: the smoothing sets nothing down, whatever press is left,
+/// lets go of it and of its preview, and is one undo entry that one undo
+/// takes away (the re-check of pull request 573). Before, the smoothing's
+/// release set the old shape down and dropped its own record for undo.
+fn a_smoothing_sets_down_nothing_left_behind(road: &str, ends: fn(&mut Hani)) {
+    let points = line(CENTRE, [CENTRE[0] + 40.0, CENTRE[1]], 4);
+    let (first, rest) = points.split_at(2);
+    let ball = Insert::Shape(Form::Ball);
+    let mut app = opened();
+    take_up(&mut app, InHand::Insert(ball));
+    lay_until(&mut app, first, rest);
+    ends(&mut app);
+    if app.inserts.what != Some(ball) {
+        take_up(&mut app, InHand::Insert(ball));
+    }
+    for _ in 0..4 {
+        update(&mut app, Message::Frame);
+    }
+    let (nodes, entries, before) =
+        (app.doc.node_count(), app.history_stats.undo_entries, digest(&app));
+
+    keys(&mut app, true);
+    drag(&mut app, &across(), 1);
+    keys(&mut app, false);
+    assert_ne!(digest(&app), before, "{road}: the Shift drag smoothed nothing");
+    assert_eq!(app.doc.node_count(), nodes, "{road}: the Shift drag set a body down");
+    assert!(app.inserts.placed.is_none(), "{road}: a shape was placed");
+    assert!(app.inserts.press.is_none(), "{road}: the press left behind was kept");
+    assert!(app.inserts.preview.is_empty(), "{road}: the preview left behind stayed");
+    assert_eq!(app.history_stats.undo_entries, entries + 1, "{road}: not one entry");
+    update(&mut app, Message::Undo);
+    assert_eq!(digest(&app), before, "{road}: one undo is not back to the bit");
+}
+
+/// A number key mid-drag takes up a library brush; let go, and the Ball
+/// taken up again.
+#[test]
+fn a_smoothing_after_a_number_key_mid_drag_sets_nothing_down() {
+    a_smoothing_sets_down_nothing_left_behind("a number key", |app| {
+        update(app, Message::LibraryKey(1));
+        update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
+    });
+}
+
+/// A new sculpt mid-drag: the old document's Ball is not set down in the
+/// new one.
+#[test]
+fn a_smoothing_after_a_new_sculpt_mid_drag_sets_nothing_down() {
+    a_smoothing_sets_down_nothing_left_behind("a new sculpt", |app| {
+        update(app, Message::NewSculpt);
+        update(app, Message::Pointer(PointerEvent::Released { button: PointerButton::Left }));
+    });
+}

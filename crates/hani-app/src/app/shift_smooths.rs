@@ -13,8 +13,9 @@
 //! Here is the rule, once: [`Hani::smooths_over`]. The press asks it
 //! (`Hani::sculpt_to`), and so do the brush a stamp runs with, what the
 //! tool in hand reads (`Hani::tool_in_hand`, and through it the bar, the
-//! Space card, the dock, the S and U drags and the brackets) and the
-//! prompts. In Sculpt only: in Transform's Place a part in hand is set down
+//! Space card, the ring, the S and U drags and the brackets) and the
+//! prompts, and the release (`Hani::sets_down_at_release`). The Tool tab
+//! stays the tool in hand's, as it stays Draw's under Shift. In Sculpt only: in Transform's Place a part in hand is set down
 //! whatever keys are held, as before.
 //!
 //! A gesture is what it began as. Shift going down in the middle of an
@@ -58,10 +59,27 @@ impl Hani {
     /// Take what a drag of Sculpt begins as, at its press: `None` with no
     /// insert or stamp in hand, so that Shift over every other brush is
     /// asked at each move as it always was.
+    ///
+    /// A drag taken as a smoothing lets go of an insert's press that an
+    /// earlier drag left behind, and of its preview: at a press any press
+    /// still held is stale, left by a drag that ended without its release
+    /// (a number key, a new document, a card opened over it). Its stroke
+    /// was already closed, so nothing is put back.
     pub(super) fn take_what_the_drag_is(&mut self) {
         self.over = self
             .over_in_hand()
             .then(|| if self.would_smooth_over() { Over::Smooths } else { Over::InHand });
+        if !matches!(std::env::var("MEND_OUT").as_deref(), Ok("letgo" | "both")) && self.over == Some(Over::Smooths) && self.let_go_of_the_press() {
+            self.refresh_overlay();
+        }
+    }
+
+    /// Whether the release of the drag that is down sets down what an
+    /// insert's press holds: every drag but one taken as a smoothing. A
+    /// smoothing sets nothing down, whatever press another drag left
+    /// behind, by whatever road that drag ended.
+    pub(super) fn sets_down_at_release(&self) -> bool {
+        matches!(std::env::var("MEND_OUT").as_deref(), Ok("release" | "both")) || self.begun_over() != Some(Over::Smooths)
     }
 
     /// An insert, a cable or the stamp in hand, in Sculpt itself: what a

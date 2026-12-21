@@ -1023,17 +1023,27 @@ impl Hani {
     /// this the press was left for the next drag to set down (the review
     /// of pull request 573).
     pub(super) fn give_up_the_insert(&mut self) {
-        if self.inserts.press.take().is_none() {
+        if !self.let_go_of_the_press() {
             return;
+        }
+        self.inserts.join.clear(self.doc.active_volume_mut());
+        drop(self.doc.active_volume_mut().end_stroke());
+        self.remesh_dirty();
+        self.refresh_overlay();
+    }
+
+    /// Let go of the press of a drag that adds, and of its preview, as the
+    /// next press would: nothing is set down and nothing put back. Whether
+    /// there was a press. The drawn overlay is the caller's to refresh.
+    pub(super) fn let_go_of_the_press(&mut self) -> bool {
+        if self.inserts.press.take().is_none() {
+            return false;
         }
         self.inserts.held = false;
         self.inserts.last = None;
         self.inserts.pieces.clear();
         self.inserts.preview.clear();
-        self.inserts.join.clear(self.doc.active_volume_mut());
-        drop(self.doc.active_volume_mut().end_stroke());
-        self.remesh_dirty();
-        self.refresh_overlay();
+        true
     }
 
     /// The button came up on a drag that adds. A laid cable gets its far

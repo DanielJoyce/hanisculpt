@@ -37,10 +37,12 @@ controls; the Tool tab stays the insert's, as it stays Draw's with Draw in
 hand. In Transform's Place, a drag sets the part down whatever is held, as
 before.
 
-An insert's or a cable's drag that a second button takes over (a right or
-middle press, or a pen's barrel button), or that a change of workspace
-ends, now sets nothing down, and its preview goes. Until now the preview
-stayed drawn and the press was kept for the next drag.
+An insert's or a cable's drag that a right or middle press takes over, or
+that a change of workspace ends, now sets nothing down, and its preview
+goes. Until now the preview stayed drawn and the press was kept for the
+next drag. A Shift drag sets nothing down whatever an earlier drag left
+behind, however that drag ended (a number key, a new sculpt or an opened
+project, a card opened over it), and the preview it left goes.
 
 ### Fixed: an autosave waiting in File > Recover was written over by the next session
 
