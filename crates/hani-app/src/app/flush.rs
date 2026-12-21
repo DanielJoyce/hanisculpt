@@ -40,9 +40,8 @@
 //! stays one gesture, and a number's own next step or release keeps its
 //! own owed. One rule, read off `Class::done_by_a_person`
 //! ([`done_by_a_person`]), in place of a list of the messages that pay.
-//! It is not `Class::whose`: a file dialog's answer is an action and the
-//! end of a job writes as one, so that what either says wins over a prompt
-//! as its asking's would, and neither pays.
+//! It is narrower than `Class::is_an_action`, which an answer is, so that
+//! what it says wins over a prompt as its asking's would.
 //!
 //! **The close.** [`Hani::flush_settings`] pays whatever is still owed when
 //! the window is asked to close, before the question of unsaved work is

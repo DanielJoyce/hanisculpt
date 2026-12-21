@@ -474,7 +474,8 @@ fn what_keeps_the_rename_open() {
 
 /// What is not anyone's action: the frame, a wake, the pointer moving or
 /// over the turn picture, the wheel, a modifier or a dead key alone, a
-/// pen's sample, the window measured, and the news that comes by itself.
+/// pen's sample, the window measured, and the answers that come back by
+/// themselves.
 fn by_itself(message: &Message) -> bool {
     use iced::keyboard::{Key, key::Named};
     matches!(
@@ -484,7 +485,6 @@ fn by_itself(message: &Message) -> bool {
             | Message::PenSample(_)
             | Message::UpdateChecked(_)
             | Message::GraphicsNamed(_)
-            | Message::ViewRebuilt
             | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
             | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left)
             | Message::KeyPressed {
@@ -500,61 +500,46 @@ fn by_itself(message: &Message) -> bool {
     )
 }
 
-/// The ends of background jobs (issue 488, decided by the maintainer on
-/// 2026-12-20: "Jobs no, dialogs yes"): the fifteen of the ticket, and the
-/// two more that come back from a task in the same way, a stamp's picture
-/// read in and a picture of the window taken.
-fn ends_a_job(message: &Message) -> bool {
-    matches!(
-        message,
-        Message::PrinterAnswered(_)
-            | Message::PaletteSynced(_)
-            | Message::UpdateDownloaded(_)
-            | Message::UpdateInstalled(..)
-            | Message::ImportLoaded(_)
-            | Message::Cores(CoresMessage::Measured(_))
-            | Message::Shelf(
-                ShelfMessage::Listed(_)
-                    | ShelfMessage::Saved { .. }
-                    | ShelfMessage::Fetched { .. }
-                    | ShelfMessage::Deleted { .. }
-            )
-            | Message::Maps(MapsMessage::Taken(_))
-            | Message::Decal(DecalMessage::TakenIn(_))
-            | Message::Models(ModelsMessage::FileTaken(_))
-            | Message::Reference(ReferenceMessage::Loaded(..))
-            | Message::Studio(StudioMessage::BrushImported(_) | StudioMessage::StampImageLoaded(_))
-            | Message::Snip(SnipMessage::Captured(_))
-    )
-}
-
 #[test]
 fn what_is_an_action() {
-    pin("is_an_action", said::is_an_action, |message| !by_itself(message) && !ends_a_job(message));
-}
-
-#[test]
-fn what_ends_a_job() {
-    pin("ends_a_job", said::ends_a_job, ends_a_job);
+    pin("is_an_action", said::is_an_action, |message| !by_itself(message));
 }
 
 /// What pays what other numbers owe (issue 496): everything that is an
-/// action but the file dialogs' answers, which come when they come, and
-/// nothing that ends a job.
+/// action but the answers to what a person asked for, which come when they
+/// come.
 #[test]
 fn what_is_done_by_a_person() {
     pin("done_by_a_person", flush::done_by_a_person, |message| {
         !by_itself(message)
-            && !ends_a_job(message)
             && !matches!(
                 message,
-                Message::FitTestChosen(_)
+                Message::PrinterAnswered(_)
+                    | Message::PaletteSynced(_)
+                    | Message::UpdateDownloaded(_)
+                    | Message::UpdateInstalled(..)
+                    | Message::FitTestChosen(_)
                     | Message::SaveChosen(_)
                     | Message::SavedThenContinue(_)
                     | Message::OpenChosen(_)
                     | Message::ImportChosen(_)
+                    | Message::ImportLoaded(_)
                     | Message::ExportChosen(..)
-                    | Message::Snip(SnipMessage::SaveChosen(_))
+                    | Message::Cores(CoresMessage::Measured(_))
+                    | Message::Studio(
+                        StudioMessage::BrushImported(_) | StudioMessage::StampImageLoaded(_)
+                    )
+                    | Message::Models(ModelsMessage::FileTaken(_))
+                    | Message::Maps(MapsMessage::Taken(_))
+                    | Message::Decal(DecalMessage::TakenIn(_))
+                    | Message::Reference(ReferenceMessage::Loaded(..))
+                    | Message::Snip(SnipMessage::Captured(_) | SnipMessage::SaveChosen(_))
+                    | Message::Shelf(
+                        ShelfMessage::Listed(_)
+                            | ShelfMessage::Saved { .. }
+                            | ShelfMessage::Fetched { .. }
+                            | ShelfMessage::Deleted { .. }
+                    )
             )
     });
 }

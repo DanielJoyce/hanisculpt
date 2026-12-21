@@ -268,13 +268,18 @@ fn with_measuring_said() -> Hani {
 
 const MEASURING_SAID: &str = "measure: and the second point";
 
-/// Issue 488, decided by the maintainer on 2026-12-20: "Jobs no, dialogs
-/// yes." A job that ends while the person is measuring, and says nothing,
-/// leaves what their last press said where it is, through the frame and
-/// the wake after it. Each job of the ticket that has an outcome which
-/// says nothing, and the two more that end a job in the same way (a
-/// stamp's picture, a picture of the window); the rest always say
-/// something.
+/// Issue 488: a background job that ends while the person is measuring,
+/// and says nothing, leaves what their last press said where it is,
+/// through the wake after it. Each reply of the ticket that has an outcome
+/// which says nothing, and the two more that come back from a task in the
+/// same way (a stamp's picture, a picture of the window); the rest always
+/// say something.
+///
+/// This pins what is so and was so before the ticket: it passes with
+/// every reply made by-itself, since what is not an action is never
+/// judged, and as an action, since one that writes nothing and keeps the
+/// hand changes nothing. The ticket's premise, that a silent job took the
+/// line down, was not so.
 #[test]
 fn a_job_that_says_nothing_leaves_what_an_action_said() {
     use crate::message::{
@@ -300,7 +305,6 @@ fn a_job_that_says_nothing_leaves_what_an_action_said() {
     for job in jobs {
         let name = format!("{job:?}");
         let mut app = with_measuring_said();
-        assert!(super::ends_a_job(&job), "{name} is not the end of a job");
         update(&mut app, job);
         update(&mut app, Message::Wake);
         assert_eq!(app.status, MEASURING_SAID, "{name} wrote");
@@ -308,11 +312,12 @@ fn a_job_that_says_nothing_leaves_what_an_action_said() {
     }
 }
 
-/// A job's own line, on success and on failure, is seen over the prompt
-/// as an action's is, though the job is not an action: what a printer
-/// answered, or why it could not be reached. Two jobs that end in one
-/// frame: what the last to say something said is shown, and one that says
-/// nothing after it leaves it.
+/// A job's own line, on success and on failure, is seen over the prompt:
+/// what a printer answered, or why it could not be reached. A reply to
+/// something a person asked is an action, and what it writes wins as its
+/// asking's would; one made by-itself writes under the prompt. Two jobs
+/// that end in one frame: what the last to say something said is shown,
+/// and one that says nothing after it leaves it.
 #[test]
 fn what_a_job_says_of_its_own_is_seen_over_a_prompt() {
     use crate::message::DecalMessage;
@@ -323,7 +328,6 @@ fn what_a_job_says_of_its_own_is_seen_over_a_prompt() {
         (unreached, "could not reach the printer: connection refused"),
     ] {
         let mut app = with_measuring_said();
-        assert!(!super::is_an_action(&job), "{job:?} is an action");
         update(&mut app, job);
         assert_eq!(app.status, says);
         assert_eq!(shown(&app), says, "under the prompt");
@@ -352,7 +356,20 @@ fn a_file_dialogs_answer_says_its_line_as_an_action() {
     update(&mut app, Message::OpenChosen(Some(missing)));
     assert!(app.status.starts_with("could not open "), "{}", app.status);
     assert_eq!(shown(&app), app.status, "under the prompt");
-    assert!(super::is_an_action(&Message::OpenChosen(None)), "a dialog's answer is not an action");
+}
+
+/// The rebuild banner's button pressed while measuring: what it says is
+/// seen over the prompt, through the wake after it. The press is
+/// somebody's action (issue 488); before, it was classed with the frame
+/// and its line was written under measuring's prompt.
+#[test]
+fn the_rebuild_button_says_its_line_over_a_prompt() {
+    let mut app = with_measuring_said();
+    update(&mut app, Message::ViewRebuilt);
+    assert_eq!(app.status, "rebuilt the view; the pool is packed again");
+    assert_eq!(shown(&app), app.status, "under the prompt");
+    update(&mut app, Message::Wake);
+    assert_eq!(shown(&app), app.status, "taken down by a wake");
 }
 
 /// The same words said by two releases in a row, or by two presses, are

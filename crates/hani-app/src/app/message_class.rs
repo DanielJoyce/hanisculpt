@@ -15,12 +15,17 @@
 //! fact with its reasons beside it: `keeps_the_gizmo_armed`,
 //! `dismisses_the_welcome`, `closes_the_file_menu` and
 //! `keeps_the_rename_open` in `app.rs`, `said::is_an_action` and
-//! `said::ends_a_job` (both of [`Whose`]) and
 //! `said::is_a_press_or_release`, `flush::done_by_a_person`,
 //! `rows::lets_rows_wait`, `shape_reading::lets_stamps_wait` and
 //! `shape_reading::reads_the_films`, `workbench::leaves_the_bench` and
 //! `folds::may_add_rows`. `app/message_class_tests.rs` pins what each
 //! answers for every message.
+//!
+//! Being an action is what lets the line a message writes win over the
+//! prompt of the tool in hand (`app/said.rs`). So the reply to something a
+//! person asked for, a file picked, a download or a printer's answer, is
+//! one, and so is a press of the rebuild banner's button; a reply that
+//! writes nothing leaves the line as it was (issue 488).
 //!
 //! A message that carries a message of its own is matched inside where
 //! the answers differ there (the pointer's events, a finger's phases, the
@@ -42,7 +47,7 @@ pub(super) struct Class {
     pub(super) dismisses_the_welcome: bool,
     pub(super) closes_the_file_menu: bool,
     pub(super) keeps_the_rename_open: bool,
-    pub(super) whose: Whose,
+    pub(super) is_an_action: bool,
     pub(super) done_by_a_person: bool,
     pub(super) is_a_press_or_release: bool,
     pub(super) lets_rows_wait: bool,
@@ -50,27 +55,6 @@ pub(super) struct Class {
     pub(super) reads_the_films: bool,
     pub(super) leaves_the_bench: bool,
     pub(super) may_add_rows: bool,
-}
-
-/// Whose doing a message is, as the status line asks it (`app/said.rs`):
-/// whether what it writes wins over the prompt of the tool in hand.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Whose {
-    /// Somebody's action: a press, a key, a button, and a file dialog's
-    /// answer, which ends the person's own action. What it writes is what
-    /// an action said, and wins over the prompt; what it changes in hand
-    /// brings the prompt back.
-    Action,
-    /// The end of a background job: a download, a printer's answer, a
-    /// picture or a list read, a timing. Not an action (decided by the
-    /// maintainer on 2026-12-20, issue 488), but what it writes is judged
-    /// as an action's is, so that its own line, or why it failed, wins
-    /// over a prompt; what it does not write leaves what was said.
-    Job,
-    /// Nobody's: the frame, a wake, the pointer moving, the wheel, a pen's
-    /// sample, a modifier alone, a hover, the window measured, an update
-    /// offered. What it writes never wins over a prompt.
-    Nobody,
 }
 
 /// Most messages: somebody's action, which may add a row, and asks
@@ -81,7 +65,7 @@ const ACTION: Class = Class {
     dismisses_the_welcome: false,
     closes_the_file_menu: false,
     keeps_the_rename_open: false,
-    whose: Whose::Action,
+    is_an_action: true,
     done_by_a_person: true,
     is_a_press_or_release: false,
     lets_rows_wait: false,
@@ -99,7 +83,7 @@ const BY_ITSELF: Class = Class {
     dismisses_the_welcome: false,
     closes_the_file_menu: false,
     keeps_the_rename_open: false,
-    whose: Whose::Nobody,
+    is_an_action: false,
     done_by_a_person: false,
     is_a_press_or_release: false,
     lets_rows_wait: false,
@@ -109,36 +93,17 @@ const BY_ITSELF: Class = Class {
     may_add_rows: true,
 };
 
-/// The end of a job a person began: a download or a printer's reply, a
-/// timing, what a browser keeps, a picture or a file read in, a picture
-/// of the window taken ([`Whose::Job`]). It comes when it comes,
-/// and is not done by anyone now, so it pays no number its release (issue
-/// 496). Every other fact is the file dialog's answer's ([`ANSWER`]).
-const JOB_ENDED: Class = Class {
-    keeps_the_gizmo_armed: false,
-    dismisses_the_welcome: false,
-    closes_the_file_menu: false,
-    keeps_the_rename_open: false,
-    whose: Whose::Job,
-    done_by_a_person: false,
-    is_a_press_or_release: false,
-    lets_rows_wait: false,
-    lets_stamps_wait: false,
-    reads_the_films: false,
-    leaves_the_bench: false,
-    may_add_rows: true,
-};
-
-/// A file dialog's answer: the file picked, or none. It ends the person's
-/// own action, and so is an action, whose status line wins over a prompt
-/// as its asking's would; but it comes when it comes, and is not done by
-/// anyone now, so it pays no number its release (issue 496).
+/// The answer to something a person asked for: a file picked, a download
+/// or a printer's reply, a timing, what a browser keeps. An action, whose
+/// status line wins over a prompt as its asking's would; but it comes when
+/// it comes, and is not done by anyone now, so it pays no number its
+/// release (issue 496).
 const ANSWER: Class = Class {
     keeps_the_gizmo_armed: false,
     dismisses_the_welcome: false,
     closes_the_file_menu: false,
     keeps_the_rename_open: false,
-    whose: Whose::Action,
+    is_an_action: true,
     done_by_a_person: false,
     is_a_press_or_release: false,
     lets_rows_wait: false,
@@ -155,7 +120,7 @@ const ROUND_A_GESTURE: Class = Class {
     dismisses_the_welcome: false,
     closes_the_file_menu: false,
     keeps_the_rename_open: true,
-    whose: Whose::Action,
+    is_an_action: true,
     done_by_a_person: true,
     is_a_press_or_release: false,
     lets_rows_wait: false,
@@ -172,7 +137,7 @@ const OPENS_ANOTHER: Class = Class {
     dismisses_the_welcome: true,
     closes_the_file_menu: true,
     keeps_the_rename_open: false,
-    whose: Whose::Action,
+    is_an_action: true,
     done_by_a_person: true,
     is_a_press_or_release: false,
     lets_rows_wait: false,
@@ -192,7 +157,7 @@ const ABOUT_THE_DOCUMENT: Class = Class {
     dismisses_the_welcome: false,
     closes_the_file_menu: false,
     keeps_the_rename_open: false,
-    whose: Whose::Action,
+    is_an_action: true,
     done_by_a_person: true,
     is_a_press_or_release: false,
     lets_rows_wait: false,
@@ -215,7 +180,7 @@ impl Message {
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: true,
-                whose: Whose::Nobody,
+                is_an_action: false,
                 done_by_a_person: false,
                 is_a_press_or_release: false,
                 lets_rows_wait: true,
@@ -229,7 +194,7 @@ impl Message {
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: false,
-                whose: Whose::Action,
+                is_an_action: true,
                 done_by_a_person: true,
                 is_a_press_or_release: true,
                 lets_rows_wait: false,
@@ -243,7 +208,7 @@ impl Message {
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: true,
-                whose: Whose::Action,
+                is_an_action: true,
                 done_by_a_person: true,
                 is_a_press_or_release: true,
                 lets_rows_wait: true,
@@ -257,7 +222,7 @@ impl Message {
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: true,
-                whose: Whose::Nobody,
+                is_an_action: false,
                 done_by_a_person: false,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
@@ -271,7 +236,7 @@ impl Message {
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: true,
-                whose: Whose::Nobody,
+                is_an_action: false,
                 done_by_a_person: false,
                 is_a_press_or_release: false,
                 lets_rows_wait: true,
@@ -285,7 +250,7 @@ impl Message {
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: true,
-                whose: Whose::Nobody,
+                is_an_action: false,
                 done_by_a_person: false,
                 is_a_press_or_release: true,
                 lets_rows_wait: false,
@@ -302,7 +267,7 @@ impl Message {
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: true,
-                whose: Whose::Action,
+                is_an_action: true,
                 done_by_a_person: true,
                 is_a_press_or_release: true,
                 lets_rows_wait: false,
@@ -318,7 +283,7 @@ impl Message {
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: false,
-                whose: Whose::Nobody,
+                is_an_action: false,
                 done_by_a_person: false,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
@@ -335,7 +300,6 @@ impl Message {
             Message::Wake
             | Message::UpdateChecked(_)
             | Message::GraphicsNamed(_)
-            | Message::ViewRebuilt
             | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
             | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left) => BY_ITSELF,
             // A modifier or a lock pressed alone is held round a gesture
@@ -349,7 +313,7 @@ impl Message {
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: true,
-                whose: Whose::Nobody,
+                is_an_action: false,
                 done_by_a_person: false,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
@@ -358,14 +322,13 @@ impl Message {
                 leaves_the_bench: false,
                 may_add_rows: true,
             },
-            // The ends of background jobs: a printer, a download, an install
-            // that refused, a timing, what a browser keeps, a picture or a
-            // file read in after its dialog (the dialog's answer and the
-            // reading come back as one), a picture of the window taken.
+            // Answers: a file picked, a download, a printer, a timing, what
+            // a browser keeps, a picture of the window taken.
             Message::PrinterAnswered(..)
             | Message::PaletteSynced(..)
             | Message::UpdateDownloaded(..)
             | Message::UpdateInstalled(..)
+            | Message::FitTestChosen(..)
             | Message::Cores(CoresMessage::Measured(_))
             | Message::Studio(
                 StudioMessage::BrushImported(_) | StudioMessage::StampImageLoaded(_),
@@ -374,43 +337,25 @@ impl Message {
             | Message::Maps(MapsMessage::Taken(_))
             | Message::Decal(DecalMessage::TakenIn(_))
             | Message::Reference(ReferenceMessage::Loaded(..))
-            | Message::Snip(SnipMessage::Captured(_))
+            | Message::Snip(SnipMessage::Captured(_) | SnipMessage::SaveChosen(_))
             | Message::Shelf(
                 ShelfMessage::Listed(_)
                 | ShelfMessage::Saved { .. }
                 | ShelfMessage::Fetched { .. }
                 | ShelfMessage::Deleted { .. },
-            ) => JOB_ENDED,
-            // The file a dialog gave for a fit test or a snip.
-            Message::FitTestChosen(..) | Message::Snip(SnipMessage::SaveChosen(_)) => ANSWER,
-            // The dialogs' answers that keep the document or put another in
-            // its place: about the document, as their asking was.
+            ) => ANSWER,
+            // The answers that keep the document or put another in its
+            // place: about the document, as their asking was.
             Message::SaveChosen(_)
             | Message::SavedThenContinue(_)
             | Message::OpenChosen(_)
-            | Message::ImportChosen(_) => Class {
+            | Message::ImportChosen(_)
+            | Message::ImportLoaded(_) => Class {
                 keeps_the_gizmo_armed: false,
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: false,
-                whose: Whose::Action,
-                done_by_a_person: false,
-                is_a_press_or_release: false,
-                lets_rows_wait: false,
-                lets_stamps_wait: false,
-                reads_the_films: false,
-                leaves_the_bench: true,
-                may_add_rows: true,
-            },
-            // The mesh an import read, about the document as its dialog's
-            // answer was, and the end of a job: it says what it took in,
-            // or why not.
-            Message::ImportLoaded(_) => Class {
-                keeps_the_gizmo_armed: false,
-                dismisses_the_welcome: false,
-                closes_the_file_menu: false,
-                keeps_the_rename_open: false,
-                whose: Whose::Job,
+                is_an_action: true,
                 done_by_a_person: false,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
@@ -431,7 +376,7 @@ impl Message {
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: false,
-                whose: Whose::Action,
+                is_an_action: true,
                 done_by_a_person: true,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
@@ -445,7 +390,7 @@ impl Message {
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: true,
-                whose: Whose::Action,
+                is_an_action: true,
                 done_by_a_person: true,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
@@ -459,7 +404,7 @@ impl Message {
                 dismisses_the_welcome: true,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: false,
-                whose: Whose::Action,
+                is_an_action: true,
                 done_by_a_person: true,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
@@ -476,7 +421,7 @@ impl Message {
                 dismisses_the_welcome: true,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: false,
-                whose: Whose::Action,
+                is_an_action: true,
                 done_by_a_person: true,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
@@ -496,7 +441,7 @@ impl Message {
                 dismisses_the_welcome: false,
                 closes_the_file_menu: true,
                 keeps_the_rename_open: false,
-                whose: Whose::Action,
+                is_an_action: true,
                 done_by_a_person: true,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
@@ -515,7 +460,7 @@ impl Message {
                 dismisses_the_welcome: false,
                 closes_the_file_menu: true,
                 keeps_the_rename_open: false,
-                whose: Whose::Action,
+                is_an_action: true,
                 done_by_a_person: true,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
@@ -531,7 +476,7 @@ impl Message {
                 dismisses_the_welcome: false,
                 closes_the_file_menu: true,
                 keeps_the_rename_open: false,
-                whose: Whose::Action,
+                is_an_action: true,
                 done_by_a_person: true,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
@@ -547,7 +492,7 @@ impl Message {
                 dismisses_the_welcome: false,
                 closes_the_file_menu: false,
                 keeps_the_rename_open: false,
-                whose: Whose::Action,
+                is_an_action: true,
                 done_by_a_person: false,
                 is_a_press_or_release: false,
                 lets_rows_wait: false,
@@ -646,6 +591,8 @@ impl Message {
             | Message::SectionToggled(..)
             | Message::PreferencesFolded(..)
             | Message::StatsToggled
+            // The rebuild banner's button, pressed (issue 488).
+            | Message::ViewRebuilt
             | Message::BodySelected(..)
             | Message::BodyVisibilityToggled(..)
             | Message::ActiveBodyVisibilityToggled
