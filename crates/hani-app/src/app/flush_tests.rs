@@ -194,6 +194,18 @@ fn a_step_of_another_number_keeps_the_first() {
     assert!(app.owed.contains_key("spacemouse.deadzone"), "a number's own step paid it");
 }
 
+/// The rebuild banner's button is the next thing done: a slider's step
+/// owed is kept by the press (issues 488, 496). Before, the press was
+/// classed with the frame and paid nothing.
+#[test]
+fn the_rebuild_button_keeps_a_step_owed() {
+    let mut app = app_of_its_own();
+    update(&mut app, pooling_step(2.4));
+    update(&mut app, Message::ViewRebuilt);
+    assert_eq!(pooling::kept(&app.places).pooling, 2.4, "the press did not keep it");
+    assert!(app.owed.is_empty(), "the step is still owed");
+}
+
 /// A replay run to quit leaves by the close's door: what is owed is paid
 /// (issue 496). Before, it called `iced::exit` past the flush.
 #[test]
