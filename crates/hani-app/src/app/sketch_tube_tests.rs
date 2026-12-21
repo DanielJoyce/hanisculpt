@@ -494,6 +494,8 @@ fn the_tube_follows_each_setting_changed_with_the_line_up() {
         }),
         ("undo", Insert::Laid, |app| update(app, Message::Undo)),
     ];
+    // Every case is tried, and those that fail are named together.
+    let mut stale = Vec::new();
     for (case, cable, change) in cases {
         let mut app = cabling(cable);
         if case == "undo" {
@@ -513,9 +515,12 @@ fn the_tube_follows_each_setting_changed_with_the_line_up() {
         assert!(!before.is_empty(), "{case}: no tube is drawn");
         change(&mut app);
         assert!(app.sketch.sketcher.editing(), "{case}: the line was taken down");
-        assert_ne!(app.inserts.preview, before, "{case}: the tube stayed as it was");
-        assert!(tube_is_fresh(&mut app), "{case}: the tube is not the one the settings make");
+        let followed = app.inserts.preview != before;
+        if !followed || !tube_is_fresh(&mut app) {
+            stale.push(case);
+        }
     }
+    assert!(stale.is_empty(), "the tube is not the one the settings make after: {stale:?}");
 }
 
 /// **No tube with Shift held**: Shift with a cable in hand is the brush's,
