@@ -487,7 +487,6 @@ fn by_itself(message: &Message) -> bool {
             | Message::PenSample(_)
             | Message::UpdateChecked(_)
             | Message::GraphicsNamed(_)
-            | Message::ViewRebuilt
             | Message::Scale(ScaleMessage::MonitorMeasured(_) | ScaleMessage::SystemMeasured(_))
             | Message::Turn(TurnMessage::Moved(_) | TurnMessage::Left)
             | Message::KeyPressed {
